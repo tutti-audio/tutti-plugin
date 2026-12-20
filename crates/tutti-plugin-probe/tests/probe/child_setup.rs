@@ -14,15 +14,15 @@ fn a_child_that_cannot_use_the_sentinel_directory_is_never_started_and_blames_no
     fs::remove_dir(&tmp).unwrap();
     fs::write(&tmp, b"not a folder").unwrap();
     for name in ["a", "b"] {
-        let probed = fx.prober.probe(fake_item(name));
+        let output = fx.prober.probe(fake_item(name));
         assert!(
             matches!(
-                probed.pending.result,
+                output.pending.result,
                 Err(NotRecorded::NeverStarted(Exit::Exited(_)))
             ),
             "{:?}",
-            probed.pending.result
+            output.pending.result
         );
-        probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
     }
 }

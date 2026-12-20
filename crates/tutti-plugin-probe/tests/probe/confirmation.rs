@@ -25,13 +25,13 @@ fn a_crasher_among_others_is_suspected_first_then_failed_by_probes_alone() {
         let mut database = tutti_plugin_db::Database::new();
         let mut crasher_rows = Vec::new();
         let mut listed = 0;
-        for probed in fx.prober.sweep(items) {
-            if probed.pending.path == crasher.file.path {
-                crasher_rows.push(recorded(&probed.pending).0.clone());
+        for output in fx.prober.probe_all(items) {
+            if output.pending.path == crasher.file.path {
+                crasher_rows.push(recorded(&output.pending).0.clone());
             } else {
                 listed += 1;
             }
-            commit(&mut database, probed);
+            commit(&mut database, output);
         }
         assert_eq!(listed, 3);
         let blamed: Vec<_> = crasher_rows
@@ -61,12 +61,12 @@ fn the_first_sighting_is_in_the_apps_hands_before_the_confirming_probe_starts() 
         let plugin = tree.fault(format, "crasher", "segfault");
 
         let mut database = tutti_plugin_db::Database::new();
-        let mut sweep = fx.prober.sweep(vec![plugin.item()]);
-        let first = sweep.next().unwrap();
+        let mut probes = fx.prober.probe_all(vec![plugin.item()]);
+        let first = probes.next().unwrap();
         // Only the first attempt has a sentinel: the confirming probe has not been made.
         assert_eq!(fx.attempts_with("input"), [first.pending.attempt]);
         commit(&mut database, first);
-        let second = sweep.next().unwrap();
+        let second = probes.next().unwrap();
         let (row, _) = recorded(&second.pending);
         assert_eq!(row.attempt, second.pending.attempt);
         assert!(matches!(&row.status, Status::Suspected(failure) if failure.seen.len() == 2));
@@ -82,8 +82,8 @@ fn a_plugin_that_crashes_once_ends_listed() {
         let plugin = tree.fault(format, "flaky", "segfault");
 
         let mut database = tutti_plugin_db::Database::new();
-        let mut sweep = fx.prober.sweep(vec![plugin.item()]);
-        let first = sweep.next().unwrap();
+        let mut probes = fx.prober.probe_all(vec![plugin.item()]);
+        let first = probes.next().unwrap();
         assert!(matches!(
             recorded(&first.pending).0.status,
             Status::Suspected(_)
@@ -91,8 +91,8 @@ fn a_plugin_that_crashes_once_ends_listed() {
         commit(&mut database, first);
         // The plugin is mended before the confirming probe starts.
         plugin.mode("ok");
-        commit(&mut database, sweep.next().unwrap());
-        assert!(sweep.next().is_none());
+        commit(&mut database, probes.next().unwrap());
+        assert!(probes.next().is_none());
         assert!(matches!(
             database.get(&plugin.file.path).unwrap().status,
             Status::Listed(_)
@@ -110,8 +110,8 @@ fn a_plugin_slower_than_the_limit_and_faster_than_the_room_alone_ends_listed() {
         let plugin = tree.fault(format, "slow", "slow(2500)");
 
         let mut database = tutti_plugin_db::Database::new();
-        let mut sweep = fx.prober.sweep(vec![plugin.item()]);
-        let first = sweep.next().unwrap();
+        let mut probes = fx.prober.probe_all(vec![plugin.item()]);
+        let first = probes.next().unwrap();
         let (row, retry_alone) = recorded(&first.pending);
         assert!(retry_alone);
         assert!(matches!(
@@ -120,8 +120,8 @@ fn a_plugin_slower_than_the_limit_and_faster_than_the_room_alone_ends_listed() {
                 if failure.kind == FailureKind::TimedOut { limit: Duration::from_secs(1) }
         ));
         commit(&mut database, first);
-        commit(&mut database, sweep.next().unwrap());
-        assert!(sweep.next().is_none());
+        commit(&mut database, probes.next().unwrap());
+        assert!(probes.next().is_none());
         assert!(matches!(
             database.get(&plugin.file.path).unwrap().status,
             Status::Listed(_)
@@ -177,10 +177,10 @@ fn a_file_alone_starts_only_when_nothing_else_runs_and_holds_the_rest_back() {
         });
         let order: Vec<_> = fx
             .prober
-            .sweep(vec![first.item(), alone.item_in(true), later.item()])
-            .map(|probed| {
-                let path = probed.pending.path.clone();
-                probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+            .probe_all(vec![first.item(), alone.item_in(true), later.item()])
+            .map(|output| {
+                let path = output.pending.path.clone();
+                output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
                 path
             })
             .collect();

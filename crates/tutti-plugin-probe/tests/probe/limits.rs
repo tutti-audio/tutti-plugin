@@ -1,4 +1,4 @@
-//! The limits are enforced on children that are still running, and the waiter threads end with their sweep.
+//! The limits are enforced on children that are still running, and the waiter threads end with their `Probes`.
 
 use std::fs;
 use std::process::{Command, Stdio};
@@ -23,7 +23,7 @@ fn a_child_that_exited_while_the_app_was_away_is_a_result_and_never_killed_at_a_
         let b = tree.fault(format, "b", &format!("wait-for-file({})", gate_b.display()));
 
         let started = Instant::now();
-        let mut sweep = fx.prober.sweep(vec![a.item(), b.item()]);
+        let mut probes = fx.prober.probe_all(vec![a.item(), b.item()]);
         let releasing = std::thread::scope(|scope| {
             let dir = fx.dir.clone();
             let releasing = scope.spawn(move || {
@@ -36,7 +36,7 @@ fn a_child_that_exited_while_the_app_was_away_is_a_result_and_never_killed_at_a_
                 });
                 fs::write(&gate_b, b"").unwrap();
             });
-            let first = sweep.next().unwrap();
+            let first = probes.next().unwrap();
             releasing.join().unwrap();
             first
         });
@@ -52,7 +52,7 @@ fn a_child_that_exited_while_the_app_was_away_is_a_result_and_never_killed_at_a_
                 .all(|id| fx.lock_is_free(*id))
                 && started.elapsed() > limit + Duration::from_millis(200)
         });
-        let second = sweep.next().unwrap();
+        let second = probes.next().unwrap();
         assert_eq!(second.pending.path, a.file.path);
         assert!(
             matches!(second.exit, Exit::Exited(status) if status == tutti_plugin_scan::ExitStatus::Code(0)),
@@ -64,7 +64,7 @@ fn a_child_that_exited_while_the_app_was_away_is_a_result_and_never_killed_at_a_
             Status::Listed(_)
         ));
         commit(&mut database, second);
-        assert!(sweep.next().is_none());
+        assert!(probes.next().is_none());
     }
 }
 
@@ -129,7 +129,7 @@ fn thread_names() -> Vec<String> {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_dropped_sweep_has_joined_the_waiter_of_every_child_the_os_gave_back() {
+fn a_dropped_iterator_has_joined_the_waiter_of_every_child_the_os_gave_back() {
     for format in formats() {
         let mut fx = fixture();
         fx.parallel(2);
@@ -138,12 +138,12 @@ fn a_dropped_sweep_has_joined_the_waiter_of_every_child_the_os_gave_back() {
         for round in 0..4 {
             let quick = tree.test_plugin(format, &format!("quick{round}"));
             let stuck = tree.fault(format, &format!("stuck{round}"), &waiting);
-            let mut sweep = fx.prober.sweep(vec![quick.item(), stuck.item()]);
+            let mut probes = fx.prober.probe_all(vec![quick.item(), stuck.item()]);
             // The quick plugin ends first, with the other child running in its plugin.
-            let first = sweep.next().unwrap();
+            let first = probes.next().unwrap();
             assert_eq!(first.pending.path, quick.file.path);
             drop(first);
-            drop(sweep);
+            drop(probes);
             // A joined thread stays listed for an instant while the kernel finishes it, so this waits for the list
             // to settle. The join itself is not observable from outside without a seam: this fails if a waiter is
             // left running for good, as a child killed by the drop would leave it were it not waited for.

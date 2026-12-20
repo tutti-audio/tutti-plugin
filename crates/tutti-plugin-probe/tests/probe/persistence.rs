@@ -18,17 +18,17 @@ fn results_arrive_in_the_order_the_probes_end() {
         let a = tree.fault(format, "a", &format!("wait-for-file({})", gate_a.display()));
         let b = tree.fault(format, "b", &format!("wait-for-file({})", gate_b.display()));
 
-        let mut sweep = fx.prober.sweep(vec![a.item(), b.item()]);
+        let mut probes = fx.prober.probe_all(vec![a.item(), b.item()]);
         // The second file's child is released first, so its result comes first.
         fs::write(&gate_b, b"").unwrap();
-        let first = sweep.next().unwrap();
+        let first = probes.next().unwrap();
         assert_eq!(first.pending.path, b.file.path);
         first.pending.commit(|_| Ok::<(), ()>(())).unwrap();
         fs::write(&gate_a, b"").unwrap();
-        let second = sweep.next().unwrap();
+        let second = probes.next().unwrap();
         assert_eq!(second.pending.path, a.file.path);
         second.pending.commit(|_| Ok::<(), ()>(())).unwrap();
-        assert!(sweep.next().is_none());
+        assert!(probes.next().is_none());
     }
 }
 
@@ -37,14 +37,14 @@ fn a_result_not_committed_is_adopted_by_the_next_recovery_as_the_identity() {
     for format in formats() {
         let fx = fixture();
         let plugin = Tree::new(fx.folder.path()).test_plugin(format, "own");
-        let probed = fx.prober.probe(plugin.item());
-        let outcome = (*probed.pending).clone();
+        let output = fx.prober.probe(plugin.item());
+        let outcome = (*output.pending).clone();
         let mut database = Database::new();
         database
             .apply(Change::Put(recorded(&outcome).0.clone()))
             .unwrap();
         // The app saved the row and died before it committed.
-        drop(probed);
+        drop(output);
         assert_eq!(fx.extensions(), ["input", "lock", "result", "state"]);
 
         let recovered = recover(&fx.dir, now(), &database, &Policy::default());
@@ -69,7 +69,7 @@ fn a_result_the_parent_holds_cannot_be_adopted_by_a_second_instance() {
     for format in formats() {
         let fx = fixture();
         let plugin = Tree::new(fx.folder.path()).test_plugin(format, "own");
-        let probed = fx.prober.probe(plugin.item());
+        let output = fx.prober.probe(plugin.item());
         let policy = Policy::default();
 
         // The child is gone and its result is on disk, but the parent took the lock before it read.
@@ -78,7 +78,7 @@ fn a_result_the_parent_holds_cannot_be_adopted_by_a_second_instance() {
         assert_eq!(fx.extensions(), ["input", "lock", "result", "state"]);
 
         let mut database = Database::new();
-        commit(&mut database, probed);
+        commit(&mut database, output);
         assert!(fx.extensions().is_empty());
         let recovered = recover(&fx.dir, now(), &database, &policy);
         assert!(recovered.pending.is_empty() && recovered.unreadable.is_empty());
@@ -86,21 +86,21 @@ fn a_result_the_parent_holds_cannot_be_adopted_by_a_second_instance() {
 }
 
 #[test]
-fn a_child_the_os_has_not_given_back_is_a_reaper_and_leaves_its_sentinel() {
+fn a_child_the_os_has_not_given_back_is_a_child_handle_and_leaves_its_sentinel() {
     for format in formats() {
         let mut fx = fixture();
         fx.limited(Duration::from_secs(1), 1);
         // No room at all after the kill: the child counts as not given back, whenever the OS gives it.
-        fx.prober.limits.reap = Duration::ZERO;
+        fx.prober.limits.kill_timeout = Duration::ZERO;
         let plugin = Tree::new(fx.folder.path()).fault(format, "hangs", "hang");
 
-        let probed = fx.prober.probe(plugin.item());
-        assert_eq!(probed.exit, Exit::KilledAtLimit);
-        let reaper = probed.reaper.unwrap();
+        let output = fx.prober.probe(plugin.item());
+        assert_eq!(output.exit, Exit::KilledAtLimit);
+        let child_handle = output.child_handle.unwrap();
         // The child may still write its state: nothing is deleted by a commit.
-        probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
         assert!(fx.extensions().contains(&"input".to_owned()));
-        reaper.wait();
+        child_handle.wait();
         assert!(
             fx.attempts_with("lock")
                 .iter()
@@ -113,10 +113,10 @@ fn a_child_the_os_has_not_given_back_is_a_reaper_and_leaves_its_sentinel() {
 }
 
 #[test]
-fn a_cancelled_probe_whose_child_is_not_given_back_is_a_reaper_too() {
+fn a_cancelled_probe_whose_child_is_not_given_back_is_a_child_handle_too() {
     for format in formats() {
         let mut fx = fixture();
-        fx.prober.limits.reap = Duration::ZERO;
+        fx.prober.limits.kill_timeout = Duration::ZERO;
         let gate = fx.path("never");
         let plugin = Tree::new(fx.folder.path()).fault(
             format,
@@ -124,8 +124,8 @@ fn a_cancelled_probe_whose_child_is_not_given_back_is_a_reaper_too() {
             &format!("wait-for-file({})", gate.display()),
         );
 
-        let mut sweep = fx.prober.sweep(vec![plugin.item()]);
-        let canceller = sweep.canceller();
+        let mut probes = fx.prober.probe_all(vec![plugin.item()]);
+        let cancel_handle = probes.cancel_handle();
         let dir = fx.dir.clone();
         let cancelling = std::thread::spawn(move || {
             until("the child's lock", || {
@@ -133,18 +133,18 @@ fn a_cancelled_probe_whose_child_is_not_given_back_is_a_reaper_too() {
                     .iter()
                     .any(|a| crate::support::lock_is_held(&dir, a.id))
             });
-            canceller.cancel();
+            cancel_handle.cancel();
         });
-        let probed = sweep.next().unwrap();
+        let output = probes.next().unwrap();
         cancelling.join().unwrap();
-        assert_eq!(probed.exit, Exit::Cancelled);
-        assert!(matches!(probed.pending.result, Err(NotRecorded::Cancelled)));
-        let reaper = probed.reaper.unwrap();
+        assert_eq!(output.exit, Exit::Cancelled);
+        assert!(matches!(output.pending.result, Err(NotRecorded::Cancelled)));
+        let child_handle = output.child_handle.unwrap();
         // Nothing is deleted: the child may still be writing.
-        probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
         assert!(fx.extensions().contains(&"cancel".to_owned()));
-        reaper.wait();
-        assert!(sweep.next().is_none());
+        child_handle.wait();
+        assert!(probes.next().is_none());
     }
 }
 
@@ -153,18 +153,18 @@ fn a_row_that_asks_to_be_confirmed_is_the_pendings_own() {
     for format in formats() {
         let fx = fixture();
         let plugin = Tree::new(fx.folder.path()).fault(format, "crasher", "exit(3)");
-        let probed = fx.prober.probe(plugin.item());
-        let (row, retry_alone) = recorded(&probed.pending);
+        let output = fx.prober.probe(plugin.item());
+        let (row, retry_alone) = recorded(&output.pending);
         assert!(retry_alone);
         assert!(matches!(row.status, Status::Suspected(_)));
         // `probe` confirms nothing: there is one attempt, and the sentinel is the app's to commit.
         assert_eq!(fx.attempts_with("input").len(), 1);
-        probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
     }
 }
 
 #[test]
-fn two_sweeps_over_one_directory_and_a_recovery_among_them_settle_every_file() {
+fn two_iterators_over_one_directory_and_a_recovery_among_them_settle_every_file() {
     for format in formats() {
         let mut fx = fixture();
         fx.parallel(2);
@@ -192,31 +192,31 @@ fn two_sweeps_over_one_directory_and_a_recovery_among_them_settle_every_file() {
                     drop(recovered);
                 }
             });
-            let sweeps: Vec<_> = lists
+            let probe_runs: Vec<_> = lists
                 .iter()
                 .map(|list| {
                     let items = list.iter().map(|plugin| plugin.item()).collect::<Vec<_>>();
                     let prober = fx.prober.clone();
                     scope.spawn(|| {
                         let prober = prober;
-                        for probed in prober.sweep(items) {
+                        for output in prober.probe_all(items) {
                             assert!(matches!(
-                                recorded(&probed.pending).0.status,
+                                recorded(&output.pending).0.status,
                                 Status::Listed(_)
                             ));
-                            commit(&mut database.lock().unwrap(), probed);
+                            commit(&mut database.lock().unwrap(), output);
                         }
                     })
                 })
                 .collect();
-            for sweep in sweeps {
-                sweep.join().unwrap();
+            for probes in probe_runs {
+                probes.join().unwrap();
             }
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
             recovering.join().unwrap();
         });
         assert_eq!(database.lock().unwrap().len(), 8);
-        // Whatever the recovery's claims kept a sweep from deleting, a last recovery finishes.
+        // Whatever the recovery's claims kept a `Probes` from deleting, a last recovery finishes.
         let database = database.into_inner().unwrap();
         let recovered = recover(&fx.dir, now(), &database, &Policy::default());
         for pending in recovered.pending {

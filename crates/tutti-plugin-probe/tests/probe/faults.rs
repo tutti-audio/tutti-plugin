@@ -28,10 +28,10 @@ fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, bool, Exit)> {
         .into_iter()
         .map(|format| {
             let plugin = tree.fault(format, "fault", mode);
-            let probed = fx.prober.probe(plugin.item());
-            let (row, retry) = recorded(&probed.pending);
-            let seen = (row.clone(), retry, probed.exit);
-            probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+            let output = fx.prober.probe(plugin.item());
+            let (row, retry) = recorded(&output.pending);
+            let seen = (row.clone(), retry, output.exit);
+            output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
             seen
         })
         .collect()

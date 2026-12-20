@@ -12,7 +12,7 @@ use tutti_plugin_db::{
     AttemptId, Change, Database, FileRecord, FileStamp, Fingerprint, Format, InvalidRecord,
     PluginFile, SearchRoot, Timestamp,
 };
-use tutti_plugin_probe::{Limits, Probed, Prober};
+use tutti_plugin_probe::{Limits, ProbeOutput, Prober};
 use tutti_plugin_scan::{Attempt, Outcome, Reason, Record, ScanJob, SentinelDir};
 
 /// The probe executable cargo built for these tests.
@@ -36,7 +36,7 @@ pub(crate) fn fixture() -> Fixture {
     prober.limits = Limits {
         timeout: HANG_GUARD,
         alone_factor: NonZeroU32::new(1).unwrap(),
-        reap: Duration::from_secs(30),
+        kill_timeout: Duration::from_secs(30),
     };
     Fixture {
         folder,
@@ -382,25 +382,25 @@ pub(crate) fn recorded(outcome: &Outcome) -> (&FileRecord, bool) {
     }
 }
 
-/// Runs the sweep to its end, applying each result to the database and committing it, as an app does.
+/// Runs the `Probes` to its end, applying each result to the database and committing it, as an app does.
 pub(crate) fn settle(prober: &Prober, items: Vec<ScanJob>) -> (Database, Vec<Outcome>) {
     let mut database = Database::new();
-    let seen = settle_into(&mut database, prober.sweep(items));
+    let seen = settle_into(&mut database, prober.probe_all(items));
     (database, seen)
 }
 
 /// Applies and commits what `probes` yields.
 pub(crate) fn settle_into(
     database: &mut Database,
-    probes: impl Iterator<Item = Probed>,
+    probes: impl Iterator<Item = ProbeOutput>,
 ) -> Vec<Outcome> {
-    probes.map(|probed| commit(database, probed)).collect()
+    probes.map(|output| commit(database, output)).collect()
 }
 
 /// Applies one result to the database and commits it.
-pub(crate) fn commit(database: &mut Database, probed: Probed) -> Outcome {
-    let outcome = (*probed.pending).clone();
-    probed
+pub(crate) fn commit(database: &mut Database, output: ProbeOutput) -> Outcome {
+    let outcome = (*output.pending).clone();
+    output
         .pending
         .commit(|outcome| match &outcome.result {
             Ok(record) => database.apply(record.change.clone()).map(|_| ()),

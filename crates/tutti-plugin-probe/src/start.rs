@@ -12,7 +12,7 @@ use tutti_plugin_scan::{Attempt, ScanJob};
 use web_time::Instant;
 
 use crate::Prober;
-use crate::sweep::{Event, Running};
+use crate::probes::{Event, Running};
 
 /// `CREATE_NO_WINDOW`: the child of a GUI app opens no console.
 #[cfg(windows)]
@@ -124,7 +124,7 @@ fn spawn_waiter(
     let name = format!("tp-wait-{}", &id.to_string()[..8]);
     thread::Builder::new().name(name).spawn(move || {
         let status = child.wait();
-        // The sweep may be gone: nobody is left to tell.
+        // The `Probes` may be gone: nobody is left to tell.
         let _ = events.send(Event::Exited(id, status));
     })
 }

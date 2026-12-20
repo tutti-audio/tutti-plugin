@@ -12,7 +12,7 @@ use crate::{
     WireError,
 };
 
-/// What came of one attempt: the value a sweep or a recovery hands to the app.
+/// What came of one attempt: the value a `Probes` or a recovery hands to the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
     /// The file the attempt was at: the row's key.

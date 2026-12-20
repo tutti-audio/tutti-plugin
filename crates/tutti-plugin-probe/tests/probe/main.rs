@@ -15,10 +15,10 @@
 )]
 mod support;
 
+mod child_setup;
 mod iterator;
 mod no_format;
 mod threads;
-mod wire;
 
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod cancel;

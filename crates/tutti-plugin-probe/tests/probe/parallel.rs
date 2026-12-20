@@ -1,4 +1,4 @@
-//! A sweep runs as many probes at once as it is told to, and settles every file.
+//! A `Probes` runs as many probes at once as it is told to, and settles every file.
 
 use std::fs;
 

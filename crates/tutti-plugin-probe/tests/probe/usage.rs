@@ -14,7 +14,7 @@ use std::thread;
 use tutti_plugin_db::{
     AttemptId, Contents, Crash, Database, DiffEntry, FailureKind, FileRecord, Status,
 };
-use tutti_plugin_probe::{Prober, Reaper};
+use tutti_plugin_probe::{ChildHandle, Prober};
 use tutti_plugin_scan::{
     Outcome, Root, ScanJob, find_plugin_files, given_up, now, recover, scan_jobs,
 };
@@ -40,7 +40,7 @@ struct Run {
     /// The files the policy leaves alone for want of attempts.
     left: Vec<PathBuf>,
     /// The files whose probes ended and were saved, in the order they ended.
-    probed: Vec<PathBuf>,
+    output: Vec<PathBuf>,
 }
 
 /// The app's atomic save: a temporary file in the target's directory, synced and persisted over it.
@@ -116,29 +116,29 @@ impl App {
             .collect();
         let picked_paths = picked.iter().map(|item| item.file.path.clone()).collect();
 
-        let sweep = prober.sweep(picked);
+        let probes = prober.probe_all(picked);
         let cache = self.cache.clone();
         let worker = thread::spawn(move || -> Result<(Database, Vec<PathBuf>), BoxError> {
-            let mut lingering: Vec<Reaper> = Vec::new();
-            let mut probed = Vec::new();
-            for result in sweep {
-                probed.push(result.pending.path.clone());
+            let mut lingering: Vec<ChildHandle> = Vec::new();
+            let mut output = Vec::new();
+            for result in probes {
+                output.push(result.pending.path.clone());
                 result
                     .pending
                     .commit(|outcome| fold(&mut db, outcome, &cache))?;
-                lingering.extend(result.reaper);
+                lingering.extend(result.child_handle);
             }
-            lingering.retain_mut(|reaper| !reaper.try_wait());
+            lingering.retain_mut(|child_handle| !child_handle.try_wait());
             assert!(lingering.is_empty(), "the OS gave no child back");
-            Ok((db, probed))
+            Ok((db, output))
         });
-        let (db, probed) = worker.join().expect("the worker does not panic")?;
+        let (db, output) = worker.join().expect("the worker does not panic")?;
         Ok(Run {
             db,
             recovered: adopted,
             picked: picked_paths,
             left,
-            probed,
+            output,
         })
     }
 
@@ -148,11 +148,11 @@ impl App {
         let mut prober = self.prober.clone();
         prober.parallel = std::num::NonZeroUsize::MIN;
         let entries = Database::new().diff(find_plugin_files(&self.roots));
-        let mut sweep = prober.sweep(scan_jobs(&entries, &prober.policy));
-        let first = sweep.next().expect("a file to probe");
+        let mut probes = prober.probe_all(scan_jobs(&entries, &prober.policy));
+        let first = probes.next().expect("a file to probe");
         let died = (first.pending.path.clone(), first.pending.attempt);
         drop(first);
-        drop(sweep);
+        drop(probes);
         died
     }
 }
@@ -311,7 +311,7 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
     // Launch 3: nothing changed, so nothing is picked or probed; the crasher is the one file left alone.
     let again = app.start(&[]).unwrap();
     assert!(again.recovered.is_empty());
-    assert!(again.picked.is_empty() && again.probed.is_empty());
+    assert!(again.picked.is_empty() && again.output.is_empty());
     assert_eq!(sorted(again.left), paths(&named(&files.app, "zz-crasher")));
     assert_eq!(again.db, run.db);
 
@@ -330,7 +330,7 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
     let mut expected = paths(&changed);
     expected.extend(own_paths.clone());
     assert_eq!(sorted(last.picked), sorted(expected.clone()));
-    assert_eq!(sorted(last.probed), sorted(expected));
+    assert_eq!(sorted(last.output), sorted(expected));
     for plugin in &removed {
         assert!(last.db.get(&plugin.file.path).is_none());
     }

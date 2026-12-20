@@ -1,4 +1,4 @@
-//! A sweep that is cancelled or dropped, and a parent that dies, leave evidence that blames nobody.
+//! A `Probes` that is cancelled or dropped, and a parent that dies, leave evidence that blames nobody.
 
 use std::io;
 use std::process::{Command, Stdio};
@@ -24,8 +24,10 @@ fn cancel_from_another_thread_gives_up_on_every_probe_and_blames_nobody() {
             .map(|n| tree.fault(format, &format!("w{n}"), &waiting))
             .collect();
 
-        let sweep = fx.prober.sweep(plugins.iter().map(|plugin| plugin.item()));
-        let canceller = sweep.canceller();
+        let probes = fx
+            .prober
+            .probe_all(plugins.iter().map(|plugin| plugin.item()));
+        let cancel_handle = probes.cancel_handle();
         let cancelling = std::thread::spawn({
             let dir = fx.dir.clone();
             move || {
@@ -37,10 +39,10 @@ fn cancel_from_another_thread_gives_up_on_every_probe_and_blames_nobody() {
                         .count()
                         == 2
                 });
-                canceller.cancel();
+                cancel_handle.cancel();
             }
         });
-        let probes: Vec<_> = sweep.collect();
+        let probes: Vec<_> = probes.collect();
         cancelling.join().unwrap();
 
         assert_eq!(probes.len(), 3);
@@ -51,9 +53,9 @@ fn cancel_from_another_thread_gives_up_on_every_probe_and_blames_nobody() {
             "{exit:?}"
         );
         assert_eq!(exit.iter().filter(|e| **e == Exit::Unknown).count(), 1);
-        for probed in &probes {
-            assert_eq!(probed.pending.result, Err(NotRecorded::Cancelled));
-            assert!(probed.reaper.is_none());
+        for output in &probes {
+            assert_eq!(output.pending.result, Err(NotRecorded::Cancelled));
+            assert!(output.child_handle.is_none());
         }
         // The parent's marker is the evidence. Each result holds its attempt's lock; once they are let go every
         // lock is free, so no child is left holding one.
@@ -76,18 +78,18 @@ fn cancel_from_another_thread_gives_up_on_every_probe_and_blames_nobody() {
 }
 
 #[test]
-fn cancel_after_the_sweep_ended_does_nothing() {
+fn cancel_after_the_iterator_ended_does_nothing() {
     for format in formats() {
         let fx = fixture();
         let plugin = Tree::new(fx.folder.path()).test_plugin(format, "own");
-        let mut sweep = fx.prober.sweep(vec![plugin.item()]);
-        let canceller = sweep.canceller();
-        let probed = sweep.next().unwrap();
-        probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();
-        assert!(sweep.next().is_none());
-        canceller.cancel();
-        canceller.clone().cancel();
-        assert!(sweep.next().is_none());
+        let mut probes = fx.prober.probe_all(vec![plugin.item()]);
+        let cancel_handle = probes.cancel_handle();
+        let output = probes.next().unwrap();
+        output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        assert!(probes.next().is_none());
+        cancel_handle.cancel();
+        cancel_handle.clone().cancel();
+        assert!(probes.next().is_none());
         assert!(fx.extensions().is_empty());
     }
 }
@@ -100,13 +102,15 @@ fn cancel_before_the_first_result_yields_every_file_cancelled() {
         let plugins: Vec<_> = (0..2)
             .map(|n| tree.fault(format, &format!("p{n}"), "ok"))
             .collect();
-        let sweep = fx.prober.sweep(plugins.iter().map(|plugin| plugin.item()));
-        sweep.canceller().cancel();
-        let probes: Vec<_> = sweep.collect();
+        let probes = fx
+            .prober
+            .probe_all(plugins.iter().map(|plugin| plugin.item()));
+        probes.cancel_handle().cancel();
+        let probes: Vec<_> = probes.collect();
         assert_eq!(probes.len(), 2);
-        for probed in &probes {
-            assert_eq!(probed.pending.result, Err(NotRecorded::Cancelled));
-            assert_eq!(probed.exit, Exit::Unknown);
+        for output in &probes {
+            assert_eq!(output.pending.result, Err(NotRecorded::Cancelled));
+            assert_eq!(output.exit, Exit::Unknown);
         }
         // Nothing was started: not a file in the directory.
         assert!(fx.extensions().is_empty());
@@ -114,7 +118,7 @@ fn cancel_before_the_first_result_yields_every_file_cancelled() {
 }
 
 #[test]
-fn dropping_a_sweep_mid_run_writes_the_same_evidence_and_frees_every_lock() {
+fn dropping_the_iterator_mid_run_writes_the_same_evidence_and_frees_every_lock() {
     for format in formats() {
         let mut fx = fixture();
         fx.parallel(2);
@@ -122,15 +126,15 @@ fn dropping_a_sweep_mid_run_writes_the_same_evidence_and_frees_every_lock() {
         let waits = tree.fault(format, "waits", &never(&fx));
         let done = tree.test_plugin(format, "done");
 
-        let mut sweep = fx.prober.sweep(vec![waits.item(), done.item()]);
+        let mut probes = fx.prober.probe_all(vec![waits.item(), done.item()]);
         // The file that behaves ends while the other waits.
-        let first = sweep.next().unwrap();
+        let first = probes.next().unwrap();
         assert_eq!(first.pending.path, done.file.path);
         first.pending.commit(|_| Ok::<(), ()>(())).unwrap();
         let running = attempts(&fx.dir);
         assert_eq!(running.len(), 1);
 
-        drop(sweep);
+        drop(probes);
         // Asserted once `drop` has returned, not by how long it took.
         assert_eq!(fx.attempts_with("cancel"), [running[0].id]);
         assert!(fx.lock_is_free(running[0].id));
@@ -206,12 +210,12 @@ fn a_probe_whose_lock_a_forked_copy_keeps_is_read_without_a_sentinel_to_delete()
             &format!("fork-and-linger({})", release.0.display()),
         );
 
-        let probed = fx.prober.probe(plugin.item());
-        let id = probed.pending.attempt;
-        assert!(probed.pending.result.is_ok());
+        let output = fx.prober.probe(plugin.item());
+        let id = output.pending.attempt;
+        assert!(output.pending.result.is_ok());
         // The child delivered and exited, but its forked copy holds the lock: the parent could not take it, so
         // there is no sentinel for the commit to delete.
-        probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
         assert!(lock_is_held(&fx.dir, id));
         assert_eq!(fx.extensions(), ["input", "lock", "result", "state"]);
 

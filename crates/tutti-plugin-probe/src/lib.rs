@@ -12,7 +12,7 @@
 //!    and commit each [`Pending`](tutti_plugin_scan::Pending) it returns.
 //! 2. **Find and pick**: `find_plugin_files`, [`Database::diff`](tutti_plugin_db::Database::diff) and
 //!    [`scan_jobs`](tutti_plugin_scan::scan_jobs), which gives the [`ScanJob`](tutti_plugin_scan::ScanJob) items to probe.
-//! 3. **Probe**: [`Prober::sweep`] over the items. Each [`Probed`] it yields holds a
+//! 3. **Probe**: [`Prober::probe_all`] over the items. Each [`ProbeOutput`] it yields holds a
 //!    [`Pending`](tutti_plugin_scan::Pending).
 //! 4. **Record**: apply the pending outcome's change to the database, save the database, and only then
 //!    [`commit`](tutti_plugin_scan::Pending::commit) the pending, which deletes the attempt's files. An app that dies
@@ -28,7 +28,7 @@
 //! # The parent
 //!
 //! A [`Prober`] is a value you configure and then run, as `std::process::Command` is: [`probe`](Prober::probe)
-//! blocks until one file's probe ends, and [`sweep`](Prober::sweep) is a [`Sweep`], a blocking iterator over many that
+//! blocks until one file's probe ends, and [`probe_all`](Prober::probe_all) is a [`Probes`], a blocking iterator over many that
 //! yields each result in the order the probes end. Both block, so the app runs them on a thread of its own, never a
 //! UI thread; there is no `poll`, no future and no async runtime here. The whole of an app's side, on a worker that
 //! a "Stop" button can end:
@@ -38,12 +38,12 @@
 //! use std::thread;
 //!
 //! use tutti_plugin_db::{Database, DiffEntry, InvalidRecord};
-//! use tutti_plugin_probe::{Prober, beside_current_exe};
+//! use tutti_plugin_probe::{Prober, default_probe_path};
 //! use tutti_plugin_scan::{SentinelDir, now, recover, scan_jobs};
 //!
 //! # fn run(entries: Vec<DiffEntry>, mut database: Database) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 //! let dir = SentinelDir::open("/var/tmp/my-app/probes")?;
-//! let mut prober = Prober::new(beside_current_exe()?, dir);
+//! let mut prober = Prober::new(default_probe_path()?, dir);
 //! prober.parallel = NonZeroUsize::new(4).unwrap();
 //!
 //! // What the last run left, before anything is compared with the database.
@@ -56,12 +56,12 @@
 //!     })?;
 //! }
 //!
-//! // Inert until the first `next`: the sweep owns what it needs of the prober and borrows nothing.
-//! let sweep = prober.sweep(scan_jobs(&entries, &prober.policy));
-//! let stop = sweep.canceller(); // `Clone + Send + Sync`: the UI calls `stop.cancel()` from its own thread
+//! // Inert until the first `next`: the `Probes` owns what it needs of the prober and borrows nothing.
+//! let probes = prober.probe_all(scan_jobs(&entries, &prober.policy));
+//! let stop = probes.cancel_handle(); // `Clone + Send + Sync`: the UI calls `stop.cancel()` from its own thread
 //! let worker = thread::spawn(move || -> Result<Database, Box<dyn std::error::Error + Send + Sync>> {
-//!     for probed in sweep {
-//!         probed.pending.commit(|outcome| {
+//!     for output in probes {
+//!         output.pending.commit(|outcome| {
 //!             if let Ok(record) = &outcome.result {
 //!                 database.apply(record.change.clone())?;
 //!             }
@@ -78,34 +78,34 @@
 //! # Limits and files probed alone
 //!
 //! A probe is killed at its limit ([`Limits::timeout`], and [`Limits::alone_factor`] times that for a file probed
-//! alone), and a killed child the OS does not give back within [`Limits::reap`] is a [`Reaper`] on the result. A file
+//! alone), and a killed child the OS does not give back within [`Limits::kill_timeout`] is a [`ChildHandle`] on the result. A file
 //! whose `alone` is false runs while others do, up to [`Prober::parallel`]; a file whose `alone` is true starts only
 //! when nothing else runs. A crash seen among other probes is
-//! only a suspect, so the sweep probes the file again alone, after the app has the first sighting, before anything
+//! only a suspect, so the `Probes` probes the file again alone, after the app has the first sighting, before anything
 //! is blamed. The limits are judged inside [`Iterator::next`], while it waits: a probe is killed at its limit
 //! there, and a child that ended while the app was away from the iterator is a result, never a timeout.
 //!
 //! # Threads
 //!
 //! The crate starts one thread per running child, named `tp-wait-<first 8 hex digits of the attempt>`, which blocks on
-//! the child's exit; the [`Sweep`] owns it and joins it when it has the child's result. Nothing else is started and
-//! nothing runs between calls: a sweep that nobody calls does nothing, and a child that has run too long is killed
-//! only inside a call. A [`Sweep`], a [`Probed`], a [`Reaper`] and a [`Prober`] are `Send`; a [`Canceller`] is also
-//! `Clone` and `Sync`. Dropping a sweep, like [`Canceller::cancel`], gives up on every running child (it marks the
-//! attempt cancelled, kills the child and waits at most [`Limits::reap`] for the OS to give it back) and blames no
+//! the child's exit; the [`Probes`] owns it and joins it when it has the child's result. Nothing else is started and
+//! nothing runs between calls: a `Probes` that nobody calls does nothing, and a child that has run too long is killed
+//! only inside a call. A [`Probes`], a [`ProbeOutput`], a [`ChildHandle`] and a [`Prober`] are `Send`; a [`CancelHandle`] is also
+//! `Clone` and `Sync`. Dropping a `Probes`, like [`CancelHandle::cancel`], gives up on every running child (it marks the
+//! attempt cancelled, kills the child and waits at most [`Limits::kill_timeout`] for the OS to give it back) and blames no
 //! plugin. A child the OS does not give back leaves its waiter thread running until the OS lets go of it; the
-//! thread is detached when a [`Reaper`] or a sweep is dropped, and each such child costs one. A plugin's own
+//! thread is detached when a [`ChildHandle`] or a `Probes` is dropped, and each such child costs one. A plugin's own
 //! grandchildren are not killed with it.
 //!
 //! The child is its own process group on Unix, so a Ctrl-C in the app's terminal reaches the app and not the probes.
 //!
 //! # Errors
 //!
-//! Probing returns no `Result`: what goes wrong with a probe is a value of its own, in the [`Probed`] the call yields.
+//! Probing returns no `Result`: what goes wrong with a probe is a value of its own, in the [`ProbeOutput`] the call yields.
 //! A plugin that crashes, hangs or refuses is a row to record. A probe that taught nothing about the plugin
-//! (a child that could not be started, one that never began, a result that could not be read, a cancelled sweep) is an
+//! (a child that could not be started, one that never began, a result that could not be read, a cancelled `Probes`) is an
 //! [`NotRecorded`](tutti_plugin_scan::NotRecorded) outcome with the reason, which blames nobody; committing it deletes
-//! its files and records nothing. The calls that can fail are around the probe: [`beside_current_exe`]
+//! its files and records nothing. The calls that can fail are around the probe: [`default_probe_path`]
 //! (`NotFound` when the executable is not beside the app's), `SentinelDir::open` (a directory that cannot lock files)
 //! and the app's own save, whose error [`commit`](tutti_plugin_scan::Pending::commit) returns and which keeps the
 //! attempt's files for the next recovery. [`Prober::probe`] documents a `# Panics` that cannot happen in practice.
@@ -116,7 +116,7 @@
 //! saved database. What lives on disk here is the sentinel directory, whose files last from an attempt's start to
 //! its [`commit`](tutti_plugin_scan::Pending::commit). They are written in a private frame that names the build that
 //! wrote it, so the child and the app must be the same build: the probe is the package's own binary, and
-//! [`beside_current_exe`] finds the one built with the app. A child of another build, or a sentinel an older build left,
+//! [`default_probe_path`] finds the one built with the app. A child of another build, or a sentinel an older build left,
 //! is refused, never misread: the attempt is not recorded and no plugin is blamed, and the leftover is reported by
 //! `recover` as unreadable. Ship the probe beside the app and rebuild them together.
 //!
@@ -148,15 +148,15 @@
 
 #![forbid(unsafe_code)]
 
+mod child_handle;
 mod limits;
-mod probed;
+mod probe_output;
 mod prober;
-mod reaper;
+mod probes;
 mod start;
-mod sweep;
 
+pub use child_handle::ChildHandle;
 pub use limits::Limits;
-pub use probed::Probed;
-pub use prober::{Prober, beside_current_exe};
-pub use reaper::Reaper;
-pub use sweep::{Canceller, Sweep};
+pub use probe_output::ProbeOutput;
+pub use prober::{Prober, default_probe_path};
+pub use probes::{CancelHandle, Probes};

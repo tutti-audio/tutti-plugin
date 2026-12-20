@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 
 use tutti_plugin_scan::{Policy, ScanJob, SentinelDir};
 
-use crate::{Limits, Probed, Sweep};
+use crate::{Limits, ProbeOutput, Probes};
 
 /// The probe parent: what is needed to run the child, as `std::process::Command` is a value you configure and then
 /// run. Nothing runs until [`probe`](Prober::probe) is called or the first [`next`](Iterator::next) of a
-/// [`Sweep`].
+/// [`Probes`].
 #[derive(Clone, Debug)]
 pub struct Prober {
-    /// The probe executable: [`beside_current_exe`], or any path.
+    /// The probe executable: [`default_probe_path`], or any path.
     pub command: PathBuf,
     /// How long a probe may take.
     pub limits: Limits,
@@ -37,27 +37,29 @@ impl Prober {
     }
 
     /// Probes one file and blocks until the probe ends: the child's exit or its limit, and after a kill at most
-    /// [`Limits::reap`] more.
+    /// [`Limits::kill_timeout`] more.
     ///
-    /// A failure to start is a [`Probed`] too, with
+    /// A failure to start is a [`ProbeOutput`] too, with
     /// [`NotRecorded::NotSpawned`](tutti_plugin_scan::NotRecorded::NotSpawned) as its outcome. The outcome is
-    /// folded against `item.previous` alone: a suspect is not confirmed here, which is what [`sweep`](Prober::sweep)
+    /// folded against `item.previous` alone: a suspect is not confirmed here, which is what [`probe_all`](Prober::probe_all)
     /// does.
     ///
     /// Run it on a thread of its own, never a UI thread.
     ///
     /// # Panics
     ///
-    /// Never in practice: a sweep of one item always yields the item's probe.
-    pub fn probe(&self, item: ScanJob) -> Probed {
-        let mut sweep = Sweep::new(self, vec![item], false);
-        sweep.next().expect("a sweep of one item yields its probe")
+    /// Never in practice: a `Probes` of one item always yields the item's probe.
+    pub fn probe(&self, item: ScanJob) -> ProbeOutput {
+        let mut probes = Probes::new(self, vec![item], false);
+        probes
+            .next()
+            .expect("a probes of one item yields its probe")
     }
 
-    /// A [`Sweep`] over `items`: a blocking iterator of the probes' results in the order they end. It owns the list
+    /// A [`Probes`] over `items`: a blocking iterator of the probes' results in the order they end. It owns the list
     /// and what it needs of `self`, and starts nothing until its first `next`.
-    pub fn sweep(&self, items: impl IntoIterator<Item = ScanJob>) -> Sweep {
-        Sweep::new(self, items.into_iter().collect(), true)
+    pub fn probe_all(&self, items: impl IntoIterator<Item = ScanJob>) -> Probes {
+        Probes::new(self, items.into_iter().collect(), true)
     }
 }
 
@@ -70,7 +72,7 @@ impl Prober {
 ///
 /// The running executable's path is unknown, or there is no file by that name beside it
 /// ([`io::ErrorKind::NotFound`]).
-pub fn beside_current_exe() -> io::Result<PathBuf> {
+pub fn default_probe_path() -> io::Result<PathBuf> {
     beside(&std::env::current_exe()?)
 }
 

@@ -1,4 +1,4 @@
-//! Every value the scanner hands out moves between threads: a sweep's worker hands rows to the app's.
+//! Every value the scanner hands out moves between threads: a `Probes`'s worker hands rows to the app's.
 
 use tutti_plugin_scan::{
     Attempt, DescribeError, Exit, GivenUp, NotRecorded, Outcome, Phase, Policy, ProbeResult,

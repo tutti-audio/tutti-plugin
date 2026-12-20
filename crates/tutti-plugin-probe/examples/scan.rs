@@ -23,7 +23,7 @@ mod scan {
     use std::path::{Path, PathBuf};
 
     use tutti_plugin_db::{Database, DiffEntry, Status};
-    use tutti_plugin_probe::{Prober, beside_current_exe};
+    use tutti_plugin_probe::{Prober, default_probe_path};
     use tutti_plugin_scan::{
         Outcome, ScanJob, SentinelDir, find_plugin_files, given_up, now, recover, role, scan_jobs,
         standard_roots,
@@ -75,7 +75,7 @@ mod scan {
         if let Some(path) = given {
             return Ok(path.into());
         }
-        if let Ok(path) = beside_current_exe() {
+        if let Ok(path) = default_probe_path() {
             return Ok(path);
         }
         let exe = std::env::current_exe()?;
@@ -160,11 +160,11 @@ mod scan {
             && !picked.is_empty()
         {
             // The iterator blocks until each probe ends; an app with a window drives it from a worker thread.
-            for probed in prober.sweep(picked) {
-                if let Err(why) = &probed.pending.result {
-                    println!("{} not recorded: {why}", probed.pending.path.display());
+            for output in prober.probe_all(picked) {
+                if let Err(why) = &output.pending.result {
+                    println!("{} not recorded: {why}", output.pending.path.display());
                 }
-                probed
+                output
                     .pending
                     .commit(|outcome| fold(&mut db, outcome, cache))?;
             }

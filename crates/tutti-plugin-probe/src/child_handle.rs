@@ -4,21 +4,21 @@ use std::thread::JoinHandle;
 
 use shared_child::SharedChild;
 
-/// A killed child the OS has not given back within [`Limits::reap`](crate::Limits::reap): a process stuck in
+/// A killed child the OS has not given back within [`Limits::kill_timeout`](crate::Limits::kill_timeout): a process stuck in
 /// uninterruptible I/O, say, on a network mount that hung.
 ///
-/// The child's waiter thread stays with it. The app may [`try_wait`](Reaper::try_wait) or [`wait`](Reaper::wait)
-/// for the OS to give the child back, or drop the `Reaper`: the waiter thread is then detached and ends by itself
+/// The child's waiter thread stays with it. The app may [`try_wait`](ChildHandle::try_wait) or [`wait`](ChildHandle::wait)
+/// for the OS to give the child back, or drop the `ChildHandle`: the waiter thread is then detached and ends by itself
 /// when the OS releases the child. The child is alive until then, not a zombie, and the detached thread is the cost
-/// of each child given up on; a sweep that meets many such children keeps many such threads.
-pub struct Reaper {
+/// of each child given up on; a `Probes` that meets many such children keeps many such threads.
+pub struct ChildHandle {
     child: Arc<SharedChild>,
     waiter: Option<JoinHandle<()>>,
 }
 
-impl Reaper {
-    pub(crate) fn new(child: Arc<SharedChild>, waiter: JoinHandle<()>) -> Reaper {
-        Reaper {
+impl ChildHandle {
+    pub(crate) fn new(child: Arc<SharedChild>, waiter: JoinHandle<()>) -> ChildHandle {
+        ChildHandle {
             child,
             waiter: Some(waiter),
         }
@@ -50,9 +50,9 @@ impl Reaper {
     }
 }
 
-impl fmt::Debug for Reaper {
+impl fmt::Debug for ChildHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Reaper")
+        f.debug_struct("ChildHandle")
             .field("child", &self.child.id())
             .finish_non_exhaustive()
     }

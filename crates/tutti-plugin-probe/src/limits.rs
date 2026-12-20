@@ -11,9 +11,9 @@ pub struct Limits {
     /// The factor an attempt that runs alone has more room by: a plugin that was too slow among
     /// others gets this much more to show it is not. At least 1, so no attempt alone gets no time. Default 2.
     pub alone_factor: NonZeroU32,
-    /// How long the OS has, after a kill, to give the child back before it is handed over as a [`Reaper`](crate::Reaper).
+    /// How long the OS has, after a kill, to give the child back before it is handed over as a [`ChildHandle`](crate::ChildHandle).
     /// Default 2 s.
-    pub reap: Duration,
+    pub kill_timeout: Duration,
 }
 
 impl Default for Limits {
@@ -21,7 +21,7 @@ impl Default for Limits {
         Limits {
             timeout: Duration::from_secs(15),
             alone_factor: NonZeroU32::new(2).unwrap(),
-            reap: Duration::from_secs(2),
+            kill_timeout: Duration::from_secs(2),
         }
     }
 }
@@ -77,7 +77,7 @@ mod tests {
         let limits = Limits {
             timeout: Duration::from_secs(10),
             alone_factor: NonZeroU32::new(3).unwrap(),
-            reap: Duration::ZERO,
+            kill_timeout: Duration::ZERO,
         };
         assert_eq!(limits.limit_for(false), Duration::from_secs(10));
         assert_eq!(limits.limit_for(true), Duration::from_secs(30));
@@ -88,6 +88,6 @@ mod tests {
         let limits = Limits::default();
         assert_eq!(limits.timeout, Duration::from_secs(15));
         assert_eq!(limits.alone_factor.get(), 2);
-        assert_eq!(limits.reap, Duration::from_secs(2));
+        assert_eq!(limits.kill_timeout, Duration::from_secs(2));
     }
 }

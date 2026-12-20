@@ -41,7 +41,7 @@ Dependencies point strictly down:
    and behind feature `sentinel` the crash sentinel (files and a private `postcard` wire, no process and no
    thread). The format bindings (`tutti-clap`, `tutti-vst3`) come in only behind per-format features, and with
    them `describe`, which loads a plugin's module.
-3. `tutti-plugin-probe`: describes plugins out of process with time limits: the child binary, `Prober`, `Sweep`.
+3. `tutti-plugin-probe`: describes plugins out of process with time limits: the child binary, `Prober`, `Probes`.
    Depends on db and scan (with its `sentinel` feature), and on `shared_child` to wait for a child and kill it from
    two threads. It follows the I/O-crate rule: a call blocks only on a child's exit, up to the limit the caller sets;
    it owns and names the thread that waits for each child, and joins it on drop. It has no future and no poll form.
