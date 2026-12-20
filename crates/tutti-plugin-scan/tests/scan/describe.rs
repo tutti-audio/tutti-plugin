@@ -36,7 +36,7 @@ mod clap {
         PluginId::Clap(ClapId::new(text.to_owned()).unwrap())
     }
 
-    /// The two descriptors of the test plugin that are always valid, as its documentation lists them.
+    /// The descriptors of the test plugin, as its documentation lists them.
     fn valid() -> Vec<PluginRecord> {
         vec![
             PluginRecord {
@@ -56,6 +56,15 @@ mod clap {
                 url: Some("https://example.invalid/effect".into()),
                 description: None,
                 tags: vec!["audio-effect".into(), "stereo".into()],
+            },
+            PluginRecord {
+                id: id("tutti.test.third"),
+                name: "Test Third".into(),
+                vendor: None,
+                version: None,
+                url: None,
+                description: None,
+                tags: Vec::new(),
             },
         ]
     }
@@ -78,20 +87,21 @@ mod clap {
         // CLAP has no factory flags.
         assert_eq!(contents(&held).plugins, valid());
         assert_eq!(contents(&held).factory_flags, 0);
+        assert!(contents(&held).notes.is_empty());
         held.unload(main_thread());
     }
 
     #[test]
     fn a_descriptor_that_cannot_be_read_is_skipped_and_the_others_are_listed() {
         let tmp = tempfile::tempdir().unwrap();
-        // The test plugin lists a third descriptor, whose name is not text, when its path names `bad-name`.
+        // The test plugin's third descriptor has a name that is not text when its path names `bad-name`.
         let path = plugins::clap(&tmp.path().join("bad-name.clap"));
         let file = plugin_file_at(&path, Format::Clap).unwrap();
 
         let held = described(&file);
 
         let contents = contents(&held);
-        assert_eq!(contents.plugins, valid());
+        assert_eq!(contents.plugins, valid()[..2]);
         let [
             Note::Skipped {
                 index,
@@ -305,12 +315,8 @@ mod vst3 {
         ));
     }
 
-    // Written for the binding revision that opens a bundle by the path it is given and that makes a class of the
-    // test plugin invalid when its path names `bad-class`; the pinned revision does neither, so both tests are
-    // switched on with the pin (replace `any()` by `all()`).
-
     /// `Foo.vst3 -> store/Foo-1.2.vst3`, whose module is named `Foo`: the layout of a versioned bundle.
-    #[cfg(all(unix, any()))]
+    #[cfg(unix)]
     #[test]
     fn a_link_to_a_versioned_bundle_is_described_through_the_link() {
         let tmp = tempfile::tempdir().unwrap();
@@ -331,7 +337,6 @@ mod vst3 {
         held.unload(main_thread());
     }
 
-    #[cfg(any())]
     #[test]
     fn a_class_that_cannot_be_read_is_skipped_and_the_others_are_listed() {
         let tmp = tempfile::tempdir().unwrap();

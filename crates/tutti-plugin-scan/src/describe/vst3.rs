@@ -30,11 +30,8 @@ fn read(module: &Module, main: MainThreadMarker) -> Finding {
         Ok(classes) => classes,
         Err(error) => return finding(&error),
     };
-    let total = classes.len();
     let mut entries = Entries::default();
-    let mut read = 0;
     for (index, class) in classes.enumerate() {
-        read = index + 1;
         let class = match class {
             Ok(class) => class,
             Err(error) => {
@@ -54,15 +51,6 @@ fn read(module: &Module, main: MainThreadMarker) -> Finding {
                 format!("the class id {} is not a class id", class.id),
             ),
         }
-    }
-    // The binding stops reading a factory's classes at the first one it cannot read: the classes after it were
-    // never read, and are recorded as left out.
-    for index in read..total {
-        entries.skip(
-            index,
-            FailureKind::Malformed(MalformedKind::Descriptor),
-            "an earlier class of the factory could not be read".to_owned(),
-        );
     }
     entries.finish(info.flags.bits())
 }
