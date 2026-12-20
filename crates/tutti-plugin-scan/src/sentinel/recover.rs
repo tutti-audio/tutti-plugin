@@ -103,6 +103,34 @@ impl Error for UnreadableKind {
 ///   an attempt that is only starting. A file whose name is not an attempt's is never touched.
 ///
 /// It does file-system work: run it on a thread of the app's own. `db` is what the app has applied so far.
+///
+/// ```
+/// use tutti_plugin_db::Database;
+/// use tutti_plugin_scan::{Policy, SentinelDir, now, recover};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let folder = tempfile::tempdir()?;
+/// # let app_state = folder.path();
+/// let dir = SentinelDir::open(app_state.join("sentinel"))?;
+/// let mut db = Database::new();
+/// let recovered = recover(&dir, now(), &db, &Policy::default());
+/// for pending in recovered.pending {
+///     // Apply the row, save the database, and only then commit.
+///     pending.commit(|outcome| {
+///         if let Ok(record) = &outcome.result {
+///             db.apply(record.change.clone())?;
+///         }
+///         Ok::<(), tutti_plugin_db::InvalidRecord>(())
+///     })?;
+/// }
+/// for unreadable in &recovered.unreadable {
+///     eprintln!("{unreadable}");
+/// }
+/// // A directory no run has used has nothing to recover.
+/// assert!(db.is_empty());
+/// # Ok(())
+/// # }
+/// ```
 pub fn recover(dir: &SentinelDir, now: Timestamp, db: &Database, policy: &Policy) -> Recovered {
     let mut unreadable = Vec::new();
     let locked = match tidy(dir, now) {

@@ -105,6 +105,16 @@ pub(crate) fn io_kind(kind: io::ErrorKind) -> IoKind {
 ///
 /// [`PluginFileError`]: the path is missing or unreadable, a link without a target, not text, a bundle without a
 /// module for this OS, or of a format this build has no binding for.
+///
+/// ```no_run
+/// use tutti_plugin_db::Format;
+/// use tutti_plugin_scan::plugin_file_at;
+///
+/// // The app saved this path when it last listed the plugin; the file's stamp is read now.
+/// let file = plugin_file_at("/usr/lib/clap/example.clap", Format::Clap)?;
+/// println!("{} loads from {}", file.path.display(), file.load_path.display());
+/// # Ok::<(), tutti_plugin_scan::PluginFileError>(())
+/// ```
 pub fn plugin_file_at(
     path: impl AsRef<Path>,
     format: Format,

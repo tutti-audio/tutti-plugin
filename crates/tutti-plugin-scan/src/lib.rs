@@ -10,25 +10,45 @@
 //!   and only attempts that ran alone confirm it.
 //! - [`role`] reads what a plugin is for from its tags.
 //!
-//! The crate spawns no process and starts no thread, and waits on nothing but a file the OS holds for a moment (on
-//! Windows a refused create or rename is tried again for at most 400 ms) and the file system itself; running the
-//! probes is a later crate's. The format bindings come in behind per-format features, and with them the file
-//! system's half: `Root` and the roots of each format, `find_plugin_files` (the one walk) and
-//! `plugin_file_at` (one known path), which read the fingerprints [`Database::diff`](tutti_plugin_db::Database::diff)
-//! compares. Both block as long as the OS takes, so an app runs them on a thread of its own. `describe` loads one
-//! file's module and copies what it lists (`Held`), which runs plugin code: a probe's child process calls it.
+//! Beside them is the file system's half, behind the format features (`Root`, `find_plugin_files`,
+//! `plugin_file_at`, `describe`), and behind `sentinel` the crash sentinel (`SentinelDir`, `recover`, `Pending`).
+//! The crate runs nothing: running the probes is `tutti-plugin-probe`'s.
 //!
-//! The sentinel's frames name the build that wrote them; in a workspace checkout that build id hashes the
-//! database's sources, from a registry its version only.
+//! # The flow
+//!
+//! An app scans in five steps, and data goes one way through them. The next crate down, `tutti-plugin-db`, holds the
+//! records; the next one up, `tutti-plugin-probe`, runs step 4 and has the whole flow as one example.
+//!
+//! 1. **Recover** what the last run left: `recover` reads the sentinel directory and returns a `Pending` for each
+//!    attempt whose process is gone (a crash in plugin code, a result the app did not save). Apply each
+//!    [`Outcome`] and `commit` it. Do this before anything else, so the database holds every
+//!    result before the next step compares against it.
+//! 2. **Find** the plugin files: `find_plugin_files` over `Root`s (`standard_roots_from_process` gives the folders
+//!    the formats name, and an app's own root ranks before them). Everything the walk could not use is in
+//!    [`Found::skipped`](tutti_plugin_db::Found::skipped), never dropped silently.
+//! 3. **Pick**: [`Database::diff`](tutti_plugin_db::Database::diff) the found files against the rows, apply what needs
+//!    no process ([`Entry::change`](tutti_plugin_db::Entry::change): files that moved or were removed), and
+//!    [`to_scan`] what is left. [`ToScan::forced`] is the user's "rescan this plugin".
+//! 4. **Probe** each pick in a child process (`tutti-plugin-probe`), which describes the file with `describe` and
+//!    leaves the evidence of what happened. [`ProbeResult::outcome`] decides what it means.
+//! 5. **Record** each [`Outcome`]: [`Database::apply`](tutti_plugin_db::Database::apply) its [`Record::change`], save
+//!    the database, and only then `commit` the `Pending`, which deletes the sentinel. A crash
+//!    between the save and the commit is harmless: the next `recover` folds the attempt again and the row does not
+//!    change ([`FileRecord::contains_attempt`](tutti_plugin_db::FileRecord::contains_attempt)).
+//!
+//! The pure half, picking and judging, as a test of it runs:
 //!
 //! ```
 //! use std::collections::BTreeMap;
 //! use std::path::PathBuf;
 //! use std::time::Duration;
 //! use tutti_plugin_db::{
-//!     AttemptId, Change, FileStamp, Fingerprint, Format, FoundAt, Lane, PluginFile, Status, Timestamp,
+//!     AttemptId, Change, Database, FileStamp, Fingerprint, Format, Found, FoundAt, Lane, PluginFile, Status,
+//!     Timestamp,
 //! };
-//! use tutti_plugin_scan::{Attempt, Delivery, Ended, ExitStatus, Phase, Policy, ProbeResult, Record, Unrecorded};
+//! use tutti_plugin_scan::{
+//!     Attempt, Delivery, Ended, ExitStatus, Phase, Policy, ProbeResult, Record, Unrecorded, Why, to_scan,
+//! };
 //!
 //! let path = PathBuf::from(if cfg!(windows) { r"C:\clap\a.clap" } else { "/clap/a.clap" });
 //! let file = PluginFile {
@@ -42,6 +62,13 @@
 //!     },
 //!     path,
 //! };
+//! let policy = Policy::default();
+//!
+//! // A file no row has is new: it is probed, among others.
+//! let entries = Database::new().diff(Found { files: vec![file.clone()], ..Found::default() });
+//! let picked: Vec<_> = to_scan(&entries, &policy).collect();
+//! assert_eq!((picked[0].why, picked[0].lane), (Why::New, Lane::Shared));
+//!
 //! let attempt = Attempt {
 //!     id: AttemptId::from([7; 16]),
 //!     file,
@@ -49,7 +76,6 @@
 //!     lane: Lane::Shared,
 //!     limit: Duration::from_secs(15),
 //! };
-//! let policy = Policy::default();
 //!
 //! // A crash inside plugin code, seen once among other probes: a suspect, to be probed again alone.
 //! let crashed = ProbeResult {
@@ -68,13 +94,56 @@
 //! assert!(matches!(no_phase.outcome(None, &policy).result, Err(Unrecorded::NeverStarted(_))));
 //! ```
 //!
+//! # Threads
+//!
+//! The crate starts no thread and spawns no process. Its values (`Policy`, `Attempt`, `Outcome`, `Pending`, the
+//! sentinel's handles) are `Send` and `Sync` where they can be, and `SentinelDir` is `Clone`. Three kinds of call wait,
+//! and an app runs each on a thread of its own, never a UI thread:
+//!
+//! - the file system's: `find_plugin_files`, `plugin_file_at` and `recover` block as long as the OS takes (a dead
+//!   network mount blocks them, and std has no timeout for that);
+//! - `describe` loads a plugin's module and runs its code, which may block or crash: only a probe's child process calls
+//!   it, and a VST 3 module is opened on the main thread, which the `MainThreadMarker` it takes proves;
+//! - on Windows a create or a rename of a sentinel file that an antivirus scanner or an indexer refuses for a moment is
+//!   tried again for at most 400 ms.
+//!
+//! The decisions ([`to_scan`], [`ProbeResult::outcome`], [`role`]) never wait. A child process that describes a file
+//! hands its phase to a second thread of its own by cloning a `PhaseWriter`.
+//!
+//! # Errors
+//!
+//! Nothing a plugin does is an error of this crate: a crash, a hang, a refusal and a malformed plugin are a [`Finding`]
+//! or an [`Outcome`], and an attempt that taught nothing is [`Unrecorded`] with the reason, which blames nobody. What
+//! the file system or the OS refuses is an error value of its own, and each implements [`std::error::Error`] and keeps
+//! its cause: `OpenError` (a directory that cannot lock files, which a crash record cannot be kept on), `PluginFileError`
+//! (one file that is not a plugin file), [`WireError`] (a frame that does not decode), `Unreadable`
+//! (a sentinel `recover` could not read, kept and reported). A search is not an error: what it could not use is in
+//! [`Found::skipped`](tutti_plugin_db::Found::skipped). Functions that can fail say so under `# Errors`, and none panics on
+//! a value an app builds.
+//!
+//! # Persistence and compatibility
+//!
+//! This crate saves no database: that is the app's, over `tutti-plugin-db`'s `serde` feature, and `tutti-plugin-db`
+//! states the compatibility rule of that file. What this crate writes are the sentinel's files, in a private
+//! `postcard` frame. A frame names the build that wrote it (a hash of this crate's and the database's sources, or their
+//! versions where the sources are not at hand), and a reader of another build refuses it ([`WireError::BuildMismatch`])
+//! and never misreads it, because the payload is not self-describing. So these files are not an interchange format: they
+//! live from an attempt's start to its commit, and are read by the build that wrote them. A sentinel an older build left
+//! is reported by `recover` as unreadable and blames nobody; the app deletes it with
+//! `SentinelDir::remove_unreadable`. A probe executable of another build than the app, which the app finds in its
+//! folder, is refused the same way: it never starts ([`Unrecorded::NeverStarted`]) or its result is unreadable ([`Unrecorded::BadResult`]), and nobody is blamed.
+//!
+//! [`Attempt`] and [`Finding`] derive `Serialize` and `Deserialize` behind `serde`, for tests and for an app that
+//! logs them; their shape follows semver and is not what the frames hold.
+//!
 //! # Features
 //!
 //! `clap` and `vst3` (off by default): the format's bindings (`tutti-clap`, `tutti-vst3`), its standard folders
 //! (`clap_roots`, `vst3_roots`, `standard_roots_from_process`), and finding its plugin files. Each gates everything
 //! about its format (including `describe`) and nothing about the other; without either, the crate is the pure half.
 //!
-//! `serde` (off by default): `Serialize` and `Deserialize` for [`Attempt`] and [`Finding`].
+//! `serde` (off by default): `Serialize` and `Deserialize` for [`Attempt`] and [`Finding`], and the records of
+//! `tutti-plugin-db` they hold.
 //!
 //! `sentinel` (off by default; implies `serde`): the crash sentinel, a record on disk of what an attempt was doing,
 //! which a crash of the process that ran plugin code, or of the app that waited for it, leaves for the next start
