@@ -1,0 +1,140 @@
+use std::error::Error;
+use std::fmt;
+use std::time::Duration;
+
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+use tutti_plugin_db::{AttemptId, Contents, FailureKind, Lane, PluginFile, Timestamp};
+
+/// What is read before one attempt at a file starts: the attempt's id and the file as it looked then.
+///
+/// The fingerprint a row ends up with is this one, never one read after the attempt (a file replaced while a
+/// plugin loaded must not take the old listing's place).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Attempt {
+    /// The attempt.
+    pub id: AttemptId,
+    /// The file, as read before the attempt.
+    pub file: PluginFile,
+    /// When the attempt started.
+    pub started: Timestamp,
+    /// The condition it runs under.
+    pub lane: Lane,
+    /// How long it may take.
+    pub limit: Duration,
+}
+
+/// What was seen of one attempt: the attempt and plain values read from files and from the OS.
+///
+/// [`outcome`](ProbeResult::outcome) turns it into a row. Nothing here is a decision: a test builds one with a
+/// literal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProbeResult {
+    /// The attempt.
+    pub attempt: Attempt,
+    /// What the child delivered.
+    pub delivery: Delivery,
+    /// The last phase the child recorded, or `None` when it recorded none.
+    pub phase: Option<Phase>,
+    /// How the process ended.
+    pub ended: Ended,
+}
+
+/// What the child's result file held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// No result file.
+    Missing,
+    /// A complete result.
+    Ok(Finding),
+    /// A result that does not decode.
+    Corrupt(WireError),
+}
+
+/// What the child found: the plugin file described, or the way it failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum Finding {
+    /// The file's contents.
+    Described(Contents),
+    /// The file did not describe itself.
+    Failed {
+        /// How it failed.
+        kind: FailureKind,
+        /// The cause's text, cut at 1 KiB.
+        message: Option<String>,
+    },
+}
+
+/// How far a child got, as it recorded itself. Later phases outrank earlier ones: a phase never goes back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum Phase {
+    /// Plugin code is about to run or running.
+    Loading,
+    /// The result is written and the module is unloading.
+    Unloading,
+    /// The child saw its parent vanish.
+    Abandoned,
+    /// The child's own backstop ran out.
+    Expired,
+}
+
+impl fmt::Display for Phase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Phase::Loading => "loading",
+            Phase::Unloading => "unloading",
+            Phase::Abandoned => "abandoned",
+            Phase::Expired => "expired",
+        })
+    }
+}
+
+/// How the process of an attempt ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Ended {
+    /// It exited by itself.
+    Exited(ExitStatus),
+    /// The parent killed it at its time limit.
+    KilledAtLimit,
+    /// The parent gave up on it and ended it.
+    Cancelled,
+    /// Nobody watched it, or no process ran.
+    Unknown,
+}
+
+/// How a process exited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitStatus {
+    /// With this status code.
+    Code(i32),
+    /// By this signal.
+    Signal(i32),
+}
+
+/// A result frame that cannot be read: our own infrastructure's failure, never the plugin's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WireError {
+    /// Written by another build: a stale probe executable, or a sentinel left by an earlier build.
+    BuildMismatch,
+    /// Not a frame, or a payload that does not decode.
+    Corrupt,
+    /// A frame that ends before it should.
+    Truncated,
+}
+
+impl fmt::Display for WireError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            WireError::BuildMismatch => "written by another build",
+            WireError::Corrupt => "not a readable frame",
+            WireError::Truncated => "a frame that ends too early",
+        })
+    }
+}
+
+impl Error for WireError {}

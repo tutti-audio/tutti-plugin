@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/tutti-plugin-db"]
+members = ["crates/tutti-plugin-db", "crates/tutti-plugin-scan"]
 
 [workspace.package]
 version = "0.1.0"
