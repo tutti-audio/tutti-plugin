@@ -263,3 +263,47 @@ fn a_failed_row_past_any_budget_is_still_just_an_unchanged_entry() {
         ["unchanged"]
     );
 }
+
+/// `~/.vst3 -> /data/vst3`: the row's canonical path is under `data`, the route the search walked under `home`.
+fn symlinked(name: &str) -> FileRecord {
+    let mut file = vst3(&format!("data/vst3/{name}"));
+    file.load_path = abs(&format!("home/u/.vst3/{name}"));
+    file.found.root = abs("home/u/.vst3");
+    listed(file, &[vst3_id(1)])
+}
+
+#[test]
+fn a_row_under_a_symlinked_root_is_kept_when_the_walked_route_was_skipped() {
+    let db = db_of(vec![symlinked("Vendor/x.vst3"), symlinked("Other/y.vst3")]);
+    for kind in [
+        SkippedKind::Unreadable(IoKind::PermissionDenied),
+        SkippedKind::TooDeep,
+    ] {
+        let mut found = search(Vec::new(), &["home/u/.vst3"]);
+        // The search met the directory by the walked route, not the canonical one.
+        found.skipped.push(Skipped {
+            path: abs("home/u/.vst3/Vendor"),
+            kind,
+        });
+        let entries = db.diff(found);
+        assert_eq!(kinds(&entries), ["removed", "under-skipped"], "{kind:?}");
+        assert_eq!(entries[1].path(), abs("data/vst3/Vendor/x.vst3"));
+        assert_eq!(entries[1].change(), None);
+    }
+    // Without the skipped entry the same rows are gone.
+    assert_eq!(
+        kinds(&db.diff(search(Vec::new(), &["home/u/.vst3"]))),
+        ["removed", "removed"]
+    );
+}
+
+#[test]
+fn a_skipped_canonical_path_still_protects_a_row_by_its_canonical_path() {
+    let db = db_of(vec![symlinked("Vendor/x.vst3")]);
+    let mut found = search(Vec::new(), &["home/u/.vst3"]);
+    found.skipped.push(Skipped {
+        path: abs("data/vst3/Vendor"),
+        kind: SkippedKind::TooDeep,
+    });
+    assert_eq!(kinds(&db.diff(found)), ["under-skipped"]);
+}

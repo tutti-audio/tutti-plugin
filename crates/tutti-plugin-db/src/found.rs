@@ -1,9 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-#[cfg(feature = "serde")]
-use serde::{Deserialize, Serialize};
-
 use crate::{Change, Database, FileRecord, IoKind, PluginFile};
 
 /// One search: the files it found, the paths it could not read, the roots it searched.
@@ -11,21 +8,22 @@ use crate::{Change, Database, FileRecord, IoKind, PluginFile};
 /// Plain data: a test builds one from values and needs no file system. The search itself is a scanner's;
 /// [`Database::diff`] compares its result with the rows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Found {
     /// Every plugin file the search found, each path once.
     pub files: Vec<PluginFile>,
     /// What the search could not use, never silently dropped.
     pub skipped: Vec<Skipped>,
-    /// The roots the search walked: the `root` of a [`FoundAt`](crate::FoundAt) it would have produced.
+    /// The roots the search walked, as the `root` of a [`FoundAt`](crate::FoundAt) it would have produced. Both sides
+    /// are walk-side paths, compared by equality.
     pub searched: Vec<PathBuf>,
 }
 
 /// A path a search did not turn into a plugin file, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Skipped {
-    /// The path, as the search met it.
+    /// The path as the search met it: the walked route, not a canonical path. Below a symlinked root it differs from
+    /// the canonical path of the files under it; [`Database::diff`] compares it with a row's `load_path` as well as
+    /// its `path`.
     pub path: PathBuf,
     /// Why it was skipped.
     pub kind: SkippedKind,
@@ -33,7 +31,6 @@ pub struct Skipped {
 
 /// Why a search skipped a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum SkippedKind {
     /// A root that does not exist (an unmounted share, say).
@@ -66,7 +63,6 @@ impl SkippedKind {
 /// An entry owns its files and rows, so it borrows nothing from the database and an app may apply changes while
 /// it walks the entries.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum Entry {
     /// No row has this path.
@@ -138,8 +134,8 @@ impl Database {
     /// A pure function of the database and `found`: it reads no file and applies no policy. `found` is taken by
     /// value so its files move into the entries; read what else you need from it first. A path found twice keeps the
     /// later file. A row that was not found is [`Removed`](Entry::Removed) only when its root was searched and no
-    /// skipped path is a prefix of its path (compared as paths are, so a scanner records canonical paths on both
-    /// sides); a root nobody searched, or a directory the search could not read, never purges failure history.
+    /// skipped path is a path-prefix of its `path` or of its `load_path` (a skipped path is the walked route, not a
+    /// canonical path, so it is also compared with the route the search walked to the file); a root nobody searched, or a directory the search could not read, never purges failure history.
     pub fn diff(&self, found: Found) -> Vec<Entry> {
         let Found {
             files,
@@ -176,10 +172,13 @@ fn compare(file: PluginFile, row: FileRecord) -> Entry {
 fn missing(row: FileRecord, searched: &[PathBuf], skipped: &[Skipped]) -> Entry {
     if !searched.contains(&row.file.found.root) {
         Entry::Unsearched(row)
-    } else if skipped
-        .iter()
-        .any(|s| s.kind.hides_what_is_below() && row.file.path.starts_with(&s.path))
-    {
+    } else if skipped.iter().any(|s| {
+        // The row's canonical path and the route the search walked to the skipped entry differ below a
+        // symlinked root, so the row is compared by its canonical path and by its `load_path`, the route the
+        // search walked to the file.
+        s.kind.hides_what_is_below()
+            && (row.file.load_path.starts_with(&s.path) || row.file.path.starts_with(&s.path))
+    }) {
         Entry::UnderSkipped(row)
     } else {
         Entry::Removed(row)
