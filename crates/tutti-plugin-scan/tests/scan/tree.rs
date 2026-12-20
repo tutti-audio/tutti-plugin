@@ -1,0 +1,111 @@
+//! Plugin files of a temporary tree: fake modules, since a search and a fingerprint load nothing.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use tutti_plugin_db::{Format, Found};
+use tutti_plugin_scan::Root;
+
+/// Writes `bytes` to `path`, making the folders above it.
+pub(crate) fn write(path: &Path, bytes: &[u8]) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+/// A root over `path` for the formats this build has: `Root { path, ..Root::default() }`.
+pub(crate) fn root(path: &Path) -> Root {
+    Root {
+        path: path.to_path_buf(),
+        ..Root::default()
+    }
+}
+
+/// `path` as the search makes it: absolute, with no link resolved.
+pub(crate) fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap()
+}
+
+/// The file the OS loader opens in a VST 3 bundle on this OS, whose module is named `stem`.
+pub(crate) fn vst3_module(bundle: &Path, stem: &str) -> PathBuf {
+    let arch = std::env::consts::ARCH;
+    let contents = bundle.join("Contents");
+    if cfg!(target_os = "macos") {
+        contents.join("MacOS").join(stem)
+    } else if cfg!(windows) {
+        let folder = if arch == "aarch64" { "arm64" } else { arch };
+        contents
+            .join(format!("{folder}-win"))
+            .join(format!("{stem}.vst3"))
+    } else {
+        contents
+            .join(format!("{arch}-linux"))
+            .join(format!("{stem}.so"))
+    }
+}
+
+/// A VST 3 bundle at `bundle` with a module for this OS, named after the bundle. Returns the module's path.
+pub(crate) fn make_vst3(bundle: &Path) -> PathBuf {
+    make_vst3_named(bundle, bundle.file_stem().unwrap().to_str().unwrap())
+}
+
+/// A VST 3 bundle at `bundle` whose module is named `stem`.
+pub(crate) fn make_vst3_named(bundle: &Path, stem: &str) -> PathBuf {
+    let module = vst3_module(bundle, stem);
+    write(&module, b"module");
+    module
+}
+
+/// A CLAP plugin at `path`: a file, or on macOS a bundle named after `path`'s stem. Returns the module's path.
+pub(crate) fn make_clap(path: &Path) -> PathBuf {
+    let module = if cfg!(target_os = "macos") {
+        path.join("Contents")
+            .join("MacOS")
+            .join(path.file_stem().unwrap())
+    } else {
+        path.to_path_buf()
+    };
+    write(&module, b"module");
+    module
+}
+
+/// Sets the modification time of the file at `path` to `secs` after the epoch.
+pub(crate) fn set_mtime(path: &Path, secs: u64) {
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+        .unwrap();
+}
+
+/// The `load_path`s of what a search found, relative to `base`, in the order found.
+pub(crate) fn found_at(found: &Found, base: &Path) -> Vec<PathBuf> {
+    found
+        .files
+        .iter()
+        .map(|file| file.load_path.strip_prefix(base).unwrap().to_path_buf())
+        .collect()
+}
+
+/// The format of the one file a search found.
+pub(crate) fn only_format(found: &Found) -> Format {
+    assert_eq!(found.files.len(), 1, "{found:?}");
+    found.files[0].format
+}
+
+/// The extension of the first format this build has a binding for.
+pub(crate) const EXT: &str = if cfg!(feature = "clap") {
+    "clap"
+} else {
+    "vst3"
+};
+
+/// A plugin of the format `path`'s extension names. Returns its module's path.
+pub(crate) fn make_plugin(path: &Path) -> PathBuf {
+    if path.extension().unwrap() == "clap" {
+        make_clap(path)
+    } else {
+        make_vst3(path)
+    }
+}

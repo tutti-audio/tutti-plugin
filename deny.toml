@@ -12,7 +12,13 @@ unmaintained = "workspace"
 [licenses]
 # The crates are MIT OR Apache-2.0; their dependencies' licences are permissive ones that
 # combine with them.
-allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    # libloading, which the format bindings open a plugin's library with.
+    "ISC",
+    "Unicode-3.0",
+]
 confidence-threshold = 0.9
 
 [bans]
@@ -25,3 +31,13 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The format bindings and the crates under them come from the tutti-audio organisation's repositories, pinned by
+# revision in Cargo.toml, until they are on crates.io.
+allow-git = [
+    "https://github.com/tutti-audio/tutti-buffers",
+    "https://github.com/tutti-audio/tutti-midi-spec",
+    "https://github.com/tutti-audio/tutti-plugin-formats",
+    "https://github.com/tutti-audio/tutti-rt",
+    "https://github.com/tutti-audio/tutti-units",
+    "https://github.com/tutti-audio/tutti-vst3-sys",
+]

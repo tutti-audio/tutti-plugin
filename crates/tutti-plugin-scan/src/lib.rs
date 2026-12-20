@@ -11,9 +11,14 @@
 //! - [`role`] reads what a plugin is for from its tags.
 //!
 //! The crate spawns no process and starts no thread, and waits on nothing but a file the OS holds for a moment (on
-//! Windows a refused create or rename is tried again for at most 400 ms); running the probes is a later crate's, and
-//! the format bindings come in behind per-format features. The sentinel's frames name the build that wrote them; in a
-//! workspace checkout that build id hashes the database's sources, from a registry its version only.
+//! Windows a refused create or rename is tried again for at most 400 ms) and the file system itself; running the
+//! probes is a later crate's. The format bindings come in behind per-format features, and with them the file
+//! system's half: `Root` and the roots of each format, `find_plugin_files` (the one walk) and
+//! `plugin_file_at` (one known path), which read the fingerprints [`Database::diff`](tutti_plugin_db::Database::diff)
+//! compares. Both block as long as the OS takes, so an app runs them on a thread of its own.
+//!
+//! The sentinel's frames name the build that wrote them; in a workspace checkout that build id hashes the
+//! database's sources, from a registry its version only.
 //!
 //! ```
 //! use std::collections::BTreeMap;
@@ -64,6 +69,10 @@
 //!
 //! # Features
 //!
+//! `clap` and `vst3` (off by default): the format's bindings (`tutti-clap`, `tutti-vst3`), its standard folders
+//! (`clap_roots`, `vst3_roots`, `standard_roots_from_process`), and finding its plugin files. Each gates everything
+//! about its format and nothing about the other; without either, the crate is the pure half.
+//!
 //! `serde` (off by default): `Serialize` and `Deserialize` for [`Attempt`] and [`Finding`].
 //!
 //! `sentinel` (off by default; implies `serde`): the crash sentinel, a record on disk of what an attempt was doing,
@@ -73,21 +82,39 @@
 #![forbid(unsafe_code)]
 
 mod clock;
+#[cfg(any(feature = "clap", feature = "vst3"))]
+mod file;
+#[cfg(any(feature = "clap", feature = "vst3"))]
+mod find;
 mod outcome;
 mod policy;
 mod probe;
 mod role;
+#[cfg(any(feature = "clap", feature = "vst3"))]
+mod roots;
 #[cfg(feature = "sentinel")]
 mod sentinel;
+#[cfg(any(feature = "clap", feature = "vst3"))]
+mod stamp;
 mod to_scan;
 #[cfg(feature = "sentinel")]
 mod wire;
 
 pub use clock::now;
+#[cfg(any(feature = "clap", feature = "vst3"))]
+pub use file::{PluginFileError, plugin_file_at};
+#[cfg(any(feature = "clap", feature = "vst3"))]
+pub use find::find_plugin_files;
 pub use outcome::{Outcome, Record, Unrecorded};
 pub use policy::{Policy, Retries, SCANNER};
 pub use probe::{Attempt, Delivery, Ended, ExitStatus, Finding, Phase, ProbeResult, WireError};
 pub use role::{Role, role};
+#[cfg(feature = "clap")]
+pub use roots::clap_roots;
+#[cfg(feature = "vst3")]
+pub use roots::vst3_roots;
+#[cfg(any(feature = "clap", feature = "vst3"))]
+pub use roots::{Root, standard_roots_from_process};
 #[cfg(feature = "sentinel")]
 pub use sentinel::{
     OpenError, Pending, PhaseWriter, Recovered, Sentinel, SentinelDir, Unreadable, UnreadableKind,
