@@ -22,10 +22,10 @@ workspace = true
 serde = ["dep:serde", "tutti-plugin-db/serde"]
 # The crash sentinel and the private wire its files and a probe's result are written in (postcard).
 sentinel = ["serde", "dep:postcard", "dep:tracing"]
-# Finding CLAP plugin files, through `tutti-clap`.
-clap = ["dep:tutti-clap"]
-# Finding VST 3 plugin files, through `tutti-vst3`.
-vst3 = ["dep:tutti-vst3"]
+# Finding and describing CLAP plugin files, through `tutti-clap`.
+clap = ["dep:tutti-clap", "dep:tutti-rt-main-thread"]
+# Finding and describing VST 3 plugin files, through `tutti-vst3`.
+vst3 = ["dep:tutti-vst3", "dep:tutti-rt-main-thread"]
 
 [dependencies]
 tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
@@ -35,6 +35,9 @@ postcard = { version = "1", default-features = false, features = ["use-std"], op
 tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }
+tutti-rt-main-thread = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+tutti-clap-test-plugin.workspace = true
+tutti-vst3-test-plugin.workspace = true

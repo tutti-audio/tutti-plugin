@@ -15,7 +15,8 @@
 //! probes is a later crate's. The format bindings come in behind per-format features, and with them the file
 //! system's half: `Root` and the roots of each format, `find_plugin_files` (the one walk) and
 //! `plugin_file_at` (one known path), which read the fingerprints [`Database::diff`](tutti_plugin_db::Database::diff)
-//! compares. Both block as long as the OS takes, so an app runs them on a thread of its own.
+//! compares. Both block as long as the OS takes, so an app runs them on a thread of its own. `describe` loads one
+//! file's module and copies what it lists (`Held`), which runs plugin code: a probe's child process calls it.
 //!
 //! The sentinel's frames name the build that wrote them; in a workspace checkout that build id hashes the
 //! database's sources, from a registry its version only.
@@ -71,7 +72,7 @@
 //!
 //! `clap` and `vst3` (off by default): the format's bindings (`tutti-clap`, `tutti-vst3`), its standard folders
 //! (`clap_roots`, `vst3_roots`, `standard_roots_from_process`), and finding its plugin files. Each gates everything
-//! about its format and nothing about the other; without either, the crate is the pure half.
+//! about its format (including `describe`) and nothing about the other; without either, the crate is the pure half.
 //!
 //! `serde` (off by default): `Serialize` and `Deserialize` for [`Attempt`] and [`Finding`].
 //!
@@ -82,6 +83,8 @@
 #![forbid(unsafe_code)]
 
 mod clock;
+#[cfg(any(feature = "clap", feature = "vst3"))]
+mod describe;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod file;
 #[cfg(any(feature = "clap", feature = "vst3"))]
@@ -102,6 +105,8 @@ mod wire;
 
 pub use clock::now;
 #[cfg(any(feature = "clap", feature = "vst3"))]
+pub use describe::{Held, describe};
+#[cfg(any(feature = "clap", feature = "vst3"))]
 pub use file::{PluginFileError, plugin_file_at};
 #[cfg(any(feature = "clap", feature = "vst3"))]
 pub use find::find_plugin_files;
@@ -121,3 +126,5 @@ pub use sentinel::{
     recover,
 };
 pub use to_scan::{LeftKind, ToScan, Why, cacheable, keep_loaded, left_unscanned, to_scan};
+#[cfg(any(feature = "clap", feature = "vst3"))]
+pub use tutti_rt_main_thread::MainThreadMarker;

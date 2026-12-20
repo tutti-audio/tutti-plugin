@@ -18,7 +18,8 @@ rustdoc is the truth.
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings     # and again with --all-features
-cargo nextest run --workspace                             # not `cargo test`; and with --all-features
+cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
+cargo nextest run --workspace                             # not `cargo test`; and with --all-features, --features clap, --features vst3
 cargo test --workspace --doc                              # nextest does not run doctests
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 cargo deny check
@@ -35,9 +36,10 @@ Dependencies point strictly down:
 
 1. `tutti-plugin-db`: plain records and facts. No binding, no file system, no process, no thread,
    no decision (blame, retry, cacheability are scan's). Depends on std, and `serde` behind a feature.
-2. `tutti-plugin-scan`: finding plugin files and all policy as pure functions, and behind feature `sentinel` the crash
-   sentinel (files and a private `postcard` wire, no process and no thread). The format bindings
-   (`tutti-clap`, `tutti-vst3`) come in only behind per-format features.
+2. `tutti-plugin-scan`: finding plugin files (the one walk of the file system) and all policy as pure functions,
+   and behind feature `sentinel` the crash sentinel (files and a private `postcard` wire, no process and no
+   thread). The format bindings (`tutti-clap`, `tutti-vst3`) come in only behind per-format features, and with
+   them `describe`, which loads a plugin's module.
 3. `tutti-plugin-probe`: describes plugins out of process with time limits. Depends on scan.
 
 A plugin host depends on db only.
@@ -45,8 +47,8 @@ A plugin host depends on db only.
 ## Unsafe
 
 Every crate is `#![forbid(unsafe_code)]`, except `tutti-plugin-probe`'s private `os` module, which
-makes the `SetErrorMode` and `WerSetFlags` calls. Each `unsafe` block states its contract in a
-`// SAFETY:` comment.
+makes the `SetErrorMode` and `WerSetFlags` calls, and the tests of scan's `describe`, whose one block makes the
+main-thread marker a test thread stands in for. Each `unsafe` block states its contract in a `// SAFETY:` comment.
 
 ## Testing
 

@@ -1,0 +1,139 @@
+use tutti_clap::entry::Entry;
+use tutti_clap::plugin::Descriptor;
+use tutti_clap::{Error, ErrorKind};
+use tutti_plugin_db::{
+    ClapId, Crash, FailureKind, MalformedKind, PluginFile, PluginId, PluginRecord,
+};
+
+use super::{Cause, Held, Loaded, failed, failure, listing, non_blank};
+use crate::Finding;
+
+/// Opens the library, reads every descriptor of its plugin factory and keeps the library loaded.
+pub(super) fn describe(file: &PluginFile) -> Held {
+    let entry = match Entry::open(&file.load_path) {
+        Ok(entry) => entry,
+        Err(error) => return Held::not_loaded(finding(&error)),
+    };
+    let finding = read(&entry);
+    Held::loaded(finding, Loaded::Clap(entry))
+}
+
+fn read(entry: &Entry) -> Finding {
+    let Some(factory) = entry.plugin_factory() else {
+        return failure(
+            FailureKind::Malformed(MalformedKind::NotAPlugin),
+            "the library has no plugin factory",
+        );
+    };
+    let mut plugins = Vec::new();
+    for descriptor in factory.descriptors() {
+        let descriptor = match descriptor {
+            Ok(descriptor) => descriptor,
+            Err(error) => return finding(&error),
+        };
+        let id = descriptor.id.clone();
+        match record(descriptor) {
+            Some(plugin) => plugins.push(plugin),
+            None => {
+                return failure(
+                    FailureKind::Malformed(MalformedKind::Descriptor),
+                    &format!("the id {id:?} holds a NUL"),
+                );
+            }
+        }
+    }
+    // CLAP has no factory flags.
+    listing(plugins, 0)
+}
+
+/// What a descriptor says of its plugin, copied; `None` for an id the db refuses.
+fn record(descriptor: Descriptor) -> Option<PluginRecord> {
+    Some(PluginRecord {
+        id: PluginId::Clap(ClapId::new(descriptor.id)?),
+        name: descriptor.name,
+        vendor: descriptor.vendor.and_then(non_blank),
+        version: descriptor.version.and_then(non_blank),
+        url: descriptor.url.and_then(non_blank),
+        description: descriptor.description.and_then(non_blank),
+        tags: descriptor.features,
+    })
+}
+
+fn finding(error: &Error) -> Finding {
+    failed(kind_of(error.kind(), Cause::of(error)), error)
+}
+
+/// What the file is when the binding fails with `kind`.
+fn kind_of(kind: ErrorKind, cause: Cause) -> FailureKind {
+    match kind {
+        ErrorKind::Refused => FailureKind::Refused,
+        ErrorKind::NotFound => FailureKind::Malformed(MalformedKind::NotAPlugin),
+        ErrorKind::Malformed => FailureKind::Malformed(MalformedKind::Descriptor),
+        ErrorKind::Incompatible => FailureKind::Incompatible,
+        ErrorKind::Io => cause.load_failure(),
+        ErrorKind::Panicked => FailureKind::Crashed(Crash::Panic),
+        // The other kinds are of a plugin instance or of a bad argument, which opening a library and reading its
+        // descriptors do not raise.
+        _ => FailureKind::Io(tutti_plugin_db::IoKind::Other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tutti_plugin_db::IoKind;
+
+    use super::*;
+
+    fn cause(io: IoKind, system_refused: bool) -> Cause {
+        Cause { io, system_refused }
+    }
+
+    #[test]
+    fn each_kind_the_binding_raises_has_its_failure() {
+        let plain = cause(IoKind::Other, false);
+        for (kind, expected) in [
+            (ErrorKind::Refused, FailureKind::Refused),
+            (
+                ErrorKind::NotFound,
+                FailureKind::Malformed(MalformedKind::NotAPlugin),
+            ),
+            (
+                ErrorKind::Malformed,
+                FailureKind::Malformed(MalformedKind::Descriptor),
+            ),
+            (ErrorKind::Incompatible, FailureKind::Incompatible),
+            (ErrorKind::Panicked, FailureKind::Crashed(Crash::Panic)),
+            (ErrorKind::Io, FailureKind::Io(IoKind::Other)),
+        ] {
+            assert_eq!(kind_of(kind, plain), expected, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_load_the_os_refused_is_not_an_io_error_and_the_io_kind_is_kept() {
+        assert_eq!(
+            kind_of(ErrorKind::Io, cause(IoKind::Other, true)),
+            FailureKind::SystemRefused
+        );
+        assert_eq!(
+            kind_of(ErrorKind::Io, cause(IoKind::NotFound, false)),
+            FailureKind::Io(IoKind::NotFound)
+        );
+        // Only a load the loader answered can be the system's.
+        assert_eq!(
+            kind_of(ErrorKind::Refused, cause(IoKind::Other, true)),
+            FailureKind::Refused
+        );
+    }
+
+    #[test]
+    fn a_kind_a_library_cannot_raise_is_an_unnamed_io_failure() {
+        for kind in [ErrorKind::InvalidInput, ErrorKind::Busy, ErrorKind::Gone] {
+            assert_eq!(
+                kind_of(kind, cause(IoKind::Other, false)),
+                FailureKind::Io(IoKind::Other),
+                "{kind}"
+            );
+        }
+    }
+}

@@ -7,7 +7,8 @@ evidence, a suspect confirmed only by attempts that ran alone), and what a plugi
 next start to read (`SentinelDir`, `Sentinel`, `recover`, `Pending`).
 
 Behind the `clap` and `vst3` features, finding plugin files (`find_plugin_files` over `Root`s, `plugin_file_at`) and
-reading the fingerprints a rescan compares, through `tutti-clap` and `tutti-vst3`.
+reading the fingerprints a rescan compares, and `describe`, which loads one file's module and copies what it lists
+(it runs plugin code: a probe's child process calls it), through `tutti-clap` and `tutti-vst3`.
 
 It spawns no process and starts no thread; on Windows a refused create or rename of a sentinel file is tried again for at most 400 ms.
 

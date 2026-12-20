@@ -580,6 +580,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-clap-test-plugin"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=d0e4a64a2393dc31d2ba51b746658f83b1806c84#d0e4a64a2393dc31d2ba51b746658f83b1806c84"
+dependencies = [
+ "clap-sys",
+]
+
+[[package]]
 name = "tutti-events"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-buffers?rev=d05d250452130d7addbe3d72cf372c915c050084#d05d250452130d7addbe3d72cf372c915c050084"
@@ -633,8 +641,11 @@ dependencies = [
  "tempfile",
  "tracing",
  "tutti-clap",
+ "tutti-clap-test-plugin",
  "tutti-plugin-db",
+ "tutti-rt-main-thread",
  "tutti-vst3",
+ "tutti-vst3-test-plugin",
  "web-time",
 ]
 
@@ -766,6 +777,14 @@ dependencies = [
 name = "tutti-vst3-sys"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-vst3-sys?rev=3f3a24bea6405b7ff3a4dc191d1a3847b2b6cafa#3f3a24bea6405b7ff3a4dc191d1a3847b2b6cafa"
+
+[[package]]
+name = "tutti-vst3-test-plugin"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=d0e4a64a2393dc31d2ba51b746658f83b1806c84#d0e4a64a2393dc31d2ba51b746658f83b1806c84"
+dependencies = [
+ "tutti-vst3-sys",
+]
 
 [[package]]
 name = "unicode-ident"

@@ -109,3 +109,85 @@ pub(crate) fn make_plugin(path: &Path) -> PathBuf {
         make_vst3(path)
     }
 }
+
+/// The test plugins of the format bindings, copied into trees of the test's own.
+///
+/// The libraries are not linked into the test: both export the same C symbols, so a test binary can hold one of
+/// them at most. They are the `cdylib`s of the dev-dependencies `tutti-clap-test-plugin` and
+/// `tutti-vst3-test-plugin`, which cargo builds only on request
+/// (`cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets`); a missing one fails the test.
+pub(crate) mod plugins {
+    use std::path::{Path, PathBuf};
+
+    use super::write;
+
+    /// A copy of the CLAP test plugin's library at `path`, after `patch` rewrote its bytes.
+    #[cfg(feature = "clap")]
+    pub(crate) fn clap(path: &Path, patch: impl FnOnce(&mut [u8])) -> PathBuf {
+        copy(&clap_library(), path, patch);
+        path.to_path_buf()
+    }
+
+    /// A VST 3 bundle at `bundle` holding a copy of the VST 3 test plugin's library.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn vst3(bundle: &Path) -> PathBuf {
+        vst3_holding(bundle, &vst3_library())
+    }
+
+    /// A VST 3 bundle at `bundle` holding a copy of the library `library`.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn vst3_holding(bundle: &Path, library: &Path) -> PathBuf {
+        let stem = bundle.file_stem().unwrap().to_str().unwrap();
+        copy(library, &super::vst3_module(bundle, stem), |_| {});
+        if cfg!(target_os = "macos") {
+            // The OS's bundle reader needs a plist that names the executable.
+            write(
+                &bundle.join("Contents").join("Info.plist"),
+                format!(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n\
+                     <key>CFBundleExecutable</key><string>{stem}</string>\n\
+                     <key>CFBundleIdentifier</key><string>invalid.tutti.test</string>\n\
+                     <key>CFBundlePackageType</key><string>BNDL</string>\n</dict></plist>\n"
+                )
+                .as_bytes(),
+            );
+        }
+        bundle.to_path_buf()
+    }
+
+    fn copy(from: &Path, to: &Path, patch: impl FnOnce(&mut [u8])) {
+        let mut bytes = std::fs::read(from).unwrap();
+        patch(&mut bytes);
+        write(to, &bytes);
+    }
+
+    /// The path of the CLAP test plugin's library, where the build left it.
+    pub(crate) fn clap_library() -> PathBuf {
+        built_library("tutti_clap_test_plugin")
+    }
+
+    /// The path of the VST 3 test plugin's library, where the build left it.
+    pub(crate) fn vst3_library() -> PathBuf {
+        built_library("tutti_vst3_test_plugin")
+    }
+
+    /// The library of the crate `name`, in the profile directory above the test's executable.
+    fn built_library(name: &str) -> PathBuf {
+        let file = format!(
+            "{}{name}{}",
+            std::env::consts::DLL_PREFIX,
+            std::env::consts::DLL_SUFFIX
+        );
+        let exe = std::env::current_exe().unwrap();
+        exe.ancestors()
+            .skip(1)
+            .map(|dir| dir.join(&file))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| {
+                panic!(
+                    "{file} is not above {}: build the test plugins first (see `tests/scan/tree.rs`)",
+                    exe.display()
+                )
+            })
+    }
+}
