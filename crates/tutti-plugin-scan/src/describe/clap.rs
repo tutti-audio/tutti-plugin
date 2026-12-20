@@ -5,14 +5,14 @@ use tutti_plugin_db::{
     ClapId, Crash, FailureKind, MalformedKind, PluginFile, PluginId, PluginRecord,
 };
 
-use super::{Cause, Entries, Held, Loaded, failed, failure, non_blank};
+use super::{Cause, Entries, Held, Loaded, failed, failure, non_blank, open_failure};
 use crate::Finding;
 
 /// Opens the library, reads every descriptor of its plugin factory and keeps the library loaded.
 pub(super) fn describe(file: &PluginFile) -> Held {
     let entry = match Entry::open(&file.load_path) {
         Ok(entry) => entry,
-        Err(error) => return Held::not_loaded(finding(&error)),
+        Err(error) => return Held::not_loaded(open_finding(file, &error)),
     };
     let finding = read(&entry);
     Held::loaded(finding, Loaded::Clap(entry))
@@ -62,8 +62,10 @@ fn record(descriptor: Descriptor) -> Option<PluginRecord> {
     })
 }
 
-fn finding(error: &Error) -> Finding {
-    failed(kind_of(error.kind(), Cause::of(error)), error)
+/// The finding of a failed open of `file`.
+fn open_finding(file: &PluginFile, error: &Error) -> Finding {
+    let kind = open_failure(file, kind_of(error.kind(), Cause::of(error)));
+    failed(kind, error)
 }
 
 /// What the file is when the binding fails with `kind`.
@@ -88,11 +90,7 @@ mod tests {
     use super::*;
 
     fn cause(io: IoKind, system_refused: bool) -> Cause {
-        Cause {
-            io,
-            system_refused,
-            wrong_architecture: false,
-        }
+        Cause { io, system_refused }
     }
 
     #[test]

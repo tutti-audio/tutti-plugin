@@ -163,7 +163,7 @@ pub(crate) fn read(
 }
 
 /// The file the OS loader opens for the plugin found at `load_path`: the file itself, or the binary of a bundle.
-fn module_of(format: Format, load_path: &Path) -> Result<PathBuf, PluginFileError> {
+pub(crate) fn module_of(format: Format, load_path: &Path) -> Result<PathBuf, PluginFileError> {
     let module = match format {
         #[cfg(feature = "clap")]
         Format::Clap => tutti_clap::entry::module_file(load_path),

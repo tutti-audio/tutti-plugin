@@ -143,13 +143,26 @@ mod clap {
     }
 
     #[test]
-    fn a_file_that_is_not_a_library_is_an_io_failure() {
+    fn a_file_that_is_not_a_library_is_not_a_plugin_on_every_os() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("text.clap");
         write(&path, b"not an ELF, Mach-O or PE file");
         let file = plugin_file_at(&path, Format::Clap).unwrap();
 
-        assert!(matches!(failure(&described(&file)), FailureKind::Io(_)));
+        assert_eq!(
+            failure(&described(&file)),
+            FailureKind::Malformed(MalformedKind::NotAPlugin)
+        );
+    }
+
+    #[test]
+    fn a_library_for_another_processor_is_incompatible() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("foreign.clap");
+        write(&path, &crate::tree::foreign_image());
+        let file = plugin_file_at(&path, Format::Clap).unwrap();
+
+        assert_eq!(failure(&described(&file)), FailureKind::Incompatible);
     }
 
     #[test]
@@ -297,7 +310,29 @@ mod vst3 {
     }
 
     #[test]
-    fn a_file_that_is_not_a_library_is_an_io_failure() {
+    fn a_library_for_another_processor_is_incompatible() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle = tmp.path().join("Foreign.vst3");
+        write(
+            &crate::tree::vst3_module(&bundle, "Foreign"),
+            &crate::tree::foreign_image(),
+        );
+        if cfg!(target_os = "macos") {
+            write(
+                &bundle.join("Contents").join("Info.plist"),
+                b"<plist><dict><key>CFBundleExecutable</key><string>Foreign</string></dict></plist>",
+            );
+        }
+        let file = plugin_file_at(&bundle, Format::Vst3).unwrap();
+
+        assert_eq!(
+            failure(&describe(&file, main_thread())),
+            FailureKind::Incompatible
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_library_is_not_a_plugin_on_every_os() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("Text.vst3");
         write(&crate::tree::vst3_module(&bundle, "Text"), b"not a library");
@@ -309,10 +344,10 @@ mod vst3 {
         }
         let file = plugin_file_at(&bundle, Format::Vst3).unwrap();
 
-        assert!(matches!(
+        assert_eq!(
             failure(&describe(&file, main_thread())),
-            FailureKind::Io(_)
-        ));
+            FailureKind::Malformed(MalformedKind::NotAPlugin)
+        );
     }
 
     /// `Foo.vst3 -> store/Foo-1.2.vst3`, whose module is named `Foo`: the layout of a versioned bundle.

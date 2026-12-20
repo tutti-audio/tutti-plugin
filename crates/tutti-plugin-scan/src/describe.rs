@@ -9,7 +9,8 @@ use tutti_plugin_db::{
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::Finding;
-use crate::file::io_kind;
+use crate::file::{io_kind, module_of};
+use crate::image::{Arch, Image, classify, read_header};
 
 #[cfg(feature = "clap")]
 mod clap;
@@ -24,17 +25,23 @@ const MESSAGE_LIMIT: usize = 1024;
 /// refusal by Windows policy (`ERROR_ACCESS_DISABLED_BY_POLICY`) is an `Io` failure.
 const SYSTEM_POLICY: &str = "system policy";
 
-/// What a loader says of a library built for another architecture: glibc and musl ("wrong ELF class"), macOS
-/// ("incompatible architecture (have 'x86_64', need 'arm64')") and Windows (the text of `ERROR_BAD_EXE_FORMAT`; the
-/// code itself is read as well, as its text is the system language's).
-const WRONG_ARCHITECTURE: [&str; 3] = [
-    "wrong ELF class",
-    "incompatible architecture",
-    "not a valid Win32 application",
-];
-
-/// Windows' `ERROR_BAD_EXE_FORMAT`: the file is not a program or library of this architecture.
-const ERROR_BAD_EXE_FORMAT: i32 = 193;
+/// What a failed open of `file` is. `kind` is what the binding's error says; when the loader failed (`Io`) or the OS
+/// refused the library, the module file itself says more than the loader's words do: a file that is not an
+/// executable image is not a plugin, a library built for another architecture is one this host cannot use, and an
+/// image for this architecture keeps `kind`. A file that cannot be read keeps `kind` too.
+fn open_failure(file: &PluginFile, kind: FailureKind) -> FailureKind {
+    if !matches!(kind, FailureKind::Io(_) | FailureKind::SystemRefused) {
+        return kind;
+    }
+    let header = module_of(file.format, &file.load_path)
+        .ok()
+        .and_then(|module| read_header(&module).ok());
+    match header.map(|header| classify(&header, Arch::host())) {
+        Some(Image::Unrecognized) => FailureKind::Malformed(MalformedKind::NotAPlugin),
+        Some(Image::Foreign) => FailureKind::Incompatible,
+        Some(Image::Native) | None => kind,
+    }
+}
 
 /// A plugin file described, and the module it was read from, still loaded.
 ///
@@ -111,8 +118,9 @@ impl Held {
 /// |---|---|
 /// | the entry or the module refused (`init`, `ModuleEntry` answered false) | `Refused` |
 /// | the OS would not load it, and its text names the system's policy | `SystemRefused` |
-/// | the loader says the library is built for another architecture | `Incompatible` |
-/// | the loader or the file system failed | `Io` |
+/// | the loader failed, and the module file is not an executable image (ELF, Mach-O or PE) | `Malformed(NotAPlugin)` |
+/// | the loader failed, and the module file is an image for another architecture | `Incompatible` |
+/// | the loader or the file system failed, on an image for this architecture | `Io` |
 /// | no `clap_entry` or no plugin factory | `Malformed(NotAPlugin)` |
 /// | a VST 3 library without the module hooks or `GetPluginFactory` | `Malformed(NotAPlugin)` |
 /// | a descriptor, class or factory that breaks the format | `Malformed(Descriptor)`, as a skipped entry or the file's |
@@ -159,7 +167,6 @@ pub fn describe(file: &PluginFile, main: MainThreadMarker) -> Held {
 struct Cause {
     io: IoKind,
     system_refused: bool,
-    wrong_architecture: bool,
 }
 
 impl Cause {
@@ -174,25 +181,13 @@ impl Cause {
             system_refused: chain
                 .iter()
                 .any(|link| link.to_string().contains(SYSTEM_POLICY)),
-            wrong_architecture: chain.iter().any(|link| {
-                let text = link.to_string();
-                WRONG_ARCHITECTURE.iter().any(|words| text.contains(words))
-                    || (cfg!(windows)
-                        && link
-                            .downcast_ref::<io::Error>()
-                            .and_then(io::Error::raw_os_error)
-                            == Some(ERROR_BAD_EXE_FORMAT))
-            }),
         }
     }
 
-    /// The kind of a load the loader or the file system answered: the OS's refusal, a library this host cannot
-    /// use, or an I/O error.
+    /// The kind of a load the loader or the file system answered: the OS's refusal, or an I/O error.
     fn load_failure(self) -> FailureKind {
         if self.system_refused {
             FailureKind::SystemRefused
-        } else if self.wrong_architecture {
-            FailureKind::Incompatible
         } else {
             FailureKind::Io(self.io)
         }
@@ -497,43 +492,5 @@ mod tests {
             panic!("a failure")
         };
         assert_eq!(message.unwrap().len(), MESSAGE_LIMIT);
-    }
-
-    #[test]
-    fn a_library_of_another_architecture_is_incompatible_and_not_an_io_failure() {
-        for words in [
-            "libx.so: cannot open shared object file: wrong ELF class: ELFCLASS32",
-            "dlopen(x, 0x0005): tried: 'x' (mach-o file, but is an incompatible architecture (have 'x86_64', need 'arm64e' or 'arm64'))",
-            "%1 is not a valid Win32 application.",
-        ] {
-            let error = loader(words);
-            assert_eq!(
-                Cause::of(&error).load_failure(),
-                FailureKind::Incompatible,
-                "{words}"
-            );
-        }
-        // A file that is not a library at all is not one for another architecture.
-        let error = loader("x: file too short");
-        assert_eq!(
-            Cause::of(&error).load_failure(),
-            FailureKind::Io(IoKind::Other)
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn the_windows_code_for_a_bad_executable_format_is_incompatible_whatever_the_language() {
-        let error = layer(
-            "the library could not be loaded",
-            Some(Box::new(io::Error::from_raw_os_error(ERROR_BAD_EXE_FORMAT))),
-        );
-        assert_eq!(Cause::of(&error).load_failure(), FailureKind::Incompatible);
-    }
-
-    #[test]
-    fn the_systems_policy_outranks_the_architecture() {
-        let error = loader("library load disallowed by system policy (incompatible architecture)");
-        assert_eq!(Cause::of(&error).load_failure(), FailureKind::SystemRefused);
     }
 }

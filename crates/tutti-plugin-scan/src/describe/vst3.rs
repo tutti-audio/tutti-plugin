@@ -7,14 +7,14 @@ use tutti_vst3::id::ClassId;
 use tutti_vst3::module::Module;
 use tutti_vst3::{Error, ErrorKind};
 
-use super::{Cause, Entries, Held, Loaded, failed, non_blank};
+use super::{Cause, Entries, Held, Loaded, failed, non_blank, open_failure};
 use crate::Finding;
 
 /// Opens the module, reads the audio classes of its factory and keeps the module loaded.
 pub(super) fn describe(file: &PluginFile, main: MainThreadMarker) -> Held {
     let module = match Module::open(main, &file.load_path) {
         Ok(module) => module,
-        Err(error) => return Held::not_loaded(finding(&error)),
+        Err(error) => return Held::not_loaded(open_finding(file, &error)),
     };
     let finding = read(&module, main);
     Held::loaded(finding, Loaded::Vst3(module))
@@ -75,6 +75,12 @@ fn class_uid(id: ClassId) -> Option<ClassUid> {
     id.to_string().parse().ok()
 }
 
+/// The finding of a failed open of `file`.
+fn open_finding(file: &PluginFile, error: &Error) -> Finding {
+    let kind = open_failure(file, kind_of(error.kind(), Cause::of(error)));
+    failed(kind, error)
+}
+
 fn finding(error: &Error) -> Finding {
     failed(kind_of(error.kind(), Cause::of(error)), error)
 }
@@ -103,11 +109,7 @@ mod tests {
     use super::*;
 
     fn cause(io: IoKind, system_refused: bool) -> Cause {
-        Cause {
-            io,
-            system_refused,
-            wrong_architecture: false,
-        }
+        Cause { io, system_refused }
     }
 
     /// The bytes of the `TUID` of `INLINE_UID(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802)` where the bytes lie

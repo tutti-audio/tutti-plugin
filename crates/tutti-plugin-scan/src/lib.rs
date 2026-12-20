@@ -89,6 +89,8 @@ mod describe;
 mod file;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod find;
+#[cfg(any(feature = "clap", feature = "vst3"))]
+mod image;
 mod outcome;
 mod policy;
 mod probe;

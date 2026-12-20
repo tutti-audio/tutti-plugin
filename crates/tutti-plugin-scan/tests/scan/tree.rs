@@ -195,3 +195,36 @@ pub(crate) mod plugins {
             })
     }
 }
+
+/// The first bytes of an executable image of this OS's format for a processor other than this one: an ELF header on
+/// Linux, a thin Mach-O header on macOS, a PE header on Windows. A loader refuses it, and the file's own header says
+/// why.
+#[cfg(any(feature = "clap", feature = "vst3"))]
+pub(crate) fn foreign_image() -> Vec<u8> {
+    let x86_64 = std::env::consts::ARCH == "x86_64";
+    let mut bytes;
+    if cfg!(target_os = "macos") {
+        // `<mach-o/loader.h>`: little-endian `MH_MAGIC_64`, then the `cputype`.
+        bytes = vec![0xCF, 0xFA, 0xED, 0xFE];
+        let cpu: u32 = if x86_64 { 0x0100_000C } else { 0x0100_0007 };
+        bytes.extend(cpu.to_le_bytes());
+    } else if cfg!(windows) {
+        // PE: `MZ`, `e_lfanew` at 0x3C, then `PE\0\0` and the machine.
+        bytes = b"MZ".to_vec();
+        bytes.resize(0x3C, 0);
+        bytes.extend(0x80u32.to_le_bytes());
+        bytes.resize(0x80, 0);
+        bytes.extend(b"PE\0\0");
+        let machine: u16 = if x86_64 { 0xAA64 } else { 0x8664 };
+        bytes.extend(machine.to_le_bytes());
+    } else {
+        // ELF: `e_ident` with 64-bit, little-endian, then `e_type` and the machine at offset 18.
+        bytes = b"\x7fELF\x02\x01\x01".to_vec();
+        bytes.resize(16, 0);
+        bytes.extend([3, 0]);
+        let machine: u16 = if x86_64 { 183 } else { 62 };
+        bytes.extend(machine.to_le_bytes());
+    }
+    bytes.resize(256, 0);
+    bytes
+}
