@@ -162,6 +162,11 @@ mod tests {
                 Note::UnloadCrashed {
                     attempt: AttemptId::from([3; 16]),
                 },
+                Note::Skipped {
+                    index: 4,
+                    kind: FailureKind::Malformed(MalformedKind::Descriptor),
+                    message: "a descriptor that is not text".to_owned(),
+                },
             ],
         };
         let mut all = vec![Finding::Described(contents)];

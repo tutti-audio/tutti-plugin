@@ -28,6 +28,11 @@ fn full() -> Database {
         Note::UnloadCrashed {
             attempt: attempt(4),
         },
+        Note::Skipped {
+            index: 2,
+            kind: FailureKind::Malformed(MalformedKind::Descriptor),
+            message: "a name that is not text".to_owned(),
+        },
     ];
     let mut with_companion = file("d/a.clap", Format::Clap, 1, 2);
     with_companion.fingerprint = Fingerprint {

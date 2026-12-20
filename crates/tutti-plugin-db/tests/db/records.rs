@@ -1,4 +1,4 @@
-use tutti_plugin_db::{Crash, FailureKind, Format, Note, Status};
+use tutti_plugin_db::{Crash, FailureKind, Format, MalformedKind, Note, Status};
 
 use crate::support::{attempt, failure, file, listed, observation, row, vst3_id};
 
@@ -49,6 +49,11 @@ fn a_listed_row_contains_the_attempts_of_its_notes() {
         },
         Note::UnloadCrashed {
             attempt: attempt(8),
+        },
+        Note::Skipped {
+            index: 9,
+            kind: FailureKind::Malformed(MalformedKind::Descriptor),
+            message: "a name that is not text".to_owned(),
         },
     ];
     for n in [3, 4, 8] {

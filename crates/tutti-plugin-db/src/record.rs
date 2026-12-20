@@ -120,6 +120,7 @@ impl FileRecord {
                     Note::UnloadHung { attempt: a } | Note::UnloadCrashed { attempt: a } => {
                         *a == attempt
                     }
+                    Note::Skipped { .. } => false,
                 }),
                 Status::Failed(failure) | Status::Suspected(failure) => {
                     in_observations(&failure.seen)

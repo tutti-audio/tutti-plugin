@@ -152,6 +152,16 @@ pub enum Note {
         /// The attempt that saw it.
         attempt: AttemptId,
     },
+    /// An entry of the file's factory that the file failed to describe and the listing leaves out; the file's other
+    /// plugins are listed.
+    Skipped {
+        /// The entry's place in the factory: a CLAP descriptor's index, a VST 3 class's index among all its classes.
+        index: u32,
+        /// Why it was left out.
+        kind: FailureKind,
+        /// What the binding said, for a person.
+        message: String,
+    },
 }
 
 impl fmt::Display for FailureKind {
