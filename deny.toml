@@ -26,6 +26,8 @@ multiple-versions = "warn"
 wildcards = "deny"
 # A path dependency of the same repository has no version to pin.
 allow-wildcard-paths = true
+# `shared_child` waits for a child on one thread and kills it from another: the probe's alone.
+deny = [{ name = "shared_child", wrappers = ["tutti-plugin-probe"] }]
 
 [sources]
 unknown-registry = "deny"

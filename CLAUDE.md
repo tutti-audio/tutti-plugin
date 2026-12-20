@@ -19,6 +19,7 @@ rustdoc is the truth.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings     # and again with --all-features
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
+cargo build -p tutti-fault-plugin                         # the library the probe's tests open
 cargo nextest run --workspace                             # not `cargo test`; and with --all-features, --features clap, --features vst3
 cargo test --workspace --doc                              # nextest does not run doctests
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
@@ -40,7 +41,13 @@ Dependencies point strictly down:
    and behind feature `sentinel` the crash sentinel (files and a private `postcard` wire, no process and no
    thread). The format bindings (`tutti-clap`, `tutti-vst3`) come in only behind per-format features, and with
    them `describe`, which loads a plugin's module.
-3. `tutti-plugin-probe`: describes plugins out of process with time limits. Depends on scan.
+3. `tutti-plugin-probe`: describes plugins out of process with time limits: the child binary, `Prober`, `Sweep`.
+   Depends on db and scan (with its `sentinel` feature), and on `shared_child` to wait for a child and kill it from
+   two threads. It follows the I/O-crate rule: a call blocks only on a child's exit, up to the limit the caller sets;
+   it owns and names the thread that waits for each child, and joins it on drop. It has no future and no poll form.
+
+`testing/tutti-fault-plugin` (never shipped) is the plugin the probe's tests load: a CLAP and VST 3 library that
+crashes, hangs, exits or refuses as its sidecar file says.
 
 A plugin host depends on db only.
 

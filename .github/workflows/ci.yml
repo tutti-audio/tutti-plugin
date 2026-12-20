@@ -53,10 +53,13 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@0.9.145
-      # The `describe` tests open the format bindings' test plugins, which cargo does not build for a
+      # The `describe` and probe tests open the format bindings' test plugins, which cargo does not build for a
       # dev-dependency (it builds the rlib only): build their libraries first. `--all-targets` is what makes
       # cargo's resolver accept a dev-dependency to `-p`. A missing library fails the tests, never skips them.
       - run: cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets --locked
+      # The probe tests also open the fault plugin's library, and run the child binary cargo builds with them
+      # (`CARGO_BIN_EXE_tutti-plugin-probe`), with the formats the features under test name.
+      - run: cargo build -p tutti-fault-plugin --locked
       - run: cargo nextest run --workspace --all-features --locked
       - run: cargo nextest run --workspace --locked
       - run: cargo nextest run --workspace --features clap --locked
