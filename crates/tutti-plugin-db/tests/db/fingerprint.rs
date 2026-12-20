@@ -87,12 +87,13 @@ fn ctime_and_inode_count_only_where_both_sides_have_them() {
 
 #[test]
 fn a_timestamp_from_system_time_is_seconds_and_nanos_since_the_epoch() {
-    let after = UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789);
+    // Every instant in these tests is a multiple of 100 ns: Windows' `SystemTime` cannot hold finer ones.
+    let after = UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_700);
     assert_eq!(
         Timestamp::from(after),
         Timestamp {
             secs: 1_700_000_000,
-            nanos: 123_456_789
+            nanos: 123_456_700
         }
     );
     assert_eq!(Timestamp::from(UNIX_EPOCH), Timestamp { secs: 0, nanos: 0 });
@@ -119,7 +120,7 @@ fn a_timestamp_before_the_epoch_has_a_floored_second_and_orders_by_time() {
         before,
         UNIX_EPOCH - Duration::from_millis(1),
         UNIX_EPOCH,
-        UNIX_EPOCH + Duration::from_nanos(1),
+        UNIX_EPOCH + Duration::from_nanos(100),
     ];
     let stamps: Vec<Timestamp> = times.iter().copied().map(Timestamp::from).collect();
     assert!(

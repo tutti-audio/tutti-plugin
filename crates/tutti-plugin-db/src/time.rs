@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 /// order. A plain pair of integers, so every serde format reads it back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "RawTimestamp"))]
 pub struct Timestamp {
     /// Seconds since 1970-01-01T00:00:00Z, rounded toward the past.
     pub secs: i64,
@@ -16,6 +17,32 @@ pub struct Timestamp {
     pub nanos: u32,
 }
 
+/// What a document holds of a [`Timestamp`], before `nanos` is checked.
+#[cfg(feature = "serde")]
+#[derive(Deserialize)]
+struct RawTimestamp {
+    secs: i64,
+    nanos: u32,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<RawTimestamp> for Timestamp {
+    type Error = String;
+
+    fn try_from(raw: RawTimestamp) -> Result<Self, String> {
+        if raw.nanos < 1_000_000_000 {
+            Ok(Timestamp {
+                secs: raw.secs,
+                nanos: raw.nanos,
+            })
+        } else {
+            Err(format!("nanos must be below 1000000000, not {}", raw.nanos))
+        }
+    }
+}
+
+/// The time as the OS's `SystemTime` holds it, so the resolution is the OS's: 100 ns on Windows, 1 ns on Linux, 1 µs
+/// or finer on macOS.
 impl From<SystemTime> for Timestamp {
     fn from(time: SystemTime) -> Self {
         match time.duration_since(UNIX_EPOCH) {

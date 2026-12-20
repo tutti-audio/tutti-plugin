@@ -255,9 +255,9 @@ fn an_optional_field_missing_from_the_document_reads_as_none() {
 #[test]
 fn a_timestamp_round_trips_for_every_range() {
     for time in [
-        UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789),
+        UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_700),
         UNIX_EPOCH,
-        UNIX_EPOCH - Duration::new(1, 1),
+        UNIX_EPOCH - Duration::new(1, 100),
         UNIX_EPOCH - Duration::new(86_400 * 365 * 100, 0),
     ] {
         let t = Timestamp::from(time);
@@ -268,4 +268,24 @@ fn a_timestamp_round_trips_for_every_range() {
             "{json}"
         );
     }
+}
+
+#[test]
+fn a_timestamp_with_nanos_out_of_range_is_an_error() {
+    let ok: Timestamp = serde_json::from_value(json!({ "secs": 1, "nanos": 999_999_999 })).unwrap();
+    assert_eq!(
+        ok,
+        Timestamp {
+            secs: 1,
+            nanos: 999_999_999
+        }
+    );
+    for nanos in [1_000_000_000_u64, 4_000_000_000] {
+        let err =
+            serde_json::from_value::<Timestamp>(json!({ "secs": 1, "nanos": nanos })).unwrap_err();
+        assert!(err.to_string().contains("nanos"), "{err}");
+    }
+    // Inside a row too: a restored `started` cannot misorder.
+    let bad = read_with(|rows| b(rows)["started"]["nanos"] = json!(1_000_000_000_u64));
+    assert!(bad.is_err());
 }
