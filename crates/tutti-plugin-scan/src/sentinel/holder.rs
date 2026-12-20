@@ -102,7 +102,8 @@ impl Sentinel {
     ///
     /// A file could not be deleted; the rest were tried, and the next recovery finishes what is left.
     pub fn remove(self) -> io::Result<()> {
-        // The lock is held to the end, so nobody can adopt the attempt while its files go.
+        // The lock is held to the end, so nobody can adopt the attempt while its files go. On Windows the lock file is
+        // delete-pending until the handle closes below, and a recovery that meets it skips it (`recover`).
         let removed = files::remove_all(self.shared.dir.path(), self.shared.id);
         drop(self.lock);
         removed

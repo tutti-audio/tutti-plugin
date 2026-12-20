@@ -19,16 +19,24 @@
 //! The first frame bytes are `tpw\0`, the build id (8 bytes), the layout version (1 byte), the payload length (4 bytes,
 //! little endian) and the payload.
 //!
-//! A lock is published only once it is held: it is created and locked in `tmp/`, then renamed in, so a `.lock` that is
-//! visible is always locked while its holder lives. It is a whole-file advisory lock (`flock` on Unix, `LockFileEx`
-//! on Windows), held on the open file, so it survives the file being renamed and the other files being replaced.
+//! A lock is published only once it is held: it is created and locked in `tmp/`, then hard linked in (a link refuses
+//! a name that exists, where a rename would replace another holder's lock), so a `.lock` that is visible is always
+//! locked while its holder lives. A name left in `tmp/` is swept as an orphan. It is a whole-file advisory lock (`flock` on Unix, `LockFileEx`
+//! on Windows), held on the open file, so it survives the file being linked and the other files being replaced.
 //! The directory must be on a local file system: [`SentinelDir::open`] proves that locks conflict there.
 //!
 //! A file that is replaced (the state, the result) is written to a temporary file beside it, synced, and renamed
-//! over it. A phase never goes back, and a result beside any state is adopted: the result wins.
+//! over it; on Unix the directory is synced after a file is made, replaced or deleted in it, and on Windows NTFS
+//! journals its metadata, so nothing is needed. On Windows a create or a rename that an antivirus scanner or an indexer
+//! refuses for a moment is tried again for at most 400 ms, and then fails with that error. A phase never goes back,
+//! and a result beside any state is adopted: the result wins.
 //!
-//! Files are deleted in this order: result, state, cancel, input, and the lock last, so a crash in the middle of the
-//! deletion leaves a lock that the next [`recover`] finishes.
+//! After a power cut the files that reached the disk are read: an attempt whose `loading` state did not reach it reads
+//! as never started, one whose state did as interrupted. The first blames nobody and the second is only a suspect.
+//!
+//! Files are deleted in this order: input, result, state, cancel, and the lock last, and only if the rest went. A
+//! lock that is free with no input beside it is a deletion that was cut short after the row was saved, so the next
+//! [`recover`] finishes it without folding anything.
 
 mod dir;
 mod files;

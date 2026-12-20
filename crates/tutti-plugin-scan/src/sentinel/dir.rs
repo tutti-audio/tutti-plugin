@@ -64,7 +64,8 @@ impl SentinelDir {
     /// Opens `path`, making it and its `tmp` folder if they are missing.
     ///
     /// It proves the file system locks files: it locks a scratch file through one handle and must be refused
-    /// through a second, so a `SentinelDir` exists only where a live holder can be told from a dead one.
+    /// through a second, so a `SentinelDir` exists only where a live holder can be told from a dead one. It also
+    /// proves that files can be hard linked, which is how a lock is published.
     ///
     /// # Errors
     ///
@@ -105,8 +106,14 @@ impl SentinelDir {
             }
         });
         drop(first);
+        // A lock is published by linking it in, which a file system without hard links refuses.
+        let linked = proven.and_then(|()| {
+            let link = scratch.with_extension("link");
+            fs::hard_link(&scratch, &link)?;
+            Ok(fs::remove_file(&link)?)
+        });
         fs::remove_file(&scratch)?;
-        proven
+        linked
     }
 
     /// Picks an id and writes the [`Attempt`] to `<id>.input`, which must not exist yet: that is the check that two
@@ -138,7 +145,11 @@ impl SentinelDir {
             let path = self.part(attempt.id, Part::Input);
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut input) => {
-                    let written = input.write_all(&frame).and_then(|()| input.sync_all());
+                    // Written in place: nothing reads an input before `new_attempt` returns.
+                    let written = input
+                        .write_all(&frame)
+                        .and_then(|()| input.sync_all())
+                        .and_then(|()| files::sync_dir(&self.path));
                     if let Err(error) = written {
                         let _ = fs::remove_file(&path);
                         return Err(error);
@@ -171,24 +182,19 @@ impl SentinelDir {
         }
     }
 
-    /// Takes the lock of `attempt` and publishes it: the lock file is made and locked in `tmp/`, then renamed into
-    /// the directory, so a `.lock` that can be seen is always locked.
+    /// Takes the lock of `attempt` and publishes it: the lock file is made and locked in `tmp/`, then linked into
+    /// the directory (a link refuses a name that exists, where a rename would replace the other holder's lock), so a
+    /// `.lock` that can be seen is always locked.
     ///
     /// The holder keeps the [`Sentinel`] until it ends. Dropping it releases the lock and leaves the files.
     ///
     /// # Errors
     ///
     /// [`io::ErrorKind::AlreadyExists`] when the attempt's lock is published already, or any error of making,
-    /// locking or renaming the file.
+    /// locking or linking the file.
     pub fn lock(&self, attempt: &Attempt) -> io::Result<Sentinel> {
         let id = attempt.id;
         let published = self.part(id, Part::Lock);
-        if published.try_exists()? {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("the attempt {id} is locked already"),
-            ));
-        }
         let staged = self.tmp().join(files::file_name(id, Part::Lock));
         let lock = OpenOptions::new()
             .read(true)
@@ -198,10 +204,12 @@ impl SentinelDir {
         let published_lock = lock
             .try_lock()
             .map_err(io::Error::from)
-            .and_then(|()| fs::rename(&staged, &published));
+            .and_then(|()| fs::hard_link(&staged, &published))
+            .and_then(|()| files::sync_dir(&self.path));
+        // Linked or not, the staged name goes: the lock's handle is the file.
+        let _ = fs::remove_file(&staged);
         if let Err(error) = published_lock {
             drop(lock);
-            let _ = fs::remove_file(&staged);
             return Err(error);
         }
         Ok(Sentinel::new(

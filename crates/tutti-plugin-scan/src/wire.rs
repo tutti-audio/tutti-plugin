@@ -3,7 +3,8 @@
 //! A frame is `magic (4) | build id (8, little endian) | version (1) | length (4, little endian) | payload`, the
 //! payload being the value in postcard. Postcard is not self-describing, so a frame names the build that wrote it
 //! and a reader of another build refuses it ([`WireError::BuildMismatch`]) instead of misreading it. The format
-//! stops at this crate and the probe built from it: nothing here is stored in a cache.
+//! stops at this crate and the probe built from it: nothing here is stored in a cache. There is no checksum: the
+//! frames are written whole (a file is replaced by renaming a synced one over it) and read by the build that wrote them.
 
 use std::io;
 

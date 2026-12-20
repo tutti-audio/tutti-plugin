@@ -31,12 +31,14 @@ fn the_sentinels_handles_move_between_threads() {
     use tutti_plugin_scan::{Pending, PhaseWriter, Recovered, Sentinel, SentinelDir, Unreadable};
 
     fn send<T: Send>() {}
+    fn sync<T: Sync>() {}
     send_sync::<SentinelDir>();
     send_sync::<PhaseWriter>();
     send_sync::<Unreadable>();
     // A sentinel is driven by one owner and handed to the thread that runs plugin code; a pending result is handed
     // from the thread that recovers to the app's.
     send::<Sentinel>();
+    sync::<Sentinel>();
     send::<Pending>();
     send::<Recovered>();
 }

@@ -61,6 +61,8 @@ impl Pending {
             if let Err(error) = files::remove_all(claim.dir.path(), claim.id) {
                 tracing::warn!(attempt = %claim.id, %error, "a sentinel's files were not all deleted");
             }
+            // On Windows the deleted lock file is delete-pending until this handle closes; a second instance's
+            // recovery that meets it skips it.
             drop(claim.lock);
         }
         Ok(())

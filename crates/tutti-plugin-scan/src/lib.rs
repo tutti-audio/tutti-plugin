@@ -10,8 +10,10 @@
 //!   and only attempts that ran alone confirm it.
 //! - [`role`] reads what a plugin is for from its tags.
 //!
-//! The crate spawns no process, waits on none and starts no thread; running the probes is a later crate's, and
-//! the format bindings come in behind per-format features.
+//! The crate spawns no process and starts no thread, and waits on nothing but a file the OS holds for a moment (on
+//! Windows a refused create or rename is tried again for at most 400 ms); running the probes is a later crate's, and
+//! the format bindings come in behind per-format features. The sentinel's frames name the build that wrote them; in a
+//! workspace checkout that build id hashes the database's sources, from a registry its version only.
 //!
 //! ```
 //! use std::collections::BTreeMap;

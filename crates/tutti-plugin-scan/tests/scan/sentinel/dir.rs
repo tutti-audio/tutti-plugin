@@ -165,6 +165,64 @@ fn an_attempt_is_locked_once() {
 }
 
 #[test]
+fn a_lock_never_replaces_a_file_that_is_there() {
+    let fx = fixture();
+    let attempt = fx
+        .dir
+        .new_attempt(&file("a.clap"), ts(1), Lane::Shared, LIMIT)
+        .unwrap();
+    // Another holder's published lock, or anything else at the name.
+    fs::write(fx.file(&attempt, "lock"), b"theirs").unwrap();
+    let error = fx.dir.lock(&attempt).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(fx.file(&attempt, "lock")).unwrap(), b"theirs");
+    assert_eq!(fs::read_dir(fx.path.join("tmp")).unwrap().count(), 0);
+}
+
+#[test]
+fn no_unlocked_lock_is_ever_visible_while_attempts_are_armed() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let fx = fixture();
+    let done = AtomicBool::new(false);
+    let f = file("a.clap");
+    std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| {
+            let mut seen = 0;
+            // One more pass after the arming ends, so every lock is looked at at least once.
+            loop {
+                let stop = done.load(Ordering::SeqCst);
+                for entry in fs::read_dir(&fx.path).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path.extension().is_some_and(|ext| ext == "lock") {
+                        let handle = OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(&path)
+                            .unwrap();
+                        assert!(
+                            matches!(handle.try_lock(), Err(TryLockError::WouldBlock)),
+                            "{} is visible and not held",
+                            path.display()
+                        );
+                        seen += 1;
+                    }
+                }
+                if stop {
+                    return seen;
+                }
+            }
+        });
+        let held: Vec<_> = (0..200).map(|n| fx.arm(&f, n, Lane::Shared)).collect();
+        done.store(true, Ordering::SeqCst);
+        assert!(
+            watcher.join().unwrap() >= 200,
+            "the last pass saw every lock"
+        );
+        drop(held);
+    });
+}
+
+#[test]
 fn a_lock_is_the_attempts_own() {
     let fx = fixture();
     let f = file("a.clap");

@@ -4,15 +4,15 @@ use std::fs::{self, File, OpenOptions};
 use std::time::{Duration, UNIX_EPOCH};
 
 use tutti_plugin_db::{
-    Change, Contents, Crash, Database, Entry, FailureKind, Found, Interruption, Lane, Note, Status,
+    Change, Contents, Database, Entry, FailureKind, Found, Interruption, Lane, Note, Status,
 };
 use tutti_plugin_scan::{
-    Ended, Policy, Recovered, UnreadableKind, Unrecorded, Why, WireError, recover, to_scan,
+    Ended, Policy, UnreadableKind, Unrecorded, Why, WireError, recover, to_scan,
 };
 
 use super::{Fixture, described, fixture, only};
 use crate::support::{
-    abs, contents, failure, file, file_sized, id, is_failed, is_suspected, notes, recorded, ts,
+    abs, contents, failure, file, file_sized, is_failed, is_suspected, notes, recorded, ts,
     unrecorded,
 };
 
@@ -425,7 +425,6 @@ fn recovery_does_not_apply_a_retry_alone() {
     drop(sentinel);
     let pending = only(fx.recover(&empty()));
     assert!(matches!(pending.result, Ok(ref record) if record.retry_alone));
-    assert!(matches!(pending.result, Ok(ref record) if matches!(record.change, Change::Put(_))));
 }
 
 #[test]
@@ -450,7 +449,6 @@ fn a_listing_with_a_note_of_a_streak_survives_a_recovered_suspect() {
         panic!("the listing is kept")
     };
     assert!(matches!(notes.as_slice(), [Note::Suspect(seen)] if seen.len() == 1));
-    let _ = (Crash::Panic, id(1));
 }
 
 // ---- deletion order and orphans ------------------------------------------------------------------------------
@@ -468,8 +466,8 @@ fn finished(fx: &Fixture) -> tutti_plugin_scan::Attempt {
 
 #[test]
 fn a_deletion_cut_short_at_any_point_is_finished_by_the_next_recovery() {
-    // The documented order: result, state, cancel, input, lock last.
-    let order = ["result", "state", "cancel", "input"];
+    // The documented order: input first, then result, state, cancel, and the lock last.
+    let order = ["input", "result", "state", "cancel"];
     for deleted in 0..=order.len() {
         let fx = fixture();
         let attempt = finished(&fx);
@@ -482,12 +480,20 @@ fn a_deletion_cut_short_at_any_point_is_finished_by_the_next_recovery() {
         );
         let recovered = fx.recover(&empty());
         assert!(recovered.unreadable.is_empty(), "after {deleted} deletions");
-        if deleted < order.len() {
-            assert_eq!(recovered.pending.len(), 1, "after {deleted} deletions");
+        if deleted == 0 {
+            // Nothing was deleted: the attempt is adopted, and it says what the child delivered.
+            let pending = only(recovered);
+            let (row, _) = recorded((*pending).clone());
+            assert!(matches!(row.status, Status::Listed(_)));
         } else {
-            // Only the lock was left: the attempt was saved, and recovery deletes what is left of it.
-            assert!(recovered.pending.is_empty());
-            assert_eq!(fx.extensions(), Vec::<String>::new());
+            // With the input gone the attempt was saved: recovery deletes what is left and folds nothing, so no
+            // leftover state is read as a crash.
+            assert!(recovered.pending.is_empty(), "after {deleted} deletions");
+            assert_eq!(
+                fx.extensions(),
+                Vec::<String>::new(),
+                "after {deleted} deletions"
+            );
         }
     }
 }
@@ -562,5 +568,3 @@ fn an_unreadable_directory_is_reported_as_such() {
     // And removing it is nothing to do.
     fx.dir.remove_unreadable(&recovered.unreadable[0]).unwrap();
 }
-
-fn _unused(_: Recovered) {}

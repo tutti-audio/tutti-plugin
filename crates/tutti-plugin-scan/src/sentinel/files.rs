@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tutti_plugin_db::AttemptId;
 
@@ -93,50 +94,85 @@ pub(super) fn phase_from_byte(byte: u8) -> Option<Phase> {
 }
 
 /// Writes `bytes` to a file named `name` in `dir`: to a temporary file beside it, synced, then renamed over any
-/// file there, so a reader sees the old file or the new one whole.
+/// file there and the directory synced, so a reader sees the old file or the new one whole.
+///
+/// On Windows an antivirus scanner or an indexer may hold a file for a moment, and creating or renaming it is refused
+/// then; both steps are tried again for at most [`RETRY_FOR`], after which the error of the last try is returned
+/// (`PermissionDenied`, or the OS error 32 or 33).
 pub(super) fn replace(dir: &Path, name: &str, temp: &str, bytes: &[u8]) -> io::Result<()> {
     let temp = dir.join(temp);
-    let written = File::create(&temp).and_then(|mut file| {
+    let written = retrying(|| File::create(&temp)).and_then(|mut file| {
         file.write_all(bytes)?;
         file.sync_all()
     });
-    let moved = written.and_then(|()| rename(&temp, &dir.join(name)));
-    if moved.is_err() {
-        // The temporary file is ours alone: an attempt has one writer of each part at a time.
-        let _ = fs::remove_file(&temp);
+    let moved = written.and_then(|()| retrying(|| fs::rename(&temp, dir.join(name))));
+    match moved {
+        Ok(()) => sync_dir(dir),
+        Err(error) => {
+            // The temporary file is ours alone: an attempt has one writer of each part at a time.
+            let _ = fs::remove_file(&temp);
+            Err(error)
+        }
     }
-    moved
 }
 
-/// `fs::rename`, trying again where Windows refuses a rename over a file another process has open at that moment.
-fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    const TRIES: u32 = 20;
-    let mut tries = 0;
+/// How long a refused create or rename is tried again on Windows.
+pub(super) const RETRY_FOR: Duration = Duration::from_millis(400);
+const RETRY_EVERY: Duration = Duration::from_millis(10);
+
+/// Whether a refusal is the kind a moment's wait mends: Windows' access denied (5), sharing violation (32) and lock
+/// violation (33). The kinds do not name the last two (std maps only 5), so the OS code is read.
+pub(super) fn is_transient(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Runs `operation`, and on Windows runs it again while it fails transiently, for at most [`RETRY_FOR`].
+pub(super) fn retrying<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let tries = if cfg!(windows) {
+        RETRY_FOR.as_millis() / RETRY_EVERY.as_millis()
+    } else {
+        0
+    };
+    let mut retried = 0;
     loop {
-        match fs::rename(from, to) {
-            Err(error)
-                if cfg!(windows)
-                    && error.kind() == io::ErrorKind::PermissionDenied
-                    && tries < TRIES =>
-            {
-                tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(5));
+        match operation() {
+            Err(error) if retried < tries && is_transient(&error) => {
+                retried += 1;
+                std::thread::sleep(RETRY_EVERY);
             }
             result => return result,
         }
     }
 }
 
-/// Deletes the files of an attempt: result, state, cancel, input, and the lock last, so a crash in the middle
-/// leaves the lock for the next recovery to finish. A file that is not there is deleted already. Every file but the
-/// lock is tried; the lock goes only if they all went, so a deletion that failed is also left for the next recovery.
-/// The first error is returned.
+/// Syncs a directory, so a file made, renamed or deleted in it survives a power cut. On Windows there is nothing to
+/// sync: NTFS journals its metadata, and a directory cannot be opened as a file.
+pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
+    if cfg!(unix) {
+        match File::open(dir).and_then(|dir| dir.sync_all()) {
+            // A file system that cannot sync a directory has nothing to lose that a sync would save.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+                ) => {}
+            result => return result,
+        }
+    }
+    Ok(())
+}
+
+/// Deletes the files of an attempt: the input first, then result, state, cancel, and the lock last. A file that is not
+/// there is deleted already. With the input gone, a lock that is left says "saved, only the cleanup is unfinished",
+/// which recovery finishes without folding anything again; the lock is deleted last, and only if every other
+/// deletion went, so a deletion that failed is also left for the next recovery. Every file but the lock is tried; the
+/// first error is returned.
 pub(super) fn remove_all(dir: &Path, id: AttemptId) -> io::Result<()> {
     let others = [
+        file_name(id, Part::Input),
         file_name(id, Part::Result),
         file_name(id, Part::State),
         file_name(id, Part::Cancel),
-        file_name(id, Part::Input),
         temp_name(id, Part::Result),
         temp_name(id, Part::State),
     ];
@@ -148,7 +184,7 @@ pub(super) fn remove_all(dir: &Path, id: AttemptId) -> io::Result<()> {
     }
     match first {
         Some(error) => Err(error),
-        None => remove(&dir.join(file_name(id, Part::Lock))),
+        None => remove(&dir.join(file_name(id, Part::Lock))).and_then(|()| sync_dir(dir)),
     }
 }
 
@@ -162,4 +198,56 @@ fn remove(path: &Path) -> io::Result<()> {
 
 pub(super) fn path_in(dir: &Path, id: AttemptId, part: Part) -> PathBuf {
     dir.join(file_name(id, part))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    #[test]
+    fn windows_access_denied_sharing_and_lock_violations_are_transient() {
+        for code in [5, 32, 33] {
+            assert!(is_transient(&io::Error::from_raw_os_error(code)), "{code}");
+        }
+    }
+
+    #[test]
+    fn other_errors_are_not_transient() {
+        for code in [0, 2, 3, 6, 31, 34, 87, 183] {
+            assert!(!is_transient(&io::Error::from_raw_os_error(code)), "{code}");
+        }
+        assert!(!is_transient(&io::Error::from(
+            io::ErrorKind::PermissionDenied
+        )));
+        assert!(!is_transient(&io::Error::other("no code")));
+    }
+
+    #[test]
+    fn a_refusal_is_tried_again_only_where_windows_makes_it_transient() {
+        let mut calls: u128 = 0;
+        let result: io::Result<()> = retrying(|| {
+            calls += 1;
+            Err(io::Error::from_raw_os_error(32))
+        });
+        assert!(result.is_err());
+        let tries = if cfg!(windows) {
+            1 + RETRY_FOR.as_millis() / RETRY_EVERY.as_millis()
+        } else {
+            1
+        };
+        assert_eq!(calls, tries);
+    }
+
+    #[test]
+    fn an_error_that_is_not_transient_is_returned_at_once() {
+        let mut calls = 0;
+        let result: io::Result<()> = retrying(|| {
+            calls += 1;
+            Err(io::Error::from_raw_os_error(2))
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+    }
 }

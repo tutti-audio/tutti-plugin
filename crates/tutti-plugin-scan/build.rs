@@ -1,10 +1,11 @@
-//! Writes the build id the sentinel's wire frames carry: a hash of this crate's version and sources and of the
-//! database crate's, whose records the frames hold.
+//! Writes the build id the sentinel's wire frames carry: a hash of this crate's version, manifest and sources and of
+//! the database crate's, whose records the frames hold.
 //!
 //! A frame written by another build (a stale probe executable beside the app, a sentinel an earlier build left
 //! behind) carries another id and is refused: the payload is not self-describing, so it could not be read safely.
-//! Inside a workspace checkout the database's sources sit beside this crate's; from a registry the database is
-//! pinned by version, which the hash covers through this crate's own manifest.
+//! Inside a workspace checkout the database's manifest and sources sit beside this crate's. From a registry they do
+//! not, and the database enters the id by the version this crate's manifest asks for: a weaker id, which still
+//! tells apart releases.
 
 use std::fs;
 use std::io;
@@ -17,15 +18,25 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=src");
-    let manifest = own.join("Cargo.toml");
-    files.push(manifest);
-    let database = own.join("..").join("tutti-plugin-db").join("src");
-    if database.is_dir() {
-        println!("cargo:rerun-if-changed={}", database.display());
-        files.extend(sources(&database)?);
+    files.push(own.join("Cargo.toml"));
+    let database = own.join("..").join("tutti-plugin-db");
+    if database.join("src").is_dir() {
+        println!(
+            "cargo:rerun-if-changed={}",
+            database.join("Cargo.toml").display()
+        );
+        println!("cargo:rerun-if-changed={}", database.join("src").display());
+        files.push(database.join("Cargo.toml"));
+        files.extend(sources(&database.join("src"))?);
     }
 
     let mut hash = Fnv::new();
+    // The version this crate resolves to: the workspace's, which `Cargo.toml` names only as `version.workspace`.
+    hash.write(
+        std::env::var("CARGO_PKG_VERSION")
+            .unwrap_or_default()
+            .as_bytes(),
+    );
     for file in &files {
         // The path relative to the crate's root, so a checkout in another directory hashes alike.
         let name = file.strip_prefix(&own).unwrap_or(file);

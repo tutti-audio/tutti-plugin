@@ -6,7 +6,7 @@ evidence, a suspect confirmed only by attempts that ran alone), and what a plugi
 `sentinel` feature, the crash sentinel: a record on disk of what an attempt was doing, which a crash leaves for the
 next start to read (`SentinelDir`, `Sentinel`, `recover`, `Pending`).
 
-It spawns no process, waits on none and starts no thread.
+It spawns no process and starts no thread; on Windows a refused create or rename of a sentinel file is tried again for at most 400 ms.
 
 Part of [tutti-plugin](https://github.com/tutti-audio/tutti-plugin).
 
