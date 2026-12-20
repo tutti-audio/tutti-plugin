@@ -3,6 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// How many 5 ms polls a forked copy makes before it ends by itself: a minute.
+#[cfg(unix)]
+const LINGER_POLLS: u32 = 12_000;
+
 /// Blocks the thread for ever.
 pub(crate) fn hang() -> ! {
     loop {
@@ -100,7 +104,12 @@ pub(crate) fn fork_and_linger(path: &Path) {
     // on a string made before the fork, and the original goes on.
     unsafe {
         if libc::fork() == 0 {
-            while libc::access(path.as_ptr(), libc::F_OK) != 0 {
+            // The copy has no parent watcher, so it ends by itself: when the file exists, or after a minute if the
+            // test that should have made it died.
+            for _ in 0..LINGER_POLLS {
+                if libc::access(path.as_ptr(), libc::F_OK) == 0 {
+                    break;
+                }
                 libc::usleep(5_000);
             }
             libc::_exit(0);

@@ -71,13 +71,14 @@ impl Mode {
         })
     }
 
-    /// The mode of the library at `module`: its sidecar's, `Ok` when there is none, `Refuse` when it reads as none.
+    /// The mode of the library at `module`: its sidecar's, `Refuse` when there is none or it reads as none: a test that
+    /// forgot to script the plugin must not pass as a healthy one.
     fn of(module: &Path) -> Mode {
         let mut sidecar = module.as_os_str().to_owned();
         sidecar.push(".fault");
         match std::fs::read_to_string(sidecar) {
             Ok(text) => Mode::parse(&text).unwrap_or(Mode::Refuse),
-            Err(_) => Mode::Ok,
+            Err(_) => Mode::Refuse,
         }
     }
 

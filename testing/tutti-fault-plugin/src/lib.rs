@@ -6,8 +6,8 @@
 //!
 //! What it does is written in a file beside the library, `<library path>.fault`, which the library reads when its
 //! module is entered: the plugin has no environment variable and no global switch, so a test copies the library
-//! to a path of its own and writes the sidecar next to it. A missing sidecar is [`Mode::Ok`]; a sidecar that
-//! reads as no mode makes the module refuse to enter.
+//! to a path of its own and writes the sidecar next to it. A missing sidecar, or one that reads as no
+//! mode, makes the module refuse to enter: a test that forgot to script the plugin fails.
 //!
 //! # Modes
 //!
