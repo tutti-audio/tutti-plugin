@@ -34,3 +34,5 @@ mod parallel;
 mod persistence;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod result_wins;
+#[cfg(any(feature = "clap", feature = "vst3"))]
+mod usage;

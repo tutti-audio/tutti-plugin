@@ -173,6 +173,26 @@ mod plugins {
             fs::write(&self.sidecar, text).unwrap();
         }
 
+        /// Replaces the plugin's module with the format's own test plugin: the file an app finds changed.
+        pub(crate) fn become_test_plugin(&self) {
+            let library = match self.file.format {
+                Format::Clap => library("tutti_clap_test_plugin"),
+                _ => library("tutti_vst3_test_plugin"),
+            };
+            let sidecar = self.sidecar.to_str().unwrap();
+            let module = sidecar.strip_suffix(".fault").unwrap();
+            fs::copy(library, module).unwrap();
+        }
+
+        /// Deletes the plugin file, as an uninstaller does.
+        pub(crate) fn remove(&self) {
+            if self.file.path.is_dir() {
+                fs::remove_dir_all(&self.file.path).unwrap();
+            } else {
+                fs::remove_file(&self.file.path).unwrap();
+            }
+        }
+
         /// The plugin as a file to probe, in the shared lane.
         pub(crate) fn item(&self) -> ToScan {
             self.item_in(Lane::Shared)
