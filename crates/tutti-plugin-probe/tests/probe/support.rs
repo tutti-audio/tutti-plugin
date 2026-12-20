@@ -237,6 +237,14 @@ mod plugins {
         /// A copy of `library` as a plugin file of `format`.
         fn copy(&self, format: Format, name: &str, library: &Path) -> Plugin {
             let (path, module) = match format {
+                // On macOS a CLAP plugin is a bundle too, whose plist names the executable: a plain file there is
+                // not a module, and a search does not take it.
+                Format::Clap if cfg!(target_os = "macos") => {
+                    let bundle = self.root.join(format!("{name}.clap"));
+                    let module = bundle.join("Contents").join("MacOS").join(name);
+                    write_info_plist(&bundle, name);
+                    (bundle, module)
+                }
                 Format::Clap => {
                     let path = self.root.join(format!("{name}.clap"));
                     (path.clone(), path)
@@ -278,7 +286,7 @@ mod plugins {
         }
     }
 
-    /// The plist the OS's bundle reader needs on macOS, which names the executable.
+    /// The plist the OS's bundle reader needs on macOS (a CLAP or VST 3 bundle), which names the executable.
     fn write_info_plist(bundle: &Path, stem: &str) {
         if cfg!(target_os = "macos") {
             fs::create_dir_all(bundle.join("Contents")).unwrap();
