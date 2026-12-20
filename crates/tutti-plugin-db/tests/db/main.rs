@@ -1,6 +1,8 @@
 //! The database's tests: plain values in, plain values out; no file system and no process.
 
+mod door;
 mod fingerprint;
 mod ids;
 mod records;
+mod resolve;
 mod support;

@@ -1,5 +1,6 @@
 //! The plugin database. See the crate README.
 
+mod database;
 mod error;
 mod failure;
 mod fingerprint;
@@ -7,6 +8,7 @@ mod id;
 mod record;
 mod time;
 
+pub use database::{Change, Database, Located};
 pub use error::{InvalidKind, InvalidRecord};
 pub use failure::{
     Crash, Failure, FailureKind, Interruption, IoKind, Lane, MalformedKind, Note, Observation,

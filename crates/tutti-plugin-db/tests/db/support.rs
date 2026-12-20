@@ -2,10 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use tutti_plugin_db::{
-    AttemptId, ClassUid, Contents, Failure, FailureKind, FileRecord, FileStamp, Fingerprint,
-    Format, FoundAt, Lane, Observation, PluginFile, PluginId, PluginRecord, Status, Timestamp,
+    AttemptId, ClapId, ClassUid, Contents, Failure, FailureKind, FileRecord, FileStamp,
+    Fingerprint, Format, FoundAt, Lane, Observation, PluginFile, PluginId, PluginRecord, Status,
+    Timestamp,
 };
 
 /// An absolute path on the OS the test runs on.
@@ -34,6 +36,10 @@ pub(crate) fn fingerprint() -> Fingerprint {
         module: stamp(),
         companions: BTreeMap::new(),
     }
+}
+
+pub(crate) fn clap_id(id: &str) -> PluginId {
+    PluginId::Clap(ClapId::new(id.to_owned()).unwrap())
 }
 
 pub(crate) fn vst3_id(n: u8) -> PluginId {
@@ -112,5 +118,15 @@ pub(crate) fn failure(kind: FailureKind, seen: Vec<Observation>) -> Failure {
         attempts: 1,
         seen,
         message: None,
+    }
+}
+
+pub(crate) fn failed(file: PluginFile, kind: FailureKind) -> FileRecord {
+    row(file, Status::Failed(failure(kind, Vec::new())))
+}
+
+pub(crate) fn timed_out() -> FailureKind {
+    FailureKind::TimedOut {
+        limit: Duration::from_secs(15),
     }
 }
