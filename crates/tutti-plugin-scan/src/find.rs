@@ -188,10 +188,10 @@ impl Search {
     /// Adds the plugin file at `path`, or records why it is not one. True when `path` is a bundle with no module for
     /// this architecture, which is then entered as a folder.
     fn plugin(&mut self, root: &Root, base: &Path, path: &Path, format: Format) -> bool {
+        // The walk's `base` is the root's path made absolute.
         let search_root = SearchRoot {
             path: base.to_path_buf(),
-            group: root.group,
-            index: root.index,
+            ..SearchRoot::from(root)
         };
         match read_plugin_file(path, format, search_root) {
             Ok(file) => {

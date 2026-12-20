@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use tutti_plugin_db::Format;
+use tutti_plugin_db::{Format, SearchRoot};
 
 use crate::file::has_binding;
 
@@ -32,6 +32,17 @@ pub struct Root {
     pub formats: Vec<Format>,
     /// How many folders deep the search goes below `path`.
     pub max_depth: usize,
+}
+
+/// The row's record of where a file was found: the root's place in the ranking, with the folder the walk was in.
+impl From<&Root> for SearchRoot {
+    fn from(root: &Root) -> SearchRoot {
+        SearchRoot {
+            path: root.path.clone(),
+            group: root.group,
+            index: root.index,
+        }
+    }
 }
 
 impl Default for Root {
@@ -116,4 +127,27 @@ pub fn standard_roots() -> Vec<Root> {
     #[cfg(feature = "vst3")]
     roots.extend(vst3_roots(&tutti_vst3::search::SearchEnv::from_process()));
     roots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_search_root_takes_the_roots_place_and_path() {
+        let root = Root {
+            path: PathBuf::from("/plugins"),
+            group: 3,
+            index: 7,
+            ..Root::default()
+        };
+        assert_eq!(
+            SearchRoot::from(&root),
+            SearchRoot {
+                path: PathBuf::from("/plugins"),
+                group: 3,
+                index: 7,
+            }
+        );
+    }
 }
