@@ -353,6 +353,11 @@ impl Iterator for Probes {
                     self.exited(id, &status);
                 }
             }
+            // A cancel that came after the flag was read above had its event drained here: the flag is read again,
+            // since the receive below would wait for an event that was already taken.
+            if self.cancelled.load(Ordering::SeqCst) {
+                continue;
+            }
             self.enforce_limits(Instant::now());
             if !self.finished.is_empty() {
                 continue;
