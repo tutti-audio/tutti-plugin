@@ -1,0 +1,29 @@
+[package]
+name = "tutti-plugin-db"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The plugin database: plain records of plugin files, what each holds, and what failed"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "plugin", "clap", "vst3", "database"]
+categories = ["multimedia::audio", "data-structures"]
+readme = "README.md"
+documentation = "https://docs.rs/tutti-plugin-db"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true
+
+[features]
+# `Serialize` and `Deserialize` for every record and for `Database`. The app picks the format and the medium.
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
