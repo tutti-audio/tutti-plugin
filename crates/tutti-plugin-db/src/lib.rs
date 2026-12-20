@@ -68,6 +68,8 @@
 //! which costs the failure history: a plugin that crashed is probed again. Within a release series the serialized
 //! shape only grows, so a self-describing format (JSON, RON, TOML) survives upgrades.
 
+#![forbid(unsafe_code)]
+
 mod database;
 mod error;
 mod failure;
