@@ -89,12 +89,10 @@ mod vst3 {
 
     #[test]
     fn the_portals_folders_keep_its_numbers_across_the_levels() {
-        let env = SearchEnv {
-            os: Os::Linux,
-            home: Some("/home/ada".into()),
-            app_dir: Some("/opt/daw".into()),
-            ..SearchEnv::default()
-        };
+        let env = SearchEnv::default()
+            .with_os(Os::Linux)
+            .with_home("/home/ada")
+            .with_app_dir("/opt/daw");
 
         // The portal numbers Linux's global folders 2 to 5: `/usr/lib64/vst3` ranks before `/usr/lib/vst3`.
         assert_eq!(
@@ -112,11 +110,9 @@ mod vst3 {
 
     #[test]
     fn a_folder_left_out_for_an_unset_variable_leaves_a_gap() {
-        let env = SearchEnv {
-            os: Os::Linux,
-            app_dir: Some("/opt/daw".into()),
-            ..SearchEnv::default()
-        };
+        let env = SearchEnv::default()
+            .with_os(Os::Linux)
+            .with_app_dir("/opt/daw");
 
         let numbers: Vec<_> = listed(vst3_roots(&env))
             .into_iter()
@@ -128,10 +124,7 @@ mod vst3 {
 
     #[test]
     fn a_vst3_root_is_searched_for_vst3_alone() {
-        let env = SearchEnv {
-            os: Os::Windows,
-            ..SearchEnv::default()
-        };
+        let env = SearchEnv::default().with_os(Os::Windows);
 
         for root in vst3_roots(&env) {
             assert_eq!(root.formats, [Format::Vst3]);

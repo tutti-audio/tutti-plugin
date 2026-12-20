@@ -36,10 +36,10 @@ serde = { version = "1", default-features = false, features = ["derive", "std"] 
 serde_json = "1"
 
 # The format bindings and their test plugins, pinned by revision of their repository until they are on crates.io.
-tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "f94fb14236753a968a5ad61a8bcd07a744c9b367", version = "0.1.0" }
-tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "f94fb14236753a968a5ad61a8bcd07a744c9b367", version = "0.1.0" }
-tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "f94fb14236753a968a5ad61a8bcd07a744c9b367" }
-tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "f94fb14236753a968a5ad61a8bcd07a744c9b367" }
+tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "5f9cca90f02c1da14950f9073611b193fc963033", version = "0.1.0" }
+tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "5f9cca90f02c1da14950f9073611b193fc963033", version = "0.1.0" }
+tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "5f9cca90f02c1da14950f9073611b193fc963033" }
+tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "5f9cca90f02c1da14950f9073611b193fc963033" }
 # The main-thread marker `describe` takes: the bindings' own, at the revision they pin.
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
 # CLAP's C ABI and VST 3's COM ABI, which the fault plugin implements.
