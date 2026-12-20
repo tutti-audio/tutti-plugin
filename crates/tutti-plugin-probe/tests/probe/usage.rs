@@ -128,7 +128,7 @@ impl App {
                     .commit(|outcome| fold(&mut db, outcome, &cache))?;
                 lingering.extend(result.child_handle);
             }
-            lingering.retain_mut(|child_handle| !child_handle.try_wait());
+            lingering.retain_mut(|child_handle| matches!(child_handle.try_wait(), Ok(None)));
             assert!(lingering.is_empty(), "the OS gave no child back");
             Ok((db, output))
         });

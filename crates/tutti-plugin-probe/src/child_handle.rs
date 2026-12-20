@@ -1,4 +1,6 @@
 use std::fmt;
+use std::io;
+use std::process::ExitStatus;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -24,22 +26,30 @@ impl ChildHandle {
         }
     }
 
-    /// Whether the child has been given back. It never blocks.
-    pub fn try_wait(&mut self) -> bool {
-        match self.child.try_wait() {
-            Ok(None) => false,
-            // Given back, or no longer ours to ask: either way there is nothing to wait for.
-            Ok(Some(_)) | Err(_) => {
-                self.join();
-                true
-            }
+    /// As [`std::process::Child::try_wait`]: `Ok(Some(status))` once the OS has given the child back, `Ok(None)` while
+    /// it has not. It never blocks. After `Some` or an `Err` the waiter thread is joined, so there is nothing left to wait for.
+    ///
+    /// # Errors
+    ///
+    /// The OS refuses to report the child's status (it is no longer ours to ask about).
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        let result = self.child.try_wait();
+        if !matches!(result, Ok(None)) {
+            self.join();
         }
+        result
     }
 
-    /// Blocks until the OS has given the child back: as long as that takes.
-    pub fn wait(mut self) {
-        let _ = self.child.wait();
+    /// As [`std::process::Child::wait`]: blocks until the OS has given the child back, as long as that takes, and
+    /// returns its status.
+    ///
+    /// # Errors
+    ///
+    /// The OS refuses to report the child's status.
+    pub fn wait(mut self) -> io::Result<ExitStatus> {
+        let result = self.child.wait();
         self.join();
+        result
     }
 
     fn join(&mut self) {

@@ -100,7 +100,8 @@ fn a_child_the_os_has_not_given_back_is_a_child_handle_and_leaves_its_sentinel()
         // The child may still write its state: nothing is deleted by a commit.
         output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
         assert!(fx.extensions().contains(&"input".to_owned()));
-        child_handle.wait();
+        // The child was killed at the limit, so the status the OS gives back is not a success.
+        assert!(!child_handle.wait().unwrap().success());
         assert!(
             fx.attempts_with("lock")
                 .iter()
@@ -143,7 +144,7 @@ fn a_cancelled_probe_whose_child_is_not_given_back_is_a_child_handle_too() {
         // Nothing is deleted: the child may still be writing.
         output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
         assert!(fx.extensions().contains(&"cancel".to_owned()));
-        child_handle.wait();
+        child_handle.wait().unwrap();
         assert!(probes.next().is_none());
     }
 }
