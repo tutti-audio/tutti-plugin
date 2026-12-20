@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/tutti-plugin-db",
     "crates/tutti-plugin-scan",
+    "crates/tutti-plugin-probe",
     "testing/tutti-fault-plugin",
 ]
 

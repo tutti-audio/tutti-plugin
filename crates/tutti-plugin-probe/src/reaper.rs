@@ -1,0 +1,59 @@
+use std::fmt;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use shared_child::SharedChild;
+
+/// A killed child the OS has not given back within [`Limits::reap`](crate::Limits::reap): a process stuck in
+/// uninterruptible I/O, say, on a network mount that hung.
+///
+/// The child's waiter thread stays with it. The app may [`try_wait`](Reaper::try_wait) or [`wait`](Reaper::wait)
+/// for the OS to give the child back, or drop the `Reaper`: the waiter thread is then detached and ends by itself
+/// when the OS releases the child. On Unix an unreaped child is a zombie until then, at most
+/// [`Prober::parallel`](crate::Prober::parallel) of them; on Windows a handle closes.
+pub struct Reaper {
+    child: Arc<SharedChild>,
+    waiter: Option<JoinHandle<()>>,
+}
+
+impl Reaper {
+    pub(crate) fn new(child: Arc<SharedChild>, waiter: JoinHandle<()>) -> Reaper {
+        Reaper {
+            child,
+            waiter: Some(waiter),
+        }
+    }
+
+    /// Whether the child has been given back. It never blocks.
+    pub fn try_wait(&mut self) -> bool {
+        match self.child.try_wait() {
+            Ok(None) => false,
+            // Given back, or no longer ours to ask: either way there is nothing to wait for.
+            Ok(Some(_)) | Err(_) => {
+                self.join();
+                true
+            }
+        }
+    }
+
+    /// Blocks until the OS has given the child back: as long as that takes.
+    pub fn wait(mut self) {
+        let _ = self.child.wait();
+        self.join();
+    }
+
+    fn join(&mut self) {
+        if let Some(waiter) = self.waiter.take() {
+            // The waiter has no panic to report: its one act is to wait and send.
+            let _ = waiter.join();
+        }
+    }
+}
+
+impl fmt::Debug for Reaper {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reaper")
+            .field("child", &self.child.id())
+            .finish_non_exhaustive()
+    }
+}

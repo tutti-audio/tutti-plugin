@@ -1,0 +1,48 @@
+[package]
+name = "tutti-plugin-probe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Describes plugin files in a child process under time limits, so a crash or a hang costs a probe and not the app"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "plugin", "clap", "vst3", "scan"]
+categories = ["multimedia::audio"]
+readme = "README.md"
+documentation = "https://docs.rs/tutti-plugin-probe"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true
+
+[features]
+# The child describes CLAP plugin files.
+clap = ["tutti-plugin-scan/clap"]
+# The child describes VST 3 plugin files.
+vst3 = ["tutti-plugin-scan/vst3"]
+
+[lib]
+name = "tutti_plugin_probe"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tutti-plugin-probe"
+path = "src/main.rs"
+
+[dependencies]
+tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
+tutti-plugin-scan = { version = "0.1.0", path = "../tutti-plugin-scan", features = ["sentinel"] }
+# Waiting for a child on one thread and killing it from another.
+shared_child = { version = "1", default-features = false }
+web-time = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Debug", "Win32_System_ErrorReporting"] }
+
+[dev-dependencies]
+tempfile = "3"
+tutti-fault-plugin = { path = "../../testing/tutti-fault-plugin" }
+tutti-clap-test-plugin.workspace = true
+tutti-vst3-test-plugin.workspace = true

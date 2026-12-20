@@ -412,6 +412,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "shared_child"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "607549934f6cc26b89cfecfdc46fa90f1e5d1536a68349b0c3a4f9d1c0d37959"
+dependencies = [
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -640,6 +650,21 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "tutti-plugin-probe"
+version = "0.1.0"
+dependencies = [
+ "shared_child",
+ "tempfile",
+ "tutti-clap-test-plugin",
+ "tutti-fault-plugin",
+ "tutti-plugin-db",
+ "tutti-plugin-scan",
+ "tutti-vst3-test-plugin",
+ "web-time",
+ "windows-sys",
 ]
 
 [[package]]
