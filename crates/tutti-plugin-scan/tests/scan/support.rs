@@ -9,8 +9,8 @@ use tutti_plugin_db::{
     Format, Note, PluginFile, PluginId, PluginRecord, SearchRoot, Status, Timestamp,
 };
 use tutti_plugin_scan::{
-    Attempt, Delivery, Ended, ExitStatus, Finding, Outcome, Phase, Policy, ProbeResult, Record,
-    Unrecorded,
+    Attempt, DescribeError, Exit, ExitStatus, NotRecorded, Outcome, Phase, Policy, ProbeResult,
+    Record,
 };
 
 /// An absolute path on the OS the test runs on.
@@ -102,12 +102,12 @@ pub(crate) fn attempt(n: u8, file: &PluginFile, alone: bool) -> Attempt {
 }
 
 /// What a probe that was watched to its end saw, with plugin code running.
-pub(crate) fn missing(attempt: Attempt, phase: Option<Phase>, ended: Ended) -> ProbeResult {
+pub(crate) fn missing(attempt: Attempt, phase: Option<Phase>, exit: Exit) -> ProbeResult {
     ProbeResult {
         attempt,
-        delivery: Delivery::Missing,
+        child_result: None,
         phase,
-        ended,
+        exit,
     }
 }
 
@@ -115,38 +115,41 @@ pub(crate) fn crash(attempt: Attempt) -> ProbeResult {
     missing(
         attempt,
         Some(Phase::Loading),
-        Ended::Exited(ExitStatus::Signal(11)),
+        Exit::Exited(ExitStatus::Signal(11)),
     )
 }
 
 pub(crate) fn timeout(attempt: Attempt) -> ProbeResult {
-    missing(attempt, Some(Phase::Loading), Ended::KilledAtLimit)
+    missing(attempt, Some(Phase::Loading), Exit::KilledAtLimit)
 }
 
 pub(crate) fn interrupted(attempt: Attempt) -> ProbeResult {
-    missing(attempt, Some(Phase::Loading), Ended::Unknown)
+    missing(attempt, Some(Phase::Loading), Exit::Unknown)
 }
 
-pub(crate) fn delivered(attempt: Attempt, finding: Finding) -> ProbeResult {
+pub(crate) fn with_result(
+    attempt: Attempt,
+    result: Result<Contents, DescribeError>,
+) -> ProbeResult {
     ProbeResult {
         attempt,
-        delivery: Delivery::Ok(finding),
+        child_result: Some(Ok(result)),
         phase: Some(Phase::Unloading),
-        ended: Ended::Exited(ExitStatus::Code(0)),
+        exit: Exit::Exited(ExitStatus::Code(0)),
     }
 }
 
 pub(crate) fn described(attempt: Attempt) -> ProbeResult {
-    delivered(attempt, Finding::Described(contents()))
+    with_result(attempt, Ok(contents()))
 }
 
 pub(crate) fn failed(attempt: Attempt, kind: FailureKind) -> ProbeResult {
-    delivered(
+    with_result(
         attempt,
-        Finding::Failed {
+        Err(DescribeError {
             kind,
             message: Some("why".to_owned()),
-        },
+        }),
     )
 }
 
@@ -161,7 +164,7 @@ pub(crate) fn recorded(outcome: Outcome) -> (FileRecord, bool) {
     }
 }
 
-pub(crate) fn unrecorded(outcome: Outcome) -> Unrecorded {
+pub(crate) fn unrecorded(outcome: Outcome) -> NotRecorded {
     match outcome.result {
         Err(why) => why,
         Ok(record) => panic!("expected nothing recorded, got {record:?}"),

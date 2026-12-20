@@ -4,7 +4,7 @@ use std::fs;
 use std::thread;
 
 use tutti_plugin_db::{Database, FailureKind, Status};
-use tutti_plugin_scan::{Finding, Unrecorded};
+use tutti_plugin_scan::{DescribeError, NotRecorded};
 
 use super::{described, fixture, only};
 use crate::support::{file, recorded, unrecorded};
@@ -46,10 +46,10 @@ fn a_phase_never_goes_back() {
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     // Still `unloading`, with no result: the result was lost, not a crash while loading.
-    assert_eq!(unrecorded_of(&fx), Unrecorded::ResultLost);
+    assert_eq!(unrecorded_of(&fx), NotRecorded::ResultLost);
 }
 
-fn unrecorded_of(fx: &super::Fixture) -> Unrecorded {
+fn unrecorded_of(fx: &super::Fixture) -> NotRecorded {
     let pending = only(fx.recover(&Database::new()));
     unrecorded((*pending).clone())
 }
@@ -78,7 +78,7 @@ fn an_abandoned_child_blames_nobody() {
     sentinel.mark_loading().unwrap();
     sentinel.phase_writer().mark_abandoned().unwrap();
     drop(sentinel);
-    assert_eq!(unrecorded_of(&fx), Unrecorded::Abandoned);
+    assert_eq!(unrecorded_of(&fx), NotRecorded::Abandoned);
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn a_watcher_thread_writes_through_a_clone_of_the_writer() {
     // The main thread's own later phase outranks nothing it did not write over: `unloading` < `abandoned`.
     sentinel.mark_unloading().unwrap();
     drop(sentinel);
-    assert_eq!(unrecorded_of(&fx), Unrecorded::Abandoned);
+    assert_eq!(unrecorded_of(&fx), NotRecorded::Abandoned);
 }
 
 #[test]
@@ -112,10 +112,10 @@ fn the_latest_result_replaces_an_earlier_one_whole() {
     let fx = fixture();
     let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
     sentinel.write_result(&described()).unwrap();
-    let failed = Finding::Failed {
+    let failed = Err(DescribeError {
         kind: FailureKind::Refused,
         message: None,
-    };
+    });
     sentinel.write_result(&failed).unwrap();
     drop(sentinel);
     let pending = only(fx.recover(&Database::new()));

@@ -25,8 +25,8 @@ mod scan {
     use tutti_plugin_db::{Database, DiffEntry, Status};
     use tutti_plugin_probe::{Prober, beside_current_exe};
     use tutti_plugin_scan::{
-        Outcome, SentinelDir, ToScan, find_plugin_files, left_unscanned, now, recover, role,
-        standard_roots_from_process, to_scan,
+        Outcome, ScanJob, SentinelDir, find_plugin_files, given_up, now, recover, role, scan_jobs,
+        standard_roots,
     };
 
     type BoxError = Box<dyn Error>;
@@ -95,7 +95,7 @@ mod scan {
         let command = args.next();
 
         // The folders the formats say plugins live in, read from this process's environment.
-        let roots = standard_roots_from_process();
+        let roots = standard_roots();
         for root in &roots {
             println!(
                 "searching {} (group {}, index {})",
@@ -146,13 +146,13 @@ mod scan {
             .as_ref()
             .map(|prober| prober.policy.clone())
             .unwrap_or_default();
-        let picked: Vec<ToScan> = to_scan(&entries, &policy).collect();
-        for (row, kind) in left_unscanned(&entries, &policy) {
-            println!("{} left unscanned: {kind}", row.file.path.display());
+        let picked: Vec<ScanJob> = scan_jobs(&entries, &policy).collect();
+        for (row, kind) in given_up(&entries, &policy) {
+            println!("{} given up on: {kind}", row.file.path.display());
         }
         println!("{} to probe", picked.len());
         for item in &picked {
-            println!("  {} ({:?})", item.file.path.display(), item.why);
+            println!("  {} ({:?})", item.file.path.display(), item.reason);
         }
 
         // Nothing to probe means nothing to start; no state directory means a look and no more.

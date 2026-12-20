@@ -60,7 +60,7 @@
 //! use std::path::PathBuf;
 //! use tutti_plugin_db::{
 //!     AttemptId, Change, Contents, Database, FileRecord, FileStamp, Fingerprint, Format, PluginFile,
-//!     PluginId, PluginRecord, Status, Timestamp,
+//!     PluginId, PluginRecord, SearchRoot, Status, Timestamp,
 //! };
 //!
 //! let id: PluginId = "clap:com.example.synth".parse()?;

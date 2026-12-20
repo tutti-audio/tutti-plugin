@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use tutti_plugin_db::{Database, FailureKind, Status};
-use tutti_plugin_scan::{Ended, Policy, now, recover};
+use tutti_plugin_scan::{Exit, Policy, now, recover};
 
 use crate::support::{CHILD, Tree, commit, fixture, formats, lock_is_held, recorded, until};
 
@@ -55,9 +55,9 @@ fn a_child_that_exited_while_the_app_was_away_is_a_result_and_never_killed_at_a_
         let second = sweep.next().unwrap();
         assert_eq!(second.pending.path, a.file.path);
         assert!(
-            matches!(second.ended, Ended::Exited(status) if status == tutti_plugin_scan::ExitStatus::Code(0)),
+            matches!(second.exit, Exit::Exited(status) if status == tutti_plugin_scan::ExitStatus::Code(0)),
             "{:?}",
-            second.ended
+            second.exit
         );
         assert!(matches!(
             recorded(&second.pending).0.status,

@@ -13,7 +13,7 @@ another thread, and dropping a sweep does the same; neither blames a plugin.
 use tutti_plugin_probe::{Prober, beside_current_exe};
 use tutti_plugin_scan::SentinelDir;
 
-# fn run(items: Vec<tutti_plugin_scan::ToScan>) -> Result<(), Box<dyn std::error::Error>> {
+# fn run(items: Vec<tutti_plugin_scan::ScanJob>) -> Result<(), Box<dyn std::error::Error>> {
 let prober = Prober::new(beside_current_exe()?, SentinelDir::open("/var/tmp/my-app/probes")?);
 for probed in prober.sweep(items) {
     // Apply `probed.pending.result` to your database and save it; then the attempt's files may go.

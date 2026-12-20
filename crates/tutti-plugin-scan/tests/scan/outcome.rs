@@ -2,13 +2,13 @@
 
 use tutti_plugin_db::{Crash, FailureKind, Interruption, IoKind, MalformedKind, Note, Status};
 use tutti_plugin_scan::{
-    Delivery, Ended, ExitStatus, Finding, Phase, Policy, ProbeResult, SCANNER, Unrecorded,
-    WireError,
+    Exit, ExitStatus, NotRecorded, Phase, Policy, ProbeResult, SCANNER_VERSION, WireError,
 };
 
 use crate::support::{
-    LIMIT, attempt, contents, crash, delivered, described, failed, failure, file, file_sized, fold,
-    id, interrupted, is_failed, is_suspected, missing, notes, recorded, timeout, ts, unrecorded,
+    LIMIT, attempt, contents, crash, described, failed, failure, file, file_sized, fold, id,
+    interrupted, is_failed, is_suspected, missing, notes, recorded, timeout, ts, unrecorded,
+    with_result,
 };
 
 fn policy() -> Policy {
@@ -39,21 +39,21 @@ fn a_corrupt_result_is_the_probes_failure_whatever_else_was_seen() {
         WireError::Truncated,
     ] {
         for phase in [None, Some(Phase::Loading), Some(Phase::Unloading)] {
-            for ended in [
-                Ended::Exited(ExitStatus::Signal(11)),
-                Ended::KilledAtLimit,
-                Ended::Cancelled,
-                Ended::Unknown,
+            for exit in [
+                Exit::Exited(ExitStatus::Signal(11)),
+                Exit::KilledAtLimit,
+                Exit::Cancelled,
+                Exit::Unknown,
             ] {
                 let result = ProbeResult {
                     attempt: shared(1),
-                    delivery: Delivery::Corrupt(wire),
+                    child_result: Some(Err(wire)),
                     phase,
-                    ended,
+                    exit,
                 };
                 assert_eq!(
                     unrecorded(result.outcome(None, &policy())),
-                    Unrecorded::BadResult(wire)
+                    NotRecorded::BadResult(wire)
                 );
             }
         }
@@ -61,25 +61,25 @@ fn a_corrupt_result_is_the_probes_failure_whatever_else_was_seen() {
 }
 
 #[test]
-fn a_delivered_finding_wins_over_the_exit_and_the_clock() {
-    for ended in [
-        Ended::Exited(ExitStatus::Code(0)),
-        Ended::Exited(ExitStatus::Code(3)),
-        Ended::Exited(ExitStatus::Signal(11)),
-        Ended::KilledAtLimit,
-        Ended::Cancelled,
-        Ended::Unknown,
+fn a_described_result_wins_over_the_exit_and_the_clock() {
+    for exit in [
+        Exit::Exited(ExitStatus::Code(0)),
+        Exit::Exited(ExitStatus::Code(3)),
+        Exit::Exited(ExitStatus::Signal(11)),
+        Exit::KilledAtLimit,
+        Exit::Cancelled,
+        Exit::Unknown,
     ] {
         for phase in [None, Some(Phase::Loading), Some(Phase::Abandoned)] {
             let result = ProbeResult {
-                ended,
+                exit,
                 phase,
                 ..described(shared(1))
             };
             let (row, retry) = recorded(result.outcome(None, &policy()));
             assert!(
                 matches!(&row.status, Status::Listed(c) if c.notes.is_empty()),
-                "{ended:?} {phase:?}"
+                "{exit:?} {phase:?}"
             );
             assert!(!retry);
         }
@@ -87,9 +87,9 @@ fn a_delivered_finding_wins_over_the_exit_and_the_clock() {
 }
 
 #[test]
-fn a_delivered_failure_is_the_childs_word_not_a_crash() {
+fn a_described_failure_is_the_childs_word_not_a_crash() {
     let result = ProbeResult {
-        ended: Ended::Exited(ExitStatus::Signal(11)),
+        exit: Exit::Exited(ExitStatus::Signal(11)),
         ..failed(shared(1), FailureKind::Refused)
     };
     let (row, retry) = recorded(result.outcome(None, &policy()));
@@ -103,7 +103,7 @@ fn a_delivered_failure_is_the_childs_word_not_a_crash() {
 fn an_unload_killed_at_the_limit_keeps_the_listing_with_a_hung_note() {
     let result = ProbeResult {
         phase: Some(Phase::Unloading),
-        ended: Ended::KilledAtLimit,
+        exit: Exit::KilledAtLimit,
         ..described(shared(1))
     };
     let (row, _) = recorded(result.outcome(None, &policy()));
@@ -119,7 +119,7 @@ fn an_unload_that_crashed_keeps_the_listing_with_a_crashed_note() {
     ] {
         let result = ProbeResult {
             phase: Some(Phase::Unloading),
-            ended: Ended::Exited(status),
+            exit: Exit::Exited(status),
             ..described(shared(1))
         };
         let (row, _) = recorded(result.outcome(None, &policy()));
@@ -133,19 +133,19 @@ fn an_unload_that_crashed_keeps_the_listing_with_a_crashed_note() {
 
 #[test]
 fn an_unload_that_ended_cleanly_or_was_interrupted_has_no_note() {
-    for ended in [
-        Ended::Exited(ExitStatus::Code(0)),
-        Ended::Exited(ExitStatus::Signal(15)),
-        Ended::Cancelled,
-        Ended::Unknown,
+    for exit in [
+        Exit::Exited(ExitStatus::Code(0)),
+        Exit::Exited(ExitStatus::Signal(15)),
+        Exit::Cancelled,
+        Exit::Unknown,
     ] {
         let result = ProbeResult {
             phase: Some(Phase::Unloading),
-            ended,
+            exit,
             ..described(shared(1))
         };
         let (row, _) = recorded(result.outcome(None, &policy()));
-        assert!(notes(&row).is_empty(), "{ended:?}");
+        assert!(notes(&row).is_empty(), "{exit:?}");
     }
 }
 
@@ -156,8 +156,8 @@ fn an_unload_note_is_added_to_the_findings_own_notes() {
     with_note.notes.push(own.clone());
     let result = ProbeResult {
         phase: Some(Phase::Unloading),
-        ended: Ended::KilledAtLimit,
-        ..delivered(shared(1), Finding::Described(with_note))
+        exit: Exit::KilledAtLimit,
+        ..with_result(shared(1), Ok(with_note))
     };
     let (row, _) = recorded(result.outcome(None, &policy()));
     assert_eq!(notes(&row), [own, Note::UnloadHung { attempt: id(1) }]);
@@ -172,10 +172,10 @@ fn a_cancelled_attempt_with_no_result_blames_nobody() {
         Some(Phase::Abandoned),
         Some(Phase::Expired),
     ] {
-        let result = missing(shared(1), phase, Ended::Cancelled);
+        let result = missing(shared(1), phase, Exit::Cancelled);
         assert_eq!(
             unrecorded(result.outcome(None, &policy())),
-            Unrecorded::Cancelled
+            NotRecorded::Cancelled
         );
     }
 }
@@ -183,18 +183,18 @@ fn a_cancelled_attempt_with_no_result_blames_nobody() {
 #[test]
 fn no_phase_file_means_the_probe_never_started_for_every_ending() {
     // 127: the shell's "command not found"; 0xC0000135: STATUS_DLL_NOT_FOUND; 0xC0000005: an access violation.
-    for ended in [
-        Ended::Exited(ExitStatus::Code(127)),
-        Ended::Exited(ExitStatus::Code(0xC000_0135_u32.cast_signed())),
-        Ended::Exited(ExitStatus::Code(0xC000_0005_u32.cast_signed())),
-        Ended::Exited(ExitStatus::Signal(11)),
-        Ended::KilledAtLimit,
-        Ended::Unknown,
+    for exit in [
+        Exit::Exited(ExitStatus::Code(127)),
+        Exit::Exited(ExitStatus::Code(0xC000_0135_u32.cast_signed())),
+        Exit::Exited(ExitStatus::Code(0xC000_0005_u32.cast_signed())),
+        Exit::Exited(ExitStatus::Signal(11)),
+        Exit::KilledAtLimit,
+        Exit::Unknown,
     ] {
-        let result = missing(shared(1), None, ended);
+        let result = missing(shared(1), None, exit);
         assert_eq!(
             unrecorded(result.outcome(None, &policy())),
-            Unrecorded::NeverStarted(ended)
+            NotRecorded::NeverStarted(exit)
         );
     }
 }
@@ -204,18 +204,18 @@ fn a_child_that_lost_its_parent_blames_nobody() {
     let result = missing(
         shared(1),
         Some(Phase::Abandoned),
-        Ended::Exited(ExitStatus::Signal(6)),
+        Exit::Exited(ExitStatus::Signal(6)),
     );
     assert_eq!(
         unrecorded(result.outcome(None, &policy())),
-        Unrecorded::Abandoned
+        NotRecorded::Abandoned
     );
 }
 
 #[test]
 fn an_expired_backstop_is_a_timeout_at_the_attempts_limit() {
-    for ended in [Ended::Unknown, Ended::Exited(ExitStatus::Signal(6))] {
-        let result = missing(shared(1), Some(Phase::Expired), ended);
+    for exit in [Exit::Unknown, Exit::Exited(ExitStatus::Signal(6))] {
+        let result = missing(shared(1), Some(Phase::Expired), exit);
         assert_eq!(sighted(&result), FailureKind::TimedOut { limit: LIMIT });
     }
 }
@@ -244,16 +244,16 @@ fn a_load_nobody_watched_end_is_an_interruption_of_unknown_cause() {
 
 #[test]
 fn an_unload_whose_result_vanished_is_lost_not_blamed() {
-    for ended in [
-        Ended::Exited(ExitStatus::Code(0)),
-        Ended::Exited(ExitStatus::Signal(11)),
-        Ended::KilledAtLimit,
-        Ended::Unknown,
+    for exit in [
+        Exit::Exited(ExitStatus::Code(0)),
+        Exit::Exited(ExitStatus::Signal(11)),
+        Exit::KilledAtLimit,
+        Exit::Unknown,
     ] {
-        let result = missing(shared(1), Some(Phase::Unloading), ended);
+        let result = missing(shared(1), Some(Phase::Unloading), exit);
         assert_eq!(
             unrecorded(result.outcome(None, &policy())),
-            Unrecorded::ResultLost
+            NotRecorded::ResultLost
         );
     }
 }
@@ -262,7 +262,7 @@ fn exit_kind(status: ExitStatus) -> FailureKind {
     sighted(&missing(
         shared(1),
         Some(Phase::Loading),
-        Ended::Exited(status),
+        Exit::Exited(status),
     ))
 }
 
@@ -327,7 +327,7 @@ fn a_described_file_is_listed_as_read_before_the_attempt() {
     assert_eq!(row.file, before);
     assert_eq!(row.started, ts(3));
     assert_eq!(row.attempt, id(3));
-    assert_eq!(row.scanner, SCANNER);
+    assert_eq!(row.scanner, SCANNER_VERSION);
     assert!(matches!(row.status, Status::Listed(_)) && !retry);
 }
 
@@ -405,7 +405,7 @@ fn a_shared_crash_is_a_suspect_to_be_tried_alone() {
     assert_eq!(f.kind, FailureKind::Crashed(Crash::Signal(11)));
     assert_eq!((f.attempts, f.first, f.last), (1, ts(1), ts(1)));
     assert_eq!(f.seen.len(), 1);
-    assert_eq!(f.seen[0].alone, false);
+    assert!(!f.seen[0].alone);
 }
 
 #[test]
@@ -636,7 +636,7 @@ fn a_streak_on_a_listing_confirms_to_a_failure_and_keeps_its_other_notes() {
 
     let result = ProbeResult {
         phase: Some(Phase::Unloading),
-        ended: Ended::KilledAtLimit,
+        exit: Exit::KilledAtLimit,
         ..described(shared(1))
     };
     let (hung, _) = recorded(result.outcome(None, &policy()));
@@ -676,7 +676,7 @@ fn the_same_attempt_folded_twice_is_the_identity() {
         vec![described(shared(1)), crash(shared(2))],
         vec![ProbeResult {
             phase: Some(Phase::Unloading),
-            ended: Ended::KilledAtLimit,
+            exit: Exit::KilledAtLimit,
             ..described(shared(1))
         }],
     ];
@@ -702,8 +702,8 @@ fn an_attempt_already_in_the_row_is_the_identity_even_an_earlier_one() {
 fn an_unrecorded_outcome_leaves_the_row_alone() {
     let (row, _) = recorded(crash(shared(1)).outcome(None, &policy()));
     for result in [
-        missing(shared(2), None, Ended::Unknown),
-        missing(shared(2), Some(Phase::Loading), Ended::Cancelled),
+        missing(shared(2), None, Exit::Unknown),
+        missing(shared(2), Some(Phase::Loading), Exit::Cancelled),
     ] {
         assert!(result.outcome(Some(&row), &policy()).result.is_err());
     }
@@ -753,19 +753,15 @@ fn a_later_attempt_is_folded_as_before() {
 
 #[test]
 fn an_expired_child_that_delivered_is_noted_as_hung_and_an_abandoned_one_is_not() {
-    for (phase, ended, note) in [
-        (Phase::Expired, Ended::Unknown, true),
-        (Phase::Expired, Ended::Exited(ExitStatus::Signal(6)), true),
-        (Phase::Abandoned, Ended::Unknown, false),
-        (
-            Phase::Abandoned,
-            Ended::Exited(ExitStatus::Signal(6)),
-            false,
-        ),
+    for (phase, exit, note) in [
+        (Phase::Expired, Exit::Unknown, true),
+        (Phase::Expired, Exit::Exited(ExitStatus::Signal(6)), true),
+        (Phase::Abandoned, Exit::Unknown, false),
+        (Phase::Abandoned, Exit::Exited(ExitStatus::Signal(6)), false),
     ] {
         let result = ProbeResult {
             phase: Some(phase),
-            ended,
+            exit,
             ..described(shared(1))
         };
         let (row, _) = recorded(result.outcome(None, &policy()));
@@ -774,6 +770,6 @@ fn an_expired_child_that_delivered_is_noted_as_hung_and_an_abandoned_one_is_not(
         } else {
             &[]
         };
-        assert_eq!(notes(&row), expected, "{phase:?} {ended:?}");
+        assert_eq!(notes(&row), expected, "{phase:?} {exit:?}");
     }
 }

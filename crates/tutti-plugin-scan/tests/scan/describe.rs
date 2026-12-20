@@ -2,7 +2,7 @@
 //! are not plugins.
 
 use tutti_plugin_db::{FailureKind, Format, MalformedKind};
-use tutti_plugin_scan::{Finding, Held, MainThreadMarker, describe, plugin_file_at};
+use tutti_plugin_scan::{DescribeError, Loaded, MainThreadMarker, describe, plugin_file_at};
 
 use crate::tree::{plugins, write};
 
@@ -12,9 +12,9 @@ fn main_thread() -> MainThreadMarker {
     unsafe { MainThreadMarker::new_unchecked() }
 }
 
-fn failure(held: &Held) -> FailureKind {
-    match held.finding() {
-        Finding::Failed { kind, message } => {
+fn failure(loaded: &Loaded) -> FailureKind {
+    match loaded.result() {
+        Err(DescribeError { kind, message }) => {
             assert!(message.as_deref().is_some_and(|text| !text.is_empty()));
             kind.clone()
         }
@@ -28,7 +28,7 @@ mod clap {
 
     use super::*;
 
-    fn described(file: &tutti_plugin_db::PluginFile) -> Held {
+    fn described(file: &tutti_plugin_db::PluginFile) -> Loaded {
         describe(file, main_thread())
     }
 
@@ -69,9 +69,9 @@ mod clap {
         ]
     }
 
-    fn contents(held: &Held) -> &tutti_plugin_db::Contents {
-        match held.finding() {
-            Finding::Described(contents) => contents,
+    fn contents(loaded: &Loaded) -> &tutti_plugin_db::Contents {
+        match loaded.result() {
+            Ok(contents) => contents,
             other => panic!("not a listing: {other:?}"),
         }
     }
@@ -82,13 +82,13 @@ mod clap {
         let path = plugins::clap(&tmp.path().join("plugin.clap"));
         let file = plugin_file_at(&path, Format::Clap).unwrap();
 
-        let held = described(&file);
+        let loaded = described(&file);
 
         // CLAP has no factory flags.
-        assert_eq!(contents(&held).plugins, valid());
-        assert_eq!(contents(&held).factory_flags, 0);
-        assert!(contents(&held).notes.is_empty());
-        held.unload(main_thread());
+        assert_eq!(contents(&loaded).plugins, valid());
+        assert_eq!(contents(&loaded).factory_flags, 0);
+        assert!(contents(&loaded).notes.is_empty());
+        loaded.unload(main_thread());
     }
 
     #[test]
@@ -98,9 +98,9 @@ mod clap {
         let path = plugins::clap(&tmp.path().join("bad-name.clap"));
         let file = plugin_file_at(&path, Format::Clap).unwrap();
 
-        let held = described(&file);
+        let loaded = described(&file);
 
-        let contents = contents(&held);
+        let contents = contents(&loaded);
         assert_eq!(contents.plugins, valid()[..2]);
         let [
             Note::Skipped {
@@ -115,7 +115,7 @@ mod clap {
         assert_eq!(*index, 2);
         assert_eq!(*kind, FailureKind::Malformed(MalformedKind::Descriptor));
         assert!(message.contains("UTF-8"), "{message}");
-        held.unload(main_thread());
+        loaded.unload(main_thread());
     }
 
     #[test]
@@ -181,21 +181,21 @@ mod clap {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_dropped_held_leaves_the_library_loaded_and_unload_lets_it_go() {
+    fn a_dropped_loaded_leaves_the_library_loaded_and_unload_lets_it_go() {
         let tmp = tempfile::tempdir().unwrap();
         let dropped = plugins::clap(&tmp.path().join("dropped.clap"));
         let unloaded = plugins::clap(&tmp.path().join("unloaded.clap"));
         let dropped = plugin_file_at(&dropped, Format::Clap).unwrap();
         let unloaded = plugin_file_at(&unloaded, Format::Clap).unwrap();
 
-        let held = described(&dropped);
+        let loaded = described(&dropped);
         assert!(super::mapped(&dropped.path));
-        drop(held);
+        drop(loaded);
         assert!(super::mapped(&dropped.path));
 
-        let held = described(&unloaded);
+        let loaded = described(&unloaded);
         assert!(super::mapped(&unloaded.path));
-        held.unload(main_thread());
+        loaded.unload(main_thread());
         assert!(!super::mapped(&unloaded.path));
     }
 }
@@ -243,7 +243,7 @@ mod vst3 {
         let bundle = plugins::vst3(&tmp.path().join("Test.vst3"));
         let file = plugin_file_at(&bundle, Format::Vst3).unwrap();
 
-        let held = describe(&file, main_thread());
+        let loaded = describe(&file, main_thread());
 
         let expected = Contents {
             plugins: valid(),
@@ -251,8 +251,8 @@ mod vst3 {
             factory_flags: 1 << 4,
             notes: Vec::new(),
         };
-        assert_eq!(held.finding(), &Finding::Described(expected));
-        held.unload(main_thread());
+        assert_eq!(loaded.result(), &Ok(expected));
+        loaded.unload(main_thread());
     }
 
     #[test]
@@ -263,18 +263,18 @@ mod vst3 {
 
         let first = describe(&file, main_thread());
         let second = describe(&file, main_thread());
-        assert_eq!(second.finding(), first.finding());
+        assert_eq!(second.result(), first.result());
         first.unload(main_thread());
         second.unload(main_thread());
         let third = describe(&file, main_thread());
 
-        assert!(matches!(third.finding(), Finding::Described(_)));
+        assert!(third.result().is_ok());
         third.unload(main_thread());
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_dropped_held_leaves_the_module_loaded_and_unload_lets_it_go() {
+    fn a_dropped_loaded_leaves_the_module_loaded_and_unload_lets_it_go() {
         let tmp = tempfile::tempdir().unwrap();
         let dropped = plugins::vst3(&tmp.path().join("Dropped.vst3"));
         let unloaded = plugins::vst3(&tmp.path().join("Unloaded.vst3"));
@@ -284,14 +284,14 @@ mod vst3 {
             tutti_vst3::module::bundle::module_binary(&file.path).unwrap()
         };
 
-        let held = describe(&dropped, main_thread());
+        let loaded = describe(&dropped, main_thread());
         assert!(super::mapped(&module(&dropped)));
-        drop(held);
+        drop(loaded);
         assert!(super::mapped(&module(&dropped)));
 
-        let held = describe(&unloaded, main_thread());
+        let loaded = describe(&unloaded, main_thread());
         assert!(super::mapped(&module(&unloaded)));
-        held.unload(main_thread());
+        loaded.unload(main_thread());
         assert!(!super::mapped(&module(&unloaded)));
     }
 
@@ -366,10 +366,10 @@ mod vst3 {
         }]);
         assert_eq!(found.files.len(), 1, "{found:?}");
 
-        let held = describe(&found.files[0], main_thread());
+        let loaded = describe(&found.files[0], main_thread());
 
-        assert!(matches!(held.finding(), Finding::Described(_)), "{held:?}");
-        held.unload(main_thread());
+        assert!(loaded.result().is_ok(), "{loaded:?}");
+        loaded.unload(main_thread());
     }
 
     #[test]
@@ -378,10 +378,10 @@ mod vst3 {
         let bundle = plugins::vst3(&tmp.path().join("bad-class.vst3"));
         let file = plugin_file_at(&bundle, Format::Vst3).unwrap();
 
-        let held = describe(&file, main_thread());
+        let loaded = describe(&file, main_thread());
 
-        let Finding::Described(contents) = held.finding() else {
-            panic!("{held:?}")
+        let Ok(contents) = loaded.result() else {
+            panic!("{loaded:?}")
         };
         assert_eq!(contents.plugins.len(), 1);
         use tutti_plugin_db::Note;
@@ -392,7 +392,7 @@ mod vst3 {
                 ..
             }]
         ));
-        held.unload(main_thread());
+        loaded.unload(main_thread());
     }
 }
 

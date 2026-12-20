@@ -11,10 +11,10 @@ mod outcome;
 mod role;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod roots;
+mod scan_job;
 #[cfg(feature = "sentinel")]
 mod sentinel;
 mod support;
 mod threads;
-mod to_scan;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod tree;

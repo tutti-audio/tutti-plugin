@@ -2,7 +2,7 @@ use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-use tutti_plugin_scan::{Policy, SentinelDir, ToScan};
+use tutti_plugin_scan::{Policy, ScanJob, SentinelDir};
 
 use crate::{Limits, Probed, Sweep};
 
@@ -40,7 +40,7 @@ impl Prober {
     /// [`Limits::reap`] more.
     ///
     /// A failure to start is a [`Probed`] too, with
-    /// [`Unrecorded::NotSpawned`](tutti_plugin_scan::Unrecorded::NotSpawned) as its outcome. The outcome is
+    /// [`NotRecorded::NotSpawned`](tutti_plugin_scan::NotRecorded::NotSpawned) as its outcome. The outcome is
     /// folded against `item.previous` alone: a suspect is not confirmed here, which is what [`sweep`](Prober::sweep)
     /// does.
     ///
@@ -49,14 +49,14 @@ impl Prober {
     /// # Panics
     ///
     /// Never in practice: a sweep of one item always yields the item's probe.
-    pub fn probe(&self, item: ToScan) -> Probed {
+    pub fn probe(&self, item: ScanJob) -> Probed {
         let mut sweep = Sweep::new(self, vec![item], false);
         sweep.next().expect("a sweep of one item yields its probe")
     }
 
     /// A [`Sweep`] over `items`: a blocking iterator of the probes' results in the order they end. It owns the list
     /// and what it needs of `self`, and starts nothing until its first `next`.
-    pub fn sweep(&self, items: impl IntoIterator<Item = ToScan>) -> Sweep {
+    pub fn sweep(&self, items: impl IntoIterator<Item = ScanJob>) -> Sweep {
         Sweep::new(self, items.into_iter().collect(), true)
     }
 }

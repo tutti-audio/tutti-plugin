@@ -13,7 +13,7 @@ use tutti_plugin_db::{
     PluginFile, SearchRoot, Timestamp,
 };
 use tutti_plugin_probe::{Limits, Probed, Prober};
-use tutti_plugin_scan::{Attempt, Outcome, Record, SentinelDir, ToScan, Why};
+use tutti_plugin_scan::{Attempt, Outcome, Reason, Record, ScanJob, SentinelDir};
 
 /// The probe executable cargo built for these tests.
 pub(crate) const CHILD: &str = env!("CARGO_BIN_EXE_tutti-plugin-probe");
@@ -194,14 +194,14 @@ mod plugins {
         }
 
         /// The plugin as a file to probe, to run among others.
-        pub(crate) fn item(&self) -> ToScan {
+        pub(crate) fn item(&self) -> ScanJob {
             self.item_in(false)
         }
 
-        pub(crate) fn item_in(&self, alone: bool) -> ToScan {
-            ToScan {
+        pub(crate) fn item_in(&self, alone: bool) -> ScanJob {
+            ScanJob {
                 file: self.file.clone(),
-                why: Why::New,
+                reason: Reason::New,
                 previous: None,
                 alone,
             }
@@ -362,10 +362,10 @@ pub(crate) fn fake(name: &str) -> PluginFile {
 }
 
 /// A file to probe that is not on disk.
-pub(crate) fn fake_item(name: &str) -> ToScan {
-    ToScan {
+pub(crate) fn fake_item(name: &str) -> ScanJob {
+    ScanJob {
         file: fake(name),
-        why: Why::New,
+        reason: Reason::New,
         previous: None,
         alone: false,
     }
@@ -383,7 +383,7 @@ pub(crate) fn recorded(outcome: &Outcome) -> (&FileRecord, bool) {
 }
 
 /// Runs the sweep to its end, applying each result to the database and committing it, as an app does.
-pub(crate) fn settle(prober: &Prober, items: Vec<ToScan>) -> (Database, Vec<Outcome>) {
+pub(crate) fn settle(prober: &Prober, items: Vec<ScanJob>) -> (Database, Vec<Outcome>) {
     let mut database = Database::new();
     let seen = settle_into(&mut database, prober.sweep(items));
     (database, seen)

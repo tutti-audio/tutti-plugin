@@ -125,10 +125,10 @@ fn main_thread() -> Option<MainThread> {
 /// Describes the file, delivers the result and only then unloads the module.
 #[cfg(any(feature = "clap", feature = "vst3"))]
 fn describe(main_thread: MainThread, attempt: &Attempt, sentinel: &Sentinel) -> Result<(), u8> {
-    let held = tutti_plugin_scan::describe(&attempt.file, main_thread);
-    deliver(sentinel, held.finding())?;
+    let loaded = tutti_plugin_scan::describe(&attempt.file, main_thread);
+    write_result(sentinel, loaded.result())?;
     sentinel.mark_unloading().map_err(|_| NOT_DELIVERED)?;
-    held.unload(main_thread);
+    loaded.unload(main_thread);
     Ok(())
 }
 
@@ -136,22 +136,25 @@ fn describe(main_thread: MainThread, attempt: &Attempt, sentinel: &Sentinel) -> 
 #[cfg(not(any(feature = "clap", feature = "vst3")))]
 fn describe(_: MainThread, _attempt: &Attempt, sentinel: &Sentinel) -> Result<(), u8> {
     use tutti_plugin_db::FailureKind;
-    use tutti_plugin_scan::Finding;
+    use tutti_plugin_scan::DescribeError;
 
-    deliver(
+    write_result(
         sentinel,
-        &Finding::Failed {
+        &Err(DescribeError {
             kind: FailureKind::Incompatible,
             message: Some("this probe was built with no plugin format".into()),
-        },
+        }),
     )?;
     sentinel.mark_unloading().map_err(|_| NOT_DELIVERED)
 }
 
 /// Writes the result; a child that cannot say what it found records that its result was lost and not that the
 /// plugin crashed.
-fn deliver(sentinel: &Sentinel, finding: &tutti_plugin_scan::Finding) -> Result<(), u8> {
-    sentinel.write_result(finding).map_err(|_| {
+fn write_result(
+    sentinel: &Sentinel,
+    described: &Result<tutti_plugin_db::Contents, tutti_plugin_scan::DescribeError>,
+) -> Result<(), u8> {
+    sentinel.write_result(described).map_err(|_| {
         let _ = sentinel.phase_writer().mark_abandoned();
         NOT_DELIVERED
     })

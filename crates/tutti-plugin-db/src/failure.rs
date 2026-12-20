@@ -87,9 +87,9 @@ pub enum Crash {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum Interruption {
-    /// Ended by a signal sent from outside.
+    /// Exit by a signal sent from outside.
     Signal(i32),
-    /// Ended, cause unknown (a power cut, a logout, a crash of the observer).
+    /// Exit, cause unknown (a power cut, a logout, a crash of the observer).
     Unknown,
 }
 

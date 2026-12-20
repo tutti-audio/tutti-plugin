@@ -16,7 +16,7 @@ use tutti_plugin_db::{
 };
 use tutti_plugin_probe::{Prober, Reaper};
 use tutti_plugin_scan::{
-    Outcome, Root, ToScan, find_plugin_files, left_unscanned, now, recover, to_scan,
+    Outcome, Root, ScanJob, find_plugin_files, given_up, now, recover, scan_jobs,
 };
 
 use crate::support::{Fixture, Plugin, Tree, fixture, formats};
@@ -103,15 +103,15 @@ impl App {
         }
         save(&db, &self.cache)?;
 
-        let picked: Vec<ToScan> = to_scan(&entries, &prober.policy)
+        let picked: Vec<ScanJob> = scan_jobs(&entries, &prober.policy)
             .chain(rescan_requests.iter().filter_map(|path| {
                 entries
                     .iter()
                     .find(|entry| entry.path() == path)
-                    .and_then(ToScan::forced)
+                    .and_then(ScanJob::rescan)
             }))
             .collect();
-        let left = left_unscanned(&entries, &prober.policy)
+        let left = given_up(&entries, &prober.policy)
             .map(|(row, _)| row.file.path.clone())
             .collect();
         let picked_paths = picked.iter().map(|item| item.file.path.clone()).collect();
@@ -148,7 +148,7 @@ impl App {
         let mut prober = self.prober.clone();
         prober.parallel = std::num::NonZeroUsize::MIN;
         let entries = Database::new().diff(find_plugin_files(&self.roots));
-        let mut sweep = prober.sweep(to_scan(&entries, &prober.policy));
+        let mut sweep = prober.sweep(scan_jobs(&entries, &prober.policy));
         let first = sweep.next().expect("a file to probe");
         let died = (first.pending.path.clone(), first.pending.attempt);
         drop(first);

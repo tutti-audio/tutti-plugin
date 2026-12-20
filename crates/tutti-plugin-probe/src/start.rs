@@ -8,7 +8,7 @@ use std::thread;
 
 use shared_child::SharedChild;
 use tutti_plugin_db::AttemptId;
-use tutti_plugin_scan::{Attempt, ToScan};
+use tutti_plugin_scan::{Attempt, ScanJob};
 use web_time::Instant;
 
 use crate::Prober;
@@ -42,7 +42,7 @@ impl Error for StartError {
 /// Writes the attempt's input and starts the probe on it, with a thread that waits for its exit.
 pub(crate) fn start(
     prober: &Prober,
-    item: ToScan,
+    item: ScanJob,
     events: &Sender<Event>,
 ) -> Result<Running, StartError> {
     let limit = prober.limits.limit_for(item.alone);

@@ -1,7 +1,7 @@
 //! Every way a plugin can fail ends in the outcome its fault is, whichever format it is in.
 
 use tutti_plugin_db::{Crash, FailureKind, MalformedKind, Status};
-use tutti_plugin_scan::{Ended, ExitStatus};
+use tutti_plugin_scan::{Exit, ExitStatus};
 
 use crate::support::{Tree, fixture, formats, limit_for, recorded};
 
@@ -20,7 +20,7 @@ fn kind_of(status: &Status) -> &FailureKind {
 }
 
 /// The row a fault plugin in `mode` is probed to, and how the process ended.
-fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, bool, Ended)> {
+fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, bool, Exit)> {
     let mut fx = fixture();
     fx.limited(limit_for(mode), 1);
     let tree = Tree::new(fx.folder.path());
@@ -30,7 +30,7 @@ fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, bool, Ended)> {
             let plugin = tree.fault(format, "fault", mode);
             let probed = fx.prober.probe(plugin.item());
             let (row, retry) = recorded(&probed.pending);
-            let seen = (row.clone(), retry, probed.ended);
+            let seen = (row.clone(), retry, probed.exit);
             probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();
             seen
         })
@@ -39,7 +39,7 @@ fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, bool, Ended)> {
 
 #[test]
 fn a_crash_is_a_suspect_to_be_probed_again_alone() {
-    for (row, retry_alone, ended) in probe("segfault") {
+    for (row, retry_alone, exit) in probe("segfault") {
         assert_eq!(
             kind_of(&row.status),
             &FailureKind::Crashed(SEGFAULT),
@@ -47,8 +47,8 @@ fn a_crash_is_a_suspect_to_be_probed_again_alone() {
         );
         assert!(matches!(row.status, Status::Suspected(_)));
         assert!(retry_alone);
-        let Ended::Exited(status) = ended else {
-            panic!("{ended:?}")
+        let Exit::Exited(status) = exit else {
+            panic!("{exit:?}")
         };
         assert_eq!(
             status,
@@ -112,7 +112,7 @@ fn a_kill_from_outside_is_an_interruption_and_never_a_crash() {
 
 #[test]
 fn a_hang_is_killed_at_the_limit_and_is_a_timeout() {
-    for (row, retry_alone, ended) in probe("hang") {
+    for (row, retry_alone, exit) in probe("hang") {
         assert_eq!(
             kind_of(&row.status),
             &FailureKind::TimedOut {
@@ -120,7 +120,7 @@ fn a_hang_is_killed_at_the_limit_and_is_a_timeout() {
             }
         );
         assert!(retry_alone);
-        assert_eq!(ended, Ended::KilledAtLimit);
+        assert_eq!(exit, Exit::KilledAtLimit);
     }
 }
 
@@ -151,13 +151,13 @@ fn a_plugin_listed_twice_and_one_listed_never_are_malformed() {
 
 #[test]
 fn a_plugin_that_behaves_is_listed() {
-    for (row, retry_alone, ended) in probe("ok") {
+    for (row, retry_alone, exit) in probe("ok") {
         let Status::Listed(contents) = &row.status else {
             panic!("{row:?}")
         };
         assert_eq!(contents.plugins.len(), 1);
         assert!(!retry_alone);
-        assert_eq!(ended, Ended::Exited(ExitStatus::Code(0)));
+        assert_eq!(exit, Exit::Exited(ExitStatus::Code(0)));
     }
 }
 

@@ -13,7 +13,7 @@
 //! | `<id>.input` | the [`Attempt`](crate::Attempt): the file as read before it started, its time, whether it ran alone, and its limit | the party that picks the id, once |
 //! | `<id>.lock` | nothing; held locked by the process that runs plugin code, until it exits | [`SentinelDir::lock`] |
 //! | `<id>.state` | one byte, the [`Phase`](crate::Phase): `1` loading, `2` unloading, `3` abandoned, `4` expired | the holder |
-//! | `<id>.result` | the child's [`Finding`](crate::Finding), renamed into place after it is synced | the holder |
+//! | `<id>.result` | the child's description (`Result<Contents, `[`DescribeError`](crate::DescribeError)`>`), renamed into place after it is synced | the holder |
 //! | `<id>.cancel` | nothing: the parent's marker that it gave up on the attempt | [`SentinelDir::mark_cancelled`] |
 //!
 //! The first frame bytes are `tpw\0`, the build id (8 bytes), the layout version (1 byte), the payload length (4 bytes,

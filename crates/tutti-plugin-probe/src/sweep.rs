@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use shared_child::SharedChild;
 use tutti_plugin_db::{AttemptId, Change, FileRecord};
-use tutti_plugin_scan::{Attempt, Ended, ExitStatus, Outcome, Pending, Record, ToScan, Unrecorded};
+use tutti_plugin_scan::{
+    Attempt, Exit, ExitStatus, NotRecorded, Outcome, Pending, Record, ScanJob,
+};
 use web_time::Instant;
 
 use crate::limits::limit_reached;
@@ -31,7 +33,7 @@ pub(crate) enum Event {
 #[derive(Debug)]
 pub(crate) struct Running {
     pub(crate) attempt: Attempt,
-    pub(crate) item: ToScan,
+    pub(crate) item: ScanJob,
     pub(crate) child: Arc<SharedChild>,
     /// Held so the child's watcher reads no end of file: it closes when the child is settled.
     pub(crate) stdin: Option<ChildStdin>,
@@ -44,7 +46,7 @@ pub(crate) struct Running {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Killed {
     at: Instant,
-    ended: Ended,
+    exit: Exit,
 }
 
 /// A blocking iterator over the probes of a list of files, in the order they end.
@@ -67,7 +69,7 @@ pub(crate) struct Killed {
 /// - **Cancel and drop.** [`Canceller::cancel`] and dropping the sweep give up on every running child the same way:
 ///   write its `.cancel` marker, kill it, and wait for the OS to give it back for at most `Limits::reap`. The
 ///   sentinel is left, so the next [`recover`](tutti_plugin_scan::recover) reads
-///   [`Ended::Cancelled`](tutti_plugin_scan::Ended) and nobody is blamed. A child the OS does not give back in time
+///   [`Exit::Cancelled`](tutti_plugin_scan::Exit) and nobody is blamed. A child the OS does not give back in time
 ///   is a [`Reaper`] on a cancelled sweep's result, with no sentinel to delete. On a dropped sweep there is nobody to
 ///   hand it to, and its waiter thread is the one thing not joined (a join could block for ever on a process the OS
 ///   will not release): it is detached, and ends by itself when the OS lets the child go.
@@ -76,7 +78,7 @@ pub(crate) struct Killed {
 #[derive(Debug)]
 pub struct Sweep {
     prober: Prober,
-    queue: VecDeque<ToScan>,
+    queue: VecDeque<ScanJob>,
     running: Vec<Running>,
     ready: VecDeque<Probed>,
     /// The row each file has after the probes settled so far: the next probe of the file folds against it.
@@ -96,8 +98,8 @@ pub struct Canceller {
 
 impl Canceller {
     /// Asks the sweep to stop and returns at once; a `next` that is blocked returns. Every running probe is then
-    /// given up and yielded as [`Unrecorded::Cancelled`] (a probe that had delivered its result first is still
-    /// described), then every file not started is, with [`Ended::Unknown`], and then `None`. A cancelled sweep
+    /// given up and yielded as [`NotRecorded::Cancelled`] (a probe that had delivered its result first is still
+    /// described), then every file not started is, with [`Exit::Unknown`], and then `None`. A cancelled sweep
     /// records nothing about any plugin. Calling it once the sweep has ended or was dropped does nothing.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
@@ -107,7 +109,7 @@ impl Canceller {
 }
 
 impl Sweep {
-    pub(crate) fn new(prober: &Prober, items: Vec<ToScan>, confirm: bool) -> Sweep {
+    pub(crate) fn new(prober: &Prober, items: Vec<ScanJob>, confirm: bool) -> Sweep {
         let (wake, events) = mpsc::channel();
         Sweep {
             prober: prober.clone(),
@@ -154,8 +156,8 @@ impl Sweep {
                     self.ready.push_back(unrecorded(
                         path,
                         attempt,
-                        Unrecorded::NotSpawned(error.to_string()),
-                        Ended::Unknown,
+                        NotRecorded::NotSpawned(error.to_string()),
+                        Exit::Unknown,
                     ));
                 }
             }
@@ -176,7 +178,7 @@ impl Sweep {
                 let _ = running.child.kill();
                 running.killed = Some(Killed {
                     at: now,
-                    ended: Ended::KilledAtLimit,
+                    exit: Exit::KilledAtLimit,
                 });
             }
         }
@@ -185,8 +187,8 @@ impl Sweep {
             .partition(|r| r.killed.is_some_and(|k| limit_reached(k.at, now, reap)));
         self.running = running;
         for running in given_up {
-            let ended = running.killed.map_or(Ended::Unknown, |k| k.ended);
-            let probed = self.settle(running, ended, Fate::GivenUp);
+            let exit = running.killed.map_or(Exit::Unknown, |k| k.exit);
+            let probed = self.settle(running, exit, Fate::GivenUp);
             self.ready.push_back(probed);
         }
     }
@@ -208,7 +210,7 @@ impl Sweep {
     }
 
     /// Turns a child that is done (or given up on) into its result.
-    fn settle(&mut self, running: Running, ended: Ended, fate: Fate) -> Probed {
+    fn settle(&mut self, running: Running, exit: Exit, fate: Fate) -> Probed {
         let Running {
             attempt,
             item,
@@ -227,7 +229,7 @@ impl Sweep {
             }
         };
         let path = item.file.path.clone();
-        let pending = match self.prober.dir.claim(&attempt, ended) {
+        let pending = match self.prober.dir.claim(&attempt, exit) {
             Ok(claimed) => {
                 let previous = self.rows.get(&path).or(item.previous.as_ref());
                 match fate {
@@ -242,7 +244,7 @@ impl Sweep {
             Err(error) => Pending::without_sentinel(Outcome {
                 path: path.clone(),
                 attempt: attempt.id,
-                result: Err(Unrecorded::Unreadable(error.to_string())),
+                result: Err(NotRecorded::Unreadable(error.to_string())),
             }),
         };
         if let Ok(Record {
@@ -252,12 +254,12 @@ impl Sweep {
         {
             self.rows.insert(path, row.clone());
             if *retry_alone && self.confirm {
-                self.queue.push_front(item.alone_after(row.clone()));
+                self.queue.push_front(item.retry_alone(row.clone()));
             }
         }
         Probed {
             pending,
-            ended,
+            exit,
             reaper,
         }
     }
@@ -273,7 +275,7 @@ impl Sweep {
             let _ = r.child.kill();
             r.killed = Some(Killed {
                 at,
-                ended: Ended::Cancelled,
+                exit: Exit::Cancelled,
             });
         }
         let reap = self.prober.limits.reap;
@@ -303,15 +305,15 @@ impl Sweep {
         self.confirm = false;
         let running = mem::take(&mut self.running);
         for (running, fate) in self.stop(running) {
-            let probed = self.settle(running, Ended::Cancelled, fate);
+            let probed = self.settle(running, Exit::Cancelled, fate);
             self.ready.push_back(probed);
         }
         for item in mem::take(&mut self.queue) {
             self.ready.push_back(unrecorded(
                 item.file.path,
                 nil(),
-                Unrecorded::Cancelled,
-                Ended::Unknown,
+                NotRecorded::Cancelled,
+                Exit::Unknown,
             ));
         }
     }
@@ -323,10 +325,10 @@ impl Sweep {
             return;
         };
         let running = self.running.remove(i);
-        let ended = running
+        let exit = running
             .killed
-            .map_or_else(|| ended_by(status), |killed| killed.ended);
-        let probed = self.settle(running, ended, Fate::Done);
+            .map_or_else(|| ended_by(status), |killed| killed.exit);
+        let probed = self.settle(running, exit, Fate::Done);
         self.ready.push_back(probed);
     }
 }
@@ -395,13 +397,13 @@ enum Fate {
     GivenUp,
 }
 
-/// The `Ended` a child's exit is: `Unknown` when the wait failed or the status has neither a code nor a signal.
-fn ended_by(status: &io::Result<ProcessStatus>) -> Ended {
+/// The `Exit` a child's exit is: `Unknown` when the wait failed or the status has neither a code nor a signal.
+fn ended_by(status: &io::Result<ProcessStatus>) -> Exit {
     status
         .as_ref()
         .ok()
         .and_then(|status| exit_of(*status))
-        .map_or(Ended::Unknown, Ended::Exited)
+        .map_or(Exit::Unknown, Exit::Exited)
 }
 
 /// How a process exited, as scan names it.
@@ -422,14 +424,14 @@ fn nil() -> AttemptId {
 }
 
 /// A probe that came to nothing, with no sentinel to delete.
-fn unrecorded(path: PathBuf, attempt: AttemptId, why: Unrecorded, ended: Ended) -> Probed {
+fn unrecorded(path: PathBuf, attempt: AttemptId, why: NotRecorded, exit: Exit) -> Probed {
     Probed {
         pending: Pending::without_sentinel(Outcome {
             path,
             attempt,
             result: Err(why),
         }),
-        ended,
+        exit,
         reaper: None,
     }
 }

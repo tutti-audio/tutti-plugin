@@ -2,11 +2,11 @@ use std::fs::File;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use tutti_plugin_db::AttemptId;
+use tutti_plugin_db::{AttemptId, Contents};
 
 use super::dir::SentinelDir;
 use super::files::{self, Part};
-use crate::{Finding, Phase, wire};
+use crate::{DescribeError, Phase, wire};
 
 /// What a [`Sentinel`] and its [`PhaseWriter`]s share: the attempt and the phase last written.
 #[derive(Debug)]
@@ -62,14 +62,14 @@ impl Sentinel {
         self.shared.mark(Phase::Loading)
     }
 
-    /// Writes the child's finding: to `<id>.result.tmp`, synced, and renamed into place, so a reader sees all of it
+    /// Writes the child's description: to `<id>.result.tmp`, synced, and renamed into place, so a reader sees all of it
     /// or none. Once a result is there it wins over how the process ends.
     ///
     /// # Errors
     ///
-    /// The finding could not be encoded or written.
-    pub fn write_result(&self, finding: &Finding) -> io::Result<()> {
-        let frame = wire::encode(finding)?;
+    /// The description could not be encoded or written.
+    pub fn write_result(&self, described: &Result<Contents, DescribeError>) -> io::Result<()> {
+        let frame = wire::encode(described)?;
         files::replace(
             self.shared.dir.path(),
             &files::file_name(self.shared.id, Part::Result),

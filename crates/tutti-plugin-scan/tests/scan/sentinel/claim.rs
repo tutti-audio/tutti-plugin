@@ -1,12 +1,12 @@
 //! `SentinelDir::claim`: the parent that watched the process takes its attempt's lock before it reads the files.
 
 use tutti_plugin_db::Database;
-use tutti_plugin_scan::{Delivery, Ended, ExitStatus, Phase, Policy, Unrecorded};
+use tutti_plugin_scan::{Exit, ExitStatus, NotRecorded, Phase, Policy};
 
 use super::fixture;
 use crate::support::file;
 
-const CRASHED: Ended = Ended::Exited(ExitStatus::Signal(11));
+const CRASHED: Exit = Exit::Exited(ExitStatus::Signal(11));
 
 #[test]
 fn a_claimed_attempt_is_read_and_cannot_be_adopted_by_a_second_recovery() {
@@ -16,9 +16,9 @@ fn a_claimed_attempt_is_read_and_cannot_be_adopted_by_a_second_recovery() {
     drop(sentinel);
 
     let claimed = fx.dir.claim(&attempt, CRASHED).unwrap();
-    assert_eq!(claimed.probe.delivery, Delivery::Missing);
+    assert_eq!(claimed.probe.child_result, None);
     assert_eq!(claimed.probe.phase, Some(Phase::Loading));
-    assert_eq!(claimed.probe.ended, CRASHED);
+    assert_eq!(claimed.probe.exit, CRASHED);
     // A second instance's recovery meets the held lock and leaves the attempt to its claimant.
     let recovered = fx.recover(&Database::new());
     assert!(recovered.pending.is_empty() && recovered.unreadable.is_empty());
@@ -52,12 +52,12 @@ fn an_attempt_that_never_published_a_lock_reads_as_never_started() {
         .unwrap();
     let claimed = fx
         .dir
-        .claim(&attempt, Ended::Exited(ExitStatus::Code(127)))
+        .claim(&attempt, Exit::Exited(ExitStatus::Code(127)))
         .unwrap();
     let pending = claimed.pending(None, &Policy::default());
     assert!(matches!(
         pending.result,
-        Err(Unrecorded::NeverStarted(Ended::Exited(ExitStatus::Code(
+        Err(NotRecorded::NeverStarted(Exit::Exited(ExitStatus::Code(
             127
         ))))
     ));

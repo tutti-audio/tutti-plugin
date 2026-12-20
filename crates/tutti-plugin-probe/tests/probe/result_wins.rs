@@ -1,11 +1,11 @@
 //! A plugin that delivered its listing and then failed to unload keeps the listing.
 
 use tutti_plugin_db::{Note, Status};
-use tutti_plugin_scan::Ended;
+use tutti_plugin_scan::Exit;
 
 use crate::support::{Tree, fixture, formats, limit_for, recorded};
 
-fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, Ended)> {
+fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, Exit)> {
     let mut fx = fixture();
     fx.limited(limit_for(mode), 1);
     let tree = Tree::new(fx.folder.path());
@@ -14,7 +14,7 @@ fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, Ended)> {
         .map(|format| {
             let plugin = tree.fault(format, "fault", mode);
             let probed = fx.prober.probe(plugin.item());
-            let seen = (recorded(&probed.pending).0.clone(), probed.ended);
+            let seen = (recorded(&probed.pending).0.clone(), probed.exit);
             probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();
             // The child is gone and its lock is free: nothing of the attempt is left running.
             assert!(fx.attempts_with("lock").is_empty());
@@ -32,24 +32,24 @@ fn notes(row: &tutti_plugin_db::FileRecord) -> &[Note] {
 
 #[test]
 fn a_module_that_hangs_unloading_is_killed_and_listed_with_a_note() {
-    for (row, ended) in probe("hang-in-deinit") {
+    for (row, exit) in probe("hang-in-deinit") {
         assert!(
             matches!(notes(&row), [Note::UnloadHung { .. }]),
             "{:?}",
             notes(&row)
         );
-        assert_eq!(ended, Ended::KilledAtLimit);
+        assert_eq!(exit, Exit::KilledAtLimit);
     }
 }
 
 #[test]
 fn a_module_that_crashes_unloading_is_listed_with_a_note() {
-    for (row, ended) in probe("crash-in-deinit") {
+    for (row, exit) in probe("crash-in-deinit") {
         assert!(
             matches!(notes(&row), [Note::UnloadCrashed { .. }]),
             "{:?}",
             notes(&row)
         );
-        assert!(matches!(ended, Ended::Exited(_)), "{ended:?}");
+        assert!(matches!(exit, Exit::Exited(_)), "{exit:?}");
     }
 }

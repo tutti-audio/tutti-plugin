@@ -8,7 +8,7 @@ use tutti_plugin_db::{
 };
 use tutti_rt_main_thread::MainThreadMarker;
 
-use crate::Finding;
+use crate::DescribeError;
 use crate::file::{io_kind, module_of};
 use crate::image::{Arch, Image, classify, read_header};
 
@@ -17,7 +17,7 @@ mod clap;
 #[cfg(feature = "vst3")]
 mod vst3;
 
-/// The most text of an error a finding keeps.
+/// The most text of an error a description keeps.
 const MESSAGE_LIMIT: usize = 1024;
 
 /// What macOS's `dlopen` says when the OS's policy refuses a library, a quarantined or unapproved bundle: "library
@@ -45,48 +45,48 @@ fn open_failure(file: &PluginFile, kind: FailureKind) -> FailureKind {
 
 /// A plugin file described, and the module it was read from, still loaded.
 ///
-/// The module stays loaded until [`unload`](Held::unload); a `Held` that is dropped leaves it loaded, so a caller
+/// The module stays loaded until [`unload`](Loaded::unload); a `Loaded` that is dropped leaves it loaded, so a caller
 /// that ends its process without unloading ends it with the module in it. In a process that goes on, a leaked
-/// VST 3 `Held` keeps its module's place in the binding's table, and a later `describe` of the same file shares that
+/// VST 3 `Loaded` keeps its module's place in the binding's table, and a later `describe` of the same file shares that
 /// module. A file that did not load holds nothing.
 #[derive(Debug)]
-pub struct Held {
-    finding: Finding,
-    module: ManuallyDrop<Option<Loaded>>,
+pub struct Loaded {
+    result: Result<Contents, DescribeError>,
+    library: ManuallyDrop<Option<Library>>,
 }
 
 /// A module of one of the formats.
 #[derive(Debug)]
 #[expect(
     dead_code,
-    reason = "a module is held to stay loaded and dropped to be unloaded"
+    reason = "a module is kept to stay loaded and dropped to be unloaded"
 )]
-enum Loaded {
+enum Library {
     #[cfg(feature = "clap")]
     Clap(tutti_clap::entry::Entry),
     #[cfg(feature = "vst3")]
     Vst3(tutti_vst3::module::Module),
 }
 
-impl Held {
-    fn loaded(finding: Finding, module: Loaded) -> Held {
-        Held {
-            finding,
-            module: ManuallyDrop::new(Some(module)),
+impl Loaded {
+    fn with_library(result: Result<Contents, DescribeError>, library: Library) -> Loaded {
+        Loaded {
+            result,
+            library: ManuallyDrop::new(Some(library)),
         }
     }
 
-    fn not_loaded(finding: Finding) -> Held {
-        Held {
-            finding,
-            module: ManuallyDrop::new(None),
+    fn without_library(result: Result<Contents, DescribeError>) -> Loaded {
+        Loaded {
+            result,
+            library: ManuallyDrop::new(None),
         }
     }
 
     /// What the file holds, or how it failed to say.
     #[must_use]
-    pub fn finding(&self) -> &Finding {
-        &self.finding
+    pub fn result(&self) -> &Result<Contents, DescribeError> {
+        &self.result
     }
 
     /// Unloads the module: the format's exit hook runs (CLAP's `deinit`, VST 3's `ModuleExit`) and the library is
@@ -96,13 +96,13 @@ impl Held {
     /// `main` proves: dropped elsewhere, the binding parks the hook until its next main-thread call.
     pub fn unload(self, main: MainThreadMarker) {
         let _ = main;
-        drop(ManuallyDrop::into_inner(self.module));
+        drop(ManuallyDrop::into_inner(self.library));
     }
 }
 
 /// Describes the plugin file `file`: loads its module, copies every string it holds and keeps the module loaded.
 ///
-/// It is infallible: a file that cannot be described is a [`Finding::Failed`] in the result, with what the
+/// It is infallible: a file that cannot be described is an `Err` in the result, with what the
 /// binding said as its message. It creates no audio component instance, so it needs no host. A CLAP library may be
 /// opened on any thread and ignores `main`; a VST 3 module is opened on the main thread.
 ///
@@ -136,9 +136,9 @@ impl Held {
 ///
 /// let main = MainThreadMarker::new().expect("on the main thread");
 /// let file = plugin_file_at("/usr/lib/clap/example.clap", Format::Clap)?;
-/// let held = describe(&file, main);
-/// println!("{:?}", held.finding());
-/// held.unload(main);
+/// let loaded = describe(&file, main);
+/// println!("{:?}", loaded.result());
+/// loaded.unload(main);
 /// # Ok::<(), tutti_plugin_scan::PluginFileError>(())
 /// ```
 #[cfg_attr(
@@ -149,16 +149,16 @@ impl Held {
     )
 )]
 #[must_use]
-pub fn describe(file: &PluginFile, main: MainThreadMarker) -> Held {
+pub fn describe(file: &PluginFile, main: MainThreadMarker) -> Loaded {
     match file.format {
         #[cfg(feature = "clap")]
         Format::Clap => clap::describe(file),
         #[cfg(feature = "vst3")]
         Format::Vst3 => vst3::describe(file, main),
-        other => Held::not_loaded(Finding::Failed {
+        other => Loaded::without_library(Err(DescribeError {
             kind: FailureKind::Incompatible,
             message: Some(format!("this build has no {other} binding")),
-        }),
+        })),
     }
 }
 
@@ -209,20 +209,20 @@ fn text_of(error: &(dyn Error + 'static)) -> String {
     cut(text)
 }
 
-/// A failed finding: `kind`, with the text of `error` and its sources.
-fn failed(kind: FailureKind, error: &(dyn Error + 'static)) -> Finding {
-    Finding::Failed {
+/// A failed description: `kind`, with the text of `error` and its sources.
+fn failed(kind: FailureKind, error: &(dyn Error + 'static)) -> Result<Contents, DescribeError> {
+    Err(DescribeError {
         kind,
         message: Some(text_of(error)),
-    }
+    })
 }
 
-/// A failed finding with a message of our own, cut at 1 KiB.
-fn failure(kind: FailureKind, message: &str) -> Finding {
-    Finding::Failed {
+/// A failed description with a message of our own, cut at 1 KiB.
+fn failure(kind: FailureKind, message: &str) -> Result<Contents, DescribeError> {
+    Err(DescribeError {
         kind,
         message: Some(cut(message.to_owned())),
-    }
+    })
 }
 
 /// `text`, shortened to at most [`MESSAGE_LIMIT`] bytes at a character boundary.
@@ -264,16 +264,16 @@ impl Entries {
         self.skip(index, kind, text_of(error));
     }
 
-    /// The finding of a file with these entries: a listing, unless it lists nothing or an id twice. A file that
+    /// The description of a file with these entries: a listing, unless it lists nothing or an id twice. A file that
     /// lists nothing fails as its first skipped entry did, or as empty when it had none.
-    fn finish(self, factory_flags: u32) -> Finding {
+    fn finish(self, factory_flags: u32) -> Result<Contents, DescribeError> {
         let Entries { plugins, skipped } = self;
         if plugins.is_empty() {
             return match skipped.into_iter().next() {
-                Some(Note::Skipped { kind, message, .. }) => Finding::Failed {
+                Some(Note::Skipped { kind, message, .. }) => Err(DescribeError {
                     kind,
                     message: Some(message),
-                },
+                }),
                 _ => failure(
                     FailureKind::Malformed(MalformedKind::Empty),
                     "the file lists no plugin",
@@ -287,7 +287,7 @@ impl Entries {
                 &format!("{} is listed twice", twice.id),
             );
         }
-        Finding::Described(Contents {
+        Ok(Contents {
             plugins,
             factory_flags,
             notes: skipped,
@@ -372,14 +372,14 @@ mod tests {
     #[test]
     fn the_message_is_the_error_and_its_causes_cut_at_a_character_boundary() {
         let error = layer("outer", Some(Box::new(layer("inner", None))));
-        let Finding::Failed { message, .. } = failed(FailureKind::Refused, &error) else {
+        let Err(DescribeError { message, .. }) = failed(FailureKind::Refused, &error) else {
             panic!("a failure")
         };
         assert_eq!(message.as_deref(), Some("outer: inner"));
 
         // 1023 bytes, then a two-byte character: the cut falls inside it and keeps the whole characters before.
         let long = layer(&format!("{}é", "a".repeat(1023)), None);
-        let Finding::Failed { message, .. } = failed(FailureKind::Refused, &long) else {
+        let Err(DescribeError { message, .. }) = failed(FailureKind::Refused, &long) else {
             panic!("a failure")
         };
         assert_eq!(message.unwrap(), "a".repeat(1023));
@@ -424,7 +424,7 @@ mod tests {
             ..Entries::default()
         };
 
-        let Finding::Failed { kind, message } = entries.finish(0) else {
+        let Err(DescribeError { kind, message }) = entries.finish(0) else {
             panic!("a failure")
         };
 
@@ -443,7 +443,7 @@ mod tests {
         );
         entries.plugins.push(plugin("c"));
 
-        let Finding::Described(contents) = entries.finish(7) else {
+        let Ok(contents) = entries.finish(7) else {
             panic!("a listing")
         };
 
@@ -487,7 +487,7 @@ mod tests {
             panic!("a note")
         };
         assert_eq!(message.len(), MESSAGE_LIMIT);
-        let Finding::Failed { message, .. } = failure(FailureKind::Refused, &"b".repeat(5000))
+        let Err(DescribeError { message, .. }) = failure(FailureKind::Refused, &"b".repeat(5000))
         else {
             panic!("a failure")
         };

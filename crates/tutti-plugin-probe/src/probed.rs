@@ -1,4 +1,4 @@
-use tutti_plugin_scan::{Ended, Pending};
+use tutti_plugin_scan::{Exit, Pending};
 
 use crate::Reaper;
 
@@ -14,8 +14,8 @@ pub struct Probed {
     /// the sentinel for a later [`recover`](tutti_plugin_scan::recover): the child may still write its state.
     pub pending: Pending,
     /// How the process ended, for display. The outcome never reads it from here: it was decided from what the
-    /// [`ProbeResult`](tutti_plugin_scan::ProbeResult) held. [`Ended::Unknown`] when no process ran.
-    pub ended: Ended,
+    /// [`ProbeResult`](tutti_plugin_scan::ProbeResult) held. [`Exit::Unknown`] when no process ran.
+    pub exit: Exit,
     /// Set when the OS has not given a killed child back yet.
     pub reaper: Option<Reaper>,
 }

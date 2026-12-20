@@ -1,7 +1,7 @@
 //! `Pending::commit`: the sentinel is deleted only after the app's save returned `Ok`.
 
 use tutti_plugin_db::{Change, Database, Status};
-use tutti_plugin_scan::{Pending, Unrecorded};
+use tutti_plugin_scan::{NotRecorded, Pending};
 
 use super::{fixture, only};
 use crate::support::{file, recorded};
@@ -96,10 +96,10 @@ fn a_pending_without_a_sentinel_only_saves() {
     assert_eq!(saves, 1);
     assert_eq!(fx.extensions(), before);
     let unsaved = Pending::without_sentinel(tutti_plugin_scan::Outcome {
-        result: Err(Unrecorded::Cancelled),
+        result: Err(NotRecorded::Cancelled),
         ..outcome
     });
-    assert_eq!(unsaved.result, Err(Unrecorded::Cancelled));
+    assert_eq!(unsaved.result, Err(NotRecorded::Cancelled));
     assert!(unsaved.commit(|_| Err::<(), _>(())).is_err());
 }
 
@@ -109,7 +109,7 @@ fn an_unrecorded_outcome_commits_like_any_other() {
     let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
     drop(sentinel);
     let pending = only(fx.recover(&Database::new()));
-    assert!(matches!(pending.result, Err(Unrecorded::NeverStarted(_))));
+    assert!(matches!(pending.result, Err(NotRecorded::NeverStarted(_))));
     pending
         .commit(|o| {
             assert!(o.result.is_err(), "nothing to apply");

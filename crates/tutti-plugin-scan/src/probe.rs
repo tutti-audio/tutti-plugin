@@ -33,40 +33,37 @@ pub struct Attempt {
 pub struct ProbeResult {
     /// The attempt.
     pub attempt: Attempt,
-    /// What the child delivered.
-    pub delivery: Delivery,
+    /// What the child's result file held: `None` when there is no file, `Some(Err(_))` when it does not decode.
+    pub child_result: Option<Result<Result<Contents, DescribeError>, WireError>>,
     /// The last phase the child recorded, or `None` when it recorded none.
     pub phase: Option<Phase>,
     /// How the process ended.
-    pub ended: Ended,
+    pub exit: Exit,
 }
 
-/// What the child's result file held.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Delivery {
-    /// No result file.
-    Missing,
-    /// A complete result.
-    Ok(Finding),
-    /// A result that does not decode.
-    Corrupt(WireError),
-}
-
-/// What the child found: the plugin file described, or the way it failed.
+/// Why a plugin file did not describe itself: the kind of failure and the cause's text.
+///
+/// The `Err` of a description (`Result<Contents, DescribeError>`); what a row records of it is the scanner's reading
+/// ([`ProbeResult::outcome`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[non_exhaustive]
-pub enum Finding {
-    /// The file's contents.
-    Described(Contents),
-    /// The file did not describe itself.
-    Failed {
-        /// How it failed.
-        kind: FailureKind,
-        /// The cause's text, cut at 1 KiB.
-        message: Option<String>,
-    },
+pub struct DescribeError {
+    /// How it failed.
+    pub kind: FailureKind,
+    /// The cause's text, cut at 1 KiB.
+    pub message: Option<String>,
 }
+
+impl fmt::Display for DescribeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.message {
+            Some(message) => write!(f, "{}: {message}", self.kind),
+            None => self.kind.fmt(f),
+        }
+    }
+}
+
+impl Error for DescribeError {}
 
 /// How far a child got, as it recorded itself. Later phases outrank earlier ones: a phase never goes back.
 ///
@@ -100,7 +97,7 @@ impl fmt::Display for Phase {
 /// How the process of an attempt ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Ended {
+pub enum Exit {
     /// It exited by itself.
     Exited(ExitStatus),
     /// The parent killed it at its time limit.

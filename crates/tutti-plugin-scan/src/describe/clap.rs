@@ -5,20 +5,21 @@ use tutti_plugin_db::{
     ClapId, Crash, FailureKind, MalformedKind, PluginFile, PluginId, PluginRecord,
 };
 
-use super::{Cause, Entries, Held, Loaded, failed, failure, non_blank, open_failure};
-use crate::Finding;
+use super::{Cause, Entries, Library, Loaded, failed, failure, non_blank, open_failure};
+use crate::DescribeError;
+use tutti_plugin_db::Contents;
 
 /// Opens the library, reads every descriptor of its plugin factory and keeps the library loaded.
-pub(super) fn describe(file: &PluginFile) -> Held {
+pub(super) fn describe(file: &PluginFile) -> Loaded {
     let entry = match Entry::open(&file.load_path) {
         Ok(entry) => entry,
-        Err(error) => return Held::not_loaded(open_finding(file, &error)),
+        Err(error) => return Loaded::without_library(open_failure_result(file, &error)),
     };
-    let finding = read(&entry);
-    Held::loaded(finding, Loaded::Clap(entry))
+    let result = read(&entry);
+    Loaded::with_library(result, Library::Clap(entry))
 }
 
-fn read(entry: &Entry) -> Finding {
+fn read(entry: &Entry) -> Result<Contents, DescribeError> {
     let Some(factory) = entry.plugin_factory() else {
         return failure(
             FailureKind::Malformed(MalformedKind::NotAPlugin),
@@ -62,8 +63,8 @@ fn record(descriptor: Descriptor) -> Option<PluginRecord> {
     })
 }
 
-/// The finding of a failed open of `file`.
-fn open_finding(file: &PluginFile, error: &Error) -> Finding {
+/// The failed description of a failed open of `file`.
+fn open_failure_result(file: &PluginFile, error: &Error) -> Result<Contents, DescribeError> {
     let kind = open_failure(file, kind_of(error.kind(), Cause::of(error)));
     failed(kind, error)
 }

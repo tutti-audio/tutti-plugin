@@ -13,7 +13,7 @@ use tutti_plugin_db::{AttemptId, PluginFile, Timestamp};
 use super::files::{self, Part};
 use super::holder::{Sentinel, Shared};
 use super::recover::{self, Claimed, Unreadable, UnreadableKind};
-use crate::{Attempt, Ended, wire};
+use crate::{Attempt, Exit, wire};
 
 /// The directory the sentinel's files live in: a value that exists only where file locks work.
 ///
@@ -223,7 +223,7 @@ impl SentinelDir {
         ))
     }
 
-    /// Reads what an attempt's process left, once the process ended as `ended` says: for the parent that watched it.
+    /// Reads what an attempt's process left, once the process ended as `exit` says: for the parent that watched it.
     ///
     /// The attempt's lock is taken before any file is read, so a second instance's [`recover`](crate::recover)
     /// cannot adopt and delete an attempt this reader has not read yet. Where the lock cannot be had (a process that
@@ -241,12 +241,12 @@ impl SentinelDir {
     ///
     /// A file could not be read, or the phase is not one; the attempt's files are left as they are, for
     /// [`recover`](crate::recover) to report.
-    pub fn claim(&self, attempt: &Attempt, ended: Ended) -> Result<Claimed, UnreadableKind> {
-        recover::claim_ended(self, attempt, ended)
+    pub fn claim(&self, attempt: &Attempt, exit: Exit) -> Result<Claimed, UnreadableKind> {
+        recover::claim_with_exit(self, attempt, exit)
     }
 
     /// Records that the parent gave up on the attempt, before it kills the child: the evidence that the end of the
-    /// attempt was the parent's doing, which [`recover`](crate::recover) reads as [`Ended::Cancelled`](crate::Ended).
+    /// attempt was the parent's doing, which [`recover`](crate::recover) reads as [`Exit::Cancelled`](crate::Exit).
     ///
     /// It is a marker beside the phase and not a phase, because the child's own writes can race a parent's, and a
     /// marker only ever appears. Marking an attempt twice is the same as once.

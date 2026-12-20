@@ -11,7 +11,7 @@
 //! 1. **Recover** the attempts an earlier run left: `tutti_plugin_scan::recover` over the sentinel directory, and apply
 //!    and commit each [`Pending`](tutti_plugin_scan::Pending) it returns.
 //! 2. **Find and pick**: `find_plugin_files`, [`Database::diff`](tutti_plugin_db::Database::diff) and
-//!    [`to_scan`](tutti_plugin_scan::to_scan), which gives the [`ToScan`](tutti_plugin_scan::ToScan) items to probe.
+//!    [`scan_jobs`](tutti_plugin_scan::scan_jobs), which gives the [`ScanJob`](tutti_plugin_scan::ScanJob) items to probe.
 //! 3. **Probe**: [`Prober::sweep`] over the items. Each [`Probed`] it yields holds a
 //!    [`Pending`](tutti_plugin_scan::Pending).
 //! 4. **Record**: apply the pending outcome's change to the database, save the database, and only then
@@ -39,7 +39,7 @@
 //!
 //! use tutti_plugin_db::{Database, DiffEntry, InvalidRecord};
 //! use tutti_plugin_probe::{Prober, beside_current_exe};
-//! use tutti_plugin_scan::{SentinelDir, now, recover, to_scan};
+//! use tutti_plugin_scan::{SentinelDir, now, recover, scan_jobs};
 //!
 //! # fn run(entries: Vec<DiffEntry>, mut database: Database) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 //! let dir = SentinelDir::open("/var/tmp/my-app/probes")?;
@@ -57,7 +57,7 @@
 //! }
 //!
 //! // Inert until the first `next`: the sweep owns what it needs of the prober and borrows nothing.
-//! let sweep = prober.sweep(to_scan(&entries, &prober.policy));
+//! let sweep = prober.sweep(scan_jobs(&entries, &prober.policy));
 //! let stop = sweep.canceller(); // `Clone + Send + Sync`: the UI calls `stop.cancel()` from its own thread
 //! let worker = thread::spawn(move || -> Result<Database, Box<dyn std::error::Error + Send + Sync>> {
 //!     for probed in sweep {
@@ -104,7 +104,7 @@
 //! Probing returns no `Result`: what goes wrong with a probe is a value of its own, in the [`Probed`] the call yields.
 //! A plugin that crashes, hangs or refuses is a row to record. A probe that taught nothing about the plugin
 //! (a child that could not be started, one that never began, a result that could not be read, a cancelled sweep) is an
-//! [`Unrecorded`](tutti_plugin_scan::Unrecorded) outcome with the reason, which blames nobody; committing it deletes
+//! [`NotRecorded`](tutti_plugin_scan::NotRecorded) outcome with the reason, which blames nobody; committing it deletes
 //! its files and records nothing. The calls that can fail are around the probe: [`beside_current_exe`]
 //! (`NotFound` when the executable is not beside the app's), `SentinelDir::open` (a directory that cannot lock files)
 //! and the app's own save, whose error [`commit`](tutti_plugin_scan::Pending::commit) returns and which keeps the

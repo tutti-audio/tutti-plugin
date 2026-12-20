@@ -12,9 +12,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use tempfile::TempDir;
-use tutti_plugin_db::{Database, PluginFile};
+use tutti_plugin_db::{Contents, Database, PluginFile};
 use tutti_plugin_scan::{
-    Attempt, Finding, Pending, Policy, Recovered, Sentinel, SentinelDir, recover,
+    Attempt, DescribeError, Pending, Policy, Recovered, Sentinel, SentinelDir, recover,
 };
 
 use crate::support::ts;
@@ -92,6 +92,6 @@ pub(crate) fn only(recovered: Recovered) -> Pending {
     pending.pop().unwrap()
 }
 
-pub(crate) fn described() -> Finding {
-    Finding::Described(crate::support::contents())
+pub(crate) fn described() -> Result<Contents, DescribeError> {
+    Ok(crate::support::contents())
 }

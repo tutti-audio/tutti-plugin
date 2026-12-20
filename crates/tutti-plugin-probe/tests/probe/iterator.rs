@@ -1,6 +1,6 @@
 //! The sweep as an iterator.
 
-use tutti_plugin_scan::{Ended, Unrecorded};
+use tutti_plugin_scan::{Exit, NotRecorded};
 
 use crate::support::{fake_item, fixture};
 
@@ -33,9 +33,9 @@ fn a_probe_that_cannot_start_is_a_result_and_the_rest_of_the_list_goes_on() {
     for probed in &probes {
         assert!(matches!(
             probed.pending.result,
-            Err(Unrecorded::NotSpawned(_))
+            Err(NotRecorded::NotSpawned(_))
         ));
-        assert_eq!(probed.ended, Ended::Unknown);
+        assert_eq!(probed.exit, Exit::Unknown);
         assert!(probed.reaper.is_none());
     }
     let mut paths: Vec<_> = probes.iter().map(|p| p.pending.path.clone()).collect();
@@ -64,8 +64,8 @@ mod real {
                 Status::Listed(_)
             ));
             assert_eq!(
-                probed.ended,
-                tutti_plugin_scan::Ended::Exited(ExitStatus::Code(0))
+                probed.exit,
+                tutti_plugin_scan::Exit::Exited(ExitStatus::Code(0))
             );
             let mut database = tutti_plugin_db::Database::new();
             commit(&mut database, probed);

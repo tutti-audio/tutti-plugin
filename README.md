@@ -20,13 +20,13 @@ Loading a plugin runs its code, which may crash or hang, so a scan never loads o
 the app owns the database and the thread:
 
 ```text
-recover  ->  find_plugin_files  ->  Database::diff  ->  to_scan  ->  Prober::sweep  ->  apply, save, commit
+recover  ->  find_plugin_files  ->  Database::diff  ->  scan_jobs  ->  Prober::sweep  ->  apply, save, commit
  (scan)           (scan)               (db)             (scan)          (probe)           (db, the app)
 ```
 
 1. `recover` the attempts the last run left (a crash, or a result that was not saved), and apply and commit each.
-2. `find_plugin_files` over the standard folders (`standard_roots_from_process`) and any folder of the app's own.
-3. `Database::diff` them against the saved database; apply what needs no process; `to_scan` picks the rest.
+2. `find_plugin_files` over the standard folders (`standard_roots`) and any folder of the app's own.
+3. `Database::diff` them against the saved database; apply what needs no process; `scan_jobs` picks the rest.
 4. `Prober::sweep` probes the picks in child processes, under time limits, on a thread of the app's own.
 5. For each result: `Database::apply` its change, save the database, then `commit` it. A crash seen once is a suspect
    and is probed again alone before a plugin is blamed.

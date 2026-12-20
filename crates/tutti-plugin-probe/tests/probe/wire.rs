@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use tutti_plugin_scan::{Ended, Unrecorded};
+use tutti_plugin_scan::{Exit, NotRecorded};
 
 use crate::support::{fake_item, fixture};
 
@@ -18,7 +18,7 @@ fn a_child_that_cannot_use_the_sentinel_directory_is_never_started_and_blames_no
         assert!(
             matches!(
                 probed.pending.result,
-                Err(Unrecorded::NeverStarted(Ended::Exited(_)))
+                Err(NotRecorded::NeverStarted(Exit::Exited(_)))
             ),
             "{:?}",
             probed.pending.result

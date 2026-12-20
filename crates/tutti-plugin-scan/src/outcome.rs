@@ -8,7 +8,8 @@ use tutti_plugin_db::{
 };
 
 use crate::{
-    Attempt, Delivery, Ended, ExitStatus, Finding, Phase, Policy, ProbeResult, SCANNER, WireError,
+    Attempt, DescribeError, Exit, ExitStatus, Phase, Policy, ProbeResult, SCANNER_VERSION,
+    WireError,
 };
 
 /// What came of one attempt: the value a sweep or a recovery hands to the app.
@@ -19,7 +20,7 @@ pub struct Outcome {
     /// The attempt.
     pub attempt: AttemptId,
     /// The row to record, or why nothing was learned.
-    pub result: Result<Record, Unrecorded>,
+    pub result: Result<Record, NotRecorded>,
 }
 
 /// A row to record.
@@ -34,9 +35,9 @@ pub struct Record {
 /// Nothing about the plugin was learned: no row, no blame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Unrecorded {
+pub enum NotRecorded {
     /// The child never recorded that it started, so no plugin code ran: the probe's own failure.
-    NeverStarted(Ended),
+    NeverStarted(Exit),
     /// The result frame could not be read.
     BadResult(WireError),
     /// The result was written, then its file vanished.
@@ -51,26 +52,26 @@ pub enum Unrecorded {
     Unreadable(String),
 }
 
-impl fmt::Display for Unrecorded {
+impl fmt::Display for NotRecorded {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Unrecorded::NeverStarted(ended) => {
-                write!(f, "the probe never started on the file ({ended:?})")
+            NotRecorded::NeverStarted(exit) => {
+                write!(f, "the probe never started on the file ({exit:?})")
             }
-            Unrecorded::BadResult(_) => f.write_str("the probe's result could not be read"),
-            Unrecorded::ResultLost => f.write_str("the probe's result was lost"),
-            Unrecorded::Abandoned => f.write_str("the probe lost its parent"),
-            Unrecorded::Cancelled => f.write_str("the scan was cancelled"),
-            Unrecorded::NotSpawned(why) => write!(f, "the probe could not be started: {why}"),
-            Unrecorded::Unreadable(why) => write!(f, "the probe's files could not be read: {why}"),
+            NotRecorded::BadResult(_) => f.write_str("the probe's result could not be read"),
+            NotRecorded::ResultLost => f.write_str("the probe's result was lost"),
+            NotRecorded::Abandoned => f.write_str("the probe lost its parent"),
+            NotRecorded::Cancelled => f.write_str("the scan was cancelled"),
+            NotRecorded::NotSpawned(why) => write!(f, "the probe could not be started: {why}"),
+            NotRecorded::Unreadable(why) => write!(f, "the probe's files could not be read: {why}"),
         }
     }
 }
 
-impl Error for Unrecorded {
+impl Error for NotRecorded {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Unrecorded::BadResult(wire) => Some(wire),
+            NotRecorded::BadResult(wire) => Some(wire),
             _ => None,
         }
     }
@@ -80,7 +81,7 @@ impl ProbeResult {
     /// What one attempt came to, given the row the file had before it.
     ///
     /// A pure function of its arguments: no clock, no file, no state. Step one reads what happened off the result,
-    /// the phase and the way the process ended, and blames only on evidence: a delivered finding wins over the exit
+    /// the phase and the way the process ended, and blames only on evidence: a description in the result file wins over the exit
     /// status and the clock; a child that never recorded that it started, was cancelled or lost its parent blames
     /// nobody. Step two folds that into `previous`: a deterministic failure counts its attempts per kind; a crash,
     /// a timeout or an interruption is a suspect until [`Policy::confirmations`] attempts that ran alone have seen
@@ -94,57 +95,55 @@ impl ProbeResult {
             attempt: self.attempt.id,
             result: self
                 .observe()
-                .map(|finding| fold(&self.attempt, finding, previous, policy)),
+                .map(|described| fold(&self.attempt, described, previous, policy)),
         }
     }
 
     /// Step one: what the attempt showed.
-    fn observe(&self) -> Result<Finding, Unrecorded> {
+    fn observe(&self) -> Result<Result<Contents, DescribeError>, NotRecorded> {
         let limit = self.attempt.limit;
         let failed = |kind| {
-            Ok(Finding::Failed {
+            Ok(Err(DescribeError {
                 kind,
                 message: None,
-            })
+            }))
         };
         let timed_out = || failed(FailureKind::TimedOut { limit });
-        match (&self.delivery, self.phase, self.ended) {
-            (Delivery::Corrupt(wire), ..) => Err(Unrecorded::BadResult(*wire)),
-            (Delivery::Ok(finding), phase, ended) => {
-                Ok(with_unload_note(finding, self.attempt.id, phase, ended))
+        match (&self.child_result, self.phase, self.exit) {
+            (Some(Err(error)), ..) => Err(NotRecorded::BadResult(*error)),
+            (Some(Ok(described)), phase, exit) => {
+                Ok(with_unload_note(described, self.attempt.id, phase, exit))
             }
-            (Delivery::Missing, _, Ended::Cancelled) => Err(Unrecorded::Cancelled),
-            (Delivery::Missing, None, ended) => Err(Unrecorded::NeverStarted(ended)),
-            (Delivery::Missing, Some(Phase::Abandoned), _) => Err(Unrecorded::Abandoned),
-            (Delivery::Missing, Some(Phase::Expired), _) => timed_out(),
-            (Delivery::Missing, Some(Phase::Loading), Ended::Exited(status)) => {
-                failed(kind_of_exit(status))
-            }
-            (Delivery::Missing, Some(Phase::Loading), Ended::KilledAtLimit) => timed_out(),
-            (Delivery::Missing, Some(Phase::Loading), Ended::Unknown) => {
+            (None, _, Exit::Cancelled) => Err(NotRecorded::Cancelled),
+            (None, None, exit) => Err(NotRecorded::NeverStarted(exit)),
+            (None, Some(Phase::Abandoned), _) => Err(NotRecorded::Abandoned),
+            (None, Some(Phase::Expired), _) => timed_out(),
+            (None, Some(Phase::Loading), Exit::Exited(status)) => failed(kind_of_exit(status)),
+            (None, Some(Phase::Loading), Exit::KilledAtLimit) => timed_out(),
+            (None, Some(Phase::Loading), Exit::Unknown) => {
                 failed(FailureKind::Interrupted(Interruption::Unknown))
             }
-            (Delivery::Missing, Some(Phase::Unloading), _) => Err(Unrecorded::ResultLost),
+            (None, Some(Phase::Unloading), _) => Err(NotRecorded::ResultLost),
         }
     }
 }
 
-/// The finding with the note an unload that went wrong earns: the listing stays, the note says what happened after.
+/// The description with the note an unload that went wrong earns: the listing stays, the note says what happened after.
 fn with_unload_note(
-    finding: &Finding,
+    described: &Result<Contents, DescribeError>,
     attempt: AttemptId,
     phase: Option<Phase>,
-    ended: Ended,
-) -> Finding {
-    let mut finding = finding.clone();
-    if let Finding::Described(contents) = &mut finding {
-        match (phase, ended) {
+    exit: Exit,
+) -> Result<Contents, DescribeError> {
+    let mut described = described.clone();
+    if let Ok(contents) = &mut described {
+        match (phase, exit) {
             // The result is written before the unload: a backstop that ran out after it, or a kill at the limit
             // during the unload, is a module that would not let go.
-            (Some(Phase::Unloading), Ended::KilledAtLimit) | (Some(Phase::Expired), _) => {
+            (Some(Phase::Unloading), Exit::KilledAtLimit) | (Some(Phase::Expired), _) => {
                 contents.notes.push(Note::UnloadHung { attempt });
             }
-            (Some(Phase::Unloading), Ended::Exited(status))
+            (Some(Phase::Unloading), Exit::Exited(status))
                 if status != ExitStatus::Code(0)
                     && matches!(kind_of_exit(status), FailureKind::Crashed(_)) =>
             {
@@ -153,7 +152,7 @@ fn with_unload_note(
             _ => {}
         }
     }
-    finding
+    described
 }
 
 /// What an exit that nobody asked for means: a signal somebody else sent is an interruption, any other signal or exit
@@ -193,10 +192,10 @@ fn class(kind: &FailureKind) -> Option<Class> {
     }
 }
 
-/// Step two: the row the finding makes with what the file had.
+/// Step two: the row the description makes with what the file had.
 fn fold(
     attempt: &Attempt,
-    finding: Finding,
+    described: Result<Contents, DescribeError>,
     previous: Option<&FileRecord>,
     policy: &Policy,
 ) -> Record {
@@ -210,12 +209,12 @@ fn fold(
             retry_alone: false,
         };
     }
-    match finding {
-        Finding::Described(contents) => Record {
+    match described {
+        Ok(contents) => Record {
             change: Change::Put(row(attempt, Status::Listed(contents))),
             retry_alone: false,
         },
-        Finding::Failed { kind, message } => match class(&kind) {
+        Err(DescribeError { kind, message }) => match class(&kind) {
             None => deterministic(attempt, kind, message, previous, policy),
             Some(class) => suspect(attempt, kind, class, message, previous, policy),
         },
@@ -245,7 +244,7 @@ fn row(attempt: &Attempt, status: Status) -> FileRecord {
         file: attempt.file.clone(),
         started: attempt.started,
         attempt: attempt.id,
-        scanner: SCANNER,
+        scanner: SCANNER_VERSION,
         status,
     }
 }

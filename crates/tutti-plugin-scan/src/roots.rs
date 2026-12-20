@@ -109,7 +109,7 @@ pub fn vst3_roots(env: &tutti_vst3::search::SearchEnv) -> Vec<Root> {
 /// The standard folders of every compiled-in format, read from this process's environment: the CLAP folders, then
 /// the VST 3 ones.
 #[must_use]
-pub fn standard_roots_from_process() -> Vec<Root> {
+pub fn standard_roots() -> Vec<Root> {
     let mut roots = Vec::new();
     #[cfg(feature = "clap")]
     roots.extend(clap_roots(&tutti_clap::search::SearchEnv::from_process()));

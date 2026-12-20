@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use tutti_plugin_db::Format;
-use tutti_plugin_scan::{Root, standard_roots_from_process};
+use tutti_plugin_scan::{Root, standard_roots};
 
 /// `(group, index, folder)` of each root.
 fn listed(roots: Vec<Root>) -> Vec<(u8, u16, PathBuf)> {
@@ -141,7 +141,7 @@ mod vst3 {
 
 #[test]
 fn the_standard_roots_of_a_process_name_one_format_each_and_clap_comes_first() {
-    let formats: Vec<_> = standard_roots_from_process()
+    let formats: Vec<_> = standard_roots()
         .into_iter()
         .map(|root| root.formats)
         .collect();
@@ -170,7 +170,7 @@ fn a_default_root_ranks_before_every_standard_root() {
     );
     assert!(default.path.as_os_str().is_empty());
     assert!(
-        standard_roots_from_process()
+        standard_roots()
             .iter()
             .all(|root| root.group > default.group)
     );

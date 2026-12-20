@@ -7,7 +7,7 @@ use tutti_plugin_db::{
     Change, Contents, Database, DiffEntry, FailureKind, Interruption, Note, SearchResult, Status,
 };
 use tutti_plugin_scan::{
-    Ended, Policy, UnreadableKind, Unrecorded, Why, WireError, recover, to_scan,
+    Exit, NotRecorded, Policy, Reason, UnreadableKind, WireError, recover, scan_jobs,
 };
 
 use super::{Fixture, described, fixture, only};
@@ -26,7 +26,7 @@ fn row_of(fx: &Fixture, db: &Database) -> (tutti_plugin_db::FileRecord, bool) {
     recorded((*pending).clone())
 }
 
-fn why_of(fx: &Fixture) -> Unrecorded {
+fn why_of(fx: &Fixture) -> NotRecorded {
     let pending = only(fx.recover(&empty()));
     unrecorded((*pending).clone())
 }
@@ -70,17 +70,17 @@ fn a_file_replaced_after_arming_is_probed_again_and_an_unchanged_one_is_suspect(
     let replaced = file_sized("a.clap", tutti_plugin_db::Format::Clap, 9_999);
     let entries = db.diff(found(vec![replaced]));
     assert!(matches!(entries[0], DiffEntry::Changed { .. }));
-    let picked: Vec<_> = to_scan(&entries, &Policy::default())
-        .map(|i| (i.why, i.alone))
+    let picked: Vec<_> = scan_jobs(&entries, &Policy::default())
+        .map(|i| (i.reason, i.alone))
         .collect();
-    assert_eq!(picked, [(Why::Changed, false)]);
+    assert_eq!(picked, [(Reason::Changed, false)]);
 
     let entries = db.diff(found(vec![armed]));
     assert!(matches!(entries[0], DiffEntry::Unchanged { .. }));
-    let picked: Vec<_> = to_scan(&entries, &Policy::default())
-        .map(|i| (i.why, i.alone))
+    let picked: Vec<_> = scan_jobs(&entries, &Policy::default())
+        .map(|i| (i.reason, i.alone))
         .collect();
-    assert_eq!(picked, [(Why::Suspect, true)]);
+    assert_eq!(picked, [(Reason::Suspect, true)]);
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn a_child_that_died_while_unloading_with_no_result_blames_nobody() {
     sentinel.mark_loading().unwrap();
     sentinel.mark_unloading().unwrap();
     drop(sentinel);
-    assert_eq!(why_of(&fx), Unrecorded::ResultLost);
+    assert_eq!(why_of(&fx), NotRecorded::ResultLost);
 }
 
 #[test]
@@ -122,15 +122,15 @@ fn a_result_beside_the_loading_phase_or_no_phase_is_adopted_too() {
 }
 
 #[test]
-fn a_finding_of_failure_is_recorded_as_the_child_said_it() {
+fn a_failed_description_is_recorded_as_the_child_said_it() {
     let fx = fixture();
     let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     sentinel
-        .write_result(&tutti_plugin_scan::Finding::Failed {
+        .write_result(&Err(tutti_plugin_scan::DescribeError {
             kind: FailureKind::Refused,
             message: Some("no".to_owned()),
-        })
+        }))
         .unwrap();
     drop(sentinel);
     let (row, _) = row_of(&fx, &empty());
@@ -143,7 +143,7 @@ fn a_child_that_never_recorded_a_phase_never_ran_plugin_code() {
     let fx = fixture();
     let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
     drop(sentinel);
-    assert_eq!(why_of(&fx), Unrecorded::NeverStarted(Ended::Unknown));
+    assert_eq!(why_of(&fx), NotRecorded::NeverStarted(Exit::Unknown));
 }
 
 #[test]
@@ -153,7 +153,7 @@ fn a_cancel_marker_beside_loading_settles_cancelled() {
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     fx.dir.mark_cancelled(attempt.id).unwrap();
-    assert_eq!(why_of(&fx), Unrecorded::Cancelled);
+    assert_eq!(why_of(&fx), NotRecorded::Cancelled);
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn a_cancel_marker_wins_over_a_missing_phase() {
     let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
     drop(sentinel);
     fx.dir.mark_cancelled(attempt.id).unwrap();
-    assert_eq!(why_of(&fx), Unrecorded::Cancelled);
+    assert_eq!(why_of(&fx), NotRecorded::Cancelled);
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn an_alone_attempt_that_died_counts_as_alone() {
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     let (row, _) = row_of(&fx, &empty());
-    assert_eq!(failure(&row).seen[0].alone, true);
+    assert!(failure(&row).seen[0].alone);
 }
 
 // ---- what cannot be read -----------------------------------------------------------------------------------
@@ -259,7 +259,10 @@ fn a_result_of_another_build_is_a_bad_result_and_blames_nobody() {
     sentinel.write_result(&described()).unwrap();
     drop(sentinel);
     from_another_build(&fx.file(&attempt, "result"));
-    assert_eq!(why_of(&fx), Unrecorded::BadResult(WireError::BuildMismatch));
+    assert_eq!(
+        why_of(&fx),
+        NotRecorded::BadResult(WireError::BuildMismatch)
+    );
 }
 
 #[test]
@@ -271,7 +274,7 @@ fn a_truncated_result_is_a_bad_result() {
     drop(sentinel);
     let bytes = fs::read(fx.file(&attempt, "result")).unwrap();
     fs::write(fx.file(&attempt, "result"), &bytes[..bytes.len() - 1]).unwrap();
-    assert_eq!(why_of(&fx), Unrecorded::BadResult(WireError::Truncated));
+    assert_eq!(why_of(&fx), NotRecorded::BadResult(WireError::Truncated));
 }
 
 #[test]
@@ -418,7 +421,7 @@ fn attempts_at_different_files_do_not_share_a_row() {
 
 #[test]
 fn recovery_does_not_apply_a_retry_alone() {
-    // A suspect found here is only a row: the next scan's `to_scan` plans the re-probe.
+    // A suspect found here is only a row: the next scan's `scan_jobs` plans the re-probe.
     let fx = fixture();
     let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();

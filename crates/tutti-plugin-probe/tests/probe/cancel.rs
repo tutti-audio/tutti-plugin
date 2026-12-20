@@ -4,7 +4,7 @@ use std::io;
 use std::process::{Command, Stdio};
 
 use tutti_plugin_db::Database;
-use tutti_plugin_scan::{Ended, Policy, Unrecorded, now, recover};
+use tutti_plugin_scan::{Exit, NotRecorded, Policy, now, recover};
 
 use crate::support::{CHILD, Tree, attempts, fixture, formats, lock_is_held, until};
 
@@ -44,15 +44,15 @@ fn cancel_from_another_thread_gives_up_on_every_probe_and_blames_nobody() {
         cancelling.join().unwrap();
 
         assert_eq!(probes.len(), 3);
-        let ended: Vec<Ended> = probes.iter().map(|p| p.ended).collect();
+        let exit: Vec<Exit> = probes.iter().map(|p| p.exit).collect();
         assert_eq!(
-            ended.iter().filter(|e| **e == Ended::Cancelled).count(),
+            exit.iter().filter(|e| **e == Exit::Cancelled).count(),
             2,
-            "{ended:?}"
+            "{exit:?}"
         );
-        assert_eq!(ended.iter().filter(|e| **e == Ended::Unknown).count(), 1);
+        assert_eq!(exit.iter().filter(|e| **e == Exit::Unknown).count(), 1);
         for probed in &probes {
-            assert_eq!(probed.pending.result, Err(Unrecorded::Cancelled));
+            assert_eq!(probed.pending.result, Err(NotRecorded::Cancelled));
             assert!(probed.reaper.is_none());
         }
         // The parent's marker is the evidence. Each result holds its attempt's lock; once they are let go every
@@ -70,7 +70,7 @@ fn cancel_from_another_thread_gives_up_on_every_probe_and_blames_nobody() {
         assert!(recovered.unreadable.is_empty());
         assert_eq!(recovered.pending.len(), 2);
         for pending in &recovered.pending {
-            assert_eq!(pending.result, Err(Unrecorded::Cancelled));
+            assert_eq!(pending.result, Err(NotRecorded::Cancelled));
         }
     }
 }
@@ -105,8 +105,8 @@ fn cancel_before_the_first_result_yields_every_file_cancelled() {
         let probes: Vec<_> = sweep.collect();
         assert_eq!(probes.len(), 2);
         for probed in &probes {
-            assert_eq!(probed.pending.result, Err(Unrecorded::Cancelled));
-            assert_eq!(probed.ended, Ended::Unknown);
+            assert_eq!(probed.pending.result, Err(NotRecorded::Cancelled));
+            assert_eq!(probed.exit, Exit::Unknown);
         }
         // Nothing was started: not a file in the directory.
         assert!(fx.extensions().is_empty());
@@ -139,7 +139,7 @@ fn dropping_a_sweep_mid_run_writes_the_same_evidence_and_frees_every_lock() {
         let [pending] = &recovered.pending[..] else {
             panic!("{:?}", recovered.pending)
         };
-        assert_eq!(pending.result, Err(Unrecorded::Cancelled));
+        assert_eq!(pending.result, Err(NotRecorded::Cancelled));
     }
 }
 
@@ -175,7 +175,7 @@ fn a_parent_that_vanishes_leaves_an_abandoned_attempt_that_blames_nobody() {
         let [pending] = &recovered.pending[..] else {
             panic!("{:?}", recovered.pending)
         };
-        assert_eq!(pending.result, Err(Unrecorded::Abandoned));
+        assert_eq!(pending.result, Err(NotRecorded::Abandoned));
     }
 }
 

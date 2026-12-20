@@ -1,9 +1,9 @@
 /// The revision of the scanner this crate is, written into [`FileRecord::scanner`](tutti_plugin_db::FileRecord::scanner)
 /// by every row [`ProbeResult::outcome`](crate::ProbeResult::outcome) builds.
 ///
-/// A failed or suspected row of another revision is probed again ([`Why::NewScanner`](crate::Why::NewScanner)): a
+/// A failed or suspected row of another revision is probed again ([`Reason::NewScanner`](crate::Reason::NewScanner)): a
 /// scanner that now reads more, or blames more carefully, should not be held to what an older one concluded.
-pub const SCANNER: u32 = 1;
+pub const SCANNER_VERSION: u32 = 1;
 
 /// How many attempts blame needs, and how often a failure is tried again. Every number is a value of the caller's
 /// choosing; the database holds none of them.
@@ -18,7 +18,7 @@ pub struct Policy {
     /// `max_suspect_attempts - 1` (the first sighting is usually shared and counts as an attempt, so more could
     /// never be confirmed); the smaller wins where the two disagree.
     pub confirmations: u32,
-    /// How many attempts a suspect file gets before it is left unscanned. Default 4.
+    /// How many attempts a suspect file gets before it is given up on. Default 4.
     pub max_suspect_attempts: u32,
     /// How often each kind of deterministic failure is tried again.
     pub retries: Retries,
@@ -42,7 +42,7 @@ impl Default for Policy {
     }
 }
 
-/// How many attempts a deterministic failure gets in all before the file is left unscanned: a `Failed` row is probed
+/// How many attempts a deterministic failure gets in all before the file is given up on: a `Failed` row is probed
 /// again while its `attempts` are below the number of its kind. A crash or a timeout is confirmed already and gets
 /// none; so does a refusal by the system, which only a changed file mends.
 #[derive(Clone, Debug, PartialEq, Eq)]

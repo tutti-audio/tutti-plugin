@@ -73,7 +73,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{Attempt, Finding};
+    use crate::{Attempt, DescribeError};
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp { secs, nanos: 500 }
@@ -137,7 +137,7 @@ mod tests {
         }
     }
 
-    fn findings() -> Vec<Finding> {
+    fn descriptions() -> Vec<Result<Contents, DescribeError>> {
         let seen = vec![Observation {
             attempt: AttemptId::from([1; 16]),
             at: ts(5),
@@ -169,7 +169,7 @@ mod tests {
                 },
             ],
         };
-        let mut all = vec![Finding::Described(contents)];
+        let mut all = vec![Ok(contents)];
         for kind in [
             FailureKind::Crashed(Crash::Signal(11)),
             FailureKind::Crashed(Crash::Exit(-1)),
@@ -182,10 +182,10 @@ mod tests {
             FailureKind::Incompatible,
             FailureKind::Io(IoKind::PermissionDenied),
         ] {
-            all.push(Finding::Failed {
+            all.push(Err(DescribeError {
                 kind,
                 message: Some("because".to_owned()),
-            });
+            }));
         }
         all
     }
@@ -197,10 +197,13 @@ mod tests {
     }
 
     #[test]
-    fn every_finding_survives_the_frame() {
-        for finding in findings() {
-            let frame = encode(&finding).unwrap();
-            assert_eq!(decode::<Finding>(&frame), Ok(finding));
+    fn every_description_survives_the_frame() {
+        for described in descriptions() {
+            let frame = encode(&described).unwrap();
+            assert_eq!(
+                decode::<Result<Contents, DescribeError>>(&frame),
+                Ok(described)
+            );
         }
     }
 
@@ -245,7 +248,7 @@ mod tests {
         longer.push(0);
         assert_eq!(decode::<Attempt>(&longer), Err(WireError::Corrupt));
         // A frame of this build whose payload is another record's.
-        let frame = encode(&findings()[0]).unwrap();
+        let frame = encode(&descriptions()[0]).unwrap();
         assert_eq!(decode::<Attempt>(&frame), Err(WireError::Corrupt));
         // A payload that does not decode, in a frame that says how long it is.
         let mut garbled = encode(&attempt()).unwrap();

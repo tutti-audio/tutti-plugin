@@ -7,28 +7,29 @@ use tutti_vst3::id::ClassId;
 use tutti_vst3::module::Module;
 use tutti_vst3::{Error, ErrorKind};
 
-use super::{Cause, Entries, Held, Loaded, failed, non_blank, open_failure};
-use crate::Finding;
+use super::{Cause, Entries, Library, Loaded, failed, non_blank, open_failure};
+use crate::DescribeError;
+use tutti_plugin_db::Contents;
 
 /// Opens the module, reads the audio classes of its factory and keeps the module loaded.
-pub(super) fn describe(file: &PluginFile, main: MainThreadMarker) -> Held {
+pub(super) fn describe(file: &PluginFile, main: MainThreadMarker) -> Loaded {
     let module = match Module::open(main, &file.load_path) {
         Ok(module) => module,
-        Err(error) => return Held::not_loaded(open_finding(file, &error)),
+        Err(error) => return Loaded::without_library(open_failure_result(file, &error)),
     };
-    let finding = read(&module, main);
-    Held::loaded(finding, Loaded::Vst3(module))
+    let result = read(&module, main);
+    Loaded::with_library(result, Library::Vst3(module))
 }
 
-fn read(module: &Module, main: MainThreadMarker) -> Finding {
+fn read(module: &Module, main: MainThreadMarker) -> Result<Contents, DescribeError> {
     let factory = module.factory(main);
     let info = match factory.info() {
         Ok(info) => info,
-        Err(error) => return finding(&error),
+        Err(error) => return described_error(&error),
     };
     let classes = match factory.class_infos() {
         Ok(classes) => classes,
-        Err(error) => return finding(&error),
+        Err(error) => return described_error(&error),
     };
     let mut entries = Entries::default();
     for (index, class) in classes.enumerate() {
@@ -75,13 +76,13 @@ fn class_uid(id: ClassId) -> Option<ClassUid> {
     id.to_string().parse().ok()
 }
 
-/// The finding of a failed open of `file`.
-fn open_finding(file: &PluginFile, error: &Error) -> Finding {
+/// The failed description of a failed open of `file`.
+fn open_failure_result(file: &PluginFile, error: &Error) -> Result<Contents, DescribeError> {
     let kind = open_failure(file, kind_of(error.kind(), Cause::of(error)));
     failed(kind, error)
 }
 
-fn finding(error: &Error) -> Finding {
+fn described_error(error: &Error) -> Result<Contents, DescribeError> {
     failed(kind_of(error.kind(), Cause::of(error)), error)
 }
 

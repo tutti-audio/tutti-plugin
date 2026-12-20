@@ -4,7 +4,7 @@ use std::fs;
 use std::time::Duration;
 
 use tutti_plugin_db::{Change, Database, Status};
-use tutti_plugin_scan::{Ended, Policy, Unrecorded, now, recover};
+use tutti_plugin_scan::{Exit, NotRecorded, Policy, now, recover};
 
 use crate::support::{Tree, commit, fixture, formats, recorded, until};
 
@@ -95,7 +95,7 @@ fn a_child_the_os_has_not_given_back_is_a_reaper_and_leaves_its_sentinel() {
         let plugin = Tree::new(fx.folder.path()).fault(format, "hangs", "hang");
 
         let probed = fx.prober.probe(plugin.item());
-        assert_eq!(probed.ended, Ended::KilledAtLimit);
+        assert_eq!(probed.exit, Exit::KilledAtLimit);
         let reaper = probed.reaper.unwrap();
         // The child may still write its state: nothing is deleted by a commit.
         probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();
@@ -137,8 +137,8 @@ fn a_cancelled_probe_whose_child_is_not_given_back_is_a_reaper_too() {
         });
         let probed = sweep.next().unwrap();
         cancelling.join().unwrap();
-        assert_eq!(probed.ended, Ended::Cancelled);
-        assert!(matches!(probed.pending.result, Err(Unrecorded::Cancelled)));
+        assert_eq!(probed.exit, Exit::Cancelled);
+        assert!(matches!(probed.pending.result, Err(NotRecorded::Cancelled)));
         let reaper = probed.reaper.unwrap();
         // Nothing is deleted: the child may still be writing.
         probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();

@@ -1,4 +1,4 @@
-//! `to_scan`, `left_unscanned` and `ToScan::forced` over every kind of entry and the table of the policy.
+//! `scan_jobs`, `given_up` and `ScanJob::rescan` over every kind of entry and the table of the policy.
 
 use std::time::Duration;
 
@@ -7,8 +7,8 @@ use tutti_plugin_db::{
     IoKind, MalformedKind, Note, Observation, PluginFile, SearchResult, Status,
 };
 use tutti_plugin_scan::{
-    LeftKind, Policy, Retries, SCANNER, ToScan, Why, cacheable, keep_loaded, left_unscanned,
-    to_scan,
+    GivenUp, Policy, Reason, Retries, SCANNER_VERSION, ScanJob, cacheable, given_up, keep_loaded,
+    scan_jobs,
 };
 
 use crate::support::{abs, contents, file, file_sized, id, ts};
@@ -18,7 +18,7 @@ fn row(file: &PluginFile, status: Status) -> FileRecord {
         file: file.clone(),
         started: ts(10),
         attempt: id(1),
-        scanner: SCANNER,
+        scanner: SCANNER_VERSION,
         status,
     }
 }
@@ -97,21 +97,19 @@ fn policy() -> Policy {
     Policy::default()
 }
 
-/// What the entries pick, as `(why, lane)`.
-fn picked(entries: &[DiffEntry], policy: &Policy) -> Vec<(Why, bool)> {
-    to_scan(entries, policy)
-        .map(|item| (item.why, item.alone))
+/// What the entries pick, as `(reason, lane)`.
+fn picked(entries: &[DiffEntry], policy: &Policy) -> Vec<(Reason, bool)> {
+    scan_jobs(entries, policy)
+        .map(|item| (item.reason, item.alone))
         .collect()
 }
 
-fn pick_one(entry: DiffEntry) -> Option<(Why, bool)> {
+fn pick_one(entry: DiffEntry) -> Option<(Reason, bool)> {
     picked(&[entry], &policy()).pop()
 }
 
-fn left_of(entry: DiffEntry, policy: &Policy) -> Option<LeftKind> {
-    left_unscanned(&[entry], policy)
-        .next()
-        .map(|(_, kind)| kind)
+fn left_of(entry: DiffEntry, policy: &Policy) -> Option<GivenUp> {
+    given_up(&[entry], policy).next().map(|(_, kind)| kind)
 }
 
 fn name(file: &PluginFile) -> String {
@@ -127,12 +125,12 @@ fn name(file: &PluginFile) -> String {
 #[test]
 fn a_new_file_is_scanned_shared() {
     let f = file("a.clap");
-    let items: Vec<ToScan> = to_scan(&[DiffEntry::New(f.clone())], &policy()).collect();
+    let items: Vec<ScanJob> = scan_jobs(&[DiffEntry::New(f.clone())], &policy()).collect();
     assert_eq!(
         items,
-        [ToScan {
+        [ScanJob {
             file: f,
-            why: Why::New,
+            reason: Reason::New,
             previous: None,
             alone: false,
         }]
@@ -151,20 +149,23 @@ fn a_cacheable_listing_unchanged_or_moved_is_kept() {
 fn a_listing_with_a_suspect_note_is_scanned_alone() {
     let f = file("a.clap");
     let row = listed_with(&f, 0, vec![streak(1)]);
-    assert_eq!(pick_one(unchanged(row.clone())), Some((Why::Suspect, true)));
-    assert_eq!(pick_one(moved(row)), Some((Why::Suspect, true)));
+    assert_eq!(
+        pick_one(unchanged(row.clone())),
+        Some((Reason::Suspect, true))
+    );
+    assert_eq!(pick_one(moved(row)), Some((Reason::Suspect, true)));
 }
 
 #[test]
 fn the_suspect_note_of_a_listing_has_a_budget() {
     let f = file("a.clap");
     let row = listed_with(&f, 0, vec![Note::UnloadHung { attempt: id(1) }, streak(3)]);
-    assert_eq!(pick_one(unchanged(row)), Some((Why::Suspect, true)));
+    assert_eq!(pick_one(unchanged(row)), Some((Reason::Suspect, true)));
     let spent = listed_with(&f, 0, vec![streak(4)]);
     assert_eq!(pick_one(unchanged(spent.clone())), None);
     assert_eq!(
         left_of(unchanged(spent), &policy()),
-        Some(LeftKind::Suspected { attempts: 4 })
+        Some(GivenUp::Suspected { attempts: 4 })
     );
 }
 
@@ -185,7 +186,10 @@ fn other_notes_of_a_listing_do_not_ask_for_a_scan() {
 #[test]
 fn a_changed_listing_is_scanned_shared() {
     let f = file("a.clap");
-    assert_eq!(pick_one(changed(listed(&f))), Some((Why::Changed, false)));
+    assert_eq!(
+        pick_one(changed(listed(&f))),
+        Some((Reason::Changed, false))
+    );
 }
 
 #[test]
@@ -194,7 +198,7 @@ fn an_uncacheable_listing_is_scanned_in_every_entry_that_has_a_file() {
     // VST3's `kClassesDiscardable`: the host does not cache class information.
     let row = listed_with(&f, 1, Vec::new());
     for entry in [unchanged(row.clone()), moved(row.clone()), changed(row)] {
-        assert_eq!(pick_one(entry), Some((Why::Uncacheable, false)));
+        assert_eq!(pick_one(entry), Some((Reason::Uncacheable, false)));
     }
 }
 
@@ -203,11 +207,11 @@ fn a_changed_failure_or_suspect_is_a_new_file() {
     let f = file("a.clap");
     assert_eq!(
         pick_one(changed(failed(&f, FailureKind::Refused, 9))),
-        Some((Why::Changed, false))
+        Some((Reason::Changed, false))
     );
     assert_eq!(
         pick_one(changed(suspected(&f, 9))),
-        Some((Why::Changed, false))
+        Some((Reason::Changed, false))
     );
 }
 
@@ -220,18 +224,18 @@ fn a_row_of_another_scanner_is_scanned_again() {
         suspected(&f, 9),
     ] {
         let old = FileRecord {
-            scanner: SCANNER + 1,
+            scanner: SCANNER_VERSION + 1,
             ..row
         };
         assert_eq!(
             pick_one(unchanged(old.clone())),
-            Some((Why::NewScanner, false))
+            Some((Reason::NewScanner, false))
         );
-        assert_eq!(pick_one(moved(old)), Some((Why::NewScanner, false)));
+        assert_eq!(pick_one(moved(old)), Some((Reason::NewScanner, false)));
     }
     // A listing of another revision is kept: nothing says it is wrong.
     let old = FileRecord {
-        scanner: SCANNER + 1,
+        scanner: SCANNER_VERSION + 1,
         ..listed(&f)
     };
     assert_eq!(pick_one(unchanged(old)), None);
@@ -252,7 +256,7 @@ fn a_failure_is_retried_while_it_is_under_its_kinds_budget() {
             if attempts < budget {
                 assert_eq!(
                     pick_one(entry.clone()),
-                    Some((Why::Retry { attempts }, false)),
+                    Some((Reason::Retry { attempts }, false)),
                     "{kind:?} {attempts}"
                 );
                 assert_eq!(left_of(entry, &policy()), None);
@@ -260,7 +264,7 @@ fn a_failure_is_retried_while_it_is_under_its_kinds_budget() {
                 assert_eq!(pick_one(entry.clone()), None, "{kind:?} {attempts}");
                 assert_eq!(
                     left_of(entry, &policy()),
-                    Some(LeftKind::Failed {
+                    Some(GivenUp::Failed {
                         kind: kind.clone(),
                         attempts
                     })
@@ -275,7 +279,7 @@ fn a_moved_failure_is_retried_like_an_unchanged_one() {
     let f = file("a.clap");
     assert_eq!(
         pick_one(moved(failed(&f, FailureKind::Refused, 1))),
-        Some((Why::Retry { attempts: 1 }, false))
+        Some((Reason::Retry { attempts: 1 }, false))
     );
     assert_eq!(pick_one(moved(failed(&f, FailureKind::Refused, 2))), None);
 }
@@ -295,7 +299,7 @@ fn a_confirmed_crash_or_a_system_refusal_is_never_retried() {
         assert_eq!(pick_one(entry.clone()), None, "{kind:?}");
         assert_eq!(
             left_of(entry, &policy()),
-            Some(LeftKind::Failed { kind, attempts: 1 })
+            Some(GivenUp::Failed { kind, attempts: 1 })
         );
     }
 }
@@ -313,7 +317,7 @@ fn the_retry_budgets_are_the_policys() {
     let entries = [unchanged(failed(&f, FailureKind::Refused, 4))];
     assert_eq!(
         picked(&entries, &generous),
-        [(Why::Retry { attempts: 4 }, false)]
+        [(Reason::Retry { attempts: 4 }, false)]
     );
     assert_eq!(picked(&entries, &policy()), []);
     let none = Policy {
@@ -336,7 +340,7 @@ fn a_suspect_is_scanned_alone_while_it_has_attempts_left() {
     let f = file("a.clap");
     for attempts in 1..4 {
         let entry = unchanged(suspected(&f, attempts));
-        assert_eq!(pick_one(entry.clone()), Some((Why::Suspect, true)));
+        assert_eq!(pick_one(entry.clone()), Some((Reason::Suspect, true)));
         assert_eq!(left_of(entry, &policy()), None);
     }
     for attempts in [4, 5, 40] {
@@ -344,7 +348,7 @@ fn a_suspect_is_scanned_alone_while_it_has_attempts_left() {
         assert_eq!(pick_one(entry.clone()), None);
         assert_eq!(
             left_of(entry, &policy()),
-            Some(LeftKind::Suspected { attempts })
+            Some(GivenUp::Suspected { attempts })
         );
     }
 }
@@ -359,7 +363,7 @@ fn the_suspect_budget_is_the_policys() {
     assert_eq!(picked(&[unchanged(suspected(&f, 1))], &strict), []);
     assert_eq!(
         picked(&[unchanged(suspected(&f, 1))], &policy()),
-        [(Why::Suspect, true)]
+        [(Reason::Suspect, true)]
     );
 }
 
@@ -367,7 +371,7 @@ fn the_suspect_budget_is_the_policys() {
 fn a_suspect_carries_its_row_to_the_probe() {
     let f = file("a.clap");
     let row = suspected(&f, 1);
-    let items: Vec<ToScan> = to_scan(&[unchanged(row.clone())], &policy()).collect();
+    let items: Vec<ScanJob> = scan_jobs(&[unchanged(row.clone())], &policy()).collect();
     assert_eq!(items[0].previous, Some(row));
     assert_eq!(items[0].file, f);
 }
@@ -377,7 +381,7 @@ fn an_interruption_is_a_suspect_like_a_crash() {
     let f = file("a.clap");
     let kind = FailureKind::Interrupted(Interruption::Unknown);
     let row = row(&f, Status::Suspected(failure(kind, 2)));
-    assert_eq!(pick_one(unchanged(row)), Some((Why::Suspect, true)));
+    assert_eq!(pick_one(unchanged(row)), Some((Reason::Suspect, true)));
 }
 
 #[test]
@@ -391,11 +395,11 @@ fn entries_with_no_file_are_not_the_policys() {
     ] {
         assert_eq!(pick_one(entry.clone()), None);
         assert_eq!(left_of(entry.clone(), &policy()), None);
-        assert_eq!(ToScan::forced(&entry), None);
+        assert_eq!(ScanJob::rescan(&entry), None);
     }
 }
 
-// ---- forced, alone_after -----------------------------------------------------------------------------------
+// ---- forced, retry_alone -----------------------------------------------------------------------------------
 
 #[test]
 fn forced_scans_what_the_row_would_leave_alone() {
@@ -406,12 +410,12 @@ fn forced_scans_what_the_row_would_leave_alone() {
         moved(row.clone()),
         changed(row.clone()),
     ] {
-        let item = ToScan::forced(&entry).unwrap();
-        assert_eq!((item.why, item.alone), (Why::Forced, false));
+        let item = ScanJob::rescan(&entry).unwrap();
+        assert_eq!((item.reason, item.alone), (Reason::Rescan, false));
         assert_eq!(item.previous, Some(row.clone()));
     }
-    let new = ToScan::forced(&DiffEntry::New(f.clone())).unwrap();
-    assert_eq!((new.why, new.previous), (Why::Forced, None));
+    let new = ScanJob::rescan(&DiffEntry::New(f.clone())).unwrap();
+    assert_eq!((new.reason, new.previous), (Reason::Rescan, None));
     assert_eq!(new.file, f);
 }
 
@@ -422,18 +426,18 @@ fn forced_takes_the_found_file_not_the_rows() {
         unreachable!()
     };
     assert_ne!(file, &row.file);
-    assert_eq!(ToScan::forced(&entry).unwrap().file, *file);
+    assert_eq!(ScanJob::rescan(&entry).unwrap().file, *file);
 }
 
 #[test]
 fn alone_after_makes_the_same_file_alone_against_the_new_row() {
     let f = file("a.clap");
-    let first = ToScan::forced(&DiffEntry::New(f.clone())).unwrap();
+    let first = ScanJob::rescan(&DiffEntry::New(f.clone())).unwrap();
     let row = suspected(&f, 1);
-    let again = first.clone().alone_after(row.clone());
-    assert_eq!(again.alone, true);
+    let again = first.clone().retry_alone(row.clone());
+    assert!(again.alone);
     assert_eq!(again.previous, Some(row));
-    assert_eq!((again.file, again.why), (first.file, first.why));
+    assert_eq!((again.file, again.reason), (first.file, first.reason));
 }
 
 // ---- functions of their arguments; a database's diff ---------------------------------------------------------
@@ -445,11 +449,11 @@ fn to_scan_and_left_unscanned_are_functions_of_their_arguments() {
         unchanged(failed(&file("a.clap"), FailureKind::Refused, 1)),
         unchanged(suspected(&file("c.clap"), 9)),
     ];
-    let first: Vec<ToScan> = to_scan(&entries, &policy()).collect();
-    let second: Vec<ToScan> = to_scan(&entries, &policy()).collect();
+    let first: Vec<ScanJob> = scan_jobs(&entries, &policy()).collect();
+    let second: Vec<ScanJob> = scan_jobs(&entries, &policy()).collect();
     assert_eq!(first, second);
     let left = |entries: &[DiffEntry]| {
-        left_unscanned(entries, &policy())
+        given_up(entries, &policy())
             .map(|(row, kind)| (row.file.path.clone(), kind))
             .collect::<Vec<_>>()
     };
@@ -467,9 +471,9 @@ fn picks_come_in_entry_order() {
     assert_eq!(
         picked(&entries, &policy()),
         [
-            (Why::New, false),
-            (Why::Suspect, true),
-            (Why::Changed, false),
+            (Reason::New, false),
+            (Reason::Suspect, true),
+            (Reason::Changed, false),
         ]
     );
 }
@@ -503,26 +507,26 @@ fn a_database_diff_gives_entries_the_policy_reads_row_for_row() {
         roots: vec![abs("")],
     };
     let entries = db.diff(found);
-    let mut picks: Vec<(String, Why)> = to_scan(&entries, &policy())
-        .map(|item| (name(&item.file), item.why))
+    let mut picks: Vec<(String, Reason)> = scan_jobs(&entries, &policy())
+        .map(|item| (name(&item.file), item.reason))
         .collect();
     picks.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
         picks,
         [
-            ("fresh.clap".to_owned(), Why::New),
-            ("refused.clap".to_owned(), Why::Retry { attempts: 1 }),
-            ("replaced.clap".to_owned(), Why::Changed),
+            ("fresh.clap".to_owned(), Reason::New),
+            ("refused.clap".to_owned(), Reason::Retry { attempts: 1 }),
+            ("replaced.clap".to_owned(), Reason::Changed),
         ]
     );
-    let left: Vec<(String, LeftKind)> = left_unscanned(&entries, &policy())
+    let left: Vec<(String, GivenUp)> = given_up(&entries, &policy())
         .map(|(row, kind)| (name(&row.file), kind))
         .collect();
     assert_eq!(
         left,
         [(
             "spent.clap".to_owned(),
-            LeftKind::Failed {
+            GivenUp::Failed {
                 kind: FailureKind::Incompatible,
                 attempts: 1
             }

@@ -5,12 +5,12 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use tutti_plugin_db::{AttemptId, Change, Database, FileRecord, Timestamp};
+use tutti_plugin_db::{AttemptId, Change, Contents, Database, FileRecord, Timestamp};
 
 use super::dir::SentinelDir;
 use super::files::{self, Part};
 use super::pending::{Claim, Pending};
-use crate::{Attempt, Delivery, Ended, Finding, Policy, ProbeResult, Record, WireError, wire};
+use crate::{Attempt, DescribeError, Exit, Policy, ProbeResult, Record, WireError, wire};
 
 /// A file with no lock beside it is deleted once it is this many seconds older than `now`: younger, it may belong to
 /// an attempt that has not spawned its child yet, or to a child between making its lock and publishing it.
@@ -93,10 +93,10 @@ impl Error for UnreadableKind {
 ///
 /// - A lock that is still held (another instance, or a child still unwinding) is skipped.
 /// - A lock that is free belongs to a stale attempt: its result, phase and `.cancel` marker are read into a
-///   [`ProbeResult`] (a missing process is [`Ended::Unknown`]) and [`ProbeResult::outcome`] makes the row. The lock
+///   [`ProbeResult`] (a missing process is [`Exit::Unknown`]) and [`ProbeResult::outcome`] makes the row. The lock
 ///   stays held in the [`Pending`] until it is committed, so two instances never adopt one attempt.
 /// - Several stale attempts at one file fold in the order they started, each against the row the one before made.
-///   A `retry_alone` of an attempt found here is not acted on: the next scan's [`to_scan`](crate::to_scan) sees the
+///   A `retry_alone` of an attempt found here is not acted on: the next scan's [`scan_jobs`](crate::scan_jobs) sees the
 ///   suspect row and plans it.
 /// - What cannot be read is in [`Recovered::unreadable`], kept, and blames nobody.
 /// - A file with no lock beside it that is more than an hour older than `now` is deleted; a younger one may belong to
@@ -288,24 +288,24 @@ fn claim(dir: &SentinelDir, id: AttemptId) -> Result<Option<Claimed>, Unreadable
         }
         Err(error) => return Err(io_error(id, Part::Input, error)),
     };
-    let ended = match dir.part(id, Part::Cancel).try_exists() {
-        Ok(true) => Ended::Cancelled,
-        Ok(false) => Ended::Unknown,
+    let exit = match dir.part(id, Part::Cancel).try_exists() {
+        Ok(true) => Exit::Cancelled,
+        Ok(false) => Exit::Unknown,
         Err(error) => return Err(io_error(id, Part::Cancel, error)),
     };
-    let probe = read_files(dir, attempt, ended)?;
+    let probe = read_files(dir, attempt, exit)?;
     Ok(Some(Claimed {
         probe,
         claim: Some(claim),
     }))
 }
 
-/// What the files of `attempt` hold after its process ended as `ended` says, with the attempt's lock where it can be
+/// What the files of `attempt` hold after its process ended as `exit` says, with the attempt's lock where it can be
 /// taken.
-pub(super) fn claim_ended(
+pub(super) fn claim_with_exit(
     dir: &SentinelDir,
     attempt: &Attempt,
-    ended: Ended,
+    exit: Exit,
 ) -> Result<Claimed, UnreadableKind> {
     let id = attempt.id;
     let claim = lock_of(dir, id)?.map(|lock| Claim {
@@ -313,7 +313,7 @@ pub(super) fn claim_ended(
         id,
         lock,
     });
-    let probe = read_files(dir, attempt.clone(), ended)?;
+    let probe = read_files(dir, attempt.clone(), exit)?;
     Ok(Claimed { probe, claim })
 }
 
@@ -344,15 +344,12 @@ fn lock_of(dir: &SentinelDir, id: AttemptId) -> Result<Option<File>, UnreadableK
 fn read_files(
     dir: &SentinelDir,
     attempt: Attempt,
-    ended: Ended,
+    exit: Exit,
 ) -> Result<ProbeResult, UnreadableKind> {
     let id = attempt.id;
-    let delivery = match fs::read(dir.part(id, Part::Result)) {
-        Ok(bytes) => match wire::decode::<Finding>(&bytes) {
-            Ok(finding) => Delivery::Ok(finding),
-            Err(error) => Delivery::Corrupt(error),
-        },
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Delivery::Missing,
+    let child_result = match fs::read(dir.part(id, Part::Result)) {
+        Ok(bytes) => Some(wire::decode::<Result<Contents, DescribeError>>(&bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(io_error(id, Part::Result, error)),
     };
     let phase = match fs::read(dir.part(id, Part::State)) {
@@ -365,9 +362,9 @@ fn read_files(
     };
     Ok(ProbeResult {
         attempt,
-        delivery,
+        child_result,
         phase,
-        ended,
+        exit,
     })
 }
 
