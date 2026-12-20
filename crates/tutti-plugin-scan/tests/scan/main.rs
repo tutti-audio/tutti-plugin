@@ -2,5 +2,7 @@
 //! tests (files in a temporary directory) join them under the `sentinel` feature.
 
 mod outcome;
+mod role;
 mod support;
 mod threads;
+mod to_scan;

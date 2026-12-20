@@ -3,10 +3,12 @@
 //! Everything that decides is a pure function over values, so a test constructs the inputs and no process or file
 //! system is involved:
 //!
-//! - [`Policy`] holds every number the decisions read.
+//! - [`to_scan`] picks the files to probe from what [`Database::diff`](tutti_plugin_db::Database::diff) found, and
+//!   [`left_unscanned`] lists the ones whose attempts ran out; [`Policy`] holds every number they read.
 //! - [`ProbeResult::outcome`] turns what was seen of one attempt (the child's result, the phase it reached, how its
 //!   process ended) into the row to record, blaming a plugin only on evidence: one sighting of a crash is a suspect,
 //!   and only attempts that ran alone confirm it.
+//! - [`role`] reads what a plugin is for from its tags.
 //!
 //! ```
 //! use std::collections::BTreeMap;
@@ -65,8 +67,12 @@ mod clock;
 mod outcome;
 mod policy;
 mod probe;
+mod role;
+mod to_scan;
 
 pub use clock::now;
 pub use outcome::{Outcome, Record, Unrecorded};
 pub use policy::{Policy, Retries, SCANNER};
 pub use probe::{Attempt, Delivery, Ended, ExitStatus, Finding, Phase, ProbeResult, WireError};
+pub use role::{Role, role};
+pub use to_scan::{LeftKind, ToScan, Why, cacheable, keep_loaded, left_unscanned, to_scan};
