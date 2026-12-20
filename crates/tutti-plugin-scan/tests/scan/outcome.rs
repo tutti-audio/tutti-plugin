@@ -72,7 +72,7 @@ fn a_delivered_finding_wins_over_the_exit_and_the_clock() {
         Ended::Cancelled,
         Ended::Unknown,
     ] {
-        for phase in [None, Some(Phase::Loading), Some(Phase::Expired)] {
+        for phase in [None, Some(Phase::Loading), Some(Phase::Abandoned)] {
             let result = ProbeResult {
                 ended,
                 phase,
@@ -562,15 +562,42 @@ fn the_cap_grows_with_a_policy_that_asks_for_more() {
 }
 
 #[test]
-fn a_policy_without_confirmations_blames_at_once_but_only_for_a_crash() {
+fn no_policy_blames_a_shared_sighting() {
+    // Confirmations of 0 are read as 1: a crash that was not alone is a suspect whatever the policy says.
     let eager = Policy {
         confirmations: 0,
         ..policy()
     };
-    let (row, retry) = recorded(crash(shared(1)).outcome(None, &eager));
-    assert!(is_failed(&row) && !retry);
-    let (row, _) = recorded(interrupted(shared(2)).outcome(None, &eager));
+    let rows = fold(&[crash(shared(1)), crash(alone(2))], &eager);
+    assert!(is_suspected(&rows[0].0) && rows[0].1);
+    assert!(is_failed(&rows[1].0), "one alone crash confirms at 1");
+    let (row, _) = recorded(interrupted(shared(3)).outcome(None, &eager));
     assert!(is_suspected(&row));
+}
+
+#[test]
+fn no_policy_asks_for_more_confirmations_than_attempts_can_give() {
+    // 5 alone crashes asked of 4 attempts, the first of them shared: read as the 3 that fit.
+    let greedy = Policy {
+        confirmations: 5,
+        max_suspect_attempts: 4,
+        ..policy()
+    };
+    let rows = fold(
+        &[
+            crash(shared(1)),
+            crash(alone(2)),
+            crash(alone(3)),
+            crash(alone(4)),
+        ],
+        &greedy,
+    );
+    assert!(
+        rows[..3]
+            .iter()
+            .all(|(row, retry)| is_suspected(row) && *retry)
+    );
+    assert!(is_failed(&rows[3].0));
 }
 
 #[test]
@@ -683,5 +710,74 @@ fn an_unrecorded_outcome_leaves_the_row_alone() {
         missing(shared(2), Some(Phase::Loading), Ended::Cancelled),
     ] {
         assert!(result.outcome(Some(&row), &policy()).result.is_err());
+    }
+}
+
+// ---- a replay of an attempt the row has moved past -------------------------------------------------------------
+
+#[test]
+fn an_older_success_does_not_overwrite_a_newer_failure() {
+    let (listed, _) = recorded(described(shared(1)).outcome(None, &policy()));
+    let (failed_row, _) =
+        recorded(failed(shared(2), FailureKind::Refused).outcome(Some(&listed), &policy()));
+    assert!(is_failed(&failed_row));
+    let (replayed, retry) = recorded(described(shared(1)).outcome(Some(&failed_row), &policy()));
+    assert_eq!(replayed, failed_row);
+    assert!(!retry);
+}
+
+#[test]
+fn an_older_crash_does_not_leave_a_note_on_a_newer_listing() {
+    let rows = fold(&[crash(shared(1)), described(alone(2))], &policy());
+    let (listed, _) = &rows[1];
+    assert!(notes(listed).is_empty());
+    let (replayed, retry) = recorded(crash(shared(1)).outcome(Some(listed), &policy()));
+    assert_eq!(&replayed, listed);
+    assert!(!retry);
+}
+
+#[test]
+fn an_older_attempt_is_older_than_the_observations_of_a_kept_listing() {
+    // The listing keeps the start of the attempt that listed it; the later observations are its newest evidence.
+    let rows = fold(&[described(shared(1)), crash(shared(5))], &policy());
+    let (kept, _) = &rows[1];
+    assert_eq!(kept.started, ts(1));
+    let (replayed, _) = recorded(crash(shared(3)).outcome(Some(kept), &policy()));
+    assert_eq!(&replayed, kept);
+    // A newer one is folded.
+    let (folded, _) = recorded(crash(alone(6)).outcome(Some(kept), &policy()));
+    assert_ne!(&folded, kept);
+}
+
+#[test]
+fn a_later_attempt_is_folded_as_before() {
+    let rows = fold(&[crash(shared(1)), crash(alone(2))], &policy());
+    assert_eq!(failure(&rows[1].0).attempts, 2);
+}
+
+#[test]
+fn an_expired_child_that_delivered_is_noted_as_hung_and_an_abandoned_one_is_not() {
+    for (phase, ended, note) in [
+        (Phase::Expired, Ended::Unknown, true),
+        (Phase::Expired, Ended::Exited(ExitStatus::Signal(6)), true),
+        (Phase::Abandoned, Ended::Unknown, false),
+        (
+            Phase::Abandoned,
+            Ended::Exited(ExitStatus::Signal(6)),
+            false,
+        ),
+    ] {
+        let result = ProbeResult {
+            phase: Some(phase),
+            ended,
+            ..described(shared(1))
+        };
+        let (row, _) = recorded(result.outcome(None, &policy()));
+        let expected: &[Note] = if note {
+            &[Note::UnloadHung { attempt: id(1) }]
+        } else {
+            &[]
+        };
+        assert_eq!(notes(&row), expected, "{phase:?} {ended:?}");
     }
 }

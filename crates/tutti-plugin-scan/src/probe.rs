@@ -55,6 +55,7 @@ pub enum Delivery {
 /// What the child found: the plugin file described, or the way it failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[non_exhaustive]
 pub enum Finding {
     /// The file's contents.
     Described(Contents),
@@ -68,6 +69,10 @@ pub enum Finding {
 }
 
 /// How far a child got, as it recorded itself. Later phases outrank earlier ones: a phase never goes back.
+///
+/// `Abandoned` and `Expired` outrank `Unloading`, so a child whose watcher ran while it unloaded is no longer
+/// seen unloading. Of the unload notes only a hung unload survives that: an expired child that delivered its result
+/// is noted as hung, an abandoned one is not noted at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Phase {

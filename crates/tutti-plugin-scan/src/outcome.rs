@@ -136,7 +136,9 @@ fn with_unload_note(
     let mut finding = finding.clone();
     if let Finding::Described(contents) = &mut finding {
         match (phase, ended) {
-            (Some(Phase::Unloading), Ended::KilledAtLimit) => {
+            // The result is written before the unload: a backstop that ran out after it, or a kill at the limit
+            // during the unload, is a module that would not let go.
+            (Some(Phase::Unloading), Ended::KilledAtLimit) | (Some(Phase::Expired), _) => {
                 contents.notes.push(Note::UnloadHung { attempt });
             }
             (Some(Phase::Unloading), Ended::Exited(status))
@@ -195,7 +197,11 @@ fn fold(
     previous: Option<&FileRecord>,
     policy: &Policy,
 ) -> Record {
-    if let Some(row) = previous.filter(|row| row.contains_attempt(attempt.id)) {
+    // An attempt the row holds, or one that started before the row's newest evidence, is folded already: a replay
+    // of it after later attempts must not overwrite them.
+    if let Some(row) =
+        previous.filter(|row| row.contains_attempt(attempt.id) || attempt.started < newest(row))
+    {
         return Record {
             change: Change::Put(row.clone()),
             retry_alone: false,
@@ -211,6 +217,24 @@ fn fold(
             Some(class) => suspect(attempt, kind, class, message, previous, policy),
         },
     }
+}
+
+/// The start of the latest attempt a row records: the row's own, or an observation's (a kept listing keeps the start
+/// of the attempt that listed it).
+fn newest(row: &FileRecord) -> Timestamp {
+    let seen: &[Observation] = match &row.status {
+        Status::Listed(contents) => contents
+            .notes
+            .iter()
+            .find_map(|note| match note {
+                Note::Suspect(seen) => Some(seen.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_default(),
+        Status::Failed(failure) | Status::Suspected(failure) => &failure.seen,
+        _ => &[],
+    };
+    seen.iter().map(|o| o.at).fold(row.started, Timestamp::max)
 }
 
 fn row(attempt: &Attempt, status: Status) -> FileRecord {
@@ -295,9 +319,10 @@ fn deterministic(
     policy: &Policy,
 ) -> Record {
     let latest = observation(attempt, &kind);
-    let same_kind = history(attempt, previous).filter(
-        |_| matches!(previous.map(|row| &row.status), Some(Status::Failed(f)) if f.kind == kind),
-    );
+    let same_kind = match previous.map(|row| &row.status) {
+        Some(Status::Failed(failure)) if failure.kind == kind => history(attempt, previous),
+        _ => None,
+    };
     let failure = match same_kind {
         Some(h) => Failure {
             kind,
@@ -358,7 +383,8 @@ fn suspect(
         seen,
         message: message.clone(),
     };
-    if class_of != Class::Interrupt && solo >= policy.confirmations {
+    let confirmations = policy.confirmations_needed();
+    if class_of != Class::Interrupt && solo >= confirmations {
         return Record {
             change: Change::Put(row(attempt, Status::Failed(failure(seen)))),
             retry_alone: false,
@@ -366,7 +392,7 @@ fn suspect(
     }
     let need = match class_of {
         Class::Interrupt => 1,
-        Class::Crash | Class::Timeout => policy.confirmations,
+        Class::Crash | Class::Timeout => confirmations,
     };
     let retry_alone = attempts < policy.max_suspect_attempts && solo < need;
     let row = match listed {

@@ -13,11 +13,23 @@ pub const SCANNER: u32 = 1;
 pub struct Policy {
     /// How many attempts that ran alone must end in the same kind of suspect failure (a crash, or a timeout) in a
     /// row before the file is `Failed`. Default 2: a confirmed crasher costs three launches, one shared and two alone.
+    ///
+    /// Read at least 1 (a plugin is never blamed on a sighting that was not alone) and at most
+    /// `max_suspect_attempts - 1` (the first sighting is usually shared and counts as an attempt, so more could
+    /// never be confirmed); the smaller wins where the two disagree.
     pub confirmations: u32,
     /// How many attempts a suspect file gets before it is left unscanned. Default 4.
     pub max_suspect_attempts: u32,
     /// How often each kind of deterministic failure is tried again.
     pub retries: Retries,
+}
+
+impl Policy {
+    /// The confirmations the accounting uses: `confirmations` held between 1 and `max_suspect_attempts - 1`.
+    pub(crate) fn confirmations_needed(&self) -> u32 {
+        self.confirmations
+            .clamp(1, self.max_suspect_attempts.saturating_sub(1).max(1))
+    }
 }
 
 impl Default for Policy {
