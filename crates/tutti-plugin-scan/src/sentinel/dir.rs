@@ -78,7 +78,8 @@ impl SentinelDir {
         Ok(dir)
     }
 
-    pub(super) fn path(&self) -> &Path {
+    /// The directory's path.
+    pub fn path(&self) -> &Path {
         &self.path
     }
 
