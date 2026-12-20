@@ -16,7 +16,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: rustup show
+      # Installs the toolchain, components and targets `rust-toolchain.toml` pins (rustup 1.28 and later).
+      - run: rustup toolchain install
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked
       - run: cargo clippy --workspace --all-targets --locked
@@ -42,12 +43,16 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: rustup show
+      # Installs the toolchain, components and targets `rust-toolchain.toml` pins (rustup 1.28 and later).
+      - run: rustup toolchain install
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@0.9.145
       - run: cargo nextest run --workspace --all-features --locked
       - run: cargo nextest run --workspace --locked
+      # nextest does not run doctests.
+      - run: cargo test --workspace --all-features --doc --locked
+      - run: cargo test --workspace --doc --locked
 
   # Licences, advisories, bans and sources of the dependency tree, from deny.toml.
   deny:
