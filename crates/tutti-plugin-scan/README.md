@@ -11,7 +11,7 @@ An app scans in five steps, and each is one call of this crate (steps 1 and 2 be
 2. `find_plugin_files` over `Root`s (`standard_roots` gives the formats' own folders);
 3. `Database::diff` the found files against the rows, apply what needs no process, and `scan_jobs` the rest;
 4. probe the picks in child processes (`tutti-plugin-probe`);
-5. apply each `Outcome`, save the database, and then `commit` its `Pending`.
+5. insert each `Outcome`'s row, save the database, and then `commit` its `Pending`.
 
 Features (all off by default):
 

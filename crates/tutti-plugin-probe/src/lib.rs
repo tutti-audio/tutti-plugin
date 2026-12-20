@@ -37,7 +37,7 @@
 //! use std::num::NonZeroUsize;
 //! use std::thread;
 //!
-//! use tutti_plugin_db::{Database, DiffEntry, InvalidRecord};
+//! use tutti_plugin_db::{Database, DiffEntry};
 //! use tutti_plugin_probe::{Prober, default_probe_path};
 //! use tutti_plugin_scan::{SentinelDir, now, recover, scan_jobs};
 //!
@@ -48,12 +48,24 @@
 //!
 //! // What the last run left, before anything is compared with the database.
 //! for pending in recover(&prober.dir, now(), &database, &prober.policy).pending {
-//!     pending.commit(|outcome| {
-//!         if let Ok(record) = &outcome.result {
-//!             database.insert(record.row.clone())?;
+//!     if let Ok(record) = &pending.outcome().result {
+//!         database.insert(record.row.clone())?;
+//!     }
+//!     // Save the database here, then commit.
+//!     pending.commit();
+//! }
+//!
+//! // What needs no process: a moved file keeps its row, a removed one loses it.
+//! for entry in &entries {
+//!     match entry {
+//!         DiffEntry::Moved { file, row } => {
+//!             database.insert(row.moved_to(file))?;
 //!         }
-//!         Ok::<(), InvalidRecord>(())
-//!     })?;
+//!         DiffEntry::Removed(row) => {
+//!             database.remove(&row.file.path);
+//!         }
+//!         _ => {}
+//!     }
 //! }
 //!
 //! // Inert until the first `next`: the `Probes` owns what it needs of the prober and borrows nothing.
@@ -61,13 +73,11 @@
 //! let stop = probes.cancel_handle(); // `Clone + Send + Sync`: the UI calls `stop.cancel()` from its own thread
 //! let worker = thread::spawn(move || -> Result<Database, Box<dyn std::error::Error + Send + Sync>> {
 //!     for output in probes {
-//!         output.pending.commit(|outcome| {
-//!             if let Ok(record) = &outcome.result {
-//!                 database.insert(record.row.clone())?;
-//!             }
-//!             // Save the database here: the attempt's files are deleted only if this returns `Ok`.
-//!             Ok::<(), InvalidRecord>(())
-//!         })?;
+//!         if let Ok(record) = &output.pending.outcome().result {
+//!             database.insert(record.row.clone())?;
+//!         }
+//!         // Save the database here: the attempt's files are deleted only by the commit after it.
+//!         output.pending.commit();
 //!     }
 //!     Ok(database)
 //! });
@@ -107,7 +117,7 @@
 //! [`NotRecorded`](tutti_plugin_scan::NotRecorded) outcome with the reason, which blames nobody; committing it deletes
 //! its files and records nothing. The calls that can fail are around the probe: [`default_probe_path`]
 //! (`NotFound` when the executable is not beside the app's), `SentinelDir::open` (a directory that cannot lock files)
-//! and the app's own save, whose error [`commit`](tutti_plugin_scan::Pending::commit) returns and which keeps the
+//! and the app's own save: an app whose save failed does not [`commit`](tutti_plugin_scan::Pending::commit), which keeps the
 //! attempt's files for the next recovery. [`Prober::probe`] documents a `# Panics` that cannot happen in practice.
 //!
 //! # Persistence and compatibility

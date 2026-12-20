@@ -396,16 +396,10 @@ pub(crate) fn run_all_into(
 
 /// Applies one result to the database and commits it.
 pub(crate) fn commit(database: &mut Database, output: ProbeOutput) -> Outcome {
-    let outcome = (*output.pending).clone();
-    output
-        .pending
-        .commit(|outcome| match &outcome.result {
-            Ok(record) => database
-                .insert(record.row.clone())
-                .map(|_| ())
-                .map_err(|error| error.to_string()),
-            Err(_) => Ok::<(), String>(()),
-        })
-        .unwrap();
+    let outcome = output.pending.outcome().clone();
+    if let Ok(record) = &outcome.result {
+        database.insert(record.row.clone()).unwrap();
+    }
+    output.pending.commit();
     outcome
 }

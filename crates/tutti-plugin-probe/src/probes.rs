@@ -230,24 +230,27 @@ impl Probes {
         };
         let path = item.file.path.clone();
         let pending = match self.prober.dir.claim(&attempt, exit) {
-            Ok(claimed) => {
+            Ok((probe, claim)) => {
                 let previous = self.rows.get(&path).or(item.previous.as_ref());
-                match child_end {
-                    ChildEnd::Exited => claimed.pending(previous, &self.prober.policy),
-                    // A child the OS has not given back may still write its state: nothing of the attempt is
-                    // ours to delete, whether or not its lock happened to be free.
-                    ChildEnd::Stuck => Pending::without_sentinel(
-                        claimed.probe.outcome(previous, &self.prober.policy),
-                    ),
-                }
+                let outcome = probe.outcome(previous, &self.prober.policy);
+                // A child the OS has not given back may still write its state: nothing of the attempt is
+                // ours to delete, whether or not its lock happened to be free.
+                let claim = match child_end {
+                    ChildEnd::Exited => claim,
+                    ChildEnd::Stuck => None,
+                };
+                Pending::new(outcome, claim)
             }
-            Err(error) => Pending::without_sentinel(Outcome {
-                path: path.clone(),
-                attempt: attempt.id,
-                result: Err(NotRecorded::Unreadable(error.to_string())),
-            }),
+            Err(error) => Pending::new(
+                Outcome {
+                    path: path.clone(),
+                    attempt: attempt.id,
+                    result: Err(NotRecorded::Unreadable(error.to_string())),
+                },
+                None,
+            ),
         };
-        if let Ok(Record { row, retry_alone }) = &pending.result {
+        if let Ok(Record { row, retry_alone }) = &pending.outcome().result {
             self.rows.insert(path, row.clone());
             if *retry_alone && self.confirm {
                 self.queue.push_front(item.retry_alone(row.clone()));
@@ -427,11 +430,14 @@ fn nil_attempt_id() -> AttemptId {
 /// A probe that came to nothing, with no sentinel to delete.
 fn not_recorded(path: PathBuf, attempt: AttemptId, why: NotRecorded, exit: Exit) -> ProbeOutput {
     ProbeOutput {
-        pending: Pending::without_sentinel(Outcome {
-            path,
-            attempt,
-            result: Err(why),
-        }),
+        pending: Pending::new(
+            Outcome {
+                path,
+                attempt,
+                result: Err(why),
+            },
+            None,
+        ),
         exit,
         child_handle: None,
     }

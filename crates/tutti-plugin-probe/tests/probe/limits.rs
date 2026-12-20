@@ -40,7 +40,7 @@ fn a_child_that_exited_while_the_app_was_away_is_a_result_and_never_killed_at_a_
             releasing.join().unwrap();
             first
         });
-        assert_eq!(releasing.pending.path, b.file.path);
+        assert_eq!(releasing.pending.outcome().path, b.file.path);
         let mut database = Database::new();
         commit(&mut database, releasing);
 
@@ -53,14 +53,14 @@ fn a_child_that_exited_while_the_app_was_away_is_a_result_and_never_killed_at_a_
                 && started.elapsed() > limit + Duration::from_millis(200)
         });
         let second = probes.next().unwrap();
-        assert_eq!(second.pending.path, a.file.path);
+        assert_eq!(second.pending.outcome().path, a.file.path);
         assert!(
             matches!(second.exit, Exit::Exited(status) if status == tutti_plugin_scan::ExitStatus::Code(0)),
             "{:?}",
             second.exit
         );
         assert!(matches!(
-            recorded(&second.pending).0.status,
+            recorded(second.pending.outcome()).0.status,
             Status::Listed(_)
         ));
         commit(&mut database, second);
@@ -103,7 +103,7 @@ fn a_child_whose_parent_never_ends_it_ends_itself_at_its_backstop_and_says_it_ti
         let [pending] = &recovered.pending[..] else {
             panic!("{:?}", recovered.pending)
         };
-        let (row, _) = recorded(pending);
+        let (row, _) = recorded(pending.outcome());
         assert!(
             matches!(
                 &row.status,
@@ -141,7 +141,7 @@ fn a_dropped_iterator_has_joined_the_waiter_of_every_child_the_os_gave_back() {
             let mut probes = fx.prober.probe_all(vec![quick.item(), stuck.item()]);
             // The quick plugin ends first, with the other child running in its plugin.
             let first = probes.next().unwrap();
-            assert_eq!(first.pending.path, quick.file.path);
+            assert_eq!(first.pending.outcome().path, quick.file.path);
             drop(first);
             drop(probes);
             // A joined thread stays listed for an instant while the kernel finishes it, so this waits for the list

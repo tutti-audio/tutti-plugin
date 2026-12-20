@@ -1,4 +1,4 @@
-//! `Pending::commit`: the sentinel is deleted only after the app's save returned `Ok`.
+//! `Pending::commit`: the sentinel is deleted by it and by nothing else.
 
 use tutti_plugin_db::{Database, Status};
 use tutti_plugin_scan::{NotRecorded, Pending};
@@ -14,41 +14,21 @@ fn stale(fx: &super::Fixture) {
 }
 
 #[test]
-fn commit_saves_then_deletes_every_file_of_the_attempt() {
+fn commit_deletes_every_file_of_the_attempt_after_the_app_saved() {
     let fx = fixture();
     stale(&fx);
     let pending = only(fx.recover(&Database::new()));
     assert_eq!(fx.extensions(), ["input", "lock", "state"]);
     let mut saved = Database::new();
-    let outcome = (*pending).clone();
-    pending
-        .commit(|o| {
-            // The files are still there while the app saves.
-            assert_eq!(fx.extensions(), ["input", "lock", "state"]);
-            assert_eq!(*o, outcome);
-            let (row, _) = recorded(o.clone());
-            saved
-                .insert(row)
-                .map(|_| ())
-                .map_err(|error| error.to_string())
-        })
-        .unwrap();
+    // The files are still there while the app saves.
+    let (row, _) = recorded(pending.outcome().clone());
+    saved.insert(row).unwrap();
+    assert_eq!(fx.extensions(), ["input", "lock", "state"]);
+    pending.commit();
     assert_eq!(fx.extensions(), Vec::<String>::new());
     assert_eq!(saved.len(), 1);
     let again = fx.recover(&saved);
     assert!(again.pending.is_empty() && again.unreadable.is_empty());
-}
-
-#[test]
-fn a_failed_save_keeps_the_sentinel_and_returns_the_error() {
-    let fx = fixture();
-    stale(&fx);
-    let pending = only(fx.recover(&Database::new()));
-    let result = pending.commit(|_| Err("disk full"));
-    assert_eq!(result, Err("disk full"));
-    assert_eq!(fx.extensions(), ["input", "lock", "state"]);
-    // The next recovery adopts it again.
-    assert_eq!(fx.recover(&Database::new()).pending.len(), 1);
 }
 
 #[test]
@@ -66,44 +46,32 @@ fn a_dropped_pending_is_adopted_as_the_identity_once_saved() {
     let fx = fixture();
     stale(&fx);
     let first = only(fx.recover(&Database::new()));
-    let (row, _) = recorded((*first).clone());
+    let (row, _) = recorded(first.outcome().clone());
     let mut db = Database::new();
     db.insert(row.clone()).unwrap();
     // Saved, then the app died before it committed.
     drop(first);
     let second = only(fx.recover(&db));
-    let (again, retry) = recorded((*second).clone());
+    let (again, retry) = recorded(second.outcome().clone());
     assert_eq!(again, row);
     assert!(!retry);
-    second.commit(|_| Ok::<(), ()>(())).unwrap();
+    second.commit();
     assert!(fx.recover(&db).pending.is_empty());
 }
 
 #[test]
-fn a_pending_without_a_sentinel_only_saves() {
+fn a_pending_without_a_claim_deletes_nothing() {
     let fx = fixture();
     stale(&fx);
     let recovered = only(fx.recover(&Database::new()));
-    let outcome = (*recovered).clone();
+    let outcome = recovered.outcome().clone();
     // The stale attempt's files stay; a pending built from a value has none of its own to delete.
     drop(recovered);
     let before = fx.extensions();
-    let mut saves = 0;
-    Pending::without_sentinel(outcome.clone())
-        .commit(|o| {
-            assert_eq!(*o, outcome);
-            saves += 1;
-            Ok::<(), ()>(())
-        })
-        .unwrap();
-    assert_eq!(saves, 1);
+    let pending = Pending::new(outcome.clone(), None);
+    assert_eq!(pending.outcome(), &outcome);
+    pending.commit();
     assert_eq!(fx.extensions(), before);
-    let unsaved = Pending::without_sentinel(tutti_plugin_scan::Outcome {
-        result: Err(NotRecorded::Cancelled),
-        ..outcome
-    });
-    assert_eq!(unsaved.result, Err(NotRecorded::Cancelled));
-    assert!(unsaved.commit(|_| Err::<(), _>(())).is_err());
 }
 
 #[test]
@@ -112,13 +80,11 @@ fn an_unrecorded_outcome_commits_like_any_other() {
     let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     drop(sentinel);
     let pending = only(fx.recover(&Database::new()));
-    assert!(matches!(pending.result, Err(NotRecorded::NeverStarted(_))));
-    pending
-        .commit(|o| {
-            assert!(o.result.is_err(), "nothing to apply");
-            Ok::<(), ()>(())
-        })
-        .unwrap();
+    assert!(matches!(
+        pending.outcome().result,
+        Err(NotRecorded::NeverStarted(_))
+    ));
+    pending.commit();
     assert_eq!(fx.extensions(), Vec::<String>::new());
 }
 
@@ -127,10 +93,10 @@ fn the_suspect_a_pending_holds_is_the_row_the_app_applies() {
     let fx = fixture();
     stale(&fx);
     let pending = only(fx.recover(&Database::new()));
-    let (row, retry) = recorded((*pending).clone());
+    let (row, retry) = recorded(pending.outcome().clone());
     assert!(retry);
     assert!(matches!(row.status, Status::Suspected(_)));
-    pending.commit(|_| Ok::<(), ()>(())).unwrap();
+    pending.commit();
 }
 
 #[test]
@@ -143,7 +109,7 @@ fn a_deletion_that_fails_keeps_the_lock_for_the_next_recovery() {
     std::fs::create_dir(fx.file(&attempt, "cancel")).unwrap();
     let pending = only(fx.recover(&Database::new()));
     // The save is what the app is owed: the failed cleanup is logged, never an error to it.
-    pending.commit(|_| Ok::<(), ()>(())).unwrap();
+    pending.commit();
     assert!(
         fx.file(&attempt, "lock").exists(),
         "the lock goes last, and only if the rest did"

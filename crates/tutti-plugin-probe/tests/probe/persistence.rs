@@ -22,12 +22,12 @@ fn results_arrive_in_the_order_the_probes_end() {
         // The second file's child is released first, so its result comes first.
         fs::write(&gate_b, b"").unwrap();
         let first = probes.next().unwrap();
-        assert_eq!(first.pending.path, b.file.path);
-        first.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        assert_eq!(first.pending.outcome().path, b.file.path);
+        first.pending.commit();
         fs::write(&gate_a, b"").unwrap();
         let second = probes.next().unwrap();
-        assert_eq!(second.pending.path, a.file.path);
-        second.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        assert_eq!(second.pending.outcome().path, a.file.path);
+        second.pending.commit();
         assert!(probes.next().is_none());
     }
 }
@@ -38,7 +38,7 @@ fn a_result_not_committed_is_adopted_by_the_next_recovery_as_the_identity() {
         let fx = fixture();
         let plugin = Tree::new(fx.folder.path()).test_plugin(format, "own");
         let output = fx.prober.probe(plugin.item());
-        let outcome = (*output.pending).clone();
+        let outcome = output.pending.outcome().clone();
         let mut database = Database::new();
         database.insert(recorded(&outcome).0.clone()).unwrap();
         // The app saved the row and died before it committed.
@@ -50,14 +50,14 @@ fn a_result_not_committed_is_adopted_by_the_next_recovery_as_the_identity() {
         let [pending] = &recovered.pending[..] else {
             panic!("{:?}", recovered.pending)
         };
-        assert_eq!(pending.attempt, outcome.attempt);
+        assert_eq!(pending.outcome().attempt, outcome.attempt);
         // The row it makes is the row the database has: folding the attempt again changes nothing.
         assert_eq!(
-            recorded(pending).0,
+            recorded(pending.outcome()).0,
             database.get(&plugin.file.path).unwrap()
         );
         let [pending] = <[_; 1]>::try_from(recovered.pending).unwrap();
-        pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        pending.commit();
         assert!(fx.extensions().is_empty());
     }
 }
@@ -96,7 +96,7 @@ fn a_child_the_os_has_not_given_back_is_a_child_handle_and_leaves_its_sentinel()
         assert_eq!(output.exit, Exit::KilledAtLimit);
         let child_handle = output.child_handle.unwrap();
         // The child may still write its state: nothing is deleted by a commit.
-        output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        output.pending.commit();
         assert!(fx.extensions().contains(&"input".to_owned()));
         // The child was killed at the limit, so the status the OS gives back is not a success.
         assert!(!child_handle.wait().unwrap().success());
@@ -137,10 +137,13 @@ fn a_cancelled_probe_whose_child_is_not_given_back_is_a_child_handle_too() {
         let output = probes.next().unwrap();
         cancelling.join().unwrap();
         assert_eq!(output.exit, Exit::Cancelled);
-        assert!(matches!(output.pending.result, Err(NotRecorded::Cancelled)));
+        assert!(matches!(
+            output.pending.outcome().result,
+            Err(NotRecorded::Cancelled)
+        ));
         let child_handle = output.child_handle.unwrap();
         // Nothing is deleted: the child may still be writing.
-        output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        output.pending.commit();
         assert!(fx.extensions().contains(&"cancel".to_owned()));
         child_handle.wait().unwrap();
         assert!(probes.next().is_none());
@@ -153,12 +156,12 @@ fn a_row_that_asks_to_be_confirmed_is_the_pendings_own() {
         let fx = fixture();
         let plugin = Tree::new(fx.folder.path()).fault(format, "crasher", "exit(3)");
         let output = fx.prober.probe(plugin.item());
-        let (row, retry_alone) = recorded(&output.pending);
+        let (row, retry_alone) = recorded(output.pending.outcome());
         assert!(retry_alone);
         assert!(matches!(row.status, Status::Suspected(_)));
         // `probe` confirms nothing: there is one attempt, and the sentinel is the app's to commit.
         assert_eq!(fx.attempts_with("input").len(), 1);
-        output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        output.pending.commit();
     }
 }
 
@@ -200,7 +203,7 @@ fn two_iterators_over_one_directory_and_a_recovery_among_them_settle_every_file(
                         let prober = prober;
                         for output in prober.probe_all(items) {
                             assert!(matches!(
-                                recorded(&output.pending).0.status,
+                                recorded(output.pending.outcome()).0.status,
                                 Status::Listed(_)
                             ));
                             commit(&mut database.lock().unwrap(), output);
@@ -219,7 +222,7 @@ fn two_iterators_over_one_directory_and_a_recovery_among_them_settle_every_file(
         let database = database.into_inner().unwrap();
         let recovered = recover(&fx.dir, now(), &database, &Policy::default());
         for pending in recovered.pending {
-            pending.commit(|_| Ok::<(), ()>(())).unwrap();
+            pending.commit();
         }
         assert!(fx.extensions().is_empty());
     }

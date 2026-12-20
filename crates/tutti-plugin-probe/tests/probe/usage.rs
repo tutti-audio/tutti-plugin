@@ -91,8 +91,9 @@ impl App {
         );
         let mut adopted = Vec::new();
         for pending in recovered.pending {
-            adopted.push(pending.path.clone());
-            pending.commit(|outcome| fold(&mut db, outcome, &self.cache))?;
+            adopted.push(pending.outcome().path.clone());
+            fold(&mut db, pending.outcome(), &self.cache)?;
+            pending.commit();
         }
 
         let found = find_plugin_files(&self.roots);
@@ -130,10 +131,9 @@ impl App {
             let mut lingering: Vec<ChildHandle> = Vec::new();
             let mut output = Vec::new();
             for result in probes {
-                output.push(result.pending.path.clone());
-                result
-                    .pending
-                    .commit(|outcome| fold(&mut db, outcome, &cache))?;
+                output.push(result.pending.outcome().path.clone());
+                fold(&mut db, result.pending.outcome(), &cache)?;
+                result.pending.commit();
                 lingering.extend(result.child_handle);
             }
             lingering.retain_mut(|child_handle| matches!(child_handle.try_wait(), Ok(None)));
@@ -158,7 +158,10 @@ impl App {
         let entries = Database::new().diff(find_plugin_files(&self.roots));
         let mut probes = prober.probe_all(scan_jobs(&entries, &prober.policy));
         let first = probes.next().expect("a file to probe");
-        let died = (first.pending.path.clone(), first.pending.attempt);
+        let died = (
+            first.pending.outcome().path.clone(),
+            first.pending.outcome().attempt,
+        );
         drop(first);
         drop(probes);
         died

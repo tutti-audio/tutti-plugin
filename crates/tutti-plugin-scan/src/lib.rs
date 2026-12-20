@@ -20,8 +20,8 @@
 //! records; the next one up, `tutti-plugin-probe`, runs step 4 and has the whole flow as one example.
 //!
 //! 1. **Recover** what the last run left: `recover` reads the sentinel directory and returns a `Pending` for each
-//!    attempt whose process is gone (a crash in plugin code, a result the app did not save). Apply each
-//!    [`Outcome`] and `commit` it. Do this before anything else, so the database holds every
+//!    attempt whose process is gone (a crash in plugin code, a result the app did not save). Insert the row of each
+//!    [`Pending::outcome`], save, and `commit` it. Do this before anything else, so the database holds every
 //!    result before the next step compares against it.
 //! 2. **Find** the plugin files: `find_plugin_files` over `Root`s (`standard_roots` gives the folders
 //!    the formats name, and an app's own root ranks before them). Everything the walk could not use is in
@@ -197,7 +197,7 @@ pub use roots::{Root, standard_roots};
 pub use scan_job::{GivenUp, Reason, ScanJob, cacheable, given_up, keep_loaded, scan_jobs};
 #[cfg(feature = "sentinel")]
 pub use sentinel::{
-    Claimed, OpenError, Pending, PhaseWriter, Recovered, Sentinel, SentinelDir, Unreadable,
+    Claim, OpenError, Pending, PhaseWriter, Recovered, Sentinel, SentinelDir, Unreadable,
     UnreadableKind, recover,
 };
 #[cfg(any(feature = "clap", feature = "vst3"))]

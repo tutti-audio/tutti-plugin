@@ -10,7 +10,7 @@ use crate::support::{fake_item, fixture, recorded};
 fn every_file_is_incompatible_to_a_probe_with_no_format() {
     let fx = fixture();
     let output = fx.prober.probe(fake_item("anything"));
-    let (row, retry_alone) = recorded(&output.pending);
+    let (row, retry_alone) = recorded(output.pending.outcome());
     assert!(
         matches!(&row.status, Status::Failed(failure) if failure.kind == FailureKind::Incompatible)
     );

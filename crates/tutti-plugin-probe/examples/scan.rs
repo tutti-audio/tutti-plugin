@@ -128,8 +128,12 @@ mod scan {
                 println!("sentinel left unread: {unreadable}");
             }
             for pending in recovered.pending {
-                println!("adopting an earlier attempt at {}", pending.path.display());
-                pending.commit(|outcome| fold(&mut db, outcome, cache))?;
+                println!(
+                    "adopting an earlier attempt at {}",
+                    pending.outcome().path.display()
+                );
+                fold(&mut db, pending.outcome(), cache)?;
+                pending.commit();
             }
         }
 
@@ -169,12 +173,14 @@ mod scan {
         {
             // The iterator blocks until each probe ends; an app with a window drives it from a worker thread.
             for output in prober.probe_all(picked) {
-                if let Err(why) = &output.pending.result {
-                    println!("{} not recorded: {why}", output.pending.path.display());
+                if let Err(why) = &output.pending.outcome().result {
+                    println!(
+                        "{} not recorded: {why}",
+                        output.pending.outcome().path.display()
+                    );
                 }
-                output
-                    .pending
-                    .commit(|outcome| fold(&mut db, outcome, cache))?;
+                fold(&mut db, output.pending.outcome(), cache)?;
+                output.pending.commit();
             }
         }
 

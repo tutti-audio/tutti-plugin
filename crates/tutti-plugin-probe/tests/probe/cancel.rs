@@ -54,7 +54,7 @@ fn cancel_from_another_thread_gives_up_on_every_probe_and_blames_nobody() {
         );
         assert_eq!(exit.iter().filter(|e| **e == Exit::Unknown).count(), 1);
         for output in &probes {
-            assert_eq!(output.pending.result, Err(NotRecorded::Cancelled));
+            assert_eq!(output.pending.outcome().result, Err(NotRecorded::Cancelled));
             assert!(output.child_handle.is_none());
         }
         // The parent's marker is the evidence. Each result holds its attempt's lock; once they are let go every
@@ -72,7 +72,7 @@ fn cancel_from_another_thread_gives_up_on_every_probe_and_blames_nobody() {
         assert!(recovered.unreadable.is_empty());
         assert_eq!(recovered.pending.len(), 2);
         for pending in &recovered.pending {
-            assert_eq!(pending.result, Err(NotRecorded::Cancelled));
+            assert_eq!(pending.outcome().result, Err(NotRecorded::Cancelled));
         }
     }
 }
@@ -85,7 +85,7 @@ fn cancel_after_the_iterator_ended_does_nothing() {
         let mut probes = fx.prober.probe_all(vec![plugin.item()]);
         let cancel_handle = probes.cancel_handle();
         let output = probes.next().unwrap();
-        output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        output.pending.commit();
         assert!(probes.next().is_none());
         cancel_handle.cancel();
         cancel_handle.clone().cancel();
@@ -109,7 +109,7 @@ fn cancel_before_the_first_result_yields_every_file_cancelled() {
         let probes: Vec<_> = probes.collect();
         assert_eq!(probes.len(), 2);
         for output in &probes {
-            assert_eq!(output.pending.result, Err(NotRecorded::Cancelled));
+            assert_eq!(output.pending.outcome().result, Err(NotRecorded::Cancelled));
             assert_eq!(output.exit, Exit::Unknown);
         }
         // Nothing was started: not a file in the directory.
@@ -129,8 +129,8 @@ fn dropping_the_iterator_mid_run_writes_the_same_evidence_and_frees_every_lock()
         let mut probes = fx.prober.probe_all(vec![waits.item(), done.item()]);
         // The file that behaves ends while the other waits.
         let first = probes.next().unwrap();
-        assert_eq!(first.pending.path, done.file.path);
-        first.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        assert_eq!(first.pending.outcome().path, done.file.path);
+        first.pending.commit();
         let running = attempts(&fx.dir);
         assert_eq!(running.len(), 1);
 
@@ -143,7 +143,7 @@ fn dropping_the_iterator_mid_run_writes_the_same_evidence_and_frees_every_lock()
         let [pending] = &recovered.pending[..] else {
             panic!("{:?}", recovered.pending)
         };
-        assert_eq!(pending.result, Err(NotRecorded::Cancelled));
+        assert_eq!(pending.outcome().result, Err(NotRecorded::Cancelled));
     }
 }
 
@@ -179,7 +179,7 @@ fn a_parent_that_vanishes_leaves_an_abandoned_attempt_that_blames_nobody() {
         let [pending] = &recovered.pending[..] else {
             panic!("{:?}", recovered.pending)
         };
-        assert_eq!(pending.result, Err(NotRecorded::Abandoned));
+        assert_eq!(pending.outcome().result, Err(NotRecorded::Abandoned));
     }
 }
 
@@ -211,11 +211,11 @@ fn a_probe_whose_lock_a_forked_copy_keeps_is_read_without_a_sentinel_to_delete()
         );
 
         let output = fx.prober.probe(plugin.item());
-        let id = output.pending.attempt;
-        assert!(output.pending.result.is_ok());
+        let id = output.pending.outcome().attempt;
+        assert!(output.pending.outcome().result.is_ok());
         // The child delivered and exited, but its forked copy holds the lock: the parent could not take it, so
         // there is no sentinel for the commit to delete.
-        output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        output.pending.commit();
         assert!(lock_is_held(&fx.dir, id));
         assert_eq!(fx.extensions(), ["input", "lock", "result", "state"]);
 
@@ -224,7 +224,7 @@ fn a_probe_whose_lock_a_forked_copy_keeps_is_read_without_a_sentinel_to_delete()
         // A later recovery finishes the job.
         let recovered = recover(&fx.dir, now(), &Database::new(), &Policy::default());
         let [pending] = <[_; 1]>::try_from(recovered.pending).unwrap();
-        pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        pending.commit();
         assert!(fx.extensions().is_empty());
     }
 }

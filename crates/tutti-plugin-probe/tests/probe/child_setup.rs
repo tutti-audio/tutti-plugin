@@ -17,12 +17,12 @@ fn a_child_that_cannot_use_the_sentinel_directory_is_never_started_and_blames_no
         let output = fx.prober.probe(fake_item(name));
         assert!(
             matches!(
-                output.pending.result,
+                output.pending.outcome().result,
                 Err(NotRecorded::NeverStarted(Exit::Exited(_)))
             ),
             "{:?}",
-            output.pending.result
+            output.pending.outcome().result
         );
-        output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+        output.pending.commit();
     }
 }

@@ -1,5 +1,4 @@
 use std::fs::File;
-use std::ops::Deref;
 
 use tutti_plugin_db::AttemptId;
 
@@ -7,21 +6,25 @@ use super::dir::SentinelDir;
 use super::files;
 use crate::Outcome;
 
-/// The lock a recovery holds on a stale attempt until the app has saved what it found.
+/// The lock on a stale or just-ended attempt, held until the app has saved what the attempt showed.
+///
+/// An opaque guard, as a `MutexGuard` is: it deletes nothing on drop and releases the lock when it is dropped. Take it
+/// from [`SentinelDir::claim`] or [`recover`](crate::recover) and give it to [`Pending::new`].
 #[derive(Debug)]
-pub(super) struct Claim {
+pub struct Claim {
     pub(super) dir: SentinelDir,
     pub(super) id: AttemptId,
     /// The held lock: two instances cannot both adopt one attempt.
     pub(super) lock: File,
 }
 
-/// An [`Outcome`] not yet saved: the one acknowledgement type. It derefs to the outcome.
+/// An [`Outcome`] not yet saved: the one acknowledgement type.
 ///
-/// Whatever holds the attempt's files (a recovery) keeps them, and the attempt's lock, until [`commit`](Pending::commit)
-/// has run the app's save and it returned `Ok`; there is no other way to delete them. Dropping a `Pending` without
-/// committing leaves the files, so the next [`recover`](crate::recover) adopts the attempt again, and folding it twice
-/// gives the row once ([`FileRecord::contains_attempt`](tutti_plugin_db::FileRecord::contains_attempt)).
+/// The app reads the [`outcome`](Pending::outcome), inserts its row into its database and saves, and only then calls
+/// [`commit`](Pending::commit), which deletes the attempt's files and releases its lock; there is no other way to
+/// delete them. Dropping a `Pending` without committing leaves the files, so the next [`recover`](crate::recover)
+/// adopts the attempt again, and folding it twice gives the row once
+/// ([`FileRecord::contains_attempt`](tutti_plugin_db::FileRecord::contains_attempt)).
 #[must_use = "dropping a Pending leaves its sentinel for the next recovery; call `commit`"]
 #[derive(Debug)]
 pub struct Pending {
@@ -30,33 +33,23 @@ pub struct Pending {
 }
 
 impl Pending {
-    pub(super) fn new(outcome: Outcome, claim: Claim) -> Pending {
-        Pending {
-            outcome,
-            claim: Some(claim),
-        }
+    /// An outcome and the lock that keeps its attempt's files until [`commit`](Pending::commit). With `None` there is
+    /// no sentinel to delete (a child not reaped yet, whose state may still change, or a probe that never ran a
+    /// process): `commit` does nothing, and a later recovery finishes the job.
+    pub fn new(outcome: Outcome, claim: Option<Claim>) -> Pending {
+        Pending { outcome, claim }
     }
 
-    /// An outcome with no sentinel to delete: a child not reaped yet, whose state may still change. `commit` runs the
-    /// save and nothing more; a later recovery finishes the job.
-    pub fn without_sentinel(outcome: Outcome) -> Pending {
-        Pending {
-            outcome,
-            claim: None,
-        }
+    /// What the attempt came to: the row to insert, or why there is none.
+    pub fn outcome(&self) -> &Outcome {
+        &self.outcome
     }
 
-    /// Runs `save` with the outcome and, only if it returned `Ok`, deletes the attempt's files.
+    /// Deletes the attempt's files and releases its lock. Call it once the app has saved the outcome.
     ///
-    /// `save` is where the app applies the change to its database and writes its cache. A failed `save` returns its
-    /// error and leaves the files. A deletion that fails after a successful save is logged and otherwise ignored: the
-    /// next recovery adopts the attempt as a repeat of what was saved.
-    ///
-    /// # Errors
-    ///
-    /// What `save` returned.
-    pub fn commit<E>(self, save: impl FnOnce(&Outcome) -> Result<(), E>) -> Result<(), E> {
-        save(&self.outcome)?;
+    /// A deletion that fails is logged and otherwise ignored: the next recovery adopts the attempt as a repeat of what
+    /// was saved.
+    pub fn commit(self) {
         if let Some(claim) = self.claim {
             if let Err(error) = files::remove_all(claim.dir.path(), claim.id) {
                 tracing::warn!(attempt = %claim.id, %error, "a sentinel's files were not all deleted");
@@ -65,14 +58,5 @@ impl Pending {
             // recovery that meets it skips it.
             drop(claim.lock);
         }
-        Ok(())
-    }
-}
-
-impl Deref for Pending {
-    type Target = Outcome;
-
-    fn deref(&self) -> &Outcome {
-        &self.outcome
     }
 }

@@ -26,8 +26,8 @@ fn a_crasher_among_others_is_suspected_first_then_failed_by_probes_alone() {
         let mut crasher_rows = Vec::new();
         let mut listed = 0;
         for output in fx.prober.probe_all(items) {
-            if output.pending.path == crasher.file.path {
-                crasher_rows.push(recorded(&output.pending).0.clone());
+            if output.pending.outcome().path == crasher.file.path {
+                crasher_rows.push(recorded(output.pending.outcome()).0.clone());
             } else {
                 listed += 1;
             }
@@ -68,11 +68,11 @@ fn the_first_sighting_is_in_the_apps_hands_before_the_confirming_probe_starts() 
         let mut probes = fx.prober.probe_all(vec![plugin.item()]);
         let first = probes.next().unwrap();
         // Only the first attempt has a sentinel: the confirming probe has not been made.
-        assert_eq!(fx.attempts_with("input"), [first.pending.attempt]);
+        assert_eq!(fx.attempts_with("input"), [first.pending.outcome().attempt]);
         commit(&mut database, first);
         let second = probes.next().unwrap();
-        let (row, _) = recorded(&second.pending);
-        assert_eq!(row.attempt, second.pending.attempt);
+        let (row, _) = recorded(second.pending.outcome());
+        assert_eq!(row.attempt, second.pending.outcome().attempt);
         assert!(
             matches!(&row.status, Status::Suspected(failure) if failure.observations.len() == 2)
         );
@@ -91,7 +91,7 @@ fn a_plugin_that_crashes_once_ends_listed() {
         let mut probes = fx.prober.probe_all(vec![plugin.item()]);
         let first = probes.next().unwrap();
         assert!(matches!(
-            recorded(&first.pending).0.status,
+            recorded(first.pending.outcome()).0.status,
             Status::Suspected(_)
         ));
         commit(&mut database, first);
@@ -118,7 +118,7 @@ fn a_plugin_slower_than_the_limit_and_faster_than_the_room_alone_ends_listed() {
         let mut database = tutti_plugin_db::Database::new();
         let mut probes = fx.prober.probe_all(vec![plugin.item()]);
         let first = probes.next().unwrap();
-        let (row, retry_alone) = recorded(&first.pending);
+        let (row, retry_alone) = recorded(first.pending.outcome());
         assert!(retry_alone);
         assert!(matches!(
             &row.status,
@@ -185,8 +185,8 @@ fn a_file_alone_starts_only_when_nothing_else_runs_and_holds_the_rest_back() {
             .prober
             .probe_all(vec![first.item(), alone.item_in(true), later.item()])
             .map(|output| {
-                let path = output.pending.path.clone();
-                output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
+                let path = output.pending.outcome().path.clone();
+                output.pending.commit();
                 path
             })
             .collect();

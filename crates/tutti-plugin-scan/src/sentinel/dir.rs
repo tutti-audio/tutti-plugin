@@ -12,8 +12,9 @@ use tutti_plugin_db::{AttemptId, PluginFile, Timestamp};
 
 use super::files::{self, Part};
 use super::holder::{Sentinel, SharedState};
-use super::recover::{self, Claimed, Unreadable, UnreadableKind};
-use crate::{Attempt, Exit, frame};
+use super::pending::Claim;
+use super::recover::{self, Unreadable, UnreadableKind};
+use crate::{Attempt, Exit, ProbeResult, frame};
 
 /// The directory the sentinel's files live in: a value that exists only where file locks work.
 ///
@@ -228,7 +229,7 @@ impl SentinelDir {
     /// The attempt's lock is taken before any file is read, so a second instance's [`recover`](crate::recover)
     /// cannot adopt and delete an attempt this reader has not read yet. Where the lock cannot be had (a process that
     /// inherited it still lives, or another instance holds it) the files are read all the same and the
-    /// [`Claimed`] holds no lock: the result it decides has no sentinel to delete.
+    /// returned [`Claim`] is `None`: the result decided from it has no sentinel to delete.
     ///
     /// Two bounds on what a read without the lock promises. A second instance's recovery that deleted `.result` but
     /// not yet `.state` of a child that died between its result and its `unloading` mark reads as a crash: a window
@@ -237,11 +238,18 @@ impl SentinelDir {
     /// [`Policy`](crate::Policy) caps at `max(8, confirmations, max_suspect_attempts)` observations. On Windows a
     /// killed child's lock may be held for a moment after its exit is reported; that too is read without the lock.
     ///
+    /// Decide what the attempt came to with [`ProbeResult::outcome`] and give the outcome and the claim to
+    /// [`Pending::new`](crate::Pending::new).
+    ///
     /// # Errors
     ///
     /// A file could not be read, or the phase is not one; the attempt's files are left as they are, for
     /// [`recover`](crate::recover) to report.
-    pub fn claim(&self, attempt: &Attempt, exit: Exit) -> Result<Claimed, UnreadableKind> {
+    pub fn claim(
+        &self,
+        attempt: &Attempt,
+        exit: Exit,
+    ) -> Result<(ProbeResult, Option<Claim>), UnreadableKind> {
         recover::claim_with_exit(self, attempt, exit)
     }
 

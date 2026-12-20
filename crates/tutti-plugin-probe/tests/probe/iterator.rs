@@ -32,13 +32,16 @@ fn a_probe_that_cannot_start_is_a_result_and_the_rest_of_the_list_goes_on() {
     assert_eq!(probes.len(), 3);
     for output in &probes {
         assert!(matches!(
-            output.pending.result,
+            output.pending.outcome().result,
             Err(NotRecorded::NotSpawned(_))
         ));
         assert_eq!(output.exit, Exit::Unknown);
         assert!(output.child_handle.is_none());
     }
-    let mut paths: Vec<_> = probes.iter().map(|p| p.pending.path.clone()).collect();
+    let mut paths: Vec<_> = probes
+        .iter()
+        .map(|p| p.pending.outcome().path.clone())
+        .collect();
     paths.sort();
     paths.dedup();
     assert_eq!(paths.len(), 3);
@@ -60,7 +63,7 @@ mod real {
             let plugin = Tree::new(fx.folder.path()).test_plugin(format, "own");
             let output = fx.prober.probe(plugin.item());
             assert!(matches!(
-                recorded(&output.pending).0.status,
+                recorded(output.pending.outcome()).0.status,
                 Status::Listed(_)
             ));
             assert_eq!(

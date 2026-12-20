@@ -23,12 +23,12 @@ fn empty() -> Database {
 /// What the one pending result of the directory recorded, with whether to retry alone.
 fn row_of(fx: &Fixture, db: &Database) -> (tutti_plugin_db::FileRecord, bool) {
     let pending = only(fx.recover(db));
-    recorded((*pending).clone())
+    recorded(pending.outcome().clone())
 }
 
 fn why_of(fx: &Fixture) -> NotRecorded {
     let pending = only(fx.recover(&empty()));
-    not_recorded((*pending).clone())
+    not_recorded(pending.outcome().clone())
 }
 
 // ---- a child that died --------------------------------------------------------------------------------------
@@ -392,10 +392,14 @@ fn two_stale_attempts_at_one_file_fold_in_the_order_they_started() {
 
     let recovered = fx.recover(&empty());
     assert!(recovered.unreadable.is_empty());
-    let ids: Vec<_> = recovered.pending.iter().map(|p| p.attempt).collect();
+    let ids: Vec<_> = recovered
+        .pending
+        .iter()
+        .map(|p| p.outcome().attempt)
+        .collect();
     assert_eq!(ids, [earlier.id, later.id]);
-    let (first, _) = recorded((*recovered.pending[0]).clone());
-    let (second, _) = recorded((*recovered.pending[1]).clone());
+    let (first, _) = recorded(recovered.pending[0].outcome().clone());
+    let (second, _) = recorded(recovered.pending[1].outcome().clone());
     assert_eq!(failure(&first).attempts, 1);
     // The second is folded against the first's row, not against the db's nothing.
     assert_eq!(failure(&second).attempts, 2);
@@ -418,7 +422,7 @@ fn attempts_at_different_files_do_not_share_a_row() {
     }
     let recovered = fx.recover(&empty());
     for pending in &recovered.pending {
-        let (row, _) = recorded((**pending).clone());
+        let (row, _) = recorded(pending.outcome().clone());
         assert_eq!(failure(&row).attempts, 1);
     }
 }
@@ -431,7 +435,7 @@ fn recovery_does_not_apply_a_retry_alone() {
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     let pending = only(fx.recover(&empty()));
-    assert!(matches!(pending.result, Ok(ref record) if record.retry_alone));
+    assert!(matches!(pending.outcome().result, Ok(ref record) if record.retry_alone));
 }
 
 #[test]
@@ -443,10 +447,10 @@ fn a_listing_with_a_note_of_a_streak_survives_a_recovered_suspect() {
     sentinel.write_result(&described()).unwrap();
     drop(sentinel);
     let first = only(fx.recover(&empty()));
-    let (listed, _) = recorded((*first).clone());
+    let (listed, _) = recorded(first.outcome().clone());
     let mut db = Database::new();
     db.insert(listed).unwrap();
-    first.commit(|_| Ok::<(), ()>(())).unwrap();
+    first.commit();
 
     let (_attempt, sentinel) = fx.lock_attempt(&f, 2, false);
     sentinel.mark_loading().unwrap();
@@ -490,7 +494,7 @@ fn a_deletion_cut_short_at_any_point_is_finished_by_the_next_recovery() {
         if deleted == 0 {
             // Nothing was deleted: the attempt is adopted, and it says what the child delivered.
             let pending = only(recovered);
-            let (row, _) = recorded((*pending).clone());
+            let (row, _) = recorded(pending.outcome().clone());
             assert!(matches!(row.status, Status::Listed(_)));
         } else {
             // With the input gone the attempt was saved: recovery deletes what is left and folds nothing, so no

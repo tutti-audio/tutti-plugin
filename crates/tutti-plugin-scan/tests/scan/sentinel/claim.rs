@@ -1,7 +1,7 @@
 //! `SentinelDir::claim`: the parent that watched the process takes its attempt's lock before it reads the files.
 
 use tutti_plugin_db::Database;
-use tutti_plugin_scan::{ChildResult, Exit, ExitStatus, NotRecorded, Phase, Policy};
+use tutti_plugin_scan::{ChildResult, Exit, ExitStatus, NotRecorded, Pending, Phase, Policy};
 
 use super::fixture;
 use crate::support::file;
@@ -15,17 +15,18 @@ fn a_claimed_attempt_is_read_and_cannot_be_adopted_by_a_second_recovery() {
     sentinel.mark_loading().unwrap();
     drop(sentinel);
 
-    let claimed = fx.dir.claim(&attempt, CRASHED).unwrap();
-    assert_eq!(claimed.probe.child_result, ChildResult::Missing);
-    assert_eq!(claimed.probe.phase, Some(Phase::Loading));
-    assert_eq!(claimed.probe.exit, CRASHED);
+    let (probe, claim) = fx.dir.claim(&attempt, CRASHED).unwrap();
+    assert!(claim.is_some());
+    assert_eq!(probe.child_result, ChildResult::Missing);
+    assert_eq!(probe.phase, Some(Phase::Loading));
+    assert_eq!(probe.exit, CRASHED);
     // A second instance's recovery meets the held lock and leaves the attempt to its claimant.
     let recovered = fx.recover(&Database::new());
     assert!(recovered.pending.is_empty() && recovered.unreadable.is_empty());
 
-    let pending = claimed.pending(None, &Policy::default());
-    assert!(pending.result.is_ok());
-    pending.commit(|_| Ok::<(), ()>(())).unwrap();
+    let pending = Pending::new(probe.outcome(None, &Policy::default()), claim);
+    assert!(pending.outcome().result.is_ok());
+    pending.commit();
     assert_eq!(fx.extensions(), Vec::<String>::new());
 }
 
@@ -35,10 +36,11 @@ fn an_attempt_whose_lock_another_holder_keeps_is_read_without_a_sentinel_to_dele
     let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
 
-    let claimed = fx.dir.claim(&attempt, CRASHED).unwrap();
-    assert_eq!(claimed.probe.phase, Some(Phase::Loading));
-    let pending = claimed.pending(None, &Policy::default());
-    pending.commit(|_| Ok::<(), ()>(())).unwrap();
+    let (probe, claim) = fx.dir.claim(&attempt, CRASHED).unwrap();
+    assert!(claim.is_none());
+    assert_eq!(probe.phase, Some(Phase::Loading));
+    let pending = Pending::new(probe.outcome(None, &Policy::default()), claim);
+    pending.commit();
     assert_eq!(fx.extensions(), ["input", "lock", "state"]);
     drop(sentinel);
 }
@@ -50,13 +52,14 @@ fn an_attempt_that_never_published_a_lock_reads_as_never_started() {
         .dir
         .new_attempt(&file("a.clap"), crate::support::ts(1), false, super::LIMIT)
         .unwrap();
-    let claimed = fx
+    let (probe, claim) = fx
         .dir
         .claim(&attempt, Exit::Exited(ExitStatus::Code(127)))
         .unwrap();
-    let pending = claimed.pending(None, &Policy::default());
+    assert!(claim.is_none());
+    let pending = Pending::new(probe.outcome(None, &Policy::default()), claim);
     assert!(matches!(
-        pending.result,
+        pending.outcome().result,
         Err(NotRecorded::NeverStarted(Exit::Exited(ExitStatus::Code(
             127
         ))))

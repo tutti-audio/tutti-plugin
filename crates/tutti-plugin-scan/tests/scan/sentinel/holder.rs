@@ -12,7 +12,7 @@ use crate::support::{file, not_recorded, recorded};
 /// The kind of the suspect a recovery of the directory records.
 fn suspected_kind(fx: &super::Fixture) -> FailureKind {
     let pending = only(fx.recover(&Database::new()));
-    let (row, _) = recorded((*pending).clone());
+    let (row, _) = recorded(pending.outcome().clone());
     let Status::Suspected(failure) = row.status else {
         panic!("expected a suspect, got {:?}", row.status)
     };
@@ -51,7 +51,7 @@ fn a_phase_never_goes_back() {
 
 fn not_recorded_of(fx: &super::Fixture) -> NotRecorded {
     let pending = only(fx.recover(&Database::new()));
-    not_recorded((*pending).clone())
+    not_recorded(pending.outcome().clone())
 }
 
 #[test]
@@ -119,6 +119,6 @@ fn the_latest_result_replaces_an_earlier_one_whole() {
     sentinel.write_result(&failed).unwrap();
     drop(sentinel);
     let pending = only(fx.recover(&Database::new()));
-    let (row, _) = recorded((*pending).clone());
+    let (row, _) = recorded(pending.outcome().clone());
     assert!(matches!(row.status, Status::Failed(_)));
 }
