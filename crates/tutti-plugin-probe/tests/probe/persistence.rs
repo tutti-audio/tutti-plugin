@@ -3,7 +3,7 @@
 use std::fs;
 use std::time::Duration;
 
-use tutti_plugin_db::{Change, Database, Status};
+use tutti_plugin_db::{Database, Status};
 use tutti_plugin_scan::{Exit, NotRecorded, Policy, now, recover};
 
 use crate::support::{Tree, commit, fixture, formats, recorded, until};
@@ -40,9 +40,7 @@ fn a_result_not_committed_is_adopted_by_the_next_recovery_as_the_identity() {
         let output = fx.prober.probe(plugin.item());
         let outcome = (*output.pending).clone();
         let mut database = Database::new();
-        database
-            .apply(Change::Put(recorded(&outcome).0.clone()))
-            .unwrap();
+        database.insert(recorded(&outcome).0.clone()).unwrap();
         // The app saved the row and died before it committed.
         drop(output);
         assert_eq!(fx.extensions(), ["input", "lock", "result", "state"]);

@@ -16,16 +16,16 @@ type Rank = (u8, u16, PathBuf);
 /// how many retries a failure earns are a scanner's. It never touches the file system, so `preferred` does no I/O and
 /// is a record of the last scan.
 ///
-/// The one write is [`apply`](Database::apply) over a [`Change`]; everything that produces changes is a function
-/// returning values.
+/// The writes are [`insert`](Database::insert) and [`remove`](Database::remove), as a map's are; everything that
+/// produces rows is a function returning values.
 ///
 /// ```
-/// use tutti_plugin_db::{Change, Database, PluginId};
+/// use tutti_plugin_db::{Database, FileRecord, PluginId};
 ///
 /// let mut db = Database::new();
-/// # let changes: Vec<Change> = Vec::new();
-/// for change in changes {
-///     db.apply(change)?;
+/// # let rows: Vec<FileRecord> = Vec::new();
+/// for row in rows {
+///     db.insert(row)?;
 /// }
 /// let id: PluginId = "clap:com.example.synth".parse()?;
 /// assert!(db.preferred(&id).is_none());
@@ -36,20 +36,6 @@ pub struct Database {
     rows: BTreeMap<PathBuf, FileRecord>,
     /// Each id of a `Listed` row, and the rows holding it in resolution order.
     index: BTreeMap<PluginId, BTreeSet<Rank>>,
-}
-
-/// A write to the database: a value an app folds with [`Database::apply`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-// A change is built, folded once and dropped: a `Box` would only cost the callers their `Change::Put(row)` patterns.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a change is folded once and dropped; boxing would cost every `Change::Put(row)`"
-)]
-pub enum Change {
-    /// Store this row, replacing the row of the same path whole.
-    Put(FileRecord),
-    /// Remove the row of this path.
-    Remove(PathBuf),
 }
 
 /// One plugin at one file. The file's path is `file.file.path`.
@@ -67,39 +53,53 @@ impl Database {
         Database::default()
     }
 
-    /// The one write. Returns the row it replaced or removed, as `BTreeMap::insert` and `remove` do.
+    /// Stores a row, replacing the row of the same path whole, as `BTreeMap::insert` does. Returns the row it
+    /// replaced. A plugin id the replaced row had and the new one lacks is in the returned row.
     ///
-    /// `Put` checks the row's invariants: its path is absolute, and a listing holds at least one plugin, every id of
-    /// the file's format, none twice. It replaces the row of the same path whole, with no merge. A plugin id the
-    /// replaced row had and the new one lacks is in the returned row. `Remove` of an unknown path is `Ok(None)`.
+    /// The row's invariants are checked: its path is absolute, and a listing holds at least one plugin, every id of
+    /// the file's format, none twice.
     ///
     /// # Errors
     ///
-    /// An [`InvalidRecord`] naming the broken invariant; the database is unchanged.
-    pub fn apply(&mut self, change: Change) -> Result<Option<FileRecord>, InvalidRecord> {
-        match change {
-            Change::Put(row) => {
-                if let Err(kind) = validate(&row) {
-                    return Err(InvalidRecord {
-                        path: row.file.path,
-                        kind,
-                    });
-                }
-                let replaced = self.remove_row(&row.file.path);
-                for plugin in contents_of(&row)
-                    .iter()
-                    .flat_map(|contents| &contents.plugins)
-                {
-                    self.index
-                        .entry(plugin.id.clone())
-                        .or_default()
-                        .insert(rank(&row));
-                }
-                self.rows.insert(row.file.path.clone(), row);
-                Ok(replaced)
-            }
-            Change::Remove(path) => Ok(self.remove_row(&path)),
+    /// An [`InvalidRecord`] naming the broken invariant and giving the row back; the database is unchanged.
+    #[expect(
+        clippy::result_large_err,
+        reason = "the error gives the refused row back, as `SendError` gives its item"
+    )]
+    pub fn insert(&mut self, row: FileRecord) -> Result<Option<FileRecord>, InvalidRecord> {
+        if let Err(kind) = validate(&row) {
+            return Err(InvalidRecord::new(row, kind));
         }
+        let replaced = self.remove(&row.file.path);
+        for plugin in contents_of(&row)
+            .iter()
+            .flat_map(|contents| &contents.plugins)
+        {
+            self.index
+                .entry(plugin.id.clone())
+                .or_default()
+                .insert(rank(&row));
+        }
+        self.rows.insert(row.file.path.clone(), row);
+        Ok(replaced)
+    }
+
+    /// Removes the row of `path` and returns it, as `BTreeMap::remove` does; `None` for an unknown path.
+    pub fn remove(&mut self, path: &Path) -> Option<FileRecord> {
+        let row = self.rows.remove(path)?;
+        let rank = rank(&row);
+        for plugin in contents_of(&row)
+            .iter()
+            .flat_map(|contents| &contents.plugins)
+        {
+            if let Some(ranks) = self.index.get_mut(&plugin.id) {
+                ranks.remove(&rank);
+                if ranks.is_empty() {
+                    self.index.remove(&plugin.id);
+                }
+            }
+        }
+        Some(row)
     }
 
     /// The row of this path.
@@ -152,24 +152,6 @@ impl Database {
     pub fn preferred(&self, id: &PluginId) -> Option<PluginInFile<'_>> {
         self.copies(id).next()
     }
-
-    /// Removes the row of `path` and its index entries.
-    fn remove_row(&mut self, path: &Path) -> Option<FileRecord> {
-        let row = self.rows.remove(path)?;
-        let rank = rank(&row);
-        for plugin in contents_of(&row)
-            .iter()
-            .flat_map(|contents| &contents.plugins)
-        {
-            if let Some(ranks) = self.index.get_mut(&plugin.id) {
-                ranks.remove(&rank);
-                if ranks.is_empty() {
-                    self.index.remove(&plugin.id);
-                }
-            }
-        }
-        Some(row)
-    }
 }
 
 impl<'a> IntoIterator for &'a Database {
@@ -181,7 +163,7 @@ impl<'a> IntoIterator for &'a Database {
     }
 }
 
-/// Builds a database by `Put` of each row, so every row is checked as [`Database::apply`] checks it. A path that
+/// Builds a database by [`insert`](Database::insert) of each row, so every row is checked as it checks it. A path that
 /// appears twice is an [`InvalidKind::DuplicatePath`].
 impl TryFrom<Vec<FileRecord>> for Database {
     type Error = InvalidRecord;
@@ -190,12 +172,9 @@ impl TryFrom<Vec<FileRecord>> for Database {
         let mut db = Database::new();
         for row in rows {
             if db.rows.contains_key(&row.file.path) {
-                return Err(InvalidRecord {
-                    path: row.file.path,
-                    kind: InvalidKind::DuplicatePath,
-                });
+                return Err(InvalidRecord::new(row, InvalidKind::DuplicatePath));
             }
-            db.apply(Change::Put(row))?;
+            db.insert(row)?;
         }
         Ok(db)
     }
@@ -209,7 +188,7 @@ impl Serialize for Database {
     }
 }
 
-/// Reads the rows and checks each as [`Database::apply`] does: a document that breaks an invariant is an error
+/// Reads the rows and checks each as [`Database::insert`] does: a document that breaks an invariant is an error
 /// carrying the [`InvalidRecord`]'s text, never a database that breaks it.
 #[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for Database {

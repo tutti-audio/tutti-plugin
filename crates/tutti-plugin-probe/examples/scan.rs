@@ -62,10 +62,10 @@ mod scan {
         }
     }
 
-    /// What `Pending::commit` runs: apply the change to the database, then save it.
+    /// What `Pending::commit` runs: insert the row into the database, then save it.
     fn fold(db: &mut Database, outcome: &Outcome, cache: &Path) -> Result<(), BoxError> {
         if let Ok(record) = &outcome.result {
-            db.apply(record.change.clone())?;
+            db.insert(record.row.clone())?;
         }
         save(db, cache)
     }
@@ -135,8 +135,16 @@ mod scan {
 
         // What changed since the database was saved; what needs no process is applied now.
         let entries = db.diff(result);
-        for change in entries.iter().filter_map(DiffEntry::change) {
-            db.apply(change)?;
+        for entry in &entries {
+            match entry {
+                DiffEntry::Moved { file, row } => {
+                    db.insert(row.moved_to(file))?;
+                }
+                DiffEntry::Removed(row) => {
+                    db.remove(&row.file.path);
+                }
+                _ => {}
+            }
         }
         if let Some(cache) = &cache {
             save(&db, cache)?;

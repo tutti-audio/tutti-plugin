@@ -108,6 +108,16 @@ pub struct PluginRecord {
 }
 
 impl FileRecord {
+    /// The row with `file`'s `root` and `load_path`: what a [`Moved`](crate::DiffEntry::Moved) entry's row becomes.
+    /// Everything else, the path included, is the row's own.
+    #[must_use]
+    pub fn moved_to(&self, file: &PluginFile) -> FileRecord {
+        let mut row = self.clone();
+        row.file.root = file.root.clone();
+        row.file.load_path = file.load_path.clone();
+        row
+    }
+
     /// Whether `attempt` is already in the row: it wrote the row, or one of its observations or notes holds it.
     /// A fold of an attempt the row contains is the identity.
     pub fn contains_attempt(&self, attempt: AttemptId) -> bool {

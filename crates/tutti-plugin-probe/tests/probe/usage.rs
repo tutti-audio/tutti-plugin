@@ -68,10 +68,10 @@ fn load(cache: &Path) -> Result<Database, BoxError> {
     }
 }
 
-/// What `commit` runs: apply the outcome's change, then write the cache.
+/// What `commit` runs: insert the outcome's row, then write the cache.
 fn fold(db: &mut Database, outcome: &Outcome, cache: &Path) -> Result<(), BoxError> {
     if let Ok(record) = &outcome.result {
-        db.apply(record.change.clone())?;
+        db.insert(record.row.clone())?;
     }
     save(db, cache)
 }
@@ -98,8 +98,16 @@ impl App {
         let found = find_plugin_files(&self.roots);
         assert!(found.skipped.is_empty(), "{:?}", found.skipped);
         let entries = db.diff(found);
-        for change in entries.iter().filter_map(DiffEntry::change) {
-            db.apply(change)?;
+        for entry in &entries {
+            match entry {
+                DiffEntry::Moved { file, row } => {
+                    db.insert(row.moved_to(file))?;
+                }
+                DiffEntry::Removed(row) => {
+                    db.remove(&row.file.path);
+                }
+                _ => {}
+            }
         }
         save(&db, &self.cache)?;
 

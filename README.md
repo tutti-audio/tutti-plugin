@@ -28,7 +28,7 @@ recover  ->  find_plugin_files  ->  Database::diff  ->  scan_jobs  ->  Prober::p
 2. `find_plugin_files` over the standard folders (`standard_roots`) and any folder of the app's own.
 3. `Database::diff` them against the saved database; apply what needs no process; `scan_jobs` picks the rest.
 4. `Prober::probe_all` probes the picks in child processes, under time limits, on a thread of the app's own.
-5. For each result: `Database::apply` its change, save the database, then `commit` it. A crash seen once is a suspect
+5. For each result: `Database::insert` its row, save the database, then `commit` it. A crash seen once is a suspect
    and is probed again alone before a plugin is blamed.
 
 `cargo run -p tutti-plugin-probe --features clap,vst3 --example scan` is the whole flow in one file, and the `usage`

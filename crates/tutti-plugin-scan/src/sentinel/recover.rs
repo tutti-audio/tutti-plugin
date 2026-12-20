@@ -5,7 +5,7 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use tutti_plugin_db::{AttemptId, Change, Contents, Database, FileRecord, Timestamp};
+use tutti_plugin_db::{AttemptId, Contents, Database, FileRecord, Timestamp};
 
 use super::dir::SentinelDir;
 use super::files::{self, Part};
@@ -120,7 +120,7 @@ impl Error for UnreadableKind {
 ///     // Apply the row, save the database, and only then commit.
 ///     pending.commit(|outcome| {
 ///         if let Ok(record) = &outcome.result {
-///             db.apply(record.change.clone())?;
+///             db.insert(record.row.clone())?;
 ///         }
 ///         Ok::<(), tutti_plugin_db::InvalidRecord>(())
 ///     })?;
@@ -162,11 +162,7 @@ pub fn recover(dir: &SentinelDir, now: Timestamp, db: &Database, policy: &Policy
         .map(|claimed| {
             let path = claimed.probe.attempt.file.path.clone();
             let pending = claimed.pending(rows.get(&path).or_else(|| db.get(&path)), policy);
-            if let Ok(Record {
-                change: Change::Put(row),
-                ..
-            }) = &pending.result
-            {
+            if let Ok(Record { row, .. }) = &pending.result {
                 rows.insert(path, row.clone());
             }
             pending

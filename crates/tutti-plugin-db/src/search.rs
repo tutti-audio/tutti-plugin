@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::{Change, Database, FileRecord, IoKind, PluginFile};
+use crate::{Database, FileRecord, IoKind, PluginFile};
 
 /// One search: the files it found, the paths it could not read, the roots it searched.
 ///
@@ -60,7 +60,7 @@ impl SkippedKind {
 /// One path's relation between a search and the database, in [`Database::diff`]'s answer. Facts, no policy: what to
 /// probe because of them is a scanner's.
 ///
-/// An entry owns its files and rows, so it borrows nothing from the database and an app may apply changes while
+/// An entry owns its files and rows, so it borrows nothing from the database and an app may write to the database while
 /// it walks the entries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -111,21 +111,6 @@ impl DiffEntry {
             | DiffEntry::InSkippedFolder(row) => &row.file.path,
         }
     }
-
-    /// What needs no probe: a `Moved` entry is a `Put` of its row with the file's `root` and `load_path`, a
-    /// `Removed` one a `Remove` of its path. `None` for the rest.
-    pub fn change(&self) -> Option<Change> {
-        match self {
-            DiffEntry::Moved { file, row } => {
-                let mut row = row.clone();
-                row.file.root = file.root.clone();
-                row.file.load_path = file.load_path.clone();
-                Some(Change::Put(row))
-            }
-            DiffEntry::Removed(row) => Some(Change::Remove(row.file.path.clone())),
-            _ => None,
-        }
-    }
 }
 
 impl Database {
@@ -159,8 +144,6 @@ impl Database {
     /// let result = SearchResult { files: vec![file], ..SearchResult::default() };
     /// let entries = Database::new().diff(result);
     /// assert!(matches!(entries.as_slice(), [DiffEntry::New(_)]));
-    /// // A new file needs a probe, not a change: there is nothing to apply yet.
-    /// assert!(entries[0].change().is_none());
     /// ```
     pub fn diff(&self, result: SearchResult) -> Vec<DiffEntry> {
         let SearchResult {

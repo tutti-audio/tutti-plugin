@@ -122,7 +122,7 @@ impl fmt::Display for GivenUp {
 /// | `Unchanged`, `Moved` | suspected, fewer than [`Policy::max_suspect_attempts`] | [`Reason::Suspect`], alone |
 ///
 /// Any other entry is not picked; [`given_up`] lists the ones that a budget ran out for. Nothing here applies
-/// anything: the app applies [`DiffEntry::change`](tutti_plugin_db::DiffEntry::change) and each recorded outcome.
+/// anything: the app applies the [`Moved`](tutti_plugin_db::DiffEntry::Moved) and [`Removed`](tutti_plugin_db::DiffEntry::Removed) entries and each recorded outcome.
 pub fn scan_jobs<'a>(
     entries: &'a [DiffEntry],
     policy: &'a Policy,

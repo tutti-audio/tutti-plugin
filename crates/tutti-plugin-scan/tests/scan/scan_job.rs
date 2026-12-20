@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use tutti_plugin_db::{
-    Change, Contents, Crash, Database, DiffEntry, Failure, FailureKind, FileRecord, Interruption,
-    IoKind, MalformedKind, Note, Observation, PluginFile, SearchResult, Status,
+    Contents, Crash, Database, DiffEntry, Failure, FailureKind, FileRecord, Interruption, IoKind,
+    MalformedKind, Note, Observation, PluginFile, SearchResult, Status,
 };
 use tutti_plugin_scan::{
     GivenUp, Policy, Reason, Retries, SCANNER_VERSION, ScanJob, cacheable, given_up, keep_loaded,
@@ -493,7 +493,7 @@ fn a_database_diff_gives_entries_the_policy_reads_row_for_row() {
         listed(&replaced_file),
         failed(&gone_file, FailureKind::Refused, 1),
     ] {
-        db.apply(Change::Put(row)).unwrap();
+        db.insert(row).unwrap();
     }
     let result = SearchResult {
         files: vec![

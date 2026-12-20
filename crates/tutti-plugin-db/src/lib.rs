@@ -9,7 +9,7 @@
 //! - **A row is a file**, not a plugin ([`FileRecord`], keyed by the file's path): a crash happens before any id is
 //!   known. A row is [`Status::Listed`] with its plugins, [`Status::Failed`] or [`Status::Suspected`], and a failure
 //!   holds the [`Observation`]s that back it, not an opinion of whose fault it is.
-//! - **One write**: [`Database::apply`] of a [`Change`]. [`Database::diff`] compares a [`SearchResult`] (what a search
+//! - **Two writes**: [`Database::insert`] and [`Database::remove`], as a map's. [`Database::diff`] compares a [`SearchResult`] (what a search
 //!   found) with the rows and answers [`DiffEntry`] facts; [`Database::copies`] and [`Database::preferred`] answer which
 //!   file an id is at.
 //!
@@ -26,8 +26,9 @@
 //! 2. **Compare.** [`Database::diff`] takes what a search found ([`SearchResult`], built by the scanner and plain data) and
 //!    answers one [`DiffEntry`] per path: new, changed, unchanged, moved, removed, or kept because the search could not
 //!    see below a folder. The entries are facts; what to probe because of them is the scanner's.
-//! 3. **Apply.** What needs no probe is an entry's [`change`](DiffEntry::change); what a probe learned is a
-//!    [`Change`] the scanner built. [`Database::apply`] is the only write.
+//! 3. **Apply.** What needs no probe the app matches: `DiffEntry::Moved { file, row }` is
+//!    `db.insert(row.moved_to(&file))` ([`FileRecord::moved_to`]) and `DiffEntry::Removed(row)` is
+//!    `db.remove(&row.file.path)`. What a probe learned is a row the scanner built, for [`Database::insert`].
 //! 4. **Read.** [`files`](Database::files), [`plugins`](Database::plugins), [`get`](Database::get),
 //!    [`preferred`](Database::preferred) and [`copies`](Database::copies); none touches the file system, so a read is a
 //!    record of the last scan and says nothing of what is on disk now.
@@ -45,21 +46,21 @@
 //! # Errors
 //!
 //! A call that refuses a value says why, in a type that implements [`std::error::Error`] or, where there is one
-//! reason, in an `Option`: [`Database::apply`] (and [`Database::try_from`] over rows) returns an [`InvalidRecord`]
-//! naming the row's path and the broken invariant ([`InvalidKind`]) and leaves the database as it was; parsing an id
+//! reason, in an `Option`: [`Database::insert`] (and [`Database::try_from`] over rows) returns an [`InvalidRecord`]
+//! naming the row's path and the broken invariant ([`InvalidKind`]), giving the row back, and leaves the database as it was; parsing an id
 //! returns a [`ParseIdError`]; [`ClapId::new`] is `None` for a blank id or one with a NUL. Everything else is
 //! infallible: a path that is not a row is `None`, an id with no listed copy resolves to `None`. No call panics on a
 //! value an app builds.
 //!
 //! # Example
 //!
-//! A scan's result is a [`Change::Put`] of a row; once applied, the plugin's id resolves to its file.
+//! A scan's result is a row to [`insert`](Database::insert); once applied, the plugin's id resolves to its file.
 //!
 //! ```
 //! use std::collections::BTreeMap;
 //! use std::path::PathBuf;
 //! use tutti_plugin_db::{
-//!     AttemptId, Change, Contents, Database, FileRecord, FileStamp, Fingerprint, Format, PluginFile,
+//!     AttemptId, Contents, Database, FileRecord, FileStamp, Fingerprint, Format, PluginFile,
 //!     PluginId, PluginRecord, SearchRoot, Status, Timestamp,
 //! };
 //!
@@ -96,7 +97,7 @@
 //! };
 //!
 //! let mut db = Database::new();
-//! db.apply(Change::Put(row))?;
+//! db.insert(row)?;
 //! assert_eq!(db.preferred(&id).map(|copy| copy.file.file.path.as_path()), Some(path.as_path()));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -106,7 +107,7 @@
 //! With the `serde` feature every record and [`Database`] derive `Serialize` and `Deserialize`, and the app picks the
 //! format and the medium: there is no `save` or `load` here and no file format of the crate's own. A [`Database`]
 //! serializes as the sequence of its rows in path order and reads back through `TryFrom<Vec<FileRecord>>`, so a
-//! document cannot build a row that [`Database::apply`] would refuse: it is an error in the format's own type, carrying
+//! document cannot build a row that [`Database::insert`] would refuse: it is an error in the format's own type, carrying
 //! the [`InvalidRecord`]'s text. The same holds for a [`Timestamp`] with `nanos` of a second or more, an id that does
 //! not parse and one path in two rows.
 //!
@@ -162,7 +163,7 @@ mod record;
 mod search;
 mod time;
 
-pub use database::{Change, Database, PluginInFile};
+pub use database::{Database, PluginInFile};
 pub use error::{InvalidKind, InvalidRecord};
 pub use failure::{
     Crash, Failure, FailureKind, Interruption, IoKind, MalformedKind, Note, Observation,

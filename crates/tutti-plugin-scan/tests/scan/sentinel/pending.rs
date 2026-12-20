@@ -1,6 +1,6 @@
 //! `Pending::commit`: the sentinel is deleted only after the app's save returned `Ok`.
 
-use tutti_plugin_db::{Change, Database, Status};
+use tutti_plugin_db::{Database, Status};
 use tutti_plugin_scan::{NotRecorded, Pending};
 
 use super::{fixture, only};
@@ -27,7 +27,10 @@ fn commit_saves_then_deletes_every_file_of_the_attempt() {
             assert_eq!(fx.extensions(), ["input", "lock", "state"]);
             assert_eq!(*o, outcome);
             let (row, _) = recorded(o.clone());
-            saved.apply(Change::Put(row)).map(|_| ())
+            saved
+                .insert(row)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
         })
         .unwrap();
     assert_eq!(fx.extensions(), Vec::<String>::new());
@@ -65,7 +68,7 @@ fn a_dropped_pending_is_adopted_as_the_identity_once_saved() {
     let first = only(fx.recover(&Database::new()));
     let (row, _) = recorded((*first).clone());
     let mut db = Database::new();
-    db.apply(Change::Put(row.clone())).unwrap();
+    db.insert(row.clone()).unwrap();
     // Saved, then the app died before it committed.
     drop(first);
     let second = only(fx.recover(&db));

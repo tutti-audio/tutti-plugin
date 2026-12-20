@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use tutti_plugin_db::{
-    AttemptId, Change, ClapId, ClassUid, Contents, FailureKind, FileRecord, FileStamp, Fingerprint,
-    Format, Note, PluginFile, PluginId, PluginRecord, SearchRoot, Status, Timestamp,
+    AttemptId, ClapId, ClassUid, Contents, FailureKind, FileRecord, FileStamp, Fingerprint, Format,
+    Note, PluginFile, PluginId, PluginRecord, SearchRoot, Status, Timestamp,
 };
 use tutti_plugin_scan::{
     Attempt, ChildResult, DescribeError, Exit, ExitStatus, NotRecorded, Outcome, Phase, Policy,
@@ -159,10 +159,7 @@ pub(crate) fn failed(attempt: Attempt, kind: FailureKind) -> ProbeResult {
 /// The record an outcome made; the outcome is expected to have one.
 pub(crate) fn recorded(outcome: Outcome) -> (FileRecord, bool) {
     match outcome.result {
-        Ok(Record {
-            change: Change::Put(row),
-            retry_alone,
-        }) => (row, retry_alone),
+        Ok(Record { row, retry_alone }) => (row, retry_alone),
         other => panic!("expected a recorded row, got {other:?}"),
     }
 }

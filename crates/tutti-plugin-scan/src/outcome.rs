@@ -3,8 +3,8 @@ use std::fmt;
 use std::path::PathBuf;
 
 use tutti_plugin_db::{
-    AttemptId, Change, Contents, Crash, Failure, FailureKind, FileRecord, Interruption, Note,
-    Observation, Status, Timestamp,
+    AttemptId, Contents, Crash, Failure, FailureKind, FileRecord, Interruption, Note, Observation,
+    Status, Timestamp,
 };
 
 use crate::{
@@ -26,8 +26,8 @@ pub struct Outcome {
 /// A row to record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
-    /// Fold this into the database with `Database::apply`.
-    pub change: Change,
+    /// Insert this into the database with `Database::insert`.
+    pub row: FileRecord,
     /// Whether to probe the file again now, alone, to confirm a suspicion.
     pub retry_alone: bool,
 }
@@ -208,13 +208,13 @@ fn fold(
         previous.filter(|row| row.contains_attempt(attempt.id) || attempt.started < newest(row))
     {
         return Record {
-            change: Change::Put(row.clone()),
+            row: row.clone(),
             retry_alone: false,
         };
     }
     match described {
         Ok(contents) => Record {
-            change: Change::Put(row(attempt, Status::Listed(contents))),
+            row: row(attempt, Status::Listed(contents)),
             retry_alone: false,
         },
         Err(DescribeError { kind, message }) => match class(&kind) {
@@ -354,7 +354,7 @@ fn deterministic(
         },
     };
     Record {
-        change: Change::Put(row(attempt, Status::Failed(failure))),
+        row: row(attempt, Status::Failed(failure)),
         retry_alone: false,
     }
 }
@@ -402,7 +402,7 @@ fn suspect(
     let confirmations = policy.confirmations_needed();
     if class_of != Class::Interrupt && solo >= confirmations {
         return Record {
-            change: Change::Put(row(attempt, Status::Failed(failure(observations)))),
+            row: row(attempt, Status::Failed(failure(observations))),
             retry_alone: false,
         };
     }
@@ -423,8 +423,5 @@ fn suspect(
         }
         None => row(attempt, Status::Suspected(failure(observations))),
     };
-    Record {
-        change: Change::Put(row),
-        retry_alone,
-    }
+    Record { row, retry_alone }
 }

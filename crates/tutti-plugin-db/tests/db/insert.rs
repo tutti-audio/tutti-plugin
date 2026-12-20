@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use tutti_plugin_db::{
-    Change, Database, FailureKind, Format, InvalidKind, InvalidRecord, PluginId, Status,
+    Database, FailureKind, Format, InvalidKind, InvalidRecord, PluginId, Status,
 };
 
 use crate::support::{
@@ -9,12 +9,12 @@ use crate::support::{
 };
 
 fn put(db: &mut Database, row: tutti_plugin_db::FileRecord) {
-    db.apply(Change::Put(row)).unwrap();
+    db.insert(row).unwrap();
 }
 
 fn refused(db: &mut Database, row: tutti_plugin_db::FileRecord) -> InvalidRecord {
     let before = db.clone();
-    let err = db.apply(Change::Put(row)).unwrap_err();
+    let err = db.insert(row).unwrap_err();
     assert_eq!(*db, before, "a refused row changed the database");
     err
 }
@@ -28,8 +28,8 @@ fn a_relative_path_is_refused_for_every_status() {
         failed(relative, FailureKind::Refused),
     ] {
         let err = refused(&mut Database::new(), row);
-        assert_eq!(err.kind, InvalidKind::RelativePath);
-        assert_eq!(err.path, PathBuf::from("plugins/x.vst3"));
+        assert_eq!(err.kind(), InvalidKind::RelativePath);
+        assert_eq!(err.path(), PathBuf::from("plugins/x.vst3").as_path());
     }
 }
 
@@ -42,8 +42,8 @@ fn an_id_of_another_format_than_the_file_is_refused() {
             &[clap_id("a"), vst3_id(1)],
         ),
     );
-    assert_eq!(err.kind, InvalidKind::FormatMismatch);
-    assert_eq!(err.path, abs("a.clap"));
+    assert_eq!(err.kind(), InvalidKind::FormatMismatch);
+    assert_eq!(err.path(), abs("a.clap").as_path());
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn an_id_twice_in_one_listing_is_refused() {
             &[clap_id("a"), clap_id("b"), clap_id("a")],
         ),
     );
-    assert_eq!(err.kind, InvalidKind::DuplicateId);
+    assert_eq!(err.kind(), InvalidKind::DuplicateId);
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn a_listing_without_a_plugin_is_refused() {
         &mut Database::new(),
         listed(file("a.clap", Format::Clap, 1, 1), &[]),
     );
-    assert_eq!(err.kind, InvalidKind::EmptyListing);
+    assert_eq!(err.kind(), InvalidKind::EmptyListing);
 }
 
 #[test]
@@ -87,24 +87,21 @@ fn an_empty_or_blank_name_is_legal_and_stored_as_given() {
 }
 
 #[test]
-fn apply_returns_the_row_it_replaced_or_removed() {
+fn insert_and_remove_return_the_row_they_replaced_or_removed() {
     let mut db = Database::new();
     let first = listed(file("a.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]);
     let second = listed(file("a.vst3", Format::Vst3, 1, 1), &[vst3_id(2)]);
-    assert_eq!(db.apply(Change::Put(first.clone())), Ok(None));
-    assert_eq!(db.apply(Change::Put(second.clone())), Ok(Some(first)));
-    assert_eq!(db.apply(Change::Remove(abs("a.vst3"))), Ok(Some(second)));
+    assert_eq!(db.insert(first.clone()), Ok(None));
+    assert_eq!(db.insert(second.clone()), Ok(Some(first)));
+    assert_eq!(db.remove(&abs("a.vst3")), Some(second));
     assert!(db.is_empty());
 }
 
 #[test]
-fn removing_an_unknown_path_is_ok_none() {
+fn removing_an_unknown_path_is_none() {
     let mut db = Database::new();
-    assert_eq!(db.apply(Change::Remove(abs("nothing.vst3"))), Ok(None));
-    assert_eq!(
-        db.apply(Change::Remove(PathBuf::from("relative"))),
-        Ok(None)
-    );
+    assert_eq!(db.remove(&abs("nothing.vst3")), None);
+    assert_eq!(db.remove(&PathBuf::from("relative")), None);
 }
 
 #[test]
@@ -210,8 +207,8 @@ fn the_index_agrees_with_a_linear_scan_through_puts_replacements_and_removals() 
         &mut db,
         failed(file("p/a.vst3", Format::Vst3, 2, 3), FailureKind::Refused),
     );
-    db.apply(Change::Remove(abs("q/d.vst3"))).unwrap();
-    db.apply(Change::Remove(abs("not/there.vst3"))).unwrap();
+    db.remove(&abs("q/d.vst3"));
+    db.remove(&abs("not/there.vst3"));
     for id in &ids {
         let copies: Vec<PathBuf> = db
             .copies(id)
@@ -236,7 +233,7 @@ fn the_index_agrees_with_a_linear_scan_through_puts_replacements_and_removals() 
 }
 
 #[test]
-fn a_database_is_built_from_rows_checked_as_apply_checks_them() {
+fn a_database_is_built_from_rows_checked_as_insert_checks_them() {
     let ok = listed(file("a.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]);
     let db = Database::try_from(vec![
         ok.clone(),
@@ -251,7 +248,7 @@ fn a_database_is_built_from_rows_checked_as_apply_checks_them() {
         &[vst3_id(1), vst3_id(1)],
     );
     let err = Database::try_from(vec![ok, bad]).unwrap_err();
-    assert_eq!(err.kind, InvalidKind::DuplicateId);
+    assert_eq!(err.kind(), InvalidKind::DuplicateId);
 }
 
 #[test]
@@ -259,6 +256,16 @@ fn a_path_twice_in_a_collection_is_refused() {
     let first = listed(file("a.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]);
     let second = failed(file("a.vst3", Format::Vst3, 1, 1), FailureKind::Refused);
     let err = Database::try_from(vec![first, second]).unwrap_err();
-    assert_eq!(err.kind, InvalidKind::DuplicatePath);
-    assert_eq!(err.path, abs("a.vst3"));
+    assert_eq!(err.kind(), InvalidKind::DuplicatePath);
+    assert_eq!(err.path(), abs("a.vst3").as_path());
+}
+
+#[test]
+fn a_refused_row_comes_back_whole() {
+    let mut relative = file("x", Format::Vst3, 1, 1);
+    relative.path = PathBuf::from("plugins/x.vst3");
+    let bad = listed(relative, &[vst3_id(1)]);
+    let err = Database::new().insert(bad.clone()).unwrap_err();
+    assert_eq!(err.row(), &bad);
+    assert_eq!(err.into_row(), bad);
 }

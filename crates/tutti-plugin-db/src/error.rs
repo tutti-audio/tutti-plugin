@@ -1,14 +1,42 @@
 use std::error::Error;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::Path;
 
-/// A row [`Database::apply`](crate::Database::apply) refused, and the invariant it breaks.
+use crate::FileRecord;
+
+/// A row [`Database::insert`](crate::Database::insert) refused, and the invariant it breaks.
+///
+/// It carries the row, as `TrySendError` carries its item: [`into_row`](InvalidRecord::into_row) gives it back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InvalidRecord {
-    /// The row's path.
-    pub path: PathBuf,
+    row: FileRecord,
+    kind: InvalidKind,
+}
+
+impl InvalidRecord {
+    pub(crate) fn new(row: FileRecord, kind: InvalidKind) -> Self {
+        InvalidRecord { row, kind }
+    }
+
+    /// The refused row's path.
+    pub fn path(&self) -> &Path {
+        &self.row.file.path
+    }
+
     /// The invariant that does not hold.
-    pub kind: InvalidKind,
+    pub fn kind(&self) -> InvalidKind {
+        self.kind
+    }
+
+    /// The refused row.
+    pub fn row(&self) -> &FileRecord {
+        &self.row
+    }
+
+    /// The refused row, given back.
+    pub fn into_row(self) -> FileRecord {
+        self.row
+    }
 }
 
 /// A broken invariant of a row.
@@ -36,7 +64,7 @@ impl fmt::Display for InvalidRecord {
             InvalidKind::EmptyListing => "its listing holds no plugin",
             InvalidKind::DuplicatePath => "another row has the same path",
         };
-        write!(f, "invalid row for {}: {why}", self.path.display())
+        write!(f, "invalid row for {}: {why}", self.path().display())
     }
 }
 

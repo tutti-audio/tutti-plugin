@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use shared_child::SharedChild;
-use tutti_plugin_db::{AttemptId, Change, FileRecord};
+use tutti_plugin_db::{AttemptId, FileRecord};
 use tutti_plugin_scan::{
     Attempt, Exit, ExitStatus, NotRecorded, Outcome, Pending, Record, ScanJob,
 };
@@ -247,11 +247,7 @@ impl Probes {
                 result: Err(NotRecorded::Unreadable(error.to_string())),
             }),
         };
-        if let Ok(Record {
-            change: Change::Put(row),
-            retry_alone,
-        }) = &pending.result
-        {
+        if let Ok(Record { row, retry_alone }) = &pending.result {
             self.rows.insert(path, row.clone());
             if *retry_alone && self.confirm {
                 self.queue.push_front(item.retry_alone(row.clone()));

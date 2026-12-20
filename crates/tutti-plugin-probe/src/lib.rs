@@ -14,7 +14,7 @@
 //!    [`scan_jobs`](tutti_plugin_scan::scan_jobs), which gives the [`ScanJob`](tutti_plugin_scan::ScanJob) items to probe.
 //! 3. **Probe**: [`Prober::probe_all`] over the items. Each [`ProbeOutput`] it yields holds a
 //!    [`Pending`](tutti_plugin_scan::Pending).
-//! 4. **Record**: apply the pending outcome's change to the database, save the database, and only then
+//! 4. **Record**: insert the pending outcome's row into the database, save the database, and only then
 //!    [`commit`](tutti_plugin_scan::Pending::commit) the pending, which deletes the attempt's files. An app that dies
 //!    between the save and the commit loses nothing: the next recovery folds the attempt again and the row is
 //!    unchanged. An app that dies before the save loses at most the results that had not been saved, and the next
@@ -50,7 +50,7 @@
 //! for pending in recover(&prober.dir, now(), &database, &prober.policy).pending {
 //!     pending.commit(|outcome| {
 //!         if let Ok(record) = &outcome.result {
-//!             database.apply(record.change.clone())?;
+//!             database.insert(record.row.clone())?;
 //!         }
 //!         Ok::<(), InvalidRecord>(())
 //!     })?;
@@ -63,7 +63,7 @@
 //!     for output in probes {
 //!         output.pending.commit(|outcome| {
 //!             if let Ok(record) = &outcome.result {
-//!                 database.apply(record.change.clone())?;
+//!                 database.insert(record.row.clone())?;
 //!             }
 //!             // Save the database here: the attempt's files are deleted only if this returns `Ok`.
 //!             Ok::<(), InvalidRecord>(())

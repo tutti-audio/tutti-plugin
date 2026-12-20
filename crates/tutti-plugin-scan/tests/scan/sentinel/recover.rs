@@ -4,7 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::time::{Duration, UNIX_EPOCH};
 
 use tutti_plugin_db::{
-    Change, Contents, Database, DiffEntry, FailureKind, Interruption, Note, SearchResult, Status,
+    Contents, Database, DiffEntry, FailureKind, Interruption, Note, SearchResult, Status,
 };
 use tutti_plugin_scan::{
     Exit, NotRecorded, Policy, Reason, UnreadableKind, WireError, recover, scan_jobs,
@@ -59,7 +59,7 @@ fn a_file_replaced_after_arming_is_probed_again_and_an_unchanged_one_is_suspect(
     drop(sentinel);
     let (row, _) = row_of(&fx, &empty());
     let mut db = Database::new();
-    db.apply(Change::Put(row)).unwrap();
+    db.insert(row).unwrap();
 
     let search = |files| SearchResult {
         files,
@@ -372,7 +372,7 @@ fn an_attempt_the_db_already_holds_is_adopted_as_the_identity() {
     // The app saved the row and was killed before it deleted the sentinel.
     let (row, _) = row_of(&fx, &empty());
     let mut db = Database::new();
-    db.apply(Change::Put(row.clone())).unwrap();
+    db.insert(row.clone()).unwrap();
     let (again, retry) = row_of(&fx, &db);
     assert_eq!(again, row);
     assert!(!retry);
@@ -445,7 +445,7 @@ fn a_listing_with_a_note_of_a_streak_survives_a_recovered_suspect() {
     let first = only(fx.recover(&empty()));
     let (listed, _) = recorded((*first).clone());
     let mut db = Database::new();
-    db.apply(Change::Put(listed)).unwrap();
+    db.insert(listed).unwrap();
     first.commit(|_| Ok::<(), ()>(())).unwrap();
 
     let (_attempt, sentinel) = fx.lock_attempt(&f, 2, false);

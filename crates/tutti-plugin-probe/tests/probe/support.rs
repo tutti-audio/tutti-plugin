@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use tempfile::TempDir;
 
 use tutti_plugin_db::{
-    AttemptId, Change, Database, FileRecord, FileStamp, Fingerprint, Format, InvalidRecord,
-    PluginFile, SearchRoot, Timestamp,
+    AttemptId, Database, FileRecord, FileStamp, Fingerprint, Format, PluginFile, SearchRoot,
+    Timestamp,
 };
 use tutti_plugin_probe::{Limits, ProbeOutput, Prober};
 use tutti_plugin_scan::{Attempt, Outcome, Reason, Record, ScanJob, SentinelDir};
@@ -374,10 +374,7 @@ pub(crate) fn fake_item(name: &str) -> ScanJob {
 /// What a result folded into the database: the row, and whether it asked for a confirming probe.
 pub(crate) fn recorded(outcome: &Outcome) -> (&FileRecord, bool) {
     match &outcome.result {
-        Ok(Record {
-            change: Change::Put(row),
-            retry_alone,
-        }) => (row, *retry_alone),
+        Ok(Record { row, retry_alone }) => (row, *retry_alone),
         other => panic!("no row was recorded: {other:?}"),
     }
 }
@@ -403,8 +400,11 @@ pub(crate) fn commit(database: &mut Database, output: ProbeOutput) -> Outcome {
     output
         .pending
         .commit(|outcome| match &outcome.result {
-            Ok(record) => database.apply(record.change.clone()).map(|_| ()),
-            Err(_) => Ok::<(), InvalidRecord>(()),
+            Ok(record) => database
+                .insert(record.row.clone())
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
+            Err(_) => Ok::<(), String>(()),
         })
         .unwrap();
     outcome

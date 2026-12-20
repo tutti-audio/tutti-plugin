@@ -1,5 +1,5 @@
 use tutti_plugin_db::{
-    Change, Database, DiffEntry, FailureKind, FileRecord, Format, IoKind, PluginFile, SearchResult,
+    Database, DiffEntry, FailureKind, FileRecord, Format, IoKind, PluginFile, SearchResult,
     Skipped, SkippedKind,
 };
 
@@ -61,7 +61,6 @@ fn a_matching_fingerprint_is_unchanged_whatever_the_row_holds() {
     let db = db_of(rows.clone());
     let entries = db.diff(search(vec![vst3("d/a.vst3"), vst3("d/b.vst3")], &["d"]));
     assert_eq!(kinds(&entries), ["unchanged", "unchanged"]);
-    assert!(entries.iter().all(|entry| entry.change().is_none()));
     let DiffEntry::Unchanged { row, .. } = &entries[1] else {
         unreachable!()
     };
@@ -94,8 +93,7 @@ fn a_file_found_as_another_format_is_changed() {
 }
 
 #[test]
-fn a_matching_file_found_elsewhere_is_moved_and_its_change_is_a_put_of_the_row_with_the_new_place()
-{
+fn a_matching_file_found_elsewhere_is_moved_and_the_row_moved_to_it_has_the_new_place() {
     let row = listed(vst3("d/a.vst3"), &[vst3_id(1)]);
     let db = db_of(vec![row.clone()]);
 
@@ -106,9 +104,15 @@ fn a_matching_file_found_elsewhere_is_moved_and_its_change_is_a_put_of_the_row_w
     for file in [reranked, relinked] {
         let entries = db.diff(search(vec![file.clone()], &["d"]));
         assert_eq!(kinds(&entries), ["moved"]);
-        let Some(Change::Put(put)) = entries[0].change() else {
-            panic!("no put")
+        let DiffEntry::Moved {
+            file: found,
+            row: old,
+        } = &entries[0]
+        else {
+            panic!("not moved")
         };
+        assert_eq!(old, &row);
+        let put = old.moved_to(found);
         assert_eq!(put.file.root, file.root);
         assert_eq!(put.file.load_path, file.load_path);
         // Everything else of the row is kept.
@@ -117,7 +121,7 @@ fn a_matching_file_found_elsewhere_is_moved_and_its_change_is_a_put_of_the_row_w
         assert_eq!(put.file.fingerprint, row.file.fingerprint);
         // Applying it leaves a database whose next diff is quiet.
         let mut applied = db.clone();
-        applied.apply(Change::Put(put)).unwrap();
+        applied.insert(put).unwrap();
         assert_eq!(
             kinds(&applied.diff(search(vec![file], &["d"]))),
             ["unchanged"]
@@ -126,13 +130,16 @@ fn a_matching_file_found_elsewhere_is_moved_and_its_change_is_a_put_of_the_row_w
 }
 
 #[test]
-fn a_row_not_found_under_a_searched_root_is_removed_and_its_change_removes_it() {
+fn a_row_not_found_under_a_searched_root_is_removed_and_removing_its_path_empties_the_database() {
     let db = db_of(vec![listed(vst3("d/a.vst3"), &[vst3_id(1)])]);
     let entries = db.diff(search(Vec::new(), &["d"]));
     assert_eq!(kinds(&entries), ["removed"]);
-    assert_eq!(entries[0].change(), Some(Change::Remove(abs("d/a.vst3"))));
+    let DiffEntry::Removed(gone) = &entries[0] else {
+        panic!("not removed")
+    };
+    assert_eq!(gone.file.path, abs("d/a.vst3"));
     let mut applied = db.clone();
-    applied.apply(entries[0].change().unwrap()).unwrap();
+    assert_eq!(applied.remove(&gone.file.path).as_ref(), Some(gone));
     assert!(applied.is_empty());
 }
 
@@ -141,7 +148,6 @@ fn a_row_whose_root_was_not_searched_is_kept() {
     let db = db_of(vec![failed(vst3("mnt/a.vst3"), FailureKind::Refused)]);
     let entries = db.diff(search(Vec::new(), &["d"]));
     assert_eq!(kinds(&entries), ["unsearched"]);
-    assert_eq!(entries[0].change(), None);
 }
 
 #[test]
@@ -169,7 +175,6 @@ fn a_row_below_a_skipped_directory_is_kept() {
             "{kind:?}"
         );
         assert_eq!(entries[1].path(), abs("d/vendor/a.vst3"));
-        assert_eq!(entries[1].change(), None);
     }
 }
 
@@ -272,7 +277,6 @@ fn a_row_under_a_symlinked_root_is_kept_when_the_walked_route_was_skipped() {
         let entries = db.diff(found);
         assert_eq!(kinds(&entries), ["removed", "under-skipped"], "{kind:?}");
         assert_eq!(entries[1].path(), abs("data/vst3/Vendor/x.vst3"));
-        assert_eq!(entries[1].change(), None);
     }
     // Without the skipped entry the same rows are gone.
     assert_eq!(

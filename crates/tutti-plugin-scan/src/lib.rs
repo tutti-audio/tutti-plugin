@@ -27,11 +27,12 @@
 //!    the formats name, and an app's own root ranks before them). Everything the walk could not use is in
 //!    [`SearchResult::skipped`](tutti_plugin_db::SearchResult::skipped), never dropped silently.
 //! 3. **Pick**: [`Database::diff`](tutti_plugin_db::Database::diff) the found files against the rows, apply what needs
-//!    no process ([`DiffEntry::change`](tutti_plugin_db::DiffEntry::change): files that moved or were removed), and
+//!    no process (match the [`DiffEntry`](tutti_plugin_db::DiffEntry): `Moved { file, row }` is
+//!    `db.insert(row.moved_to(&file))`, `Removed(row)` is `db.remove(&row.file.path)`), and
 //!    [`scan_jobs`] what is left. [`ScanJob::rescan`] is the user's "rescan this plugin".
 //! 4. **Probe** each pick in a child process (`tutti-plugin-probe`), which describes the file with `describe` and
 //!    leaves the evidence of what happened. [`ProbeResult::outcome`] decides what it means.
-//! 5. **Record** each [`Outcome`]: [`Database::apply`](tutti_plugin_db::Database::apply) its [`Record::change`], save
+//! 5. **Record** each [`Outcome`]: [`Database::insert`](tutti_plugin_db::Database::insert) its [`Record::row`], save
 //!    the database, and only then `commit` the `Pending`, which deletes the sentinel. A crash
 //!    between the save and the commit is harmless: the next `recover` folds the attempt again and the row does not
 //!    change ([`FileRecord::contains_attempt`](tutti_plugin_db::FileRecord::contains_attempt)).
@@ -43,7 +44,7 @@
 //! use std::path::PathBuf;
 //! use std::time::Duration;
 //! use tutti_plugin_db::{
-//!     AttemptId, Change, Database, FileStamp, Fingerprint, Format, PluginFile, SearchResult, SearchRoot, Status,
+//!     AttemptId, Database, FileStamp, Fingerprint, Format, PluginFile, SearchResult, SearchRoot, Status,
 //!     Timestamp,
 //! };
 //! use tutti_plugin_scan::{
@@ -84,7 +85,7 @@
 //!     phase: Some(Phase::Loading),
 //!     exit: Exit::Exited(ExitStatus::Signal(11)),
 //! };
-//! let Ok(Record { change: Change::Put(row), retry_alone }) = crashed.outcome(None, &policy).result else {
+//! let Ok(Record { row, retry_alone }) = crashed.outcome(None, &policy).result else {
 //!     panic!("a crash in plugin code is recorded")
 //! };
 //! assert!(retry_alone && matches!(row.status, Status::Suspected(_)));

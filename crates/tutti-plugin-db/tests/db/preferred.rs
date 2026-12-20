@@ -1,9 +1,9 @@
-use tutti_plugin_db::{Change, Database, FailureKind, Format, Status};
+use tutti_plugin_db::{Database, FailureKind, Format, Status};
 
 use crate::support::{abs, clap_id, contents, failed, file, listed, plugin, row, vst3_id};
 
 fn put(db: &mut Database, row: tutti_plugin_db::FileRecord) {
-    db.apply(Change::Put(row)).unwrap();
+    db.insert(row).unwrap();
 }
 
 #[test]
@@ -176,10 +176,10 @@ fn an_id_that_leaves_a_file_resolves_to_none_and_is_in_the_replaced_row() {
         ),
     );
     let replaced = db
-        .apply(Change::Put(row(
+        .insert(row(
             file("d/x.clap", Format::Clap, 1, 1),
             Status::Listed(contents(vec![plugin(clap_id("a"))])),
-        )))
+        ))
         .unwrap()
         .unwrap();
     assert!(db.preferred(&clap_id("b")).is_none());
@@ -196,7 +196,7 @@ fn an_id_that_moves_resolves_to_its_new_path() {
         &mut db,
         listed(file("old/x.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]),
     );
-    db.apply(Change::Remove(abs("old/x.vst3"))).unwrap();
+    db.remove(&abs("old/x.vst3"));
     put(
         &mut db,
         listed(file("new/x.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]),
