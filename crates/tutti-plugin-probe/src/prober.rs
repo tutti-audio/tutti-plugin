@@ -45,15 +45,14 @@ impl Prober {
     /// does.
     ///
     /// Run it on a thread of its own, never a UI thread.
-    ///
-    /// # Panics
-    ///
-    /// Never in practice: a `Probes` of one item always yields the item's probe.
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the expect states an invariant of `Probes`, not a condition a caller can reach"
+    )]
     pub fn probe(&self, item: ScanJob) -> ProbeOutput {
-        let mut probes = Probes::new(self, vec![item], false);
-        probes
+        Probes::new(self, vec![item], false)
             .next()
-            .expect("a probes of one item yields its probe")
+            .expect("a `Probes` over one item yields one probe")
     }
 
     /// A [`Probes`] over `items`: a blocking iterator of the probes' results in the order they end. It owns the list

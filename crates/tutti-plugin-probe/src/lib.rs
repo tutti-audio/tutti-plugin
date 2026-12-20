@@ -118,7 +118,7 @@
 //! its files and records nothing. The calls that can fail are around the probe: [`default_probe_path`]
 //! (`NotFound` when the executable is not beside the app's), `SentinelDir::open` (a directory that cannot lock files)
 //! and the app's own save: an app whose save failed does not [`commit`](tutti_plugin_scan::Pending::commit), which keeps the
-//! attempt's files for the next recovery. [`Prober::probe`] documents a `# Panics` that cannot happen in practice.
+//! attempt's files for the next recovery.
 //!
 //! # Persistence and compatibility
 //!

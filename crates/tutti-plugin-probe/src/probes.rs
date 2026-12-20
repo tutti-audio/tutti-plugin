@@ -423,12 +423,17 @@ fn exit_of(status: ProcessStatus) -> Option<ExitStatus> {
 }
 
 /// The id of an attempt that was never made: all zeros.
-fn nil_attempt_id() -> AttemptId {
+pub(crate) fn nil_attempt_id() -> AttemptId {
     AttemptId::from([0; 16])
 }
 
 /// A probe that came to nothing, with no sentinel to delete.
-fn not_recorded(path: PathBuf, attempt: AttemptId, why: NotRecorded, exit: Exit) -> ProbeOutput {
+pub(crate) fn not_recorded(
+    path: PathBuf,
+    attempt: AttemptId,
+    why: NotRecorded,
+    exit: Exit,
+) -> ProbeOutput {
     ProbeOutput {
         pending: Pending::new(
             Outcome {
