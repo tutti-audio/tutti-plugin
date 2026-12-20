@@ -1,0 +1,259 @@
+use std::collections::hash_map::RandomState;
+use std::error::Error;
+use std::fmt;
+use std::fs::{self, OpenOptions, TryLockError};
+use std::hash::{BuildHasher, Hasher};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tutti_plugin_db::{AttemptId, Lane, PluginFile, Timestamp};
+
+use super::files::{self, Part};
+use super::holder::{Sentinel, Shared};
+use super::recover::Unreadable;
+use crate::{Attempt, wire};
+
+/// The directory the sentinel's files live in: a value that exists only where file locks work.
+///
+/// Cloning it copies the path.
+#[derive(Clone, Debug)]
+pub struct SentinelDir {
+    path: PathBuf,
+}
+
+/// Why a [`SentinelDir`] could not be opened.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum OpenError {
+    /// The directory could not be made or used.
+    Io(io::Error),
+    /// Locks on a file there do not conflict between two handles, or are refused: a network file system, say, where
+    /// a lock may be a no-op. A crash record that cannot tell a live holder from a dead one would blame a live probe.
+    LockUnsupported,
+}
+
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            OpenError::Io(_) => f.write_str("the sentinel directory could not be used"),
+            OpenError::LockUnsupported => f.write_str(
+                "file locks do not work in the sentinel directory (a network file system?)",
+            ),
+        }
+    }
+}
+
+impl Error for OpenError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            OpenError::Io(error) => Some(error),
+            OpenError::LockUnsupported => None,
+        }
+    }
+}
+
+impl From<io::Error> for OpenError {
+    fn from(error: io::Error) -> Self {
+        OpenError::Io(error)
+    }
+}
+
+impl SentinelDir {
+    /// Opens `path`, making it and its `tmp` folder if they are missing.
+    ///
+    /// It proves the file system locks files: it locks a scratch file through one handle and must be refused
+    /// through a second, so a `SentinelDir` exists only where a live holder can be told from a dead one.
+    ///
+    /// # Errors
+    ///
+    /// [`OpenError::Io`] when the directory cannot be made or written, [`OpenError::LockUnsupported`] when it cannot
+    /// lock.
+    pub fn open(path: impl Into<PathBuf>) -> Result<SentinelDir, OpenError> {
+        let dir = SentinelDir { path: path.into() };
+        fs::create_dir_all(dir.tmp())?;
+        dir.prove_locks()?;
+        Ok(dir)
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The folder a lock is made and locked in before it is published.
+    pub(super) fn tmp(&self) -> PathBuf {
+        self.path.join("tmp")
+    }
+
+    pub(super) fn part(&self, id: AttemptId, part: Part) -> PathBuf {
+        files::path_in(&self.path, id, part)
+    }
+
+    fn prove_locks(&self) -> Result<(), OpenError> {
+        let scratch = self.tmp().join(format!("{}.probe", random_id()));
+        let first = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&scratch)?;
+        let second = OpenOptions::new().read(true).write(true).open(&scratch);
+        let proven = second.map_err(OpenError::from).and_then(|second| {
+            match (first.try_lock(), second.try_lock()) {
+                (Ok(()), Err(TryLockError::WouldBlock)) => Ok(()),
+                _ => Err(OpenError::LockUnsupported),
+            }
+        });
+        drop(first);
+        fs::remove_file(&scratch)?;
+        proven
+    }
+
+    /// Picks an id and writes the [`Attempt`] to `<id>.input`, which must not exist yet: that is the check that two
+    /// attempts never share an id.
+    ///
+    /// The party that picks the id (the parent, or the app that describes in-process) calls this, before anything
+    /// runs plugin code. The child reads it back with [`read_attempt`](SentinelDir::read_attempt), so a command line
+    /// cannot disagree with the record.
+    ///
+    /// # Errors
+    ///
+    /// The file could not be written, or the file's path is not UTF-8 text.
+    pub fn new_attempt(
+        &self,
+        file: &PluginFile,
+        started: Timestamp,
+        lane: Lane,
+        limit: Duration,
+    ) -> io::Result<Attempt> {
+        loop {
+            let attempt = Attempt {
+                id: random_id(),
+                file: file.clone(),
+                started,
+                lane,
+                limit,
+            };
+            let frame = wire::encode(&attempt)?;
+            let path = self.part(attempt.id, Part::Input);
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut input) => {
+                    let written = input.write_all(&frame).and_then(|()| input.sync_all());
+                    if let Err(error) = written {
+                        let _ = fs::remove_file(&path);
+                        return Err(error);
+                    }
+                    return Ok(attempt);
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// Reads back the attempt `new_attempt` wrote.
+    ///
+    /// # Errors
+    ///
+    /// The file is missing or unreadable; a frame that does not decode is [`io::ErrorKind::InvalidData`] with the
+    /// [`WireError`](crate::WireError) as its source.
+    pub fn read_attempt(&self, id: AttemptId) -> io::Result<Attempt> {
+        let bytes = fs::read(self.part(id, Part::Input))?;
+        let attempt: Attempt = wire::decode(&bytes)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        if attempt.id == id {
+            Ok(attempt)
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("the input of {id} is the attempt {}", attempt.id),
+            ))
+        }
+    }
+
+    /// Takes the lock of `attempt` and publishes it: the lock file is made and locked in `tmp/`, then renamed into
+    /// the directory, so a `.lock` that can be seen is always locked.
+    ///
+    /// The holder keeps the [`Sentinel`] until it ends. Dropping it releases the lock and leaves the files.
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::AlreadyExists`] when the attempt's lock is published already, or any error of making,
+    /// locking or renaming the file.
+    pub fn lock(&self, attempt: &Attempt) -> io::Result<Sentinel> {
+        let id = attempt.id;
+        let published = self.part(id, Part::Lock);
+        if published.try_exists()? {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("the attempt {id} is locked already"),
+            ));
+        }
+        let staged = self.tmp().join(files::file_name(id, Part::Lock));
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&staged)?;
+        let published_lock = lock
+            .try_lock()
+            .map_err(io::Error::from)
+            .and_then(|()| fs::rename(&staged, &published));
+        if let Err(error) = published_lock {
+            drop(lock);
+            let _ = fs::remove_file(&staged);
+            return Err(error);
+        }
+        Ok(Sentinel::new(
+            Arc::new(Shared {
+                dir: self.clone(),
+                id,
+                phase: Mutex::new(None),
+            }),
+            lock,
+        ))
+    }
+
+    /// Records that the parent gave up on the attempt, before it kills the child: the evidence that the end of the
+    /// attempt was the parent's doing, which [`recover`](crate::recover) reads as [`Ended::Cancelled`](crate::Ended).
+    ///
+    /// It is a marker beside the phase and not a phase, because the child's own writes can race a parent's, and a
+    /// marker only ever appears. Marking an attempt twice is the same as once.
+    ///
+    /// # Errors
+    ///
+    /// The marker could not be made.
+    pub fn mark_cancelled(&self, id: AttemptId) -> io::Result<()> {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.part(id, Part::Cancel))
+        {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// Deletes every file of the attempt an [`Unreadable`] names: the app's call, after it has shown the user or the
+    /// log what could not be read. [`recover`](crate::recover) never deletes one.
+    ///
+    /// # Errors
+    ///
+    /// A file could not be deleted; the rest were tried.
+    pub fn remove_unreadable(&self, unreadable: &Unreadable) -> io::Result<()> {
+        match unreadable.id {
+            Some(id) => files::remove_all(&self.path, id),
+            None => Ok(()),
+        }
+    }
+}
+
+/// 128 random bits from two independent hashers: std's `RandomState` keys each from the OS, 64 bits apiece.
+fn random_id() -> AttemptId {
+    let half = || RandomState::new().build_hasher().finish().to_le_bytes();
+    let (high, low) = (half(), half());
+    let mut bytes = [0u8; 16];
+    bytes[..8].copy_from_slice(&high);
+    bytes[8..].copy_from_slice(&low);
+    AttemptId::from(bytes)
+}

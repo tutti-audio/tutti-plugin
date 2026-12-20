@@ -1,4 +1,4 @@
-//! Plugin scanning policy: what to probe and whose fault a crash is.
+//! Plugin scanning policy: what to probe, whose fault a crash is, and the crash sentinel.
 //!
 //! Everything that decides is a pure function over values, so a test constructs the inputs and no process or file
 //! system is involved:
@@ -9,6 +9,9 @@
 //!   process ended) into the row to record, blaming a plugin only on evidence: one sighting of a crash is a suspect,
 //!   and only attempts that ran alone confirm it.
 //! - [`role`] reads what a plugin is for from its tags.
+//!
+//! The crate spawns no process, waits on none and starts no thread; running the probes is a later crate's, and
+//! the format bindings come in behind per-format features.
 //!
 //! ```
 //! use std::collections::BTreeMap;
@@ -60,6 +63,10 @@
 //! # Features
 //!
 //! `serde` (off by default): `Serialize` and `Deserialize` for [`Attempt`] and [`Finding`].
+//!
+//! `sentinel` (off by default; implies `serde`): the crash sentinel, a record on disk of what an attempt was doing,
+//! which a crash of the process that ran plugin code, or of the app that waited for it, leaves for the next start
+//! to read: `SentinelDir`, `Sentinel`, `recover` and `Pending`, over a private `postcard` wire.
 
 #![forbid(unsafe_code)]
 
@@ -68,11 +75,20 @@ mod outcome;
 mod policy;
 mod probe;
 mod role;
+#[cfg(feature = "sentinel")]
+mod sentinel;
 mod to_scan;
+#[cfg(feature = "sentinel")]
+mod wire;
 
 pub use clock::now;
 pub use outcome::{Outcome, Record, Unrecorded};
 pub use policy::{Policy, Retries, SCANNER};
 pub use probe::{Attempt, Delivery, Ended, ExitStatus, Finding, Phase, ProbeResult, WireError};
 pub use role::{Role, role};
+#[cfg(feature = "sentinel")]
+pub use sentinel::{
+    OpenError, Pending, PhaseWriter, Recovered, Sentinel, SentinelDir, Unreadable, UnreadableKind,
+    recover,
+};
 pub use to_scan::{LeftKind, ToScan, Why, cacheable, keep_loaded, left_unscanned, to_scan};

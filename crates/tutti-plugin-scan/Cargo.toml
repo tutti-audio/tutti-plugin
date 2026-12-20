@@ -3,7 +3,7 @@ name = "tutti-plugin-scan"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Plugin scanning policy: what to probe and whose fault a crash is"
+description = "Plugin scanning policy: what to probe, whose fault a crash is, and the crash sentinel"
 license.workspace = true
 repository.workspace = true
 keywords = ["audio", "plugin", "clap", "vst3", "scan"]
@@ -20,8 +20,15 @@ workspace = true
 [features]
 # `Serialize` and `Deserialize` for `Attempt` and `Finding`, and the db's records they hold.
 serde = ["dep:serde", "tutti-plugin-db/serde"]
+# The crash sentinel and the private wire its files and a probe's result are written in (postcard).
+sentinel = ["serde", "dep:postcard", "dep:tracing"]
 
 [dependencies]
 tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
 web-time = "1"
 serde = { workspace = true, optional = true }
+postcard = { version = "1", default-features = false, features = ["use-std"], optional = true }
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"

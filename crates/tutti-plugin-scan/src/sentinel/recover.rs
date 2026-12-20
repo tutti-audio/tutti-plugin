@@ -1,0 +1,289 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
+use std::fmt;
+use std::fs::{self, OpenOptions, TryLockError};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use tutti_plugin_db::{AttemptId, Change, Database, FileRecord, Timestamp};
+
+use super::dir::SentinelDir;
+use super::files::{self, Part};
+use super::pending::{Claim, Pending};
+use crate::{
+    Attempt, Delivery, Ended, Finding, Phase, Policy, ProbeResult, Record, WireError, wire,
+};
+
+/// A file with no lock beside it is deleted once it is this many seconds older than `now`: younger, it may belong to
+/// an attempt that has not spawned its child yet, or to a child between making its lock and publishing it.
+const ORPHAN_AGE_SECS: i64 = 60 * 60;
+
+/// What [`recover`] found of the attempts earlier runs left behind.
+#[must_use = "a Pending that is dropped leaves its sentinel for the next recovery; commit each one"]
+#[derive(Debug)]
+pub struct Recovered {
+    /// The attempts whose holder is gone, oldest first, each holding its lock until it is
+    /// [committed](Pending::commit).
+    pub pending: Vec<Pending>,
+    /// What could not be read: reported, kept, and never blamed on the plugin.
+    pub unreadable: Vec<Unreadable>,
+}
+
+/// A sentinel that could not be read, and why. It is kept on disk until the app calls
+/// [`SentinelDir::remove_unreadable`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unreadable {
+    /// The attempt; `None` for the directory itself.
+    pub id: Option<AttemptId>,
+    /// What could not be read.
+    pub kind: UnreadableKind,
+}
+
+/// What of a sentinel could not be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UnreadableKind {
+    /// The sentinel directory could not be listed; the text is the OS's.
+    Directory(String),
+    /// The lock could not be tested (the OS refused, say); the text is the OS's.
+    Lock(String),
+    /// The `.input` is not a frame of this build: without the fingerprint nothing can be said of the attempt.
+    Input(WireError),
+    /// The `.state` holds no phase.
+    State,
+    /// Another file could not be read; the text names it and says why.
+    Io(String),
+}
+
+impl fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.id {
+            Some(id) => write!(f, "attempt {id}: {}", self.kind),
+            None => write!(f, "the sentinel directory: {}", self.kind),
+        }
+    }
+}
+
+impl Error for Unreadable {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.kind)
+    }
+}
+
+impl fmt::Display for UnreadableKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            UnreadableKind::Directory(why) => write!(f, "it could not be listed: {why}"),
+            UnreadableKind::Lock(why) => write!(f, "its lock could not be tested: {why}"),
+            UnreadableKind::Input(wire) => write!(f, "its input is unreadable: {wire}"),
+            UnreadableKind::State => f.write_str("its state holds no phase"),
+            UnreadableKind::Io(why) => f.write_str(why),
+        }
+    }
+}
+
+impl Error for UnreadableKind {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            UnreadableKind::Input(wire) => Some(wire),
+            _ => None,
+        }
+    }
+}
+
+/// Reads what earlier runs left in the directory: one [`Pending`] for each attempt whose holder is gone.
+///
+/// - A lock that is still held (another instance, or a child still unwinding) is skipped.
+/// - A lock that is free belongs to a stale attempt: its result, phase and `.cancel` marker are read into a
+///   [`ProbeResult`] (a missing process is [`Ended::Unknown`]) and [`ProbeResult::outcome`] makes the row. The lock
+///   stays held in the [`Pending`] until it is committed, so two instances never adopt one attempt.
+/// - Several stale attempts at one file fold in the order they started, each against the row the one before made.
+///   A `retry_alone` of an attempt found here is not acted on: the next scan's [`to_scan`](crate::to_scan) sees the
+///   suspect row and plans it.
+/// - What cannot be read is in [`Recovered::unreadable`], kept, and blames nobody.
+/// - A file with no lock beside it that is more than an hour older than `now` is deleted; a younger one may belong to
+///   an attempt that is only starting. A file whose name is not an attempt's is never touched.
+///
+/// It does file-system work: run it on a thread of the app's own. `db` is what the app has applied so far.
+pub fn recover(dir: &SentinelDir, now: Timestamp, db: &Database, policy: &Policy) -> Recovered {
+    let mut unreadable = Vec::new();
+    let locked = match tidy(dir, now) {
+        Ok(locked) => locked,
+        Err(error) => {
+            unreadable.push(Unreadable {
+                id: None,
+                kind: UnreadableKind::Directory(error.to_string()),
+            });
+            BTreeSet::new()
+        }
+    };
+    let mut stale = Vec::new();
+    for id in locked {
+        match claim(dir, id) {
+            Ok(Some(found)) => stale.push(found),
+            Ok(None) => {}
+            Err(kind) => unreadable.push(Unreadable { id: Some(id), kind }),
+        }
+    }
+    stale.sort_by_key(|found| (found.attempt.started, found.attempt.id));
+
+    // The row each file has after the attempts folded so far: the app applies them in this order.
+    let mut rows: BTreeMap<PathBuf, FileRecord> = BTreeMap::new();
+    let pending = stale
+        .into_iter()
+        .map(|found| {
+            let path = &found.attempt.file.path;
+            let previous = rows.get(path).or_else(|| db.get(path));
+            let outcome = ProbeResult {
+                attempt: found.attempt.clone(),
+                delivery: found.delivery,
+                phase: found.phase,
+                ended: found.ended,
+            }
+            .outcome(previous, policy);
+            if let Ok(Record {
+                change: Change::Put(row),
+                ..
+            }) = &outcome.result
+            {
+                rows.insert(path.clone(), row.clone());
+            }
+            Pending::new(outcome, found.claim)
+        })
+        .collect();
+    Recovered {
+        pending,
+        unreadable,
+    }
+}
+
+/// Deletes the orphans and returns the attempts that have a lock file.
+fn tidy(dir: &SentinelDir, now: Timestamp) -> io::Result<BTreeSet<AttemptId>> {
+    let mut attempts = BTreeMap::new();
+    let mut locked = BTreeSet::new();
+    for (path, modified) in regular_files(dir.path())? {
+        let named = path.file_name().and_then(|name| name.to_str());
+        if let Some((id, part, _)) = named.and_then(files::parse_name) {
+            if part == Part::Lock {
+                locked.insert(id);
+            }
+            attempts.insert(path, (id, modified));
+        }
+    }
+    let orphans = attempts
+        .into_iter()
+        .filter(|(_, (id, _))| !locked.contains(id))
+        .map(|(path, (_, modified))| (path, modified));
+    // The folder a lock is made in is ours alone: what is left in it is from a process that died there.
+    let staged = regular_files(&dir.tmp()).unwrap_or_default().into_iter();
+    for (path, modified) in orphans.chain(staged) {
+        if modified.is_some_and(|modified| older_than_an_hour(modified, now))
+            && let Err(error) = fs::remove_file(&path)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            tracing::warn!(path = %path.display(), %error, "an orphaned sentinel file was not deleted");
+        }
+    }
+    Ok(locked)
+}
+
+fn older_than_an_hour(modified: Timestamp, now: Timestamp) -> bool {
+    let cutoff = Timestamp {
+        secs: now.secs.saturating_sub(ORPHAN_AGE_SECS),
+        nanos: now.nanos,
+    };
+    modified < cutoff
+}
+
+/// The regular files of `dir` with their modification times (`None` where the OS cannot say).
+fn regular_files(dir: &Path) -> io::Result<Vec<(PathBuf, Option<Timestamp>)>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        // An entry that vanishes or cannot be read while we list is skipped: it is somebody else's now.
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.is_file() {
+            let modified = metadata.modified().ok().map(Timestamp::from);
+            found.push((entry.path(), modified));
+        }
+    }
+    Ok(found)
+}
+
+/// A stale attempt, read from its files.
+struct Stale {
+    attempt: Attempt,
+    delivery: Delivery,
+    phase: Option<Phase>,
+    ended: Ended,
+    claim: Claim,
+}
+
+/// Takes the lock of an attempt and reads it: `Ok(None)` for one to leave alone (its holder lives, or it was
+/// deleted but for its lock).
+fn claim(dir: &SentinelDir, id: AttemptId) -> Result<Option<Stale>, UnreadableKind> {
+    let io_error = |part: Part, error: io::Error| {
+        UnreadableKind::Io(format!("{}: {error}", files::file_name(id, part)))
+    };
+    let lock = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.part(id, Part::Lock))
+    {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(UnreadableKind::Lock(error.to_string())),
+    };
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Ok(None),
+        Err(TryLockError::Error(error)) => return Err(UnreadableKind::Lock(error.to_string())),
+    }
+    let claim = Claim {
+        dir: dir.clone(),
+        id,
+        lock,
+    };
+
+    let attempt = match fs::read(dir.part(id, Part::Input)) {
+        Ok(bytes) => wire::decode::<Attempt>(&bytes).map_err(UnreadableKind::Input)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // A deletion that a crash cut short: the files before the input are gone, so the attempt was saved.
+            if let Err(error) = files::remove_all(dir.path(), id) {
+                tracing::warn!(attempt = %id, %error, "a sentinel's files were not all deleted");
+            }
+            return Ok(None);
+        }
+        Err(error) => return Err(io_error(Part::Input, error)),
+    };
+    let delivery = match fs::read(dir.part(id, Part::Result)) {
+        Ok(bytes) => match wire::decode::<Finding>(&bytes) {
+            Ok(finding) => Delivery::Ok(finding),
+            Err(error) => Delivery::Corrupt(error),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Delivery::Missing,
+        Err(error) => return Err(io_error(Part::Result, error)),
+    };
+    let phase = match fs::read(dir.part(id, Part::State)) {
+        Ok(bytes) => match bytes.as_slice() {
+            [byte] => Some(files::phase_from_byte(*byte).ok_or(UnreadableKind::State)?),
+            _ => return Err(UnreadableKind::State),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(io_error(Part::State, error)),
+    };
+    let ended = match dir.part(id, Part::Cancel).try_exists() {
+        Ok(true) => Ended::Cancelled,
+        Ok(false) => Ended::Unknown,
+        Err(error) => return Err(io_error(Part::Cancel, error)),
+    };
+    Ok(Some(Stale {
+        attempt,
+        delivery,
+        phase,
+        ended,
+        claim,
+    }))
+}

@@ -3,6 +3,8 @@
 
 mod outcome;
 mod role;
+#[cfg(feature = "sentinel")]
+mod sentinel;
 mod support;
 mod threads;
 mod to_scan;
