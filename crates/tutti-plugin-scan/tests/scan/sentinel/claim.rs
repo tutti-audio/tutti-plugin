@@ -67,3 +67,22 @@ fn an_attempt_that_never_published_a_lock_reads_as_never_started() {
         ))))
     ));
 }
+
+#[test]
+fn an_attempt_that_never_had_a_process_is_removed_with_its_input() {
+    let fx = fixture();
+    let attempt = fx
+        .dir
+        .new_attempt(
+            &file("a.clap"),
+            crate::support::ts(1),
+            Lane::Shared,
+            super::LIMIT,
+        )
+        .unwrap();
+    assert_eq!(fx.extensions(), ["input"]);
+    fx.dir.remove_attempt(&attempt).unwrap();
+    assert_eq!(fx.extensions(), Vec::<String>::new());
+    // Twice is once.
+    fx.dir.remove_attempt(&attempt).unwrap();
+}
