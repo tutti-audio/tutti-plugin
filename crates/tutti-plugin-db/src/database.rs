@@ -41,7 +41,10 @@ pub struct Database {
 /// A write to the database: a value an app folds with [`Database::apply`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 // A change is built, folded once and dropped: a `Box` would only cost the callers their `Change::Put(row)` patterns.
-#[expect(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a change is folded once and dropped; boxing would cost every `Change::Put(row)`"
+)]
 pub enum Change {
     /// Store this row, replacing the row of the same path whole.
     Put(FileRecord),
@@ -50,7 +53,7 @@ pub enum Change {
 }
 
 /// One plugin at one file. The file's path is `row.file.path`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Located<'a> {
     /// The file's row.
     pub row: &'a FileRecord,
@@ -172,14 +175,20 @@ impl<'a> IntoIterator for &'a Database {
     }
 }
 
-/// Builds a database by `Put` of each row, so every row is checked as [`Database::apply`] checks it. A path
-/// that appears twice keeps the later row.
+/// Builds a database by `Put` of each row, so every row is checked as [`Database::apply`] checks it. A path that
+/// appears twice is an [`InvalidKind::DuplicatePath`].
 impl TryFrom<Vec<FileRecord>> for Database {
     type Error = InvalidRecord;
 
     fn try_from(rows: Vec<FileRecord>) -> Result<Self, InvalidRecord> {
         let mut db = Database::new();
         for row in rows {
+            if db.rows.contains_key(&row.file.path) {
+                return Err(InvalidRecord {
+                    path: row.file.path,
+                    kind: InvalidKind::DuplicatePath,
+                });
+            }
             db.apply(Change::Put(row))?;
         }
         Ok(db)

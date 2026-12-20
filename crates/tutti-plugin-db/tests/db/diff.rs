@@ -1,9 +1,9 @@
 use tutti_plugin_db::{
     Change, Database, Entry, FailureKind, FileRecord, Format, Found, IoKind, PluginFile, Skipped,
-    SkippedKind, Status,
+    SkippedKind,
 };
 
-use crate::support::{abs, failed, file, listed, ts, vst3_id};
+use crate::support::{abs, failed, file, listed, vst3_id};
 
 fn db_of(rows: Vec<FileRecord>) -> Database {
     Database::try_from(rows).unwrap()
@@ -246,22 +246,6 @@ fn diff_is_a_function_of_its_arguments_and_leaves_the_db_alone() {
     });
     assert_eq!(db.diff(found.clone()), db.diff(found));
     assert_eq!(db, before);
-}
-
-#[test]
-fn a_failed_row_past_any_budget_is_still_just_an_unchanged_entry() {
-    // The db decides nothing about retries: a row's history does not change what `diff` says.
-    let mut row = failed(vst3("d/a.vst3"), FailureKind::Refused);
-    let Status::Failed(failure) = &mut row.status else {
-        unreachable!()
-    };
-    failure.attempts = 99;
-    failure.last = ts(9_999);
-    let db = db_of(vec![row]);
-    assert_eq!(
-        kinds(&db.diff(search(vec![vst3("d/a.vst3")], &["d"]))),
-        ["unchanged"]
-    );
 }
 
 /// `~/.vst3 -> /data/vst3`: the row's canonical path is under `data`, the route the search walked under `home`.

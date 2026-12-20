@@ -289,3 +289,19 @@ fn a_timestamp_with_nanos_out_of_range_is_an_error() {
     let bad = read_with(|rows| b(rows)["started"]["nanos"] = json!(1_000_000_000_u64));
     assert!(bad.is_err());
 }
+
+#[test]
+fn a_format_is_its_lowercase_text_in_the_document() {
+    assert_eq!(serde_json::to_value(Format::Vst3).unwrap(), json!("vst3"));
+    assert_eq!(
+        serde_json::from_value::<Format>(json!("clap")).unwrap(),
+        Format::Clap
+    );
+    assert!(serde_json::from_value::<Format>(json!("Clap")).is_err());
+}
+
+#[test]
+fn a_document_with_one_path_twice_is_an_error() {
+    let dup = read_with(|rows| rows.push(rows[0].clone()));
+    assert!(dup.unwrap_err().to_string().contains("same path"));
+}

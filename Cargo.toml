@@ -14,9 +14,7 @@ repository = "https://github.com/tutti-audio/tutti-plugin"
 broken_intra_doc_links = "deny"
 private_intra_doc_links = "deny"
 
-# `cfg(docsrs)` is set by docs.rs.
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
 missing_docs = "warn"
 missing_debug_implementations = "deny"
 unreachable_pub = "deny"

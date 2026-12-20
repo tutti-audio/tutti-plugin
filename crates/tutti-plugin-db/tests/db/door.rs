@@ -252,3 +252,12 @@ fn a_database_is_built_from_rows_checked_as_apply_checks_them() {
     let err = Database::try_from(vec![ok, bad]).unwrap_err();
     assert_eq!(err.kind, InvalidKind::DuplicateId);
 }
+
+#[test]
+fn a_path_twice_in_a_collection_is_refused() {
+    let first = listed(file("a.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]);
+    let second = failed(file("a.vst3", Format::Vst3, 1, 1), FailureKind::Refused);
+    let err = Database::try_from(vec![first, second]).unwrap_err();
+    assert_eq!(err.kind, InvalidKind::DuplicatePath);
+    assert_eq!(err.path, abs("a.vst3"));
+}

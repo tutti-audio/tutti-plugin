@@ -206,3 +206,21 @@ fn an_id_that_moves_resolves_to_its_new_path() {
         abs("new/x.vst3")
     );
 }
+
+#[test]
+fn the_path_tie_break_is_path_order_not_byte_order() {
+    // Component-wise `a` < `a-b`; byte-wise `a-b/z` < `a/z` because `-` sorts before `/`.
+    let mut db = Database::new();
+    put(
+        &mut db,
+        listed(file("a-b/z.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]),
+    );
+    put(
+        &mut db,
+        listed(file("a/z.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]),
+    );
+    assert_eq!(
+        db.resolve(&vst3_id(1)).unwrap().row.file.path,
+        abs("a/z.vst3")
+    );
+}

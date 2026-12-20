@@ -5,9 +5,10 @@ use std::str::FromStr;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-/// A plugin format.
+/// A plugin format. The text form is `clap` or `vst3`: `Display`, `FromStr` and serde agree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 #[non_exhaustive]
 pub enum Format {
     /// CLAP.
@@ -22,6 +23,18 @@ impl fmt::Display for Format {
             Format::Clap => "clap",
             Format::Vst3 => "vst3",
         })
+    }
+}
+
+impl FromStr for Format {
+    type Err = ParseIdError;
+
+    fn from_str(s: &str) -> Result<Self, ParseIdError> {
+        match s {
+            "clap" => Ok(Format::Clap),
+            "vst3" => Ok(Format::Vst3),
+            _ => Err(ParseIdError::new("format (`clap` or `vst3`)", s)),
+        }
     }
 }
 
@@ -113,12 +126,21 @@ pub struct ClapId(String);
 impl ClapId {
     /// The id, or `None` when `id` is blank or holds a NUL.
     pub fn new(id: String) -> Option<Self> {
-        let usable = !id.trim().is_empty() && !id.contains('\0');
-        usable.then_some(ClapId(id))
+        usable(&id).then_some(ClapId(id))
     }
 
     /// The id's text.
     pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn usable(id: &str) -> bool {
+    !id.trim().is_empty() && !id.contains('\0')
+}
+
+impl AsRef<str> for ClapId {
+    fn as_ref(&self) -> &str {
         &self.0
     }
 }
@@ -147,7 +169,11 @@ impl TryFrom<String> for ClapId {
     type Error = ParseIdError;
 
     fn try_from(s: String) -> Result<Self, ParseIdError> {
-        ClapId::new(s.clone()).ok_or_else(|| ParseIdError::new("CLAP id (not blank, no NUL)", &s))
+        if usable(&s) {
+            Ok(ClapId(s))
+        } else {
+            Err(ParseIdError::new("CLAP id (not blank, no NUL)", &s))
+        }
     }
 }
 

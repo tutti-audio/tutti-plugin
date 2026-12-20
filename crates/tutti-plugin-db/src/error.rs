@@ -23,6 +23,8 @@ pub enum InvalidKind {
     DuplicateId,
     /// A listing holds no plugin.
     EmptyListing,
+    /// Two rows of a collection have one path.
+    DuplicatePath,
 }
 
 impl fmt::Display for InvalidRecord {
@@ -32,6 +34,7 @@ impl fmt::Display for InvalidRecord {
             InvalidKind::FormatMismatch => "a plugin's id is of another format than the file's",
             InvalidKind::DuplicateId => "an id appears twice in its listing",
             InvalidKind::EmptyListing => "its listing holds no plugin",
+            InvalidKind::DuplicatePath => "another row has the same path",
         };
         write!(f, "invalid row for {}: {why}", self.path.display())
     }

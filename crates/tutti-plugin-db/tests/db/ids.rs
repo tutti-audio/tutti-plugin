@@ -30,7 +30,7 @@ fn class_uid_refuses_what_is_not_32_hex_digits() {
         "E831FF31-F2D5-4301-928E-BBEE25697802",
         " E831FF31F2D54301928EBBEE2569780",
         // 32 bytes but not ASCII digits: two 3-byte characters and 26 digits.
-        "€€E831FF31F2D54301928EBBEE256",
+        "€€E831FF31F2D54301928EBBEE25",
     ];
     for text in bad {
         assert!(text.parse::<ClassUid>().is_err(), "{text:?} parsed");
@@ -121,4 +121,22 @@ fn ids_order_by_format_then_value() {
     let mut ids = vec![vst3.clone(), clap_b.clone(), clap_a.clone()];
     ids.sort();
     assert_eq!(ids, [clap_a, clap_b, vst3]);
+}
+
+#[test]
+fn format_text_is_one_form_for_display_from_str_and_serde() {
+    for (format, text) in [(Format::Clap, "clap"), (Format::Vst3, "vst3")] {
+        assert_eq!(format.to_string(), text);
+        assert_eq!(text.parse::<Format>().unwrap(), format);
+    }
+    assert!("Clap".parse::<Format>().is_err());
+    assert!("au".parse::<Format>().is_err());
+}
+
+#[test]
+fn clap_id_is_a_str_and_a_moved_string_keeps_its_bytes() {
+    let id = ClapId::new("com.x.a".to_owned()).unwrap();
+    assert_eq!(AsRef::<str>::as_ref(&id), "com.x.a");
+    assert_eq!(ClapId::try_from("com.x.a".to_owned()).unwrap(), id);
+    assert!(ClapId::try_from(" ".to_owned()).is_err());
 }

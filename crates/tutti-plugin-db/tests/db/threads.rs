@@ -1,6 +1,6 @@
 use tutti_plugin_db::{
-    Change, Contents, Database, Entry, FileRecord, Found, Located, ParseIdError, PluginFile,
-    PluginId, Status,
+    Change, Contents, Database, Entry, Failure, FileRecord, Fingerprint, Found, InvalidRecord,
+    Located, ParseIdError, PluginFile, PluginId, Status, Timestamp,
 };
 
 fn send_sync<T: Send + Sync + Clone>() {}
@@ -17,6 +17,10 @@ fn the_database_and_every_record_are_send_sync_and_clone() {
     send_sync::<Entry>();
     send_sync::<PluginId>();
     send_sync::<ParseIdError>();
+    send_sync::<InvalidRecord>();
+    send_sync::<Timestamp>();
+    send_sync::<Failure>();
+    send_sync::<Fingerprint>();
     fn located<T: Send + Sync + Copy>() {}
     located::<Located<'static>>();
 }

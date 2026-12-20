@@ -13,7 +13,6 @@ documentation = "https://docs.rs/tutti-plugin-db"
 
 [package.metadata.docs.rs]
 all-features = true
-rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]
 workspace = true
