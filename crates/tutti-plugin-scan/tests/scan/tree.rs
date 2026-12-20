@@ -80,8 +80,8 @@ pub(crate) fn set_mtime(path: &Path, secs: u64) {
 }
 
 /// The `load_path`s of what a search found, relative to `base`, in the order found.
-pub(crate) fn found_at(found: &SearchResult, base: &Path) -> Vec<PathBuf> {
-    found
+pub(crate) fn paths_of(result: &SearchResult, base: &Path) -> Vec<PathBuf> {
+    result
         .files
         .iter()
         .map(|file| file.load_path.strip_prefix(base).unwrap().to_path_buf())
@@ -89,9 +89,9 @@ pub(crate) fn found_at(found: &SearchResult, base: &Path) -> Vec<PathBuf> {
 }
 
 /// The format of the one file a search found.
-pub(crate) fn only_format(found: &SearchResult) -> Format {
-    assert_eq!(found.files.len(), 1, "{found:?}");
-    found.files[0].format
+pub(crate) fn only_format(result: &SearchResult) -> Format {
+    assert_eq!(result.files.len(), 1, "{result:?}");
+    result.files[0].format
 }
 
 /// The extension of the first format this build has a binding for.

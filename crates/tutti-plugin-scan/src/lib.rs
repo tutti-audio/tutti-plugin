@@ -147,7 +147,7 @@
 //!
 //! `sentinel` (off by default; implies `serde`): the crash sentinel, a record on disk of what an attempt was doing,
 //! which a crash of the process that ran plugin code, or of the app that waited for it, leaves for the next start
-//! to read: `SentinelDir`, `Sentinel`, `recover` and `Pending`, over a private `postcard` wire.
+//! to read: `SentinelDir`, `Sentinel`, `recover` and `Pending`, over a private `postcard` frame.
 
 #![forbid(unsafe_code)]
 
@@ -158,6 +158,8 @@ mod describe;
 mod file;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod find;
+#[cfg(feature = "sentinel")]
+mod frame;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod image;
 mod outcome;
@@ -171,8 +173,6 @@ mod scan_job;
 mod sentinel;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod stamp;
-#[cfg(feature = "sentinel")]
-mod wire;
 
 pub use clock::now;
 #[cfg(any(feature = "clap", feature = "vst3"))]

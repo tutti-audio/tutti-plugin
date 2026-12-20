@@ -6,11 +6,11 @@ use tutti_plugin_db::{AttemptId, Contents};
 
 use super::dir::SentinelDir;
 use super::files::{self, Part};
-use crate::{DescribeError, Phase, wire};
+use crate::{DescribeError, Phase, frame};
 
 /// What a [`Sentinel`] and its [`PhaseWriter`]s share: the attempt and the phase last written.
 #[derive(Debug)]
-pub(super) struct Shared {
+pub(super) struct SharedState {
     pub(super) dir: SentinelDir,
     pub(super) id: AttemptId,
     /// The phase in `.state`. Its lock is held across a write, so a phase never goes back and two threads cannot
@@ -18,7 +18,7 @@ pub(super) struct Shared {
     pub(super) phase: Mutex<Option<Phase>>,
 }
 
-impl Shared {
+impl SharedState {
     /// Writes `phase` unless the file holds one that outranks it or equals it.
     fn mark(&self, phase: Phase) -> io::Result<()> {
         let mut current = self.phase.lock().unwrap_or_else(PoisonError::into_inner);
@@ -42,13 +42,13 @@ impl Shared {
 /// for the parent or the next [`recover`](crate::recover) to read. Take it from [`SentinelDir::lock`].
 #[derive(Debug)]
 pub struct Sentinel {
-    shared: Arc<Shared>,
+    shared: Arc<SharedState>,
     /// The held lock; the handle's life is the lock's.
     lock: File,
 }
 
 impl Sentinel {
-    pub(super) fn new(shared: Arc<Shared>, lock: File) -> Self {
+    pub(super) fn new(shared: Arc<SharedState>, lock: File) -> Self {
         Sentinel { shared, lock }
     }
 
@@ -69,7 +69,7 @@ impl Sentinel {
     ///
     /// The description could not be encoded or written.
     pub fn write_result(&self, described: &Result<Contents, DescribeError>) -> io::Result<()> {
-        let frame = wire::encode(described)?;
+        let frame = frame::encode(described)?;
         files::replace(
             self.shared.dir.path(),
             &files::file_name(self.shared.id, Part::Result),
@@ -116,7 +116,7 @@ impl Sentinel {
 /// nothing. Cloning shares the attempt.
 #[derive(Clone, Debug)]
 pub struct PhaseWriter {
-    shared: Arc<Shared>,
+    shared: Arc<SharedState>,
 }
 
 impl PhaseWriter {

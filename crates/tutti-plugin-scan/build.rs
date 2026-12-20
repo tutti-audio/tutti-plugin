@@ -1,4 +1,4 @@
-//! Writes the build id the sentinel's wire frames carry: a hash of this crate's version, manifest and sources and of
+//! Writes the build id the sentinel's frames carry: a hash of this crate's version, manifest and sources and of
 //! the database crate's, whose records the frames hold.
 //!
 //! A frame written by another build (a stale probe executable beside the app, a sentinel an earlier build left

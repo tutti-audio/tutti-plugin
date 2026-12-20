@@ -236,13 +236,13 @@ fn unchanged_row<'a>(file: &'a PluginFile, row: &'a FileRecord, policy: &Policy)
         }
         Status::Listed(contents) => {
             let suspects = contents.notes.iter().find_map(|note| match note {
-                Note::Suspect(seen) => Some(seen.len()),
+                Note::Suspect(observations) => Some(observations.len()),
                 _ => None,
             });
             match suspects {
                 None => Decision::Keep,
-                Some(seen) => {
-                    let attempts = u32::try_from(seen).unwrap_or(u32::MAX);
+                Some(observations) => {
+                    let attempts = u32::try_from(observations).unwrap_or(u32::MAX);
                     if attempts < policy.max_suspect_attempts {
                         Decision::Scan(scan(file, row, Reason::Suspect, true))
                     } else {

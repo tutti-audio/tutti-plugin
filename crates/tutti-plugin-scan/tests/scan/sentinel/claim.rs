@@ -11,7 +11,7 @@ const CRASHED: Exit = Exit::Exited(ExitStatus::Signal(11));
 #[test]
 fn a_claimed_attempt_is_read_and_cannot_be_adopted_by_a_second_recovery() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
 
@@ -32,7 +32,7 @@ fn a_claimed_attempt_is_read_and_cannot_be_adopted_by_a_second_recovery() {
 #[test]
 fn an_attempt_whose_lock_another_holder_keeps_is_read_without_a_sentinel_to_delete() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
 
     let claimed = fx.dir.claim(&attempt, CRASHED).unwrap();

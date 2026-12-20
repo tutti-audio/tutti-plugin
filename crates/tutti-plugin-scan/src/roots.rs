@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use tutti_plugin_db::Format;
 
-use crate::file::built;
+use crate::file::has_binding;
 
 /// One folder to search and where it ranks.
 ///
@@ -50,7 +50,7 @@ impl Default for Root {
 fn compiled_formats() -> Vec<Format> {
     [Format::Clap, Format::Vst3]
         .into_iter()
-        .filter(|format| built(*format))
+        .filter(|format| has_binding(*format))
         .collect()
 }
 

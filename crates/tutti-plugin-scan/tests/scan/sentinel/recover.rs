@@ -12,8 +12,8 @@ use tutti_plugin_scan::{
 
 use super::{Fixture, described, fixture, only};
 use crate::support::{
-    abs, contents, failure, file, file_sized, is_failed, is_suspected, notes, recorded, ts,
-    unrecorded,
+    abs, contents, failure, file, file_sized, is_failed, is_suspected, not_recorded, notes,
+    recorded, ts,
 };
 
 fn empty() -> Database {
@@ -28,7 +28,7 @@ fn row_of(fx: &Fixture, db: &Database) -> (tutti_plugin_db::FileRecord, bool) {
 
 fn why_of(fx: &Fixture) -> NotRecorded {
     let pending = only(fx.recover(&empty()));
-    unrecorded((*pending).clone())
+    not_recorded((*pending).clone())
 }
 
 // ---- a child that died --------------------------------------------------------------------------------------
@@ -37,7 +37,7 @@ fn why_of(fx: &Fixture) -> NotRecorded {
 fn a_child_that_died_while_loading_is_an_interrupted_suspect_with_the_armed_file_and_time() {
     let fx = fixture();
     let f = file("a.clap");
-    let (attempt, sentinel) = fx.arm(&f, 5, false);
+    let (attempt, sentinel) = fx.lock_attempt(&f, 5, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     let (row, retry) = row_of(&fx, &empty());
@@ -54,28 +54,28 @@ fn a_child_that_died_while_loading_is_an_interrupted_suspect_with_the_armed_file
 fn a_file_replaced_after_arming_is_probed_again_and_an_unchanged_one_is_suspect() {
     let fx = fixture();
     let armed = file("a.clap");
-    let (_attempt, sentinel) = fx.arm(&armed, 5, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&armed, 5, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     let (row, _) = row_of(&fx, &empty());
     let mut db = Database::new();
     db.apply(Change::Put(row)).unwrap();
 
-    let found = |files| SearchResult {
+    let search = |files| SearchResult {
         files,
         skipped: Vec::new(),
         roots: vec![abs("")],
     };
     // The fingerprint the row holds is the one read before the attempt, so a replaced file differs from it.
     let replaced = file_sized("a.clap", tutti_plugin_db::Format::Clap, 9_999);
-    let entries = db.diff(found(vec![replaced]));
+    let entries = db.diff(search(vec![replaced]));
     assert!(matches!(entries[0], DiffEntry::Changed { .. }));
     let picked: Vec<_> = scan_jobs(&entries, &Policy::default())
         .map(|i| (i.reason, i.alone))
         .collect();
     assert_eq!(picked, [(Reason::Changed, false)]);
 
-    let entries = db.diff(found(vec![armed]));
+    let entries = db.diff(search(vec![armed]));
     assert!(matches!(entries[0], DiffEntry::Unchanged { .. }));
     let picked: Vec<_> = scan_jobs(&entries, &Policy::default())
         .map(|i| (i.reason, i.alone))
@@ -86,7 +86,7 @@ fn a_file_replaced_after_arming_is_probed_again_and_an_unchanged_one_is_suspect(
 #[test]
 fn a_child_that_died_while_unloading_with_no_result_blames_nobody() {
     let fx = fixture();
-    let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     sentinel.mark_unloading().unwrap();
     drop(sentinel);
@@ -96,7 +96,7 @@ fn a_child_that_died_while_unloading_with_no_result_blames_nobody() {
 #[test]
 fn a_child_that_died_after_writing_its_result_is_listed() {
     let fx = fixture();
-    let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     sentinel.write_result(&described()).unwrap();
     sentinel.mark_unloading().unwrap();
@@ -110,7 +110,7 @@ fn a_child_that_died_after_writing_its_result_is_listed() {
 fn a_result_beside_the_loading_phase_or_no_phase_is_adopted_too() {
     for phased in [true, false] {
         let fx = fixture();
-        let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+        let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
         if phased {
             sentinel.mark_loading().unwrap();
         }
@@ -124,7 +124,7 @@ fn a_result_beside_the_loading_phase_or_no_phase_is_adopted_too() {
 #[test]
 fn a_failed_description_is_recorded_as_the_child_said_it() {
     let fx = fixture();
-    let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     sentinel
         .write_result(&Err(tutti_plugin_scan::DescribeError {
@@ -141,7 +141,7 @@ fn a_failed_description_is_recorded_as_the_child_said_it() {
 #[test]
 fn a_child_that_never_recorded_a_phase_never_ran_plugin_code() {
     let fx = fixture();
-    let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     drop(sentinel);
     assert_eq!(why_of(&fx), NotRecorded::NeverStarted(Exit::Unknown));
 }
@@ -149,7 +149,7 @@ fn a_child_that_never_recorded_a_phase_never_ran_plugin_code() {
 #[test]
 fn a_cancel_marker_beside_loading_settles_cancelled() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     fx.dir.mark_cancelled(attempt.id).unwrap();
@@ -159,7 +159,7 @@ fn a_cancel_marker_beside_loading_settles_cancelled() {
 #[test]
 fn a_cancel_marker_wins_over_a_missing_phase() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     drop(sentinel);
     fx.dir.mark_cancelled(attempt.id).unwrap();
     assert_eq!(why_of(&fx), NotRecorded::Cancelled);
@@ -168,7 +168,7 @@ fn a_cancel_marker_wins_over_a_missing_phase() {
 #[test]
 fn a_cancel_marker_does_not_hide_a_delivered_result() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     sentinel.write_result(&described()).unwrap();
     drop(sentinel);
@@ -181,7 +181,7 @@ fn a_cancel_marker_does_not_hide_a_delivered_result() {
 fn an_unload_that_was_killed_is_a_listing_that_recovery_cannot_blame() {
     // The parent's kill is the only way an unload ends at the limit, and recovery never saw a process: no note.
     let fx = fixture();
-    let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     sentinel.write_result(&described()).unwrap();
     sentinel.mark_unloading().unwrap();
@@ -193,11 +193,11 @@ fn an_unload_that_was_killed_is_a_listing_that_recovery_cannot_blame() {
 #[test]
 fn an_alone_attempt_that_died_counts_as_alone() {
     let fx = fixture();
-    let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, true);
+    let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, true);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     let (row, _) = row_of(&fx, &empty());
-    assert!(failure(&row).seen[0].alone);
+    assert!(failure(&row).observations[0].alone);
 }
 
 // ---- what cannot be read -----------------------------------------------------------------------------------
@@ -212,7 +212,7 @@ fn from_another_build(path: &std::path::Path) {
 #[test]
 fn an_input_of_another_build_is_reported_and_kept() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     from_another_build(&fx.file(&attempt, "input"));
@@ -236,7 +236,7 @@ fn an_input_of_another_build_is_reported_and_kept() {
 #[test]
 fn an_unreadable_input_is_kept_until_the_app_removes_it_and_then_is_gone() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     fs::write(fx.file(&attempt, "input"), b"junk").unwrap();
@@ -254,7 +254,7 @@ fn an_unreadable_input_is_kept_until_the_app_removes_it_and_then_is_gone() {
 #[test]
 fn a_result_of_another_build_is_a_bad_result_and_blames_nobody() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     sentinel.write_result(&described()).unwrap();
     drop(sentinel);
@@ -268,7 +268,7 @@ fn a_result_of_another_build_is_a_bad_result_and_blames_nobody() {
 #[test]
 fn a_truncated_result_is_a_bad_result() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     sentinel.write_result(&described()).unwrap();
     drop(sentinel);
@@ -281,7 +281,7 @@ fn a_truncated_result_is_a_bad_result() {
 fn a_state_that_holds_no_phase_is_reported_and_kept() {
     for junk in [&b"\x09"[..], b"", b"\x01\x01"] {
         let fx = fixture();
-        let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+        let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
         sentinel.mark_loading().unwrap();
         drop(sentinel);
         fs::write(fx.file(&attempt, "state"), junk).unwrap();
@@ -322,7 +322,7 @@ fn a_file_that_is_not_an_attempts_is_never_touched() {
 #[test]
 fn a_lock_still_held_is_skipped_even_after_the_state_was_replaced() {
     let fx = fixture();
-    let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     let before = fx.extensions();
     for step in 0..3 {
         match step {
@@ -346,7 +346,7 @@ fn a_lock_still_held_is_skipped_even_after_the_state_was_replaced() {
 #[test]
 fn a_second_recovery_skips_what_the_first_still_holds() {
     let fx = fixture();
-    let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     let first = fx.recover(&empty());
@@ -366,7 +366,7 @@ fn a_second_recovery_skips_what_the_first_still_holds() {
 #[test]
 fn an_attempt_the_db_already_holds_is_adopted_as_the_identity() {
     let fx = fixture();
-    let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     // The app saved the row and was killed before it deleted the sentinel.
@@ -383,10 +383,10 @@ fn two_stale_attempts_at_one_file_fold_in_the_order_they_started() {
     let fx = fixture();
     let f = file("a.clap");
     // Armed in the reverse of the order they started in.
-    let (later, sentinel) = fx.arm(&f, 9, false);
+    let (later, sentinel) = fx.lock_attempt(&f, 9, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
-    let (earlier, sentinel) = fx.arm(&f, 3, false);
+    let (earlier, sentinel) = fx.lock_attempt(&f, 3, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
 
@@ -400,15 +400,19 @@ fn two_stale_attempts_at_one_file_fold_in_the_order_they_started() {
     // The second is folded against the first's row, not against the db's nothing.
     assert_eq!(failure(&second).attempts, 2);
     assert_eq!(failure(&second).first, ts(3));
-    let seen: Vec<_> = failure(&second).seen.iter().map(|o| o.attempt).collect();
-    assert_eq!(seen, [earlier.id, later.id]);
+    let observations: Vec<_> = failure(&second)
+        .observations
+        .iter()
+        .map(|o| o.attempt)
+        .collect();
+    assert_eq!(observations, [earlier.id, later.id]);
 }
 
 #[test]
 fn attempts_at_different_files_do_not_share_a_row() {
     let fx = fixture();
     for (name, started) in [("a.clap", 1), ("b.clap", 2)] {
-        let (_attempt, sentinel) = fx.arm(&file(name), started, false);
+        let (_attempt, sentinel) = fx.lock_attempt(&file(name), started, false);
         sentinel.mark_loading().unwrap();
         drop(sentinel);
     }
@@ -423,7 +427,7 @@ fn attempts_at_different_files_do_not_share_a_row() {
 fn recovery_does_not_apply_a_retry_alone() {
     // A suspect found here is only a row: the next scan's `scan_jobs` plans the re-probe.
     let fx = fixture();
-    let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     let pending = only(fx.recover(&empty()));
@@ -434,7 +438,7 @@ fn recovery_does_not_apply_a_retry_alone() {
 fn a_listing_with_a_note_of_a_streak_survives_a_recovered_suspect() {
     let fx = fixture();
     let f = file("a.clap");
-    let (_listed, sentinel) = fx.arm(&f, 1, false);
+    let (_listed, sentinel) = fx.lock_attempt(&f, 1, false);
     sentinel.mark_loading().unwrap();
     sentinel.write_result(&described()).unwrap();
     drop(sentinel);
@@ -444,21 +448,21 @@ fn a_listing_with_a_note_of_a_streak_survives_a_recovered_suspect() {
     db.apply(Change::Put(listed)).unwrap();
     first.commit(|_| Ok::<(), ()>(())).unwrap();
 
-    let (_attempt, sentinel) = fx.arm(&f, 2, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&f, 2, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     let (row, _) = row_of(&fx, &db);
     let Status::Listed(Contents { notes, .. }) = &row.status else {
         panic!("the listing is kept")
     };
-    assert!(matches!(notes.as_slice(), [Note::Suspect(seen)] if seen.len() == 1));
+    assert!(matches!(notes.as_slice(), [Note::Suspect(observations)] if observations.len() == 1));
 }
 
 // ---- deletion order and orphans ------------------------------------------------------------------------------
 
 /// A directory with every file of one finished attempt, its holder gone.
 fn finished(fx: &Fixture) -> tutti_plugin_scan::Attempt {
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     sentinel.write_result(&described()).unwrap();
     sentinel.mark_unloading().unwrap();
@@ -529,7 +533,7 @@ fn a_file_with_no_lock_is_deleted_only_when_more_than_an_hour_old() {
 #[test]
 fn a_file_beside_a_lock_is_not_an_orphan_however_old() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     for extension in ["input", "state", "lock"] {

@@ -10,7 +10,7 @@ use tutti_plugin_db::{AttemptId, Change, Contents, Database, FileRecord, Timesta
 use super::dir::SentinelDir;
 use super::files::{self, Part};
 use super::pending::{Claim, Pending};
-use crate::{Attempt, DescribeError, Exit, Policy, ProbeResult, Record, WireError, wire};
+use crate::{Attempt, DescribeError, Exit, Policy, ProbeResult, Record, WireError, frame};
 
 /// A file with no lock beside it is deleted once it is this many seconds older than `now`: younger, it may belong to
 /// an attempt that has not spawned its child yet, or to a child between making its lock and publishing it.
@@ -73,7 +73,7 @@ impl fmt::Display for UnreadableKind {
         match self {
             UnreadableKind::Directory(why) => write!(f, "it could not be listed: {why}"),
             UnreadableKind::Lock(why) => write!(f, "its lock could not be tested: {why}"),
-            UnreadableKind::Input(wire) => write!(f, "its input is unreadable: {wire}"),
+            UnreadableKind::Input(error) => write!(f, "its input is unreadable: {error}"),
             UnreadableKind::State => f.write_str("its state holds no phase"),
             UnreadableKind::Io(why) => f.write_str(why),
         }
@@ -83,7 +83,7 @@ impl fmt::Display for UnreadableKind {
 impl Error for UnreadableKind {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            UnreadableKind::Input(wire) => Some(wire),
+            UnreadableKind::Input(error) => Some(error),
             _ => None,
         }
     }
@@ -146,20 +146,20 @@ pub fn recover(dir: &SentinelDir, now: Timestamp, db: &Database, policy: &Policy
     let mut stale = Vec::new();
     for id in locked {
         match claim(dir, id) {
-            Ok(Some(found)) => stale.push(found),
+            Ok(Some(claimed)) => stale.push(claimed),
             Ok(None) => {}
             Err(kind) => unreadable.push(Unreadable { id: Some(id), kind }),
         }
     }
-    stale.sort_by_key(|found| (found.probe.attempt.started, found.probe.attempt.id));
+    stale.sort_by_key(|claimed| (claimed.probe.attempt.started, claimed.probe.attempt.id));
 
     // The row each file has after the attempts folded so far: the app applies them in this order.
     let mut rows: BTreeMap<PathBuf, FileRecord> = BTreeMap::new();
     let pending = stale
         .into_iter()
-        .map(|found| {
-            let path = found.probe.attempt.file.path.clone();
-            let pending = found.pending(rows.get(&path).or_else(|| db.get(&path)), policy);
+        .map(|claimed| {
+            let path = claimed.probe.attempt.file.path.clone();
+            let pending = claimed.pending(rows.get(&path).or_else(|| db.get(&path)), policy);
             if let Ok(Record {
                 change: Change::Put(row),
                 ..
@@ -216,7 +216,7 @@ fn older_than_an_hour(modified: Timestamp, now: Timestamp) -> bool {
 
 /// The regular files of `dir` with their modification times (`None` where the OS cannot say).
 fn regular_files(dir: &Path) -> io::Result<Vec<(PathBuf, Option<Timestamp>)>> {
-    let mut found = Vec::new();
+    let mut files = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         // An entry that vanishes or cannot be read while we list is skipped: it is somebody else's now.
@@ -225,10 +225,10 @@ fn regular_files(dir: &Path) -> io::Result<Vec<(PathBuf, Option<Timestamp>)>> {
         };
         if metadata.is_file() {
             let modified = metadata.modified().ok().map(Timestamp::from);
-            found.push((entry.path(), modified));
+            files.push((entry.path(), modified));
         }
     }
-    Ok(found)
+    Ok(files)
 }
 
 /// Whether a refused open of a lock means its holder lives or is deleting it, and so is nothing to report: the file is
@@ -278,7 +278,7 @@ fn claim(dir: &SentinelDir, id: AttemptId) -> Result<Option<Claimed>, Unreadable
         lock,
     };
     let attempt = match fs::read(dir.part(id, Part::Input)) {
-        Ok(bytes) => wire::decode::<Attempt>(&bytes).map_err(UnreadableKind::Input)?,
+        Ok(bytes) => frame::decode::<Attempt>(&bytes).map_err(UnreadableKind::Input)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             // A deletion that a crash cut short: the files before the input are gone, so the attempt was saved.
             if let Err(error) = files::remove_all(dir.path(), id) {
@@ -348,7 +348,7 @@ fn read_files(
 ) -> Result<ProbeResult, UnreadableKind> {
     let id = attempt.id;
     let child_result = match fs::read(dir.part(id, Part::Result)) {
-        Ok(bytes) => Some(wire::decode::<Result<Contents, DescribeError>>(&bytes)),
+        Ok(bytes) => Some(frame::decode::<Result<Contents, DescribeError>>(&bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(io_error(id, Part::Result, error)),
     };

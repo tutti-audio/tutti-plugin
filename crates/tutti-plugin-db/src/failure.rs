@@ -37,7 +37,7 @@ pub struct Failure {
     /// The attempts at this fingerprint: monotone, never reset by a change of kind.
     pub attempts: u32,
     /// The latest observations at this fingerprint, oldest first. Their number is capped by the writer.
-    pub seen: Vec<Observation>,
+    pub observations: Vec<Observation>,
     /// The cause's text, for a human; at most 1 KiB, written once by the describer.
     pub message: Option<String>,
 }

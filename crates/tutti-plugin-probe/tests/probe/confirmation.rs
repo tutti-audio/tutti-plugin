@@ -47,7 +47,11 @@ fn a_crasher_among_others_is_suspected_first_then_failed_by_probes_alone() {
             failure.kind,
             FailureKind::Crashed(Crash::Signal(_) | Crash::Exit(_))
         ));
-        let alone: Vec<bool> = failure.seen.iter().map(|seen| seen.alone).collect();
+        let alone: Vec<bool> = failure
+            .observations
+            .iter()
+            .map(|observations| observations.alone)
+            .collect();
         assert_eq!(alone, [false, true, true]);
         assert!(fx.extensions().is_empty());
     }
@@ -69,7 +73,9 @@ fn the_first_sighting_is_in_the_apps_hands_before_the_confirming_probe_starts() 
         let second = probes.next().unwrap();
         let (row, _) = recorded(&second.pending);
         assert_eq!(row.attempt, second.pending.attempt);
-        assert!(matches!(&row.status, Status::Suspected(failure) if failure.seen.len() == 2));
+        assert!(
+            matches!(&row.status, Status::Suspected(failure) if failure.observations.len() == 2)
+        );
         commit(&mut database, second);
     }
 }

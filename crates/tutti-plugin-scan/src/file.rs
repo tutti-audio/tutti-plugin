@@ -77,7 +77,7 @@ impl From<io::Error> for PluginFileError {
 }
 
 /// Whether this build has a binding for `format`.
-pub(crate) fn built(format: Format) -> bool {
+pub(crate) fn has_binding(format: Format) -> bool {
     (cfg!(feature = "clap") && format == Format::Clap)
         || (cfg!(feature = "vst3") && format == Format::Vst3)
 }
@@ -121,7 +121,7 @@ pub fn plugin_file_at(
 ) -> Result<PluginFile, PluginFileError> {
     let path = std::path::absolute(path.as_ref())?;
     let root = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    read(
+    read_plugin_file(
         &path,
         format,
         SearchRoot {
@@ -133,7 +133,7 @@ pub fn plugin_file_at(
 }
 
 /// Reads the file at `load_path`: its canonical path, and the fingerprint of its module and companions.
-pub(crate) fn read(
+pub(crate) fn read_plugin_file(
     load_path: &Path,
     format: Format,
     root: SearchRoot,

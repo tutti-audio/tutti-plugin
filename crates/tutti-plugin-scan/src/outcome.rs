@@ -71,7 +71,7 @@ impl fmt::Display for NotRecorded {
 impl Error for NotRecorded {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            NotRecorded::BadResult(wire) => Some(wire),
+            NotRecorded::BadResult(error) => Some(error),
             _ => None,
         }
     }
@@ -224,19 +224,22 @@ fn fold(
 /// The start of the latest attempt a row records: the row's own, or an observation's (a kept listing keeps the start
 /// of the attempt that listed it).
 fn newest(row: &FileRecord) -> Timestamp {
-    let seen: &[Observation] = match &row.status {
+    let observations: &[Observation] = match &row.status {
         Status::Listed(contents) => contents
             .notes
             .iter()
             .find_map(|note| match note {
-                Note::Suspect(seen) => Some(seen.as_slice()),
+                Note::Suspect(observations) => Some(observations.as_slice()),
                 _ => None,
             })
             .unwrap_or_default(),
-        Status::Failed(failure) | Status::Suspected(failure) => &failure.seen,
+        Status::Failed(failure) | Status::Suspected(failure) => &failure.observations,
         _ => &[],
     };
-    seen.iter().map(|o| o.at).fold(row.started, Timestamp::max)
+    observations
+        .iter()
+        .map(|o| o.at)
+        .fold(row.started, Timestamp::max)
 }
 
 fn row(attempt: &Attempt, status: Status) -> FileRecord {
@@ -259,18 +262,22 @@ fn observation(attempt: &Attempt, kind: &FailureKind) -> Observation {
 }
 
 /// How many observations a row keeps: enough for every confirmation and every attempt the policy asks for.
-fn seen_cap(policy: &Policy) -> usize {
+fn observations_cap(policy: &Policy) -> usize {
     const AT_LEAST: usize = 8;
     let wanted = policy.confirmations.max(policy.max_suspect_attempts);
     AT_LEAST.max(usize::try_from(wanted).unwrap_or(usize::MAX))
 }
 
-/// `seen` and `latest`, keeping the last `cap`.
-fn appended(mut seen: Vec<Observation>, latest: Observation, cap: usize) -> Vec<Observation> {
-    seen.push(latest);
-    let excess = seen.len().saturating_sub(cap);
-    seen.drain(..excess);
-    seen
+/// `observations` and `latest`, keeping the last `cap`.
+fn appended(
+    mut observations: Vec<Observation>,
+    latest: Observation,
+    cap: usize,
+) -> Vec<Observation> {
+    observations.push(latest);
+    let excess = observations.len().saturating_sub(cap);
+    observations.drain(..excess);
+    observations
 }
 
 /// What the file's row says of this fingerprint, when the row is of the same one.
@@ -279,33 +286,33 @@ struct History<'a> {
     listed: Option<&'a FileRecord>,
     first: Timestamp,
     attempts: u32,
-    seen: Vec<Observation>,
+    observations: Vec<Observation>,
 }
 
 fn history<'a>(attempt: &Attempt, previous: Option<&'a FileRecord>) -> Option<History<'a>> {
     let row = previous.filter(|row| row.file.fingerprint == attempt.file.fingerprint)?;
     Some(match &row.status {
         Status::Listed(contents) => {
-            let seen: Vec<Observation> = contents
+            let observations: Vec<Observation> = contents
                 .notes
                 .iter()
                 .find_map(|note| match note {
-                    Note::Suspect(seen) => Some(seen.clone()),
+                    Note::Suspect(observations) => Some(observations.clone()),
                     _ => None,
                 })
                 .unwrap_or_default();
             History {
                 listed: Some(row),
                 first: row.started,
-                attempts: u32::try_from(seen.len()).unwrap_or(u32::MAX),
-                seen,
+                attempts: u32::try_from(observations.len()).unwrap_or(u32::MAX),
+                observations,
             }
         }
         Status::Failed(failure) | Status::Suspected(failure) => History {
             listed: None,
             first: failure.first,
             attempts: failure.attempts,
-            seen: failure.seen.clone(),
+            observations: failure.observations.clone(),
         },
         _ => return None,
     })
@@ -331,7 +338,7 @@ fn deterministic(
             first: h.first,
             last: attempt.started,
             attempts: h.attempts.saturating_add(1),
-            seen: appended(h.seen, latest, seen_cap(policy)),
+            observations: appended(h.observations, latest, observations_cap(policy)),
             message,
         },
         None => Failure {
@@ -339,7 +346,7 @@ fn deterministic(
             first: attempt.started,
             last: attempt.started,
             attempts: 1,
-            seen: vec![latest],
+            observations: vec![latest],
             message,
         },
     };
@@ -361,12 +368,16 @@ fn suspect(
 ) -> Record {
     let prior = history(attempt, previous);
     let (listed, first, before, earlier) = match prior {
-        Some(h) => (h.listed, h.first, h.attempts, h.seen),
+        Some(h) => (h.listed, h.first, h.attempts, h.observations),
         None => (None, attempt.started, 0, Vec::new()),
     };
-    let seen = appended(earlier, observation(attempt, &kind), seen_cap(policy));
+    let observations = appended(
+        earlier,
+        observation(attempt, &kind),
+        observations_cap(policy),
+    );
     // The run is the trailing observations of this class; the solo ones are those that ran alone.
-    let solo = seen
+    let solo = observations
         .iter()
         .rev()
         .take_while(|o| class(&o.kind) == Some(class_of))
@@ -374,21 +385,21 @@ fn suspect(
         .count();
     let solo = u32::try_from(solo).unwrap_or(u32::MAX);
     let attempts = match listed {
-        Some(_) => u32::try_from(seen.len()).unwrap_or(u32::MAX),
+        Some(_) => u32::try_from(observations.len()).unwrap_or(u32::MAX),
         None => before.saturating_add(1),
     };
-    let failure = |seen| Failure {
+    let failure = |observations| Failure {
         kind: kind.clone(),
         first,
         last: attempt.started,
         attempts,
-        seen,
+        observations,
         message: message.clone(),
     };
     let confirmations = policy.confirmations_needed();
     if class_of != Class::Interrupt && solo >= confirmations {
         return Record {
-            change: Change::Put(row(attempt, Status::Failed(failure(seen)))),
+            change: Change::Put(row(attempt, Status::Failed(failure(observations)))),
             retry_alone: false,
         };
     }
@@ -403,11 +414,11 @@ fn suspect(
             let mut kept = listed.clone();
             if let Status::Listed(Contents { notes, .. }) = &mut kept.status {
                 notes.retain(|note| !matches!(note, Note::Suspect(_)));
-                notes.push(Note::Suspect(seen));
+                notes.push(Note::Suspect(observations));
             }
             kept
         }
-        None => row(attempt, Status::Suspected(failure(seen))),
+        None => row(attempt, Status::Suspected(failure(observations))),
     };
     Record {
         change: Change::Put(row),

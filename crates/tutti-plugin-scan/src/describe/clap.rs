@@ -5,7 +5,9 @@ use tutti_plugin_db::{
     ClapId, Crash, FailureKind, MalformedKind, PluginFile, PluginId, PluginRecord,
 };
 
-use super::{Cause, Entries, Library, Loaded, failed, failure, non_blank, open_failure};
+use super::{
+    Cause, Entries, Library, Loaded, failed, failed_with_message, non_blank, open_failure,
+};
 use crate::DescribeError;
 use tutti_plugin_db::Contents;
 
@@ -21,7 +23,7 @@ pub(super) fn describe(file: &PluginFile) -> Loaded {
 
 fn read(entry: &Entry) -> Result<Contents, DescribeError> {
     let Some(factory) = entry.plugin_factory() else {
-        return failure(
+        return failed_with_message(
             FailureKind::Malformed(MalformedKind::NotAPlugin),
             "the library has no plugin factory",
         );

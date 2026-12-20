@@ -18,9 +18,9 @@ all-features = true
 workspace = true
 
 [features]
-# `Serialize` and `Deserialize` for `Attempt` and `Finding`, and the db's records they hold.
+# `Serialize` and `Deserialize` for `Attempt` and `DescribeError`, and the db's records they hold.
 serde = ["dep:serde", "tutti-plugin-db/serde"]
-# The crash sentinel and the private wire its files and a probe's result are written in (postcard).
+# The crash sentinel and the private frame its files and a probe's result are written in (postcard).
 sentinel = ["serde", "dep:postcard", "dep:tracing"]
 # Finding and describing CLAP plugin files, through `tutti-clap`.
 clap = ["dep:tutti-clap", "dep:tutti-rt-main-thread"]

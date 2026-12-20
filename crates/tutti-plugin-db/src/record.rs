@@ -112,18 +112,18 @@ impl FileRecord {
     /// A fold of an attempt the row contains is the identity.
     pub fn contains_attempt(&self, attempt: AttemptId) -> bool {
         let in_observations =
-            |seen: &[crate::Observation]| seen.iter().any(|o| o.attempt == attempt);
+            |observations: &[crate::Observation]| observations.iter().any(|o| o.attempt == attempt);
         self.attempt == attempt
             || match &self.status {
                 Status::Listed(contents) => contents.notes.iter().any(|note| match note {
-                    Note::Suspect(seen) => in_observations(seen),
+                    Note::Suspect(observations) => in_observations(observations),
                     Note::UnloadHung { attempt: a } | Note::UnloadCrashed { attempt: a } => {
                         *a == attempt
                     }
                     Note::Skipped { .. } => false,
                 }),
                 Status::Failed(failure) | Status::Suspected(failure) => {
-                    in_observations(&failure.seen)
+                    in_observations(&failure.observations)
                 }
             }
     }

@@ -67,7 +67,7 @@ impl Database {
         Database::default()
     }
 
-    /// The one write door. Returns the row it replaced or removed, as `BTreeMap::insert` and `remove` do.
+    /// The one write. Returns the row it replaced or removed, as `BTreeMap::insert` and `remove` do.
     ///
     /// `Put` checks the row's invariants: its path is absolute, and a listing holds at least one plugin, every id of
     /// the file's format, none twice. It replaces the row of the same path whole, with no merge. A plugin id the
@@ -85,8 +85,11 @@ impl Database {
                         kind,
                     });
                 }
-                let replaced = self.take(&row.file.path);
-                for plugin in listing(&row).iter().flat_map(|contents| &contents.plugins) {
+                let replaced = self.remove_row(&row.file.path);
+                for plugin in contents_of(&row)
+                    .iter()
+                    .flat_map(|contents| &contents.plugins)
+                {
                     self.index
                         .entry(plugin.id.clone())
                         .or_default()
@@ -95,7 +98,7 @@ impl Database {
                 self.rows.insert(row.file.path.clone(), row);
                 Ok(replaced)
             }
-            Change::Remove(path) => Ok(self.take(&path)),
+            Change::Remove(path) => Ok(self.remove_row(&path)),
         }
     }
 
@@ -124,7 +127,7 @@ impl Database {
     /// Every plugin of every `Listed` row, in path order. Not an exact-size iterator.
     pub fn plugins(&self) -> impl Iterator<Item = PluginInFile<'_>> + Clone {
         self.rows.values().flat_map(|row| {
-            listing(row).into_iter().flat_map(move |contents| {
+            contents_of(row).into_iter().flat_map(move |contents| {
                 contents
                     .plugins
                     .iter()
@@ -141,7 +144,7 @@ impl Database {
             .get(id)
             .map(|ranks| ranks.iter())
             .unwrap_or_default();
-        ranks.map(move |(_, _, path)| located(&self.rows[path], id))
+        ranks.map(move |(_, _, path)| plugin_in_file(&self.rows[path], id))
     }
 
     /// The copy of an id that wins: `copies(id).next()`. `None` when no `Listed` row holds the id. It does no
@@ -151,10 +154,13 @@ impl Database {
     }
 
     /// Removes the row of `path` and its index entries.
-    fn take(&mut self, path: &Path) -> Option<FileRecord> {
+    fn remove_row(&mut self, path: &Path) -> Option<FileRecord> {
         let row = self.rows.remove(path)?;
         let rank = rank(&row);
-        for plugin in listing(&row).iter().flat_map(|contents| &contents.plugins) {
+        for plugin in contents_of(&row)
+            .iter()
+            .flat_map(|contents| &contents.plugins)
+        {
             if let Some(ranks) = self.index.get_mut(&plugin.id) {
                 ranks.remove(&rank);
                 if ranks.is_empty() {
@@ -240,7 +246,7 @@ fn validate(row: &FileRecord) -> Result<(), InvalidKind> {
     Ok(())
 }
 
-fn listing(row: &FileRecord) -> Option<&Contents> {
+fn contents_of(row: &FileRecord) -> Option<&Contents> {
     match &row.status {
         Status::Listed(contents) => Some(contents),
         Status::Failed(_) | Status::Suspected(_) => None,
@@ -256,8 +262,8 @@ fn rank(row: &FileRecord) -> Rank {
 }
 
 /// The plugin of `row` with this id. The index only names a row that holds the id, so a missing one is a bug.
-fn located<'a>(row: &'a FileRecord, id: &PluginId) -> PluginInFile<'a> {
-    let plugin = listing(row)
+fn plugin_in_file<'a>(row: &'a FileRecord, id: &PluginId) -> PluginInFile<'a> {
+    let plugin = contents_of(row)
         .and_then(|contents| contents.plugins.iter().find(|plugin| &plugin.id == id))
         .expect("the index names only a Listed row that holds the id");
     PluginInFile { file: row, plugin }

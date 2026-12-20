@@ -11,9 +11,9 @@ use std::time::Duration;
 use tutti_plugin_db::{AttemptId, PluginFile, Timestamp};
 
 use super::files::{self, Part};
-use super::holder::{Sentinel, Shared};
+use super::holder::{Sentinel, SharedState};
 use super::recover::{self, Claimed, Unreadable, UnreadableKind};
-use crate::{Attempt, Exit, wire};
+use crate::{Attempt, Exit, frame};
 
 /// The directory the sentinel's files live in: a value that exists only where file locks work.
 ///
@@ -142,7 +142,7 @@ impl SentinelDir {
                 alone,
                 limit,
             };
-            let frame = wire::encode(&attempt)?;
+            let frame = frame::encode(&attempt)?;
             let path = self.part(attempt.id, Part::Input);
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut input) => {
@@ -171,7 +171,7 @@ impl SentinelDir {
     /// [`WireError`](crate::WireError) as its source.
     pub fn read_attempt(&self, id: AttemptId) -> io::Result<Attempt> {
         let bytes = fs::read(self.part(id, Part::Input))?;
-        let attempt: Attempt = wire::decode(&bytes)
+        let attempt: Attempt = frame::decode(&bytes)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         if attempt.id == id {
             Ok(attempt)
@@ -214,7 +214,7 @@ impl SentinelDir {
             return Err(error);
         }
         Ok(Sentinel::new(
-            Arc::new(Shared {
+            Arc::new(SharedState {
                 dir: self.clone(),
                 id,
                 phase: Mutex::new(None),
@@ -233,7 +233,7 @@ impl SentinelDir {
     /// Two bounds on what a read without the lock promises. A second instance's recovery that deleted `.result` but
     /// not yet `.state` of a child that died between its result and its `unloading` mark reads as a crash: a window
     /// of a few microseconds in which two instances share a directory. And a later [`recover`](crate::recover) of an
-    /// attempt this read left behind is the identity only while the row's `seen` still lists the attempt, which
+    /// attempt this read left behind is the identity only while the row's `observations` still list the attempt, which
     /// [`Policy`](crate::Policy) caps at `max(8, confirmations, max_suspect_attempts)` observations. On Windows a
     /// killed child's lock may be held for a moment after its exit is reported; that too is read without the lock.
     ///

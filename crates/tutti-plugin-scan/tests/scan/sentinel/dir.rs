@@ -21,7 +21,7 @@ fn open_makes_the_directory_and_its_tmp_and_leaves_no_scratch_behind() {
 #[test]
 fn open_again_over_a_live_directory_works() {
     let fx = fixture();
-    let (_attempt, _sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (_attempt, _sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     SentinelDir::open(&fx.path).unwrap();
 }
 
@@ -92,8 +92,8 @@ fn an_input_that_does_not_decode_is_invalid_data_with_the_wire_error_as_its_sour
     fs::write(fx.file(&attempt, "input"), b"not a frame at all").unwrap();
     let error = fx.dir.read_attempt(attempt.id).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-    let wire = error.get_ref().and_then(|e| e.downcast_ref::<WireError>());
-    assert_eq!(wire, Some(&WireError::Corrupt));
+    let wire_error = error.get_ref().and_then(|e| e.downcast_ref::<WireError>());
+    assert_eq!(wire_error, Some(&WireError::Corrupt));
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn held(fx: &super::Fixture, attempt: &tutti_plugin_scan::Attempt) -> bool {
 #[test]
 fn a_published_lock_is_held_and_nothing_is_left_in_tmp() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     assert!(held(&fx, &attempt));
     assert_eq!(fs::read_dir(fx.path.join("tmp")).unwrap().count(), 0);
     assert_eq!(fx.extensions(), ["input", "lock"]);
@@ -139,7 +139,7 @@ fn a_published_lock_is_held_and_nothing_is_left_in_tmp() {
 #[test]
 fn dropping_the_sentinel_frees_the_lock_and_leaves_the_files() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     assert!(!held(&fx, &attempt));
@@ -149,7 +149,7 @@ fn dropping_the_sentinel_frees_the_lock_and_leaves_the_files() {
 #[test]
 fn an_attempt_is_locked_once() {
     let fx = fixture();
-    let (attempt, _sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, _sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     let error = fx.dir.lock(&attempt).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
     assert_eq!(fx.extensions(), ["input", "lock"]);
@@ -178,7 +178,7 @@ fn no_unlocked_lock_is_ever_visible_while_attempts_are_armed() {
     let f = file("a.clap");
     std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
-            let mut seen = 0;
+            let mut observations = 0;
             // One more pass after the arming ends, so every lock is looked at at least once.
             loop {
                 let stop = done.load(Ordering::SeqCst);
@@ -195,15 +195,15 @@ fn no_unlocked_lock_is_ever_visible_while_attempts_are_armed() {
                             "{} is visible and not held",
                             path.display()
                         );
-                        seen += 1;
+                        observations += 1;
                     }
                 }
                 if stop {
-                    return seen;
+                    return observations;
                 }
             }
         });
-        let held: Vec<_> = (0..200).map(|n| fx.arm(&f, n, false)).collect();
+        let held: Vec<_> = (0..200).map(|n| fx.lock_attempt(&f, n, false)).collect();
         done.store(true, Ordering::SeqCst);
         assert!(
             watcher.join().unwrap() >= 200,
@@ -217,8 +217,8 @@ fn no_unlocked_lock_is_ever_visible_while_attempts_are_armed() {
 fn a_lock_is_the_attempts_own() {
     let fx = fixture();
     let f = file("a.clap");
-    let (first, _a) = fx.arm(&f, 1, false);
-    let (second, _b) = fx.arm(&f, 2, false);
+    let (first, _a) = fx.lock_attempt(&f, 1, false);
+    let (second, _b) = fx.lock_attempt(&f, 2, false);
     assert!(held(&fx, &first) && held(&fx, &second));
 }
 
@@ -238,8 +238,8 @@ fn marking_an_attempt_cancelled_twice_is_once() {
 fn a_sentinel_removes_every_file_of_its_attempt_and_no_other() {
     let fx = fixture();
     let f = file("a.clap");
-    let (mine, sentinel) = fx.arm(&f, 1, false);
-    let (other, _other_sentinel) = fx.arm(&f, 2, false);
+    let (mine, sentinel) = fx.lock_attempt(&f, 1, false);
+    let (other, _other_sentinel) = fx.lock_attempt(&f, 2, false);
     sentinel.mark_loading().unwrap();
     sentinel.write_result(&super::described()).unwrap();
     sentinel.mark_unloading().unwrap();

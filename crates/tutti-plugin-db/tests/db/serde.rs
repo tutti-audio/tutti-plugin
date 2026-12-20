@@ -58,7 +58,7 @@ fn full() -> Database {
             nanos: 999_999_999,
         },
         attempts: 2,
-        seen: streak,
+        observations: streak,
         message: Some("did not finish".to_owned()),
     };
     let mut alone = observation(7, FailureKind::Malformed(MalformedKind::DuplicateId));
@@ -92,7 +92,7 @@ fn full() -> Database {
                 first: Timestamp { secs: 1, nanos: 0 },
                 last: Timestamp { secs: 1, nanos: 0 },
                 attempts: 1,
-                seen: vec![alone],
+                observations: vec![alone],
                 message: None,
             }),
         ),

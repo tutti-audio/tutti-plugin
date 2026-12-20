@@ -40,7 +40,12 @@ pub(crate) fn fixture() -> Fixture {
 
 impl Fixture {
     /// An attempt at `file` started at second `started`, locked: what the process that runs plugin code holds.
-    pub(crate) fn arm(&self, file: &PluginFile, started: i64, alone: bool) -> (Attempt, Sentinel) {
+    pub(crate) fn lock_attempt(
+        &self,
+        file: &PluginFile,
+        started: i64,
+        alone: bool,
+    ) -> (Attempt, Sentinel) {
         let attempt = self
             .dir
             .new_attempt(file, ts(started), alone, LIMIT)

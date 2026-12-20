@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use tutti_plugin_db::{Format, SearchRoot, Skipped, SkippedKind};
 use tutti_plugin_scan::{Root, find_plugin_files};
 
-use crate::tree::{EXT, absolute, found_at, make_plugin, only_format, root, write};
+use crate::tree::{EXT, absolute, make_plugin, only_format, paths_of, root, write};
 
 fn rel(parts: &[&str]) -> PathBuf {
     parts.iter().collect()
@@ -21,10 +21,10 @@ fn files_are_found_in_the_byte_order_of_their_names() {
     make_plugin(&base.join("sub").join(format!("c.{EXT}")));
     make_plugin(&base.join("a-folder").join(format!("d.{EXT}")));
 
-    let found = find_plugin_files(&[root(tmp.path())]);
+    let result = find_plugin_files(&[root(tmp.path())]);
 
     assert_eq!(
-        found_at(&found, &base),
+        paths_of(&result, &base),
         [
             rel(&["a-folder", &format!("d.{EXT}")]),
             rel(&[&format!("a.{EXT}")]),
@@ -32,8 +32,8 @@ fn files_are_found_in_the_byte_order_of_their_names() {
             rel(&["sub", &format!("c.{EXT}")]),
         ]
     );
-    assert!(found.skipped.is_empty(), "{:?}", found.skipped);
-    assert_eq!(found.roots, [base]);
+    assert!(result.skipped.is_empty(), "{:?}", result.skipped);
+    assert_eq!(result.roots, [base]);
 }
 
 #[test]
@@ -49,18 +49,18 @@ fn a_file_records_where_it_was_found_and_a_non_plugin_is_ignored() {
         ..root(tmp.path())
     };
 
-    let found = find_plugin_files(&[at]);
+    let result = find_plugin_files(&[at]);
 
-    assert_eq!(found.files.len(), 1);
+    assert_eq!(result.files.len(), 1);
     assert_eq!(
-        found.files[0].root,
+        result.files[0].root,
         SearchRoot {
             path: base,
             group: 3,
             index: 9,
         }
     );
-    assert!(found.skipped.is_empty());
+    assert!(result.skipped.is_empty());
 }
 
 #[test]
@@ -68,12 +68,12 @@ fn a_root_that_does_not_exist_is_searched_and_skipped_as_missing() {
     let tmp = tempfile::tempdir().unwrap();
     let gone = absolute(&tmp.path().join("unmounted"));
 
-    let found = find_plugin_files(&[root(&gone)]);
+    let result = find_plugin_files(&[root(&gone)]);
 
-    assert!(found.files.is_empty());
-    assert_eq!(found.roots, std::slice::from_ref(&gone));
+    assert!(result.files.is_empty());
+    assert_eq!(result.roots, std::slice::from_ref(&gone));
     assert_eq!(
-        found.skipped,
+        result.skipped,
         [Skipped {
             path: gone,
             kind: SkippedKind::RootMissing
@@ -85,10 +85,10 @@ fn a_root_that_does_not_exist_is_searched_and_skipped_as_missing() {
 fn a_relative_root_is_made_absolute() {
     let relative = rel(&["no", "such", "folder"]);
 
-    let found = find_plugin_files(&[root(&relative)]);
+    let result = find_plugin_files(&[root(&relative)]);
 
-    assert_eq!(found.roots, [absolute(&relative)]);
-    assert!(found.roots[0].is_absolute());
+    assert_eq!(result.roots, [absolute(&relative)]);
+    assert!(result.roots[0].is_absolute());
 }
 
 #[test]
@@ -97,10 +97,10 @@ fn a_root_named_twice_is_searched_once_and_its_files_found_once() {
     let base = absolute(tmp.path());
     make_plugin(&base.join(format!("x.{EXT}")));
 
-    let found = find_plugin_files(&[root(tmp.path()), root(tmp.path())]);
+    let result = find_plugin_files(&[root(tmp.path()), root(tmp.path())]);
 
-    assert_eq!(found.roots, [base]);
-    assert_eq!(found.files.len(), 1);
+    assert_eq!(result.roots, [base]);
+    assert_eq!(result.files.len(), 1);
 }
 
 #[test]
@@ -108,10 +108,10 @@ fn a_missing_root_named_twice_is_skipped_once() {
     let tmp = tempfile::tempdir().unwrap();
     let gone = absolute(&tmp.path().join("unmounted"));
 
-    let found = find_plugin_files(&[root(&gone), root(&gone)]);
+    let result = find_plugin_files(&[root(&gone), root(&gone)]);
 
-    assert_eq!(found.roots, std::slice::from_ref(&gone));
-    assert_eq!(found.skipped.len(), 1, "{:?}", found.skipped);
+    assert_eq!(result.roots, std::slice::from_ref(&gone));
+    assert_eq!(result.skipped.len(), 1, "{:?}", result.skipped);
 }
 
 #[test]
@@ -124,11 +124,11 @@ fn a_root_named_twice_at_other_ranks_is_searched_for_each_rank() {
         ..root(tmp.path())
     };
 
-    let found = find_plugin_files(&[ranked(2), ranked(1)]);
+    let result = find_plugin_files(&[ranked(2), ranked(1)]);
 
     // The same file by two routes is one file, under the better rank.
-    assert_eq!(found.files.len(), 1);
-    assert_eq!(found.files[0].root.group, 1);
+    assert_eq!(result.files.len(), 1);
+    assert_eq!(result.files[0].root.group, 1);
 }
 
 #[test]
@@ -146,14 +146,14 @@ fn an_extension_in_another_case_is_a_plugin_only_where_the_os_folds_case() {
         crate::tree::make_vst3(&upper);
     }
 
-    let found = find_plugin_files(&[root(tmp.path())]);
+    let result = find_plugin_files(&[root(tmp.path())]);
 
     let mut expected = vec![rel(&[&format!("Loud.{EXT}")])];
     if cfg!(windows) {
         expected.push(rel(&[&format!("Quiet.{}", EXT.to_uppercase())]));
     }
-    assert_eq!(found_at(&found, &base), expected);
-    assert!(found.skipped.is_empty(), "{:?}", found.skipped);
+    assert_eq!(paths_of(&result, &base), expected);
+    assert!(result.skipped.is_empty(), "{:?}", result.skipped);
 }
 
 #[test]
@@ -166,23 +166,23 @@ fn the_depth_limit_stops_at_the_named_folder_and_says_so() {
         ..root(tmp.path())
     };
 
-    let found = find_plugin_files(&[limited(2)]);
-    assert!(found.files.is_empty());
+    let result = find_plugin_files(&[limited(2)]);
+    assert!(result.files.is_empty());
     assert_eq!(
-        found.skipped,
+        result.skipped,
         [Skipped {
             path: base.join("a").join("b").join("c"),
             kind: SkippedKind::TooDeep
         }]
     );
 
-    let found = find_plugin_files(&[limited(3)]);
-    assert_eq!(found.files.len(), 1);
-    assert!(found.skipped.is_empty());
+    let result = find_plugin_files(&[limited(3)]);
+    assert_eq!(result.files.len(), 1);
+    assert!(result.skipped.is_empty());
 
-    let found = find_plugin_files(&[limited(0)]);
+    let result = find_plugin_files(&[limited(0)]);
     assert_eq!(
-        found.skipped,
+        result.skipped,
         [Skipped {
             path: base.join("a"),
             kind: SkippedKind::TooDeep
@@ -211,9 +211,9 @@ fn the_better_ranked_route_decides_where_a_file_was_found_whatever_the_order() {
         [outer.clone(), inner.clone()],
         [inner.clone(), outer.clone()],
     ] {
-        let found = find_plugin_files(&roots);
-        assert_eq!(found.files.len(), 1, "{found:?}");
-        let at = &found.files[0].root;
+        let result = find_plugin_files(&roots);
+        assert_eq!(result.files.len(), 1, "{result:?}");
+        let at = &result.files[0].root;
         assert_eq!((at.group, at.index), (1, 3));
         assert_eq!(at.path, base.join("inner"));
     }
@@ -227,10 +227,10 @@ fn of_two_routes_of_one_rank_the_first_walked_stays() {
     let first = root(tmp.path());
     let second = root(&tmp.path().join("inner"));
 
-    let found = find_plugin_files(&[first, second]);
+    let result = find_plugin_files(&[first, second]);
 
-    assert_eq!(found.files.len(), 1);
-    assert_eq!(found.files[0].root.path, base);
+    assert_eq!(result.files.len(), 1);
+    assert_eq!(result.files[0].root.path, base);
 }
 
 #[test]
@@ -268,11 +268,11 @@ mod vst3 {
         make_vst3(&bundle);
         make_vst3(&bundle.join("Contents").join("Resources").join("Inner.vst3"));
 
-        let found = find_plugin_files(&[root(tmp.path())]);
+        let result = find_plugin_files(&[root(tmp.path())]);
 
-        assert_eq!(found_at(&found, &base), [rel(&["Synth.vst3"])]);
-        assert_eq!(found.files[0].format, Format::Vst3);
-        assert!(found.skipped.is_empty(), "{:?}", found.skipped);
+        assert_eq!(paths_of(&result, &base), [rel(&["Synth.vst3"])]);
+        assert_eq!(result.files[0].format, Format::Vst3);
+        assert!(result.skipped.is_empty(), "{:?}", result.skipped);
     }
 
     #[test]
@@ -283,14 +283,14 @@ mod vst3 {
         make_vst3(&vendor.join("Synth.vst3"));
         write(&vendor.join("readme.txt"), b"text");
 
-        let found = find_plugin_files(&[root(tmp.path())]);
+        let result = find_plugin_files(&[root(tmp.path())]);
 
         assert_eq!(
-            found_at(&found, &base),
+            paths_of(&result, &base),
             [rel(&["Vendor.vst3", "Synth.vst3"])]
         );
         assert_eq!(
-            found.skipped,
+            result.skipped,
             [Skipped {
                 path: vendor,
                 kind: SkippedKind::NoModuleForArch
@@ -304,10 +304,10 @@ mod vst3 {
         let tmp = tempfile::tempdir().unwrap();
         write(&tmp.path().join("old.vst3"), b"module");
 
-        let found = find_plugin_files(&[root(tmp.path())]);
+        let result = find_plugin_files(&[root(tmp.path())]);
 
-        assert!(found.files.is_empty());
-        assert!(found.skipped.is_empty());
+        assert!(result.files.is_empty());
+        assert!(result.skipped.is_empty());
     }
 
     #[cfg(windows)]
@@ -317,9 +317,9 @@ mod vst3 {
         let base = absolute(tmp.path());
         write(&base.join("old.vst3"), b"module");
 
-        let found = find_plugin_files(&[root(tmp.path())]);
+        let result = find_plugin_files(&[root(tmp.path())]);
 
-        assert_eq!(found_at(&found, &base), [rel(&["old.vst3"])]);
+        assert_eq!(paths_of(&result, &base), [rel(&["old.vst3"])]);
     }
 
     #[test]
@@ -333,10 +333,10 @@ mod vst3 {
             ..root(tmp.path())
         };
 
-        let found = find_plugin_files(&[shallow]);
+        let result = find_plugin_files(&[shallow]);
 
-        assert!(found.files.is_empty());
-        assert!(found.skipped.contains(&Skipped {
+        assert!(result.files.is_empty());
+        assert!(result.skipped.contains(&Skipped {
             path: vendor,
             kind: SkippedKind::TooDeep
         }));
@@ -355,15 +355,15 @@ mod vst3 {
         std::fs::create_dir(base.join("plugins")).unwrap();
         std::os::unix::fs::symlink(&real, base.join("plugins").join("Foo.vst3")).unwrap();
 
-        let found = find_plugin_files(&[root(&base.join("plugins"))]);
+        let result = find_plugin_files(&[root(&base.join("plugins"))]);
 
-        assert_eq!(found.files.len(), 1, "{found:?}");
+        assert_eq!(result.files.len(), 1, "{result:?}");
         assert_eq!(
-            found.files[0].load_path,
+            result.files[0].load_path,
             base.join("plugins").join("Foo.vst3")
         );
-        assert_eq!(found.files[0].path, std::fs::canonicalize(&real).unwrap());
-        assert!(found.skipped.is_empty(), "{:?}", found.skipped);
+        assert_eq!(result.files[0].path, std::fs::canonicalize(&real).unwrap());
+        assert!(result.skipped.is_empty(), "{:?}", result.skipped);
     }
 }
 
@@ -377,14 +377,14 @@ mod clap_files {
         let base = absolute(tmp.path());
         write(&base.join("Vendor.clap").join("Synth.clap"), b"module");
 
-        let found = find_plugin_files(&[root(tmp.path())]);
+        let result = find_plugin_files(&[root(tmp.path())]);
 
         assert_eq!(
-            found_at(&found, &base),
+            paths_of(&result, &base),
             [rel(&["Vendor.clap", "Synth.clap"])]
         );
-        assert_eq!(found.files[0].format, Format::Clap);
-        assert!(found.skipped.is_empty());
+        assert_eq!(result.files[0].format, Format::Clap);
+        assert!(result.skipped.is_empty());
     }
 }
 
@@ -400,10 +400,10 @@ mod clap_bundles {
         crate::tree::make_clap(&base.join("Synth.clap").join("Contents").join("Inner.clap"));
         write(&base.join("flat.clap"), b"module");
 
-        let found = find_plugin_files(&[root(tmp.path())]);
+        let result = find_plugin_files(&[root(tmp.path())]);
 
-        assert_eq!(found_at(&found, &base), [rel(&["Synth.clap"])]);
-        assert!(found.skipped.is_empty(), "{:?}", found.skipped);
+        assert_eq!(paths_of(&result, &base), [rel(&["Synth.clap"])]);
+        assert!(result.skipped.is_empty(), "{:?}", result.skipped);
     }
 }
 
@@ -424,11 +424,14 @@ mod links {
         let link = base.join("plugins").join(format!("Foo.{EXT}"));
         symlink(&target, &link).unwrap();
 
-        let found = find_plugin_files(&[root(&base.join("plugins"))]);
+        let result = find_plugin_files(&[root(&base.join("plugins"))]);
 
-        assert_eq!(found.files.len(), 1, "{found:?}");
-        assert_eq!(found.files[0].load_path, link);
-        assert_eq!(found.files[0].path, std::fs::canonicalize(&target).unwrap());
+        assert_eq!(result.files.len(), 1, "{result:?}");
+        assert_eq!(result.files[0].load_path, link);
+        assert_eq!(
+            result.files[0].path,
+            std::fs::canonicalize(&target).unwrap()
+        );
     }
 
     #[test]
@@ -438,10 +441,10 @@ mod links {
         make_plugin(&base.join(format!("x.{EXT}")));
         symlink(&base, base.join("again")).unwrap();
 
-        let found = find_plugin_files(&[root(tmp.path())]);
+        let result = find_plugin_files(&[root(tmp.path())]);
 
-        assert_eq!(found_at(&found, &base), [rel(&[&format!("x.{EXT}")])]);
-        assert!(found.skipped.is_empty(), "{:?}", found.skipped);
+        assert_eq!(paths_of(&result, &base), [rel(&[&format!("x.{EXT}")])]);
+        assert!(result.skipped.is_empty(), "{:?}", result.skipped);
     }
 
     #[test]
@@ -451,11 +454,11 @@ mod links {
         make_plugin(&base.join("store").join(format!("x.{EXT}")));
         symlink(base.join("store"), base.join("also-store")).unwrap();
 
-        let found = find_plugin_files(&[root(tmp.path())]);
+        let result = find_plugin_files(&[root(tmp.path())]);
 
         // `also-store` is met first, in name order: its route is the one kept.
         assert_eq!(
-            found_at(&found, &base),
+            paths_of(&result, &base),
             [rel(&["also-store", &format!("x.{EXT}")])]
         );
     }
@@ -467,11 +470,11 @@ mod links {
         let link = base.join(format!("gone.{EXT}"));
         symlink(base.join("nowhere"), &link).unwrap();
 
-        let found = find_plugin_files(&[root(tmp.path())]);
+        let result = find_plugin_files(&[root(tmp.path())]);
 
-        assert!(found.files.is_empty());
+        assert!(result.files.is_empty());
         assert_eq!(
-            found.skipped,
+            result.skipped,
             [Skipped {
                 path: link,
                 kind: SkippedKind::Dangling
@@ -486,17 +489,17 @@ mod links {
         make_plugin(&base.join("data").join(format!("x.{EXT}")));
         symlink(base.join("data"), base.join("home")).unwrap();
 
-        let found = find_plugin_files(&[root(&base.join("home"))]);
+        let result = find_plugin_files(&[root(&base.join("home"))]);
 
-        assert_eq!(found.files.len(), 1);
-        let file = &found.files[0];
+        assert_eq!(result.files.len(), 1);
+        let file = &result.files[0];
         assert_eq!(file.load_path, base.join("home").join(format!("x.{EXT}")));
         assert_eq!(
             file.path,
             std::fs::canonicalize(base.join("data").join(format!("x.{EXT}"))).unwrap()
         );
         assert_eq!(file.root.path, base.join("home"));
-        assert_eq!(found.roots, [base.join("home")]);
+        assert_eq!(result.roots, [base.join("home")]);
     }
 
     #[test]
@@ -521,11 +524,11 @@ mod links {
         let _restore = Restore(locked.clone());
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-        let found = find_plugin_files(&[root(tmp.path())]);
+        let result = find_plugin_files(&[root(tmp.path())]);
 
-        assert_eq!(found.files.len(), 1);
+        assert_eq!(result.files.len(), 1);
         assert_eq!(
-            found.skipped,
+            result.skipped,
             [Skipped {
                 path: locked,
                 kind: SkippedKind::Unreadable(IoKind::PermissionDenied)
@@ -546,11 +549,11 @@ fn a_name_that_is_not_text_is_skipped_as_such() {
     write(&bad, b"module");
     write(&base.join("good.clap"), b"module");
 
-    let found = find_plugin_files(&[root(tmp.path())]);
+    let result = find_plugin_files(&[root(tmp.path())]);
 
-    assert_eq!(found_at(&found, &base), [rel(&["good.clap"])]);
+    assert_eq!(paths_of(&result, &base), [rel(&["good.clap"])]);
     assert_eq!(
-        found.skipped,
+        result.skipped,
         [Skipped {
             path: bad,
             kind: SkippedKind::NotUtf8

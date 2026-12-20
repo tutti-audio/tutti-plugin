@@ -51,7 +51,7 @@ mod real {
     use tutti_plugin_db::Status;
     use tutti_plugin_scan::ExitStatus;
 
-    use crate::support::{Tree, commit, fixture, formats, recorded, settle};
+    use crate::support::{Tree, commit, fixture, formats, recorded, run_all};
 
     #[test]
     fn one_file_that_behaves_is_described_and_its_process_exited_cleanly() {
@@ -89,8 +89,8 @@ mod real {
                     .item()
                 })
                 .collect();
-            let (database, seen) = settle(&fx.prober, items);
-            assert_eq!(seen.len(), 6);
+            let (database, observations) = run_all(&fx.prober, items);
+            assert_eq!(observations.len(), 6);
             assert_eq!(database.len(), 6);
             assert!(fx.extensions().is_empty());
         }

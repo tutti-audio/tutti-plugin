@@ -102,7 +102,7 @@ pub(crate) fn attempt(n: u8, file: &PluginFile, alone: bool) -> Attempt {
 }
 
 /// What a probe that was watched to its end saw, with plugin code running.
-pub(crate) fn missing(attempt: Attempt, phase: Option<Phase>, exit: Exit) -> ProbeResult {
+pub(crate) fn without_result(attempt: Attempt, phase: Option<Phase>, exit: Exit) -> ProbeResult {
     ProbeResult {
         attempt,
         child_result: None,
@@ -112,7 +112,7 @@ pub(crate) fn missing(attempt: Attempt, phase: Option<Phase>, exit: Exit) -> Pro
 }
 
 pub(crate) fn crash(attempt: Attempt) -> ProbeResult {
-    missing(
+    without_result(
         attempt,
         Some(Phase::Loading),
         Exit::Exited(ExitStatus::Signal(11)),
@@ -120,11 +120,11 @@ pub(crate) fn crash(attempt: Attempt) -> ProbeResult {
 }
 
 pub(crate) fn timeout(attempt: Attempt) -> ProbeResult {
-    missing(attempt, Some(Phase::Loading), Exit::KilledAtLimit)
+    without_result(attempt, Some(Phase::Loading), Exit::KilledAtLimit)
 }
 
 pub(crate) fn interrupted(attempt: Attempt) -> ProbeResult {
-    missing(attempt, Some(Phase::Loading), Exit::Unknown)
+    without_result(attempt, Some(Phase::Loading), Exit::Unknown)
 }
 
 pub(crate) fn with_result(
@@ -164,7 +164,7 @@ pub(crate) fn recorded(outcome: Outcome) -> (FileRecord, bool) {
     }
 }
 
-pub(crate) fn unrecorded(outcome: Outcome) -> NotRecorded {
+pub(crate) fn not_recorded(outcome: Outcome) -> NotRecorded {
     match outcome.result {
         Err(why) => why,
         Ok(record) => panic!("expected nothing recorded, got {record:?}"),

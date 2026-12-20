@@ -114,13 +114,13 @@ pub(crate) fn observation(attempt_n: u8, kind: FailureKind) -> Observation {
     }
 }
 
-pub(crate) fn failure(kind: FailureKind, seen: Vec<Observation>) -> Failure {
+pub(crate) fn failure(kind: FailureKind, observations: Vec<Observation>) -> Failure {
     Failure {
         kind,
         first: ts(1),
         last: ts(2),
         attempts: 1,
-        seen,
+        observations,
         message: None,
     }
 }

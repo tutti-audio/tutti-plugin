@@ -277,7 +277,11 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
                     failure.kind,
                     FailureKind::Crashed(Crash::Signal(_) | Crash::Exit(_))
                 ));
-                let alone: Vec<bool> = failure.seen.iter().map(|seen| seen.alone).collect();
+                let alone: Vec<bool> = failure
+                    .observations
+                    .iter()
+                    .map(|observations| observations.alone)
+                    .collect();
                 assert_eq!(alone, [false, true, true]);
             }
             _ => assert!(!contents(row).plugins.is_empty()),

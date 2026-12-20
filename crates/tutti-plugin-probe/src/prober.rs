@@ -73,11 +73,11 @@ impl Prober {
 /// The running executable's path is unknown, or there is no file by that name beside it
 /// ([`io::ErrorKind::NotFound`]).
 pub fn default_probe_path() -> io::Result<PathBuf> {
-    beside(&std::env::current_exe()?)
+    in_folder_of(&std::env::current_exe()?)
 }
 
 /// The probe executable in the folder of `exe`.
-fn beside(exe: &Path) -> io::Result<PathBuf> {
+fn in_folder_of(exe: &Path) -> io::Result<PathBuf> {
     let name = format!("tutti-plugin-probe{}", std::env::consts::EXE_SUFFIX);
     let command = exe.with_file_name(name);
     if command.is_file() {
@@ -98,12 +98,15 @@ mod tests {
     fn the_probe_is_found_beside_the_given_executable_and_nowhere_else() {
         let folder = tempfile::tempdir().unwrap();
         let exe = folder.path().join("app");
-        assert_eq!(beside(&exe).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            in_folder_of(&exe).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
         let probe = folder.path().join(format!(
             "tutti-plugin-probe{}",
             std::env::consts::EXE_SUFFIX
         ));
         std::fs::write(&probe, b"").unwrap();
-        assert_eq!(beside(&exe).unwrap(), probe);
+        assert_eq!(in_folder_of(&exe).unwrap(), probe);
     }
 }

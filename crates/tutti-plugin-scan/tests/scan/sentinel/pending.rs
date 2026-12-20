@@ -8,7 +8,7 @@ use crate::support::{file, recorded};
 
 /// A directory with one stale attempt, its holder gone: loading and nothing more.
 fn stale(fx: &super::Fixture) {
-    let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
 }
@@ -106,7 +106,7 @@ fn a_pending_without_a_sentinel_only_saves() {
 #[test]
 fn an_unrecorded_outcome_commits_like_any_other() {
     let fx = fixture();
-    let (_attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     drop(sentinel);
     let pending = only(fx.recover(&Database::new()));
     assert!(matches!(pending.result, Err(NotRecorded::NeverStarted(_))));
@@ -133,7 +133,7 @@ fn the_suspect_a_pending_holds_is_the_row_the_app_applies() {
 #[test]
 fn a_deletion_that_fails_keeps_the_lock_for_the_next_recovery() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
+    let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     // A directory where the cancel marker would be: it cannot be deleted as a file.

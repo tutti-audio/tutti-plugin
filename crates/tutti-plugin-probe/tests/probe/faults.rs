@@ -30,9 +30,9 @@ fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, bool, Exit)> {
             let plugin = tree.fault(format, "fault", mode);
             let output = fx.prober.probe(plugin.item());
             let (row, retry) = recorded(&output.pending);
-            let seen = (row.clone(), retry, output.exit);
+            let observations = (row.clone(), retry, output.exit);
             output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
-            seen
+            observations
         })
         .collect()
 }

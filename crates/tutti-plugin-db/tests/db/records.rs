@@ -15,18 +15,18 @@ fn a_row_contains_the_attempt_that_wrote_it() {
 
 #[test]
 fn a_failed_or_suspected_row_contains_each_observation_s_attempt() {
-    let seen = vec![
+    let observations = vec![
         observation(5, FailureKind::Crashed(Crash::Signal(11))),
         observation(6, FailureKind::Crashed(Crash::Signal(11))),
     ];
     for status in [
         Status::Failed(failure(
             FailureKind::Crashed(Crash::Signal(11)),
-            seen.clone(),
+            observations.clone(),
         )),
         Status::Suspected(failure(
             FailureKind::Crashed(Crash::Signal(11)),
-            seen.clone(),
+            observations.clone(),
         )),
     ] {
         let row = row(file("plugins/b.vst3", Format::Vst3, 1, 1), status);

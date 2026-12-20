@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use tutti_plugin_db::{Format, PluginFile, SearchResult, SearchRoot, Skipped, SkippedKind};
 
 use crate::Root;
-use crate::file::{PluginFileError, built, io_kind, read};
+use crate::file::{PluginFileError, has_binding, io_kind, read_plugin_file};
 
 /// Every plugin file under `roots`: the one walk of the file system.
 ///
@@ -73,7 +73,7 @@ pub fn find_plugin_files(roots: &[Root]) -> SearchResult {
 struct Search {
     result: SearchResult,
     /// The place in `result.files` of each canonical path.
-    at: BTreeMap<PathBuf, usize>,
+    index_of: BTreeMap<PathBuf, usize>,
     /// The roots searched, with their paths made absolute: a root given twice is searched once.
     walked: Vec<Root>,
 }
@@ -89,13 +89,14 @@ impl Search {
     /// Keeps a file unless a better-ranked route to it was found before.
     fn add(&mut self, file: PluginFile) {
         let rank = |file: &PluginFile| (file.root.group, file.root.index);
-        match self.at.get(&file.path) {
+        match self.index_of.get(&file.path) {
             Some(&place) if rank(&file) < rank(&self.result.files[place]) => {
                 self.result.files[place] = file;
             }
             Some(_) => {}
             None => {
-                self.at.insert(file.path.clone(), self.result.files.len());
+                self.index_of
+                    .insert(file.path.clone(), self.result.files.len());
                 self.result.files.push(file);
             }
         }
@@ -174,7 +175,7 @@ impl Walk<'_> {
 
     fn entry(&mut self, search: &mut Search, entry: &DirEntry, depth: usize) {
         let path = entry.path();
-        let (is_dir, is_file) = match kind_of(entry, &path) {
+        let (is_dir, is_file) = match file_kind(entry, &path) {
             Ok(kind) => kind,
             Err(error) => {
                 let kind = match error.kind() {
@@ -201,7 +202,9 @@ impl Walk<'_> {
 
     fn classify(&self, extension: Option<&OsStr>, is_dir: bool, is_file: bool) -> EntryKind {
         let named = |format: Format, text: &str| {
-            built(format) && self.root.formats.contains(&format) && has_extension(extension, text)
+            has_binding(format)
+                && self.root.formats.contains(&format)
+                && has_extension(extension, text)
         };
         if named(Format::Clap, "clap") {
             // CLAP's bundle is a folder on macOS and its library a file elsewhere.
@@ -233,7 +236,7 @@ impl Walk<'_> {
             group: self.root.group,
             index: self.root.index,
         };
-        match read(path, format, root) {
+        match read_plugin_file(path, format, root) {
             Ok(file) => {
                 search.add(file);
                 false
@@ -283,7 +286,7 @@ fn entries(dir: &Path) -> io::Result<(Vec<DirEntry>, Option<io::Error>)> {
 }
 
 /// Whether an entry is a folder or a file, following a link to what it names.
-fn kind_of(entry: &DirEntry, path: &Path) -> io::Result<(bool, bool)> {
+fn file_kind(entry: &DirEntry, path: &Path) -> io::Result<(bool, bool)> {
     let file_type = entry.file_type()?;
     let file_type = if file_type.is_symlink() {
         fs::metadata(path)?.file_type()

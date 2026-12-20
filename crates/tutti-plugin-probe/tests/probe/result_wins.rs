@@ -14,11 +14,11 @@ fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, Exit)> {
         .map(|format| {
             let plugin = tree.fault(format, "fault", mode);
             let output = fx.prober.probe(plugin.item());
-            let seen = (recorded(&output.pending).0.clone(), output.exit);
+            let observations = (recorded(&output.pending).0.clone(), output.exit);
             output.pending.commit(|_| Ok::<(), ()>(())).unwrap();
             // The child is gone and its lock is free: nothing of the attempt is left running.
             assert!(fx.attempts_with("lock").is_empty());
-            seen
+            observations
         })
         .collect()
 }

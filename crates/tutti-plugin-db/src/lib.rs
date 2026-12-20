@@ -145,7 +145,7 @@
 //! The names of this release are plain ones (renamed 2026-12-20): a cache written under the earlier names does not
 //! decode, with no promise of compatibility across that rename. The serialized fields are the Rust fields:
 //! [`Observation::alone`] (was `lane`), [`PluginFile::root`] (was `found`) with [`SearchRoot::path`] (was `root`) in
-//! it, and a file's row keeps its [`Status`] variants. Such a cache is an ordinary start: empty, then a rescan.
+//! it, and [`Failure::observations`] (was `seen`); a file's row keeps its [`Status`] variants. Such a cache is an ordinary start: empty, then a rescan.
 //!
 //! # Features
 //!

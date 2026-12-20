@@ -138,7 +138,7 @@ mod tests {
     }
 
     fn descriptions() -> Vec<Result<Contents, DescribeError>> {
-        let seen = vec![Observation {
+        let observations = vec![Observation {
             attempt: AttemptId::from([1; 16]),
             at: ts(5),
             kind: FailureKind::TimedOut {
@@ -155,7 +155,7 @@ mod tests {
             ],
             factory_flags: 0x18,
             notes: vec![
-                Note::Suspect(seen),
+                Note::Suspect(observations),
                 Note::UnloadHung {
                     attempt: AttemptId::from([2; 16]),
                 },

@@ -38,7 +38,7 @@ Dependencies point strictly down:
 1. `tutti-plugin-db`: plain records and facts. No binding, no file system, no process, no thread,
    no decision (blame, retry, cacheability are scan's). Depends on std, and `serde` behind a feature.
 2. `tutti-plugin-scan`: finding plugin files (the one walk of the file system) and all policy as pure functions,
-   and behind feature `sentinel` the crash sentinel (files and a private `postcard` wire, no process and no
+   and behind feature `sentinel` the crash sentinel (files and a private `postcard` frame, no process and no
    thread). The format bindings (`tutti-clap`, `tutti-vst3`) come in only behind per-format features, and with
    them `describe`, which loads a plugin's module.
 3. `tutti-plugin-probe`: describes plugins out of process with time limits: the child binary, `Prober`, `Probes`.

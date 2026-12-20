@@ -4,7 +4,7 @@ use std::fs;
 
 use tutti_plugin_db::{FailureKind, Status};
 
-use crate::support::{Tree, fixture, formats, settle, until};
+use crate::support::{Tree, fixture, formats, run_all, until};
 
 #[test]
 fn eight_mixed_files_settle_with_four_children_alive_at_once() {
@@ -50,11 +50,11 @@ fn eight_mixed_files_settle_with_four_children_alive_at_once() {
                 fs::write(&gate, b"").unwrap();
             }
         });
-        let (database, seen) = settle(&fx.prober, items);
+        let (database, observations) = run_all(&fx.prober, items);
         observer.join().unwrap();
 
         // Three launches for the one that exits (a shared, then two alone), one for each of the others.
-        assert_eq!(seen.len(), 8 + 2);
+        assert_eq!(observations.len(), 8 + 2);
         for plugin in &waiting {
             assert!(matches!(
                 database.get(&plugin.file.path).unwrap().status,

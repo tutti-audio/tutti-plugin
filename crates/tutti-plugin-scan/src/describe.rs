@@ -206,7 +206,7 @@ fn text_of(error: &(dyn Error + 'static)) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(": ");
-    cut(text)
+    truncate(text)
 }
 
 /// A failed description: `kind`, with the text of `error` and its sources.
@@ -218,15 +218,15 @@ fn failed(kind: FailureKind, error: &(dyn Error + 'static)) -> Result<Contents, 
 }
 
 /// A failed description with a message of our own, cut at 1 KiB.
-fn failure(kind: FailureKind, message: &str) -> Result<Contents, DescribeError> {
+fn failed_with_message(kind: FailureKind, message: &str) -> Result<Contents, DescribeError> {
     Err(DescribeError {
         kind,
-        message: Some(cut(message.to_owned())),
+        message: Some(truncate(message.to_owned())),
     })
 }
 
 /// `text`, shortened to at most [`MESSAGE_LIMIT`] bytes at a character boundary.
-fn cut(mut text: String) -> String {
+fn truncate(mut text: String) -> String {
     if text.len() > MESSAGE_LIMIT {
         let end = (0..=MESSAGE_LIMIT)
             .rev()
@@ -255,7 +255,7 @@ impl Entries {
         self.skipped.push(Note::Skipped {
             index: u32::try_from(index).unwrap_or(u32::MAX),
             kind,
-            message: cut(message),
+            message: truncate(message),
         });
     }
 
@@ -274,7 +274,7 @@ impl Entries {
                     kind,
                     message: Some(message),
                 }),
-                _ => failure(
+                _ => failed_with_message(
                     FailureKind::Malformed(MalformedKind::Empty),
                     "the file lists no plugin",
                 ),
@@ -282,7 +282,7 @@ impl Entries {
         }
         let mut seen = BTreeSet::new();
         if let Some(twice) = plugins.iter().find(|plugin| !seen.insert(&plugin.id)) {
-            return failure(
+            return failed_with_message(
                 FailureKind::Malformed(MalformedKind::DuplicateId),
                 &format!("{} is listed twice", twice.id),
             );
@@ -410,7 +410,7 @@ mod tests {
     fn entries_that_list_nothing_fail_the_file_as_empty() {
         assert_eq!(
             Entries::default().finish(0),
-            failure(
+            failed_with_message(
                 FailureKind::Malformed(MalformedKind::Empty),
                 "the file lists no plugin"
             )
@@ -475,7 +475,7 @@ mod tests {
 
         assert_eq!(
             entries.finish(0),
-            failure(FailureKind::Malformed(MalformedKind::Descriptor), "first")
+            failed_with_message(FailureKind::Malformed(MalformedKind::Descriptor), "first")
         );
     }
 
@@ -487,7 +487,8 @@ mod tests {
             panic!("a note")
         };
         assert_eq!(message.len(), MESSAGE_LIMIT);
-        let Err(DescribeError { message, .. }) = failure(FailureKind::Refused, &"b".repeat(5000))
+        let Err(DescribeError { message, .. }) =
+            failed_with_message(FailureKind::Refused, &"b".repeat(5000))
         else {
             panic!("a failure")
         };

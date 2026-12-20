@@ -383,14 +383,14 @@ pub(crate) fn recorded(outcome: &Outcome) -> (&FileRecord, bool) {
 }
 
 /// Runs the `Probes` to its end, applying each result to the database and committing it, as an app does.
-pub(crate) fn settle(prober: &Prober, items: Vec<ScanJob>) -> (Database, Vec<Outcome>) {
+pub(crate) fn run_all(prober: &Prober, items: Vec<ScanJob>) -> (Database, Vec<Outcome>) {
     let mut database = Database::new();
-    let seen = settle_into(&mut database, prober.probe_all(items));
-    (database, seen)
+    let observations = run_all_into(&mut database, prober.probe_all(items));
+    (database, observations)
 }
 
 /// Applies and commits what `probes` yields.
-pub(crate) fn settle_into(
+pub(crate) fn run_all_into(
     database: &mut Database,
     probes: impl Iterator<Item = ProbeOutput>,
 ) -> Vec<Outcome> {

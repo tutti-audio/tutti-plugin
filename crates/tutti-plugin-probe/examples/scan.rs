@@ -104,11 +104,11 @@ mod scan {
                 root.index
             );
         }
-        let found = find_plugin_files(&roots);
-        for skipped in &found.skipped {
+        let result = find_plugin_files(&roots);
+        for skipped in &result.skipped {
             println!("skipped {}: {:?}", skipped.path.display(), skipped.kind);
         }
-        println!("{} plugin files", found.files.len());
+        println!("{} plugin files", result.files.len());
 
         let cache = state.as_ref().map(|dir| dir.join("plugins.json"));
         let mut db = cache.as_deref().map_or_else(Database::new, load);
@@ -134,7 +134,7 @@ mod scan {
         }
 
         // What changed since the database was saved; what needs no process is applied now.
-        let entries = db.diff(found);
+        let entries = db.diff(result);
         for change in entries.iter().filter_map(DiffEntry::change) {
             db.apply(change)?;
         }

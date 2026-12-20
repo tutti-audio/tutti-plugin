@@ -4,7 +4,7 @@
 //! # The directory
 //!
 //! One directory holds the files of every attempt, named by the attempt's 32 lowercase hex digits, never a process
-//! id, so containers sharing a home cannot collide. All values are [`wire`](crate::WireError) frames, no key=value
+//! id, so containers sharing a home cannot collide. All values are [`WireError`](crate::WireError) frames, no key=value
 //! text, so a path with a newline in it injects nothing. A directory and its cache are one unit per app profile:
 //! two instances sharing the directory but not the cache would adopt each other's rows into the wrong file.
 //!
