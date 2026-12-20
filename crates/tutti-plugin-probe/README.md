@@ -7,10 +7,36 @@ and not the app. The decisions (what a probe showed, whose fault a crash is, wha
 `Prober::probe` runs one probe and `Prober::sweep` a list of them, a blocking iterator that yields each `Probed` in
 the order the probes end. A crash seen among other probes is a suspect, probed again alone before it is blamed. The
 app runs both on a thread of its own; there is no future, no poll and no async runtime. `Canceller` stops a sweep from
-another thread, and dropping one does the same; neither blames a plugin.
+another thread, and dropping a sweep does the same; neither blames a plugin.
 
-The package's binary, `tutti-plugin-probe`, is the child. The formats it opens are the features it is built with, `clap`
-and `vst3`. `beside_current_exe` finds it next to the running executable, and nowhere else.
+```rust,no_run
+use tutti_plugin_probe::{Prober, beside_current_exe};
+use tutti_plugin_scan::SentinelDir;
+
+# fn run(items: Vec<tutti_plugin_scan::ToScan>) -> Result<(), Box<dyn std::error::Error>> {
+let prober = Prober::new(beside_current_exe()?, SentinelDir::open("/var/tmp/my-app/probes")?);
+for probed in prober.sweep(items) {
+    // Apply `probed.pending.result` to your database and save it; then the attempt's files may go.
+    probed.pending.commit(|_outcome| Ok::<(), std::io::Error>(()))?;
+}
+# Ok(()) }
+```
+
+The package's binary, `tutti-plugin-probe`, is the child, and it must be the same build as the app: its files are
+written in a frame that names the build, and a child of another build is refused and blames nobody.
+`beside_current_exe` finds it next to the running executable, and nowhere else. The formats it opens are the features it
+is built with, `clap` and `vst3`.
+
+```bash
+cargo build -p tutti-plugin-probe --features clap,vst3
+cargo run -p tutti-plugin-probe --features clap,vst3 --example scan                 # list what a scan would probe
+cargo run -p tutti-plugin-probe --features clap,vst3 --example scan -- <state dir>  # scan, and keep the database there
+```
+
+The `scan` example is an app's whole flow over the standard folders: recover, find, diff, pick, probe, save after each
+result. With no argument it only looks, and with no plugin file found it starts no process. Loading a plugin runs its
+code: scan plugins you trust. The crate documentation (`cargo doc -p tutti-plugin-probe --open`) has the flow, the
+limits, the threads, the errors and the compatibility rule.
 
 Part of [tutti-plugin](https://github.com/tutti-audio/tutti-plugin).
 

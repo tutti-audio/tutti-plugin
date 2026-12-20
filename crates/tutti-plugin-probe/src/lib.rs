@@ -4,36 +4,121 @@
 //! The decisions are `tutti-plugin-scan`'s: what a probe showed, whose fault a crash is, what to probe next. This
 //! crate holds what lives in processes: the child, the parent's handle on it, and the loop that runs many.
 //!
+//! # The flow
+//!
+//! The probe is step 4 of an app's scan (`tutti-plugin-scan` lists the five); the app does the rest around it:
+//!
+//! 1. **Recover** the attempts an earlier run left: `tutti_plugin_scan::recover` over the sentinel directory, and apply
+//!    and commit each [`Pending`](tutti_plugin_scan::Pending) it returns.
+//! 2. **Find and pick**: `find_plugin_files`, [`Database::diff`](tutti_plugin_db::Database::diff) and
+//!    [`to_scan`](tutti_plugin_scan::to_scan), which gives the [`ToScan`](tutti_plugin_scan::ToScan) items to probe.
+//! 3. **Probe**: [`Prober::sweep`] over the items. Each [`Probed`] it yields holds a
+//!    [`Pending`](tutti_plugin_scan::Pending).
+//! 4. **Record**: apply the pending outcome's change to the database, save the database, and only then
+//!    [`commit`](tutti_plugin_scan::Pending::commit) the pending, which deletes the attempt's files. An app that dies
+//!    between the save and the commit loses nothing: the next recovery folds the attempt again and the row is
+//!    unchanged. An app that dies before the save loses at most the results that had not been saved, and the next
+//!    recovery adopts those.
+//!
+//! [`examples/scan.rs`](https://github.com/tutti-audio/tutti-plugin/blob/main/crates/tutti-plugin-probe/examples/scan.rs)
+//! is the whole flow over the standard folders, and the `usage` integration test runs it over the test plugins,
+//! through an app that dies after its first result, its restart, a launch with nothing to do and a launch after the
+//! files changed.
+//!
 //! # The parent
 //!
 //! A [`Prober`] is a value you configure and then run, as `std::process::Command` is: [`probe`](Prober::probe)
 //! blocks until one file's probe ends, and [`sweep`](Prober::sweep) is a [`Sweep`], a blocking iterator over many that
 //! yields each result in the order the probes end. Both block, so the app runs them on a thread of its own, never a
-//! UI thread; there is no `poll`, no future and no async runtime here. Each result is a [`Probed`] that holds a
-//! [`Pending`](tutti_plugin_scan::Pending): the app applies its row to its database and commits it.
+//! UI thread; there is no `poll`, no future and no async runtime here. The whole of an app's side, on a worker that
+//! a "Stop" button can end:
 //!
 //! ```no_run
 //! use std::num::NonZeroUsize;
+//! use std::thread;
 //!
 //! use tutti_plugin_db::{Database, Entry, InvalidRecord};
 //! use tutti_plugin_probe::{Prober, beside_current_exe};
-//! use tutti_plugin_scan::{SentinelDir, to_scan};
+//! use tutti_plugin_scan::{SentinelDir, now, recover, to_scan};
 //!
-//! # fn run(entries: &[Entry], database: &mut Database) -> Result<(), Box<dyn std::error::Error>> {
+//! # fn run(entries: Vec<Entry>, mut database: Database) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 //! let dir = SentinelDir::open("/var/tmp/my-app/probes")?;
 //! let mut prober = Prober::new(beside_current_exe()?, dir);
 //! prober.parallel = NonZeroUsize::new(4).unwrap();
-//! // On a thread of the app's own: the iterator blocks until each probe ends.
-//! for probed in prober.sweep(to_scan(entries, &prober.policy)) {
-//!     probed.pending.commit(|outcome| {
+//!
+//! // What the last run left, before anything is compared with the database.
+//! for pending in recover(&prober.dir, now(), &database, &prober.policy).pending {
+//!     pending.commit(|outcome| {
 //!         if let Ok(record) = &outcome.result {
 //!             database.apply(record.change.clone())?;
 //!         }
 //!         Ok::<(), InvalidRecord>(())
 //!     })?;
 //! }
+//!
+//! // Inert until the first `next`: the sweep owns what it needs of the prober and borrows nothing.
+//! let sweep = prober.sweep(to_scan(&entries, &prober.policy));
+//! let stop = sweep.canceller(); // `Clone + Send + Sync`: the UI calls `stop.cancel()` from its own thread
+//! let worker = thread::spawn(move || -> Result<Database, Box<dyn std::error::Error + Send + Sync>> {
+//!     for probed in sweep {
+//!         probed.pending.commit(|outcome| {
+//!             if let Ok(record) = &outcome.result {
+//!                 database.apply(record.change.clone())?;
+//!             }
+//!             // Save the database here: the attempt's files are deleted only if this returns `Ok`.
+//!             Ok::<(), InvalidRecord>(())
+//!         })?;
+//!     }
+//!     Ok(database)
+//! });
+//! # drop((stop, worker));
 //! # Ok(()) }
 //! ```
+//!
+//! # Limits and lanes
+//!
+//! A probe is killed at its limit ([`Limits::timeout`], and [`Limits::alone_factor`] times that for a file probed
+//! alone), and a killed child the OS does not give back within [`Limits::reap`] is a [`Reaper`] on the result. A file
+//! in the [`Shared`](tutti_plugin_db::Lane::Shared) lane runs while others do, up to [`Prober::parallel`]; an
+//! [`Alone`](tutti_plugin_db::Lane::Alone) file starts only when nothing else runs. A crash seen among other probes is
+//! only a suspect, so the sweep probes the file again alone, after the app has the first sighting, before anything
+//! is blamed. The limits are judged inside [`Iterator::next`], while it waits: a probe is killed at its limit
+//! there, and a child that ended while the app was away from the iterator is a result, never a timeout.
+//!
+//! # Threads
+//!
+//! The crate starts one thread per running child, named `tp-wait-<first 8 hex digits of the attempt>`, which blocks on
+//! the child's exit; the [`Sweep`] owns it and joins it when it has the child's result. Nothing else is started and
+//! nothing runs between calls: a sweep that nobody calls does nothing, and a child that has run too long is killed
+//! only inside a call. A [`Sweep`], a [`Probed`], a [`Reaper`] and a [`Prober`] are `Send`; a [`Canceller`] is also
+//! `Clone` and `Sync`. Dropping a sweep, like [`Canceller::cancel`], gives up on every running child (it marks the
+//! attempt cancelled, kills the child and waits at most [`Limits::reap`] for the OS to give it back) and blames no
+//! plugin. A child the OS does not give back leaves its waiter thread running until the OS lets go of it; the
+//! thread is detached when a [`Reaper`] or a sweep is dropped, and each such child costs one. A plugin's own
+//! grandchildren are not killed with it.
+//!
+//! The child is its own process group on Unix, so a Ctrl-C in the app's terminal reaches the app and not the probes.
+//!
+//! # Errors
+//!
+//! Probing returns no `Result`: what goes wrong with a probe is a value of its own, in the [`Probed`] the call yields.
+//! A plugin that crashes, hangs or refuses is a row to record. A probe that taught nothing about the plugin
+//! (a child that could not be started, one that never began, a result that could not be read, a cancelled sweep) is an
+//! [`Unrecorded`](tutti_plugin_scan::Unrecorded) outcome with the reason, which blames nobody; committing it deletes
+//! its files and records nothing. The calls that can fail are around the probe: [`beside_current_exe`]
+//! (`NotFound` when the executable is not beside the app's), `SentinelDir::open` (a directory that cannot lock files)
+//! and the app's own save, whose error [`commit`](tutti_plugin_scan::Pending::commit) returns and which keeps the
+//! attempt's files for the next recovery. [`Prober::probe`] documents a `# Panics` that cannot happen in practice.
+//!
+//! # Persistence and compatibility
+//!
+//! The probe keeps no database and writes no cache: the app owns both, and `tutti-plugin-db` states the rule for the
+//! saved database. What lives on disk here is the sentinel directory, whose files last from an attempt's start to
+//! its [`commit`](tutti_plugin_scan::Pending::commit). They are written in a private frame that names the build that
+//! wrote it, so the child and the app must be the same build: the probe is the package's own binary, and
+//! [`beside_current_exe`] finds the one built with the app. A child of another build, or a sentinel an older build left,
+//! is refused, never misread: the attempt is not recorded and no plugin is blamed, and the leftover is reported by
+//! `recover` as unreadable. Ship the probe beside the app and rebuild them together.
 //!
 //! # The child
 //!
