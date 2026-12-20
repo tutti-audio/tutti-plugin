@@ -1,7 +1,7 @@
 //! Fixtures and drivers the tests share.
 
 use std::fs::{self, File};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,7 @@ use tutti_plugin_scan::{Attempt, Outcome, Record, SentinelDir, ToScan, Why};
 pub(crate) const CHILD: &str = env!("CARGO_BIN_EXE_tutti-plugin-probe");
 
 /// A bound on waiting for an event that must happen: it only guards a hang, and no test asserts that it is quick.
-const HANG_GUARD: Duration = Duration::from_secs(120);
+pub(crate) const HANG_GUARD: Duration = Duration::from_secs(120);
 
 /// A temporary folder with a sentinel directory in it and a prober over it.
 pub(crate) struct Fixture {
@@ -35,7 +35,7 @@ pub(crate) fn fixture() -> Fixture {
     // A probe of a plugin that loads takes however long a loaded machine takes: the limit is for a hang.
     prober.limits = Limits {
         timeout: HANG_GUARD,
-        alone_factor: 1,
+        alone_factor: NonZeroU32::new(1).unwrap(),
         reap: Duration::from_secs(30),
     };
     Fixture {
@@ -50,7 +50,7 @@ impl Fixture {
     /// factor gives.
     pub(crate) fn limited(&mut self, timeout: Duration, alone_factor: u32) {
         self.prober.limits.timeout = timeout;
-        self.prober.limits.alone_factor = alone_factor;
+        self.prober.limits.alone_factor = NonZeroU32::new(alone_factor).unwrap();
     }
 
     pub(crate) fn parallel(&mut self, parallel: usize) {
@@ -123,12 +123,22 @@ pub(crate) fn lock_is_held(dir: &SentinelDir, id: AttemptId) -> bool {
     }
 }
 
-/// Waits, without sleeping, until `ready` holds: the event is a file the test or a child makes.
+/// The limit a probe of a fault plugin in `mode` gets: a mode that hangs meets a short one, and every mode that
+/// completes gets the hang guard, so a slow machine never turns one into a timeout.
+pub(crate) fn limit_for(mode: &str) -> Duration {
+    if mode.starts_with("hang") {
+        Duration::from_secs(5)
+    } else {
+        HANG_GUARD
+    }
+}
+
+/// Waits until `ready` holds. The event is a file the test or a child makes, so the polls are a millisecond apart.
 pub(crate) fn until(what: &str, mut ready: impl FnMut() -> bool) {
     let start = Instant::now();
     while !ready() {
         assert!(start.elapsed() < HANG_GUARD, "waited for {what} for ever");
-        std::thread::yield_now();
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 

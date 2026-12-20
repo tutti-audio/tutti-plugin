@@ -1,11 +1,9 @@
 //! Every way a plugin can fail ends in the outcome its fault is, whichever format it is in.
 
-use std::time::Duration;
-
 use tutti_plugin_db::{Crash, FailureKind, MalformedKind, Status};
 use tutti_plugin_scan::{Ended, ExitStatus};
 
-use crate::support::{Tree, fixture, formats, recorded};
+use crate::support::{Tree, fixture, formats, limit_for, recorded};
 
 /// The status a segmentation fault ends a process with on this OS: the signal, or the access violation.
 const SEGFAULT: Crash = if cfg!(windows) {
@@ -24,8 +22,7 @@ fn kind_of(status: &Status) -> &FailureKind {
 /// The row a fault plugin in `mode` is probed to, and how the process ended.
 fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, bool, Ended)> {
     let mut fx = fixture();
-    // A plugin that hangs meets this limit; the others are done long before it.
-    fx.limited(Duration::from_secs(2), 1);
+    fx.limited(limit_for(mode), 1);
     let tree = Tree::new(fx.folder.path());
     formats()
         .into_iter()
@@ -119,7 +116,7 @@ fn a_hang_is_killed_at_the_limit_and_is_a_timeout() {
         assert_eq!(
             kind_of(&row.status),
             &FailureKind::TimedOut {
-                limit: Duration::from_secs(2)
+                limit: limit_for("hang")
             }
         );
         assert!(retry_alone);

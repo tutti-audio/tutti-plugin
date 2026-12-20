@@ -42,6 +42,8 @@ fn a_probe_that_cannot_start_is_a_result_and_the_rest_of_the_list_goes_on() {
     paths.sort();
     paths.dedup();
     assert_eq!(paths.len(), 3);
+    // No process had an attempt, so none is left on disk.
+    assert!(fx.extensions().is_empty(), "{:?}", fx.extensions());
 }
 
 #[cfg(any(feature = "clap", feature = "vst3"))]

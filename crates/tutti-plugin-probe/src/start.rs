@@ -74,12 +74,26 @@ pub(crate) fn start(
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    // Its own process group: a Ctrl-C in the app's terminal reaches the app, not the probes, so it is never read
+    // as an interruption of a plugin.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let child = SharedChild::spawn(&mut command)
         .map(Arc::new)
-        .map_err(|source| failed("the probe could not be started", source))?;
+        .map_err(|source| {
+            // No process ever had the attempt: its input is nobody's evidence.
+            let _ = prober.dir.remove_attempt(&attempt);
+            failed("the probe could not be started", source)
+        })?;
     // The pipe's write end is the child's proof that its parent lives: it closes when this value drops.
     let stdin = child.take_stdin();
     let waiter = spawn_waiter(&attempt, &child, events).map_err(|source| {
+        // The child may have locked its attempt and marked `loading` by now: the marker says the parent ended it,
+        // so no recovery reads the kill as the plugin's.
+        let _ = prober.dir.mark_cancelled(attempt.id);
         let _ = child.kill();
         let _ = child.wait();
         failed(
@@ -107,7 +121,7 @@ fn spawn_waiter(
     let id = attempt.id;
     let child = Arc::clone(child);
     let events = events.clone();
-    let name = format!("tutti-plugin-probe-wait-{}", &id.to_string()[..8]);
+    let name = format!("tp-wait-{}", &id.to_string()[..8]);
     thread::Builder::new().name(name).spawn(move || {
         let status = child.wait();
         // The sweep may be gone: nobody is left to tell.

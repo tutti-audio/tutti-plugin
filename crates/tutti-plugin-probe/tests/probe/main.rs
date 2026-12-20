@@ -27,6 +27,8 @@ mod confirmation;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod faults;
 #[cfg(any(feature = "clap", feature = "vst3"))]
+mod limits;
+#[cfg(any(feature = "clap", feature = "vst3"))]
 mod parallel;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod persistence;

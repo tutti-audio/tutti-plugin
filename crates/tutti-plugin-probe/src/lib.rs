@@ -38,11 +38,12 @@
 //! # The child
 //!
 //! The package's binary, `tutti-plugin-probe --dir <sentinel dir> --id <attempt id>`, reads its attempt from the
-//! sentinel directory and describes the file with `tutti_plugin_scan::describe`, in this order, each step a fault
-//! mode of the tests:
+//! sentinel directory and describes the file with `tutti_plugin_scan::describe`, in this order. The tests cover each
+//! step but the first, which only Windows has:
 //!
 //! 1. On Windows, switches off the crash dialogs and error boxes (`SetErrorMode`, `WerSetFlags`). Other systems have
-//!    none to switch off for a process with no window.
+//!    none to switch off for a process with no window; on macOS a crash is written to the crash reports and shown to
+//!    nobody (see `os.rs`).
 //! 2. Keeps a private duplicate of its standard input, which its parent holds the other end of: a plugin that closes
 //!    descriptor 0 cannot make the watcher read an end of file.
 //! 3. Reads the attempt, takes the attempt's lock and starts two threads that end the process by `abort` (which runs

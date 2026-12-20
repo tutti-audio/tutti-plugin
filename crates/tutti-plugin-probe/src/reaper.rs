@@ -9,8 +9,8 @@ use shared_child::SharedChild;
 ///
 /// The child's waiter thread stays with it. The app may [`try_wait`](Reaper::try_wait) or [`wait`](Reaper::wait)
 /// for the OS to give the child back, or drop the `Reaper`: the waiter thread is then detached and ends by itself
-/// when the OS releases the child. On Unix an unreaped child is a zombie until then, at most
-/// [`Prober::parallel`](crate::Prober::parallel) of them; on Windows a handle closes.
+/// when the OS releases the child. The child is alive until then, not a zombie, and the detached thread is the cost
+/// of each child given up on; a sweep that meets many such children keeps many such threads.
 pub struct Reaper {
     child: Arc<SharedChild>,
     waiter: Option<JoinHandle<()>>,

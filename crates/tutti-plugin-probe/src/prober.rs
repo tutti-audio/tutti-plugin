@@ -45,10 +45,13 @@ impl Prober {
     /// does.
     ///
     /// Run it on a thread of its own, never a UI thread.
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: a sweep of one item always yields the item's probe.
     pub fn probe(&self, item: ToScan) -> Probed {
         let mut sweep = Sweep::new(self, vec![item], false);
-        // A sweep of one item ends with the item's probe.
-        sweep.next().unwrap_or_else(|| unreachable!())
+        sweep.next().expect("a sweep of one item yields its probe")
     }
 
     /// A [`Sweep`] over `items`: a blocking iterator of the probes' results in the order they end. It owns the list

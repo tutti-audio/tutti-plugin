@@ -1,15 +1,13 @@
 //! A plugin that delivered its listing and then failed to unload keeps the listing.
 
-use std::time::Duration;
-
 use tutti_plugin_db::{Note, Status};
 use tutti_plugin_scan::Ended;
 
-use crate::support::{Tree, fixture, formats, recorded};
+use crate::support::{Tree, fixture, formats, limit_for, recorded};
 
 fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, Ended)> {
     let mut fx = fixture();
-    fx.limited(Duration::from_secs(2), 1);
+    fx.limited(limit_for(mode), 1);
     let tree = Tree::new(fx.folder.path());
     formats()
         .into_iter()

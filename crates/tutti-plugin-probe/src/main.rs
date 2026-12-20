@@ -1,7 +1,7 @@
 //! The probe child: describes one plugin file for its parent and exits.
 //!
 //! `tutti-plugin-probe --dir <sentinel dir> --id <attempt id>`: everything else is the attempt in `<id>.input`. The
-//! steps are a straight line, and each is covered by a fault mode of the tests; see the crate's documentation.
+//! steps are a straight line, and the tests cover each but the Windows dialog settings; see the crate's documentation.
 //!
 //! Exit code 2 is a failure of the probe's own setup, 3 a result it could not deliver; the parent finds no phase for
 //! the first and reads the second as the child's being abandoned, so neither is blamed on the plugin.
@@ -64,12 +64,14 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<(PathBuf, AttemptId
     Some((dir?, id?))
 }
 
-/// Ends the process, recording why, when the parent's end of the pipe closes: the parent is gone. `abort` runs no
+/// Ends the process, recording why, when the parent's end of the pipe closes: the parent is gone. A read that fails
+/// for any reason but an interruption counts as the pipe's end: a plugin that makes descriptor 0 non-blocking (the
+/// private duplicate shares its file description) ends its own probe this way, unblamed and unlisted. `abort` runs no
 /// atexit handler and no static destructor, and so takes no loader lock that a plugin hung in a static initialiser
 /// holds.
 fn watch_parent(mut parent: std::fs::File, phases: PhaseWriter) -> io::Result<()> {
     thread::Builder::new()
-        .name("tutti-plugin-probe-parent".into())
+        .name("tp-parent".into())
         .spawn(move || {
             let mut byte = [0u8];
             // The parent writes nothing: a read that returns is the end of the pipe, or its failure.
@@ -93,7 +95,7 @@ fn backstop(attempt: &Attempt, phases: PhaseWriter) -> io::Result<()> {
         .saturating_mul(2)
         .saturating_add(BACKSTOP_SLACK);
     thread::Builder::new()
-        .name("tutti-plugin-probe-backstop".into())
+        .name("tp-backstop".into())
         .spawn(move || {
             thread::sleep(wait);
             let _ = phases.mark_expired();
