@@ -1,0 +1,271 @@
+use std::time::{Duration, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use tutti_plugin_db::{
+    AttemptId, ClassUid, Contents, Crash, Database, Failure, FailureKind, Fingerprint, Format,
+    Interruption, IoKind, Lane, MalformedKind, Note, PluginId, Status, Timestamp,
+};
+
+use crate::support::{
+    attempt, clap_id, contents, failed, file, fingerprint, listed, observation, plugin, row,
+    vst3_id,
+};
+
+/// A database with every kind of row: listed (with each note), failed, suspected, with observations.
+fn full() -> Database {
+    let mut with_notes = contents(vec![plugin(clap_id("com.x.a")), plugin(clap_id("com.x.b"))]);
+    with_notes.factory_flags = 0b101;
+    with_notes.plugins[0].vendor = Some("Vendor".to_owned());
+    with_notes.plugins[0].tags = vec!["instrument".to_owned(), "stereo".to_owned()];
+    with_notes.notes = vec![
+        Note::Suspect(vec![observation(
+            2,
+            FailureKind::Interrupted(Interruption::Signal(9)),
+        )]),
+        Note::UnloadHung {
+            attempt: attempt(3),
+        },
+        Note::UnloadCrashed {
+            attempt: attempt(4),
+        },
+    ];
+    let mut with_companion = file("d/a.clap", Format::Clap, 1, 2);
+    with_companion.fingerprint = Fingerprint {
+        companions: [("Info.plist".to_owned(), fingerprint().module)].into(),
+        ..fingerprint()
+    };
+    let streak = vec![
+        observation(5, FailureKind::Crashed(Crash::Signal(11))),
+        observation(
+            6,
+            FailureKind::TimedOut {
+                limit: Duration::from_millis(1500),
+            },
+        ),
+    ];
+    let suspected = Failure {
+        kind: FailureKind::TimedOut {
+            limit: Duration::from_millis(1500),
+        },
+        first: Timestamp { secs: -5, nanos: 7 },
+        last: Timestamp {
+            secs: 9,
+            nanos: 999_999_999,
+        },
+        attempts: 2,
+        seen: streak,
+        message: Some("did not finish".to_owned()),
+    };
+    let mut alone = observation(7, FailureKind::Malformed(MalformedKind::DuplicateId));
+    alone.lane = Lane::Alone;
+    let mut kinds = Vec::new();
+    for kind in [
+        FailureKind::Refused,
+        FailureKind::SystemRefused,
+        FailureKind::Incompatible,
+        FailureKind::Io(IoKind::PermissionDenied),
+        FailureKind::Crashed(Crash::Panic),
+        FailureKind::Crashed(Crash::Exit(-1)),
+        FailureKind::Interrupted(Interruption::Unknown),
+    ] {
+        kinds.push(failed(
+            file(&format!("k/{}.vst3", kinds.len()), Format::Vst3, 2, 1),
+            kind,
+        ));
+    }
+    let mut rows = vec![
+        row(with_companion, Status::Listed(with_notes)),
+        listed(file("d/b.vst3", Format::Vst3, 1, 1), &[vst3_id(0xAB)]),
+        row(
+            file("d/c.vst3", Format::Vst3, 1, 1),
+            Status::Suspected(suspected),
+        ),
+        row(
+            file("d/d.vst3", Format::Vst3, 3, 1),
+            Status::Failed(Failure {
+                kind: FailureKind::Malformed(MalformedKind::DuplicateId),
+                first: Timestamp { secs: 1, nanos: 0 },
+                last: Timestamp { secs: 1, nanos: 0 },
+                attempts: 1,
+                seen: vec![alone],
+                message: None,
+            }),
+        ),
+        row(
+            file("d/e.vst3", Format::Vst3, 1, 1),
+            Status::Listed(Contents {
+                notes: Vec::new(),
+                ..contents(vec![plugin(vst3_id(7))])
+            }),
+        ),
+    ];
+    rows.extend(kinds);
+    Database::try_from(rows).unwrap()
+}
+
+#[test]
+fn a_database_round_trips_through_json_with_every_row() {
+    let db = full();
+    let json = serde_json::to_string(&db).unwrap();
+    let back: Database = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, db);
+    // The index is rebuilt: resolution works on the restored database.
+    assert_eq!(
+        back.resolve(&vst3_id(0xAB)).map(|l| &l.row.file.path),
+        db.resolve(&vst3_id(0xAB)).map(|l| &l.row.file.path)
+    );
+    assert_eq!(
+        back.resolve(&clap_id("com.x.b")).unwrap().plugin.id,
+        clap_id("com.x.b")
+    );
+}
+
+#[test]
+fn the_document_is_a_sequence_of_rows_in_path_order() {
+    let value = serde_json::to_value(full()).unwrap();
+    let rows = value.as_array().unwrap();
+    assert_eq!(rows.len(), full().len());
+    let paths: Vec<&str> = rows
+        .iter()
+        .map(|row| row["file"]["path"].as_str().unwrap())
+        .collect();
+    assert!(paths.windows(2).all(|pair| pair[0] < pair[1]), "{paths:?}");
+}
+
+#[test]
+fn ids_are_their_text_in_the_document() {
+    let uid = ClassUid::from([
+        0xE8, 0x31, 0xFF, 0x31, 0xF2, 0xD5, 0x43, 0x01, 0x92, 0x8E, 0xBB, 0xEE, 0x25, 0x69, 0x78,
+        0x02,
+    ]);
+    assert_eq!(
+        serde_json::to_value(uid).unwrap(),
+        json!("E831FF31F2D54301928EBBEE25697802")
+    );
+    assert_eq!(
+        serde_json::to_value(PluginId::Vst3(uid)).unwrap(),
+        json!("vst3:E831FF31F2D54301928EBBEE25697802")
+    );
+    assert_eq!(
+        serde_json::to_value(clap_id("com.x.a")).unwrap(),
+        json!("clap:com.x.a")
+    );
+    assert_eq!(
+        serde_json::to_value(AttemptId::from([0xAB; 16])).unwrap(),
+        json!("ab".repeat(16))
+    );
+    // Either case reads.
+    assert_eq!(
+        serde_json::from_value::<AttemptId>(json!("AB".repeat(16))).unwrap(),
+        AttemptId::from([0xAB; 16])
+    );
+    assert_eq!(
+        serde_json::from_value::<ClassUid>(json!("e831ff31f2d54301928ebbee25697802")).unwrap(),
+        uid
+    );
+}
+
+#[test]
+fn a_bad_id_in_the_document_is_an_error() {
+    for bad in [
+        "vst3:E831",
+        "clap:",
+        "clap:   ",
+        "au:x",
+        "vst3:ZZ31FF31F2D54301928EBBEE25697802",
+    ] {
+        assert!(
+            serde_json::from_value::<PluginId>(json!(bad)).is_err(),
+            "{bad:?}"
+        );
+    }
+    assert!(serde_json::from_value::<AttemptId>(json!("abc")).is_err());
+    assert!(serde_json::from_value::<ClassUid>(json!(12)).is_err());
+}
+
+/// The document of `full()` with one change, read back.
+fn read_with(edit: impl FnOnce(&mut Vec<Value>)) -> Result<Database, serde_json::Error> {
+    let mut rows = serde_json::to_value(full())
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    edit(&mut rows);
+    serde_json::from_value(Value::Array(rows))
+}
+
+/// The row of `d/b.vst3` in a document.
+fn b(rows: &mut [Value]) -> &mut Value {
+    rows.iter_mut()
+        .find(|row| {
+            row["file"]["path"]
+                .as_str()
+                .is_some_and(|p| p.ends_with("b.vst3"))
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_document_with_an_invalid_row_is_an_error_never_a_database_that_breaks_an_invariant() {
+    assert!(read_with(|_| {}).is_ok());
+    // A path that is not absolute.
+    let relative = read_with(|rows| b(rows)["file"]["path"] = json!("plugins/b.vst3"));
+    assert!(relative.unwrap_err().to_string().contains("not absolute"));
+    // A duplicate id inside a listing.
+    let duplicate = read_with(|rows| {
+        let plugins = b(rows)["status"]["Listed"]["plugins"]
+            .as_array_mut()
+            .unwrap();
+        plugins.push(plugins[0].clone());
+    });
+    assert!(duplicate.unwrap_err().to_string().contains("twice"));
+    // An id of another format than the file.
+    let mismatch =
+        read_with(|rows| b(rows)["status"]["Listed"]["plugins"][0]["id"] = json!("clap:x"));
+    assert!(mismatch.unwrap_err().to_string().contains("another format"));
+    // An empty listing.
+    let empty = read_with(|rows| b(rows)["status"]["Listed"]["plugins"] = json!([]));
+    assert!(empty.unwrap_err().to_string().contains("no plugin"));
+    // An out-of-range value: an id that is not 32 hex digits.
+    let range =
+        read_with(|rows| b(rows)["status"]["Listed"]["plugins"][0]["id"] = json!("vst3:00"));
+    assert!(range.is_err());
+    // A row's attempt that is not an id.
+    assert!(read_with(|rows| b(rows)["attempt"] = json!("nope")).is_err());
+}
+
+#[test]
+fn an_optional_field_missing_from_the_document_reads_as_none() {
+    let db = read_with(|rows| {
+        let plugin = b(rows)["status"]["Listed"]["plugins"][0]
+            .as_object_mut()
+            .unwrap();
+        for key in ["vendor", "version", "url", "description"] {
+            assert!(plugin.remove(key).is_some());
+        }
+    })
+    .unwrap();
+    let located = db.resolve(&vst3_id(0xAB)).unwrap();
+    assert_eq!(
+        (&located.plugin.vendor, &located.plugin.url),
+        (&None, &None)
+    );
+}
+
+#[test]
+fn a_timestamp_round_trips_for_every_range() {
+    for time in [
+        UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789),
+        UNIX_EPOCH,
+        UNIX_EPOCH - Duration::new(1, 1),
+        UNIX_EPOCH - Duration::new(86_400 * 365 * 100, 0),
+    ] {
+        let t = Timestamp::from(time);
+        let json = serde_json::to_string(&t).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Timestamp>(&json).unwrap(),
+            t,
+            "{json}"
+        );
+    }
+}

@@ -6,4 +6,7 @@ mod fingerprint;
 mod ids;
 mod records;
 mod resolve;
+#[cfg(feature = "serde")]
+mod serde;
 mod support;
+mod threads;

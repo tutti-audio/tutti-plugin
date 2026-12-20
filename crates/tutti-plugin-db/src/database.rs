@@ -1,6 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 use crate::{Contents, FileRecord, InvalidKind, InvalidRecord, PluginId, PluginRecord, Status};
 
 /// What [`Database::copies`] orders by: `(group, index, path)` of the row's `found`.
@@ -180,6 +183,24 @@ impl TryFrom<Vec<FileRecord>> for Database {
             db.apply(Change::Put(row))?;
         }
         Ok(db)
+    }
+}
+
+/// The rows, as a sequence in path order. Only the rows are written: the index is rebuilt on reading.
+#[cfg(feature = "serde")]
+impl Serialize for Database {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.files())
+    }
+}
+
+/// Reads the rows and checks each as [`Database::apply`] does: a document that breaks an invariant is an error
+/// carrying the [`InvalidRecord`]'s text, never a database that breaks it.
+#[cfg(feature = "serde")]
+impl<'de> Deserialize<'de> for Database {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let rows = Vec::<FileRecord>::deserialize(deserializer)?;
+        Database::try_from(rows).map_err(serde::de::Error::custom)
     }
 }
 
