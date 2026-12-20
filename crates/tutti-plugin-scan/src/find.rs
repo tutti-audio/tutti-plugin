@@ -29,8 +29,9 @@ use crate::file::{PluginFileError, built, io_kind, read};
 ///   be a vendor folder. On Windows a `.vst3` file is a plugin file too (the format's old single-file form).
 /// - A name's extension is compared exactly on Linux and macOS (`.clap`, not `.CLAP`; `.vst3`, not `.VST3`), as the
 ///   VST 3 SDK's hosts do there, even on a case-insensitive file system: a name that differs in case is an
-///   ordinary file or folder. On Windows it is compared ignoring ASCII case, as the SDK's host does through
-///   `std::filesystem` and as Windows names its files, so `Foo.VST3` is a bundle (a folder) or a plugin file. A
+///   ordinary file or folder. On Windows it is compared ignoring ASCII case, because Windows file names are
+///   case-insensitive (`Foo.VST3` and `Foo.vst3` name the same file there), so `Foo.VST3` is a bundle (a folder)
+///   or a plugin file; this is the OS's reading, not a claim about the SDK host's comparison. A
 ///   folder with the extension is a bundle under that rule and is never entered as a plain folder while it holds a
 ///   module, so a module inside a bundle is never listed on its own.
 /// - A root given twice (same path, formats, rank and depth) is searched once.
@@ -250,8 +251,7 @@ impl Walk<'_> {
 }
 
 /// Whether `extension` is `text` (without the dot): exactly on Linux and macOS, as the VST 3 SDK's hosts compare it
-/// there; ignoring ASCII case on Windows, whose file names are case-insensitive and whose SDK host compares
-/// `std::filesystem` extensions, which MSVC's library compares so.
+/// there; ignoring ASCII case on Windows, whose file names are case-insensitive.
 fn has_extension(extension: Option<&OsStr>, text: &str) -> bool {
     match extension {
         Some(extension) if cfg!(windows) => extension
