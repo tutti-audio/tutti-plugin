@@ -583,7 +583,7 @@ dependencies = [
 [[package]]
 name = "tutti-clap"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=3b8ad0b8476a87ba0216e8d080e103ea35ee1e33#3b8ad0b8476a87ba0216e8d080e103ea35ee1e33"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=a2e676b7c175493e0d203f45988b4c7cf120386b#a2e676b7c175493e0d203f45988b4c7cf120386b"
 dependencies = [
  "bitflags",
  "clap-sys",
@@ -611,7 +611,7 @@ dependencies = [
 [[package]]
 name = "tutti-clap-test-plugin"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=3b8ad0b8476a87ba0216e8d080e103ea35ee1e33#3b8ad0b8476a87ba0216e8d080e103ea35ee1e33"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=a2e676b7c175493e0d203f45988b4c7cf120386b#a2e676b7c175493e0d203f45988b4c7cf120386b"
 dependencies = [
  "clap-sys",
 ]
@@ -808,7 +808,7 @@ dependencies = [
 [[package]]
 name = "tutti-vst3"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=3b8ad0b8476a87ba0216e8d080e103ea35ee1e33#3b8ad0b8476a87ba0216e8d080e103ea35ee1e33"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=a2e676b7c175493e0d203f45988b4c7cf120386b#a2e676b7c175493e0d203f45988b4c7cf120386b"
 dependencies = [
  "bitflags",
  "keyboard-types",
@@ -840,7 +840,7 @@ source = "git+https://github.com/tutti-audio/tutti-vst3-sys?rev=3f3a24bea6405b7f
 [[package]]
 name = "tutti-vst3-test-plugin"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=3b8ad0b8476a87ba0216e8d080e103ea35ee1e33#3b8ad0b8476a87ba0216e8d080e103ea35ee1e33"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=a2e676b7c175493e0d203f45988b4c7cf120386b#a2e676b7c175493e0d203f45988b4c7cf120386b"
 dependencies = [
  "tutti-vst3-sys",
 ]

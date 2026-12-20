@@ -151,12 +151,12 @@ mod tests {
 
     #[test]
     fn a_class_with_an_empty_name_is_listed_with_it_as_given() {
-        use tutti_vst3::factory::{FactoryFlags, Tier};
+        use tutti_vst3::factory::{FactoryFlags, InfoSource};
 
         let class = ClassInfo::new(
             inline_uid(0xE831_FF31, 0xF2D5_4301, 0x928E_BBEE, 0x2569_7802),
             "",
-            Tier::Info,
+            InfoSource::ClassInfo,
         )
         .with_category(Category::AudioEffect)
         .with_sub_categories("Fx|Reverb")
