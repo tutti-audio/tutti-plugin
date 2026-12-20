@@ -47,7 +47,8 @@ A plugin host depends on db only.
 ## Unsafe
 
 Every crate is `#![forbid(unsafe_code)]`, except `tutti-plugin-probe`'s private `os` module, which
-makes the `SetErrorMode` and `WerSetFlags` calls. Each `unsafe` block states its contract in a
+makes the `SetErrorMode` and `WerSetFlags` calls, and the test plugin `testing/tutti-fault-plugin`
+(never shipped), whose C ABI and crashes are `unsafe`. Each `unsafe` block states its contract in a
 `// SAFETY:` comment.
 
 ## Testing

@@ -598,6 +598,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-fault-plugin"
+version = "0.1.0"
+dependencies = [
+ "clap-sys",
+ "libc",
+ "tutti-vst3-sys",
+ "windows-sys",
+]
+
+[[package]]
 name = "tutti-midi-set"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=3d0dd680c156c0c0f29035b7592c6c1143a688dd#3d0dd680c156c0c0f29035b7592c6c1143a688dd"

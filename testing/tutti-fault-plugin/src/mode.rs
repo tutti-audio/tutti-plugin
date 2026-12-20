@@ -1,0 +1,180 @@
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+/// What the library does, as its sidecar names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Enters and lists its plugin.
+    Ok,
+    /// Writes through an invalid address at the entry.
+    Segfault,
+    /// Calls `abort` at the entry.
+    Abort,
+    /// Exits the process with this code at the entry.
+    Exit(i32),
+    /// Blocks for ever at the entry.
+    Hang,
+    /// The entry answers false.
+    Refuse,
+    /// Sleeps this many milliseconds at the entry, then enters.
+    Slow(u64),
+    /// Blocks at the entry until the file exists, then enters.
+    WaitForFile(PathBuf),
+    /// Kills the process with SIGKILL at the entry (Unix).
+    SigkillSelf,
+    /// Closes the descriptor 0 at the entry, then enters (Unix).
+    CloseFd0,
+    /// Forks at the entry: the copy lives until the file exists. The entry returns (Unix).
+    ForkAndLinger(PathBuf),
+    /// Lists its plugin twice.
+    DuplicateId,
+    /// Lists no plugin.
+    Empty,
+    /// Blocks for ever at the exit.
+    HangInDeinit,
+    /// Writes through an invalid address at the exit.
+    CrashInDeinit,
+}
+
+impl Mode {
+    /// The mode a sidecar's text names, `None` for text that names none.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Mode> {
+        let text = text.trim();
+        let argument = |name: &str| {
+            text.strip_prefix(name)?
+                .strip_prefix('(')?
+                .strip_suffix(')')
+        };
+        Some(match text {
+            "ok" => Mode::Ok,
+            "segfault" => Mode::Segfault,
+            "abort" => Mode::Abort,
+            "hang" => Mode::Hang,
+            "refuse" => Mode::Refuse,
+            "sigkill-self" => Mode::SigkillSelf,
+            "close-fd-0" => Mode::CloseFd0,
+            "duplicate-id" => Mode::DuplicateId,
+            "empty" => Mode::Empty,
+            "hang-in-deinit" => Mode::HangInDeinit,
+            "crash-in-deinit" => Mode::CrashInDeinit,
+            _ if text.starts_with("exit(") => Mode::Exit(argument("exit")?.parse().ok()?),
+            _ if text.starts_with("slow(") => Mode::Slow(argument("slow")?.parse().ok()?),
+            _ if text.starts_with("wait-for-file(") => {
+                Mode::WaitForFile(argument("wait-for-file")?.into())
+            }
+            _ if text.starts_with("fork-and-linger(") => {
+                Mode::ForkAndLinger(argument("fork-and-linger")?.into())
+            }
+            _ => return None,
+        })
+    }
+
+    /// The mode of the library at `module`: its sidecar's, `Ok` when there is none, `Refuse` when it reads as none.
+    fn of(module: &Path) -> Mode {
+        let mut sidecar = module.as_os_str().to_owned();
+        sidecar.push(".fault");
+        match std::fs::read_to_string(sidecar) {
+            Ok(text) => Mode::parse(&text).unwrap_or(Mode::Refuse),
+            Err(_) => Mode::Ok,
+        }
+    }
+
+    /// The mode of this library, read once.
+    pub(crate) fn current() -> &'static Mode {
+        static MODE: OnceLock<Mode> = OnceLock::new();
+        MODE.get_or_init(|| crate::os::module_path().map_or(Mode::Ok, |path| Mode::of(&path)))
+    }
+
+    /// Does what the mode does when the module is entered; false when the entry refuses.
+    pub(crate) fn enter(&self) -> bool {
+        match self {
+            Mode::Segfault => crate::os::segfault(),
+            Mode::Abort => std::process::abort(),
+            Mode::Exit(code) => std::process::exit(*code),
+            Mode::Hang => crate::os::hang(),
+            Mode::Refuse => return false,
+            Mode::Slow(millis) => std::thread::sleep(Duration::from_millis(*millis)),
+            Mode::WaitForFile(path) => crate::os::wait_for(path),
+            Mode::SigkillSelf => crate::os::sigkill_self(),
+            Mode::CloseFd0 => crate::os::close_fd_0(),
+            Mode::ForkAndLinger(path) => crate::os::fork_and_linger(path),
+            Mode::Ok
+            | Mode::DuplicateId
+            | Mode::Empty
+            | Mode::HangInDeinit
+            | Mode::CrashInDeinit => {}
+        }
+        true
+    }
+
+    /// Does what the mode does when the module is exited.
+    pub(crate) fn exit(&self) {
+        match self {
+            Mode::HangInDeinit => crate::os::hang(),
+            Mode::CrashInDeinit => crate::os::segfault(),
+            _ => {}
+        }
+    }
+
+    /// How many plugins the factory lists.
+    pub(crate) fn listed(&self) -> usize {
+        match self {
+            Mode::Empty => 0,
+            Mode::DuplicateId => 2,
+            _ => 1,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_mode_reads_from_its_text() {
+        for (text, mode) in [
+            ("ok", Mode::Ok),
+            ("segfault\n", Mode::Segfault),
+            ("abort", Mode::Abort),
+            ("exit(7)", Mode::Exit(7)),
+            ("exit(0)", Mode::Exit(0)),
+            ("hang", Mode::Hang),
+            ("refuse", Mode::Refuse),
+            ("slow(250)", Mode::Slow(250)),
+            ("wait-for-file(/a b/c)", Mode::WaitForFile("/a b/c".into())),
+            ("sigkill-self", Mode::SigkillSelf),
+            ("close-fd-0", Mode::CloseFd0),
+            ("fork-and-linger(x)", Mode::ForkAndLinger("x".into())),
+            ("duplicate-id", Mode::DuplicateId),
+            ("empty", Mode::Empty),
+            ("hang-in-deinit", Mode::HangInDeinit),
+            ("crash-in-deinit", Mode::CrashInDeinit),
+        ] {
+            assert_eq!(Mode::parse(text), Some(mode), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn text_that_names_no_mode_is_none() {
+        for text in [
+            "",
+            "OK",
+            "exit",
+            "exit(x)",
+            "slow(-1)",
+            "wait-for-file",
+            "hang)",
+        ] {
+            assert_eq!(Mode::parse(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_listing_modes_change_how_many_plugins_are_listed() {
+        assert_eq!(Mode::Empty.listed(), 0);
+        assert_eq!(Mode::DuplicateId.listed(), 2);
+        assert_eq!(Mode::Segfault.listed(), 1);
+    }
+}

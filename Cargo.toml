@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/tutti-plugin-db", "crates/tutti-plugin-scan"]
+members = [
+    "crates/tutti-plugin-db",
+    "crates/tutti-plugin-scan",
+    "testing/tutti-fault-plugin",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -37,3 +41,6 @@ tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-fo
 tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "f94fb14236753a968a5ad61a8bcd07a744c9b367" }
 # The main-thread marker `describe` takes: the bindings' own, at the revision they pin.
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
+# CLAP's C ABI and VST 3's COM ABI, which the fault plugin implements.
+clap-sys = "0.6"
+tutti-vst3-sys = { git = "https://github.com/tutti-audio/tutti-vst3-sys", rev = "3f3a24bea6405b7ff3a4dc191d1a3847b2b6cafa", version = "0.1.0" }
