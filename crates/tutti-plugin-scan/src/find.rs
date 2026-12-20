@@ -27,9 +27,12 @@ use crate::file::{PluginFileError, built, io_kind, read};
 /// - **VST 3**: a `.vst3` folder that holds a module for this OS and architecture is a plugin file and is not
 ///   entered. One that holds none is skipped as having no module for this architecture and entered, since it may
 ///   be a vendor folder. On Windows a `.vst3` file is a plugin file too (the format's old single-file form).
-/// - A name's extension is compared exactly (`.clap`, not `.CLAP`; `.vst3`, not `.VST3`), as the VST 3 SDK's hosts
-///   do on Linux and macOS, even on a case-insensitive file system. A name that differs in case is an ordinary file
-///   or folder.
+/// - A name's extension is compared exactly on Linux and macOS (`.clap`, not `.CLAP`; `.vst3`, not `.VST3`), as the
+///   VST 3 SDK's hosts do there, even on a case-insensitive file system: a name that differs in case is an
+///   ordinary file or folder. On Windows it is compared ignoring ASCII case, as the SDK's host does through
+///   `std::filesystem` and as Windows names its files, so `Foo.VST3` is a bundle (a folder) or a plugin file. A
+///   folder with the extension is a bundle under that rule and is never entered as a plain folder while it holds a
+///   module, so a module inside a bundle is never listed on its own.
 /// - A root given twice (same path, formats, rank and depth) is searched once.
 /// - A path that is not text is skipped as such: it can never be a row.
 /// - A plugin reached by several routes (two roots, a link) is one file. It is found under the best-ranked route,
@@ -197,9 +200,7 @@ impl Walk<'_> {
 
     fn classify(&self, extension: Option<&OsStr>, is_dir: bool, is_file: bool) -> Entry {
         let named = |format: Format, text: &str| {
-            built(format)
-                && self.root.formats.contains(&format)
-                && extension == Some(OsStr::new(text))
+            built(format) && self.root.formats.contains(&format) && has_extension(extension, text)
         };
         if named(Format::Clap, "clap") {
             // CLAP's bundle is a folder on macOS and its library a file elsewhere.
@@ -245,6 +246,19 @@ impl Walk<'_> {
         } else {
             self.dir(search, path, depth + 1);
         }
+    }
+}
+
+/// Whether `extension` is `text` (without the dot): exactly on Linux and macOS, as the VST 3 SDK's hosts compare it
+/// there; ignoring ASCII case on Windows, whose file names are case-insensitive and whose SDK host compares
+/// `std::filesystem` extensions, which MSVC's library compares so.
+fn has_extension(extension: Option<&OsStr>, text: &str) -> bool {
+    match extension {
+        Some(extension) if cfg!(windows) => extension
+            .to_str()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case(text)),
+        Some(extension) => extension == OsStr::new(text),
+        None => false,
     }
 }
 

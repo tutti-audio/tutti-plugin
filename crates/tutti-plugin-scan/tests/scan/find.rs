@@ -132,11 +132,12 @@ fn a_root_named_twice_at_other_ranks_is_searched_for_each_rank() {
 }
 
 #[test]
-fn an_extension_in_another_case_is_not_a_plugin_and_is_not_skipped_either() {
+fn an_extension_in_another_case_is_a_plugin_only_where_the_os_folds_case() {
     let tmp = tempfile::tempdir().unwrap();
     let base = absolute(tmp.path());
     // The VST 3 SDK's hosts compare the extension exactly on Linux and macOS, even on a case-insensitive file
-    // system; this search does the same everywhere.
+    // system, and ignoring case on Windows. This search does the same, so on Windows `Quiet.VST3` is a bundle: its
+    // module `Quiet.vst3`, a file with the extension, is not listed on its own.
     make_plugin(&base.join(format!("Loud.{EXT}")));
     let upper = base.join(format!("Quiet.{}", EXT.to_uppercase()));
     if EXT == "clap" {
@@ -147,7 +148,11 @@ fn an_extension_in_another_case_is_not_a_plugin_and_is_not_skipped_either() {
 
     let found = find_plugin_files(&[root(tmp.path())]);
 
-    assert_eq!(found_at(&found, &base), [rel(&[&format!("Loud.{EXT}")])]);
+    let mut expected = vec![rel(&[&format!("Loud.{EXT}")])];
+    if cfg!(windows) {
+        expected.push(rel(&[&format!("Quiet.{}", EXT.to_uppercase())]));
+    }
+    assert_eq!(found_at(&found, &base), expected);
     assert!(found.skipped.is_empty(), "{:?}", found.skipped);
 }
 
