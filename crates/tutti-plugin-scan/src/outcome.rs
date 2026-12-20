@@ -47,6 +47,8 @@ pub enum Unrecorded {
     Cancelled,
     /// The attempt could not be started; the text says why.
     NotSpawned(String),
+    /// The attempt's files could not be read; the text says why. They are kept for the next recovery to report.
+    Unreadable(String),
 }
 
 impl fmt::Display for Unrecorded {
@@ -60,6 +62,7 @@ impl fmt::Display for Unrecorded {
             Unrecorded::Abandoned => f.write_str("the probe lost its parent"),
             Unrecorded::Cancelled => f.write_str("the scan was cancelled"),
             Unrecorded::NotSpawned(why) => write!(f, "the probe could not be started: {why}"),
+            Unrecorded::Unreadable(why) => write!(f, "the probe's files could not be read: {why}"),
         }
     }
 }

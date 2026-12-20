@@ -1,6 +1,7 @@
 //! The crash sentinel over files in a temporary directory: a child that died is a `Sentinel` that was dropped, the
 //! way it was left; the parent's recovery is `recover`.
 
+mod claim;
 mod dir;
 mod holder;
 mod pending;

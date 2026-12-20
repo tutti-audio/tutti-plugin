@@ -124,8 +124,8 @@ pub use roots::vst3_roots;
 pub use roots::{Root, standard_roots_from_process};
 #[cfg(feature = "sentinel")]
 pub use sentinel::{
-    OpenError, Pending, PhaseWriter, Recovered, Sentinel, SentinelDir, Unreadable, UnreadableKind,
-    recover,
+    Claimed, OpenError, Pending, PhaseWriter, Recovered, Sentinel, SentinelDir, Unreadable,
+    UnreadableKind, recover,
 };
 pub use to_scan::{LeftKind, ToScan, Why, cacheable, keep_loaded, left_unscanned, to_scan};
 #[cfg(any(feature = "clap", feature = "vst3"))]

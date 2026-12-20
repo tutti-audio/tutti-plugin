@@ -12,8 +12,8 @@ use tutti_plugin_db::{AttemptId, Lane, PluginFile, Timestamp};
 
 use super::files::{self, Part};
 use super::holder::{Sentinel, Shared};
-use super::recover::Unreadable;
-use crate::{Attempt, wire};
+use super::recover::{self, Claimed, Unreadable, UnreadableKind};
+use crate::{Attempt, Ended, wire};
 
 /// The directory the sentinel's files live in: a value that exists only where file locks work.
 ///
@@ -220,6 +220,21 @@ impl SentinelDir {
             }),
             lock,
         ))
+    }
+
+    /// Reads what an attempt's process left, once the process ended as `ended` says: for the parent that watched it.
+    ///
+    /// The attempt's lock is taken before any file is read, so a second instance's [`recover`](crate::recover)
+    /// cannot adopt and delete an attempt this reader has not read yet. Where the lock cannot be had (a process that
+    /// inherited it still lives, or another instance holds it) the files are read all the same and the
+    /// [`Claimed`] holds no lock: the result it decides has no sentinel to delete.
+    ///
+    /// # Errors
+    ///
+    /// A file could not be read, or the phase is not one; the attempt's files are left as they are, for
+    /// [`recover`](crate::recover) to report.
+    pub fn claim(&self, attempt: &Attempt, ended: Ended) -> Result<Claimed, UnreadableKind> {
+        recover::claim_ended(self, attempt, ended)
     }
 
     /// Records that the parent gave up on the attempt, before it kills the child: the evidence that the end of the
