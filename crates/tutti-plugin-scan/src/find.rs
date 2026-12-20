@@ -1,10 +1,11 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::fs::{self, DirEntry};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use tutti_plugin_db::{Format, PluginFile, SearchResult, SearchRoot, Skipped, SkippedKind};
+use walkdir::{DirEntry, WalkDir};
+
+use tutti_plugin_db::{Format, IoKind, PluginFile, SearchResult, SearchRoot, Skipped, SkippedKind};
 
 use crate::Root;
 use crate::file::{PluginFileError, has_binding, io_kind, read_plugin_file};
@@ -17,7 +18,7 @@ use crate::file::{PluginFileError, has_binding, io_kind, read_plugin_file};
 ///
 /// The rules are this crate's reading of the formats, which say little about how to search:
 ///
-/// - Links are followed, and a folder is entered once by its canonical path, so a link that loops ends the walk
+/// - Links are followed, and a link to a folder that is one of the folders being walked (a loop) ends the walk
 ///   there. A link whose target is missing is skipped as dangling. Hidden folders are entered. A Windows `.lnk`
 ///   shortcut is a plain file and is not followed.
 /// - A folder deeper than the root's `max_depth` is skipped as too deep and not entered.
@@ -42,6 +43,9 @@ use crate::file::{PluginFileError, has_binding, io_kind, read_plugin_file};
 ///
 /// A file's [`path`](PluginFile::path) is canonical, its [`load_path`](PluginFile::load_path) is the route the walk
 /// took, which is what a loader opens. The fingerprint is read here, before any attempt at the file.
+///
+/// The walk is [`walkdir`]'s: names in byte order, links followed, a folder met by two routes is walked on each (the
+/// plugin file is still one, by the rule above).
 ///
 /// This reads the file system and blocks as long as the OS takes: a dead network mount blocks it and std has no
 /// timeout for that, so the caller runs it on a thread of its own, never a UI thread.
@@ -78,6 +82,18 @@ struct Search {
     walked: Vec<Root>,
 }
 
+/// What a name found in a folder is.
+enum EntryKind {
+    /// A plugin file of the format, which is not entered.
+    Plugin(Format),
+    /// A folder to enter.
+    Folder,
+    /// A `.vst3` folder: a plugin file if it holds a module, else a folder to enter.
+    Bundle,
+    /// Neither.
+    Other,
+}
+
 impl Search {
     fn skip(&mut self, path: &Path, kind: SkippedKind) {
         self.result.skipped.push(Skipped {
@@ -102,6 +118,8 @@ impl Search {
         }
     }
 
+    /// Walks `root`: links followed, folders in the order of their names' bytes. The root is at depth 0, so the
+    /// folders at `max_depth + 1` are the ones the limit leaves unentered.
     fn root(&mut self, root: &Root) {
         let base = std::path::absolute(&root.path).unwrap_or_else(|_| root.path.clone());
         let absolute = Root {
@@ -115,145 +133,105 @@ impl Search {
         if !self.result.roots.contains(&base) {
             self.result.roots.push(base.clone());
         }
-        let mut walk = Walk {
-            root,
-            base: &base,
-            entered: HashSet::new(),
-        };
-        walk.dir(self, &base, 0);
-    }
-}
-
-/// The walk of one root.
-struct Walk<'a> {
-    root: &'a Root,
-    base: &'a Path,
-    /// The canonical paths of the folders entered: a folder is entered once.
-    entered: HashSet<PathBuf>,
-}
-
-/// What a name found in a folder is.
-enum EntryKind {
-    /// A plugin file of the format, which is not entered.
-    Plugin(Format),
-    /// A folder to enter.
-    Folder,
-    /// A `.vst3` folder: a plugin file if it holds a module, else a folder to enter.
-    Bundle,
-    /// Neither.
-    Other,
-}
-
-impl Walk<'_> {
-    fn dir(&mut self, search: &mut Search, dir: &Path, depth: usize) {
-        let opened = fs::canonicalize(dir).and_then(|canonical| Ok((canonical, entries(dir)?)));
-        let (canonical, (entries, unread)) = match opened {
-            Ok(opened) => opened,
-            Err(error) => {
-                let missing = depth == 0 && error.kind() == io::ErrorKind::NotFound;
-                let kind = if missing {
-                    SkippedKind::RootMissing
-                } else {
-                    SkippedKind::Unreadable(io_kind(error.kind()))
-                };
-                search.skip(dir, kind);
-                return;
-            }
-        };
-        if !self.entered.insert(canonical) {
-            return;
-        }
-        // An entry the OS failed to read has no name to skip by: the folder is recorded, and the entries read are
-        // searched.
-        if let Some(error) = unread {
-            search.skip(dir, SkippedKind::Unreadable(io_kind(error.kind())));
-        }
-        for entry in entries {
-            self.entry(search, &entry, depth);
-        }
-    }
-
-    fn entry(&mut self, search: &mut Search, entry: &DirEntry, depth: usize) {
-        let path = entry.path();
-        let (is_dir, is_file) = match file_kind(entry, &path) {
-            Ok(kind) => kind,
-            Err(error) => {
-                let kind = match error.kind() {
-                    io::ErrorKind::NotFound => SkippedKind::Dangling,
-                    other => SkippedKind::Unreadable(io_kind(other)),
-                };
-                search.skip(&path, kind);
-                return;
-            }
-        };
-        match self.classify(path.extension(), is_dir, is_file) {
-            EntryKind::Plugin(format) => {
-                self.plugin(search, &path, format);
-            }
-            EntryKind::Bundle => {
-                if self.plugin(search, &path, Format::Vst3) {
-                    self.folder(search, &path, depth);
+        let limit = root.max_depth.saturating_add(1);
+        let mut walk = WalkDir::new(&base)
+            .max_depth(limit)
+            .follow_links(true)
+            .sort_by_file_name()
+            .into_iter();
+        while let Some(item) = walk.next() {
+            let entry = match item {
+                Ok(entry) => entry,
+                Err(error) => {
+                    self.error(&error, &base);
+                    continue;
                 }
+            };
+            if entry.depth() == 0 {
+                if !entry.file_type().is_dir() {
+                    self.skip(&base, SkippedKind::Unreadable(IoKind::Other));
+                }
+                continue;
             }
-            EntryKind::Folder => self.folder(search, &path, depth),
-            EntryKind::Other => {}
+            let is_dir = entry.file_type().is_dir();
+            let enter = match classify(root, &entry) {
+                EntryKind::Plugin(format) => {
+                    self.plugin(root, &base, entry.path(), format);
+                    false
+                }
+                EntryKind::Bundle => self.plugin(root, &base, entry.path(), Format::Vst3),
+                EntryKind::Folder => true,
+                EntryKind::Other => false,
+            };
+            if enter && entry.depth() == limit {
+                self.skip(entry.path(), SkippedKind::TooDeep);
+            } else if is_dir && !enter && entry.depth() < limit {
+                walk.skip_current_dir();
+            }
         }
     }
 
-    fn classify(&self, extension: Option<&OsStr>, is_dir: bool, is_file: bool) -> EntryKind {
-        let named = |format: Format, text: &str| {
-            has_binding(format)
-                && self.root.formats.contains(&format)
-                && has_extension(extension, text)
+    /// Records what a walk could not read. A loop is not an error: the link is not entered again.
+    fn error(&mut self, error: &walkdir::Error, base: &Path) {
+        let Some(io_error) = error.io_error() else {
+            return;
         };
-        if named(Format::Clap, "clap") {
-            // CLAP's bundle is a folder on macOS and its library a file elsewhere.
-            return match (cfg!(target_os = "macos"), is_dir, is_file) {
-                (true, true, _) | (false, _, true) => EntryKind::Plugin(Format::Clap),
-                (false, true, _) => EntryKind::Folder,
-                _ => EntryKind::Other,
-            };
-        }
-        if named(Format::Vst3, "vst3") {
-            return match (is_dir, is_file) {
-                (true, _) => EntryKind::Bundle,
-                (_, true) if cfg!(windows) => EntryKind::Plugin(Format::Vst3),
-                _ => EntryKind::Other,
-            };
-        }
-        if is_dir {
-            EntryKind::Folder
-        } else {
-            EntryKind::Other
-        }
+        let path = error.path().unwrap_or(base);
+        let kind = match io_error.kind() {
+            io::ErrorKind::NotFound if error.depth() == 0 => SkippedKind::RootMissing,
+            io::ErrorKind::NotFound => SkippedKind::Dangling,
+            other => SkippedKind::Unreadable(io_kind(other)),
+        };
+        self.skip(path, kind);
     }
 
     /// Adds the plugin file at `path`, or records why it is not one. True when `path` is a bundle with no module for
     /// this architecture, which is then entered as a folder.
-    fn plugin(&mut self, search: &mut Search, path: &Path, format: Format) -> bool {
-        let root = SearchRoot {
-            path: self.base.to_path_buf(),
-            group: self.root.group,
-            index: self.root.index,
+    fn plugin(&mut self, root: &Root, base: &Path, path: &Path, format: Format) -> bool {
+        let search_root = SearchRoot {
+            path: base.to_path_buf(),
+            group: root.group,
+            index: root.index,
         };
-        match read_plugin_file(path, format, root) {
+        match read_plugin_file(path, format, search_root) {
             Ok(file) => {
-                search.add(file);
+                self.add(file);
                 false
             }
             Err(error) => {
-                search.skip(path, error.skipped_kind());
+                self.skip(path, error.skipped_kind());
                 matches!(error, PluginFileError::NoModuleForArch)
             }
         }
     }
+}
 
-    fn folder(&mut self, search: &mut Search, path: &Path, depth: usize) {
-        if depth >= self.root.max_depth {
-            search.skip(path, SkippedKind::TooDeep);
-        } else {
-            self.dir(search, path, depth + 1);
-        }
+/// What `entry` is for `root`'s formats; a link is read as what it names.
+fn classify(root: &Root, entry: &DirEntry) -> EntryKind {
+    let (is_dir, is_file) = (entry.file_type().is_dir(), entry.file_type().is_file());
+    let extension = entry.path().extension();
+    let named = |format: Format, text: &str| {
+        has_binding(format) && root.formats.contains(&format) && has_extension(extension, text)
+    };
+    if named(Format::Clap, "clap") {
+        // CLAP's bundle is a folder on macOS and its library a file elsewhere.
+        return match (cfg!(target_os = "macos"), is_dir, is_file) {
+            (true, true, _) | (false, _, true) => EntryKind::Plugin(Format::Clap),
+            (false, true, _) => EntryKind::Folder,
+            _ => EntryKind::Other,
+        };
+    }
+    if named(Format::Vst3, "vst3") {
+        return match (is_dir, is_file) {
+            (true, _) => EntryKind::Bundle,
+            (_, true) if cfg!(windows) => EntryKind::Plugin(Format::Vst3),
+            _ => EntryKind::Other,
+        };
+    }
+    if is_dir {
+        EntryKind::Folder
+    } else {
+        EntryKind::Other
     }
 }
 
@@ -267,31 +245,4 @@ fn has_extension(extension: Option<&OsStr>, text: &str) -> bool {
         Some(extension) => extension == OsStr::new(text),
         None => false,
     }
-}
-
-/// The entries of a folder in the order of their names' bytes, and the first error of an entry that could not be read.
-fn entries(dir: &Path) -> io::Result<(Vec<DirEntry>, Option<io::Error>)> {
-    let mut entries = Vec::new();
-    let mut unread = None;
-    for entry in fs::read_dir(dir)? {
-        match entry {
-            Ok(entry) => entries.push(entry),
-            Err(error) => {
-                unread.get_or_insert(error);
-            }
-        }
-    }
-    entries.sort_by_key(DirEntry::file_name);
-    Ok((entries, unread))
-}
-
-/// Whether an entry is a folder or a file, following a link to what it names.
-fn file_kind(entry: &DirEntry, path: &Path) -> io::Result<(bool, bool)> {
-    let file_type = entry.file_type()?;
-    let file_type = if file_type.is_symlink() {
-        fs::metadata(path)?.file_type()
-    } else {
-        file_type
-    };
-    Ok((file_type.is_dir(), file_type.is_file()))
 }
