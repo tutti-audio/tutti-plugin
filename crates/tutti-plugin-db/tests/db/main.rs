@@ -2,4 +2,5 @@
 
 mod fingerprint;
 mod ids;
+mod records;
 mod support;

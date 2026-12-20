@@ -1,8 +1,18 @@
 //! Builders the tests share: values, never files.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
-use tutti_plugin_db::{FileStamp, Fingerprint, Timestamp};
+use tutti_plugin_db::{
+    AttemptId, ClassUid, Contents, Failure, FailureKind, FileRecord, FileStamp, Fingerprint,
+    Format, FoundAt, Lane, Observation, PluginFile, PluginId, PluginRecord, Status, Timestamp,
+};
+
+/// An absolute path on the OS the test runs on.
+pub(crate) fn abs(rest: &str) -> PathBuf {
+    let root = if cfg!(windows) { "C:\\" } else { "/" };
+    PathBuf::from(root).join(rest)
+}
 
 pub(crate) fn ts(secs: i64) -> Timestamp {
     Timestamp { secs, nanos: 0 }
@@ -23,5 +33,84 @@ pub(crate) fn fingerprint() -> Fingerprint {
         scheme: 1,
         module: stamp(),
         companions: BTreeMap::new(),
+    }
+}
+
+pub(crate) fn vst3_id(n: u8) -> PluginId {
+    PluginId::Vst3(ClassUid::from([n; 16]))
+}
+
+pub(crate) fn attempt(n: u8) -> AttemptId {
+    AttemptId::from([n; 16])
+}
+
+pub(crate) fn plugin(id: PluginId) -> PluginRecord {
+    PluginRecord {
+        name: format!("plugin {id}"),
+        id,
+        vendor: None,
+        version: None,
+        url: None,
+        description: None,
+        tags: Vec::new(),
+    }
+}
+
+/// A plugin file at `path` (found as `path` itself) with the default fingerprint.
+pub(crate) fn file(path: &str, format: Format, group: u8, index: u16) -> PluginFile {
+    let path = abs(path);
+    let root = path.parent().unwrap().to_owned();
+    PluginFile {
+        load_path: path.clone(),
+        path,
+        format,
+        found: FoundAt { group, index, root },
+        fingerprint: fingerprint(),
+    }
+}
+
+pub(crate) fn row(file: PluginFile, status: Status) -> FileRecord {
+    FileRecord {
+        file,
+        started: ts(10),
+        attempt: attempt(1),
+        scanner: 1,
+        status,
+    }
+}
+
+pub(crate) fn contents(plugins: Vec<PluginRecord>) -> Contents {
+    Contents {
+        plugins,
+        factory_flags: 0,
+        notes: Vec::new(),
+    }
+}
+
+/// A listed row whose plugins have these ids.
+pub(crate) fn listed(file: PluginFile, ids: &[PluginId]) -> FileRecord {
+    row(
+        file,
+        Status::Listed(contents(ids.iter().cloned().map(plugin).collect())),
+    )
+}
+
+pub(crate) fn observation(attempt_n: u8, kind: FailureKind) -> Observation {
+    Observation {
+        attempt: attempt(attempt_n),
+        at: ts(i64::from(attempt_n)),
+        kind,
+        lane: Lane::Shared,
+    }
+}
+
+pub(crate) fn failure(kind: FailureKind, seen: Vec<Observation>) -> Failure {
+    Failure {
+        kind,
+        first: ts(1),
+        last: ts(2),
+        attempts: 1,
+        seen,
+        message: None,
     }
 }

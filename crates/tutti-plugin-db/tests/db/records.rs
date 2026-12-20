@@ -1,0 +1,58 @@
+use tutti_plugin_db::{Crash, FailureKind, Format, Note, Status};
+
+use crate::support::{attempt, failure, file, listed, observation, row, vst3_id};
+
+fn base() -> tutti_plugin_db::FileRecord {
+    listed(file("plugins/a.vst3", Format::Vst3, 1, 1), &[vst3_id(1)])
+}
+
+#[test]
+fn a_row_contains_the_attempt_that_wrote_it() {
+    let row = base();
+    assert!(row.contains_attempt(row.attempt));
+    assert!(!row.contains_attempt(attempt(200)));
+}
+
+#[test]
+fn a_failed_or_suspected_row_contains_each_observation_s_attempt() {
+    let seen = vec![
+        observation(5, FailureKind::Crashed(Crash::Signal(11))),
+        observation(6, FailureKind::Crashed(Crash::Signal(11))),
+    ];
+    for status in [
+        Status::Failed(failure(
+            FailureKind::Crashed(Crash::Signal(11)),
+            seen.clone(),
+        )),
+        Status::Suspected(failure(
+            FailureKind::Crashed(Crash::Signal(11)),
+            seen.clone(),
+        )),
+    ] {
+        let row = row(file("plugins/b.vst3", Format::Vst3, 1, 1), status);
+        assert!(row.contains_attempt(attempt(5)));
+        assert!(row.contains_attempt(attempt(6)));
+        assert!(!row.contains_attempt(attempt(7)));
+    }
+}
+
+#[test]
+fn a_listed_row_contains_the_attempts_of_its_notes() {
+    let mut listed = base();
+    let Status::Listed(contents) = &mut listed.status else {
+        unreachable!()
+    };
+    contents.notes = vec![
+        Note::Suspect(vec![observation(3, FailureKind::Crashed(Crash::Exit(1)))]),
+        Note::UnloadHung {
+            attempt: attempt(4),
+        },
+        Note::UnloadCrashed {
+            attempt: attempt(8),
+        },
+    ];
+    for n in [3, 4, 8] {
+        assert!(listed.contains_attempt(attempt(n)), "attempt {n}");
+    }
+    assert!(!listed.contains_attempt(attempt(9)));
+}
