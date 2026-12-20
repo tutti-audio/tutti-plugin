@@ -4,7 +4,7 @@ use std::fs;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use tutti_plugin_db::{Database, FailureKind, Lane, Status};
+use tutti_plugin_db::{Database, FailureKind, Status};
 use tutti_plugin_scan::{Ended, Policy, now, recover};
 
 use crate::support::{CHILD, Tree, commit, fixture, formats, lock_is_held, recorded, until};
@@ -81,7 +81,7 @@ fn a_child_whose_parent_never_ends_it_ends_itself_at_its_backstop_and_says_it_ti
         );
         let attempt = fx
             .dir
-            .new_attempt(&plugin.file, now(), Lane::Shared, Duration::ZERO)
+            .new_attempt(&plugin.file, now(), false, Duration::ZERO)
             .unwrap();
         let mut child = Command::new(CHILD)
             .arg("--dir")

@@ -1,8 +1,6 @@
 //! `ProbeResult::outcome`: step one's table row by row, then step two's, over constructed results and rows.
 
-use tutti_plugin_db::{
-    Crash, FailureKind, Interruption, IoKind, Lane, MalformedKind, Note, Status,
-};
+use tutti_plugin_db::{Crash, FailureKind, Interruption, IoKind, MalformedKind, Note, Status};
 use tutti_plugin_scan::{
     Delivery, Ended, ExitStatus, Finding, Phase, Policy, ProbeResult, SCANNER, Unrecorded,
     WireError,
@@ -24,11 +22,11 @@ fn sighted(result: &ProbeResult) -> FailureKind {
 }
 
 fn shared(n: u8) -> tutti_plugin_scan::Attempt {
-    attempt(n, &file("a.clap"), Lane::Shared)
+    attempt(n, &file("a.clap"), false)
 }
 
 fn alone(n: u8) -> tutti_plugin_scan::Attempt {
-    attempt(n, &file("a.clap"), Lane::Alone)
+    attempt(n, &file("a.clap"), true)
 }
 
 // ---- step one ----------------------------------------------------------------------------------------------
@@ -324,7 +322,7 @@ fn the_outcome_names_the_file_and_the_attempt() {
 #[test]
 fn a_described_file_is_listed_as_read_before_the_attempt() {
     let before = file_sized("a.clap", tutti_plugin_db::Format::Clap, 111);
-    let result = described(attempt(3, &before, Lane::Shared));
+    let result = described(attempt(3, &before, false));
     let (row, retry) = recorded(result.outcome(None, &policy()));
     assert_eq!(row.file, before);
     assert_eq!(row.started, ts(3));
@@ -347,7 +345,7 @@ fn a_described_file_replaces_any_row_and_ends_the_streak() {
         attempt(
             1,
             &file_sized("a.clap", tutti_plugin_db::Format::Clap, 1),
-            Lane::Shared,
+            false,
         ),
         FailureKind::Refused,
     );
@@ -382,8 +380,7 @@ fn a_different_kind_or_a_replaced_file_starts_the_count_over() {
 
     let replaced = file_sized("a.clap", tutti_plugin_db::Format::Clap, 9_999);
     let (again, _) = recorded(
-        failed(attempt(3, &replaced, Lane::Shared), FailureKind::Refused)
-            .outcome(Some(&first), &policy()),
+        failed(attempt(3, &replaced, false), FailureKind::Refused).outcome(Some(&first), &policy()),
     );
     assert_eq!(failure(&again).attempts, 1);
     assert_eq!(failure(&again).first, ts(3));
@@ -408,7 +405,7 @@ fn a_shared_crash_is_a_suspect_to_be_tried_alone() {
     assert_eq!(f.kind, FailureKind::Crashed(Crash::Signal(11)));
     assert_eq!((f.attempts, f.first, f.last), (1, ts(1), ts(1)));
     assert_eq!(f.seen.len(), 1);
-    assert_eq!(f.seen[0].lane, Lane::Shared);
+    assert_eq!(f.seen[0].alone, false);
 }
 
 #[test]
@@ -651,8 +648,7 @@ fn a_streak_on_a_listing_confirms_to_a_failure_and_keeps_its_other_notes() {
 #[test]
 fn a_suspect_on_a_listing_of_another_file_replaces_it() {
     let before = file_sized("a.clap", tutti_plugin_db::Format::Clap, 1);
-    let (listed, _) =
-        recorded(described(attempt(1, &before, Lane::Shared)).outcome(None, &policy()));
+    let (listed, _) = recorded(described(attempt(1, &before, false)).outcome(None, &policy()));
     let (row, retry) = recorded(crash(shared(2)).outcome(Some(&listed), &policy()));
     assert!(is_suspected(&row) && retry);
     assert_eq!(failure(&row).attempts, 1);
@@ -662,7 +658,7 @@ fn a_suspect_on_a_listing_of_another_file_replaces_it() {
 #[test]
 fn a_streak_on_another_fingerprint_does_not_carry() {
     let before = file_sized("a.clap", tutti_plugin_db::Format::Clap, 1);
-    let (old, _) = recorded(crash(attempt(1, &before, Lane::Alone)).outcome(None, &policy()));
+    let (old, _) = recorded(crash(attempt(1, &before, true)).outcome(None, &policy()));
     let (row, _) = recorded(crash(alone(2)).outcome(Some(&old), &policy()));
     assert!(is_suspected(&row), "one alone crash of the new file is one");
     assert_eq!(failure(&row).attempts, 1);

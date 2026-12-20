@@ -4,7 +4,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use tutti_plugin_db::{Fingerprint, Format, FoundAt, IoKind, PluginFile, SkippedKind};
+use tutti_plugin_db::{Fingerprint, Format, IoKind, PluginFile, SearchRoot, SkippedKind};
 
 use crate::stamp;
 
@@ -124,19 +124,19 @@ pub fn plugin_file_at(
     read(
         &path,
         format,
-        FoundAt {
+        SearchRoot {
+            path: root,
             group: 0,
             index: 0,
-            root,
         },
     )
 }
 
-/// Reads the file found at `load_path`: its canonical path, and the fingerprint of its module and companions.
+/// Reads the file at `load_path`: its canonical path, and the fingerprint of its module and companions.
 pub(crate) fn read(
     load_path: &Path,
     format: Format,
-    found: FoundAt,
+    root: SearchRoot,
 ) -> Result<PluginFile, PluginFileError> {
     let canonical = std::fs::canonicalize(load_path).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound && load_path.symlink_metadata().is_ok() {
@@ -163,7 +163,7 @@ pub(crate) fn read(
         path: PathBuf::from(strip_verbatim(canonical)),
         load_path: load_path.to_path_buf(),
         format,
-        found,
+        root,
         fingerprint: Fingerprint {
             scheme: SCHEME,
             module: stamp::read(&module)?,

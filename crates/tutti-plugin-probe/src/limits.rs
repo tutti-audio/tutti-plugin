@@ -1,15 +1,14 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use tutti_plugin_db::Lane;
 use web_time::Instant;
 
 /// How long a probe may take, and how long a killed one may take to be given back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// How long an attempt in the [`Shared`](Lane::Shared) lane may run before it is killed. Default 15 s.
+    /// How long an attempt that does not run alone may take before it is killed. Default 15 s.
     pub timeout: Duration,
-    /// The factor an attempt in the [`Alone`](Lane::Alone) lane has more room by: a plugin that was too slow among
+    /// The factor an attempt that runs alone has more room by: a plugin that was too slow among
     /// others gets this much more to show it is not. At least 1, so no attempt alone gets no time. Default 2.
     pub alone_factor: NonZeroU32,
     /// How long the OS has, after a kill, to give the child back before it is handed over as a [`Reaper`](crate::Reaper).
@@ -28,12 +27,13 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// How long an attempt in `lane` may run: `timeout`, and for an attempt alone `timeout × alone_factor`.
+    /// How long an attempt may run, `alone` or among others: `timeout`, and for an attempt alone `timeout × alone_factor`.
     #[must_use]
-    pub fn limit_for(&self, lane: Lane) -> Duration {
-        match lane {
-            Lane::Alone => self.timeout.saturating_mul(self.alone_factor.get()),
-            _ => self.timeout,
+    pub fn limit_for(&self, alone: bool) -> Duration {
+        if alone {
+            self.timeout.saturating_mul(self.alone_factor.get())
+        } else {
+            self.timeout
         }
     }
 }
@@ -79,8 +79,8 @@ mod tests {
             alone_factor: NonZeroU32::new(3).unwrap(),
             reap: Duration::ZERO,
         };
-        assert_eq!(limits.limit_for(Lane::Shared), Duration::from_secs(10));
-        assert_eq!(limits.limit_for(Lane::Alone), Duration::from_secs(30));
+        assert_eq!(limits.limit_for(false), Duration::from_secs(10));
+        assert_eq!(limits.limit_for(true), Duration::from_secs(30));
     }
 
     #[test]

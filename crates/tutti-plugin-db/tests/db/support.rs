@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tutti_plugin_db::{
     AttemptId, ClapId, ClassUid, Contents, Failure, FailureKind, FileRecord, FileStamp,
-    Fingerprint, Format, FoundAt, Lane, Observation, PluginFile, PluginId, PluginRecord, Status,
+    Fingerprint, Format, Observation, PluginFile, PluginId, PluginRecord, SearchRoot, Status,
     Timestamp,
 };
 
@@ -70,7 +70,11 @@ pub(crate) fn file(path: &str, format: Format, group: u8, index: u16) -> PluginF
         load_path: path.clone(),
         path,
         format,
-        found: FoundAt { group, index, root },
+        root: SearchRoot {
+            path: root,
+            group,
+            index,
+        },
         fingerprint: fingerprint(),
     }
 }
@@ -106,7 +110,7 @@ pub(crate) fn observation(attempt_n: u8, kind: FailureKind) -> Observation {
         attempt: attempt(attempt_n),
         at: ts(i64::from(attempt_n)),
         kind,
-        lane: Lane::Shared,
+        alone: false,
     }
 }
 

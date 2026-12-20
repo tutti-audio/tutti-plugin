@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tutti_plugin_db::{AttemptId, Lane, PluginFile, Timestamp};
+use tutti_plugin_db::{AttemptId, PluginFile, Timestamp};
 
 use super::files::{self, Part};
 use super::holder::{Sentinel, Shared};
@@ -131,7 +131,7 @@ impl SentinelDir {
         &self,
         file: &PluginFile,
         started: Timestamp,
-        lane: Lane,
+        alone: bool,
         limit: Duration,
     ) -> io::Result<Attempt> {
         loop {
@@ -139,7 +139,7 @@ impl SentinelDir {
                 id: random_id(),
                 file: file.clone(),
                 started,
-                lane,
+                alone,
                 limit,
             };
             let frame = wire::encode(&attempt)?;

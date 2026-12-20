@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use tutti_plugin_db::{Format, FoundAt, Skipped, SkippedKind};
+use tutti_plugin_db::{Format, SearchRoot, Skipped, SkippedKind};
 use tutti_plugin_scan::{Root, find_plugin_files};
 
 use crate::tree::{EXT, absolute, found_at, make_plugin, only_format, root, write};
@@ -33,7 +33,7 @@ fn files_are_found_in_the_byte_order_of_their_names() {
         ]
     );
     assert!(found.skipped.is_empty(), "{:?}", found.skipped);
-    assert_eq!(found.searched, [base]);
+    assert_eq!(found.roots, [base]);
 }
 
 #[test]
@@ -53,11 +53,11 @@ fn a_file_records_where_it_was_found_and_a_non_plugin_is_ignored() {
 
     assert_eq!(found.files.len(), 1);
     assert_eq!(
-        found.files[0].found,
-        FoundAt {
+        found.files[0].root,
+        SearchRoot {
+            path: base,
             group: 3,
             index: 9,
-            root: base
         }
     );
     assert!(found.skipped.is_empty());
@@ -71,7 +71,7 @@ fn a_root_that_does_not_exist_is_searched_and_skipped_as_missing() {
     let found = find_plugin_files(&[root(&gone)]);
 
     assert!(found.files.is_empty());
-    assert_eq!(found.searched, std::slice::from_ref(&gone));
+    assert_eq!(found.roots, std::slice::from_ref(&gone));
     assert_eq!(
         found.skipped,
         [Skipped {
@@ -87,8 +87,8 @@ fn a_relative_root_is_made_absolute() {
 
     let found = find_plugin_files(&[root(&relative)]);
 
-    assert_eq!(found.searched, [absolute(&relative)]);
-    assert!(found.searched[0].is_absolute());
+    assert_eq!(found.roots, [absolute(&relative)]);
+    assert!(found.roots[0].is_absolute());
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn a_root_named_twice_is_searched_once_and_its_files_found_once() {
 
     let found = find_plugin_files(&[root(tmp.path()), root(tmp.path())]);
 
-    assert_eq!(found.searched, [base]);
+    assert_eq!(found.roots, [base]);
     assert_eq!(found.files.len(), 1);
 }
 
@@ -110,7 +110,7 @@ fn a_missing_root_named_twice_is_skipped_once() {
 
     let found = find_plugin_files(&[root(&gone), root(&gone)]);
 
-    assert_eq!(found.searched, std::slice::from_ref(&gone));
+    assert_eq!(found.roots, std::slice::from_ref(&gone));
     assert_eq!(found.skipped.len(), 1, "{:?}", found.skipped);
 }
 
@@ -128,7 +128,7 @@ fn a_root_named_twice_at_other_ranks_is_searched_for_each_rank() {
 
     // The same file by two routes is one file, under the better rank.
     assert_eq!(found.files.len(), 1);
-    assert_eq!(found.files[0].found.group, 1);
+    assert_eq!(found.files[0].root.group, 1);
 }
 
 #[test]
@@ -213,9 +213,9 @@ fn the_better_ranked_route_decides_where_a_file_was_found_whatever_the_order() {
     ] {
         let found = find_plugin_files(&roots);
         assert_eq!(found.files.len(), 1, "{found:?}");
-        let at = &found.files[0].found;
+        let at = &found.files[0].root;
         assert_eq!((at.group, at.index), (1, 3));
-        assert_eq!(at.root, base.join("inner"));
+        assert_eq!(at.path, base.join("inner"));
     }
 }
 
@@ -230,7 +230,7 @@ fn of_two_routes_of_one_rank_the_first_walked_stays() {
     let found = find_plugin_files(&[first, second]);
 
     assert_eq!(found.files.len(), 1);
-    assert_eq!(found.files[0].found.root, base);
+    assert_eq!(found.files[0].root.path, base);
 }
 
 #[test]
@@ -495,8 +495,8 @@ mod links {
             file.path,
             std::fs::canonicalize(base.join("data").join(format!("x.{EXT}"))).unwrap()
         );
-        assert_eq!(file.found.root, base.join("home"));
-        assert_eq!(found.searched, [base.join("home")]);
+        assert_eq!(file.root.path, base.join("home"));
+        assert_eq!(found.roots, [base.join("home")]);
     }
 
     #[test]

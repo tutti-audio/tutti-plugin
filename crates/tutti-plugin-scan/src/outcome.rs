@@ -3,7 +3,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use tutti_plugin_db::{
-    AttemptId, Change, Contents, Crash, Failure, FailureKind, FileRecord, Interruption, Lane, Note,
+    AttemptId, Change, Contents, Crash, Failure, FailureKind, FileRecord, Interruption, Note,
     Observation, Status, Timestamp,
 };
 
@@ -255,7 +255,7 @@ fn observation(attempt: &Attempt, kind: &FailureKind) -> Observation {
         attempt: attempt.id,
         at: attempt.started,
         kind: kind.clone(),
-        lane: attempt.lane,
+        alone: attempt.alone,
     }
 }
 
@@ -371,7 +371,7 @@ fn suspect(
         .iter()
         .rev()
         .take_while(|o| class(&o.kind) == Some(class_of))
-        .filter(|o| o.lane == Lane::Alone)
+        .filter(|o| o.alone)
         .count();
     let solo = u32::try_from(solo).unwrap_or(u32::MAX);
     let attempts = match listed {

@@ -129,7 +129,7 @@ fn put_replaces_the_row_whole_without_merging() {
         .map(|located| located.plugin.id.clone())
         .collect();
     assert_eq!(ids, [vst3_id(2), vst3_id(3)]);
-    assert!(db.resolve(&vst3_id(1)).is_none());
+    assert!(db.preferred(&vst3_id(1)).is_none());
     // A failure replaces a listing: the old listing described bytes that are gone.
     put(
         &mut db,
@@ -137,7 +137,7 @@ fn put_replaces_the_row_whole_without_merging() {
     );
     assert_eq!(db.len(), 1);
     assert_eq!(db.plugins().count(), 0);
-    assert!(db.resolve(&vst3_id(2)).is_none());
+    assert!(db.preferred(&vst3_id(2)).is_none());
 }
 
 #[test]
@@ -176,9 +176,9 @@ fn linear_copies(db: &Database, id: &PluginId) -> Vec<PathBuf> {
         .filter(|located| &located.plugin.id == id)
         .map(|located| {
             (
-                located.row.file.found.group,
-                located.row.file.found.index,
-                located.row.file.path.clone(),
+                located.file.file.root.group,
+                located.file.file.root.index,
+                located.file.file.path.clone(),
             )
         })
         .collect();
@@ -215,12 +215,13 @@ fn the_index_agrees_with_a_linear_scan_through_puts_replacements_and_removals() 
     for id in &ids {
         let copies: Vec<PathBuf> = db
             .copies(id)
-            .map(|located| located.row.file.path.clone())
+            .map(|located| located.file.file.path.clone())
             .collect();
         assert_eq!(copies, linear_copies(&db, id), "{id}");
         assert_eq!(db.copies(id).len(), copies.len(), "{id}");
         assert_eq!(
-            db.resolve(id).map(|located| located.row.file.path.clone()),
+            db.preferred(id)
+                .map(|located| located.file.file.path.clone()),
             copies.first().cloned(),
             "{id}"
         );
@@ -228,8 +229,8 @@ fn the_index_agrees_with_a_linear_scan_through_puts_replacements_and_removals() 
     }
     // The script leaves id 1 (index 1) in c (0,0) and nothing else of rank before it.
     assert_eq!(
-        db.resolve(&ids[1])
-            .map(|located| located.row.file.path.clone()),
+        db.preferred(&ids[1])
+            .map(|located| located.file.file.path.clone()),
         Some(abs("p/c.vst3"))
     );
 }
@@ -243,7 +244,7 @@ fn a_database_is_built_from_rows_checked_as_apply_checks_them() {
     ])
     .unwrap();
     assert_eq!(db.len(), 2);
-    assert!(db.resolve(&vst3_id(1)).is_some());
+    assert!(db.preferred(&vst3_id(1)).is_some());
 
     let bad = listed(
         file("c.vst3", Format::Vst3, 1, 1),

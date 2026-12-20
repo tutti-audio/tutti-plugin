@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use tutti_plugin_db::{Format, Found};
+use tutti_plugin_db::{Format, SearchResult};
 use tutti_plugin_scan::Root;
 
 /// Writes `bytes` to `path`, making the folders above it.
@@ -80,7 +80,7 @@ pub(crate) fn set_mtime(path: &Path, secs: u64) {
 }
 
 /// The `load_path`s of what a search found, relative to `base`, in the order found.
-pub(crate) fn found_at(found: &Found, base: &Path) -> Vec<PathBuf> {
+pub(crate) fn found_at(found: &SearchResult, base: &Path) -> Vec<PathBuf> {
     found
         .files
         .iter()
@@ -89,7 +89,7 @@ pub(crate) fn found_at(found: &Found, base: &Path) -> Vec<PathBuf> {
 }
 
 /// The format of the one file a search found.
-pub(crate) fn only_format(found: &Found) -> Format {
+pub(crate) fn only_format(found: &SearchResult) -> Format {
     assert_eq!(found.files.len(), 1, "{found:?}");
     found.files[0].format
 }

@@ -4,8 +4,8 @@ mod diff;
 mod door;
 mod fingerprint;
 mod ids;
+mod preferred;
 mod records;
-mod resolve;
 #[cfg(feature = "serde")]
 mod serde;
 mod support;

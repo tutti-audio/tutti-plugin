@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use shared_child::SharedChild;
-use tutti_plugin_db::{AttemptId, Change, FileRecord, Lane};
+use tutti_plugin_db::{AttemptId, Change, FileRecord};
 use tutti_plugin_scan::{Attempt, Ended, ExitStatus, Outcome, Pending, Record, ToScan, Unrecorded};
 use web_time::Instant;
 
@@ -49,15 +49,15 @@ pub(crate) struct Killed {
 
 /// A blocking iterator over the probes of a list of files, in the order they end.
 ///
-/// [`next`](Iterator::next) starts what the lanes allow, then blocks until a probe ends: a child's exit, or its
+/// [`next`](Iterator::next) starts what the alone rule allows, then blocks until a probe ends: a child's exit, or its
 /// limit and the kill, and after a kill at most [`Limits::reap`](crate::Limits::reap) more. It returns `None` when
 /// nothing is left to start or wait for, and keeps returning `None`. Run it on a thread of the app's own, never a UI
 /// thread; an async app wraps the iteration in `spawn_blocking` or a thread that sends on a channel. The limits are
 /// judged inside `next`, so a probe is killed at its limit while `next` waits, not while the app is away from it.
 ///
-/// - **Lanes.** A file whose lane is [`Shared`](Lane::Shared) runs while others do, up to
-///   [`Prober::parallel`]. A file whose lane is [`Alone`](Lane::Alone) starts only when nothing else runs, and
-///   nothing else starts while it does: an `Alone` file at the head of the list holds the later ones back.
+/// - **Alone.** A file whose `alone` is false runs while others do, up to [`Prober::parallel`]. A file whose
+///   `alone` is true starts only when nothing else runs, and nothing else starts while it does: an `alone` file at
+///   the head of the list holds the later ones back.
 /// - **Confirmation.** A result that asks for it (`retry_alone`) is yielded first, so the app can save the first
 ///   sighting before the confirming probe starts, and then the same file is probed again alone, against the row that
 ///   result made.
@@ -131,15 +131,14 @@ impl Sweep {
         }
     }
 
-    /// Starts every file the lanes allow, in list order.
+    /// Starts every file the `alone` rule allows, in list order.
     fn start_allowed(&mut self) {
-        while let Some(lane) = self.queue.front().map(|item| item.lane) {
-            let room = match lane {
-                Lane::Alone => self.running.is_empty(),
-                _ => {
-                    self.running.len() < self.prober.parallel.get()
-                        && self.running.iter().all(|r| r.attempt.lane != Lane::Alone)
-                }
+        while let Some(alone) = self.queue.front().map(|item| item.alone) {
+            let room = if alone {
+                self.running.is_empty()
+            } else {
+                self.running.len() < self.prober.parallel.get()
+                    && self.running.iter().all(|r| !r.attempt.alone)
             };
             if !room {
                 break;

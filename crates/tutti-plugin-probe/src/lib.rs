@@ -37,11 +37,11 @@
 //! use std::num::NonZeroUsize;
 //! use std::thread;
 //!
-//! use tutti_plugin_db::{Database, Entry, InvalidRecord};
+//! use tutti_plugin_db::{Database, DiffEntry, InvalidRecord};
 //! use tutti_plugin_probe::{Prober, beside_current_exe};
 //! use tutti_plugin_scan::{SentinelDir, now, recover, to_scan};
 //!
-//! # fn run(entries: Vec<Entry>, mut database: Database) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+//! # fn run(entries: Vec<DiffEntry>, mut database: Database) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 //! let dir = SentinelDir::open("/var/tmp/my-app/probes")?;
 //! let mut prober = Prober::new(beside_current_exe()?, dir);
 //! prober.parallel = NonZeroUsize::new(4).unwrap();
@@ -75,12 +75,12 @@
 //! # Ok(()) }
 //! ```
 //!
-//! # Limits and lanes
+//! # Limits and files probed alone
 //!
 //! A probe is killed at its limit ([`Limits::timeout`], and [`Limits::alone_factor`] times that for a file probed
 //! alone), and a killed child the OS does not give back within [`Limits::reap`] is a [`Reaper`] on the result. A file
-//! in the [`Shared`](tutti_plugin_db::Lane::Shared) lane runs while others do, up to [`Prober::parallel`]; an
-//! [`Alone`](tutti_plugin_db::Lane::Alone) file starts only when nothing else runs. A crash seen among other probes is
+//! whose `alone` is false runs while others do, up to [`Prober::parallel`]; a file whose `alone` is true starts only
+//! when nothing else runs. A crash seen among other probes is
 //! only a suspect, so the sweep probes the file again alone, after the app has the first sighting, before anything
 //! is blamed. The limits are judged inside [`Iterator::next`], while it waits: a probe is killed at its limit
 //! there, and a child that ended while the app was away from the iterator is a result, never a timeout.

@@ -68,8 +68,8 @@ mod tests {
 
     use tutti_plugin_db::{
         AttemptId, ClapId, ClassUid, Contents, Crash, FailureKind, FileStamp, Fingerprint, Format,
-        FoundAt, Interruption, IoKind, Lane, MalformedKind, Note, Observation, PluginFile,
-        PluginId, PluginRecord, Timestamp,
+        Interruption, IoKind, MalformedKind, Note, Observation, PluginFile, PluginId, PluginRecord,
+        SearchRoot, Timestamp,
     };
 
     use super::*;
@@ -88,10 +88,10 @@ mod tests {
         PluginFile {
             load_path: path.with_file_name("b.vst3"),
             format: Format::Vst3,
-            found: FoundAt {
+            root: SearchRoot {
+                path: path.parent().unwrap().to_owned(),
                 group: 2,
                 index: 3,
-                root: path.parent().unwrap().to_owned(),
             },
             fingerprint: Fingerprint {
                 scheme: 1,
@@ -120,7 +120,7 @@ mod tests {
             id: AttemptId::from([0xab; 16]),
             file: file(),
             started: ts(1_000),
-            lane: Lane::Alone,
+            alone: true,
             limit: Duration::new(30, 7),
         }
     }
@@ -144,7 +144,7 @@ mod tests {
             kind: FailureKind::TimedOut {
                 limit: Duration::from_secs(15),
             },
-            lane: Lane::Shared,
+            alone: false,
         }];
         let contents = Contents {
             plugins: vec![

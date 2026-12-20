@@ -10,7 +10,7 @@ this crate alone.
 - A plugin's **identity** is its format and the id the format gives (`clap:<id>`, `vst3:<32 HEX>`), never a path, so a
   plugin that moves keeps its id.
 - **One write**: `Database::apply` of a `Change`. `Database::diff` compares what a search found with the rows;
-  `Database::resolve` and `Database::copies` say which file an id is at.
+  `Database::preferred` and `Database::copies` say which file an id is at.
 - A `Database` and every record are `Send + Sync + Clone`; a read is `&self`, a write `&mut self`.
 
 ```rust
@@ -18,7 +18,7 @@ use tutti_plugin_db::{Database, PluginId};
 
 let db = Database::new();
 let id: PluginId = "clap:com.example.synth".parse()?;
-assert!(db.resolve(&id).is_none());
+assert!(db.preferred(&id).is_none());
 # Ok::<(), tutti_plugin_db::ParseIdError>(())
 ```
 

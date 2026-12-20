@@ -3,7 +3,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use serde_json::{Value, json};
 use tutti_plugin_db::{
     AttemptId, ClassUid, Contents, Crash, Database, Failure, FailureKind, Fingerprint, Format,
-    Interruption, IoKind, Lane, MalformedKind, Note, PluginId, Status, Timestamp,
+    Interruption, IoKind, MalformedKind, Note, PluginId, Status, Timestamp,
 };
 
 use crate::support::{
@@ -62,7 +62,7 @@ fn full() -> Database {
         message: Some("did not finish".to_owned()),
     };
     let mut alone = observation(7, FailureKind::Malformed(MalformedKind::DuplicateId));
-    alone.lane = Lane::Alone;
+    alone.alone = true;
     let mut kinds = Vec::new();
     for kind in [
         FailureKind::Refused,
@@ -116,11 +116,11 @@ fn a_database_round_trips_through_json_with_every_row() {
     assert_eq!(back, db);
     // The index is rebuilt: resolution works on the restored database.
     assert_eq!(
-        back.resolve(&vst3_id(0xAB)).map(|l| &l.row.file.path),
-        db.resolve(&vst3_id(0xAB)).map(|l| &l.row.file.path)
+        back.preferred(&vst3_id(0xAB)).map(|l| &l.file.file.path),
+        db.preferred(&vst3_id(0xAB)).map(|l| &l.file.file.path)
     );
     assert_eq!(
-        back.resolve(&clap_id("com.x.b")).unwrap().plugin.id,
+        back.preferred(&clap_id("com.x.b")).unwrap().plugin.id,
         clap_id("com.x.b")
     );
 }
@@ -250,7 +250,7 @@ fn an_optional_field_missing_from_the_document_reads_as_none() {
         }
     })
     .unwrap();
-    let located = db.resolve(&vst3_id(0xAB)).unwrap();
+    let located = db.preferred(&vst3_id(0xAB)).unwrap();
     assert_eq!(
         (&located.plugin.vendor, &located.plugin.url),
         (&None, &None)

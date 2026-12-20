@@ -4,7 +4,7 @@ use std::time::Duration;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
-use tutti_plugin_db::{AttemptId, Contents, FailureKind, Lane, PluginFile, Timestamp};
+use tutti_plugin_db::{AttemptId, Contents, FailureKind, PluginFile, Timestamp};
 
 /// What is read before one attempt at a file starts: the attempt's id and the file as it looked then.
 ///
@@ -19,8 +19,8 @@ pub struct Attempt {
     pub file: PluginFile,
     /// When the attempt started.
     pub started: Timestamp,
-    /// The condition it runs under.
-    pub lane: Lane,
+    /// Whether it runs with no other attempt running.
+    pub alone: bool,
     /// How long it may take.
     pub limit: Duration,
 }

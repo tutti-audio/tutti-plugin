@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tutti_plugin_db::{
     AttemptId, Change, ClapId, ClassUid, Contents, FailureKind, FileRecord, FileStamp, Fingerprint,
-    Format, FoundAt, Lane, Note, PluginFile, PluginId, PluginRecord, Status, Timestamp,
+    Format, Note, PluginFile, PluginId, PluginRecord, SearchRoot, Status, Timestamp,
 };
 use tutti_plugin_scan::{
     Attempt, Delivery, Ended, ExitStatus, Finding, Outcome, Phase, Policy, ProbeResult, Record,
@@ -42,10 +42,10 @@ pub(crate) fn file_sized(path: &str, format: Format, size: u64) -> PluginFile {
     PluginFile {
         load_path: path.clone(),
         format,
-        found: FoundAt {
+        root: SearchRoot {
+            path: path.parent().unwrap().to_owned(),
             group: 1,
             index: 1,
-            root: path.parent().unwrap().to_owned(),
         },
         fingerprint: fingerprint(size),
         path,
@@ -90,13 +90,13 @@ pub(crate) fn contents() -> Contents {
 
 pub(crate) const LIMIT: Duration = Duration::from_secs(15);
 
-/// Attempt `n` at `file`: it started at second `n`, under `lane`.
-pub(crate) fn attempt(n: u8, file: &PluginFile, lane: Lane) -> Attempt {
+/// Attempt `n` at `file`: it started at second `n`, `alone` or not.
+pub(crate) fn attempt(n: u8, file: &PluginFile, alone: bool) -> Attempt {
     Attempt {
         id: id(n),
         file: file.clone(),
         started: ts(i64::from(n)),
-        lane,
+        alone,
         limit: LIMIT,
     }
 }

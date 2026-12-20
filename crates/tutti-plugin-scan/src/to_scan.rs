@@ -1,6 +1,6 @@
 use std::fmt;
 
-use tutti_plugin_db::{Entry, FailureKind, FileRecord, Lane, Note, PluginFile, Status};
+use tutti_plugin_db::{DiffEntry, FailureKind, FileRecord, Note, PluginFile, Status};
 
 use crate::{Policy, Retries, SCANNER};
 
@@ -18,8 +18,8 @@ pub struct ToScan {
     pub why: Why,
     /// The row the file had, when it had one.
     pub previous: Option<FileRecord>,
-    /// The condition to probe it under.
-    pub lane: Lane,
+    /// Whether to probe it with no other probe running.
+    pub alone: bool,
 }
 
 /// Why a file is probed.
@@ -48,28 +48,28 @@ pub enum Why {
 impl ToScan {
     /// The app's "rescan this plugin": the entry's file, probed whatever its row says.
     ///
-    /// `None` for an entry with no file on disk: [`Entry::Removed`], `Unsearched` and `UnderSkipped`. This is also the
+    /// `None` for an entry with no file on disk: [`DiffEntry::Removed`], `NotSearched` and `InSkippedFolder`. This is also the
     /// way past a blind spot of the fingerprint, a same-size update that kept its times.
-    pub fn forced(entry: &Entry) -> Option<ToScan> {
+    pub fn forced(entry: &DiffEntry) -> Option<ToScan> {
         let (file, previous) = match entry {
-            Entry::New(file) => (file, None),
-            Entry::Changed { file, row }
-            | Entry::Unchanged { file, row }
-            | Entry::Moved { file, row } => (file, Some(row.clone())),
+            DiffEntry::New(file) => (file, None),
+            DiffEntry::Changed { file, row }
+            | DiffEntry::Unchanged { file, row }
+            | DiffEntry::Moved { file, row } => (file, Some(row.clone())),
             _ => return None,
         };
         Some(ToScan {
             file: file.clone(),
             why: Why::Forced,
             previous,
-            lane: Lane::Shared,
+            alone: false,
         })
     }
 
     /// The same file again, alone, against the row its first sighting made: the confirming re-probe.
     pub fn alone_after(self, row: FileRecord) -> ToScan {
         ToScan {
-            lane: Lane::Alone,
+            alone: true,
             previous: Some(row),
             ..self
         }
@@ -111,7 +111,7 @@ impl fmt::Display for LeftKind {
 ///
 /// A pure function of the entries and the policy; it reads no file. It picks, in entry order:
 ///
-/// | Entry | Row | Picked as |
+/// | DiffEntry | Row | Picked as |
 /// |---|---|---|
 /// | `New` | | [`Why::New`] |
 /// | `Changed` | listed and [cacheable](cacheable), or failed or suspected | [`Why::Changed`] |
@@ -122,8 +122,11 @@ impl fmt::Display for LeftKind {
 /// | `Unchanged`, `Moved` | suspected, fewer than [`Policy::max_suspect_attempts`] | [`Why::Suspect`], alone |
 ///
 /// Any other entry is not picked; [`left_unscanned`] lists the ones that a budget ran out for. Nothing here applies
-/// anything: the app applies [`Entry::change`](tutti_plugin_db::Entry::change) and each recorded outcome.
-pub fn to_scan<'a>(entries: &'a [Entry], policy: &'a Policy) -> impl Iterator<Item = ToScan> + 'a {
+/// anything: the app applies [`DiffEntry::change`](tutti_plugin_db::DiffEntry::change) and each recorded outcome.
+pub fn to_scan<'a>(
+    entries: &'a [DiffEntry],
+    policy: &'a Policy,
+) -> impl Iterator<Item = ToScan> + 'a {
     entries
         .iter()
         .filter_map(|entry| match decide(entry, policy) {
@@ -135,7 +138,7 @@ pub fn to_scan<'a>(entries: &'a [Entry], policy: &'a Policy) -> impl Iterator<It
 /// What [`to_scan`] leaves for want of attempts, each with its reason: the budgets are the one part an app cannot
 /// recompute from the entries.
 pub fn left_unscanned<'a>(
-    entries: &'a [Entry],
+    entries: &'a [DiffEntry],
     policy: &'a Policy,
 ) -> impl Iterator<Item = (&'a FileRecord, LeftKind)> + 'a {
     entries
@@ -168,7 +171,7 @@ struct Pick<'a> {
     file: &'a PluginFile,
     previous: Option<&'a FileRecord>,
     why: Why,
-    lane: Lane,
+    alone: bool,
 }
 
 impl Pick<'_> {
@@ -177,7 +180,7 @@ impl Pick<'_> {
             file: self.file.clone(),
             why: self.why,
             previous: self.previous.cloned(),
-            lane: self.lane,
+            alone: self.alone,
         }
     }
 }
@@ -188,23 +191,25 @@ enum Decision<'a> {
     Left(&'a FileRecord, LeftKind),
 }
 
-fn decide<'a>(entry: &'a Entry, policy: &Policy) -> Decision<'a> {
+fn decide<'a>(entry: &'a DiffEntry, policy: &Policy) -> Decision<'a> {
     match entry {
-        Entry::New(file) => Decision::Scan(Pick {
+        DiffEntry::New(file) => Decision::Scan(Pick {
             file,
             previous: None,
             why: Why::New,
-            lane: Lane::Shared,
+            alone: false,
         }),
-        Entry::Changed { file, row } => {
+        DiffEntry::Changed { file, row } => {
             let why = if is_listed(row) && !cacheable(row) {
                 Why::Uncacheable
             } else {
                 Why::Changed
             };
-            Decision::Scan(scan(file, row, why, Lane::Shared))
+            Decision::Scan(scan(file, row, why, false))
         }
-        Entry::Unchanged { file, row } | Entry::Moved { file, row } => settled(file, row, policy),
+        DiffEntry::Unchanged { file, row } | DiffEntry::Moved { file, row } => {
+            settled(file, row, policy)
+        }
         _ => Decision::Keep,
     }
 }
@@ -213,12 +218,12 @@ fn is_listed(row: &FileRecord) -> bool {
     matches!(row.status, Status::Listed(_))
 }
 
-fn scan<'a>(file: &'a PluginFile, row: &'a FileRecord, why: Why, lane: Lane) -> Pick<'a> {
+fn scan<'a>(file: &'a PluginFile, row: &'a FileRecord, why: Why, alone: bool) -> Pick<'a> {
     Pick {
         file,
         previous: Some(row),
         why,
-        lane,
+        alone,
     }
 }
 
@@ -227,7 +232,7 @@ fn settled<'a>(file: &'a PluginFile, row: &'a FileRecord, policy: &Policy) -> De
     let left = |kind| Decision::Left(row, kind);
     match &row.status {
         Status::Listed(_) if !cacheable(row) => {
-            Decision::Scan(scan(file, row, Why::Uncacheable, Lane::Shared))
+            Decision::Scan(scan(file, row, Why::Uncacheable, false))
         }
         Status::Listed(contents) => {
             let streak = contents.notes.iter().find_map(|note| match note {
@@ -239,7 +244,7 @@ fn settled<'a>(file: &'a PluginFile, row: &'a FileRecord, policy: &Policy) -> De
                 Some(seen) => {
                     let attempts = u32::try_from(seen).unwrap_or(u32::MAX);
                     if attempts < policy.max_suspect_attempts {
-                        Decision::Scan(scan(file, row, Why::Suspect, Lane::Alone))
+                        Decision::Scan(scan(file, row, Why::Suspect, true))
                     } else {
                         left(LeftKind::Suspected { attempts })
                     }
@@ -247,14 +252,14 @@ fn settled<'a>(file: &'a PluginFile, row: &'a FileRecord, policy: &Policy) -> De
             }
         }
         Status::Failed(_) | Status::Suspected(_) if row.scanner != SCANNER => {
-            Decision::Scan(scan(file, row, Why::NewScanner, Lane::Shared))
+            Decision::Scan(scan(file, row, Why::NewScanner, false))
         }
         Status::Failed(failure) => {
             if failure.attempts < retries(&failure.kind, &policy.retries) {
                 let why = Why::Retry {
                     attempts: failure.attempts,
                 };
-                Decision::Scan(scan(file, row, why, Lane::Shared))
+                Decision::Scan(scan(file, row, why, false))
             } else {
                 left(LeftKind::Failed {
                     kind: failure.kind.clone(),
@@ -264,7 +269,7 @@ fn settled<'a>(file: &'a PluginFile, row: &'a FileRecord, policy: &Policy) -> De
         }
         Status::Suspected(failure) => {
             if failure.attempts < policy.max_suspect_attempts {
-                Decision::Scan(scan(file, row, Why::Suspect, Lane::Alone))
+                Decision::Scan(scan(file, row, Why::Suspect, true))
             } else {
                 left(LeftKind::Suspected {
                     attempts: failure.attempts,

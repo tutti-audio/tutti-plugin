@@ -6,18 +6,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AttemptId, Timestamp};
 
-/// Under which condition an attempt ran: a value, not a mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[non_exhaustive]
-pub enum Lane {
-    /// Among other attempts running at once.
-    #[default]
-    Shared,
-    /// With no other attempt running.
-    Alone,
-}
-
 /// What one attempt showed: the evidence a [`Failure`] or a [`Note::Suspect`] is built from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -28,8 +16,8 @@ pub struct Observation {
     pub at: Timestamp,
     /// What it saw.
     pub kind: FailureKind,
-    /// The condition the attempt ran under.
-    pub lane: Lane,
+    /// Whether the attempt ran with no other attempt running.
+    pub alone: bool,
 }
 
 /// A file with no listing, and why: what was observed and by which attempts, not whose fault it is.

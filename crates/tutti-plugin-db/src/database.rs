@@ -6,14 +6,14 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{Contents, FileRecord, InvalidKind, InvalidRecord, PluginId, PluginRecord, Status};
 
-/// What [`Database::copies`] orders by: `(group, index, path)` of the row's `found`.
+/// What [`Database::copies`] orders by: `(group, index, path)` of the row's `root`.
 type Rank = (u8, u16, PathBuf);
 
 /// The plugin database: one row per plugin file, keyed by the file's canonical path.
 ///
 /// A plain value, as a font database is: `&mut` to write, `&self` to read, `Clone` for a snapshot, no globals and
 /// no interior mutability. It holds data and decides nothing: which plugins to probe, whose fault a crash is and
-/// how many retries a failure earns are a scanner's. It never touches the file system, so `resolve` does no I/O and
+/// how many retries a failure earns are a scanner's. It never touches the file system, so `preferred` does no I/O and
 /// is a record of the last scan.
 ///
 /// The one write is [`apply`](Database::apply) over a [`Change`]; everything that produces changes is a function
@@ -28,7 +28,7 @@ type Rank = (u8, u16, PathBuf);
 ///     db.apply(change)?;
 /// }
 /// let id: PluginId = "clap:com.example.synth".parse()?;
-/// assert!(db.resolve(&id).is_none());
+/// assert!(db.preferred(&id).is_none());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -52,11 +52,11 @@ pub enum Change {
     Remove(PathBuf),
 }
 
-/// One plugin at one file. The file's path is `row.file.path`.
+/// One plugin at one file. The file's path is `file.file.path`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Located<'a> {
+pub struct PluginInFile<'a> {
     /// The file's row.
-    pub row: &'a FileRecord,
+    pub file: &'a FileRecord,
     /// The plugin within it.
     pub plugin: &'a PluginRecord,
 }
@@ -122,20 +122,20 @@ impl Database {
     }
 
     /// Every plugin of every `Listed` row, in path order. Not an exact-size iterator.
-    pub fn plugins(&self) -> impl Iterator<Item = Located<'_>> + Clone {
+    pub fn plugins(&self) -> impl Iterator<Item = PluginInFile<'_>> + Clone {
         self.rows.values().flat_map(|row| {
             listing(row).into_iter().flat_map(move |contents| {
                 contents
                     .plugins
                     .iter()
-                    .map(move |plugin| Located { row, plugin })
+                    .map(move |plugin| PluginInFile { file: row, plugin })
             })
         })
     }
 
-    /// Every `Listed` copy of an id, in resolution order: the portal's rule, `(found.group, found.index, path)`,
+    /// Every `Listed` copy of an id, in resolution order: the portal's rule, `(root.group, root.index, path)`,
     /// smaller first. A failed or suspected copy is not a copy. The shadowed copies are `copies(id).skip(1)`.
-    pub fn copies(&self, id: &PluginId) -> impl ExactSizeIterator<Item = Located<'_>> + Clone {
+    pub fn copies(&self, id: &PluginId) -> impl ExactSizeIterator<Item = PluginInFile<'_>> + Clone {
         let ranks = self
             .index
             .get(id)
@@ -146,7 +146,7 @@ impl Database {
 
     /// The copy of an id that wins: `copies(id).next()`. `None` when no `Listed` row holds the id. It does no
     /// I/O and guesses no path or name.
-    pub fn resolve(&self, id: &PluginId) -> Option<Located<'_>> {
+    pub fn preferred(&self, id: &PluginId) -> Option<PluginInFile<'_>> {
         self.copies(id).next()
     }
 
@@ -249,16 +249,16 @@ fn listing(row: &FileRecord) -> Option<&Contents> {
 
 fn rank(row: &FileRecord) -> Rank {
     (
-        row.file.found.group,
-        row.file.found.index,
+        row.file.root.group,
+        row.file.root.index,
         row.file.path.clone(),
     )
 }
 
 /// The plugin of `row` with this id. The index only names a row that holds the id, so a missing one is a bug.
-fn located<'a>(row: &'a FileRecord, id: &PluginId) -> Located<'a> {
+fn located<'a>(row: &'a FileRecord, id: &PluginId) -> PluginInFile<'a> {
     let plugin = listing(row)
         .and_then(|contents| contents.plugins.iter().find(|plugin| &plugin.id == id))
         .expect("the index names only a Listed row that holds the id");
-    Located { row, plugin }
+    PluginInFile { file: row, plugin }
 }

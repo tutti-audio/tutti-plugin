@@ -22,7 +22,7 @@ mod scan {
     use std::io;
     use std::path::{Path, PathBuf};
 
-    use tutti_plugin_db::{Database, Entry, Status};
+    use tutti_plugin_db::{Database, DiffEntry, Status};
     use tutti_plugin_probe::{Prober, beside_current_exe};
     use tutti_plugin_scan::{
         Outcome, SentinelDir, ToScan, find_plugin_files, left_unscanned, now, recover, role,
@@ -135,7 +135,7 @@ mod scan {
 
         // What changed since the database was saved; what needs no process is applied now.
         let entries = db.diff(found);
-        for change in entries.iter().filter_map(Entry::change) {
+        for change in entries.iter().filter_map(DiffEntry::change) {
             db.apply(change)?;
         }
         if let Some(cache) = &cache {

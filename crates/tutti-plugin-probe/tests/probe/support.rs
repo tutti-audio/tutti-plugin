@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use tempfile::TempDir;
 
 use tutti_plugin_db::{
-    AttemptId, Change, Database, FileRecord, FileStamp, Fingerprint, Format, FoundAt,
-    InvalidRecord, Lane, PluginFile, Timestamp,
+    AttemptId, Change, Database, FileRecord, FileStamp, Fingerprint, Format, InvalidRecord,
+    PluginFile, SearchRoot, Timestamp,
 };
 use tutti_plugin_probe::{Limits, Probed, Prober};
 use tutti_plugin_scan::{Attempt, Outcome, Record, SentinelDir, ToScan, Why};
@@ -193,17 +193,17 @@ mod plugins {
             }
         }
 
-        /// The plugin as a file to probe, in the shared lane.
+        /// The plugin as a file to probe, to run among others.
         pub(crate) fn item(&self) -> ToScan {
-            self.item_in(Lane::Shared)
+            self.item_in(false)
         }
 
-        pub(crate) fn item_in(&self, lane: Lane) -> ToScan {
+        pub(crate) fn item_in(&self, alone: bool) -> ToScan {
             ToScan {
                 file: self.file.clone(),
                 why: Why::New,
                 previous: None,
-                lane,
+                alone,
             }
         }
     }
@@ -336,10 +336,10 @@ pub(crate) fn fake(name: &str) -> PluginFile {
     PluginFile {
         load_path: path.clone(),
         format: Format::Clap,
-        found: FoundAt {
+        root: SearchRoot {
+            path: path.parent().unwrap().to_owned(),
             group: 1,
             index: 1,
-            root: path.parent().unwrap().to_owned(),
         },
         fingerprint: Fingerprint {
             scheme: 1,
@@ -367,7 +367,7 @@ pub(crate) fn fake_item(name: &str) -> ToScan {
         file: fake(name),
         why: Why::New,
         previous: None,
-        lane: Lane::Shared,
+        alone: false,
     }
 }
 

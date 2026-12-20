@@ -4,7 +4,7 @@ use std::fs::{self, DirEntry};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use tutti_plugin_db::{Format, Found, FoundAt, PluginFile, Skipped, SkippedKind};
+use tutti_plugin_db::{Format, PluginFile, SearchResult, SearchRoot, Skipped, SkippedKind};
 
 use crate::Root;
 use crate::file::{PluginFileError, built, io_kind, read};
@@ -12,8 +12,8 @@ use crate::file::{PluginFileError, built, io_kind, read};
 /// Every plugin file under `roots`: the one walk of the file system.
 ///
 /// Each root is searched for the formats it names, in the order given, and its folders in the order of their names'
-/// bytes. Nothing the search meets is dropped silently: what it could not use is in [`Found::skipped`] and the roots
-/// it walked are in [`Found::searched`] (a root that does not exist is searched, and skipped as missing).
+/// bytes. Nothing the search meets is dropped silently: what it could not use is in [`SearchResult::skipped`] and the roots
+/// it walked are in [`SearchResult::roots`] (a root that does not exist is searched, and skipped as missing).
 ///
 /// The rules are this crate's reading of the formats, which say little about how to search:
 ///
@@ -60,19 +60,19 @@ use crate::file::{PluginFileError, built, io_kind, read};
 /// # }
 /// ```
 #[must_use]
-pub fn find_plugin_files(roots: &[Root]) -> Found {
+pub fn find_plugin_files(roots: &[Root]) -> SearchResult {
     let mut search = Search::default();
     for root in roots {
         search.root(root);
     }
-    search.found
+    search.result
 }
 
 /// What a search has so far.
 #[derive(Default)]
 struct Search {
-    found: Found,
-    /// The place in `found.files` of each canonical path.
+    result: SearchResult,
+    /// The place in `result.files` of each canonical path.
     at: BTreeMap<PathBuf, usize>,
     /// The roots searched, with their paths made absolute: a root given twice is searched once.
     walked: Vec<Root>,
@@ -80,7 +80,7 @@ struct Search {
 
 impl Search {
     fn skip(&mut self, path: &Path, kind: SkippedKind) {
-        self.found.skipped.push(Skipped {
+        self.result.skipped.push(Skipped {
             path: path.to_path_buf(),
             kind,
         });
@@ -88,15 +88,15 @@ impl Search {
 
     /// Keeps a file unless a better-ranked route to it was found before.
     fn add(&mut self, file: PluginFile) {
-        let rank = |file: &PluginFile| (file.found.group, file.found.index);
+        let rank = |file: &PluginFile| (file.root.group, file.root.index);
         match self.at.get(&file.path) {
-            Some(&place) if rank(&file) < rank(&self.found.files[place]) => {
-                self.found.files[place] = file;
+            Some(&place) if rank(&file) < rank(&self.result.files[place]) => {
+                self.result.files[place] = file;
             }
             Some(_) => {}
             None => {
-                self.at.insert(file.path.clone(), self.found.files.len());
-                self.found.files.push(file);
+                self.at.insert(file.path.clone(), self.result.files.len());
+                self.result.files.push(file);
             }
         }
     }
@@ -111,8 +111,8 @@ impl Search {
             return;
         }
         self.walked.push(absolute);
-        if !self.found.searched.contains(&base) {
-            self.found.searched.push(base.clone());
+        if !self.result.roots.contains(&base) {
+            self.result.roots.push(base.clone());
         }
         let mut walk = Walk {
             root,
@@ -132,7 +132,7 @@ struct Walk<'a> {
 }
 
 /// What a name found in a folder is.
-enum Entry {
+enum EntryKind {
     /// A plugin file of the format, which is not entered.
     Plugin(Format),
     /// A folder to enter.
@@ -186,50 +186,54 @@ impl Walk<'_> {
             }
         };
         match self.classify(path.extension(), is_dir, is_file) {
-            Entry::Plugin(format) => {
+            EntryKind::Plugin(format) => {
                 self.plugin(search, &path, format);
             }
-            Entry::Bundle => {
+            EntryKind::Bundle => {
                 if self.plugin(search, &path, Format::Vst3) {
                     self.folder(search, &path, depth);
                 }
             }
-            Entry::Folder => self.folder(search, &path, depth),
-            Entry::Other => {}
+            EntryKind::Folder => self.folder(search, &path, depth),
+            EntryKind::Other => {}
         }
     }
 
-    fn classify(&self, extension: Option<&OsStr>, is_dir: bool, is_file: bool) -> Entry {
+    fn classify(&self, extension: Option<&OsStr>, is_dir: bool, is_file: bool) -> EntryKind {
         let named = |format: Format, text: &str| {
             built(format) && self.root.formats.contains(&format) && has_extension(extension, text)
         };
         if named(Format::Clap, "clap") {
             // CLAP's bundle is a folder on macOS and its library a file elsewhere.
             return match (cfg!(target_os = "macos"), is_dir, is_file) {
-                (true, true, _) | (false, _, true) => Entry::Plugin(Format::Clap),
-                (false, true, _) => Entry::Folder,
-                _ => Entry::Other,
+                (true, true, _) | (false, _, true) => EntryKind::Plugin(Format::Clap),
+                (false, true, _) => EntryKind::Folder,
+                _ => EntryKind::Other,
             };
         }
         if named(Format::Vst3, "vst3") {
             return match (is_dir, is_file) {
-                (true, _) => Entry::Bundle,
-                (_, true) if cfg!(windows) => Entry::Plugin(Format::Vst3),
-                _ => Entry::Other,
+                (true, _) => EntryKind::Bundle,
+                (_, true) if cfg!(windows) => EntryKind::Plugin(Format::Vst3),
+                _ => EntryKind::Other,
             };
         }
-        if is_dir { Entry::Folder } else { Entry::Other }
+        if is_dir {
+            EntryKind::Folder
+        } else {
+            EntryKind::Other
+        }
     }
 
     /// Adds the plugin file at `path`, or records why it is not one. True when `path` is a bundle with no module for
     /// this architecture, which is then entered as a folder.
     fn plugin(&mut self, search: &mut Search, path: &Path, format: Format) -> bool {
-        let found = FoundAt {
+        let root = SearchRoot {
+            path: self.base.to_path_buf(),
             group: self.root.group,
             index: self.root.index,
-            root: self.base.to_path_buf(),
         };
-        match read(path, format, found) {
+        match read(path, format, root) {
             Ok(file) => {
                 search.add(file);
                 false

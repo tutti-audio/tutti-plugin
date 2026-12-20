@@ -45,10 +45,10 @@ pub(crate) fn start(
     item: ToScan,
     events: &Sender<Event>,
 ) -> Result<Running, StartError> {
-    let limit = prober.limits.limit_for(item.lane);
+    let limit = prober.limits.limit_for(item.alone);
     let attempt = prober
         .dir
-        .new_attempt(&item.file, tutti_plugin_scan::now(), item.lane, limit)
+        .new_attempt(&item.file, tutti_plugin_scan::now(), item.alone, limit)
         .map_err(|source| StartError {
             attempt: None,
             step: "the attempt's input could not be written",

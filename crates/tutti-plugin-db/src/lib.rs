@@ -9,8 +9,8 @@
 //! - **A row is a file**, not a plugin ([`FileRecord`], keyed by the file's path): a crash happens before any id is
 //!   known. A row is [`Status::Listed`] with its plugins, [`Status::Failed`] or [`Status::Suspected`], and a failure
 //!   holds the [`Observation`]s that back it, not an opinion of whose fault it is.
-//! - **One write**: [`Database::apply`] of a [`Change`]. [`Database::diff`] compares a [`Found`] (what a search
-//!   found) with the rows and answers [`Entry`] facts; [`Database::copies`] and [`Database::resolve`] answer which
+//! - **One write**: [`Database::apply`] of a [`Change`]. [`Database::diff`] compares a [`SearchResult`] (what a search
+//!   found) with the rows and answers [`DiffEntry`] facts; [`Database::copies`] and [`Database::preferred`] answer which
 //!   file an id is at.
 //!
 //! # What it is for
@@ -23,13 +23,13 @@
 //! # The flow
 //!
 //! 1. **Restore.** Read the app's saved database ([Persistence](#persistence)) or start with [`Database::new`].
-//! 2. **Compare.** [`Database::diff`] takes what a search found ([`Found`], built by the scanner and plain data) and
-//!    answers one [`Entry`] per path: new, changed, unchanged, moved, removed, or kept because the search could not
+//! 2. **Compare.** [`Database::diff`] takes what a search found ([`SearchResult`], built by the scanner and plain data) and
+//!    answers one [`DiffEntry`] per path: new, changed, unchanged, moved, removed, or kept because the search could not
 //!    see below a folder. The entries are facts; what to probe because of them is the scanner's.
-//! 3. **Apply.** What needs no probe is an entry's [`change`](Entry::change); what a probe learned is a
+//! 3. **Apply.** What needs no probe is an entry's [`change`](DiffEntry::change); what a probe learned is a
 //!    [`Change`] the scanner built. [`Database::apply`] is the only write.
 //! 4. **Read.** [`files`](Database::files), [`plugins`](Database::plugins), [`get`](Database::get),
-//!    [`resolve`](Database::resolve) and [`copies`](Database::copies); none touches the file system, so a read is a
+//!    [`preferred`](Database::preferred) and [`copies`](Database::copies); none touches the file system, so a read is a
 //!    record of the last scan and says nothing of what is on disk now.
 //! 5. **Save.** Write the database wherever the app keeps it.
 //!
@@ -59,7 +59,7 @@
 //! use std::collections::BTreeMap;
 //! use std::path::PathBuf;
 //! use tutti_plugin_db::{
-//!     AttemptId, Change, Contents, Database, FileRecord, FileStamp, Fingerprint, Format, FoundAt, PluginFile,
+//!     AttemptId, Change, Contents, Database, FileRecord, FileStamp, Fingerprint, Format, PluginFile,
 //!     PluginId, PluginRecord, Status, Timestamp,
 //! };
 //!
@@ -70,7 +70,7 @@
 //!         load_path: path.clone(),
 //!         path: path.clone(),
 //!         format: Format::Clap,
-//!         found: FoundAt { group: 1, index: 1, root: path.parent().unwrap().to_owned() },
+//!         root: SearchRoot { path: path.parent().unwrap().to_owned(), group: 1, index: 1 },
 //!         fingerprint: Fingerprint {
 //!             scheme: 1,
 //!             module: FileStamp { size: 1024, modified: Some(Timestamp { secs: 1, nanos: 0 }), changed: None, identity: None },
@@ -97,7 +97,7 @@
 //!
 //! let mut db = Database::new();
 //! db.apply(Change::Put(row))?;
-//! assert_eq!(db.resolve(&id).map(|found| found.row.file.path.as_path()), Some(path.as_path()));
+//! assert_eq!(db.preferred(&id).map(|copy| copy.file.file.path.as_path()), Some(path.as_path()));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -142,6 +142,11 @@
 //! the launches the scanner's policy asks for. A fingerprint of another
 //! [`scheme`](Fingerprint::scheme) never matches, which rescans the file.
 //!
+//! The names of this release are plain ones (renamed 2026-12-20): a cache written under the earlier names does not
+//! decode, with no promise of compatibility across that rename. The serialized fields are the Rust fields:
+//! [`Observation::alone`] (was `lane`), [`PluginFile::root`] (was `found`) with [`SearchRoot::path`] (was `root`) in
+//! it, and a file's row keeps its [`Status`] variants. Such a cache is an ordinary start: empty, then a rescan.
+//!
 //! # Features
 //!
 //! `serde` (off by default): `Serialize` and `Deserialize` for every record and for [`Database`].
@@ -152,18 +157,18 @@ mod database;
 mod error;
 mod failure;
 mod fingerprint;
-mod found;
 mod id;
 mod record;
+mod search;
 mod time;
 
-pub use database::{Change, Database, Located};
+pub use database::{Change, Database, PluginInFile};
 pub use error::{InvalidKind, InvalidRecord};
 pub use failure::{
-    Crash, Failure, FailureKind, Interruption, IoKind, Lane, MalformedKind, Note, Observation,
+    Crash, Failure, FailureKind, Interruption, IoKind, MalformedKind, Note, Observation,
 };
 pub use fingerprint::{FileStamp, Fingerprint};
-pub use found::{Entry, Found, Skipped, SkippedKind};
 pub use id::{AttemptId, ClapId, ClassUid, Format, ParseIdError, PluginId};
-pub use record::{Contents, FileRecord, FoundAt, PluginFile, PluginRecord, Status};
+pub use record::{Contents, FileRecord, PluginFile, PluginRecord, SearchRoot, Status};
+pub use search::{DiffEntry, SearchResult, Skipped, SkippedKind};
 pub use time::Timestamp;

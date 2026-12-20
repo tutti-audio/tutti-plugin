@@ -1,6 +1,6 @@
 use tutti_plugin_db::{
-    Change, Database, Entry, FailureKind, FileRecord, Format, Found, IoKind, PluginFile, Skipped,
-    SkippedKind,
+    Change, Database, DiffEntry, FailureKind, FileRecord, Format, IoKind, PluginFile, SearchResult,
+    Skipped, SkippedKind,
 };
 
 use crate::support::{abs, failed, file, listed, vst3_id};
@@ -10,25 +10,25 @@ fn db_of(rows: Vec<FileRecord>) -> Database {
 }
 
 /// A search that walked these roots and found these files.
-fn search(files: Vec<PluginFile>, roots: &[&str]) -> Found {
-    Found {
+fn search(files: Vec<PluginFile>, roots: &[&str]) -> SearchResult {
+    SearchResult {
         files,
         skipped: Vec::new(),
-        searched: roots.iter().map(|root| abs(root)).collect(),
+        roots: roots.iter().map(|root| abs(root)).collect(),
     }
 }
 
-fn kinds(entries: &[Entry]) -> Vec<&'static str> {
+fn kinds(entries: &[DiffEntry]) -> Vec<&'static str> {
     entries
         .iter()
         .map(|entry| match entry {
-            Entry::New(_) => "new",
-            Entry::Changed { .. } => "changed",
-            Entry::Unchanged { .. } => "unchanged",
-            Entry::Moved { .. } => "moved",
-            Entry::Removed(_) => "removed",
-            Entry::Unsearched(_) => "unsearched",
-            Entry::UnderSkipped(_) => "under-skipped",
+            DiffEntry::New(_) => "new",
+            DiffEntry::Changed { .. } => "changed",
+            DiffEntry::Unchanged { .. } => "unchanged",
+            DiffEntry::Moved { .. } => "moved",
+            DiffEntry::Removed(_) => "removed",
+            DiffEntry::NotSearched(_) => "unsearched",
+            DiffEntry::InSkippedFolder(_) => "under-skipped",
             _ => unreachable!("a new kind of entry needs a case"),
         })
         .collect()
@@ -37,7 +37,7 @@ fn kinds(entries: &[Entry]) -> Vec<&'static str> {
 /// A file found under the root `d`, however deep.
 fn deep(path: &str) -> PluginFile {
     let mut file = vst3(path);
-    file.found.root = abs("d");
+    file.root.path = abs("d");
     file
 }
 
@@ -47,9 +47,9 @@ fn vst3(path: &str) -> PluginFile {
 
 #[test]
 fn a_file_with_no_row_is_new_and_an_empty_search_over_an_empty_db_is_empty() {
-    assert!(Database::new().diff(Found::default()).is_empty());
+    assert!(Database::new().diff(SearchResult::default()).is_empty());
     let entries = Database::new().diff(search(vec![vst3("d/a.vst3")], &["d"]));
-    assert_eq!(entries, [Entry::New(vst3("d/a.vst3"))]);
+    assert_eq!(entries, [DiffEntry::New(vst3("d/a.vst3"))]);
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn a_matching_fingerprint_is_unchanged_whatever_the_row_holds() {
     let entries = db.diff(search(vec![vst3("d/a.vst3"), vst3("d/b.vst3")], &["d"]));
     assert_eq!(kinds(&entries), ["unchanged", "unchanged"]);
     assert!(entries.iter().all(|entry| entry.change().is_none()));
-    let Entry::Unchanged { row, .. } = &entries[1] else {
+    let DiffEntry::Unchanged { row, .. } = &entries[1] else {
         unreachable!()
     };
     assert_eq!(*row, rows[1]);
@@ -100,7 +100,7 @@ fn a_matching_file_found_elsewhere_is_moved_and_its_change_is_a_put_of_the_row_w
     let db = db_of(vec![row.clone()]);
 
     let mut reranked = vst3("d/a.vst3");
-    reranked.found.group = 0;
+    reranked.root.group = 0;
     let mut relinked = vst3("d/a.vst3");
     relinked.load_path = abs("other/a.vst3");
     for file in [reranked, relinked] {
@@ -109,7 +109,7 @@ fn a_matching_file_found_elsewhere_is_moved_and_its_change_is_a_put_of_the_row_w
         let Some(Change::Put(put)) = entries[0].change() else {
             panic!("no put")
         };
-        assert_eq!(put.file.found, file.found);
+        assert_eq!(put.file.root, file.root);
         assert_eq!(put.file.load_path, file.load_path);
         // Everything else of the row is kept.
         assert_eq!(put.status, row.status);
@@ -252,7 +252,7 @@ fn diff_is_a_function_of_its_arguments_and_leaves_the_db_alone() {
 fn symlinked(name: &str) -> FileRecord {
     let mut file = vst3(&format!("data/vst3/{name}"));
     file.load_path = abs(&format!("home/u/.vst3/{name}"));
-    file.found.root = abs("home/u/.vst3");
+    file.root.path = abs("home/u/.vst3");
     listed(file, &[vst3_id(1)])
 }
 

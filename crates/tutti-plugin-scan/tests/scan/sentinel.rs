@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use tempfile::TempDir;
-use tutti_plugin_db::{Database, Lane, PluginFile};
+use tutti_plugin_db::{Database, PluginFile};
 use tutti_plugin_scan::{
     Attempt, Finding, Pending, Policy, Recovered, Sentinel, SentinelDir, recover,
 };
@@ -40,10 +40,10 @@ pub(crate) fn fixture() -> Fixture {
 
 impl Fixture {
     /// An attempt at `file` started at second `started`, locked: what the process that runs plugin code holds.
-    pub(crate) fn arm(&self, file: &PluginFile, started: i64, lane: Lane) -> (Attempt, Sentinel) {
+    pub(crate) fn arm(&self, file: &PluginFile, started: i64, alone: bool) -> (Attempt, Sentinel) {
         let attempt = self
             .dir
-            .new_attempt(file, ts(started), lane, LIMIT)
+            .new_attempt(file, ts(started), alone, LIMIT)
             .unwrap();
         let sentinel = self.dir.lock(&attempt).unwrap();
         (attempt, sentinel)

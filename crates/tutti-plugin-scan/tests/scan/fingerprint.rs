@@ -263,8 +263,8 @@ fn a_file_is_ranked_first_under_its_own_folder() {
 
     let file = plugin_file_at(&path, format()).unwrap();
 
-    assert_eq!((file.found.group, file.found.index), (0, 0));
-    assert_eq!(file.found.root, tmp.path());
+    assert_eq!((file.root.group, file.root.index), (0, 0));
+    assert_eq!(file.root.path, tmp.path());
     assert_eq!(file.load_path, path);
     assert_eq!(file.format, format());
 }
@@ -287,11 +287,11 @@ fn a_relative_path_is_made_absolute_with_its_folder_as_the_root() {
     let file = plugin_file_at(&relative, format()).unwrap();
 
     assert!(file.load_path.is_absolute(), "{:?}", file.load_path);
-    assert!(file.found.root.is_absolute(), "{:?}", file.found.root);
+    assert!(file.root.path.is_absolute(), "{:?}", file.root.path);
     assert_eq!(file.path, std::fs::canonicalize(&path).unwrap());
     assert_eq!(std::fs::canonicalize(&file.load_path).unwrap(), file.path);
     assert_eq!(
-        std::fs::canonicalize(&file.found.root).unwrap(),
+        std::fs::canonicalize(&file.root.path).unwrap(),
         std::fs::canonicalize(tmp.path()).unwrap()
     );
 }

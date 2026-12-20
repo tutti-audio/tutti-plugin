@@ -1,6 +1,6 @@
 //! `SentinelDir::claim`: the parent that watched the process takes its attempt's lock before it reads the files.
 
-use tutti_plugin_db::{Database, Lane};
+use tutti_plugin_db::Database;
 use tutti_plugin_scan::{Delivery, Ended, ExitStatus, Phase, Policy, Unrecorded};
 
 use super::fixture;
@@ -11,7 +11,7 @@ const CRASHED: Ended = Ended::Exited(ExitStatus::Signal(11));
 #[test]
 fn a_claimed_attempt_is_read_and_cannot_be_adopted_by_a_second_recovery() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, Lane::Shared);
+    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
 
@@ -32,7 +32,7 @@ fn a_claimed_attempt_is_read_and_cannot_be_adopted_by_a_second_recovery() {
 #[test]
 fn an_attempt_whose_lock_another_holder_keeps_is_read_without_a_sentinel_to_delete() {
     let fx = fixture();
-    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, Lane::Shared);
+    let (attempt, sentinel) = fx.arm(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
 
     let claimed = fx.dir.claim(&attempt, CRASHED).unwrap();
@@ -48,12 +48,7 @@ fn an_attempt_that_never_published_a_lock_reads_as_never_started() {
     let fx = fixture();
     let attempt = fx
         .dir
-        .new_attempt(
-            &file("a.clap"),
-            crate::support::ts(1),
-            Lane::Shared,
-            super::LIMIT,
-        )
+        .new_attempt(&file("a.clap"), crate::support::ts(1), false, super::LIMIT)
         .unwrap();
     let claimed = fx
         .dir
@@ -73,12 +68,7 @@ fn an_attempt_that_never_had_a_process_is_removed_with_its_input() {
     let fx = fixture();
     let attempt = fx
         .dir
-        .new_attempt(
-            &file("a.clap"),
-            crate::support::ts(1),
-            Lane::Shared,
-            super::LIMIT,
-        )
+        .new_attempt(&file("a.clap"), crate::support::ts(1), false, super::LIMIT)
         .unwrap();
     assert_eq!(fx.extensions(), ["input"]);
     fx.dir.remove_attempt(&attempt).unwrap();

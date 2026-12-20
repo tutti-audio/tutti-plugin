@@ -21,7 +21,7 @@ pub struct PluginFile {
     /// The file's format, from the name the search found.
     pub format: Format,
     /// Where the search found it; orders duplicates.
-    pub found: FoundAt,
+    pub root: SearchRoot,
     /// What the module file looked like, read while searching and before any attempt.
     pub fingerprint: Fingerprint,
 }
@@ -33,13 +33,13 @@ pub struct PluginFile {
 /// the row keeps them, so changing roots later does not reorder old rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct FoundAt {
+pub struct SearchRoot {
+    /// The folder searched.
+    pub path: PathBuf,
     /// The level of the folder (an app's own roots, then the format's user, global and application levels).
     pub group: u8,
     /// The folder's number within its level.
     pub index: u16,
-    /// The folder searched.
-    pub root: PathBuf,
 }
 
 /// The db's row: one plugin file and what the latest attempt at it showed.

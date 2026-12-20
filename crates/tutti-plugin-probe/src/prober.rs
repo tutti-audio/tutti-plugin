@@ -19,7 +19,7 @@ pub struct Prober {
     pub dir: SentinelDir,
     /// What a probe's outcome is judged by.
     pub policy: Policy,
-    /// How many probes of the shared lane run at once.
+    /// How many probes that need not run alone run at once.
     pub parallel: NonZeroUsize,
 }
 

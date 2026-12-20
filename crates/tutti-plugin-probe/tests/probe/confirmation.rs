@@ -3,7 +3,7 @@
 use std::fs;
 use std::time::Duration;
 
-use tutti_plugin_db::{Crash, FailureKind, Lane, Status};
+use tutti_plugin_db::{Crash, FailureKind, Status};
 
 use crate::support::{Tree, attempts, commit, fixture, formats, lock_is_held, recorded, until};
 
@@ -47,8 +47,8 @@ fn a_crasher_among_others_is_suspected_first_then_failed_by_probes_alone() {
             failure.kind,
             FailureKind::Crashed(Crash::Signal(_) | Crash::Exit(_))
         ));
-        let lanes: Vec<Lane> = failure.seen.iter().map(|seen| seen.lane).collect();
-        assert_eq!(lanes, [Lane::Shared, Lane::Alone, Lane::Alone]);
+        let alone: Vec<bool> = failure.seen.iter().map(|seen| seen.alone).collect();
+        assert_eq!(alone, [false, true, true]);
         assert!(fx.extensions().is_empty());
     }
 }
@@ -104,7 +104,7 @@ fn a_plugin_that_crashes_once_ends_listed() {
 fn a_plugin_slower_than_the_limit_and_faster_than_the_room_alone_ends_listed() {
     for format in formats() {
         let mut fx = fixture();
-        // The shared lane's limit is under the plugin's sleep; the lane alone has a great deal more.
+        // The limit among others is under the plugin's sleep; the limit alone has a great deal more.
         fx.limited(Duration::from_secs(1), 60);
         let tree = Tree::new(fx.folder.path());
         let plugin = tree.fault(format, "slow", "slow(2500)");
@@ -177,7 +177,7 @@ fn a_file_alone_starts_only_when_nothing_else_runs_and_holds_the_rest_back() {
         });
         let order: Vec<_> = fx
             .prober
-            .sweep(vec![first.item(), alone.item_in(Lane::Alone), later.item()])
+            .sweep(vec![first.item(), alone.item_in(true), later.item()])
             .map(|probed| {
                 let path = probed.pending.path.clone();
                 probed.pending.commit(|_| Ok::<(), ()>(())).unwrap();

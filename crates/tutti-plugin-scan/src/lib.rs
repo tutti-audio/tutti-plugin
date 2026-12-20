@@ -25,9 +25,9 @@
 //!    result before the next step compares against it.
 //! 2. **Find** the plugin files: `find_plugin_files` over `Root`s (`standard_roots_from_process` gives the folders
 //!    the formats name, and an app's own root ranks before them). Everything the walk could not use is in
-//!    [`Found::skipped`](tutti_plugin_db::Found::skipped), never dropped silently.
+//!    [`SearchResult::skipped`](tutti_plugin_db::SearchResult::skipped), never dropped silently.
 //! 3. **Pick**: [`Database::diff`](tutti_plugin_db::Database::diff) the found files against the rows, apply what needs
-//!    no process ([`Entry::change`](tutti_plugin_db::Entry::change): files that moved or were removed), and
+//!    no process ([`DiffEntry::change`](tutti_plugin_db::DiffEntry::change): files that moved or were removed), and
 //!    [`to_scan`] what is left. [`ToScan::forced`] is the user's "rescan this plugin".
 //! 4. **Probe** each pick in a child process (`tutti-plugin-probe`), which describes the file with `describe` and
 //!    leaves the evidence of what happened. [`ProbeResult::outcome`] decides what it means.
@@ -43,7 +43,7 @@
 //! use std::path::PathBuf;
 //! use std::time::Duration;
 //! use tutti_plugin_db::{
-//!     AttemptId, Change, Database, FileStamp, Fingerprint, Format, Found, FoundAt, Lane, PluginFile, Status,
+//!     AttemptId, Change, Database, FileStamp, Fingerprint, Format, SearchResult, SearchRoot, PluginFile, Status,
 //!     Timestamp,
 //! };
 //! use tutti_plugin_scan::{
@@ -54,7 +54,7 @@
 //! let file = PluginFile {
 //!     load_path: path.clone(),
 //!     format: Format::Clap,
-//!     found: FoundAt { group: 1, index: 1, root: path.parent().unwrap().to_owned() },
+//!     root: SearchRoot { path: path.parent().unwrap().to_owned(), group: 1, index: 1 },
 //!     fingerprint: Fingerprint {
 //!         scheme: 1,
 //!         module: FileStamp { size: 8, modified: Some(Timestamp { secs: 1, nanos: 0 }), changed: None, identity: None },
@@ -65,15 +65,15 @@
 //! let policy = Policy::default();
 //!
 //! // A file no row has is new: it is probed, among others.
-//! let entries = Database::new().diff(Found { files: vec![file.clone()], ..Found::default() });
+//! let entries = Database::new().diff(SearchResult { files: vec![file.clone()], ..SearchResult::default() });
 //! let picked: Vec<_> = to_scan(&entries, &policy).collect();
-//! assert_eq!((picked[0].why, picked[0].lane), (Why::New, Lane::Shared));
+//! assert_eq!((picked[0].why, picked[0].alone), (Why::New, false));
 //!
 //! let attempt = Attempt {
 //!     id: AttemptId::from([7; 16]),
 //!     file,
 //!     started: Timestamp { secs: 1_000, nanos: 0 },
-//!     lane: Lane::Shared,
+//!     alone: false,
 //!     limit: Duration::from_secs(15),
 //! };
 //!
@@ -118,7 +118,7 @@
 //! its cause: `OpenError` (a directory that cannot lock files, which a crash record cannot be kept on), `PluginFileError`
 //! (one file that is not a plugin file), [`WireError`] (a frame that does not decode), `Unreadable`
 //! (a sentinel `recover` could not read, kept and reported). A search is not an error: what it could not use is in
-//! [`Found::skipped`](tutti_plugin_db::Found::skipped). Functions that can fail say so under `# Errors`, and none panics on
+//! [`SearchResult::skipped`](tutti_plugin_db::SearchResult::skipped). Functions that can fail say so under `# Errors`, and none panics on
 //! a value an app builds.
 //!
 //! # Persistence and compatibility

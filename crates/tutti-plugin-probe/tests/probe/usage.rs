@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use tutti_plugin_db::{
-    AttemptId, Contents, Crash, Database, Entry, FailureKind, FileRecord, Lane, Status,
+    AttemptId, Contents, Crash, Database, DiffEntry, FailureKind, FileRecord, Status,
 };
 use tutti_plugin_probe::{Prober, Reaper};
 use tutti_plugin_scan::{
@@ -98,7 +98,7 @@ impl App {
         let found = find_plugin_files(&self.roots);
         assert!(found.skipped.is_empty(), "{:?}", found.skipped);
         let entries = db.diff(found);
-        for change in entries.iter().filter_map(Entry::change) {
+        for change in entries.iter().filter_map(DiffEntry::change) {
             db.apply(change)?;
         }
         save(&db, &self.cache)?;
@@ -277,8 +277,8 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
                     failure.kind,
                     FailureKind::Crashed(Crash::Signal(_) | Crash::Exit(_))
                 ));
-                let lanes: Vec<Lane> = failure.seen.iter().map(|seen| seen.lane).collect();
-                assert_eq!(lanes, [Lane::Shared, Lane::Alone, Lane::Alone]);
+                let alone: Vec<bool> = failure.seen.iter().map(|seen| seen.alone).collect();
+                assert_eq!(alone, [false, true, true]);
             }
             _ => assert!(!contents(row).plugins.is_empty()),
         }
@@ -296,7 +296,7 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
         let copies: Vec<&Path> = run
             .db
             .copies(id)
-            .map(|copy| copy.row.file.path.as_path())
+            .map(|copy| copy.file.file.path.as_path())
             .collect();
         let expected: Vec<&Path> = [named(&files.app, "z-good"), named(&files.system, "a-good")]
             .into_iter()
@@ -305,7 +305,7 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
             .map(|plugin| plugin.file.path.as_path())
             .collect();
         assert_eq!(copies, expected, "{format:?}");
-        assert_eq!(run.db.resolve(id).unwrap().row.file.path, expected[0]);
+        assert_eq!(run.db.preferred(id).unwrap().file.file.path, expected[0]);
     }
 
     // Launch 3: nothing changed, so nothing is picked or probed; the crasher is the one file left alone.

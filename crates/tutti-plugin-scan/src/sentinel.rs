@@ -10,7 +10,7 @@
 //!
 //! | File | Holds | Written by |
 //! |---|---|---|
-//! | `<id>.input` | the [`Attempt`](crate::Attempt): the file as read before it started, its time, lane and limit | the party that picks the id, once |
+//! | `<id>.input` | the [`Attempt`](crate::Attempt): the file as read before it started, its time, whether it ran alone, and its limit | the party that picks the id, once |
 //! | `<id>.lock` | nothing; held locked by the process that runs plugin code, until it exits | [`SentinelDir::lock`] |
 //! | `<id>.state` | one byte, the [`Phase`](crate::Phase): `1` loading, `2` unloading, `3` abandoned, `4` expired | the holder |
 //! | `<id>.result` | the child's [`Finding`](crate::Finding), renamed into place after it is synced | the holder |

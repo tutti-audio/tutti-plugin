@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use tutti_plugin_db::{
-    Change, Contents, Crash, Database, Entry, Failure, FailureKind, FileRecord, Found,
-    Interruption, IoKind, Lane, MalformedKind, Note, Observation, PluginFile, Status,
+    Change, Contents, Crash, Database, DiffEntry, Failure, FailureKind, FileRecord, Interruption,
+    IoKind, MalformedKind, Note, Observation, PluginFile, SearchResult, Status,
 };
 use tutti_plugin_scan::{
     LeftKind, Policy, Retries, SCANNER, ToScan, Why, cacheable, keep_loaded, left_unscanned,
@@ -66,28 +66,28 @@ fn streak(len: u8) -> Note {
                 attempt: id(n),
                 at: ts(i64::from(n)),
                 kind: FailureKind::Crashed(Crash::Signal(11)),
-                lane: Lane::Shared,
+                alone: false,
             })
             .collect(),
     )
 }
 
-fn unchanged(row: FileRecord) -> Entry {
-    Entry::Unchanged {
+fn unchanged(row: FileRecord) -> DiffEntry {
+    DiffEntry::Unchanged {
         file: row.file.clone(),
         row,
     }
 }
 
-fn moved(row: FileRecord) -> Entry {
-    Entry::Moved {
+fn moved(row: FileRecord) -> DiffEntry {
+    DiffEntry::Moved {
         file: row.file.clone(),
         row,
     }
 }
 
-fn changed(row: FileRecord) -> Entry {
-    Entry::Changed {
+fn changed(row: FileRecord) -> DiffEntry {
+    DiffEntry::Changed {
         file: file_sized("a.clap", row.file.format, 1),
         row,
     }
@@ -98,17 +98,17 @@ fn policy() -> Policy {
 }
 
 /// What the entries pick, as `(why, lane)`.
-fn picked(entries: &[Entry], policy: &Policy) -> Vec<(Why, Lane)> {
+fn picked(entries: &[DiffEntry], policy: &Policy) -> Vec<(Why, bool)> {
     to_scan(entries, policy)
-        .map(|item| (item.why, item.lane))
+        .map(|item| (item.why, item.alone))
         .collect()
 }
 
-fn pick_one(entry: Entry) -> Option<(Why, Lane)> {
+fn pick_one(entry: DiffEntry) -> Option<(Why, bool)> {
     picked(&[entry], &policy()).pop()
 }
 
-fn left_of(entry: Entry, policy: &Policy) -> Option<LeftKind> {
+fn left_of(entry: DiffEntry, policy: &Policy) -> Option<LeftKind> {
     left_unscanned(&[entry], policy)
         .next()
         .map(|(_, kind)| kind)
@@ -127,14 +127,14 @@ fn name(file: &PluginFile) -> String {
 #[test]
 fn a_new_file_is_scanned_shared() {
     let f = file("a.clap");
-    let items: Vec<ToScan> = to_scan(&[Entry::New(f.clone())], &policy()).collect();
+    let items: Vec<ToScan> = to_scan(&[DiffEntry::New(f.clone())], &policy()).collect();
     assert_eq!(
         items,
         [ToScan {
             file: f,
             why: Why::New,
             previous: None,
-            lane: Lane::Shared,
+            alone: false,
         }]
     );
 }
@@ -151,18 +151,15 @@ fn a_cacheable_listing_unchanged_or_moved_is_kept() {
 fn a_listing_with_a_suspect_note_is_scanned_alone() {
     let f = file("a.clap");
     let row = listed_with(&f, 0, vec![streak(1)]);
-    assert_eq!(
-        pick_one(unchanged(row.clone())),
-        Some((Why::Suspect, Lane::Alone))
-    );
-    assert_eq!(pick_one(moved(row)), Some((Why::Suspect, Lane::Alone)));
+    assert_eq!(pick_one(unchanged(row.clone())), Some((Why::Suspect, true)));
+    assert_eq!(pick_one(moved(row)), Some((Why::Suspect, true)));
 }
 
 #[test]
 fn the_suspect_note_of_a_listing_has_a_budget() {
     let f = file("a.clap");
     let row = listed_with(&f, 0, vec![Note::UnloadHung { attempt: id(1) }, streak(3)]);
-    assert_eq!(pick_one(unchanged(row)), Some((Why::Suspect, Lane::Alone)));
+    assert_eq!(pick_one(unchanged(row)), Some((Why::Suspect, true)));
     let spent = listed_with(&f, 0, vec![streak(4)]);
     assert_eq!(pick_one(unchanged(spent.clone())), None);
     assert_eq!(
@@ -188,10 +185,7 @@ fn other_notes_of_a_listing_do_not_ask_for_a_scan() {
 #[test]
 fn a_changed_listing_is_scanned_shared() {
     let f = file("a.clap");
-    assert_eq!(
-        pick_one(changed(listed(&f))),
-        Some((Why::Changed, Lane::Shared))
-    );
+    assert_eq!(pick_one(changed(listed(&f))), Some((Why::Changed, false)));
 }
 
 #[test]
@@ -200,7 +194,7 @@ fn an_uncacheable_listing_is_scanned_in_every_entry_that_has_a_file() {
     // VST3's `kClassesDiscardable`: the host does not cache class information.
     let row = listed_with(&f, 1, Vec::new());
     for entry in [unchanged(row.clone()), moved(row.clone()), changed(row)] {
-        assert_eq!(pick_one(entry), Some((Why::Uncacheable, Lane::Shared)));
+        assert_eq!(pick_one(entry), Some((Why::Uncacheable, false)));
     }
 }
 
@@ -209,11 +203,11 @@ fn a_changed_failure_or_suspect_is_a_new_file() {
     let f = file("a.clap");
     assert_eq!(
         pick_one(changed(failed(&f, FailureKind::Refused, 9))),
-        Some((Why::Changed, Lane::Shared))
+        Some((Why::Changed, false))
     );
     assert_eq!(
         pick_one(changed(suspected(&f, 9))),
-        Some((Why::Changed, Lane::Shared))
+        Some((Why::Changed, false))
     );
 }
 
@@ -231,9 +225,9 @@ fn a_row_of_another_scanner_is_scanned_again() {
         };
         assert_eq!(
             pick_one(unchanged(old.clone())),
-            Some((Why::NewScanner, Lane::Shared))
+            Some((Why::NewScanner, false))
         );
-        assert_eq!(pick_one(moved(old)), Some((Why::NewScanner, Lane::Shared)));
+        assert_eq!(pick_one(moved(old)), Some((Why::NewScanner, false)));
     }
     // A listing of another revision is kept: nothing says it is wrong.
     let old = FileRecord {
@@ -258,7 +252,7 @@ fn a_failure_is_retried_while_it_is_under_its_kinds_budget() {
             if attempts < budget {
                 assert_eq!(
                     pick_one(entry.clone()),
-                    Some((Why::Retry { attempts }, Lane::Shared)),
+                    Some((Why::Retry { attempts }, false)),
                     "{kind:?} {attempts}"
                 );
                 assert_eq!(left_of(entry, &policy()), None);
@@ -281,7 +275,7 @@ fn a_moved_failure_is_retried_like_an_unchanged_one() {
     let f = file("a.clap");
     assert_eq!(
         pick_one(moved(failed(&f, FailureKind::Refused, 1))),
-        Some((Why::Retry { attempts: 1 }, Lane::Shared))
+        Some((Why::Retry { attempts: 1 }, false))
     );
     assert_eq!(pick_one(moved(failed(&f, FailureKind::Refused, 2))), None);
 }
@@ -319,7 +313,7 @@ fn the_retry_budgets_are_the_policys() {
     let entries = [unchanged(failed(&f, FailureKind::Refused, 4))];
     assert_eq!(
         picked(&entries, &generous),
-        [(Why::Retry { attempts: 4 }, Lane::Shared)]
+        [(Why::Retry { attempts: 4 }, false)]
     );
     assert_eq!(picked(&entries, &policy()), []);
     let none = Policy {
@@ -342,7 +336,7 @@ fn a_suspect_is_scanned_alone_while_it_has_attempts_left() {
     let f = file("a.clap");
     for attempts in 1..4 {
         let entry = unchanged(suspected(&f, attempts));
-        assert_eq!(pick_one(entry.clone()), Some((Why::Suspect, Lane::Alone)));
+        assert_eq!(pick_one(entry.clone()), Some((Why::Suspect, true)));
         assert_eq!(left_of(entry, &policy()), None);
     }
     for attempts in [4, 5, 40] {
@@ -365,7 +359,7 @@ fn the_suspect_budget_is_the_policys() {
     assert_eq!(picked(&[unchanged(suspected(&f, 1))], &strict), []);
     assert_eq!(
         picked(&[unchanged(suspected(&f, 1))], &policy()),
-        [(Why::Suspect, Lane::Alone)]
+        [(Why::Suspect, true)]
     );
 }
 
@@ -383,7 +377,7 @@ fn an_interruption_is_a_suspect_like_a_crash() {
     let f = file("a.clap");
     let kind = FailureKind::Interrupted(Interruption::Unknown);
     let row = row(&f, Status::Suspected(failure(kind, 2)));
-    assert_eq!(pick_one(unchanged(row)), Some((Why::Suspect, Lane::Alone)));
+    assert_eq!(pick_one(unchanged(row)), Some((Why::Suspect, true)));
 }
 
 #[test]
@@ -391,9 +385,9 @@ fn entries_with_no_file_are_not_the_policys() {
     let f = file("a.clap");
     let row = failed(&f, FailureKind::Refused, 0);
     for entry in [
-        Entry::Removed(row.clone()),
-        Entry::Unsearched(row.clone()),
-        Entry::UnderSkipped(row),
+        DiffEntry::Removed(row.clone()),
+        DiffEntry::NotSearched(row.clone()),
+        DiffEntry::InSkippedFolder(row),
     ] {
         assert_eq!(pick_one(entry.clone()), None);
         assert_eq!(left_of(entry.clone(), &policy()), None);
@@ -413,10 +407,10 @@ fn forced_scans_what_the_row_would_leave_alone() {
         changed(row.clone()),
     ] {
         let item = ToScan::forced(&entry).unwrap();
-        assert_eq!((item.why, item.lane), (Why::Forced, Lane::Shared));
+        assert_eq!((item.why, item.alone), (Why::Forced, false));
         assert_eq!(item.previous, Some(row.clone()));
     }
-    let new = ToScan::forced(&Entry::New(f.clone())).unwrap();
+    let new = ToScan::forced(&DiffEntry::New(f.clone())).unwrap();
     assert_eq!((new.why, new.previous), (Why::Forced, None));
     assert_eq!(new.file, f);
 }
@@ -424,7 +418,7 @@ fn forced_scans_what_the_row_would_leave_alone() {
 #[test]
 fn forced_takes_the_found_file_not_the_rows() {
     let entry = changed(listed(&file("a.clap")));
-    let Entry::Changed { file, row } = &entry else {
+    let DiffEntry::Changed { file, row } = &entry else {
         unreachable!()
     };
     assert_ne!(file, &row.file);
@@ -434,10 +428,10 @@ fn forced_takes_the_found_file_not_the_rows() {
 #[test]
 fn alone_after_makes_the_same_file_alone_against_the_new_row() {
     let f = file("a.clap");
-    let first = ToScan::forced(&Entry::New(f.clone())).unwrap();
+    let first = ToScan::forced(&DiffEntry::New(f.clone())).unwrap();
     let row = suspected(&f, 1);
     let again = first.clone().alone_after(row.clone());
-    assert_eq!(again.lane, Lane::Alone);
+    assert_eq!(again.alone, true);
     assert_eq!(again.previous, Some(row));
     assert_eq!((again.file, again.why), (first.file, first.why));
 }
@@ -447,14 +441,14 @@ fn alone_after_makes_the_same_file_alone_against_the_new_row() {
 #[test]
 fn to_scan_and_left_unscanned_are_functions_of_their_arguments() {
     let entries = [
-        Entry::New(file("b.clap")),
+        DiffEntry::New(file("b.clap")),
         unchanged(failed(&file("a.clap"), FailureKind::Refused, 1)),
         unchanged(suspected(&file("c.clap"), 9)),
     ];
     let first: Vec<ToScan> = to_scan(&entries, &policy()).collect();
     let second: Vec<ToScan> = to_scan(&entries, &policy()).collect();
     assert_eq!(first, second);
-    let left = |entries: &[Entry]| {
+    let left = |entries: &[DiffEntry]| {
         left_unscanned(entries, &policy())
             .map(|(row, kind)| (row.file.path.clone(), kind))
             .collect::<Vec<_>>()
@@ -466,16 +460,16 @@ fn to_scan_and_left_unscanned_are_functions_of_their_arguments() {
 #[test]
 fn picks_come_in_entry_order() {
     let entries = [
-        Entry::New(file("b.clap")),
+        DiffEntry::New(file("b.clap")),
         unchanged(suspected(&file("c.clap"), 1)),
         changed(listed(&file("d.clap"))),
     ];
     assert_eq!(
         picked(&entries, &policy()),
         [
-            (Why::New, Lane::Shared),
-            (Why::Suspect, Lane::Alone),
-            (Why::Changed, Lane::Shared),
+            (Why::New, false),
+            (Why::Suspect, true),
+            (Why::Changed, false),
         ]
     );
 }
@@ -497,7 +491,7 @@ fn a_database_diff_gives_entries_the_policy_reads_row_for_row() {
     ] {
         db.apply(Change::Put(row)).unwrap();
     }
-    let found = Found {
+    let found = SearchResult {
         files: vec![
             listed_file,
             refused_file,
@@ -506,7 +500,7 @@ fn a_database_diff_gives_entries_the_policy_reads_row_for_row() {
             file("fresh.clap"),
         ],
         skipped: Vec::new(),
-        searched: vec![abs("")],
+        roots: vec![abs("")],
     };
     let entries = db.diff(found);
     let mut picks: Vec<(String, Why)> = to_scan(&entries, &policy())
@@ -538,7 +532,7 @@ fn a_database_diff_gives_entries_the_policy_reads_row_for_row() {
     assert!(
         entries
             .iter()
-            .any(|e| matches!(e, Entry::Removed(r) if r.file.path == abs("gone.clap")))
+            .any(|e| matches!(e, DiffEntry::Removed(r) if r.file.path == abs("gone.clap")))
     );
 }
 
