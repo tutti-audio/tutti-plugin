@@ -13,6 +13,48 @@
 //!   found) with the rows and answers [`Entry`] facts; [`Database::copies`] and [`Database::resolve`] answer which
 //!   file an id is at.
 //!
+//! # What it is for
+//!
+//! A host that lists the plugins installed on a machine cannot load every file at start-up: loading runs the
+//! plugin's code, which is slow and may crash. It remembers instead what an earlier scan found, and this crate is
+//! that memory. A scanner fills it (`tutti-plugin-scan` decides what to probe and `tutti-plugin-probe` probes it out of
+//! process); a host reads it, and a host that only reads depends on this crate alone.
+//!
+//! # The flow
+//!
+//! 1. **Restore.** Read the app's saved database ([Persistence](#persistence)) or start with [`Database::new`].
+//! 2. **Compare.** [`Database::diff`] takes what a search found ([`Found`], built by the scanner and plain data) and
+//!    answers one [`Entry`] per path: new, changed, unchanged, moved, removed, or kept because the search could not
+//!    see below a folder. The entries are facts; what to probe because of them is the scanner's.
+//! 3. **Apply.** What needs no probe is an entry's [`change`](Entry::change); what a probe learned is a
+//!    [`Change`] the scanner built. [`Database::apply`] is the only write.
+//! 4. **Read.** [`files`](Database::files), [`plugins`](Database::plugins), [`get`](Database::get),
+//!    [`resolve`](Database::resolve) and [`copies`](Database::copies); none touches the file system, so a read is a
+//!    record of the last scan and says nothing of what is on disk now.
+//! 5. **Save.** Write the database wherever the app keeps it.
+//!
+//! The database is a value, as a `BTreeMap` is: `&mut` to write, `&self` to read, [`Clone`] for a snapshot, no
+//! globals and no interior mutability.
+//!
+//! # Threads
+//!
+//! The crate starts no thread and never blocks. [`Database`] and every record are `Send + Sync + Clone`, so any
+//! number of threads may read one at once. A thread that writes needs exclusive access, which the app provides as it
+//! would for any value: a lock around it, or a worker that owns it and sends clones as snapshots.
+//!
+//! # Errors
+//!
+//! A call that refuses a value says why, in a type that implements [`std::error::Error`] or, where there is one
+//! reason, in an `Option`: [`Database::apply`] (and [`Database::try_from`] over rows) returns an [`InvalidRecord`]
+//! naming the row's path and the broken invariant ([`InvalidKind`]) and leaves the database as it was; parsing an id
+//! returns a [`ParseIdError`]; [`ClapId::new`] is `None` for a blank id or one with a NUL. Everything else is
+//! infallible: a path that is not a row is `None`, an id with no listed copy resolves to `None`. No call panics on a
+//! value an app builds.
+//!
+//! # Example
+//!
+//! A scan's result is a [`Change::Put`] of a row; once applied, the plugin's id resolves to its file.
+//!
 //! ```
 //! use std::collections::BTreeMap;
 //! use std::path::PathBuf;
@@ -59,14 +101,50 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
+//! # Persistence
+//!
+//! With the `serde` feature every record and [`Database`] derive `Serialize` and `Deserialize`, and the app picks the
+//! format and the medium: there is no `save` or `load` here and no file format of the crate's own. A [`Database`]
+//! serializes as the sequence of its rows in path order and reads back through `TryFrom<Vec<FileRecord>>`, so a
+//! document cannot build a row that [`Database::apply`] would refuse: it is an error in the format's own type, carrying
+//! the [`InvalidRecord`]'s text. The same holds for a [`Timestamp`] with `nanos` of a second or more, an id that does
+//! not parse and one path in two rows.
+//!
+//! Write the file atomically (a temporary file in the target's directory, synced, then renamed over it) so a crash
+//! mid-save leaves the old file whole. A missing or damaged file is an ordinary start: `Database::new()`.
+//!
+//! ```
+//! # #[cfg(feature = "serde")]
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! use tutti_plugin_db::{Database, Timestamp};
+//!
+//! // The app's format here is JSON; the crate has no opinion.
+//! let text = serde_json::to_string(&Database::new())?;
+//! assert_eq!(text, "[]");
+//! assert_eq!(serde_json::from_str::<Database>(&text)?, Database::new());
+//!
+//! // A document is checked as it is read: a value out of its range is an error, never a bad record.
+//! assert!(serde_json::from_str::<Timestamp>(r#"{"secs":0,"nanos":1000000000}"#).is_err());
+//! # Ok(())
+//! # }
+//! # #[cfg(not(feature = "serde"))]
+//! # fn main() {}
+//! ```
+//!
+//! # Compatibility
+//!
+//! The serialized shape follows semver, as any Rust type does. Within a release series it only grows: a field added
+//! later is optional in the document (an absent `Option` reads as `None`), so a cache an earlier release of the series
+//! wrote reads in a self-describing format (JSON, RON, TOML). A breaking release may change the shape, and a binary
+//! format (postcard, bincode) does not survive any change. So a cache that does not decode (another series, a damaged
+//! file, a path from another OS) is the app's cue to start empty and rescan, setting the old file aside. That costs the
+//! failure history: a plugin that crashed is probed again, and a crash is confirmed again only by
+//! the launches the scanner's policy asks for. A fingerprint of another
+//! [`scheme`](Fingerprint::scheme) never matches, which rescans the file.
+//!
 //! # Features
 //!
-//! `serde` (off by default): `Serialize` and `Deserialize` for every record and for [`Database`], which reads
-//! through `TryFrom<Vec<FileRecord>>` so a document cannot build a row that [`Database::apply`] would refuse. The
-//! app picks the format and the medium and writes the file atomically; there is no `save` or `load`. A cache that
-//! does not decode (a newer release, a damaged file, a path from another OS) is a cue to start empty and rescan,
-//! which costs the failure history: a plugin that crashed is probed again. Within a release series the serialized
-//! shape only grows, so a self-describing format (JSON, RON, TOML) survives upgrades.
+//! `serde` (off by default): `Serialize` and `Deserialize` for every record and for [`Database`].
 
 #![forbid(unsafe_code)]
 

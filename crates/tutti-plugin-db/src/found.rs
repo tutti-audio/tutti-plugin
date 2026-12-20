@@ -136,6 +136,32 @@ impl Database {
     /// later file. A row that was not found is [`Removed`](Entry::Removed) only when its root was searched and no
     /// skipped path is a path-prefix of its `path` or of its `load_path` (a skipped path is the walked route, not a
     /// canonical path, so it is also compared with the route the search walked to the file); a root nobody searched, or a directory the search could not read, never purges failure history.
+    ///
+    /// ```
+    /// # use std::collections::BTreeMap;
+    /// # use std::path::PathBuf;
+    /// # use tutti_plugin_db::{FileStamp, Fingerprint, Format, FoundAt, PluginFile, Timestamp};
+    /// use tutti_plugin_db::{Database, Entry, Found};
+    ///
+    /// # let path = PathBuf::from(if cfg!(windows) { r"C:\clap\a.clap" } else { "/clap/a.clap" });
+    /// # let file = PluginFile {
+    /// #     load_path: path.clone(),
+    /// #     format: Format::Clap,
+    /// #     found: FoundAt { group: 1, index: 1, root: path.parent().unwrap().to_owned() },
+    /// #     fingerprint: Fingerprint {
+    /// #         scheme: 1,
+    /// #         module: FileStamp { size: 8, modified: Some(Timestamp { secs: 1, nanos: 0 }), changed: None, identity: None },
+    /// #         companions: BTreeMap::new(),
+    /// #     },
+    /// #     path,
+    /// # };
+    /// // A search that found one file, over a database that has never seen it: the file is new.
+    /// let found = Found { files: vec![file], ..Found::default() };
+    /// let entries = Database::new().diff(found);
+    /// assert!(matches!(entries.as_slice(), [Entry::New(_)]));
+    /// // A new file needs a probe, not a change: there is nothing to apply yet.
+    /// assert!(entries[0].change().is_none());
+    /// ```
     pub fn diff(&self, found: Found) -> Vec<Entry> {
         let Found {
             files,
