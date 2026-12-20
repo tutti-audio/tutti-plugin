@@ -8,8 +8,8 @@ use tutti_plugin_db::{
 };
 
 use crate::{
-    Attempt, DescribeError, Exit, ExitStatus, Phase, Policy, ProbeResult, SCANNER_VERSION,
-    WireError,
+    Attempt, ChildResult, DescribeError, Exit, ExitStatus, Phase, Policy, ProbeResult,
+    SCANNER_VERSION, WireError,
 };
 
 /// What came of one attempt: the value a `Probes` or a recovery hands to the app.
@@ -110,49 +110,52 @@ impl ProbeResult {
         };
         let timed_out = || failed(FailureKind::TimedOut { limit });
         match (&self.child_result, self.phase, self.exit) {
-            (Some(Err(error)), ..) => Err(NotRecorded::BadResult(*error)),
-            (Some(Ok(described)), phase, exit) => {
-                Ok(with_unload_note(described, self.attempt.id, phase, exit))
+            (ChildResult::Unreadable(error), ..) => Err(NotRecorded::BadResult(*error)),
+            (ChildResult::Described(contents), phase, exit) => Ok(Ok(with_unload_note(
+                contents.clone(),
+                self.attempt.id,
+                phase,
+                exit,
+            ))),
+            (ChildResult::Failed(failure), ..) => Ok(Err(failure.clone())),
+            (ChildResult::Missing, _, Exit::Cancelled) => Err(NotRecorded::Cancelled),
+            (ChildResult::Missing, None, exit) => Err(NotRecorded::NeverStarted(exit)),
+            (ChildResult::Missing, Some(Phase::Abandoned), _) => Err(NotRecorded::Abandoned),
+            (ChildResult::Missing, Some(Phase::Expired), _) => timed_out(),
+            (ChildResult::Missing, Some(Phase::Loading), Exit::Exited(status)) => {
+                failed(kind_of_exit(status))
             }
-            (None, _, Exit::Cancelled) => Err(NotRecorded::Cancelled),
-            (None, None, exit) => Err(NotRecorded::NeverStarted(exit)),
-            (None, Some(Phase::Abandoned), _) => Err(NotRecorded::Abandoned),
-            (None, Some(Phase::Expired), _) => timed_out(),
-            (None, Some(Phase::Loading), Exit::Exited(status)) => failed(kind_of_exit(status)),
-            (None, Some(Phase::Loading), Exit::KilledAtLimit) => timed_out(),
-            (None, Some(Phase::Loading), Exit::Unknown) => {
+            (ChildResult::Missing, Some(Phase::Loading), Exit::KilledAtLimit) => timed_out(),
+            (ChildResult::Missing, Some(Phase::Loading), Exit::Unknown) => {
                 failed(FailureKind::Interrupted(Interruption::Unknown))
             }
-            (None, Some(Phase::Unloading), _) => Err(NotRecorded::ResultLost),
+            (ChildResult::Missing, Some(Phase::Unloading), _) => Err(NotRecorded::ResultLost),
         }
     }
 }
 
 /// The description with the note an unload that went wrong earns: the listing stays, the note says what happened after.
 fn with_unload_note(
-    described: &Result<Contents, DescribeError>,
+    mut contents: Contents,
     attempt: AttemptId,
     phase: Option<Phase>,
     exit: Exit,
-) -> Result<Contents, DescribeError> {
-    let mut described = described.clone();
-    if let Ok(contents) = &mut described {
-        match (phase, exit) {
-            // The result is written before the unload: a backstop that ran out after it, or a kill at the limit
-            // during the unload, is a module that would not let go.
-            (Some(Phase::Unloading), Exit::KilledAtLimit) | (Some(Phase::Expired), _) => {
-                contents.notes.push(Note::UnloadHung { attempt });
-            }
-            (Some(Phase::Unloading), Exit::Exited(status))
-                if status != ExitStatus::Code(0)
-                    && matches!(kind_of_exit(status), FailureKind::Crashed(_)) =>
-            {
-                contents.notes.push(Note::UnloadCrashed { attempt });
-            }
-            _ => {}
+) -> Contents {
+    match (phase, exit) {
+        // The result is written before the unload: a backstop that ran out after it, or a kill at the limit
+        // during the unload, is a module that would not let go.
+        (Some(Phase::Unloading), Exit::KilledAtLimit) | (Some(Phase::Expired), _) => {
+            contents.notes.push(Note::UnloadHung { attempt });
         }
+        (Some(Phase::Unloading), Exit::Exited(status))
+            if status != ExitStatus::Code(0)
+                && matches!(kind_of_exit(status), FailureKind::Crashed(_)) =>
+        {
+            contents.notes.push(Note::UnloadCrashed { attempt });
+        }
+        _ => {}
     }
-    described
+    contents
 }
 
 /// What an exit that nobody asked for means: a signal somebody else sent is an interruption, any other signal or exit

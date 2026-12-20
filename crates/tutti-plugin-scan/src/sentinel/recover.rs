@@ -10,7 +10,9 @@ use tutti_plugin_db::{AttemptId, Change, Contents, Database, FileRecord, Timesta
 use super::dir::SentinelDir;
 use super::files::{self, Part};
 use super::pending::{Claim, Pending};
-use crate::{Attempt, DescribeError, Exit, Policy, ProbeResult, Record, WireError, frame};
+use crate::{
+    Attempt, ChildResult, DescribeError, Exit, Policy, ProbeResult, Record, WireError, frame,
+};
 
 /// A file with no lock beside it is deleted once it is this many seconds older than `now`: younger, it may belong to
 /// an attempt that has not spawned its child yet, or to a child between making its lock and publishing it.
@@ -348,8 +350,12 @@ fn read_files(
 ) -> Result<ProbeResult, UnreadableKind> {
     let id = attempt.id;
     let child_result = match fs::read(dir.part(id, Part::Result)) {
-        Ok(bytes) => Some(frame::decode::<Result<Contents, DescribeError>>(&bytes)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Ok(bytes) => match frame::decode::<Result<Contents, DescribeError>>(&bytes) {
+            Ok(Ok(contents)) => ChildResult::Described(contents),
+            Ok(Err(failure)) => ChildResult::Failed(failure),
+            Err(error) => ChildResult::Unreadable(error),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => ChildResult::Missing,
         Err(error) => return Err(io_error(id, Part::Result, error)),
     };
     let phase = match fs::read(dir.part(id, Part::State)) {

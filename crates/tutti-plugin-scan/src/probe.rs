@@ -25,6 +25,19 @@ pub struct Attempt {
     pub limit: Duration,
 }
 
+/// What the child's result file held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChildResult {
+    /// There is no file: the child wrote none (it crashed, hung or was cancelled first).
+    Missing,
+    /// The file holds a description of the plugin file.
+    Described(Contents),
+    /// The file holds the child's own report that the plugin file could not be described.
+    Failed(DescribeError),
+    /// The file exists and does not decode: written by another build, cut short or damaged.
+    Unreadable(WireError),
+}
+
 /// What was seen of one attempt: the attempt and plain values read from files and from the OS.
 ///
 /// [`outcome`](ProbeResult::outcome) turns it into a row. Nothing here is a decision: a test builds one with a
@@ -33,8 +46,8 @@ pub struct Attempt {
 pub struct ProbeResult {
     /// The attempt.
     pub attempt: Attempt,
-    /// What the child's result file held: `None` when there is no file, `Some(Err(_))` when it does not decode.
-    pub child_result: Option<Result<Result<Contents, DescribeError>, WireError>>,
+    /// What the child's result file held.
+    pub child_result: ChildResult,
     /// The last phase the child recorded, or `None` when it recorded none.
     pub phase: Option<Phase>,
     /// How the process ended.

@@ -47,7 +47,7 @@
 //!     Timestamp,
 //! };
 //! use tutti_plugin_scan::{
-//!     Attempt, Exit, ExitStatus, NotRecorded, Phase, Policy, ProbeResult, Reason, Record, scan_jobs,
+//!     Attempt, ChildResult, Exit, ExitStatus, NotRecorded, Phase, Policy, ProbeResult, Reason, Record, scan_jobs,
 //! };
 //!
 //! let path = PathBuf::from(if cfg!(windows) { r"C:\clap\a.clap" } else { "/clap/a.clap" });
@@ -80,7 +80,7 @@
 //! // A crash inside plugin code, seen once among other probes: a suspect, to be probed again alone.
 //! let crashed = ProbeResult {
 //!     attempt,
-//!     child_result: None,
+//!     child_result: ChildResult::Missing,
 //!     phase: Some(Phase::Loading),
 //!     exit: Exit::Exited(ExitStatus::Signal(11)),
 //! };
@@ -183,7 +183,9 @@ pub use file::{PluginFileError, plugin_file_at};
 pub use find::find_plugin_files;
 pub use outcome::{NotRecorded, Outcome, Record};
 pub use policy::{Policy, Retries, SCANNER_VERSION};
-pub use probe::{Attempt, DescribeError, Exit, ExitStatus, Phase, ProbeResult, WireError};
+pub use probe::{
+    Attempt, ChildResult, DescribeError, Exit, ExitStatus, Phase, ProbeResult, WireError,
+};
 pub use role::{Role, role};
 #[cfg(feature = "clap")]
 pub use roots::clap_roots;

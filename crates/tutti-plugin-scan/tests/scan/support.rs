@@ -9,8 +9,8 @@ use tutti_plugin_db::{
     Format, Note, PluginFile, PluginId, PluginRecord, SearchRoot, Status, Timestamp,
 };
 use tutti_plugin_scan::{
-    Attempt, DescribeError, Exit, ExitStatus, NotRecorded, Outcome, Phase, Policy, ProbeResult,
-    Record,
+    Attempt, ChildResult, DescribeError, Exit, ExitStatus, NotRecorded, Outcome, Phase, Policy,
+    ProbeResult, Record,
 };
 
 /// An absolute path on the OS the test runs on.
@@ -105,7 +105,7 @@ pub(crate) fn attempt(n: u8, file: &PluginFile, alone: bool) -> Attempt {
 pub(crate) fn without_result(attempt: Attempt, phase: Option<Phase>, exit: Exit) -> ProbeResult {
     ProbeResult {
         attempt,
-        child_result: None,
+        child_result: ChildResult::Missing,
         phase,
         exit,
     }
@@ -133,7 +133,10 @@ pub(crate) fn with_result(
 ) -> ProbeResult {
     ProbeResult {
         attempt,
-        child_result: Some(Ok(result)),
+        child_result: match result {
+            Ok(contents) => ChildResult::Described(contents),
+            Err(failure) => ChildResult::Failed(failure),
+        },
         phase: Some(Phase::Unloading),
         exit: Exit::Exited(ExitStatus::Code(0)),
     }

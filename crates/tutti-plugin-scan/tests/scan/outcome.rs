@@ -2,7 +2,8 @@
 
 use tutti_plugin_db::{Crash, FailureKind, Interruption, IoKind, MalformedKind, Note, Status};
 use tutti_plugin_scan::{
-    Exit, ExitStatus, NotRecorded, Phase, Policy, ProbeResult, SCANNER_VERSION, WireError,
+    ChildResult, Exit, ExitStatus, NotRecorded, Phase, Policy, ProbeResult, SCANNER_VERSION,
+    WireError,
 };
 
 use crate::support::{
@@ -47,7 +48,7 @@ fn a_corrupt_result_is_the_probes_failure_whatever_else_was_seen() {
             ] {
                 let result = ProbeResult {
                     attempt: not_alone(1),
-                    child_result: Some(Err(error)),
+                    child_result: ChildResult::Unreadable(error),
                     phase,
                     exit,
                 };
