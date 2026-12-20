@@ -121,10 +121,10 @@ pub(crate) mod plugins {
 
     use super::write;
 
-    /// A copy of the CLAP test plugin's library at `path`, after `patch` rewrote its bytes.
+    /// A copy of the CLAP test plugin's library at `path`.
     #[cfg(feature = "clap")]
-    pub(crate) fn clap(path: &Path, patch: impl FnOnce(&mut [u8])) -> PathBuf {
-        copy(&clap_library(), path, patch);
+    pub(crate) fn clap(path: &Path) -> PathBuf {
+        copy(&clap_library(), path);
         path.to_path_buf()
     }
 
@@ -138,7 +138,13 @@ pub(crate) mod plugins {
     #[cfg(feature = "vst3")]
     pub(crate) fn vst3_holding(bundle: &Path, library: &Path) -> PathBuf {
         let stem = bundle.file_stem().unwrap().to_str().unwrap();
-        copy(library, &super::vst3_module(bundle, stem), |_| {});
+        vst3_holding_named(bundle, stem, library)
+    }
+
+    /// A VST 3 bundle at `bundle` whose module, a copy of `library`, is named `stem`.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn vst3_holding_named(bundle: &Path, stem: &str, library: &Path) -> PathBuf {
+        copy(library, &super::vst3_module(bundle, stem));
         if cfg!(target_os = "macos") {
             // The OS's bundle reader needs a plist that names the executable.
             write(
@@ -155,10 +161,8 @@ pub(crate) mod plugins {
         bundle.to_path_buf()
     }
 
-    fn copy(from: &Path, to: &Path, patch: impl FnOnce(&mut [u8])) {
-        let mut bytes = std::fs::read(from).unwrap();
-        patch(&mut bytes);
-        write(to, &bytes);
+    fn copy(from: &Path, to: &Path) {
+        write(to, &std::fs::read(from).unwrap());
     }
 
     /// The path of the CLAP test plugin's library, where the build left it.

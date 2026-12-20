@@ -47,8 +47,8 @@ A plugin host depends on db only.
 ## Unsafe
 
 Every crate is `#![forbid(unsafe_code)]`, except `tutti-plugin-probe`'s private `os` module, which
-makes the `SetErrorMode` and `WerSetFlags` calls, and the tests of scan's `describe`, whose one block makes the
-main-thread marker a test thread stands in for. Each `unsafe` block states its contract in a `// SAFETY:` comment.
+makes the `SetErrorMode` and `WerSetFlags` calls. Each `unsafe` block states its contract in a
+`// SAFETY:` comment.
 
 ## Testing
 
@@ -64,6 +64,8 @@ main-thread marker a test thread stands in for. Each `unsafe` block states its c
   that only a test calls.
 - A test depends on nothing outside its own construction: no process environment, uptime, or
   shared device or path. A randomized test uses a fixed seed.
+- Tests may create a `MainThreadMarker` with `new_unchecked` (the harness has no main thread), with a
+  `// SAFETY:` comment; library code never does.
 - Run tests with `cargo nextest`; integration tests of an area share one binary
   (`tests/<area>/main.rs`, one `mod` per file).
 

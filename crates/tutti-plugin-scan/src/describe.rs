@@ -4,7 +4,7 @@ use std::io;
 use std::mem::ManuallyDrop;
 
 use tutti_plugin_db::{
-    Contents, FailureKind, Format, IoKind, MalformedKind, PluginFile, PluginRecord,
+    Contents, FailureKind, Format, IoKind, MalformedKind, Note, PluginFile, PluginRecord,
 };
 use tutti_rt_main_thread::MainThreadMarker;
 
@@ -19,15 +19,29 @@ mod vst3;
 /// The most text of an error a finding keeps.
 const MESSAGE_LIMIT: usize = 1024;
 
-/// What a loader says when the OS's policy refuses a library, as macOS's `dlopen` does for a quarantined or
-/// unapproved bundle: "library load disallowed by system policy".
+/// What macOS's `dlopen` says when the OS's policy refuses a library, a quarantined or unapproved bundle: "library
+/// load disallowed by system policy". It is read from the loader's English text: no other OS has a reading, and a
+/// refusal by Windows policy (`ERROR_ACCESS_DISABLED_BY_POLICY`) is an `Io` failure.
 const SYSTEM_POLICY: &str = "system policy";
+
+/// What a loader says of a library built for another architecture: glibc and musl ("wrong ELF class"), macOS
+/// ("incompatible architecture (have 'x86_64', need 'arm64')") and Windows (the text of `ERROR_BAD_EXE_FORMAT`; the
+/// code itself is read as well, as its text is the system language's).
+const WRONG_ARCHITECTURE: [&str; 3] = [
+    "wrong ELF class",
+    "incompatible architecture",
+    "not a valid Win32 application",
+];
+
+/// Windows' `ERROR_BAD_EXE_FORMAT`: the file is not a program or library of this architecture.
+const ERROR_BAD_EXE_FORMAT: i32 = 193;
 
 /// A plugin file described, and the module it was read from, still loaded.
 ///
 /// The module stays loaded until [`unload`](Held::unload); a `Held` that is dropped leaves it loaded, so a caller
-/// that ends its process without unloading ends it with the module in it, which is how a probe's child leaves a
-/// result on disk and then unloads. A file that did not load holds nothing.
+/// that ends its process without unloading ends it with the module in it. In a process that goes on, a leaked
+/// VST 3 `Held` keeps its module's place in the binding's table, and a later `describe` of the same file shares that
+/// module. A file that did not load holds nothing.
 #[derive(Debug)]
 pub struct Held {
     finding: Finding,
@@ -71,9 +85,10 @@ impl Held {
     /// Unloads the module: the format's exit hook runs (CLAP's `deinit`, VST 3's `ModuleExit`) and the library is
     /// let go of.
     ///
-    /// This runs plugin code, which may block or crash, and a VST 3 module's exit hook runs on the main thread:
-    /// call it there.
-    pub fn unload(self) {
+    /// This runs plugin code, which may block or crash. A VST 3 module's exit hook runs on the main thread, which
+    /// `main` proves: dropped elsewhere, the binding parks the hook until its next main-thread call.
+    pub fn unload(self, main: MainThreadMarker) {
+        let _ = main;
         drop(ManuallyDrop::into_inner(self.module));
     }
 }
@@ -84,9 +99,11 @@ impl Held {
 /// binding said as its message. It creates no audio component instance, so it needs no host. A CLAP library may be
 /// opened on any thread and ignores `main`; a VST 3 module is opened on the main thread.
 ///
-/// What a file holds is a listing or a failure, never half of one: a descriptor the binding refuses, an id that is
-/// listed twice and a file that lists nothing each fail the file. A format this build has no binding for fails it
-/// as incompatible. The path opened is the file's [`load_path`](PluginFile::load_path).
+/// A descriptor or class the binding cannot read is left out of the listing and recorded as a
+/// [`Note::Skipped`], and the file's other plugins are listed; a VST 3 factory's classes that are not audio
+/// effects are not plugins and are never recorded. An id listed twice fails the file, and so does a file with no
+/// plugin to list. A format this build has no binding for fails it as incompatible. The path opened is the file's
+/// [`load_path`](PluginFile::load_path).
 ///
 /// The failures a load raises map to a [`FailureKind`] by what the binding's error is:
 ///
@@ -94,10 +111,11 @@ impl Held {
 /// |---|---|
 /// | the entry or the module refused (`init`, `ModuleEntry` answered false) | `Refused` |
 /// | the OS would not load it, and its text names the system's policy | `SystemRefused` |
+/// | the loader says the library is built for another architecture | `Incompatible` |
 /// | the loader or the file system failed | `Io` |
 /// | no `clap_entry` or no plugin factory | `Malformed(NotAPlugin)` |
 /// | a VST 3 library without the module hooks or `GetPluginFactory` | `Malformed(NotAPlugin)` |
-/// | a descriptor, class or factory that breaks the format | `Malformed(Descriptor)` |
+/// | a descriptor, class or factory that breaks the format | `Malformed(Descriptor)`, as a skipped entry or the file's |
 /// | a CLAP version this host cannot use | `Incompatible` |
 /// | a panic in the binding's callbacks | `Crashed(Panic)` |
 ///
@@ -112,7 +130,7 @@ impl Held {
 /// let file = plugin_file_at("/usr/lib/clap/example.clap", Format::Clap)?;
 /// let held = describe(&file, main);
 /// println!("{:?}", held.finding());
-/// held.unload();
+/// held.unload(main);
 /// # Ok::<(), tutti_plugin_scan::PluginFileError>(())
 /// ```
 #[cfg_attr(
@@ -141,6 +159,7 @@ pub fn describe(file: &PluginFile, main: MainThreadMarker) -> Held {
 struct Cause {
     io: IoKind,
     system_refused: bool,
+    wrong_architecture: bool,
 }
 
 impl Cause {
@@ -155,13 +174,25 @@ impl Cause {
             system_refused: chain
                 .iter()
                 .any(|link| link.to_string().contains(SYSTEM_POLICY)),
+            wrong_architecture: chain.iter().any(|link| {
+                let text = link.to_string();
+                WRONG_ARCHITECTURE.iter().any(|words| text.contains(words))
+                    || (cfg!(windows)
+                        && link
+                            .downcast_ref::<io::Error>()
+                            .and_then(io::Error::raw_os_error)
+                            == Some(ERROR_BAD_EXE_FORMAT))
+            }),
         }
     }
 
-    /// The kind of a load the loader or the file system answered: the OS's refusal, or an I/O error.
+    /// The kind of a load the loader or the file system answered: the OS's refusal, a library this host cannot
+    /// use, or an I/O error.
     fn load_failure(self) -> FailureKind {
         if self.system_refused {
             FailureKind::SystemRefused
+        } else if self.wrong_architecture {
+            FailureKind::Incompatible
         } else {
             FailureKind::Io(self.io)
         }
@@ -173,24 +204,29 @@ fn chain<'a>(error: &'a (dyn Error + 'static)) -> Vec<&'a (dyn Error + 'static)>
     std::iter::successors(Some(error), |&error| error.source()).collect()
 }
 
-/// A failed finding: `kind`, with the text of `error` and its sources, cut at 1 KiB.
-fn failed(kind: FailureKind, error: &(dyn Error + 'static)) -> Finding {
+/// The text of `error` and its sources, cut at 1 KiB.
+fn text_of(error: &(dyn Error + 'static)) -> String {
     let text = chain(error)
         .iter()
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(": ");
+    cut(text)
+}
+
+/// A failed finding: `kind`, with the text of `error` and its sources.
+fn failed(kind: FailureKind, error: &(dyn Error + 'static)) -> Finding {
     Finding::Failed {
         kind,
-        message: Some(cut(text)),
+        message: Some(text_of(error)),
     }
 }
 
-/// A failed finding with a message of our own.
+/// A failed finding with a message of our own, cut at 1 KiB.
 fn failure(kind: FailureKind, message: &str) -> Finding {
     Finding::Failed {
         kind,
-        message: Some(message.to_owned()),
+        message: Some(cut(message.to_owned())),
     }
 }
 
@@ -211,26 +247,57 @@ fn non_blank(text: String) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
-/// The finding of a file that lists `plugins`: a listing, unless it lists none or an id twice.
-fn listing(plugins: Vec<PluginRecord>, factory_flags: u32) -> Finding {
-    if plugins.is_empty() {
-        return failure(
-            FailureKind::Malformed(MalformedKind::Empty),
-            "the file lists no plugin",
-        );
+/// What the entries of a factory came to: the plugins it lists and the entries it leaves out.
+#[derive(Default)]
+struct Entries {
+    plugins: Vec<PluginRecord>,
+    skipped: Vec<Note>,
+}
+
+impl Entries {
+    /// Leaves out the entry at `index` of the factory, for `kind`, with `message` as its reason.
+    fn skip(&mut self, index: usize, kind: FailureKind, message: String) {
+        self.skipped.push(Note::Skipped {
+            index: u32::try_from(index).unwrap_or(u32::MAX),
+            kind,
+            message: cut(message),
+        });
     }
-    let mut seen = BTreeSet::new();
-    if let Some(twice) = plugins.iter().find(|plugin| !seen.insert(&plugin.id)) {
-        return failure(
-            FailureKind::Malformed(MalformedKind::DuplicateId),
-            &format!("{} is listed twice", twice.id),
-        );
+
+    /// Leaves out the entry at `index`, which failed with `error`.
+    fn skip_error(&mut self, index: usize, kind: FailureKind, error: &(dyn Error + 'static)) {
+        self.skip(index, kind, text_of(error));
     }
-    Finding::Described(Contents {
-        plugins,
-        factory_flags,
-        notes: Vec::new(),
-    })
+
+    /// The finding of a file with these entries: a listing, unless it lists nothing or an id twice. A file that
+    /// lists nothing fails as its first skipped entry did, or as empty when it had none.
+    fn finish(self, factory_flags: u32) -> Finding {
+        let Entries { plugins, skipped } = self;
+        if plugins.is_empty() {
+            return match skipped.into_iter().next() {
+                Some(Note::Skipped { kind, message, .. }) => Finding::Failed {
+                    kind,
+                    message: Some(message),
+                },
+                _ => failure(
+                    FailureKind::Malformed(MalformedKind::Empty),
+                    "the file lists no plugin",
+                ),
+            };
+        }
+        let mut seen = BTreeSet::new();
+        if let Some(twice) = plugins.iter().find(|plugin| !seen.insert(&plugin.id)) {
+            return failure(
+                FailureKind::Malformed(MalformedKind::DuplicateId),
+                &format!("{} is listed twice", twice.id),
+            );
+        }
+        Finding::Described(Contents {
+            plugins,
+            factory_flags,
+            notes: skipped,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -328,5 +395,145 @@ mod tests {
         assert_eq!(non_blank(String::new()), None);
         assert_eq!(non_blank("  \t".to_owned()), None);
         assert_eq!(non_blank(" a ".to_owned()).as_deref(), Some(" a "));
+    }
+
+    fn plugin(id: &str) -> PluginRecord {
+        PluginRecord {
+            id: tutti_plugin_db::PluginId::Clap(
+                tutti_plugin_db::ClapId::new(id.to_owned()).unwrap(),
+            ),
+            name: id.to_owned(),
+            vendor: None,
+            version: None,
+            url: None,
+            description: None,
+            tags: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn entries_that_list_nothing_fail_the_file_as_empty() {
+        assert_eq!(
+            Entries::default().finish(0),
+            failure(
+                FailureKind::Malformed(MalformedKind::Empty),
+                "the file lists no plugin"
+            )
+        );
+    }
+
+    #[test]
+    fn an_id_listed_twice_fails_the_file() {
+        let entries = Entries {
+            plugins: vec![plugin("a"), plugin("b"), plugin("a")],
+            ..Entries::default()
+        };
+
+        let Finding::Failed { kind, message } = entries.finish(0) else {
+            panic!("a failure")
+        };
+
+        assert_eq!(kind, FailureKind::Malformed(MalformedKind::DuplicateId));
+        assert!(message.unwrap().contains("clap:a"));
+    }
+
+    #[test]
+    fn a_skipped_entry_is_a_note_and_the_others_are_listed_in_order() {
+        let mut entries = Entries::default();
+        entries.plugins.push(plugin("a"));
+        entries.skip(
+            1,
+            FailureKind::Malformed(MalformedKind::Descriptor),
+            "bad".to_owned(),
+        );
+        entries.plugins.push(plugin("c"));
+
+        let Finding::Described(contents) = entries.finish(7) else {
+            panic!("a listing")
+        };
+
+        assert_eq!(contents.plugins, [plugin("a"), plugin("c")]);
+        assert_eq!(contents.factory_flags, 7);
+        assert_eq!(
+            contents.notes,
+            [Note::Skipped {
+                index: 1,
+                kind: FailureKind::Malformed(MalformedKind::Descriptor),
+                message: "bad".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_file_whose_every_entry_was_skipped_fails_as_its_first_did() {
+        let mut entries = Entries::default();
+        entries.skip(
+            0,
+            FailureKind::Malformed(MalformedKind::Descriptor),
+            "first".to_owned(),
+        );
+        entries.skip(
+            1,
+            FailureKind::Crashed(tutti_plugin_db::Crash::Panic),
+            "second".to_owned(),
+        );
+
+        assert_eq!(
+            entries.finish(0),
+            failure(FailureKind::Malformed(MalformedKind::Descriptor), "first")
+        );
+    }
+
+    #[test]
+    fn a_reason_is_cut_like_any_message() {
+        let mut entries = Entries::default();
+        entries.skip(0, FailureKind::Refused, "a".repeat(5000));
+        let Some(Note::Skipped { message, .. }) = entries.skipped.first() else {
+            panic!("a note")
+        };
+        assert_eq!(message.len(), MESSAGE_LIMIT);
+        let Finding::Failed { message, .. } = failure(FailureKind::Refused, &"b".repeat(5000))
+        else {
+            panic!("a failure")
+        };
+        assert_eq!(message.unwrap().len(), MESSAGE_LIMIT);
+    }
+
+    #[test]
+    fn a_library_of_another_architecture_is_incompatible_and_not_an_io_failure() {
+        for words in [
+            "libx.so: cannot open shared object file: wrong ELF class: ELFCLASS32",
+            "dlopen(x, 0x0005): tried: 'x' (mach-o file, but is an incompatible architecture (have 'x86_64', need 'arm64e' or 'arm64'))",
+            "%1 is not a valid Win32 application.",
+        ] {
+            let error = loader(words);
+            assert_eq!(
+                Cause::of(&error).load_failure(),
+                FailureKind::Incompatible,
+                "{words}"
+            );
+        }
+        // A file that is not a library at all is not one for another architecture.
+        let error = loader("x: file too short");
+        assert_eq!(
+            Cause::of(&error).load_failure(),
+            FailureKind::Io(IoKind::Other)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_code_for_a_bad_executable_format_is_incompatible_whatever_the_language() {
+        let error = layer(
+            "the library could not be loaded",
+            Some(Box::new(io::Error::from_raw_os_error(ERROR_BAD_EXE_FORMAT))),
+        );
+        assert_eq!(Cause::of(&error).load_failure(), FailureKind::Incompatible);
+    }
+
+    #[test]
+    fn the_systems_policy_outranks_the_architecture() {
+        let error = loader("library load disallowed by system policy (incompatible architecture)");
+        assert_eq!(Cause::of(&error).load_failure(), FailureKind::SystemRefused);
     }
 }

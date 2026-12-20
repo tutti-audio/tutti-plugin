@@ -30,7 +30,10 @@ fn changed_and_identity(metadata: &Metadata) -> (Option<Timestamp>, Option<u64>)
     (changed, Some(metadata.ino()))
 }
 
-/// The creation time, which a replacement of the file by a rename renews; the file's identity is not in std.
+/// The creation time; the file's identity is not in stable std. A copy of a file made elsewhere, or a rename over
+/// it, has a new creation time. A write in place keeps it (the modification time and the size see that), and a
+/// file deleted and created again within seconds can inherit the old creation time from NTFS's file name tunnelling,
+/// which no stamp std offers sees.
 #[cfg(windows)]
 fn changed_and_identity(metadata: &Metadata) -> (Option<Timestamp>, Option<u64>) {
     (metadata.created().ok().map(Timestamp::from), None)

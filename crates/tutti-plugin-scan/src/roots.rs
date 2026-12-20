@@ -15,6 +15,9 @@ use crate::file::built;
 /// The default is an empty path, every compiled-in format, group 0, index 0 and a depth of 32:
 /// `Root { path, ..Root::default() }`.
 ///
+/// `index` is 0 for every root the app builds with the default: two such roots tie, and the files of both are ranked
+/// by their paths. An app that cares which of its roots wins numbers them.
+///
 /// A relative `path` is made absolute against the working directory when the search starts, so the paths of the
 /// files found do not depend on it afterwards.
 #[derive(Clone, Debug, PartialEq, Eq)]

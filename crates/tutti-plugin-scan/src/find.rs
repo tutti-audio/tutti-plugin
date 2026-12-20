@@ -27,7 +27,10 @@ use crate::file::{PluginFileError, built, io_kind, read};
 /// - **VST 3**: a `.vst3` folder that holds a module for this OS and architecture is a plugin file and is not
 ///   entered. One that holds none is skipped as having no module for this architecture and entered, since it may
 ///   be a vendor folder. On Windows a `.vst3` file is a plugin file too (the format's old single-file form).
-/// - A name's extension is compared exactly (`.clap`, not `.CLAP`).
+/// - A name's extension is compared exactly (`.clap`, not `.CLAP`; `.vst3`, not `.VST3`), as the VST 3 SDK's hosts
+///   do on Linux and macOS, even on a case-insensitive file system. A name that differs in case is an ordinary file
+///   or folder.
+/// - A root given twice (same path, formats, rank and depth) is searched once.
 /// - A path that is not text is skipped as such: it can never be a row.
 /// - A plugin reached by several routes (two roots, a link) is one file. It is found under the best-ranked route,
 ///   the smallest `(group, index)` of the roots, whose path is the file's `load_path` and whose extension decides its
@@ -67,6 +70,8 @@ struct Search {
     found: Found,
     /// The place in `found.files` of each canonical path.
     at: BTreeMap<PathBuf, usize>,
+    /// The roots searched, with their paths made absolute: a root given twice is searched once.
+    walked: Vec<Root>,
 }
 
 impl Search {
@@ -94,6 +99,14 @@ impl Search {
 
     fn root(&mut self, root: &Root) {
         let base = std::path::absolute(&root.path).unwrap_or_else(|_| root.path.clone());
+        let absolute = Root {
+            path: base.clone(),
+            ..root.clone()
+        };
+        if self.walked.contains(&absolute) {
+            return;
+        }
+        self.walked.push(absolute);
         if !self.found.searched.contains(&base) {
             self.found.searched.push(base.clone());
         }
@@ -129,7 +142,7 @@ enum Entry {
 impl Walk<'_> {
     fn dir(&mut self, search: &mut Search, dir: &Path, depth: usize) {
         let opened = fs::canonicalize(dir).and_then(|canonical| Ok((canonical, entries(dir)?)));
-        let (canonical, entries) = match opened {
+        let (canonical, (entries, unread)) = match opened {
             Ok(opened) => opened,
             Err(error) => {
                 let missing = depth == 0 && error.kind() == io::ErrorKind::NotFound;
@@ -144,6 +157,11 @@ impl Walk<'_> {
         };
         if !self.entered.insert(canonical) {
             return;
+        }
+        // An entry the OS failed to read has no name to skip by: the folder is recorded, and the entries read are
+        // searched.
+        if let Some(error) = unread {
+            search.skip(dir, SkippedKind::Unreadable(io_kind(error.kind())));
         }
         for entry in entries {
             self.entry(search, &entry, depth);
@@ -230,11 +248,20 @@ impl Walk<'_> {
     }
 }
 
-/// The entries of a folder in the order of their names' bytes.
-fn entries(dir: &Path) -> io::Result<Vec<DirEntry>> {
-    let mut entries = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
+/// The entries of a folder in the order of their names' bytes, and the first error of an entry that could not be read.
+fn entries(dir: &Path) -> io::Result<(Vec<DirEntry>, Option<io::Error>)> {
+    let mut entries = Vec::new();
+    let mut unread = None;
+    for entry in fs::read_dir(dir)? {
+        match entry {
+            Ok(entry) => entries.push(entry),
+            Err(error) => {
+                unread.get_or_insert(error);
+            }
+        }
+    }
     entries.sort_by_key(DirEntry::file_name);
-    Ok(entries)
+    Ok((entries, unread))
 }
 
 /// Whether an entry is a folder or a file, following a link to what it names.

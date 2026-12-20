@@ -7,7 +7,7 @@ use tutti_vst3::id::ClassId;
 use tutti_vst3::module::Module;
 use tutti_vst3::{Error, ErrorKind};
 
-use super::{Cause, Held, Loaded, failed, failure, listing, non_blank};
+use super::{Cause, Entries, Held, Loaded, failed, non_blank};
 use crate::Finding;
 
 /// Opens the module, reads the audio classes of its factory and keeps the module loaded.
@@ -30,27 +30,41 @@ fn read(module: &Module, main: MainThreadMarker) -> Finding {
         Ok(classes) => classes,
         Err(error) => return finding(&error),
     };
-    let mut plugins = Vec::new();
-    for class in classes {
+    let total = classes.len();
+    let mut entries = Entries::default();
+    let mut read = 0;
+    for (index, class) in classes.enumerate() {
+        read = index + 1;
         let class = match class {
             Ok(class) => class,
-            Err(error) => return finding(&error),
+            Err(error) => {
+                entries.skip_error(index, kind_of(error.kind(), Cause::of(&error)), &error);
+                continue;
+            }
         };
-        // Controllers and the other classes of a factory are not plugins.
+        // Controllers and the other classes of a factory are not plugins: they are not listed, whatever they hold.
         if class.category != Category::AudioEffect {
             continue;
         }
         match record(&class, &info) {
-            Some(plugin) => plugins.push(plugin),
-            None => {
-                return failure(
-                    FailureKind::Malformed(MalformedKind::Descriptor),
-                    &format!("the class id {} is not a class id", class.id),
-                );
-            }
+            Some(plugin) => entries.plugins.push(plugin),
+            None => entries.skip(
+                index,
+                FailureKind::Malformed(MalformedKind::Descriptor),
+                format!("the class id {} is not a class id", class.id),
+            ),
         }
     }
-    listing(plugins, info.flags.bits())
+    // The binding stops reading a factory's classes at the first one it cannot read: the classes after it were
+    // never read, and are recorded as left out.
+    for index in read..total {
+        entries.skip(
+            index,
+            FailureKind::Malformed(MalformedKind::Descriptor),
+            "an earlier class of the factory could not be read".to_owned(),
+        );
+    }
+    entries.finish(info.flags.bits())
 }
 
 /// What a class says of its plugin, copied; the factory's address stands for the plugin's. `None` for a class id
@@ -101,7 +115,11 @@ mod tests {
     use super::*;
 
     fn cause(io: IoKind, system_refused: bool) -> Cause {
-        Cause { io, system_refused }
+        Cause {
+            io,
+            system_refused,
+            wrong_architecture: false,
+        }
     }
 
     /// The bytes of the `TUID` of `INLINE_UID(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802)` where the bytes lie
@@ -138,6 +156,30 @@ mod tests {
         assert_eq!(in_memory, Some(printed));
         // The other OS's bytes are another class here: the order is the OS's, and the text is not.
         assert_ne!(class_uid(ClassId::from_bytes(there)), Some(printed));
+    }
+
+    #[test]
+    fn a_class_with_an_empty_name_is_listed_with_it_as_given() {
+        use tutti_vst3::factory::{FactoryFlags, Tier};
+
+        let class = ClassInfo::new(
+            inline_uid(0xE831_FF31, 0xF2D5_4301, 0x928E_BBEE, 0x2569_7802),
+            "",
+            Tier::Info,
+        )
+        .with_category(Category::AudioEffect)
+        .with_sub_categories("Fx|Reverb")
+        .with_vendor(" ")
+        .with_version("2");
+        let factory = FactoryInfo::new("Vendor", "", "mail", FactoryFlags::empty());
+
+        let record = record(&class, &factory).unwrap();
+
+        assert_eq!(record.name, "");
+        assert_eq!(record.vendor, None);
+        assert_eq!(record.version.as_deref(), Some("2"));
+        assert_eq!(record.url, None);
+        assert_eq!(record.tags, ["Fx", "Reverb"]);
     }
 
     #[test]

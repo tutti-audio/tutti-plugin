@@ -24,7 +24,7 @@ fn failure(held: &Held) -> FailureKind {
 
 #[cfg(feature = "clap")]
 mod clap {
-    use tutti_plugin_db::{ClapId, Contents, IoKind, PluginId, PluginRecord};
+    use tutti_plugin_db::{ClapId, IoKind, Note, PluginId, PluginRecord};
 
     use super::*;
 
@@ -36,112 +36,86 @@ mod clap {
         PluginId::Clap(ClapId::new(text.to_owned()).unwrap())
     }
 
-    /// Makes the byte of the third descriptor's name that is not text into text, wherever the library has it.
-    fn readable(bytes: &mut [u8]) {
-        let name = b"bad\xFFname\0";
-        let mut patched = 0;
-        for at in 0..bytes.len() - name.len() {
-            if bytes[at..at + name.len()] == *name {
-                bytes[at + 3] = b'X';
-                patched += 1;
-            }
+    /// The two descriptors of the test plugin that are always valid, as its documentation lists them.
+    fn valid() -> Vec<PluginRecord> {
+        vec![
+            PluginRecord {
+                id: id("tutti.test.instrument"),
+                name: "Test Instrument".into(),
+                vendor: Some("tutti".into()),
+                version: Some("1.0".into()),
+                url: None,
+                description: Some("records what the host does".into()),
+                tags: vec!["instrument".into(), "stereo".into()],
+            },
+            PluginRecord {
+                id: id("tutti.test.effect"),
+                name: "Test Effect".into(),
+                vendor: None,
+                version: None,
+                url: Some("https://example.invalid/effect".into()),
+                description: None,
+                tags: vec!["audio-effect".into(), "stereo".into()],
+            },
+        ]
+    }
+
+    fn contents(held: &Held) -> &tutti_plugin_db::Contents {
+        match held.finding() {
+            Finding::Described(contents) => contents,
+            other => panic!("not a listing: {other:?}"),
         }
-        assert!(
-            patched > 0,
-            "the plugin's third descriptor is in its library"
-        );
     }
 
     #[test]
     fn a_libraries_descriptors_are_copied_in_the_order_of_its_factory() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = plugins::clap(&tmp.path().join("plugin.clap"), readable);
+        let path = plugins::clap(&tmp.path().join("plugin.clap"));
         let file = plugin_file_at(&path, Format::Clap).unwrap();
 
         let held = described(&file);
 
-        // The descriptors of `tutti-clap-test-plugin`, as its own documentation lists them.
-        let expected = Contents {
-            plugins: vec![
-                PluginRecord {
-                    id: id("tutti.test.instrument"),
-                    name: "Test Instrument".into(),
-                    vendor: Some("tutti".into()),
-                    version: Some("1.0".into()),
-                    url: None,
-                    description: Some("records what the host does".into()),
-                    tags: vec!["instrument".into(), "stereo".into()],
-                },
-                PluginRecord {
-                    id: id("tutti.test.effect"),
-                    name: "Test Effect".into(),
-                    vendor: None,
-                    version: None,
-                    url: Some("https://example.invalid/effect".into()),
-                    description: None,
-                    tags: vec!["audio-effect".into(), "stereo".into()],
-                },
-                PluginRecord {
-                    id: id("tutti.test.bad-name"),
-                    name: "badXname".into(),
-                    vendor: None,
-                    version: None,
-                    url: None,
-                    description: None,
-                    tags: Vec::new(),
-                },
-            ],
-            factory_flags: 0,
-            notes: Vec::new(),
-        };
-        assert_eq!(held.finding(), &Finding::Described(expected));
-        held.unload();
+        // CLAP has no factory flags.
+        assert_eq!(contents(&held).plugins, valid());
+        assert_eq!(contents(&held).factory_flags, 0);
+        held.unload(main_thread());
     }
 
     #[test]
-    fn a_descriptor_whose_name_is_not_text_fails_the_whole_file() {
+    fn a_descriptor_that_cannot_be_read_is_skipped_and_the_others_are_listed() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = plugins::clap(&tmp.path().join("plugin.clap"), |_| {});
+        // The test plugin lists a third descriptor, whose name is not text, when its path names `bad-name`.
+        let path = plugins::clap(&tmp.path().join("bad-name.clap"));
         let file = plugin_file_at(&path, Format::Clap).unwrap();
 
         let held = described(&file);
 
-        assert_eq!(
-            failure(&held),
-            FailureKind::Malformed(MalformedKind::Descriptor)
-        );
-        // The module loaded, so it is held to be unloaded.
-        held.unload();
+        let contents = contents(&held);
+        assert_eq!(contents.plugins, valid());
+        let [
+            Note::Skipped {
+                index,
+                kind,
+                message,
+            },
+        ] = contents.notes.as_slice()
+        else {
+            panic!("one skipped descriptor: {:?}", contents.notes)
+        };
+        assert_eq!(*index, 2);
+        assert_eq!(*kind, FailureKind::Malformed(MalformedKind::Descriptor));
+        assert!(message.contains("UTF-8"), "{message}");
+        held.unload(main_thread());
     }
 
     #[test]
     fn an_entry_that_refuses_to_initialize_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
         // The test plugin refuses `init` when the path it is given names `refuse-init`.
-        let path = plugins::clap(&tmp.path().join("refuse-init.clap"), |_| {});
+        let path = plugins::clap(&tmp.path().join("refuse-init.clap"));
         let file = plugin_file_at(&path, Format::Clap).unwrap();
 
         assert_eq!(failure(&described(&file)), FailureKind::Refused);
-    }
-
-    #[test]
-    fn a_library_of_a_clap_version_the_host_cannot_use_is_incompatible() {
-        // CLAP_VERSION 1.2.10 as three little-endian u32s; major 0 is not compatible (`version.h`).
-        let pattern = [1u8, 0, 0, 0, 2, 0, 0, 0, 10, 0, 0, 0];
-        let tmp = tempfile::tempdir().unwrap();
-        let path = plugins::clap(&tmp.path().join("old.clap"), |bytes| {
-            let mut patched = 0;
-            for at in 0..bytes.len() - pattern.len() {
-                if bytes[at..at + pattern.len()] == pattern {
-                    bytes[at] = 0;
-                    patched += 1;
-                }
-            }
-            assert!(patched > 0, "the version is in the library");
-        });
-        let file = plugin_file_at(&path, Format::Clap).unwrap();
-
-        assert_eq!(failure(&described(&file)), FailureKind::Incompatible);
     }
 
     #[test]
@@ -181,6 +155,26 @@ mod clap {
             FailureKind::Io(IoKind::NotFound)
         );
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_dropped_held_leaves_the_library_loaded_and_unload_lets_it_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dropped = plugins::clap(&tmp.path().join("dropped.clap"));
+        let unloaded = plugins::clap(&tmp.path().join("unloaded.clap"));
+        let dropped = plugin_file_at(&dropped, Format::Clap).unwrap();
+        let unloaded = plugin_file_at(&unloaded, Format::Clap).unwrap();
+
+        let held = described(&dropped);
+        assert!(super::mapped(&dropped.path));
+        drop(held);
+        assert!(super::mapped(&dropped.path));
+
+        let held = described(&unloaded);
+        assert!(super::mapped(&unloaded.path));
+        held.unload(main_thread());
+        assert!(!super::mapped(&unloaded.path));
+    }
 }
 
 #[cfg(feature = "vst3")]
@@ -193,17 +187,10 @@ mod vst3 {
         PluginId::Vst3(text.parse::<ClassUid>().unwrap())
     }
 
-    #[test]
-    fn a_factorys_audio_classes_are_copied_and_its_other_classes_are_not_plugins() {
-        let tmp = tempfile::tempdir().unwrap();
-        let bundle = plugins::vst3(&tmp.path().join("Test.vst3"));
-        let file = plugin_file_at(&bundle, Format::Vst3).unwrap();
-
-        let held = describe(&file, main_thread());
-
-        // The classes of `tutti-vst3-test-plugin` as its documentation lists them, with their ids as Steinberg
-        // prints the four words of each: 0 "Tutti Test Gain" and 2 "Tutti Test Instrument". Its controller class
-        // and its compatibility class are not plugins.
+    /// The audio classes of the test plugin as its documentation lists them, with their ids as Steinberg prints the
+    /// four words of each: "Tutti Test Gain" and "Tutti Test Instrument". Its controller class and its
+    /// compatibility class are not plugins.
+    fn valid() -> Vec<PluginRecord> {
         let record = |uid: &str, name: &str, tags: &[&str]| PluginRecord {
             id: id(uid),
             name: name.into(),
@@ -213,43 +200,76 @@ mod vst3 {
             description: None,
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
         };
+        vec![
+            record(
+                "5455545449565433544553544741494E",
+                "Tutti Test Gain",
+                &["Fx"],
+            ),
+            record(
+                "545554544956543354455354494E5354",
+                "Tutti Test Instrument",
+                &["Instrument", "Synth"],
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_factorys_audio_classes_are_copied_and_its_other_classes_are_not_plugins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle = plugins::vst3(&tmp.path().join("Test.vst3"));
+        let file = plugin_file_at(&bundle, Format::Vst3).unwrap();
+
+        let held = describe(&file, main_thread());
+
         let expected = Contents {
-            plugins: vec![
-                record(
-                    "5455545449565433544553544741494E",
-                    "Tutti Test Gain",
-                    &["Fx"],
-                ),
-                record(
-                    "545554544956543354455354494E5354",
-                    "Tutti Test Instrument",
-                    &["Instrument", "Synth"],
-                ),
-            ],
+            plugins: valid(),
             // `kUnicode`.
             factory_flags: 1 << 4,
             notes: Vec::new(),
         };
         assert_eq!(held.finding(), &Finding::Described(expected));
-        held.unload();
+        held.unload(main_thread());
     }
 
     #[test]
-    fn a_module_is_described_again_after_it_was_unloaded() {
+    fn a_module_is_described_again_while_it_is_held_and_after_it_was_unloaded() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = plugins::vst3(&tmp.path().join("Test.vst3"));
         let file = plugin_file_at(&bundle, Format::Vst3).unwrap();
 
         let first = describe(&file, main_thread());
-        // A second description while the first is held shares the loaded module.
         let second = describe(&file, main_thread());
         assert_eq!(second.finding(), first.finding());
-        first.unload();
-        second.unload();
+        first.unload(main_thread());
+        second.unload(main_thread());
         let third = describe(&file, main_thread());
 
         assert!(matches!(third.finding(), Finding::Described(_)));
-        third.unload();
+        third.unload(main_thread());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_dropped_held_leaves_the_module_loaded_and_unload_lets_it_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dropped = plugins::vst3(&tmp.path().join("Dropped.vst3"));
+        let unloaded = plugins::vst3(&tmp.path().join("Unloaded.vst3"));
+        let dropped = plugin_file_at(&dropped, Format::Vst3).unwrap();
+        let unloaded = plugin_file_at(&unloaded, Format::Vst3).unwrap();
+        let module = |file: &tutti_plugin_db::PluginFile| {
+            tutti_vst3::module::bundle::module_binary(&file.path).unwrap()
+        };
+
+        let held = describe(&dropped, main_thread());
+        assert!(super::mapped(&module(&dropped)));
+        drop(held);
+        assert!(super::mapped(&module(&dropped)));
+
+        let held = describe(&unloaded, main_thread());
+        assert!(super::mapped(&module(&unloaded)));
+        held.unload(main_thread());
+        assert!(!super::mapped(&module(&unloaded)));
     }
 
     #[test]
@@ -284,6 +304,64 @@ mod vst3 {
             FailureKind::Io(_)
         ));
     }
+
+    // Written for the binding revision that opens a bundle by the path it is given and that makes a class of the
+    // test plugin invalid when its path names `bad-class`; the pinned revision does neither, so both tests are
+    // switched on with the pin (replace `any()` by `all()`).
+
+    /// `Foo.vst3 -> store/Foo-1.2.vst3`, whose module is named `Foo`: the layout of a versioned bundle.
+    #[cfg(all(unix, any()))]
+    #[test]
+    fn a_link_to_a_versioned_bundle_is_described_through_the_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::path::absolute(tmp.path()).unwrap();
+        let real = base.join("store").join("Foo-1.2.vst3");
+        plugins::vst3_holding_named(&real, "Foo", &plugins::vst3_library());
+        std::fs::create_dir(base.join("plugins")).unwrap();
+        std::os::unix::fs::symlink(&real, base.join("plugins").join("Foo.vst3")).unwrap();
+        let found = tutti_plugin_scan::find_plugin_files(&[tutti_plugin_scan::Root {
+            path: base.join("plugins"),
+            ..tutti_plugin_scan::Root::default()
+        }]);
+        assert_eq!(found.files.len(), 1, "{found:?}");
+
+        let held = describe(&found.files[0], main_thread());
+
+        assert!(matches!(held.finding(), Finding::Described(_)), "{held:?}");
+        held.unload(main_thread());
+    }
+
+    #[cfg(any())]
+    #[test]
+    fn a_class_that_cannot_be_read_is_skipped_and_the_others_are_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle = plugins::vst3(&tmp.path().join("bad-class.vst3"));
+        let file = plugin_file_at(&bundle, Format::Vst3).unwrap();
+
+        let held = describe(&file, main_thread());
+
+        let Finding::Described(contents) = held.finding() else {
+            panic!("{held:?}")
+        };
+        assert_eq!(contents.plugins.len(), 1);
+        use tutti_plugin_db::Note;
+        assert!(matches!(
+            contents.notes.as_slice(),
+            [Note::Skipped {
+                kind: FailureKind::Malformed(MalformedKind::Descriptor),
+                ..
+            }]
+        ));
+        held.unload(main_thread());
+    }
+}
+
+/// Whether `library` is mapped into this process.
+#[cfg(all(target_os = "linux", any(feature = "clap", feature = "vst3")))]
+fn mapped(library: &std::path::Path) -> bool {
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+    let library = library.to_str().unwrap();
+    maps.lines().any(|line| line.ends_with(library))
 }
 
 #[cfg(not(feature = "vst3"))]

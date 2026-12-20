@@ -104,6 +104,54 @@ fn a_root_named_twice_is_searched_once_and_its_files_found_once() {
 }
 
 #[test]
+fn a_missing_root_named_twice_is_skipped_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gone = absolute(&tmp.path().join("unmounted"));
+
+    let found = find_plugin_files(&[root(&gone), root(&gone)]);
+
+    assert_eq!(found.searched, std::slice::from_ref(&gone));
+    assert_eq!(found.skipped.len(), 1, "{:?}", found.skipped);
+}
+
+#[test]
+fn a_root_named_twice_at_other_ranks_is_searched_for_each_rank() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = absolute(tmp.path());
+    make_plugin(&base.join(format!("x.{EXT}")));
+    let ranked = |group| Root {
+        group,
+        ..root(tmp.path())
+    };
+
+    let found = find_plugin_files(&[ranked(2), ranked(1)]);
+
+    // The same file by two routes is one file, under the better rank.
+    assert_eq!(found.files.len(), 1);
+    assert_eq!(found.files[0].found.group, 1);
+}
+
+#[test]
+fn an_extension_in_another_case_is_not_a_plugin_and_is_not_skipped_either() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = absolute(tmp.path());
+    // The VST 3 SDK's hosts compare the extension exactly on Linux and macOS, even on a case-insensitive file
+    // system; this search does the same everywhere.
+    make_plugin(&base.join(format!("Loud.{EXT}")));
+    let upper = base.join(format!("Quiet.{}", EXT.to_uppercase()));
+    if EXT == "clap" {
+        write(&upper, b"module");
+    } else {
+        crate::tree::make_vst3(&upper);
+    }
+
+    let found = find_plugin_files(&[root(tmp.path())]);
+
+    assert_eq!(found_at(&found, &base), [rel(&[&format!("Loud.{EXT}")])]);
+    assert!(found.skipped.is_empty(), "{:?}", found.skipped);
+}
+
+#[test]
 fn the_depth_limit_stops_at_the_named_folder_and_says_so() {
     let tmp = tempfile::tempdir().unwrap();
     let base = absolute(tmp.path());
@@ -291,7 +339,7 @@ mod vst3 {
 
     #[cfg(unix)]
     #[test]
-    fn a_link_to_a_versioned_bundle_is_loaded_through_the_link() {
+    fn a_link_to_a_versioned_bundle_is_found_through_the_link() {
         use crate::tree::make_vst3_named;
 
         let tmp = tempfile::tempdir().unwrap();

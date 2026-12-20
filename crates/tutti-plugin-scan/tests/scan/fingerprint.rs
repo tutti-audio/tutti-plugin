@@ -269,6 +269,33 @@ fn a_file_is_ranked_first_under_its_own_folder() {
     assert_eq!(file.format, format());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_relative_path_is_made_absolute_with_its_folder_as_the_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join(format!("x.{EXT}"));
+    make_plugin(&path);
+    // The same file named from the working directory: up to the file system's root, then down.
+    let up = std::env::current_dir().unwrap().components().count() - 1;
+    let mut relative = std::path::PathBuf::new();
+    for _ in 0..up {
+        relative.push("..");
+    }
+    relative.push(path.strip_prefix("/").unwrap());
+    assert!(relative.is_relative());
+
+    let file = plugin_file_at(&relative, format()).unwrap();
+
+    assert!(file.load_path.is_absolute(), "{:?}", file.load_path);
+    assert!(file.found.root.is_absolute(), "{:?}", file.found.root);
+    assert_eq!(file.path, std::fs::canonicalize(&path).unwrap());
+    assert_eq!(std::fs::canonicalize(&file.load_path).unwrap(), file.path);
+    assert_eq!(
+        std::fs::canonicalize(&file.found.root).unwrap(),
+        std::fs::canonicalize(tmp.path()).unwrap()
+    );
+}
+
 #[cfg(not(feature = "vst3"))]
 #[test]
 fn a_format_without_a_binding_is_unsupported() {

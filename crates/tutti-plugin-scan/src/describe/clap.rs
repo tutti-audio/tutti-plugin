@@ -5,7 +5,7 @@ use tutti_plugin_db::{
     ClapId, Crash, FailureKind, MalformedKind, PluginFile, PluginId, PluginRecord,
 };
 
-use super::{Cause, Held, Loaded, failed, failure, listing, non_blank};
+use super::{Cause, Entries, Held, Loaded, failed, failure, non_blank};
 use crate::Finding;
 
 /// Opens the library, reads every descriptor of its plugin factory and keeps the library loaded.
@@ -25,25 +25,28 @@ fn read(entry: &Entry) -> Finding {
             "the library has no plugin factory",
         );
     };
-    let mut plugins = Vec::new();
-    for descriptor in factory.descriptors() {
-        let descriptor = match descriptor {
-            Ok(descriptor) => descriptor,
-            Err(error) => return finding(&error),
-        };
-        let id = descriptor.id.clone();
-        match record(descriptor) {
-            Some(plugin) => plugins.push(plugin),
-            None => {
-                return failure(
-                    FailureKind::Malformed(MalformedKind::Descriptor),
-                    &format!("the id {id:?} holds a NUL"),
-                );
+    let mut entries = Entries::default();
+    // The binding's walk continues after an error item, so a descriptor that fails is skipped and the rest are read.
+    for (index, descriptor) in factory.descriptors().enumerate() {
+        match descriptor {
+            Ok(descriptor) => {
+                let id = descriptor.id.clone();
+                match record(descriptor) {
+                    Some(plugin) => entries.plugins.push(plugin),
+                    None => entries.skip(
+                        index,
+                        FailureKind::Malformed(MalformedKind::Descriptor),
+                        format!("the id {id:?} is blank or holds a NUL"),
+                    ),
+                }
+            }
+            Err(error) => {
+                entries.skip_error(index, kind_of(error.kind(), Cause::of(&error)), &error);
             }
         }
     }
     // CLAP has no factory flags.
-    listing(plugins, 0)
+    entries.finish(0)
 }
 
 /// What a descriptor says of its plugin, copied; `None` for an id the db refuses.
@@ -85,7 +88,11 @@ mod tests {
     use super::*;
 
     fn cause(io: IoKind, system_refused: bool) -> Cause {
-        Cause { io, system_refused }
+        Cause {
+            io,
+            system_refused,
+            wrong_architecture: false,
+        }
     }
 
     #[test]

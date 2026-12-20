@@ -93,8 +93,10 @@ pub(crate) fn io_kind(kind: io::ErrorKind) -> IoKind {
 
 /// The plugin file at `path`, read without a search: for an app that already has the plugin's saved path.
 ///
-/// The file ranks first (`group` 0, `index` 0) under its own folder, and `path` is the path a loader opens. The
-/// extension is not checked: the caller names the format.
+/// The file ranks first (`group` 0, `index` 0) under its own folder. A relative `path` is made absolute against the
+/// working directory, as a search makes its roots, and the result's `load_path` is that absolute path: the path a
+/// loader opens, from whatever directory the loader runs in. The extension is not checked: the caller names the
+/// format.
 ///
 /// This reads the file system and blocks as long as the OS takes: a dead network mount blocks it, and the
 /// caller runs it on a thread of its own.
@@ -107,10 +109,10 @@ pub fn plugin_file_at(
     path: impl AsRef<Path>,
     format: Format,
 ) -> Result<PluginFile, PluginFileError> {
-    let path = path.as_ref();
+    let path = std::path::absolute(path.as_ref())?;
     let root = path.parent().map(Path::to_path_buf).unwrap_or_default();
     read(
-        path,
+        &path,
         format,
         FoundAt {
             group: 0,
