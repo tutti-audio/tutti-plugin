@@ -77,7 +77,14 @@ impl IComponentTrait for Component {
         else {
             return kInvalidArgument;
         };
+        let script = self.core.script();
+        if bus::is_aux_audio(found) && script.bad_aux {
+            return kResultFalse;
+        }
         found.describe(info);
+        if bus::is_aux_audio(found) && script.odd_aux {
+            info.channelCount = bus::ODD_CHANNELS;
+        }
         kResultOk
     }
 
@@ -169,7 +176,11 @@ impl IAudioProcessorTrait for Component {
         else {
             return kInvalidArgument;
         };
-        *arr = found.arrangement;
+        *arr = if bus::is_aux_audio(found) && self.core.script().odd_aux {
+            bus::ODD_ARRANGEMENT
+        } else {
+            found.arrangement
+        };
         kResultOk
     }
 

@@ -10,10 +10,14 @@ use clap_sys::ext::audio_ports_activation::clap_plugin_audio_ports_activation;
 use clap_sys::ext::note_ports::{
     CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI, clap_note_port_info, clap_plugin_note_ports,
 };
+use clap_sys::id::CLAP_INVALID_ID;
 use clap_sys::plugin::clap_plugin;
 
 use super::fill;
 use super::plugin::Instance;
+
+/// The port type of an aux input whose layout no named map holds.
+const ODD_TYPE: &std::ffi::CStr = c"tutti.odd";
 
 static AUDIO: clap_plugin_audio_ports = clap_plugin_audio_ports {
     count: Some(audio_count),
@@ -45,7 +49,7 @@ unsafe extern "C" fn audio_count(_plugin: *const clap_plugin, is_input: bool) ->
 }
 
 unsafe extern "C" fn audio_get(
-    _plugin: *const clap_plugin,
+    plugin: *const clap_plugin,
     index: u32,
     is_input: bool,
     info: *mut clap_audio_port_info,
@@ -70,6 +74,20 @@ unsafe extern "C" fn audio_get(
     }
     .as_ptr();
     info.in_place_pair = u32::MAX;
+    if !main {
+        // SAFETY: the host calls with the pointer `create_plugin` returned.
+        let script = unsafe { Instance::of(plugin) }.core.script();
+        if script.odd_aux {
+            info.channel_count = 3;
+            info.port_type = ODD_TYPE.as_ptr();
+        }
+        if script.untyped_aux {
+            info.port_type = std::ptr::null();
+        }
+        if script.bad_aux {
+            info.id = CLAP_INVALID_ID;
+        }
+    }
     true
 }
 

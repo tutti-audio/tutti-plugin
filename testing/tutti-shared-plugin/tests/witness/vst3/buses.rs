@@ -10,6 +10,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
 use tutti_vst3_sys::Steinberg::{kInvalidArgument, kResultFalse, kResultOk};
 
 use super::host::{Pair, wide};
+use super::state::blob;
 
 const IN: i32 = kInput as i32;
 const OUT: i32 = kOutput as i32;
@@ -130,4 +131,28 @@ fn switching_a_bus_records_an_audio_port_and_refuses_a_missing_bus() {
         .collect();
     // The output port's id carries 65536; the event bus is not an audio port.
     assert_eq!(seen, [(1, 1.0), (65536, 0.0)]);
+}
+
+#[test]
+fn the_script_makes_the_aux_input_odd_or_unreadable_and_no_other_bus() {
+    let pair = Pair::new();
+    // Bit 8: three channels, and the speakers Lcs, Rcs and Bfl (bits 26, 27 and 28).
+    let odd = blob(0x100, [0.5; 6]);
+    assert_eq!(pair.set_component_state(&odd), kResultOk);
+    assert_eq!(
+        info(&pair, AUDIO, IN, 1),
+        Some(("Aux in".into(), 3, kAux as u32, 0))
+    );
+    let mut arr: SpeakerArrangement = 0;
+    // SAFETY: the processor is live and `arr` is writable.
+    unsafe {
+        assert_eq!(pair.processor.getBusArrangement(IN, 1, &mut arr), kResultOk);
+        assert_eq!(arr, 0b111 << 26);
+        assert_eq!(pair.processor.getBusArrangement(IN, 0, &mut arr), kResultOk);
+        assert_eq!(arr, kStereo);
+    }
+    // Bit 9: the aux input's bus info is refused; the main input is not.
+    assert_eq!(pair.set_component_state(&blob(0x200, [0.5; 6])), kResultOk);
+    assert_eq!(info(&pair, AUDIO, IN, 1), None);
+    assert!(info(&pair, AUDIO, IN, 0).is_some());
 }

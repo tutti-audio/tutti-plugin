@@ -5,7 +5,7 @@ use tutti_vst3_sys::Steinberg::{kResultFalse, kResultOk};
 use super::host::Pair;
 
 /// A state with this script word and these normalized values, no records.
-fn blob(word: u32, values: [f64; 6]) -> Vec<u8> {
+pub(crate) fn blob(word: u32, values: [f64; 6]) -> Vec<u8> {
     transcript::encode(&Saved {
         word,
         values,

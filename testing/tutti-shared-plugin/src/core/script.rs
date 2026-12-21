@@ -1,9 +1,10 @@
 //! The script word: the configuration a state carries.
 //!
 //! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent), bits
-//! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap), bit 6 refuses `activate`; every other bit is
-//! reserved and a word that sets one is refused, so a test that scripts the plugin with a word this version does not
-//! know fails instead of running unconfigured.
+//! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap), bit 6 refuses `activate`, and bits `8..=10` change
+//! what the plugin declares of itself (see [`Script`]); every other bit is reserved and a word that sets one is
+//! refused, so a test that scripts the plugin with a word this version does not know fails instead of running
+//! unconfigured.
 
 /// What a block renders (no format renders yet; the word already carries the choice).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +49,13 @@ pub(crate) struct Script {
     pub(crate) tail: Tail,
     /// `activate` answers false.
     pub(crate) refuse_activate: bool,
+    /// Bit 8: the aux input declares 3 channels in a layout no named map holds: CLAP a port type of its own, VST 3 the
+    /// speakers Lcs, Rcs and Bfl.
+    pub(crate) odd_aux: bool,
+    /// Bit 9: the aux input cannot be read: CLAP gives it `CLAP_INVALID_ID`, VST 3 refuses its bus info.
+    pub(crate) bad_aux: bool,
+    /// Bit 10 (CLAP only; VST 3 has no port type): the aux input declares no port type.
+    pub(crate) untyped_aux: bool,
 }
 
 impl Default for Script {
@@ -56,6 +64,9 @@ impl Default for Script {
             mode: Mode::Tag,
             tail: Tail::Default,
             refuse_activate: false,
+            odd_aux: false,
+            bad_aux: false,
+            untyped_aux: false,
         }
     }
 }
@@ -77,10 +88,14 @@ impl Script {
             2 => Tail::PastCap,
             _ => return None,
         };
-        (word >> 7 == 0).then_some(Script {
+        let bit = |n: u32| word & (1 << n) != 0;
+        (word >> 11 == 0 && !bit(7)).then_some(Script {
             mode,
             tail,
-            refuse_activate: word & 0x40 != 0,
+            refuse_activate: bit(6),
+            odd_aux: bit(8),
+            bad_aux: bit(9),
+            untyped_aux: bit(10),
         })
     }
 
@@ -88,7 +103,15 @@ impl Script {
     pub(crate) fn word(self) -> u32 {
         let mode = self.mode as u32;
         let tail = self.tail as u32;
-        mode | tail << 4 | u32::from(self.refuse_activate) << 6
+        let flags = [
+            (6, self.refuse_activate),
+            (8, self.odd_aux),
+            (9, self.bad_aux),
+            (10, self.untyped_aux),
+        ]
+        .into_iter()
+        .fold(0, |word, (bit, on)| word | u32::from(on) << bit);
+        mode | tail << 4 | flags
     }
 
     /// The latency the plugin reports.

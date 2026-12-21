@@ -8,6 +8,7 @@ use clap_sys::ext::audio_ports_activation::{
 use clap_sys::ext::note_ports::{CLAP_EXT_NOTE_PORTS, clap_note_port_info, clap_plugin_note_ports};
 
 use crate::host::{Plugin, text};
+use crate::state::blob;
 use std::ffi::CStr;
 
 fn audio(plugin: &Plugin, is_input: bool, index: u32) -> Option<(u32, u32, String)> {
@@ -125,4 +126,35 @@ fn switching_a_port_is_recorded_and_a_missing_port_is_refused() {
         .collect();
     // The output port's id carries 65536.
     assert_eq!(seen, [(1, 1.0), (65536, 0.0)]);
+}
+
+/// The aux input after the script word `word`: its id, channel count and port type (`None` for no type).
+fn aux_after(word: u32) -> (u32, u32, Option<String>) {
+    let plugin = Plugin::new();
+    assert!(plugin.restore(&blob(word, [0.5; 6])));
+    let ports: &clap_plugin_audio_ports = plugin.ext(CLAP_EXT_AUDIO_PORTS).expect("audio ports");
+    // SAFETY: a zeroed info is valid to fill; the instance is live.
+    let mut info: clap_audio_port_info = unsafe { std::mem::zeroed() };
+    // SAFETY: the instance is live and `info` is writable.
+    assert!(unsafe { ports.get.expect("get")(plugin.raw(), 1, true, &mut info) });
+    let kind = (!info.port_type.is_null()).then(|| {
+        // SAFETY: a non-null port type is NUL-terminated and static.
+        unsafe { CStr::from_ptr(info.port_type) }
+            .to_str()
+            .unwrap()
+            .to_owned()
+    });
+    (info.id, info.channel_count, kind)
+}
+
+#[test]
+fn the_script_changes_only_the_aux_input_the_bit_names() {
+    let mono = Some("mono".to_owned());
+    assert_eq!(aux_after(0), (1, 1, mono.clone()));
+    // Bit 8: three channels of a port type no named map holds.
+    assert_eq!(aux_after(0x100), (1, 3, Some("tutti.odd".to_owned())));
+    // Bit 9: the invalid id, `CLAP_INVALID_ID`.
+    assert_eq!(aux_after(0x200), (u32::MAX, 1, mono));
+    // Bit 10: no port type.
+    assert_eq!(aux_after(0x400), (1, 1, None));
 }

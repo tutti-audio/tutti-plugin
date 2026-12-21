@@ -51,6 +51,17 @@ const fn events(name: &'static str, input: bool) -> Bus {
     }
 }
 
+/// What the aux input declares when the script makes its layout odd: Lcs, Rcs and Bfl (bits 26, 27 and 28), three
+/// speakers no named map holds.
+pub(super) const ODD_ARRANGEMENT: SpeakerArrangement = 1 << 26 | 1 << 27 | 1 << 28;
+/// The channels of [`ODD_ARRANGEMENT`].
+pub(super) const ODD_CHANNELS: i32 = 3;
+
+/// Whether `bus` is the aux audio input, the one bus the script changes.
+pub(super) fn is_aux_audio(bus: &Bus) -> bool {
+    bus.media == kAudio as i32 && !bus.main
+}
+
 const BUSES: [Bus; 5] = [
     audio("Main in", true, true, kStereo),
     audio("Aux in", true, false, kMono),

@@ -232,7 +232,7 @@ mod tests {
         assert_eq!((past.latency(), past.tail_frames()), (0, 61 * 48_000));
         assert_eq!(Script::default().tail_frames(), 8191);
         assert!(Script::from_word(0x40).unwrap().refuse_activate);
-        for word in [0x00, 0x11, 0x24, 0x44] {
+        for word in [0x00, 0x11, 0x24, 0x44, 0x100, 0x200, 0x400, 0x740] {
             assert_eq!(Script::from_word(word).unwrap().word(), word);
         }
     }
