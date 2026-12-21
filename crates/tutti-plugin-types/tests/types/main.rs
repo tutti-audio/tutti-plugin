@@ -2,5 +2,6 @@
 
 mod error;
 mod instance;
+mod param;
 #[cfg(feature = "serde")]
 mod serde;

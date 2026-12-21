@@ -57,3 +57,62 @@ fn instance_id_is_its_number() {
         InstanceId(9)
     );
 }
+
+mod param {
+    use tutti_plugin_types::{ParamFlags, ParamId, ParamInfo, ParamRange};
+
+    fn sample() -> ParamInfo {
+        ParamInfo::new(
+            ParamId::new(9),
+            "Mode".to_owned(),
+            vec!["Osc".to_owned()],
+            ParamRange::new(0.0..=3.0)
+                .unwrap()
+                .with_steps(3.try_into().unwrap())
+                .unwrap(),
+            2.0,
+            ParamFlags::AUTOMATABLE | ParamFlags::ENUM,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_param_info_round_trips() {
+        let p = sample();
+        let json = serde_json::to_string(&p).unwrap();
+        assert_eq!(serde_json::from_str::<ParamInfo>(&json).unwrap(), p);
+    }
+
+    #[test]
+    fn the_wire_form_is_pinned() {
+        let json = serde_json::to_value(sample()).unwrap();
+        assert_eq!(json["id"], 9);
+        assert_eq!(json["default"], 2.0);
+        assert_eq!(json["flags"], "AUTOMATABLE | ENUM");
+        assert_eq!(json["range"]["steps"], 3);
+    }
+
+    #[test]
+    fn a_default_outside_the_range_is_refused_on_read() {
+        let mut json = serde_json::to_value(sample()).unwrap();
+        json["default"] = serde_json::json!(3.5);
+        let e = serde_json::from_value::<ParamInfo>(json).unwrap_err();
+        assert!(e.to_string().contains("not in the range 0..=3"), "{e}");
+    }
+
+    #[test]
+    fn an_inverted_range_is_refused_on_read() {
+        let mut json = serde_json::to_value(sample()).unwrap();
+        json["range"] = serde_json::json!({ "start": 3.0, "end": 0.0, "steps": null });
+        assert!(serde_json::from_value::<ParamInfo>(json).is_err());
+    }
+
+    #[test]
+    fn an_unknown_flag_name_is_refused_on_read() {
+        assert!(serde_json::from_str::<ParamFlags>("\"AUTOMATABLE | LOUD\"").is_err());
+        assert_eq!(
+            serde_json::from_str::<ParamFlags>("\"HIDDEN | BYPASS\"").unwrap(),
+            ParamFlags::HIDDEN | ParamFlags::BYPASS
+        );
+    }
+}

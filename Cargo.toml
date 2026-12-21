@@ -35,6 +35,10 @@ undocumented_unsafe_blocks = "deny"
 [workspace.dependencies]
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 serde_json = "1"
+bitflags = { version = "2", default-features = false }
+
+# The parameter crate, at the revision the format bindings pin.
+tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "eaf168301d0daae6a47d6471255fafef58927a56", version = "0.1.0" }
 
 # The format bindings and their test plugins, pinned by revision of their repository until they are on crates.io.
 tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "638dba68c89532123b0e8daa24c3d4fdfcab5ef7", version = "0.1.0" }

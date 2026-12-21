@@ -6,11 +6,18 @@
 //!
 //! - [`Error`] and [`ErrorKind`]: what a plugin call refused, and why.
 //! - [`InstanceId`]: names one loaded plugin instance.
+//! - [`ParamInfo`] and [`ParamFlags`]: what a plugin says of one parameter. Its id and range are
+//!   [`tutti_param::ParamId`] and [`tutti_param::ParamRange`], which the public API exposes and this crate re-exports.
 
 #![forbid(unsafe_code)]
 
 mod error;
+mod flags;
 mod instance;
+mod param;
 
 pub use error::{Error, ErrorKind};
+pub use flags::ParamFlags;
 pub use instance::InstanceId;
+pub use param::{ParamInfo, ParamInfoError};
+pub use tutti_param::{OutOfRange, ParamId, ParamRange, RangeError};

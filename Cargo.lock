@@ -31,6 +31,9 @@ name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "bumpalo"
@@ -678,6 +681,7 @@ source = "git+https://github.com/tutti-audio/tutti-units?rev=eaf168301d0daae6a47
 dependencies = [
  "atomic_float",
  "libm",
+ "serde",
  "thiserror",
  "tutti-units",
  "tutti-units-derive",
@@ -729,8 +733,10 @@ dependencies = [
 name = "tutti-plugin-types"
 version = "0.1.0"
 dependencies = [
+ "bitflags",
  "serde",
  "serde_json",
+ "tutti-param",
 ]
 
 [[package]]
