@@ -4,6 +4,7 @@ members = [
     "crates/tutti-plugin-db",
     "crates/tutti-plugin-scan",
     "crates/tutti-plugin-probe",
+    "crates/tutti-plugin-types",
     "testing/tutti-fault-plugin",
 ]
 

@@ -726,6 +726,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-plugin-types"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "tutti-rt-lock"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-rt?rev=870049428acf06553fdebe460280c9522e4b7699#870049428acf06553fdebe460280c9522e4b7699"

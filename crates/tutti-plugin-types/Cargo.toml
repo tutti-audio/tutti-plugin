@@ -1,0 +1,28 @@
+[package]
+name = "tutti-plugin-types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The values a plugin host and its out-of-process twin exchange: errors and instance ids"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "plugin", "clap", "vst3"]
+categories = ["multimedia::audio", "data-structures"]
+readme = "README.md"
+documentation = "https://docs.rs/tutti-plugin-types"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true
+
+[features]
+# `Serialize` and `Deserialize` for every value. The app picks the format and the medium.
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true

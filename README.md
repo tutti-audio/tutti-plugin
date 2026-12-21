@@ -8,6 +8,7 @@ Built on the format bindings in [tutti-plugin-formats](https://github.com/tutti-
 | Crate | What it is |
 |---|---|
 | [`tutti-plugin-db`](crates/tutti-plugin-db) | The plugin database: plain records of plugin files, what each holds, and what failed. Pure data, `serde` behind a feature. |
+| [`tutti-plugin-types`](crates/tutti-plugin-types) | The values a plugin host and its out-of-process twin exchange: `Error`, `ErrorKind`, `InstanceId`. `serde` behind a feature. |
 | [`tutti-plugin-scan`](crates/tutti-plugin-scan) | Finding plugin files, deciding what to scan, judging a scan's result, and the crash sentinel. |
 | [`tutti-plugin-probe`](crates/tutti-plugin-probe) | Describing plugins out of process, with time limits, so a crashing plugin cannot take the host down. |
 
