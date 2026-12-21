@@ -805,6 +805,9 @@ source = "git+https://github.com/tutti-audio/tutti-rt?rev=870049428acf06553fdebe
 [[package]]
 name = "tutti-shared-plugin"
 version = "0.1.0"
+dependencies = [
+ "clap-sys",
+]
 
 [[package]]
 name = "tutti-ump"
