@@ -24,8 +24,7 @@ use std::fmt;
 ///     match kind {
 ///         ErrorKind::Refused | ErrorKind::Malformed | ErrorKind::Incompatible | ErrorKind::NotFound
 ///         | ErrorKind::Unsupported | ErrorKind::InvalidInput | ErrorKind::Busy | ErrorKind::Gone
-///         | ErrorKind::MainThread | ErrorKind::NotProcessing | ErrorKind::AlreadyProcessing
-///         | ErrorKind::Panicked | ErrorKind::Io | ErrorKind::WrongState | ErrorKind::OutOfMemory => true,
+///         | ErrorKind::MainThread | ErrorKind::Panicked | ErrorKind::Io | ErrorKind::OutOfMemory => true,
 ///     }
 /// }
 /// ```
@@ -51,16 +50,10 @@ pub enum ErrorKind {
     Gone,
     /// The call is for the main thread and was made elsewhere.
     MainThread,
-    /// The call needs the plugin to be processing and it is not.
-    NotProcessing,
-    /// The call needs the plugin not to be processing and it is.
-    AlreadyProcessing,
     /// The plugin panicked or crashed inside the call.
     Panicked,
     /// The operating system failed.
     Io,
-    /// The instance is in a state the call is not valid in.
-    WrongState,
     /// An allocation failed.
     OutOfMemory,
 }
@@ -120,24 +113,46 @@ impl std::error::Error for Error {
     }
 }
 
-/// The wire form is the kind and the reason; the cause does not cross, so a received error has none.
+/// The wire form is the kind, the reason and the cause chain flattened to text; a received cause is a text error.
 #[cfg(feature = "serde")]
 mod wire {
     use super::{Error, ErrorKind};
     use serde::{Deserialize, Serialize};
+    use std::fmt;
 
     #[derive(Serialize, Deserialize)]
     #[serde(rename = "Error")]
     struct Wire {
         kind: ErrorKind,
         reason: String,
+        source: Option<String>,
     }
+
+    /// A cause that crossed the wire: only its text is left.
+    #[derive(Debug)]
+    struct Text(String);
+
+    impl fmt::Display for Text {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+
+    impl std::error::Error for Text {}
 
     impl Serialize for Error {
         fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            let mut chain: Vec<String> = Vec::new();
+            let mut cause = std::error::Error::source(self);
+            while let Some(e) = cause {
+                chain.push(e.to_string());
+                cause = e.source();
+            }
+            let source = (!chain.is_empty()).then(|| chain.join(": "));
             Wire {
                 kind: self.kind,
                 reason: self.reason.clone(),
+                source,
             }
             .serialize(s)
         }
@@ -145,8 +160,16 @@ mod wire {
 
     impl<'de> Deserialize<'de> for Error {
         fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-            let Wire { kind, reason } = Wire::deserialize(d)?;
-            Ok(Error::new(kind, reason))
+            let Wire {
+                kind,
+                reason,
+                source,
+            } = Wire::deserialize(d)?;
+            let e = Error::new(kind, reason);
+            Ok(match source {
+                Some(text) => e.with_source(Text(text)),
+                None => e,
+            })
         }
     }
 }

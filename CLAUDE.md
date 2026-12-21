@@ -54,9 +54,6 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    two threads. It follows the I/O-crate rule: a call blocks only on a child's exit, up to the limit the caller sets;
    it owns and names the thread that waits for each child, and joins it on drop. It has no future and no poll form.
 
-5. `tutti-plugin-host` (not built yet): loads and runs plugins. Depends on db and `tutti-plugin-types`, and on the
-   format bindings behind features; not on scan (scan owns the one directory walk, the host takes a `PluginFile`).
-
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's tests load: a CLAP and VST 3 library that
 crashes, hangs, exits or refuses as its sidecar file says.
 
