@@ -1,5 +1,7 @@
 use tutti_shared_plugin::transcript::{self, CAPACITY, Kind, ParseError};
 
+use crate::host::Plugin;
+
 /// A blob written by hand from the layout: magic, word, six values, dropped, count, then the records.
 fn head(word: u32, dropped: u32, count: u32) -> Vec<u8> {
     let mut b = b"TSP1".to_vec();
@@ -71,4 +73,40 @@ fn the_reader_refuses_what_is_not_a_state() {
         transcript::parse(&many),
         Err(ParseError::TooManyRecords(CAPACITY as u32 + 1))
     );
+}
+
+#[test]
+fn the_plugin_records_the_calls_in_the_order_they_arrived() {
+    let plugin = Plugin::new();
+    assert!(plugin.activate(48_000.0, 1, 512));
+    assert!(plugin.start_processing());
+    plugin.deactivate();
+    let got: Vec<_> = plugin
+        .saved()
+        .records
+        .iter()
+        .map(|r| (r.kind, r.id, r.value))
+        .collect();
+    // init before activate, activate before start_processing; Activate carries the largest block and the rate.
+    assert_eq!(
+        got,
+        [
+            (Kind::Init, 0, 0.0),
+            (Kind::Activate, 512, 48_000.0),
+            (Kind::StartProcessing, 0, 0.0),
+            (Kind::Deactivate, 0, 0.0),
+        ]
+    );
+}
+
+#[test]
+fn a_full_transcript_counts_what_it_could_not_hold() {
+    let plugin = Plugin::new();
+    for _ in 0..1100 {
+        // SAFETY: the instance is live.
+        unsafe { (&*plugin.raw()).reset.expect("reset")(plugin.raw()) };
+    }
+    let saved = plugin.saved();
+    // One Init and 1100 resets, 1024 held.
+    assert_eq!((saved.records.len(), saved.dropped), (1024, 77));
 }

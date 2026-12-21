@@ -7,11 +7,16 @@
 //! `save`s to read what the host did, in the order the plugin received it and before it repaired anything.
 //!
 //! The witness records what the host sent before it clamps, rounds or orders anything, so the transcript shows the raw
-//! value. The plugin is `tutti.shared`. What the plugin declares (ids, ranges,
+//! value. The CLAP entry is [`clap_entry`]; the plugin is `tutti.shared`. What the plugin declares (ids, ranges,
 //! defaults, ports) is `core::spec`; the contract copies those figures by hand and never imports them.
-// The format shells use what `core` holds; until they land, only its tests do.
-#[allow(dead_code, reason = "the format shells arrive in later pieces")]
+#![allow(
+    unsafe_code,
+    reason = "a plugin is a C ABI: the library exports raw entry points and implements the host's callbacks"
+)]
+
+mod clap;
 mod core;
 pub mod transcript;
 
+pub use clap::clap_entry;
 pub use core::spec::CLAP_ID;

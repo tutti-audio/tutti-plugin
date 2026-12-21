@@ -13,3 +13,6 @@ crate-type = ["cdylib", "rlib"]
 
 [lints]
 workspace = true
+
+[dependencies]
+clap-sys.workspace = true

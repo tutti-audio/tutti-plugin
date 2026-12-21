@@ -1,0 +1,200 @@
+//! One plugin instance: the lifecycle the host drives, the extension table and a block that applies parameter
+//! events and renders nothing yet.
+
+use std::ffi::{c_char, c_void};
+use std::ptr;
+
+use clap_sys::events::{
+    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, clap_event_param_value, clap_input_events,
+};
+use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
+use clap_sys::ext::audio_ports_activation::CLAP_EXT_AUDIO_PORTS_ACTIVATION;
+use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_plugin_latency};
+use clap_sys::ext::note_ports::CLAP_EXT_NOTE_PORTS;
+use clap_sys::ext::params::CLAP_EXT_PARAMS;
+use clap_sys::ext::state::CLAP_EXT_STATE;
+use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
+use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
+use clap_sys::process::{
+    CLAP_PROCESS_CONTINUE, CLAP_PROCESS_ERROR, clap_process, clap_process_status,
+};
+
+use super::{is_id, params, ports, state};
+use crate::core::Core;
+use crate::transcript::Kind;
+
+/// What `create_plugin` hands the host: the `clap_plugin` first, so a pointer to one is a pointer to the other.
+#[repr(C)]
+pub(super) struct Instance {
+    plugin: clap_plugin,
+    pub(super) core: Core,
+}
+
+impl Instance {
+    /// Creates an instance the host owns until it calls `destroy`.
+    pub(super) fn create(desc: &'static clap_plugin_descriptor) -> *const clap_plugin {
+        let raw = Box::into_raw(Box::new(Instance {
+            plugin: clap_plugin {
+                desc,
+                plugin_data: ptr::null_mut(),
+                init: Some(init),
+                destroy: Some(destroy),
+                activate: Some(activate),
+                deactivate: Some(deactivate),
+                start_processing: Some(start_processing),
+                stop_processing: Some(stop_processing),
+                reset: Some(reset),
+                process: Some(process),
+                get_extension: Some(get_extension),
+                on_main_thread: Some(on_main_thread),
+            },
+            core: Core::new(),
+        }));
+        // SAFETY: `raw` is the box just leaked, not yet shared.
+        unsafe { (*raw).plugin.plugin_data = raw.cast() };
+        raw.cast()
+    }
+
+    /// The instance behind a plugin pointer the host holds.
+    ///
+    /// # Safety
+    ///
+    /// `plugin` is a pointer `create_plugin` returned that `destroy` has not consumed.
+    pub(super) unsafe fn of<'a>(plugin: *const clap_plugin) -> &'a Instance {
+        // SAFETY: `Instance` is `repr(C)` with the `clap_plugin` first, and the host keeps the instance alive.
+        unsafe { &*plugin.cast::<Instance>() }
+    }
+}
+
+unsafe extern "C" fn init(plugin: *const clap_plugin) -> bool {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    unsafe { Instance::of(plugin) }
+        .core
+        .note(Kind::Init, 0, 0.0);
+    true
+}
+
+unsafe extern "C" fn destroy(plugin: *const clap_plugin) {
+    // SAFETY: the host calls once, with the pointer `create_plugin` returned, from a leaked `Box<Instance>`.
+    drop(unsafe { Box::from_raw(plugin.cast_mut().cast::<Instance>()) });
+}
+
+unsafe extern "C" fn activate(plugin: *const clap_plugin, rate: f64, _min: u32, max: u32) -> bool {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let core = &unsafe { Instance::of(plugin) }.core;
+    core.note(Kind::Activate, max, rate);
+    !core.script().refuse_activate
+}
+
+unsafe extern "C" fn deactivate(plugin: *const clap_plugin) {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    unsafe { Instance::of(plugin) }
+        .core
+        .note(Kind::Deactivate, 0, 0.0);
+}
+
+unsafe extern "C" fn start_processing(plugin: *const clap_plugin) -> bool {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    unsafe { Instance::of(plugin) }
+        .core
+        .note(Kind::StartProcessing, 0, 0.0);
+    true
+}
+
+unsafe extern "C" fn stop_processing(plugin: *const clap_plugin) {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    unsafe { Instance::of(plugin) }
+        .core
+        .note(Kind::StopProcessing, 0, 0.0);
+}
+
+unsafe extern "C" fn reset(plugin: *const clap_plugin) {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    unsafe { Instance::of(plugin) }
+        .core
+        .note(Kind::Reset, 0, 0.0);
+}
+
+unsafe extern "C" fn on_main_thread(_plugin: *const clap_plugin) {}
+
+/// Applies every parameter value in a host's event list.
+///
+/// # Safety
+///
+/// `events` is null or a valid input event list.
+pub(super) unsafe fn apply_params(core: &Core, events: *const clap_input_events) {
+    // SAFETY: valid per the caller.
+    let Some(list) = (unsafe { events.as_ref() }) else {
+        return;
+    };
+    let (Some(size), Some(get)) = (list.size, list.get) else {
+        return;
+    };
+    // SAFETY: `list` is valid.
+    for i in 0..unsafe { size(events) } {
+        // SAFETY: an index below the list's size names an event it owns for this call.
+        let header = unsafe { get(events, i) };
+        // SAFETY: the list returns a valid event header.
+        let Some(header) = (unsafe { header.as_ref() }) else {
+            continue;
+        };
+        if header.space_id == CLAP_CORE_EVENT_SPACE_ID && header.type_ == CLAP_EVENT_PARAM_VALUE {
+            // SAFETY: a `CLAP_EVENT_PARAM_VALUE` event is a `clap_event_param_value`.
+            let event = unsafe { &*ptr::from_ref(header).cast::<clap_event_param_value>() };
+            core.set_plain(event.param_id, event.value);
+        }
+    }
+}
+
+unsafe extern "C" fn process(
+    plugin: *const clap_plugin,
+    process: *const clap_process,
+) -> clap_process_status {
+    // SAFETY: the host calls with the pointer `create_plugin` returned and a valid `clap_process`.
+    let (core, process) = unsafe { (&Instance::of(plugin).core, process.as_ref()) };
+    let Some(process) = process else {
+        return CLAP_PROCESS_ERROR;
+    };
+    // SAFETY: the event list is the host's, valid for this call.
+    unsafe { apply_params(core, process.in_events) };
+    CLAP_PROCESS_CONTINUE
+}
+
+static LATENCY: clap_plugin_latency = clap_plugin_latency { get: Some(latency) };
+static TAIL: clap_plugin_tail = clap_plugin_tail { get: Some(tail) };
+
+unsafe extern "C" fn latency(plugin: *const clap_plugin) -> u32 {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    unsafe { Instance::of(plugin) }.core.script().latency()
+}
+
+unsafe extern "C" fn tail(plugin: *const clap_plugin) -> u32 {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    unsafe { Instance::of(plugin) }.core.script().tail_frames()
+}
+
+unsafe extern "C" fn get_extension(
+    _plugin: *const clap_plugin,
+    id: *const c_char,
+) -> *const c_void {
+    // SAFETY: the host passes a NUL-terminated extension id.
+    unsafe {
+        if is_id(id, CLAP_EXT_PARAMS) {
+            params::table()
+        } else if is_id(id, CLAP_EXT_AUDIO_PORTS) {
+            ports::audio_ports()
+        } else if is_id(id, CLAP_EXT_AUDIO_PORTS_ACTIVATION) {
+            ports::activation()
+        } else if is_id(id, CLAP_EXT_NOTE_PORTS) {
+            ports::note_ports()
+        } else if is_id(id, CLAP_EXT_STATE) {
+            state::table()
+        } else if is_id(id, CLAP_EXT_LATENCY) {
+            (&raw const LATENCY).cast()
+        } else if is_id(id, CLAP_EXT_TAIL) {
+            (&raw const TAIL).cast()
+        } else {
+            ptr::null()
+        }
+    }
+}

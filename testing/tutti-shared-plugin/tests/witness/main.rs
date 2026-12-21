@@ -1,3 +1,10 @@
-//! The witness's transcript reader, over bytes written by hand from the layout it documents.
+//! The witness through the raw CLAP C API, as a host sees it: no layer, no binding.
+//!
+//! Every expected figure is written here from the spec (`core::spec`), never read from the plugin's constants.
 
+mod entry;
+mod host;
+mod params;
+mod ports;
+mod state;
 mod transcript;

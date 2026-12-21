@@ -72,6 +72,8 @@ jobs:
       # The probe tests also open the fault plugin's library, and run the child binary cargo builds with them
       # (`CARGO_BIN_EXE_tutti-plugin-probe`), with the formats the features under test name.
       - run: cargo build -p tutti-fault-plugin --locked
+      # The witness the host's contract opens (its own tests link it as a library; the contract opens the cdylib).
+      - run: cargo build -p tutti-shared-plugin --locked
       - run: cargo nextest run --workspace --all-features --locked
       - run: cargo nextest run --workspace --locked
       - run: cargo nextest run --workspace --features clap --locked

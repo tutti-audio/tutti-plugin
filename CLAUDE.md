@@ -20,7 +20,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings     # and again with --all-features
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                         # the library the probe's tests open
-cargo build -p tutti-shared-plugin                        # the witness the host's contract opens (once it exists)
+cargo build -p tutti-shared-plugin                        # the witness the host's contract opens (its own tests need no build first)
 cargo nextest run --workspace                             # not `cargo test`; and with --all-features, --features clap, --features vst3
 cargo test --workspace --doc                              # nextest does not run doctests
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
@@ -56,6 +56,9 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
 
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's tests load: a CLAP and VST 3 library that
 crashes, hangs, exits or refuses as its sidecar file says.
+`testing/tutti-shared-plugin` (never shipped) is the witness the host's contract opens: one library exporting CLAP (and, later,
+VST 3), depending on the format headers only and on no tutti crate, configured only through its state (a script word) and
+read back through the transcript it saves (`tutti_shared_plugin::transcript`).
 
 Scan and probe do not depend on types, and types does not depend on them. A tutti crate from another repository
 is named in `[workspace.dependencies]` at the revision the format bindings pin, and CI fails when a tutti crate appears
