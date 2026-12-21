@@ -15,7 +15,7 @@ fn listed(roots: Vec<Root>) -> Vec<(u8, u16, PathBuf)> {
 
 #[cfg(feature = "clap")]
 mod clap {
-    use tutti_clap::search::{Os, SearchEnv};
+    use tutti_clap::{Os, SearchEnv};
 
     use super::*;
     use tutti_plugin_scan::clap_roots;
@@ -82,7 +82,7 @@ mod clap {
 
 #[cfg(feature = "vst3")]
 mod vst3 {
-    use tutti_vst3::search::{Os, SearchEnv};
+    use tutti_vst3::{Os, SearchEnv};
 
     use super::*;
     use tutti_plugin_scan::vst3_roots;

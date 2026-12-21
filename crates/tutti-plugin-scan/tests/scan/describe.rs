@@ -280,9 +280,8 @@ mod vst3 {
         let unloaded = plugins::vst3(&tmp.path().join("Unloaded.vst3"));
         let dropped = plugin_file_at(&dropped, Format::Vst3).unwrap();
         let unloaded = plugin_file_at(&unloaded, Format::Vst3).unwrap();
-        let module = |file: &tutti_plugin_db::PluginFile| {
-            tutti_vst3::module::bundle::module_binary(&file.path).unwrap()
-        };
+        let module =
+            |file: &tutti_plugin_db::PluginFile| tutti_vst3::module_binary(&file.path).unwrap();
 
         let loaded = describe(&dropped, main_thread());
         assert!(super::mapped(&module(&dropped)));

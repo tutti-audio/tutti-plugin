@@ -1,5 +1,5 @@
-use tutti_clap::entry::Entry;
-use tutti_clap::plugin::Descriptor;
+use tutti_clap::Descriptor;
+use tutti_clap::Entry;
 use tutti_clap::{Error, ErrorKind};
 use tutti_plugin_db::{
     ClapId, Crash, FailureKind, MalformedKind, PluginFile, PluginId, PluginRecord,

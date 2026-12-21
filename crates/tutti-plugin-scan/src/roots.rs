@@ -71,10 +71,10 @@ fn compiled_formats() -> Vec<Format> {
 /// A group the binding does not know yet ranks last (group 255).
 #[cfg(feature = "clap")]
 #[must_use]
-pub fn clap_roots(env: &tutti_clap::search::SearchEnv) -> Vec<Root> {
-    use tutti_clap::search::Origin;
+pub fn clap_roots(env: &tutti_clap::SearchEnv) -> Vec<Root> {
+    use tutti_clap::Origin;
 
-    tutti_clap::search::search_paths(env)
+    tutti_clap::search_paths(env)
         .into_iter()
         .map(|folder| Root {
             path: folder.path,
@@ -97,10 +97,10 @@ pub fn clap_roots(env: &tutti_clap::search::SearchEnv) -> Vec<Root> {
 /// A level the binding does not know yet ranks last (group 255).
 #[cfg(feature = "vst3")]
 #[must_use]
-pub fn vst3_roots(env: &tutti_vst3::search::SearchEnv) -> Vec<Root> {
-    use tutti_vst3::search::Level;
+pub fn vst3_roots(env: &tutti_vst3::SearchEnv) -> Vec<Root> {
+    use tutti_vst3::Level;
 
-    tutti_vst3::search::search_paths(env)
+    tutti_vst3::search_paths(env)
         .into_iter()
         .map(|folder| Root {
             path: folder.path,
@@ -123,9 +123,9 @@ pub fn vst3_roots(env: &tutti_vst3::search::SearchEnv) -> Vec<Root> {
 pub fn standard_roots() -> Vec<Root> {
     let mut roots = Vec::new();
     #[cfg(feature = "clap")]
-    roots.extend(clap_roots(&tutti_clap::search::SearchEnv::from_process()));
+    roots.extend(clap_roots(&tutti_clap::SearchEnv::from_process()));
     #[cfg(feature = "vst3")]
-    roots.extend(vst3_roots(&tutti_vst3::search::SearchEnv::from_process()));
+    roots.extend(vst3_roots(&tutti_vst3::SearchEnv::from_process()));
     roots
 }
 

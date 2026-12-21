@@ -176,10 +176,11 @@ pub(crate) fn read_plugin_file(
 pub(crate) fn module_of(format: Format, load_path: &Path) -> Result<PathBuf, PluginFileError> {
     let module = match format {
         #[cfg(feature = "clap")]
-        Format::Clap => tutti_clap::entry::module_file(load_path),
+        Format::Clap => tutti_clap::module_file(load_path),
         #[cfg(feature = "vst3")]
-        Format::Vst3 if load_path.is_dir() => tutti_vst3::module::bundle::module_binary(load_path)
-            .map_err(|_| PluginFileError::NoModuleForArch)?,
+        Format::Vst3 if load_path.is_dir() => {
+            tutti_vst3::module_binary(load_path).map_err(|_| PluginFileError::NoModuleForArch)?
+        }
         #[cfg(feature = "vst3")]
         Format::Vst3 => load_path.to_path_buf(),
         other => return Err(PluginFileError::Unsupported(other)),

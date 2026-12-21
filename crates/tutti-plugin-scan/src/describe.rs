@@ -63,9 +63,9 @@ pub struct Loaded {
 )]
 enum Library {
     #[cfg(feature = "clap")]
-    Clap(tutti_clap::entry::Entry),
+    Clap(tutti_clap::Entry),
     #[cfg(feature = "vst3")]
-    Vst3(tutti_vst3::module::Module),
+    Vst3(tutti_vst3::Module),
 }
 
 impl Loaded {

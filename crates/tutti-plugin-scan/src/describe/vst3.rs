@@ -2,9 +2,9 @@ use tutti_plugin_db::{
     ClassUid, Crash, FailureKind, IoKind, MalformedKind, PluginFile, PluginId, PluginRecord,
 };
 use tutti_rt_main_thread::MainThreadMarker;
-use tutti_vst3::factory::{Category, ClassInfo, FactoryInfo};
-use tutti_vst3::id::ClassId;
-use tutti_vst3::module::Module;
+use tutti_vst3::ClassId;
+use tutti_vst3::Module;
+use tutti_vst3::{Category, ClassInfo, FactoryInfo};
 use tutti_vst3::{Error, ErrorKind};
 
 use super::{Cause, Entries, Library, Loaded, failed, non_blank, open_failure};
@@ -105,7 +105,7 @@ fn kind_of(kind: ErrorKind, cause: Cause) -> FailureKind {
 
 #[cfg(test)]
 mod tests {
-    use tutti_vst3::id::inline_uid;
+    use tutti_vst3::inline_uid;
 
     use super::*;
 
@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_class_with_an_empty_name_is_listed_with_it_as_given() {
-        use tutti_vst3::factory::{FactoryFlags, InfoSource};
+        use tutti_vst3::{FactoryFlags, InfoSource};
 
         let class = ClassInfo::new(
             inline_uid(0xE831_FF31, 0xF2D5_4301, 0x928E_BBEE, 0x2569_7802),
