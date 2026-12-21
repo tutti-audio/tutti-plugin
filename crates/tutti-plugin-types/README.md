@@ -6,5 +6,7 @@ process, no thread, no unsafe code. `serde` behind a feature.
 - `Error { kind, reason, source }` and `ErrorKind`: what a plugin call refused and why.
 - `InstanceId`: names one loaded plugin instance.
 - `ParamInfo { id, name, group, range, default, flags }` and `ParamFlags`: what a plugin says of one parameter.
+- `Ports`, `AudioPort`, `EventPort`, `Layout`: the ports a plugin declares, per direction, and the active layout.
+- `Setup`, `Capacity`, `ProcessMode`, `Activation`: what a plugin is activated with and what it reports.
 
 The crate is part of a layer that stands on its own: it assumes no graph, session or executor.

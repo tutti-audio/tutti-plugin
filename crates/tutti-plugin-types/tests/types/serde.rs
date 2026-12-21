@@ -116,3 +116,94 @@ mod param {
         );
     }
 }
+
+mod ports {
+    use tutti_buffers::{ChannelCount, ChannelMap};
+    use tutti_plugin_types::{
+        Activation, AudioPort, Capacity, EventPort, Layout, Ports, ProcessMode, Role, Setup,
+    };
+    use tutti_units::{Latency, SampleRate, Samples, Tail};
+
+    fn ports() -> Ports {
+        Ports {
+            audio_inputs: vec![
+                AudioPort {
+                    name: "Main".to_owned(),
+                    role: Role::Main,
+                    channels: ChannelMap::STEREO,
+                    default_active: true,
+                },
+                AudioPort {
+                    name: "Side".to_owned(),
+                    role: Role::Aux,
+                    channels: ChannelMap::Discrete(ChannelCount::from(7)),
+                    default_active: false,
+                },
+            ],
+            event_inputs: vec![EventPort {
+                name: "Notes".to_owned(),
+                channels: ChannelCount::from(16),
+            }],
+            ..Ports::default()
+        }
+    }
+
+    fn round_trip<
+        T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+    >(
+        v: &T,
+    ) {
+        let json = serde_json::to_string(v).unwrap();
+        assert_eq!(&serde_json::from_str::<T>(&json).unwrap(), v, "{json}");
+    }
+
+    #[test]
+    fn every_type_round_trips() {
+        let ports = ports();
+        let layout = Layout::new(&ports, vec![Some(ChannelMap::STEREO), None], vec![]).unwrap();
+        round_trip(&ports);
+        round_trip(&layout);
+        round_trip(&Capacity::default());
+        round_trip(&ProcessMode::Offline);
+        let mut setup = Setup::new(
+            SampleRate::HZ_48000,
+            tutti_buffers::MaxBlock::new(Samples::new(256)).unwrap(),
+            layout.clone(),
+        );
+        setup.flush_with_silent_block = true;
+        round_trip(&setup);
+        let latency = Latency::new(Samples::new(32)).unwrap();
+        let tail = Tail::Finite(Samples::new(100));
+        round_trip(&Activation::new(latency, tail, ports, layout).unwrap());
+    }
+
+    #[test]
+    fn capacity_is_its_numbers() {
+        assert_eq!(
+            serde_json::to_string(&Capacity::default()).unwrap(),
+            r#"{"events":2048,"points":2048,"out_events":2048,"out_points":2048,"notes":256,"notices":256}"#
+        );
+    }
+
+    #[test]
+    fn a_zero_capacity_is_refused() {
+        let json = r#"{"events":0,"points":1,"out_events":1,"out_points":1,"notes":1,"notices":1}"#;
+        assert!(serde_json::from_str::<Capacity>(json).is_err());
+    }
+
+    #[test]
+    fn an_empty_active_port_is_refused_on_read() {
+        let json = r#"{"inputs":[],"outputs":[null,{"Discrete":0}]}"#;
+        assert!(serde_json::from_str::<Layout>(json).is_err());
+    }
+
+    #[test]
+    fn an_activation_whose_layout_does_not_fit_is_refused_on_read() {
+        let ports = ports();
+        let layout = Layout::new(&ports, vec![None, None], vec![]).unwrap();
+        let good = Activation::new(Latency::ZERO, Tail::None, ports, layout).unwrap();
+        let mut value = serde_json::to_value(&good).unwrap();
+        value["layout"] = serde_json::json!({"inputs":[null],"outputs":[]});
+        assert!(serde_json::from_value::<Activation>(value).is_err());
+    }
+}

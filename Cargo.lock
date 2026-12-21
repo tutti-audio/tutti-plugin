@@ -585,6 +585,7 @@ source = "git+https://github.com/tutti-audio/tutti-buffers?rev=15c0ffcab3153b03d
 dependencies = [
  "bytemuck",
  "libm",
+ "serde",
  "thiserror",
  "tutti-units",
 ]
@@ -736,7 +737,9 @@ dependencies = [
  "bitflags",
  "serde",
  "serde_json",
+ "tutti-buffers",
  "tutti-param",
+ "tutti-units",
 ]
 
 [[package]]
@@ -831,6 +834,7 @@ source = "git+https://github.com/tutti-audio/tutti-units?rev=eaf168301d0daae6a47
 dependencies = [
  "bytemuck",
  "libm",
+ "serde",
  "thiserror",
  "tutti-rt-metrics",
  "tutti-units-derive",

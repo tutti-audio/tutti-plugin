@@ -6,18 +6,26 @@
 //!
 //! - [`Error`] and [`ErrorKind`]: what a plugin call refused, and why.
 //! - [`InstanceId`]: names one loaded plugin instance.
+//! - [`Ports`], [`AudioPort`], [`EventPort`] and [`Layout`]: what ports a plugin declares and which are active.
+//! - [`Setup`], [`Capacity`] and [`Activation`]: what a plugin is activated with and what it reports then.
 //! - [`ParamInfo`] and [`ParamFlags`]: what a plugin says of one parameter. Its id and range are
 //!   [`tutti_param::ParamId`] and [`tutti_param::ParamRange`], which the public API exposes and this crate re-exports.
 
 #![forbid(unsafe_code)]
 
+mod activation;
 mod error;
 mod flags;
 mod instance;
 mod param;
+mod ports;
+mod setup;
 
+pub use activation::Activation;
 pub use error::{Error, ErrorKind};
 pub use flags::ParamFlags;
 pub use instance::InstanceId;
 pub use param::{ParamInfo, ParamInfoError};
+pub use ports::{AudioPort, Direction, EventPort, Layout, LayoutError, Ports, Role};
+pub use setup::{Capacity, ProcessMode, Setup};
 pub use tutti_param::{OutOfRange, ParamId, ParamRange, RangeError};
