@@ -65,6 +65,11 @@ crashes, hangs, exits or refuses as its sidecar file says.
 VST 3), depending on the format headers only and on no tutti crate, configured only through its state (a script word) and
 read back through the transcript it saves (`tutti_shared_plugin::transcript`).
 
+`testing/tutti-plugin-contract` (never shipped, dev-only: nothing under `crates/` depends on it) is the host's contract: every
+case against every format that is on, over the witness, one `libtest-mimic` trial per (format, case) and one per format
+for its gap ratchet. The out-of-process twin's piece adds the trait that lets the cases run against a second host. It is
+empty with no format feature on.
+
 Scan and probe do not depend on types, and types does not depend on them; the host depends on neither scan nor probe. A tutti crate from another repository
 is named in `[workspace.dependencies]` at the revision the format bindings pin, and CI fails when a tutti crate appears
 in the tree twice.

@@ -6,6 +6,7 @@ members = [
     "crates/tutti-plugin-probe",
     "crates/tutti-plugin-types",
     "crates/tutti-plugin-host",
+    "testing/tutti-plugin-contract",
     "testing/tutti-fault-plugin",
     "testing/tutti-shared-plugin",
 ]

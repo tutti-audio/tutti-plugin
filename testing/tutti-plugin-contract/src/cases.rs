@@ -1,0 +1,236 @@
+//! The cases of piece 6: load and close. A case panics with its text when the host breaks the contract.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use tutti_plugin_db::{PluginFile, PluginId};
+use tutti_plugin_host::{Host, Load, Plugin};
+use tutti_plugin_types::{Error, ErrorKind};
+use tutti_rt_main_thread::MainThreadMarker;
+use tutti_shared_plugin::transcript::{self, Kind, Saved};
+
+use crate::{Format, Rig, spec};
+
+/// What a case runs with.
+#[derive(Debug)]
+pub struct Ctx<'a> {
+    /// The witness's files.
+    pub rig: &'a Rig,
+    /// The format the case runs against.
+    pub format: Format,
+    /// The proof that this is the main thread, which the host's calls take.
+    pub main: MainThreadMarker,
+}
+
+/// One case.
+pub type Case = fn(&Ctx<'_>);
+
+/// Every case that applies to `format`, by name. The names are what a `Gap` uses. A case about the controller class
+/// is listed only for a format that has one, so no trial passes without checking anything.
+pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
+    let mut list: Vec<(&'static str, Case)> = vec![
+        ("load_by_id", load_by_id),
+        ("load_activates_nothing", load_activates_nothing),
+        ("instances_are_distinct", instances_are_distinct),
+        ("unknown_id_is_not_found", unknown_id_is_not_found),
+        ("missing_library_is_io", missing_library_is_io),
+        ("not_a_library_is_refused", not_a_library_is_refused),
+        ("wake_is_not_raised_by_load", wake_is_not_raised_by_load),
+        ("close_ends_the_plugin", close_ends_the_plugin),
+    ];
+    if spec::controller_id(format).is_some() {
+        list.push((
+            "controller_class_is_not_a_plugin",
+            controller_class_is_not_a_plugin,
+        ));
+    }
+    list
+}
+
+/// The host's load of `id` of `file`, with `wake` as the host's wake when given.
+fn try_load(
+    ctx: &Ctx<'_>,
+    file: &PluginFile,
+    id: &PluginId,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+) -> Result<Plugin, Error> {
+    let mut host = Host::new("contract", "1");
+    if let Some(wake) = wake {
+        host = host.with_wake(move || wake());
+    }
+    Load::new(file, id, host).run(ctx.main)
+}
+
+fn load(ctx: &Ctx<'_>) -> Plugin {
+    let id = spec::plugin_id(ctx.format);
+    try_load(ctx, ctx.rig.file(ctx.format), &id, None)
+        .unwrap_or_else(|e| panic!("the witness does not load: {e}"))
+}
+
+fn close(plugin: Plugin) {
+    plugin
+        .close()
+        .unwrap_or_else(|e| panic!("the witness does not close: {e}"));
+}
+
+/// What the witness recorded of the host's calls to it, one transcript per object the format keeps: CLAP's one plugin;
+/// VST 3's component, then its controller. Until the layer has its own `save`, it is read through the binding's state
+/// call the hatches reach.
+fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
+    let mut out = Vec::new();
+    #[cfg(feature = "clap")]
+    if let Some(clap) = plugin.as_clap() {
+        let mut bytes = Vec::new();
+        clap.state()
+            .expect("the witness has the state extension")
+            .save(&mut bytes)
+            .expect("the witness saves");
+        out.push(transcript::parse(&bytes).expect("the witness saves a transcript"));
+    }
+    #[cfg(feature = "vst3")]
+    if let Some(vst3) = plugin.as_vst3() {
+        let state = vst3.state();
+        let mut component = std::io::Cursor::new(Vec::new());
+        state
+            .save_component(&mut component)
+            .expect("the witness saves its component");
+        out.push(
+            transcript::parse(&component.into_inner()).expect("the component saves a transcript"),
+        );
+        let mut controller = std::io::Cursor::new(Vec::new());
+        state
+            .save_controller(&mut controller)
+            .expect("the witness saves its controller");
+        out.push(
+            transcript::parse(&controller.into_inner()).expect("the controller saves a transcript"),
+        );
+    }
+    out
+}
+
+/// A plugin is loaded by the id a file's scan gave it, from the file's own library, and the transcript shows the
+/// host initialized it once.
+fn load_by_id(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    let transcripts = transcripts(&mut plugin);
+    let first = transcripts.first().expect("a transcript");
+    assert_eq!(
+        first.of(Kind::Init).count(),
+        1,
+        "initialized once: {first:?}"
+    );
+    close(plugin);
+}
+
+/// A load only creates and initializes: the plugin is not activated, set up or started, and it recorded exactly what
+/// the format's load does, with nothing dropped.
+fn load_activates_nothing(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    let transcripts = transcripts(&mut plugin);
+    let component = transcripts.first().expect("a transcript");
+    let kinds: Vec<Kind> = component.records.iter().map(|r| r.kind).collect();
+    assert_eq!(kinds, spec::load_records(ctx.format), "what a load records");
+    assert_eq!(component.dropped, 0, "nothing was dropped");
+    close(plugin);
+}
+
+/// Two loads of one file are two instances with two names.
+fn instances_are_distinct(ctx: &Ctx<'_>) {
+    let a = load(ctx);
+    let b = load(ctx);
+    assert_ne!(instance(&a), instance(&b), "one name for two instances");
+    close(a);
+    close(b);
+}
+
+/// An id the library does not have is `NotFound` at the call, and the reason names the call.
+fn unknown_id_is_not_found(ctx: &Ctx<'_>) {
+    let id = spec::unknown_id(ctx.format);
+    let error = match try_load(ctx, ctx.rig.file(ctx.format), &id, None) {
+        Ok(_) => panic!("an id the library does not have loaded"),
+        Err(error) => error,
+    };
+    assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
+    assert!(
+        error.reason().starts_with("load: "),
+        "the reason names the call: {error}"
+    );
+}
+
+/// Where a plugin is two classes, the controller's class id is not a plugin: loading it fails at the call, and the
+/// plugin's own class still loads after.
+fn controller_class_is_not_a_plugin(ctx: &Ctx<'_>) {
+    let id = spec::controller_id(ctx.format).expect("a format with a controller class");
+    match try_load(ctx, ctx.rig.file(ctx.format), &id, None) {
+        Ok(_) => panic!("the controller class loaded as a plugin"),
+        Err(error) => assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}"),
+    }
+    close(load(ctx));
+}
+
+/// A file that is not there is an `Io` error at the call, and the cause is the binding's.
+fn missing_library_is_io(ctx: &Ctx<'_>) {
+    let file = ctx
+        .rig
+        .file_at(ctx.format, ctx.rig.dir().join("missing.lib"));
+    let id: PluginId = spec::plugin_id(ctx.format);
+    let error = match try_load(ctx, &file, &id, None) {
+        Ok(_) => panic!("a file that is not there loaded"),
+        Err(error) => error,
+    };
+    assert_eq!(error.kind(), ErrorKind::Io, "{error}");
+    assert!(error.reason().starts_with("load: "), "{error}");
+    assert!(
+        std::error::Error::source(&error).is_some(),
+        "the binding's error is the cause"
+    );
+}
+
+/// A file that is not a library of the platform is refused at the call.
+fn not_a_library_is_refused(ctx: &Ctx<'_>) {
+    let path = ctx.rig.dir().join("text.lib");
+    std::fs::write(&path, b"this is not a library").expect("a file");
+    let file = ctx.rig.file_at(ctx.format, path);
+    let id = spec::plugin_id(ctx.format);
+    match try_load(ctx, &file, &id, None) {
+        Ok(_) => panic!("a text file loaded"),
+        Err(error) => assert_eq!(error.kind(), ErrorKind::Io, "{error}"),
+    }
+}
+
+/// A host's wake is the plugin's to raise: a load and a close raise none.
+fn wake_is_not_raised_by_load(ctx: &Ctx<'_>) {
+    let woken = Arc::new(AtomicUsize::new(0));
+    let wake = {
+        let woken = Arc::clone(&woken);
+        Arc::new(move || {
+            woken.fetch_add(1, Ordering::Relaxed);
+        })
+    };
+    let id = spec::plugin_id(ctx.format);
+    let plugin = try_load(ctx, ctx.rig.file(ctx.format), &id, Some(wake))
+        .unwrap_or_else(|e| panic!("the witness does not load: {e}"));
+    close(plugin);
+    assert_eq!(woken.load(Ordering::Relaxed), 0, "the wake ran");
+}
+
+/// A close ends the plugin; the same library loads again after, as a fresh instance with a fresh transcript.
+fn close_ends_the_plugin(ctx: &Ctx<'_>) {
+    let first = load(ctx);
+    let first_id = instance(&first);
+    close(first);
+    let mut again = load(ctx);
+    assert_ne!(
+        instance(&again),
+        first_id,
+        "an instance's name is not reused"
+    );
+    let transcripts = transcripts(&mut again);
+    let kinds: Vec<Kind> = transcripts[0].records.iter().map(|r| r.kind).collect();
+    assert_eq!(kinds, spec::load_records(ctx.format), "a fresh instance");
+    close(again);
+}
+
+fn instance(plugin: &Plugin) -> tutti_plugin_types::InstanceId {
+    plugin.id()
+}
