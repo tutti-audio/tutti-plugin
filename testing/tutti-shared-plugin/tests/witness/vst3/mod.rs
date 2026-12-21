@@ -9,6 +9,6 @@
 mod buses;
 mod factory;
 mod host;
-mod process;
+mod params;
 mod state;
 mod transcript;

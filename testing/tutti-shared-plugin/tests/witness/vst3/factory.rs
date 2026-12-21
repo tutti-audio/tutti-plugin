@@ -1,4 +1,6 @@
-use tutti_vst3_sys::Steinberg::Vst::{IComponent, IComponentTrait, IEditController};
+use tutti_vst3_sys::Steinberg::Vst::{
+    IAudioProcessor, IComponent, IComponentTrait, IEditController,
+};
 use tutti_vst3_sys::Steinberg::{
     FUnknown, IPluginFactory2, IPluginFactory2Trait, IPluginFactory3, IPluginFactory3Trait,
     IPluginFactoryTrait, PClassInfo, PClassInfo2, PClassInfoW, PFactoryInfo, kInvalidArgument,
@@ -62,7 +64,9 @@ fn the_extended_class_infos_carry_the_sub_categories_and_a_unicode_name() {
 fn an_unknown_class_or_interface_creates_nothing() {
     let (result, obj) = create::<IComponent>(b"tutti-shared-nop");
     assert_eq!((result, obj.is_none()), (kResultFalse, true));
-    // The effect class does not answer `IEditController`.
+    // The controller class does not answer `IComponent`, nor the effect class `IEditController`.
+    let (result, obj) = create::<IComponent>(&CONTROLLER_CID);
+    assert_eq!((result, obj.is_none()), (kNoInterface, true));
     let (result, obj) = create::<IEditController>(&COMPONENT_CID);
     assert_eq!((result, obj.is_none()), (kNoInterface, true));
     let factory = factory();
@@ -78,7 +82,7 @@ fn an_unknown_class_or_interface_creates_nothing() {
 }
 
 #[test]
-fn the_component_names_the_controller_class_by_id_and_is_not_the_controller() {
+fn the_controller_is_a_separate_object_the_component_names_by_class_id() {
     let pair = Pair::new();
     let mut cid: [std::ffi::c_char; 16] = [0; 16];
     // SAFETY: the component is live and the id is writable.
@@ -86,6 +90,12 @@ fn the_component_names_the_controller_class_by_id_and_is_not_the_controller() {
     assert_eq!(result, kResultOk);
     assert_eq!(bytes(&cid), CONTROLLER_CID);
     assert!(pair.component.cast::<IEditController>().is_none());
+    assert!(pair.controller.cast::<IComponent>().is_none());
+    assert!(pair.controller.cast::<IAudioProcessor>().is_none());
+    assert_ne!(
+        pair.component.as_ptr().cast::<u8>(),
+        pair.controller.as_ptr().cast::<u8>()
+    );
     // Each creation is a new object.
     let again = create::<IComponent>(&COMPONENT_CID)
         .1

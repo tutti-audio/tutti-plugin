@@ -7,9 +7,9 @@ use tutti_vst3_sys::Steinberg::Vst::BusDirections_::kInput;
 use tutti_vst3_sys::Steinberg::Vst::MediaTypes_::kAudio;
 use tutti_vst3_sys::Steinberg::Vst::SymbolicSampleSizes_::{kSample32, kSample64};
 use tutti_vst3_sys::Steinberg::Vst::{
-    BusInfo, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait,
-    IParamValueQueueTrait, IParameterChangesTrait, ProcessData, ProcessSetup, RoutingInfo,
-    SpeakerArrangement, kInfiniteTail,
+    BusInfo, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait, IConnectionPoint,
+    IConnectionPointTrait, IMessage, IParamValueQueueTrait, IParameterChangesTrait, ProcessData,
+    ProcessSetup, RoutingInfo, SpeakerArrangement, kInfiniteTail,
 };
 use tutti_vst3_sys::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TUID, kInvalidArgument, kNotImplemented, kResultFalse,
@@ -35,7 +35,7 @@ impl Component {
 }
 
 impl Class for Component {
-    type Interfaces = (IComponent, IAudioProcessor);
+    type Interfaces = (IComponent, IAudioProcessor, IConnectionPoint);
 }
 
 fn tresult_of(ok: bool) -> tresult {
@@ -252,5 +252,23 @@ impl Component {
                 }
             }
         }
+    }
+}
+
+impl IConnectionPointTrait for Component {
+    unsafe fn connect(&self, other: *mut IConnectionPoint) -> tresult {
+        if other.is_null() {
+            return kInvalidArgument;
+        }
+        self.core.note(Kind::Connect, 0, 0.0);
+        kResultOk
+    }
+
+    unsafe fn disconnect(&self, _other: *mut IConnectionPoint) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn notify(&self, _message: *mut IMessage) -> tresult {
+        kResultFalse
     }
 }

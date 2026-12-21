@@ -55,6 +55,12 @@ impl Core {
         Some(p.plain(self.lock().values[index(id)]))
     }
 
+    /// The normalized value of a parameter, or `None` for an id the plugin does not declare.
+    pub(crate) fn normalized(&self, id: u32) -> Option<f64> {
+        spec::find(id)?;
+        Some(self.lock().values[index(id)])
+    }
+
     /// A host writes a normalized value; it lands as [`Core::set_plain`] lands the plain value it names.
     pub(crate) fn set_normalized(&self, id: u32, normalized: f64) {
         if let Some(p) = spec::find(id) {
@@ -99,17 +105,24 @@ impl Core {
     ///
     /// The blob is not a state of this plugin, or its script word is one this version does not know; nothing changes.
     pub(crate) fn restore(&self, bytes: &[u8]) -> Result<(), Refused> {
+        self.restore_as(Kind::Restore, bytes)
+    }
+
+    /// [`Core::restore`] for a host call the transcript names `kind`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Core::restore`].
+    pub(crate) fn restore_as(&self, kind: Kind, bytes: &[u8]) -> Result<(), Refused> {
         let saved = transcript::parse(bytes).map_err(|_| Refused::Malformed)?;
         let script = Script::from_word(saved.word).ok_or(Refused::UnknownScript)?;
         if saved.values.iter().any(|v| !v.is_finite()) {
             return Err(Refused::NotFinite);
         }
         let mut inner = self.lock();
-        inner.recorder.note(
-            Kind::Restore,
-            u32::try_from(bytes.len()).unwrap_or(u32::MAX),
-            0.0,
-        );
+        inner
+            .recorder
+            .note(kind, u32::try_from(bytes.len()).unwrap_or(u32::MAX), 0.0);
         inner.script = script;
         for (i, p) in spec::PARAMS.iter().enumerate() {
             if !p.read_only {

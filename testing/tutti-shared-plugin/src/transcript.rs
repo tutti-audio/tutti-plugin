@@ -42,9 +42,13 @@ pub enum Kind {
     PortActive,
     /// VST 3 `setupProcessing`: the `id` is the largest block, the `value` the sample rate.
     Setup,
+    /// VST 3 `IEditController::setComponentState`: the `id` is the stream's length in bytes.
+    ComponentState,
+    /// VST 3 `IConnectionPoint::connect`.
+    Connect,
 }
 
-const KINDS: [Kind; 9] = [
+const KINDS: [Kind; 11] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -54,6 +58,8 @@ const KINDS: [Kind; 9] = [
     Kind::Restore,
     Kind::PortActive,
     Kind::Setup,
+    Kind::ComponentState,
+    Kind::Connect,
 ];
 
 impl Kind {

@@ -2,8 +2,10 @@
 //! controller class, the component and audio processor, the edit controller, and the stream a state travels in.
 //!
 //! The two classes are two objects with a [`crate::core::Core`] each, as the SDK's two-component shape has them:
-//! the component holds what `process` and `setState` write and saves its state (the blob of [`crate::transcript`]),
-//! so a test reads its transcript through its `getState`.
+//! the component holds what `process` and `setState` write, the controller what `setParamNormalized`,
+//! `setComponentState` and its own `setState` write, and each saves its own state (the same blob of
+//! [`crate::transcript`]), so a test reads each object's transcript through that object's `getState`. The objects
+//! share no memory; a host connects them through `IConnectionPoint`, which the plugin records and keeps nothing of.
 
 #![allow(
     clippy::unnecessary_cast,
@@ -12,6 +14,7 @@
 
 mod bus;
 mod component;
+mod controller;
 mod factory;
 mod state;
 

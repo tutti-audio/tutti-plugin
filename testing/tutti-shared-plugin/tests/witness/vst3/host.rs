@@ -6,8 +6,10 @@ use std::sync::Mutex;
 use tutti_shared_plugin::GetPluginFactory;
 use tutti_shared_plugin::transcript::{self, Saved};
 use tutti_vst3_sys::Steinberg::Vst::{
-    IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait, IParamValueQueue,
-    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ProcessData, ProcessSetup,
+    IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait, IConnectionPoint,
+    IConnectionPointTrait, IEditController, IEditControllerTrait, IParamValueQueue,
+    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, IUnitInfo, ProcessData,
+    ProcessSetup,
 };
 use tutti_vst3_sys::Steinberg::{
     IBStream, IBStreamTrait, IPluginBaseTrait, IPluginFactory, IPluginFactoryTrait,
@@ -36,29 +38,48 @@ pub(crate) fn create<I: Interface>(cid: &[u8; 16]) -> (tresult, Option<ComPtr<I>
     (result, unsafe { ComPtr::from_raw(obj.cast::<I>()) })
 }
 
-/// The component, created from the factory as a host does.
+/// The component and its controller, created from the factory as a host does.
 pub(crate) struct Pair {
     pub(crate) component: ComPtr<IComponent>,
     pub(crate) processor: ComPtr<IAudioProcessor>,
+    pub(crate) controller: ComPtr<IEditController>,
+    pub(crate) units: ComPtr<IUnitInfo>,
 }
 
 impl Pair {
-    /// Creates the component; it is not initialized.
+    /// Creates both objects; neither is initialized.
     pub(crate) fn new() -> Pair {
         let component = create::<IComponent>(&COMPONENT_CID)
             .1
             .expect("the effect class");
+        let controller = create::<IEditController>(&CONTROLLER_CID)
+            .1
+            .expect("the controller class");
         Pair {
             processor: component.cast().expect("the component is a processor"),
+            units: controller.cast().expect("the controller has units"),
             component,
+            controller,
         }
     }
 
-    /// Creates the component and initializes it.
+    /// Initializes both and connects them, as a host does before a state moves between them.
     pub(crate) fn start() -> Pair {
         let pair = Pair::new();
-        // SAFETY: the object is live; a host passes a context or null.
-        unsafe { assert_eq!(pair.component.initialize(std::ptr::null_mut()), kResultOk) };
+        // SAFETY: both objects are live; a host passes a context or null.
+        unsafe {
+            assert_eq!(pair.component.initialize(std::ptr::null_mut()), kResultOk);
+            assert_eq!(pair.controller.initialize(std::ptr::null_mut()), kResultOk);
+        }
+        let (a, b): (ComPtr<IConnectionPoint>, ComPtr<IConnectionPoint>) = (
+            pair.component.cast().expect("a connection point"),
+            pair.controller.cast().expect("a connection point"),
+        );
+        // SAFETY: both are live.
+        unsafe {
+            assert_eq!(a.connect(b.as_ptr()), kResultOk);
+            assert_eq!(b.connect(a.as_ptr()), kResultOk);
+        }
         pair
     }
 
@@ -70,14 +91,41 @@ impl Pair {
         stream.bytes()
     }
 
+    /// The controller's `getState` bytes.
+    pub(crate) fn controller_bytes(&self) -> Vec<u8> {
+        let stream = MemStream::new(&[]);
+        // SAFETY: the controller and the stream are live.
+        assert_eq!(unsafe { self.controller.getState(stream.ptr()) }, kResultOk);
+        stream.bytes()
+    }
+
     pub(crate) fn component_saved(&self) -> Saved {
         transcript::parse(&self.component_bytes()).expect("a state the reader parses")
+    }
+
+    pub(crate) fn controller_saved(&self) -> Saved {
+        transcript::parse(&self.controller_bytes()).expect("a state the reader parses")
     }
 
     /// `IComponent::setState` over a stream of these bytes.
     pub(crate) fn set_component_state(&self, bytes: &[u8]) -> tresult {
         // SAFETY: the component and the stream are live.
         unsafe { self.component.setState(MemStream::new(bytes).ptr()) }
+    }
+
+    /// `IEditController::setComponentState` over a stream of these bytes.
+    pub(crate) fn set_state_on_controller_from_component(&self, bytes: &[u8]) -> tresult {
+        // SAFETY: the controller and the stream are live.
+        unsafe {
+            self.controller
+                .setComponentState(MemStream::new(bytes).ptr())
+        }
+    }
+
+    /// `IEditController::setState` over a stream of these bytes.
+    pub(crate) fn set_controller_state(&self, bytes: &[u8]) -> tresult {
+        // SAFETY: the controller and the stream are live.
+        unsafe { self.controller.setState(MemStream::new(bytes).ptr()) }
     }
 
     /// `setupProcessing` with a 32-bit realtime setup.

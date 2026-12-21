@@ -103,6 +103,37 @@ fn an_unknown_script_word_or_a_malformed_blob_is_refused_and_changes_nothing() {
 }
 
 #[test]
+fn the_controller_takes_the_component_state_and_its_own_state() {
+    let pair = Pair::new();
+    let from_component = blob(0x01, [0.25, 2.0 / 3.0, 0.0, 0.5, 0.0, 0.75]);
+    assert_eq!(
+        pair.set_state_on_controller_from_component(&from_component),
+        kResultOk
+    );
+    // SAFETY: the controller is live.
+    unsafe {
+        use tutti_vst3_sys::Steinberg::Vst::IEditControllerTrait;
+        assert_eq!(pair.controller.getParamNormalized(0), 0.25);
+        assert_eq!(pair.controller.getParamNormalized(5), 0.75);
+    }
+    let second = Pair::new();
+    assert_eq!(
+        second.set_controller_state(&pair.controller_bytes()),
+        kResultOk
+    );
+    let saved = second.controller_saved();
+    assert_eq!(
+        (saved.word, saved.values),
+        (0x01, [0.25, 2.0 / 3.0, 0.0, 0.5, 0.0, 0.75])
+    );
+    assert_eq!(second.set_controller_state(&[1, 2, 3]), kResultFalse);
+    assert_eq!(
+        second.set_state_on_controller_from_component(&[]),
+        kResultFalse
+    );
+}
+
+#[test]
 fn a_read_through_a_stream_that_gives_a_few_bytes_at_a_time_gets_the_whole_state() {
     // `MemStream` hands out 7 bytes a read; the state is longer than that.
     let bytes = blob(0x02, [0.1; 6]);

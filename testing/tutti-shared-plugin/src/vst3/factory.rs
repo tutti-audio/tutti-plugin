@@ -12,6 +12,7 @@ use tutti_vst3_sys::{
 };
 
 use super::component::Component;
+use super::controller::Controller;
 use super::{COMPONENT_CID, CONTROLLER_CID, fill, fill_wide};
 
 const VENDOR: &str = "tutti";
@@ -113,6 +114,8 @@ impl IPluginFactoryTrait for Factory {
         let (cid, iid) = unsafe { (*cid.cast::<[u8; 16]>(), *iid.cast::<[u8; 16]>()) };
         let unknown: Option<ComPtr<FUnknown>> = if cid == COMPONENT_CID {
             ComWrapper::new(Component::new()).to_com_ptr()
+        } else if cid == CONTROLLER_CID {
+            ComWrapper::new(Controller::new()).to_com_ptr()
         } else {
             return kResultFalse;
         };

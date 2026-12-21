@@ -1,0 +1,287 @@
+//! The edit controller: the parameters the spec lists, their plain and string conversions, the unit tree of their
+//! group paths, and a state restored from the component's.
+
+use tutti_vst3_sys::Class;
+use tutti_vst3_sys::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
+    kCanAutomate, kIsHidden, kIsReadOnly,
+};
+use tutti_vst3_sys::Steinberg::Vst::{
+    IComponentHandler, IConnectionPoint, IConnectionPointTrait, IEditController,
+    IEditControllerTrait, IMessage, IUnitInfo, IUnitInfoTrait, ParameterInfo, ProgramListInfo,
+    String128, TChar, UnitInfo, kNoParentUnitId, kRootUnitId,
+};
+use tutti_vst3_sys::Steinberg::{
+    FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kResultFalse,
+    kResultOk, tresult,
+};
+
+use super::fill_wide;
+use super::state::{read_all, write_all};
+use crate::core::Core;
+use crate::core::spec::{self, PARAMS, Param};
+use crate::transcript::Kind;
+
+/// The edit controller object.
+pub(super) struct Controller {
+    core: Core,
+}
+
+impl Controller {
+    pub(super) fn new() -> Controller {
+        Controller { core: Core::new() }
+    }
+}
+
+impl Class for Controller {
+    type Interfaces = (IEditController, IUnitInfo, IConnectionPoint);
+}
+
+fn tresult_of(ok: bool) -> tresult {
+    if ok { kResultOk } else { kResultFalse }
+}
+
+/// The units a group path names: the root, `Voices` and `Voices/Filter`, as `(id, parent, name)`.
+const UNITS: [(i32, i32, &str); 3] = [
+    (kRootUnitId, kNoParentUnitId, "Root"),
+    (1, kRootUnitId, "Voices"),
+    (2, 1, "Filter"),
+];
+
+/// The unit a parameter belongs to: the one its group path ends in.
+fn unit_of(p: &Param) -> i32 {
+    UNITS
+        .iter()
+        .find(|&&(_, _, name)| p.group.rsplit('/').next() == Some(name) && !p.group.is_empty())
+        .map_or(kRootUnitId, |&(id, _, _)| id)
+}
+
+/// The step count of a stepped parameter: the number of steps between its ends.
+fn step_count(p: &Param) -> i32 {
+    if p.stepped { (p.max - p.min) as i32 } else { 0 }
+}
+
+impl IPluginBaseTrait for Controller {
+    unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
+        self.core.note(Kind::Init, 0, 0.0);
+        kResultOk
+    }
+
+    unsafe fn terminate(&self) -> tresult {
+        kResultOk
+    }
+}
+
+impl IEditControllerTrait for Controller {
+    unsafe fn setComponentState(&self, state: *mut IBStream) -> tresult {
+        // SAFETY: the host passes a live stream or null.
+        let bytes = unsafe { read_all(state) };
+        tresult_of(bytes.is_some_and(|b| self.core.restore_as(Kind::ComponentState, &b).is_ok()))
+    }
+
+    unsafe fn setState(&self, state: *mut IBStream) -> tresult {
+        // SAFETY: the host passes a live stream or null.
+        let bytes = unsafe { read_all(state) };
+        tresult_of(bytes.is_some_and(|b| self.core.restore(&b).is_ok()))
+    }
+
+    unsafe fn getState(&self, state: *mut IBStream) -> tresult {
+        // SAFETY: the host passes a live stream or null.
+        tresult_of(unsafe { write_all(state, &self.core.save()) })
+    }
+
+    unsafe fn getParameterCount(&self) -> i32 {
+        PARAMS.len() as i32
+    }
+
+    unsafe fn getParameterInfo(&self, index: i32, info: *mut ParameterInfo) -> tresult {
+        let found = usize::try_from(index).ok().and_then(|i| PARAMS.get(i));
+        // SAFETY: the host passes a writable `ParameterInfo` or null.
+        let (Some(p), Some(info)) = (found, unsafe { info.as_mut() }) else {
+            return kInvalidArgument;
+        };
+        info.id = p.id;
+        fill_wide(&mut info.title, p.name);
+        fill_wide(&mut info.shortTitle, p.name);
+        fill_wide(&mut info.units, "");
+        info.stepCount = step_count(p);
+        info.defaultNormalizedValue = p.default_normalized();
+        info.unitId = unit_of(p);
+        info.flags = [
+            (p.automatable, kCanAutomate),
+            (p.read_only, kIsReadOnly),
+            (p.hidden, kIsHidden),
+        ]
+        .into_iter()
+        .filter(|&(on, _)| on)
+        .fold(0, |flags, (_, flag)| flags | flag as i32);
+        kResultOk
+    }
+
+    unsafe fn getParamStringByValue(
+        &self,
+        id: u32,
+        normalized: f64,
+        string: *mut String128,
+    ) -> tresult {
+        // SAFETY: the host passes a writable `String128` or null.
+        let (Some(p), Some(string)) = (spec::find(id), unsafe { string.as_mut() }) else {
+            return kInvalidArgument;
+        };
+        fill_wide(string, &format!("{:.3}", p.plain(normalized)));
+        kResultOk
+    }
+
+    unsafe fn getParamValueByString(
+        &self,
+        id: u32,
+        string: *mut TChar,
+        normalized: *mut f64,
+    ) -> tresult {
+        // SAFETY: the host passes a writable value slot or null.
+        let (Some(p), Some(out)) = (spec::find(id), unsafe { normalized.as_mut() }) else {
+            return kInvalidArgument;
+        };
+        if string.is_null() {
+            return kInvalidArgument;
+        }
+        // SAFETY: the host passes a NUL-terminated UTF-16 string, checked not null above.
+        let text = unsafe {
+            let len = (0..).take_while(|&i| *string.add(i) != 0).count();
+            String::from_utf16(std::slice::from_raw_parts(string, len))
+        };
+        match text.ok().and_then(|t| t.trim().parse::<f64>().ok()) {
+            Some(plain) => {
+                *out = p.normalize(plain);
+                kResultOk
+            }
+            None => kResultFalse,
+        }
+    }
+
+    unsafe fn normalizedParamToPlain(&self, id: u32, normalized: f64) -> f64 {
+        spec::find(id).map_or(0.0, |p| p.plain(normalized))
+    }
+
+    unsafe fn plainParamToNormalized(&self, id: u32, plain: f64) -> f64 {
+        spec::find(id).map_or(0.0, |p| p.normalize(plain))
+    }
+
+    unsafe fn getParamNormalized(&self, id: u32) -> f64 {
+        self.core.normalized(id).unwrap_or(0.0)
+    }
+
+    unsafe fn setParamNormalized(&self, id: u32, value: f64) -> tresult {
+        match spec::find(id) {
+            None => kInvalidArgument,
+            Some(p) if p.read_only => kResultFalse,
+            Some(_) => {
+                self.core.set_normalized(id, value);
+                kResultOk
+            }
+        }
+    }
+
+    unsafe fn setComponentHandler(&self, _handler: *mut IComponentHandler) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn createView(&self, _name: FIDString) -> *mut IPlugView {
+        std::ptr::null_mut()
+    }
+}
+
+impl IUnitInfoTrait for Controller {
+    unsafe fn getUnitCount(&self) -> i32 {
+        UNITS.len() as i32
+    }
+
+    unsafe fn getUnitInfo(&self, index: i32, info: *mut UnitInfo) -> tresult {
+        let found = usize::try_from(index).ok().and_then(|i| UNITS.get(i));
+        // SAFETY: the host passes a writable `UnitInfo` or null.
+        let (Some(&(id, parent, name)), Some(info)) = (found, unsafe { info.as_mut() }) else {
+            return kInvalidArgument;
+        };
+        info.id = id;
+        info.parentUnitId = parent;
+        fill_wide(&mut info.name, name);
+        info.programListId = tutti_vst3_sys::Steinberg::Vst::kNoProgramListId;
+        kResultOk
+    }
+
+    unsafe fn getProgramListCount(&self) -> i32 {
+        0
+    }
+
+    unsafe fn getProgramListInfo(&self, _index: i32, _info: *mut ProgramListInfo) -> tresult {
+        kInvalidArgument
+    }
+
+    unsafe fn getProgramName(&self, _list: i32, _index: i32, _name: *mut String128) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn getProgramInfo(
+        &self,
+        _list: i32,
+        _index: i32,
+        _attribute: *const std::ffi::c_char,
+        _value: *mut String128,
+    ) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn hasProgramPitchNames(&self, _list: i32, _index: i32) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn getProgramPitchName(
+        &self,
+        _list: i32,
+        _index: i32,
+        _pitch: i16,
+        _name: *mut String128,
+    ) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn getSelectedUnit(&self) -> i32 {
+        kRootUnitId
+    }
+
+    unsafe fn selectUnit(&self, _unit: i32) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn getUnitByBus(
+        &self,
+        _media: i32,
+        _dir: i32,
+        _bus: i32,
+        _channel: i32,
+        _unit: *mut i32,
+    ) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn setUnitProgramData(&self, _list: i32, _index: i32, _data: *mut IBStream) -> tresult {
+        kResultFalse
+    }
+}
+
+impl IConnectionPointTrait for Controller {
+    unsafe fn connect(&self, other: *mut IConnectionPoint) -> tresult {
+        if other.is_null() {
+            return kInvalidArgument;
+        }
+        self.core.note(Kind::Connect, 0, 0.0);
+        kResultOk
+    }
+
+    unsafe fn disconnect(&self, _other: *mut IConnectionPoint) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn notify(&self, _message: *mut IMessage) -> tresult {
+        kResultFalse
+    }
+}
