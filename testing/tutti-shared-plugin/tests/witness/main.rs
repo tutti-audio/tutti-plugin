@@ -8,3 +8,4 @@ mod params;
 mod ports;
 mod state;
 mod transcript;
+mod vst3;

@@ -55,6 +55,13 @@ impl Core {
         Some(p.plain(self.lock().values[index(id)]))
     }
 
+    /// A host writes a normalized value; it lands as [`Core::set_plain`] lands the plain value it names.
+    pub(crate) fn set_normalized(&self, id: u32, normalized: f64) {
+        if let Some(p) = spec::find(id) {
+            self.set_plain(id, p.plain(normalized));
+        }
+    }
+
     /// A host writes a plain value. A read-only or unknown parameter takes nothing; the others take the value
     /// clamped into range and, when stepped, snapped to a step.
     pub(crate) fn set_plain(&self, id: u32, plain: f64) {

@@ -22,9 +22,10 @@ const HEAD_SIZE: usize = 4 + 4 + VALUES * 8 + 4 + 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Kind {
-    /// The plugin was initialized (CLAP `init`).
+    /// The plugin was initialized (CLAP `init`, VST 3 `IPluginBase::initialize`).
     Init,
-    /// Activated: the `id` is the largest block, the `value` the sample rate.
+    /// Activated: in CLAP the `id` is the largest block and the `value` the sample rate; in VST 3 (`setActive(true)`,
+    /// which carries neither) both are 0 and the block and rate are the [`Kind::Setup`] before it.
     Activate,
     /// Deactivated.
     Deactivate,
@@ -39,9 +40,11 @@ pub enum Kind {
     /// An audio port was switched: the `id` is the port's index, plus 65536 for an output; the `value` is 1 for
     /// active and 0 for inactive.
     PortActive,
+    /// VST 3 `setupProcessing`: the `id` is the largest block, the `value` the sample rate.
+    Setup,
 }
 
-const KINDS: [Kind; 8] = [
+const KINDS: [Kind; 9] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -50,6 +53,7 @@ const KINDS: [Kind; 8] = [
     Kind::Reset,
     Kind::Restore,
     Kind::PortActive,
+    Kind::Setup,
 ];
 
 impl Kind {

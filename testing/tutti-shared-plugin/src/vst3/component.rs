@@ -1,0 +1,256 @@
+//! The component and its audio processor: lifecycle, buses, state and a block that applies parameter changes and
+//! renders nothing yet.
+
+use tutti_vst3_sys::Class;
+use tutti_vst3_sys::ComRef;
+use tutti_vst3_sys::Steinberg::Vst::BusDirections_::kInput;
+use tutti_vst3_sys::Steinberg::Vst::MediaTypes_::kAudio;
+use tutti_vst3_sys::Steinberg::Vst::SymbolicSampleSizes_::{kSample32, kSample64};
+use tutti_vst3_sys::Steinberg::Vst::{
+    BusInfo, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait,
+    IParamValueQueueTrait, IParameterChangesTrait, ProcessData, ProcessSetup, RoutingInfo,
+    SpeakerArrangement, kInfiniteTail,
+};
+use tutti_vst3_sys::Steinberg::{
+    FUnknown, IBStream, IPluginBaseTrait, TUID, kInvalidArgument, kNotImplemented, kResultFalse,
+    kResultOk, tresult,
+};
+
+use super::CONTROLLER_CID;
+use super::bus;
+use super::state::{read_all, write_all};
+use crate::core::Core;
+use crate::core::script::Tail;
+use crate::transcript::Kind;
+
+/// The effect object.
+pub(super) struct Component {
+    core: Core,
+}
+
+impl Component {
+    pub(super) fn new() -> Component {
+        Component { core: Core::new() }
+    }
+}
+
+impl Class for Component {
+    type Interfaces = (IComponent, IAudioProcessor);
+}
+
+fn tresult_of(ok: bool) -> tresult {
+    if ok { kResultOk } else { kResultFalse }
+}
+
+impl IPluginBaseTrait for Component {
+    unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
+        self.core.note(Kind::Init, 0, 0.0);
+        kResultOk
+    }
+
+    unsafe fn terminate(&self) -> tresult {
+        kResultOk
+    }
+}
+
+impl IComponentTrait for Component {
+    unsafe fn getControllerClassId(&self, class_id: *mut TUID) -> tresult {
+        // SAFETY: the host passes a writable `TUID` or null.
+        let Some(class_id) = (unsafe { class_id.as_mut() }) else {
+            return kInvalidArgument;
+        };
+        *class_id = CONTROLLER_CID.map(|byte| byte as std::ffi::c_char);
+        kResultOk
+    }
+
+    unsafe fn setIoMode(&self, _mode: i32) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn getBusCount(&self, media: i32, dir: i32) -> i32 {
+        bus::count(media, dir)
+    }
+
+    unsafe fn getBusInfo(&self, media: i32, dir: i32, index: i32, info: *mut BusInfo) -> tresult {
+        // SAFETY: the host passes a writable `BusInfo` or null.
+        let (Some(found), Some(info)) = (bus::nth(media, dir, index), unsafe { info.as_mut() })
+        else {
+            return kInvalidArgument;
+        };
+        found.describe(info);
+        kResultOk
+    }
+
+    unsafe fn getRoutingInfo(
+        &self,
+        _in_info: *mut RoutingInfo,
+        _out_info: *mut RoutingInfo,
+    ) -> tresult {
+        kNotImplemented
+    }
+
+    unsafe fn activateBus(&self, media: i32, dir: i32, index: i32, state: u8) -> tresult {
+        let Some(found) = bus::nth(media, dir, index) else {
+            return kInvalidArgument;
+        };
+        // Only an audio port is recorded: the event buses carry no transcript kind yet.
+        if media == kAudio as i32 {
+            let port = u32::try_from(index).unwrap_or(u32::MAX);
+            self.core.set_port_active(found.input, port, state != 0);
+        }
+        kResultOk
+    }
+
+    unsafe fn setActive(&self, state: u8) -> tresult {
+        if state == 0 {
+            self.core.note(Kind::Deactivate, 0, 0.0);
+            return kResultOk;
+        }
+        self.core.note(Kind::Activate, 0, 0.0);
+        tresult_of(!self.core.script().refuse_activate)
+    }
+
+    unsafe fn setState(&self, state: *mut IBStream) -> tresult {
+        // SAFETY: the host passes a live stream or null.
+        let restored =
+            unsafe { read_all(state) }.is_some_and(|bytes| self.core.restore(&bytes).is_ok());
+        tresult_of(restored)
+    }
+
+    unsafe fn getState(&self, state: *mut IBStream) -> tresult {
+        // SAFETY: the host passes a live stream or null.
+        tresult_of(unsafe { write_all(state, &self.core.save()) })
+    }
+}
+
+impl IAudioProcessorTrait for Component {
+    unsafe fn setBusArrangements(
+        &self,
+        inputs: *mut SpeakerArrangement,
+        num_ins: i32,
+        outputs: *mut SpeakerArrangement,
+        num_outs: i32,
+    ) -> tresult {
+        let count = |media_dir: i32| bus::count(kAudio as i32, media_dir) as usize;
+        let (ins, outs) = (count(kInput as i32), count(1 - kInput as i32));
+        let given = |ptr: *mut SpeakerArrangement, n: i32| {
+            let n = usize::try_from(n).ok()?;
+            // SAFETY: the host passes `n` arrangements at `ptr`; a null or empty list is not read.
+            (!ptr.is_null() || n == 0).then(|| unsafe { std::slice::from_raw_parts(ptr, n) })
+        };
+        let (Some(inputs), Some(outputs)) = (given(inputs, num_ins), given(outputs, num_outs))
+        else {
+            return kInvalidArgument;
+        };
+        let same = |given: &[SpeakerArrangement], input: bool| {
+            let fixed: Vec<_> = (0..)
+                .map_while(|i| bus::nth(kAudio as i32, i32::from(!input), i))
+                .map(|b| b.arrangement)
+                .collect();
+            given == fixed
+        };
+        tresult_of(
+            inputs.len() == ins
+                && outputs.len() == outs
+                && same(inputs, true)
+                && same(outputs, false),
+        )
+    }
+
+    unsafe fn getBusArrangement(
+        &self,
+        dir: i32,
+        index: i32,
+        arr: *mut SpeakerArrangement,
+    ) -> tresult {
+        // SAFETY: the host passes a writable arrangement or null.
+        let (Some(found), Some(arr)) =
+            (bus::nth(kAudio as i32, dir, index), unsafe { arr.as_mut() })
+        else {
+            return kInvalidArgument;
+        };
+        *arr = found.arrangement;
+        kResultOk
+    }
+
+    unsafe fn canProcessSampleSize(&self, size: i32) -> tresult {
+        tresult_of(size == kSample32 as i32 || size == kSample64 as i32)
+    }
+
+    unsafe fn getLatencySamples(&self) -> u32 {
+        self.core.script().latency()
+    }
+
+    unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
+        // SAFETY: the host passes a `ProcessSetup` or null.
+        let Some(setup) = (unsafe { setup.as_ref() }) else {
+            return kInvalidArgument;
+        };
+        let max = u32::try_from(setup.maxSamplesPerBlock).unwrap_or(0);
+        self.core.note(Kind::Setup, max, setup.sampleRate);
+        kResultOk
+    }
+
+    unsafe fn setProcessing(&self, state: u8) -> tresult {
+        let kind = if state == 0 {
+            Kind::StopProcessing
+        } else {
+            Kind::StartProcessing
+        };
+        self.core.note(kind, 0, 0.0);
+        kResultOk
+    }
+
+    unsafe fn process(&self, data: *mut ProcessData) -> tresult {
+        // SAFETY: the host passes a `ProcessData` or null.
+        let Some(data) = (unsafe { data.as_ref() }) else {
+            return kInvalidArgument;
+        };
+        // SAFETY: the change list is the host's, valid for this call, or null.
+        unsafe { self.apply_changes(data.inputParameterChanges) };
+        kResultOk
+    }
+
+    unsafe fn getTailSamples(&self) -> u32 {
+        let script = self.core.script();
+        if script.tail == Tail::Infinite {
+            kInfiniteTail
+        } else {
+            script.tail_frames()
+        }
+    }
+}
+
+impl Component {
+    /// Applies every point of every queue in a host's change list, in the order the list gives them.
+    ///
+    /// # Safety
+    ///
+    /// `changes` is null or a live `IParameterChanges`.
+    unsafe fn apply_changes(
+        &self,
+        changes: *mut tutti_vst3_sys::Steinberg::Vst::IParameterChanges,
+    ) {
+        // SAFETY: null or live per the caller.
+        let Some(changes) = (unsafe { ComRef::from_raw(changes) }) else {
+            return;
+        };
+        // SAFETY: `changes` is live.
+        for i in 0..unsafe { changes.getParameterCount() } {
+            // SAFETY: an index below the count names a queue the list owns for this call.
+            let queue = unsafe { ComRef::from_raw(changes.getParameterData(i)) };
+            let Some(queue) = queue else {
+                continue;
+            };
+            // SAFETY: `queue` is live.
+            let (id, points) = unsafe { (queue.getParameterId(), queue.getPointCount()) };
+            for point in 0..points {
+                let (mut offset, mut value) = (0, 0.0);
+                // SAFETY: `queue` is live and both slots are writable.
+                if unsafe { queue.getPoint(point, &mut offset, &mut value) } == kResultOk {
+                    self.core.set_normalized(id, value);
+                }
+            }
+        }
+    }
+}

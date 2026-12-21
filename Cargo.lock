@@ -810,6 +810,7 @@ name = "tutti-shared-plugin"
 version = "0.1.0"
 dependencies = [
  "clap-sys",
+ "tutti-vst3-sys",
 ]
 
 [[package]]

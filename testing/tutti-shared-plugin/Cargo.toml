@@ -16,3 +16,4 @@ workspace = true
 
 [dependencies]
 clap-sys.workspace = true
+tutti-vst3-sys.workspace = true

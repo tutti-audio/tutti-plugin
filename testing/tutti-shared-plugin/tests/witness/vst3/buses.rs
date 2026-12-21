@@ -1,0 +1,133 @@
+use tutti_shared_plugin::transcript::Kind;
+use tutti_vst3_sys::Steinberg::Vst::BusDirections_::{kInput, kOutput};
+use tutti_vst3_sys::Steinberg::Vst::BusInfo_::BusFlags_::kDefaultActive;
+use tutti_vst3_sys::Steinberg::Vst::BusTypes_::{kAux, kMain};
+use tutti_vst3_sys::Steinberg::Vst::MediaTypes_::{kAudio, kEvent};
+use tutti_vst3_sys::Steinberg::Vst::SpeakerArr::{kMono, kStereo};
+use tutti_vst3_sys::Steinberg::Vst::{
+    BusInfo, IAudioProcessorTrait, IComponentTrait, SpeakerArrangement,
+};
+use tutti_vst3_sys::Steinberg::{kInvalidArgument, kResultFalse, kResultOk};
+
+use super::host::{Pair, wide};
+
+const IN: i32 = kInput as i32;
+const OUT: i32 = kOutput as i32;
+const AUDIO: i32 = kAudio as i32;
+const EVENT: i32 = kEvent as i32;
+
+fn info(pair: &Pair, media: i32, dir: i32, index: i32) -> Option<(String, i32, u32, u32)> {
+    // SAFETY: a zeroed `BusInfo` is integers and arrays, valid to fill.
+    let mut info: BusInfo = unsafe { std::mem::zeroed() };
+    // SAFETY: the component is live and `info` is writable.
+    let result = unsafe { pair.component.getBusInfo(media, dir, index, &mut info) };
+    (result == kResultOk).then(|| {
+        assert_eq!((info.mediaType, info.direction), (media, dir));
+        (
+            wide(&info.name),
+            info.channelCount,
+            info.busType as u32,
+            info.flags,
+        )
+    })
+}
+
+#[test]
+fn the_buses_are_main_stereo_in_and_out_an_aux_mono_in_and_a_16_channel_event_bus_each_way() {
+    let pair = Pair::new();
+    // SAFETY: the component is live.
+    unsafe {
+        assert_eq!(pair.component.getBusCount(AUDIO, IN), 2);
+        assert_eq!(pair.component.getBusCount(AUDIO, OUT), 1);
+        assert_eq!(pair.component.getBusCount(EVENT, IN), 1);
+        assert_eq!(pair.component.getBusCount(EVENT, OUT), 1);
+        assert_eq!(pair.component.getBusCount(7, IN), 0);
+    }
+    let active = kDefaultActive as u32;
+    assert_eq!(
+        info(&pair, AUDIO, IN, 0),
+        Some(("Main in".into(), 2, kMain as u32, active))
+    );
+    // The aux input is not default-active: its flags are empty.
+    assert_eq!(
+        info(&pair, AUDIO, IN, 1),
+        Some(("Aux in".into(), 1, kAux as u32, 0))
+    );
+    assert_eq!(
+        info(&pair, AUDIO, OUT, 0),
+        Some(("Main out".into(), 2, kMain as u32, active))
+    );
+    assert_eq!(info(&pair, AUDIO, OUT, 1), None);
+    assert_eq!(
+        info(&pair, EVENT, IN, 0),
+        Some(("Notes in".into(), 16, kMain as u32, active))
+    );
+    assert_eq!(
+        info(&pair, EVENT, OUT, 0),
+        Some(("Notes out".into(), 16, kMain as u32, active))
+    );
+    assert_eq!(info(&pair, EVENT, IN, 1), None);
+}
+
+#[test]
+fn the_speaker_arrangements_are_the_spec_and_nothing_else_is_accepted() {
+    let pair = Pair::new();
+    let mut arr: SpeakerArrangement = 0;
+    // SAFETY: the processor is live and every pointer names live slots.
+    unsafe {
+        assert_eq!(pair.processor.getBusArrangement(IN, 0, &mut arr), kResultOk);
+        assert_eq!(arr, kStereo);
+        assert_eq!(pair.processor.getBusArrangement(IN, 1, &mut arr), kResultOk);
+        assert_eq!(arr, kMono);
+        assert_eq!(
+            pair.processor.getBusArrangement(OUT, 0, &mut arr),
+            kResultOk
+        );
+        assert_eq!(arr, kStereo);
+        assert_eq!(
+            pair.processor.getBusArrangement(OUT, 1, &mut arr),
+            kInvalidArgument
+        );
+        let (mut ins, mut outs) = ([kStereo, kMono], [kStereo]);
+        assert_eq!(
+            pair.processor
+                .setBusArrangements(ins.as_mut_ptr(), 2, outs.as_mut_ptr(), 1),
+            kResultOk
+        );
+        ins[0] = kMono;
+        assert_eq!(
+            pair.processor
+                .setBusArrangements(ins.as_mut_ptr(), 2, outs.as_mut_ptr(), 1),
+            kResultFalse
+        );
+        let mut one = [kStereo];
+        assert_eq!(
+            pair.processor
+                .setBusArrangements(one.as_mut_ptr(), 1, outs.as_mut_ptr(), 1),
+            kResultFalse
+        );
+    }
+}
+
+#[test]
+fn switching_a_bus_records_an_audio_port_and_refuses_a_missing_bus() {
+    let pair = Pair::new();
+    // SAFETY: the component is live.
+    unsafe {
+        assert_eq!(pair.component.activateBus(AUDIO, IN, 1, 1), kResultOk);
+        assert_eq!(pair.component.activateBus(AUDIO, OUT, 0, 0), kResultOk);
+        assert_eq!(pair.component.activateBus(EVENT, IN, 0, 1), kResultOk);
+        assert_eq!(
+            pair.component.activateBus(AUDIO, IN, 2, 1),
+            kInvalidArgument
+        );
+        assert_eq!(pair.component.activateBus(AUDIO, 5, 0, 1), kInvalidArgument);
+    }
+    let seen: Vec<(u32, f64)> = pair
+        .component_saved()
+        .of(Kind::PortActive)
+        .map(|r| (r.id, r.value))
+        .collect();
+    // The output port's id carries 65536; the event bus is not an audio port.
+    assert_eq!(seen, [(1, 1.0), (65536, 0.0)]);
+}
