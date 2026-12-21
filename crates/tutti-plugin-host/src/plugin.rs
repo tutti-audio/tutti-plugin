@@ -1,5 +1,5 @@
 use tutti_plugin_db::{Format, PluginFile, PluginId};
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, Ports};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId, ParamInfo, Ports};
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::error_map;
@@ -197,6 +197,40 @@ impl Plugin {
                 #[cfg(feature = "vst3")]
                 Plugin::Vst3(plugin) => crate::vst3::ports(plugin),
             }
+        }
+        #[cfg(not(any(feature = "clap", feature = "vst3")))]
+        match *self {}
+    }
+
+    /// The parameters the plugin declares, in the order it lists them.
+    ///
+    /// A parameter is named by its [`ParamId`](tutti_plugin_types::ParamId), never by its position. One the layer cannot
+    /// read is skipped and the rest are kept: a CLAP stepped parameter whose `max - min` is no whole number, a range
+    /// that is no range, a default outside it, an id an earlier parameter has, a VST 3 parameter with a negative
+    /// step count or in a unit the controller does not list. Each skipped parameter is one `tracing` event at `WARN`
+    /// with the fields `instance`, `call` (`"params"`), `skipped` (its index in the plugin's list) and `reason`.
+    ///
+    /// CLAP gives the range and the default in plain values and the module path as the group. VST 3 gives the range as
+    /// what the controller answers for the normalized values 0 and 1 (ends in order when it answers them falling), the
+    /// default as its plain value at the declared normalized default (the start of the range when none), and the group as
+    /// the names of the unit chain from the root's child to the parameter's unit. A stepped range's steps are CLAP's
+    /// `max - min` and VST 3's `stepCount`, never derived from a conversion.
+    ///
+    /// # Errors
+    ///
+    /// None in process: a parameter that cannot be read is skipped, and a plugin with no parameters has an empty list. The
+    /// call returns a `Result` because the out-of-process twin's call can fail, with the same type.
+    pub fn params(&mut self) -> Result<Vec<ParamInfo>, Error> {
+        #[cfg(any(feature = "clap", feature = "vst3"))]
+        {
+            let instance = self.id();
+            let listing = match self {
+                #[cfg(feature = "clap")]
+                Plugin::Clap(plugin) => crate::clap::params(plugin),
+                #[cfg(feature = "vst3")]
+                Plugin::Vst3(plugin) => crate::vst3::params(plugin),
+            };
+            Ok(listing.report(instance, "params"))
         }
         #[cfg(not(any(feature = "clap", feature = "vst3")))]
         match *self {}

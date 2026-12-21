@@ -5,6 +5,7 @@ use clap_sys::ext::params::{
 use clap_sys::process::CLAP_PROCESS_CONTINUE;
 
 use crate::host::{Plugin, text};
+use crate::state::blob;
 
 const GAIN: u32 = 0;
 const MODE: u32 = 1;
@@ -158,4 +159,16 @@ fn a_block_applies_its_parameter_events_and_continues() {
     let plugin = Plugin::new();
     assert_eq!(plugin.process(&[(GAIN, -3.0)]), CLAP_PROCESS_CONTINUE);
     assert_eq!(value(&plugin, GAIN), -3.0);
+}
+
+#[test]
+fn the_script_widens_mode_to_a_span_with_no_whole_number_of_steps() {
+    let plugin = Plugin::new();
+    assert_eq!(info(&plugin, MODE).max_value, 3.0);
+    // Bit 7.
+    assert!(plugin.restore(&blob(0x80, [0.5; 6])));
+    let mode = info(&plugin, MODE);
+    assert_eq!((mode.min_value, mode.max_value), (0.0, 3.5));
+    assert_ne!(mode.flags & CLAP_PARAM_IS_STEPPED, 0);
+    assert_eq!(info(&plugin, GAIN).max_value, 0.0, "no other parameter");
 }

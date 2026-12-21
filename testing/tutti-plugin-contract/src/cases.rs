@@ -1,4 +1,4 @@
-//! The cases: load and close here, ports in their own module. A case panics with its text when the
+//! The cases: load and close here, ports and parameters in their own modules. A case panics with its text when the
 //! host breaks the contract.
 
 use std::sync::Arc;
@@ -46,6 +46,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ));
     }
     list.extend(crate::ports::cases(format));
+    list.extend(crate::params::cases(format));
     list
 }
 

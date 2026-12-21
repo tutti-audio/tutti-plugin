@@ -32,6 +32,13 @@ impl Controller {
     }
 }
 
+impl Controller {
+    /// Whether the script makes `p`'s plain conversions the identity: a stepped parameter's, under bit 11.
+    fn identity(&self, p: &Param) -> bool {
+        p.stepped && self.core.script().identity_plain
+    }
+}
+
 impl Class for Controller {
     type Interfaces = (IEditController, IUnitInfo, IConnectionPoint);
 }
@@ -103,7 +110,11 @@ impl IEditControllerTrait for Controller {
         fill_wide(&mut info.title, p.name);
         fill_wide(&mut info.shortTitle, p.name);
         fill_wide(&mut info.units, "");
-        info.stepCount = step_count(p);
+        info.stepCount = if p.id == spec::MODE && self.core.script().malformed_param {
+            -1
+        } else {
+            step_count(p)
+        };
         info.defaultNormalizedValue = p.default_normalized();
         info.unitId = unit_of(p);
         info.flags = [
@@ -159,11 +170,23 @@ impl IEditControllerTrait for Controller {
     }
 
     unsafe fn normalizedParamToPlain(&self, id: u32, normalized: f64) -> f64 {
-        spec::find(id).map_or(0.0, |p| p.plain(normalized))
+        spec::find(id).map_or(0.0, |p| {
+            if self.identity(p) {
+                normalized
+            } else {
+                p.plain(normalized)
+            }
+        })
     }
 
     unsafe fn plainParamToNormalized(&self, id: u32, plain: f64) -> f64 {
-        spec::find(id).map_or(0.0, |p| p.normalize(plain))
+        spec::find(id).map_or(0.0, |p| {
+            if self.identity(p) {
+                plain
+            } else {
+                p.normalize(plain)
+            }
+        })
     }
 
     unsafe fn getParamNormalized(&self, id: u32) -> f64 {

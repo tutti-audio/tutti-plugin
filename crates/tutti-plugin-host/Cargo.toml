@@ -19,9 +19,9 @@ workspace = true
 
 [features]
 # Hosting CLAP plugins, through `tutti-clap`.
-clap = ["dep:tutti-clap"]
+clap = ["dep:tutti-clap", "dep:tracing"]
 # Hosting VST 3 plugins, through `tutti-vst3`.
-vst3 = ["dep:tutti-vst3"]
+vst3 = ["dep:tutti-vst3", "dep:tracing"]
 # `Serialize` and `Deserialize` for the values of `tutti-plugin-types` and the db's records.
 serde = ["tutti-plugin-types/serde", "tutti-plugin-db/serde"]
 
@@ -30,5 +30,9 @@ tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
 tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types" }
 tutti-rt-main-thread.workspace = true
 tutti-buffers.workspace = true
+tutti-param.workspace = true
+tutti-units.workspace = true
+# An item a plugin declares and the layer cannot read is skipped and reported as an event, until the counts exist.
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }

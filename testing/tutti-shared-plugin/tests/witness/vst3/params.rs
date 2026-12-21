@@ -8,6 +8,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
 use tutti_vst3_sys::Steinberg::{kInvalidArgument, kResultFalse, kResultOk};
 
 use super::host::{Pair, wide};
+use super::state::blob;
 
 const GAIN: u32 = 0;
 const MODE: u32 = 1;
@@ -198,4 +199,41 @@ fn a_block_without_data_is_refused() {
     // SAFETY: the processor is live; null data is the case under test.
     let result = unsafe { pair.processor.process(std::ptr::null_mut()) };
     assert_eq!(result, kInvalidArgument);
+}
+
+#[test]
+fn the_script_gives_mode_a_negative_step_count_and_no_other_parameter() {
+    let pair = Pair::new();
+    assert_eq!(info(&pair, MODE as i32).stepCount, 3);
+    // Bit 7, restored the way a host restores a controller from the component's state.
+    assert_eq!(
+        pair.set_state_on_controller_from_component(&blob(0x80, [0.5; 6])),
+        kResultOk
+    );
+    assert_eq!(info(&pair, MODE as i32).stepCount, -1);
+    assert_eq!(info(&pair, SCRIPT as i32).stepCount, 255);
+}
+
+#[test]
+fn the_script_makes_the_plain_conversions_of_stepped_parameters_the_identity() {
+    let pair = Pair::new();
+    let plain = |id: u32, n: f64| {
+        // SAFETY: the controller is live.
+        unsafe { pair.controller.normalizedParamToPlain(id, n) }
+    };
+    assert_eq!(plain(MODE, 1.0), 3.0);
+    // Bit 11.
+    assert_eq!(
+        pair.set_state_on_controller_from_component(&blob(0x800, [0.5; 6])),
+        kResultOk
+    );
+    assert_eq!((plain(MODE, 1.0), plain(SCRIPT, 1.0)), (1.0, 1.0));
+    assert_eq!(
+        plain(GAIN, 1.0),
+        0.0,
+        "a continuous parameter keeps its map"
+    );
+    // SAFETY: the controller is live.
+    let normalized = unsafe { pair.controller.plainParamToNormalized(MODE, 0.5) };
+    assert_eq!(normalized, 0.5);
 }

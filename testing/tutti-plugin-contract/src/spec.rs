@@ -5,7 +5,7 @@ use tutti_buffers::{ChannelCount, ChannelMap};
 #[cfg(feature = "clap")]
 use tutti_plugin_db::ClapId;
 use tutti_plugin_db::{ClassUid, PluginId};
-use tutti_plugin_types::{AudioPort, ErrorKind, EventPort, Ports, Role};
+use tutti_plugin_types::{AudioPort, ErrorKind, EventPort, ParamFlags, Ports, Role};
 use tutti_shared_plugin::transcript::Kind;
 
 use crate::Format;
@@ -95,12 +95,16 @@ pub fn gaps(format: Format) -> &'static [Gap] {
 
 /// The script word's bits, as the witness documents them: what the plugin declares of itself changes with them.
 pub mod script {
+    /// `Mode` is declared unreadable: CLAP a step span of 3.5, VST 3 a negative step count.
+    pub const MALFORMED_PARAM: u32 = 1 << 7;
     /// The aux input declares 3 channels in a layout no named map holds.
     pub const ODD_AUX: u32 = 1 << 8;
     /// The aux input cannot be read: CLAP gives it `CLAP_INVALID_ID`, VST 3 refuses its bus info.
     pub const BAD_AUX: u32 = 1 << 9;
     /// CLAP: the aux input declares no port type.
     pub const UNTYPED_AUX: u32 = 1 << 10;
+    /// VST 3: the plain conversions of a stepped parameter are the identity.
+    pub const IDENTITY_PLAIN: u32 = 1 << 11;
 }
 
 fn audio_port(name: &str, role: Role, channels: ChannelMap, default_active: bool) -> AudioPort {
@@ -154,3 +158,107 @@ pub fn unreadable_port(format: Format) -> ErrorKind {
         Format::Vst3 => ErrorKind::Refused,
     }
 }
+
+/// What the reason of a skipped `Mode` says when the plugin declares it unreadable: CLAP's span of 3.5 is no whole
+/// number of steps, which the layer finds; VST 3's negative step count is what the binding refuses.
+pub fn unreadable_param_cause(format: Format) -> &'static str {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => "not a whole number of steps",
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => "negative step count",
+    }
+}
+
+/// What the witness declares of one parameter, in the plugin's own unit.
+#[derive(Clone, Copy, Debug)]
+pub struct Param {
+    /// The id, the same in every format.
+    pub id: u32,
+    /// The name.
+    pub name: &'static str,
+    /// The group path, outermost first.
+    pub group: &'static [&'static str],
+    /// The least and the greatest plain value, as the layer reads them from the plugin.
+    pub ends: (f64, f64),
+    /// The step count, `None` for a continuous parameter.
+    pub steps: Option<u32>,
+    /// The default, plain.
+    pub default: f64,
+    /// The flags.
+    pub flags: ParamFlags,
+}
+
+const AUTO: ParamFlags = ParamFlags::AUTOMATABLE;
+
+/// The parameters of the witness in the order it lists them. `Tone` is a decreasing log map in VST 3
+/// (`plain = 20000 * 1000^(-n)`), so its ends are asked of the plugin as 20000 then 20 and the range is 20 to 20000.
+pub const PARAMS: [Param; 6] = [
+    Param {
+        id: 0,
+        name: "Gain",
+        group: &[],
+        ends: (-12.0, 0.0),
+        steps: None,
+        default: -6.0,
+        flags: AUTO,
+    },
+    Param {
+        id: 1,
+        name: "Mode",
+        group: &[],
+        ends: (0.0, 3.0),
+        steps: Some(3),
+        default: 0.0,
+        flags: AUTO,
+    },
+    Param {
+        id: 2,
+        name: "Meter",
+        group: &[],
+        ends: (0.0, 1.0),
+        steps: None,
+        default: 0.0,
+        flags: ParamFlags::READ_ONLY,
+    },
+    Param {
+        id: 3,
+        name: "Hidden",
+        group: &[],
+        ends: (0.0, 1.0),
+        steps: None,
+        default: 0.0,
+        flags: ParamFlags::HIDDEN,
+    },
+    Param {
+        id: 4,
+        name: "Script",
+        group: &[],
+        ends: (0.0, 255.0),
+        steps: Some(255),
+        default: 0.0,
+        flags: AUTO.union(ParamFlags::HIDDEN),
+    },
+    Param {
+        id: 5,
+        name: "Tone",
+        group: &["Voices", "Filter"],
+        ends: (20.0, 20000.0),
+        steps: None,
+        default: 632.455_532_033_675_9,
+        flags: AUTO,
+    },
+];
+
+/// The `Mode` and `Script` parameters when the plugin's plain conversions of a stepped parameter are the identity
+/// (`script::IDENTITY_PLAIN`): the ends are 0 and 1, but the step counts are the declared 3 and 255.
+pub const IDENTITY_STEPPED: [Param; 2] = [
+    Param {
+        ends: (0.0, 1.0),
+        ..PARAMS[1]
+    },
+    Param {
+        ends: (0.0, 1.0),
+        ..PARAMS[4]
+    },
+];

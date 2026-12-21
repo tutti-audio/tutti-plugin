@@ -31,7 +31,7 @@ unsafe extern "C" fn count(_plugin: *const clap_plugin) -> u32 {
 }
 
 unsafe extern "C" fn get_info(
-    _plugin: *const clap_plugin,
+    plugin: *const clap_plugin,
     index: u32,
     info: *mut clap_param_info,
 ) -> bool {
@@ -57,7 +57,17 @@ unsafe extern "C" fn get_info(
     fill(&mut info.name, p.name);
     fill(&mut info.module, p.group);
     info.min_value = p.min;
-    info.max_value = p.max;
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let malformed = unsafe { Instance::of(plugin) }
+        .core
+        .script()
+        .malformed_param;
+    // A step span of 3.5 is no whole number of steps.
+    info.max_value = if malformed && p.id == spec::MODE {
+        p.max + 0.5
+    } else {
+        p.max
+    };
     info.default_value = p.default;
     true
 }

@@ -207,8 +207,8 @@ mod tests {
     fn a_refused_state_changes_nothing() {
         let core = Core::new();
         core.restore(&blob(0x01, [0.25; 6])).unwrap();
-        // Mode 5, tail 3 and reserved bit 7 are each unknown to the word.
-        for word in [0x05, 0x30, 0x80, u32::MAX] {
+        // Mode 5, tail 3 and reserved bit 12 are each unknown to the word.
+        for word in [0x05, 0x30, 0x1000, u32::MAX] {
             assert!(
                 core.restore(&blob(word, [0.75; 6])).is_err(),
                 "word {word:#x}"
@@ -232,7 +232,9 @@ mod tests {
         assert_eq!((past.latency(), past.tail_frames()), (0, 61 * 48_000));
         assert_eq!(Script::default().tail_frames(), 8191);
         assert!(Script::from_word(0x40).unwrap().refuse_activate);
-        for word in [0x00, 0x11, 0x24, 0x44, 0x100, 0x200, 0x400, 0x740] {
+        for word in [
+            0x00, 0x11, 0x24, 0x44, 0x80, 0x100, 0x200, 0x400, 0x800, 0xfc0,
+        ] {
             assert_eq!(Script::from_word(word).unwrap().word(), word);
         }
     }

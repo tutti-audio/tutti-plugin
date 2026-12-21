@@ -16,9 +16,11 @@
 #![cfg(any(feature = "clap", feature = "vst3"))]
 #![forbid(unsafe_code)]
 
+mod capture;
 mod cases;
 mod format;
 mod harness;
+mod params;
 mod ports;
 mod rig;
 pub mod spec;
