@@ -19,6 +19,7 @@
 mod cases;
 mod format;
 mod harness;
+mod ports;
 mod rig;
 pub mod spec;
 

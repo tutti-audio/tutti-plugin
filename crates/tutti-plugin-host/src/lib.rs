@@ -9,6 +9,7 @@
 //!   ([`Load::run`]) and gets a [`Plugin`].
 //! - [`Plugin`]: a loaded, inactive plugin. [`Plugin::id`] names it, [`Plugin::close`] ends it, and
 //!   `Plugin::as_clap` and `Plugin::as_vst3` (with the format's feature) reach what only one format has.
+//! - [`Plugin::ports`]: what ports a plugin declares, read before it is activated.
 //! - [`Failed`]: a call that consumed a value and did not happen: the value, and the [`Error`] saying why.
 //!
 //! Every failure is a [`tutti_plugin_types::Error`] whose [`source`](std::error::Error::source) is the binding's own
@@ -26,6 +27,8 @@
 
 #[cfg(feature = "clap")]
 mod clap;
+#[cfg(any(feature = "clap", feature = "vst3"))]
+mod convert;
 mod error_map;
 mod failed;
 mod host;

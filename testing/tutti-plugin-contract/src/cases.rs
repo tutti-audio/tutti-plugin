@@ -1,4 +1,5 @@
-//! The cases of piece 6: load and close. A case panics with its text when the host breaks the contract.
+//! The cases: load and close here, ports in their own module. A case panics with its text when the
+//! host breaks the contract.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -44,6 +45,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
             controller_class_is_not_a_plugin,
         ));
     }
+    list.extend(crate::ports::cases(format));
     list
 }
 
@@ -61,13 +63,13 @@ fn try_load(
     Load::new(file, id, host).run(ctx.main)
 }
 
-fn load(ctx: &Ctx<'_>) -> Plugin {
+pub(crate) fn load(ctx: &Ctx<'_>) -> Plugin {
     let id = spec::plugin_id(ctx.format);
     try_load(ctx, ctx.rig.file(ctx.format), &id, None)
         .unwrap_or_else(|e| panic!("the witness does not load: {e}"))
 }
 
-fn close(plugin: Plugin) {
+pub(crate) fn close(plugin: Plugin) {
     plugin
         .close()
         .unwrap_or_else(|e| panic!("the witness does not close: {e}"));
@@ -76,7 +78,7 @@ fn close(plugin: Plugin) {
 /// What the witness recorded of the host's calls to it, one transcript per object the format keeps: CLAP's one plugin;
 /// VST 3's component, then its controller. Until the layer has its own `save`, it is read through the binding's state
 /// call the hatches reach.
-fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
+pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
     let mut out = Vec::new();
     #[cfg(feature = "clap")]
     if let Some(clap) = plugin.as_clap() {
@@ -106,6 +108,36 @@ fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
         );
     }
     out
+}
+
+/// Configures the witness the only way it is configured: restores its state with the script `word` and the values it
+/// had, through the state call of the format's binding (the layer has no state call yet). A VST 3 component's state
+/// reaches its controller too, as a host restores a plugin.
+///
+/// # Panics
+///
+/// When the witness refuses the state.
+pub(crate) fn configure(plugin: &mut Plugin, word: u32) {
+    let before = transcripts(plugin).swap_remove(0);
+    let blob = transcript::encode(&Saved {
+        word,
+        values: before.values,
+        dropped: 0,
+        records: Vec::new(),
+    });
+    #[cfg(feature = "clap")]
+    if let Some(clap) = plugin.as_clap() {
+        clap.state()
+            .expect("the witness has the state extension")
+            .load(&mut blob.as_slice())
+            .expect("the witness takes its script");
+    }
+    #[cfg(feature = "vst3")]
+    if let Some(vst3) = plugin.as_vst3() {
+        vst3.state()
+            .load(&mut blob.as_slice(), None)
+            .expect("the witness takes its script");
+    }
 }
 
 /// A plugin is loaded by the id a file's scan gave it, from the file's own library, and the transcript shows the

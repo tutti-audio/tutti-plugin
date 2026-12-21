@@ -29,5 +29,6 @@ serde = ["tutti-plugin-types/serde", "tutti-plugin-db/serde"]
 tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
 tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types" }
 tutti-rt-main-thread.workspace = true
+tutti-buffers.workspace = true
 tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }

@@ -832,6 +832,7 @@ version = "0.1.0"
 dependencies = [
  "libtest-mimic",
  "tempfile",
+ "tutti-buffers",
  "tutti-plugin-db",
  "tutti-plugin-host",
  "tutti-plugin-types",
@@ -851,6 +852,7 @@ dependencies = [
 name = "tutti-plugin-host"
 version = "0.1.0"
 dependencies = [
+ "tutti-buffers",
  "tutti-clap",
  "tutti-plugin-db",
  "tutti-plugin-types",

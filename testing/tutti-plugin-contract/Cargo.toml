@@ -19,6 +19,7 @@ clap = ["cases", "tutti-plugin-host/clap"]
 vst3 = ["cases", "tutti-plugin-host/vst3"]
 # What the cases need, whichever format runs them.
 cases = [
+    "dep:tutti-buffers",
     "dep:tutti-plugin-db",
     "dep:tutti-plugin-host",
     "dep:tutti-plugin-types",
@@ -28,6 +29,7 @@ cases = [
 ]
 
 [dependencies]
+tutti-buffers = { workspace = true, optional = true }
 tutti-plugin-db = { version = "0.1.0", path = "../../crates/tutti-plugin-db", optional = true }
 tutti-plugin-host = { version = "0.1.0", path = "../../crates/tutti-plugin-host", optional = true }
 tutti-plugin-types = { version = "0.1.0", path = "../../crates/tutti-plugin-types", optional = true }

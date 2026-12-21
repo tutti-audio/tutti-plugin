@@ -1,5 +1,5 @@
 use tutti_plugin_db::{Format, PluginFile, PluginId};
-use tutti_plugin_types::{Error, ErrorKind, InstanceId};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId, Ports};
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::error_map;
@@ -174,6 +174,32 @@ impl Plugin {
             #[cfg(feature = "clap")]
             Plugin::Clap(_) => None,
         }
+    }
+
+    /// The ports the plugin declares: audio and event, inputs and outputs apart, each in the order the plugin lists them.
+    ///
+    /// An index is a position in its own list, as both formats number ports. A port the layer cannot read fails the
+    /// call: skipping one would move the index of every port after it. A CLAP audio port is default-active (CLAP has no
+    /// flag for it); a VST 3 bus is as the plugin flags it. A channel layout [`ChannelMap`](tutti_buffers::ChannelMap)
+    /// has no variant for is `Discrete` with the channel count the plugin declared.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`] (or the binding's kind) when a port or bus cannot be read or contradicts itself: a
+    /// bus whose arrangement has another channel count than it declares, a count past what a port holds, a CLAP port
+    /// with `CLAP_INVALID_ID`. The reason says `ports: ` and which port.
+    pub fn ports(&mut self) -> Result<Ports, Error> {
+        #[cfg(any(feature = "clap", feature = "vst3"))]
+        {
+            match self {
+                #[cfg(feature = "clap")]
+                Plugin::Clap(plugin) => crate::clap::ports(plugin),
+                #[cfg(feature = "vst3")]
+                Plugin::Vst3(plugin) => crate::vst3::ports(plugin),
+            }
+        }
+        #[cfg(not(any(feature = "clap", feature = "vst3")))]
+        match *self {}
     }
 
     /// The format of this plugin.

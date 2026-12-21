@@ -1,0 +1,84 @@
+//! The cases of `Plugin::ports`: what a plugin declares of its audio and event ports before it is activated.
+
+#[cfg(feature = "clap")]
+use tutti_buffers::{ChannelCount, ChannelMap};
+
+use crate::cases::{Case, Ctx, close, configure, load};
+use crate::{Format, spec};
+
+/// The port cases that apply to `format`: a case only a format can fail is listed for that format alone.
+pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
+    let common: [(&'static str, Case); 3] = [
+        ("ports_are_the_witnesss", ports_are_the_witnesss),
+        ("odd_layout_is_discrete", odd_layout_is_discrete),
+        (
+            "unreadable_port_fails_the_call",
+            unreadable_port_fails_the_call,
+        ),
+    ];
+    let only: Vec<(&'static str, Case)> = match format {
+        // CLAP names a port's type, and a port may name none; VST 3 has no such thing.
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![("untyped_port_is_discrete", untyped_port_is_discrete)],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![],
+    };
+    common.into_iter().chain(only).collect()
+}
+
+/// Every port, per direction: names, roles, channel maps, default-active and the channels of an event port. The aux
+/// input is default-active in CLAP, which has no flag for it, and not in VST 3.
+fn ports_are_the_witnesss(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    let ports = plugin.ports().unwrap_or_else(|e| panic!("ports: {e}"));
+    assert_eq!(ports, spec::ports(ctx.format));
+    close(plugin);
+}
+
+/// A layout `ChannelMap` has no name for is `Discrete` with the channel count the plugin declared, and the ports
+/// around it are as they were.
+fn odd_layout_is_discrete(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    configure(&mut plugin, spec::script::ODD_AUX);
+    let mut expected = spec::ports(ctx.format);
+    expected.audio_inputs[1].channels = spec::odd_aux();
+    let ports = plugin.ports().unwrap_or_else(|e| panic!("ports: {e}"));
+    assert_eq!(ports, expected);
+    close(plugin);
+}
+
+/// A port the layer cannot read fails the call, naming the port, with the binding's error as the cause: skipping it
+/// would move the index of every port after it.
+fn unreadable_port_fails_the_call(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    configure(&mut plugin, spec::script::BAD_AUX);
+    let error = plugin
+        .ports()
+        .expect_err("a port that cannot be read was skipped");
+    assert_eq!(error.kind(), spec::unreadable_port(ctx.format), "{error}");
+    assert!(
+        error.reason().starts_with("ports: audio input"),
+        "the reason names the call and the port: {error}"
+    );
+    assert!(
+        error.reason().contains('1'),
+        "the reason names the port's index: {error}"
+    );
+    assert!(
+        std::error::Error::source(&error).is_some(),
+        "the binding's error is the cause"
+    );
+    close(plugin);
+}
+
+/// A CLAP port with no type is arbitrary audio: it is read, `Discrete` with its channel count, never skipped.
+#[cfg(feature = "clap")]
+fn untyped_port_is_discrete(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    configure(&mut plugin, spec::script::UNTYPED_AUX);
+    let ports = plugin.ports().unwrap_or_else(|e| panic!("ports: {e}"));
+    let mut expected = spec::ports(ctx.format);
+    expected.audio_inputs[1].channels = ChannelMap::Discrete(ChannelCount::MONO);
+    assert_eq!(ports, expected);
+    close(plugin);
+}
