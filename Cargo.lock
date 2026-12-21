@@ -803,6 +803,10 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-rt?rev=870049428acf06553fdebe460280c9522e4b7699#870049428acf06553fdebe460280c9522e4b7699"
 
 [[package]]
+name = "tutti-shared-plugin"
+version = "0.1.0"
+
+[[package]]
 name = "tutti-ump"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=582258969f2c1eff1fe8920e20e6bd68028be799#582258969f2c1eff1fe8920e20e6bd68028be799"

@@ -6,6 +6,7 @@ members = [
     "crates/tutti-plugin-probe",
     "crates/tutti-plugin-types",
     "testing/tutti-fault-plugin",
+    "testing/tutti-shared-plugin",
 ]
 
 [workspace.package]

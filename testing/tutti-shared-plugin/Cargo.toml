@@ -1,0 +1,15 @@
+[package]
+name = "tutti-shared-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The witness plugin of the host's contract: one library, every format, configured only through its state"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
