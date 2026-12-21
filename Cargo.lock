@@ -697,6 +697,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-plugin-host"
+version = "0.1.0"
+dependencies = [
+ "tutti-clap",
+ "tutti-plugin-db",
+ "tutti-plugin-types",
+ "tutti-rt-main-thread",
+ "tutti-vst3",
+]
+
+[[package]]
 name = "tutti-plugin-probe"
 version = "0.1.0"
 dependencies = [

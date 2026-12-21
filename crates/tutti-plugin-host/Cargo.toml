@@ -1,0 +1,33 @@
+[package]
+name = "tutti-plugin-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Hosting plugins in process: one load, close and error vocabulary over the CLAP and VST 3 bindings"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "plugin", "clap", "vst3", "host"]
+categories = ["multimedia::audio"]
+readme = "README.md"
+documentation = "https://docs.rs/tutti-plugin-host"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true
+
+[features]
+# Hosting CLAP plugins, through `tutti-clap`.
+clap = ["dep:tutti-clap"]
+# Hosting VST 3 plugins, through `tutti-vst3`.
+vst3 = ["dep:tutti-vst3"]
+# `Serialize` and `Deserialize` for the values of `tutti-plugin-types` and the db's records.
+serde = ["tutti-plugin-types/serde", "tutti-plugin-db/serde"]
+
+[dependencies]
+tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
+tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types" }
+tutti-rt-main-thread.workspace = true
+tutti-clap = { workspace = true, optional = true }
+tutti-vst3 = { workspace = true, optional = true }

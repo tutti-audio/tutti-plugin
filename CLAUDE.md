@@ -54,13 +54,18 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    two threads. It follows the I/O-crate rule: a call blocks only on a child's exit, up to the limit the caller sets;
    it owns and names the thread that waits for each child, and joins it on drop. It has no future and no poll form.
 
+5. `tutti-plugin-host`: hosts a plugin in process, one module per format behind the features `clap` and `vst3` (no default;
+   with neither on, `Plugin` has no value and every load is `Unsupported`), and `serde` forwarding to the value crates.
+   Depends on db and types and on the format bindings (`tutti-clap`, `tutti-vst3`, optional) and `tutti-rt-main-thread`;
+   never on scan or probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.
+
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's tests load: a CLAP and VST 3 library that
 crashes, hangs, exits or refuses as its sidecar file says.
 `testing/tutti-shared-plugin` (never shipped) is the witness the host's contract opens: one library exporting CLAP (and, later,
 VST 3), depending on the format headers only and on no tutti crate, configured only through its state (a script word) and
 read back through the transcript it saves (`tutti_shared_plugin::transcript`).
 
-Scan and probe do not depend on types, and types does not depend on them. A tutti crate from another repository
+Scan and probe do not depend on types, and types does not depend on them; the host depends on neither scan nor probe. A tutti crate from another repository
 is named in `[workspace.dependencies]` at the revision the format bindings pin, and CI fails when a tutti crate appears
 in the tree twice.
 

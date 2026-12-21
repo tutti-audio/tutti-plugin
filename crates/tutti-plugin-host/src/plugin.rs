@@ -1,0 +1,191 @@
+use tutti_plugin_db::{Format, PluginFile, PluginId};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId};
+use tutti_rt_main_thread::MainThreadMarker;
+
+use crate::error_map;
+use crate::{Failed, Host};
+
+/// A plugin load that has not run: the file, the id of the plugin in it and the host to load it for.
+///
+/// The load is the app's to run: [`Load::run`] on the main thread, where both formats want a plugin created. The value
+/// is inert and `Send`; it holds copies, so the file and the id it was made from may go.
+///
+/// ```
+/// use tutti_plugin_db::{ClapId, PluginFile, PluginId};
+/// use tutti_plugin_host::{Host, Load};
+///
+/// fn load_value(file: &PluginFile) -> Load {
+///     let id = PluginId::Clap(ClapId::new("com.example.plugin".to_owned()).unwrap());
+///     Load::new(file, &id, Host::new("my host", "1.0"))
+/// }
+/// # let _ = load_value;
+/// ```
+#[derive(Debug, Clone)]
+#[cfg_attr(
+    not(any(feature = "clap", feature = "vst3")),
+    allow(dead_code, reason = "no format is on, so no load reads the host")
+)]
+pub struct Load {
+    file: PluginFile,
+    id: PluginId,
+    host: Host,
+}
+
+impl Load {
+    /// The load of plugin `id` of `file`, for `host`.
+    pub fn new(file: &PluginFile, id: &PluginId, host: Host) -> Load {
+        Load {
+            file: file.clone(),
+            id: id.clone(),
+            host,
+        }
+    }
+
+    /// Loads the plugin: opens the file's library, creates the plugin `id` names and returns it inactive.
+    ///
+    /// The file's library is opened from [`PluginFile::load_path`] and stays loaded while the plugin is.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidInput`]: the file is of one format and the id of another, or the host's name or version
+    ///   holds a NUL byte.
+    /// - [`ErrorKind::Unsupported`]: the id's format is one this build does not host (its feature is off).
+    /// - [`ErrorKind::NotFound`]: the library has no plugin of that id (VST 3: the id is not a class of its factory), or
+    ///   the library is not a plugin library of the format.
+    /// - Otherwise the binding's own kind: [`Io`](ErrorKind::Io) for a library that cannot be opened,
+    ///   [`Refused`](ErrorKind::Refused) for a plugin that declined, [`Malformed`](ErrorKind::Malformed) for one that
+    ///   broke its format's rules. The reason says `load: ` and what the layer was doing, and the binding's error is the cause, not repeated in the reason.
+    pub fn run(self, main: MainThreadMarker) -> Result<Plugin, Error> {
+        let call = "load";
+        if self.file.format != self.id.format() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!(
+                    "{call}: the file is a {} file and the id is a {} id",
+                    self.file.format,
+                    self.id.format()
+                ),
+            ));
+        }
+        match &self.id {
+            #[cfg(feature = "clap")]
+            PluginId::Clap(id) => {
+                crate::clap::load(main, &self.file, id, &self.host).map(Plugin::from_clap)
+            }
+            #[cfg(feature = "vst3")]
+            PluginId::Vst3(uid) => {
+                crate::vst3::load(main, &self.file, uid, &self.host).map(Plugin::from_vst3)
+            }
+            #[allow(
+                unreachable_patterns,
+                reason = "an arm is unreachable only when its format's feature is on"
+            )]
+            other => {
+                let _ = main;
+                Err(error_map::unsupported(call, other.format()))
+            }
+        }
+    }
+}
+
+/// A loaded, inactive plugin: one arm per format the build hosts.
+///
+/// With neither feature on the enum has no value, so no load succeeds. It is `!Send`: a plugin is used on the thread
+/// that loaded it, as both formats require.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Plugin {
+    /// A CLAP plugin.
+    #[cfg(feature = "clap")]
+    Clap(tutti_clap::Plugin<tutti_clap::Inactive>),
+    /// A VST 3 plugin.
+    #[cfg(feature = "vst3")]
+    Vst3(tutti_vst3::Plugin<tutti_vst3::Inactive>),
+}
+
+impl Plugin {
+    #[cfg(feature = "clap")]
+    fn from_clap(plugin: tutti_clap::Plugin<tutti_clap::Inactive>) -> Plugin {
+        Plugin::Clap(plugin)
+    }
+
+    #[cfg(feature = "vst3")]
+    fn from_vst3(plugin: tutti_vst3::Plugin<tutti_vst3::Inactive>) -> Plugin {
+        Plugin::Vst3(plugin)
+    }
+
+    /// The name of this instance: unique in the process, and the same one the binding gives it.
+    #[must_use]
+    pub fn id(&self) -> InstanceId {
+        match self {
+            #[cfg(feature = "clap")]
+            Plugin::Clap(plugin) => InstanceId(plugin.id().get()),
+            #[cfg(feature = "vst3")]
+            Plugin::Vst3(plugin) => InstanceId(plugin.id().get()),
+            #[cfg(not(any(feature = "clap", feature = "vst3")))]
+            _ => match *self {},
+        }
+    }
+
+    /// Ends the plugin: it is destroyed and, when it was the last of its library, the library is unloaded.
+    ///
+    /// It never waits.
+    ///
+    /// # Errors
+    ///
+    /// A [`Failed`] giving the plugin back: [`ErrorKind::Busy`] while another thread holds the plugin's audio-thread
+    /// role. Retry later.
+    pub fn close(self) -> Result<(), Failed<Plugin>> {
+        match self {
+            #[cfg(feature = "clap")]
+            Plugin::Clap(plugin) => plugin.close().map_err(|failed| {
+                let (plugin, error) = failed.into_parts();
+                Failed::new(
+                    Plugin::Clap(plugin),
+                    error_map::clap("close: the plugin was not closed", error),
+                )
+            }),
+            #[cfg(feature = "vst3")]
+            Plugin::Vst3(plugin) => plugin.close().map_err(|failed| {
+                let (plugin, error) = failed.into_parts();
+                Failed::new(
+                    Plugin::Vst3(plugin),
+                    error_map::vst3("close: the plugin was not closed", error),
+                )
+            }),
+        }
+    }
+
+    /// The CLAP plugin, for what only CLAP has; `None` for a plugin of another format.
+    #[cfg(feature = "clap")]
+    pub fn as_clap(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Inactive>> {
+        match self {
+            Plugin::Clap(plugin) => Some(plugin),
+            #[cfg(feature = "vst3")]
+            Plugin::Vst3(_) => None,
+        }
+    }
+
+    /// The VST 3 plugin, for what only VST 3 has; `None` for a plugin of another format.
+    #[cfg(feature = "vst3")]
+    pub fn as_vst3(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Inactive>> {
+        match self {
+            Plugin::Vst3(plugin) => Some(plugin),
+            #[cfg(feature = "clap")]
+            Plugin::Clap(_) => None,
+        }
+    }
+
+    /// The format of this plugin.
+    #[must_use]
+    pub fn format(&self) -> Format {
+        match self {
+            #[cfg(feature = "clap")]
+            Plugin::Clap(_) => Format::Clap,
+            #[cfg(feature = "vst3")]
+            Plugin::Vst3(_) => Format::Vst3,
+            #[cfg(not(any(feature = "clap", feature = "vst3")))]
+            _ => match *self {},
+        }
+    }
+}

@@ -1,0 +1,44 @@
+//! Hosting plugins in process: one load, close and error vocabulary over the CLAP and VST 3 bindings.
+//!
+//! The crate is a layer that stands on its own: it assumes nothing of a graph, a session or an executor, and a call
+//! does what it needs or tells the app to. Each format is a cargo feature (`clap`, `vst3`; none is on by default),
+//! and each is one module over its binding.
+//!
+//! - [`Host`]: who is hosting, and the wake a plugin may raise from any thread.
+//! - [`Load`]: an inert value naming a plugin file, an id and a host. The app runs it on the main thread
+//!   ([`Load::run`]) and gets a [`Plugin`].
+//! - [`Plugin`]: a loaded, inactive plugin. [`Plugin::id`] names it, [`Plugin::close`] ends it, and
+//!   `Plugin::as_clap` and `Plugin::as_vst3` (with the format's feature) reach what only one format has.
+//! - [`Failed`]: a call that consumed a value and did not happen: the value, and the [`Error`] saying why.
+//!
+//! Every failure is a [`tutti_plugin_types::Error`] whose [`source`](std::error::Error::source) is the binding's own
+//! error, so no cause is lost.
+//!
+//! ```
+//! use tutti_plugin_host::Host;
+//!
+//! let host = Host::new("my host", "1.0").with_wake(|| { /* unpark the thread that drains notices */ });
+//! assert_eq!(host.name(), "my host");
+//! assert_eq!(host.version(), "1.0");
+//! ```
+
+#![forbid(unsafe_code)]
+
+#[cfg(feature = "clap")]
+mod clap;
+mod error_map;
+mod failed;
+mod host;
+mod plugin;
+#[cfg(feature = "vst3")]
+mod vst3;
+
+pub use failed::Failed;
+pub use host::Host;
+pub use plugin::{Load, Plugin};
+#[cfg(feature = "clap")]
+pub use tutti_clap;
+pub use tutti_plugin_types::{Error, ErrorKind, InstanceId};
+pub use tutti_rt_main_thread::MainThreadMarker;
+#[cfg(feature = "vst3")]
+pub use tutti_vst3;
