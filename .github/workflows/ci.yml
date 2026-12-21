@@ -32,6 +32,18 @@ jobs:
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      # One copy of each tutti crate: the bindings pin `tutti-units` and its neighbours by git revision, and a
+      # second revision in the tree makes `Samples` and `Samples` two types. `--depth 0` lists only the duplicated
+      # packages, so any `tutti-` line fails the step; once per feature set the jobs above use.
+      - run: |
+          for features in "" "--all-features" "--features clap" "--features vst3"; do
+            duplicated=$(cargo tree -d --workspace $features --target all -e normal,build,dev --depth 0 --prefix none --locked 2>/dev/null | grep '^tutti-' || true)
+            if [ -n "$duplicated" ]; then
+              echo "tutti crates in the tree twice (features: '$features'):"
+              echo "$duplicated"
+              exit 1
+            fi
+          done
       - run: cargo clippy --workspace --target aarch64-apple-darwin --all-targets --all-features --locked
       - run: cargo clippy --workspace --target aarch64-apple-darwin --all-targets --locked
       - run: cargo clippy --workspace --target x86_64-pc-windows-msvc --all-targets --all-features --locked

@@ -20,9 +20,11 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings     # and again with --all-features
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                         # the library the probe's tests open
+cargo build -p tutti-shared-plugin                        # the witness the host's contract opens (once it exists)
 cargo nextest run --workspace                             # not `cargo test`; and with --all-features, --features clap, --features vst3
 cargo test --workspace --doc                              # nextest does not run doctests
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+cargo tree -d --workspace --target all -e normal,build,dev --depth 0 --prefix none   # no `tutti-` line, with each feature set
 cargo deny check
 cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc
 cargo clippy --workspace --all-targets --target aarch64-apple-darwin
@@ -33,29 +35,40 @@ cargo clippy --workspace --all-targets --target aarch64-apple-darwin
 
 ## Layering
 
-Dependencies point strictly down:
+The plugin layer stands on its own: nothing in it assumes tutti's graph, session or executor sets anything up (thread
+marking, denormal mode, scheduling); a call does what it needs or tells the app to. Dependencies point strictly down; the
+numbers are an order, lowest first, and not a chain: a crate depends only on the lower crates it names.
 
 1. `tutti-plugin-db`: plain records and facts. No binding, no file system, no process, no thread,
    no decision (blame, retry, cacheability are scan's). Depends on std, and `serde` behind a feature.
-2. `tutti-plugin-scan`: finding plugin files (the one walk of the file system) and all policy as pure functions,
+2. `tutti-plugin-types`: the values a host and its out-of-process twin exchange (`Error`, `ErrorKind`, `InstanceId`,
+   and later the parameter, port, event and state values). Values only: no binding, no file system, no process, no
+   thread, no `unsafe`. Depends on db, the unit crates (`tutti-units`, `tutti-param`, ...), `dpi`, and `serde` behind a
+   feature; never on scan, probe, host, a format binding, IPC, a graph or a UI toolkit.
+3. `tutti-plugin-scan`: finding plugin files (the one walk of the file system) and all policy as pure functions,
    and behind feature `sentinel` the crash sentinel (files and a private `postcard` frame, no process and no
    thread). The format bindings (`tutti-clap`, `tutti-vst3`) come in only behind per-format features, and with
    them `describe`, which loads a plugin's module.
-3. `tutti-plugin-probe`: describes plugins out of process with time limits: the child binary, `Prober`, `Probes`.
+4. `tutti-plugin-probe`: describes plugins out of process with time limits: the child binary, `Prober`, `Probes`.
    Depends on db and scan (with its `sentinel` feature), and on `shared_child` to wait for a child and kill it from
    two threads. It follows the I/O-crate rule: a call blocks only on a child's exit, up to the limit the caller sets;
    it owns and names the thread that waits for each child, and joins it on drop. It has no future and no poll form.
 
+5. `tutti-plugin-host` (not built yet): loads and runs plugins. Depends on db and `tutti-plugin-types`, and on the
+   format bindings behind features; not on scan (scan owns the one directory walk, the host takes a `PluginFile`).
+
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's tests load: a CLAP and VST 3 library that
 crashes, hangs, exits or refuses as its sidecar file says.
 
-A plugin host depends on db only.
+Scan and probe do not depend on types, and types does not depend on them. A tutti crate from another repository
+is named in `[workspace.dependencies]` at the revision the format bindings pin, and CI fails when a tutti crate appears
+in the tree twice.
 
 ## Unsafe
 
 Every crate is `#![forbid(unsafe_code)]`, except `tutti-plugin-probe`'s private `os` module, which
-makes the `SetErrorMode` and `WerSetFlags` calls, and the test plugin `testing/tutti-fault-plugin`
-(never shipped), whose C ABI and crashes are `unsafe`. Each `unsafe` block states its contract in a
+makes the `SetErrorMode` and `WerSetFlags` calls, and the test plugins `testing/tutti-fault-plugin` and
+`testing/tutti-shared-plugin` (never shipped), whose C ABI is `unsafe`. Each `unsafe` block states its contract in a
 `// SAFETY:` comment.
 
 ## Testing
@@ -74,6 +87,10 @@ makes the `SetErrorMode` and `WerSetFlags` calls, and the test plugin `testing/t
   shared device or path. A randomized test uses a fixed seed.
 - Tests may create a `MainThreadMarker` with `new_unchecked` (the harness has no main thread), with a
   `// SAFETY:` comment; library code never does.
+- The host's contract is its own crate, `testing/tutti-plugin-contract`, so the out-of-process twin runs the same
+  cases. It runs every case against every format with the one witness, `testing/tutti-shared-plugin`, which is
+  configured only through its state. A case a format cannot pass is a `Gap` that must fail with its text; `gaps = N`
+  is a ratchet that only shrinks. Never `#[ignore]`.
 - Run tests with `cargo nextest`; integration tests of an area share one binary
   (`tests/<area>/main.rs`, one `mod` per file).
 
