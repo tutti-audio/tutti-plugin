@@ -7,6 +7,7 @@ use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Layout, Ports,
 use tutti_units::{Latency, Samples, Tail};
 
 use crate::activate::Activated;
+use crate::clap::Audio;
 use crate::controller::Binding as ControllerBinding;
 use crate::convert::EVENT_BYTES;
 use crate::error_map;
@@ -19,7 +20,7 @@ pub(crate) fn activate<F: Float>(
     mut plugin: Binding<Inactive>,
     ports: &Ports,
     setup: &Setup,
-) -> Result<Activated, Failed<Plugin>> {
+) -> Result<Activated<F>, Failed<Plugin>> {
     if let Err(error) = apply::<F>(&mut plugin, &setup.layout) {
         return Err(Failed::new(Plugin::from_clap(plugin), error));
     }
@@ -43,11 +44,35 @@ pub(crate) fn activate<F: Float>(
     let activation = Activation::new(latency, tail, ports.clone(), setup.layout.clone()).expect(
         "the layout was checked against these ports before activation, so it has one entry per audio port",
     );
+    let audio = match Audio::new(processor, ports, setup) {
+        Ok(audio) => audio,
+        Err(error) => {
+            return Err(Failed::new(
+                undo(active),
+                Error::new(
+                    ErrorKind::OutOfMemory,
+                    "activate: the port buffers could not be allocated",
+                )
+                .with_source(error),
+            ));
+        }
+    };
     Ok(Activated {
         controller: ControllerBinding::Clap(active),
-        processor: ProcessorBinding::Clap(processor),
+        processor: ProcessorBinding::Clap(audio),
         activation,
     })
+}
+
+/// The plugin deactivated again after an activation the layer did not finish. The processor is dropped, so the
+/// plugin's role is free.
+fn undo(active: Binding<Active>) -> Plugin {
+    match active.deactivate() {
+        Ok(plugin) => Plugin::from_clap(plugin),
+        Err(_) => unreachable!(
+            "deactivation is busy only for a thread that forgot an audio-thread guard, and the layer forgets none"
+        ),
+    }
 }
 
 /// Deactivates the plugin, which the layer's own typestate keeps from being busy.

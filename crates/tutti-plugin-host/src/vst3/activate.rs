@@ -1,3 +1,5 @@
+use std::marker::PhantomData;
+
 use tutti_buffers::Float;
 use tutti_plugin_types::{
     Activation, Direction, Error, InstanceId, Layout, Ports, ProcessMode, Setup,
@@ -12,17 +14,19 @@ use crate::controller::Binding as ControllerBinding;
 use crate::convert::EVENT_BYTES;
 use crate::error_map;
 use crate::processor::Binding as ProcessorBinding;
+use crate::vst3::Audio;
+use crate::vst3::process::out_sizes;
 use crate::{Failed, Plugin};
 
 /// The parameters whose changes one block carries, which `Capacity` has no field for.
-const PARAM_QUEUES: usize = 128;
+pub(crate) const PARAM_QUEUES: usize = 128;
 
 /// Activates the plugin for `F`: the plugin is set up for `F`, the buses are switched on or off, and it is activated.
 pub(crate) fn activate<F: Float>(
     plugin: Binding<Inactive>,
     ports: &Ports,
     setup: &Setup,
-) -> Result<Activated, Failed<Plugin>> {
+) -> Result<Activated<F>, Failed<Plugin>> {
     let process = ProcessSetup::new(setup.max_block, setup.rate).with_mode(match setup.mode {
         ProcessMode::Realtime => Mode::Realtime,
         ProcessMode::Offline => Mode::Offline,
@@ -37,14 +41,9 @@ pub(crate) fn activate<F: Float>(
     if let Err(error) = switch(&mut set_up, ports, &setup.layout) {
         return Err(Failed::new(inactive(set_up), error));
     }
-    let events = EventCapacity::new(
-        usize::try_from(setup.capacity.events.get()).unwrap_or(usize::MAX),
-        EVENT_BYTES,
-    );
-    let changes = ChangeCapacity::new(
-        PARAM_QUEUES,
-        usize::try_from(setup.capacity.points.get()).unwrap_or(usize::MAX),
-    );
+    let (event_room, point_room) = out_sizes(setup);
+    let events = EventCapacity::new(event_room, EVENT_BYTES);
+    let changes = ChangeCapacity::new(PARAM_QUEUES, point_room);
     let (active, processor) = match set_up.activate(events, changes) {
         Ok(halves) => halves,
         Err(failed) => {
@@ -71,7 +70,7 @@ pub(crate) fn activate<F: Float>(
     );
     Ok(Activated {
         controller: ControllerBinding::Vst3(active),
-        processor: ProcessorBinding::Vst3(processor),
+        processor: ProcessorBinding::Vst3(Audio::new(processor, setup), PhantomData),
         activation,
     })
 }

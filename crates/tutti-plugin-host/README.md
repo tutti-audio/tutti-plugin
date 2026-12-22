@@ -14,6 +14,7 @@ format behind the features `clap` and `vst3` (none on by default; with none on, 
   type); a refused activation hands the plugin back. `Controller::deactivate` and `close` take the processor back; a
   restart is a deactivate and then an activate. A layout that asks a port for other channels is offered to the
   plugin and read back: a plugin that does not grant them is `Refused`.
+- `Processor::process`: one `Process` block of audio and an `Output`, with no allocation, lock or wait; a block that did not run is a `ProcessError`, counted in `Processor::counts`.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on

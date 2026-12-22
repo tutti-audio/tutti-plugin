@@ -11,6 +11,11 @@
     )
 )]
 
+/// A block the cases run inside `assert_no_alloc` aborts the process on an allocation or a free.
+#[cfg(any(feature = "clap", feature = "vst3"))]
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
 #[cfg(not(any(feature = "clap", feature = "vst3")))]
 fn main() {}
 

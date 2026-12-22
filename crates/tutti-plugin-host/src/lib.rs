@@ -14,6 +14,8 @@
 //!   `!Send`) and a [`Processor<F>`](Processor) (`Send`; the sample width is its type). [`Controller::deactivate`] and
 //!   [`Controller::close`] take the processor back, so a processor never outlives its activation; a call that did not
 //!   happen hands both back ([`Failed`]). A restart is a deactivate and then an activate.
+//! - [`Processor::process`]: one [`Process`] block and an [`Output`], with no allocation, lock or wait; a block
+//!   that did not run is a [`ProcessError`].
 //! - [`Failed`]: a call that consumed a value and did not happen: the value, and the [`Error`] saying why.
 //!
 //! Every failure is a [`tutti_plugin_types::Error`] whose [`source`](std::error::Error::source) is the binding's own
@@ -39,6 +41,7 @@ mod error_map;
 mod failed;
 mod host;
 mod plugin;
+mod process;
 mod processor;
 #[cfg(feature = "vst3")]
 mod vst3;
@@ -47,7 +50,8 @@ pub use controller::Controller;
 pub use failed::Failed;
 pub use host::Host;
 pub use plugin::{Load, Plugin};
-pub use processor::Processor;
+pub use process::{Output, Process, ProcessError};
+pub use processor::{Processor, ProcessorCounts};
 #[cfg(feature = "clap")]
 pub use tutti_clap;
 pub use tutti_plugin_types::{Error, ErrorKind, InstanceId};

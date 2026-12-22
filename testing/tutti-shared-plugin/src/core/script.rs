@@ -2,14 +2,15 @@
 //!
 //! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent), bits
 //! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap), bit 6 refuses `activate`, bits `7..=11` change
-//! what the plugin declares of itself and bits `12..=17` what it takes and answers (see [`Script`]); every other bit is reserved and a word that sets one is
+//! what the plugin declares of itself and bits `12..=18` what it takes and answers (see [`Script`]); every other bit is reserved and a word that sets one is
 //! refused, so a test that scripts the plugin with a word this version does not know fails instead of running
 //! unconfigured.
 
-/// What a block renders (no format renders yet; the word already carries the choice).
+/// What a block renders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
-    /// `out = in + tag(bus, channel)`.
+    /// `out[c][i] = main[c][i] + aux[0][i] + (c + 1)`; the aux is added when its port has channels, and a host gives
+    /// an inactive one silence.
     Tag,
     /// Like `Tag`, delayed by [`Mode::LATENCY`] frames, which the plugin reports.
     Delay,
@@ -75,6 +76,8 @@ pub(crate) struct Script {
     pub(crate) fixed_layout: bool,
     /// Bit 17 (VST 3 only): the aux input declares no channels and `getBusArrangement` answers no speakers for it.
     pub(crate) empty_aux: bool,
+    /// Bit 18: `process` fails: CLAP answers `CLAP_PROCESS_ERROR`, VST 3 `kResultFalse`.
+    pub(crate) refuse_process: bool,
 }
 
 impl Default for Script {
@@ -94,6 +97,7 @@ impl Default for Script {
             ignore_layout: false,
             fixed_layout: false,
             empty_aux: false,
+            refuse_process: false,
         }
     }
 }
@@ -116,7 +120,7 @@ impl Script {
             _ => return None,
         };
         let bit = |n: u32| word & (1 << n) != 0;
-        (word >> 18 == 0).then_some(Script {
+        (word >> 19 == 0).then_some(Script {
             mode,
             tail,
             refuse_activate: bit(6),
@@ -131,6 +135,7 @@ impl Script {
             ignore_layout: bit(15),
             fixed_layout: bit(16),
             empty_aux: bit(17),
+            refuse_process: bit(18),
         })
     }
 
@@ -151,6 +156,7 @@ impl Script {
             self.ignore_layout,
             self.fixed_layout,
             self.empty_aux,
+            self.refuse_process,
         ];
         let flags = flags
             .iter()

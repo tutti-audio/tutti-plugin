@@ -5,12 +5,30 @@ pub(crate) mod script;
 pub(crate) mod spec;
 mod transcript_rec;
 
+use std::ops::Add;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use self::script::Script;
+use self::script::{Mode, Script};
 use self::transcript_rec::Recorder;
 use crate::transcript::{self, Farewell, Kind, Saved};
+
+/// A sample as the block's width has it.
+pub(crate) trait Sample: Copy + Default + Add<Output = Self> {
+    fn from_u8(value: u8) -> Self;
+}
+
+impl Sample for f32 {
+    fn from_u8(value: u8) -> Self {
+        f32::from(value)
+    }
+}
+
+impl Sample for f64 {
+    fn from_u8(value: u8) -> Self {
+        f64::from(value)
+    }
+}
 
 /// The serial number the next object gets.
 static NEXT_SERIAL: AtomicU32 = AtomicU32::new(1);
@@ -153,6 +171,28 @@ impl Core {
         true
     }
 
+    /// Renders one channel of the main output. `main` is the input channel of the same index, `aux` the aux input's
+    /// first channel when it has one; all are `out.len()` long.
+    pub(crate) fn render<S: Sample>(
+        &self,
+        channel: usize,
+        main: &[S],
+        aux: Option<&[S]>,
+        out: &mut [S],
+    ) {
+        match self.lock().script.mode {
+            Mode::Tag => {
+                let tag = S::from_u8(u8::try_from(channel + 1).unwrap_or(u8::MAX));
+                for (i, (out, main)) in out.iter_mut().zip(main).enumerate() {
+                    let aux = aux.map_or_else(S::default, |a| a[i]);
+                    *out = *main + aux + tag;
+                }
+            }
+            // `Delay`, `Level` and `Notes` follow audio, parameters and notes that no case sends yet.
+            Mode::Delay | Mode::Level | Mode::Notes | Mode::Silent => {}
+        }
+    }
+
     /// The object ends: the transcript says so, and the library keeps what it recorded for the objects that remain.
     pub(crate) fn terminate(&self) {
         let kinds = {
@@ -292,8 +332,8 @@ mod tests {
     fn a_refused_state_changes_nothing() {
         let core = Core::new();
         core.restore(&blob(0x01, [0.25; 6])).unwrap();
-        // Mode 5, tail 3 and reserved bit 18 are each unknown to the word.
-        for word in [0x05, 0x30, 0x40000, u32::MAX] {
+        // Mode 5, tail 3 and reserved bit 19 are each unknown to the word.
+        for word in [0x05, 0x30, 0x80000, u32::MAX] {
             assert!(
                 core.restore(&blob(word, [0.75; 6])).is_err(),
                 "word {word:#x}"
@@ -318,7 +358,8 @@ mod tests {
         assert_eq!(Script::default().tail_frames(), 8191);
         assert!(Script::from_word(0x40).unwrap().refuse_activate);
         for word in [
-            0x00, 0x11, 0x24, 0x44, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x3ffc0,
+            0x00, 0x11, 0x24, 0x44, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x40000,
+            0x7ffc0,
         ] {
             assert_eq!(Script::from_word(word).unwrap().word(), word);
         }
@@ -348,7 +389,7 @@ mod tests {
         assert!(both.no_f64 && both.refuse_deactivate);
         let no_f64 = Script::from_word(0x1000).unwrap();
         assert!(no_f64.no_f64 && !no_f64.refuse_deactivate);
-        assert!(Script::from_word(0x40000).is_none());
+        assert!(Script::from_word(0x80000).is_none());
     }
 
     #[test]

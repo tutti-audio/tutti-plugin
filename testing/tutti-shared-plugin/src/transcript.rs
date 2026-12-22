@@ -61,9 +61,17 @@ pub enum Kind {
     /// `setBusArrangements`, one per bus of the lists, inputs then outputs): the `id` is the port's index, plus 65536 for
     /// an output; the `value` is the channels asked.
     Layout,
+    /// A block was processed, or refused: the `id` is its frames and the `value` its steady time, -1 when the host
+    /// gave none (CLAP `steady_time`; VST 3 `continousTimeSamples` when `kContTimeValid`).
+    Block,
+    /// The channels of one audio port of a block: the `id` is the port's index, plus 65536 for an output.
+    BusChannels,
+    /// The silent channels of one input port of a block, as the host flagged them: the `id` is the port's index, the
+    /// `value` the mask (CLAP `constant_mask`, VST 3 `silenceFlags`).
+    BusSilence,
 }
 
-const KINDS: [Kind; 15] = [
+const KINDS: [Kind; 18] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -79,6 +87,9 @@ const KINDS: [Kind; 15] = [
     Kind::EventBusActive,
     Kind::Terminate,
     Kind::Layout,
+    Kind::Block,
+    Kind::BusChannels,
+    Kind::BusSilence,
 ];
 
 impl Kind {

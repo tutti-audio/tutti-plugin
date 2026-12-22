@@ -56,8 +56,10 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
 
 5. `tutti-plugin-host`: hosts a plugin in process, one module per format behind the features `clap` and `vst3` (no default;
    with neither on, `Plugin` has no value and every load is `Unsupported`), and `serde` forwarding to the value crates.
-   Depends on db and types and on the format bindings (`tutti-clap`, `tutti-vst3`, optional) and `tutti-rt-main-thread`;
-   never on scan or probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.
+   Depends on db and types and on the format bindings (`tutti-clap`, `tutti-vst3`, optional) and `tutti-rt-main-thread`,
+   and for the audio path on `tutti-buffers`, `tutti-rt-metrics` and `arrayvec`; never on scan or
+   probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge. `Processor::process` never allocates,
+   frees, locks, waits or logs, and the contract runs it under `assert_no_alloc`.
 
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's tests load: a CLAP and VST 3 library that
 crashes, hangs, exits or refuses as its sidecar file says.

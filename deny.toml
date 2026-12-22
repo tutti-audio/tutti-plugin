@@ -18,6 +18,8 @@ allow = [
     # libloading, which the format bindings open a plugin's library with.
     "ISC",
     "Unicode-3.0",
+    # assert_no_alloc, the allocation check of the host's contract (a test-only dependency).
+    "BSD-1-Clause",
 ]
 confidence-threshold = 0.9
 

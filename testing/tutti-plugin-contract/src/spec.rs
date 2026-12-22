@@ -125,6 +125,8 @@ pub mod script {
     pub const FIXED_LAYOUT: u32 = 1 << 16;
     /// VST 3: the aux input declares no channels and its current arrangement is empty.
     pub const EMPTY_AUX: u32 = 1 << 17;
+    /// The plugin fails each block.
+    pub const REFUSE_PROCESS: u32 = 1 << 18;
 }
 
 /// The latency the render mode `Delay` reports, in frames.
@@ -393,3 +395,26 @@ pub const IDENTITY_STEPPED: [Param; 2] = [
         ..PARAMS[4]
     },
 ];
+
+/// What a host that switched an input port off flags it with, for a port of one channel: CLAP's `constant_mask` bit
+/// per channel (`audio-ports-activation.h`: "filled with 0 and the constant_mask shall be set"), VST 3's
+/// `silenceFlags`, a bit per silent channel.
+pub fn silent_input_mask(format: Format) -> f64 {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => 1.0,
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => 1.0,
+    }
+}
+
+/// The channels of every audio port the plugin is handed in each block of the default ports, inputs then outputs:
+/// `(id, channels)` with an output's id 65536 above its index. An inactive port is handed to the plugin too.
+pub fn block_ports(format: Format) -> Vec<(u32, f64)> {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![(0, 2.0), (1, 1.0), (65536, 2.0)],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![(0, 2.0), (1, 1.0), (65536, 2.0)],
+    }
+}

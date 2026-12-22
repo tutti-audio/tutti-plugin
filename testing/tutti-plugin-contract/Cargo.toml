@@ -19,6 +19,7 @@ clap = ["cases", "tutti-plugin-host/clap"]
 vst3 = ["cases", "tutti-plugin-host/vst3"]
 # What the cases need, whichever format runs them.
 cases = [
+    "dep:assert_no_alloc",
     "dep:tracing",
     "dep:tutti-buffers",
     "dep:tutti-plugin-db",
@@ -40,6 +41,7 @@ tutti-rt-main-thread = { workspace = true, optional = true }
 # The transcript's reader, which the witness owns so the contract has no layout code of its own.
 tutti-shared-plugin = { path = "../tutti-shared-plugin", optional = true }
 tempfile = { version = "3", optional = true }
+assert_no_alloc = { workspace = true, optional = true }
 tutti-units = { workspace = true, optional = true }
 
 [dev-dependencies]

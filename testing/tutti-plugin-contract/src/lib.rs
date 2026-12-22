@@ -23,6 +23,7 @@ mod harness;
 mod lifecycle;
 mod params;
 mod ports;
+mod process;
 mod rig;
 pub mod spec;
 

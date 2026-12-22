@@ -4,6 +4,7 @@
 use std::ffi::{c_char, c_void};
 use std::ptr;
 
+use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, clap_event_param_value, clap_input_events,
 };
@@ -159,9 +160,122 @@ unsafe extern "C" fn process(
     let Some(process) = process else {
         return CLAP_PROCESS_ERROR;
     };
+    core.note(
+        Kind::Block,
+        process.frames_count,
+        if process.steady_time < 0 {
+            -1.0
+        } else {
+            process.steady_time as f64
+        },
+    );
+    // SAFETY: the buffers are the host's, valid for this call, as many as its counts say.
+    unsafe { note_ports(core, process) };
     // SAFETY: the event list is the host's, valid for this call.
     unsafe { apply_params(core, process.in_events) };
+    if core.script().refuse_process {
+        return CLAP_PROCESS_ERROR;
+    }
+    // SAFETY: as above; the host's buffers hold `frames_count` samples each.
+    unsafe { render(core, process) };
     CLAP_PROCESS_CONTINUE
+}
+
+/// The host's buffers of one direction.
+///
+/// # Safety
+///
+/// `buffers` is null or `count` buffers, valid for the call.
+unsafe fn buffers<'a>(buffers: *const clap_audio_buffer, count: u32) -> &'a [clap_audio_buffer] {
+    if buffers.is_null() {
+        &[]
+    } else {
+        // SAFETY: `count` buffers per the caller.
+        unsafe { std::slice::from_raw_parts(buffers, count as usize) }
+    }
+}
+
+/// Records each port's channels and each input's silence flags.
+///
+/// # Safety
+///
+/// `process` is the host's, valid for the call.
+unsafe fn note_ports(core: &Core, process: &clap_process) {
+    // SAFETY: as many buffers as the counts say.
+    let (inputs, outputs) = unsafe {
+        (
+            buffers(process.audio_inputs, process.audio_inputs_count),
+            buffers(process.audio_outputs, process.audio_outputs_count),
+        )
+    };
+    for (direction, ports) in [(0, inputs), (1 << 16, outputs)] {
+        for (index, port) in (0..).zip(ports) {
+            core.note(
+                Kind::BusChannels,
+                direction + index,
+                f64::from(port.channel_count),
+            );
+        }
+    }
+    for (index, port) in (0..).zip(inputs) {
+        core.note(Kind::BusSilence, index, port.constant_mask as f64);
+    }
+}
+
+/// Renders the main output from the main and aux inputs, in the block's width.
+///
+/// # Safety
+///
+/// `process` is the host's, valid for the call, each channel `frames_count` samples.
+unsafe fn render(core: &Core, process: &clap_process) {
+    // SAFETY: as many buffers as the counts say.
+    let (inputs, outputs) = unsafe {
+        (
+            buffers(process.audio_inputs, process.audio_inputs_count),
+            buffers(process.audio_outputs, process.audio_outputs_count),
+        )
+    };
+    let n = process.frames_count as usize;
+    let (Some(main), Some(out)) = (inputs.first(), outputs.first()) else {
+        return;
+    };
+    let aux = inputs.get(1).filter(|aux| aux.channel_count > 0);
+    for c in 0..out.channel_count.min(main.channel_count) as usize {
+        // SAFETY: the host gives `data32` or `data64`, `channel_count` pointers to `frames_count` samples.
+        unsafe {
+            if out.data64.is_null() {
+                core.render::<f32>(
+                    c,
+                    channel(main.data32, c, n),
+                    aux.map(|aux| channel(aux.data32, 0, n)),
+                    channel_mut(out.data32, c, n),
+                );
+            } else {
+                core.render::<f64>(
+                    c,
+                    channel(main.data64, c, n),
+                    aux.map(|aux| channel(aux.data64, 0, n)),
+                    channel_mut(out.data64, c, n),
+                );
+            }
+        }
+    }
+}
+
+/// # Safety
+///
+/// `channels` holds more than `c` pointers, the `c`th to `n` samples.
+unsafe fn channel<'a, S>(channels: *mut *mut S, c: usize, n: usize) -> &'a [S] {
+    // SAFETY: per the caller.
+    unsafe { std::slice::from_raw_parts(*channels.add(c), n) }
+}
+
+/// # Safety
+///
+/// As [`channel`], and nothing else holds the channel for the call.
+unsafe fn channel_mut<'a, S>(channels: *mut *mut S, c: usize, n: usize) -> &'a mut [S] {
+    // SAFETY: per the caller.
+    unsafe { std::slice::from_raw_parts_mut(*channels.add(c), n) }
 }
 
 static LATENCY: clap_plugin_latency = clap_plugin_latency { get: Some(latency) };

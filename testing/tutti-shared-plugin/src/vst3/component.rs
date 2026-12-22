@@ -5,12 +5,14 @@ use tutti_vst3_sys::Class;
 use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Steinberg::Vst::BusDirections_::kInput;
 use tutti_vst3_sys::Steinberg::Vst::MediaTypes_::kAudio;
+use tutti_vst3_sys::Steinberg::Vst::ProcessContext_::StatesAndFlags_::kContTimeValid;
 use tutti_vst3_sys::Steinberg::Vst::SpeakerArr::{kMono, kStereo};
 use tutti_vst3_sys::Steinberg::Vst::SymbolicSampleSizes_::{kSample32, kSample64};
 use tutti_vst3_sys::Steinberg::Vst::{
-    BusInfo, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait, IConnectionPoint,
-    IConnectionPointTrait, IMessage, IParamValueQueueTrait, IParameterChangesTrait, ProcessData,
-    ProcessSetup, RoutingInfo, SpeakerArrangement, kInfiniteTail,
+    AudioBusBuffers, BusInfo, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait,
+    IConnectionPoint, IConnectionPointTrait, IMessage, IParamValueQueueTrait,
+    IParameterChangesTrait, ProcessData, ProcessSetup, RoutingInfo, SpeakerArrangement,
+    kInfiniteTail,
 };
 use tutti_vst3_sys::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TUID, kInvalidArgument, kNotImplemented, kResultFalse,
@@ -252,8 +254,21 @@ impl IAudioProcessorTrait for Component {
         let Some(data) = (unsafe { data.as_ref() }) else {
             return kInvalidArgument;
         };
+        // SAFETY: a non-null context is the host's, valid for this call.
+        let steady = unsafe { data.processContext.as_ref() }
+            .filter(|context| context.state & kContTimeValid as u32 != 0)
+            .map_or(-1.0, |context| context.continousTimeSamples as f64);
+        let frames = u32::try_from(data.numSamples).unwrap_or(0);
+        self.core.note(Kind::Block, frames, steady);
+        // SAFETY: the bus lists are the host's, as many as the counts say, valid for this call.
+        unsafe { self.note_buses(data) };
         // SAFETY: the change list is the host's, valid for this call, or null.
         unsafe { self.apply_changes(data.inputParameterChanges) };
+        if self.core.script().refuse_process {
+            return kResultFalse;
+        }
+        // SAFETY: as above; each channel holds `numSamples` samples of the width the block names.
+        unsafe { self.render(data) };
         kResultOk
     }
 
@@ -267,7 +282,102 @@ impl IAudioProcessorTrait for Component {
     }
 }
 
+/// The host's buses of one direction.
+///
+/// # Safety
+///
+/// `buses` is null or `count` buses, valid for the call.
+unsafe fn buses<'a>(buses: *const AudioBusBuffers, count: i32) -> &'a [AudioBusBuffers] {
+    match usize::try_from(count) {
+        // SAFETY: `count` buses per the caller.
+        Ok(count) if !buses.is_null() => unsafe { std::slice::from_raw_parts(buses, count) },
+        _ => &[],
+    }
+}
+
+/// The `c`th channel of a bus of `n` samples.
+///
+/// # Safety
+///
+/// `channels` holds more than `c` pointers, the `c`th to `n` samples, held by nothing else for the call.
+unsafe fn channel<'a, S>(channels: *mut *mut S, c: usize, n: usize) -> &'a mut [S] {
+    // SAFETY: per the caller.
+    unsafe { std::slice::from_raw_parts_mut(*channels.add(c), n) }
+}
+
 impl Component {
+    /// Records each bus's channels and each input's silence flags.
+    ///
+    /// # Safety
+    ///
+    /// `data`'s bus lists are the host's, valid for the call.
+    unsafe fn note_buses(&self, data: &ProcessData) {
+        // SAFETY: as many buses as the counts say.
+        let (inputs, outputs) = unsafe {
+            (
+                buses(data.inputs, data.numInputs),
+                buses(data.outputs, data.numOutputs),
+            )
+        };
+        for (direction, list) in [(0, inputs), (1 << 16, outputs)] {
+            for (index, bus) in (0..).zip(list) {
+                self.core.note(
+                    Kind::BusChannels,
+                    direction + index,
+                    f64::from(bus.numChannels),
+                );
+            }
+        }
+        for (index, bus) in (0..).zip(inputs) {
+            self.core
+                .note(Kind::BusSilence, index, bus.silenceFlags as f64);
+        }
+    }
+
+    /// Renders the main output from the main and aux inputs, in the block's width.
+    ///
+    /// # Safety
+    ///
+    /// `data` is the host's, valid for the call, each channel `numSamples` samples of the width it names.
+    unsafe fn render(&self, data: &ProcessData) {
+        // SAFETY: as many buses as the counts say.
+        let (inputs, outputs) = unsafe {
+            (
+                buses(data.inputs, data.numInputs),
+                buses(data.outputs, data.numOutputs),
+            )
+        };
+        let n = usize::try_from(data.numSamples).unwrap_or(0);
+        let (Some(main), Some(out)) = (inputs.first(), outputs.first()) else {
+            return;
+        };
+        if n == 0 {
+            return;
+        }
+        let aux = inputs.get(1).filter(|aux| aux.numChannels > 0);
+        for c in 0..usize::try_from(out.numChannels.min(main.numChannels)).unwrap_or(0) {
+            // SAFETY: the host gives `channelBuffers32` or `channelBuffers64` by the block's sample size,
+            // `numChannels` pointers to `numSamples` samples.
+            unsafe {
+                if data.symbolicSampleSize == kSample64 as i32 {
+                    self.core.render::<f64>(
+                        c,
+                        channel(main.__field0.channelBuffers64, c, n),
+                        aux.map(|aux| &*channel(aux.__field0.channelBuffers64, 0, n)),
+                        channel(out.__field0.channelBuffers64, c, n),
+                    );
+                } else {
+                    self.core.render::<f32>(
+                        c,
+                        channel(main.__field0.channelBuffers32, c, n),
+                        aux.map(|aux| &*channel(aux.__field0.channelBuffers32, 0, n)),
+                        channel(out.__field0.channelBuffers32, c, n),
+                    );
+                }
+            }
+        }
+    }
+
     /// Applies every point of every queue in a host's change list, in the order the list gives them.
     ///
     /// # Safety

@@ -10,14 +10,16 @@ use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Layout, Ports}
 #[cfg(any(feature = "clap", feature = "vst3"))]
 use crate::controller::Binding as ControllerBinding;
 #[cfg(any(feature = "clap", feature = "vst3"))]
+use crate::process::MAX_AUDIO_PORTS;
+#[cfg(any(feature = "clap", feature = "vst3"))]
 use crate::processor::Binding as ProcessorBinding;
 use crate::{Controller, Failed, Plugin, Processor};
 
 /// What a format's activation made: the halves and what the plugin reported.
 #[cfg(any(feature = "clap", feature = "vst3"))]
-pub(crate) struct Activated {
+pub(crate) struct Activated<F: Float> {
     pub(crate) controller: ControllerBinding,
-    pub(crate) processor: ProcessorBinding,
+    pub(crate) processor: ProcessorBinding<F>,
     pub(crate) activation: Activation,
 }
 
@@ -40,7 +42,8 @@ impl Plugin {
     /// - [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput): the layout has other ports than the plugin declares (a [`Setup`] made for
     ///   another plugin), or the plugin refuses a block of the setup's size.
     /// - [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported): the plugin cannot take `F` on an active port, cannot
-    ///   switch a port off or cannot change its layout, or the format cannot express the channels asked.
+    ///   switch a port off or cannot change its layout, declares more than 128 audio ports one way, or the format cannot
+    ///   express the channels asked.
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): the plugin declines the channels asked of a port (it says
     ///   no, or says yes and grants others), or declines the activation itself.
     /// - Otherwise the binding's own kind: [`Malformed`](crate::ErrorKind::Malformed) for ports or buses it cannot read.
@@ -87,6 +90,12 @@ impl Plugin {
             )
             .with_source(error)
         })?;
+        for (direction, declared) in [
+            (Direction::Input, ports.audio_inputs.len()),
+            (Direction::Output, ports.audio_outputs.len()),
+        ] {
+            check_port_count(direction, declared)?;
+        }
         setup.layout.check(&ports).map_err(|error| {
             Error::new(
                 ErrorKind::InvalidInput,
@@ -121,6 +130,33 @@ impl Plugin {
                 ),
             )),
         }
+    }
+}
+
+/// Whether a block's list of buffers holds `declared` ports of `direction`.
+#[cfg(any(feature = "clap", feature = "vst3"))]
+fn check_port_count(direction: Direction, declared: usize) -> Result<(), Error> {
+    if declared > MAX_AUDIO_PORTS {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            format!(
+                "activate: the plugin declares {declared} audio {direction} ports and the layer takes {MAX_AUDIO_PORTS}"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, any(feature = "clap", feature = "vst3")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plugin_with_more_ports_than_a_block_holds_is_unsupported() {
+        assert!(check_port_count(Direction::Input, MAX_AUDIO_PORTS).is_ok());
+        let error = check_port_count(Direction::Output, MAX_AUDIO_PORTS + 1).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert!(error.reason().starts_with("activate: "), "{error}");
     }
 }
 
