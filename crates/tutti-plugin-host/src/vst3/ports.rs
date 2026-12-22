@@ -3,7 +3,6 @@ use tutti_plugin_types::{AudioPort, Error, ErrorKind, EventPort, Ports, Role};
 use tutti_vst3::{BusFlags, BusInfo, BusType, Direction, Inactive, MediaType, Plugin};
 
 use super::speakers;
-use crate::convert::channel_count;
 use crate::error_map;
 
 /// The plugin's buses, per media type and direction, in the order the plugin lists them.
@@ -58,7 +57,7 @@ fn audio(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<Audi
             let mask = plugin.bus_arrangement(direction, index).map_err(|e| {
                 error_map::vst3(format!("ports: {what}'s arrangement could not be read"), e)
             })?;
-            let declared = channel_count("ports", &what, info.channels)?;
+            let declared = info.channels;
             if mask.channels() != declared {
                 return Err(Error::new(
                     ErrorKind::Malformed,
@@ -87,11 +86,9 @@ fn audio(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<Audi
 fn events(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<EventPort>, Error> {
     buses(plugin, MediaType::Event, direction)?
         .into_iter()
-        .enumerate()
-        .map(|(index, info)| {
-            let what = format!("event {} bus {index}", name(direction));
+        .map(|info| {
             Ok(EventPort {
-                channels: channel_count("ports", &what, info.channels)?,
+                channels: info.channels,
                 name: info.name,
             })
         })

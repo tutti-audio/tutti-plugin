@@ -17,9 +17,9 @@ use crate::{Controller, Failed, Plugin, Processor};
 
 /// What a format's activation made: the halves and what the plugin reported.
 #[cfg(any(feature = "clap", feature = "vst3"))]
-pub(crate) struct Activated<F: Float> {
+pub(crate) struct Activated {
     pub(crate) controller: ControllerBinding,
-    pub(crate) processor: ProcessorBinding<F>,
+    pub(crate) processor: ProcessorBinding,
     pub(crate) activation: Activation,
 }
 

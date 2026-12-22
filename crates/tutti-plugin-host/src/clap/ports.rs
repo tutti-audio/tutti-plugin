@@ -2,7 +2,6 @@ use tutti_buffers::{AmbisonicOrder, ChannelCount, ChannelMap, MAX_CHANNELS};
 use tutti_clap::{AudioPortFlags, AudioPortInfo, Direction, Inactive, Plugin, PortType};
 use tutti_plugin_types::{AudioPort, Error, EventPort, Ports, Role};
 
-use crate::convert::channel_count;
 use crate::error_map;
 
 /// The channels of a CLAP note port: 16, the MIDI channels.
@@ -67,7 +66,7 @@ fn channels(
     info: &AudioPortInfo,
 ) -> Result<ChannelMap, Error> {
     let what = format!("audio {direction} port {index}");
-    let count = channel_count("ports", &what, info.channel_count)?;
+    let count = info.channel_count;
     let at = u32::try_from(index).unwrap_or(u32::MAX);
     Ok(match &info.port_type {
         Some(PortType::Mono) if count == ChannelCount::MONO => ChannelMap::MONO,

@@ -4,7 +4,6 @@
 
 use std::num::NonZeroU32;
 
-use tutti_buffers::ChannelCount;
 use tutti_param::{ParamId, ParamRange};
 use tutti_plugin_types::{Error, ErrorKind, InstanceId, ParamFlags, ParamInfo};
 
@@ -126,17 +125,6 @@ pub(crate) fn param_info(call: &str, declared: Declared) -> Result<ParamInfo, Er
         .map_err(|e| malformed("has a default its range does not hold".to_owned()).with_source(e))
 }
 
-/// A channel count the plugin declared, or [`ErrorKind::Malformed`] naming `what` when it is more than a bus holds.
-pub(crate) fn channel_count(call: &str, what: &str, count: u32) -> Result<ChannelCount, Error> {
-    ChannelCount::try_from(count).map_err(|e| {
-        Error::new(
-            ErrorKind::Malformed,
-            format!("{call}: {what} declares {count} channels, more than a channel count holds"),
-        )
-        .with_source(e)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,23 +163,5 @@ mod tests {
             assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
             assert!(std::error::Error::source(&error).is_some(), "{error}");
         }
-    }
-
-    #[test]
-    fn a_count_past_what_a_channel_count_holds_is_refused_naming_the_port() {
-        assert_eq!(
-            channel_count("ports", "audio input port 0", 64)
-                .unwrap()
-                .count(),
-            64
-        );
-        let error = channel_count("ports", "audio input port 0", 65536).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Malformed);
-        assert!(
-            error
-                .reason()
-                .starts_with("ports: audio input port 0 declares 65536"),
-            "{error}"
-        );
     }
 }

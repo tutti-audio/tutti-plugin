@@ -22,7 +22,7 @@ pub(crate) fn activate<F: Float>(
     mut plugin: Binding<Inactive>,
     ports: &Ports,
     setup: &Setup,
-) -> Result<Activated<F>, Failed<Plugin>> {
+) -> Result<Activated, Failed<Plugin>> {
     if let Err(error) =
         render(&mut plugin, setup.mode).and_then(|()| apply::<F>(&mut plugin, ports, &setup.layout))
     {
@@ -33,7 +33,7 @@ pub(crate) fn activate<F: Float>(
         EVENT_BYTES,
     );
     let (mut active, processor) =
-        match plugin.activate(setup.rate, Samples::new(1), setup.max_block, events) {
+        match plugin.activate::<F>(setup.rate, Samples::new(1), setup.max_block, events) {
             Ok(halves) => halves,
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
@@ -48,35 +48,12 @@ pub(crate) fn activate<F: Float>(
     let activation = Activation::new(latency, tail, ports.clone(), setup.layout.clone()).expect(
         "the layout was checked against these ports before activation, so it has one entry per audio port",
     );
-    let audio = match Audio::new(processor, ports, setup) {
-        Ok(audio) => audio,
-        Err(error) => {
-            return Err(Failed::new(
-                undo(active),
-                Error::new(
-                    ErrorKind::OutOfMemory,
-                    "activate: the port buffers could not be allocated",
-                )
-                .with_source(error),
-            ));
-        }
-    };
+    let audio = Audio::new(processor, setup);
     Ok(Activated {
         controller: ControllerBinding::Clap(active),
         processor: ProcessorBinding::Clap(audio),
         activation,
     })
-}
-
-/// The plugin deactivated again after an activation the layer did not finish. The processor is dropped, so the
-/// plugin's role is free.
-fn undo(active: Binding<Active>) -> Plugin {
-    match active.deactivate() {
-        Ok(plugin) => Plugin::from_clap(plugin),
-        Err(_) => unreachable!(
-            "deactivation is busy only for a thread that forgot an audio-thread guard, and the layer forgets none"
-        ),
-    }
 }
 
 /// Deactivates the plugin, which the layer's own typestate keeps from being busy.
@@ -94,7 +71,7 @@ pub(crate) fn deactivate(
 
 /// Closes the plugin without waiting.
 pub(crate) fn close(plugin: Binding<Active>) -> Result<(), Failed<Binding<Active>>> {
-    plugin.close().map_err(|failed| {
+    plugin.close().map(drop).map_err(|failed| {
         let (plugin, error) = failed.into_parts();
         Failed::new(
             plugin,

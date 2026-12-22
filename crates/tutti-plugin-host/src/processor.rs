@@ -11,14 +11,17 @@ use crate::process::ProcessError;
 use crate::{Output, Process};
 
 /// The binding's audio-thread half of one activation, with what the layer keeps for it.
-pub(crate) enum Binding<F: Float> {
+pub(crate) enum Binding {
     #[cfg(feature = "clap")]
-    Clap(crate::clap::Audio<F>),
+    Clap(crate::clap::Audio),
     #[cfg(feature = "vst3")]
-    Vst3(crate::vst3::Audio, PhantomData<F>),
+    Vst3(crate::vst3::Audio),
     #[cfg(not(any(feature = "clap", feature = "vst3")))]
-    #[allow(dead_code, reason = "never made: it names `F` when no format does")]
-    None(std::convert::Infallible, PhantomData<F>),
+    #[allow(
+        dead_code,
+        reason = "never made: with no format on there is nothing to hold"
+    )]
+    None(std::convert::Infallible),
 }
 
 /// The audio-thread half of an activated plugin, for samples of type `F`.
@@ -39,12 +42,10 @@ pub(crate) enum Binding<F: Float> {
 /// after the audio callback has stopped.
 pub struct Processor<F: Float> {
     /// Boxed so that a [`Processor`] moves and is handed back at a small size.
-    binding: Box<Binding<F>>,
+    binding: Box<Binding>,
     instance: InstanceId,
     blocks_lost: CounterWriter<Losses>,
     blocks_lost_read: Counter<Losses>,
-    /// The panics counted before this activation: CLAP counts them over the plugin's life.
-    panics_before: u64,
     width: PhantomData<fn() -> F>,
 }
 
@@ -66,11 +67,9 @@ impl<F: Float> Processor<F> {
         not(any(feature = "clap", feature = "vst3")),
         allow(dead_code, reason = "no format is on, so no activation makes one")
     )]
-    pub(crate) fn new(binding: Binding<F>, instance: InstanceId) -> Processor<F> {
+    pub(crate) fn new(binding: Binding, instance: InstanceId) -> Processor<F> {
         let (blocks_lost, blocks_lost_read) = tutti_rt_metrics::counter::<Losses>();
-        let panics_before = binding_counts(&binding).1;
         Processor {
-            panics_before,
             binding: Box::new(binding),
             instance,
             blocks_lost,
@@ -122,9 +121,9 @@ impl<F: Float> Processor<F> {
             #[cfg(feature = "clap")]
             Binding::Clap(audio) => audio.process(block),
             #[cfg(feature = "vst3")]
-            Binding::Vst3(audio, _) => audio.process(block),
+            Binding::Vst3(audio) => audio.process(block),
             #[cfg(not(any(feature = "clap", feature = "vst3")))]
-            Binding::None(never, _) => match *never {},
+            Binding::None(never) => match *never {},
         });
         match result {
             Ok(written) => {
@@ -162,9 +161,9 @@ impl<F: Float> Processor<F> {
             #[cfg(feature = "clap")]
             Binding::Clap(audio) => audio.reset(),
             #[cfg(feature = "vst3")]
-            Binding::Vst3(audio, _) => audio.reset(),
+            Binding::Vst3(audio) => audio.reset(),
             #[cfg(not(any(feature = "clap", feature = "vst3")))]
-            Binding::None(never, _) => match *never {},
+            Binding::None(never) => match *never {},
         })
     }
 
@@ -175,20 +174,20 @@ impl<F: Float> Processor<F> {
         ProcessorCounts {
             blocks_lost: self.blocks_lost_read.get(),
             events_lost,
-            panics: panics.saturating_sub(self.panics_before),
+            panics,
         }
     }
 }
 
 /// What the binding counted: the events it lost and the panics it caught, on the audio side.
-fn binding_counts<F: Float>(binding: &Binding<F>) -> (Losses, u64) {
+fn binding_counts(binding: &Binding) -> (Losses, u64) {
     match binding {
         #[cfg(feature = "clap")]
         Binding::Clap(audio) => audio.counts(),
         #[cfg(feature = "vst3")]
-        Binding::Vst3(audio, _) => audio.counts(),
+        Binding::Vst3(audio) => audio.counts(),
         #[cfg(not(any(feature = "clap", feature = "vst3")))]
-        Binding::None(never, _) => match *never {},
+        Binding::None(never) => match *never {},
     }
 }
 

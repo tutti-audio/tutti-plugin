@@ -1,11 +1,11 @@
-use std::marker::PhantomData;
+use std::num::NonZeroU32;
 use tutti_buffers::Float;
 
 use tutti_plugin_types::{
     Activation, Direction, Error, InstanceId, Layout, Ports, ProcessMode, Setup,
 };
 use tutti_vst3::{
-    Active, ChangeCapacity, Direction as Wire, EventCapacity, Inactive, MediaType,
+    Active, BlockCapacity, ChangeCapacity, Direction as Wire, EventCapacity, Inactive, MediaType,
     Plugin as Binding, ProcessMode as Mode, ProcessSetup, SetUp,
 };
 
@@ -15,7 +15,6 @@ use crate::convert::EVENT_BYTES;
 use crate::error_map;
 use crate::processor::Binding as ProcessorBinding;
 use crate::vst3::Audio;
-use crate::vst3::process::out_sizes;
 use crate::{Failed, Plugin};
 
 /// The parameters whose changes one block carries, which `Capacity` has no field for.
@@ -26,7 +25,7 @@ pub(crate) fn activate<F: Float>(
     plugin: Binding<Inactive>,
     ports: &Ports,
     setup: &Setup,
-) -> Result<Activated<F>, Failed<Plugin>> {
+) -> Result<Activated, Failed<Plugin>> {
     let process = ProcessSetup::new(setup.max_block, setup.rate).with_mode(match setup.mode {
         ProcessMode::Realtime => Mode::Realtime,
         ProcessMode::Offline => Mode::Offline,
@@ -41,10 +40,8 @@ pub(crate) fn activate<F: Float>(
     if let Err(error) = switch(&mut set_up, ports, &setup.layout) {
         return Err(Failed::new(inactive(set_up), error));
     }
-    let (event_room, point_room) = out_sizes(setup);
-    let events = EventCapacity::new(event_room, EVENT_BYTES);
-    let changes = ChangeCapacity::new(PARAM_QUEUES, point_room);
-    let (active, processor) = match set_up.activate(events, changes) {
+    let (input, output) = (input_capacity(setup), output_capacity(setup));
+    let (active, processor) = match set_up.activate(input, output) {
         Ok(halves) => halves,
         Err(failed) => {
             let (plugin, error) = failed.into_parts();
@@ -70,9 +67,27 @@ pub(crate) fn activate<F: Float>(
     );
     Ok(Activated {
         controller: ControllerBinding::Vst3(active),
-        processor: ProcessorBinding::Vst3(Audio::new(processor, setup), PhantomData),
+        processor: ProcessorBinding::Vst3(Audio::new(processor, setup)),
         activation,
     })
+}
+
+/// What one block can carry to the plugin, as the app's [`Capacity`](tutti_plugin_types::Capacity) says.
+fn input_capacity(setup: &Setup) -> BlockCapacity {
+    block_capacity(setup.capacity.events, setup.capacity.points)
+}
+
+/// What one block can carry from the plugin, as the app's [`Capacity`](tutti_plugin_types::Capacity) says.
+pub(crate) fn output_capacity(setup: &Setup) -> BlockCapacity {
+    block_capacity(setup.capacity.out_events, setup.capacity.out_points)
+}
+
+fn block_capacity(events: NonZeroU32, points: NonZeroU32) -> BlockCapacity {
+    let size = |n: NonZeroU32| usize::try_from(n.get()).unwrap_or(usize::MAX);
+    BlockCapacity {
+        events: EventCapacity::new(size(events), EVENT_BYTES),
+        changes: ChangeCapacity::new(PARAM_QUEUES, size(points)),
+    }
 }
 
 /// A plugin that was set up and not activated, back as the inactive plugin a [`Plugin`] holds.
@@ -83,7 +98,7 @@ fn inactive(plugin: Binding<SetUp>) -> Plugin {
 /// The plugin deactivated again after an activation the layer did not finish.
 fn undo(active: Binding<Active>) -> Plugin {
     match active.deactivate() {
-        Ok(plugin) => inactive(plugin),
+        Ok(deactivated) => inactive(deactivated.plugin),
         Err(_) => unreachable!(
             "deactivation is busy only for a thread that forgot an audio-thread guard, and the layer forgets none"
         ),
@@ -96,19 +111,17 @@ pub(crate) fn deactivate(
     plugin: Binding<Active>,
     instance: InstanceId,
 ) -> Result<Binding<Inactive>, Failed<Binding<Active>>> {
-    let before = plugin.counts().deactivate_refusals;
     match plugin.deactivate() {
-        Ok(plugin) => {
-            let refused = plugin.counts().deactivate_refusals.saturating_sub(before);
-            if refused > 0 {
+        Ok(deactivated) => {
+            if deactivated.refused.is_some() {
                 tracing::warn!(
                     instance = instance.0,
                     call = "deactivate",
-                    refused,
+                    refused = 1_u64,
                     "the plugin refused setActive(false) and is deactivated all the same"
                 );
             }
-            Ok(plugin.into_inactive())
+            Ok(deactivated.plugin.into_inactive())
         }
         Err(failed) => {
             let (plugin, error) = failed.into_parts();
@@ -122,7 +135,7 @@ pub(crate) fn deactivate(
 
 /// Closes the plugin without waiting.
 pub(crate) fn close(plugin: Binding<Active>) -> Result<(), Failed<Binding<Active>>> {
-    plugin.close().map_err(|failed| {
+    plugin.close().map(drop).map_err(|failed| {
         let (plugin, error) = failed.into_parts();
         Failed::new(
             plugin,

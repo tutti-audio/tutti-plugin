@@ -6,12 +6,11 @@ use tutti_buffers::Float;
 use tutti_plugin_types::{ErrorKind, Setup};
 use tutti_units::Losses;
 use tutti_vst3::{
-    AudioBuffer, AudioBufferMut, AudioInput, ChangeCapacity, EventCapacity, OutChanges, OutEvents,
-    Process as Block, Processor, Transport,
+    AudioBuffer, AudioBufferMut, AudioInput, OutChanges, OutEvents, Process as Block, Processor,
 };
 
 use crate::process::{Cause, MAX_AUDIO_PORTS, Process, ProcessError};
-use crate::vst3::activate::PARAM_QUEUES;
+use crate::vst3::activate::output_capacity;
 
 /// The audio-thread half of a VST 3 activation.
 pub(crate) struct Audio {
@@ -27,17 +26,14 @@ pub(crate) struct Audio {
 impl Audio {
     pub(crate) fn new(processor: Processor, setup: &Setup) -> Audio {
         let active = |entries: &[Option<_>]| entries.iter().filter(|e| e.is_some()).count();
-        let (events, points) = out_sizes(setup);
+        let output = output_capacity(setup);
         Audio {
             processor,
             active_inputs: active(setup.layout.inputs()),
             active_outputs: active(setup.layout.outputs()),
             max_block: setup.max_block.get(),
-            events: OutEvents::with_capacity(EventCapacity::new(
-                events,
-                crate::convert::EVENT_BYTES,
-            )),
-            changes: OutChanges::with_capacity(ChangeCapacity::new(PARAM_QUEUES, points)),
+            events: OutEvents::with_capacity(output.events),
+            changes: OutChanges::with_capacity(output.changes),
         }
     }
 
@@ -72,30 +68,22 @@ impl Audio {
             outs.try_push(AudioBufferMut::from(planes.reborrow()))
                 .map_err(|_| too_many())?;
         }
-        let mut transport = Transport::new();
-        if let Some(time) = block.steady_time {
-            let time = i64::try_from(time.get())
-                .map_err(|_| invalid("process: the steady time does not fit VST 3's"))?;
-            transport.continuous_time = Some(time);
-        }
         let mut audio = self
             .processor
             .enter()
             .map_err(|e| failed(e, "process: the audio-thread role was not taken"))?;
-        if !audio.is_processing() {
-            audio
-                .start_processing()
-                .map_err(|e| failed(e, "process: processing did not start"))?;
+        let mut call = Block::<F>::new(frames)
+            .audio_inputs(&ins)
+            .audio_outputs(&mut outs)
+            .out_events(&mut self.events)
+            .out_changes(&mut self.changes);
+        if let Some(time) = block.steady_time {
+            call = call.steady_time(time);
         }
         audio
-            .process(
-                Block::<F>::new(frames)
-                    .audio_inputs(&ins)
-                    .audio_outputs(&mut outs)
-                    .out_events(&mut self.events)
-                    .out_changes(&mut self.changes)
-                    .transport(&transport),
-            )
+            .start_processing()
+            .map_err(|e| failed(e, "process: processing did not start"))?
+            .process(call)
             .map_err(|e| failed(e, "process: the block was not processed"))?;
         let points: usize = self.changes.iter().map(|(_, points)| points.len()).sum();
         Ok(self.events.len() + points)
@@ -120,19 +108,6 @@ impl Audio {
         }
         Ok(())
     }
-}
-
-/// The room for what a plugin writes in one block: `(events, points of one parameter)`. The binding's activation takes
-/// one capacity for both directions and refuses what goes past it, so each is the larger of the two.
-pub(crate) fn out_sizes(setup: &Setup) -> (usize, usize) {
-    let capacity = setup.capacity;
-    let size = |a: std::num::NonZeroU32, b: std::num::NonZeroU32| {
-        usize::try_from(a.max(b).get()).unwrap_or(usize::MAX)
-    };
-    (
-        size(capacity.events, capacity.out_events),
-        size(capacity.points, capacity.out_points),
-    )
 }
 
 fn failed(error: tutti_vst3::Error, reason: &'static str) -> ProcessError {

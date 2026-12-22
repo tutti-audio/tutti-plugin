@@ -18,9 +18,6 @@ pub(crate) fn unsupported(call: &str, format: Format) -> Error {
 }
 
 /// The layer's kind for CLAP's.
-///
-/// `NotProcessing` and `AlreadyProcessing` are calls out of order, which the layer's typestate does not let an app
-/// make; they are `Refused` so a binding that raised one is still a failure the app sees.
 #[cfg(feature = "clap")]
 pub(crate) fn clap_kind(kind: tutti_clap::ErrorKind) -> ErrorKind {
     use tutti_clap::ErrorKind as K;
@@ -93,8 +90,6 @@ mod tests {
             (K::Refused, ErrorKind::Refused),
             (K::Gone, ErrorKind::Gone),
             (K::Busy, ErrorKind::Busy),
-            (K::NotProcessing, ErrorKind::Refused),
-            (K::AlreadyProcessing, ErrorKind::Refused),
             (K::InvalidInput, ErrorKind::InvalidInput),
             (K::MainThread, ErrorKind::MainThread),
             (K::Incompatible, ErrorKind::Incompatible),
@@ -116,8 +111,6 @@ mod tests {
             (K::Refused, ErrorKind::Refused),
             (K::Gone, ErrorKind::Gone),
             (K::Busy, ErrorKind::Busy),
-            (K::NotProcessing, ErrorKind::Refused),
-            (K::AlreadyProcessing, ErrorKind::Refused),
             (K::InvalidInput, ErrorKind::InvalidInput),
             (K::MainThread, ErrorKind::MainThread),
             (K::Incompatible, ErrorKind::Incompatible),

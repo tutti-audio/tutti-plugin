@@ -138,7 +138,7 @@ impl Plugin {
     pub fn close(self) -> Result<(), Failed<Plugin>> {
         match self {
             #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => plugin.close().map_err(|failed| {
+            Plugin::Clap(plugin) => plugin.close().map(drop).map_err(|failed| {
                 let (plugin, error) = failed.into_parts();
                 Failed::new(
                     Plugin::Clap(plugin),
@@ -146,7 +146,7 @@ impl Plugin {
                 )
             }),
             #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => plugin.close().map_err(|failed| {
+            Plugin::Vst3(plugin) => plugin.close().map(drop).map_err(|failed| {
                 let (plugin, error) = failed.into_parts();
                 Failed::new(
                     Plugin::Vst3(plugin),
