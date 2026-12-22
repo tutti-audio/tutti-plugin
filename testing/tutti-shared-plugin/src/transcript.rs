@@ -167,6 +167,12 @@ pub enum Kind {
     /// A descriptor's callback (CLAP `on_fd`, VST 3 `onFDIsSet`): the `id` is the descriptor, the `value` CLAP's flags
     /// as received, or the VST 3 handler's slot.
     FdCalled,
+    /// CLAP only: a parameter modulation given to the processor (`CLAP_EVENT_PARAM_MOD`): the `id` is the
+    /// parameter's, the `value` the plain amount as received. [`Kind::ModulationAt`] and [`Kind::ParamCookie`]
+    /// follow. The plugin only records it.
+    Modulation,
+    /// The sample offset of the [`Kind::Modulation`] before it: the `id` is the parameter's, the `value` the offset.
+    ModulationAt,
 }
 
 /// What a [`Kind::TransportValue`] is of. The host's system time is not recorded: it is a clock's.
@@ -212,7 +218,7 @@ pub fn note_address(port: u16, channel: u16, key: u16) -> u32 {
     u32::from(port) << 24 | u32::from(channel) << 8 | u32::from(key)
 }
 
-const KINDS: [Kind; 55] = [
+const KINDS: [Kind; 57] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -268,6 +274,8 @@ const KINDS: [Kind; 55] = [
     Kind::EditorAnswer,
     Kind::TimerCalled,
     Kind::FdCalled,
+    Kind::Modulation,
+    Kind::ModulationAt,
 ];
 
 impl Kind {

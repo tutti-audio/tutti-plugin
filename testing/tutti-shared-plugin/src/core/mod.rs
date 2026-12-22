@@ -289,6 +289,12 @@ impl Core {
         }
     }
 
+    /// The processor is given a modulation of a parameter at `offset`, which changes no value.
+    pub(crate) fn modulate(&self, id: u32, offset: u32, amount: f64) {
+        self.note(Kind::Modulation, id, amount);
+        self.note(Kind::ModulationAt, id, f64::from(offset));
+    }
+
     /// The processor is given a MIDI message.
     pub(crate) fn midi(&self, port: u16, data: [u8; 3], offset: u32) {
         let mut inner = self.lock();

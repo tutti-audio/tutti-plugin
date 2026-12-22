@@ -8,7 +8,7 @@ process, no thread, no unsafe code. `serde` behind a feature.
 - `ParamInfo { id, name, group, range, default, flags }` and `ParamFlags`: what a plugin says of one parameter.
 - `Ports`, `AudioPort`, `EventPort`, `Layout`: the ports a plugin declares, per direction, and the active layout.
 - `Setup`, `Capacity`, `ProcessMode`, `Activation`: what a plugin is activated with and what it reports.
-- `Event`, `Expression`, `NoteId`, `ParamChange`, `OutEvent`: what a plugin is given and writes in a block,
+- `Event`, `Expression`, `NoteId`, `ParamChange`, `ParamModulation`, `OutEvent`: what a plugin is given and writes in a block,
   timed by `tutti_events::Timed`.
 - `Transport`: where the app's timeline is at a block.
 - `Notice`, `RestartReasons`: what a plugin tells its host.

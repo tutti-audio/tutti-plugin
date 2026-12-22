@@ -58,6 +58,7 @@ fn the_flag_bits_are_pinned() {
     assert_eq!(ParamFlags::BYPASS.bits(), 0x08);
     assert_eq!(ParamFlags::ENUM.bits(), 0x10);
     assert_eq!(ParamFlags::PERIODIC.bits(), 0x20);
-    assert_eq!(ParamFlags::all().bits(), 0x3f);
+    assert_eq!(ParamFlags::MODULATABLE.bits(), 0x40);
+    assert_eq!(ParamFlags::all().bits(), 0x7f);
     assert!(ParamFlags::default().is_empty());
 }

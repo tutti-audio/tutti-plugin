@@ -638,6 +638,7 @@ pub struct Param {
 }
 
 const AUTO: ParamFlags = ParamFlags::AUTOMATABLE;
+const MODULATED: ParamFlags = ParamFlags::MODULATABLE;
 
 /// The parameters of the witness in the order it lists them. `Tone` is a decreasing log map in VST 3
 /// (`plain = 20000 * 1000^(-n)`), so its ends are asked of the plugin as 20000 then 20 and the range is 20 to 20000.
@@ -649,7 +650,7 @@ pub const PARAMS: [Param; 6] = [
         ends: (-12.0, 0.0),
         steps: None,
         default: -6.0,
-        flags: AUTO,
+        flags: AUTO.union(MODULATED),
     },
     Param {
         id: 1,
@@ -667,7 +668,7 @@ pub const PARAMS: [Param; 6] = [
         ends: (0.0, 1.0),
         steps: None,
         default: 0.0,
-        flags: ParamFlags::READ_ONLY,
+        flags: ParamFlags::READ_ONLY.union(MODULATED),
     },
     Param {
         id: 3,
@@ -759,17 +760,27 @@ pub fn narrow_output(format: Format) -> (u64, u64) {
 }
 
 /// The flags of `param`. VST 3's `kIsHidden` implies `kIsReadOnly` (`ivsteditcontroller.h`); CLAP's hidden parameter
-/// can be set.
+/// can be set. VST 3 has no modulation, so none of its parameters is modulatable.
 pub fn flags(format: Format, param: &Param) -> ParamFlags {
     match format {
         #[cfg(feature = "clap")]
         Format::Clap => param.flags,
         #[cfg(feature = "vst3")]
         Format::Vst3 if param.flags.contains(ParamFlags::HIDDEN) => {
-            param.flags | ParamFlags::READ_ONLY
+            param.flags.difference(MODULATED) | ParamFlags::READ_ONLY
         }
         #[cfg(feature = "vst3")]
-        Format::Vst3 => param.flags,
+        Format::Vst3 => param.flags.difference(MODULATED),
+    }
+}
+
+/// Whether `format` has parameter modulation.
+pub fn modulatable(format: Format) -> bool {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => true,
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => false,
     }
 }
 

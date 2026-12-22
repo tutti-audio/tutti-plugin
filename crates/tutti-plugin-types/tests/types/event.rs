@@ -1,6 +1,6 @@
 use tutti_events::{Events, EventsError, Timed};
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_plugin_types::{Event, ParamChange, Transport};
+use tutti_plugin_types::{Event, ParamChange, ParamModulation, Transport};
 use tutti_units::{Samples, Velocity};
 
 // The values that cross to another process are `Copy` and of a fixed size (`SysEx` alone borrows).
@@ -8,9 +8,11 @@ const fn copy<T: Copy>() {}
 const _: () = {
     copy::<Event<'static>>();
     copy::<ParamChange>();
+    copy::<ParamModulation>();
     copy::<Transport>();
     copy::<Timed<Event<'static>>>();
     copy::<Timed<ParamChange>>();
+    copy::<Timed<ParamModulation>>();
     copy::<Timed<Transport>>();
 };
 
@@ -21,6 +23,8 @@ const _: () = {
     assert!(size_of::<Event<'static>>() == 32);
     // `ParamId` 4, 4 of padding, `Normalized` 8.
     assert!(size_of::<ParamChange>() == 16);
+    // `ParamId` 4, 4 of padding, `Bipolar` 8.
+    assert!(size_of::<ParamModulation>() == 16);
     // `loop_range` 24 (tag, two f64), `tempo`, `beat` and `project_time` 16 each (tag and 8), `bar` 48
     // (tag 8, three of 8, the beat 4 and the signature 8, 4 of padding), the two flags 2, and 6 of padding.
     assert!(size_of::<Transport>() == 128);

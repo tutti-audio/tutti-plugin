@@ -65,7 +65,7 @@ pub(super) fn steps(index: usize, declared: &Declared) -> Result<Option<NonZeroU
     })
 }
 
-/// The six flags both formats share.
+/// The six flags both formats share, and CLAP's modulatable.
 pub(super) fn flags(flags: ParamInfoFlags) -> ParamFlags {
     [
         (ParamInfoFlags::IS_AUTOMATABLE, ParamFlags::AUTOMATABLE),
@@ -74,6 +74,7 @@ pub(super) fn flags(flags: ParamInfoFlags) -> ParamFlags {
         (ParamInfoFlags::IS_BYPASS, ParamFlags::BYPASS),
         (ParamInfoFlags::IS_ENUM, ParamFlags::ENUM),
         (ParamInfoFlags::IS_PERIODIC, ParamFlags::PERIODIC),
+        (ParamInfoFlags::IS_MODULATABLE, ParamFlags::MODULATABLE),
     ]
     .into_iter()
     .filter(|(clap, _)| flags.contains(*clap))
@@ -107,8 +108,15 @@ mod tests {
     #[test]
     fn a_flag_maps_to_its_own() {
         let declared = Declared::new(tutti_param::ParamId::new(7), "Gain", 0.0, 1.0, 0.0)
-            .with_flags(ParamInfoFlags::IS_AUTOMATABLE | ParamInfoFlags::IS_PERIODIC);
+            .with_flags(
+                ParamInfoFlags::IS_AUTOMATABLE
+                    | ParamInfoFlags::IS_PERIODIC
+                    | ParamInfoFlags::IS_MODULATABLE,
+            );
         let info = describe(0, &declared).unwrap();
-        assert_eq!(info.flags(), ParamFlags::AUTOMATABLE | ParamFlags::PERIODIC);
+        assert_eq!(
+            info.flags(),
+            ParamFlags::AUTOMATABLE | ParamFlags::PERIODIC | ParamFlags::MODULATABLE
+        );
     }
 }

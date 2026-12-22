@@ -4,7 +4,7 @@
 use tutti_clap::tutti_events::Timed;
 use tutti_clap::{
     Event, EventBody, Midi, MidiSysex, Note as ClapNote, NoteAddress, NoteExpression, NoteId,
-    NoteOn, NoteOnAddress, ParamValue, PortIndex,
+    NoteOn, NoteOnAddress, ParamMod, ParamValue, PortIndex,
 };
 use tutti_midi1::channel_voice::{Message, NoteNumber};
 use tutti_midi1::{MidiChannel, U7};
@@ -26,6 +26,10 @@ pub(crate) fn push<'a>(list: &mut Vec<Timed<Event<'a>>>, offset: Samples, event:
 
 pub(crate) fn value(value: ParamValue) -> Event<'static> {
     Event::new(EventBody::ParamValue(value))
+}
+
+pub(crate) fn modulation(modulation: ParamMod) -> Event<'static> {
+    Event::new(EventBody::ParamMod(modulation))
 }
 
 /// An event of the block `input` as CLAP says it; `None` for a port or channel CLAP cannot name, which the push

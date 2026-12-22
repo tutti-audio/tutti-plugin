@@ -67,7 +67,7 @@ pub(crate) fn activate<F: Float>(
     })
 }
 
-/// The most events one block's input list carries: every pushed event, every parameter change and value (which share
+/// The most events one block's input list carries: every pushed event, every parameter change, modulation and value (which share
 /// [`Capacity::points`](tutti_plugin_types::Capacity::points)), and a note-off for every note a reset stopped.
 fn input_events(setup: &Setup) -> usize {
     let capacity = setup.capacity;

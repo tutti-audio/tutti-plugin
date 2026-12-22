@@ -1,13 +1,14 @@
 //! CLAP parameter values. CLAP speaks plain values, so the range each parameter declared at activation converts both
 //! ways; text is the plugin's (`clap.params`). The processor gives the plugin the values and the pushed changes as
-//! `CLAP_EVENT_PARAM_VALUE` events, each with the cookie the plugin gave, in one list with the block's other events.
+//! `CLAP_EVENT_PARAM_VALUE` events, and the pushed modulations as `CLAP_EVENT_PARAM_MOD` events, each with the cookie
+//! the plugin gave, in one list with the block's other events.
 
 use tutti_clap::tutti_events::Timed;
-use tutti_clap::{Active, Cookie, Event, Inactive, ParamValue, Plugin, PluginParams};
+use tutti_clap::{Active, Cookie, Event, Inactive, ParamMod, ParamValue, Plugin, PluginParams};
 use tutti_plugin_types::{
     Error, ErrorKind, ParamChange, ParamFlags, ParamId, ParamInfo, ParamRange, State,
 };
-use tutti_units::{Normalized, Samples, Tail};
+use tutti_units::{Bipolar, Normalized, Samples, Tail};
 
 use crate::clap::edits::{self, Recorder, Taker};
 use crate::clap::events_in;
@@ -133,8 +134,8 @@ impl ParamIn {
     /// waiting values it stands for: give the count to [`delivered`](Self::delivered) once the plugin has taken the
     /// block.
     ///
-    /// The waiting values come first, at offset 0, and then the pushed changes and events by offset, a change before an
-    /// event at one offset.
+    /// The waiting values come first, at offset 0, and then the pushed changes, modulations and events by offset, in
+    /// that order at one offset.
     pub(crate) fn block<'a>(
         &mut self,
         input: &'a BlockInput,
@@ -142,12 +143,24 @@ impl ParamIn {
     ) -> usize {
         let count = self.waiting(input.value_room(), list);
         let mut points = input.points().iter().peekable();
+        let mut modulations = input.modulations().iter().peekable();
         let mut events = input.events().iter().peekable();
         loop {
             let event_at = events.peek().map(|t| t.offset);
-            if let Some(point) = points.next_if(|p| event_at.is_none_or(|at| p.offset <= at)) {
+            let modulation_at = modulations.peek().map(|t| t.offset);
+            if let Some(point) = points.next_if(|p| {
+                [modulation_at, event_at]
+                    .into_iter()
+                    .flatten()
+                    .all(|at| p.offset <= at)
+            }) {
                 let param = &self.params[point.value.slot];
                 push_value(list, param, point.value.value, point.offset);
+            } else if let Some(modulation) =
+                modulations.next_if(|m| event_at.is_none_or(|at| m.offset <= at))
+            {
+                let (slot, amount) = modulation.value;
+                push_modulation(list, &self.params[slot], amount, modulation.offset);
             } else if let Some(timed) = events.next() {
                 if let Some(event) = events_in::event(&timed.value, input) {
                     events_in::push(list, timed.offset, event);
@@ -214,6 +227,22 @@ fn push_value(
     };
     let event = ParamValue::new(param.id, range.unnormalize(value)).with_cookie(param.cookie);
     events_in::push(list, offset, events_in::value(event));
+}
+
+/// Appends a modulation of `param`.
+fn push_modulation(
+    list: &mut Vec<Timed<Event<'_>>>,
+    param: &Declared,
+    amount: Bipolar,
+    offset: Samples,
+) {
+    // A modulation is never pushed for a parameter with no range.
+    let Some(range) = param.range else {
+        return;
+    };
+    let plain = amount.get() * (range.end() - range.start());
+    let event = ParamMod::new(param.id, plain).with_cookie(param.cookie);
+    events_in::push(list, offset, events_in::modulation(event));
 }
 
 impl Main {

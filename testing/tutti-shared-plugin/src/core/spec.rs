@@ -4,9 +4,9 @@
 //!
 //! | id | name | group | plain range (default) | flags |
 //! |---|---|---|---|---|
-//! | 0 | Gain | | `-12..=0` dB (`-6`); `n = 0.25` is `-9` | automatable |
+//! | 0 | Gain | | `-12..=0` dB (`-6`); `n = 0.25` is `-9` | automatable, modulatable (CLAP) |
 //! | 1 | Mode | | `0..=3` stepped (`0`) | automatable |
-//! | 2 | Meter | | `0..=1` (`0`) | read-only |
+//! | 2 | Meter | | `0..=1` (`0`) | read-only, modulatable (CLAP) |
 //! | 3 | Hidden | | `0..=1` (`0`) | hidden |
 //! | 4 | Script | | `0..=255` stepped (`0`) | hidden, automatable |
 //! | 5 | Tone | `Voices/Filter` | CLAP `20..=20000` (`632.455`): `plain = 20000 * 1000^(-n)` | automatable |
@@ -62,6 +62,8 @@ pub(crate) struct Param {
     pub(crate) hidden: bool,
     pub(crate) read_only: bool,
     pub(crate) automatable: bool,
+    /// CLAP only: VST 3 has no modulation.
+    pub(crate) modulatable: bool,
 }
 
 const fn param(id: u32, name: &'static str, min: f64, max: f64, default: f64) -> Param {
@@ -76,6 +78,7 @@ const fn param(id: u32, name: &'static str, min: f64, max: f64, default: f64) ->
         hidden: false,
         read_only: false,
         automatable: false,
+        modulatable: false,
     }
 }
 
@@ -83,6 +86,7 @@ const fn param(id: u32, name: &'static str, min: f64, max: f64, default: f64) ->
 pub(crate) const PARAMS: [Param; COUNT] = [
     Param {
         automatable: true,
+        modulatable: true,
         ..param(GAIN, "Gain", -12.0, 0.0, -6.0)
     },
     Param {
@@ -92,6 +96,7 @@ pub(crate) const PARAMS: [Param; COUNT] = [
     },
     Param {
         read_only: true,
+        modulatable: true,
         ..param(METER, "Meter", 0.0, 1.0, 0.0)
     },
     Param {

@@ -105,6 +105,8 @@ pub(crate) enum Seen {
     Expression(u32, f64, u32, i32, u32),
     /// VST 3 poly pressure: the note's address, the pressure, its id and the offset.
     Pressure(u32, f64, i32, u32),
+    /// The parameter, the plain amount and the offset.
+    Modulation(u32, f64, u32),
 }
 
 /// The witness's events and values, in the order it was given them.
@@ -127,6 +129,10 @@ fn seen(saved: &Saved) -> Vec<Seen> {
             Kind::ParamIn => {
                 let at = records.next().expect("the offset follows a value").value;
                 seen.push(Seen::Param(record.id, record.value, at as u32));
+            }
+            Kind::Modulation => {
+                let at = records.next().expect("the offset follows").value;
+                seen.push(Seen::Modulation(record.id, record.value, at as u32));
             }
             Kind::Midi => {
                 let at = records.next().expect("the offset follows").value;
@@ -227,7 +233,7 @@ pub(crate) fn event<'a>(at: usize, event: Event<'a>) -> Timed<Event<'a>> {
     Timed::new(Samples::new(at), event)
 }
 
-fn change(at: usize, id: u32, value: f64) -> Timed<ParamChange> {
+pub(crate) fn change(at: usize, id: u32, value: f64) -> Timed<ParamChange> {
     let change = ParamChange {
         id: ParamId::new(id),
         value: n(value),

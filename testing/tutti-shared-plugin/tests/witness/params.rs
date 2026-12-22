@@ -1,6 +1,6 @@
 use clap_sys::ext::params::{
-    CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_HIDDEN, CLAP_PARAM_IS_READONLY,
-    CLAP_PARAM_IS_STEPPED, clap_param_info, clap_plugin_params,
+    CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_HIDDEN, CLAP_PARAM_IS_MODULATABLE,
+    CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED, clap_param_info, clap_plugin_params,
 };
 use clap_sys::process::CLAP_PROCESS_CONTINUE;
 
@@ -41,9 +41,25 @@ fn the_list_holds_the_spec_ids_ranges_flags_and_groups() {
     let auto = CLAP_PARAM_IS_AUTOMATABLE;
     // (id, name, group, min, max, default, flags)
     let spec = [
-        (0, "Gain", "", -12.0, 0.0, -6.0, auto),
+        (
+            0,
+            "Gain",
+            "",
+            -12.0,
+            0.0,
+            -6.0,
+            auto | CLAP_PARAM_IS_MODULATABLE,
+        ),
         (1, "Mode", "", 0.0, 3.0, 0.0, auto | CLAP_PARAM_IS_STEPPED),
-        (2, "Meter", "", 0.0, 1.0, 0.0, CLAP_PARAM_IS_READONLY),
+        (
+            2,
+            "Meter",
+            "",
+            0.0,
+            1.0,
+            0.0,
+            CLAP_PARAM_IS_READONLY | CLAP_PARAM_IS_MODULATABLE,
+        ),
         (3, "Hidden", "", 0.0, 1.0, 0.0, CLAP_PARAM_IS_HIDDEN),
         (
             4,

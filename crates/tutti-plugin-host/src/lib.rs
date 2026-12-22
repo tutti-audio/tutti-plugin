@@ -71,7 +71,8 @@
 //! `as_clap` and `as_vst3` give the binding's plugin on the main thread only: the [`Processor`] has no such way in. So
 //! there is no route, while the layer's processor runs, to:
 //!
-//! - CLAP parameter modulation and per-note parameters;
+//! - CLAP per-note, per-key and per-channel parameter modulation and values ([`Processor::push_modulation`] and
+//!   [`Processor::push_param`] are for every note);
 //! - note choke;
 //! - VST 3 chord, scale and text note expressions;
 //! - MIDI 2.0 into a plugin (a [`push_event`](Processor::push_event) message is MIDI 1.0);

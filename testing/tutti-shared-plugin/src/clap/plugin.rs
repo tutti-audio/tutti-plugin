@@ -8,12 +8,12 @@ use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_NOTE_END,
     CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON,
-    CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_VALUE,
-    CLAP_NOTE_EXPRESSION_BRIGHTNESS, CLAP_TRANSPORT_HAS_BEATS_TIMELINE,
+    CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_MOD,
+    CLAP_EVENT_PARAM_VALUE, CLAP_NOTE_EXPRESSION_BRIGHTNESS, CLAP_TRANSPORT_HAS_BEATS_TIMELINE,
     CLAP_TRANSPORT_HAS_SECONDS_TIMELINE, CLAP_TRANSPORT_HAS_TEMPO,
     CLAP_TRANSPORT_HAS_TIME_SIGNATURE, clap_event_header, clap_event_midi, clap_event_midi_sysex,
-    clap_event_note, clap_event_note_expression, clap_event_param_gesture, clap_event_param_value,
-    clap_event_transport, clap_input_events, clap_output_events,
+    clap_event_note, clap_event_note_expression, clap_event_param_gesture, clap_event_param_mod,
+    clap_event_param_value, clap_event_transport, clap_input_events, clap_output_events,
 };
 use clap_sys::ext::ambisonic::CLAP_EXT_AMBISONIC;
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
@@ -270,6 +270,16 @@ pub(super) unsafe fn apply_events(core: &Core, events: *const clap_input_events)
                 velocity: event.velocity,
                 offset: header.time,
             });
+        } else if header.type_ == CLAP_EVENT_PARAM_MOD {
+            // SAFETY: a `CLAP_EVENT_PARAM_MOD` event is a `clap_event_param_mod`.
+            let event = unsafe { &*ptr::from_ref(header).cast::<clap_event_param_mod>() };
+            core.modulate(event.param_id, header.time, event.amount);
+            let issued = params::cookie(event.param_id as usize);
+            core.note(
+                Kind::ParamCookie,
+                event.param_id,
+                f64::from(u8::from(event.cookie == issued)),
+            );
         } else if header.type_ == CLAP_EVENT_NOTE_EXPRESSION {
             // SAFETY: a `CLAP_EVENT_NOTE_EXPRESSION` event is a `clap_event_note_expression`.
             let event = unsafe { &*ptr::from_ref(header).cast::<clap_event_note_expression>() };

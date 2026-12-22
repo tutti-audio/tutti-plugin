@@ -15,6 +15,7 @@
 //!   [`tutti_param::ParamId`] and [`tutti_param::ParamRange`], which the public API exposes and this crate re-exports.
 //! - [`Event`], [`Expression`] and [`NoteId`]: what a plugin is given in a block.
 //! - [`ParamChange`]: one step of a parameter's value.
+//! - [`ParamModulation`]: an offset a plugin adds to a parameter's value.
 //! - [`OutEvent`] and [`OutNoteId`]: what a plugin writes in a block.
 //! - [`Transport`]: where the app's timeline is at a block.
 //! - [`Notice`], [`EditKind`] and [`RestartReasons`]: what a plugin tells its host.
@@ -42,7 +43,7 @@ pub use activation::Activation;
 pub use dpi;
 pub use editor::EditorSize;
 pub use error::{Error, ErrorKind};
-pub use event::{Event, OutEvent, ParamChange};
+pub use event::{Event, OutEvent, ParamChange, ParamModulation};
 pub use expression::Expression;
 pub use flags::ParamFlags;
 pub use instance::InstanceId;

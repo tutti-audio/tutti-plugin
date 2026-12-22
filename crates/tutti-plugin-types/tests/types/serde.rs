@@ -215,10 +215,12 @@ mod event {
     use tutti_midi1::{U7, U14};
     use tutti_music::TimeSignature;
     use tutti_plugin_types::{
-        Event, Expression, NoteId, OutEvent, OutNoteId, ParamChange, ParamId, Transport,
+        Event, Expression, NoteId, OutEvent, OutNoteId, ParamChange, ParamId, ParamModulation,
+        Transport,
     };
     use tutti_units::{
-        Amplitude, Beat, Bpm, FrameOffset, LoopRange, Normalized, Pan, Samples, Semitones, Velocity,
+        Amplitude, Beat, Bipolar, Bpm, FrameOffset, LoopRange, Normalized, Pan, Samples, Semitones,
+        Velocity,
     };
 
     fn key() -> NoteNumber {
@@ -307,6 +309,10 @@ mod event {
         through_json(ParamChange {
             id: ParamId::new(7),
             value: half(),
+        });
+        through_json(ParamModulation {
+            id: ParamId::new(7),
+            amount: Bipolar::new(-0.5).unwrap(),
         });
         through_json(OutEvent::NoteOn {
             port: 1,

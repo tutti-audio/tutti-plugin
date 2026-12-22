@@ -213,10 +213,12 @@ fn a_kind_is_named_by_its_code_and_a_code_past_the_kinds_names_none() {
         (52, Kind::EditorAnswer),
         (53, Kind::TimerCalled),
         (54, Kind::FdCalled),
+        (55, Kind::Modulation),
+        (56, Kind::ModulationAt),
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(55), None);
+    assert_eq!(Kind::from_code(57), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

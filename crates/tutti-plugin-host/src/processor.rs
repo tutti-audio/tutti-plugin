@@ -3,7 +3,7 @@ use std::fmt;
 use flush_denormals::with_no_denormals;
 use tutti_buffers::Float;
 use tutti_events::Timed;
-use tutti_plugin_types::{ErrorKind, Event, InstanceId, ParamChange, ParamId};
+use tutti_plugin_types::{ErrorKind, Event, InstanceId, ParamChange, ParamId, ParamModulation};
 use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_units::{Losses, Samples};
 
@@ -73,8 +73,8 @@ pub struct ProcessorCounts {
     /// Events pushed for the plugin that did not reach it: refused by
     /// [`Processor::push_event`], or pushed for a block that returned an error.
     pub events_dropped: Losses,
-    /// Parameter changes pushed for the plugin that did not reach it: refused by
-    /// [`Processor::push_param`], or pushed for a block that returned an error.
+    /// Parameter changes and modulations pushed for the plugin that did not reach it: refused by
+    /// [`Processor::push_param`] or [`Processor::push_modulation`], or pushed for a block that returned an error.
     pub params_dropped: Losses,
     /// Note-ons given to the plugin with the note table full
     /// ([`Capacity::notes`](tutti_plugin_types::Capacity::notes)): each went with no id of the layer's, and
@@ -132,7 +132,7 @@ impl<F: Float> Processor<F> {
     ///
     /// A note-on with no id gets one. A note-off with no id takes the id of the oldest sounding note on its port,
     /// channel and key, and so does a note expression with none. At one offset the plugin is given the parameter
-    /// changes, then the system exclusive messages, the channel messages that are for no one note, the note-offs of
+    /// changes, then the parameter modulations, then the system exclusive messages, the channel messages that are for no one note, the note-offs of
     /// notes already sounding, the note-ons, the note expressions and key pressure, and then the other note-offs (those
     /// of notes starting at that offset).
     ///
@@ -202,6 +202,41 @@ impl<F: Float> Processor<F> {
         change: Timed<ParamChange>,
     ) -> Result<(), PushError<Timed<ParamChange>>> {
         self.input.push_param(change)
+    }
+
+    /// Gives the next block a parameter modulation: from `modulation.offset` on the plugin adds the amount to the
+    /// parameter's value, until the next modulation of that parameter. An amount of 0 ends it.
+    ///
+    /// Only a parameter with [`ParamFlags::MODULATABLE`](tutti_plugin_types::ParamFlags::MODULATABLE) takes one, which
+    /// [`Plugin::params`](crate::Plugin::params) and [`Controller::params`](crate::Controller::params) tell. A VST 3
+    /// parameter never has it. A CLAP plugin is given a `CLAP_EVENT_PARAM_MOD` for every note, port, channel and key,
+    /// with the plain amount `amount * (max - min)`.
+    ///
+    /// A modulation is no value: [`Controller::value`](crate::Controller::value), a saved state, the edits and the
+    /// values waiting to be delivered know nothing of it. At one offset the plugin is given a parameter's value before
+    /// its modulation.
+    ///
+    /// Modulations are pushed in offset order, apart from the changes and the events. They share the changes' room
+    /// ([`Capacity::points`](tutti_plugin_types::Capacity::points)).
+    ///
+    /// The layer keeps no record of what stands and sends nothing again. A [`flush`](Self::flush) leaves the pushed
+    /// modulations for the next block. A block that returns an error drops them, counted, an ending 0 among them. CLAP
+    /// says of [`reset`](Self::reset) that parameter values remain, and says nothing of modulation; nor do its headers
+    /// say whether one outlives a deactivation or a state restore. An app that needs a known modulation after any of
+    /// these pushes it again.
+    ///
+    /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
+    ///
+    /// # Errors
+    ///
+    /// A [`PushError`] giving the modulation back, counted in [`params_dropped`](ProcessorCounts::params_dropped): the
+    /// plugin has no such parameter, it is not modulatable or it is read-only, or the offset, the order or the capacity
+    /// was at fault.
+    pub fn push_modulation(
+        &mut self,
+        modulation: Timed<ParamModulation>,
+    ) -> Result<(), PushError<Timed<ParamModulation>>> {
+        self.input.push_modulation(modulation)
     }
 
     /// Runs one block through the plugin, with what was pushed since the last one. The first block starts processing.

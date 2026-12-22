@@ -1,6 +1,6 @@
 use tutti_midi1::channel_voice::{Message, NoteNumber};
 use tutti_param::ParamId;
-use tutti_units::{Normalized, Velocity};
+use tutti_units::{Bipolar, Normalized, Velocity};
 
 use crate::{Expression, NoteId, OutNoteId};
 
@@ -112,6 +112,34 @@ pub struct ParamChange {
     pub id: ParamId,
     /// The new value, over the parameter's range.
     pub value: Normalized,
+}
+
+/// A parameter is modulated: from the event's offset on the plugin adds `amount` to the parameter's value, until the
+/// next modulation of the parameter. An amount of 0 ends it.
+///
+/// It is not a value. The parameter's value and what the plugin saves stay what they are, and the plugin hears the
+/// sum (CLAP `events.h`: "The value heard is: param_value + param_mod"). Only a parameter with
+/// [`ParamFlags::MODULATABLE`](crate::ParamFlags::MODULATABLE) takes one.
+///
+/// ```
+/// use tutti_param::ParamId;
+/// use tutti_plugin_types::ParamModulation;
+/// use tutti_units::Bipolar;
+///
+/// // A quarter of the range down from the value.
+/// let modulation = ParamModulation {
+///     id: ParamId::new(7),
+///     amount: Bipolar::new(-0.25).unwrap(),
+/// };
+/// assert_eq!(modulation.amount.get(), -0.25);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ParamModulation {
+    /// The id the plugin gave the parameter.
+    pub id: ParamId,
+    /// The offset, as a share of the parameter's range: 1 is its whole length.
+    pub amount: Bipolar,
 }
 
 /// One event a plugin writes in a block: what both formats let a plugin emit.

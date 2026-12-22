@@ -5,8 +5,8 @@ use std::ffi::{CStr, c_char, c_void};
 use clap_sys::events::{clap_input_events, clap_output_events};
 use clap_sys::ext::params::{
     CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_BYPASS, CLAP_PARAM_IS_ENUM, CLAP_PARAM_IS_HIDDEN,
-    CLAP_PARAM_IS_PERIODIC, CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED, clap_param_info,
-    clap_plugin_params,
+    CLAP_PARAM_IS_MODULATABLE, CLAP_PARAM_IS_PERIODIC, CLAP_PARAM_IS_READONLY,
+    CLAP_PARAM_IS_STEPPED, clap_param_info, clap_plugin_params,
 };
 use clap_sys::plugin::clap_plugin;
 
@@ -57,6 +57,7 @@ unsafe extern "C" fn get_info(
         (p.hidden, CLAP_PARAM_IS_HIDDEN),
         (p.read_only, CLAP_PARAM_IS_READONLY),
         (p.automatable, CLAP_PARAM_IS_AUTOMATABLE),
+        (p.modulatable, CLAP_PARAM_IS_MODULATABLE),
     ] {
         if on {
             flags |= flag;

@@ -20,7 +20,8 @@ does not compile). `serde` forwards to the value crates.
 - `Processor::process`: one `Process` block of audio and an `Output`, with denormals flushed to zero and no
   allocation, lock or wait; a block that did not run is a `ProcessError`, counted in `Processor::counts`.
   `Processor::reset` clears the plugin's audio.
-- `Processor::push_event` and `push_param`: the events and parameter changes of the next block, each at its offset.
+- `Processor::push_event`, `push_param` and `push_modulation`: the events, parameter changes and (CLAP) parameter
+  modulations of the next block, each at its offset.
   A VST 3 control change, channel pressure or pitch bend is given to the plugin as a change of the parameter its
   `IMidiMapping` named at activation, and is refused when it named none.
 - `Processor::in_gesture`: whether the plugin's user has a gesture open on a parameter in the plugin's own window. The
@@ -61,9 +62,9 @@ flight). The layer never changes the working directory.
 
 ## What it does not do
 
-`as_clap` and `as_vst3` reach the main thread only, so a running processor cannot be given CLAP modulation or per-note
-parameters, note choke, chord, scale or text expressions, MIDI 2.0 or in-place buffers. A load offers a fixed set of
-host extensions. The crate docs list them and say where to go.
+`as_clap` and `as_vst3` reach the main thread only, so a running processor cannot be given CLAP per-note, per-key or
+per-channel parameter modulation and values, note choke, chord, scale or text expressions, MIDI 2.0 or in-place
+buffers. A load offers a fixed set of host extensions. The crate docs list them and say where to go.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on
 its own: it assumes no graph, session or executor. The contract that runs every case against every format is

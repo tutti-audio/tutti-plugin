@@ -11,8 +11,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tutti_events::Timed;
 use tutti_midi1::channel_voice::Message;
-use tutti_plugin_types::{Event, Expression, ParamChange, ParamFlags, ParamId, Setup};
-use tutti_units::{Losses, Normalized, RoundFrom, Samples};
+use tutti_plugin_types::{
+    Event, Expression, ParamChange, ParamFlags, ParamId, ParamModulation, Setup,
+};
+use tutti_units::{Bipolar, Losses, Normalized, RoundFrom, Samples};
 
 use crate::convert::EVENT_BYTES;
 use crate::note_table::{BlockEvent, Note, NoteTable};
@@ -22,12 +24,12 @@ use crate::note_table::{BlockEvent, Note, NoteTable};
 #[non_exhaustive]
 pub enum PushErrorKind {
     /// The block's list is at its capacity: the events at [`Capacity::events`](tutti_plugin_types::Capacity::events),
-    /// their system exclusive bytes at 64 KiB a block, the parameter changes, the MIDI messages VST 3 maps to
-    /// parameters among them, at [`Capacity::points`](tutti_plugin_types::Capacity::points), and for VST 3 the
+    /// their system exclusive bytes at 64 KiB a block, the parameter changes and modulations, the MIDI messages
+    /// VST 3 maps to parameters among the changes, at [`Capacity::points`](tutti_plugin_types::Capacity::points), and for VST 3 the
     /// parameters that change in one block at 128.
     Full,
-    /// The offset is before that of the last one pushed by the same call, [`push_event`](crate::Processor::push_event)
-    /// or [`push_param`](crate::Processor::push_param).
+    /// The offset is before that of the last one pushed by the same call, [`push_event`](crate::Processor::push_event),
+    /// [`push_param`](crate::Processor::push_param) or [`push_modulation`](crate::Processor::push_modulation).
     Unsorted,
     /// The offset is at or past the activation's largest block.
     PastBlock,
@@ -41,6 +43,8 @@ pub enum PushErrorKind {
     ReadOnly,
     /// The parameter is declared with a range that is none (CLAP).
     NoRange,
+    /// The parameter does not have [`ParamFlags::MODULATABLE`], which no VST 3 parameter has.
+    NotModulatable,
     /// A MIDI note on or note off: a note is an [`Event::NoteOn`] or an [`Event::NoteOff`], which the layer tracks.
     NoteAsMidi,
     /// The port does not take this event. A CLAP port takes note expressions when it takes CLAP note events, and MIDI
@@ -65,6 +69,7 @@ impl PushErrorKind {
             PushErrorKind::NoSuchParam => "push: the plugin has no such parameter",
             PushErrorKind::ReadOnly => "push: the parameter is read-only",
             PushErrorKind::NoRange => "push: the parameter is declared with a range that is none",
+            PushErrorKind::NotModulatable => "push: the parameter is not modulatable",
             PushErrorKind::NoteAsMidi => "push: a note is pushed as a note, not as a MIDI message",
             PushErrorKind::NotDelivered => "push: this event is not delivered to this port",
             PushErrorKind::OutOfRange => "push: the expression's value is out of range",
@@ -227,8 +232,9 @@ pub(crate) struct NotePort {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ParamSlot {
     pub(crate) id: ParamId,
-    /// Why a change of it is refused, when it is.
+    /// Why a change or a modulation of it is refused, when it is.
     pub(crate) refused: Option<PushErrorKind>,
+    pub(crate) modulatable: bool,
 }
 
 impl ParamSlot {
@@ -239,6 +245,7 @@ impl ParamSlot {
             refused: flags
                 .contains(ParamFlags::READ_ONLY)
                 .then_some(PushErrorKind::ReadOnly),
+            modulatable: flags.contains(ParamFlags::MODULATABLE),
         }
     }
 }
@@ -285,7 +292,12 @@ pub(crate) struct BlockInput {
     /// The pushed parameter changes and those of the pushed controllers, in the order pushed until
     /// [`begin`](Self::begin) puts them in offset order. Never longer than `most_points`.
     points: Vec<Timed<Point>>,
+    /// The most points and modulations together.
     most_points: usize,
+    /// The pushed modulations, each a slot and an amount, in offset order.
+    modulations: Vec<Timed<(usize, Bipolar)>>,
+    /// The offset of the last modulation pushed.
+    last_modulation: Option<Samples>,
     /// The offset of the last change pushed by name.
     last_change: Option<Samples>,
     /// How many of `points` are of pushed controllers.
@@ -333,6 +345,8 @@ impl BlockInput {
             last_event: None,
             points: Vec::with_capacity(points),
             most_points: points,
+            modulations: Vec::with_capacity(points),
+            last_modulation: None,
             last_change: None,
             controllers: 0,
             changed_len: 0,
@@ -484,8 +498,7 @@ impl BlockInput {
 
     /// Whether the block has room for a point of the parameter in `slot`.
     fn point_room(&self, slot: usize) -> bool {
-        self.points.len() < self.most_points
-            && (self.changed[slot] || self.changed_len < self.most_changed)
+        self.value_room() > 0 && (self.changed[slot] || self.changed_len < self.most_changed)
     }
 
     /// Appends a point the block has room for.
@@ -552,10 +565,7 @@ impl BlockInput {
 
     /// The slot of the parameter `change` is of, when the next block can take it.
     fn check_change(&self, change: &Timed<ParamChange>) -> Result<usize, PushErrorKind> {
-        let slot = self
-            .params
-            .binary_search_by_key(&change.value.id, |p| p.id)
-            .map_err(|_| PushErrorKind::NoSuchParam)?;
+        let slot = self.param(change.value.id)?;
         if let Some(kind) = self.params[slot].refused {
             return Err(kind);
         }
@@ -563,12 +573,58 @@ impl BlockInput {
         Ok(slot)
     }
 
+    pub(crate) fn push_modulation(
+        &mut self,
+        modulation: Timed<ParamModulation>,
+    ) -> Result<(), PushError<Timed<ParamModulation>>> {
+        match self.check_modulation(&modulation) {
+            Ok(slot) => {
+                let amount = modulation.value.amount;
+                self.modulations
+                    .push(Timed::new(modulation.offset, (slot, amount)));
+                self.last_modulation = Some(modulation.offset);
+                Ok(())
+            }
+            Err(kind) => {
+                self.params_dropped += lost(1);
+                Err(PushError {
+                    kind,
+                    item: modulation,
+                })
+            }
+        }
+    }
+
+    /// The slot of the parameter `modulation` is of, when the next block can take it.
+    fn check_modulation(
+        &self,
+        modulation: &Timed<ParamModulation>,
+    ) -> Result<usize, PushErrorKind> {
+        let slot = self.param(modulation.value.id)?;
+        if !self.params[slot].modulatable {
+            return Err(PushErrorKind::NotModulatable);
+        }
+        if let Some(kind) = self.params[slot].refused {
+            return Err(kind);
+        }
+        let room = self.value_room() > 0;
+        self.check_place(modulation.offset, self.last_modulation, room)?;
+        Ok(slot)
+    }
+
+    /// The slot of the parameter `id`.
+    fn param(&self, id: ParamId) -> Result<usize, PushErrorKind> {
+        self.params
+            .binary_search_by_key(&id, |p| p.id)
+            .map_err(|_| PushErrorKind::NoSuchParam)
+    }
+
     /// Makes the block of `frames` frames: its events are put in order. On an error there is nothing to deliver, and
     /// [`end`](Self::end) still ends the block.
     pub(crate) fn begin(&mut self, frames: Samples) -> Result<(), &'static str> {
         // Each call takes its items in offset order, so its last is its latest.
         let past = |offset: Option<Samples>| offset.is_some_and(|offset| offset >= frames);
-        if past(self.last_event) || past(self.last_change) {
+        if past(self.last_event) || past(self.last_change) || past(self.last_modulation) {
             return Err("process: a pushed event is at or past the block's frames");
         }
         // The two calls' points are each in order and not with one another. The key is unique, and an unstable sort
@@ -594,7 +650,8 @@ impl BlockInput {
         } else {
             self.table.roll_back();
             self.events_dropped += lost(self.pushed.len() + self.controllers);
-            self.params_dropped += lost(self.points.len() - self.controllers);
+            self.params_dropped +=
+                lost(self.points.len() - self.controllers + self.modulations().len());
         }
         for point in &self.points {
             self.changed[point.value.slot] = false;
@@ -603,8 +660,10 @@ impl BlockInput {
         self.controllers = 0;
         self.last_event = None;
         self.last_change = None;
+        self.last_modulation = None;
         self.pushed.clear();
         self.points.clear();
+        self.modulations.clear();
         self.bytes.clear();
         self.events.clear();
     }
@@ -637,9 +696,14 @@ impl BlockInput {
         &self.points
     }
 
-    /// How many parameter values the block has room for beside the points it has.
+    /// The block's parameter modulations, each a slot and an amount, in offset order.
+    pub(crate) fn modulations(&self) -> &[Timed<(usize, Bipolar)>] {
+        &self.modulations
+    }
+
+    /// How many parameter values the block has room for beside the points and modulations it has.
     pub(crate) fn value_room(&self) -> usize {
-        self.most_points - self.points.len()
+        self.most_points - self.points.len() - self.modulations().len()
     }
 
     /// How many parameter values a call with none of the pushed changes has room for: a flush's.
