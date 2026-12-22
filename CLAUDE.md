@@ -96,13 +96,17 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    host, a format binding, scan or probe. Nothing depends on it but the contract. `#![forbid(unsafe_code)]`.
 
 7. `tutti-plugin-client`: the app's side of plugins hosted in a server process, and the messages both sides speak
-   (the `#[doc(hidden)]` `wire` module). Depends on child, db and types, the value crates its API names, and
-   `tutti-ipc-channel` (with `serde` and `postcard`); never on the host or a format binding. Each server has three
-   named threads: one reads, one writes, one waits for the exit; no call waits for the server but `spawn` and a
-   `Reply`'s waits, and no drop waits for a hung one. `#![forbid(unsafe_code)]`.
+   (the `#[doc(hidden)]` `wire` module, whose `wire::block` is a block as it lies in shared memory). Depends on child,
+   db and types, the value crates its API names, `tutti-ipc-channel` (with `serde` and `postcard`),
+   `tutti-ipc-exchange` (an activation's blocks), `tutti-rt-seqlock` and `tutti-rt-metrics` (the values set for an
+   active plugin, to its processor) and `bytemuck`; never on the host or a format binding. Each server has three
+   named threads: one reads, one writes, one waits for the exit; no call waits for the server but `spawn`, a
+   `Reply`'s waits and `Processor::recv_deadline`, and no drop waits for a hung one. A `Processor`'s methods never
+   allocate, free, lock or touch the channel. `#![forbid(unsafe_code)]`.
 8. `tutti-plugin-server`: the server, a library and its one-line executable. Depends on client, child, host (the
-   features `clap` and `vst3` forward to it), `tutti-ipc-channel` and `tutti-rt-main-thread`. Its main thread is the
-   plugins' main thread. `#![forbid(unsafe_code)]`.
+   features `clap` and `vst3` forward to it), `tutti-ipc-channel`, `tutti-ipc-exchange`, `tutti-rt-main-thread`,
+   `thread-priority`, `bytemuck` and `arrayvec`. Its main thread is the plugins' main thread; each active plugin has an
+   audio thread of its own, which the main thread never waits for while it is in the plugin. `#![forbid(unsafe_code)]`.
 
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's and the server's tests load: a CLAP and VST 3
 library that crashes, hangs, exits, prints, reads its input or refuses as its sidecar file says.
@@ -112,7 +116,9 @@ read back through the transcript it saves (`tutti_shared_plugin::transcript`).
 
 `testing/tutti-plugin-contract` (never shipped, dev-only: nothing under `crates/` depends on it) is the host's contract: every
 case against every format, over the test plugin, one `libtest-mimic` trial per (format, case) and one per format
-for its gap ratchet. The out-of-process twin's piece adds the trait that lets the cases run against a second host. It has
+for its gap ratchet. A case calls the host through the wrappers of its `hosting` module, and the modules in
+`server_cases` run a second time against a plugin in a server (the crate's `contract-server` example), less those
+`server_skips` names with why. It has
 no features: it builds the host with `clap`, `vst3` and `ara`. `tests/ara` is a test binary of its own, over the ARA test
 plugin's CLAP and VST 3 shells (`tutti-ara-test-shell`, from `tutti-plugin-formats`).
 
@@ -151,7 +157,7 @@ objects, the crash-dialog switches and the immediate exit), and the test plugins
   shared device or path. A randomized test uses a fixed seed.
 - Tests may create a `MainThreadMarker` with `new_unchecked` (the harness has no main thread), with a
   `// SAFETY:` comment; library code never does.
-- The host's contract is its own crate, `testing/tutti-plugin-contract`, so the out-of-process twin runs the same
+- The host's contract is its own crate, `testing/tutti-plugin-contract`, so the server hosting runs the same
   cases. It runs every case against every format with the one test plugin, `testing/tutti-shared-plugin`, which is
   configured only through its state. A case a format cannot pass is a `Gap` that must fail with its text; `gaps = N`
   is a ratchet that only shrinks. Never `#[ignore]`.

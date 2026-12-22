@@ -108,13 +108,14 @@ impl Plugin {
     }
 
     /// Activates the plugin in its server, as `tutti_plugin_host::Plugin::activate`, on an audio thread of its own
-    /// there: the [`Controller`] stays with the app's main thread and the [`Processor`] goes to its audio thread.
+    /// there: the [`Controller`](crate::Controller) stays with the app's main thread and the
+    /// [`Processor`](crate::Processor) goes to its audio thread.
     ///
     /// `F` is the width of the blocks' samples.
     ///
     /// # Errors
     ///
-    /// A [`Failed`] giving the plugin back, inactive, with the in-process host's kind and reason;
+    /// A [`Failed`](crate::Failed) giving the plugin back, inactive, with the in-process host's kind and reason;
     /// [`ErrorKind::Unsupported`] for an activation too large to carry between the processes, and
     /// [`ErrorKind::Gone`] when the server has ended.
     pub fn activate<F: Float>(self, setup: Setup) -> Activate<F> {

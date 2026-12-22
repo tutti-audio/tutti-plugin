@@ -10,7 +10,9 @@ use crate::connection::Connection;
 
 /// The receiving end of one answer of the server's.
 ///
-/// Requests are answered in the order they were made. A wait that times out leaves the reply as it was, to be waited
+/// Requests are answered in the order they were made, but for [`Controller::deactivate`](crate::Controller::deactivate)
+/// and [`Controller::close`](crate::Controller::close), which are answered when the plugin's audio thread has stopped.
+/// A wait that times out leaves the reply as it was, to be waited
 /// on again. A reply that is dropped, or an answer that comes after that, drops the value as any value drops: a
 /// [`Plugin`](crate::Plugin) nobody takes is closed in the server.
 ///
