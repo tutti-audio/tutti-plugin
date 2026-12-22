@@ -118,3 +118,6 @@ root. A comment states what the code does and the invariant it holds, in the pre
   an API shape that forces a workaround (an inverse found by search, two calls always paired, a
   value the caller threads back, information the binding had and dropped) are fixed in
   `tutti-plugin-formats`; this repository takes the new revision and deletes its copy.
+- A library reports by value and never logs: a skipped item, a refusal or a cleanup that failed
+  is a `Result`, a field beside the result, or a count, never a `tracing` event. A failure inside
+  `Drop` is returned by the explicit call (`close`) and the drop itself stays silent.
