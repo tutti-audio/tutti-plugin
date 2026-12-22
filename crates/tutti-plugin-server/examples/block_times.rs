@@ -11,6 +11,10 @@
 //! sent and then all received. Callbacks come at the block's period at 48 kHz, so the server's threads are woken from
 //! sleep as they are under a device. The server is this program, started by itself.
 
+// The server's own: the measuring thread asks for the priority the server's audio threads do.
+#[path = "../src/os/mod.rs"]
+mod os;
+
 use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -106,28 +110,6 @@ fn paced(frames: usize, mut callback: impl FnMut(Instant)) -> Vec<Duration> {
     times
 }
 
-/// Gives the calling thread the priority an audio callback has, as the server gives its own.
-#[cfg(unix)]
-fn prioritize_realtime() -> Result<(), thread_priority::Error> {
-    use thread_priority::unix::{
-        RealtimeThreadSchedulePolicy, ThreadSchedulePolicy, set_thread_priority_and_policy,
-        thread_native_id,
-    };
-    let priority = thread_priority::ThreadPriorityValue::try_from(70_u8)
-        .map_err(|_| thread_priority::Error::Priority("out of range"))?;
-    set_thread_priority_and_policy(
-        thread_native_id(),
-        thread_priority::ThreadPriority::Crossplatform(priority),
-        ThreadSchedulePolicy::Realtime(RealtimeThreadSchedulePolicy::Fifo),
-    )
-}
-
-/// Gives the calling thread the priority an audio callback has, as the server gives its own.
-#[cfg(not(unix))]
-fn prioritize_realtime() -> Result<(), thread_priority::Error> {
-    thread_priority::set_current_thread_priority(thread_priority::ThreadPriority::Max)
-}
-
 fn library() -> Result<std::path::PathBuf, Failure> {
     let name = format!(
         "{}tutti_shared_plugin{}",
@@ -163,7 +145,7 @@ fn in_process(path: &std::path::Path, frames: usize, plugins: usize) -> Result<F
         let active = &mut active;
         scope
             .spawn(move || {
-                let _ = prioritize_realtime();
+                let _ = os::realtime();
                 let mut out = Output::new(&Default::default());
                 let mut missed = 0;
                 let half = Duration::from_secs_f64(frames as f64 / RATE / 2.0);
@@ -230,7 +212,7 @@ fn in_server(path: &std::path::Path, frames: usize, plugins: usize) -> Result<Fi
         let active = &mut active;
         scope
             .spawn(move || {
-                let _ = prioritize_realtime();
+                let _ = os::realtime();
                 let mut out = Output::new(&Default::default());
                 let half = Duration::from_secs_f64(frames as f64 / RATE / 2.0);
                 let times = paced(frames, |start| {
@@ -285,7 +267,7 @@ fn measure() -> Result<(), Failure> {
     let path = folder.join("shared.clap");
     std::fs::copy(library()?, &path)?;
 
-    match thread::spawn(prioritize_realtime).join() {
+    match thread::spawn(os::realtime).join() {
         Ok(Ok(())) => println!("real-time priority is granted to this process"),
         Ok(Err(e)) => println!("real-time priority is refused to this process: {e:?}"),
         Err(_) => return Err("the priority check panicked".into()),

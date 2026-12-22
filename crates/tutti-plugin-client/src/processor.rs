@@ -272,9 +272,9 @@ struct Late {
 /// ) -> Result<(), ProcessError> {
 ///     let frames = block.frames;
 ///     first.send(&block)?;
-///     // `between` still holds the first plugin's last block.
-///     let held = [Planes::from(between[0].reborrow())];
-///     second.send(&Process::new(frames).audio_in(&held))?;
+///     // `between` still has the first plugin's last block.
+///     let before = [Planes::from(between[0].reborrow())];
+///     second.send(&Process::new(frames).audio_in(&before))?;
 ///     first.recv_deadline(deadline, between, out)?;
 ///     second.recv_deadline(deadline, audio, out)
 /// }

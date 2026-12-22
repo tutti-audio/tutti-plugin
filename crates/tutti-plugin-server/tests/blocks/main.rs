@@ -362,3 +362,55 @@ fn a_value_set_between_a_send_and_its_receive_is_pending_until_a_later_answer() 
     audio_thread(|| processor.recv_deadline(far(), &mut writable, &mut out)).expect("a block");
     assert_eq!(controller.pending(), []);
 }
+
+#[test]
+fn what_the_plugin_does_not_take_is_counted_by_the_server() {
+    let (rig, server) = (Rig::new(), server());
+    let (controller, mut processor, release) = waiting(&server, &rig, "refused");
+    release.now();
+    // The fault plugin has no parameter, so the server's processor refuses the change.
+    let change = tutti_plugin_client::tutti_plugin_types::ParamChange {
+        id: ParamId::new(1),
+        value: Normalized::new(0.5).expect("in range"),
+    };
+    let mut out = Output::new(&Default::default());
+    let mut audio = [0.0; FRAMES];
+    audio_thread(|| {
+        processor
+            .push_param(Timed::new(Samples::ZERO, change))
+            .expect("it fits");
+        send(&mut processor).expect("sent");
+        receive(&mut processor, far(), &mut audio, &mut out).expect("a block");
+    });
+    assert_eq!(processor.counts().params_dropped, Losses::refused(1));
+    drop(controller);
+}
+
+#[test]
+fn a_block_that_does_not_fit_is_invalid_input() {
+    let (rig, server) = (Rig::new(), server());
+    let (controller, mut processor, release) = waiting(&server, &rig, "misfit");
+    release.now();
+    let mut out = Output::new(&Default::default());
+    let mut audio = [0.0; FRAMES];
+    audio_thread(|| {
+        // Refused before anything is sent: longer than the largest block, and an input the plugin does not have.
+        let long = processor.send(&Process::new(Samples::new(FRAMES + 1)));
+        assert_eq!(long.expect_err("too long").kind(), ErrorKind::InvalidInput);
+        let silence = [0.0_f32; FRAMES];
+        let extra = [Planes::new(&silence, ChannelCount::MONO).expect("planes")];
+        let block = Process::new(Samples::new(FRAMES)).audio_in(&extra);
+        let error = processor.send(&block).expect_err("no such input");
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+
+        // An output view too few is found at the receive, and the answer stays owed.
+        send(&mut processor).expect("sent");
+        let error = processor
+            .recv_deadline(far(), &mut [], &mut out)
+            .expect_err("no view");
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        receive(&mut processor, far(), &mut audio, &mut out).expect("still owed");
+    });
+    assert_eq!(processor.counts().blocks_lost, Losses::refused(2));
+    drop(controller);
+}
