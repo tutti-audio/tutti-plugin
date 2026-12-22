@@ -208,8 +208,10 @@ impl ProcessorParams {
         (self.queues.with_ids(&self.params).collect(), count)
     }
 
-    /// Takes a value given on the audio side.
+    /// Takes a value given on the audio side, over what the carrier has brought by now.
     pub(crate) fn put(&mut self, slot: usize, value: Normalized) {
+        let last = &mut self.last;
+        self.receiver.sweep(|slot, value| last[slot] = Some(value));
         self.receiver.put(slot, value);
     }
 

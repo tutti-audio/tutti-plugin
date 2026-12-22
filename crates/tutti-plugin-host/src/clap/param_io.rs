@@ -212,9 +212,16 @@ impl ProcessorParams {
         self.params.binary_search_by_key(&id, |p| p.id).ok()
     }
 
-    /// Takes a value given on the audio side.
+    /// Takes a value given on the audio side, over what the carrier has brought by now.
     pub(crate) fn put(&mut self, slot: usize, value: Normalized) {
+        self.receiver.sweep(|_, _| {});
         self.receiver.put(slot, value);
+    }
+
+    pub(crate) fn take_gestures(&mut self, changed: &mut dyn FnMut(ParamId, bool)) {
+        let params = &self.params;
+        self.edits
+            .take_changed(|slot, open| changed(params[slot].id, open));
     }
 
     pub(crate) fn values_waiting(&self) -> bool {

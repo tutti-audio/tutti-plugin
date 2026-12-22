@@ -31,7 +31,8 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
     /// Clears the plugin's audio state.
     fn reset(&mut self) -> Result<(), ProcessError>;
 
-    /// Records `value` for the parameter in `slot`, to be given to the plugin as a value the controller set is.
+    /// Records `value` for the parameter in `slot`, to be given to the plugin as a value the controller set is, and as
+    /// a newer one than any the controller has set by now.
     fn set(&mut self, slot: usize, value: Normalized);
 
     /// Whether a recorded value has not been taken by the plugin yet.
@@ -42,6 +43,10 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
 
     /// Whether the plugin's user has a gesture open on the parameter `id`.
     fn in_gesture(&self, id: ParamId) -> bool;
+
+    /// The gestures that blocks and flushes changed since the last call. A format whose gestures are the controller's
+    /// has none.
+    fn take_gestures(&mut self, _changed: &mut dyn FnMut(ParamId, bool)) {}
 }
 
 /// The audio-thread half of an activated plugin, for samples of type `F`.
@@ -232,6 +237,9 @@ impl<F: Float> Processor<F> {
     /// [`take_notices`](crate::Controller::take_notices) after the block;
     /// [`Controller::tell_edit_controller`](crate::Controller::tell_edit_controller) tells it at once.
     ///
+    /// The value is newer than every one [`Controller::set`](crate::Controller::set) or an edit of the plugin's user
+    /// recorded before this call: of two for one parameter the plugin is given this one.
+    ///
     /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
     ///
     /// # Errors
@@ -369,6 +377,14 @@ impl<F: Float> Processor<F> {
     #[must_use]
     pub fn in_gesture(&self, id: ParamId) -> bool {
         self.binding.in_gesture(id)
+    }
+
+    /// Each parameter a CLAP plugin's blocks and flushes began or ended a gesture on since the last call, with whether
+    /// one is open now ([`in_gesture`](Self::in_gesture)): for a caller that keeps a copy of that elsewhere. A VST 3
+    /// plugin's gestures are its controller's, told as [`Notice::Edit`](tutti_plugin_types::Notice::Edit). Like
+    /// [`process`](Self::process) it never allocates, frees, locks or waits.
+    pub fn take_gestures(&mut self, mut changed: impl FnMut(ParamId, bool)) {
+        self.binding.take_gestures(&mut changed);
     }
 
     /// The counts of this processor, readable on the thread that holds it.

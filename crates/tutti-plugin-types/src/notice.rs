@@ -110,3 +110,29 @@ pub enum Notice {
         id: ParamId,
     },
 }
+
+impl Notice {
+    /// What is left of a notice of an inactive plugin's that no take had before an activation: the activation reads the
+    /// ports, the parameters, the latency and the tail, so only a reload is left of a restart, and nothing is left of
+    /// what says one of those changed.
+    ///
+    /// ```
+    /// use tutti_plugin_types::{Notice, RestartReasons};
+    ///
+    /// let restart = Notice::Restart(RestartReasons::RELOAD | RestartReasons::PORTS);
+    /// let reload = Notice::Restart(RestartReasons::RELOAD);
+    /// assert_eq!(restart.before_activation(), Some(reload));
+    /// assert_eq!(Notice::PortsRenamed.before_activation(), None);
+    /// assert_eq!(Notice::StateDirty.before_activation(), Some(Notice::StateDirty));
+    /// ```
+    #[must_use]
+    pub fn before_activation(&self) -> Option<Notice> {
+        match self {
+            Notice::Restart(why) => why
+                .contains(RestartReasons::RELOAD)
+                .then_some(Notice::Restart(RestartReasons::RELOAD)),
+            Notice::ParamsChanged { .. } | Notice::PortsRenamed | Notice::TailChanged(_) => None,
+            other => Some(other.clone()),
+        }
+    }
+}

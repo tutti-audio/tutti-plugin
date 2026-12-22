@@ -69,6 +69,8 @@ pub(crate) fn channel(slots: usize) -> (Taker, Recorder) {
     let recorder = Recorder {
         records: vec![Record::default(); slots].into_boxed_slice(),
         writer,
+        changed: Vec::with_capacity(slots),
+        listed: vec![false; slots].into_boxed_slice(),
     };
     (taker, recorder)
 }
@@ -77,6 +79,10 @@ pub(crate) fn channel(slots: usize) -> (Taker, Recorder) {
 pub(crate) struct Recorder {
     records: Box<[Record]>,
     writer: SeqSlotsWriter<[u64; 3]>,
+    /// The slots a gesture began or ended on and [`take_changed`](Self::take_changed) has not told, each at most once,
+    /// so never longer than the room it was allocated with.
+    changed: Vec<usize>,
+    listed: Box<[bool]>,
 }
 
 impl Recorder {
@@ -94,6 +100,7 @@ impl Recorder {
         record.open = true;
         record.begins = record.begins.wrapping_add(1);
         self.write(slot);
+        self.note(slot);
         true
     }
 
@@ -104,7 +111,23 @@ impl Recorder {
         }
         self.records[slot].open = false;
         self.write(slot);
+        self.note(slot);
         true
+    }
+
+    fn note(&mut self, slot: usize) {
+        if !self.listed[slot] && self.changed.len() < self.listed.len() {
+            self.listed[slot] = true;
+            self.changed.push(slot);
+        }
+    }
+
+    /// Each slot a gesture began or ended on since the last call, with whether one is open now.
+    pub(crate) fn take_changed(&mut self, mut tell: impl FnMut(usize, bool)) {
+        for slot in self.changed.drain(..) {
+            self.listed[slot] = false;
+            tell(slot, self.records[slot].open);
+        }
     }
 
     /// A value the plugin wrote in the gesture open on `slot`.

@@ -190,6 +190,10 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .is_some_and(|slot| self.params.edits.open(slot))
     }
 
+    fn take_gestures(&mut self, changed: &mut dyn FnMut(ParamId, bool)) {
+        self.params.take_gestures(changed);
+    }
+
     fn set(&mut self, slot: usize, value: Normalized) {
         self.params.put(slot, value);
     }

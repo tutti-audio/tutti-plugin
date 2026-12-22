@@ -79,7 +79,7 @@ impl ParamReceiver {
         pending.enter(self.carrier.epoch());
     }
 
-    /// Takes a value given on the audio side, after those the carrier brought so far and in the carrier's epoch.
+    /// Takes a value given on the audio side, over those swept so far and in the carrier's epoch.
     pub(crate) fn put(&mut self, slot: usize, value: Normalized) {
         self.pending.enter(self.carrier.epoch());
         self.pending.put(slot, value);
