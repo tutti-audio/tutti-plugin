@@ -44,6 +44,7 @@
 //! | [`REFUSE_LOAD`] | `load` answers false | the component's `setState` answers `kResultFalse` |
 //! | [`REFUSE_CONTROLLER_LOAD`] | | the controller's `setState` answers `kResultFalse` |
 //! | [`NO_STATE_EXTENSION`] | the plugin has no `clap.state` | |
+//! | [`REFUSE_SET`] | | the controller's `setParamNormalized` answers `kResultFalse`, but for `Script` |
 //! | [`REFUSE_FLUSH`] | | a `process` of no frames answers `kResultFalse` |
 //! | [`REFUSE_STOP`] | | `setProcessing(false)` answers `kResultFalse` |
 //! | [`NO_PARAMS_EXTENSION`] | the plugin has no `clap.params` | |
@@ -184,6 +185,7 @@ pub(crate) const EXTRA_FLAGS: u8 = 70;
 pub(crate) const SURROUND_AUX: u8 = 71;
 pub(crate) const AMBISONIC_AUX: u8 = 72;
 pub(crate) const HARD_REALTIME: u8 = 73;
+pub(crate) const REFUSE_SET: u8 = 74;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

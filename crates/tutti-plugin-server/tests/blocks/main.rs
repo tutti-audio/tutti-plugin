@@ -19,12 +19,13 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_plugin_client::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_plugin_client::tutti_events::Timed;
 use tutti_plugin_client::tutti_param::ParamId;
-use tutti_plugin_client::tutti_plugin_types::{Layout, OutEvent};
+use tutti_plugin_client::tutti_plugin_types::{Layout, Notice, OutEvent, State};
 use tutti_plugin_client::tutti_units::{Losses, Normalized, SampleRate, Samples};
 use tutti_plugin_client::{
     Controller, ErrorKind, Output, Process, ProcessError, Processor, Server, Setup,
 };
 use tutti_plugin_db::Format;
+use tutti_shared_plugin::transcript::{self, Saved};
 
 use crate::support::*;
 
@@ -359,6 +360,58 @@ fn a_value_set_between_a_send_and_its_receive_is_pending_until_a_later_answer() 
     assert_eq!(controller.pending(), [(id, half)], "sent and not answered");
     audio_thread(|| processor.recv_deadline(far(), &mut writable, &mut out)).expect("a block");
     assert_eq!(controller.pending(), []);
+}
+
+/// The shared plugin's `Gain` and `Script` parameters, and the values of `Script` that make it refuse what follows.
+const GAIN: u32 = 0;
+const SCRIPT: u32 = 4;
+const REFUSE_LOAD: u8 = 43;
+const REFUSE_SET: u8 = 74;
+
+/// A state of the shared plugin that sets its trigger, which says what it refuses from then on.
+fn refusing(trigger: u8) -> State {
+    let mut saved = Saved::default();
+    saved.values[SCRIPT as usize] = f64::from(trigger) / 255.0;
+    let mut state = State::default();
+    state.component = transcript::encode(&saved);
+    state
+}
+
+/// The shared plugin, active.
+fn shared(server: &Server, rig: &Rig, format: Format) -> (Controller, Processor<f32>) {
+    let mut plugin = load(server, &rig.shared(format));
+    let setup = setup_of(&mut plugin);
+    get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()))
+}
+
+#[test]
+fn a_value_the_edit_controller_refuses_is_a_notice() {
+    let (rig, server) = (Rig::new(), server());
+    let (mut controller, processor) = shared(&server, &rig, Format::Vst3);
+    get(controller.restore(&refusing(REFUSE_SET)));
+    drop(controller.take_notices());
+    let id = ParamId::new(GAIN);
+    controller
+        .set(id, Normalized::new(0.5).expect("in range"))
+        .expect("recorded");
+    // Answered after the value was told.
+    get(controller.save());
+    let notices = controller.take_notices();
+    assert!(notices.contains(&Notice::SetRefused { id }), "{notices:?}");
+    get(controller.close(processor)).unwrap_or_else(|e| panic!("{}", e.error()));
+}
+
+#[test]
+fn a_restore_that_fails_leaves_the_values_pending() {
+    let (rig, server) = (Rig::new(), server());
+    let (mut controller, processor) = shared(&server, &rig, Format::Clap);
+    get(controller.restore(&refusing(REFUSE_LOAD)));
+    let set = [(ParamId::new(GAIN), Normalized::new(0.5).expect("in range"))];
+    controller.set(set[0].0, set[0].1).expect("recorded");
+    let error = answer(controller.restore(&refusing(0))).expect_err("refused");
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert_eq!(controller.pending(), set);
+    get(controller.close(processor)).unwrap_or_else(|e| panic!("{}", e.error()));
 }
 
 #[test]

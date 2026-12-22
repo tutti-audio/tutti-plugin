@@ -794,3 +794,6 @@ impl<F: Float> fmt::Debug for Processor<F> {
             .finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+mod tests;

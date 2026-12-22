@@ -17,6 +17,7 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_ipc_channel::OwnedHandle;
 use tutti_ipc_exchange::{Layout as Slots, Responder};
 use tutti_plugin_client::tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
+use tutti_plugin_client::tutti_plugin_types::ParamChange;
 use tutti_plugin_client::wire::block::{self, Failure, Get, Head, Header, Put, Shape, Text};
 use tutti_plugin_client::{Error, ErrorKind, Output, Process, Setup};
 use tutti_plugin_host::{ProcessError, Processor};
@@ -190,10 +191,7 @@ fn run<F: Width>(
     signal: &Signal,
     report: &SyncSender<Option<Error>>,
 ) -> Either {
-    let refused = crate::os::realtime()
-        .err()
-        .map(|e| Error::new(ErrorKind::Refused, "activate: no real-time priority").with_source(e));
-    let _ = report.send(refused);
+    let _ = report.send(refusal(crate::os::realtime()));
     loop {
         let received = match responder.recv_timeout(IDLE, &mut audio.request) {
             Ok(received) => received,
@@ -215,6 +213,34 @@ fn run<F: Width>(
     signal.stopped.store(true, Ordering::Release);
     signal.raise();
     F::either(audio.processor)
+}
+
+/// What the activation's answer says of the ask for real-time priority.
+fn refusal<E>(asked: Result<(), E>) -> Option<Error>
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    asked
+        .err()
+        .map(|e| Error::new(ErrorKind::Refused, "activate: no real-time priority").with_source(e))
+}
+
+/// Reads a request's values and gives each to `set`. Ones the client took before a restore that has run since are what
+/// the state replaced, and are given to nobody.
+fn values(
+    get: &mut Get<'_>,
+    header: &Header,
+    restores: u32,
+    mut set: impl FnMut(ParamChange),
+) -> Option<()> {
+    let current = header.restores >= restores;
+    for _ in 0..get.count()? {
+        let value = block::get_value(get)?;
+        if current {
+            set(value);
+        }
+    }
+    Some(())
 }
 
 /// Why a request failed.
@@ -283,15 +309,11 @@ impl<F: Float> Audio<F> {
         out.clear();
         let mut get = Get::new(&request[..len.min(request.len())]);
         let header = Header::get(&mut get).ok_or(Failed::Request)?;
-        // Values taken before a restore that has run are what the state replaced.
-        let current = header.restores >= restores;
-        for _ in 0..get.count().ok_or(Failed::Request)? {
-            let value = block::get_value(&mut get).ok_or(Failed::Request)?;
-            if current {
-                // One the plugin does not take is counted by the processor.
-                let _ = processor.set_value(value);
-            }
-        }
+        values(&mut get, &header, restores, |value| {
+            // One the plugin does not take is counted by the processor.
+            let _ = processor.set_value(value);
+        })
+        .ok_or(Failed::Request)?;
         let reset = match header.reset {
             true => processor.reset().map_err(Failed::Reset),
             false => Ok(()),
@@ -359,3 +381,6 @@ fn count(channels: usize) -> Result<ChannelCount, Failed> {
         .and_then(|n| ChannelCount::try_from(n).ok())
         .ok_or(Failed::Request)
 }
+
+#[cfg(test)]
+mod tests;

@@ -286,6 +286,9 @@ impl IEditControllerTrait for Controller {
         match spec::find(id) {
             None => kInvalidArgument,
             Some(p) if p.read_only => kResultFalse,
+            Some(_) if self.core.trigger() == trigger::REFUSE_SET && id != spec::SCRIPT => {
+                kResultFalse
+            }
             Some(_) => {
                 self.core.set_normalized(id, value);
                 if self.core.trigger() == trigger::EDIT_ECHO && id != spec::SCRIPT {
