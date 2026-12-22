@@ -112,3 +112,9 @@ Plain std Rust: std's names, structs with `pub` fields and `Default` for plain d
 `#[non_exhaustive]` on enums that will grow, hand-written `std::error::Error` impls that keep the
 cause, iterators where the habit is. Modules are private and a crate's items are named from its
 root. A comment states what the code does and the invariant it holds, in the present tense.
+
+- The layer never works around a binding. A format fact (a table from an SDK header, a conversion
+  between the format's values and a shared type in either direction, a rule the spec states) and
+  an API shape that forces a workaround (an inverse found by search, two calls always paired, a
+  value the caller threads back, information the binding had and dropped) are fixed in
+  `tutti-plugin-formats`; this repository takes the new revision and deletes its copy.
