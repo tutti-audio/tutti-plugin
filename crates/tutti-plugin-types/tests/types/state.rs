@@ -5,7 +5,7 @@ fn a_state_of_a_component_alone_has_nothing_else() {
     let state = State::new(vec![1, 2]);
     assert_eq!(state.component, [1, 2]);
     assert_eq!(state.controller, None);
-    assert_eq!(state.unapplied, []);
+    assert_eq!(state.pending, []);
     assert_eq!(State::default(), State::new(Vec::new()));
 }
 
@@ -18,7 +18,7 @@ fn a_state_round_trips() {
 
     let mut full = State::new(vec![0, 127, 255]);
     full.controller = Some(vec![3]);
-    full.unapplied = vec![(ParamId::new(7), Normalized::new(0.25).unwrap())];
+    full.pending = vec![(ParamId::new(7), Normalized::new(0.25).unwrap())];
     let mut empty = State::new(Vec::new());
     empty.controller = Some(Vec::new());
     for state in [full, empty, State::new(vec![9])] {

@@ -1,6 +1,6 @@
 //! The cases of what VST 3's edit controller is told of the values its processor was given or wrote: the
-//! `setParamNormalized` calls the witness's controller records, and what `Controller::value` then answers. A CLAP plugin
-//! is one object, so its host has nothing to tell it.
+//! `setParamNormalized` calls the test plugin's controller records, and what `Controller::value` then answers. A CLAP
+//! plugin is one object, so its host has nothing to tell it.
 
 use std::num::NonZeroU32;
 
@@ -11,39 +11,30 @@ use tutti_plugin_host::{Controller, Processor};
 use tutti_plugin_types::{Event, Notice, ParamId};
 use tutti_shared_plugin::transcript::Kind;
 
-use crate::cases::{Case, Ctx, controller_transcripts, cue_controller};
+use crate::cases::{Case, Ctx, controller_transcripts, trigger_controller};
 use crate::events::{n, points, push, push_value, run, start, start_with};
 use crate::process::{Audio, block, end, main_signal};
-use crate::spec::{cue, id, script};
+use crate::spec::{id, script, trigger};
 
 pub(crate) fn cases() -> Vec<(&'static str, Case)> {
     vec![
         ("a_pushed_change_reaches_the_controller", pushed),
         ("a_mapped_controller_reaches_the_controller", mapped),
         ("a_value_the_plugin_wrote_reaches_the_controller", written),
+        ("an_older_value_does_not_replace_a_pending_one", waiting_set),
         (
-            "a_value_still_waiting_is_not_overwritten_by_an_older_one",
-            waiting_set,
-        ),
-        (
-            "a_value_waiting_for_room_is_not_overwritten_by_its_own_block",
+            "a_block_does_not_replace_a_value_waiting_for_room",
             waiting_for_room,
         ),
         ("an_edit_after_a_block_is_not_overwritten", edit_after),
         (
-            "a_values_change_is_not_overwritten_by_an_earlier_block",
+            "an_earlier_block_does_not_undo_a_values_change",
             values_change,
         ),
-        (
-            "the_point_before_a_change_after_a_values_change_is_the_controllers",
-            point_before,
-        ),
+        ("a_change_starts_from_the_controllers_value", point_before),
         ("an_echo_of_a_told_value_is_no_edit", echo),
         ("a_failed_block_tells_the_controller_nothing", failed_block),
-        (
-            "only_a_host_value_of_a_manual_parameter_is_bracketed",
-            bracketed,
-        ),
+        ("only_a_manual_parameter_is_bracketed", bracketed),
     ]
 }
 
@@ -120,8 +111,8 @@ fn mapped(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// The witness writes `Gain` at 0.25 and then 0.75, `Tone` at 0.5 and a parameter it does not have. What it wrote of
-/// `Gain` wins over what the block was given.
+/// The test plugin writes `Gain` at 0.25 and then 0.75, `Tone` at 0.5 and a parameter it does not have. What it wrote
+/// of `Gain` wins over what the block was given.
 fn written(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, script::EMIT);
     push_value(&mut processor, 5, id::GAIN, 0.125);
@@ -166,7 +157,7 @@ fn waiting_for_room(ctx: &Ctx<'_>) {
     set(&mut controller, gain, 0.875);
     push_value(&mut processor, 5, gain, 0.25);
     run(&mut processor);
-    assert_eq!(controller.unapplied().count(), 1, "the set value waits");
+    assert_eq!(controller.pending().count(), 1, "the set value waits");
     take(&mut controller);
     assert_eq!(told(&mut controller), [(gain, 0.875)]);
     run(&mut processor);
@@ -182,7 +173,7 @@ fn edit_after(ctx: &Ctx<'_>) {
     let gain = id::GAIN;
     push_value(&mut processor, 5, gain, 0.25);
     run(&mut processor);
-    cue_controller(&mut controller, 0, cue::EDIT_LONE, None);
+    trigger_controller(&mut controller, 0, trigger::EDIT_LONE, None);
     assert_eq!(controller.take_notices().len(), 1, "the edit");
     assert_eq!(told(&mut controller), []);
     run(&mut processor);
@@ -194,7 +185,7 @@ fn edit_after(ctx: &Ctx<'_>) {
 
 /// The controller changes `Gain` itself, as a program change does, after a block and before the take.
 fn change_values(controller: &mut Controller, gain: f64) {
-    cue_controller(controller, 0, cue::VALUES, Some(gain));
+    trigger_controller(controller, 0, trigger::VALUES, Some(gain));
     assert_eq!(
         controller.take_notices(),
         [Notice::ParamsChanged {
@@ -219,7 +210,7 @@ fn values_change(ctx: &Ctx<'_>) {
 fn point_before(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     change_values(&mut controller, 0.875);
-    assert_eq!(controller.unapplied().count(), 0);
+    assert_eq!(controller.pending().count(), 0);
     push_value(&mut processor, 5, id::GAIN, 0.25);
     run(&mut processor);
     assert_eq!(
@@ -233,13 +224,13 @@ fn point_before(ctx: &Ctx<'_>) {
 
 fn echo(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
-    cue_controller(&mut controller, 0, cue::EDIT_ECHO, None);
+    trigger_controller(&mut controller, 0, trigger::EDIT_ECHO, None);
     push_value(&mut processor, 5, id::GAIN, 0.25);
     run(&mut processor);
     take(&mut controller);
     assert_eq!(told(&mut controller), [(id::GAIN, 0.25)]);
     take(&mut controller);
-    assert_eq!(controller.unapplied().count(), 0);
+    assert_eq!(controller.pending().count(), 0);
     end(controller, processor);
 }
 

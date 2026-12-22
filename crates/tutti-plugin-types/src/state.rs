@@ -11,7 +11,7 @@ use tutti_units::Normalized;
 /// use tutti_plugin_types::State;
 ///
 /// let state = State::new(vec![1, 2, 3]);
-/// assert!(state.controller.is_none() && state.unapplied.is_empty());
+/// assert!(state.controller.is_none() && state.pending.is_empty());
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -26,7 +26,7 @@ pub struct State {
     pub controller: Option<Vec<u8>>,
     /// The values the app or the plugin's user set that the plugin had not taken when it was saved, so that
     /// [`component`](Self::component) may not hold them.
-    pub unapplied: Vec<(ParamId, Normalized)>,
+    pub pending: Vec<(ParamId, Normalized)>,
 }
 
 impl State {
@@ -36,7 +36,7 @@ impl State {
         State {
             component,
             controller: None,
-            unapplied: Vec::new(),
+            pending: Vec::new(),
         }
     }
 }

@@ -1,4 +1,4 @@
-//! `IRunLoop`: what a cue registers with the host's run loop, and the handlers that record each callback.
+//! `IRunLoop`: what a trigger registers with the host's run loop, and the handlers that record each callback.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -11,7 +11,7 @@ use tutti_vst3_sys::{Class, ComPtr, ComRef, ComWrapper, Interface};
 
 use super::view::Window;
 use crate::core::run_loop::{FIRST_FD, FRAME_FD, PERIODS, SECOND_FD};
-use crate::core::{Core, cue};
+use crate::core::{Core, trigger};
 use crate::transcript::Kind;
 
 /// What the controller and its handlers share: the host context and the handlers made, one a slot. A registration is
@@ -41,7 +41,7 @@ impl Class for Timer {
 impl ITimerHandlerTrait for Timer {
     unsafe fn onTimer(&self) {
         self.core.note(Kind::TimerCalled, self.slot, 0.0);
-        if self.slot == 0 && self.core.cue() == cue::TIMER_KILLER {
+        if self.slot == 0 && self.core.trigger() == trigger::TIMER_KILLER {
             let other = self.shared.timers[1].load(Ordering::Acquire);
             let context = self.shared.context.load(Ordering::Acquire);
             // SAFETY: the context is null or live, and `onTimer` runs on the main thread.
@@ -133,9 +133,9 @@ impl RunLoop {
         })
     }
 
-    /// Makes the registrations the cue `told` names, on the main thread. A host without `IRunLoop` is not asked.
+    /// Makes the registrations the trigger `told` names, on the main thread. A host without `IRunLoop` is not asked.
     pub(super) fn ask(&self, core: &Arc<Core>, window: &Window, told: u8) {
-        let unknown = if told == cue::FRAME_RUN_LOOP {
+        let unknown = if told == trigger::FRAME_RUN_LOOP {
             window.frame().cast::<FUnknown>()
         } else {
             self.0.context.load(Ordering::Acquire)
@@ -155,30 +155,30 @@ impl RunLoop {
             unsafe { run_loop.registerEventHandler(handler, fd) };
         };
         match told {
-            cue::TIMER => register_timer(0, PERIODS[0]),
-            cue::SECOND_TIMER => register_timer(1, PERIODS[1]),
-            cue::TIMER_KILLER => {
+            trigger::TIMER => register_timer(0, PERIODS[0]),
+            trigger::SECOND_TIMER => register_timer(1, PERIODS[1]),
+            trigger::TIMER_KILLER => {
                 register_timer(0, PERIODS[0]);
                 register_timer(1, PERIODS[0]);
             }
-            cue::TIMERS_OFF => {
+            trigger::TIMERS_OFF => {
                 for slot in &self.0.timers[..2] {
                     // SAFETY: as above; a slot with no handler is null, which the host refuses.
                     unsafe { run_loop.unregisterTimer(slot.load(Ordering::Acquire)) };
                 }
             }
-            cue::FDS => {
+            trigger::FDS => {
                 register_fd(0, FIRST_FD);
                 register_fd(1, SECOND_FD);
                 register_fd(1, FIRST_FD);
             }
-            cue::FDS_OFF => {
+            trigger::FDS_OFF => {
                 for slot in &self.0.events[..2] {
                     // SAFETY: as above.
                     unsafe { run_loop.unregisterEventHandler(slot.load(Ordering::Acquire)) };
                 }
             }
-            cue::FRAME_RUN_LOOP => {
+            trigger::FRAME_RUN_LOOP => {
                 register_timer(2, PERIODS[2]);
                 register_fd(2, FRAME_FD);
             }

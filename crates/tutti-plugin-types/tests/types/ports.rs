@@ -71,7 +71,7 @@ fn a_layout_has_one_entry_per_audio_port_of_each_direction() {
 }
 
 #[test]
-fn an_active_port_with_no_channels_is_refused_naming_its_direction_and_index() {
+fn an_active_port_with_no_channels_is_refused() {
     let ports = Ports {
         audio_inputs: vec![port(Role::Main, ChannelMap::STEREO, true)],
         audio_outputs: vec![
@@ -108,7 +108,7 @@ fn check_tests_a_layout_against_other_ports() {
 }
 
 #[test]
-fn the_default_layout_activates_the_default_active_ports_of_each_direction() {
+fn the_default_layout_follows_default_active() {
     let ports = Ports {
         audio_inputs: vec![
             port(Role::Main, ChannelMap::STEREO, true),

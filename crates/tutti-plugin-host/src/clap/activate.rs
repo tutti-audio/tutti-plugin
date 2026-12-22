@@ -54,11 +54,11 @@ pub(crate) fn activate<F: Float>(
     let activation = Activation::new(latency, tail, ports.clone(), setup.layout.clone()).expect(
         "the layout was checked against these ports before activation, so it has one entry per audio port",
     );
-    let (main, wanted, params) = params.split(active);
+    let (main, sender, params) = params.split(active);
     let audio = Audio::new(processor, params, events, setup);
     Ok(Activated {
         controller: Box::new(main),
-        wanted,
+        sender,
         processor: Box::new(audio),
         // CLAP's one list changes any number of parameters.
         input: BlockInput::new(setup, note_ports, slots, usize::MAX),
@@ -89,13 +89,13 @@ fn render(plugin: &mut Binding<Inactive>, mode: ProcessMode) -> Result<(), Error
             "activate: the plugin must be processed in real time",
         ));
     }
-    let wanted = match mode {
+    let requested = match mode {
         ProcessMode::Realtime => RenderMode::Realtime,
         ProcessMode::Offline => RenderMode::Offline,
     };
-    view.set(wanted).map_err(|e| {
+    view.set(requested).map_err(|e| {
         error_map::clap(
-            format!("activate: the render mode {wanted} was not applied"),
+            format!("activate: the render mode {requested} was not applied"),
             e,
         )
     })

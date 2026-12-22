@@ -10,7 +10,7 @@ use super::{Calls, Subject, activate, deadline, in_every_state, late, timer};
 use crate::Format;
 use crate::cases::{Case, Ctx, load};
 use crate::process::end;
-use crate::spec::{cue, run_loop as figures};
+use crate::spec::{run_loop as figures, trigger};
 
 /// The cases of the descriptors.
 pub(super) fn cases(format: Format) -> Vec<(&'static str, Case)> {
@@ -57,7 +57,7 @@ fn listing(format: Format) -> Vec<(i32, FdEvents)> {
 
 fn listed(ctx: &Ctx<'_>) {
     in_every_state(ctx, |format, subject| {
-        subject.tell(cue::FDS);
+        subject.tell(trigger::FDS);
         assert_eq!(subject.serve().fds(), listing(format));
     });
 }
@@ -83,10 +83,10 @@ fn heard(
 fn ready(ctx: &Ctx<'_>) {
     in_every_state(ctx, |format, subject| {
         let mut calls = Calls { seen: 0 };
-        subject.tell(cue::FDS);
+        subject.tell(trigger::FDS);
         let (first, second) = (figures::FIRST_FD, figures::SECOND_FD);
         let all = FdEvents::READ | FdEvents::WRITE | FdEvents::ERROR;
-        // The descriptor and the events as given, and what the witness records of each: CLAP's `CLAP_POSIX_FD_READ`
+        // The descriptor and the events as given, and what the test plugin records of each: CLAP's `CLAP_POSIX_FD_READ`
         // (1), `WRITE` (2) and `ERROR` (4); the VST 3 handler's slot.
         let expected: &[(i32, FdEvents, &[f64])] = match format {
             Format::Clap => &[
@@ -104,10 +104,10 @@ fn ready(ctx: &Ctx<'_>) {
         };
         for &(fd, events, values) in expected {
             let fd_called = fd.cast_unsigned();
-            let wanted: Vec<_> = values.iter().map(|&value| (fd_called, value)).collect();
+            let expected: Vec<_> = values.iter().map(|&value| (fd_called, value)).collect();
             assert_eq!(
                 heard(subject, &mut calls, fd, events),
-                wanted,
+                expected,
                 "{fd} {events:?}"
             );
         }
@@ -124,8 +124,8 @@ fn ready(ctx: &Ctx<'_>) {
 fn unregistered(ctx: &Ctx<'_>) {
     in_every_state(ctx, |_, subject| {
         let mut calls = Calls { seen: 0 };
-        subject.tell(cue::FDS);
-        subject.tell(cue::FDS_OFF);
+        subject.tell(trigger::FDS);
+        subject.tell(trigger::FDS_OFF);
         assert_eq!(subject.serve().fds(), []);
         for fd in [figures::FIRST_FD, figures::SECOND_FD] {
             assert_eq!(heard(subject, &mut calls, fd, FdEvents::READ), []);
@@ -137,11 +137,11 @@ fn unregistered(ctx: &Ctx<'_>) {
 fn ends_with_the_editor(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activate(ctx, load(ctx));
     let mut calls = Calls { seen: 0 };
-    let mut editor = controller.editor().expect("the witness has an editor");
+    let mut editor = controller.editor().expect("the test plugin has an editor");
     editor
         .open(Window::new(0x7000, || {}), 1.0)
         .unwrap_or_else(|e| panic!("open: {e}"));
-    controller.tell(cue::FRAME_RUN_LOOP);
+    controller.tell(trigger::FRAME_RUN_LOOP);
     let now = late(deadline(&mut controller));
     controller.run_loop().poll(now);
     assert_eq!(calls.since(&mut controller), [timer(2)]);
@@ -158,7 +158,7 @@ fn ends_with_the_editor(ctx: &Ctx<'_>) {
         ),
         [(figures::FRAME_FD.cast_unsigned(), 2.0)]
     );
-    controller.tell(cue::TIMER);
+    controller.tell(trigger::TIMER);
     let _ = controller.take_notices();
 
     controller.editor().expect("an editor").close();

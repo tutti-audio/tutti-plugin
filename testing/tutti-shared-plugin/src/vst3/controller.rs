@@ -25,8 +25,8 @@ use super::state::{read_all, write_all};
 use super::view::{self, Window};
 use super::{fill_wide, notices};
 use crate::core::Core;
-use crate::core::cue::{self, Edit};
 use crate::core::spec::{self, PARAMS, Param};
+use crate::core::trigger::{self, Edit};
 use crate::transcript::Kind;
 
 /// The edit controller object.
@@ -55,11 +55,11 @@ impl Controller {
 
     /// Makes the handler's calls `told` names, on the main thread.
     fn tell(&self, told: u8) {
-        if matches!(told, cue::REMAP | cue::REMAP_AT_ACTIVATION) {
+        if matches!(told, trigger::REMAP | trigger::REMAP_AT_ACTIVATION) {
             self.remapped.store(true, Ordering::Release);
         }
         // A window sets the controller's value and then performs the edit.
-        for &edit in cue::edits(told) {
+        for &edit in trigger::edits(told) {
             if let Edit::Value(id, value) = edit {
                 self.core.set_normalized(id, value);
             }
@@ -76,8 +76,8 @@ impl Controller {
 
     /// A state was restored: tells what its `Script` value names.
     fn restored(&self) {
-        let told = self.core.cue();
-        if !cue::at_activation(told) {
+        let told = self.core.trigger();
+        if !trigger::at_activation(told) {
             self.tell(told);
         }
     }
@@ -151,9 +151,9 @@ impl IEditControllerTrait for Controller {
     }
 
     unsafe fn setState(&self, state: *mut IBStream) -> tresult {
-        match self.core.cue() {
-            cue::NO_CONTROLLER_STATE => return kNotImplemented,
-            cue::REFUSE_CONTROLLER_LOAD => return kResultFalse,
+        match self.core.trigger() {
+            trigger::NO_CONTROLLER_STATE => return kNotImplemented,
+            trigger::REFUSE_CONTROLLER_LOAD => return kResultFalse,
             _ => {}
         }
         // SAFETY: the host passes a live stream or null.
@@ -166,9 +166,9 @@ impl IEditControllerTrait for Controller {
     }
 
     unsafe fn getState(&self, state: *mut IBStream) -> tresult {
-        match self.core.cue() {
-            cue::NO_CONTROLLER_STATE => return kNotImplemented,
-            cue::REFUSE_CONTROLLER_SAVE => return kResultFalse,
+        match self.core.trigger() {
+            trigger::NO_CONTROLLER_STATE => return kNotImplemented,
+            trigger::REFUSE_CONTROLLER_SAVE => return kResultFalse,
             _ => {}
         }
         // SAFETY: the host passes a live stream or null.
@@ -205,7 +205,7 @@ impl IEditControllerTrait for Controller {
         .into_iter()
         .filter(|&(on, _)| on)
         .fold(0, |flags, (_, flag)| flags | flag as i32);
-        if p.id == spec::MODE && self.core.cue() == cue::EXTRA_FLAGS {
+        if p.id == spec::MODE && self.core.trigger() == trigger::EXTRA_FLAGS {
             info.flags |= (kIsBypass | kIsList | kIsWrapAround) as i32;
         }
         kResultOk
@@ -288,7 +288,7 @@ impl IEditControllerTrait for Controller {
             Some(p) if p.read_only => kResultFalse,
             Some(_) => {
                 self.core.set_normalized(id, value);
-                if self.core.cue() == cue::EDIT_ECHO && id != spec::SCRIPT {
+                if self.core.trigger() == trigger::EDIT_ECHO && id != spec::SCRIPT {
                     // SAFETY: null or the live handler the host set.
                     let handler = unsafe { ComRef::from_raw(self.handler.load(Ordering::Acquire)) };
                     if let Some(handler) = handler {
@@ -307,7 +307,7 @@ impl IEditControllerTrait for Controller {
     }
 
     unsafe fn createView(&self, _name: FIDString) -> *mut IPlugView {
-        if self.core.cue() == cue::NO_EDITOR {
+        if self.core.trigger() == trigger::NO_EDITOR {
             return std::ptr::null_mut();
         }
         view::create(&self.core, &self.window)
@@ -447,7 +447,7 @@ impl IConnectionPointTrait for Controller {
     unsafe fn notify(&self, message: *mut IMessage) -> tresult {
         // A null message is the component saying it was activated.
         if message.is_null() {
-            self.tell(self.core.cue());
+            self.tell(self.core.trigger());
             return kResultOk;
         }
         kResultFalse

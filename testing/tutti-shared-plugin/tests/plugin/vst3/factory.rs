@@ -15,7 +15,7 @@ fn bytes(cid: &[std::ffi::c_char; 16]) -> [u8; 16] {
 }
 
 #[test]
-fn the_factory_lists_the_effect_class_and_its_controller_class() {
+fn the_factory_lists_both_classes() {
     let factory = factory();
     // SAFETY: the factory is live; zeroed infos are valid to fill.
     unsafe {
@@ -38,7 +38,7 @@ fn the_factory_lists_the_effect_class_and_its_controller_class() {
 }
 
 #[test]
-fn the_extended_class_infos_carry_the_sub_categories_and_a_unicode_name() {
+fn the_extended_class_infos_are_complete() {
     let factory = factory();
     let two: ComPtr<IPluginFactory2> = factory.cast().expect("factory 2");
     let three: ComPtr<IPluginFactory3> = factory.cast().expect("factory 3");
@@ -82,7 +82,7 @@ fn an_unknown_class_or_interface_creates_nothing() {
 }
 
 #[test]
-fn the_controller_is_a_separate_object_the_component_names_by_class_id() {
+fn the_component_names_its_controller_class() {
     let pair = Pair::new();
     let mut cid: [std::ffi::c_char; 16] = [0; 16];
     // SAFETY: the component is live and the id is writable.

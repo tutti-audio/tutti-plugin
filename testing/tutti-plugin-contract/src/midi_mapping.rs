@@ -1,5 +1,5 @@
 //! The cases of VST 3's MIDI controller mapping (`IMidiMapping`): a control change, channel pressure or pitch bend
-//! pushed to a plugin is a change of the parameter the plugin mapped it to, checked against the points the witness
+//! pushed to a plugin is a change of the parameter the plugin mapped it to, checked against the points the test plugin
 //! records it was given. VST 3 scales a controller by `v / 127` and a pitch bend by `v / 16383`
 //! (the SDK's own wrapper: `kMidiScaler` in `basewrapper.h`, `kPitchWheelScaler` in `basewrapper.cpp`). CLAP takes MIDI as it is, which
 //! `midi_messages_arrive` shows.
@@ -14,7 +14,7 @@ use tutti_plugin_host::{Controller, Output, Process, Processor, PushErrorKind};
 use tutti_plugin_types::{Capacity, ErrorKind, Event, Notice, ParamChange, ParamId};
 use tutti_units::{Losses, Samples};
 
-use crate::cases::{Case, Ctx, configure_controller, cue_controller, cue_plugin, load};
+use crate::cases::{Case, Ctx, configure_controller, load, trigger_controller, trigger_plugin};
 use crate::events::{
     Seen, assert_refused, count, event, heard, n, on, points, push, push_value, reset, run, start,
     start_with,
@@ -31,29 +31,23 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
             "a_mapped_message_is_a_point_at_its_offset",
             a_point_at_its_offset,
         ),
-        (
-            "each_port_channel_and_controller_has_its_own_parameter",
-            every_assignment,
-        ),
+        ("each_controller_has_its_own_parameter", every_assignment),
         ("a_message_that_is_not_mapped_is_refused", not_mapped),
         (
-            "a_hidden_or_read_only_parameter_is_given_its_controller",
+            "a_read_only_parameter_is_given_its_controller",
             hidden_and_read_only,
         ),
         (
             "a_mapped_point_takes_the_room_of_a_change",
             the_room_of_a_change,
         ),
+        ("a_change_wins_over_a_controller", the_change_wins),
         (
-            "a_pushed_change_wins_over_a_controller_at_its_offset",
-            the_change_wins,
-        ),
-        (
-            "controllers_and_changes_pushed_in_turn_arrive_in_offset_order",
+            "controllers_and_changes_arrive_in_offset_order",
             pushed_in_turn,
         ),
         (
-            "a_block_that_does_not_run_drops_controllers_as_events",
+            "a_refused_block_drops_controllers",
             a_block_that_does_not_run,
         ),
         (
@@ -139,7 +133,7 @@ fn a_point_at_its_offset(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// Every entry of the witness's table, with the second note input on: the message of its controller on its port and
+/// Every entry of the test plugin's table, with the second note input on: the message of its controller on its port and
 /// channel is a point of its parameter, and one mapped to an id the plugin did not declare is refused.
 fn every_assignment(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::SECOND_NOTE_INPUT);
@@ -192,7 +186,7 @@ fn not_mapped(ctx: &Ctx<'_>) {
             PushErrorKind::NotDelivered,
             midi(0, 0, Message::ProgramChange(seven(1))),
         ),
-        // The witness names a parameter for bus 1, which this activation does not have.
+        // The test plugin names a parameter for bus 1, which this activation does not have.
         (PushErrorKind::NoSuchPort, midi(1, 0, control(74, 1))),
         (PushErrorKind::NoSuchChannel, midi(0, 16, control(74, 1))),
     ];
@@ -266,12 +260,12 @@ fn the_room_of_a_change(ctx: &Ctx<'_>) {
     assert_refused(processor.push_param(third), PushErrorKind::Full, third);
     run(&mut processor);
     assert_eq!(at(&mut controller, &[0]), [(0, gain, 1.0), (0, tone, 1.0)]);
-    assert_eq!(controller.unapplied().count(), 1, "the value waits");
+    assert_eq!(controller.pending().count(), 1, "the value waits");
     assert_eq!(processor.counts().events_dropped, Losses::refused(1));
     assert_eq!(processor.counts().params_dropped, Losses::refused(1));
     push(&mut processor, 0, midi(0, 0, pressure(127)));
     run(&mut processor);
-    assert_eq!(controller.unapplied().count(), 0);
+    assert_eq!(controller.pending().count(), 0);
     let last = *points(&mut controller).last().expect("a point");
     assert_eq!(last, (mode, 1.0, 0));
     end(controller, processor);
@@ -418,7 +412,7 @@ fn nothing_allocates(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// What the witness maps once its mapping has changed, and that a controller it no longer maps is refused.
+/// What the test plugin maps once its mapping has changed, and that a controller it no longer maps is refused.
 fn assert_remapped(controller: &mut Controller, processor: &mut Processor<f32>, offset: usize) {
     let gone = event(offset, midi(0, 0, bend(1)));
     assert_refused(
@@ -448,7 +442,7 @@ const PARAMS_TO_LIST: Notice = Notice::ParamsChanged {
 /// processor and says the parameters are to be listed again. A message pushed before the take keeps its parameter.
 fn remapped(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
-    cue_controller(&mut controller, 0, spec::cue::REMAP, None);
+    trigger_controller(&mut controller, 0, spec::trigger::REMAP, None);
     push(&mut processor, 11, midi(0, 0, control(74, 127)));
     assert_eq!(controller.take_notices(), [PARAMS_TO_LIST]);
     run(&mut processor);
@@ -464,10 +458,10 @@ fn remapped(ctx: &Ctx<'_>) {
 
 fn remapped_at_activation(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
-    cue_plugin(&mut plugin, 0, spec::cue::REMAP_AT_ACTIVATION);
+    trigger_plugin(&mut plugin, 0, spec::trigger::REMAP_AT_ACTIVATION);
     let (mut controller, mut processor) = plugin
         .activate::<f32>(setup(layout(ctx, false)))
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     assert_remapped(&mut controller, &mut processor, 21);
     assert_eq!(controller.take_notices(), [PARAMS_TO_LIST]);
     end(controller, processor);

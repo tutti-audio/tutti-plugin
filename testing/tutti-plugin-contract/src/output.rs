@@ -1,6 +1,6 @@
-//! The cases of what a plugin writes: `Output::{events, params, lost}`, checked against what the witness writes in its
-//! `Emit` mode. The list is in the witness's `emit_events`: notes, a channel voice message and parameter values, among
-//! items neither list carries.
+//! The cases of what a plugin writes: `Output::{events, params, lost}`, checked against what the test plugin writes in
+//! its `Emit` mode. The list is in the test plugin's `emit_events`: notes, a channel voice message and parameter
+//! values, among items neither list carries.
 
 use tutti_events::Timed;
 use tutti_midi1::U7;
@@ -17,7 +17,7 @@ use crate::{Format, spec};
 
 const FRAMES: usize = 64;
 
-/// What the witness writes of each format that neither list carries: CLAP a system message, a SysEx message, a
+/// What the test plugin writes of each format that neither list carries: CLAP a system message, a SysEx message, a
 /// note-off of no one key, a note expression, a value of no parameter and one out of range; VST 3 a SysEx message and
 /// the value of no parameter. CLAP's gesture there is an edit, so it is not counted.
 fn not_carried(format: Format) -> u64 {

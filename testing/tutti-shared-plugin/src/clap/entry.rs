@@ -35,7 +35,7 @@ static DESCRIPTOR: Descriptor = Descriptor(clap_plugin_descriptor {
     manual_url: ptr::null(),
     support_url: ptr::null(),
     version: c"1.0".as_ptr(),
-    description: c"The witness plugin of the tutti-plugin host's contract".as_ptr(),
+    description: c"The test plugin of the tutti-plugin host's contract".as_ptr(),
     features: FEATURES.0.as_ptr(),
 });
 

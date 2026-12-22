@@ -19,7 +19,7 @@ use crate::processor::ProcessorBinding;
 use crate::vst3::activate::output_capacity;
 use crate::vst3::events_in;
 use crate::vst3::events_out;
-use crate::vst3::param_io::ParamIn;
+use crate::vst3::param_io::ProcessorParams;
 use crate::vst3::transport;
 
 /// The audio-thread half of a VST 3 activation.
@@ -29,7 +29,7 @@ pub(crate) struct Audio {
     active_outputs: usize,
     max_block: usize,
     /// The parameter values on their way to the plugin.
-    params: ParamIn,
+    params: ProcessorParams,
     /// The list the block's events are written to, empty between blocks and with room for the most one carries.
     list: Vec<Timed<Event<'static>>>,
     /// Where the plugin's events and parameter points go: always passed, since some plugins break on a null list.
@@ -41,7 +41,7 @@ impl Audio {
     /// `input_events` is the most events one block gives the plugin.
     pub(crate) fn new(
         processor: Processor,
-        params: ParamIn,
+        params: ProcessorParams,
         input_events: usize,
         setup: &Setup,
     ) -> Audio {

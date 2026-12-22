@@ -138,7 +138,7 @@ fn a_pitch_past_120_semitones_is_counted() {
 /// A Note Off ends the oldest note of its key, and the released note still hears its key's controllers (M2-104 section
 /// 7.4.5: the notes "currently playing and previous" respond until a Detach).
 #[test]
-fn a_note_off_takes_the_oldest_note_and_the_tail_still_hears() {
+fn a_note_off_takes_the_oldest_note() {
     let mut converter = converter();
     let first = start(&mut converter, 60);
     let second = start(&mut converter, 60);

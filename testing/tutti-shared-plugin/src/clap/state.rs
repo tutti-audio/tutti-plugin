@@ -8,7 +8,7 @@ use clap_sys::stream::{clap_istream, clap_ostream};
 
 use super::plugin::Instance;
 use super::{gui, notices, run_loop};
-use crate::core::cue;
+use crate::core::trigger;
 
 /// The largest state a load reads; a stream that goes on past it is refused.
 const LIMIT: usize = 1 << 20;
@@ -28,7 +28,7 @@ unsafe extern "C" fn save(plugin: *const clap_plugin, stream: *const clap_ostrea
     let Some(write) = stream.write else {
         return false;
     };
-    if core.cue() == cue::REFUSE_SAVE {
+    if core.trigger() == trigger::REFUSE_SAVE {
         return false;
     }
     let bytes = core.save();
@@ -51,7 +51,7 @@ unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istrea
     let Some(read) = stream.read else {
         return false;
     };
-    if core.cue() == cue::REFUSE_LOAD {
+    if core.trigger() == trigger::REFUSE_LOAD {
         return false;
     }
     let mut bytes = Vec::new();
@@ -70,8 +70,8 @@ unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istrea
     if core.restore(&bytes).is_err() {
         return false;
     }
-    let told = core.cue();
-    if !cue::at_activation(told) {
+    let told = core.trigger();
+    if !trigger::at_activation(told) {
         // SAFETY: the host passed at creation is live, and a state is loaded on its main thread.
         unsafe { notices::tell(Instance::of(plugin).host, told) };
         // SAFETY: as above.

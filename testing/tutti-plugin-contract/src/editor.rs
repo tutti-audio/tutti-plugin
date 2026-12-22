@@ -1,5 +1,5 @@
 //! The cases of the editor: `Load::with_editor_resize`, `Plugin::editor` and `Controller::editor`, checked against the calls
-//! the witness's fake editor records. The order of the calls is the headers' (`clap/ext/gui.h`, `iplugview.h`,
+//! the test plugin's fake editor records. The order of the calls is the headers' (`clap/ext/gui.h`, `iplugview.h`,
 //! `iplugviewcontentscalesupport.h`), and the windows are made-up handles, so no display is needed.
 
 use std::cell::{Cell, RefCell};
@@ -12,13 +12,14 @@ use tutti_shared_plugin::Window;
 use tutti_shared_plugin::transcript::{Kind, Record, Saved};
 
 use crate::cases::{
-    Case, Ctx, close, controller_transcripts, cue_controller, cue_plugin, deactivate, transcripts,
+    Case, Ctx, close, controller_transcripts, deactivate, transcripts, trigger_controller,
+    trigger_plugin,
 };
 use crate::process::{end, layout, setup};
-use crate::spec::cue;
+use crate::spec::trigger;
 use crate::{Format, spec};
 
-/// The window system of this platform as the witness's records name it: 1 Win32, 2 Cocoa, 3 X11.
+/// The window system of this platform as the test plugin's records name it: 1 Win32, 2 Cocoa, 3 X11.
 const SYSTEM: u32 = if cfg!(windows) {
     1
 } else if cfg!(target_os = "macos") {
@@ -30,7 +31,7 @@ const SYSTEM: u32 = if cfg!(windows) {
 /// Whether this platform's sizes are pixels, so that the host tells the plugin a scale.
 const SCALED: bool = !cfg!(target_os = "macos");
 
-/// The size the witness's editor starts with and the one it asks for.
+/// The size the test plugin's editor starts with and the one it asks for.
 const START: (u32, u32) = (400, 300);
 const ASKED: (u32, u32) = (640, 480);
 
@@ -98,7 +99,7 @@ fn size(sides: (u32, u32)) -> EditorSize {
 /// What an app was asked to resize to, in order.
 type Asked = Rc<RefCell<Vec<EditorSize>>>;
 
-/// The load of the witness with an editor, whose answer to a resize is `answer`.
+/// The load of the test plugin with an editor, whose answer to a resize is `answer`.
 fn editor_load(ctx: &Ctx<'_>, answer: impl FnMut(EditorSize) -> bool + 'static) -> Load {
     let id = spec::plugin_id(ctx.format);
     Load::new(ctx.rig.file(ctx.format), &id, Host::new("contract", "1")).with_editor_resize(answer)
@@ -106,15 +107,15 @@ fn editor_load(ctx: &Ctx<'_>, answer: impl FnMut(EditorSize) -> bool + 'static) 
 
 fn run(ctx: &Ctx<'_>, load: Load) -> Plugin {
     load.run(ctx.main)
-        .unwrap_or_else(|e| panic!("the witness does not load: {e}"))
+        .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"))
 }
 
-/// The witness with an editor, whose app answers every resize `yes`.
+/// The test plugin with an editor, whose app answers every resize `yes`.
 fn plugin(ctx: &Ctx<'_>, yes: bool) -> (Plugin, Asked) {
     let asked = Asked::default();
     let log = Rc::clone(&asked);
-    let load = editor_load(ctx, move |wanted| {
-        log.borrow_mut().push(wanted);
+    let load = editor_load(ctx, move |size| {
+        log.borrow_mut().push(size);
         yes
     });
     (run(ctx, load), asked)
@@ -123,11 +124,11 @@ fn plugin(ctx: &Ctx<'_>, yes: bool) -> (Plugin, Asked) {
 fn activate(ctx: &Ctx<'_>, plugin: Plugin) -> (Controller, Processor<f32>) {
     plugin
         .activate::<f32>(setup(layout(ctx, false)))
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
 }
 
 fn editor<'a>(found: Option<Editor<'a>>) -> Editor<'a> {
-    found.expect("the witness has an editor")
+    found.expect("the test plugin has an editor")
 }
 
 /// A window no case has used, and whether it has been dropped.
@@ -364,7 +365,7 @@ fn not_open(ctx: &Ctx<'_>) {
 /// go, and a later open works.
 fn refused_window(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
-    cue_plugin(&mut plugin, 0, cue::EDITOR_REFUSE_PARENT);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_REFUSE_PARENT);
     let mut calls = Calls::new();
     calls.of(&mut plugin);
     let (window_, handle, dropped) = window();
@@ -386,7 +387,7 @@ fn refused_window(ctx: &Ctx<'_>) {
     assert_eq!(calls.of(&mut plugin), made);
     assert!(!editor(plugin.editor()).is_open());
 
-    cue_plugin(&mut plugin, 0, 0);
+    trigger_plugin(&mut plugin, 0, 0);
     let flag = Rc::new(Cell::new(false));
     let dropped = Rc::clone(&flag);
     // A handle of zero is none.
@@ -405,7 +406,7 @@ fn refused_window(ctx: &Ctx<'_>) {
 
 fn refused_scale(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
-    cue_plugin(&mut plugin, 0, cue::EDITOR_REFUSE_SCALE);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_REFUSE_SCALE);
     let mut shown = editor(plugin.editor());
     open(&mut shown);
     assert!(shown.is_open());
@@ -413,7 +414,7 @@ fn refused_scale(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-/// Loads the witness again and answers whether any of its editors holds `handle`.
+/// Loads the test plugin again and answers whether any of its editors holds `handle`.
 fn in_use(ctx: &Ctx<'_>, handle: u32) -> bool {
     let mut probe = crate::cases::load(ctx);
     let in_use = transcripts(&mut probe)
@@ -436,7 +437,7 @@ fn watched(ctx: &Ctx<'_>) -> (Window, u32, Rc<Cell<Option<bool>>>) {
     let window = Window::new(handle, move || {
         let mut probe = Load::new(&path, &id, Host::new("contract", "1"))
             .run(main)
-            .expect("the witness loads again");
+            .expect("the test plugin loads again");
         let saved = transcripts(&mut probe).pop().expect("a transcript");
         seen.set(Some(saved.parents.contains(&u64::from(handle))));
         close(probe);
@@ -512,7 +513,7 @@ fn across_activation(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-/// The answers the witness recorded: `(which request, yes)`.
+/// The answers the test plugin recorded: `(which request, yes)`.
 fn answers(all: Vec<Saved>) -> Vec<(u32, bool)> {
     editor_records(all)
         .into_iter()
@@ -529,7 +530,7 @@ fn resize_asked(ctx: &Ctx<'_>) {
         open(&mut editor(plugin.editor()));
         let mut calls = Calls::new();
         calls.of(&mut plugin);
-        cue_plugin(&mut plugin, 0, cue::EDITOR_RESIZE);
+        trigger_plugin(&mut plugin, 0, trigger::EDITOR_RESIZE);
         assert_eq!(*asked.borrow(), [size(ASKED)], "answered {yes}");
         let made = calls.of(&mut plugin);
         assert_eq!(answers(transcripts(&mut plugin)), [(0, yes)]);
@@ -543,7 +544,7 @@ fn resize_asked(ctx: &Ctx<'_>) {
 fn resize_unanswered(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load(ctx);
     open(&mut editor(plugin.editor()));
-    cue_plugin(&mut plugin, 0, cue::EDITOR_RESIZE);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_RESIZE);
     assert_eq!(answers(transcripts(&mut plugin)), [(0, false)]);
     close(plugin);
 }
@@ -560,7 +561,7 @@ fn resize_nested(ctx: &Ctx<'_>) {
             count.set(count.get() + 1);
             let other = second.borrow_mut().take();
             if let Some(mut other) = other {
-                cue_plugin(&mut other, 0, cue::EDITOR_RESIZE);
+                trigger_plugin(&mut other, 0, trigger::EDITOR_RESIZE);
                 second.borrow_mut().replace(other);
             }
             true
@@ -571,7 +572,7 @@ fn resize_nested(ctx: &Ctx<'_>) {
     open(&mut editor(first.editor()));
     open(&mut editor(other.editor()));
     second.borrow_mut().replace(other);
-    cue_plugin(&mut first, 0, cue::EDITOR_RESIZE);
+    trigger_plugin(&mut first, 0, trigger::EDITOR_RESIZE);
     assert_eq!(count.get(), 1, "the app was asked once");
     let mut other = second.borrow_mut().take().expect("the second plugin");
     assert_eq!(answers(transcripts(&mut other)), [(0, false)]);
@@ -586,7 +587,7 @@ fn resize_elsewhere(ctx: &Ctx<'_>) {
     let notice = [Notice::EditorResize(size(ASKED))];
     let (mut plugin, asked) = plugin(ctx, true);
     open(&mut editor(plugin.editor()));
-    cue_plugin(&mut plugin, 0, cue::EDITOR_RESIZE_THREAD);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_RESIZE_THREAD);
     assert_eq!(
         answers(transcripts(&mut plugin)),
         [(0, is_clap(ctx.format))]
@@ -594,7 +595,7 @@ fn resize_elsewhere(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activate(ctx, plugin);
     assert_eq!(controller.take_notices(), notice);
     assert_eq!(controller.take_notices(), []);
-    cue_controller(&mut controller, 0, cue::EDITOR_RESIZE_THREAD, None);
+    trigger_controller(&mut controller, 0, trigger::EDITOR_RESIZE_THREAD, None);
     assert_eq!(controller.take_notices(), notice);
     assert_eq!(*asked.borrow(), []);
     end(controller, processor);
@@ -602,24 +603,24 @@ fn resize_elsewhere(ctx: &Ctx<'_>) {
 
 fn requested(ctx: &Ctx<'_>) {
     let ways: &[u8] = match ctx.format {
-        Format::Clap => &[cue::OPEN_EDITOR, cue::EDITOR_SHOW_THREAD],
-        Format::Vst3 => &[cue::OPEN_EDITOR],
+        Format::Clap => &[trigger::OPEN_EDITOR, trigger::EDITOR_SHOW_THREAD],
+        Format::Vst3 => &[trigger::OPEN_EDITOR],
     };
     for &way in ways {
         let (mut plugin, _) = plugin(ctx, true);
-        cue_plugin(&mut plugin, 0, way);
+        trigger_plugin(&mut plugin, 0, way);
         let (mut controller, processor) = activate(ctx, plugin);
         assert_eq!(
             controller.take_notices(),
             [Notice::EditorRequested],
-            "cue {way}"
+            "trigger {way}"
         );
         assert_eq!(controller.take_notices(), []);
-        cue_controller(&mut controller, 0, way, None);
+        trigger_controller(&mut controller, 0, way, None);
         assert_eq!(
             controller.take_notices(),
             [Notice::EditorRequested],
-            "cue {way}"
+            "trigger {way}"
         );
         if is_clap(ctx.format) {
             assert_eq!(
@@ -633,7 +634,7 @@ fn requested(ctx: &Ctx<'_>) {
 
 fn overflow(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
-    cue_plugin(&mut plugin, 0, cue::EDITOR_OVERFLOW);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_OVERFLOW);
     let mut shown = editor(plugin.editor());
     open(&mut shown);
     let error = shown.size().expect_err("2^31 wide");
@@ -643,7 +644,7 @@ fn overflow(ctx: &Ctx<'_>) {
 
 fn negative(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
-    cue_plugin(&mut plugin, 0, cue::EDITOR_NEGATIVE);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_NEGATIVE);
     let mut shown = editor(plugin.editor());
     open(&mut shown);
     let error = shown.size().expect_err("a negative side");
@@ -689,15 +690,15 @@ fn out_of_range(ctx: &Ctx<'_>) {
 
 /// No editor from a plugin that has none or none for this window system.
 fn none(ctx: &Ctx<'_>) {
-    for missing in [cue::NO_EDITOR, cue::EDITOR_OTHER_SYSTEM] {
+    for missing in [trigger::NO_EDITOR, trigger::EDITOR_OTHER_SYSTEM] {
         let (mut plugin, _) = plugin(ctx, true);
-        cue_plugin(&mut plugin, 0, missing);
-        assert!(plugin.editor().is_none(), "cue {missing}");
+        trigger_plugin(&mut plugin, 0, missing);
+        assert!(plugin.editor().is_none(), "trigger {missing}");
         let mut calls = Calls::new();
         let made = calls.of(&mut plugin);
         let views = made.iter().filter(|c| c.0 == Kind::EditorCreate).count();
         let ends = made.iter().filter(|c| c.0 == Kind::EditorDestroy).count();
-        assert_eq!(views, ends, "cue {missing}: nothing is left: {made:?}");
+        assert_eq!(views, ends, "trigger {missing}: nothing is left: {made:?}");
         close(plugin);
     }
 }
@@ -706,7 +707,7 @@ fn hide(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
     open(&mut editor(plugin.editor()));
     let (mut controller, processor) = activate(ctx, plugin);
-    cue_controller(&mut controller, 0, cue::EDITOR_HIDE, None);
+    trigger_controller(&mut controller, 0, trigger::EDITOR_HIDE, None);
     assert_eq!(
         answers(controller_transcripts(&mut controller)),
         [(2, false)]
@@ -723,7 +724,7 @@ fn destroyed(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activate(ctx, plugin);
     let mut calls = Calls::new();
     calls.active(&mut controller);
-    cue_controller(&mut controller, 0, cue::EDITOR_CLOSED, None);
+    trigger_controller(&mut controller, 0, trigger::EDITOR_CLOSED, None);
     assert_eq!(controller.take_notices(), [Notice::EditorClosed]);
     assert_eq!(calls.active(&mut controller), ended(ctx.format));
     assert!(dropped.get());
@@ -736,7 +737,7 @@ fn closed_before(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
     open(&mut editor(plugin.editor()));
     let (mut controller, processor) = activate(ctx, plugin);
-    cue_controller(&mut controller, 0, cue::EDITOR_CLOSED, None);
+    trigger_controller(&mut controller, 0, trigger::EDITOR_CLOSED, None);
     let mut shown = editor(controller.editor());
     shown.close();
     let (_, dropped) = open(&mut shown);
@@ -750,7 +751,7 @@ fn lost(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
     let (_, dropped) = open(&mut editor(plugin.editor()));
     let (mut controller, processor) = activate(ctx, plugin);
-    cue_controller(&mut controller, 0, cue::EDITOR_LOST, None);
+    trigger_controller(&mut controller, 0, trigger::EDITOR_LOST, None);
     assert_eq!(controller.take_notices(), [Notice::EditorClosed]);
     assert!(editor(controller.editor()).is_open());
     assert!(!dropped.get());
@@ -759,7 +760,7 @@ fn lost(ctx: &Ctx<'_>) {
 
 fn refused_show(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
-    cue_plugin(&mut plugin, 0, cue::EDITOR_REFUSE_SHOW);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_REFUSE_SHOW);
     let mut calls = Calls::new();
     let (window, handle, dropped) = window();
     let error = editor(plugin.editor())
@@ -780,7 +781,7 @@ fn panicking_answer(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activate(ctx, run(ctx, load));
     open(&mut editor(controller.editor()));
     assert_eq!(controller.counts().panics, 0);
-    cue_controller(&mut controller, 0, cue::EDITOR_RESIZE, None);
+    trigger_controller(&mut controller, 0, trigger::EDITOR_RESIZE, None);
     assert_eq!(controller.counts().panics, 1);
     assert_eq!(
         answers(controller_transcripts(&mut controller)),

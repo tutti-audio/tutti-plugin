@@ -1,5 +1,5 @@
 //! The fake editor's `IPlugView`: it makes no window, records each call in the controller's transcript and asks
-//! through its frame what a cue names.
+//! through its frame what a trigger names.
 
 use std::ffi::CStr;
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use tutti_vst3_sys::Steinberg::{
 use tutti_vst3_sys::{Class, ComRef, ComWrapper};
 
 use crate::core::editor::{self, system};
-use crate::core::{Core, cue};
+use crate::core::{Core, trigger};
 use crate::transcript::Kind;
 
 /// What the controller and its view share: the view, and the frame the host gave it.
@@ -80,7 +80,7 @@ fn size(rect: &ViewRect) -> (u32, u32) {
     )
 }
 
-/// The window system a platform type names, 0 for one the witness does not know.
+/// The window system a platform type names, 0 for one the test plugin does not know.
 ///
 /// # Safety
 ///
@@ -110,7 +110,7 @@ impl IPlugViewTrait for View {
     unsafe fn isPlatformTypeSupported(&self, platform: FIDString) -> tresult {
         // SAFETY: the host passes a NUL-terminated string.
         let code = unsafe { system_of(platform) };
-        yes(code == system::NATIVE && self.core.cue() != cue::EDITOR_OTHER_SYSTEM)
+        yes(code == system::NATIVE && self.core.trigger() != trigger::EDITOR_OTHER_SYSTEM)
     }
 
     unsafe fn attached(&self, parent: *mut std::ffi::c_void, platform: FIDString) -> tresult {
@@ -118,7 +118,7 @@ impl IPlugViewTrait for View {
         let code = unsafe { system_of(platform) };
         let handle = parent as u64;
         self.core.note(Kind::EditorParent, code, handle as f64);
-        if self.core.cue() == cue::EDITOR_REFUSE_PARENT {
+        if self.core.trigger() == trigger::EDITOR_REFUSE_PARENT {
             return kResultFalse;
         }
         self.core.take_window(handle);
@@ -150,9 +150,9 @@ impl IPlugViewTrait for View {
         };
         self.core.note(Kind::EditorSize, 0, 0.0);
         *out = rect(self.core.editor_size());
-        match self.core.cue() {
-            cue::EDITOR_OVERFLOW => (out.left, out.right) = (-1, i32::MAX),
-            cue::EDITOR_NEGATIVE => (out.left, out.right) = (10, 0),
+        match self.core.trigger() {
+            trigger::EDITOR_OVERFLOW => (out.left, out.right) = (-1, i32::MAX),
+            trigger::EDITOR_NEGATIVE => (out.left, out.right) = (10, 0),
             _ => {}
         }
         kResultOk
@@ -201,11 +201,11 @@ impl IPlugViewTrait for View {
 impl IPlugViewContentScaleSupportTrait for View {
     unsafe fn setContentScaleFactor(&self, factor: f32) -> tresult {
         self.core.note(Kind::EditorScale, 0, f64::from(factor));
-        yes(self.core.cue() != cue::EDITOR_REFUSE_SCALE)
+        yes(self.core.trigger() != trigger::EDITOR_REFUSE_SCALE)
     }
 }
 
-/// Asks the host for [`editor::ASKED`] when the cue `told` says so, recording the answer. Without a view or a frame
+/// Asks the host for [`editor::ASKED`] when the trigger `told` says so, recording the answer. Without a view or a frame
 /// nothing is asked.
 pub(super) fn ask(core: &Core, window: &Window, told: u8) {
     let view = window.view.load(Ordering::Acquire);
@@ -215,18 +215,18 @@ pub(super) fn ask(core: &Core, window: &Window, told: u8) {
     }
     let (view, frame) = (view as usize, frame as usize);
     let request = move || {
-        let mut wanted = rect(editor::ASKED);
+        let mut asked = rect(editor::ASKED);
         // SAFETY: the frame and the view are live: the host holds the view until the plugin is told to let go of the
         // frame, and both calls are made while the controller's own call runs.
         unsafe {
             ComRef::from_raw(frame as *mut IPlugFrame).map_or(kResultFalse, |frame| {
-                frame.resizeView(view as *mut IPlugView, &mut wanted)
+                frame.resizeView(view as *mut IPlugView, &mut asked)
             })
         }
     };
     let answer = match told {
-        cue::EDITOR_RESIZE => request(),
-        cue::EDITOR_RESIZE_THREAD => std::thread::spawn(request).join().unwrap_or(kResultFalse),
+        trigger::EDITOR_RESIZE => request(),
+        trigger::EDITOR_RESIZE_THREAD => std::thread::spawn(request).join().unwrap_or(kResultFalse),
         _ => return,
     };
     core.note(

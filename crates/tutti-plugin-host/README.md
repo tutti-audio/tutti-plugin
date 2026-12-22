@@ -27,7 +27,7 @@ does not compile). `serde` forwards to the value crates.
 - `Processor::in_gesture`: whether the plugin's user has a gesture open on a parameter in the plugin's own window. The
   layer arbitrates nothing: what is pushed during a gesture is delivered.
 - `Controller::set` and `value`: parameter values, normalized. A value set is carried as the latest per parameter,
-  given to the plugin at offset 0 of the processor's next block, and listed by `unapplied` until the plugin has taken
+  given to the plugin at offset 0 of the processor's next block, and listed by `pending` until the plugin has taken
   it. A VST 3 controller is told at the call; of pushed changes, mapped MIDI messages and the values the plugin wrote,
   at the next `take_notices` after their block. `to_plain`, `to_normalized`, `value_to_text` and `text_to_value` are
   the range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's.
@@ -40,7 +40,7 @@ does not compile). `serde` forwards to the value crates.
   main side.
 - `Plugin` and `Controller` `save` and `restore`: the plugin's `State`, its own bytes (and a VST 3 controller's) with
   the values it had not taken. Restoring while active replaces what was set before. A deactivation gives back the
-  values not taken (`Deactivated::unapplied`), which an inactive plugin's `save` does not hold: the app puts them in
+  values not taken (`Deactivated::pending`), which an inactive plugin's `save` does not hold: the app puts them in
   the state.
 - `Plugin::run_loop` and `Controller::run_loop`: the plugin's timers and, on unix, file descriptors. The layer starts
   no thread and waits on nothing: the app waits until `deadline` or a descriptor of `fds`, then calls `poll(now)` or

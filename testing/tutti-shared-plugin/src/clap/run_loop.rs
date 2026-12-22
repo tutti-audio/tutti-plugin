@@ -1,4 +1,4 @@
-//! `clap.timer-support` and `clap.posix-fd-support`: what a cue registers with the host, and a record of each
+//! `clap.timer-support` and `clap.posix-fd-support`: what a trigger registers with the host, and a record of each
 //! callback.
 
 use std::ffi::{CStr, c_void};
@@ -16,7 +16,7 @@ use clap_sys::plugin::clap_plugin;
 
 use super::plugin::Instance;
 use crate::core::run_loop::{FIRST_FD, PERIODS, SECOND_FD};
-use crate::core::{Core, cue};
+use crate::core::{Core, trigger};
 use crate::transcript::Kind;
 
 static TIMERS: clap_plugin_timer_support = clap_plugin_timer_support {
@@ -41,7 +41,7 @@ unsafe extern "C" fn on_timer(plugin: *const clap_plugin, id: clap_id) {
     let slot = core.timer_slot(id);
     let named = slot.and_then(|slot| u32::try_from(slot).ok());
     core.note(Kind::TimerCalled, named.unwrap_or(u32::MAX), 0.0);
-    if slot == Some(0) && core.cue() == cue::TIMER_KILLER {
+    if slot == Some(0) && core.trigger() == trigger::TIMER_KILLER {
         // SAFETY: the host passed at creation is live, and `on_timer` runs on its main thread.
         unsafe { unregister_timer(core, instance.host, 1) };
     }
@@ -105,7 +105,7 @@ unsafe fn unregister_timer(core: &Core, host: *const clap_host, slot: usize) {
     }
 }
 
-/// Makes the registrations the cue `told` names. A host without the extension is not asked.
+/// Makes the registrations the trigger `told` names. A host without the extension is not asked.
 ///
 /// # Safety
 ///
@@ -116,23 +116,23 @@ pub(super) unsafe fn ask(core: &Core, host: *const clap_host, told: u8) {
     // SAFETY: the caller's contract, for every call below.
     unsafe {
         match told {
-            cue::TIMER => register_timer(core, host, 0, PERIODS[0]),
-            cue::SECOND_TIMER => register_timer(core, host, 1, PERIODS[1]),
-            cue::TIMER_KILLER => {
+            trigger::TIMER => register_timer(core, host, 0, PERIODS[0]),
+            trigger::SECOND_TIMER => register_timer(core, host, 1, PERIODS[1]),
+            trigger::TIMER_KILLER => {
                 register_timer(core, host, 0, PERIODS[0]);
                 register_timer(core, host, 1, PERIODS[0]);
             }
-            cue::TIMERS_OFF => {
+            trigger::TIMERS_OFF => {
                 unregister_timer(core, host, 0);
                 unregister_timer(core, host, 1);
             }
-            cue::FDS => {
+            trigger::FDS => {
                 if let Some(register) = table.and_then(|table| table.register_fd) {
                     register(host, FIRST_FD, CLAP_POSIX_FD_READ);
                     register(host, SECOND_FD, CLAP_POSIX_FD_WRITE | CLAP_POSIX_FD_ERROR);
                 }
             }
-            cue::FDS_OFF => {
+            trigger::FDS_OFF => {
                 if let Some(unregister) = table.and_then(|table| table.unregister_fd) {
                     unregister(host, FIRST_FD);
                     unregister(host, SECOND_FD);

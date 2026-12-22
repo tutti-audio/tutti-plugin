@@ -45,8 +45,8 @@ pub(crate) fn shell(rig: &Rig, format: Format) -> Plugin {
     load(rig, format, &shell_id(format))
 }
 
-/// The witness, which has no ARA; `rig` is [`Rig::new`].
-pub(crate) fn witness(rig: &Rig, format: Format) -> Plugin {
+/// The test plugin, which has no ARA; `rig` is [`Rig::new`].
+pub(crate) fn test_plugin(rig: &Rig, format: Format) -> Plugin {
     load(rig, format, &spec::plugin_id(format))
 }
 

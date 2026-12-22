@@ -139,9 +139,9 @@ impl Plugin {
     ///
     /// - [`Notice::Restart`] says what to read again ([`ports`](Self::ports)); the next activation is the restart.
     /// - [`Notice::TailChanged`] is not returned: an activation reads the tail.
-    /// - The value of a [`Notice::Edit`] is the app's to keep, as [`Deactivated::unapplied`](crate::Deactivated::unapplied)
+    /// - The value of a [`Notice::Edit`] is the app's to keep, as [`Deactivated::pending`](crate::Deactivated::pending)
     ///   is: there is no processor to give it to. The app [sets](Controller::set) it after the activation, and puts it in
-    ///   [`State::unapplied`](tutti_plugin_types::State::unapplied) of a state it saves before.
+    ///   [`State::pending`](tutti_plugin_types::State::pending) of a state it saves before.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         let mut levels = self.take_levels();
@@ -190,7 +190,7 @@ impl Controller {
     ///   of a gesture standing before its `End`; a value with no place among them stands at the end, inside a group that
     ///   ends the list. Each edited value of a parameter declared at activation, a hidden or read-only one among them,
     ///   is also given to the plugin's processor as [`set`](Self::set) values are, and is
-    ///   [`unapplied`](Self::unapplied) until it has been. An edit of another id is returned and goes no further.
+    ///   [`pending`](Self::pending) until it has been. An edit of another id is returned and goes no further.
     ///
     /// What the layer does of its own in this call:
     ///
@@ -200,7 +200,7 @@ impl Controller {
     /// - CLAP `closed` saying the editor was destroyed: the editor is destroyed as `gui.h` asks, so it is not open.
     /// - CLAP `request_callback`: `on_main_thread` runs, once, and what it raises is in this take. A plugin that asks
     ///   for another call from inside it gets it at the next take, for which no wake runs.
-    /// - A VST 3 values change: each value [`set`](Self::set) still wants ([`unapplied`](Self::unapplied)) becomes
+    /// - A VST 3 values change: each value [`set`](Self::set) and still [`pending`](Self::pending) becomes
     ///   the edit controller's current value, which may be another than the one set, since the controller heard every
     ///   `set` at the call. The processor is told the others too, without giving them to the plugin, so that the point
     ///   before the next change carries the controller's value. A CLAP plugin's waiting values stay as they are.
@@ -229,66 +229,66 @@ impl Controller {
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         // Asked again from inside the call: owed to the next take, so this one ends.
-        if self.keep_levels().callback {
+        if self.collect_notices().callback {
             self.binding.on_main_thread();
         }
-        self.catch_up();
-        let levels = std::mem::take(&mut self.parts.kept);
+        self.sync_controller();
+        let levels = std::mem::take(&mut self.inner.notices);
         let tail = levels.tail.then(|| self.binding.tail());
         let mut notices = levels.notices(tail);
-        notices.append(&mut self.parts.edits);
+        notices.append(&mut self.inner.edits);
         notices
     }
 
     /// Takes what the plugin raised and keeps it for the take. Returns what was raised.
-    fn keep_levels(&mut self) -> Levels {
+    fn collect_notices(&mut self) -> Levels {
         let raised = self.binding.take_levels();
-        self.parts.values_to_follow |= raised.values;
-        self.parts.kept.merge(raised);
+        self.inner.values_to_follow |= raised.values;
+        self.inner.notices.merge(raised);
         raised
     }
 
     /// Reads what the plugin told so far, and keeps its notices for the take. A VST 3 edit controller that is an object
     /// of its own is brought up to date: a values change it raised is followed, and the values of the last blocks are
     /// told to it.
-    pub(crate) fn catch_up(&mut self) {
-        self.keep_levels();
+    pub(crate) fn sync_controller(&mut self) {
+        self.collect_notices();
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
-        if std::mem::take(&mut self.parts.values_to_follow) && self.binding.value_follows_set() {
+        if std::mem::take(&mut self.inner.values_to_follow) && self.binding.value_follows_set() {
             self.follow_controller();
         }
         // After the edits and a values change, so that what they brought is not overwritten.
-        self.binding.tell_values(&self.parts.wanted);
+        self.binding.tell_values(&self.inner.sender);
     }
 
     /// Reads the edits, keeps their notices for the take and gives the processor the values it has not heard of.
     pub(crate) fn collect_edits(&mut self) {
         let edits = self.binding.take_edits();
         for (id, value) in edits.values {
-            if let Some(slot) = self.parts.wanted.slot(id) {
-                self.parts.wanted.store(slot, value);
+            if let Some(slot) = self.inner.sender.slot(id) {
+                self.inner.sender.store(slot, value);
             }
         }
-        self.parts.edits.extend(edits.notices);
-        self.parts.kept.editor |= edits.editor;
+        self.inner.edits.extend(edits.notices);
+        self.inner.notices.editor |= edits.editor;
     }
 
     /// Takes the values the plugin's controller reports after it changed them: each value still waiting for the
     /// processor is replaced, and the processor is told the others, which the plugin is not given.
     pub(crate) fn follow_controller(&mut self) {
-        for slot in 0..self.parts.wanted.len() {
+        for slot in 0..self.inner.sender.len() {
             // A parameter the controller answers nothing for keeps the value it had.
             let Ok(reading) = self.binding.reading(slot) else {
                 continue;
             };
             if reading.clamped {
-                self.parts.values_clamped = self.parts.values_clamped.saturating_add(1);
+                self.inner.values_clamped = self.inner.values_clamped.saturating_add(1);
             }
-            if self.parts.wanted.unapplied_in(slot).is_some() {
-                self.parts.wanted.store(slot, reading.value);
+            if self.inner.sender.pending_in(slot).is_some() {
+                self.inner.sender.store(slot, reading.value);
             } else {
-                self.parts.wanted.know(slot, reading.value);
+                self.inner.sender.sync(slot, reading.value);
             }
         }
     }
@@ -297,7 +297,7 @@ impl Controller {
     #[must_use]
     pub fn counts(&self) -> ControllerCounts {
         ControllerCounts {
-            values_clamped: self.parts.values_clamped,
+            values_clamped: self.inner.values_clamped,
             ..self.binding.counts()
         }
     }

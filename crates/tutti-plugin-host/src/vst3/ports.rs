@@ -81,7 +81,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_bus_with_no_arrangement_or_one_of_another_count_is_discrete_at_its_declared_count() {
+    fn a_bus_without_a_fitting_arrangement_is_discrete() {
         let two = ChannelCount::STEREO;
         assert_eq!(
             channel_map(Some(SpeakerMask::STEREO), two),

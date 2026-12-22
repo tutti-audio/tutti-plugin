@@ -8,8 +8,8 @@ use tutti_units::{Normalized, Tail};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::notices::Levels;
+use crate::param_sender::{Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
-use crate::wanted::{Listed, Wanted};
 use crate::{Closed, ControllerCounts, Deactivated, Failed, Processor};
 
 /// What the plugin answered for a parameter's value.
@@ -32,7 +32,7 @@ pub(crate) trait ControllerBinding {
 
     /// Does what the main thread owes a value set in `slot`, before the carrier takes it. An error means the value is
     /// not set.
-    fn send(&mut self, slot: usize, listed: Listed, value: Normalized) -> Result<(), Error>;
+    fn send(&mut self, slot: usize, param: Param, value: Normalized) -> Result<(), Error>;
 
     /// The plugin's own value of the parameter in `slot`.
     fn reading(&mut self, slot: usize) -> Result<Reading, Error>;
@@ -60,7 +60,7 @@ pub(crate) trait ControllerBinding {
         false
     }
 
-    /// The plugin's state, with nothing unapplied: the layer's own values are not the binding's.
+    /// The plugin's state, with nothing pending: the layer's own values are not the binding's.
     fn save_state(&mut self) -> Result<State, Error>;
 
     /// Whether `state` has parts this plugin takes. The plugin is given none of them.
@@ -79,8 +79,8 @@ pub(crate) trait ControllerBinding {
     }
 
     /// Tells the plugin's controller the values its processor was given or wrote in the blocks since the last call,
-    /// where the controller does not hear of them itself. One older than what `wanted` holds is not told.
-    fn tell_values(&mut self, _wanted: &Wanted) {}
+    /// where the controller does not hear of them itself. One older than what `sender` has is not told.
+    fn tell_values(&mut self, _sender: &ParamSender) {}
 
     /// The plugin's tail now.
     fn tail(&mut self) -> Tail;
@@ -111,17 +111,17 @@ pub struct Controller {
     /// The trait object has no `Send` or `Sync` bound, so a [`Controller`] is neither, whatever format is on.
     pub(crate) binding: Box<dyn ControllerBinding>,
     /// Boxed so that a [`Controller`] moves and is handed back at a small size.
-    pub(crate) parts: Box<Parts>,
+    pub(crate) inner: Box<Inner>,
 }
 
 /// What the layer keeps of an activation.
-pub(crate) struct Parts {
+pub(crate) struct Inner {
     activation: Activation,
     instance: InstanceId,
-    pub(crate) wanted: Wanted,
+    pub(crate) sender: ParamSender,
     pub(crate) values_clamped: u64,
     /// The levels taken and not yet returned.
-    pub(crate) kept: Levels,
+    pub(crate) notices: Levels,
     /// The edit notices read and not yet returned.
     pub(crate) edits: Vec<Notice>,
     /// Whether a values change was raised that the controller's values have not been followed for.
@@ -133,18 +133,18 @@ impl Controller {
         binding: Box<dyn ControllerBinding>,
         activation: Activation,
         instance: InstanceId,
-        wanted: Wanted,
-        kept: Levels,
+        sender: ParamSender,
+        notices: Levels,
     ) -> Controller {
         Controller {
             binding,
-            parts: Box::new(Parts {
-                values_to_follow: kept.values,
+            inner: Box::new(Inner {
+                values_to_follow: notices.values,
                 activation,
                 instance,
-                wanted,
+                sender,
                 values_clamped: 0,
-                kept,
+                notices,
                 edits: Vec::new(),
             }),
         }
@@ -159,13 +159,13 @@ impl Controller {
     /// [`take_notices`](Self::take_notices) says that it did.
     #[must_use]
     pub fn activation(&self) -> &Activation {
-        &self.parts.activation
+        &self.inner.activation
     }
 
     /// The name of this instance: the one [`Plugin::id`](crate::Plugin::id) gave before the activation.
     #[must_use]
     pub fn id(&self) -> InstanceId {
-        self.parts.instance
+        self.inner.instance
     }
 
     /// The CLAP plugin, for what only CLAP has; `None` for a plugin of another format.
@@ -184,7 +184,7 @@ impl Controller {
 impl Controller {
     /// Whether `processor` is this activation's: the processor of another plugin is handed back.
     fn owns<F: Float>(&self, processor: &Processor<F>, call: &str) -> Result<(), Error> {
-        if processor.instance() == self.parts.instance {
+        if processor.instance() == self.inner.instance {
             Ok(())
         } else {
             Err(Error::new(
@@ -202,7 +202,7 @@ impl Controller {
     /// The old processor is taken by value, so no block can be running: it is dropped here, on the calling thread.
     /// A VST 3 edit controller is first told the values of the last blocks, as
     /// [`take_notices`](Self::take_notices) tells it, so it needs no take for that. The values the plugin has not taken
-    /// come back in [`Deactivated::unapplied`]. A save of the inactive plugin does not hold them: put them in its
+    /// come back in [`Deactivated::pending`]. A save of the inactive plugin does not hold them: put them in its
     /// state, which a restore hands on to the app.
     ///
     /// ```
@@ -217,7 +217,7 @@ impl Controller {
     ///         .deactivate(processor)
     ///         .map_err(|failed| failed.into_parts().1)?;
     ///     let mut state = deactivated.plugin.save()?;
-    ///     state.unapplied = deactivated.unapplied;
+    ///     state.pending = deactivated.pending;
     ///     Ok((deactivated.plugin, state))
     /// }
     /// # let _ = deactivate_and_save;
@@ -233,8 +233,8 @@ impl Controller {
     ///
     /// A [`Failed`] giving the controller and the processor back, as they were:
     /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when the processor is another plugin's,
-    /// [`ErrorKind::Busy`](crate::ErrorKind::Busy) when the binding's audio-thread role is held, which the layer itself
-    /// never holds. The reason says `deactivate: `.
+    /// [`ErrorKind::Busy`](crate::ErrorKind::Busy) when the binding's audio-thread role is taken, which the layer
+    /// itself never holds. The reason says `deactivate: `.
     pub fn deactivate<F: Float>(
         self,
         old: Processor<F>,
@@ -279,34 +279,34 @@ impl Controller {
 
     /// Deactivates the binding's plugin.
     fn end(mut self) -> Result<Deactivated, Failed<Controller>> {
-        self.catch_up();
-        let Controller { binding, parts } = self;
+        self.sync_controller();
+        let Controller { binding, inner } = self;
         match binding.deactivate() {
             Ok(mut deactivated) => {
-                deactivated.unapplied = parts.wanted.unapplied().collect();
+                deactivated.pending = inner.sender.pending().collect();
                 // The next activation reads the tail.
-                deactivated.notices = parts.kept.notices(None);
-                deactivated.notices.extend(parts.edits);
+                deactivated.notices = inner.notices.notices(None);
+                deactivated.notices.extend(inner.edits);
                 Ok(deactivated)
             }
-            Err(failed) => Err(failed.map(|binding| Controller { binding, parts })),
+            Err(failed) => Err(failed.map(|binding| Controller { binding, inner })),
         }
     }
 
     /// Closes the binding's plugin.
     fn shut(self) -> Result<Closed, Failed<Controller>> {
-        let Controller { binding, parts } = self;
+        let Controller { binding, inner } = self;
         binding
             .close()
-            .map_err(|failed| failed.map(|binding| Controller { binding, parts }))
+            .map_err(|failed| failed.map(|binding| Controller { binding, inner }))
     }
 }
 
 impl fmt::Debug for Controller {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Controller")
-            .field("instance", &self.parts.instance)
-            .field("activation", &self.parts.activation)
+            .field("instance", &self.inner.instance)
+            .field("activation", &self.inner.activation)
             .finish_non_exhaustive()
     }
 }

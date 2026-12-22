@@ -173,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_listing_modes_change_how_many_plugins_are_listed() {
+    fn only_listing_modes_change_the_plugin_count() {
         assert_eq!(Mode::Empty.listed(), 0);
         assert_eq!(Mode::DuplicateId.listed(), 2);
         assert_eq!(Mode::Segfault.listed(), 1);

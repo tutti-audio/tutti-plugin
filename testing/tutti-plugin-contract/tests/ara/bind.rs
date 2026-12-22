@@ -7,7 +7,7 @@ use tutti_plugin_host::{Controller, Output, Plugin, Process, Processor};
 use tutti_units::Samples;
 
 use crate::support::{
-    FACTORY_ID, FRAMES, REGION, close, document, main_thread, setup, shell, witness,
+    FACTORY_ID, FRAMES, REGION, close, document, main_thread, setup, shell, test_plugin,
 };
 
 const RENDERER: Roles = Roles::PLAYBACK_RENDERER;
@@ -87,7 +87,7 @@ fn a_plugin_gives_its_own_factory() {
 fn a_plugin_without_ara_has_no_factory() {
     let rig = Rig::new();
     for &format in Format::ALL {
-        let plugin = witness(&rig, format);
+        let plugin = test_plugin(&rig, format);
         let factory = plugin.ara_factory(main_thread()).expect("readable");
         assert!(factory.is_none(), "{format}");
         close(plugin);
@@ -205,11 +205,11 @@ fn a_bind_after_a_restore_or_an_editor_is_refused() {
 #[test]
 fn a_plugin_without_ara_is_not_bound() {
     let shells = Rig::ara_shell();
-    let witnesses = Rig::new();
+    let test_plugins = Rig::new();
     for &format in Format::ALL {
         let of_the_format = shell(&shells, format);
         let (_init, document) = document(&of_the_format);
-        let mut plugin = witness(&witnesses, format);
+        let mut plugin = test_plugin(&test_plugins, format);
         let why = match format {
             Format::Clap => "no ARA plug-in extension",
             Format::Vst3 => "no IPlugInEntryPoint2",

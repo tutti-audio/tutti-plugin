@@ -26,7 +26,7 @@ use clap_sys::plugin::clap_plugin;
 
 use super::plugin::Instance;
 use super::{fill, notices};
-use crate::core::cue;
+use crate::core::trigger;
 
 /// The port type of an aux input whose layout no named map holds.
 const ODD_TYPE: &std::ffi::CStr = c"tutti.odd";
@@ -199,12 +199,12 @@ unsafe extern "C" fn audio_get(
             info.id = CLAP_INVALID_ID;
         }
         // SAFETY: the host calls with the pointer `create_plugin` returned.
-        match unsafe { Instance::of(plugin) }.core.cue() {
-            cue::SURROUND_AUX => {
+        match unsafe { Instance::of(plugin) }.core.trigger() {
+            trigger::SURROUND_AUX => {
                 info.channel_count = SURROUND.len() as u32;
                 info.port_type = CLAP_PORT_SURROUND.as_ptr();
             }
-            cue::AMBISONIC_AUX => {
+            trigger::AMBISONIC_AUX => {
                 info.channel_count = 4;
                 info.port_type = CLAP_PORT_AMBISONIC.as_ptr();
             }
@@ -280,9 +280,9 @@ unsafe extern "C" fn apply(
     // SAFETY: the host calls with the pointer `create_plugin` returned.
     let instance = unsafe { Instance::of(plugin) };
     let granted = instance.core.request_layout(&asked, &has, true);
-    if instance.core.cue() == cue::AT_ACTIVATION {
+    if instance.core.trigger() == trigger::AT_ACTIVATION {
         // SAFETY: the host passed at creation is live, and a layout is applied on its main thread.
-        unsafe { notices::tell(instance.host, cue::AUDIO_PORTS) };
+        unsafe { notices::tell(instance.host, trigger::AUDIO_PORTS) };
     }
     granted
 }

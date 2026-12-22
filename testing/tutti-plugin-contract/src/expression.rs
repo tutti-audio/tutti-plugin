@@ -1,4 +1,4 @@
-//! The cases of note expressions, MIDI and SysEx into the plugin, checked against what the witness records it was
+//! The cases of note expressions, MIDI and SysEx into the plugin, checked against what the test plugin records it was
 //! given. The expression figures are the formats' own: CLAP takes the units (`events.h`; its pan runs `0..=1`), VST 3
 //! takes `0..=1` (`ivstnoteexpression.h`: volume is amplitude / 4, so `0.25` is 0 dB; pan `0.5` is the centre; tuning
 //! is semitones / 240 + 0.5).
@@ -32,7 +32,7 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
         ),
         ("a_volume_of_zero_silences_a_note", a_volume_of_zero),
         (
-            "an_expression_with_no_id_is_for_the_oldest_sounding_note",
+            "an_expression_without_an_id_takes_the_oldest_note",
             an_expression_finds_its_note,
         ),
         (
@@ -62,7 +62,7 @@ fn expression(raw: u8, id: Option<i32>, expression: Expression) -> Event<'static
     }
 }
 
-/// Everything the witness was given but the values and the notes: `(what, offset)`.
+/// Everything the test plugin was given but the values and the notes: `(what, offset)`.
 fn others(controller: &mut Controller) -> Vec<Seen> {
     heard(controller)
         .into_iter()
@@ -70,8 +70,8 @@ fn others(controller: &mut Controller) -> Vec<Seen> {
         .collect()
 }
 
-/// The record of an expression the witness is given for key 60 and note `id` at `at`: VST 3 names no channel or key in
-/// a note expression.
+/// The record of an expression the test plugin is given for key 60 and note `id` at `at`: VST 3 names no channel or key
+/// in a note expression.
 fn given(ctx: &Ctx<'_>, expression: u32, value: f64, id: i32, at: u32) -> Seen {
     let address = match ctx.format {
         Format::Clap => address(60),

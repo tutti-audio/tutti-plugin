@@ -4,14 +4,14 @@ use tutti_clap::{EventBody, NoteAddress, OutEvents};
 use tutti_midi1::Message;
 use tutti_plugin_types::{NoteId, OutEvent, OutNoteId};
 
-use crate::clap::param_io::ParamIn;
+use crate::clap::param_io::ProcessorParams;
 use crate::note_table::NoteTable;
 use crate::process::Output;
 
 /// Gives `output` what the plugin wrote, records its edits, and takes the notes it ended out of `table`.
 pub(crate) fn take(
     out: &OutEvents,
-    params: &mut ParamIn,
+    params: &mut ProcessorParams,
     table: &mut NoteTable,
     output: &mut Output,
 ) {
@@ -69,7 +69,7 @@ pub(crate) fn take(
 
 /// Records the edits of a block the plugin failed, whose other output is meaningless: an end of a gesture is not lost
 /// with the block.
-pub(crate) fn take_edits(out: &OutEvents, params: &mut ParamIn, output: &mut Output) {
+pub(crate) fn take_edits(out: &OutEvents, params: &mut ProcessorParams, output: &mut Output) {
     for timed in out {
         edit(timed.value.body, params, output);
     }
@@ -77,7 +77,7 @@ pub(crate) fn take_edits(out: &OutEvents, params: &mut ParamIn, output: &mut Out
 
 /// Whether `body` is an edit, which is then recorded: a gesture's start or end, or a value inside one. A gesture event
 /// of a parameter the plugin did not declare, a start with a gesture open and an end with none are counted as lost.
-fn edit(body: EventBody<'_>, params: &mut ParamIn, output: &mut Output) -> bool {
+fn edit(body: EventBody<'_>, params: &mut ProcessorParams, output: &mut Output) -> bool {
     let (id, begins) = match body {
         EventBody::ParamGestureBegin(id) => (id, true),
         EventBody::ParamGestureEnd(id) => (id, false),

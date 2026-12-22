@@ -27,7 +27,7 @@ fn a_gapped_case_that_fails_with_the_gaps_text_is_fine() {
 }
 
 #[test]
-fn a_gapped_case_that_passes_is_an_error_so_a_closed_gap_is_removed() {
+fn a_gapped_case_that_passes_is_an_error() {
     let problem = check_case(&[GAP], "c", || ()).unwrap_err();
     assert!(problem.contains("remove the gap"), "{problem}");
 }

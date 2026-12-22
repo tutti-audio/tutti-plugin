@@ -1,5 +1,5 @@
-//! The cases of parameter modulation: `Processor::push_modulation`, checked against the CLAP events the witness records
-//! it was given. VST 3 has no modulation, so there it is only refused.
+//! The cases of parameter modulation: `Processor::push_modulation`, checked against the CLAP events the test plugin
+//! records it was given. VST 3 has no modulation, so there it is only refused.
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{Planes, PlanesMut};
@@ -23,21 +23,12 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         return vec![("no_parameter_is_modulatable", not_modulatable)];
     }
     vec![
-        (
-            "a_modulation_arrives_with_its_plain_amount_after_the_value",
-            arrives,
-        ),
+        ("a_modulation_arrives_after_the_value", arrives),
         ("a_modulation_is_no_value", is_no_value),
         ("modulations_share_the_changes_room", shares_the_room),
         ("a_refused_modulation_is_given_back", refused),
-        (
-            "a_modulation_of_a_block_that_does_not_run_is_dropped",
-            dropped,
-        ),
-        (
-            "a_modulation_is_given_once_and_waits_through_a_flush",
-            given_once,
-        ),
+        ("a_refused_block_drops_its_modulation", dropped),
+        ("a_modulation_waits_through_a_flush", given_once),
         ("modulations_allocate_nothing", nothing_allocates),
     ]
 }
@@ -135,7 +126,7 @@ fn is_no_value(ctx: &Ctx<'_>) {
     assert_eq!(controller.value(gain).expect("a value"), n(0.5));
     let saved = controller_transcripts(&mut controller)[0].values;
     assert_eq!(saved[spec::id::GAIN as usize], 0.5);
-    assert_eq!(controller.unapplied().count(), 0);
+    assert_eq!(controller.pending().count(), 0);
     assert_eq!(controller.take_notices(), []);
     end(controller, processor);
 }
@@ -159,10 +150,10 @@ fn shares_the_room(ctx: &Ctx<'_>) {
     let ids: Vec<u32> = points(&mut controller).iter().map(|p| p.0).collect();
     assert_eq!(ids, [tone]);
     assert_eq!(modulations(&mut controller), [(gain, 3.0, 0)]);
-    assert_eq!(controller.unapplied().count(), 1, "the value waits");
+    assert_eq!(controller.pending().count(), 1, "the value waits");
     // The next block has its room again, the value first.
     run(&mut processor);
-    assert_eq!(controller.unapplied().count(), 0);
+    assert_eq!(controller.pending().count(), 0);
     assert_eq!(processor.counts().params_dropped, Losses::refused(2));
     end(controller, processor);
 }

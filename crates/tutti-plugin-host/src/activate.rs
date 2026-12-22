@@ -7,16 +7,16 @@ use crate::controller::ControllerBinding;
 use crate::format::{FormatPlugin, each_format};
 use crate::input::BlockInput;
 use crate::notices::Levels;
+use crate::param_sender::ParamSender;
 use crate::process::MAX_AUDIO_PORTS;
 use crate::processor::ProcessorBinding;
-use crate::wanted::Wanted;
 use crate::{Controller, Failed, Plugin, Processor};
 
 /// What a format's activation made: the halves and what the plugin reported.
 pub(crate) struct Activated<F: Float> {
     pub(crate) controller: Box<dyn ControllerBinding>,
     pub(crate) processor: Box<dyn ProcessorBinding<F>>,
-    pub(crate) wanted: Wanted,
+    pub(crate) sender: ParamSender,
     pub(crate) input: BlockInput,
     pub(crate) activation: Activation,
     /// What the plugin raised while it was activated that the activation does not satisfy.
@@ -55,10 +55,10 @@ impl Plugin {
         let mut plugin = self;
         let instance = plugin.id();
         // Taken before anything is read, so what is raised from here on is not lost.
-        let mut kept = plugin.take_levels().before_activation();
+        let mut notices = plugin.take_levels().before_activation();
         let ports = match plugin
             .fit(&setup)
-            .and_then(|ports| plugin.negotiate(ports, &setup, &mut kept))
+            .and_then(|ports| plugin.negotiate(ports, &setup, &mut notices))
         {
             Ok(ports) => ports,
             Err(error) => return Err(Failed::new(plugin, error)),
@@ -67,14 +67,14 @@ impl Plugin {
             plugin,
             Plugin(plugin) => FormatPlugin::activate::<F>(plugin, &ports, &setup)
         )?;
-        kept.merge(activated.raised);
+        notices.merge(activated.raised);
         Ok((
             Controller::new(
                 activated.controller,
                 activated.activation,
                 instance,
-                activated.wanted,
-                kept,
+                activated.sender,
+                notices,
             ),
             Processor::new(activated.processor, activated.input, instance),
         ))
@@ -111,7 +111,7 @@ impl Plugin {
         &mut self,
         ports: Ports,
         setup: &Setup,
-        kept: &mut Levels,
+        notices: &mut Levels,
     ) -> Result<Ports, Error> {
         if differing(&ports, &setup.layout).next().is_none() {
             return Ok(ports);
@@ -121,7 +121,7 @@ impl Plugin {
             Plugin(plugin) => FormatPlugin::request_layout(plugin, &ports, &setup.layout)
         )?;
         // A plugin may say its ports changed because it was asked to change them: they are read next.
-        kept.merge(self.take_levels().before_activation());
+        notices.merge(self.take_levels().before_activation());
         let granted = self.fit(setup)?;
         let refused = differing(&granted, &setup.layout).next();
         match refused {
@@ -176,7 +176,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_plugin_with_more_ports_than_a_block_holds_is_unsupported() {
+    fn too_many_audio_ports_are_unsupported() {
         assert!(check_port_count(Direction::Input, MAX_AUDIO_PORTS).is_ok());
         let error = check_port_count(Direction::Output, MAX_AUDIO_PORTS + 1).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Unsupported);

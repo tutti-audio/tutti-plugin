@@ -87,10 +87,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             a_reset_on_the_plugins_main_thread_is_refused,
         ),
         ("output_lists_are_never_null", output_lists_are_never_null),
-        (
-            "denormals_are_flushed_in_a_block_and_the_mode_put_back",
-            denormals_are_flushed,
-        ),
+        ("denormals_are_flushed_in_a_block", denormals_are_flushed),
         (
             "every_point_a_plugin_writes_arrives",
             every_point_a_plugin_writes_arrives,
@@ -244,19 +241,19 @@ pub(crate) fn layout(ctx: &Ctx<'_>, aux: bool) -> Layout {
     .expect("one entry per audio port")
 }
 
-/// The witness scripted with `word` and activated for `F` with `layout`.
+/// The test plugin scripted with `word` and activated for `F` with `layout`.
 fn activated<F: Float>(ctx: &Ctx<'_>, word: u32, layout: Layout) -> (Controller, Processor<F>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, word);
     plugin
         .activate::<F>(setup(layout))
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
 }
 
 pub(crate) fn end<F: Float>(controller: Controller, processor: Processor<F>) {
     controller
         .close(processor)
-        .unwrap_or_else(|e| panic!("the witness does not close: {e:?}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not close: {e:?}"));
 }
 
 pub(crate) fn records(saved: &Saved, kind: Kind) -> Vec<(u32, f64)> {
@@ -704,8 +701,8 @@ fn denormals<F: Float + PartialEq + std::fmt::Debug>(ctx: &Ctx<'_>, tiny: F) {
     end(controller, processor);
 }
 
-/// The witness writes `Gain`'s default at offsets 0, 1 and 2 of a block: each point arrives with its offset, the lists
-/// are the last block's alone, and nothing is lost.
+/// The test plugin writes `Gain`'s default at offsets 0, 1 and 2 of a block: each point arrives with its offset, the
+/// lists are the last block's alone, and nothing is lost.
 fn every_point_a_plugin_writes_arrives(ctx: &Ctx<'_>) {
     let (controller, mut processor) =
         activated::<f32>(ctx, spec::script::EMIT_OUTPUT, layout(ctx, false));
@@ -743,7 +740,7 @@ fn what_does_not_fit_the_output_lists_is_counted(ctx: &Ctx<'_>) {
     let capacity = narrow.capacity;
     let (controller, mut processor) = plugin
         .activate::<f32>(narrow)
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     let mut out = Output::new(&capacity);
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
@@ -761,11 +758,11 @@ fn a_wake_that_panics_in_a_block_is_counted(ctx: &Ctx<'_>) {
     let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| panic!("a wake that panics"));
     let id = spec::plugin_id(ctx.format);
     let mut plugin = crate::cases::try_load(ctx, ctx.rig.file(ctx.format), &id, Some(wake))
-        .unwrap_or_else(|e| panic!("the witness does not load: {e}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
     configure(&mut plugin, spec::script::CALL_HOST);
     let (controller, mut processor) = plugin
         .activate::<f32>(setup(layout(ctx, false)))
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     assert_eq!(processor.counts().panics, 0);
     let inputs = [main_signal::<f32>(2, FRAMES)];
     // The second block asks too, and the binding raises the wake once until the main thread has served it.

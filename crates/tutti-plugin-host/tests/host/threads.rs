@@ -19,7 +19,7 @@ impl<T: Send> Probe<T> {
 }
 
 #[test]
-fn the_processor_moves_to_the_audio_thread_and_the_controller_stays_on_the_main_one() {
+fn the_processor_is_send_and_the_controller_is_not() {
     // Each is a compile-time fact: a wrong answer is a build failure.
     const { assert!(Probe::<Processor<f32>>::SEND) };
     const { assert!(Probe::<Processor<f64>>::SEND) };
@@ -27,7 +27,7 @@ fn the_processor_moves_to_the_audio_thread_and_the_controller_stays_on_the_main_
 }
 
 #[test]
-fn a_plugin_its_editor_and_its_run_loop_stay_on_the_main_thread() {
+fn main_thread_types_are_not_send() {
     const { assert!(!Probe::<Plugin>::SEND) };
     const { assert!(!Probe::<Editor<'static>>::SEND) };
     const { assert!(!Probe::<RunLoop<'static>>::SEND) };

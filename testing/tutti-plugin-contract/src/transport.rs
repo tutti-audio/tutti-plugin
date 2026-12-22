@@ -1,4 +1,4 @@
-//! The cases of a block's transport: what `Process::transport` tells the plugin, as the witness received it.
+//! The cases of a block's transport: what `Process::transport` tells the plugin, as the test plugin received it.
 //!
 //! Each figure is worked out here from the two headers: CLAP's `clap_event_transport` carries a position as a count of
 //! `1 / 2^31` beat or second and a bar number counted from 0, VST 3's `ProcessContext` carries quarter notes as they are
@@ -73,7 +73,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             ),
         ]),
         Format::Vst3 => list.extend([(
-            "a_position_is_carried_as_it_is_and_one_not_finite_refuses_the_block",
+            "a_position_that_is_not_finite_refuses_the_block",
             positions_in_vst3 as Case,
         )]),
     }
@@ -128,7 +128,7 @@ fn activated_at(ctx: &Ctx<'_>, rate: SampleRate) -> (Controller, Processor<f32>)
     setup.rate = rate;
     plugin
         .activate::<f32>(setup)
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
 }
 
 /// One block on an audio thread, inside `assert_no_alloc`.

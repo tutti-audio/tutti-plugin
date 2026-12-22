@@ -27,8 +27,8 @@
 //! - [`Output`]: the events and parameter values the plugin wrote in the last block, in offset order.
 //! - [`Processor::flush`]: for an app that runs no blocks, the waiting parameter values to the plugin and what it
 //!   writes back.
-//! - [`Controller::set`] and [`Controller::value`]: a parameter value is wanted until the plugin has taken it, at the
-//!   start of a block or in a flush ([`Controller::unapplied`]). [`Controller::to_plain`],
+//! - [`Controller::set`] and [`Controller::value`]: a parameter value is pending until the plugin has taken it, at the
+//!   start of a block or in a flush ([`Controller::pending`]). [`Controller::to_plain`],
 //!   [`Controller::to_normalized`], [`Controller::value_to_text`] and [`Controller::text_to_value`] convert, and
 //!   [`Controller::params`] lists.
 //! - [`Plugin::editor`] or [`Controller::editor`]: the plugin's own window, an [`Editor`] in a window of the app's,
@@ -148,16 +148,16 @@ mod host;
 mod input;
 mod note_table;
 mod notices;
-mod params_ctl;
+mod param_receiver;
+mod param_sender;
+mod params;
 mod plugin;
 mod process;
 mod processor;
-mod reader;
 mod run_loop;
-mod state_ctl;
+mod state;
 #[cfg(feature = "vst3")]
 mod vst3;
-mod wanted;
 
 pub use closed::{Closed, Deactivated};
 pub use controller::Controller;

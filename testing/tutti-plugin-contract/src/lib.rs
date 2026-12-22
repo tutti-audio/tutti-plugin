@@ -1,11 +1,11 @@
-//! The host's contract: the same cases against every plugin format, over the one witness plugin
+//! The host's contract: the same cases against every plugin format, over the one test plugin
 //! (`testing/tutti-shared-plugin`), which is configured only through its state and read back through the transcript it
 //! saves. One VST 3 case also opens `tutti-vst3-test-plugin`'s library, for a plugin that is one object, which the
-//! witness is not.
+//! test plugin is not.
 //!
 //! The pieces:
 //!
-//! - `Rig` builds what a host needs for each format: a copy of the witness's library under the name the
+//! - `Rig` builds what a host needs for each format: a copy of the test plugin's library under the name the
 //!   format expects, and its path.
 //! - A case calls the host's own API (`Load`, `Plugin`). The out-of-process twin's piece adds the trait that lets the
 //!   same cases run against it, when there is a second host to abstract over.
@@ -13,7 +13,7 @@
 //!   differ. A figure is written here from the specs, never read from the plugin.
 //! - A case a format cannot pass is a `Gap`: it must fail with the stated text. `ratchet` holds a format's gap list to its count, so a gap cannot be added, or closed, unnoticed (`gaps = N` only shrinks).
 //!
-//! ARA has its own test binary, `tests/ara`: it opens the ARA test plugin's shells in place of the witness.
+//! ARA has its own test binary, `tests/ara`: it opens the ARA test plugin's shells in place of the test plugin.
 //!
 //! The crate has no features: it builds the host with every format and ARA.
 #![forbid(unsafe_code)]

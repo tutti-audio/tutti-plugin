@@ -193,7 +193,7 @@ mod tests {
 
     /// A plugin that groups each mouse move calls `performEdit` alone between the group's ends.
     #[test]
-    fn a_value_with_no_gesture_is_inside_a_group_that_ends_the_list() {
+    fn a_lone_value_stays_in_an_unfinished_group() {
         let commands = vec![HostEvent::StartGroupEdit, HostEvent::FinishGroupEdit];
         assert_eq!(
             merged(commands, &[(1, 0.25), (3, 0.5)]),

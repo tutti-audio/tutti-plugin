@@ -23,7 +23,7 @@ cargo clippy -p tutti-plugin-scan -p tutti-plugin-probe --all-targets --features
 cargo clippy -p tutti-plugin-host --all-targets --features clap -- -D warnings   # and vst3, clap,ara, vst3,ara
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                         # the library the probe's tests open
-cargo build -p tutti-shared-plugin                        # the witness the host's contract opens (its own tests need no build first)
+cargo build -p tutti-shared-plugin                        # the test plugin the host's contract opens (its own tests need no build first)
 cargo build -p tutti-ara-test-shell --lib --examples         # the ARA plugin the contract's ARA tests open (not --all-targets)
 cargo nextest run --workspace --all-features              # not `cargo test`
 cargo nextest run --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract
@@ -92,12 +92,12 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
 
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's tests load: a CLAP and VST 3 library that
 crashes, hangs, exits or refuses as its sidecar file says.
-`testing/tutti-shared-plugin` (never shipped) is the witness the host's contract opens: one library exporting CLAP (and, later,
+`testing/tutti-shared-plugin` (never shipped) is the test plugin the host's contract opens: one library exporting CLAP (and, later,
 VST 3), depending on the format headers and `raw-window-handle` (the window of its fake editor) only and on no tutti crate, configured only through its state (a script word) and
 read back through the transcript it saves (`tutti_shared_plugin::transcript`).
 
 `testing/tutti-plugin-contract` (never shipped, dev-only: nothing under `crates/` depends on it) is the host's contract: every
-case against every format, over the witness, one `libtest-mimic` trial per (format, case) and one per format
+case against every format, over the test plugin, one `libtest-mimic` trial per (format, case) and one per format
 for its gap ratchet. The out-of-process twin's piece adds the trait that lets the cases run against a second host. It has
 no features: it builds the host with `clap`, `vst3` and `ara`. `tests/ara` is a test binary of its own, over the ARA test
 plugin's CLAP and VST 3 shells (`tutti-ara-test-shell`, from `tutti-plugin-formats`).
@@ -138,7 +138,7 @@ makes the `SetErrorMode` and `WerSetFlags` calls, and the test plugins `testing/
 - Tests may create a `MainThreadMarker` with `new_unchecked` (the harness has no main thread), with a
   `// SAFETY:` comment; library code never does.
 - The host's contract is its own crate, `testing/tutti-plugin-contract`, so the out-of-process twin runs the same
-  cases. It runs every case against every format with the one witness, `testing/tutti-shared-plugin`, which is
+  cases. It runs every case against every format with the one test plugin, `testing/tutti-shared-plugin`, which is
   configured only through its state. A case a format cannot pass is a `Gap` that must fail with its text; `gaps = N`
   is a ratchet that only shrinks. Never `#[ignore]`.
 - Run tests with `cargo nextest`; integration tests of an area share one binary

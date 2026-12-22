@@ -38,9 +38,9 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use super::CONTROLLER_CID;
 use super::bus;
 use super::state::{read_all, write_all};
-use crate::core::cue;
 use crate::core::script::{Mode, Tail};
 use crate::core::spec::{GAIN, PARAMS, TONE};
+use crate::core::trigger;
 use crate::core::{Core, NoteIn};
 use crate::transcript::{Kind, field, note_address};
 
@@ -55,10 +55,10 @@ impl Component {
     /// The arrangement `getBusArrangement` answers for an aux bus now.
     fn aux_arrangement(&self, found: &bus::Bus) -> SpeakerArrangement {
         let script = self.core.script();
-        let cued = self.core.cue();
-        if cued == cue::SURROUND_AUX {
+        let triggered = self.core.trigger();
+        if triggered == trigger::SURROUND_AUX {
             k51
-        } else if cued == cue::AMBISONIC_AUX {
+        } else if triggered == trigger::AMBISONIC_AUX {
             kAmbi1stOrderACN
         } else if script.empty_aux {
             0
@@ -148,9 +148,9 @@ impl IComponentTrait for Component {
             info.channelCount = bus::ODD_CHANNELS;
         }
         if bus::is_aux_audio(found) {
-            match self.core.cue() {
-                cue::SURROUND_AUX => info.channelCount = 6,
-                cue::AMBISONIC_AUX => info.channelCount = 4,
+            match self.core.trigger() {
+                trigger::SURROUND_AUX => info.channelCount = 6,
+                trigger::AMBISONIC_AUX => info.channelCount = 4,
                 _ => {}
             }
         }
@@ -186,11 +186,11 @@ impl IComponentTrait for Component {
             return tresult_of(!self.core.script().refuse_deactivate);
         }
         self.core.note(Kind::Activate, 0, 0.0);
-        if cue::at_activation(self.core.cue()) {
+        if trigger::at_activation(self.core.trigger()) {
             // The controller has the component handler: it is told with a null message, on this thread.
             // SAFETY: the peer is null or the live connection point the host gave.
             if let Some(peer) = unsafe { ComRef::from_raw(self.peer.load(Ordering::Acquire)) } {
-                // SAFETY: a null message is what the witness's controller reads as the cue.
+                // SAFETY: a null message is what the test plugin's controller reads as the trigger.
                 unsafe { peer.notify(std::ptr::null_mut()) };
             }
         }
@@ -198,9 +198,9 @@ impl IComponentTrait for Component {
     }
 
     unsafe fn setState(&self, state: *mut IBStream) -> tresult {
-        match self.core.cue() {
-            cue::NO_COMPONENT_STATE => return kNotImplemented,
-            cue::REFUSE_LOAD => return kResultFalse,
+        match self.core.trigger() {
+            trigger::NO_COMPONENT_STATE => return kNotImplemented,
+            trigger::REFUSE_LOAD => return kResultFalse,
             _ => {}
         }
         // SAFETY: the host passes a live stream or null.
@@ -210,9 +210,9 @@ impl IComponentTrait for Component {
     }
 
     unsafe fn getState(&self, state: *mut IBStream) -> tresult {
-        match self.core.cue() {
-            cue::NO_COMPONENT_STATE => return kNotImplemented,
-            cue::REFUSE_SAVE => return kResultFalse,
+        match self.core.trigger() {
+            trigger::NO_COMPONENT_STATE => return kNotImplemented,
+            trigger::REFUSE_SAVE => return kResultFalse,
             _ => {}
         }
         // SAFETY: the host passes a live stream or null.
@@ -324,7 +324,7 @@ impl IAudioProcessorTrait for Component {
         };
         self.core.note(kind, 0, 0.0);
         if state == 0 {
-            if self.core.script().refuse_process || self.core.cue() == cue::REFUSE_STOP {
+            if self.core.script().refuse_process || self.core.trigger() == trigger::REFUSE_STOP {
                 return kResultFalse;
             }
             self.core.clear_audio();
@@ -364,7 +364,7 @@ impl IAudioProcessorTrait for Component {
             unsafe { emit(data.outputParameterChanges) };
         }
         if self.core.script().refuse_process
-            || (frames == 0 && self.core.cue() == cue::REFUSE_FLUSH)
+            || (frames == 0 && self.core.trigger() == trigger::REFUSE_FLUSH)
         {
             return kResultFalse;
         }

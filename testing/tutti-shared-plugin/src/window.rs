@@ -1,5 +1,5 @@
-//! A window that is none: a parent an app can give a host, whose handle names no window of the OS. The witness never
-//! dereferences a handle, it records it.
+//! A window that is none: a parent an app can give a host, whose handle names no window of the OS. The test plugin
+//! never dereferences a handle, it records it.
 
 use std::fmt;
 
@@ -49,8 +49,8 @@ impl Window {
 impl HasWindowHandle for Window {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         let raw = self.raw().ok_or(HandleError::Unavailable)?;
-        // SAFETY: the handle is a made-up number nothing dereferences: the witness, the only plugin given it, records
-        // it.
+        // SAFETY: the handle is a made-up number nothing dereferences: the test plugin, the only plugin given it,
+        // records it.
         Ok(unsafe { WindowHandle::borrow_raw(raw) })
     }
 }

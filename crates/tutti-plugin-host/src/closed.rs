@@ -14,13 +14,13 @@ pub struct Deactivated {
     /// The plugin's refusal of `setActive(false)` (VST 3; CLAP's `deactivate` answers nothing), which ended the
     /// activation all the same.
     pub refused: Option<Error>,
-    /// The values [`Controller::set`](crate::Controller::set) wanted, or the plugin's user set, that the plugin had not
-    /// taken, in id order, as [`Controller::unapplied`](crate::Controller::unapplied) lists them: the app
+    /// The values [`Controller::set`](crate::Controller::set) gave, or the plugin's user set, that the plugin had not
+    /// taken, in id order, as [`Controller::pending`](crate::Controller::pending) lists them: the app
     /// [sets](crate::Controller::set) them after the next activation to keep them.
-    pub unapplied: Vec<(ParamId, Normalized)>,
+    pub pending: Vec<(ParamId, Normalized)>,
     /// What the plugin told the host and no [`take_notices`](crate::Controller::take_notices) had returned, as that
     /// returns it. A tail change is not among them: the next activation reads the tail. The value of an edit is in
-    /// [`unapplied`](Self::unapplied) too when the plugin's processor had not been given it.
+    /// [`pending`](Self::pending) too when the plugin's processor had not been given it.
     pub notices: Vec<Notice>,
 }
 

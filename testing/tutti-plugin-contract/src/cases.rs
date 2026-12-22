@@ -16,7 +16,7 @@ use crate::{Format, Rig, spec};
 /// What a case runs with.
 #[derive(Debug)]
 pub struct Ctx<'a> {
-    /// The witness's files.
+    /// The test plugin's files.
     pub rig: &'a Rig,
     /// The format the case runs against.
     pub format: Format,
@@ -93,13 +93,13 @@ pub(crate) fn try_load(
 pub(crate) fn load(ctx: &Ctx<'_>) -> Plugin {
     let id = spec::plugin_id(ctx.format);
     try_load(ctx, ctx.rig.file(ctx.format), &id, None)
-        .unwrap_or_else(|e| panic!("the witness does not load: {e}"))
+        .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"))
 }
 
 pub(crate) fn close(plugin: Plugin) {
     plugin
         .close()
-        .unwrap_or_else(|e| panic!("the witness does not close: {e}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not close: {e}"));
 }
 
 /// Deactivates a plugin that must not refuse it, and hands it back.
@@ -129,9 +129,9 @@ pub(crate) fn chain(error: &dyn std::error::Error) -> String {
     text
 }
 
-/// What the witness recorded of the host's calls to it, one transcript per object the format keeps: CLAP's one plugin;
-/// VST 3's component, then its controller. Until the layer has its own `save`, it is read through the binding's state
-/// call the hatches reach.
+/// What the test plugin recorded of the host's calls to it, one transcript per object the format keeps: CLAP's one
+/// plugin; VST 3's component, then its controller. Until the layer has its own `save`, it is read through the binding's
+/// state call the hatches reach.
 pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
     match plugin.as_clap() {
         Some(clap) => clap_transcripts(clap),
@@ -153,10 +153,10 @@ fn clap_transcripts<S: tutti_plugin_host::tutti_clap::Main>(
     let mut bytes = Vec::new();
     plugin
         .state()
-        .expect("the witness has the state extension")
+        .expect("the test plugin has the state extension")
         .save(&mut bytes)
-        .expect("the witness saves");
-    vec![transcript::parse(&bytes).expect("the witness saves a transcript")]
+        .expect("the test plugin saves");
+    vec![transcript::parse(&bytes).expect("the test plugin saves a transcript")]
 }
 
 fn vst3_transcripts<S: tutti_plugin_host::tutti_vst3::Main>(
@@ -166,19 +166,19 @@ fn vst3_transcripts<S: tutti_plugin_host::tutti_vst3::Main>(
     let mut component = std::io::Cursor::new(Vec::new());
     state
         .save_component(&mut component)
-        .expect("the witness saves its component");
+        .expect("the test plugin saves its component");
     let mut controller = std::io::Cursor::new(Vec::new());
     state
         .save_controller(&mut controller)
-        .expect("the witness saves its controller");
+        .expect("the test plugin saves its controller");
     vec![
         transcript::parse(&component.into_inner()).expect("the component saves a transcript"),
         transcript::parse(&controller.into_inner()).expect("the controller saves a transcript"),
     ]
 }
 
-/// How many times the witness was given its state, per object, as [`transcripts`] lists them: CLAP's `load` or VST 3's
-/// `setState` of a component or controller, and VST 3's `setComponentState`.
+/// How many times the test plugin was given its state, per object, as [`transcripts`] lists them: CLAP's `load` or VST
+/// 3's `setState` of a component or controller, and VST 3's `setComponentState`.
 pub(crate) fn loads(transcripts: &[Saved]) -> Vec<usize> {
     transcripts
         .iter()
@@ -186,7 +186,7 @@ pub(crate) fn loads(transcripts: &[Saved]) -> Vec<usize> {
         .collect()
 }
 
-/// The state that gives the witness the script `word` and the values it had.
+/// The state that gives the test plugin the script `word` and the values it had.
 fn script_blob(before: &Saved, word: u32) -> Vec<u8> {
     transcript::encode(&Saved {
         word,
@@ -195,13 +195,13 @@ fn script_blob(before: &Saved, word: u32) -> Vec<u8> {
     })
 }
 
-/// Configures the witness the only way it is configured: restores its state with the script `word` and the values it
-/// had, through the state call of the format's binding (the layer has no state call yet). A VST 3 component's state
+/// Configures the test plugin the only way it is configured: restores its state with the script `word` and the values
+/// it had, through the state call of the format's binding (the layer has no state call yet). A VST 3 component's state
 /// reaches its controller too, as a host restores a plugin.
 ///
 /// # Panics
 ///
-/// When the witness refuses the state.
+/// When the test plugin refuses the state.
 pub(crate) fn configure(plugin: &mut Plugin, word: u32) {
     let blob = script_blob(&transcripts(plugin)[0], word);
     match plugin.as_clap() {
@@ -223,11 +223,11 @@ pub(crate) fn configure_controller(controller: &mut Controller, word: u32) {
     }
 }
 
-/// The state that gives the witness the script `word`, the `Script` value `cue` and, when given, `Gain` at `gain`,
-/// and the values it had besides.
-fn cue_blob(before: &Saved, word: u32, cue: u8, gain: Option<f64>) -> Vec<u8> {
+/// The state that gives the test plugin the script `word`, the `Script` value `trigger` and, when given, `Gain` at
+/// `gain`, and the values it had besides.
+fn trigger_blob(before: &Saved, word: u32, trigger: u8, gain: Option<f64>) -> Vec<u8> {
     let mut values = before.values;
-    values[spec::id::SCRIPT as usize] = f64::from(cue) / 255.0;
+    values[spec::id::SCRIPT as usize] = f64::from(trigger) / 255.0;
     if let Some(gain) = gain {
         values[spec::id::GAIN as usize] = gain;
     }
@@ -238,18 +238,24 @@ fn cue_blob(before: &Saved, word: u32, cue: u8, gain: Option<f64>) -> Vec<u8> {
     })
 }
 
-/// Restores into the inactive witness a state with the script `word` and the cue `cue`, which it tells its host of.
-pub(crate) fn cue_plugin(plugin: &mut Plugin, word: u32, cue: u8) {
-    let blob = cue_blob(&transcripts(plugin)[0], word, cue, None);
+/// Restores into the inactive test plugin a state with the script `word` and the trigger `trigger`, which it tells its
+/// host of.
+pub(crate) fn trigger_plugin(plugin: &mut Plugin, word: u32, trigger: u8) {
+    let blob = trigger_blob(&transcripts(plugin)[0], word, trigger, None);
     match plugin.as_clap() {
         Some(clap) => clap_configure(clap, &blob),
         None => vst3_configure(plugin.as_vst3().expect("a plugin is CLAP or VST 3"), &blob),
     }
 }
 
-/// [`cue_plugin`] of an activated plugin, which `gain` also gives a `Gain` of its own.
-pub(crate) fn cue_controller(controller: &mut Controller, word: u32, cue: u8, gain: Option<f64>) {
-    let blob = cue_blob(&controller_transcripts(controller)[0], word, cue, gain);
+/// [`trigger_plugin`] of an activated plugin, which `gain` also gives a `Gain` of its own.
+pub(crate) fn trigger_controller(
+    controller: &mut Controller,
+    word: u32,
+    trigger: u8,
+    gain: Option<f64>,
+) {
+    let blob = trigger_blob(&controller_transcripts(controller)[0], word, trigger, gain);
     match controller.as_clap() {
         Some(clap) => clap_configure(clap, &blob),
         None => vst3_configure(
@@ -265,9 +271,9 @@ fn clap_configure<S: tutti_plugin_host::tutti_clap::Main>(
 ) {
     plugin
         .state()
-        .expect("the witness has the state extension")
+        .expect("the test plugin has the state extension")
         .load(&mut &*blob)
-        .expect("the witness takes its script");
+        .expect("the test plugin takes its script");
 }
 
 fn vst3_configure<S: tutti_plugin_host::tutti_vst3::Main>(
@@ -277,7 +283,7 @@ fn vst3_configure<S: tutti_plugin_host::tutti_vst3::Main>(
     plugin
         .state()
         .load(&mut &*blob, None)
-        .expect("the witness takes its script");
+        .expect("the test plugin takes its script");
 }
 
 /// A plugin is loaded by the id a file's scan gave it, from the file's own library, and the transcript shows the
@@ -311,7 +317,7 @@ fn the_plugin_is_told_the_hosts_name(ctx: &Ctx<'_>) {
     let host = Host::new("the contract's host", "7.2");
     let mut plugin = Load::new(ctx.rig.file(ctx.format), &spec::plugin_id(ctx.format), host)
         .run(ctx.main)
-        .unwrap_or_else(|e| panic!("the witness does not load: {e}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
     let saved = transcripts(&mut plugin).swap_remove(0);
     assert_eq!(saved.host_name, "the contract's host");
     assert_eq!(saved.host_version, spec::host_version(ctx.format, "7.2"));
@@ -390,7 +396,7 @@ fn wake_is_not_raised_by_load(ctx: &Ctx<'_>) {
     };
     let id = spec::plugin_id(ctx.format);
     let plugin = try_load(ctx, ctx.rig.file(ctx.format), &id, Some(wake))
-        .unwrap_or_else(|e| panic!("the witness does not load: {e}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
     close(plugin);
     assert_eq!(woken.load(Ordering::Relaxed), 0, "the wake ran");
 }
@@ -411,12 +417,12 @@ fn close_ends_the_plugin(ctx: &Ctx<'_>) {
         close(again);
     };
     fresh(first_id);
-    let held = load(ctx);
+    let first = load(ctx);
     let second = load(ctx);
     let second_id = instance(&second);
     close(second);
     fresh(second_id);
-    close(held);
+    close(first);
 }
 
 fn instance(plugin: &Plugin) -> tutti_plugin_types::InstanceId {

@@ -198,7 +198,7 @@ mod ports {
     }
 
     #[test]
-    fn an_activation_whose_layout_does_not_fit_is_refused_on_read() {
+    fn an_activation_with_a_bad_layout_is_refused_on_read() {
         let ports = ports();
         let layout = Layout::new(&ports, vec![None, None], vec![]).unwrap();
         let good = Activation::new(Latency::ZERO, Tail::None, ports, layout).unwrap();
@@ -346,7 +346,7 @@ mod event {
     }
 
     #[test]
-    fn a_transport_round_trips_with_a_project_time_before_the_start() {
+    fn a_transport_round_trips_with_a_negative_time() {
         through_json(Transport::default());
         through_json(Transport {
             playing: true,

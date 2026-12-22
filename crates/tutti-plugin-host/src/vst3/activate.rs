@@ -9,7 +9,7 @@ use tutti_vst3::{
 
 use crate::activate::Activated;
 use crate::convert::EVENT_BYTES;
-use crate::input::{BlockInput, MidiTaken, NoteForm, NotePort};
+use crate::input::{BlockInput, MidiSupport, NoteForm, NotePort};
 use crate::vst3::error_map;
 use crate::vst3::events_in::ParamQueues;
 use crate::vst3::expression;
@@ -41,7 +41,7 @@ pub(crate) fn activate<F: Float>(
             notes: NoteForm::Events,
             chokes: false,
             expressions: Some(expression::fits),
-            midi: MidiTaken::Mapped(map.clone()),
+            midi: MidiSupport::Mapped(map.clone()),
             sysex: true,
         })
         .collect();
@@ -84,10 +84,10 @@ pub(crate) fn activate<F: Float>(
     let activation = Activation::new(latency, tail, ports.clone(), setup.layout.clone()).expect(
         "the layout was checked against these ports before activation, so it has one entry per audio port",
     );
-    let (main, wanted, params) = params.split(active, setup, tail, mapping);
+    let (main, sender, params) = params.split(active, setup, tail, mapping);
     Ok(Activated {
         controller: Box::new(main),
-        wanted,
+        sender,
         processor: Box::new(Audio::new(processor, params, input_events(setup), setup)),
         input: BlockInput::new(setup, note_ports, slots, PARAM_QUEUES),
         activation,

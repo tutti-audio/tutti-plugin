@@ -14,7 +14,7 @@ use tutti_plugin_types::{ErrorKind, ParamId, Setup};
 use tutti_units::{Losses, SampleRate, Samples};
 
 use crate::clap::events_out;
-use crate::clap::param_io::ParamIn;
+use crate::clap::param_io::ProcessorParams;
 use crate::clap::transport;
 use crate::input::{BlockInput, emptied};
 use crate::process::{Cause, MAX_AUDIO_PORTS, Output, Process, ProcessError};
@@ -32,7 +32,7 @@ pub(crate) struct Audio {
     max_block: usize,
     sample_rate: SampleRate,
     /// The parameter values on their way to the plugin.
-    params: ParamIn,
+    params: ProcessorParams,
     /// The list a block's input is merged into, empty between blocks and with room for the most one carries.
     list: Vec<Timed<Event<'static>>>,
     /// Where the plugin's events go, sized at activation. CLAP puts events and parameter points in one list.
@@ -43,7 +43,7 @@ impl Audio {
     /// `input_events` is the most events one block's input list carries.
     pub(crate) fn new(
         processor: Processor,
-        params: ParamIn,
+        params: ProcessorParams,
         input_events: usize,
         setup: &Setup,
     ) -> Audio {

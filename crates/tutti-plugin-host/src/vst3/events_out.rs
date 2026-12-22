@@ -7,13 +7,13 @@ use tutti_units::{RoundFrom, Samples};
 use tutti_vst3::{Event, EventBody, OutChanges, OutEvents};
 
 use crate::process::Output;
-use crate::vst3::param_io::ParamIn;
+use crate::vst3::param_io::ProcessorParams;
 
 /// Gives `output` what the plugin wrote: its events, and every point of the changes, merged into one list by offset.
 pub(crate) fn take(
     events: &OutEvents,
     changes: &OutChanges,
-    params: &ParamIn,
+    params: &ProcessorParams,
     output: &mut Output,
 ) {
     for timed in events {
@@ -26,7 +26,7 @@ pub(crate) fn take(
 }
 
 /// Gives `output` every point of the changes, in offset order: all a flush has, its points all at offset 0.
-pub(crate) fn take_params(changes: &OutChanges, params: &ParamIn, output: &mut Output) {
+pub(crate) fn take_params(changes: &OutChanges, params: &ProcessorParams, output: &mut Output) {
     for (id, points) in changes {
         let declared = params.declares(id);
         for point in points {

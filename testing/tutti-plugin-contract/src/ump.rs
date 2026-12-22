@@ -1,4 +1,4 @@
-//! Universal MIDI Packets through `tutti-plugin-ump`'s converter into the host, checked against what the witness
+//! Universal MIDI Packets through `tutti-plugin-ump`'s converter into the host, checked against what the test plugin
 //! records it was given. The expression's figures are the formats' own: tuning is CLAP's semitones (`events.h`) and
 //! VST 3's semitones / 240 + 0.5 (`ivstnoteexpression.h`).
 

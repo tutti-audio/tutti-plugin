@@ -2,7 +2,8 @@
 //! its factory, the bind and its refusals, and a playback renderer's regions across an activation. What the binding
 //! sends the plugin is `tutti-ara`'s own tests'.
 //!
-//! Which calls pass the bind point is the contract's (`bind_point`), over the witness, which has ports and an editor.
+//! Which calls pass the bind point is the contract's (`bind_point`), over the test plugin, which has ports and an
+//! editor.
 
 #![allow(
     unsafe_code,

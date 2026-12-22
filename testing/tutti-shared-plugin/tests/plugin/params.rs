@@ -178,7 +178,7 @@ fn a_block_applies_its_parameter_events_and_continues() {
 }
 
 #[test]
-fn the_script_widens_mode_to_a_span_with_no_whole_number_of_steps() {
+fn the_script_gives_mode_a_fractional_span() {
     let plugin = Plugin::new();
     assert_eq!(info(&plugin, MODE).max_value, 3.0);
     // Bit 7.

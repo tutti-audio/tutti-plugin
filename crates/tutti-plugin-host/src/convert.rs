@@ -89,7 +89,7 @@ mod tests {
     }
 
     #[test]
-    fn a_range_that_is_not_one_and_a_default_outside_it_are_malformed_with_their_cause() {
+    fn a_bad_range_or_default_is_malformed() {
         for error in [
             gain((1.0, 0.0), None, 0.5).unwrap_err(),
             gain((0.0, 1.0), NonZeroU32::new(49), 0.5).unwrap_err(),

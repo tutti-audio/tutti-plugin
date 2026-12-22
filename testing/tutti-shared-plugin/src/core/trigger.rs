@@ -3,9 +3,10 @@
 //!
 //! It is told when the value arrives on the main thread (a state restored into the plugin), and, for the CLAP calls a
 //! plugin may make from `process`, when it arrives there.
-//! [`AT_ACTIVATION`] and [`REMAP_AT_ACTIVATION`] are told when the plugin is activated instead. A cue a format has no call for tells nothing.
+//! [`AT_ACTIVATION`] and [`REMAP_AT_ACTIVATION`] are told when the plugin is activated instead. A trigger a format has
+//! no call for tells nothing.
 //!
-//! | cue | CLAP | VST 3 |
+//! | trigger | CLAP | VST 3 |
 //! |---|---|---|
 //! | [`RESTART`] | `request_restart` | `kPrefetchableSupportChanged` |
 //! | [`LATENCY`] | `latency.changed` | `kLatencyChanged` |
@@ -34,7 +35,7 @@
 //!
 //! The next name what the state calls answer from then on, and tell nothing:
 //!
-//! | cue | CLAP | VST 3 |
+//! | trigger | CLAP | VST 3 |
 //! |---|---|---|
 //! | [`NO_COMPONENT_STATE`] | | the component's `getState` and `setState` answer `kNotImplemented` |
 //! | [`NO_CONTROLLER_STATE`] | | the controller's `getState` and `setState` answer `kNotImplemented` |
@@ -54,7 +55,7 @@
 //! The next are the fake editor's. Those that tell ask the host, on the main thread unless they say otherwise, and
 //! record its answer; the others change what the editor answers from then on.
 //!
-//! | cue | CLAP | VST 3 |
+//! | trigger | CLAP | VST 3 |
 //! |---|---|---|
 //! | [`EDITOR_RESIZE`] | `gui.request_resize` | `resizeView` |
 //! | [`EDITOR_RESIZE_THREAD`] | likewise, from a thread of its own | likewise |
@@ -76,7 +77,7 @@
 //! numbers of the plugin's own that name nothing, and each callback is recorded. A host that offers none of it is not
 //! asked.
 //!
-//! | cue | CLAP | VST 3 |
+//! | trigger | CLAP | VST 3 |
 //! |---|---|---|
 //! | [`TIMER`] | a timer of [`run_loop::PERIODS`]' first period, slot 0 | likewise |
 //! | [`SECOND_TIMER`] | a timer of the second period, slot 1 | likewise |
@@ -87,10 +88,10 @@
 //! | [`FRAME_RUN_LOOP`] | | through the view's frame: a timer, slot 2, and the third descriptor |
 //!
 //! The rest are edits, as the plugin's own window would make them ([`edits`]): VST 3 from the main thread, through the
-//! component handler, the controller's value set first; CLAP as events in the output of the block that brought the cue
-//! ([`EDIT_GROUP`], [`EDIT_GROUP_VALUES`] and [`OPEN_EDITOR`] have no CLAP call).
+//! component handler, the controller's value set first; CLAP as events in the output of the block that brought the
+//! trigger ([`EDIT_GROUP`], [`EDIT_GROUP_VALUES`] and [`OPEN_EDITOR`] have no CLAP call).
 //!
-//! | cue | what is edited |
+//! | trigger | what is edited |
 //! |---|---|
 //! | [`EDIT_GESTURE`] | a gesture on `Gain` with two values |
 //! | [`EDIT_OPEN`] | a gesture on `Gain` begins, with a value |
@@ -195,7 +196,7 @@ pub(crate) enum Edit {
     OpenEditor,
 }
 
-/// What the cue `told` edits, in order.
+/// What the trigger `told` edits, in order.
 pub(crate) fn edits(told: u8) -> &'static [Edit] {
     use Edit::{Begin, End, FinishGroup, OpenEditor, StartGroup, Value};
     match told {

@@ -31,7 +31,7 @@ fn normalized(pair: &Pair, id: u32) -> f64 {
 }
 
 #[test]
-fn the_list_holds_the_spec_ids_titles_step_counts_flags_defaults_and_units() {
+fn the_list_is_the_spec() {
     let pair = Pair::new();
     // SAFETY: the controller is live.
     assert_eq!(unsafe { pair.controller.getParameterCount() }, 6);
@@ -105,7 +105,7 @@ fn the_group_path_is_a_tree_of_units_with_tone_in_the_leaf() {
 }
 
 #[test]
-fn plain_and_normalized_follow_the_spec_and_tone_is_a_decreasing_log_map() {
+fn plain_and_normalized_follow_the_spec() {
     let pair = Pair::new();
     // SAFETY: the controller is live.
     unsafe {
@@ -122,7 +122,7 @@ fn plain_and_normalized_follow_the_spec_and_tone_is_a_decreasing_log_map() {
 }
 
 #[test]
-fn text_round_trips_a_value_and_refuses_what_is_not_a_number() {
+fn text_round_trips_a_value() {
     let pair = Pair::new();
     let mut string: String128 = [0; 128];
     // SAFETY: the controller is live; the string is writable and NUL-terminated UTF-16.
@@ -154,7 +154,7 @@ fn text_round_trips_a_value_and_refuses_what_is_not_a_number() {
 }
 
 #[test]
-fn a_controller_write_snaps_a_step_clamps_a_range_and_skips_a_read_only_value() {
+fn a_controller_write_snaps_clamps_and_skips_read_only() {
     let pair = Pair::new();
     // SAFETY: the controller is live.
     unsafe {
@@ -202,7 +202,7 @@ fn a_block_without_data_is_refused() {
 }
 
 #[test]
-fn the_script_gives_mode_a_negative_step_count_and_no_other_parameter() {
+fn the_script_gives_mode_a_negative_step_count() {
     let pair = Pair::new();
     assert_eq!(info(&pair, MODE as i32).stepCount, 3);
     // Bit 7, restored the way a host restores a controller from the component's state.
@@ -215,7 +215,7 @@ fn the_script_gives_mode_a_negative_step_count_and_no_other_parameter() {
 }
 
 #[test]
-fn the_script_makes_the_plain_conversions_of_stepped_parameters_the_identity() {
+fn the_script_makes_stepped_conversions_the_identity() {
     let pair = Pair::new();
     let plain = |id: u32, n: f64| {
         // SAFETY: the controller is live.

@@ -1,4 +1,4 @@
-//! `clap.gui`: an editor that makes no window, records each call and asks its host what a cue names.
+//! `clap.gui`: an editor that makes no window, records each call and asks its host what a trigger names.
 
 use std::ffi::{c_char, c_void};
 
@@ -12,7 +12,7 @@ use clap_sys::plugin::clap_plugin;
 use super::is_id;
 use super::plugin::Instance;
 use crate::core::editor::{self, system};
-use crate::core::{Core, cue};
+use crate::core::{Core, trigger};
 use crate::transcript::Kind;
 
 static TABLE: clap_plugin_gui = clap_plugin_gui {
@@ -37,7 +37,7 @@ pub(super) fn table() -> *const c_void {
     (&raw const TABLE).cast()
 }
 
-/// The window system CLAP names `api`, 0 for one the witness does not know.
+/// The window system CLAP names `api`, 0 for one the test plugin does not know.
 ///
 /// # Safety
 ///
@@ -69,7 +69,7 @@ unsafe extern "C" fn is_api_supported(
 ) -> bool {
     // SAFETY: the host passes its own plugin and a NUL-terminated name.
     let (core, code) = unsafe { (core(plugin), system_of(api)) };
-    !is_floating && code == system::NATIVE && core.cue() != cue::EDITOR_OTHER_SYSTEM
+    !is_floating && code == system::NATIVE && core.trigger() != trigger::EDITOR_OTHER_SYSTEM
 }
 
 unsafe extern "C" fn create(
@@ -95,7 +95,7 @@ unsafe extern "C" fn set_scale(plugin: *const clap_plugin, scale: f64) -> bool {
     // SAFETY: the host passes its own plugin.
     let core = unsafe { core(plugin) };
     core.note(Kind::EditorScale, 0, scale);
-    core.cue() != cue::EDITOR_REFUSE_SCALE
+    core.trigger() != trigger::EDITOR_REFUSE_SCALE
 }
 
 unsafe extern "C" fn get_size(
@@ -110,7 +110,7 @@ unsafe extern "C" fn get_size(
     };
     core.note(Kind::EditorSize, 0, 0.0);
     (*width, *height) = core.editor_size();
-    if core.cue() == cue::EDITOR_OVERFLOW {
+    if core.trigger() == trigger::EDITOR_OVERFLOW {
         *width = 1 << 31;
     }
     true
@@ -172,7 +172,7 @@ unsafe extern "C" fn set_parent(plugin: *const clap_plugin, window: *const clap_
         (code, handle)
     };
     core.note(Kind::EditorParent, code, handle as f64);
-    if core.cue() == cue::EDITOR_REFUSE_PARENT {
+    if core.trigger() == trigger::EDITOR_REFUSE_PARENT {
         return false;
     }
     core.take_window(handle);
@@ -190,14 +190,15 @@ unsafe extern "C" fn show(plugin: *const clap_plugin) -> bool {
     // SAFETY: the host passes its own plugin.
     let core = unsafe { core(plugin) };
     core.note(Kind::EditorShow, 0, 0.0);
-    core.cue() != cue::EDITOR_REFUSE_SHOW
+    core.trigger() != trigger::EDITOR_REFUSE_SHOW
 }
 
 unsafe extern "C" fn hide(_plugin: *const clap_plugin) -> bool {
     true
 }
 
-/// Asks the host what the cue `told` names of the editor, recording the answer. A host without `clap.gui` is not asked.
+/// Asks the host what the trigger `told` names of the editor, recording the answer. A host without `clap.gui` is not
+/// asked.
 ///
 /// # Safety
 ///
@@ -222,14 +223,14 @@ pub(super) unsafe fn ask(core: &Core, host: *const clap_host, told: u8) {
         call.is_some_and(|call| unsafe { call(host) })
     };
     let (id, answer) = match told {
-        cue::EDITOR_RESIZE => (
+        trigger::EDITOR_RESIZE => (
             0,
             table
                 .request_resize
                 // SAFETY: the host's own function with its own pointer.
                 .is_some_and(|call| unsafe { call(host, width, height) }),
         ),
-        cue::EDITOR_RESIZE_THREAD => {
+        trigger::EDITOR_RESIZE_THREAD => {
             let call = table.request_resize;
             let asked = std::thread::spawn(move || {
                 // SAFETY: the host outlives this thread, joined below, and the call is `[thread-safe]`.
@@ -237,17 +238,17 @@ pub(super) unsafe fn ask(core: &Core, host: *const clap_host, told: u8) {
             });
             (0, asked.join().unwrap_or(false))
         }
-        cue::OPEN_EDITOR => (1, request(table.request_show, host)),
-        cue::EDITOR_SHOW_THREAD => {
+        trigger::OPEN_EDITOR => (1, request(table.request_show, host)),
+        trigger::EDITOR_SHOW_THREAD => {
             let call = table.request_show;
             let asked = std::thread::spawn(move || request(call, address as *const clap_host));
             (1, asked.join().unwrap_or(false))
         }
-        cue::EDITOR_HIDE => (2, request(table.request_hide, host)),
-        cue::EDITOR_CLOSED | cue::EDITOR_LOST => {
+        trigger::EDITOR_HIDE => (2, request(table.request_hide, host)),
+        trigger::EDITOR_CLOSED | trigger::EDITOR_LOST => {
             if let Some(closed) = table.closed {
                 // SAFETY: as above.
-                unsafe { closed(host, told == cue::EDITOR_CLOSED) };
+                unsafe { closed(host, told == trigger::EDITOR_CLOSED) };
             }
             return;
         }

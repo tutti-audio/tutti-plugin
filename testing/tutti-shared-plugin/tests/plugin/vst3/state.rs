@@ -24,7 +24,7 @@ fn latency_and_tail(pair: &Pair) -> (u32, u32) {
 }
 
 #[test]
-fn a_saved_state_restores_in_a_second_component_with_the_same_script_and_values() {
+fn a_saved_state_restores_in_a_second_component() {
     let first = Pair::new();
     // Script word: mode 1 (Delay), tail 1 (infinite): 1 | 1 << 4.
     assert_eq!(
@@ -44,7 +44,7 @@ fn a_saved_state_restores_in_a_second_component_with_the_same_script_and_values(
 }
 
 #[test]
-fn the_script_word_sets_the_latency_and_the_tail_the_processor_reports() {
+fn the_script_sets_latency_and_tail() {
     let pair = Pair::new();
     assert_eq!(latency_and_tail(&pair), (0, 8191));
     // mode Delay, tail infinite: VST 3's marker is `kInfiniteTail`, not CLAP's.
@@ -68,7 +68,7 @@ fn a_script_that_refuses_activation_makes_set_active_fail() {
 }
 
 #[test]
-fn a_script_that_refuses_deactivation_makes_set_active_false_fail_and_is_recorded_all_the_same() {
+fn the_script_refuses_deactivation() {
     let pair = Pair::new();
     // SAFETY: the component is live.
     unsafe {
@@ -81,7 +81,7 @@ fn a_script_that_refuses_deactivation_makes_set_active_false_fail_and_is_recorde
 }
 
 #[test]
-fn a_script_that_does_not_take_64_bit_samples_answers_so_to_can_process_sample_size() {
+fn the_script_refuses_64_bit_samples() {
     let pair = Pair::new();
     let can = |size: i32| {
         // SAFETY: the processor is live.
@@ -94,7 +94,7 @@ fn a_script_that_does_not_take_64_bit_samples_answers_so_to_can_process_sample_s
 }
 
 #[test]
-fn an_unknown_script_word_or_a_malformed_blob_is_refused_and_changes_nothing() {
+fn a_malformed_state_changes_nothing() {
     let pair = Pair::new();
     assert_eq!(pair.set_component_state(&blob(0x01, [0.25; 6])), kResultOk);
     // Mode 7 and tail 3 are each unknown.
@@ -128,7 +128,7 @@ fn an_unknown_script_word_or_a_malformed_blob_is_refused_and_changes_nothing() {
 }
 
 #[test]
-fn the_controller_takes_the_component_state_and_its_own_state() {
+fn the_controller_takes_both_states() {
     let pair = Pair::new();
     let from_component = blob(0x01, [0.25, 2.0 / 3.0, 0.0, 0.5, 0.0, 0.75]);
     assert_eq!(
@@ -159,7 +159,7 @@ fn the_controller_takes_the_component_state_and_its_own_state() {
 }
 
 #[test]
-fn a_read_through_a_stream_that_gives_a_few_bytes_at_a_time_gets_the_whole_state() {
+fn a_state_is_read_through_short_reads() {
     // `MemStream` hands out 7 bytes a read; the state is longer than that.
     let bytes = blob(0x02, [0.1; 6]);
     assert!(bytes.len() > 7 * 4);

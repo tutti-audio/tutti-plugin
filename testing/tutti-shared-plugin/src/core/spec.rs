@@ -11,7 +11,7 @@
 //! | 4 | Script | | `0..=255` stepped (`0`) | hidden, automatable |
 //! | 5 | Tone | `Voices/Filter` | CLAP `20..=20000` (`632.455`): `plain = 20000 * 1000^(-n)` | automatable |
 //!
-//! `Script`'s value also names what the plugin tells its host (`core::cue`).
+//! `Script`'s value also names what the plugin tells its host (`core::trigger`).
 //!
 //! `Tone` is the one parameter whose plain domain is not linear in `n` (a decreasing log map); VST 3 answers it
 //! from its plain-conversion calls and CLAP declares the plain range. Ports: main stereo input and output, an

@@ -39,9 +39,9 @@ use clap_sys::process::{
 };
 
 use super::{gui, is_id, notices, params, ports, run_loop, state};
-use crate::core::cue::{self, Edit};
 use crate::core::script::Mode;
 use crate::core::spec::{GAIN, LAST_MESSAGE, PARAMS, TONE};
+use crate::core::trigger::{self, Edit};
 use crate::core::{Core, NoteIn};
 use crate::transcript::{Kind, field, note_address};
 
@@ -154,9 +154,9 @@ unsafe extern "C" fn activate(plugin: *const clap_plugin, rate: f64, min: u32, m
     let core = &unsafe { Instance::of(plugin) }.core;
     core.note(Kind::MinBlock, min, 0.0);
     core.note(Kind::Activate, max, rate);
-    if core.cue() == cue::AT_ACTIVATION {
+    if core.trigger() == trigger::AT_ACTIVATION {
         // SAFETY: the host passed at creation is live, and this is its main thread.
-        unsafe { notices::tell(Instance::of(plugin).host, cue::AT_ACTIVATION) };
+        unsafe { notices::tell(Instance::of(plugin).host, trigger::AT_ACTIVATION) };
     }
     !core.script().refuse_activate
 }
@@ -196,9 +196,9 @@ unsafe extern "C" fn on_main_thread(plugin: *const clap_plugin) {
     instance.core.note(Kind::MainThread, 0, 0.0);
     // SAFETY: the host passed at creation is live, and this is its main thread.
     unsafe {
-        match instance.core.cue() {
-            cue::CALLBACK => notices::tell(instance.host, cue::DIRTY),
-            cue::CALLBACK_AGAIN => notices::tell(instance.host, cue::CALLBACK),
+        match instance.core.trigger() {
+            trigger::CALLBACK => notices::tell(instance.host, trigger::DIRTY),
+            trigger::CALLBACK_AGAIN => notices::tell(instance.host, trigger::CALLBACK),
             _ => {}
         }
     }
@@ -369,7 +369,11 @@ unsafe extern "C" fn process(
     unsafe { apply_events(core, process.in_events) };
     let arrived = core.arrived();
     if let Some(
-        told @ (cue::RESTART | cue::TAIL | cue::PROCESS | cue::CALLBACK | cue::CALLBACK_AGAIN),
+        told @ (trigger::RESTART
+        | trigger::TAIL
+        | trigger::PROCESS
+        | trigger::CALLBACK
+        | trigger::CALLBACK_AGAIN),
     ) = arrived
     {
         // SAFETY: the host passed at creation is live, and these calls are `[thread-safe]` or `[audio-thread]`.
@@ -499,7 +503,7 @@ pub(super) unsafe fn emit_edits(events: *const clap_output_events, told: u8) {
         // SAFETY: the event is valid for the call, which copies it.
         unsafe { try_push(events, &event.header) };
     };
-    for &edit in cue::edits(told) {
+    for &edit in trigger::edits(told) {
         match edit {
             Edit::Begin(id) => gesture(CLAP_EVENT_PARAM_GESTURE_BEGIN, id),
             Edit::End(id) => gesture(CLAP_EVENT_PARAM_GESTURE_END, id),
@@ -723,7 +727,7 @@ static RENDER: clap_plugin_render = clap_plugin_render {
 
 unsafe extern "C" fn hard_realtime(plugin: *const clap_plugin) -> bool {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    unsafe { Instance::of(plugin) }.core.cue() == cue::HARD_REALTIME
+    unsafe { Instance::of(plugin) }.core.trigger() == trigger::HARD_REALTIME
 }
 
 unsafe extern "C" fn render_set(plugin: *const clap_plugin, mode: clap_plugin_render_mode) -> bool {
@@ -757,7 +761,7 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
                 ports::configurable()
             };
         }
-        if is_id(id, CLAP_EXT_GUI) && Instance::of(plugin).core.cue() != cue::NO_EDITOR {
+        if is_id(id, CLAP_EXT_GUI) && Instance::of(plugin).core.trigger() != trigger::NO_EDITOR {
             return gui::table();
         }
         if is_id(id, CLAP_EXT_TIMER_SUPPORT) {
@@ -775,7 +779,8 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
         if is_id(id, CLAP_EXT_RENDER) {
             return (&raw const RENDER).cast();
         }
-        if is_id(id, CLAP_EXT_PARAMS) && Instance::of(plugin).core.cue() != cue::NO_PARAMS_EXTENSION
+        if is_id(id, CLAP_EXT_PARAMS)
+            && Instance::of(plugin).core.trigger() != trigger::NO_PARAMS_EXTENSION
         {
             params::table()
         } else if is_id(id, CLAP_EXT_AUDIO_PORTS) {
@@ -785,7 +790,7 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
         } else if is_id(id, CLAP_EXT_NOTE_PORTS) {
             ports::note_ports()
         } else if is_id(id, CLAP_EXT_STATE)
-            && Instance::of(plugin).core.cue() != cue::NO_STATE_EXTENSION
+            && Instance::of(plugin).core.trigger() != trigger::NO_STATE_EXTENSION
         {
             state::table()
         } else if is_id(id, CLAP_EXT_LATENCY) {

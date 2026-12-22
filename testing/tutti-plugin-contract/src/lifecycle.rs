@@ -7,8 +7,8 @@ use tutti_shared_plugin::transcript::{Kind, Saved};
 use tutti_units::{Latency, SampleRate, Samples, Tail};
 
 use crate::cases::{
-    Case, Ctx, chain, close, configure, configure_controller, controller_transcripts, cue_plugin,
-    deactivate, load, transcripts,
+    Case, Ctx, chain, close, configure, configure_controller, controller_transcripts, deactivate,
+    load, transcripts, trigger_plugin,
 };
 use crate::{Format, spec};
 
@@ -97,8 +97,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         // CLAP's layout extension is optional; VST 3's call is not.
         Format::Clap => vec![
             (
-                "a_plugin_that_cannot_change_its_layout_is_unsupported",
-                a_plugin_that_cannot_change_its_layout_is_unsupported,
+                "a_fixed_layout_is_unsupported",
+                a_fixed_layout_is_unsupported,
             ),
             // Only CLAP has a render mode a plugin may refuse, and says per port which takes 64-bit audio.
             (
@@ -158,10 +158,10 @@ fn setup(ctx: &Ctx<'_>) -> Setup {
 fn activate(plugin: Plugin, setup: Setup) -> (Controller, Processor<f32>) {
     plugin
         .activate::<f32>(setup)
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
 }
 
-/// The activation of the witness with the setup the cases use.
+/// The activation of the test plugin with the setup the cases use.
 fn activated(ctx: &Ctx<'_>) -> (Controller, Processor<f32>) {
     activate(load(ctx), setup(ctx))
 }
@@ -169,7 +169,7 @@ fn activated(ctx: &Ctx<'_>) -> (Controller, Processor<f32>) {
 fn end<F: Float>(controller: Controller, processor: Processor<F>) {
     let closed = controller
         .close(processor)
-        .unwrap_or_else(|e| panic!("the witness does not close: {e:?}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not close: {e:?}"));
     assert!(closed.refused().is_none(), "{:?}", closed.refused());
 }
 
@@ -199,7 +199,7 @@ fn port_records(saved: &Saved) -> Vec<(u32, f64)> {
         .collect()
 }
 
-/// The activation says the ports the plugin declares and the layout it was given, which are the witness's.
+/// The activation says the ports the plugin declares and the layout it was given, which are the test plugin's.
 fn activation_reads_the_ports_back(ctx: &Ctx<'_>) {
     let (controller, processor) = activated(ctx);
     let activation = controller.activation();
@@ -291,7 +291,7 @@ fn latency() -> Latency {
     Latency::new(Samples::new(spec::LATENCY as usize)).expect("a latency")
 }
 
-/// What an activation reports of a witness scripted with `word` before it was activated.
+/// What an activation reports of a test plugin scripted with `word` before it was activated.
 fn reported(ctx: &Ctx<'_>, word: u32) -> (Latency, Tail) {
     let mut plugin = load(ctx);
     configure(&mut plugin, word);
@@ -358,7 +358,7 @@ fn a_refused_offline_mode_hands_the_plugin_back(ctx: &Ctx<'_>) {
 /// plugin handed back, to be activated in real time.
 fn a_hard_realtime_plugin_is_not_activated_offline(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
-    cue_plugin(&mut plugin, 0, crate::spec::cue::HARD_REALTIME);
+    trigger_plugin(&mut plugin, 0, crate::spec::trigger::HARD_REALTIME);
     let mut offline = setup(ctx);
     offline.mode = ProcessMode::Offline;
     let failed = plugin
@@ -397,10 +397,10 @@ fn f64_is_asked_of_active_ports_only(ctx: &Ctx<'_>) {
         vec![Some(ChannelMap::STEREO)],
     )
     .expect("one entry per audio port");
-    let mut wanted = setup(ctx);
-    wanted.layout = aux_off;
+    let mut setup = setup(ctx);
+    setup.layout = aux_off;
     let (controller, processor) = plugin
-        .activate::<f64>(wanted)
+        .activate::<f64>(setup)
         .unwrap_or_else(|e| panic!("the aux input is off: {e:?}"));
     end(controller, processor);
 }
@@ -533,14 +533,14 @@ fn a_processor_of_another_plugin_is_handed_back(ctx: &Ctx<'_>) {
 /// A plugin that ends is deactivated and then terminated, as another plugin of the same library sees: processing never
 /// started, so nothing stops it.
 fn close_ends_deactivated_then_terminated(ctx: &Ctx<'_>) {
-    let mut witness = load(ctx);
+    let mut test_plugin = load(ctx);
     let (mut controller, processor) = activated(ctx);
     let serials: Vec<u32> = controller_transcripts(&mut controller)
         .iter()
         .map(|saved| saved.serial)
         .collect();
     end(controller, processor);
-    let saved = transcripts(&mut witness).swap_remove(0);
+    let saved = transcripts(&mut test_plugin).swap_remove(0);
     for (serial, ended) in serials.iter().zip(spec::closing_records(ctx.format)) {
         assert_eq!(saved.farewell(*serial), Some(&ended[..]), "object {serial}");
     }
@@ -550,7 +550,7 @@ fn close_ends_deactivated_then_terminated(ctx: &Ctx<'_>) {
         .map(|serial| saved.farewells.iter().position(|f| f.serial == *serial))
         .collect();
     assert!(order.is_sorted(), "{:?}", saved.farewells);
-    close(witness);
+    close(test_plugin);
 }
 
 /// A plugin that refuses `setActive(false)` is deactivated all the same and handed back, with the refusal beside it.
@@ -715,7 +715,7 @@ fn a_layout_no_port_carries_is_an_error(ctx: &Ctx<'_>) {
 }
 
 /// Without the extension a CLAP plugin's channels cannot be changed; what it declares still activates.
-fn a_plugin_that_cannot_change_its_layout_is_unsupported(ctx: &Ctx<'_>) {
+fn a_fixed_layout_is_unsupported(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::FIXED_LAYOUT);
     let (plugin, error) = refused(plugin.activate::<f32>(mono_setup(ctx)));

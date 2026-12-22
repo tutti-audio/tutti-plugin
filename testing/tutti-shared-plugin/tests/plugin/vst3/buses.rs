@@ -34,7 +34,7 @@ fn info(pair: &Pair, media: i32, dir: i32, index: i32) -> Option<(String, i32, u
 }
 
 #[test]
-fn the_buses_are_main_stereo_in_and_out_an_aux_mono_in_and_a_16_channel_event_bus_each_way() {
+fn the_buses_are_the_declared_ones() {
     let pair = Pair::new();
     // SAFETY: the component is live.
     unsafe {
@@ -71,7 +71,7 @@ fn the_buses_are_main_stereo_in_and_out_an_aux_mono_in_and_a_16_channel_event_bu
 }
 
 #[test]
-fn the_speaker_arrangements_are_the_spec_and_nothing_else_is_accepted() {
+fn only_the_spec_arrangements_are_accepted() {
     let pair = Pair::new();
     let mut arr: SpeakerArrangement = 0;
     // SAFETY: the processor is live and every pointer names live slots.
@@ -111,7 +111,7 @@ fn the_speaker_arrangements_are_the_spec_and_nothing_else_is_accepted() {
 }
 
 #[test]
-fn a_main_bus_takes_mono_and_reports_it_and_the_whole_list_is_recorded() {
+fn a_main_bus_takes_mono() {
     let pair = Pair::new();
     let mut arr: SpeakerArrangement = 0;
     let (mut ins, mut outs) = ([kMono, kMono], [kMono]);
@@ -140,7 +140,7 @@ fn a_main_bus_takes_mono_and_reports_it_and_the_whole_list_is_recorded() {
 }
 
 #[test]
-fn the_script_empties_the_aux_bus_alone_and_the_request_records_what_was_sent() {
+fn the_script_empties_the_aux_bus_alone() {
     let pair = Pair::new();
     // Bit 17.
     assert_eq!(
@@ -200,7 +200,7 @@ fn a_script_refuses_or_ignores_a_layout() {
 }
 
 #[test]
-fn switching_a_bus_records_an_audio_port_and_refuses_a_missing_bus() {
+fn switching_an_audio_bus_is_recorded() {
     let pair = Pair::new();
     // SAFETY: the component is live.
     unsafe {
@@ -223,7 +223,7 @@ fn switching_a_bus_records_an_audio_port_and_refuses_a_missing_bus() {
 }
 
 #[test]
-fn switching_an_event_bus_records_an_event_bus_and_refuses_a_missing_one() {
+fn switching_an_event_bus_is_recorded() {
     let pair = Pair::new();
     // SAFETY: the component is live.
     unsafe {
@@ -246,7 +246,7 @@ fn switching_an_event_bus_records_an_event_bus_and_refuses_a_missing_one() {
 }
 
 #[test]
-fn the_script_makes_the_aux_input_odd_or_unreadable_and_no_other_bus() {
+fn the_script_changes_the_aux_input_alone() {
     let pair = Pair::new();
     // Bit 8: three channels, and the speakers Lcs, Rcs and Bfl (bits 26, 27 and 28).
     let odd = blob(0x100, [0.5; 6]);

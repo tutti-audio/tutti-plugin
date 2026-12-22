@@ -22,7 +22,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_format_that_is_off_is_unsupported_and_names_the_call_and_the_feature() {
+    fn a_format_that_is_off_is_unsupported() {
         for (format, feature) in [(Format::Clap, "clap"), (Format::Vst3, "vst3")] {
             let error = unsupported("load", format);
             assert_eq!(error.kind(), ErrorKind::Unsupported);

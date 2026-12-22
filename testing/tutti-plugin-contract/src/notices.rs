@@ -1,5 +1,5 @@
 //! The cases of the notices and the counts: `Controller::{take_notices, counts}` and the host's wake, over what the
-//! witness's `Script` parameter makes it tell.
+//! test plugin's `Script` parameter makes it tell.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,11 +11,11 @@ use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Latency, Losses, Normalized, Samples, Tail};
 
 use crate::cases::{
-    Case, Ctx, controller_transcripts, cue_controller, cue_plugin, deactivate, transcripts,
+    Case, Ctx, controller_transcripts, deactivate, transcripts, trigger_controller, trigger_plugin,
     try_load,
 };
 use crate::process::{Audio, block, end, layout, main_signal, records, setup};
-use crate::spec::{cue, id, script};
+use crate::spec::{id, script, trigger};
 use crate::{Format, spec};
 
 const FRAMES: usize = 64;
@@ -29,10 +29,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("two_raises_are_one_notice", twice),
         ("a_latency_change_waits_for_a_restart", a_restart),
         ("a_tail_change_is_told", a_tail_change),
-        (
-            "notices_before_activation_are_satisfied_by_it_or_kept",
-            before_activation,
-        ),
+        ("activation_satisfies_earlier_notices", before_activation),
         ("notices_during_activation_are_not_lost", during_activation),
         ("an_inactive_plugins_notices_are_taken", inactive),
         ("deactivation_returns_the_notices_not_taken", not_taken),
@@ -47,7 +44,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
-        // Only CLAP has a main-thread callback, and only from its processor can the witness tell its host anything.
+        // Only CLAP has a main-thread callback, and only from its processor can the test plugin tell its host anything.
         Format::Clap => vec![
             ("a_callback_runs_in_the_take", a_callback),
             (
@@ -59,16 +56,16 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 a_callback_inactive,
             ),
             (
-                "a_callback_asked_for_and_not_run_outlives_the_activation",
+                "a_callback_outlives_the_activation",
                 a_callback_after_deactivation,
             ),
             (
-                "a_callback_asked_before_activation_runs_at_the_first_take",
+                "a_callback_from_before_activation_runs",
                 a_callback_before_activation,
             ),
             ("notices_raised_in_a_block_are_taken", raised_in_a_block),
             (
-                "ports_said_changed_by_a_layout_request_are_satisfied",
+                "a_layout_request_satisfies_its_port_notice",
                 a_layout_request,
             ),
         ],
@@ -83,7 +80,7 @@ fn start(ctx: &Ctx<'_>) -> (Controller, Processor<f32>) {
 fn activate<F: Float>(ctx: &Ctx<'_>, plugin: Plugin) -> (Controller, Processor<F>) {
     plugin
         .activate::<F>(setup(layout(ctx, false)))
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
 }
 
 fn run(processor: &mut Processor<f32>) {
@@ -92,12 +89,12 @@ fn run(processor: &mut Processor<f32>) {
     block(processor, FRAMES, None, &inputs, &mut outputs).expect("a block");
 }
 
-/// The witness tells what `cue` names, on the main thread.
-fn tell(controller: &mut Controller, cue: u8) {
-    cue_controller(controller, 0, cue, None);
+/// The test plugin tells what `trigger` names, on the main thread.
+fn tell(controller: &mut Controller, trigger: u8) {
+    trigger_controller(controller, 0, trigger, None);
 }
 
-/// How often the witness's `on_main_thread` has run.
+/// How often the test plugin's `on_main_thread` has run.
 fn main_thread_calls(controller: &mut Controller) -> usize {
     records(&controller_transcripts(controller)[0], Kind::MainThread).len()
 }
@@ -114,7 +111,7 @@ fn finite(frames: usize) -> Tail {
     Tail::Finite(Samples::new(frames))
 }
 
-/// What each cue is told as: the header's calls of the two formats, one notice each.
+/// What each trigger is told as: the header's calls of the two formats, one notice each.
 fn expected(format: Format, told: u8) -> Vec<Notice> {
     let clap = match format {
         Format::Clap => true,
@@ -122,18 +119,18 @@ fn expected(format: Format, told: u8) -> Vec<Notice> {
     };
     let only = |here: bool, notice: Notice| if here { vec![notice] } else { vec![] };
     match told {
-        cue::RESTART => vec![restart(RestartReasons::empty())],
-        cue::LATENCY => vec![restart(RestartReasons::LATENCY)],
-        cue::AUDIO_PORTS | cue::NOTE_PORTS => vec![restart(RestartReasons::PORTS)],
-        cue::RELOAD => only(!clap, restart(RestartReasons::RELOAD)),
-        cue::AUDIO_NAMES | cue::NOTE_NAMES => vec![Notice::PortsRenamed],
-        cue::VALUES => vec![params(true, false)],
-        cue::TEXT | cue::INFO | cue::ALL_PARAMS => vec![params(false, true)],
-        cue::TAIL => only(clap, Notice::TailChanged(finite(spec::DEFAULT_TAIL))),
-        cue::DIRTY => vec![Notice::StateDirty],
-        cue::PROCESS => only(clap, Notice::ProcessRequested),
-        cue::CALLBACK => only(clap, Notice::StateDirty),
-        other => panic!("no expectation of the cue {other}"),
+        trigger::RESTART => vec![restart(RestartReasons::empty())],
+        trigger::LATENCY => vec![restart(RestartReasons::LATENCY)],
+        trigger::AUDIO_PORTS | trigger::NOTE_PORTS => vec![restart(RestartReasons::PORTS)],
+        trigger::RELOAD => only(!clap, restart(RestartReasons::RELOAD)),
+        trigger::AUDIO_NAMES | trigger::NOTE_NAMES => vec![Notice::PortsRenamed],
+        trigger::VALUES => vec![params(true, false)],
+        trigger::TEXT | trigger::INFO | trigger::ALL_PARAMS => vec![params(false, true)],
+        trigger::TAIL => only(clap, Notice::TailChanged(finite(spec::DEFAULT_TAIL))),
+        trigger::DIRTY => vec![Notice::StateDirty],
+        trigger::PROCESS => only(clap, Notice::ProcessRequested),
+        trigger::CALLBACK => only(clap, Notice::StateDirty),
+        other => panic!("no expectation of the trigger {other}"),
     }
 }
 
@@ -151,14 +148,14 @@ fn nothing_to_take(ctx: &Ctx<'_>) {
 /// Every restart, rescan, state and process call, one at a time; a second take is empty.
 fn each_call(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
-    for told in cue::RESTART..=cue::CALLBACK {
+    for told in trigger::RESTART..=trigger::CALLBACK {
         tell(&mut controller, told);
         assert_eq!(
             controller.take_notices(),
             expected(ctx.format, told),
-            "cue {told}"
+            "trigger {told}"
         );
-        assert_eq!(controller.take_notices(), [], "after cue {told}");
+        assert_eq!(controller.take_notices(), [], "after trigger {told}");
     }
     assert_eq!(controller.counts(), ControllerCounts::default());
     end(controller, processor);
@@ -167,10 +164,10 @@ fn each_call(ctx: &Ctx<'_>) {
 /// Everything at once, raised last first: one of each, in the order the layer documents.
 fn in_order(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
-    cue_controller(
+    trigger_controller(
         &mut controller,
         script::PAST_CAP_TAIL,
-        cue::EVERYTHING,
+        trigger::EVERYTHING,
         None,
     );
     let tail = Notice::TailChanged(finite(spec::PAST_CAP_TAIL));
@@ -198,8 +195,8 @@ fn in_order(ctx: &Ctx<'_>) {
 
 fn twice(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
-    tell(&mut controller, cue::TWICE);
-    tell(&mut controller, cue::TWICE);
+    tell(&mut controller, trigger::TWICE);
+    tell(&mut controller, trigger::TWICE);
     assert_eq!(
         controller.take_notices(),
         [params(true, false), Notice::StateDirty]
@@ -210,7 +207,7 @@ fn twice(ctx: &Ctx<'_>) {
 /// The activation keeps the latency it read; the next one reads the new one, and nothing is told again.
 fn a_restart(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
-    cue_controller(&mut controller, script::DELAY, cue::LATENCY, None);
+    trigger_controller(&mut controller, script::DELAY, trigger::LATENCY, None);
     assert_eq!(
         controller.take_notices(),
         [restart(RestartReasons::LATENCY)]
@@ -229,10 +226,10 @@ fn a_restart(ctx: &Ctx<'_>) {
 fn a_tail_change(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
     let told = match ctx.format {
-        Format::Clap => cue::TAIL,
+        Format::Clap => trigger::TAIL,
         Format::Vst3 => 0,
     };
-    cue_controller(&mut controller, script::PAST_CAP_TAIL, told, None);
+    trigger_controller(&mut controller, script::PAST_CAP_TAIL, told, None);
     assert_eq!(
         controller.take_notices(),
         [Notice::TailChanged(finite(spec::PAST_CAP_TAIL))]
@@ -243,7 +240,7 @@ fn a_tail_change(ctx: &Ctx<'_>) {
         "the activation keeps what it read"
     );
     assert_eq!(controller.take_notices(), []);
-    cue_controller(&mut controller, 0, told, None);
+    trigger_controller(&mut controller, 0, told, None);
     assert_eq!(
         controller.take_notices(),
         [Notice::TailChanged(finite(spec::DEFAULT_TAIL))]
@@ -254,7 +251,7 @@ fn a_tail_change(ctx: &Ctx<'_>) {
 /// An inactive plugin tells everything: the first take holds what no activation reads.
 fn before_activation(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load(ctx);
-    cue_plugin(&mut plugin, 0, cue::EVERYTHING);
+    trigger_plugin(&mut plugin, 0, trigger::EVERYTHING);
     let (mut controller, processor) = activate::<f32>(ctx, plugin);
     let expected = match ctx.format {
         Format::Clap => vec![Notice::StateDirty, Notice::ProcessRequested],
@@ -269,7 +266,7 @@ fn before_activation(ctx: &Ctx<'_>) {
 /// restart, a values change and a changed state are.
 fn during_activation(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load(ctx);
-    cue_plugin(&mut plugin, 0, cue::AT_ACTIVATION);
+    trigger_plugin(&mut plugin, 0, trigger::AT_ACTIVATION);
     let (mut controller, processor) = activate::<f32>(ctx, plugin);
     assert_eq!(
         controller.take_notices(),
@@ -289,16 +286,13 @@ fn waiting_values(ctx: &Ctx<'_>) {
     let gain = ParamId::new(id::GAIN);
     let n = |v| Normalized::new(v).expect("a normalized value");
     controller.set(gain, n(0.875)).expect("a value");
-    cue_controller(&mut controller, 0, cue::VALUES, Some(0.25));
+    trigger_controller(&mut controller, 0, trigger::VALUES, Some(0.25));
     assert_eq!(controller.take_notices(), [params(true, false)]);
-    let kept = match ctx.format {
+    let value = match ctx.format {
         Format::Clap => 0.875,
         Format::Vst3 => 0.25,
     };
-    assert_eq!(
-        controller.unapplied().collect::<Vec<_>>(),
-        [(gain, n(kept))]
-    );
+    assert_eq!(controller.pending().collect::<Vec<_>>(), [(gain, n(value))]);
     run(&mut processor);
     let given = records(&controller_transcripts(&mut controller)[0], Kind::ParamIn);
     let last = given
@@ -306,8 +300,8 @@ fn waiting_values(ctx: &Ctx<'_>) {
         .rev()
         .find(|(param, _)| *param == id::GAIN)
         .expect("the gain was given");
-    assert_eq!(last.1, spec::sent(ctx.format, id::GAIN, kept));
-    assert_eq!(controller.unapplied().count(), 0);
+    assert_eq!(last.1, spec::sent(ctx.format, id::GAIN, value));
+    assert_eq!(controller.pending().count(), 0);
     end(controller, processor);
 }
 
@@ -324,20 +318,20 @@ fn the_wake(ctx: &Ctx<'_>) {
             counter.fetch_add(1, Ordering::SeqCst);
         })),
     )
-    .expect("the witness loads");
+    .expect("the test plugin loads");
     let (mut controller, mut processor) = activate::<f32>(ctx, plugin);
     let _ = controller.take_notices();
     let seen = || wakes.load(Ordering::SeqCst);
     let raise = |controller: &mut Controller, processor: &mut Processor<f32>| match ctx.format {
         Format::Clap => {
-            let value = Normalized::new(f64::from(cue::PROCESS) / 255.0).expect("normalized");
+            let value = Normalized::new(f64::from(trigger::PROCESS) / 255.0).expect("normalized");
             controller
                 .set(ParamId::new(id::SCRIPT), value)
                 .expect("a value");
             run(processor);
         }
         Format::Vst3 => {
-            tell(controller, cue::DIRTY);
+            tell(controller, trigger::DIRTY);
             run(processor);
         }
     };
@@ -356,7 +350,7 @@ fn the_wake(ctx: &Ctx<'_>) {
 
 fn wrong_thread(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
-    tell(&mut controller, cue::MISUSE);
+    tell(&mut controller, trigger::MISUSE);
     assert_eq!(controller.take_notices(), []);
     assert_eq!(controller.counts().wrong_thread_calls, 1);
     end(controller, processor);
@@ -364,7 +358,7 @@ fn wrong_thread(ctx: &Ctx<'_>) {
 
 fn flood(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
-    tell(&mut controller, cue::FLOOD);
+    tell(&mut controller, trigger::FLOOD);
     assert_eq!(
         controller.counts().notices_lost,
         Losses::lost(spec::FLOOD_LOST)
@@ -376,22 +370,22 @@ fn flood(ctx: &Ctx<'_>) {
 fn inactive(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load(ctx);
     let _ = plugin.take_notices();
-    for told in (cue::RESTART..=cue::CALLBACK).filter(|&told| told != cue::TAIL) {
-        cue_plugin(&mut plugin, 0, told);
+    for told in (trigger::RESTART..=trigger::CALLBACK).filter(|&told| told != trigger::TAIL) {
+        trigger_plugin(&mut plugin, 0, told);
         assert_eq!(
             plugin.take_notices(),
             expected(ctx.format, told),
-            "cue {told}"
+            "trigger {told}"
         );
-        assert_eq!(plugin.take_notices(), [], "after cue {told}");
+        assert_eq!(plugin.take_notices(), [], "after trigger {told}");
     }
-    cue_plugin(&mut plugin, 0, cue::TAIL);
+    trigger_plugin(&mut plugin, 0, trigger::TAIL);
     assert_eq!(plugin.take_notices(), []);
 }
 
 fn not_taken(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
-    for told in [cue::LATENCY, cue::TAIL, cue::DIRTY] {
+    for told in [trigger::LATENCY, trigger::TAIL, trigger::DIRTY] {
         tell(&mut controller, told);
     }
     let mut deactivated = controller
@@ -407,7 +401,7 @@ fn not_taken(ctx: &Ctx<'_>) {
 fn a_callback_inactive(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load(ctx);
     let calls = |plugin: &mut Plugin| records(&transcripts(plugin)[0], Kind::MainThread).len();
-    cue_plugin(&mut plugin, 0, cue::CALLBACK_AGAIN);
+    trigger_plugin(&mut plugin, 0, trigger::CALLBACK_AGAIN);
     assert_eq!(calls(&mut plugin), 0, "not before the take");
     for made in 1..=3 {
         assert_eq!(plugin.take_notices(), []);
@@ -417,7 +411,7 @@ fn a_callback_inactive(ctx: &Ctx<'_>) {
 
 fn a_callback_after_deactivation(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
-    tell(&mut controller, cue::CALLBACK);
+    tell(&mut controller, trigger::CALLBACK);
     let mut deactivated = controller
         .deactivate(processor)
         .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
@@ -428,7 +422,7 @@ fn a_callback_after_deactivation(ctx: &Ctx<'_>) {
 /// `request_callback` runs `on_main_thread` once, in the take, and what it tells is in that take.
 fn a_callback(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
-    tell(&mut controller, cue::CALLBACK);
+    tell(&mut controller, trigger::CALLBACK);
     assert_eq!(main_thread_calls(&mut controller), 0, "not before the take");
     assert_eq!(controller.take_notices(), [Notice::StateDirty]);
     assert_eq!(main_thread_calls(&mut controller), 1);
@@ -439,7 +433,7 @@ fn a_callback(ctx: &Ctx<'_>) {
 
 fn a_callback_again(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
-    tell(&mut controller, cue::CALLBACK_AGAIN);
+    tell(&mut controller, trigger::CALLBACK_AGAIN);
     for calls in 1..=3 {
         assert_eq!(controller.take_notices(), []);
         assert_eq!(main_thread_calls(&mut controller), calls);
@@ -449,7 +443,7 @@ fn a_callback_again(ctx: &Ctx<'_>) {
 
 fn a_callback_before_activation(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load(ctx);
-    cue_plugin(&mut plugin, 0, cue::CALLBACK);
+    trigger_plugin(&mut plugin, 0, trigger::CALLBACK);
     let (mut controller, processor) = activate::<f32>(ctx, plugin);
     assert_eq!(main_thread_calls(&mut controller), 0);
     assert_eq!(controller.take_notices(), [Notice::StateDirty]);
@@ -460,7 +454,12 @@ fn a_callback_before_activation(ctx: &Ctx<'_>) {
 /// The calls a plugin may make from `process`, made there.
 fn raised_in_a_block(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx);
-    for told in [cue::RESTART, cue::TAIL, cue::PROCESS, cue::CALLBACK] {
+    for told in [
+        trigger::RESTART,
+        trigger::TAIL,
+        trigger::PROCESS,
+        trigger::CALLBACK,
+    ] {
         let value = Normalized::new(f64::from(told) / 255.0).expect("normalized");
         controller
             .set(ParamId::new(id::SCRIPT), value)
@@ -474,7 +473,7 @@ fn raised_in_a_block(ctx: &Ctx<'_>) {
         assert_eq!(
             controller.take_notices(),
             expected(ctx.format, told),
-            "cue {told}"
+            "trigger {told}"
         );
     }
     assert_eq!(controller.counts(), ControllerCounts::default());
@@ -484,7 +483,7 @@ fn raised_in_a_block(ctx: &Ctx<'_>) {
 /// A plugin that says its ports changed when it is asked for another layout: the activation reads them after.
 fn a_layout_request(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load(ctx);
-    cue_plugin(&mut plugin, 0, cue::AT_ACTIVATION);
+    trigger_plugin(&mut plugin, 0, trigger::AT_ACTIVATION);
     let mono = tutti_plugin_types::Layout::new(
         &spec::ports(ctx.format),
         vec![Some(tutti_buffers::ChannelMap::MONO), None],
@@ -493,7 +492,7 @@ fn a_layout_request(ctx: &Ctx<'_>) {
     .expect("one entry per audio port");
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(mono))
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     assert_eq!(
         controller.take_notices(),
         [

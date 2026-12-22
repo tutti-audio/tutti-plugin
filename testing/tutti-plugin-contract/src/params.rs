@@ -3,8 +3,8 @@
 use tutti_plugin_types::{ParamFlags, ParamInfo};
 
 use crate::Format;
-use crate::cases::{Case, Ctx, chain, close, configure, cue_plugin, load};
-use crate::spec::{self, Param, cue};
+use crate::cases::{Case, Ctx, chain, close, configure, load, trigger_plugin};
+use crate::spec::{self, Param, trigger};
 
 /// The parameter cases that apply to `format`.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
@@ -13,7 +13,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             "bypass_enum_and_periodic_are_told",
             bypass_enum_and_periodic_are_told,
         ),
-        ("params_are_the_witnesss", params_are_the_witnesss),
+        ("params_are_the_test_plugins", params_are_the_test_plugins),
         (
             "unreadable_param_is_an_error_at_its_position",
             unreadable_param_is_an_error_at_its_position,
@@ -63,7 +63,7 @@ fn params_of(plugin: &mut tutti_plugin_host::Plugin) -> Vec<ParamInfo> {
 
 /// Every parameter, in the plugin's order: id, name, group path (CLAP `Voices/Filter` and VST 3's unit chain are one
 /// `["Voices", "Filter"]`), range, steps, default and flags (read-only `Meter`, hidden `Hidden`, automatable `Gain`).
-fn params_are_the_witnesss(ctx: &Ctx<'_>) {
+fn params_are_the_test_plugins(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     let params = params_of(&mut plugin);
     assert_eq!(params.len(), spec::PARAMS.len(), "{params:?}");
@@ -119,7 +119,7 @@ fn steps_are_the_step_count_not_the_conversion(ctx: &Ctx<'_>) {
 /// layer's `BYPASS`, `ENUM` and `PERIODIC`.
 fn bypass_enum_and_periodic_are_told(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
-    cue_plugin(&mut plugin, 0, cue::EXTRA_FLAGS);
+    trigger_plugin(&mut plugin, 0, trigger::EXTRA_FLAGS);
     let params = params_of(&mut plugin);
     assert_eq!(
         params[1].flags(),

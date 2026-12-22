@@ -1,5 +1,5 @@
 //! The cases of the pushed events and parameter changes: `Processor::{push_event, push_param, reset}`, checked against
-//! the notes and points the witness records it was given.
+//! the notes and points the test plugin records it was given.
 
 use std::num::NonZeroU32;
 
@@ -26,16 +26,13 @@ const FRAMES: usize = 64;
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     let mut list: Vec<(&'static str, Case)> = vec![
         ("notes_arrive_at_their_offsets", notes_arrive),
-        (
-            "at_one_offset_changes_come_then_note_offs_then_note_ons",
-            the_order_at_one_offset,
-        ),
+        ("order_at_one_offset", the_order_at_one_offset),
         (
             "a_note_that_starts_and_stops_at_one_offset_stops",
             a_note_of_no_length,
         ),
         (
-            "a_note_with_no_id_gets_one_and_its_note_off_finds_it",
+            "a_note_off_finds_a_note_without_an_id",
             ids_are_given_and_found,
         ),
         (
@@ -81,13 +78,13 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
         ],
         // A queue of points that are read as a line is VST 3's.
         Format::Vst3 => vec![(
-            "the_value_kept_before_a_change_is_what_the_plugin_wrote",
+            "a_change_starts_from_what_the_plugin_wrote",
             the_kept_value_follows_the_plugin,
         )],
     }
 }
 
-/// An event or a parameter value as the witness recorded it.
+/// An event or a parameter value as the test plugin recorded it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Seen {
     /// `on`, the address, the note id (-1 for none), the offset and the velocity.
@@ -108,7 +105,7 @@ pub(crate) enum Seen {
     Choke(u32, i32, u32),
 }
 
-/// The witness's events and values, in the order it was given them.
+/// The test plugin's events and values, in the order it was given them.
 fn seen(saved: &Saved) -> Vec<Seen> {
     let mut seen = Vec::new();
     let mut records = saved.records.iter();
@@ -256,7 +253,7 @@ pub(crate) fn push_value(processor: &mut Processor<f32>, at: usize, id: u32, val
         .unwrap_or_else(|e| panic!("push {id} = {value} at {at}: {e}"));
 }
 
-/// The witness scripted with `word` and activated, with `change` made to the setup.
+/// The test plugin scripted with `word` and activated, with `change` made to the setup.
 pub(crate) fn start_with(
     ctx: &Ctx<'_>,
     word: u32,
@@ -268,7 +265,7 @@ pub(crate) fn start_with(
     change(&mut setup);
     plugin
         .activate::<f32>(setup)
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
 }
 
 pub(crate) fn start(ctx: &Ctx<'_>, word: u32) -> (Controller, Processor<f32>) {
@@ -589,7 +586,7 @@ fn refused_pushes(ctx: &Ctx<'_>) {
         (PushErrorKind::Unsorted, event(9, note(0, 0))),
         (PushErrorKind::Unsorted, event(9, sysex(0))),
     ];
-    // VST 3 has no event for a controller or a program change, and the witness maps no parameter to this one.
+    // VST 3 has no event for a controller or a program change, and the test plugin maps no parameter to this one.
     events.extend(match ctx.format {
         Format::Clap => Vec::<(PushErrorKind, Timed<Event<'_>>)>::new(),
         Format::Vst3 => {
@@ -786,11 +783,11 @@ fn changes_and_values_share_room(ctx: &Ctx<'_>) {
     run(&mut processor);
     let ids: Vec<u32> = points(&mut controller).iter().map(|p| p.0).collect();
     assert_eq!(ids, [gain, tone]);
-    assert_eq!(controller.unapplied().count(), 1, "the value waits");
+    assert_eq!(controller.pending().count(), 1, "the value waits");
     run(&mut processor);
     let ids: Vec<u32> = points(&mut controller).iter().map(|p| p.0).collect();
     assert_eq!(ids, [gain, tone, mode]);
-    assert_eq!(controller.unapplied().count(), 0);
+    assert_eq!(controller.pending().count(), 0);
 
     controller
         .set(ParamId::new(gain), n(0.75))
@@ -876,7 +873,7 @@ fn a_note_end(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// The witness declares `Mode` with a span that is no whole number of steps, so no value of it has a plain one.
+/// The test plugin declares `Mode` with a span that is no whole number of steps, so no value of it has a plain one.
 fn a_parameter_with_no_range(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::MALFORMED_PARAM);
     let mode = change(0, spec::id::MODE, 0.5);
@@ -946,7 +943,8 @@ fn a_midi_only_port(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// The witness writes `Gain` = 0.5 in a block that was given 0.25; the value kept before the next change is the 0.5.
+/// The test plugin writes `Gain` = 0.5 in a block that was given 0.25; the value kept before the next change is the
+/// 0.5.
 fn the_kept_value_follows_the_plugin(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::EMIT_OUTPUT);
     push_value(&mut processor, 0, spec::id::GAIN, 0.25);

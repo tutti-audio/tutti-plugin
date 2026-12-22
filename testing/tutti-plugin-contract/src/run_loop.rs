@@ -1,6 +1,6 @@
 //! The cases of the run loop: `Plugin::run_loop` and `Controller::run_loop`, over the timers and descriptors the
-//! witness registers and the callbacks it records. Every case that drives the loop runs on an inactive plugin, on an
-//! active one, and on an active one whose processor another thread has. Time is the instants the cases make from the
+//! test plugin registers and the callbacks it records. Every case that drives the loop runs on an inactive plugin, on
+//! an active one, and on an active one whose processor another thread has. Time is the instants the cases make from the
 //! loop's own deadline, and the descriptors are numbers that name nothing, so nothing waits.
 
 use std::sync::mpsc;
@@ -13,11 +13,11 @@ use tutti_shared_plugin::transcript::{Kind, Saved};
 
 use crate::Format;
 use crate::cases::{
-    Case, Ctx, close, controller_transcripts, cue_controller, cue_plugin, deactivate, load,
-    transcripts,
+    Case, Ctx, close, controller_transcripts, deactivate, load, transcripts, trigger_controller,
+    trigger_plugin,
 };
 use crate::process::{Audio, block, end, layout, main_signal, setup};
-use crate::spec::{cue, run_loop as figures};
+use crate::spec::{run_loop as figures, trigger};
 
 #[cfg(unix)]
 mod fds;
@@ -69,8 +69,8 @@ fn has_run_loop(format: Format) -> bool {
 trait Subject {
     fn serve(&mut self) -> RunLoop<'_>;
 
-    /// Has the witness register what `cue` names.
-    fn tell(&mut self, cue: u8);
+    /// Has the test plugin register what `trigger` names.
+    fn tell(&mut self, trigger: u8);
 
     fn saved(&mut self) -> Vec<Saved>;
 }
@@ -80,8 +80,8 @@ impl Subject for Plugin {
         self.run_loop()
     }
 
-    fn tell(&mut self, cue: u8) {
-        cue_plugin(self, 0, cue);
+    fn tell(&mut self, trigger: u8) {
+        trigger_plugin(self, 0, trigger);
     }
 
     fn saved(&mut self) -> Vec<Saved> {
@@ -94,8 +94,8 @@ impl Subject for Controller {
         self.run_loop()
     }
 
-    fn tell(&mut self, cue: u8) {
-        cue_controller(self, 0, cue, None);
+    fn tell(&mut self, trigger: u8) {
+        trigger_controller(self, 0, trigger, None);
     }
 
     fn saved(&mut self) -> Vec<Saved> {
@@ -103,7 +103,7 @@ impl Subject for Controller {
     }
 }
 
-/// The callbacks the witness recorded, in order: the object that registers is the last the format keeps.
+/// The callbacks the test plugin recorded, in order: the object that registers is the last the format keeps.
 struct Calls {
     seen: usize,
 }
@@ -130,7 +130,7 @@ fn timer(slot: u32) -> (Kind, u32, f64) {
 fn activate(ctx: &Ctx<'_>, plugin: Plugin) -> (Controller, Processor<f32>) {
     plugin
         .activate::<f32>(setup(layout(ctx, false)))
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
 }
 
 fn run(processor: &mut Processor<f32>) {
@@ -139,7 +139,7 @@ fn run(processor: &mut Processor<f32>) {
     block(processor, FRAMES, None, &inputs, &mut outputs).expect("a block");
 }
 
-/// Runs `body` on a fresh witness in each state its main-thread half has.
+/// Runs `body` on a fresh test plugin in each state its main-thread half has.
 fn in_every_state(ctx: &Ctx<'_>, body: fn(Format, &mut dyn Subject)) {
     let mut plugin = load(ctx);
     body(ctx.format, &mut plugin);
@@ -196,9 +196,9 @@ fn no_timers(ctx: &Ctx<'_>) {
 fn at_deadline(ctx: &Ctx<'_>) {
     in_every_state(ctx, |_, subject| {
         let mut calls = Calls { seen: 0 };
-        subject.tell(cue::TIMER);
+        subject.tell(trigger::TIMER);
         let first = deadline(subject);
-        subject.tell(cue::SECOND_TIMER);
+        subject.tell(trigger::SECOND_TIMER);
         assert_eq!(deadline(subject), first, "the earlier of the two");
 
         subject.serve().poll(first - Duration::from_millis(1));
@@ -215,7 +215,7 @@ fn at_deadline(ctx: &Ctx<'_>) {
 fn once(ctx: &Ctx<'_>) {
     in_every_state(ctx, |_, subject| {
         let mut calls = Calls { seen: 0 };
-        subject.tell(cue::TIMER);
+        subject.tell(trigger::TIMER);
         let now = deadline(subject) + 10 * period(0);
         subject.serve().poll(now);
         assert_eq!(calls.since(subject), [timer(0)]);
@@ -228,10 +228,10 @@ fn once(ctx: &Ctx<'_>) {
 fn unregistered(ctx: &Ctx<'_>) {
     in_every_state(ctx, |_, subject| {
         let mut calls = Calls { seen: 0 };
-        subject.tell(cue::TIMER);
-        subject.tell(cue::SECOND_TIMER);
+        subject.tell(trigger::TIMER);
+        subject.tell(trigger::SECOND_TIMER);
         let first = deadline(subject);
-        subject.tell(cue::TIMERS_OFF);
+        subject.tell(trigger::TIMERS_OFF);
         let mut run_loop = subject.serve();
         assert_eq!(run_loop.deadline(), None);
         run_loop.poll(late(first));
@@ -243,7 +243,7 @@ fn unregistered(ctx: &Ctx<'_>) {
 fn killed(ctx: &Ctx<'_>) {
     in_every_state(ctx, |_, subject| {
         let mut calls = Calls { seen: 0 };
-        subject.tell(cue::TIMER_KILLER);
+        subject.tell(trigger::TIMER_KILLER);
         let now = late(deadline(subject));
         subject.serve().poll(now);
         assert_eq!(calls.since(subject), [timer(0)]);
@@ -254,21 +254,21 @@ fn killed(ctx: &Ctx<'_>) {
 /// Each registration and each end of one, and nothing for serving the loop.
 fn told(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activate(ctx, load(ctx));
-    let mut cues = vec![cue::TIMER, cue::TIMERS_OFF];
+    let mut triggers = vec![trigger::TIMER, trigger::TIMERS_OFF];
     if cfg!(unix) {
-        cues.extend([cue::FDS, cue::FDS_OFF]);
+        triggers.extend([trigger::FDS, trigger::FDS_OFF]);
     }
-    for told in cues {
-        cue_controller(&mut controller, 0, told, None);
+    for told in triggers {
+        trigger_controller(&mut controller, 0, told, None);
         assert_eq!(
             controller.take_notices(),
             [Notice::RunLoopChanged],
-            "cue {told}"
+            "trigger {told}"
         );
         if let Some(due) = controller.run_loop().deadline() {
             controller.run_loop().poll(due);
         }
-        assert_eq!(controller.take_notices(), [], "after cue {told}");
+        assert_eq!(controller.take_notices(), [], "after trigger {told}");
     }
     end(controller, processor);
 }
@@ -277,7 +277,7 @@ fn told(ctx: &Ctx<'_>) {
 /// inactive one again, have the same timer.
 fn across_activation(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
-    cue_plugin(&mut plugin, 0, cue::TIMER);
+    trigger_plugin(&mut plugin, 0, trigger::TIMER);
     let due = plugin.run_loop().deadline().expect("a deadline");
     let (mut controller, processor) = activate(ctx, plugin);
     assert_eq!(controller.take_notices(), [Notice::RunLoopChanged]);
@@ -290,8 +290,8 @@ fn across_activation(ctx: &Ctx<'_>) {
 /// A VST 3 plugin off Linux is offered no run loop: what it would register is nowhere.
 fn none_here(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activate(ctx, load(ctx));
-    for told in [cue::TIMER, cue::FDS] {
-        cue_controller(&mut controller, 0, told, None);
+    for told in [trigger::TIMER, trigger::FDS] {
+        trigger_controller(&mut controller, 0, told, None);
     }
     assert_eq!(controller.run_loop().deadline(), None);
     #[cfg(unix)]

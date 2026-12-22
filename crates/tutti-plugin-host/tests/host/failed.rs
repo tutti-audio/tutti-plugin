@@ -3,8 +3,8 @@ use std::error::Error as _;
 use tutti_plugin_host::{Error, ErrorKind, Failed};
 
 fn busy() -> Error {
-    Error::new(ErrorKind::Busy, "close: the audio-thread role is held")
-        .with_source(std::io::Error::other("held"))
+    Error::new(ErrorKind::Busy, "close: the audio-thread role is taken")
+        .with_source(std::io::Error::other("taken"))
 }
 
 #[test]
@@ -22,18 +22,18 @@ fn into_inner_is_the_value() {
 }
 
 #[test]
-fn a_failed_call_converts_into_its_error_and_keeps_the_cause() {
+fn a_failed_call_converts_to_its_error() {
     let error: Error = Failed::new((), busy()).into();
     assert_eq!(error.kind(), ErrorKind::Busy);
-    assert_eq!(error.source().unwrap().to_string(), "held");
+    assert_eq!(error.source().unwrap().to_string(), "taken");
 }
 
 #[test]
-fn display_says_what_did_not_happen_and_the_source_is_the_cause() {
+fn failed_displays_its_error_and_source() {
     let failed = Failed::new((), busy());
     assert_eq!(failed.to_string(), "the call did not happen");
     assert_eq!(
         failed.source().unwrap().to_string(),
-        "close: the audio-thread role is held"
+        "close: the audio-thread role is taken"
     );
 }

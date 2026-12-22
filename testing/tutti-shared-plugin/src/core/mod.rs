@@ -1,12 +1,12 @@
 //! The plugin without a format: parameters, script, state and the transcript of what the host did. A format shell
 //! decodes its host's calls into the calls below and encodes the answers back; nothing here names a format.
 
-pub(crate) mod cue;
 pub(crate) mod editor;
 pub(crate) mod run_loop;
 pub(crate) mod script;
 pub(crate) mod spec;
 mod transcript_rec;
+pub(crate) mod trigger;
 
 use std::hint::black_box;
 use std::ops::{Add, Mul};
@@ -88,7 +88,7 @@ struct Inner {
     /// The notes of the block being processed, for [`Mode::Notes`].
     keys: Keys,
     /// Whether the processor was given the `Script` parameter since the shell last asked.
-    cued: bool,
+    triggered: bool,
     /// The size of the object's fake editor.
     editor: (u32, u32),
     /// The handle of the window the editor holds.
@@ -166,7 +166,7 @@ impl Core {
                     len: 0,
                 },
                 keys: Keys::default(),
-                cued: false,
+                triggered: false,
                 editor: editor::SIZE,
                 window: None,
                 timers: [None; 2],
@@ -228,15 +228,15 @@ impl Core {
         }
     }
 
-    /// What the `Script` parameter's value names, one of [`cue`].
-    pub(crate) fn cue(&self) -> u8 {
+    /// What the `Script` parameter's value names, one of [`trigger`].
+    pub(crate) fn trigger(&self) -> u8 {
         (self.lock().values[index(spec::SCRIPT)] * 255.0).round() as u8
     }
 
-    /// The cue the processor was given since the last call.
+    /// The trigger the processor was given since the last call.
     pub(crate) fn arrived(&self) -> Option<u8> {
-        let cued = std::mem::take(&mut self.lock().cued);
-        cued.then(|| self.cue())
+        let triggered = std::mem::take(&mut self.lock().triggered);
+        triggered.then(|| self.trigger())
     }
 
     /// The plain value of a parameter, or `None` for an id the plugin does not declare.
@@ -364,7 +364,7 @@ impl Core {
         self.note(Kind::ParamAt, id, f64::from(offset));
         self.set_plain(id, plain);
         let mut inner = self.lock();
-        inner.cued |= id == spec::SCRIPT;
+        inner.triggered |= id == spec::SCRIPT;
         if id == spec::GAIN && inner.level.len < POINTS {
             let gain = spec::find(id).expect("the spec lists Gain");
             let now = gain.plain(inner.values[index(id)]);
@@ -634,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn a_write_snaps_a_step_clamps_a_range_and_skips_a_read_only_value() {
+    fn a_write_snaps_clamps_and_skips_read_only() {
         let core = Core::new();
         assert_eq!(core.plain(spec::GAIN), Some(-6.0));
         core.set_plain(spec::MODE, 1.6);
@@ -648,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn gain_at_a_quarter_is_minus_nine_and_tone_runs_from_20000_down_to_20() {
+    fn gain_and_tone_map_as_documented() {
         let gain = spec::find(spec::GAIN).unwrap();
         assert!((gain.plain(0.25) + 9.0).abs() < 1e-12);
         assert!((gain.normalize(-9.0) - 0.25).abs() < 1e-12);
@@ -660,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn a_state_restores_into_a_second_core_with_the_same_script_and_values() {
+    fn a_state_restores_into_a_second_core() {
         let first = Core::new();
         let values = [0.25, 2.0 / 3.0, 0.0, 0.5, 0.0, 0.75];
         first.restore(&blob(0x11, values)).unwrap();
@@ -751,7 +751,7 @@ mod tests {
     }
 
     #[test]
-    fn an_object_that_ended_is_remembered_apart_from_the_records_of_one_that_remains() {
+    fn an_ended_object_is_remembered_apart() {
         let ended = Core::new();
         ended.note(Kind::Init, 0, 0.0);
         ended.note(Kind::Activate, 512, 48_000.0);
@@ -775,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_is_asked_of_the_main_ports_alone_and_all_or_nothing() {
+    fn only_the_main_ports_change_layout() {
         let core = Core::new();
         assert!(core.request_layout(&[(true, 0, 1), (true, 1, 1)], &[2, 1], true));
         assert_eq!(

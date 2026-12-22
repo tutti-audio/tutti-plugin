@@ -23,9 +23,9 @@ use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::input::{BlockInput, ParamSlot, PushErrorKind};
 use crate::notices::Levels;
-use crate::reader::Reader;
+use crate::param_receiver::ParamReceiver;
+use crate::param_sender::{self, Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
-use crate::wanted::{self, Listed, Wanted};
 use crate::{Closed, ControllerCounts, Deactivated, Failed};
 
 /// Longer than any text a parameter value has.
@@ -33,7 +33,7 @@ const TEXT_BYTES: usize = 256;
 
 /// One parameter as it was declared at activation.
 #[derive(Clone, Copy)]
-struct Declared {
+struct ClapParam {
     id: ParamId,
     flags: ParamFlags,
     /// `None` for a declaration whose range is none.
@@ -45,20 +45,20 @@ struct Declared {
 pub(crate) struct Main {
     pub(crate) plugin: Plugin<Active>,
     /// In slot order.
-    params: Box<[Declared]>,
+    params: Box<[ClapParam]>,
     edits: Taker,
 }
 
 /// The audio thread's half of the values.
-pub(crate) struct ParamIn {
-    reader: Reader,
-    params: Box<[Declared]>,
+pub(crate) struct ProcessorParams {
+    receiver: ParamReceiver,
+    params: Box<[ClapParam]>,
     /// The gestures in the plugin's output.
     pub(crate) edits: Recorder,
 }
 
 /// The parameters of an activation, read before the plugin is activated.
-pub(crate) struct Table(Box<[Declared]>);
+pub(crate) struct Table(Box<[ClapParam]>);
 
 /// The parameters the plugin declares. One that cannot be read is left out, as its item in the listing says why.
 pub(crate) fn table(plugin: &mut Plugin<Inactive>) -> Table {
@@ -76,7 +76,7 @@ pub(crate) fn table(plugin: &mut Plugin<Inactive>) -> Table {
                     None => Some(range),
                     Some(steps) => range.with_steps(steps).ok(),
                 });
-            Declared {
+            ClapParam {
                 id: declared.id,
                 flags: flags(declared.flags),
                 range,
@@ -84,7 +84,7 @@ pub(crate) fn table(plugin: &mut Plugin<Inactive>) -> Table {
             }
         })
         .collect();
-    Table(wanted::slot_order(params, |p: &Declared| p.id))
+    Table(param_sender::slot_order(params, |p: &ClapParam| p.id))
 }
 
 impl Table {
@@ -103,19 +103,19 @@ impl Table {
     }
 
     /// The two halves of the activated plugin's values.
-    pub(crate) fn split(self, plugin: Plugin<Active>) -> (Main, Wanted, ParamIn) {
+    pub(crate) fn split(self, plugin: Plugin<Active>) -> (Main, ParamSender, ProcessorParams) {
         let listed = self
             .0
             .iter()
-            .map(|p| Listed {
+            .map(|p| Param {
                 id: p.id,
                 flags: p.flags,
             })
             .collect();
-        let (wanted, reader) = wanted::channel(listed);
+        let (sender, receiver) = param_sender::channel(listed);
         let (taker, recorder) = edits::channel(self.0.len());
-        let audio = ParamIn {
-            reader,
+        let audio = ProcessorParams {
+            receiver,
             params: self.0.clone(),
             edits: recorder,
         };
@@ -125,13 +125,13 @@ impl Table {
                 params: self.0,
                 edits: taker,
             },
-            wanted,
+            sender,
             audio,
         )
     }
 }
 
-impl ParamIn {
+impl ProcessorParams {
     /// Fills `list`, which has room for a whole block, with the input of the block `input`, and answers how many
     /// waiting values it stands for: give the count to [`delivered`](Self::delivered) once the plugin has taken the
     /// block.
@@ -182,11 +182,11 @@ impl ParamIn {
 
     /// Empties `list` and gives it the first `room` waiting values, at offset 0; how many they are.
     fn waiting(&mut self, room: usize, list: &mut Vec<Timed<Event<'_>>>) -> usize {
-        // Nothing is only known to a CLAP processor: the plugin holds its own values.
-        self.reader.sweep(|_, _| {});
+        // A CLAP processor is synced with nothing: the plugin has its own values.
+        self.receiver.sweep(|_, _| {});
         list.clear();
         let mut count = 0;
-        for (slot, value) in self.reader.waiting(room) {
+        for (slot, value) in self.receiver.waiting(room) {
             count += 1;
             push_value(list, &self.params[slot], value, Samples::ZERO);
         }
@@ -212,18 +212,18 @@ impl ParamIn {
     }
 
     pub(crate) fn delivered(&mut self, count: usize) {
-        self.reader.delivered(count);
+        self.receiver.delivered(count);
     }
 }
 
 /// Appends a value of `param`.
 fn push_value(
     list: &mut Vec<Timed<Event<'_>>>,
-    param: &Declared,
+    param: &ClapParam,
     value: Normalized,
     offset: Samples,
 ) {
-    // A value is never wanted, and a change never pushed, for a parameter with no range.
+    // A value is never set, and a change never pushed, for a parameter with no range.
     let Some(range) = param.range else {
         return;
     };
@@ -234,7 +234,7 @@ fn push_value(
 /// Appends a modulation of `param`.
 fn push_modulation(
     list: &mut Vec<Timed<Event<'_>>>,
-    param: &Declared,
+    param: &ClapParam,
     amount: Bipolar,
     offset: Samples,
 ) {
@@ -283,7 +283,7 @@ impl ControllerBinding for Main {
             Ok(plugin) => Ok(Deactivated {
                 plugin: crate::Plugin::Clap(plugin),
                 refused: None,
-                unapplied: Vec::new(),
+                pending: Vec::new(),
                 notices: Vec::new(),
             }),
             Err(failed) => {
@@ -379,7 +379,7 @@ impl ControllerBinding for Main {
     }
 
     /// CLAP hears of a value from the processor alone.
-    fn send(&mut self, slot: usize, _: Listed, _: Normalized) -> Result<(), Error> {
+    fn send(&mut self, slot: usize, _: Param, _: Normalized) -> Result<(), Error> {
         self.range("set", slot).map(drop)
     }
 

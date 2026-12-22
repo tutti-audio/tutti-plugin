@@ -39,7 +39,7 @@ fn audio(plugin: &Plugin, is_input: bool, index: u32) -> Option<(u32, u32, Strin
 }
 
 #[test]
-fn the_audio_ports_are_main_stereo_in_and_out_and_an_aux_mono_in() {
+fn the_audio_ports_are_the_declared_ones() {
     let plugin = Plugin::new();
     let ports: &clap_plugin_audio_ports = plugin.ext(CLAP_EXT_AUDIO_PORTS).expect("audio ports");
     // SAFETY: the instance is live.
@@ -98,7 +98,7 @@ fn there_is_one_note_port_each_way() {
 }
 
 #[test]
-fn switching_a_port_is_recorded_and_a_missing_port_is_refused() {
+fn switching_a_port_is_recorded() {
     let plugin = Plugin::new();
     let activation: &clap_plugin_audio_ports_activation = plugin
         .ext(CLAP_EXT_AUDIO_PORTS_ACTIVATION)
@@ -171,7 +171,7 @@ fn the_script_changes_only_the_aux_input_the_bit_names() {
 }
 
 #[test]
-fn every_audio_port_flags_64_bit_audio_unless_the_script_says_the_plugin_does_not_take_it() {
+fn audio_ports_flag_64_bit_unless_scripted() {
     let flags = |word: u32| {
         let plugin = Plugin::new();
         assert!(plugin.restore(&blob(word, [0.5; 6])));
@@ -191,7 +191,7 @@ fn every_audio_port_flags_64_bit_audio_unless_the_script_says_the_plugin_does_no
 }
 
 #[test]
-fn a_main_port_takes_mono_and_reports_it_and_the_requests_are_recorded() {
+fn a_main_port_takes_mono() {
     let plugin = Plugin::new();
     let ext: &clap_plugin_configurable_audio_ports = plugin
         .ext(CLAP_EXT_CONFIGURABLE_AUDIO_PORTS)
@@ -225,7 +225,7 @@ fn a_main_port_takes_mono_and_reports_it_and_the_requests_are_recorded() {
 }
 
 #[test]
-fn a_script_refuses_ignores_or_removes_the_layout_extension() {
+fn the_script_changes_the_layout_extension() {
     // Bit 14 refuses, bit 15 says yes and keeps what it has, bit 16 has no extension.
     for (word, can, applied) in [(0x4000, false, false), (0x8000, true, true)] {
         let plugin = Plugin::new();

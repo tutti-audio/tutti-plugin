@@ -203,7 +203,7 @@ fn controller_value(message: Message) -> Option<(usize, Normalized)> {
 
 /// The MIDI channel voice messages a port takes, notes apart.
 #[derive(Debug, Clone)]
-pub(crate) enum MidiTaken {
+pub(crate) enum MidiSupport {
     All,
     /// VST 3, which has an event for polyphonic key pressure alone: that, and the controllers the map names, each as
     /// a change of its parameter.
@@ -220,7 +220,7 @@ pub(crate) struct NotePort {
     pub(crate) chokes: bool,
     /// Whether the format carries an expression's value; `None` for a port that takes no expression.
     pub(crate) expressions: Option<fn(&Expression) -> bool>,
-    pub(crate) midi: MidiTaken,
+    pub(crate) midi: MidiSupport,
     pub(crate) sysex: bool,
 }
 
@@ -266,7 +266,7 @@ pub(crate) struct Point {
 }
 
 /// What a pushed event is to the block.
-enum Taken {
+enum Input {
     Event(BlockEvent),
     /// A change of the parameter in `slot`.
     Point {
@@ -366,8 +366,8 @@ impl BlockInput {
                     self.bytes.extend_from_slice(data);
                 }
                 match taken {
-                    Taken::Event(taken) => self.pushed.push(Timed::new(event.offset, taken)),
-                    Taken::Point { slot, value } => {
+                    Input::Event(taken) => self.pushed.push(Timed::new(event.offset, taken)),
+                    Input::Point { slot, value } => {
                         self.add_point(event.offset, slot, value, Source::Controller);
                         self.controllers += 1;
                     }
@@ -384,7 +384,7 @@ impl BlockInput {
 
     /// What `event` is to the block, when the next one can take it. A system exclusive message's bytes are appended
     /// once it is taken.
-    fn check_event(&self, event: &Timed<Event<'_>>) -> Result<Taken, PushErrorKind> {
+    fn check_event(&self, event: &Timed<Event<'_>>) -> Result<Input, PushErrorKind> {
         let mut room = self.pushed.len() < self.most_events;
         let note = |on, port, channel, key, velocity, id| {
             BlockEvent::Note(Note {
@@ -470,10 +470,10 @@ impl BlockInput {
                 message,
             } => {
                 match &self.port(port, Some(channel))?.midi {
-                    MidiTaken::All => {}
-                    MidiTaken::Mapped(_)
+                    MidiSupport::All => {}
+                    MidiSupport::Mapped(_)
                         if matches!(message, Message::PolyphonicKeyPressure { .. }) => {}
-                    MidiTaken::Mapped(map) => {
+                    MidiSupport::Mapped(map) => {
                         // The plugin assigned the controller, so the parameter's flags do not refuse it.
                         let (slot, value) = controller_value(message)
                             .and_then(|(controller, value)| {
@@ -481,9 +481,9 @@ impl BlockInput {
                             })
                             .ok_or(PushErrorKind::NotDelivered)?;
                         self.check_place(event.offset, self.last_event, self.point_room(slot))?;
-                        return Ok(Taken::Point { slot, value });
+                        return Ok(Input::Point { slot, value });
                     }
-                    MidiTaken::Nothing => return Err(PushErrorKind::NotDelivered),
+                    MidiSupport::Nothing => return Err(PushErrorKind::NotDelivered),
                 }
                 BlockEvent::Midi {
                     port,
@@ -505,7 +505,7 @@ impl BlockInput {
             _ => return Err(PushErrorKind::NotDelivered),
         };
         self.check_place(event.offset, self.last_event, room)?;
-        Ok(Taken::Event(taken))
+        Ok(Input::Event(taken))
     }
 
     /// Whether the block has room for a point of the parameter in `slot`.
@@ -794,7 +794,7 @@ mod tests {
             notes: NoteForm::Refused,
             chokes: false,
             expressions: None,
-            midi: MidiTaken::Nothing,
+            midi: MidiSupport::Nothing,
             sysex: false,
         };
         let mut input = BlockInput::new(&setup(), [port].into(), Box::default(), 0);
@@ -863,7 +863,7 @@ mod tests {
 
     /// A mapped controller's parameter counts among those that change in a block, as a named change's does.
     #[test]
-    fn a_mapped_controller_of_one_parameter_more_than_the_format_carries_is_refused() {
+    fn a_controller_of_one_parameter_too_many_is_refused() {
         let map = ControllerMap::new(1);
         for (controller, slot) in [(1, 0), (2, 1), (3, 2)] {
             map.assign(0, controller, slot);
@@ -873,7 +873,7 @@ mod tests {
             notes: NoteForm::Events,
             chokes: false,
             expressions: None,
-            midi: MidiTaken::Mapped(map),
+            midi: MidiSupport::Mapped(map),
             sysex: false,
         };
         let params = (0..3)
@@ -904,7 +904,7 @@ mod tests {
 
     /// VST 3 changes at most as many parameters a block as it has queues; a further change of one of them still fits.
     #[test]
-    fn a_change_of_one_parameter_more_than_the_format_carries_is_refused() {
+    fn a_change_of_one_parameter_too_many_is_refused() {
         let setup = setup();
         let params = (0..3)
             .map(|id| ParamSlot::new(ParamId::new(id), ParamFlags::empty()))

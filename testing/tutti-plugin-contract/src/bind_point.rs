@@ -1,7 +1,7 @@
 //! The cases of the bind point: which of the layer's calls still let a plugin be given the value it must have before
 //! it is used (`Plugin::set_bound_value` of the binding, which ARA's bind goes through). The figures are the headers'.
 //!
-//! The witness and not the ARA test shell: the shell's CLAP side has no audio ports, so reading its ports passes
+//! The test plugin and not the ARA test shell: the shell's CLAP side has no audio ports, so reading its ports passes
 //! nothing.
 
 use tutti_plugin_host::Plugin;
@@ -15,10 +15,7 @@ use crate::spec;
 pub(crate) fn cases() -> Vec<(&'static str, Case)> {
     vec![
         ("a_load_leaves_the_bind_point_open", after_load),
-        (
-            "reading_params_notices_and_run_loop_leaves_the_bind_point_open",
-            after_reads,
-        ),
+        ("some_reads_leave_the_bind_point_open", after_reads),
         ("reading_the_ports_and_the_bind_point", after_ports),
         ("a_restore_passes_the_bind_point", after_restore),
         ("an_editor_passes_the_bind_point", after_editor),
@@ -59,7 +56,9 @@ fn after_load(ctx: &Ctx<'_>) {
 
 fn after_reads(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
-    let params = plugin.params().expect("the witness lists its parameters");
+    let params = plugin
+        .params()
+        .expect("the test plugin lists its parameters");
     assert!(!params.is_empty());
     let _ = plugin.take_notices();
     let _ = plugin.run_loop().deadline();
@@ -69,7 +68,7 @@ fn after_reads(ctx: &Ctx<'_>) {
 
 fn after_ports(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
-    let ports = plugin.ports().expect("the witness's ports");
+    let ports = plugin.ports().expect("the test plugin's ports");
     assert!(!ports.audio_inputs.is_empty());
     assert_eq!(
         is_open(&mut plugin),
@@ -79,16 +78,16 @@ fn after_ports(ctx: &Ctx<'_>) {
 }
 
 fn after_restore(ctx: &Ctx<'_>) {
-    let state = load(ctx).save().expect("the witness saves");
+    let state = load(ctx).save().expect("the test plugin saves");
     let mut plugin = load(ctx);
-    plugin.restore(&state).expect("the witness restores");
+    plugin.restore(&state).expect("the test plugin restores");
     assert!(!is_open(&mut plugin), "after a restore");
     close(plugin);
 }
 
 fn after_editor(ctx: &Ctx<'_>) {
     let mut asked = load(ctx);
-    assert!(asked.editor().is_some(), "the witness has an editor");
+    assert!(asked.editor().is_some(), "the test plugin has an editor");
     assert_eq!(
         is_open(&mut asked),
         !spec::asking_for_the_editor_passes_the_bind_point(ctx.format)
@@ -96,7 +95,7 @@ fn after_editor(ctx: &Ctx<'_>) {
     close(asked);
 
     let mut plugin = load(ctx);
-    let mut editor = plugin.editor().expect("the witness has an editor");
+    let mut editor = plugin.editor().expect("the test plugin has an editor");
     editor
         .open(Window::new(1, || {}), 1.0)
         .expect("the editor opens");
@@ -109,7 +108,7 @@ fn after_activation(ctx: &Ctx<'_>) {
     let plugin = load(ctx);
     let (controller, processor) = plugin
         .activate::<f32>(setup(layout(ctx, false)))
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     let mut plugin = deactivate(controller, processor);
     assert!(!is_open(&mut plugin), "after an activation");
     close(plugin);

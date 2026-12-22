@@ -18,7 +18,7 @@ fn a_load_is_a_value_that_outlives_what_it_was_made_from() {
 
 #[cfg(feature = "clap")]
 #[test]
-fn a_clap_file_that_is_not_there_is_an_io_error_with_the_bindings_cause() {
+fn a_missing_clap_file_is_an_io_error() {
     let error = Load::new(absent(), &clap_id(), Host::new("host", "1"))
         .run(main_thread())
         .unwrap_err();
@@ -28,7 +28,7 @@ fn a_clap_file_that_is_not_there_is_an_io_error_with_the_bindings_cause() {
 
 #[cfg(feature = "vst3")]
 #[test]
-fn a_vst3_file_that_is_not_there_is_an_io_error_with_the_bindings_cause() {
+fn a_missing_vst3_file_is_an_io_error() {
     let error = Load::new(absent(), &vst3_id(), Host::new("host", "1"))
         .run(main_thread())
         .unwrap_err();
@@ -38,7 +38,7 @@ fn a_vst3_file_that_is_not_there_is_an_io_error_with_the_bindings_cause() {
 
 #[cfg(feature = "clap")]
 #[test]
-fn a_host_name_with_a_nul_is_invalid_input_before_the_library_is_opened() {
+fn a_host_name_with_a_nul_is_invalid_input() {
     let error = Load::new(absent(), &clap_id(), Host::new("ho\0st", "1"))
         .run(main_thread())
         .unwrap_err();

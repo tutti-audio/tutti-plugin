@@ -9,7 +9,7 @@ fn seen(records: &[tutti_shared_plugin::transcript::Record]) -> Vec<(Kind, u32, 
 }
 
 #[test]
-fn the_component_records_the_calls_in_the_order_they_arrived() {
+fn the_component_records_calls_in_order() {
     let pair = Pair::start();
     assert_eq!(pair.setup(48_000.0, 512), kResultOk);
     // SAFETY: the component and the processor are live.
@@ -36,7 +36,7 @@ fn the_component_records_the_calls_in_the_order_they_arrived() {
 }
 
 #[test]
-fn a_restore_records_set_state_then_set_component_state_then_the_controllers_own_set_state() {
+fn a_restore_is_recorded_in_call_order() {
     let pair = Pair::start();
     // The SDK's order: the component takes its state, the controller is told it, then takes its own.
     let state = pair.component_bytes();
@@ -82,7 +82,7 @@ fn a_connection_to_nothing_is_refused_and_not_recorded() {
 }
 
 #[test]
-fn each_object_records_its_terminate_and_the_library_remembers_both_by_serial() {
+fn each_object_records_its_terminate() {
     let remaining = Pair::start();
     let (component, controller) = {
         let ended = Pair::start();

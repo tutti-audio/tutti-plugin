@@ -137,7 +137,7 @@ fn the_plugin_records_the_calls_in_the_order_they_arrived() {
 }
 
 #[test]
-fn a_destroyed_plugin_is_remembered_by_its_serial_and_none_of_it_is_in_the_records_of_another() {
+fn a_destroyed_plugin_is_remembered_by_its_serial() {
     let remaining = Plugin::new();
     let serial = {
         let ended = Plugin::new();
@@ -164,7 +164,7 @@ fn a_destroyed_plugin_is_remembered_by_its_serial_and_none_of_it_is_in_the_recor
 }
 
 #[test]
-fn a_kind_is_named_by_its_code_and_a_code_past_the_kinds_names_none() {
+fn a_kind_is_named_by_its_code() {
     // The codes are the kinds' positions in their declaration, which a blob's records carry.
     for (code, kind) in [
         (0, Kind::Init),

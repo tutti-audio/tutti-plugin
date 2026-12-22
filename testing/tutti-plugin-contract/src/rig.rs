@@ -5,7 +5,7 @@ use tempfile::TempDir;
 
 use crate::Format;
 
-/// What a host needs to open the witness in each format: a copy of its library under the name and layout
+/// What a host needs to open the test plugin in each format: a copy of its library under the name and layout
 /// the format expects, in a directory of the rig's own.
 #[derive(Debug)]
 pub struct Rig {
@@ -15,17 +15,17 @@ pub struct Rig {
 }
 
 impl Rig {
-    /// Copies the witness's library once per format.
+    /// Copies the test plugin's library once per format.
     ///
     /// # Panics
     ///
-    /// When the library is not built (`cargo build -p tutti-shared-plugin`) or is older than the witness's sources:
+    /// When the library is not built (`cargo build -p tutti-shared-plugin`) or is older than the test plugin's sources:
     /// absence and staleness are failures, never a skip.
     pub fn new() -> Rig {
-        Rig::of(&witness_library())
+        Rig::of(&test_plugin_library())
     }
 
-    /// The ARA test plugin's shell in place of the witness, copied once per format. Each copy is its own
+    /// The ARA test plugin's shell in place of the test plugin, copied once per format. Each copy is its own
     /// image, with its own state of the C plugin inside.
     ///
     /// # Panics
@@ -51,7 +51,7 @@ impl Rig {
         self.dir.path()
     }
 
-    /// The path of the witness's plugin file in `format`.
+    /// The path of the test plugin's file in `format`.
     pub fn file(&self, format: Format) -> &Path {
         match format {
             Format::Clap => &self.clap,
@@ -93,15 +93,15 @@ fn built_library(name: &str, build: &str) -> PathBuf {
         .unwrap_or_else(|| panic!("{name} was not found: build it first (`{build}`)"))
 }
 
-/// The witness's cdylib, not older than the witness's sources.
-fn witness_library() -> PathBuf {
+/// The test plugin's cdylib, not older than the test plugin's sources.
+fn test_plugin_library() -> PathBuf {
     let library = built_library("tutti_shared_plugin", "cargo build -p tutti-shared-plugin");
     let built = modified(&library);
     let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tutti-shared-plugin/src");
     let newest = newest_in(&sources);
     assert!(
         built >= newest,
-        "{} is older than the witness's sources: rebuild it (`cargo build -p tutti-shared-plugin`)",
+        "{} is older than the test plugin's sources: rebuild it (`cargo build -p tutti-shared-plugin`)",
         library.display()
     );
     library
@@ -134,7 +134,7 @@ fn install(dir: &Path, library: &Path, format: Format) -> PathBuf {
         Format::Vst3 => vst3_path(dir),
     };
     fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
-    fs::copy(library, &path).expect("a copy of the witness");
+    fs::copy(library, &path).expect("a copy of the test plugin");
     // A VST 3 module on macOS is a bundle whose binary the bundle names; elsewhere the library file is the module.
     if cfg!(target_os = "macos") && format.db() == tutti_plugin_db::Format::Vst3 {
         dir.join("shared.vst3")

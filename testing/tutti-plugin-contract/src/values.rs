@@ -1,5 +1,5 @@
-//! The cases of the parameter values: `Controller::{set, value, unapplied}` and the conversions, checked against what
-//! the witness records it was given.
+//! The cases of the parameter values: `Controller::{set, value, pending}` and the conversions, checked against what
+//! the test plugin records it was given.
 
 use std::num::NonZeroU32;
 
@@ -46,7 +46,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             "a_value_outside_the_range_is_not_passed_on",
             a_value_outside_the_range,
         ),
-        ("conversions_are_the_witnesss", conversions),
+        ("conversions_are_the_test_plugins", conversions),
         ("an_answer_outside_the_range_is_malformed", wild_answers),
         (
             "an_active_plugin_lists_its_parameters",
@@ -82,7 +82,7 @@ fn n(value: f64) -> Normalized {
     Normalized::new(value).expect("a normalized value")
 }
 
-/// The witness scripted with `word` and activated with the default layout, with `change` made to the setup.
+/// The test plugin scripted with `word` and activated with the default layout, with `change` made to the setup.
 fn start_with(
     ctx: &Ctx<'_>,
     word: u32,
@@ -94,7 +94,7 @@ fn start_with(
     change(&mut setup);
     plugin
         .activate::<f32>(setup)
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
 }
 
 fn start(ctx: &Ctx<'_>, word: u32) -> (Controller, Processor<f32>) {
@@ -127,9 +127,9 @@ fn value(controller: &mut Controller, param: u32) -> f64 {
         .get()
 }
 
-fn unapplied(controller: &Controller) -> Vec<(u32, f64)> {
+fn pending(controller: &Controller) -> Vec<(u32, f64)> {
     controller
-        .unapplied()
+        .pending()
         .map(|(id, value)| (id.get(), value.get()))
         .collect()
 }
@@ -187,15 +187,15 @@ fn a_value_reaches_the_plugin(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// `value` is the wanted value while the plugin has not taken it, and the plugin's own after: a stepped parameter set
+/// `value` is the value set while the plugin has not taken it, and the plugin's own after: a stepped parameter set
 /// to 0.4 reads 0.4, then the step the plugin took, 1 of 3.
 fn a_value_is_wanted_until_delivered(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     set(&mut controller, spec::id::MODE, 0.4);
     assert_near(value(&mut controller, spec::id::MODE), 0.4);
-    assert_eq!(unapplied(&controller), [(spec::id::MODE, 0.4)]);
+    assert_eq!(pending(&controller), [(spec::id::MODE, 0.4)]);
     run(&mut processor);
-    assert_eq!(unapplied(&controller), []);
+    assert_eq!(pending(&controller), []);
     assert_near(value(&mut controller, spec::id::MODE), 1.0 / 3.0);
     assert_eq!(controller.counts().values_clamped, 0);
     end(controller, processor);
@@ -258,7 +258,7 @@ fn refused_at_the_call(ctx: &Ctx<'_>) {
     ]
     .map(|result| result.expect_err("no such parameter").kind());
     assert_eq!(kinds, [ErrorKind::NotFound; 5]);
-    assert_eq!(unapplied(&controller), []);
+    assert_eq!(pending(&controller), []);
     run(&mut processor);
     for transcript in controller_transcripts(&mut controller) {
         assert_eq!(records(&transcript, Kind::ParamIn), []);
@@ -267,18 +267,18 @@ fn refused_at_the_call(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// With room for two parameter points a block, the third value waits for the next, and everything is unapplied until
+/// With room for two parameter points a block, the third value waits for the next, and everything is pending until
 /// it has gone.
 fn values_past_capacity_follow(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
         setup.capacity.points = NonZeroU32::new(2).expect("two");
     });
-    let wanted = [
+    let values = [
         (spec::id::GAIN, 0.25),
         (spec::id::MODE, 1.0),
         (spec::id::TONE, 0.5),
     ];
-    for (param, value) in wanted {
+    for (param, value) in values {
         set(&mut controller, param, value);
     }
     let sent = |controller: &mut Controller| {
@@ -289,27 +289,27 @@ fn values_past_capacity_follow(ctx: &Ctx<'_>) {
     };
     run(&mut processor);
     assert_eq!(sent(&mut controller), [spec::id::GAIN, spec::id::MODE]);
-    assert_eq!(unapplied(&controller), wanted);
+    assert_eq!(pending(&controller), values);
     run(&mut processor);
     assert_eq!(
         sent(&mut controller),
         [spec::id::GAIN, spec::id::MODE, spec::id::TONE]
     );
-    assert_eq!(unapplied(&controller), []);
+    assert_eq!(pending(&controller), []);
     end(controller, processor);
 }
 
-/// A block the plugin answers with an error leaves its values unapplied, and the next block sends them again.
+/// A block the plugin answers with an error leaves its values pending, and the next block sends them again.
 fn a_failed_block_keeps_its_values(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::REFUSE_PROCESS);
     set(&mut controller, spec::id::GAIN, 0.25);
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect_err("a failing block");
-    assert_eq!(unapplied(&controller), [(spec::id::GAIN, 0.25)]);
+    assert_eq!(pending(&controller), [(spec::id::GAIN, 0.25)]);
     configure_controller(&mut controller, 0);
     run(&mut processor);
-    assert_eq!(unapplied(&controller), []);
+    assert_eq!(pending(&controller), []);
     let sent = spec::sent(ctx.format, spec::id::GAIN, 0.25);
     assert_eq!(
         processor_records(&mut controller, Kind::ParamIn),
@@ -362,7 +362,7 @@ fn conversions(ctx: &Ctx<'_>) {
             let error = c.to_normalized(gain, 5.0).expect_err("past the range");
             assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
         }
-        // The witness's controller clamps; the answer is its own.
+        // The test plugin's controller clamps; the answer is its own.
         Format::Vst3 => assert_near(c.to_normalized(gain, 5.0).expect("clamped").get(), 1.0),
     }
     end(controller, processor);
@@ -401,7 +401,7 @@ fn lists_its_parameters(ctx: &Ctx<'_>) {
     let inactive = listed(plugin.params());
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(layout(ctx, false)))
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     assert_eq!(listed(controller.params()), inactive);
     assert_eq!(inactive.len(), spec::PARAMS.len());
     end(controller, processor);
@@ -425,7 +425,7 @@ fn a_range_of_one_value(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// `kIsHidden` implies `kIsReadOnly`; the witness declares `Hidden` with the first alone.
+/// `kIsHidden` implies `kIsReadOnly`; the test plugin declares `Hidden` with the first alone.
 fn a_hidden_parameter_is_read_only(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx, 0);
     let error = controller

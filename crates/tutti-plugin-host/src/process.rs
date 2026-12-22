@@ -321,7 +321,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_process_error_becomes_an_error_with_its_kind_and_reason() {
+    fn a_process_error_converts_to_an_error() {
         let error = Error::from(ProcessError::new(ErrorKind::Gone, "process: gone"));
         assert_eq!(error.kind(), ErrorKind::Gone);
         assert_eq!(error.reason(), "process: gone");

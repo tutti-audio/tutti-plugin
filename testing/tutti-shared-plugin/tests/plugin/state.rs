@@ -26,7 +26,7 @@ fn tail(plugin: &Plugin) -> u32 {
 }
 
 #[test]
-fn a_saved_state_restores_in_a_second_instance_with_the_same_script_and_values() {
+fn a_saved_state_restores_in_a_second_instance() {
     let first = Plugin::new();
     // Script word: mode 1 (Delay), tail 1 (infinite): 1 | 1 << 4.
     assert!(first.restore(&blob(0x11, [0.25, 2.0 / 3.0, 0.0, 0.5, 0.0, 0.75])));

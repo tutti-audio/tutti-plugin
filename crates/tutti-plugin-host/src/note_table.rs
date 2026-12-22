@@ -63,7 +63,7 @@ pub(crate) enum BlockEvent {
 
 impl BlockEvent {
     /// Whether the event is for one note, and so follows the note-ons at its offset.
-    fn aimed(&self) -> bool {
+    fn targets_note(&self) -> bool {
         matches!(
             self,
             BlockEvent::Expression { .. }
@@ -155,7 +155,7 @@ impl NoteTable {
             let sysex = |t: &&Timed<BlockEvent>| matches!(t.value, BlockEvent::SysEx { .. });
             out.extend(at_one_offset.iter().filter(sysex).copied());
             let channel = |t: &&Timed<BlockEvent>| {
-                matches!(t.value, BlockEvent::Midi { .. }) && !t.value.aimed()
+                matches!(t.value, BlockEvent::Midi { .. }) && !t.value.targets_note()
             };
             out.extend(at_one_offset.iter().filter(channel).copied());
             for timed in at_one_offset.iter_mut() {
@@ -186,8 +186,8 @@ impl NoteTable {
                     _ => {}
                 }
             }
-            for timed in at_one_offset.iter().filter(|t| t.value.aimed()) {
-                out.push(Timed::new(timed.offset, self.aim(timed.value)));
+            for timed in at_one_offset.iter().filter(|t| t.value.targets_note()) {
+                out.push(Timed::new(timed.offset, self.resolve_note(timed.value)));
             }
             for timed in at_one_offset.iter() {
                 if let BlockEvent::Note(off) = timed.value
@@ -203,7 +203,7 @@ impl NoteTable {
     }
 
     /// An expression with no id takes that of the oldest playing note on its port, channel and key, when there is one.
-    fn aim(&self, mut event: BlockEvent) -> BlockEvent {
+    fn resolve_note(&self, mut event: BlockEvent) -> BlockEvent {
         if let BlockEvent::Expression {
             port,
             channel,

@@ -1,5 +1,5 @@
-//! The cases of the note choke: `Event::NoteChoke`, checked against the CLAP events the witness records it was given.
-//! VST 3 has no choke, so there it is only refused.
+//! The cases of the note choke: `Event::NoteChoke`, checked against the CLAP events the test plugin records it was
+//! given. VST 3 has no choke, so there it is only refused.
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{Planes, PlanesMut};
@@ -85,7 +85,7 @@ fn of_a_key(ctx: &Ctx<'_>) {
     push(&mut processor, 0, on(61, Some(2)));
     push(&mut processor, 10, choke(61, None));
     let out = run(&mut processor);
-    // The witness renders the highest key down.
+    // The test plugin renders the highest key down.
     assert_eq!((out[9], out[10]), (61.0, 60.0), "the key is silent");
     assert_eq!(given(&mut controller, 3), [("choke", address(61), -1, 10)]);
     reset(&mut processor);

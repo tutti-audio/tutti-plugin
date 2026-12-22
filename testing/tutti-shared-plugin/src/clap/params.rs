@@ -12,8 +12,8 @@ use clap_sys::plugin::clap_plugin;
 
 use super::fill;
 use super::plugin::{Instance, apply_events, emit_edits};
-use crate::core::cue;
 use crate::core::spec::{self, PARAMS};
+use crate::core::trigger;
 use crate::transcript::Kind;
 
 /// One byte per parameter, in the order the plugin lists them: a parameter's cookie is its byte's address.
@@ -73,8 +73,8 @@ unsafe extern "C" fn get_info(
     // SAFETY: the host calls with the pointer `create_plugin` returned.
     let script = unsafe { Instance::of(plugin) }.core.script();
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    let cued = unsafe { Instance::of(plugin) }.core.cue();
-    if cued == cue::EXTRA_FLAGS && p.id == spec::MODE {
+    let triggered = unsafe { Instance::of(plugin) }.core.trigger();
+    if triggered == trigger::EXTRA_FLAGS && p.id == spec::MODE {
         info.flags |= CLAP_PARAM_IS_BYPASS | CLAP_PARAM_IS_ENUM | CLAP_PARAM_IS_PERIODIC;
     }
     if script.manual_gain && p.id == spec::GAIN {

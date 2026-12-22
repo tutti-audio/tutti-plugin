@@ -1,7 +1,8 @@
 //! Every case against every format: one trial per (format, case), named `<format>::<case>`, and one per
 //! format named `<format>::gaps` that holds the gap list to its count.
 //!
-//! `cargo build -p tutti-shared-plugin` first: the rig opens the witness's library, and a missing or stale one fails.
+//! `cargo build -p tutti-shared-plugin` first: the rig opens the test plugin's library, and a missing or stale one
+//! fails.
 
 #![allow(
     unsafe_code,

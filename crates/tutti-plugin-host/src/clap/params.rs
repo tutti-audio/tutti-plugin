@@ -91,7 +91,7 @@ mod tests {
     }
 
     #[test]
-    fn a_span_of_whole_steps_is_the_step_count_and_ends_that_are_not_integers_are_malformed() {
+    fn a_stepped_range_needs_integer_ends() {
         let steps = |min, max| steps(0, &stepped(min, max)).map(|n| n.map(NonZeroU32::get));
         assert_eq!(steps(1.0, 4.0).unwrap(), Some(3));
         assert_eq!(steps(2.0, 2.0).unwrap(), None);

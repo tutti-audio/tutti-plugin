@@ -5,7 +5,7 @@ use std::sync::{Mutex, PoisonError};
 
 /// The size an editor starts with.
 pub(crate) const SIZE: (u32, u32) = (400, 300);
-/// The size a [`cue::EDITOR_RESIZE`](super::cue::EDITOR_RESIZE) asks for.
+/// The size a [`trigger::EDITOR_RESIZE`](super::trigger::EDITOR_RESIZE) asks for.
 pub(crate) const ASKED: (u32, u32) = (640, 480);
 /// The step each side of a size is brought down to when it is adjusted.
 const STEP: u32 = 10;

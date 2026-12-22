@@ -6,16 +6,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The host's contract: the same cases against every plugin format, over the one witness plugin"
+description = "The host's contract: the same cases against every plugin format, over the one test plugin"
 
 [lints]
 workspace = true
 
 # The host is built with every format and ARA: the contract is never shipped, so it has no features of its own. A host
-# with one format is covered by building and testing `tutti-plugin-host` by itself. The witness is a library cargo builds
-# as an rlib for a dependency, so the contract opens its cdylib, which `cargo build -p tutti-shared-plugin` makes first;
-# the ARA tests (`tests/ara`) open the ARA test shell's, which `cargo build -p tutti-ara-test-shell --lib --examples`
-# makes.
+# with one format is covered by building and testing `tutti-plugin-host` by itself. The test plugin is a library cargo
+# builds as an rlib for a dependency, so the contract opens its cdylib, which `cargo build -p tutti-shared-plugin` makes
+# first; the ARA tests (`tests/ara`) open the ARA test shell's, which `cargo build -p tutti-ara-test-shell --lib
+# --examples` makes.
 [dependencies]
 tutti-buffers.workspace = true
 tutti-events.workspace = true
@@ -30,7 +30,7 @@ tutti-plugin-host = { version = "0.1.0", path = "../../crates/tutti-plugin-host"
 tutti-plugin-types = { version = "0.1.0", path = "../../crates/tutti-plugin-types" }
 tutti-plugin-ump = { version = "0.1.0", path = "../../crates/tutti-plugin-ump" }
 tutti-rt-main-thread.workspace = true
-# The transcript's reader, which the witness owns so the contract has no layout code of its own.
+# The transcript's reader, which the test plugin owns so the contract has no layout code of its own.
 tutti-shared-plugin = { path = "../tutti-shared-plugin" }
 tempfile = "3"
 assert_no_alloc.workspace = true

@@ -1,8 +1,8 @@
 //! The cases of `Processor::flush`: the values set while no block runs, and what the plugin writes back. Every flush
 //! runs inside `assert_no_alloc`, on a thread that is not the plugin's.
 //!
-//! What the witness records of a flush is the format's: CLAP's `params.flush` is one `Flush` record, and VST 3's is a
-//! `Block` of no frames, with `setProcessing` around it when it was not processing.
+//! What the test plugin records of a flush is the format's: CLAP's `params.flush` is one `Flush` record, and VST 3's is
+//! a `Block` of no frames, with `setProcessing` around it when it was not processing.
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_plugin_host::{Controller, Output, ProcessError, Processor};
@@ -11,10 +11,10 @@ use tutti_shared_plugin::transcript::{Kind, Record};
 use tutti_units::Losses;
 
 use crate::Format;
-use crate::cases::{Case, Ctx, chain, controller_transcripts, cue_controller, load};
+use crate::cases::{Case, Ctx, chain, controller_transcripts, load, trigger_controller};
 use crate::events::{count, n, notes, on, points, push, push_value, reset, start, start_with};
 use crate::process::{Audio, block, end, layout, main_signal, on_audio_thread, setup};
-use crate::spec::{cue, id, script, sent};
+use crate::spec::{id, script, sent, trigger};
 
 const FRAMES: usize = 64;
 
@@ -55,10 +55,7 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
         Format::Clap => vec![
             ("a_gesture_spans_two_flushes", a_gesture),
             ("a_request_for_a_flush_is_told_once", requested),
-            (
-                "a_flush_of_a_plugin_without_parameters_calls_nothing",
-                no_parameters,
-            ),
+            ("a_flush_without_parameters_calls_nothing", no_parameters),
         ],
         Format::Vst3 => vec![
             ("a_refused_flush_keeps_its_values", a_refused_flush),
@@ -96,9 +93,9 @@ fn set(controller: &mut Controller, param: u32, value: f64) {
         .expect("a value");
 }
 
-fn unapplied(controller: &Controller) -> Vec<(u32, f64)> {
+fn pending(controller: &Controller) -> Vec<(u32, f64)> {
     controller
-        .unapplied()
+        .pending()
         .map(|(param, value)| (param.get(), value.get()))
         .collect()
 }
@@ -110,7 +107,7 @@ fn written(out: &Output) -> Vec<(u32, f64, usize)> {
         .collect()
 }
 
-/// The witness's records so far, of its component.
+/// The test plugin's records so far, of its component.
 fn records(controller: &mut Controller) -> Vec<Record> {
     controller_transcripts(controller).swap_remove(0).records
 }
@@ -161,7 +158,7 @@ fn reaches_the_plugin(ctx: &Ctx<'_>) {
     let before = records(&mut controller).len();
     let out = flush(&mut processor);
     assert_eq!(written(&out), []);
-    assert_eq!(unapplied(&controller), []);
+    assert_eq!(pending(&controller), []);
     let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.25), 0);
     assert_eq!(points(&mut controller), [gain]);
     assert_eq!(
@@ -192,7 +189,7 @@ fn after_a_block(ctx: &Ctx<'_>) {
     set(&mut controller, id::GAIN, 0.25);
     let before = records(&mut controller).len();
     flush(&mut processor);
-    assert_eq!(unapplied(&controller), []);
+    assert_eq!(pending(&controller), []);
     assert_eq!(calls(&mut controller, before), flush_call(ctx.format));
     run(&mut processor);
     let mut expected = flush_call(ctx.format);
@@ -241,9 +238,9 @@ fn nothing_waiting(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// CLAP: the value of the script the flush delivers makes the witness write `Gain` with no gesture. VST 3: the witness
-/// writes in any call six events, `Gain` at offsets 0 and 1, `Tone` at 0 and a parameter it did not declare at 3; a
-/// flush takes the two points at offset 0.
+/// CLAP: the value of the script the flush delivers makes the test plugin write `Gain` with no gesture. VST 3: the test
+/// plugin writes in any call six events, `Gain` at offsets 0 and 1, `Tone` at 0 and a parameter it did not declare at
+/// 3; a flush takes the two points at offset 0.
 fn what_the_plugin_writes(ctx: &Ctx<'_>) {
     match ctx.format {
         Format::Clap => {
@@ -251,7 +248,7 @@ fn what_the_plugin_writes(ctx: &Ctx<'_>) {
             set(
                 &mut controller,
                 id::SCRIPT,
-                f64::from(cue::EDIT_LONE) / 255.0,
+                f64::from(trigger::EDIT_LONE) / 255.0,
             );
             let out = flush(&mut processor);
             assert_eq!(written(&out), [(id::GAIN, 0.125, 0)]);
@@ -326,11 +323,11 @@ fn main_thread(ctx: &Ctx<'_>) {
     let error = assert_no_alloc(|| processor.flush(&mut out)).expect_err("not the audio thread");
     assert_eq!(error.kind(), ErrorKind::MainThread, "{error}");
     assert_eq!(calls(&mut controller, before), []);
-    assert_eq!(unapplied(&controller), [(id::GAIN, 0.25)]);
+    assert_eq!(pending(&controller), [(id::GAIN, 0.25)]);
     end(controller, processor);
 }
 
-/// With room for two values a call, three go in two flushes, each once, and all are unapplied until the last has gone.
+/// With room for two values a call, three go in two flushes, each once, and all are pending until the last has gone.
 fn past_the_room(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
         setup.capacity.points = count(2);
@@ -341,9 +338,9 @@ fn past_the_room(ctx: &Ctx<'_>) {
     }
     flush(&mut processor);
     assert_eq!(points(&mut controller).len(), 2);
-    assert_eq!(unapplied(&controller).len(), 3);
+    assert_eq!(pending(&controller).len(), 3);
     flush(&mut processor);
-    assert_eq!(unapplied(&controller), []);
+    assert_eq!(pending(&controller), []);
     let given: Vec<u32> = points(&mut controller).iter().map(|p| p.0).collect();
     assert_eq!(given, [id::GAIN, id::MODE, id::TONE]);
     end(controller, processor);
@@ -361,21 +358,21 @@ fn no_frames(ctx: &Ctx<'_>) {
     assert!(error.reason().contains("`flush`"), "{error}");
     assert_eq!(processor.counts().blocks_lost, Losses::refused(1));
     assert_eq!(calls(&mut controller, before), []);
-    assert_eq!(unapplied(&controller), [(id::GAIN, 0.25)]);
+    assert_eq!(pending(&controller), [(id::GAIN, 0.25)]);
     end(controller, processor);
 }
 
 fn in_f64(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = load(ctx)
         .activate::<f64>(setup(layout(ctx, false)))
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     set(&mut controller, id::GAIN, 0.25);
     let mut out = Output::new(&Capacity::default());
     let flushed = on_audio_thread(|| assert_no_alloc(|| processor.flush(&mut out)));
     if let Err(error) = flushed {
         panic!("a flush: {}", chain(&error));
     }
-    assert_eq!(unapplied(&controller), []);
+    assert_eq!(pending(&controller), []);
     let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.25), 0);
     assert_eq!(points(&mut controller), [gain]);
     end(controller, processor);
@@ -391,7 +388,7 @@ fn a_gesture(ctx: &Ctx<'_>) {
     set(
         &mut controller,
         id::SCRIPT,
-        f64::from(cue::EDIT_OPEN) / 255.0,
+        f64::from(trigger::EDIT_OPEN) / 255.0,
     );
     let out = flush(&mut processor);
     assert_eq!(written(&out), [], "a gestured value is an edit alone");
@@ -403,7 +400,7 @@ fn a_gesture(ctx: &Ctx<'_>) {
     set(
         &mut controller,
         id::SCRIPT,
-        f64::from(cue::EDIT_END) / 255.0,
+        f64::from(trigger::EDIT_END) / 255.0,
     );
     flush(&mut processor);
     assert!(!processor.in_gesture(gain));
@@ -416,7 +413,7 @@ fn requested(ctx: &Ctx<'_>) {
 
     let (mut controller, mut processor) = start(ctx, 0);
     assert_eq!(controller.take_notices(), []);
-    cue_controller(&mut controller, 0, cue::FLUSH, None);
+    trigger_controller(&mut controller, 0, trigger::FLUSH, None);
     assert_eq!(controller.take_notices(), [Notice::FlushRequested]);
     assert_eq!(controller.take_notices(), []);
     let before = records(&mut controller).len();
@@ -428,10 +425,10 @@ fn requested(ctx: &Ctx<'_>) {
 
 fn no_parameters(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
-    crate::cases::cue_plugin(&mut plugin, 0, cue::NO_PARAMS_EXTENSION);
+    crate::cases::trigger_plugin(&mut plugin, 0, trigger::NO_PARAMS_EXTENSION);
     let (mut controller, mut processor) = plugin
         .activate::<f32>(setup(layout(ctx, false)))
-        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     let before = records(&mut controller).len();
     let out = flush(&mut processor);
     assert_eq!(written(&out), []);
@@ -442,7 +439,7 @@ fn no_parameters(ctx: &Ctx<'_>) {
 /// A plugin that fails the call has its values again with the next block, and processing is stopped again.
 fn a_refused_flush(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
-    cue_controller(&mut controller, 0, cue::REFUSE_FLUSH, None);
+    trigger_controller(&mut controller, 0, trigger::REFUSE_FLUSH, None);
     set(&mut controller, id::GAIN, 0.25);
     let before = records(&mut controller).len();
     let mut out = Output::new(&Capacity::default());
@@ -451,7 +448,7 @@ fn a_refused_flush(ctx: &Ctx<'_>) {
     assert_eq!(error.reason(), "flush: the parameters were not flushed");
     assert!(std::error::Error::source(&error).is_some(), "{error:?}");
     assert_eq!(processor.counts().blocks_lost, Losses::ZERO);
-    assert_eq!(unapplied(&controller), [(id::GAIN, 0.25)]);
+    assert_eq!(pending(&controller), [(id::GAIN, 0.25)]);
     assert_eq!(
         calls(&mut controller, before),
         first_flush_calls(ctx.format)
@@ -460,25 +457,25 @@ fn a_refused_flush(ctx: &Ctx<'_>) {
     run(&mut processor);
     let block = records(&mut controller).split_off(before);
     assert_eq!(of(&block, Kind::ParamIn), [(id::GAIN, 0.25)]);
-    assert_eq!(unapplied(&controller), []);
+    assert_eq!(pending(&controller), []);
     end(controller, processor);
 }
 
 /// A plugin that took the values and will not stop has them, what it wrote is in the output, and it is left processing.
 fn a_refused_stop(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, script::EMIT);
-    cue_controller(&mut controller, script::EMIT, cue::REFUSE_STOP, None);
+    trigger_controller(&mut controller, script::EMIT, trigger::REFUSE_STOP, None);
     set(&mut controller, id::MODE, 1.0);
     let mut out = Output::new(&Capacity::default());
     let error = flush_into(&mut processor, &mut out).expect_err("the plugin will not stop");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     assert_eq!(error.reason(), "flush: processing did not stop");
-    assert_eq!(unapplied(&controller), []);
+    assert_eq!(pending(&controller), []);
     assert_eq!(points(&mut controller), [(id::MODE, 1.0, 0)]);
     assert_eq!(written(&out), [(id::GAIN, 0.25, 0), (id::TONE, 0.5, 0)]);
     let before = records(&mut controller).len();
     flush(&mut processor);
     assert_eq!(calls(&mut controller, before), [Kind::Block]);
-    cue_controller(&mut controller, 0, 0, None);
+    trigger_controller(&mut controller, 0, 0, None);
     end(controller, processor);
 }

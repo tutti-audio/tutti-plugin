@@ -1,5 +1,5 @@
-//! The figures the cases expect, written from the specs and the witness's documented behaviour; nothing here is read
-//! from the plugin. A figure that differs by format has one value per format.
+//! The figures the cases expect, written from the specs and the test plugin's documented behaviour; nothing here is
+//! read from the plugin. A figure that differs by format has one value per format.
 
 use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_plugin_db::{ClapId, ClassUid, PluginId};
@@ -9,16 +9,16 @@ use tutti_shared_plugin::transcript::Kind;
 use crate::Format;
 use crate::harness::Gap;
 
-/// The CLAP id of the witness.
+/// The CLAP id of the test plugin.
 pub const CLAP_ID: &str = "tutti.shared";
-/// A CLAP id the witness does not have.
+/// A CLAP id the test plugin does not have.
 pub const CLAP_UNKNOWN: &str = "tutti.shared.nope";
 
-/// The class id of the witness's effect (the "Audio Module Class"), as sixteen bytes in memory order.
+/// The class id of the test plugin's effect (the "Audio Module Class"), as sixteen bytes in memory order.
 pub const VST3_COMPONENT: [u8; 16] = *b"tutti-shared-cmp";
-/// The class id of the witness's separate controller class.
+/// The class id of the test plugin's separate controller class.
 pub const VST3_CONTROLLER: [u8; 16] = *b"tutti-shared-ctl";
-/// A class id the witness's factory does not list.
+/// A class id the test plugin's factory does not list.
 pub const VST3_UNKNOWN: [u8; 16] = *b"tutti-shared-nop";
 
 /// The persisted id of the single-component instrument of the VST 3 test plugin (`tutti-vst3-test-plugin`), in the
@@ -72,7 +72,7 @@ pub fn asking_for_the_editor_passes_the_bind_point(format: Format) -> bool {
     }
 }
 
-/// The id of the witness's plugin in `format`.
+/// The id of the test plugin in `format`.
 pub fn plugin_id(format: Format) -> PluginId {
     match format {
         Format::Clap => clap_id(CLAP_ID),
@@ -80,7 +80,7 @@ pub fn plugin_id(format: Format) -> PluginId {
     }
 }
 
-/// An id of `format` that names no plugin of the witness.
+/// An id of `format` that names no plugin of its library.
 pub fn unknown_id(format: Format) -> PluginId {
     match format {
         Format::Clap => clap_id(CLAP_UNKNOWN),
@@ -92,7 +92,7 @@ fn clap_id(text: &str) -> PluginId {
     PluginId::Clap(ClapId::new(text.to_owned()).expect("a usable CLAP id"))
 }
 
-/// The class a host must not load as a plugin: the witness's controller class. `None` where the format has no
+/// The class a host must not load as a plugin: the test plugin's controller class. `None` where the format has no
 /// separate controller.
 pub fn controller_id(format: Format) -> Option<PluginId> {
     match format {
@@ -119,7 +119,7 @@ pub fn gaps(format: Format) -> &'static [Gap] {
     }
 }
 
-/// The script word's bits, as the witness documents them: what the plugin declares of itself changes with them.
+/// The script word's bits, as the test plugin documents them: what the plugin declares of itself changes with them.
 pub mod script {
     /// `Mode` is declared unreadable: CLAP a step span of 3.5, VST 3 a negative step count.
     pub const MALFORMED_PARAM: u32 = 1 << 7;
@@ -179,7 +179,7 @@ pub mod script {
     pub const MANUAL_GAIN: u32 = 1 << 28;
     /// The render mode `Notes`: every output sample is the highest key down there, plus 1000 a channel, or 0.
     pub const NOTES: u32 = 3;
-    /// The render mode `Emit`: no audio, and each block writes the output events and values the witness lists.
+    /// The render mode `Emit`: no audio, and each block writes the output events and values the test plugin lists.
     pub const EMIT: u32 = 6;
     /// CLAP: each block ends every note it was told to start.
     pub const END_NOTES: u32 = 1 << 29;
@@ -189,8 +189,9 @@ pub mod script {
     pub const SECOND_NOTE_INPUT: u32 = 1 << 31;
 }
 
-/// The values of the witness's `Script` parameter that make it tell its host something, as the witness documents them.
-pub mod cue {
+/// The values of the test plugin's `Script` parameter that make it tell its host something, as the test plugin
+/// documents them.
+pub mod trigger {
     /// `Mode` is also flagged bypass, enum and periodic.
     pub const EXTRA_FLAGS: u8 = 70;
     /// The aux input is a 5.1 surround port.
@@ -357,10 +358,10 @@ pub fn read_tone(format: Format, n: f64) -> f64 {
 /// The commands of a flood that find the binding's queue of 256 full: it makes 300.
 pub const FLOOD_LOST: u64 = 44;
 
-/// An id the witness's MIDI mapping names that is no parameter of it.
+/// An id the test plugin's MIDI mapping names that is no parameter of it.
 pub const UNDECLARED: u32 = 99;
 
-/// What the witness's VST 3 controller maps, and nothing else: `(event input, channel, controller, parameter)`, a
+/// What the test plugin's VST 3 controller maps, and nothing else: `(event input, channel, controller, parameter)`, a
 /// controller of 128 the channel pressure and 129 the pitch bend. Input 1 is there under `script::SECOND_NOTE_INPUT`.
 pub const VST3_MAPPING: [(u16, u16, u16, u32); 9] = [
     (0, 0, 74, id::GAIN),
@@ -397,8 +398,8 @@ fn note_port(name: &str) -> Vec<EventPort> {
     }]
 }
 
-/// The ports the witness declares: a main stereo input and output, an aux mono input, and a note port each way of 16
-/// channels. A CLAP port has no default-active flag, so its aux input is active; a VST 3 aux bus is not.
+/// The ports the test plugin declares: a main stereo input and output, an aux mono input, and a note port each way of
+/// 16 channels. A CLAP port has no default-active flag, so its aux input is active; a VST 3 aux bus is not.
 pub fn ports(format: Format) -> Ports {
     let aux_active = match format {
         Format::Clap => true,
@@ -546,7 +547,7 @@ pub fn unreadable_param_cause(format: Format) -> &'static str {
     }
 }
 
-/// What the witness declares of one parameter, in the plugin's own unit.
+/// What the test plugin declares of one parameter, in the plugin's own unit.
 #[derive(Clone, Copy, Debug)]
 pub struct Param {
     /// The id, the same in every format.
@@ -568,7 +569,7 @@ pub struct Param {
 const AUTO: ParamFlags = ParamFlags::AUTOMATABLE;
 const MODULATED: ParamFlags = ParamFlags::MODULATABLE;
 
-/// The parameters of the witness in the order it lists them. `Tone` is a decreasing log map in VST 3
+/// The parameters of the test plugin in the order it lists them. `Tone` is a decreasing log map in VST 3
 /// (`plain = 20000 * 1000^(-n)`), so its ends are asked of the plugin as 20000 then 20 and the range is 20 to 20000.
 pub const PARAMS: [Param; 6] = [
     Param {
@@ -707,7 +708,7 @@ pub fn chokes(format: Format) -> bool {
     }
 }
 
-/// The ids of the witness's parameters, by name.
+/// The ids of the test plugin's parameters, by name.
 pub mod id {
     /// Hidden, 0..=255, stepped: its value names what the plugin tells its host.
     pub const SCRIPT: u32 = 4;
@@ -780,7 +781,7 @@ pub mod transport {
     }
 }
 
-/// What the witness registers with a run loop.
+/// What the test plugin registers with a run loop.
 pub mod run_loop {
     /// The periods of its timers, in milliseconds: the first, the second and the editor's.
     pub const PERIODS_MS: [u64; 3] = [30, 70, 50];

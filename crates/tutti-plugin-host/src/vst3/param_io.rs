@@ -24,7 +24,8 @@ use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::input::{BlockInput, ParamSlot, Point};
 use crate::notices::Levels;
-use crate::reader::Reader;
+use crate::param_receiver::ParamReceiver;
+use crate::param_sender::{self, Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
 use crate::vst3::edits;
 use crate::vst3::error_map;
@@ -33,7 +34,6 @@ use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::levels;
 use crate::vst3::params::{flags, listed, units};
 use crate::vst3::state;
-use crate::wanted::{self, Listed, Wanted};
 use crate::{Closed, ControllerCounts, Deactivated, Failed};
 
 /// The parameters whose changes one block carries, which `Capacity` has no field for.
@@ -58,8 +58,8 @@ pub(crate) struct Main {
 type Change = [u64; 3];
 
 /// The audio thread's half of the values.
-pub(crate) struct ParamIn {
-    reader: Reader,
+pub(crate) struct ProcessorParams {
+    receiver: ParamReceiver,
     /// In slot order.
     params: Box<[ParamId]>,
     /// The value each parameter has at the start of the next block, as far as the processor has heard: what the
@@ -71,7 +71,7 @@ pub(crate) struct ParamIn {
 }
 
 /// The parameters of an activation, read before the plugin is activated.
-pub(crate) struct Table(Box<[Listed]>);
+pub(crate) struct Table(Box<[Param]>);
 
 /// The parameters the controller declares. One that cannot be read is left out, as its item in the listing says why.
 pub(crate) fn table(plugin: &mut Plugin<Inactive>) -> Table {
@@ -81,12 +81,12 @@ pub(crate) fn table(plugin: &mut Plugin<Inactive>) -> Table {
     let params = view
         .iter()
         .filter_map(Result::ok)
-        .map(|declared| Listed {
+        .map(|declared| Param {
             id: declared.id,
             flags: flags(declared.flags),
         })
         .collect();
-    Table(wanted::slot_order(params, |p: &Listed| p.id))
+    Table(param_sender::slot_order(params, |p: &Param| p.id))
 }
 
 impl Table {
@@ -110,7 +110,7 @@ impl Table {
         setup: &Setup,
         tail: Tail,
         mapping: Mapping,
-    ) -> (Main, Wanted, ParamIn) {
+    ) -> (Main, ParamSender, ProcessorParams) {
         let ids = self.ids();
         // A value the controller does not give, or one that is none, is not known.
         let last = match plugin.params() {
@@ -121,13 +121,13 @@ impl Table {
             None => vec![None; ids.len()].into_boxed_slice(),
         };
         let items = usize::try_from(setup.capacity.points.get()).unwrap_or(usize::MAX);
-        let (wanted, reader) = wanted::channel(self.0);
+        let (sender, receiver) = param_sender::channel(self.0);
         let gestures: Arc<[AtomicBool]> = ids.iter().map(|_| AtomicBool::new(false)).collect();
         let (changed_writer, changed) = seq_slots(ids.len());
-        let audio = ParamIn {
+        let audio = ProcessorParams {
             changed: changed_writer,
             gestures: Arc::clone(&gestures),
-            reader,
+            receiver,
             params: ids.clone(),
             last,
             queues: ParamQueues::new(ids.len(), PARAM_QUEUES.min(ids.len()), items),
@@ -140,11 +140,11 @@ impl Table {
             gestures,
             changed,
         };
-        (main, wanted, audio)
+        (main, sender, audio)
     }
 }
 
-impl ParamIn {
+impl ProcessorParams {
     /// The queues of one block, and how many waiting values they stand for: give the count to
     /// [`delivered`](Self::delivered) once the plugin has taken the block.
     ///
@@ -177,10 +177,10 @@ impl ParamIn {
     ) -> (ArrayVec<ParamQueue<'_>, PARAM_QUEUES>, usize) {
         let last = &mut self.last;
         // What the controller says a parameter has, when it changed it: the value the next change starts from.
-        self.reader.sweep(|slot, value| last[slot] = Some(value));
+        self.receiver.sweep(|slot, value| last[slot] = Some(value));
         self.queues.clear();
         let (mut count, mut queues) = (0, changed);
-        for (slot, _) in self.reader.waiting(room) {
+        for (slot, _) in self.receiver.waiting(room) {
             if !changes(slot) {
                 if queues == PARAM_QUEUES {
                     break;
@@ -194,7 +194,7 @@ impl ParamIn {
             self.queues.count(point.value.slot);
         }
         self.queues.place();
-        for (slot, value) in self.reader.waiting(count) {
+        for (slot, value) in self.receiver.waiting(count) {
             self.queues.step(slot, 0, value, self.last[slot]);
         }
         for point in points {
@@ -209,13 +209,13 @@ impl ParamIn {
 
     /// The plugin took the block: its parameters have the last values they were given.
     pub(crate) fn delivered(&mut self, count: usize) {
-        self.reader.delivered(count);
-        let seen = self.reader.swept();
+        self.receiver.delivered(count);
+        let seen = self.receiver.swept();
         for (slot, points) in self.queues.iter() {
             if let Some(point) = points.last() {
                 self.last[slot] = Some(point.value);
                 // A value still waiting is newer than this one, and the block that gives it records it.
-                if !self.reader.is_waiting(slot) {
+                if !self.receiver.is_waiting(slot) {
                     self.changed.write(slot, change(point.value, seen, false));
                 }
             }
@@ -236,11 +236,11 @@ impl ParamIn {
 
     /// The values the plugin wrote in the block, which are what its parameters have now.
     pub(crate) fn follow(&mut self, changes: &OutChanges) {
-        let seen = self.reader.swept();
+        let seen = self.receiver.swept();
         for (id, points) in changes {
             if let (Ok(slot), Some(point)) = (self.params.binary_search(&id), points.last()) {
                 self.last[slot] = Some(point.value);
-                if !self.reader.is_waiting(slot) {
+                if !self.receiver.is_waiting(slot) {
                     self.changed.write(slot, change(point.value, seen, true));
                 }
             }
@@ -315,7 +315,7 @@ impl ControllerBinding for Main {
                 refused: deactivated
                     .refused
                     .map(|e| error_map::vst3("deactivate: the plugin refused setActive(false)", e)),
-                unapplied: Vec::new(),
+                pending: Vec::new(),
                 notices: Vec::new(),
             }),
             Err(failed) => {
@@ -440,27 +440,27 @@ impl ControllerBinding for Main {
     }
 
     /// Tells the controller. A read-only or hidden parameter is refused before this call.
-    fn send(&mut self, slot: usize, listed: Listed, value: Normalized) -> Result<(), Error> {
+    fn send(&mut self, slot: usize, param: Param, value: Normalized) -> Result<(), Error> {
         let id = self.ids[slot];
         let mut view = self.view("set")?;
-        tell(&mut view, id, listed.flags, value, true).map_err(|e| refused("set", id, e))
+        tell(&mut view, id, param.flags, value, true).map_err(|e| refused("set", id, e))
     }
 
     /// The SDK's own wrapper gives its controller the values a processor writes the same way (`basewrapper.cpp`). The
     /// binding drops the controller's echo.
-    fn tell_values(&mut self, wanted: &Wanted) {
+    fn tell_values(&mut self, sender: &ParamSender) {
         let ids = &self.ids;
         let Some(mut view) = self.plugin.params() else {
             return;
         };
         self.changed.drain(|slot, [bits, seen, written], _| {
             // `seen` is the generation's own 32 bits.
-            if !wanted.seen_by(slot, Generation::new(seen as u32)) {
+            if !sender.is_current(slot, Generation::new(seen as u32)) {
                 return;
             }
             // The processor stores what a `Normalized` holds, so nothing is changed here.
             let value = Normalized::clamped(f64::from_bits(bits));
-            let flags = wanted.listed(slot).flags;
+            let flags = sender.param(slot).flags;
             if let Err(error) = tell(&mut view, ids[slot], flags, value, written == 0) {
                 // A controller that refuses a value shows the one it had, and no app can act on that.
                 tracing::debug!(%error, "the controller refused a parameter's value");

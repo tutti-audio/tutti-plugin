@@ -1,15 +1,17 @@
-//! The witness the host's contract opens: one library exporting every format the layer hosts, configured only
+//! The test plugin the host's contract opens: one library exporting every format the layer hosts, configured only
 //! through its state and read back through the state it saves.
 //!
 //! It depends on the format bindings' C headers (`clap-sys` for the CLAP shell, `tutti-vst3-sys` for the VST 3 shell) and on no tutti crate, so it is an independent
-//! witness of what a host sends. There is no exported control function, environment variable or file: a test
+//! test plugin of what a host sends. There is no exported control function, environment variable or file: a test
 //! `restore`s a state blob (the config word, then the parameter values, see [`transcript`]) to configure it (the value of
 //! the `Script` parameter also makes it tell its host something, a run-time trigger), and
 //! `save`s to read what the host did, in the order the plugin received it and before it repaired anything.
 //!
-//! The witness records what the host sent before it clamps, rounds or orders anything, so the transcript shows the raw
-//! value. The CLAP entry is [`clap_entry`] and the plugin `tutti.shared`; the VST 3 module is [`GetPluginFactory`] with the module entry points of each OS, listing one effect class and its separate controller class. What the plugin declares (ids, ranges,
-//! defaults, ports) is `core::spec`; the contract copies those figures by hand and never imports them.
+//! The test plugin records what the host sent before it clamps, rounds or orders anything, so the transcript shows the
+//! raw value. The CLAP entry is [`clap_entry`] and the plugin `tutti.shared`; the VST 3 module is [`GetPluginFactory`]
+//! with the module entry points of each OS, listing one effect class and its separate controller class. What the plugin
+//! declares (ids, ranges, defaults, ports) is `core::spec`; the contract copies those figures by hand and never imports
+//! them.
 #![allow(
     unsafe_code,
     reason = "a plugin is a C ABI: the library exports raw entry points and implements the host's callbacks"

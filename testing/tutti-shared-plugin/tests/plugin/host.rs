@@ -42,7 +42,7 @@ pub(crate) fn factory() -> &'static clap_plugin_factory {
     let entry = &tutti_shared_plugin::clap_entry;
     // SAFETY: the entry's function pointers are the plugin's own, called as a host calls them.
     unsafe {
-        assert!(entry.init.expect("init")(c"witness".as_ptr()));
+        assert!(entry.init.expect("init")(c"test plugin".as_ptr()));
         &*entry.get_factory.expect("get_factory")(CLAP_PLUGIN_FACTORY_ID.as_ptr())
             .cast::<clap_plugin_factory>()
     }
