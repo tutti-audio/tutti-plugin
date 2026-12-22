@@ -981,6 +981,7 @@ dependencies = [
  "tutti-buffers",
  "tutti-events",
  "tutti-midi1",
+ "tutti-music",
  "tutti-plugin-db",
  "tutti-plugin-host",
  "tutti-plugin-types",

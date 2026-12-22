@@ -185,10 +185,12 @@ fn a_kind_is_named_by_its_code_and_a_code_past_the_kinds_names_none() {
         (35, Kind::EventFor),
         (36, Kind::EventAt),
         (37, Kind::MainThread),
+        (38, Kind::Transport),
+        (39, Kind::TransportValue),
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(38), None);
+    assert_eq!(Kind::from_code(40), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

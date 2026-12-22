@@ -688,3 +688,49 @@ pub fn sent(format: Format, id: u32, n: f64) -> f64 {
         }
     }
 }
+
+/// The state flags of a transport, from the two headers: CLAP `clap_transport_flags`, VST 3
+/// `ProcessContext::StatesAndFlags`.
+pub mod transport {
+    /// CLAP's.
+    #[cfg(feature = "clap")]
+    pub mod clap {
+        /// `CLAP_TRANSPORT_HAS_TEMPO`.
+        pub const HAS_TEMPO: u32 = 1 << 0;
+        /// `CLAP_TRANSPORT_HAS_BEATS_TIMELINE`.
+        pub const HAS_BEATS: u32 = 1 << 1;
+        /// `CLAP_TRANSPORT_HAS_SECONDS_TIMELINE`.
+        pub const HAS_SECONDS: u32 = 1 << 2;
+        /// `CLAP_TRANSPORT_HAS_TIME_SIGNATURE`.
+        pub const HAS_SIGNATURE: u32 = 1 << 3;
+        /// `CLAP_TRANSPORT_IS_PLAYING`.
+        pub const PLAYING: u32 = 1 << 4;
+        /// `CLAP_TRANSPORT_IS_RECORDING`.
+        pub const RECORDING: u32 = 1 << 5;
+        /// `CLAP_TRANSPORT_IS_LOOP_ACTIVE`.
+        pub const LOOP: u32 = 1 << 6;
+    }
+
+    /// VST 3's.
+    #[cfg(feature = "vst3")]
+    pub mod vst3 {
+        /// `kPlaying`.
+        pub const PLAYING: u32 = 1 << 1;
+        /// `kCycleActive`.
+        pub const CYCLE_ACTIVE: u32 = 1 << 2;
+        /// `kRecording`.
+        pub const RECORDING: u32 = 1 << 3;
+        /// `kSystemTimeValid`.
+        pub const SYSTEM_TIME: u32 = 1 << 8;
+        /// `kProjectTimeMusicValid`.
+        pub const MUSIC: u32 = 1 << 9;
+        /// `kTempoValid`.
+        pub const TEMPO: u32 = 1 << 10;
+        /// `kBarPositionValid`.
+        pub const BAR: u32 = 1 << 11;
+        /// `kCycleValid`.
+        pub const CYCLE: u32 = 1 << 12;
+        /// `kTimeSigValid`.
+        pub const SIGNATURE: u32 = 1 << 13;
+    }
+}

@@ -64,6 +64,13 @@ pub enum Kind {
     /// A block was processed, or refused: the `id` is its frames and the `value` its steady time, -1 when the host
     /// gave none (CLAP `steady_time`; VST 3 `continousTimeSamples` when `kContTimeValid`).
     Block,
+    /// The transport of the block before it (CLAP `clap_process::transport`, VST 3 `ProcessData::processContext`):
+    /// the `id` is its flags as received (`flags`, `state`), the `value` 1, or 0 when the pointer was null. A
+    /// [`Kind::TransportValue`] follows for each field its flags make valid.
+    Transport,
+    /// One field of the [`Kind::Transport`] before it: the `id` is one of [`field`], the `value` as received (a CLAP
+    /// position is its fixed-point count).
+    TransportValue,
     /// The channels of one audio port of a block: the `id` is the port's index, plus 65536 for an output.
     BusChannels,
     /// The silent channels of one input port of a block, as the host flagged them: the `id` is the port's index, the
@@ -123,6 +130,40 @@ pub enum Kind {
     MainThread,
 }
 
+/// What a [`Kind::TransportValue`] is of. The host's system time is not recorded: it is a clock's.
+pub mod field {
+    /// CLAP `tempo`, VST 3 `tempo`.
+    pub const TEMPO: u32 = 0;
+    /// CLAP `tempo_inc`.
+    pub const TEMPO_INCREMENT: u32 = 1;
+    /// CLAP `tsig_num`, VST 3 `timeSigNumerator`.
+    pub const SIGNATURE_NUMERATOR: u32 = 2;
+    /// CLAP `tsig_denom`, VST 3 `timeSigDenominator`.
+    pub const SIGNATURE_DENOMINATOR: u32 = 3;
+    /// CLAP `song_pos_beats`, VST 3 `projectTimeMusic`.
+    pub const BEATS: u32 = 4;
+    /// CLAP `bar_start`, VST 3 `barPositionMusic`.
+    pub const BAR_START: u32 = 5;
+    /// CLAP `bar_number`.
+    pub const BAR_NUMBER: u32 = 6;
+    /// CLAP `loop_start_beats`, VST 3 `cycleStartMusic`.
+    pub const LOOP_START_BEATS: u32 = 7;
+    /// CLAP `loop_end_beats`, VST 3 `cycleEndMusic`.
+    pub const LOOP_END_BEATS: u32 = 8;
+    /// CLAP `song_pos_seconds`.
+    pub const SECONDS: u32 = 9;
+    /// CLAP `loop_start_seconds`.
+    pub const LOOP_START_SECONDS: u32 = 10;
+    /// CLAP `loop_end_seconds`.
+    pub const LOOP_END_SECONDS: u32 = 11;
+    /// VST 3 `sampleRate`.
+    pub const SAMPLE_RATE: u32 = 12;
+    /// VST 3 `projectTimeSamples`.
+    pub const PROJECT_SAMPLES: u32 = 13;
+    /// VST 3 `continousTimeSamples`.
+    pub const CONTINUOUS_SAMPLES: u32 = 14;
+}
+
 /// The most bytes of one System Exclusive message the transcript records.
 pub const SYSEX_RECORDED: usize = 64;
 
@@ -132,7 +173,7 @@ pub fn note_address(port: u16, channel: u16, key: u16) -> u32 {
     u32::from(port) << 24 | u32::from(channel) << 8 | u32::from(key)
 }
 
-const KINDS: [Kind; 38] = [
+const KINDS: [Kind; 40] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -171,6 +212,8 @@ const KINDS: [Kind; 38] = [
     Kind::EventFor,
     Kind::EventAt,
     Kind::MainThread,
+    Kind::Transport,
+    Kind::TransportValue,
 ];
 
 impl Kind {

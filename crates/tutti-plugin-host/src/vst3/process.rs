@@ -20,6 +20,7 @@ use crate::vst3::activate::output_capacity;
 use crate::vst3::events_in;
 use crate::vst3::events_out;
 use crate::vst3::param_io::ParamIn;
+use crate::vst3::transport;
 
 /// The audio-thread half of a VST 3 activation.
 pub(crate) struct Audio {
@@ -97,6 +98,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .processor
             .enter()
             .map_err(|e| failed(e, "process: the audio-thread role was not taken"))?;
+        let transport = block.transport.map(|at| transport::transport(&at));
         let mut list: Vec<Timed<Event<'_>>> = mem::take(&mut self.list);
         events_in::events(input, &mut list);
         let (changes, delivered) = self.params.block(input);
@@ -115,6 +117,9 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         }
         if let Some(time) = block.steady_time {
             call = call.steady_time(time);
+        }
+        if let Some(transport) = &transport {
+            call = call.transport(transport);
         }
         let result = audio
             .start_processing()

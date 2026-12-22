@@ -208,7 +208,8 @@ impl<F: Float> Processor<F> {
     /// - [`ErrorKind::MainThread`](crate::ErrorKind::MainThread): this is the plugin's own main thread.
     /// - [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput): the block is longer than the largest block, has
     ///   another number of views than the active ports, or a view that does not hold its port's channels and the
-    ///   block's frames, or a pushed event or change is at or past the block's frames. The plugin is not called.
+    ///   block's frames, a pushed event or change is at or past the block's frames, or the format cannot carry a value
+    ///   of the [transport](Process::transport). The plugin is not called.
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): the plugin failed the block, or would not start processing.
     pub fn process(
         &mut self,

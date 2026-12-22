@@ -36,6 +36,7 @@ mod process;
 mod rig;
 pub mod spec;
 mod state;
+mod transport;
 mod values;
 
 pub use cases::{Case, Ctx, cases};

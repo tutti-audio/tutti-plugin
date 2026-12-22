@@ -11,15 +11,18 @@ use tutti_vst3_sys::Steinberg::Vst::Event_::EventTypes_::{
     kPolyPressureEvent,
 };
 use tutti_vst3_sys::Steinberg::Vst::MediaTypes_::kAudio;
-use tutti_vst3_sys::Steinberg::Vst::ProcessContext_::StatesAndFlags_::kContTimeValid;
+use tutti_vst3_sys::Steinberg::Vst::ProcessContext_::StatesAndFlags_::{
+    kBarPositionValid, kContTimeValid, kCycleValid, kProjectTimeMusicValid, kTempoValid,
+    kTimeSigValid,
+};
 use tutti_vst3_sys::Steinberg::Vst::ProcessModes_::kOffline;
 use tutti_vst3_sys::Steinberg::Vst::SpeakerArr::{kMono, kStereo};
 use tutti_vst3_sys::Steinberg::Vst::SymbolicSampleSizes_::{kSample32, kSample64};
 use tutti_vst3_sys::Steinberg::Vst::{
     AudioBusBuffers, BusInfo, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait,
     IConnectionPoint, IConnectionPointTrait, IEventList, IEventListTrait, IMessage,
-    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ProcessData, ProcessSetup,
-    RoutingInfo, SpeakerArrangement, kInfiniteTail,
+    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ProcessContext, ProcessData,
+    ProcessSetup, RoutingInfo, SpeakerArrangement, kInfiniteTail,
 };
 use tutti_vst3_sys::Steinberg::Vst::{
     DataEvent, Event__type0, LegacyMIDICCOutEvent, NoteOffEvent, NoteOnEvent, PolyPressureEvent,
@@ -38,7 +41,7 @@ use crate::core::cue;
 use crate::core::script::{Mode, Tail};
 use crate::core::spec::{GAIN, PARAMS, TONE};
 use crate::core::{Core, NoteIn};
-use crate::transcript::{Kind, note_address};
+use crate::transcript::{Kind, field, note_address};
 
 /// The effect object.
 pub(super) struct Component {
@@ -315,6 +318,8 @@ impl IAudioProcessorTrait for Component {
             .map_or(-1.0, |context| context.continousTimeSamples as f64);
         let frames = u32::try_from(data.numSamples).unwrap_or(0);
         self.core.note(Kind::Block, frames, steady);
+        // SAFETY: a non-null context is the host's, valid for this call.
+        note_context(&self.core, unsafe { data.processContext.as_ref() });
         // SAFETY: the bus lists are the host's, as many as the counts say, valid for this call.
         unsafe { self.note_buses(data) };
         let lists = !data.outputEvents.is_null() && !data.outputParameterChanges.is_null();
@@ -348,6 +353,43 @@ impl IAudioProcessorTrait for Component {
         } else {
             script.tail_frames()
         }
+    }
+}
+
+/// Records the block's transport: the context's state and each field that is always valid or that the state makes
+/// valid.
+fn note_context(core: &Core, context: Option<&ProcessContext>) {
+    let Some(c) = context else {
+        core.note(Kind::Transport, 0, 0.0);
+        return;
+    };
+    core.note(Kind::Transport, c.state, 1.0);
+    let value = |field: u32, value: f64| core.note(Kind::TransportValue, field, value);
+    value(field::SAMPLE_RATE, c.sampleRate);
+    value(field::PROJECT_SAMPLES, c.projectTimeSamples as f64);
+    let valid = |flag: u32| c.state & flag != 0;
+    if valid(kContTimeValid as u32) {
+        value(field::CONTINUOUS_SAMPLES, c.continousTimeSamples as f64);
+    }
+    if valid(kTempoValid as u32) {
+        value(field::TEMPO, c.tempo);
+    }
+    if valid(kTimeSigValid as u32) {
+        value(field::SIGNATURE_NUMERATOR, f64::from(c.timeSigNumerator));
+        value(
+            field::SIGNATURE_DENOMINATOR,
+            f64::from(c.timeSigDenominator),
+        );
+    }
+    if valid(kProjectTimeMusicValid as u32) {
+        value(field::BEATS, c.projectTimeMusic);
+    }
+    if valid(kBarPositionValid as u32) {
+        value(field::BAR_START, c.barPositionMusic);
+    }
+    if valid(kCycleValid as u32) {
+        value(field::LOOP_START_BEATS, c.cycleStartMusic);
+        value(field::LOOP_END_BEATS, c.cycleEndMusic);
     }
 }
 

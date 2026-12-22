@@ -9,9 +9,11 @@ use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_NOTE_END,
     CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON,
     CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_VALUE,
-    CLAP_NOTE_EXPRESSION_BRIGHTNESS, clap_event_header, clap_event_midi, clap_event_midi_sysex,
+    CLAP_NOTE_EXPRESSION_BRIGHTNESS, CLAP_TRANSPORT_HAS_BEATS_TIMELINE,
+    CLAP_TRANSPORT_HAS_SECONDS_TIMELINE, CLAP_TRANSPORT_HAS_TEMPO,
+    CLAP_TRANSPORT_HAS_TIME_SIGNATURE, clap_event_header, clap_event_midi, clap_event_midi_sysex,
     clap_event_note, clap_event_note_expression, clap_event_param_gesture, clap_event_param_value,
-    clap_input_events, clap_output_events,
+    clap_event_transport, clap_input_events, clap_output_events,
 };
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
 use clap_sys::ext::audio_ports_activation::CLAP_EXT_AUDIO_PORTS_ACTIVATION;
@@ -36,7 +38,7 @@ use crate::core::cue::{self, Edit};
 use crate::core::script::Mode;
 use crate::core::spec::{GAIN, LAST_MESSAGE, PARAMS, TONE};
 use crate::core::{Core, NoteIn};
-use crate::transcript::{Kind, note_address};
+use crate::transcript::{Kind, field, note_address};
 
 /// What `create_plugin` hands the host: the `clap_plugin` first, so a pointer to one is a pointer to the other.
 #[repr(C)]
@@ -183,6 +185,36 @@ unsafe extern "C" fn on_main_thread(plugin: *const clap_plugin) {
     }
 }
 
+/// Records the block's transport: its flags and each field they make valid.
+fn note_transport(core: &Core, transport: Option<&clap_event_transport>) {
+    let Some(t) = transport else {
+        core.note(Kind::Transport, 0, 0.0);
+        return;
+    };
+    core.note(Kind::Transport, t.flags, 1.0);
+    let value = |field: u32, value: f64| core.note(Kind::TransportValue, field, value);
+    if t.flags & CLAP_TRANSPORT_HAS_TEMPO != 0 {
+        value(field::TEMPO, t.tempo);
+        value(field::TEMPO_INCREMENT, t.tempo_inc);
+    }
+    if t.flags & CLAP_TRANSPORT_HAS_TIME_SIGNATURE != 0 {
+        value(field::SIGNATURE_NUMERATOR, f64::from(t.tsig_num));
+        value(field::SIGNATURE_DENOMINATOR, f64::from(t.tsig_denom));
+    }
+    if t.flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE != 0 {
+        value(field::BEATS, t.song_pos_beats as f64);
+        value(field::BAR_START, t.bar_start as f64);
+        value(field::BAR_NUMBER, f64::from(t.bar_number));
+        value(field::LOOP_START_BEATS, t.loop_start_beats as f64);
+        value(field::LOOP_END_BEATS, t.loop_end_beats as f64);
+    }
+    if t.flags & CLAP_TRANSPORT_HAS_SECONDS_TIMELINE != 0 {
+        value(field::SECONDS, t.song_pos_seconds as f64);
+        value(field::LOOP_START_SECONDS, t.loop_start_seconds as f64);
+        value(field::LOOP_END_SECONDS, t.loop_end_seconds as f64);
+    }
+}
+
 /// Applies every parameter value and note in a host's event list, in its order.
 ///
 /// # Safety
@@ -282,6 +314,8 @@ unsafe extern "C" fn process(
             process.steady_time as f64
         },
     );
+    // SAFETY: the transport is null or the host's, valid for this call.
+    note_transport(core, unsafe { process.transport.as_ref() });
     // SAFETY: the buffers are the host's, valid for this call, as many as its counts say.
     unsafe { note_ports(core, process) };
     core.note(

@@ -11,10 +11,11 @@ use tutti_clap::{
     Processor,
 };
 use tutti_plugin_types::{ErrorKind, ParamId, Setup};
-use tutti_units::Losses;
+use tutti_units::{Losses, SampleRate};
 
 use crate::clap::events_out;
 use crate::clap::param_io::ParamIn;
+use crate::clap::transport;
 use crate::input::{BlockInput, emptied};
 use crate::process::{Cause, MAX_AUDIO_PORTS, Output, Process, ProcessError};
 use crate::processor::ProcessorBinding;
@@ -25,6 +26,7 @@ pub(crate) struct Audio {
     active_inputs: usize,
     active_outputs: usize,
     max_block: usize,
+    sample_rate: SampleRate,
     /// The parameter values on their way to the plugin.
     params: ParamIn,
     /// The list a block's input is merged into, empty between blocks and with room for the most one carries.
@@ -51,6 +53,7 @@ impl Audio {
             active_inputs: active(setup.layout.inputs()),
             active_outputs: active(setup.layout.outputs()),
             max_block: setup.max_block.get(),
+            sample_rate: setup.rate,
             params,
             list: Vec::with_capacity(input_events),
             out: OutEvents::with_capacity(EventCapacity::new(events, crate::convert::EVENT_BYTES)),
@@ -82,6 +85,10 @@ impl<F: Float> ProcessorBinding<F> for Audio {
                 "process: the block does not have one view per active output port",
             ));
         }
+        let transport = block
+            .transport
+            .map(|at| transport::transport(&at, self.sample_rate))
+            .transpose()?;
         let mut ins = ArrayVec::<AudioInput<'_, F>, MAX_AUDIO_PORTS>::new();
         for planes in block.audio_in {
             ins.try_push(AudioInput::Buffer(AudioBuffer::from(*planes)))
@@ -105,6 +112,9 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .out_events(&mut self.out);
         if let Some(time) = block.steady_time {
             call = call.steady_time(time);
+        }
+        if let Some(transport) = &transport {
+            call = call.transport(transport);
         }
         let mut list: Vec<Timed<Event<'_>>> = mem::take(&mut self.list);
         let delivered = self.params.block(input, &mut list);

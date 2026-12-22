@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 
 use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_events::Timed;
-use tutti_plugin_types::{Capacity, Error, ErrorKind, OutEvent, ParamChange};
+use tutti_plugin_types::{Capacity, Error, ErrorKind, OutEvent, ParamChange, Transport};
 use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_units::{Frame, Losses, Samples};
 
@@ -39,17 +39,19 @@ pub(crate) const MAX_AUDIO_PORTS: usize = 128;
 pub struct Process<'a, 'b, 'c, F: Float> {
     pub(crate) frames: Samples,
     pub(crate) steady_time: Option<Frame>,
+    pub(crate) transport: Option<Transport>,
     pub(crate) audio_in: &'a [Planes<'c, F>],
     pub(crate) audio_out: &'b mut [PlanesMut<'c, F>],
 }
 
 impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
-    /// A block of `frames` frames with no audio views and no steady time.
+    /// A block of `frames` frames with no audio views, no steady time and no transport.
     #[must_use]
     pub fn new(frames: Samples) -> Self {
         Process {
             frames,
             steady_time: None,
+            transport: None,
             audio_in: &[],
             audio_out: &mut [],
         }
@@ -61,6 +63,27 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
     #[must_use]
     pub fn steady_time(mut self, time: Frame) -> Self {
         self.steady_time = Some(time);
+        self
+    }
+
+    /// Where the app's timeline is at the block's first frame. It holds for this block alone: without it a CLAP plugin
+    /// is given no transport, which its header reads as a free running host, and a VST 3 plugin a stopped transport at
+    /// project time 0 with nothing else known.
+    ///
+    /// A `None` is not told: its flag is left unset. VST 3 has no unknown project time, so it is told 0.
+    ///
+    /// CLAP takes the position in beats and the bar in one, so a plugin is told them when both
+    /// [`beat`](Transport::beat) and [`bar`](Transport::bar) are known, and neither otherwise (nor the loop in beats);
+    /// the time signature goes with the bar alone. It also takes the loop in seconds, beside the project time: it is
+    /// worked out from the position by the block's tempo, which is exact while the tempo is constant, and left out
+    /// without a tempo or a beat.
+    ///
+    /// A value the format cannot carry refuses the block with [`ErrorKind::InvalidInput`], and nothing is clamped: a
+    /// position that is not finite, and for CLAP a position or loop bound outside its fixed point (about 4.29 billion
+    /// beats or seconds) or a bar number outside `i32`.
+    #[must_use]
+    pub fn transport(mut self, transport: Transport) -> Self {
+        self.transport = Some(transport);
         self
     }
 
@@ -85,6 +108,7 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
         f.debug_struct("Process")
             .field("frames", &self.frames)
             .field("steady_time", &self.steady_time)
+            .field("transport", &self.transport)
             .field("audio_in", &self.audio_in.len())
             .field("audio_out", &self.audio_out.len())
             .finish()
