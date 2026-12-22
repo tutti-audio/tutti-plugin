@@ -11,53 +11,34 @@ description = "The host's contract: the same cases against every plugin format, 
 [lints]
 workspace = true
 
-# A format is on when its feature is; the cases run once per format that is. The witness is a library cargo builds as an
-# rlib for a dependency, so the contract opens its cdylib, which `cargo build -p tutti-shared-plugin` makes first. With no
-# format on the crate is empty and takes no dependency.
-[features]
-clap = ["cases", "tutti-plugin-host/clap"]
-vst3 = ["cases", "tutti-plugin-host/vst3"]
-# The ARA tests (`tests/ara`), over the formats that are on. They open the ARA test shell's cdylib, which
-# `cargo build -p tutti-ara-test-shell --lib --examples` makes first.
-ara = ["cases", "tutti-plugin-host/ara"]
-# What the cases need, whichever format runs them.
-cases = [
-    "dep:assert_no_alloc",
-    "dep:flush-denormals",
-    "dep:tutti-buffers",
-    "dep:tutti-events",
-    "dep:tutti-midi1",
-    "dep:tutti-music",
-    "dep:tutti-plugin-db",
-    "dep:tutti-plugin-host",
-    "dep:tutti-plugin-types",
-    "dep:tutti-plugin-ump",
-    "dep:tutti-rt-main-thread",
-    "dep:tutti-shared-plugin",
-    "dep:tutti-units",
-    "dep:tempfile",
-]
-
+# The host is built with every format and ARA: the contract is never shipped, so it has no features of its own. A host
+# with one format is covered by building and testing `tutti-plugin-host` by itself. The witness is a library cargo builds
+# as an rlib for a dependency, so the contract opens its cdylib, which `cargo build -p tutti-shared-plugin` makes first;
+# the ARA tests (`tests/ara`) open the ARA test shell's, which `cargo build -p tutti-ara-test-shell --lib --examples`
+# makes.
 [dependencies]
-tutti-buffers = { workspace = true, optional = true }
-tutti-events = { workspace = true, optional = true }
-tutti-midi1 = { workspace = true, optional = true }
-tutti-music = { workspace = true, optional = true }
-tutti-plugin-db = { version = "0.1.0", path = "../../crates/tutti-plugin-db", optional = true }
-tutti-plugin-host = { version = "0.1.0", path = "../../crates/tutti-plugin-host", optional = true }
-tutti-plugin-types = { version = "0.1.0", path = "../../crates/tutti-plugin-types", optional = true }
-tutti-plugin-ump = { version = "0.1.0", path = "../../crates/tutti-plugin-ump", optional = true }
-tutti-rt-main-thread = { workspace = true, optional = true }
+tutti-buffers.workspace = true
+tutti-events.workspace = true
+tutti-midi1.workspace = true
+tutti-music.workspace = true
+tutti-plugin-db = { version = "0.1.0", path = "../../crates/tutti-plugin-db" }
+tutti-plugin-host = { version = "0.1.0", path = "../../crates/tutti-plugin-host", features = [
+    "clap",
+    "vst3",
+    "ara",
+] }
+tutti-plugin-types = { version = "0.1.0", path = "../../crates/tutti-plugin-types" }
+tutti-plugin-ump = { version = "0.1.0", path = "../../crates/tutti-plugin-ump" }
+tutti-rt-main-thread.workspace = true
 # The transcript's reader, which the witness owns so the contract has no layout code of its own.
-tutti-shared-plugin = { path = "../tutti-shared-plugin", optional = true }
-tempfile = { version = "3", optional = true }
-assert_no_alloc = { workspace = true, optional = true }
+tutti-shared-plugin = { path = "../tutti-shared-plugin" }
+tempfile = "3"
+assert_no_alloc.workspace = true
 # A case that wraps a block in the caller's own denormal mode.
-flush-denormals = { workspace = true, optional = true }
-tutti-units = { workspace = true, optional = true }
+flush-denormals.workspace = true
+tutti-units.workspace = true
 
 [dev-dependencies]
-tutti-rt-main-thread.workspace = true
 libtest-mimic = "0.8"
 # The plugin the ARA tests load; they open its cdylib.
 tutti-ara-test-shell.workspace = true
@@ -66,7 +47,3 @@ tutti-ara-test-shell.workspace = true
 [[test]]
 name = "contract"
 harness = false
-
-[[test]]
-name = "ara"
-required-features = ["ara"]

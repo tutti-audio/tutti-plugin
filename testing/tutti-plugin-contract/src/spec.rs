@@ -2,9 +2,7 @@
 //! from the plugin. A figure that differs by format has one value per format.
 
 use tutti_buffers::{ChannelCount, ChannelMap};
-#[cfg(feature = "clap")]
-use tutti_plugin_db::ClapId;
-use tutti_plugin_db::{ClassUid, PluginId};
+use tutti_plugin_db::{ClapId, ClassUid, PluginId};
 use tutti_plugin_types::{AudioPort, ErrorKind, EventPort, Layout, ParamFlags, Ports, Role};
 use tutti_shared_plugin::transcript::Kind;
 
@@ -25,7 +23,6 @@ pub const VST3_UNKNOWN: [u8; 16] = *b"tutti-shared-nop";
 
 /// The persisted id of the single-component instrument of the VST 3 test plugin (`tutti-vst3-test-plugin`), in the
 /// printed order, which is the same on every OS.
-#[cfg(feature = "vst3")]
 pub const SINGLE_COMPONENT: [u8; 16] = *b"TUTTIVT3TESTINST";
 
 /// The persisted id of a class whose `TUID` holds `bytes`: the 32 digits Steinberg prints, which on Windows (where
@@ -41,14 +38,9 @@ pub fn class_uid(bytes: [u8; 16]) -> ClassUid {
 }
 
 /// What the plugin hears of a host of version `version`: VST 3 has no host version to tell.
-pub fn host_version(
-    format: Format,
-    #[cfg_attr(not(feature = "clap"), expect(unused_variables))] version: &str,
-) -> &str {
+pub fn host_version(format: Format, version: &str) -> &str {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => version,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => "",
     }
 }
@@ -56,9 +48,7 @@ pub fn host_version(
 /// `Gain` at `normalized` as the processor is given it: CLAP the plain value in dB of -12..=0, VST 3 the normalized one.
 pub fn gain_as_given(format: Format, normalized: f64) -> f64 {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => -12.0 + 12.0 * normalized,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => normalized,
     }
 }
@@ -68,9 +58,7 @@ pub fn gain_as_given(format: Format, normalized: f64) -> f64 {
 /// `getProcessContextRequirements` and the GUI, so VST 3's buses do not.
 pub fn ports_pass_the_bind_point(format: Format) -> bool {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => true,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => false,
     }
 }
@@ -79,9 +67,7 @@ pub fn ports_pass_the_bind_point(format: Format) -> bool {
 /// the view (`createView`), CLAP asks `is_api_supported`.
 pub fn asking_for_the_editor_passes_the_bind_point(format: Format) -> bool {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => false,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => true,
     }
 }
@@ -89,9 +75,7 @@ pub fn asking_for_the_editor_passes_the_bind_point(format: Format) -> bool {
 /// The id of the witness's plugin in `format`.
 pub fn plugin_id(format: Format) -> PluginId {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => clap_id(CLAP_ID),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => PluginId::Vst3(class_uid(VST3_COMPONENT)),
     }
 }
@@ -99,14 +83,11 @@ pub fn plugin_id(format: Format) -> PluginId {
 /// An id of `format` that names no plugin of the witness.
 pub fn unknown_id(format: Format) -> PluginId {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => clap_id(CLAP_UNKNOWN),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => PluginId::Vst3(class_uid(VST3_UNKNOWN)),
     }
 }
 
-#[cfg(feature = "clap")]
 fn clap_id(text: &str) -> PluginId {
     PluginId::Clap(ClapId::new(text.to_owned()).expect("a usable CLAP id"))
 }
@@ -115,9 +96,7 @@ fn clap_id(text: &str) -> PluginId {
 /// separate controller.
 pub fn controller_id(format: Format) -> Option<PluginId> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => None,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => Some(PluginId::Vst3(class_uid(VST3_CONTROLLER))),
     }
 }
@@ -126,9 +105,7 @@ pub fn controller_id(format: Format) -> Option<PluginId> {
 /// `IPluginBase::initialize` of the component. A load activates nothing, so no `Activate` or `Setup` follows.
 pub fn load_records(format: Format) -> &'static [Kind] {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => &[Kind::Init],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => &[Kind::Init, Kind::Connect],
     }
 }
@@ -137,9 +114,7 @@ pub fn load_records(format: Format) -> &'static [Kind] {
 /// list's length and only shrinks.
 pub fn gaps(format: Format) -> &'static [Gap] {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => &[],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => &[],
     }
 }
@@ -223,7 +198,6 @@ pub mod cue {
     /// The aux input is a first-order ambiX port.
     pub const AMBISONIC_AUX: u8 = 72;
     /// CLAP: the plugin must be processed in real time.
-    #[cfg(feature = "clap")]
     pub const HARD_REALTIME: u8 = 73;
     /// Registers a timer of the first period.
     pub const TIMER: u8 = 63;
@@ -238,19 +212,14 @@ pub mod cue {
     /// Unregisters them.
     pub const FDS_OFF: u8 = 68;
     /// Registers a timer and a descriptor through the editor's frame (VST 3).
-    #[cfg(feature = "vst3")]
     pub const FRAME_RUN_LOOP: u8 = 69;
     /// A request for a flush (CLAP).
-    #[cfg(feature = "clap")]
     pub const FLUSH: u8 = 46;
     /// From then on a `process` of no frames is refused (VST 3).
-    #[cfg(feature = "vst3")]
     pub const REFUSE_FLUSH: u8 = 47;
     /// From then on `setProcessing(false)` is refused (VST 3).
-    #[cfg(feature = "vst3")]
     pub const REFUSE_STOP: u8 = 48;
     /// The plugin has no `clap.params`.
-    #[cfg(feature = "clap")]
     pub const NO_PARAMS_EXTENSION: u8 = 49;
     /// A restart with no reason.
     pub const RESTART: u8 = 1;
@@ -296,10 +265,8 @@ pub mod cue {
     pub const AT_ACTIVATION: u8 = 21;
     /// The MIDI mapping changed: controller 74 of channel 0 moves to `Tone`, 75 is new, for `Mode`, and nothing else
     /// is mapped (VST 3).
-    #[cfg(feature = "vst3")]
     pub const REMAP: u8 = 22;
     /// [`REMAP`] while the plugin is activated.
-    #[cfg(feature = "vst3")]
     pub const REMAP_AT_ACTIVATION: u8 = 23;
     /// Edits `Gain` as the plugin's window would: a gesture with the values 0.25 and 0.5.
     pub const EDIT_GESTURE: u8 = 24;
@@ -322,64 +289,49 @@ pub mod cue {
     /// A gesture at 0.5 on a parameter the plugin does not declare.
     pub const EDIT_UNDECLARED: u8 = 33;
     /// A group of two gestures: `Gain` at 0.25, `Tone` at 0.75 (VST 3).
-    #[cfg(feature = "vst3")]
     pub const EDIT_GROUP: u8 = 34;
     /// A group of two values with no gesture: `Gain` at 0.25, `Tone` at 0.75 (VST 3).
-    #[cfg(feature = "vst3")]
     pub const EDIT_GROUP_VALUES: u8 = 35;
     /// Asks for the editor: twice in VST 3, once in CLAP.
     pub const OPEN_EDITOR: u8 = 36;
     /// From now on the controller performs each value the host sets (VST 3).
-    #[cfg(feature = "vst3")]
     pub const EDIT_ECHO: u8 = 37;
     /// [`EDIT_GESTURE`] while the plugin is activated (VST 3).
-    #[cfg(feature = "vst3")]
     pub const EDIT_AT_ACTIVATION: u8 = 38;
 
     /// From now on the component's state calls answer "not implemented" (VST 3).
-    #[cfg(feature = "vst3")]
     pub const NO_COMPONENT_STATE: u8 = 39;
     /// From now on the controller's state calls answer "not implemented" (VST 3).
-    #[cfg(feature = "vst3")]
     pub const NO_CONTROLLER_STATE: u8 = 40;
     /// From now on the plugin refuses to save: CLAP's `save`, VST 3's component `getState`.
     pub const REFUSE_SAVE: u8 = 41;
     /// From now on the controller refuses to save (VST 3).
-    #[cfg(feature = "vst3")]
     pub const REFUSE_CONTROLLER_SAVE: u8 = 42;
     /// From now on the plugin refuses a load: CLAP's `load`, VST 3's component `setState`.
     pub const REFUSE_LOAD: u8 = 43;
     /// From now on the controller refuses its own state (VST 3).
-    #[cfg(feature = "vst3")]
     pub const REFUSE_CONTROLLER_LOAD: u8 = 44;
     /// From now on the plugin has no `clap.state`.
-    #[cfg(feature = "clap")]
     pub const NO_STATE_EXTENSION: u8 = 45;
     /// The editor asks to be resized.
     pub const EDITOR_RESIZE: u8 = 50;
     /// The editor asks to be resized from a thread of its own.
     pub const EDITOR_RESIZE_THREAD: u8 = 51;
     /// The editor asks to be shown from a thread of its own (CLAP).
-    #[cfg(feature = "clap")]
     pub const EDITOR_SHOW_THREAD: u8 = 52;
     /// The editor asks to be hidden (CLAP).
-    #[cfg(feature = "clap")]
     pub const EDITOR_HIDE: u8 = 53;
     /// The editor says it was destroyed (CLAP).
-    #[cfg(feature = "clap")]
     pub const EDITOR_CLOSED: u8 = 54;
     /// The editor says its window is lost, not destroyed (CLAP).
-    #[cfg(feature = "clap")]
     pub const EDITOR_LOST: u8 = 55;
     /// From then on the editor gives a side past `i32::MAX`.
     pub const EDITOR_OVERFLOW: u8 = 56;
     /// From then on the editor gives a rect of negative width (VST 3).
-    #[cfg(feature = "vst3")]
     pub const EDITOR_NEGATIVE: u8 = 57;
     /// From then on the editor refuses its window.
     pub const EDITOR_REFUSE_PARENT: u8 = 58;
     /// From then on the editor is not shown (CLAP).
-    #[cfg(feature = "clap")]
     pub const EDITOR_REFUSE_SHOW: u8 = 59;
     /// From then on the editor takes no scale.
     pub const EDITOR_REFUSE_SCALE: u8 = 60;
@@ -397,9 +349,7 @@ pub const STATE_VALUES: [f64; 6] = [0.25, 2.0 / 3.0, 0.0, 0.5, 0.0, 0.75];
 /// plain range 20..=20000, so the plain value `20000 * 1000^(-n)` is read linearly in it.
 pub fn read_tone(format: Format, n: f64) -> f64 {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => (20_000.0 * 1000.0_f64.powf(-n) - 20.0) / 19_980.0,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => n,
     }
 }
@@ -408,12 +358,10 @@ pub fn read_tone(format: Format, n: f64) -> f64 {
 pub const FLOOD_LOST: u64 = 44;
 
 /// An id the witness's MIDI mapping names that is no parameter of it.
-#[cfg(feature = "vst3")]
 pub const UNDECLARED: u32 = 99;
 
 /// What the witness's VST 3 controller maps, and nothing else: `(event input, channel, controller, parameter)`, a
 /// controller of 128 the channel pressure and 129 the pitch bend. Input 1 is there under `script::SECOND_NOTE_INPUT`.
-#[cfg(feature = "vst3")]
 pub const VST3_MAPPING: [(u16, u16, u16, u32); 9] = [
     (0, 0, 74, id::GAIN),
     (0, 1, 74, id::TONE),
@@ -453,9 +401,7 @@ fn note_port(name: &str) -> Vec<EventPort> {
 /// channels. A CLAP port has no default-active flag, so its aux input is active; a VST 3 aux bus is not.
 pub fn ports(format: Format) -> Ports {
     let aux_active = match format {
-        #[cfg(feature = "clap")]
         Format::Clap => true,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => false,
     };
     Ports {
@@ -477,9 +423,7 @@ pub fn ports(format: Format) -> Ports {
 /// Never: it has one entry per audio port of [`ports`].
 pub fn default_layout(format: Format) -> Layout {
     let aux = match format {
-        #[cfg(feature = "clap")]
         Format::Clap => Some(ChannelMap::MONO),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => None,
     };
     Layout::new(
@@ -495,9 +439,7 @@ pub fn default_layout(format: Format) -> Layout {
 /// `setActive(true)`, which carries neither. Each is `(kind, id, value)`.
 pub fn setup_records(format: Format, max_block: u32, rate: f64) -> Vec<(Kind, u32, f64)> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![(Kind::MinBlock, 1, 0.0), (Kind::Activate, max_block, rate)],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![(Kind::Setup, max_block, rate), (Kind::Activate, 0, 0.0)],
     }
 }
@@ -507,9 +449,7 @@ pub fn setup_records(format: Format, max_block: u32, rate: f64) -> Vec<(Kind, u3
 /// every bus too.
 pub fn default_port_records(format: Format) -> Vec<(u32, f64)> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![(0, 1.0), (1, 1.0), (65536, 1.0)],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![(0, 1.0), (1, 0.0), (65536, 1.0)],
     }
 }
@@ -519,31 +459,25 @@ pub fn default_port_records(format: Format) -> Vec<(u32, f64)> {
 /// audio bus, both directions.
 pub fn layout_records(format: Format) -> Vec<(u32, f64)> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![(0, 1.0), (65536, 1.0)],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![(0, 1.0), (1, 1.0), (65536, 1.0)],
     }
 }
 
 /// What the plugin recorded of being asked for mono main ports while its aux input declares no channels: the aux bus is
 /// offered its current, empty arrangement.
-#[cfg(feature = "vst3")]
 pub fn empty_aux_records() -> Vec<(u32, f64)> {
     vec![(0, 1.0), (1, 0.0), (65536, 1.0)]
 }
 
 /// What the CLAP plugin logs as a warning from `destroy`, when its script says so.
-#[cfg(feature = "clap")]
 pub const LAST_MESSAGE: &str = "tutti.shared is destroyed";
 
 /// How an activation that asks a main port for three discrete channels fails: CLAP can say it and the plugin declines;
 /// no VST 3 arrangement is it, so the plugin is not asked.
 pub fn discrete_error(format: Format) -> ErrorKind {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => ErrorKind::Refused,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => ErrorKind::Unsupported,
     }
 }
@@ -553,7 +487,6 @@ pub fn discrete_error(format: Format) -> ErrorKind {
 /// one object's records, after what the activation recorded before them.
 pub fn closing_records(format: Format) -> Vec<Vec<Kind>> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![vec![
             Kind::Init,
             Kind::RenderMode,
@@ -565,7 +498,6 @@ pub fn closing_records(format: Format) -> Vec<Vec<Kind>> {
             Kind::Deactivate,
             Kind::Terminate,
         ]],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![
             vec![
                 Kind::Init,
@@ -600,9 +532,7 @@ pub fn odd_aux() -> ChannelMap {
 /// bus info that the plugin refuses is refused.
 pub fn unreadable_port(format: Format) -> ErrorKind {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => ErrorKind::Malformed,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => ErrorKind::Refused,
     }
 }
@@ -611,9 +541,7 @@ pub fn unreadable_port(format: Format) -> ErrorKind {
 /// number of steps, which the layer finds; VST 3's negative step count is what the binding refuses.
 pub fn unreadable_param_cause(format: Format) -> &'static str {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => "not a whole number of steps",
-        #[cfg(feature = "vst3")]
         Format::Vst3 => "negative step count",
     }
 }
@@ -717,9 +645,7 @@ pub const IDENTITY_STEPPED: [Param; 2] = [
 /// `silenceFlags`, a bit per silent channel.
 pub fn silent_input_mask(format: Format) -> f64 {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => 1.0,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => 1.0,
     }
 }
@@ -728,9 +654,7 @@ pub fn silent_input_mask(format: Format) -> f64 {
 /// `(id, channels)` with an output's id 65536 above its index. An inactive port is handed to the plugin too.
 pub fn block_ports(format: Format) -> Vec<(u32, f64)> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![(0, 2.0), (1, 1.0), (65536, 2.0)],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![(0, 2.0), (1, 1.0), (65536, 2.0)],
     }
 }
@@ -739,9 +663,7 @@ pub fn block_ports(format: Format) -> Vec<(u32, f64)> {
 /// call, so processing stops and the next block starts it.
 pub fn reset_records(format: Format) -> Vec<Kind> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![Kind::Reset],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![Kind::StopProcessing, Kind::StartProcessing],
     }
 }
@@ -752,9 +674,7 @@ pub fn reset_records(format: Format) -> Vec<Kind> {
 /// parameter.
 pub fn narrow_output(format: Format) -> (u64, u64) {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => (1, 1),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => (0, 2),
     }
 }
@@ -763,13 +683,10 @@ pub fn narrow_output(format: Format) -> (u64, u64) {
 /// can be set. VST 3 has no modulation, so none of its parameters is modulatable.
 pub fn flags(format: Format, param: &Param) -> ParamFlags {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => param.flags,
-        #[cfg(feature = "vst3")]
         Format::Vst3 if param.flags.contains(ParamFlags::HIDDEN) => {
             param.flags.difference(MODULATED) | ParamFlags::READ_ONLY
         }
-        #[cfg(feature = "vst3")]
         Format::Vst3 => param.flags.difference(MODULATED),
     }
 }
@@ -777,9 +694,7 @@ pub fn flags(format: Format, param: &Param) -> ParamFlags {
 /// Whether `format` has parameter modulation.
 pub fn modulatable(format: Format) -> bool {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => true,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => false,
     }
 }
@@ -787,9 +702,7 @@ pub fn modulatable(format: Format) -> bool {
 /// Whether `format` has a note choke.
 pub fn chokes(format: Format) -> bool {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => true,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => false,
     }
 }
@@ -815,16 +728,11 @@ pub mod id {
 /// decides.
 pub fn sent(format: Format, id: u32, n: f64) -> f64 {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => match id {
             id::GAIN => -12.0 + 12.0 * n,
             _ => (3.0 * n).round(),
         },
-        #[cfg(feature = "vst3")]
-        Format::Vst3 => {
-            let _ = id;
-            n
-        }
+        Format::Vst3 => n,
     }
 }
 
@@ -832,7 +740,6 @@ pub fn sent(format: Format, id: u32, n: f64) -> f64 {
 /// `ProcessContext::StatesAndFlags`.
 pub mod transport {
     /// CLAP's.
-    #[cfg(feature = "clap")]
     pub mod clap {
         /// `CLAP_TRANSPORT_HAS_TEMPO`.
         pub const HAS_TEMPO: u32 = 1 << 0;
@@ -851,7 +758,6 @@ pub mod transport {
     }
 
     /// VST 3's.
-    #[cfg(feature = "vst3")]
     pub mod vst3 {
         /// `kPlaying`.
         pub const PLAYING: u32 = 1 << 1;

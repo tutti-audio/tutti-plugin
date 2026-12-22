@@ -52,7 +52,6 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![
             ("a_gesture_spans_two_flushes", a_gesture),
             ("a_request_for_a_flush_is_told_once", requested),
@@ -61,7 +60,6 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 no_parameters,
             ),
         ],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![
             ("a_refused_flush_keeps_its_values", a_refused_flush),
             ("a_refused_stop_after_a_flush_loses_nothing", a_refused_stop),
@@ -142,9 +140,7 @@ fn of(records: &[Record], kind: Kind) -> Vec<(u32, f64)> {
 /// What a flush of a plugin that is not processing is made of.
 fn first_flush_calls(format: Format) -> Vec<Kind> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![Kind::Flush],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![Kind::StartProcessing, Kind::Block, Kind::StopProcessing],
     }
 }
@@ -152,9 +148,7 @@ fn first_flush_calls(format: Format) -> Vec<Kind> {
 /// What a flush of a processing plugin is made of.
 fn flush_call(format: Format) -> Vec<Kind> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![Kind::Flush],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![Kind::Block],
     }
 }
@@ -176,9 +170,7 @@ fn reaches_the_plugin(ctx: &Ctx<'_>) {
     );
     let flushed = records(&mut controller).split_off(before);
     match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => assert_eq!(of(&flushed, Kind::Flush), [(1, 1.0)]),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             assert_eq!(of(&flushed, Kind::Block), [(0, -1.0)]);
             // The main and aux inputs and the output.
@@ -254,7 +246,6 @@ fn nothing_waiting(ctx: &Ctx<'_>) {
 /// flush takes the two points at offset 0.
 fn what_the_plugin_writes(ctx: &Ctx<'_>) {
     match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => {
             let (mut controller, mut processor) = start(ctx, 0);
             set(
@@ -268,7 +259,6 @@ fn what_the_plugin_writes(ctx: &Ctx<'_>) {
             assert_eq!(controller.take_notices(), []);
             end(controller, processor);
         }
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             let (mut controller, mut processor) = start(ctx, script::EMIT);
             let mut out = flush(&mut processor);
@@ -392,7 +382,6 @@ fn in_f64(ctx: &Ctx<'_>) {
 }
 
 /// A CLAP gesture begun in one flush and ended in the next is told as edits and seen by `in_gesture`.
-#[cfg(feature = "clap")]
 fn a_gesture(ctx: &Ctx<'_>) {
     use tutti_plugin_types::{EditKind, Notice};
 
@@ -422,7 +411,6 @@ fn a_gesture(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "clap")]
 fn requested(ctx: &Ctx<'_>) {
     use tutti_plugin_types::Notice;
 
@@ -438,7 +426,6 @@ fn requested(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "clap")]
 fn no_parameters(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     crate::cases::cue_plugin(&mut plugin, 0, cue::NO_PARAMS_EXTENSION);
@@ -453,7 +440,6 @@ fn no_parameters(ctx: &Ctx<'_>) {
 }
 
 /// A plugin that fails the call has its values again with the next block, and processing is stopped again.
-#[cfg(feature = "vst3")]
 fn a_refused_flush(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     cue_controller(&mut controller, 0, cue::REFUSE_FLUSH, None);
@@ -479,7 +465,6 @@ fn a_refused_flush(ctx: &Ctx<'_>) {
 }
 
 /// A plugin that took the values and will not stop has them, what it wrote is in the output, and it is left processing.
-#[cfg(feature = "vst3")]
 fn a_refused_stop(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, script::EMIT);
     cue_controller(&mut controller, script::EMIT, cue::REFUSE_STOP, None);

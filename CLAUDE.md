@@ -17,23 +17,32 @@ rustdoc is the truth.
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --exclude tutti-plugin-host --all-targets -- -D warnings   # no feature
-cargo clippy --workspace --all-targets --all-features -- -D warnings                  # and --features clap, vst3, clap,ara, vst3,ara
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo clippy --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --all-targets -- -D warnings   # no feature
+cargo clippy -p tutti-plugin-scan -p tutti-plugin-probe --all-targets --features clap -- -D warnings   # and vst3
+cargo clippy -p tutti-plugin-host --all-targets --features clap -- -D warnings   # and vst3, clap,ara, vst3,ara
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                         # the library the probe's tests open
 cargo build -p tutti-shared-plugin                        # the witness the host's contract opens (its own tests need no build first)
 cargo build -p tutti-ara-test-shell --lib --examples         # the ARA plugin the contract's ARA tests open (not --all-targets)
-cargo nextest run --workspace --exclude tutti-plugin-host # not `cargo test`; and with all of the workspace under --all-features, --features clap, vst3, clap,ara, vst3,ara
-cargo test --workspace --exclude tutti-plugin-host --doc  # nextest does not run doctests; and again with --all-features
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --exclude tutti-plugin-host --no-deps   # and again with --all-features
-cargo tree -d --workspace --target all -e normal,build,dev --depth 0 --prefix none   # no `tutti-` line, with each feature set
+cargo nextest run --workspace --all-features              # not `cargo test`
+cargo nextest run --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract
+cargo nextest run -p tutti-plugin-scan -p tutti-plugin-probe --features clap   # and vst3
+cargo nextest run -p tutti-plugin-host --features clap     # and vst3, clap,ara, vst3,ara
+cargo test --workspace --all-features --doc               # nextest does not run doctests
+cargo test --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --doc
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --no-deps
+cargo tree -d --workspace --target all -e normal,build,dev --depth 0 --prefix none   # no `tutti-` line; also with --all-features, --features clap, vst3
 cargo deny check
-cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc --all-features   # and with no feature, excluding the host
-cargo clippy --workspace --all-targets --target aarch64-apple-darwin --all-features     # likewise
+cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc --all-features
+cargo clippy --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --all-targets --target x86_64-pc-windows-msvc
+cargo clippy --workspace --all-targets --target aarch64-apple-darwin --all-features
+cargo clippy --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --all-targets --target aarch64-apple-darwin
 ```
 
-`tutti-plugin-host` needs a format feature, so a workspace run with no feature leaves it out
-(`--exclude tutti-plugin-host`).
+`tutti-plugin-host` needs a format feature, and the contract builds it with all of them. So a workspace run with no
+feature leaves both out, and the host with one format is linted and tested by package (`-p`).
 
 `rust-toolchain.toml` pins the toolchain and `Cargo.lock` is committed (`--locked`). Never set
 `RUSTFLAGS`; CI does.
@@ -88,14 +97,20 @@ VST 3), depending on the format headers and `raw-window-handle` (the window of i
 read back through the transcript it saves (`tutti_shared_plugin::transcript`).
 
 `testing/tutti-plugin-contract` (never shipped, dev-only: nothing under `crates/` depends on it) is the host's contract: every
-case against every format that is on, over the witness, one `libtest-mimic` trial per (format, case) and one per format
-for its gap ratchet. The out-of-process twin's piece adds the trait that lets the cases run against a second host. It is
-empty with no format feature on. Its feature `ara` adds `tests/ara`, a test binary of its own, over the ARA test
+case against every format, over the witness, one `libtest-mimic` trial per (format, case) and one per format
+for its gap ratchet. The out-of-process twin's piece adds the trait that lets the cases run against a second host. It has
+no features: it builds the host with `clap`, `vst3` and `ara`. `tests/ara` is a test binary of its own, over the ARA test
 plugin's CLAP and VST 3 shells (`tutti-ara-test-shell`, from `tutti-plugin-formats`).
 
 Scan and probe do not depend on types, and types does not depend on them; the host depends on neither scan nor probe. A tutti crate from another repository
 is named in `[workspace.dependencies]` at the revision the format bindings pin, and CI fails when a tutti crate appears
 in the tree twice.
+
+## Features
+
+A feature's `cfg` stands where the feature is chosen (its module, its re-export, its enum variant, a dispatch to
+that format's code), never on each item, field, statement or test that follows from it. What one format needs lives in that format's
+module. The contract always builds both formats and has no format `cfg`.
 
 ## Unsafe
 

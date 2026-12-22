@@ -14,9 +14,7 @@ const RENDERER: Roles = Roles::PLAYBACK_RENDERER;
 
 fn companion(format: Format) -> Companion {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => Companion::Clap,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => Companion::Vst3,
     }
 }
@@ -45,9 +43,7 @@ fn deactivate(controller: Controller, processor: Processor<f32>) -> Plugin {
 /// One block over the shell's ports: the VST 3 shell has one stereo port each way, the CLAP shell none.
 fn run_a_block(format: Format, processor: &mut Processor<f32>) {
     let ports = match format {
-        #[cfg(feature = "clap")]
         Format::Clap => 0,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => 1,
     };
     let input = vec![0.0_f32; 2 * FRAMES];
@@ -185,7 +181,6 @@ fn a_bind_after_an_activation_is_refused() {
 
 /// The CLAP shell has no state and no editor, so these two are VST 3's here; the contract's `bind_point` cases have
 /// both formats.
-#[cfg(feature = "vst3")]
 #[test]
 fn a_bind_after_a_restore_or_an_editor_is_refused() {
     use tutti_plugin_host::State;
@@ -216,9 +211,7 @@ fn a_plugin_without_ara_is_not_bound() {
         let (_init, document) = document(&of_the_format);
         let mut plugin = witness(&witnesses, format);
         let why = match format {
-            #[cfg(feature = "clap")]
             Format::Clap => "no ARA plug-in extension",
-            #[cfg(feature = "vst3")]
             Format::Vst3 => "no IPlugInEntryPoint2",
         };
         refused(
@@ -231,7 +224,6 @@ fn a_plugin_without_ara_is_not_bound() {
     }
 }
 
-#[cfg(all(feature = "clap", feature = "vst3"))]
 #[test]
 fn a_bound_value_is_refused_by_the_other_formats_plugin() {
     let rig = Rig::ara_shell();

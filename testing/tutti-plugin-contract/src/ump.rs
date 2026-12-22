@@ -7,7 +7,6 @@ use tutti_plugin_ump::Converter;
 use tutti_plugin_ump::tutti_ump::function_block::GroupsSpanned;
 use tutti_plugin_ump::tutti_ump::midi2::{Attribute, BendValue, ChannelVoice, Pitch, Velocity};
 use tutti_plugin_ump::tutti_ump::{Address, Group, Message, Ump};
-#[cfg(feature = "vst3")]
 use tutti_shared_plugin::transcript::note_address;
 use tutti_units::{Losses, Semitones};
 
@@ -57,14 +56,9 @@ fn converted_packets_arrive(ctx: &Ctx<'_>) {
     run(&mut processor);
     let tuning = |note, semitones: f64, id, at| {
         let (value, to) = match ctx.format {
-            #[cfg(feature = "clap")]
             Format::Clap => (semitones, address(note)),
             // A VST 3 note expression names no channel or key.
-            #[cfg(feature = "vst3")]
-            Format::Vst3 => {
-                let _ = note;
-                (semitones / 240.0 + 0.5, note_address(0, 0, 0))
-            }
+            Format::Vst3 => (semitones / 240.0 + 0.5, note_address(0, 0, 0)),
         };
         Seen::Expression(2, value, to, id, at)
     };

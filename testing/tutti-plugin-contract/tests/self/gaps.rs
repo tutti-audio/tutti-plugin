@@ -75,7 +75,6 @@ fn a_gap_that_names_a_case_at_its_count_holds() {
 }
 
 /// A case about a controller class has no trial for a format with none, and a gap cannot name it there.
-#[cfg(all(feature = "clap", feature = "vst3"))]
 #[test]
 fn the_controller_case_is_listed_for_vst3_only() {
     use tutti_plugin_contract::cases;

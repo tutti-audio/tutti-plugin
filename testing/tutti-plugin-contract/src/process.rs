@@ -5,7 +5,6 @@
 
 use std::hint::black_box;
 use std::num::NonZeroU32;
-#[cfg(feature = "clap")]
 use std::sync::Arc;
 
 use assert_no_alloc::assert_no_alloc;
@@ -109,9 +108,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 /// VST 3's reset is a call the plugin can refuse; CLAP's answers nothing.
 fn refused_stop(format: Format) -> Vec<(&'static str, Case)> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![(
             "a_reset_the_plugin_refuses_is_an_error",
             a_reset_the_plugin_refuses_is_an_error,
@@ -123,12 +120,10 @@ fn refused_stop(format: Format) -> Vec<(&'static str, Case)> {
 /// component callback for the audio thread that runs the app's code.
 fn audio_thread_calls(format: Format) -> Vec<(&'static str, Case)> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![(
             "a_wake_that_panics_in_a_block_is_counted",
             a_wake_that_panics_in_a_block_is_counted,
         )],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![],
     }
 }
@@ -498,7 +493,6 @@ fn a_reset_on_the_plugins_main_thread_is_refused(ctx: &Ctx<'_>) {
 }
 
 /// A plugin that will not stop processing was not reset, and the reset says so.
-#[cfg(feature = "vst3")]
 fn a_reset_the_plugin_refuses_is_an_error(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
     let mut outputs = [Audio::unwritten(2, FRAMES)];
@@ -763,7 +757,6 @@ fn what_does_not_fit_the_output_lists_is_counted(ctx: &Ctx<'_>) {
 }
 
 /// A wake that panics when a block raises it is caught and counted; the block and the next one run.
-#[cfg(feature = "clap")]
 fn a_wake_that_panics_in_a_block_is_counted(ctx: &Ctx<'_>) {
     let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| panic!("a wake that panics"));
     let id = spec::plugin_id(ctx.format);

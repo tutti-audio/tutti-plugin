@@ -8,11 +8,7 @@ use tutti_plugin_host::tutti_ara::{
     MusicalContextProperties, PersistentId, PlaybackRegionId, PlaybackRegionProperties, ReadError,
     ReaderFormat, RegionSequenceId, RegionSequenceProperties, TimeRange,
 };
-#[cfg(feature = "clap")]
-use tutti_plugin_host::tutti_plugin_db::ClapId;
-#[cfg(feature = "vst3")]
-use tutti_plugin_host::tutti_plugin_db::ClassUid;
-use tutti_plugin_host::tutti_plugin_db::PluginId;
+use tutti_plugin_host::tutti_plugin_db::{ClapId, ClassUid, PluginId};
 use tutti_plugin_host::{Host, Load, MainThreadMarker, Plugin};
 use tutti_plugin_types::{Layout, Setup};
 use tutti_units::{SampleRate, Samples, Seconds};
@@ -30,12 +26,10 @@ pub(crate) fn main_thread() -> MainThreadMarker {
 
 fn shell_id(format: Format) -> PluginId {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => PluginId::Clap(
             ClapId::new("org.example.ara-test.clap".to_owned()).expect("a usable id"),
         ),
         // The shell's audio class, in the printed order.
-        #[cfg(feature = "vst3")]
         Format::Vst3 => PluginId::Vst3(ClassUid::from(*b"ARATESTV3AUDIO\0\x01")),
     }
 }

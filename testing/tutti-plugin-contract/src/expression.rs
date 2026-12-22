@@ -5,15 +5,11 @@
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{Planes, PlanesMut};
-use tutti_midi1::U7;
-#[cfg(feature = "clap")]
-use tutti_midi1::U14;
 use tutti_midi1::channel_voice::Message;
-#[cfg(feature = "clap")]
 use tutti_midi1::control_change::ControllerNumber;
+use tutti_midi1::{U7, U14};
 use tutti_plugin_host::{Controller, Output, Process, Processor, PushErrorKind};
 use tutti_plugin_types::{Capacity, Event, Expression, NoteId};
-#[cfg(feature = "vst3")]
 use tutti_shared_plugin::transcript::note_address;
 use tutti_units::{Amplitude, Losses, Pan, Samples, Semitones};
 
@@ -78,9 +74,7 @@ fn others(controller: &mut Controller) -> Vec<Seen> {
 /// a note expression.
 fn given(ctx: &Ctx<'_>, expression: u32, value: f64, id: i32, at: u32) -> Seen {
     let address = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => address(60),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => note_address(0, 0, 0),
     };
     Seen::Expression(expression, value, address, id, at)
@@ -118,14 +112,8 @@ fn each_expression(ctx: &Ctx<'_>) {
     let expected: Vec<Seen> = (1..)
         .zip(table)
         .map(|(at, (value, id, clap, vst3))| match ctx.format {
-            #[cfg(feature = "clap")]
-            Format::Clap => {
-                let _ = (value, vst3);
-                given(ctx, id, clap, 1, at)
-            }
-            #[cfg(feature = "vst3")]
+            Format::Clap => given(ctx, id, clap, 1, at),
             Format::Vst3 => {
-                let _ = clap;
                 if matches!(value, Expression::Pressure(_)) {
                     Seen::Pressure(address(60), vst3, 1, at)
                 } else {
@@ -148,9 +136,7 @@ fn a_volume_of_zero(ctx: &Ctx<'_>) {
     push(&mut processor, 1, expression(60, Some(1), silence));
     run(&mut processor);
     let value = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => f64::MIN_POSITIVE,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => 0.0,
     };
     assert_eq!(others(&mut controller), [given(ctx, 0, value, 1, 1)]);
@@ -205,7 +191,6 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
     push(&mut processor, 37, on(62, Some(2)));
     push(&mut processor, 37, off(60, Some(1)));
     push(&mut processor, 37, pressure);
-    #[cfg(feature = "clap")]
     if ctx.format == Format::Clap {
         let message = Message::ControlChange {
             controller: ControllerNumber::new(1).expect("a controller"),
@@ -237,7 +222,6 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
     let new_off = Seen::Note(false, address(62), 2, 37, 0.25);
     let all = heard(&mut controller).split_off(before);
     match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => {
             let gain = spec::sent(ctx.format, spec::id::GAIN, 0.25);
             assert_eq!(
@@ -254,7 +238,6 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
                 ]
             );
         }
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             let all: Vec<Seen> = all
                 .into_iter()
@@ -291,7 +274,6 @@ fn midi_arrives(ctx: &Ctx<'_>) {
         pressure: seven(value),
     };
     let expected = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => {
             let messages = [
                 midi(
@@ -317,7 +299,6 @@ fn midi_arrives(ctx: &Ctx<'_>) {
                 Seen::Midi(0, [0xa0, 60, 127], 4),
             ]
         }
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             push(&mut processor, 0, midi(3, pressure(60, 127)));
             push(&mut processor, 1, midi(0, pressure(61, 0)));

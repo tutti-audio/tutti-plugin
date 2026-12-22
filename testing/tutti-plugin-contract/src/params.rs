@@ -20,10 +20,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ),
     ];
     let only: Vec<(&'static str, Case)> = match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![],
         // Only VST 3 can answer a plain conversion that ignores the steps: CLAP declares the span itself.
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![(
             "steps_are_the_step_count_not_the_conversion",
             steps_are_the_step_count_not_the_conversion,
@@ -106,7 +104,6 @@ fn unreadable_param_is_an_error_at_its_position(ctx: &Ctx<'_>) {
 
 /// Where a plugin answers the identity for the plain value of a stepped parameter, the steps are still its declared
 /// step count: the range is what it answered, the steps are never derived from it.
-#[cfg(feature = "vst3")]
 fn steps_are_the_step_count_not_the_conversion(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::IDENTITY_PLAIN);

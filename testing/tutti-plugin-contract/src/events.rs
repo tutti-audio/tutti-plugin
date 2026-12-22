@@ -8,7 +8,6 @@ use tutti_buffers::{Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::{Message, NoteNumber};
-#[cfg(feature = "vst3")]
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_plugin_host::{Controller, Output, Process, Processor, PushError, PushErrorKind};
 use tutti_plugin_types::{
@@ -72,7 +71,6 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
         // A note end and a note port's dialects are CLAP's.
-        #[cfg(feature = "clap")]
         Format::Clap => vec![
             ("a_note_the_plugin_ended_is_forgotten", a_note_end),
             (
@@ -82,7 +80,6 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             ("a_midi_only_port_is_given_notes_as_midi", a_midi_only_port),
         ],
         // A queue of points that are read as a line is VST 3's.
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![(
             "the_value_kept_before_a_change_is_what_the_plugin_wrote",
             the_kept_value_follows_the_plugin,
@@ -364,9 +361,7 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
     );
     let all = heard(&mut controller);
     match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => assert_eq!(all[1..], [value, note_off, note_on]),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             let notes: Vec<_> = all[1..]
                 .iter()
@@ -596,9 +591,7 @@ fn refused_pushes(ctx: &Ctx<'_>) {
     ];
     // VST 3 has no event for a controller or a program change, and the witness maps no parameter to this one.
     events.extend(match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => Vec::<(PushErrorKind, Timed<Event<'_>>)>::new(),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             let other = [
                 Message::ControlChange {
@@ -631,9 +624,7 @@ fn refused_pushes(ctx: &Ctx<'_>) {
     ];
     // VST 3 reads a hidden parameter as read-only; CLAP says no such thing.
     let hidden: Option<(PushErrorKind, Timed<ParamChange>)> = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => None,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => Some((PushErrorKind::ReadOnly, change(10, spec::id::HIDDEN, 0.5))),
     };
     changes.extend(hidden);
@@ -728,18 +719,11 @@ fn changes_as_the_format_reads_them(ctx: &Ctx<'_>) {
         let new: Vec<(u32, f64)> = all[before..].iter().map(|p| (p.2, p.1)).collect();
         before = all.len();
         let expected: Vec<(u32, f64)> = match ctx.format {
-            #[cfg(feature = "clap")]
-            Format::Clap => {
-                let _ = vst3;
-                clap.iter()
-                    .map(|&(at, v)| (at, spec::sent(ctx.format, gain, v)))
-                    .collect()
-            }
-            #[cfg(feature = "vst3")]
-            Format::Vst3 => {
-                let _ = clap;
-                vst3.to_vec()
-            }
+            Format::Clap => clap
+                .iter()
+                .map(|&(at, v)| (at, spec::sent(ctx.format, gain, v)))
+                .collect(),
+            Format::Vst3 => vst3.to_vec(),
         };
         assert_eq!(new, expected);
     };
@@ -867,7 +851,6 @@ fn nothing_allocates(ctx: &Ctx<'_>) {
 
 /// A note the plugin ended (`CLAP_EVENT_NOTE_END`) is no longer in the table: a reset sends it no note-off, a note-off
 /// with no id finds nothing, and the end is not counted as lost output.
-#[cfg(feature = "clap")]
 fn a_note_end(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::END_NOTES);
     push(&mut processor, 3, on(60, None));
@@ -894,7 +877,6 @@ fn a_note_end(ctx: &Ctx<'_>) {
 }
 
 /// The witness declares `Mode` with a span that is no whole number of steps, so no value of it has a plain one.
-#[cfg(feature = "clap")]
 fn a_parameter_with_no_range(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::MALFORMED_PARAM);
     let mode = change(0, spec::id::MODE, 0.5);
@@ -907,7 +889,6 @@ fn a_parameter_with_no_range(ctx: &Ctx<'_>) {
 /// A CLAP port that takes MIDI alone is given notes as MIDI messages, which have no id: velocity 0.5 is 64 of 127,
 /// 0.25 is 32, and a note-on of velocity 0 is sent as 1, since 0 would be a note-off. A reset stops them as MIDI too.
 /// It takes no note expression.
-#[cfg(feature = "clap")]
 fn a_midi_only_port(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::MIDI_NOTES_ONLY);
     let note = |on, velocity: f64| {
@@ -966,7 +947,6 @@ fn a_midi_only_port(ctx: &Ctx<'_>) {
 }
 
 /// The witness writes `Gain` = 0.5 in a block that was given 0.25; the value kept before the next change is the 0.5.
-#[cfg(feature = "vst3")]
 fn the_kept_value_follows_the_plugin(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::EMIT_OUTPUT);
     push_value(&mut processor, 0, spec::id::GAIN, 0.25);

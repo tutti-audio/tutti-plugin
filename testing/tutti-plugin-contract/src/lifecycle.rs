@@ -6,13 +6,9 @@ use tutti_plugin_types::{ErrorKind, Layout, ProcessMode, Setup};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 use tutti_units::{Latency, SampleRate, Samples, Tail};
 
-#[cfg(feature = "vst3")]
-use crate::cases::chain;
-#[cfg(feature = "clap")]
-use crate::cases::cue_plugin;
 use crate::cases::{
-    Case, Ctx, close, configure, configure_controller, controller_transcripts, deactivate, load,
-    transcripts,
+    Case, Ctx, chain, close, configure, configure_controller, controller_transcripts, cue_plugin,
+    deactivate, load, transcripts,
 };
 use crate::{Format, spec};
 
@@ -99,7 +95,6 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     ];
     let only: Vec<(&'static str, Case)> = match format {
         // CLAP's layout extension is optional; VST 3's call is not.
-        #[cfg(feature = "clap")]
         Format::Clap => vec![
             (
                 "a_plugin_that_cannot_change_its_layout_is_unsupported",
@@ -124,7 +119,6 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             ),
         ],
         // VST 3 has event buses a host switches on and a `setActive(false)` a plugin may refuse; CLAP has neither.
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![
             ("event_buses_are_switched_on", event_buses_are_switched_on),
             (
@@ -343,7 +337,6 @@ fn the_plugin_is_told_the_render_mode(ctx: &Ctx<'_>) {
 }
 
 /// A plugin that refuses the mode is not activated, and takes the other one.
-#[cfg(feature = "clap")]
 fn a_refused_offline_mode_hands_the_plugin_back(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::REFUSE_OFFLINE);
@@ -363,7 +356,6 @@ fn a_refused_offline_mode_hands_the_plugin_back(ctx: &Ctx<'_>) {
 
 /// A plugin that says it has to process in real time is not told to render offline: the activation is refused and the
 /// plugin handed back, to be activated in real time.
-#[cfg(feature = "clap")]
 fn a_hard_realtime_plugin_is_not_activated_offline(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     cue_plugin(&mut plugin, 0, crate::spec::cue::HARD_REALTIME);
@@ -384,7 +376,6 @@ fn a_hard_realtime_plugin_is_not_activated_offline(ctx: &Ctx<'_>) {
 
 /// A CLAP port says whether it takes `f64` (32-bit is required, 64-bit optional). An active port that does not refuses
 /// the activation; one the layout leaves off is not asked.
-#[cfg(feature = "clap")]
 fn f64_is_asked_of_active_ports_only(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::AUX_NO_F64);
@@ -472,7 +463,6 @@ fn each_activation_tells_the_plugin_its_own_setup(ctx: &Ctx<'_>) {
 }
 
 /// Every event bus is switched on, in then out; an audio bus's switch is no event bus's.
-#[cfg(feature = "vst3")]
 fn event_buses_are_switched_on(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activated(ctx);
     let saved = controller_transcripts(&mut controller).swap_remove(0);
@@ -564,7 +554,6 @@ fn close_ends_deactivated_then_terminated(ctx: &Ctx<'_>) {
 }
 
 /// A plugin that refuses `setActive(false)` is deactivated all the same and handed back, with the refusal beside it.
-#[cfg(feature = "vst3")]
 fn a_refused_deactivation_is_reported(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activated(ctx);
     configure_controller(&mut controller, spec::script::REFUSE_DEACTIVATE);
@@ -579,7 +568,6 @@ fn a_refused_deactivation_is_reported(ctx: &Ctx<'_>) {
 }
 
 /// Closing an active plugin that refuses `setActive(false)` closes it, and answers the refusal.
-#[cfg(feature = "vst3")]
 fn a_refused_deactivation_is_reported_by_close(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activated(ctx);
     configure_controller(&mut controller, spec::script::REFUSE_DEACTIVATE);
@@ -589,7 +577,6 @@ fn a_refused_deactivation_is_reported_by_close(ctx: &Ctx<'_>) {
     assert_refused_deactivation(closed.refused());
 }
 
-#[cfg(feature = "vst3")]
 fn assert_refused_deactivation(refused: Option<&tutti_plugin_types::Error>) {
     let refused = refused.expect("the refusal is answered");
     let text = chain(refused);
@@ -597,7 +584,6 @@ fn assert_refused_deactivation(refused: Option<&tutti_plugin_types::Error>) {
 }
 
 /// What a CLAP plugin logs while it is destroyed is in what closing it answers, whether it was active or not.
-#[cfg(feature = "clap")]
 fn close_answers_what_the_plugin_logged_as_it_ended(ctx: &Ctx<'_>) {
     use tutti_plugin_host::tutti_clap::LogSeverity;
     let assert_logged = |closed: tutti_plugin_host::Closed| {
@@ -729,7 +715,6 @@ fn a_layout_no_port_carries_is_an_error(ctx: &Ctx<'_>) {
 }
 
 /// Without the extension a CLAP plugin's channels cannot be changed; what it declares still activates.
-#[cfg(feature = "clap")]
 fn a_plugin_that_cannot_change_its_layout_is_unsupported(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::FIXED_LAYOUT);
@@ -742,7 +727,6 @@ fn a_plugin_that_cannot_change_its_layout_is_unsupported(ctx: &Ctx<'_>) {
 
 /// A bus with no channels, whose current arrangement is empty, is offered that empty arrangement when a layout asks
 /// another bus for other channels, as the SDK's hosting code does: nothing is filled in.
-#[cfg(feature = "vst3")]
 fn an_empty_arrangement_is_offered_as_it_is(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::EMPTY_AUX);

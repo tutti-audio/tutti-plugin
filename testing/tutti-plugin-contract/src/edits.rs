@@ -8,13 +8,9 @@ use tutti_plugin_host::{Controller, Output, Processor};
 use tutti_plugin_types::{Capacity, EditKind, Notice, ParamId};
 use tutti_units::Losses;
 
-use crate::cases::{Case, Ctx, cue_controller};
-#[cfg(feature = "vst3")]
-use crate::cases::{cue_plugin, load};
+use crate::cases::{Case, Ctx, cue_controller, cue_plugin, load};
 use crate::events::{n, points, push_value, reset, start};
-use crate::process::{Audio, end, main_signal, on_audio_thread, run_block};
-#[cfg(feature = "vst3")]
-use crate::process::{layout, setup};
+use crate::process::{Audio, end, layout, main_signal, on_audio_thread, run_block, setup};
 use crate::spec::{cue, id};
 use crate::{Format, spec};
 
@@ -46,7 +42,6 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![
             ("the_edits_of_a_failed_block_are_told", a_failed_block),
             (
@@ -55,7 +50,6 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             ),
             ("a_gesture_event_out_of_turn_is_counted", out_of_turn),
         ],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![
             (
                 "an_edited_value_reaches_the_processor",
@@ -102,9 +96,7 @@ fn edit_of(param: u32, kind: EditKind) -> Notice {
 
 fn clap(format: Format) -> bool {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => true,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => false,
     }
 }
@@ -401,7 +393,6 @@ fn nothing_allocates(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "clap")]
 fn a_failed_block(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     crate::cases::configure_controller(&mut controller, spec::script::REFUSE_PROCESS);
@@ -420,7 +411,6 @@ fn a_failed_block(ctx: &Ctx<'_>) {
 }
 
 /// A steady time that goes back is refused before the plugin runs: the last block's edits are not read again.
-#[cfg(feature = "clap")]
 fn a_refused_block(ctx: &Ctx<'_>) {
     use crate::process::block;
     let (mut controller, mut processor) = start(ctx, 0);
@@ -434,7 +424,6 @@ fn a_refused_block(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "clap")]
 fn out_of_turn(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     let gain = id::GAIN;
@@ -451,7 +440,6 @@ fn out_of_turn(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "vst3")]
 fn reaches_the_processor(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     cue_controller(&mut controller, 0, cue::EDIT_LONE, None);
@@ -464,7 +452,6 @@ fn reaches_the_processor(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "vst3")]
 fn hidden_and_read_only(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     let (hidden, meter) = (id::HIDDEN, id::METER);
@@ -482,7 +469,6 @@ fn hidden_and_read_only(ctx: &Ctx<'_>) {
 }
 
 /// The edit is older than the value set, so the processor is given the value set, although the edit is read later.
-#[cfg(feature = "vst3")]
 fn set_after_an_edit(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     cue_controller(&mut controller, 0, cue::EDIT_LONE, None);
@@ -496,7 +482,6 @@ fn set_after_an_edit(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "vst3")]
 fn the_echo(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx, 0);
     cue_controller(&mut controller, 0, cue::EDIT_ECHO, None);
@@ -507,7 +492,6 @@ fn the_echo(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "vst3")]
 fn activated_with_cue(ctx: &Ctx<'_>, told: u8) {
     let mut plugin = load(ctx);
     cue_plugin(&mut plugin, 0, told);
@@ -525,17 +509,14 @@ fn activated_with_cue(ctx: &Ctx<'_>, told: u8) {
     end(controller, processor);
 }
 
-#[cfg(feature = "vst3")]
 fn before_activation(ctx: &Ctx<'_>) {
     activated_with_cue(ctx, cue::EDIT_GESTURE);
 }
 
-#[cfg(feature = "vst3")]
 fn during_activation(ctx: &Ctx<'_>) {
     activated_with_cue(ctx, cue::EDIT_AT_ACTIVATION);
 }
 
-#[cfg(feature = "vst3")]
 fn a_group(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx, 0);
     let (gain, tone) = (id::GAIN, id::TONE);
@@ -556,7 +537,6 @@ fn a_group(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "vst3")]
 fn a_group_of_values(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx, 0);
     cue_controller(&mut controller, 0, cue::EDIT_GROUP_VALUES, None);
@@ -572,7 +552,6 @@ fn a_group_of_values(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "vst3")]
 fn the_editor(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx, 0);
     cue_controller(&mut controller, 0, cue::OPEN_EDITOR, None);
@@ -582,7 +561,6 @@ fn the_editor(ctx: &Ctx<'_>) {
 }
 
 /// The edits of an inactive plugin's user are taken with their values, and an activation is not given them again.
-#[cfg(feature = "vst3")]
 fn inactive(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     cue_plugin(&mut plugin, 0, cue::EDIT_GESTURE);
@@ -601,7 +579,6 @@ fn inactive(ctx: &Ctx<'_>) {
 }
 
 /// An edit no take returned comes back from the deactivation, its value among those the processor was not given.
-#[cfg(feature = "vst3")]
 fn not_taken(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx, 0);
     cue_controller(&mut controller, 0, cue::EDIT_GESTURE, None);

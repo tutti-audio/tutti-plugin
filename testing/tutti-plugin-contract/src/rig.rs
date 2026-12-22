@@ -5,16 +5,17 @@ use tempfile::TempDir;
 
 use crate::Format;
 
-/// What a host needs to open the witness in each format that is on: a copy of its library under the name and layout
+/// What a host needs to open the witness in each format: a copy of its library under the name and layout
 /// the format expects, in a directory of the rig's own.
 #[derive(Debug)]
 pub struct Rig {
     dir: TempDir,
-    files: Vec<(Format, PathBuf)>,
+    clap: PathBuf,
+    vst3: PathBuf,
 }
 
 impl Rig {
-    /// Copies the witness's library once per format that is on.
+    /// Copies the witness's library once per format.
     ///
     /// # Panics
     ///
@@ -24,14 +25,13 @@ impl Rig {
         Rig::of(&witness_library())
     }
 
-    /// The ARA test plugin's shell in place of the witness, copied once per format that is on. Each copy is its own
+    /// The ARA test plugin's shell in place of the witness, copied once per format. Each copy is its own
     /// image, with its own state of the C plugin inside.
     ///
     /// # Panics
     ///
     /// When the library is not built (`cargo build -p tutti-ara-test-shell --lib --examples`): absence is a failure,
     /// never a skip.
-    #[cfg(feature = "ara")]
     pub fn ara_shell() -> Rig {
         Rig::of(&built_library(
             "tutti_ara_test_shell",
@@ -41,11 +41,9 @@ impl Rig {
 
     fn of(library: &Path) -> Rig {
         let dir = tempfile::tempdir().expect("a temporary directory");
-        let files = Format::ALL
-            .iter()
-            .map(|&format| (format, install(dir.path(), library, format)))
-            .collect();
-        Rig { dir, files }
+        let clap = install(dir.path(), library, Format::Clap);
+        let vst3 = install(dir.path(), library, Format::Vst3);
+        Rig { dir, clap, vst3 }
     }
 
     /// The rig's directory.
@@ -54,17 +52,11 @@ impl Rig {
     }
 
     /// The path of the witness's plugin file in `format`.
-    ///
-    /// # Panics
-    ///
-    /// When `format` is not on.
     pub fn file(&self, format: Format) -> &Path {
-        &self
-            .files
-            .iter()
-            .find(|(f, _)| *f == format)
-            .expect("the format is on")
-            .1
+        match format {
+            Format::Clap => &self.clap,
+            Format::Vst3 => &self.vst3,
+        }
     }
 }
 
@@ -75,7 +67,6 @@ impl Default for Rig {
 }
 
 /// Copies the single-component VST 3 test plugin's library into `rig` and returns its path.
-#[cfg(feature = "vst3")]
 pub(crate) fn single_component(rig: &Rig) -> PathBuf {
     let dir = rig.dir().join("single");
     fs::create_dir_all(&dir).expect("a directory");
@@ -139,9 +130,7 @@ fn newest_in(dir: &Path) -> std::time::SystemTime {
 /// Copies `library` where `format` finds a plugin file, and returns the path a load opens.
 fn install(dir: &Path, library: &Path, format: Format) -> PathBuf {
     let path = match format {
-        #[cfg(feature = "clap")]
         Format::Clap => dir.join("shared.clap"),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vst3_path(dir),
     };
     fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
@@ -154,7 +143,6 @@ fn install(dir: &Path, library: &Path, format: Format) -> PathBuf {
     }
 }
 
-#[cfg(feature = "vst3")]
 fn vst3_path(dir: &Path) -> PathBuf {
     if cfg!(target_os = "macos") {
         dir.join("shared.vst3/Contents/MacOS/shared")

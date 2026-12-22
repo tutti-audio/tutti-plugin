@@ -8,9 +8,7 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_midi1::channel_voice::NoteNumber;
-#[cfg(feature = "clap")]
-use tutti_music::BarNumber;
-use tutti_music::{BarPosition, TimeSignature};
+use tutti_music::{BarNumber, BarPosition, TimeSignature};
 use tutti_plugin_host::{Controller, Output, Process, ProcessError, Processor};
 use tutti_plugin_types::{Capacity, ErrorKind, Event, Transport};
 use tutti_shared_plugin::transcript::{Kind, field};
@@ -24,7 +22,6 @@ use crate::{Format, spec};
 
 const FRAMES: usize = 64;
 /// One beat, or one second, of CLAP's fixed point.
-#[cfg(feature = "clap")]
 const ONE: f64 = (1_u64 << 31) as f64;
 
 /// The cases of the transport.
@@ -61,7 +58,6 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ),
     ];
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => list.extend([
             (
                 "a_position_past_the_fixed_point_refuses_the_block",
@@ -76,7 +72,6 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
                 the_loop_in_seconds as Case,
             ),
         ]),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => list.extend([(
             "a_position_is_carried_as_it_is_and_one_not_finite_refuses_the_block",
             positions_in_vst3 as Case,
@@ -215,7 +210,6 @@ fn a_transport_is_told(ctx: &Ctx<'_>) {
     };
     let got = one(ctx, transport);
     let expected = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => {
             use spec::transport::clap;
             Told {
@@ -235,7 +229,6 @@ fn a_transport_is_told(ctx: &Ctx<'_>) {
                 ],
             }
         }
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             use spec::transport::vst3;
             Told {
@@ -283,13 +276,8 @@ fn the_bar_is_told(ctx: &Ctx<'_>) {
         assert_eq!(signature, [Some(f64::from(beats)), Some(f64::from(note))]);
         let place = got.values_of([field::BEATS, field::BAR_START, field::BAR_NUMBER]);
         let expected = match ctx.format {
-            #[cfg(feature = "clap")]
             Format::Clap => [Some(beat * ONE), Some(start * ONE), Some(index)],
-            #[cfg(feature = "vst3")]
-            Format::Vst3 => {
-                let _ = index;
-                [Some(beat), Some(start), None]
-            }
+            Format::Vst3 => [Some(beat), Some(start), None],
         };
         assert_eq!(place, expected, "{beats}/{note} at beat {beat}");
     }
@@ -308,14 +296,11 @@ fn the_project_time_is_told(ctx: &Ctx<'_>) {
         };
         let got = telling(ctx, rate, &[Some(transport)]).remove(0);
         match ctx.format {
-            #[cfg(feature = "clap")]
             Format::Clap => {
                 assert_eq!(got.flags, Some(spec::transport::clap::HAS_SECONDS));
                 assert_eq!(got.value(field::SECONDS), Some(seconds * ONE));
             }
-            #[cfg(feature = "vst3")]
             Format::Vst3 => {
-                let _ = seconds;
                 assert_eq!(got.value(field::PROJECT_SAMPLES), Some(frames as f64));
                 assert_eq!(got.value(field::SAMPLE_RATE), Some(rate.get()));
             }
@@ -348,7 +333,6 @@ fn a_loop_is_told(ctx: &Ctx<'_>) {
         ])
     };
     match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => {
             use spec::transport::clap;
             let flags = clap::HAS_TEMPO | clap::HAS_SIGNATURE | clap::HAS_BEATS | clap::HAS_SECONDS;
@@ -360,7 +344,6 @@ fn a_loop_is_told(ctx: &Ctx<'_>) {
             assert_eq!(got[1].flags, Some(flags));
             assert_eq!(loops(&got[1]), [Some(0.0); 4]);
         }
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             use spec::transport::vst3;
             let cycle = vst3::CYCLE_ACTIVE | vst3::CYCLE;
@@ -387,13 +370,11 @@ fn playing_and_recording(ctx: &Ctx<'_>) {
         &[Some(Transport::default()), Some(playing), Some(recording)],
     );
     let (none, play, record) = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => (
             0,
             spec::transport::clap::PLAYING,
             spec::transport::clap::RECORDING,
         ),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             use spec::transport::vst3;
             (
@@ -429,7 +410,6 @@ fn what_is_not_known_is_not_flagged(ctx: &Ctx<'_>) {
     }));
     let got = telling(ctx, SampleRate::HZ_48000, &blocks);
     let (all, unset): (u32, [u32; 7]) = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => {
             use spec::transport::clap;
             (
@@ -451,7 +431,6 @@ fn what_is_not_known_is_not_flagged(ctx: &Ctx<'_>) {
                 ],
             )
         }
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             use spec::transport::vst3;
             (
@@ -481,7 +460,6 @@ fn what_is_not_known_is_not_flagged(ctx: &Ctx<'_>) {
     for ((name, _), (told, unset)) in table.iter().zip(got[1..].iter().zip(unset)) {
         assert_eq!(told.flags, Some(all & !unset), "without {name}");
     }
-    #[cfg(feature = "vst3")]
     if ctx.format == Format::Vst3 {
         assert_eq!(got[0].value(field::PROJECT_SAMPLES), Some(480_000.0));
         assert_eq!(got[7].value(field::PROJECT_SAMPLES), Some(0.0));
@@ -493,12 +471,10 @@ fn what_is_not_known_is_not_flagged(ctx: &Ctx<'_>) {
 fn a_block_without_a_transport(ctx: &Ctx<'_>) {
     let got = telling(ctx, SampleRate::HZ_48000, &[None, Some(everything()), None]);
     let expected = || match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => Told {
             flags: None,
             values: Vec::new(),
         },
-        #[cfg(feature = "vst3")]
         Format::Vst3 => Told {
             flags: Some(spec::transport::vst3::SYSTEM_TIME),
             values: vec![
@@ -525,13 +501,11 @@ fn the_steady_time_is_apart(ctx: &Ctx<'_>) {
     assert_eq!(blocks, [(64, 1000.0), (64, 1064.0), (64, 1128.0)]);
     let got = told(&mut controller);
     match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => {
             let seconds: Vec<_> = got.iter().map(|t| t.value(field::SECONDS)).collect();
             let expected = [-5.0 / 48_000.0, 2.0, 0.0].map(|s: f64| Some((s * ONE).round()));
             assert_eq!(seconds, expected);
         }
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             let times: Vec<_> = got
                 .iter()
@@ -588,7 +562,6 @@ fn at_beat(beat: f64) -> Transport {
 }
 
 /// CLAP's fixed point ends below 2^32 beats: 2^32 is refused, and the `f64` before it is carried.
-#[cfg(feature = "clap")]
 fn past_the_fixed_point(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = activated_at(ctx, SampleRate::HZ_48000);
     let end_of_range = (1_u64 << 32) as f64;
@@ -613,7 +586,6 @@ fn past_the_fixed_point(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "clap")]
 fn what_clap_cannot_carry(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = activated_at(ctx, SampleRate::HZ_48000);
     let bar = bar_at(4, 4, 0.0);
@@ -676,7 +648,6 @@ fn what_clap_cannot_carry(ctx: &Ctx<'_>) {
 }
 
 /// The loop in seconds is left out without a tempo or a beat to work it from, and the rest is told.
-#[cfg(feature = "clap")]
 fn the_loop_in_seconds(ctx: &Ctx<'_>) {
     use spec::transport::clap;
     let no_tempo = Transport {
@@ -717,7 +688,6 @@ fn the_loop_in_seconds(ctx: &Ctx<'_>) {
 
 /// VST 3 carries quarter notes as doubles and samples as `int64`, so 2^32 beats is exact and only a position that is
 /// not finite refuses the block.
-#[cfg(feature = "vst3")]
 fn positions_in_vst3(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = activated_at(ctx, SampleRate::HZ_48000);
     let far = (1_u64 << 32) as f64;

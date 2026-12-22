@@ -29,15 +29,15 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
 /// Whether the plugin still takes a bound value. This uses the slot up, so it is asked once per plugin.
 fn is_open(plugin: &mut Plugin) -> bool {
     let value = Box::new(());
-    #[cfg(feature = "clap")]
-    if let Some(clap) = plugin.as_clap() {
-        return answer(clap.set_bound_value(value).map_err(|e| e.to_string()));
-    }
-    #[cfg(feature = "vst3")]
-    if let Some(vst3) = plugin.as_vst3() {
-        return answer(vst3.set_bound_value(value).map_err(|e| e.to_string()));
-    }
-    unreachable!("a plugin of a format that is on")
+    let taken = match plugin.as_clap() {
+        Some(clap) => clap.set_bound_value(value).map_err(|e| e.to_string()),
+        None => plugin
+            .as_vst3()
+            .expect("a plugin is CLAP or VST 3")
+            .set_bound_value(value)
+            .map_err(|e| e.to_string()),
+    };
+    answer(taken)
 }
 
 /// Open when the value was taken; closed only when the refusal says the point is passed.

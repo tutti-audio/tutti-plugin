@@ -10,10 +10,9 @@ use tutti_plugin_types::{Notice, ParamId, RestartReasons};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Latency, Losses, Normalized, Samples, Tail};
 
-#[cfg(feature = "clap")]
-use crate::cases::transcripts;
 use crate::cases::{
-    Case, Ctx, controller_transcripts, cue_controller, cue_plugin, deactivate, try_load,
+    Case, Ctx, controller_transcripts, cue_controller, cue_plugin, deactivate, transcripts,
+    try_load,
 };
 use crate::process::{Audio, block, end, layout, main_signal, records, setup};
 use crate::spec::{cue, id, script};
@@ -49,7 +48,6 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
         // Only CLAP has a main-thread callback, and only from its processor can the witness tell its host anything.
-        #[cfg(feature = "clap")]
         Format::Clap => vec![
             ("a_callback_runs_in_the_take", a_callback),
             (
@@ -74,7 +72,6 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 a_layout_request,
             ),
         ],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![],
     }
 }
@@ -120,9 +117,7 @@ fn finite(frames: usize) -> Tail {
 /// What each cue is told as: the header's calls of the two formats, one notice each.
 fn expected(format: Format, told: u8) -> Vec<Notice> {
     let clap = match format {
-        #[cfg(feature = "clap")]
         Format::Clap => true,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => false,
     };
     let only = |here: bool, notice: Notice| if here { vec![notice] } else { vec![] };
@@ -180,7 +175,6 @@ fn in_order(ctx: &Ctx<'_>) {
     );
     let tail = Notice::TailChanged(finite(spec::PAST_CAP_TAIL));
     let expected = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![
             restart(RestartReasons::PORTS | RestartReasons::LATENCY),
             params(true, true),
@@ -189,7 +183,6 @@ fn in_order(ctx: &Ctx<'_>) {
             Notice::StateDirty,
             Notice::ProcessRequested,
         ],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![
             restart(RestartReasons::all()),
             params(true, true),
@@ -236,9 +229,7 @@ fn a_restart(ctx: &Ctx<'_>) {
 fn a_tail_change(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
     let told = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => cue::TAIL,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => 0,
     };
     cue_controller(&mut controller, script::PAST_CAP_TAIL, told, None);
@@ -266,9 +257,7 @@ fn before_activation(ctx: &Ctx<'_>) {
     cue_plugin(&mut plugin, 0, cue::EVERYTHING);
     let (mut controller, processor) = activate::<f32>(ctx, plugin);
     let expected = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![Notice::StateDirty, Notice::ProcessRequested],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![restart(RestartReasons::RELOAD), Notice::StateDirty],
     };
     assert_eq!(controller.take_notices(), expected);
@@ -303,9 +292,7 @@ fn waiting_values(ctx: &Ctx<'_>) {
     cue_controller(&mut controller, 0, cue::VALUES, Some(0.25));
     assert_eq!(controller.take_notices(), [params(true, false)]);
     let kept = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => 0.875,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => 0.25,
     };
     assert_eq!(
@@ -342,7 +329,6 @@ fn the_wake(ctx: &Ctx<'_>) {
     let _ = controller.take_notices();
     let seen = || wakes.load(Ordering::SeqCst);
     let raise = |controller: &mut Controller, processor: &mut Processor<f32>| match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => {
             let value = Normalized::new(f64::from(cue::PROCESS) / 255.0).expect("normalized");
             controller
@@ -350,7 +336,6 @@ fn the_wake(ctx: &Ctx<'_>) {
                 .expect("a value");
             run(processor);
         }
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             tell(controller, cue::DIRTY);
             run(processor);
@@ -419,7 +404,6 @@ fn not_taken(ctx: &Ctx<'_>) {
     assert_eq!(deactivated.plugin.take_notices(), []);
 }
 
-#[cfg(feature = "clap")]
 fn a_callback_inactive(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load(ctx);
     let calls = |plugin: &mut Plugin| records(&transcripts(plugin)[0], Kind::MainThread).len();
@@ -431,7 +415,6 @@ fn a_callback_inactive(ctx: &Ctx<'_>) {
     }
 }
 
-#[cfg(feature = "clap")]
 fn a_callback_after_deactivation(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
     tell(&mut controller, cue::CALLBACK);
@@ -443,7 +426,6 @@ fn a_callback_after_deactivation(ctx: &Ctx<'_>) {
 }
 
 /// `request_callback` runs `on_main_thread` once, in the take, and what it tells is in that take.
-#[cfg(feature = "clap")]
 fn a_callback(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
     tell(&mut controller, cue::CALLBACK);
@@ -455,7 +437,6 @@ fn a_callback(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "clap")]
 fn a_callback_again(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
     tell(&mut controller, cue::CALLBACK_AGAIN);
@@ -466,7 +447,6 @@ fn a_callback_again(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "clap")]
 fn a_callback_before_activation(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load(ctx);
     cue_plugin(&mut plugin, 0, cue::CALLBACK);
@@ -478,7 +458,6 @@ fn a_callback_before_activation(ctx: &Ctx<'_>) {
 }
 
 /// The calls a plugin may make from `process`, made there.
-#[cfg(feature = "clap")]
 fn raised_in_a_block(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx);
     for told in [cue::RESTART, cue::TAIL, cue::PROCESS, cue::CALLBACK] {
@@ -503,7 +482,6 @@ fn raised_in_a_block(ctx: &Ctx<'_>) {
 }
 
 /// A plugin that says its ports changed when it is asked for another layout: the activation reads them after.
-#[cfg(feature = "clap")]
 fn a_layout_request(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load(ctx);
     cue_plugin(&mut plugin, 0, cue::AT_ACTIVATION);

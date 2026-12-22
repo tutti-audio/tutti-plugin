@@ -60,9 +60,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
         // VST 3 has no plain range that could have equal ends.
-        #[cfg(feature = "clap")]
         Format::Clap => vec![("a_range_of_one_value_sends_it", a_range_of_one_value)],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![
             (
                 "a_manual_parameter_is_edited_between_begin_and_end",
@@ -168,12 +166,10 @@ fn a_value_reaches_the_plugin(ctx: &Ctx<'_>) {
     );
     let transcripts = controller_transcripts(&mut controller);
     match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => assert_eq!(
             records(&transcripts[0], Kind::ParamCookie),
             [(spec::id::GAIN, 1.0)]
         ),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             assert_eq!(
                 records(&transcripts[1], Kind::ControllerSet),
@@ -350,10 +346,8 @@ fn conversions(ctx: &Ctx<'_>) {
         2.0 / 3.0,
     );
     let (middle, low) = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => (10_010.0, 0.0),
         // sqrt(20 * 20000)
-        #[cfg(feature = "vst3")]
         Format::Vst3 => (400_000.0_f64.sqrt(), 1.0),
     };
     let tone = id(spec::id::TONE);
@@ -364,13 +358,11 @@ fn conversions(ctx: &Ctx<'_>) {
     let error = c.text_to_value(gain, "loud").expect_err("no number");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => {
             let error = c.to_normalized(gain, 5.0).expect_err("past the range");
             assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
         }
         // The witness's controller clamps; the answer is its own.
-        #[cfg(feature = "vst3")]
         Format::Vst3 => assert_near(c.to_normalized(gain, 5.0).expect("clamped").get(), 1.0),
     }
     end(controller, processor);
@@ -385,9 +377,7 @@ fn wild_answers(ctx: &Ctx<'_>) {
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
     match ctx.format {
         // CLAP's plain value is the range's, so the plugin is not asked.
-        #[cfg(feature = "clap")]
         Format::Clap => assert_near(controller.to_plain(tone, n(0.5)).expect("plain"), 10_010.0),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             let error = controller
                 .to_plain(tone, n(0.5))
@@ -417,7 +407,6 @@ fn lists_its_parameters(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "clap")]
 fn a_range_of_one_value(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::FLAT_HIDDEN);
     set(&mut controller, spec::id::HIDDEN, 0.7);
@@ -437,7 +426,6 @@ fn a_range_of_one_value(ctx: &Ctx<'_>) {
 }
 
 /// `kIsHidden` implies `kIsReadOnly`; the witness declares `Hidden` with the first alone.
-#[cfg(feature = "vst3")]
 fn a_hidden_parameter_is_read_only(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx, 0);
     let error = controller
@@ -450,7 +438,6 @@ fn a_hidden_parameter_is_read_only(ctx: &Ctx<'_>) {
 }
 
 /// The header brackets a host's change to a parameter that is neither automatable, read-only nor hidden.
-#[cfg(feature = "vst3")]
 fn a_manual_parameter_is_bracketed(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx, spec::script::MANUAL_GAIN);
     set(&mut controller, spec::id::GAIN, 0.25);

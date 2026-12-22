@@ -70,7 +70,6 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![
             ("a_hide_is_answered_no", hide),
             ("a_destroyed_editor_is_ended", destroyed),
@@ -81,16 +80,13 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             ("a_lost_editor_stays_for_the_app_to_close", lost),
             ("an_editor_that_is_not_shown_is_ended", refused_show),
         ],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![("a_negative_rect_is_malformed", negative)],
     }
 }
 
 fn is_clap(format: Format) -> bool {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => true,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => false,
     }
 }
@@ -606,9 +602,7 @@ fn resize_elsewhere(ctx: &Ctx<'_>) {
 
 fn requested(ctx: &Ctx<'_>) {
     let ways: &[u8] = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => &[cue::OPEN_EDITOR, cue::EDITOR_SHOW_THREAD],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => &[cue::OPEN_EDITOR],
     };
     for &way in ways {
@@ -647,7 +641,6 @@ fn overflow(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-#[cfg(feature = "vst3")]
 fn negative(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
     cue_plugin(&mut plugin, 0, cue::EDITOR_NEGATIVE);
@@ -709,7 +702,6 @@ fn none(ctx: &Ctx<'_>) {
     }
 }
 
-#[cfg(feature = "clap")]
 fn hide(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
     open(&mut editor(plugin.editor()));
@@ -725,7 +717,6 @@ fn hide(ctx: &Ctx<'_>) {
 }
 
 /// `gui.closed(true)`: the host answers with `destroy`, as `gui.h` asks, by the time the app reads the notice.
-#[cfg(feature = "clap")]
 fn destroyed(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
     let (_, dropped) = open(&mut editor(plugin.editor()));
@@ -741,7 +732,6 @@ fn destroyed(ctx: &Ctx<'_>) {
 }
 
 /// The plugin said `closed(true)`, and the app closed the editor and opened it again before it read any notice.
-#[cfg(feature = "clap")]
 fn closed_before(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
     open(&mut editor(plugin.editor()));
@@ -756,7 +746,6 @@ fn closed_before(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "clap")]
 fn lost(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
     let (_, dropped) = open(&mut editor(plugin.editor()));
@@ -768,7 +757,6 @@ fn lost(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "clap")]
 fn refused_show(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
     cue_plugin(&mut plugin, 0, cue::EDITOR_REFUSE_SHOW);

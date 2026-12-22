@@ -61,7 +61,6 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
     list.extend(crate::modulation::cases(format));
     list.extend(crate::choke::cases(format));
     list.extend(crate::ump::cases());
-    #[cfg(feature = "vst3")]
     if format == Format::Vst3 {
         list.extend(crate::midi_mapping::cases());
         list.extend(crate::follow::cases());
@@ -134,31 +133,20 @@ pub(crate) fn chain(error: &dyn std::error::Error) -> String {
 /// VST 3's component, then its controller. Until the layer has its own `save`, it is read through the binding's state
 /// call the hatches reach.
 pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
-    #[cfg(feature = "clap")]
-    if let Some(clap) = plugin.as_clap() {
-        return clap_transcripts(clap);
+    match plugin.as_clap() {
+        Some(clap) => clap_transcripts(clap),
+        None => vst3_transcripts(plugin.as_vst3().expect("a plugin is CLAP or VST 3")),
     }
-    #[cfg(feature = "vst3")]
-    if let Some(vst3) = plugin.as_vst3() {
-        return vst3_transcripts(vst3);
-    }
-    unreachable!("a plugin of a format that is on")
 }
 
 /// [`transcripts`] of an activated plugin.
 pub(crate) fn controller_transcripts(controller: &mut Controller) -> Vec<Saved> {
-    #[cfg(feature = "clap")]
-    if let Some(clap) = controller.as_clap() {
-        return clap_transcripts(clap);
+    match controller.as_clap() {
+        Some(clap) => clap_transcripts(clap),
+        None => vst3_transcripts(controller.as_vst3().expect("a plugin is CLAP or VST 3")),
     }
-    #[cfg(feature = "vst3")]
-    if let Some(vst3) = controller.as_vst3() {
-        return vst3_transcripts(vst3);
-    }
-    unreachable!("a plugin of a format that is on")
 }
 
-#[cfg(feature = "clap")]
 fn clap_transcripts<S: tutti_plugin_host::tutti_clap::Main>(
     plugin: &mut tutti_plugin_host::tutti_clap::Plugin<S>,
 ) -> Vec<Saved> {
@@ -171,7 +159,6 @@ fn clap_transcripts<S: tutti_plugin_host::tutti_clap::Main>(
     vec![transcript::parse(&bytes).expect("the witness saves a transcript")]
 }
 
-#[cfg(feature = "vst3")]
 fn vst3_transcripts<S: tutti_plugin_host::tutti_vst3::Main>(
     plugin: &mut tutti_plugin_host::tutti_vst3::Plugin<S>,
 ) -> Vec<Saved> {
@@ -217,30 +204,23 @@ fn script_blob(before: &Saved, word: u32) -> Vec<u8> {
 /// When the witness refuses the state.
 pub(crate) fn configure(plugin: &mut Plugin, word: u32) {
     let blob = script_blob(&transcripts(plugin)[0], word);
-    #[cfg(feature = "clap")]
-    if let Some(clap) = plugin.as_clap() {
-        return clap_configure(clap, &blob);
+    match plugin.as_clap() {
+        Some(clap) => clap_configure(clap, &blob),
+        None => vst3_configure(plugin.as_vst3().expect("a plugin is CLAP or VST 3"), &blob),
     }
-    #[cfg(feature = "vst3")]
-    if let Some(vst3) = plugin.as_vst3() {
-        return vst3_configure(vst3, &blob);
-    }
-    unreachable!("a plugin of a format that is on")
 }
 
 /// [`configure`] of an activated plugin: the script takes effect at its next call, and what it changes in what the
 /// plugin reports waits for the next activation.
 pub(crate) fn configure_controller(controller: &mut Controller, word: u32) {
     let blob = script_blob(&controller_transcripts(controller)[0], word);
-    #[cfg(feature = "clap")]
-    if let Some(clap) = controller.as_clap() {
-        return clap_configure(clap, &blob);
+    match controller.as_clap() {
+        Some(clap) => clap_configure(clap, &blob),
+        None => vst3_configure(
+            controller.as_vst3().expect("a plugin is CLAP or VST 3"),
+            &blob,
+        ),
     }
-    #[cfg(feature = "vst3")]
-    if let Some(vst3) = controller.as_vst3() {
-        return vst3_configure(vst3, &blob);
-    }
-    unreachable!("a plugin of a format that is on")
 }
 
 /// The state that gives the witness the script `word`, the `Script` value `cue` and, when given, `Gain` at `gain`,
@@ -261,32 +241,24 @@ fn cue_blob(before: &Saved, word: u32, cue: u8, gain: Option<f64>) -> Vec<u8> {
 /// Restores into the inactive witness a state with the script `word` and the cue `cue`, which it tells its host of.
 pub(crate) fn cue_plugin(plugin: &mut Plugin, word: u32, cue: u8) {
     let blob = cue_blob(&transcripts(plugin)[0], word, cue, None);
-    #[cfg(feature = "clap")]
-    if let Some(clap) = plugin.as_clap() {
-        return clap_configure(clap, &blob);
+    match plugin.as_clap() {
+        Some(clap) => clap_configure(clap, &blob),
+        None => vst3_configure(plugin.as_vst3().expect("a plugin is CLAP or VST 3"), &blob),
     }
-    #[cfg(feature = "vst3")]
-    if let Some(vst3) = plugin.as_vst3() {
-        return vst3_configure(vst3, &blob);
-    }
-    unreachable!("a plugin of a format that is on")
 }
 
 /// [`cue_plugin`] of an activated plugin, which `gain` also gives a `Gain` of its own.
 pub(crate) fn cue_controller(controller: &mut Controller, word: u32, cue: u8, gain: Option<f64>) {
     let blob = cue_blob(&controller_transcripts(controller)[0], word, cue, gain);
-    #[cfg(feature = "clap")]
-    if let Some(clap) = controller.as_clap() {
-        return clap_configure(clap, &blob);
+    match controller.as_clap() {
+        Some(clap) => clap_configure(clap, &blob),
+        None => vst3_configure(
+            controller.as_vst3().expect("a plugin is CLAP or VST 3"),
+            &blob,
+        ),
     }
-    #[cfg(feature = "vst3")]
-    if let Some(vst3) = controller.as_vst3() {
-        return vst3_configure(vst3, &blob);
-    }
-    unreachable!("a plugin of a format that is on")
 }
 
-#[cfg(feature = "clap")]
 fn clap_configure<S: tutti_plugin_host::tutti_clap::Main>(
     plugin: &mut tutti_plugin_host::tutti_clap::Plugin<S>,
     blob: &[u8],
@@ -298,7 +270,6 @@ fn clap_configure<S: tutti_plugin_host::tutti_clap::Main>(
         .expect("the witness takes its script");
 }
 
-#[cfg(feature = "vst3")]
 fn vst3_configure<S: tutti_plugin_host::tutti_vst3::Main>(
     plugin: &mut tutti_plugin_host::tutti_vst3::Plugin<S>,
     blob: &[u8],

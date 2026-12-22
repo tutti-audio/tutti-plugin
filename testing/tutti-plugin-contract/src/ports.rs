@@ -1,8 +1,8 @@
 //! The cases of `Plugin::ports`: what a plugin declares of its audio and event ports before it is activated.
 
-#[cfg(feature = "clap")]
-use tutti_buffers::ChannelCount;
-use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, ChannelMap, Speaker, SpeakerArrangement};
+use tutti_buffers::{
+    AmbisonicFormat, AmbisonicOrder, ChannelCount, ChannelMap, Speaker, SpeakerArrangement,
+};
 
 use crate::cases::{Case, Ctx, close, configure, cue_plugin, load};
 use crate::spec::cue;
@@ -28,9 +28,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     ];
     let only: Vec<(&'static str, Case)> = match format {
         // CLAP names a port's type, and a port may name none; VST 3 has no such thing.
-        #[cfg(feature = "clap")]
         Format::Clap => vec![("untyped_port_is_discrete", untyped_port_is_discrete)],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![],
     };
     common.into_iter().chain(only).collect()
@@ -82,7 +80,6 @@ fn unreadable_port_fails_the_call(ctx: &Ctx<'_>) {
 }
 
 /// A CLAP port with no type is arbitrary audio: it is read, `Discrete` with its channel count, never skipped.
-#[cfg(feature = "clap")]
 fn untyped_port_is_discrete(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::UNTYPED_AUX);

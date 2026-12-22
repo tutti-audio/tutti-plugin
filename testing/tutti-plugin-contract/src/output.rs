@@ -7,9 +7,7 @@ use tutti_midi1::U7;
 use tutti_midi1::channel_voice::Message;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_plugin_host::{Output, Processor};
-#[cfg(feature = "clap")]
-use tutti_plugin_types::EditKind;
-use tutti_plugin_types::{Capacity, Notice, OutEvent, OutNoteId, ParamChange, ParamId};
+use tutti_plugin_types::{Capacity, EditKind, Notice, OutEvent, OutNoteId, ParamChange, ParamId};
 use tutti_units::{Losses, Normalized, Samples, Velocity};
 
 use crate::cases::{Case, Ctx, configure_controller};
@@ -24,9 +22,7 @@ const FRAMES: usize = 64;
 /// the value of no parameter. CLAP's gesture there is an edit, so it is not counted.
 fn not_carried(format: Format) -> u64 {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => 6,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => 2,
     }
 }
@@ -117,7 +113,6 @@ fn the_events_arrive(ctx: &Ctx<'_>) {
         },
     );
     let expected: Vec<Timed<OutEvent>> = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![
             at(0, note(true, 60, 0.5, None)),
             at(0, note(true, 61, 0.75, Some(7))),
@@ -125,7 +120,6 @@ fn the_events_arrive(ctx: &Ctx<'_>) {
             at(2, note(false, 61, 0.25, Some(7))),
         ],
         // The key pressure is half of its range, which is 63.5 of MIDI's 127.
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             let pressure = Message::PolyphonicKeyPressure {
                 note: key(60),
@@ -154,14 +148,12 @@ fn the_values_arrive(ctx: &Ctx<'_>) {
     assert_eq!(out.lost(), Losses::lost(not_carried(ctx.format)));
     assert_eq!(processor.counts().events_lost, Losses::ZERO);
     let gesture: Vec<Notice> = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => [EditKind::Begin, EditKind::End]
             .map(|kind| Notice::Edit {
                 id: ParamId::new(spec::id::GAIN),
                 kind,
             })
             .to_vec(),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => Vec::new(),
     };
     assert_eq!(controller.take_notices(), gesture);
@@ -179,9 +171,7 @@ fn a_full_output(ctx: &Ctx<'_>) {
     written(&mut processor, &mut out);
     // Of the events, CLAP's four and VST 3's five, two are kept; of the three values, one.
     let more = match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => 2 + 2,
-        #[cfg(feature = "vst3")]
         Format::Vst3 => 3 + 2,
     };
     assert_eq!(out.events().len(), 2);

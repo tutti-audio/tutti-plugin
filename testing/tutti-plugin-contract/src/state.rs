@@ -65,12 +65,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => vec![
             ("a_controllers_part_is_invalid_input", a_part_too_many),
             ("a_plugin_with_no_state_cannot_be_saved", no_extension),
         ],
-        #[cfg(feature = "vst3")]
         Format::Vst3 => vec![
             (
                 "a_single_component_plugin_has_no_controllers_part",
@@ -121,7 +119,6 @@ fn saved(word: u32) -> State {
 }
 
 /// [`STATE_VALUES`] with `Gain` at `gain`.
-#[cfg(feature = "vst3")]
 fn with_gain(gain: f64) -> State {
     let mut values = STATE_VALUES;
     values[id::GAIN as usize] = gain;
@@ -213,9 +210,7 @@ fn assert_restored(ctx: &Ctx<'_>, transcripts: &[Saved], state: &State) {
     let component = state.component.len();
     assert_eq!(calls(&transcripts[0]), [(Kind::Restore, component)]);
     match ctx.format {
-        #[cfg(feature = "clap")]
         Format::Clap => assert!(state.controller.is_none()),
-        #[cfg(feature = "vst3")]
         Format::Vst3 => {
             let own = state
                 .controller
@@ -451,9 +446,7 @@ fn assert_error<T: std::fmt::Debug>(
 /// What names the part a format's plugin, or VST 3's component, refuses.
 fn first_part(format: Format) -> &'static str {
     match format {
-        #[cfg(feature = "clap")]
         Format::Clap => "plugin's state",
-        #[cfg(feature = "vst3")]
         Format::Vst3 => "component's state",
     }
 }
@@ -547,7 +540,6 @@ fn deactivated(ctx: &Ctx<'_>) {
 }
 
 /// A CLAP plugin has one state: a controller's part is refused before the plugin is called, and a waiting value stays.
-#[cfg(feature = "clap")]
 fn a_part_too_many(ctx: &Ctx<'_>) {
     let mut state = saved(0);
     state.controller = Some(Vec::new());
@@ -572,7 +564,6 @@ fn a_part_too_many(ctx: &Ctx<'_>) {
 }
 
 /// Without `clap.state` a save is `Unsupported`, and so is a restore of anything but an empty state.
-#[cfg(feature = "clap")]
 fn no_extension(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     cue_plugin(&mut plugin, 0, cue::NO_STATE_EXTENSION);
@@ -608,7 +599,6 @@ fn no_extension(ctx: &Ctx<'_>) {
 }
 
 /// The VST 3 test plugin's instrument is its own edit controller. Its state is its gain's four bytes.
-#[cfg(feature = "vst3")]
 fn single_component(ctx: &Ctx<'_>) {
     use tutti_plugin_db::{ClassUid, PluginId};
 
@@ -632,7 +622,6 @@ fn single_component(ctx: &Ctx<'_>) {
 }
 
 /// A state of both parts whose component's carries the cue `cue`, so that the objects it reaches keep it.
-#[cfg(feature = "vst3")]
 fn both(cue: u8) -> State {
     let mut state = cued(cue);
     state.controller = Some(blob(0, STATE_VALUES));
@@ -640,7 +629,6 @@ fn both(cue: u8) -> State {
 }
 
 /// The components' and controllers' loads of one restore, `[component, controller]`, since `before`.
-#[cfg(feature = "vst3")]
 fn loads_since(plugin: &mut Plugin, before: &[usize]) -> Vec<usize> {
     loads(&transcripts(plugin))
         .iter()
@@ -649,7 +637,6 @@ fn loads_since(plugin: &mut Plugin, before: &[usize]) -> Vec<usize> {
         .collect()
 }
 
-#[cfg(feature = "vst3")]
 fn not_implemented(ctx: &Ctx<'_>) {
     // A component with no state saves nothing, and its `setState` records nothing; the controller is still shown the
     // bytes and given its own.
@@ -675,7 +662,6 @@ fn not_implemented(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-#[cfg(feature = "vst3")]
 fn refused_controller(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     cue_plugin(&mut plugin, 0, cue::REFUSE_CONTROLLER_SAVE);
@@ -714,7 +700,6 @@ fn refused_controller(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "vst3")]
 fn told(controller: &mut Controller) -> Vec<(u32, f64)> {
     controller_transcripts(controller)[1]
         .of(Kind::ControllerSet)
@@ -722,7 +707,6 @@ fn told(controller: &mut Controller) -> Vec<(u32, f64)> {
         .collect()
 }
 
-#[cfg(feature = "vst3")]
 fn earlier_block(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     crate::events::push_value(&mut processor, 5, id::GAIN, 0.125);
@@ -734,7 +718,6 @@ fn earlier_block(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "vst3")]
 fn point_before(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     restore(&mut controller, &with_gain(0.875));
@@ -749,7 +732,6 @@ fn point_before(ctx: &Ctx<'_>) {
 
 /// The user moved `Gain` in the plugin's window before the restore: the notice is still returned, and the processor is
 /// not given the value.
-#[cfg(feature = "vst3")]
 fn edit_before_restore(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     cue_controller(&mut controller, 0, cue::EDIT_LONE, None);
@@ -768,7 +750,6 @@ fn edit_before_restore(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-#[cfg(feature = "vst3")]
 fn edit_unapplied(ctx: &Ctx<'_>) {
     let edited = pairs(&[(id::GAIN, 0.125)]);
     let (mut controller, processor) = start(ctx, 0);
@@ -811,7 +792,6 @@ fn survives_a_deactivation(ctx: &Ctx<'_>) {
 }
 
 /// The `Gain` in a controller's saved part.
-#[cfg(feature = "vst3")]
 fn controllers_gain(state: &State) -> f64 {
     let part = state.controller.as_deref().expect("a controller's part");
     transcript::parse(part)
@@ -820,7 +800,6 @@ fn controllers_gain(state: &State) -> f64 {
 }
 
 /// A block that gave the plugin `Gain` at 0.875, with no take after it.
-#[cfg(feature = "vst3")]
 fn after_a_block(ctx: &Ctx<'_>) -> (Controller, Processor<f32>) {
     let (controller, mut processor) = start(ctx, 0);
     crate::events::push_value(&mut processor, 5, id::GAIN, 0.875);
@@ -828,7 +807,6 @@ fn after_a_block(ctx: &Ctx<'_>) -> (Controller, Processor<f32>) {
     (controller, processor)
 }
 
-#[cfg(feature = "vst3")]
 fn told_at_deactivation(ctx: &Ctx<'_>) {
     let (controller, processor) = after_a_block(ctx);
     let mut gone = controller.deactivate(processor).expect("a deactivation");
@@ -837,7 +815,6 @@ fn told_at_deactivation(ctx: &Ctx<'_>) {
     close(gone.plugin);
 }
 
-#[cfg(feature = "vst3")]
 fn told_at_save(ctx: &Ctx<'_>) {
     let (mut controller, processor) = after_a_block(ctx);
     let state = controller.save().expect("a save");
@@ -848,7 +825,6 @@ fn told_at_save(ctx: &Ctx<'_>) {
 
 /// The controller changed `Gain` itself after the block, and the app has not taken that: the save holds the
 /// controller's value, not the block's, and the next take still says that the values changed.
-#[cfg(feature = "vst3")]
 fn change_not_told_over(ctx: &Ctx<'_>) {
     let (mut controller, processor) = after_a_block(ctx);
     cue_controller(&mut controller, 0, cue::VALUES, Some(0.25));
