@@ -207,9 +207,15 @@ impl Controller {
     /// expression, key switch, routing and unit changes. It reads the VST 3 binding's
     /// commands and edits too, so an app that takes notices does not read them through `as_vst3`; CLAP's commands are
     /// not taken and stay readable through `as_clap`.
+    #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         let mut levels = std::mem::take(&mut self.parts.kept);
-        levels.merge(self.binding.take_levels());
+        let raised = self.binding.take_levels();
+        #[cfg(feature = "vst3")]
+        {
+            self.parts.values_to_follow |= raised.values;
+        }
+        levels.merge(raised);
         if levels.callback {
             levels.callback = false;
             self.binding.on_main_thread();
@@ -221,7 +227,7 @@ impl Controller {
         self.collect_edits();
         levels.editor |= std::mem::take(&mut self.parts.kept.editor);
         #[cfg(feature = "vst3")]
-        if levels.values && self.binding.value_follows_set() {
+        if std::mem::take(&mut self.parts.values_to_follow) && self.binding.value_follows_set() {
             self.follow_controller();
         }
         // After the edits and a values change, so that what they brought is not overwritten.

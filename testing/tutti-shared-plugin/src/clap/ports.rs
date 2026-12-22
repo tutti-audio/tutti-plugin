@@ -2,6 +2,10 @@
 
 use std::ffi::c_void;
 
+use clap_sys::ext::ambisonic::{
+    CLAP_AMBISONIC_NORMALIZATION_SN3D, CLAP_AMBISONIC_ORDERING_ACN, CLAP_PORT_AMBISONIC,
+    clap_ambisonic_config, clap_plugin_ambisonic,
+};
 use clap_sys::ext::audio_ports::{
     CLAP_AUDIO_PORT_IS_MAIN, CLAP_AUDIO_PORT_SUPPORTS_64BITS, CLAP_PORT_MONO, CLAP_PORT_STEREO,
     clap_audio_port_info, clap_plugin_audio_ports,
@@ -12,6 +16,10 @@ use clap_sys::ext::configurable_audio_ports::{
 };
 use clap_sys::ext::note_ports::{
     CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI, clap_note_port_info, clap_plugin_note_ports,
+};
+use clap_sys::ext::surround::{
+    CLAP_PORT_SURROUND, CLAP_SURROUND_BL, CLAP_SURROUND_BR, CLAP_SURROUND_FC, CLAP_SURROUND_FL,
+    CLAP_SURROUND_FR, CLAP_SURROUND_LFE, clap_plugin_surround,
 };
 use clap_sys::id::CLAP_INVALID_ID;
 use clap_sys::plugin::clap_plugin;
@@ -35,6 +43,24 @@ static CONFIGURABLE: clap_plugin_configurable_audio_ports = clap_plugin_configur
     can_apply_configuration: Some(can_apply),
     apply_configuration: Some(apply),
 };
+/// The channel map of the aux input as 5.1: front left and right, centre, LFE, back left and right.
+const SURROUND: [u32; 6] = [
+    CLAP_SURROUND_FL,
+    CLAP_SURROUND_FR,
+    CLAP_SURROUND_FC,
+    CLAP_SURROUND_LFE,
+    CLAP_SURROUND_BL,
+    CLAP_SURROUND_BR,
+];
+
+static SURROUND_MAP: clap_plugin_surround = clap_plugin_surround {
+    is_channel_mask_supported: Some(mask_supported),
+    get_channel_map: Some(channel_map),
+};
+static AMBISONIC: clap_plugin_ambisonic = clap_plugin_ambisonic {
+    is_config_supported: Some(config_supported),
+    get_config: Some(config),
+};
 static NOTES: clap_plugin_note_ports = clap_plugin_note_ports {
     count: Some(note_count),
     get: Some(note_get),
@@ -50,6 +76,67 @@ pub(super) fn activation() -> *const c_void {
 
 pub(super) fn configurable() -> *const c_void {
     (&raw const CONFIGURABLE).cast()
+}
+
+pub(super) fn surround() -> *const c_void {
+    (&raw const SURROUND_MAP).cast()
+}
+
+pub(super) fn ambisonic() -> *const c_void {
+    (&raw const AMBISONIC).cast()
+}
+
+unsafe extern "C" fn mask_supported(_plugin: *const clap_plugin, mask: u64) -> bool {
+    mask == SURROUND
+        .iter()
+        .fold(0, |mask, &channel| mask | 1 << channel)
+}
+
+unsafe extern "C" fn channel_map(
+    _plugin: *const clap_plugin,
+    is_input: bool,
+    index: u32,
+    map: *mut u8,
+    capacity: u32,
+) -> u32 {
+    if !(is_input && index == 1) || map.is_null() || (capacity as usize) < SURROUND.len() {
+        return 0;
+    }
+    // SAFETY: the host passes `capacity` bytes, which the check above found enough.
+    let map = unsafe { std::slice::from_raw_parts_mut(map, SURROUND.len()) };
+    for (slot, channel) in map.iter_mut().zip(SURROUND) {
+        *slot = channel as u8;
+    }
+    SURROUND.len() as u32
+}
+
+/// First order, ACN ordering, SN3D scaling.
+const AMBIX: clap_ambisonic_config = clap_ambisonic_config {
+    ordering: CLAP_AMBISONIC_ORDERING_ACN,
+    normalization: CLAP_AMBISONIC_NORMALIZATION_SN3D,
+};
+
+unsafe extern "C" fn config_supported(
+    _plugin: *const clap_plugin,
+    config: *const clap_ambisonic_config,
+) -> bool {
+    // SAFETY: the host passes a config or null.
+    unsafe { config.as_ref() }
+        .is_some_and(|c| c.ordering == AMBIX.ordering && c.normalization == AMBIX.normalization)
+}
+
+unsafe extern "C" fn config(
+    _plugin: *const clap_plugin,
+    is_input: bool,
+    index: u32,
+    out: *mut clap_ambisonic_config,
+) -> bool {
+    // SAFETY: the host passes a writable config or null.
+    let Some(out) = (unsafe { out.as_mut() }).filter(|_| is_input && index == 1) else {
+        return false;
+    };
+    *out = AMBIX;
+    true
 }
 
 pub(super) fn note_ports() -> *const c_void {
@@ -110,6 +197,18 @@ unsafe extern "C" fn audio_get(
         }
         if script.bad_aux {
             info.id = CLAP_INVALID_ID;
+        }
+        // SAFETY: the host calls with the pointer `create_plugin` returned.
+        match unsafe { Instance::of(plugin) }.core.cue() {
+            cue::SURROUND_AUX => {
+                info.channel_count = SURROUND.len() as u32;
+                info.port_type = CLAP_PORT_SURROUND.as_ptr();
+            }
+            cue::AMBISONIC_AUX => {
+                info.channel_count = 4;
+                info.port_type = CLAP_PORT_AMBISONIC.as_ptr();
+            }
+            _ => {}
         }
     }
     true

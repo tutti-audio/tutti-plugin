@@ -44,7 +44,8 @@ impl Plugin {
     ///   switch a port off or cannot change its layout, declares more than 128 audio ports one way, or the format cannot
     ///   express the channels asked.
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): the plugin declines the channels asked of a port (it says
-    ///   no, or says yes and grants others), or declines the activation itself.
+    ///   no, or says yes and grants others), or declines the activation itself; or the mode is
+    ///   [`Offline`](tutti_plugin_types::ProcessMode::Offline) and a CLAP plugin says it has to process in real time.
     /// - Otherwise the binding's own kind: [`Malformed`](crate::ErrorKind::Malformed) for ports or buses it cannot read.
     pub fn activate<F: Float>(
         self,

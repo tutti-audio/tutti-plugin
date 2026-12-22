@@ -82,6 +82,13 @@ fn render(plugin: &mut Binding<Inactive>, mode: ProcessMode) -> Result<(), Error
     let Some(view) = plugin.render() else {
         return Ok(());
     };
+    // `ext/render.h`: such a plugin (a proxy to a hardware device, say) has to process in real time.
+    if mode == ProcessMode::Offline && view.has_hard_realtime_requirement() {
+        return Err(Error::new(
+            ErrorKind::Refused,
+            "activate: the plugin must be processed in real time",
+        ));
+    }
     let wanted = match mode {
         ProcessMode::Realtime => RenderMode::Realtime,
         ProcessMode::Offline => RenderMode::Offline,

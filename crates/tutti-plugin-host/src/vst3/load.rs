@@ -1,4 +1,6 @@
-use tutti_plugin_db::{ClassUid, PluginFile};
+use std::path::Path;
+
+use tutti_plugin_db::ClassUid;
 use tutti_plugin_types::Error;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3::{ClassId, Host as Binding, HostExtensions, Inactive, Module, Plugin};
@@ -14,7 +16,7 @@ use crate::vst3::Requests;
 /// Class", and the binding creates the controller itself. The plugin keeps the module loaded.
 pub(crate) fn load(
     main: MainThreadMarker,
-    file: &PluginFile,
+    path: &Path,
     uid: &ClassUid,
     host: &Host,
     resize: Resize,
@@ -36,7 +38,7 @@ pub(crate) fn load(
     if let Some(wake) = host.wake() {
         binding = binding.with_notify(move |_| wake());
     }
-    let module = Module::open(main, &file.load_path)
+    let module = Module::open(main, path)
         .map_err(|e| error_map::vst3(format!("{call}: the module could not be opened"), e))?;
     module
         .factory(main)

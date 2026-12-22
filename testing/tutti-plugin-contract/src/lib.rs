@@ -6,7 +6,7 @@
 //! The pieces:
 //!
 //! - `Rig` builds what a host needs for each format that is on: a copy of the witness's library under the name the
-//!   format expects, and the `PluginFile` that names it.
+//!   format expects, and its path.
 //! - A case calls the host's own API (`Load`, `Plugin`). The out-of-process twin's piece adds the trait that lets the
 //!   same cases run against it, when there is a second host to abstract over.
 //! - `cases` is the case list and `spec` holds the figures a case expects, one per format where the formats

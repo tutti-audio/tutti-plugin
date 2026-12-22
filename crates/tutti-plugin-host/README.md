@@ -5,7 +5,8 @@ format behind the features `clap` and `vst3` (none on by default, and at least o
 does not compile). `serde` forwards to the value crates.
 
 - `Host`: who is hosting (a name, a version, and a wake the plugin may raise from any thread).
-- `Load`: an inert value naming a plugin file, an id and a host; `run(main)` loads it on the main thread.
+- `Load`: an inert value naming a plugin file's path, an id and a host; `run(main)` loads it on the main thread. A
+  database row gives its `load_path`, not `path`: a bundle's module is named after it.
 - `Plugin`: a loaded plugin, one arm per format; `id`, `close`, and `as_clap` / `as_vst3` for what only one format has.
 - `Plugin::ports` and `Plugin::params`: what a plugin declares before it is activated. A port that cannot be read fails
   the call (an index is a position in its own list); `params` answers one `Result`
@@ -37,11 +38,28 @@ does not compile). `serde` forwards to the value crates.
   `counts` is what went wrong on the main side.
 - `Plugin` and `Controller` `save` and `restore`: the plugin's `State`, its own bytes (and a VST 3 controller's) with
   the values it had not taken. Restoring while active replaces what was set before. A deactivation gives back the
-  values not taken (`Deactivated::unapplied`).
+  values not taken (`Deactivated::unapplied`), which an inactive plugin's `save` does not hold: the app puts them in
+  the state.
 - `Plugin::run_loop` and `Controller::run_loop`: the plugin's timers and, on unix, file descriptors. The layer starts
   no thread and waits on nothing: the app waits until `deadline` or a descriptor of `fds`, then calls `poll(now)` or
   `fd_ready`. On Linux most plugins' windows draw from it.
+- Re-exported: the crates whose types the API has (`tutti_plugin_db`, `tutti_plugin_types`, `tutti_buffers`,
+  `tutti_events`, `tutti_midi1`, `tutti_music`, `tutti_param`, `tutti_units`, the bindings, `raw_window_handle`,
+  `web_time`).
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
+
+## What an app does
+
+Load on the main thread; serve the run loop; on Windows and macOS also run the platform's event loop, or an editor is
+blank; take notices after calls and blocks and on the wake; run blocks from the audio callback (the layer flushes
+denormals around the plugin's calls); stop the callback before `Controller::close` (a drop waits for a block in
+flight). The layer never changes the working directory.
+
+## What it does not do
+
+`as_clap` and `as_vst3` reach the main thread only, so a running processor cannot be given CLAP modulation or per-note
+parameters, note choke, chord, scale or text expressions, MIDI 2.0 or in-place buffers. A load offers a fixed set of
+host extensions. The crate docs list them and say where to go.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on
 its own: it assumes no graph, session or executor. The contract that runs every case against every format is

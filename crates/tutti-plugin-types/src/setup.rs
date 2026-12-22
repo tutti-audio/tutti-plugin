@@ -19,8 +19,7 @@ pub enum ProcessMode {
 /// How many of each list the layer sizes when a plugin is activated.
 ///
 /// A list the audio thread fills is allocated to its capacity at activation; a push past it is refused and counted,
-/// and the block still runs. A count is non-zero: a list that held nothing would refuse everything, and the notice
-/// queue's capacity is a channel's, which waits for the reader at zero.
+/// and the block still runs. A count is non-zero: a list with no room would refuse everything.
 ///
 /// ```
 /// use tutti_plugin_types::Capacity;
@@ -41,8 +40,6 @@ pub struct Capacity {
     pub out_points: NonZeroU32,
     /// Notes sounding at once that the layer tracks.
     pub notes: NonZeroU32,
-    /// Notices queued from the audio thread to the main thread between two drains.
-    pub notices: NonZeroU32,
 }
 
 impl Default for Capacity {
@@ -54,7 +51,6 @@ impl Default for Capacity {
             out_events: EVENTS,
             out_points: EVENTS,
             notes: NonZeroU32::new(256).unwrap(),
-            notices: NonZeroU32::new(256).unwrap(),
         }
     }
 }
@@ -74,7 +70,7 @@ impl Default for Capacity {
 ///     Layout::default_for(&Ports::default()),
 /// );
 /// setup.mode = ProcessMode::Offline;
-/// assert!(!setup.flush_with_silent_block);
+/// assert_eq!(setup.capacity.events.get(), 2048);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -90,15 +86,10 @@ pub struct Setup {
     pub layout: Layout,
     /// How large the layer's lists are.
     pub capacity: Capacity,
-    /// Flush parameter changes with a short silent block instead of a zero-length one.
-    ///
-    /// Off by default: a silent block advances the plugin's audio state. It is for plugins that return from a
-    /// zero-length process before they read the parameter changes (some DPF plugins).
-    pub flush_with_silent_block: bool,
 }
 
 impl Setup {
-    /// A real-time setup with the default capacities and the zero-length flush.
+    /// A real-time setup with the default capacities.
     #[must_use]
     pub fn new(rate: SampleRate, max_block: MaxBlock, layout: Layout) -> Self {
         Self {
@@ -107,7 +98,6 @@ impl Setup {
             mode: ProcessMode::default(),
             layout,
             capacity: Capacity::default(),
-            flush_with_silent_block: false,
         }
     }
 }

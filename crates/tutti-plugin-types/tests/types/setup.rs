@@ -16,11 +16,10 @@ fn the_default_capacity_is_the_designed_figures() {
     assert_eq!(c.points.get(), 2048);
     assert_eq!(c.out_events.get(), 2048);
     assert_eq!(c.out_points.get(), 2048);
-    assert_eq!(c.notices.get(), 256);
 }
 
 #[test]
-fn a_setup_starts_real_time_with_the_zero_length_flush() {
+fn a_setup_starts_real_time_with_the_default_capacities() {
     let layout = Layout::new(&stereo_in_out(), vec![Some(ChannelMap::STEREO)], vec![None]).unwrap();
     let setup = Setup::new(
         SampleRate::HZ_48000,
@@ -28,7 +27,6 @@ fn a_setup_starts_real_time_with_the_zero_length_flush() {
         layout.clone(),
     );
     assert_eq!(setup.mode, ProcessMode::Realtime);
-    assert!(!setup.flush_with_silent_block);
     assert_eq!(setup.capacity.events.get(), 2048);
     assert_eq!(setup.layout, layout);
     assert_eq!(setup.max_block.get(), 512);

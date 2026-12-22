@@ -170,7 +170,7 @@ mod ports {
             tutti_buffers::MaxBlock::new(Samples::new(256)).unwrap(),
             layout.clone(),
         );
-        setup.flush_with_silent_block = true;
+        setup.mode = ProcessMode::Offline;
         round_trip(&setup);
         let latency = Latency::new(Samples::new(32)).unwrap();
         let tail = Tail::Finite(Samples::new(100));
@@ -181,7 +181,7 @@ mod ports {
     fn capacity_is_its_numbers() {
         assert_eq!(
             serde_json::to_string(&Capacity::default()).unwrap(),
-            r#"{"events":2048,"points":2048,"out_events":2048,"out_points":2048,"notes":256,"notices":256}"#
+            r#"{"events":2048,"points":2048,"out_events":2048,"out_points":2048,"notes":256}"#
         );
     }
 

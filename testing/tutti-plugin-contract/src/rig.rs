@@ -2,16 +2,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
-use tutti_plugin_db::{FileStamp, Fingerprint, PluginFile, SearchRoot};
 
 use crate::Format;
 
 /// What a host needs to open the witness in each format that is on: a copy of its library under the name and layout
-/// the format expects, in a directory of the rig's own, and the file that names it.
+/// the format expects, in a directory of the rig's own.
 #[derive(Debug)]
 pub struct Rig {
     dir: TempDir,
-    files: Vec<(Format, PluginFile)>,
+    files: Vec<(Format, PathBuf)>,
 }
 
 impl Rig {
@@ -36,23 +35,18 @@ impl Rig {
         self.dir.path()
     }
 
-    /// The witness's file in `format`.
+    /// The path of the witness's plugin file in `format`.
     ///
     /// # Panics
     ///
     /// When `format` is not on.
-    pub fn file(&self, format: Format) -> &PluginFile {
+    pub fn file(&self, format: Format) -> &Path {
         &self
             .files
             .iter()
             .find(|(f, _)| *f == format)
             .expect("the format is on")
             .1
-    }
-
-    /// A file of `format` at `path`, which holds whatever the caller put there.
-    pub fn file_at(&self, format: Format, path: PathBuf) -> PluginFile {
-        plugin_file(self.dir.path(), format, path)
     }
 }
 
@@ -62,9 +56,9 @@ impl Default for Rig {
     }
 }
 
-/// Copies the single-component VST 3 test plugin's library into `rig` and names it.
+/// Copies the single-component VST 3 test plugin's library into `rig` and returns its path.
 #[cfg(feature = "vst3")]
-pub(crate) fn single_component(rig: &Rig) -> PluginFile {
+pub(crate) fn single_component(rig: &Rig) -> PathBuf {
     let dir = rig.dir().join("single");
     fs::create_dir_all(&dir).expect("a directory");
     let library = built_library(
@@ -124,8 +118,8 @@ fn newest_in(dir: &Path) -> std::time::SystemTime {
     newest
 }
 
-/// Copies `library` where `format` finds a plugin file, and names it.
-fn install(dir: &Path, library: &Path, format: Format) -> PluginFile {
+/// Copies `library` where `format` finds a plugin file, and returns the path a load opens.
+fn install(dir: &Path, library: &Path, format: Format) -> PathBuf {
     let path = match format {
         #[cfg(feature = "clap")]
         Format::Clap => dir.join("shared.clap"),
@@ -135,12 +129,11 @@ fn install(dir: &Path, library: &Path, format: Format) -> PluginFile {
     fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
     fs::copy(library, &path).expect("a copy of the witness");
     // A VST 3 module on macOS is a bundle whose binary the bundle names; elsewhere the library file is the module.
-    let found = if cfg!(target_os = "macos") && format.db() == tutti_plugin_db::Format::Vst3 {
+    if cfg!(target_os = "macos") && format.db() == tutti_plugin_db::Format::Vst3 {
         dir.join("shared.vst3")
     } else {
         path
-    };
-    plugin_file(dir, format, found)
+    }
 }
 
 #[cfg(feature = "vst3")]
@@ -149,29 +142,5 @@ fn vst3_path(dir: &Path) -> PathBuf {
         dir.join("shared.vst3/Contents/MacOS/shared")
     } else {
         dir.join("shared.vst3")
-    }
-}
-
-fn plugin_file(dir: &Path, format: Format, path: PathBuf) -> PluginFile {
-    let size = fs::metadata(&path).map_or(0, |m| m.len());
-    PluginFile {
-        path: path.clone(),
-        load_path: path,
-        format: format.db(),
-        root: SearchRoot {
-            path: dir.to_owned(),
-            group: 1,
-            index: 0,
-        },
-        fingerprint: Fingerprint {
-            scheme: 1,
-            module: FileStamp {
-                size,
-                modified: None,
-                changed: None,
-                identity: None,
-            },
-            companions: Default::default(),
-        },
     }
 }

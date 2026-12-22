@@ -2,7 +2,7 @@
 
 use std::marker::PhantomData;
 
-use tutti_plugin_host::{Controller, Processor};
+use tutti_plugin_host::{Controller, Editor, Plugin, Processor, RunLoop};
 
 struct Probe<T>(PhantomData<T>);
 
@@ -24,4 +24,11 @@ fn the_processor_moves_to_the_audio_thread_and_the_controller_stays_on_the_main_
     const { assert!(Probe::<Processor<f32>>::SEND) };
     const { assert!(Probe::<Processor<f64>>::SEND) };
     const { assert!(!Probe::<Controller>::SEND) };
+}
+
+#[test]
+fn a_plugin_its_editor_and_its_run_loop_stay_on_the_main_thread() {
+    const { assert!(!Probe::<Plugin>::SEND) };
+    const { assert!(!Probe::<Editor<'static>>::SEND) };
+    const { assert!(!Probe::<RunLoop<'static>>::SEND) };
 }

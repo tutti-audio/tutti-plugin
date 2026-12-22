@@ -46,6 +46,10 @@
 //! | [`REFUSE_FLUSH`] | | a `process` of no frames answers `kResultFalse` |
 //! | [`REFUSE_STOP`] | | `setProcessing(false)` answers `kResultFalse` |
 //! | [`NO_PARAMS_EXTENSION`] | the plugin has no `clap.params` | |
+//! | [`EXTRA_FLAGS`] | `Mode` is also flagged bypass, enum and periodic | likewise (bypass, list, wrap-around) |
+//! | [`SURROUND_AUX`] | the aux input is a 5.1 surround port | the aux input's arrangement is `k51` |
+//! | [`AMBISONIC_AUX`] | the aux input is a first-order ambiX port | the aux input's arrangement is `kAmbi1stOrderACN` |
+//! | [`HARD_REALTIME`] | `render.has_hard_realtime_requirement` answers true | |
 //!
 //! The next are the fake editor's. Those that tell ask the host, on the main thread unless they say otherwise, and
 //! record its answer; the others change what the editor answers from then on.
@@ -175,6 +179,10 @@ pub(crate) const TIMERS_OFF: u8 = 66;
 pub(crate) const FDS: u8 = 67;
 pub(crate) const FDS_OFF: u8 = 68;
 pub(crate) const FRAME_RUN_LOOP: u8 = 69;
+pub(crate) const EXTRA_FLAGS: u8 = 70;
+pub(crate) const SURROUND_AUX: u8 = 71;
+pub(crate) const AMBISONIC_AUX: u8 = 72;
+pub(crate) const HARD_REALTIME: u8 = 73;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

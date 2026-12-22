@@ -54,6 +54,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("a_resize_the_plugin_asks_is_answered", resize_asked),
         ("a_resize_during_the_answer_is_refused", resize_nested),
         ("a_resize_from_another_thread_is_a_notice", resize_elsewhere),
+        ("an_answer_that_panics_is_counted", panicking_answer),
         ("a_plugin_that_asks_for_its_editor_is_heard", requested),
         ("a_size_that_overflows_is_malformed", overflow),
         ("sizes_and_scales_out_of_range_are_invalid", out_of_range),
@@ -433,11 +434,11 @@ fn watched(ctx: &Ctx<'_>) -> (Window, u32, Rc<Cell<Option<bool>>>) {
     let (_, handle, _) = window();
     let at_drop = Rc::new(Cell::new(None));
     let seen = Rc::clone(&at_drop);
-    let file = ctx.rig.file(ctx.format).clone();
+    let path = ctx.rig.file(ctx.format).to_owned();
     let id = spec::plugin_id(ctx.format);
     let main = ctx.main;
     let window = Window::new(handle, move || {
-        let mut probe = Load::new(&file, &id, Host::new("contract", "1"))
+        let mut probe = Load::new(&path, &id, Host::new("contract", "1"))
             .run(main)
             .expect("the witness loads again");
         let saved = transcripts(&mut probe).pop().expect("a transcript");
@@ -783,4 +784,19 @@ fn refused_show(ctx: &Ctx<'_>) {
     assert_eq!(calls.of(&mut plugin), made);
     assert!(!in_use(ctx, handle));
     close(plugin);
+}
+
+/// A panic in the app's answer is caught, counted and answered no.
+fn panicking_answer(ctx: &Ctx<'_>) {
+    let load = editor_load(ctx, |_| panic!("an answer that panics"));
+    let (mut controller, processor) = activate(ctx, run(ctx, load));
+    open(&mut editor(controller.editor()));
+    assert_eq!(controller.counts().panics, 0);
+    cue_controller(&mut controller, 0, cue::EDITOR_RESIZE, None);
+    assert_eq!(controller.counts().panics, 1);
+    assert_eq!(
+        answers(controller_transcripts(&mut controller)),
+        [(0, false)]
+    );
+    end(controller, processor);
 }

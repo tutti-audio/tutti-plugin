@@ -4,13 +4,15 @@ use std::ffi::{CStr, c_char, c_void};
 
 use clap_sys::events::{clap_input_events, clap_output_events};
 use clap_sys::ext::params::{
-    CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_HIDDEN, CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED,
-    clap_param_info, clap_plugin_params,
+    CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_BYPASS, CLAP_PARAM_IS_ENUM, CLAP_PARAM_IS_HIDDEN,
+    CLAP_PARAM_IS_PERIODIC, CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED, clap_param_info,
+    clap_plugin_params,
 };
 use clap_sys::plugin::clap_plugin;
 
 use super::fill;
 use super::plugin::{Instance, apply_events, emit_edits};
+use crate::core::cue;
 use crate::core::spec::{self, PARAMS};
 use crate::transcript::Kind;
 
@@ -69,6 +71,11 @@ unsafe extern "C" fn get_info(
     fill(&mut info.module, p.group);
     // SAFETY: the host calls with the pointer `create_plugin` returned.
     let script = unsafe { Instance::of(plugin) }.core.script();
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let cued = unsafe { Instance::of(plugin) }.core.cue();
+    if cued == cue::EXTRA_FLAGS && p.id == spec::MODE {
+        info.flags |= CLAP_PARAM_IS_BYPASS | CLAP_PARAM_IS_ENUM | CLAP_PARAM_IS_PERIODIC;
+    }
     if script.manual_gain && p.id == spec::GAIN {
         info.flags &= !CLAP_PARAM_IS_AUTOMATABLE;
     }

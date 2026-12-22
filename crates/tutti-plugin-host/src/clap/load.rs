@@ -1,7 +1,9 @@
+use std::path::Path;
+
 use tutti_clap::{
     AudioPortsRescan, Entry, Host as Binding, HostExtensions, Inactive, NoteDialects, Plugin,
 };
-use tutti_plugin_db::{ClapId, PluginFile};
+use tutti_plugin_db::ClapId;
 use tutti_plugin_types::{Error, ErrorKind};
 use tutti_rt_main_thread::MainThreadMarker;
 
@@ -15,7 +17,7 @@ use crate::error_map;
 /// The plugin keeps the library loaded; the entry is let go of on return.
 pub(crate) fn load(
     main: MainThreadMarker,
-    file: &PluginFile,
+    path: &Path,
     id: &ClapId,
     host: &Host,
     resize: Resize,
@@ -44,7 +46,7 @@ pub(crate) fn load(
     if let Some(wake) = host.wake() {
         binding = binding.with_notify(move |_| wake());
     }
-    let entry = Entry::open(&file.load_path)
+    let entry = Entry::open(path)
         .map_err(|e| error_map::clap(format!("{call}: the library could not be opened"), e))?;
     let factory = entry.plugin_factory().ok_or_else(|| {
         Error::new(

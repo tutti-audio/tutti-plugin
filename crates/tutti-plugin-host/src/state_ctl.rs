@@ -6,8 +6,11 @@ use crate::{Controller, Plugin};
 
 impl Plugin {
     /// Saves the plugin's state: CLAP's `clap.state` stream; VST 3's component state and, when the edit controller is
-    /// an object of its own, the controller's. [`State::unapplied`] is empty: an inactive plugin has been given
-    /// everything.
+    /// an object of its own, the controller's.
+    ///
+    /// [`State::unapplied`] is empty, and the bytes need not hold every value: one set on an activation that the plugin
+    /// had not taken when it was deactivated is in [`Deactivated::unapplied`](crate::Deactivated::unapplied), which the
+    /// app puts in the state it saves ([`Controller::deactivate`] shows it).
     ///
     /// A VST 3 part the plugin does not implement is empty.
     ///
@@ -80,7 +83,8 @@ impl Plugin {
 }
 
 impl Controller {
-    /// Saves the state of the active plugin, as [`Plugin::save`] does, while blocks may run. [`State::unapplied`] holds
+    /// Saves the state of the active plugin, as [`Plugin::save`] does, while blocks may run. A VST 3 edit controller is
+    /// first told the values of the last blocks. [`State::unapplied`] holds
     /// the values [`unapplied`](Self::unapplied) listed before the plugin saved: one a block or flush takes during the
     /// save may be in both.
     ///
@@ -88,10 +92,9 @@ impl Controller {
     ///
     /// As [`Plugin::save`].
     pub fn save(&mut self) -> Result<State, Error> {
-        // An edit of the user's not read yet is a value the plugin has not taken.
-        if self.binding.carries_edits() {
-            self.collect_edits();
-        }
+        // An edit of the user's not read yet is a value the plugin has not taken, and a VST 3 controller saves its own
+        // values.
+        self.catch_up();
         // Read before the plugin saves, so that a value taken meanwhile is not in neither.
         let unapplied = self.unapplied().collect();
         let mut state = self.binding.save_state()?;

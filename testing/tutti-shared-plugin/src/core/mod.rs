@@ -95,6 +95,8 @@ struct Inner {
     window: Option<u64>,
     /// The ids a CLAP host gave the timers of each slot.
     timers: [Option<u32>; 2],
+    /// The name and version the host gave.
+    host: (String, String),
 }
 
 /// The keys down through one block: those down at its start, one bit a key, and each change.
@@ -152,6 +154,7 @@ impl Core {
                 editor: editor::SIZE,
                 window: None,
                 timers: [None; 2],
+                host: (String::new(), String::new()),
             }),
         }
     }
@@ -163,6 +166,11 @@ impl Core {
     /// Notes one thing the host did.
     pub(crate) fn note(&self, kind: Kind, id: u32, value: f64) {
         self.lock().recorder.note(kind, id, value);
+    }
+
+    /// Records who the host said it is.
+    pub(crate) fn set_host(&self, name: String, version: String) {
+        self.lock().host = (name, version);
     }
 
     pub(crate) fn script(&self) -> Script {
@@ -533,6 +541,8 @@ impl Core {
             serial: self.serial,
             farewells,
             parents: editor::parents(),
+            host_name: inner.host.0.clone(),
+            host_version: inner.host.1.clone(),
         })
     }
 

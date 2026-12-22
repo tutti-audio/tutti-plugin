@@ -1023,6 +1023,7 @@ dependencies = [
  "tutti-clap",
  "tutti-events",
  "tutti-midi1",
+ "tutti-music",
  "tutti-param",
  "tutti-plugin-db",
  "tutti-plugin-types",

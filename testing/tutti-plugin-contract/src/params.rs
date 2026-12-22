@@ -1,14 +1,18 @@
 //! The cases of `Plugin::params`: what a plugin declares of its parameters before it is activated.
 
-use tutti_plugin_types::ParamInfo;
+use tutti_plugin_types::{ParamFlags, ParamInfo};
 
 use crate::Format;
-use crate::cases::{Case, Ctx, chain, close, configure, load};
-use crate::spec::{self, Param};
+use crate::cases::{Case, Ctx, chain, close, configure, cue_plugin, load};
+use crate::spec::{self, Param, cue};
 
 /// The parameter cases that apply to `format`.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
-    let common: [(&'static str, Case); 2] = [
+    let common: [(&'static str, Case); 3] = [
+        (
+            "bypass_enum_and_periodic_are_told",
+            bypass_enum_and_periodic_are_told,
+        ),
         ("params_are_the_witnesss", params_are_the_witnesss),
         (
             "unreadable_param_is_an_error_at_its_position",
@@ -111,5 +115,18 @@ fn steps_are_the_step_count_not_the_conversion(ctx: &Ctx<'_>) {
         let stepped = spec::IDENTITY_STEPPED.iter().find(|p| p.id == expected.id);
         assert_param(ctx.format, info, stepped.unwrap_or(expected));
     }
+    close(plugin);
+}
+
+/// CLAP's `IS_BYPASS`, `IS_ENUM` and `IS_PERIODIC` and VST 3's `kIsBypass`, `kIsList` and `kIsWrapAround` are the
+/// layer's `BYPASS`, `ENUM` and `PERIODIC`.
+fn bypass_enum_and_periodic_are_told(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    cue_plugin(&mut plugin, 0, cue::EXTRA_FLAGS);
+    let params = params_of(&mut plugin);
+    assert_eq!(
+        params[1].flags(),
+        ParamFlags::AUTOMATABLE | ParamFlags::BYPASS | ParamFlags::ENUM | ParamFlags::PERIODIC
+    );
     close(plugin);
 }

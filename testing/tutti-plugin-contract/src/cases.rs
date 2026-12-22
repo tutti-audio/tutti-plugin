@@ -1,10 +1,11 @@
 //! The cases: load and close here, ports, parameters, lifecycle and processing in their own modules. A case panics with its text when the
 //! host breaks the contract.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tutti_plugin_db::{PluginFile, PluginId};
+use tutti_plugin_db::PluginId;
 use tutti_plugin_host::{Controller, Host, Load, Plugin, Processor};
 use tutti_plugin_types::{Error, ErrorKind};
 use tutti_rt_main_thread::MainThreadMarker;
@@ -32,6 +33,10 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
     let mut list: Vec<(&'static str, Case)> = vec![
         ("load_by_id", load_by_id),
         ("load_activates_nothing", load_activates_nothing),
+        (
+            "the_plugin_is_told_the_hosts_name",
+            the_plugin_is_told_the_hosts_name,
+        ),
         ("instances_are_distinct", instances_are_distinct),
         ("unknown_id_is_not_found", unknown_id_is_not_found),
         ("missing_library_is_io", missing_library_is_io),
@@ -71,7 +76,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
 /// The host's load of `id` of `file`, with `wake` as the host's wake when given.
 pub(crate) fn try_load(
     ctx: &Ctx<'_>,
-    file: &PluginFile,
+    path: &Path,
     id: &PluginId,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> Result<Plugin, Error> {
@@ -79,7 +84,7 @@ pub(crate) fn try_load(
     if let Some(wake) = wake {
         host = host.with_wake(move || wake());
     }
-    Load::new(file, id, host).run(ctx.main)
+    Load::new(path, id, host).run(ctx.main)
 }
 
 pub(crate) fn load(ctx: &Ctx<'_>) -> Plugin {
@@ -326,6 +331,18 @@ fn load_activates_nothing(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
+/// The plugin hears the host's name, and, where the format tells one (CLAP), its version.
+fn the_plugin_is_told_the_hosts_name(ctx: &Ctx<'_>) {
+    let host = Host::new("the contract's host", "7.2");
+    let mut plugin = Load::new(ctx.rig.file(ctx.format), &spec::plugin_id(ctx.format), host)
+        .run(ctx.main)
+        .unwrap_or_else(|e| panic!("the witness does not load: {e}"));
+    let saved = transcripts(&mut plugin).swap_remove(0);
+    assert_eq!(saved.host_name, "the contract's host");
+    assert_eq!(saved.host_version, spec::host_version(ctx.format, "7.2"));
+    close(plugin);
+}
+
 /// Two loads of one file are two instances with two names.
 fn instances_are_distinct(ctx: &Ctx<'_>) {
     let a = load(ctx);
@@ -362,11 +379,9 @@ fn controller_class_is_not_a_plugin(ctx: &Ctx<'_>) {
 
 /// A file that is not there is an `Io` error at the call, and the cause is the binding's.
 fn missing_library_is_io(ctx: &Ctx<'_>) {
-    let file = ctx
-        .rig
-        .file_at(ctx.format, ctx.rig.dir().join("missing.lib"));
+    let path = ctx.rig.dir().join("missing.lib");
     let id: PluginId = spec::plugin_id(ctx.format);
-    let error = match try_load(ctx, &file, &id, None) {
+    let error = match try_load(ctx, &path, &id, None) {
         Ok(_) => panic!("a file that is not there loaded"),
         Err(error) => error,
     };
@@ -382,9 +397,8 @@ fn missing_library_is_io(ctx: &Ctx<'_>) {
 fn not_a_library_is_refused(ctx: &Ctx<'_>) {
     let path = ctx.rig.dir().join("text.lib");
     std::fs::write(&path, b"this is not a library").expect("a file");
-    let file = ctx.rig.file_at(ctx.format, path);
     let id = spec::plugin_id(ctx.format);
-    match try_load(ctx, &file, &id, None) {
+    match try_load(ctx, &path, &id, None) {
         Ok(_) => panic!("a text file loaded"),
         Err(error) => assert_eq!(error.kind(), ErrorKind::Io, "{error}"),
     }

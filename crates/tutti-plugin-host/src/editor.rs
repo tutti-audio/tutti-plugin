@@ -50,7 +50,8 @@ pub(crate) trait EditorBinding {
 ///
 /// A plugin draws and reads its window from its timers and file descriptors, above all on Linux: while the editor is
 /// open the app serves them through [`run_loop`](Plugin::run_loop) from its main loop, or most plugins' windows stay
-/// blank. [`RunLoop`](crate::RunLoop) shows the loop.
+/// blank. [`RunLoop`](crate::RunLoop) shows the loop. On Windows and macOS the app also runs the platform's own event
+/// loop on the main thread (Win32 messages, the Cocoa run loop), which the window is drawn and clicked through.
 pub struct Editor<'a> {
     binding: &'a mut dyn EditorBinding,
 }

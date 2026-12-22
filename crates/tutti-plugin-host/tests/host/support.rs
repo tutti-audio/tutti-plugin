@@ -2,9 +2,7 @@
 
 use std::path::PathBuf;
 
-use tutti_plugin_db::{
-    ClapId, ClassUid, FileStamp, Fingerprint, Format, PluginFile, PluginId, SearchRoot,
-};
+use tutti_plugin_db::{ClapId, ClassUid, PluginId};
 use tutti_rt_main_thread::MainThreadMarker;
 
 /// The marker a load takes.
@@ -14,33 +12,13 @@ pub(crate) fn main_thread() -> MainThreadMarker {
     unsafe { MainThreadMarker::new_unchecked() }
 }
 
-/// A file of `format` that names a path that is not there.
-pub(crate) fn file(format: Format) -> PluginFile {
-    let path = PathBuf::from(if cfg!(windows) {
+/// A path that is not there.
+pub(crate) fn absent() -> PathBuf {
+    PathBuf::from(if cfg!(windows) {
         "C:\\absent\\x"
     } else {
         "/absent/x"
-    });
-    PluginFile {
-        path: path.clone(),
-        load_path: path.clone(),
-        format,
-        root: SearchRoot {
-            path: path.parent().unwrap().to_owned(),
-            group: 1,
-            index: 0,
-        },
-        fingerprint: Fingerprint {
-            scheme: 1,
-            module: FileStamp {
-                size: 0,
-                modified: None,
-                changed: None,
-                identity: None,
-            },
-            companions: Default::default(),
-        },
-    }
+    })
 }
 
 pub(crate) fn clap_id() -> PluginId {

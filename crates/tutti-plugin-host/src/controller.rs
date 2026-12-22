@@ -109,6 +109,9 @@ pub(crate) trait ControllerBinding {
 
 /// The main-thread half of an activated plugin.
 ///
+/// Close it with its processor ([`close`](Self::close)), after the audio callback has stopped using that. Dropping it
+/// instead ends the plugin too, but waits for a block in flight and discards what [`Closed`] answers.
+///
 /// [`Plugin::activate`](crate::Plugin::activate) makes it with its [`Processor`](crate::Processor). It is `!Send`: a
 /// plugin's main-thread calls are made on the thread that loaded it, as both formats require. What the plugin reports
 /// at activation (its latency, its tail ceiling, the ports and the layout it granted) is [`activation`](Self::activation),
@@ -130,6 +133,9 @@ pub(crate) struct Parts {
     pub(crate) kept: Levels,
     /// The edit notices read and not yet returned.
     pub(crate) edits: Vec<Notice>,
+    /// Whether a values change was raised that the controller's values have not been followed for.
+    #[cfg(feature = "vst3")]
+    pub(crate) values_to_follow: bool,
 }
 
 impl Controller {
@@ -143,6 +149,8 @@ impl Controller {
         Controller {
             binding,
             parts: Box::new(Parts {
+                #[cfg(feature = "vst3")]
+                values_to_follow: kept.values,
                 activation,
                 instance,
                 wanted,
@@ -203,7 +211,30 @@ impl Controller {
     /// ceiling, the ports and the layout are read again by the activation.
     ///
     /// The old processor is taken by value, so no block can be running: it is dropped here, on the calling thread.
-    /// The values the plugin has not taken come back in [`Deactivated::unapplied`]. Take the notices
+    /// A VST 3 edit controller is first told the values of the last blocks, as
+    /// [`take_notices`](Self::take_notices) tells it, so it needs no take for that. The values the plugin has not taken
+    /// come back in [`Deactivated::unapplied`]. A save of the inactive plugin does not hold them: put them in its
+    /// state, which a restore hands on to the app.
+    ///
+    /// ```
+    /// use tutti_plugin_host::{Controller, Failed, Plugin, Processor};
+    /// use tutti_plugin_host::tutti_plugin_types::{Error, State};
+    ///
+    /// fn deactivate_and_save(
+    ///     controller: Controller,
+    ///     processor: Processor<f32>,
+    /// ) -> Result<(Plugin, State), Box<dyn std::error::Error>> {
+    ///     let mut deactivated = controller
+    ///         .deactivate(processor)
+    ///         .map_err(|failed| failed.into_parts().1)?;
+    ///     let mut state = deactivated.plugin.save()?;
+    ///     state.unapplied = deactivated.unapplied;
+    ///     Ok((deactivated.plugin, state))
+    /// }
+    /// # let _ = deactivate_and_save;
+    /// ```
+    ///
+    /// Take the notices
     /// ([`take_notices`](Self::take_notices)) first: one taken but not yet returned goes with the activation, and so
     /// does the notice of an edit not yet taken, though its value comes back.
     /// A plugin that refuses `setActive(false)` (VST 3) is deactivated all the same, and the refusal is in
@@ -257,12 +288,31 @@ impl Controller {
         }
     }
 
+    /// Brings a controller that is an object of its own up to date before the activation ends or is saved: the edits
+    /// are read, a values change the plugin raised is followed, and then the values of the last blocks are told to it,
+    /// so that none is told over a newer one. The notices stay for the next take. A CLAP plugin has no such object and
+    /// is not called.
+    pub(crate) fn catch_up(&mut self) {
+        if !self.binding.carries_edits() {
+            return;
+        }
+        let raised = self.binding.take_levels();
+        #[cfg(feature = "vst3")]
+        {
+            self.parts.values_to_follow |= raised.values;
+        }
+        self.parts.kept.merge(raised);
+        self.collect_edits();
+        #[cfg(feature = "vst3")]
+        if std::mem::take(&mut self.parts.values_to_follow) {
+            self.follow_controller();
+        }
+        self.binding.tell_values(&self.parts.wanted);
+    }
+
     /// Deactivates the binding's plugin.
     fn end(mut self) -> Result<Deactivated, Failed<Controller>> {
-        // An edit not read yet is a value the processor is owed.
-        if self.binding.carries_edits() {
-            self.collect_edits();
-        }
+        self.catch_up();
         let Controller { binding, parts } = self;
         match binding.deactivate() {
             Ok(mut deactivated) => {

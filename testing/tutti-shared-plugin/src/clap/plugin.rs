@@ -15,6 +15,7 @@ use clap_sys::events::{
     clap_event_note, clap_event_note_expression, clap_event_param_gesture, clap_event_param_value,
     clap_event_transport, clap_input_events, clap_output_events,
 };
+use clap_sys::ext::ambisonic::CLAP_EXT_AMBISONIC;
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
 use clap_sys::ext::audio_ports_activation::CLAP_EXT_AUDIO_PORTS_ACTIVATION;
 use clap_sys::ext::configurable_audio_ports::CLAP_EXT_CONFIGURABLE_AUDIO_PORTS;
@@ -28,6 +29,7 @@ use clap_sys::ext::render::{
     CLAP_EXT_RENDER, CLAP_RENDER_OFFLINE, clap_plugin_render, clap_plugin_render_mode,
 };
 use clap_sys::ext::state::CLAP_EXT_STATE;
+use clap_sys::ext::surround::CLAP_EXT_SURROUND;
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
 use clap_sys::ext::timer_support::CLAP_EXT_TIMER_SUPPORT;
 use clap_sys::host::clap_host;
@@ -94,9 +96,23 @@ impl Instance {
 
 unsafe extern "C" fn init(plugin: *const clap_plugin) -> bool {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    unsafe { Instance::of(plugin) }
-        .core
-        .note(Kind::Init, 0, 0.0);
+    let instance = unsafe { Instance::of(plugin) };
+    instance.core.note(Kind::Init, 0, 0.0);
+    // SAFETY: the host passed at creation is live, and its name and version are NUL-terminated strings or null.
+    if let Some(host) = unsafe { instance.host.as_ref() } {
+        let text = |s: *const c_char| {
+            (!s.is_null()).then(|| {
+                // SAFETY: not null, and NUL-terminated per the host.
+                unsafe { std::ffi::CStr::from_ptr(s) }
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        };
+        instance.core.set_host(
+            text(host.name).unwrap_or_default(),
+            text(host.version).unwrap_or_default(),
+        );
+    }
     true
 }
 
@@ -683,8 +699,9 @@ static RENDER: clap_plugin_render = clap_plugin_render {
     set: Some(render_set),
 };
 
-unsafe extern "C" fn hard_realtime(_plugin: *const clap_plugin) -> bool {
-    false
+unsafe extern "C" fn hard_realtime(plugin: *const clap_plugin) -> bool {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    unsafe { Instance::of(plugin) }.core.cue() == cue::HARD_REALTIME
 }
 
 unsafe extern "C" fn render_set(plugin: *const clap_plugin, mode: clap_plugin_render_mode) -> bool {
@@ -726,6 +743,12 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
         }
         if is_id(id, CLAP_EXT_POSIX_FD_SUPPORT) {
             return run_loop::fds();
+        }
+        if is_id(id, CLAP_EXT_SURROUND) {
+            return ports::surround();
+        }
+        if is_id(id, CLAP_EXT_AMBISONIC) {
+            return ports::ambisonic();
         }
         if is_id(id, CLAP_EXT_RENDER) {
             return (&raw const RENDER).cast();

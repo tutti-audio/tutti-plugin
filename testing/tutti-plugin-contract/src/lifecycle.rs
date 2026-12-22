@@ -8,6 +8,8 @@ use tutti_units::{Latency, SampleRate, Samples, Tail};
 
 #[cfg(feature = "vst3")]
 use crate::cases::chain;
+#[cfg(feature = "clap")]
+use crate::cases::cue_plugin;
 use crate::cases::{
     Case, Ctx, close, configure, configure_controller, controller_transcripts, deactivate, load,
     transcripts,
@@ -104,6 +106,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
                 a_plugin_that_cannot_change_its_layout_is_unsupported,
             ),
             // Only CLAP has a render mode a plugin may refuse, and says per port which takes 64-bit audio.
+            (
+                "a_hard_realtime_plugin_is_not_activated_offline",
+                a_hard_realtime_plugin_is_not_activated_offline,
+            ),
             (
                 "a_refused_offline_mode_hands_the_plugin_back",
                 a_refused_offline_mode_hands_the_plugin_back,
@@ -350,6 +356,27 @@ fn a_refused_offline_mode_hands_the_plugin_back(ctx: &Ctx<'_>) {
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     assert!(error.reason().starts_with("activate: "), "{error}");
     let saved = transcripts(&mut plugin).swap_remove(0);
+    assert_eq!(saved.of(Kind::Activate).count(), 0);
+    let (controller, processor) = activate(plugin, setup(ctx));
+    end(controller, processor);
+}
+
+/// A plugin that says it has to process in real time is not told to render offline: the activation is refused and the
+/// plugin handed back, to be activated in real time.
+#[cfg(feature = "clap")]
+fn a_hard_realtime_plugin_is_not_activated_offline(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    cue_plugin(&mut plugin, 0, crate::spec::cue::HARD_REALTIME);
+    let mut offline = setup(ctx);
+    offline.mode = ProcessMode::Offline;
+    let failed = plugin
+        .activate::<f32>(offline)
+        .expect_err("the plugin must be processed in real time");
+    let (mut plugin, error) = failed.into_parts();
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert!(error.reason().starts_with("activate: "), "{error}");
+    let saved = transcripts(&mut plugin).swap_remove(0);
+    assert_eq!(saved.of(Kind::RenderMode).count(), 0);
     assert_eq!(saved.of(Kind::Activate).count(), 0);
     let (controller, processor) = activate(plugin, setup(ctx));
     end(controller, processor);

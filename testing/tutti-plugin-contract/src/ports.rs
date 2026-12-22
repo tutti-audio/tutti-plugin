@@ -1,15 +1,25 @@
 //! The cases of `Plugin::ports`: what a plugin declares of its audio and event ports before it is activated.
 
 #[cfg(feature = "clap")]
-use tutti_buffers::{ChannelCount, ChannelMap};
+use tutti_buffers::ChannelCount;
+use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, ChannelMap, Speaker, SpeakerArrangement};
 
-use crate::cases::{Case, Ctx, close, configure, load};
+use crate::cases::{Case, Ctx, close, configure, cue_plugin, load};
+use crate::spec::cue;
 use crate::{Format, spec};
 
 /// The port cases that apply to `format`: a case only a format can fail is listed for that format alone.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
-    let common: [(&'static str, Case); 3] = [
+    let common: [(&'static str, Case); 5] = [
         ("ports_are_the_witnesss", ports_are_the_witnesss),
+        (
+            "a_surround_port_is_its_speakers",
+            a_surround_port_is_its_speakers,
+        ),
+        (
+            "an_ambisonic_port_is_its_format",
+            an_ambisonic_port_is_its_format,
+        ),
         ("odd_layout_is_discrete", odd_layout_is_discrete),
         (
             "unreadable_port_fails_the_call",
@@ -81,4 +91,41 @@ fn untyped_port_is_discrete(ctx: &Ctx<'_>) {
     expected.audio_inputs[1].channels = ChannelMap::Discrete(ChannelCount::MONO);
     assert_eq!(ports, expected);
     close(plugin);
+}
+
+/// The aux input read as `channels`, the other ports as they were.
+fn aux_is(ctx: &Ctx<'_>, told: u8, channels: ChannelMap) {
+    let mut plugin = load(ctx);
+    cue_plugin(&mut plugin, 0, told);
+    let mut expected = spec::ports(ctx.format);
+    expected.audio_inputs[1].channels = channels;
+    let ports = plugin.ports().unwrap_or_else(|e| panic!("ports: {e}"));
+    assert_eq!(ports, expected);
+    close(plugin);
+}
+
+/// A 5.1 port is its speakers in the plugin's order: CLAP's channel map FL, FR, FC, LFE, BL, BR, and VST 3's `k51`
+/// (L, R, C, Lfe, Ls, Rs).
+fn a_surround_port_is_its_speakers(ctx: &Ctx<'_>) {
+    let speakers = SpeakerArrangement::new([
+        Speaker::FrontLeft,
+        Speaker::FrontRight,
+        Speaker::FrontCenter,
+        Speaker::LowFrequency,
+        Speaker::BackLeft,
+        Speaker::BackRight,
+    ])
+    .expect("six speakers, each once");
+    aux_is(ctx, cue::SURROUND_AUX, ChannelMap::Speakers(speakers));
+}
+
+/// A first-order port with ACN ordering and SN3D scaling: CLAP's ambisonic configuration, VST 3's
+/// `kAmbi1stOrderACN`.
+fn an_ambisonic_port_is_its_format(ctx: &Ctx<'_>) {
+    let first = AmbisonicOrder::new(1).expect("the first order");
+    aux_is(
+        ctx,
+        cue::AMBISONIC_AUX,
+        ChannelMap::Ambisonic(AmbisonicFormat::ambix(first)),
+    );
 }

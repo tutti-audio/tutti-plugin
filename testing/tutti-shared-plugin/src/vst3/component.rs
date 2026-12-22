@@ -16,7 +16,7 @@ use tutti_vst3_sys::Steinberg::Vst::ProcessContext_::StatesAndFlags_::{
     kTimeSigValid,
 };
 use tutti_vst3_sys::Steinberg::Vst::ProcessModes_::kOffline;
-use tutti_vst3_sys::Steinberg::Vst::SpeakerArr::{kMono, kStereo};
+use tutti_vst3_sys::Steinberg::Vst::SpeakerArr::{k51, kAmbi1stOrderACN, kMono, kStereo};
 use tutti_vst3_sys::Steinberg::Vst::SymbolicSampleSizes_::{kSample32, kSample64};
 use tutti_vst3_sys::Steinberg::Vst::{
     AudioBusBuffers, BusInfo, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait,
@@ -27,6 +27,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
 use tutti_vst3_sys::Steinberg::Vst::{
     DataEvent, Event__type0, LegacyMIDICCOutEvent, NoteOffEvent, NoteOnEvent, PolyPressureEvent,
 };
+use tutti_vst3_sys::Steinberg::Vst::{IHostApplication, IHostApplicationTrait, String128};
 use tutti_vst3_sys::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TUID, kInvalidArgument, kNotImplemented, kResultFalse,
     kResultOk, tresult,
@@ -54,7 +55,12 @@ impl Component {
     /// The arrangement `getBusArrangement` answers for an aux bus now.
     fn aux_arrangement(&self, found: &bus::Bus) -> SpeakerArrangement {
         let script = self.core.script();
-        if script.empty_aux {
+        let cued = self.core.cue();
+        if cued == cue::SURROUND_AUX {
+            k51
+        } else if cued == cue::AMBISONIC_AUX {
+            kAmbi1stOrderACN
+        } else if script.empty_aux {
             0
         } else if script.odd_aux {
             bus::ODD_ARRANGEMENT
@@ -80,8 +86,20 @@ fn tresult_of(ok: bool) -> tresult {
 }
 
 impl IPluginBaseTrait for Component {
-    unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
+    unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
         self.core.note(Kind::Init, 0, 0.0);
+        // SAFETY: the host passes a live context or null.
+        let host = unsafe { ComRef::from_raw(context) }.and_then(|c| c.cast::<IHostApplication>());
+        if let Some(host) = host {
+            let mut name: String128 = [0; 128];
+            // SAFETY: `name` is writable for the call.
+            if unsafe { host.getName(&mut name) } == kResultOk {
+                let length = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+                let wide: Vec<u16> = name[..length].iter().map(|&c| c as u16).collect();
+                self.core
+                    .set_host(String::from_utf16_lossy(&wide), String::new());
+            }
+        }
         kResultOk
     }
 
@@ -128,6 +146,13 @@ impl IComponentTrait for Component {
         }
         if bus::is_aux_audio(found) && script.odd_aux {
             info.channelCount = bus::ODD_CHANNELS;
+        }
+        if bus::is_aux_audio(found) {
+            match self.core.cue() {
+                cue::SURROUND_AUX => info.channelCount = 6,
+                cue::AMBISONIC_AUX => info.channelCount = 4,
+                _ => {}
+            }
         }
         kResultOk
     }

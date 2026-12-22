@@ -64,7 +64,8 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    at least one is required, and with neither the crate does not compile), and `serde` forwarding to the value crates.
    Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, optional), on `tutti-rt-main-thread`,
    for the audio path on `tutti-buffers`, `tutti-rt-metrics`, `tutti-rt-seqlock` (the parameter values' carrier),
-   `tutti-events` (an event's place in a block), `tutti-midi1` (the MIDI messages a push tells apart),
+   `tutti-events` (an event's place in a block), `tutti-midi1` (the MIDI messages a push tells apart), `tutti-music`
+   (a transport's bar position, which the crate re-exports with the other crates whose types its API has),
    `dpi` and `raw-window-handle` (the editor's size and parent window), `web-time` and `bitflags` (the run loop's
    instants and descriptor events), `flush-denormals` and `arrayvec`, and on `tracing`
    (`vst3`) for diagnostics; never on scan or probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.

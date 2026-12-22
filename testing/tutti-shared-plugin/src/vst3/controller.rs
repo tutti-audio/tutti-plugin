@@ -4,7 +4,7 @@
 use tutti_vst3_sys::Class;
 use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
-    kCanAutomate, kIsHidden, kIsReadOnly,
+    kCanAutomate, kIsBypass, kIsHidden, kIsList, kIsReadOnly, kIsWrapAround,
 };
 use tutti_vst3_sys::Steinberg::Vst::{
     IComponentHandler, IComponentHandlerTrait, IConnectionPoint, IConnectionPointTrait,
@@ -205,6 +205,9 @@ impl IEditControllerTrait for Controller {
         .into_iter()
         .filter(|&(on, _)| on)
         .fold(0, |flags, (_, flag)| flags | flag as i32);
+        if p.id == spec::MODE && self.core.cue() == cue::EXTRA_FLAGS {
+            info.flags |= (kIsBypass | kIsList | kIsWrapAround) as i32;
+        }
         kResultOk
     }
 

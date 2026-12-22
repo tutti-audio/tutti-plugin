@@ -30,6 +30,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             unapplied_after_activation,
         ),
         (
+            "a_value_set_with_no_block_survives_deactivate_save_and_restore",
+            survives_a_deactivation,
+        ),
+        (
             "a_value_set_before_a_restore_is_not_given_after_it",
             set_before,
         ),
@@ -87,6 +91,18 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 edit_before_restore,
             ),
             ("an_edit_not_yet_read_is_unapplied", edit_unapplied),
+            (
+                "a_blocks_value_is_the_controllers_at_a_deactivation",
+                told_at_deactivation,
+            ),
+            (
+                "a_blocks_value_is_in_the_controllers_part_of_a_save",
+                told_at_save,
+            ),
+            (
+                "a_values_change_not_taken_is_not_told_over_at_a_save",
+                change_not_told_over,
+            ),
         ],
     }
 }
@@ -392,7 +408,7 @@ fn while_blocks_run(ctx: &Ctx<'_>) {
 
 fn dirty(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx, 0);
-    controller.take_notices();
+    let _ = controller.take_notices();
     restore(&mut controller, &saved(0));
     assert_eq!(controller.take_notices(), [], "a restore raises none");
     restore(&mut controller, &cued(cue::DIRTY));
@@ -593,9 +609,9 @@ fn no_extension(ctx: &Ctx<'_>) {
 fn single_component(ctx: &Ctx<'_>) {
     use tutti_plugin_db::{ClassUid, PluginId};
 
-    let file = crate::rig::single_component(ctx.rig);
+    let path = crate::rig::single_component(ctx.rig);
     let class = PluginId::Vst3(ClassUid::from(spec::SINGLE_COMPONENT));
-    let mut plugin = crate::cases::try_load(ctx, &file, &class, None).expect("the instrument");
+    let mut plugin = crate::cases::try_load(ctx, &path, &class, None).expect("the instrument");
     let state = plugin.save().expect("a save");
     assert_eq!((state.component.len(), &state.controller), (4, &None));
     let mut other = State::new(0.25_f32.to_le_bytes().to_vec());
@@ -761,4 +777,88 @@ fn edit_unapplied(ctx: &Ctx<'_>) {
     let gone = controller.deactivate(processor).expect("a deactivation");
     assert_eq!(gone.unapplied, edited);
     close(gone.plugin);
+}
+
+/// No block takes the value, so neither the plugin nor its saved bytes need hold it: the deactivation gives it back,
+/// the app puts it in the state it saves, and after a restore and an activation it sets it.
+fn survives_a_deactivation(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = activate(ctx, load(ctx));
+    set(&mut controller, id::GAIN, 0.875);
+    let mut gone = controller.deactivate(processor).expect("a deactivation");
+    let mut state = gone.plugin.save().expect("a save");
+    state.unapplied = gone.unapplied;
+    close(gone.plugin);
+    assert_eq!(state.unapplied, pairs(&[(id::GAIN, 0.875)]));
+
+    let mut plugin = load(ctx);
+    plugin.restore(&state).expect("a restore");
+    let (mut controller, mut processor) = activate(ctx, plugin);
+    for &(id, value) in &state.unapplied {
+        controller.set(id, value).expect("a value");
+    }
+    run(&mut processor);
+    let gain: Vec<f64> = given(&mut controller)
+        .into_iter()
+        .filter(|&(id, _)| id == id::GAIN)
+        .map(|(_, value)| value)
+        .collect();
+    assert_eq!(gain, [spec::gain_as_given(ctx.format, 0.875)]);
+    assert_value(&mut controller, id::GAIN, 0.875);
+    end(controller, processor);
+}
+
+/// The `Gain` in a controller's saved part.
+#[cfg(feature = "vst3")]
+fn controllers_gain(state: &State) -> f64 {
+    let part = state.controller.as_deref().expect("a controller's part");
+    transcript::parse(part)
+        .expect("the witness saves a transcript")
+        .values[id::GAIN as usize]
+}
+
+/// A block that gave the plugin `Gain` at 0.875, with no take after it.
+#[cfg(feature = "vst3")]
+fn after_a_block(ctx: &Ctx<'_>) -> (Controller, Processor<f32>) {
+    let (controller, mut processor) = start(ctx, 0);
+    crate::events::push_value(&mut processor, 5, id::GAIN, 0.875);
+    run(&mut processor);
+    (controller, processor)
+}
+
+#[cfg(feature = "vst3")]
+fn told_at_deactivation(ctx: &Ctx<'_>) {
+    let (controller, processor) = after_a_block(ctx);
+    let mut gone = controller.deactivate(processor).expect("a deactivation");
+    let state = gone.plugin.save().expect("a save");
+    assert_eq!(controllers_gain(&state), 0.875);
+    close(gone.plugin);
+}
+
+#[cfg(feature = "vst3")]
+fn told_at_save(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = after_a_block(ctx);
+    let state = controller.save().expect("a save");
+    assert_eq!(controllers_gain(&state), 0.875);
+    assert_eq!(told(&mut controller), [(id::GAIN, 0.875)]);
+    end(controller, processor);
+}
+
+/// The controller changed `Gain` itself after the block, and the app has not taken that: the save holds the
+/// controller's value, not the block's, and the next take still says that the values changed.
+#[cfg(feature = "vst3")]
+fn change_not_told_over(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = after_a_block(ctx);
+    cue_controller(&mut controller, 0, cue::VALUES, Some(0.25));
+    let state = controller.save().expect("a save");
+    assert_eq!(controllers_gain(&state), 0.25);
+    assert_eq!(told(&mut controller), []);
+    assert_eq!(
+        controller.take_notices(),
+        [Notice::ParamsChanged {
+            values: true,
+            info: false
+        }]
+    );
+    assert_value(&mut controller, id::GAIN, 0.25);
+    end(controller, processor);
 }

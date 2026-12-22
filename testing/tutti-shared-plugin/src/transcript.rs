@@ -6,7 +6,8 @@
 //! each a kind byte, an id (`u32`) and a value (`f64`). Then the saving object's serial number (`u32`), the count of
 //! ended objects the plugin's library remembers (`u32`) and each of them: its serial number (`u32`), its record count
 //! (`u32`) and the kind byte of each record. Then the count of parent windows the library's editors hold (`u32`) and
-//! each handle (`u64`). Restoring it sets the script word and the values and
+//! each handle (`u64`). Then the name and the version the host gave the saving object, each its length (`u32`) and its
+//! bytes. Restoring it sets the script word and the values and
 //! imports nothing else: a restored plugin starts its own transcript.
 
 use std::fmt;
@@ -320,6 +321,11 @@ pub struct Saved {
     pub farewells: Vec<Farewell>,
     /// The handles of the parent windows the library's editors hold, one per editor attached and not yet ended.
     pub parents: Vec<u64>,
+    /// The name the host gave the object that saved (CLAP `clap_host.name`; VST 3 `IHostApplication::getName`, which
+    /// the component asks).
+    pub host_name: String,
+    /// The version the host gave (CLAP `clap_host.version`); empty in VST 3, which has none.
+    pub host_version: String,
 }
 
 impl Saved {
@@ -442,6 +448,8 @@ pub fn parse(bytes: &[u8]) -> Result<Saved, ParseError> {
     let parents = (0..parents)
         .map(|_| body.take().map(u64::from_le_bytes))
         .collect::<Result<Vec<_>, _>>()?;
+    let host_name = body.text()?;
+    let host_version = body.text()?;
     if !body.0.is_empty() {
         return Err(ParseError::TrailingBytes);
     }
@@ -453,6 +461,8 @@ pub fn parse(bytes: &[u8]) -> Result<Saved, ParseError> {
         serial,
         farewells,
         parents,
+        host_name,
+        host_version,
     })
 }
 
@@ -464,6 +474,16 @@ impl Cursor<'_> {
         let (head, rest) = self.0.split_first_chunk().ok_or(ParseError::Truncated)?;
         self.0 = rest;
         Ok(*head)
+    }
+
+    fn text(&mut self) -> Result<String, ParseError> {
+        let length = self.u32()? as usize;
+        let (head, rest) = self
+            .0
+            .split_at_checked(length)
+            .ok_or(ParseError::Truncated)?;
+        self.0 = rest;
+        Ok(String::from_utf8_lossy(head).into_owned())
     }
 
     fn u32(&mut self) -> Result<u32, ParseError> {
@@ -515,6 +535,10 @@ pub fn encode(saved: &Saved) -> Vec<u8> {
     out.extend_from_slice(&count(saved.parents.len(), CAPACITY));
     for parent in &saved.parents {
         out.extend_from_slice(&parent.to_le_bytes());
+    }
+    for text in [&saved.host_name, &saved.host_version] {
+        out.extend_from_slice(&count(text.len(), CAPACITY));
+        out.extend_from_slice(text.as_bytes());
     }
     out
 }

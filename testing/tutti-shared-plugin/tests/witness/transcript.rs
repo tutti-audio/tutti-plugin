@@ -15,7 +15,7 @@ fn head(word: u32, dropped: u32, count: u32) -> Vec<u8> {
 }
 
 /// What follows the records: the saving object's serial, then each ended object's serial and record kinds, then the
-/// handles of the windows the library's editors are in.
+/// handles of the windows the library's editors are in, then the host's name and version.
 fn tail(serial: u32, farewells: &[(u32, &[u8])], parents: &[u64]) -> Vec<u8> {
     let mut b = serial.to_le_bytes().to_vec();
     b.extend((farewells.len() as u32).to_le_bytes());
@@ -27,6 +27,10 @@ fn tail(serial: u32, farewells: &[(u32, &[u8])], parents: &[u64]) -> Vec<u8> {
     b.extend((parents.len() as u32).to_le_bytes());
     for parent in parents {
         b.extend(parent.to_le_bytes());
+    }
+    for text in ["a host", "1.2"] {
+        b.extend((text.len() as u32).to_le_bytes());
+        b.extend(text.bytes());
     }
     b
 }
@@ -63,6 +67,7 @@ fn the_reader_parses_the_layout() {
     assert_eq!(saved.farewell(4), Some(&[Kind::Init, Kind::Terminate][..]));
     assert_eq!(saved.farewell(9), None);
     assert_eq!(saved.parents, [7, 1 << 40]);
+    assert_eq!((&*saved.host_name, &*saved.host_version), ("a host", "1.2"));
 }
 
 #[test]

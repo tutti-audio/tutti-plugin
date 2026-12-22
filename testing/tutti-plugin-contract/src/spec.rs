@@ -40,6 +40,29 @@ pub fn class_uid(bytes: [u8; 16]) -> ClassUid {
     ClassUid::from(printed)
 }
 
+/// What the plugin hears of a host of version `version`: VST 3 has no host version to tell.
+pub fn host_version(
+    format: Format,
+    #[cfg_attr(not(feature = "clap"), expect(unused_variables))] version: &str,
+) -> &str {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => version,
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => "",
+    }
+}
+
+/// `Gain` at `normalized` as the processor is given it: CLAP the plain value in dB of -12..=0, VST 3 the normalized one.
+pub fn gain_as_given(format: Format, normalized: f64) -> f64 {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => -12.0 + 12.0 * normalized,
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => normalized,
+    }
+}
+
 /// The id of the witness's plugin in `format`.
 pub fn plugin_id(format: Format) -> PluginId {
     match format {
@@ -170,6 +193,15 @@ pub mod script {
 
 /// The values of the witness's `Script` parameter that make it tell its host something, as the witness documents them.
 pub mod cue {
+    /// `Mode` is also flagged bypass, enum and periodic.
+    pub const EXTRA_FLAGS: u8 = 70;
+    /// The aux input is a 5.1 surround port.
+    pub const SURROUND_AUX: u8 = 71;
+    /// The aux input is a first-order ambiX port.
+    pub const AMBISONIC_AUX: u8 = 72;
+    /// CLAP: the plugin must be processed in real time.
+    #[cfg(feature = "clap")]
+    pub const HARD_REALTIME: u8 = 73;
     /// Registers a timer of the first period.
     pub const TIMER: u8 = 63;
     /// Registers a timer of the second period.

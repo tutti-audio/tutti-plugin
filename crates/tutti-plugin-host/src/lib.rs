@@ -41,7 +41,45 @@
 //! - [`Failed`]: a call that consumed a value and did not happen: the value, and the [`Error`] saying why.
 //!
 //! Every failure is a [`tutti_plugin_types::Error`] whose [`source`](std::error::Error::source) is the binding's own
-//! error, so no cause is lost.
+//! error, so no cause is lost. The crates whose types the API has are re-exported.
+//!
+//! # What an app does
+//!
+//! - **Loads on the main thread.** [`Load::run`] takes a [`MainThreadMarker`], and every call of a [`Plugin`], a
+//!   [`Controller`], an [`Editor`] and a [`RunLoop`] stays on that thread.
+//! - **Drives the run loop.** It serves [`Plugin::run_loop`] or [`Controller::run_loop`] from its main loop: it waits
+//!   until the deadline or a descriptor, then calls [`RunLoop::poll`] or `RunLoop::fd_ready`.
+//! - **Runs the platform's event loop for editors on Windows and macOS.** A plugin's window there is drawn and clicked
+//!   through Win32 messages and the Cocoa run loop, which the app dispatches on the main thread. A loop that only waits
+//!   for the run loop's deadline and descriptors leaves the editor blank and dead.
+//! - **Takes notices** ([`Controller::take_notices`]) after each call into the plugin, after blocks and flushes, and
+//!   when the host's wake runs.
+//! - **Calls blocks from its audio callback** with nothing to set up: [`Processor::process`], [`Processor::flush`] and
+//!   [`Processor::reset`] turn on flush-to-zero and denormals-are-zero around the plugin's call and put the caller's
+//!   mode back. The app's own processing is not covered by that.
+//! - **Closes the controller after the processor has stopped:** it stops the audio callback, takes the processor back
+//!   and calls [`Controller::close`]. Dropping the controller instead waits for a block in flight.
+//! - **Minds its working directory.** The layer never changes it, so a plugin that reads files relative to it may not
+//!   find them.
+//!
+//! # What it does not do
+//!
+//! `as_clap` and `as_vst3` give the binding's plugin on the main thread only: the [`Processor`] has no such way in. So
+//! there is no route, while the layer's processor runs, to:
+//!
+//! - CLAP parameter modulation and per-note parameters;
+//! - note choke;
+//! - VST 3 chord, scale and text note expressions;
+//! - MIDI 2.0 into a plugin (a [`push_event`](Processor::push_event) message is MIDI 1.0);
+//! - in-place buffers.
+//!
+//! A [`Load`] offers a plugin a fixed set of the host's extensions, so a plugin that wants one of these finds none:
+//! CLAP transport control, thread pool, track info, context menu, undo, triggers, webview, tuning and resource
+//! directories; the CLAP notices that note names, voice info, remote controls, presets or a port's surround or ambisonic
+//! layout changed; VST 3 data exchange, progress and bus activation requests. What the plugin itself answers on the
+//! main thread (note names, remote controls, preset load, voice info, units, program data and the rest) is reached
+//! through `as_clap` and `as_vst3`. For anything else, host the plugin with the binding itself (`tutti_clap`,
+//! `tutti_vst3`), which the crate re-exports.
 //!
 //! ```
 //! use tutti_plugin_host::{Controller, Host};
@@ -126,10 +164,20 @@ pub use raw_window_handle;
 #[cfg(unix)]
 pub use run_loop::FdEvents;
 pub use run_loop::RunLoop;
+// This and the other whole-crate re-exports: the crates whose types the public API has, so an app names them without
+// pinning their revisions itself.
+pub use tutti_buffers;
 #[cfg(feature = "clap")]
 pub use tutti_clap;
+pub use tutti_events;
+pub use tutti_midi1;
+pub use tutti_music;
+pub use tutti_param;
+pub use tutti_plugin_db;
+pub use tutti_plugin_types;
 pub use tutti_plugin_types::{EditorSize, Error, ErrorKind, InstanceId, State};
 pub use tutti_rt_main_thread::MainThreadMarker;
+pub use tutti_units;
 #[cfg(feature = "vst3")]
 pub use tutti_vst3;
 pub use web_time;
