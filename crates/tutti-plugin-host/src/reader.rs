@@ -5,7 +5,7 @@
 //! here allocates: every list is sized at activation.
 
 use tutti_rt_metrics::GaugeWriter;
-use tutti_rt_seqlock::{Generation, SeqSlotsReader};
+use tutti_rt_seqlock::{Epoch, Generation, SeqSlotsReader};
 use tutti_units::Normalized;
 
 use crate::wanted::Carried;
@@ -22,9 +22,21 @@ struct Due {
     /// The slots that have a value, oldest first: each at most once, so never longer than `values`, which is the room
     /// it was allocated with.
     order: Vec<usize>,
+    /// The carrier's epoch the values were set in.
+    epoch: Epoch,
 }
 
 impl Due {
+    /// Forgets the values of an earlier epoch than `epoch`, which a restored state has replaced.
+    fn enter(&mut self, epoch: Epoch) {
+        if epoch != self.epoch {
+            for slot in self.order.drain(..) {
+                self.values[slot] = None;
+            }
+            self.epoch = epoch;
+        }
+    }
+
     fn put(&mut self, slot: usize, value: Normalized) {
         if self.values[slot].replace(value).is_none() && self.order.len() < self.values.len() {
             self.order.push(slot);
@@ -38,10 +50,12 @@ impl Reader {
         applied: GaugeWriter<Generation>,
         slots: usize,
     ) -> Reader {
+        let epoch = carrier.epoch();
         Reader {
             carrier,
             applied,
             due: Due {
+                epoch,
                 values: vec![None; slots].into_boxed_slice(),
                 order: Vec::with_capacity(slots),
             },
@@ -51,7 +65,8 @@ impl Reader {
     /// Takes what was written since the last block. A value the plugin is not to be given goes to `known`.
     pub(crate) fn sweep(&mut self, mut known: impl FnMut(usize, Normalized)) {
         let due = &mut self.due;
-        self.carrier.drain(|slot, [bits, only_known], _| {
+        self.carrier.drain(|slot, [bits, only_known], epoch| {
+            due.enter(epoch);
             // The writer stores what a `Normalized` holds, so nothing is changed here.
             let value = Normalized::clamped(f64::from_bits(bits));
             if only_known == 0 {
@@ -60,6 +75,8 @@ impl Reader {
                 known(slot, value);
             }
         });
+        // With nothing written since the epoch ended, the drain yields nothing that says so.
+        due.enter(self.carrier.epoch());
     }
 
     /// How far the carrier has been swept.

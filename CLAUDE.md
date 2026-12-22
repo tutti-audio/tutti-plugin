@@ -46,7 +46,7 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
 1. `tutti-plugin-db`: plain records and facts. No binding, no file system, no process, no thread,
    no decision (blame, retry, cacheability are scan's). Depends on std, and `serde` behind a feature.
 2. `tutti-plugin-types`: the values a host and its out-of-process twin exchange (`Error`, `ErrorKind`, `InstanceId`,
-   the parameter, port, event and transport values, and later state). Values only: no binding, no file system, no process, no
+   the parameter, port, event, transport and state values). Values only: no binding, no file system, no process, no
    thread, no `unsafe`. Depends on db, the value crates of the other repositories (`tutti-units`, `tutti-param`,
    `tutti-music`, `tutti-buffers`, `tutti-midi1`; `tutti-events` in tests, whose `Timed` times its events), `dpi`,
    `bitflags`, and `serde` (with `serde_bytes`) behind a feature; never on scan, probe, host, a format binding, IPC, a graph or a UI toolkit.

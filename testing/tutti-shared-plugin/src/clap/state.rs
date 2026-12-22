@@ -28,6 +28,9 @@ unsafe extern "C" fn save(plugin: *const clap_plugin, stream: *const clap_ostrea
     let Some(write) = stream.write else {
         return false;
     };
+    if core.cue() == cue::REFUSE_SAVE {
+        return false;
+    }
     let bytes = core.save();
     let mut done = 0;
     while done < bytes.len() {
@@ -48,6 +51,9 @@ unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istrea
     let Some(read) = stream.read else {
         return false;
     };
+    if core.cue() == cue::REFUSE_LOAD {
+        return false;
+    }
     let mut bytes = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {

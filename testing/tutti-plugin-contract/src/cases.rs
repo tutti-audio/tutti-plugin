@@ -60,6 +60,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
     list.extend(crate::values::cases(format));
     list.extend(crate::notices::cases(format));
     list.extend(crate::edits::cases(format));
+    list.extend(crate::state::cases(format));
     list
 }
 
@@ -174,6 +175,15 @@ fn vst3_transcripts<S: tutti_plugin_host::tutti_vst3::Main>(
         transcript::parse(&component.into_inner()).expect("the component saves a transcript"),
         transcript::parse(&controller.into_inner()).expect("the controller saves a transcript"),
     ]
+}
+
+/// How many times the witness was given its state, per object, as [`transcripts`] lists them: CLAP's `load` or VST 3's
+/// `setState` of a component or controller, and VST 3's `setComponentState`.
+pub(crate) fn loads(transcripts: &[Saved]) -> Vec<usize> {
+    transcripts
+        .iter()
+        .map(|t| t.of(Kind::Restore).count() + t.of(Kind::ComponentState).count())
+        .collect()
 }
 
 /// The state that gives the witness the script `word` and the values it had.

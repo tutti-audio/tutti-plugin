@@ -12,6 +12,7 @@ mod param_io;
 mod params;
 mod ports;
 mod process;
+mod state;
 
 pub(crate) use activate::activate;
 pub(crate) use layout::request_layout;
@@ -19,3 +20,4 @@ pub(crate) use load::load;
 pub(crate) use notices::levels;
 pub(crate) use params::params;
 pub(crate) use ports::ports;
+pub(crate) use state::{check as check_state, load as load_state, save as save_state};

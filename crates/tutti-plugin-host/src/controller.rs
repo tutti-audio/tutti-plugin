@@ -1,7 +1,7 @@
 use std::fmt;
 
 use tutti_buffers::Float;
-use tutti_plugin_types::{Activation, Error, ErrorKind, InstanceId, Notice, ParamInfo};
+use tutti_plugin_types::{Activation, Error, ErrorKind, InstanceId, Notice, ParamInfo, State};
 use tutti_units::{Normalized, Tail};
 
 use crate::edits::Edits;
@@ -56,6 +56,15 @@ pub(crate) trait ControllerBinding {
     fn carries_edits(&self) -> bool {
         false
     }
+
+    /// The plugin's state, with nothing unapplied: the layer's own values are not the binding's.
+    fn save_state(&mut self) -> Result<State, Error>;
+
+    /// Whether `state` has parts this plugin takes. The plugin is given none of them.
+    fn check_state(&mut self, state: &State) -> Result<(), Error>;
+
+    /// Gives the plugin the bytes of `state`, which [`check_state`](Self::check_state) passed.
+    fn load_state(&mut self, state: &State) -> Result<(), Error>;
 
     /// The main-thread call a CLAP plugin asks for with `request_callback`.
     fn on_main_thread(&mut self) {}
@@ -186,9 +195,9 @@ impl Controller {
     /// ceiling, the ports and the layout are read again by the activation.
     ///
     /// The old processor is taken by value, so no block can be running: it is dropped here, on the calling thread.
-    /// A value [`set`](Self::set) wants that the plugin has not taken goes with the activation; read
-    /// [`unapplied`](Self::unapplied) first to keep it. Take the notices ([`take_notices`](Self::take_notices)) first
-    /// too: one taken but not yet returned goes with the activation.
+    /// The values the plugin has not taken come back in [`Deactivated::unapplied`]. Take the notices
+    /// ([`take_notices`](Self::take_notices)) first: one taken but not yet returned goes with the activation, and so
+    /// does the notice of an edit not yet taken, though its value comes back.
     /// A plugin that refuses `setActive(false)` (VST 3) is deactivated all the same, and the refusal is in
     /// [`Deactivated::refused`].
     ///
@@ -241,11 +250,19 @@ impl Controller {
     }
 
     /// Deactivates the binding's plugin.
-    fn end(self) -> Result<Deactivated, Failed<Controller>> {
+    fn end(mut self) -> Result<Deactivated, Failed<Controller>> {
+        // An edit not read yet is a value the processor is owed.
+        if self.binding.carries_edits() {
+            self.collect_edits();
+        }
         let Controller { binding, parts } = self;
-        binding
-            .deactivate()
-            .map_err(|failed| failed.map(|binding| Controller { binding, parts }))
+        match binding.deactivate() {
+            Ok(mut deactivated) => {
+                deactivated.unapplied = parts.wanted.unapplied().collect();
+                Ok(deactivated)
+            }
+            Err(failed) => Err(failed.map(|binding| Controller { binding, parts })),
+        }
     }
 
     /// Closes the binding's plugin.

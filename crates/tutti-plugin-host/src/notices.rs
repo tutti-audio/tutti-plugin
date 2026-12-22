@@ -163,7 +163,8 @@ impl Controller {
     ///   (`setParamNormalized`), one call per parameter, which raises no [`Notice::Edit`]. A value of the host's for a
     ///   parameter that is neither automatable, read-only nor hidden is between `beginEditFromHost` and
     ///   `endEditFromHost`. One older than what the app or the plugin's user set since is not told, nor one of a block
-    ///   before a values change. A [`set`](Self::set) value is told again when its block has run.
+    ///   before a values change or a [`restore`](Self::restore). A [`set`](Self::set) value is told again when its
+    ///   block has run.
     /// - A VST 3 MIDI mapping that changed (`kMidiCCAssignmentChanged`): it is read again, and the next message pushed
     ///   goes by it. The parameters are to be listed again too, so [`Notice::ParamsChanged`] says so.
     /// - A VST 3 tail: it has no notice, so it is read at each take and compared with the last.
@@ -216,7 +217,7 @@ impl Controller {
     /// Takes the values the plugin's controller reports after it changed them: each value still waiting for a block
     /// is replaced, and the processor is told the others, which the plugin is not given.
     #[cfg(feature = "vst3")]
-    fn follow_controller(&mut self) {
+    pub(crate) fn follow_controller(&mut self) {
         for slot in 0..self.parts.wanted.len() {
             // A parameter the controller answers nothing for keeps the value it had.
             let Ok(reading) = self.binding.reading(slot) else {

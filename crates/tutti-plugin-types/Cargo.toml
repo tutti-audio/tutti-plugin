@@ -3,7 +3,7 @@ name = "tutti-plugin-types"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "The values a plugin host and its out-of-process twin exchange: errors, instance ids, parameters, ports, activation, events and transport"
+description = "The values a plugin host and its out-of-process twin exchange: errors, instance ids, parameters, ports, activation, events, transport and state"
 license.workspace = true
 repository.workspace = true
 keywords = ["audio", "plugin", "clap", "vst3"]
@@ -38,7 +38,7 @@ tutti-units.workspace = true
 tutti-buffers.workspace = true
 tutti-midi1.workspace = true
 tutti-music.workspace = true
-serde_bytes = { workspace = true, optional = true }
+serde_bytes = { workspace = true, optional = true, features = ["alloc"] }
 
 [dev-dependencies]
 tutti-events = { workspace = true, features = ["serde"] }

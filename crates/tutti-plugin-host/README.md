@@ -35,6 +35,9 @@ does not compile). `serde` forwards to the value crates.
   changed state, a request to be processed or for its editor), each once, and then the edits its user made, in order:
   a gesture's begin and end, the values, and VST 3's edit groups. A VST 3 edit's value is also given to the processor.
   `counts` is what went wrong on the main side.
+- `Plugin` and `Controller` `save` and `restore`: the plugin's `State`, its own bytes (and a VST 3 controller's) with
+  the values it had not taken. Restoring while active replaces what was set before. A deactivation gives back the
+  values not taken (`Deactivated::unapplied`).
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on

@@ -62,23 +62,37 @@ impl Default for Rig {
     }
 }
 
-/// The witness's cdylib: the first one found walking up from the running test binary (`target/<profile>/deps`, then
-/// `target/<profile>`), and not older than the witness's sources.
-fn witness_library() -> PathBuf {
+/// Copies the single-component VST 3 test plugin's library into `rig` and names it.
+#[cfg(feature = "vst3")]
+pub(crate) fn single_component(rig: &Rig) -> PluginFile {
+    let dir = rig.dir().join("single");
+    fs::create_dir_all(&dir).expect("a directory");
+    let library = built_library(
+        "tutti_vst3_test_plugin",
+        "cargo build -p tutti-vst3-test-plugin --all-targets",
+    );
+    install(&dir, &library, Format::Vst3)
+}
+
+/// The library of the crate `name`: the first one found walking up from the running test binary
+/// (`target/<profile>/deps`, then `target/<profile>`).
+fn built_library(name: &str, build: &str) -> PathBuf {
     let name = format!(
-        "{}tutti_shared_plugin{}",
+        "{}{name}{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
     let exe = std::env::current_exe().expect("the running executable's path");
-    let library = exe
-        .ancestors()
+    exe.ancestors()
         .skip(1)
         .map(|dir| dir.join(&name))
         .find(|path| path.is_file())
-        .unwrap_or_else(|| {
-            panic!("{name} was not found: build the witness first (`cargo build -p tutti-shared-plugin`)")
-        });
+        .unwrap_or_else(|| panic!("{name} was not found: build it first (`{build}`)"))
+}
+
+/// The witness's cdylib, not older than the witness's sources.
+fn witness_library() -> PathBuf {
+    let library = built_library("tutti_shared_plugin", "cargo build -p tutti-shared-plugin");
     let built = modified(&library);
     let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tutti-shared-plugin/src");
     let newest = newest_in(&sources);

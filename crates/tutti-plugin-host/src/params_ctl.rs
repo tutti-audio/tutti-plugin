@@ -28,7 +28,9 @@ impl Controller {
     /// A VST 3 controller is told at this call (`setParamNormalized`), between `beginEditFromHost` and
     /// `endEditFromHost` for a parameter that is not automatable, when it has that interface.
     ///
-    /// A value the plugin has not taken when it is deactivated or closed goes with the activation.
+    /// A value the plugin has not taken when it is deactivated comes back in
+    /// [`Deactivated::unapplied`](crate::Deactivated::unapplied); one not taken at a close goes with the plugin, and one
+    /// not taken at a [`restore`](Self::restore) is replaced by the state.
     ///
     /// # Errors
     ///

@@ -13,8 +13,8 @@ use tutti_vst3_sys::Steinberg::Vst::{
     ParameterInfo, ProgramListInfo, String128, TChar, UnitInfo, kNoParentUnitId, kRootUnitId,
 };
 use tutti_vst3_sys::Steinberg::{
-    FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kResultFalse,
-    kResultOk, tresult,
+    FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kNotImplemented,
+    kResultFalse, kResultOk, tresult,
 };
 
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
@@ -138,6 +138,11 @@ impl IEditControllerTrait for Controller {
     }
 
     unsafe fn setState(&self, state: *mut IBStream) -> tresult {
+        match self.core.cue() {
+            cue::NO_CONTROLLER_STATE => return kNotImplemented,
+            cue::REFUSE_CONTROLLER_LOAD => return kResultFalse,
+            _ => {}
+        }
         // SAFETY: the host passes a live stream or null.
         let bytes = unsafe { read_all(state) };
         let restored = bytes.is_some_and(|b| self.core.restore(&b).is_ok());
@@ -148,6 +153,11 @@ impl IEditControllerTrait for Controller {
     }
 
     unsafe fn getState(&self, state: *mut IBStream) -> tresult {
+        match self.core.cue() {
+            cue::NO_CONTROLLER_STATE => return kNotImplemented,
+            cue::REFUSE_CONTROLLER_SAVE => return kResultFalse,
+            _ => {}
+        }
         // SAFETY: the host passes a live stream or null.
         tresult_of(unsafe { write_all(state, &self.core.save()) })
     }

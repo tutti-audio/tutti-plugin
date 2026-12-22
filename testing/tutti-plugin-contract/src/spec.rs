@@ -23,6 +23,11 @@ pub const VST3_CONTROLLER: [u8; 16] = *b"tutti-shared-ctl";
 /// A class id the witness's factory does not list.
 pub const VST3_UNKNOWN: [u8; 16] = *b"tutti-shared-nop";
 
+/// The persisted id of the single-component instrument of the VST 3 test plugin (`tutti-vst3-test-plugin`), in the
+/// printed order, which is the same on every OS.
+#[cfg(feature = "vst3")]
+pub const SINGLE_COMPONENT: [u8; 16] = *b"TUTTIVT3TESTINST";
+
 /// The persisted id of a class whose `TUID` holds `bytes`: the 32 digits Steinberg prints, which on Windows (where
 /// the first three fields of a `TUID` are little-endian integers) is not the memory order.
 pub fn class_uid(bytes: [u8; 16]) -> ClassUid {
@@ -249,6 +254,41 @@ pub mod cue {
     /// [`EDIT_GESTURE`] while the plugin is activated (VST 3).
     #[cfg(feature = "vst3")]
     pub const EDIT_AT_ACTIVATION: u8 = 38;
+
+    /// From now on the component's state calls answer "not implemented" (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const NO_COMPONENT_STATE: u8 = 39;
+    /// From now on the controller's state calls answer "not implemented" (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const NO_CONTROLLER_STATE: u8 = 40;
+    /// From now on the plugin refuses to save: CLAP's `save`, VST 3's component `getState`.
+    pub const REFUSE_SAVE: u8 = 41;
+    /// From now on the controller refuses to save (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const REFUSE_CONTROLLER_SAVE: u8 = 42;
+    /// From now on the plugin refuses a load: CLAP's `load`, VST 3's component `setState`.
+    pub const REFUSE_LOAD: u8 = 43;
+    /// From now on the controller refuses its own state (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const REFUSE_CONTROLLER_LOAD: u8 = 44;
+    /// From now on the plugin has no `clap.state`.
+    #[cfg(feature = "clap")]
+    pub const NO_STATE_EXTENSION: u8 = 45;
+}
+
+/// The values the state cases restore, normalized and in id order: none but `Meter` and `Script` is its default.
+/// `Meter` is read-only, so a restore leaves it at 0.
+pub const STATE_VALUES: [f64; 6] = [0.25, 2.0 / 3.0, 0.0, 0.5, 0.0, 0.75];
+
+/// What the host reads of `Tone` when the plugin's state holds it at `n`: VST 3 answers `n`, and CLAP declares the
+/// plain range 20..=20000, so the plain value `20000 * 1000^(-n)` is read linearly in it.
+pub fn read_tone(format: Format, n: f64) -> f64 {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => (20_000.0 * 1000.0_f64.powf(-n) - 20.0) / 19_980.0,
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => n,
+    }
 }
 
 /// The commands of a flood that find the binding's queue of 256 full: it makes 300.

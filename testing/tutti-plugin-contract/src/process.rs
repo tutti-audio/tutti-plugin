@@ -191,7 +191,7 @@ fn aux_signal<F: Float>(frames: usize) -> Audio<F> {
 }
 
 /// Runs one block on the calling thread, inside `assert_no_alloc`.
-fn block_here<F: Float>(
+pub(crate) fn block_here<F: Float>(
     processor: &mut Processor<F>,
     frames: usize,
     time: Option<u64>,

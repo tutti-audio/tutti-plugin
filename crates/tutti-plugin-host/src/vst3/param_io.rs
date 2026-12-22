@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use arrayvec::ArrayVec;
 use tutti_plugin_types::{
-    EditKind, Error, ErrorKind, Notice, ParamFlags, ParamId, ParamInfo, Setup,
+    EditKind, Error, ErrorKind, Notice, ParamFlags, ParamId, ParamInfo, Setup, State,
 };
 use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, Tail};
@@ -28,6 +28,7 @@ use crate::vst3::events_in::ParamQueues;
 use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::levels;
 use crate::vst3::params::{flags, listed, units};
+use crate::vst3::state;
 use crate::wanted::{self, Listed, Wanted};
 use crate::{Closed, ControllerCounts, Deactivated, Failed};
 
@@ -288,6 +289,7 @@ impl ControllerBinding for Main {
                 refused: deactivated
                     .refused
                     .map(|e| error_map::vst3("deactivate: the plugin refused setActive(false)", e)),
+                unapplied: Vec::new(),
             }),
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
@@ -336,6 +338,18 @@ impl ControllerBinding for Main {
 
     fn as_vst3(&mut self) -> Option<&mut Plugin<Active>> {
         Some(&mut self.plugin)
+    }
+
+    fn save_state(&mut self) -> Result<State, Error> {
+        state::save(&mut self.plugin)
+    }
+
+    fn check_state(&mut self, state: &State) -> Result<(), Error> {
+        state::check(&mut self.plugin, state)
+    }
+
+    fn load_state(&mut self, state: &State) -> Result<(), Error> {
+        state::load(&mut self.plugin, state)
     }
 
     fn take_levels(&mut self) -> Levels {

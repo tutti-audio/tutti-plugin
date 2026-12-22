@@ -18,6 +18,7 @@
 //! - [`OutEvent`] and [`OutNoteId`]: what a plugin writes in a block.
 //! - [`Transport`]: where the app's timeline is at a block.
 //! - [`Notice`], [`EditKind`] and [`RestartReasons`]: what a plugin tells its host.
+//! - [`State`]: a plugin's saved state.
 
 #![forbid(unsafe_code)]
 
@@ -32,6 +33,7 @@ mod notice;
 mod param;
 mod ports;
 mod setup;
+mod state;
 mod transport;
 
 pub use activation::Activation;
@@ -45,5 +47,6 @@ pub use notice::{EditKind, Notice, RestartReasons};
 pub use param::{ParamInfo, ParamInfoError};
 pub use ports::{AudioPort, Direction, EventPort, Layout, LayoutError, Ports, Role};
 pub use setup::{Capacity, ProcessMode, Setup};
+pub use state::State;
 pub use transport::Transport;
 pub use tutti_param::{OutOfRange, ParamId, ParamRange, RangeError};

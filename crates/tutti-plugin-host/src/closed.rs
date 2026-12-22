@@ -2,7 +2,8 @@
 
 use std::fmt;
 
-use tutti_plugin_types::Error;
+use tutti_plugin_types::{Error, ParamId};
+use tutti_units::Normalized;
 
 use crate::Plugin;
 
@@ -15,6 +16,10 @@ pub struct Deactivated {
     /// The plugin's refusal of `setActive(false)` (VST 3; CLAP's `deactivate` answers nothing), which ended the
     /// activation all the same.
     pub refused: Option<Error>,
+    /// The values [`Controller::set`](crate::Controller::set) wanted, or the plugin's user set, that the plugin had not
+    /// taken, in id order, as [`Controller::unapplied`](crate::Controller::unapplied) lists them: the app
+    /// [sets](crate::Controller::set) them after the next activation to keep them.
+    pub unapplied: Vec<(ParamId, Normalized)>,
 }
 
 /// What [`Controller::close`](crate::Controller::close) and [`Plugin::close`] give back.

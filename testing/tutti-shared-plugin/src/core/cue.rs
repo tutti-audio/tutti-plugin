@@ -31,6 +31,18 @@
 //! | [`REMAP`] | | the MIDI mapping becomes `spec::remapped`, then `kMidiCCAssignmentChanged` |
 //! | [`REMAP_AT_ACTIVATION`] | | from `setActive(true)`: as [`REMAP`] |
 //!
+//! The next name what the state calls answer from then on, and tell nothing:
+//!
+//! | cue | CLAP | VST 3 |
+//! |---|---|---|
+//! | [`NO_COMPONENT_STATE`] | | the component's `getState` and `setState` answer `kNotImplemented` |
+//! | [`NO_CONTROLLER_STATE`] | | the controller's `getState` and `setState` answer `kNotImplemented` |
+//! | [`REFUSE_SAVE`] | `save` answers false | the component's `getState` answers `kResultFalse` |
+//! | [`REFUSE_CONTROLLER_SAVE`] | | the controller's `getState` answers `kResultFalse` |
+//! | [`REFUSE_LOAD`] | `load` answers false | the component's `setState` answers `kResultFalse` |
+//! | [`REFUSE_CONTROLLER_LOAD`] | | the controller's `setState` answers `kResultFalse` |
+//! | [`NO_STATE_EXTENSION`] | the plugin has no `clap.state` | |
+//!
 //! The rest are edits, as the plugin's own window would make them ([`edits`]): VST 3 from the main thread, through the
 //! component handler, the controller's value set first; CLAP as events in the output of the block that brought the cue
 //! ([`EDIT_GROUP`], [`EDIT_GROUP_VALUES`] and [`OPEN_EDITOR`] have no CLAP call).
@@ -93,6 +105,13 @@ pub(crate) const EDIT_GROUP_VALUES: u8 = 35;
 pub(crate) const OPEN_EDITOR: u8 = 36;
 pub(crate) const EDIT_ECHO: u8 = 37;
 pub(crate) const EDIT_AT_ACTIVATION: u8 = 38;
+pub(crate) const NO_COMPONENT_STATE: u8 = 39;
+pub(crate) const NO_CONTROLLER_STATE: u8 = 40;
+pub(crate) const REFUSE_SAVE: u8 = 41;
+pub(crate) const REFUSE_CONTROLLER_SAVE: u8 = 42;
+pub(crate) const REFUSE_LOAD: u8 = 43;
+pub(crate) const REFUSE_CONTROLLER_LOAD: u8 = 44;
+pub(crate) const NO_STATE_EXTENSION: u8 = 45;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

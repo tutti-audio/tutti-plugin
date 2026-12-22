@@ -170,6 +170,11 @@ impl IComponentTrait for Component {
     }
 
     unsafe fn setState(&self, state: *mut IBStream) -> tresult {
+        match self.core.cue() {
+            cue::NO_COMPONENT_STATE => return kNotImplemented,
+            cue::REFUSE_LOAD => return kResultFalse,
+            _ => {}
+        }
         // SAFETY: the host passes a live stream or null.
         let restored =
             unsafe { read_all(state) }.is_some_and(|bytes| self.core.restore(&bytes).is_ok());
@@ -177,6 +182,11 @@ impl IComponentTrait for Component {
     }
 
     unsafe fn getState(&self, state: *mut IBStream) -> tresult {
+        match self.core.cue() {
+            cue::NO_COMPONENT_STATE => return kNotImplemented,
+            cue::REFUSE_SAVE => return kResultFalse,
+            _ => {}
+        }
         // SAFETY: the host passes a live stream or null.
         tresult_of(unsafe { write_all(state, &self.core.save()) })
     }

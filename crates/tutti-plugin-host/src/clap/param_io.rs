@@ -5,7 +5,7 @@
 use tutti_clap::tutti_events::Timed;
 use tutti_clap::{Active, Cookie, Event, Inactive, ParamValue, Plugin, PluginParams};
 use tutti_plugin_types::{
-    Error, ErrorKind, ParamChange, ParamFlags, ParamId, ParamInfo, ParamRange,
+    Error, ErrorKind, ParamChange, ParamFlags, ParamId, ParamInfo, ParamRange, State,
 };
 use tutti_units::{Normalized, Samples, Tail};
 
@@ -13,6 +13,7 @@ use crate::clap::edits::{self, Recorder, Taker};
 use crate::clap::events_in;
 use crate::clap::notices::levels;
 use crate::clap::params::{flags, listed, steps};
+use crate::clap::state;
 use crate::controller::{ControllerBinding, Reading};
 use crate::edits::Edits;
 use crate::error_map;
@@ -237,6 +238,7 @@ impl ControllerBinding for Main {
             Ok(plugin) => Ok(Deactivated {
                 plugin: crate::Plugin::Clap(plugin),
                 refused: None,
+                unapplied: Vec::new(),
             }),
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
@@ -276,6 +278,18 @@ impl ControllerBinding for Main {
 
     fn as_clap(&mut self) -> Option<&mut Plugin<Active>> {
         Some(&mut self.plugin)
+    }
+
+    fn save_state(&mut self) -> Result<State, Error> {
+        state::save(&mut self.plugin)
+    }
+
+    fn check_state(&mut self, state: &State) -> Result<(), Error> {
+        state::check(&mut self.plugin, state)
+    }
+
+    fn load_state(&mut self, state: &State) -> Result<(), Error> {
+        state::load(&mut self.plugin, state)
     }
 
     fn take_levels(&mut self) -> Levels {

@@ -692,7 +692,9 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
             ports::activation()
         } else if is_id(id, CLAP_EXT_NOTE_PORTS) {
             ports::note_ports()
-        } else if is_id(id, CLAP_EXT_STATE) {
+        } else if is_id(id, CLAP_EXT_STATE)
+            && Instance::of(plugin).core.cue() != cue::NO_STATE_EXTENSION
+        {
             state::table()
         } else if is_id(id, CLAP_EXT_LATENCY) {
             (&raw const LATENCY).cast()

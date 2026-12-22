@@ -27,6 +27,8 @@
 //! - [`Controller::take_notices`]: what the plugin told the host, as [`Notice`](tutti_plugin_types::Notice)s, such as a
 //!   restart, changed parameters, a changed state, and the edits its user makes in the plugin's own window.
 //!   [`Controller::counts`] counts what went wrong on the main side.
+//! - [`Plugin::save`], [`Plugin::restore`], [`Controller::save`] and [`Controller::restore`]: the plugin's [`State`],
+//!   its own bytes and the values it had not taken, inactive or while blocks run.
 //! - [`Processor::in_gesture`]: whether the plugin's user has a gesture open on a parameter.
 //! - [`Deactivated`] and [`Closed`]: what the end of a plugin answered (a refusal, CLAP's last log messages).
 //! - [`Failed`]: a call that consumed a value and did not happen: the value, and the [`Error`] saying why.
@@ -93,6 +95,7 @@ mod plugin;
 mod process;
 mod processor;
 mod reader;
+mod state_ctl;
 #[cfg(feature = "vst3")]
 mod vst3;
 mod wanted;
@@ -108,7 +111,7 @@ pub use process::{Output, Process, ProcessError};
 pub use processor::{Processor, ProcessorCounts};
 #[cfg(feature = "clap")]
 pub use tutti_clap;
-pub use tutti_plugin_types::{Error, ErrorKind, InstanceId};
+pub use tutti_plugin_types::{Error, ErrorKind, InstanceId, State};
 pub use tutti_rt_main_thread::MainThreadMarker;
 #[cfg(feature = "vst3")]
 pub use tutti_vst3;

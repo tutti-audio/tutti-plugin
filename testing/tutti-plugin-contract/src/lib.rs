@@ -1,6 +1,7 @@
 //! The host's contract: the same cases against every plugin format, over the one witness plugin
 //! (`testing/tutti-shared-plugin`), which is configured only through its state and read back through the transcript it
-//! saves.
+//! saves. One VST 3 case also opens `tutti-vst3-test-plugin`'s library, for a plugin that is one object, which the
+//! witness is not.
 //!
 //! The pieces:
 //!
@@ -34,6 +35,7 @@ mod ports;
 mod process;
 mod rig;
 pub mod spec;
+mod state;
 mod values;
 
 pub use cases::{Case, Ctx, cases};
