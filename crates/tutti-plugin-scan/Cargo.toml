@@ -32,7 +32,7 @@ tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
 walkdir = { version = "2", optional = true }
 web-time = "1"
 serde = { workspace = true, optional = true }
-postcard = { version = "1", default-features = false, features = ["use-std"], optional = true }
+postcard = { workspace = true, optional = true }
 tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }
 tutti-rt-main-thread = { workspace = true, optional = true }

@@ -4,28 +4,43 @@
 //! value is `Send + Sync`, and with the `serde` feature it is `Serialize` and `Deserialize`; the app picks the
 //! format. The layer assumes no graph, session or executor.
 //!
+//! An event's place in a block is a `tutti_events::Timed` around it, so a list of them is read as
+//! `tutti_events::Events`.
+//!
 //! - [`Error`] and [`ErrorKind`]: what a plugin call refused, and why.
 //! - [`InstanceId`]: names one loaded plugin instance.
 //! - [`Ports`], [`AudioPort`], [`EventPort`] and [`Layout`]: what ports a plugin declares and which are active.
 //! - [`Setup`], [`Capacity`] and [`Activation`]: what a plugin is activated with and what it reports then.
 //! - [`ParamInfo`] and [`ParamFlags`]: what a plugin says of one parameter. A parameter's id and range are
 //!   [`tutti_param::ParamId`] and [`tutti_param::ParamRange`], which the public API exposes and this crate re-exports.
+//! - [`Event`], [`Expression`] and [`NoteId`]: what a plugin is given in a block.
+//! - [`ParamChange`]: one step of a parameter's value.
+//! - [`OutEvent`]: what a plugin writes in a block.
+//! - [`Transport`]: where the app's timeline is at a block.
 
 #![forbid(unsafe_code)]
 
 mod activation;
 mod error;
+mod event;
+mod expression;
 mod flags;
 mod instance;
+mod note;
 mod param;
 mod ports;
 mod setup;
+mod transport;
 
 pub use activation::Activation;
 pub use error::{Error, ErrorKind};
+pub use event::{Event, OutEvent, ParamChange};
+pub use expression::Expression;
 pub use flags::ParamFlags;
 pub use instance::InstanceId;
+pub use note::NoteId;
 pub use param::{ParamInfo, ParamInfoError};
 pub use ports::{AudioPort, Direction, EventPort, Layout, LayoutError, Ports, Role};
 pub use setup::{Capacity, ProcessMode, Setup};
+pub use transport::Transport;
 pub use tutti_param::{OutOfRange, ParamId, ParamRange, RangeError};

@@ -207,3 +207,143 @@ mod ports {
         assert!(serde_json::from_value::<Activation>(value).is_err());
     }
 }
+
+mod event {
+    use tutti_events::Timed;
+    use tutti_midi1::channel_voice::{Message, NoteNumber};
+    use tutti_midi1::control_change::ControllerNumber;
+    use tutti_midi1::{U7, U14};
+    use tutti_music::TimeSignature;
+    use tutti_plugin_types::{
+        Event, Expression, NoteId, OutEvent, ParamChange, ParamId, Transport,
+    };
+    use tutti_units::{
+        Amplitude, Beat, Bpm, FrameOffset, LoopRange, Normalized, Pan, Samples, Semitones, Velocity,
+    };
+
+    fn key() -> NoteNumber {
+        NoteNumber::new(61).unwrap()
+    }
+
+    fn half() -> Normalized {
+        Normalized::new(0.5).unwrap()
+    }
+
+    fn through_json<T>(value: T)
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+    {
+        let json = serde_json::to_string(&value).unwrap();
+        assert_eq!(serde_json::from_str::<T>(&json).unwrap(), value, "{json}");
+    }
+
+    #[test]
+    fn events_round_trip_through_a_format_that_lends_bytes() {
+        let expressions = [
+            Expression::Volume(Amplitude::new(2.0).unwrap()),
+            Expression::Pan(Pan::LEFT),
+            Expression::Tuning(Semitones::new(-1.5)),
+            Expression::Vibrato(half()),
+            Expression::Expression(half()),
+            Expression::Brightness(half()),
+            Expression::Pressure(half()),
+        ];
+        let mut events = vec![
+            Event::NoteOn {
+                port: 1,
+                channel: 300,
+                key: key(),
+                velocity: Velocity::new(0.123).unwrap(),
+                id: NoteId::new(4),
+            },
+            Event::NoteOff {
+                port: 0,
+                channel: 15,
+                key: key(),
+                velocity: Velocity::SILENT,
+                id: None,
+            },
+            Event::Midi {
+                port: 2,
+                channel: 3,
+                message: Message::control_change(
+                    ControllerNumber::new(7).unwrap(),
+                    U7::new(100).unwrap(),
+                ),
+            },
+            Event::Midi {
+                port: 0,
+                channel: 0,
+                message: Message::PitchBend(U14::new(9000).unwrap()),
+            },
+            Event::SysEx {
+                port: 1,
+                data: &[0xf0, 0x7e, 0x00, 0xf7],
+            },
+        ];
+        events.extend(
+            expressions
+                .into_iter()
+                .map(|expression| Event::NoteExpression {
+                    port: 0,
+                    channel: 1,
+                    key: key(),
+                    id: NoteId::new(9),
+                    expression,
+                }),
+        );
+        for event in events {
+            let timed = Timed::new(Samples::new(31), event);
+            let bytes = postcard::to_stdvec(&timed).unwrap();
+            assert_eq!(
+                postcard::from_bytes::<Timed<Event<'_>>>(&bytes).unwrap(),
+                timed
+            );
+        }
+    }
+
+    #[test]
+    fn param_changes_and_out_events_round_trip() {
+        through_json(ParamChange {
+            id: ParamId::new(7),
+            value: half(),
+        });
+        through_json(OutEvent::NoteOn {
+            port: 1,
+            channel: 2,
+            key: key(),
+            velocity: half_velocity(),
+            id: NoteId::new(3),
+        });
+        through_json(OutEvent::NoteOff {
+            port: 0,
+            channel: 0,
+            key: key(),
+            velocity: half_velocity(),
+            id: None,
+        });
+        through_json(OutEvent::Midi {
+            port: 0,
+            channel: 9,
+            message: Message::ProgramChange(U7::new(5).unwrap()),
+        });
+    }
+
+    fn half_velocity() -> Velocity {
+        Velocity::new(0.5).unwrap()
+    }
+
+    #[test]
+    fn a_transport_round_trips_with_a_project_time_before_the_start() {
+        through_json(Transport::default());
+        through_json(Transport {
+            playing: true,
+            recording: true,
+            loop_range: LoopRange::new(Beat::new(4.0), Beat::new(8.0)),
+            tempo: Bpm::new(96.0),
+            bar: TimeSignature::from_numbers(7, 8).map(|s| s.bar_at(Beat::new(-1.0))),
+            beat: Some(Beat::new(-1.0)),
+            project_time: Some(FrameOffset::new(-48_000)),
+        });
+    }
+}

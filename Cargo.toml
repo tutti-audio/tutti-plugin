@@ -41,9 +41,18 @@ serde_json = "1"
 bitflags = { version = "2", default-features = false }
 
 # The unit, parameter and buffer crates, at the revisions the format bindings pin.
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3df58142f826c6215ab3e638b89ad92d3cf9c2b9", version = "0.1.0" }
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "ffac8b048164bc41517bf29b542f9b3b2f123ad1", version = "0.1.0" }
-tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "3df58142f826c6215ab3e638b89ad92d3cf9c2b9", version = "0.1.0" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.1.0" }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "7ab3ebfde6d5e4fbb34e57bc6c02404be0b22c8e", version = "0.1.0" }
+tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.1.0" }
+
+# Timed events in a block, MIDI 1.0 messages and musical values, at the same revisions.
+tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "7ab3ebfde6d5e4fbb34e57bc6c02404be0b22c8e", version = "0.1.0" }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "a336826964ace9e87e57f5abb103cb08271b2a42", version = "0.1.0" }
+tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.1.0" }
+# The range contract a range-checked type is tested against.
+tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.0.0" }
+serde_bytes = { version = "0.11", default-features = false }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
 
 # Audio-thread crates: the denormal mode around a plugin call, and the counts an app reads.
 flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev = "b438703814f8e762ef4a953408e132473f42f267", version = "0.1.0" }
@@ -54,10 +63,10 @@ tracing = { version = "0.1", default-features = false }
 assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The format bindings and their test plugins, pinned by revision of their repository until they are on crates.io.
-tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "386e0b55c35904a5338ae8b4391fced23d9a50ee", version = "0.1.0" }
-tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "386e0b55c35904a5338ae8b4391fced23d9a50ee", version = "0.1.0" }
-tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "386e0b55c35904a5338ae8b4391fced23d9a50ee" }
-tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "386e0b55c35904a5338ae8b4391fced23d9a50ee" }
+tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "741291e11e36b671af85c8c99a5912255a3ed575", version = "0.1.0" }
+tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "741291e11e36b671af85c8c99a5912255a3ed575", version = "0.1.0" }
+tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "741291e11e36b671af85c8c99a5912255a3ed575" }
+tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "741291e11e36b671af85c8c99a5912255a3ed575" }
 # The main-thread marker `describe` takes: the bindings' own, at the revision they pin.
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
 # CLAP's C ABI and VST 3's COM ABI, which the fault plugin implements.

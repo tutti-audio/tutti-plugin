@@ -2,7 +2,9 @@
 
 mod activation;
 mod error;
+mod event;
 mod instance;
+mod note;
 mod param;
 mod ports;
 #[cfg(feature = "serde")]

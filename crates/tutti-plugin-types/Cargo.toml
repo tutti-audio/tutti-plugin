@@ -3,7 +3,7 @@ name = "tutti-plugin-types"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "The values a plugin host and its out-of-process twin exchange: errors, instance ids, parameters, ports and activation"
+description = "The values a plugin host and its out-of-process twin exchange: errors, instance ids, parameters, ports, activation, events and transport"
 license.workspace = true
 repository.workspace = true
 keywords = ["audio", "plugin", "clap", "vst3"]
@@ -19,7 +19,16 @@ workspace = true
 
 [features]
 # `Serialize` and `Deserialize` for every value. The app picks the format and the medium.
-serde = ["dep:serde", "tutti-param/serde", "tutti-units/serde", "tutti-buffers/serde", "bitflags/serde"]
+serde = [
+    "dep:serde",
+    "dep:serde_bytes",
+    "tutti-param/serde",
+    "tutti-units/serde",
+    "tutti-buffers/serde",
+    "tutti-midi1/serde",
+    "tutti-music/serde",
+    "bitflags/serde",
+]
 
 [dependencies]
 serde = { workspace = true, optional = true }
@@ -27,6 +36,12 @@ bitflags.workspace = true
 tutti-param.workspace = true
 tutti-units.workspace = true
 tutti-buffers.workspace = true
+tutti-midi1.workspace = true
+tutti-music.workspace = true
+serde_bytes = { workspace = true, optional = true }
 
 [dev-dependencies]
+tutti-events = { workspace = true, features = ["serde"] }
+tutti-test-support.workspace = true
 serde_json.workspace = true
+postcard.workspace = true
