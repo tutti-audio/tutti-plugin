@@ -34,6 +34,7 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
             "each_expression_arrives_in_the_formats_figures",
             each_expression,
         ),
+        ("a_volume_of_zero_silences_a_note", a_volume_of_zero),
         (
             "an_expression_with_no_id_is_for_the_oldest_sounding_note",
             an_expression_finds_its_note,
@@ -134,6 +135,25 @@ fn each_expression(ctx: &Ctx<'_>) {
         })
         .collect();
     assert_eq!(others(&mut controller), expected);
+    assert_eq!(processor.counts().events_dropped, Losses::ZERO);
+    end(controller, processor);
+}
+
+/// A volume of zero is taken and reaches the plugin as silence: VST 3's 0 (`ivstnoteexpression.h`), and for CLAP,
+/// whose range is `0 < x <= 4` (`events.h`), the smallest positive normal value.
+fn a_volume_of_zero(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    push(&mut processor, 0, on(60, Some(1)));
+    let silence = Expression::Volume(Amplitude::new(0.0).expect("an amplitude"));
+    push(&mut processor, 1, expression(60, Some(1), silence));
+    run(&mut processor);
+    let value = match ctx.format {
+        #[cfg(feature = "clap")]
+        Format::Clap => f64::MIN_POSITIVE,
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => 0.0,
+    };
+    assert_eq!(others(&mut controller), [given(ctx, 0, value, 1, 1)]);
     assert_eq!(processor.counts().events_dropped, Losses::ZERO);
     end(controller, processor);
 }

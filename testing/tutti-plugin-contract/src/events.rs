@@ -582,14 +582,10 @@ fn refused_pushes(ctx: &Ctx<'_>) {
         (PushErrorKind::Unsorted, event(9, note(0, 0))),
         (PushErrorKind::Unsorted, event(9, sysex(0))),
     ];
-    match ctx.format {
-        // CLAP's volume is above 0 (`events.h`).
+    // VST 3 has no event for a controller or a program change, and the witness maps no parameter to this one.
+    events.extend(match ctx.format {
         #[cfg(feature = "clap")]
-        Format::Clap => events.push((
-            PushErrorKind::OutOfRange,
-            event(10, expression(0, 0, volume(0.0))),
-        )),
-        // VST 3 has no event for a controller or a program change, and the witness maps no parameter to this one.
+        Format::Clap => Vec::<(PushErrorKind, Timed<Event<'_>>)>::new(),
         #[cfg(feature = "vst3")]
         Format::Vst3 => {
             let other = [
@@ -599,11 +595,11 @@ fn refused_pushes(ctx: &Ctx<'_>) {
                 },
                 Message::ProgramChange(seven),
             ];
-            events.extend(
-                other.map(|message| (PushErrorKind::NotDelivered, event(10, midi(message)))),
-            );
+            other
+                .map(|message| (PushErrorKind::NotDelivered, event(10, midi(message))))
+                .to_vec()
         }
-    }
+    });
     let not_a_number = event(10, expression(0, 0, tuning(f64::NAN)));
     let refused = p
         .push_event(not_a_number)

@@ -48,8 +48,9 @@ pub enum PushErrorKind {
     /// channel pressure or pitch bend that the plugin maps to a parameter on that port and channel; no program change.
     /// A port that takes neither CLAP note events nor MIDI takes no note.
     NotDelivered,
-    /// A note expression's value is past what the format carries: a volume above an amplitude of 4 (for CLAP, or of 0),
-    /// or a tuning past 120 semitones either way.
+    /// A note expression's value is past what the format carries: a volume above an amplitude of 4, or a tuning past
+    /// 120 semitones either way. A volume of 0 silences a note in both formats: CLAP, whose range is open at 0
+    /// (`events.h`), is given the smallest positive value.
     OutOfRange,
 }
 
