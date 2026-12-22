@@ -50,6 +50,35 @@ impl Controller {
         Ok(())
     }
 
+    /// Tells a VST 3 edit controller that the parameter `id` has `value`, and nothing else: for a caller that gives
+    /// the processor the value itself, with [`Processor::push_param`](crate::Processor::push_param) on another thread.
+    /// The value is not [pending](Self::pending), and the processor is given nothing of it. A CLAP plugin has no
+    /// controller apart from its processor, so for it this does nothing.
+    ///
+    /// The controller is told as [`set`](Self::set) tells it, after what it is still owed of the blocks that ran. A
+    /// value waiting for the processor stays waiting, and a values change does not send the processor the value told
+    /// here. A block that runs after this call and gives the parameter an older value is told to the controller after
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`set`](Self::set); for CLAP, only the ones for the id and a read-only parameter.
+    pub fn tell_edit_controller(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
+        let (slot, param) = self.writable("tell_edit_controller", id)?;
+        if !self.binding.value_follows_set() {
+            return Ok(());
+        }
+        // What the edits and blocks so far brought is older than this value.
+        self.sync_controller();
+        self.binding.send(slot, param, value)?;
+        // A controller may keep another value than the one told, a step for one. With no answer there is nothing to
+        // recognize it by.
+        if let Ok(reading) = self.binding.reading(slot) {
+            self.inner.sender.told(slot, reading.value);
+        }
+        Ok(())
+    }
+
     /// The slot of the parameter `id`, which takes a value.
     fn writable(&self, call: &str, id: ParamId) -> Result<(usize, Param), Error> {
         let (slot, param) = self.inner.sender.find(call, id)?;

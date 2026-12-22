@@ -30,7 +30,8 @@
 //! - [`Controller::set`] and [`Controller::value`]: a parameter value is pending until the plugin has taken it, at the
 //!   start of a block or in a flush ([`Controller::pending`]). [`Controller::to_plain`],
 //!   [`Controller::to_normalized`], [`Controller::value_to_text`] and [`Controller::text_to_value`] convert, and
-//!   [`Controller::params`] lists.
+//!   [`Controller::params`] lists. [`Controller::tell_edit_controller`] is for a caller that gives the processor the
+//!   value itself: it tells a VST 3 edit controller alone.
 //! - [`Plugin::editor`] or [`Controller::editor`]: the plugin's own window, an [`Editor`] in a window of the app's,
 //!   sized in [`EditorSize`]. [`Load::with_editor_resize`] answers the sizes the plugin asks for.
 //! - [`Plugin::run_loop`] or [`Controller::run_loop`]: the plugin's timers and, on unix, file descriptors, a

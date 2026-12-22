@@ -31,6 +31,8 @@ does not compile). `serde` forwards to the value crates.
   it. A VST 3 controller is told at the call; of pushed changes, mapped MIDI messages and the values the plugin wrote,
   at the next `take_notices` after their block. `to_plain`, `to_normalized`, `value_to_text` and `text_to_value` are
   the range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's.
+  `tell_edit_controller` is for a caller that gives the processor a value itself: it tells a VST 3 edit controller
+  alone, and does nothing for CLAP.
 - `Output`: the events and parameter values the plugin wrote in the last block, a CLAP plugin's gestured values not
   among them.
 - `Plugin::take_notices` and `Controller::take_notices`: what the plugin told the host (a restart, changed parameters or ports' names, its tail, a

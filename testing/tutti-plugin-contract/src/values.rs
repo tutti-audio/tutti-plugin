@@ -31,6 +31,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ),
         ("only_the_latest_value_is_sent", only_the_latest_is_sent),
         (
+            "telling_the_edit_controller_gives_the_processor_nothing",
+            telling_the_edit_controller,
+        ),
+        (
             "a_value_that_cannot_be_set_is_an_error",
             refused_at_the_call,
         ),
@@ -231,6 +235,47 @@ fn only_the_latest_is_sent(ctx: &Ctx<'_>) {
         processor_records(&mut controller, Kind::ParamIn),
         [(spec::id::GAIN, spec::sent(ctx.format, spec::id::GAIN, 0.25))]
     );
+    end(controller, processor);
+}
+
+/// The VST 3 controller has the value told, and neither format's processor is given it or owed it; a CLAP plugin, with
+/// no controller apart, is left as it was. A value set after goes as any other.
+fn telling_the_edit_controller(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    let gain = spec::id::GAIN;
+    controller
+        .tell_edit_controller(id(gain), n(0.875))
+        .expect("a value");
+    let told = match ctx.format {
+        Format::Clap => 0.5,
+        Format::Vst3 => {
+            assert_eq!(
+                records(
+                    &controller_transcripts(&mut controller)[1],
+                    Kind::ControllerSet
+                ),
+                [(gain, 0.875)]
+            );
+            0.875
+        }
+    };
+    assert_near(value(&mut controller, gain), told);
+    assert_eq!(pending(&controller), []);
+    run(&mut processor);
+    let _ = controller.take_notices();
+    run(&mut processor);
+    assert_eq!(processor_records(&mut controller, Kind::ParamIn), []);
+    set(&mut controller, gain, 0.25);
+    run(&mut processor);
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamIn),
+        [(gain, spec::sent(ctx.format, gain, 0.25))]
+    );
+    assert_near(value(&mut controller, gain), 0.25);
+    let error = controller
+        .tell_edit_controller(id(u32::MAX), n(0.0))
+        .expect_err("no such parameter");
+    assert_eq!(error.kind(), ErrorKind::NotFound);
     end(controller, processor);
 }
 

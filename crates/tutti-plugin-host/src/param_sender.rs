@@ -40,6 +40,9 @@ pub(crate) struct ParamSender {
     applied: Gauge<Generation>,
     /// The carrier's generation that includes every value last [synced](ParamSender::sync).
     synced: Generation,
+    /// What the controller answered in each slot after it was [told](ParamSender::told) a value that the processor
+    /// gets from the caller.
+    told: Box<[Option<Normalized>]>,
 }
 
 /// One slot of the carrier: the bits of a normalized value, and 1 when it is only [synced](ParamSender::sync).
@@ -52,6 +55,7 @@ pub(crate) fn channel(params: Box<[Param]>) -> (ParamSender, ParamReceiver) {
     let receiver = ParamReceiver::new(slots, applied_writer, params.len());
     let sender = ParamSender {
         set: vec![None; params.len()].into_boxed_slice(),
+        told: vec![None; params.len()].into_boxed_slice(),
         synced: carrier.written(),
         params,
         carrier,
@@ -83,6 +87,18 @@ impl ParamSender {
     pub(crate) fn store(&mut self, slot: usize, value: Normalized) {
         self.carrier.write(slot, [value.get().to_bits(), 0]);
         self.set[slot] = Some((value, self.carrier.written()));
+        self.told[slot] = None;
+    }
+
+    /// Records that the controller, told a value the carrier is not to take, answers `value` in `slot`.
+    pub(crate) fn told(&mut self, slot: usize, value: Normalized) {
+        self.told[slot] = Some(value);
+    }
+
+    /// Whether `value` of the controller in `slot` is only what it was [told](Self::told): the controller changed
+    /// nothing, so the processor is owed nothing of it.
+    pub(crate) fn is_told(&self, slot: usize, value: Normalized) -> bool {
+        self.told[slot] == Some(value)
     }
 
     /// Ends the epoch: nothing set or [synced](Self::sync) before reaches a block or flush that starts after this, and
@@ -94,6 +110,7 @@ impl ParamSender {
             .collect();
         self.carrier.new_epoch();
         self.set.fill(None);
+        self.told.fill(None);
         waiting
     }
 

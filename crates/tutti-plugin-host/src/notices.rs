@@ -264,6 +264,9 @@ impl Controller {
             if reading.clamped {
                 self.inner.values_clamped = self.inner.values_clamped.saturating_add(1);
             }
+            if self.inner.sender.is_told(slot, reading.value) {
+                continue;
+            }
             if self.inner.sender.pending_in(slot).is_some() {
                 self.inner.sender.store(slot, reading.value);
             } else {

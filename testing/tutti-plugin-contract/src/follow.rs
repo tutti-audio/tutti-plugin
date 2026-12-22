@@ -35,6 +35,14 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
         ("an_echo_of_a_told_value_is_no_edit", echo),
         ("a_failed_block_tells_the_controller_nothing", failed_block),
         ("only_a_manual_parameter_is_bracketed", bracketed),
+        (
+            "a_value_told_to_the_controller_follows_the_earlier_blocks",
+            told_after_blocks,
+        ),
+        (
+            "a_values_change_does_not_send_the_value_told",
+            told_then_values_change,
+        ),
     ]
 }
 
@@ -242,6 +250,56 @@ fn failed_block(ctx: &Ctx<'_>) {
     block(&mut processor, 64, None, &inputs, &mut outputs).expect_err("a failing block");
     take(&mut controller);
     assert_eq!(told(&mut controller), []);
+    end(controller, processor);
+}
+
+/// What a block gave the plugin is told to the controller before a value told after it, not over it at the next take.
+fn told_after_blocks(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    let gain = id::GAIN;
+    push_value(&mut processor, 5, gain, 0.25);
+    run(&mut processor);
+    controller
+        .tell_edit_controller(ParamId::new(gain), n(0.875))
+        .expect("a value");
+    take(&mut controller);
+    assert_eq!(told(&mut controller), [(gain, 0.25), (gain, 0.875)]);
+    assert_value(&mut controller, gain, 0.875);
+    end(controller, processor);
+}
+
+/// The controller raises a values change while it still has the value told: the value the processor was already owed
+/// stays the one it is given, and it learns nothing of the told one, so the point before its next change is what the
+/// plugin has.
+fn told_then_values_change(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    let gain = id::GAIN;
+    set(&mut controller, gain, 0.25);
+    controller
+        .tell_edit_controller(ParamId::new(gain), n(0.875))
+        .expect("a value");
+    change_values(&mut controller, 0.875);
+    assert_eq!(
+        controller
+            .pending()
+            .map(|(id, v)| (id.get(), v.get()))
+            .collect::<Vec<_>>(),
+        [(gain, 0.25)]
+    );
+    run(&mut processor);
+    assert_eq!(points(&mut controller), [(gain, 0.25, 0)]);
+
+    controller
+        .tell_edit_controller(ParamId::new(gain), n(0.875))
+        .expect("a value");
+    change_values(&mut controller, 0.875);
+    assert_eq!(controller.pending().count(), 0);
+    push_value(&mut processor, 5, gain, 0.625);
+    run(&mut processor);
+    assert_eq!(
+        points(&mut controller)[1..],
+        [(gain, 0.25, 4), (gain, 0.625, 5)]
+    );
     end(controller, processor);
 }
 
