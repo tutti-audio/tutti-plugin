@@ -24,7 +24,8 @@ use std::fmt;
 ///     match kind {
 ///         ErrorKind::Refused | ErrorKind::Malformed | ErrorKind::Incompatible | ErrorKind::NotFound
 ///         | ErrorKind::Unsupported | ErrorKind::InvalidInput | ErrorKind::Busy | ErrorKind::Gone
-///         | ErrorKind::MainThread | ErrorKind::Panicked | ErrorKind::Io | ErrorKind::OutOfMemory => true,
+///         | ErrorKind::MainThread | ErrorKind::Panicked | ErrorKind::Io | ErrorKind::OutOfMemory
+///         | ErrorKind::TimedOut => true,
 ///     }
 /// }
 /// ```
@@ -56,6 +57,8 @@ pub enum ErrorKind {
     Io,
     /// An allocation failed.
     OutOfMemory,
+    /// The call did not answer in time. It may still run and answer later.
+    TimedOut,
 }
 
 /// A plugin call's failure: its [`ErrorKind`], a reason, and the cause when there is one.
