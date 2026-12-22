@@ -8,13 +8,6 @@ pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 ///
 /// A host is built once and handed to each [`Load`](crate::Load); it is cheap to clone.
 #[derive(Clone)]
-#[cfg_attr(
-    not(any(feature = "clap", feature = "vst3")),
-    allow(
-        dead_code,
-        reason = "no format is on, so no load reads the host's fields"
-    )
-)]
 pub struct Host {
     name: String,
     version: String,
@@ -55,7 +48,6 @@ impl Host {
         &self.version
     }
 
-    #[cfg(any(feature = "clap", feature = "vst3"))]
     pub(crate) fn wake(&self) -> Option<Wake> {
         self.wake.clone()
     }

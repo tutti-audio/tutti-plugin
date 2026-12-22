@@ -1,25 +1,17 @@
 //! `Plugin::activate`: an inactive [`Plugin`] becomes a [`Controller`] and a [`Processor`].
 
-#[cfg(any(feature = "clap", feature = "vst3"))]
-use tutti_buffers::ChannelMap;
-use tutti_buffers::Float;
-use tutti_plugin_types::Setup;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Layout, Ports};
+use tutti_buffers::{ChannelMap, Float};
+use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Layout, Ports, Setup};
 
-#[cfg(any(feature = "clap", feature = "vst3"))]
-use crate::controller::Binding as ControllerBinding;
-#[cfg(any(feature = "clap", feature = "vst3"))]
+use crate::controller::ControllerBinding;
 use crate::process::MAX_AUDIO_PORTS;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-use crate::processor::Binding as ProcessorBinding;
+use crate::processor::ProcessorBinding;
 use crate::{Controller, Failed, Plugin, Processor};
 
 /// What a format's activation made: the halves and what the plugin reported.
-#[cfg(any(feature = "clap", feature = "vst3"))]
-pub(crate) struct Activated {
-    pub(crate) controller: ControllerBinding,
-    pub(crate) processor: ProcessorBinding,
+pub(crate) struct Activated<F: Float> {
+    pub(crate) controller: Box<dyn ControllerBinding>,
+    pub(crate) processor: Box<dyn ProcessorBinding<F>>,
     pub(crate) activation: Activation,
 }
 
@@ -51,37 +43,28 @@ impl Plugin {
         self,
         setup: Setup,
     ) -> Result<(Controller, Processor<F>), Failed<Plugin>> {
-        #[cfg(any(feature = "clap", feature = "vst3"))]
+        let mut plugin = self;
+        let instance = plugin.id();
+        let ports = match plugin
+            .fit(&setup)
+            .and_then(|ports| plugin.negotiate(ports, &setup))
         {
-            let mut plugin = self;
-            let instance = plugin.id();
-            let ports = match plugin
-                .fit(&setup)
-                .and_then(|ports| plugin.negotiate(ports, &setup))
-            {
-                Ok(ports) => ports,
-                Err(error) => return Err(Failed::new(plugin, error)),
-            };
-            let activated = match plugin {
-                #[cfg(feature = "clap")]
-                Plugin::Clap(plugin) => crate::clap::activate::<F>(plugin, &ports, &setup),
-                #[cfg(feature = "vst3")]
-                Plugin::Vst3(plugin) => crate::vst3::activate::<F>(plugin, &ports, &setup),
-            }?;
-            Ok((
-                Controller::new(activated.controller, activated.activation, instance),
-                Processor::new(activated.processor, instance),
-            ))
-        }
-        #[cfg(not(any(feature = "clap", feature = "vst3")))]
-        {
-            let _ = setup;
-            match self {}
-        }
+            Ok(ports) => ports,
+            Err(error) => return Err(Failed::new(plugin, error)),
+        };
+        let activated = match plugin {
+            #[cfg(feature = "clap")]
+            Plugin::Clap(plugin) => crate::clap::activate::<F>(plugin, &ports, &setup),
+            #[cfg(feature = "vst3")]
+            Plugin::Vst3(plugin) => crate::vst3::activate::<F>(plugin, &ports, &setup),
+        }?;
+        Ok((
+            Controller::new(activated.controller, activated.activation, instance),
+            Processor::new(activated.processor, instance),
+        ))
     }
 
     /// The plugin's ports, when `setup`'s layout has one entry for each of its audio ports.
-    #[cfg(any(feature = "clap", feature = "vst3"))]
     fn fit(&mut self, setup: &Setup) -> Result<Ports, Error> {
         let ports = self.ports().map_err(|error| {
             Error::new(
@@ -108,7 +91,6 @@ impl Plugin {
 
     /// Asks the plugin for the channels the layout names that it does not declare now, reads its ports again, and
     /// refuses when what it grants is not what was asked. A layout that asks for nothing else asks the plugin nothing.
-    #[cfg(any(feature = "clap", feature = "vst3"))]
     fn negotiate(&mut self, ports: Ports, setup: &Setup) -> Result<Ports, Error> {
         if differing(&ports, &setup.layout).next().is_none() {
             return Ok(ports);
@@ -134,7 +116,6 @@ impl Plugin {
 }
 
 /// Whether a block's list of buffers holds `declared` ports of `direction`.
-#[cfg(any(feature = "clap", feature = "vst3"))]
 fn check_port_count(direction: Direction, declared: usize) -> Result<(), Error> {
     if declared > MAX_AUDIO_PORTS {
         return Err(Error::new(
@@ -147,22 +128,8 @@ fn check_port_count(direction: Direction, declared: usize) -> Result<(), Error> 
     Ok(())
 }
 
-#[cfg(all(test, any(feature = "clap", feature = "vst3")))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_plugin_with_more_ports_than_a_block_holds_is_unsupported() {
-        assert!(check_port_count(Direction::Input, MAX_AUDIO_PORTS).is_ok());
-        let error = check_port_count(Direction::Output, MAX_AUDIO_PORTS + 1).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
-        assert!(error.reason().starts_with("activate: "), "{error}");
-    }
-}
-
 /// The active ports of the layout whose channels are not the ones the plugin declares:
 /// `(direction, index, asked, declared)`.
-#[cfg(any(feature = "clap", feature = "vst3"))]
 pub(crate) fn differing<'a>(
     ports: &'a Ports,
     layout: &'a Layout,
@@ -181,4 +148,17 @@ pub(crate) fn differing<'a>(
                 (*asked != port.channels).then_some((direction, index, *asked, port.channels))
             })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plugin_with_more_ports_than_a_block_holds_is_unsupported() {
+        assert!(check_port_count(Direction::Input, MAX_AUDIO_PORTS).is_ok());
+        let error = check_port_count(Direction::Output, MAX_AUDIO_PORTS + 1).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert!(error.reason().starts_with("activate: "), "{error}");
+    }
 }

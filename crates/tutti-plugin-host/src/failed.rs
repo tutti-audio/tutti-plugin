@@ -36,10 +36,6 @@ impl<T> Failed<T> {
     }
 
     /// The same failure with the value seen as another type.
-    #[cfg_attr(
-        not(any(feature = "clap", feature = "vst3")),
-        allow(dead_code, reason = "no format is on, so no call fails")
-    )]
     pub(crate) fn map<U>(self, change: impl FnOnce(T) -> U) -> Failed<U> {
         Failed {
             value: change(self.value),

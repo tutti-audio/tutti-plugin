@@ -1,8 +1,8 @@
 //! Hosting plugins in process: one load, close and error vocabulary over the CLAP and VST 3 bindings.
 //!
 //! The crate is a layer that stands on its own: it assumes nothing of a graph, a session or an executor, and a call
-//! does what it needs or tells the app to. Each format is a cargo feature (`clap`, `vst3`; none is on by default),
-//! and each is one module over its binding.
+//! does what it needs or tells the app to. Each format is a cargo feature (`clap`, `vst3`) and one module over its
+//! binding. None is on by default and at least one is required: with neither, the crate does not compile.
 //!
 //! - [`Host`]: who is hosting, and the wake a plugin may raise from any thread.
 //! - [`Load`]: an inert value naming a plugin file, an id and a host. The app runs it on the main thread
@@ -32,12 +32,16 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(not(any(feature = "clap", feature = "vst3")))]
+compile_error!(
+    "tutti-plugin-host needs at least one plugin format: enable the `clap` or the `vst3` feature"
+);
+
 mod activate;
 #[cfg(feature = "clap")]
 mod clap;
 mod closed;
 mod controller;
-#[cfg(any(feature = "clap", feature = "vst3"))]
 mod convert;
 mod error_map;
 mod failed;

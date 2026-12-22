@@ -10,6 +10,7 @@ use tutti_plugin_types::{ErrorKind, Setup};
 use tutti_units::Losses;
 
 use crate::process::{Cause, MAX_AUDIO_PORTS, Process, ProcessError};
+use crate::processor::ProcessorBinding;
 
 /// The audio-thread half of a CLAP activation.
 pub(crate) struct Audio {
@@ -36,12 +37,11 @@ impl Audio {
             out: OutEvents::with_capacity(EventCapacity::new(events, crate::convert::EVENT_BYTES)),
         }
     }
+}
 
+impl<F: Float> ProcessorBinding<F> for Audio {
     /// One block: see [`Processor::process`](crate::Processor::process). Nothing here allocates.
-    pub(crate) fn process<F: Float>(
-        &mut self,
-        block: Process<'_, '_, '_, F>,
-    ) -> Result<usize, ProcessError> {
+    fn process(&mut self, block: Process<'_, '_, '_, F>) -> Result<usize, ProcessError> {
         let frames = block.frames;
         if frames.get() > self.max_block {
             return Err(invalid(
@@ -89,13 +89,13 @@ impl Audio {
     }
 
     /// The events the binding's list refused, and the panics it caught on the audio side.
-    pub(crate) fn counts(&self) -> (Losses, u64) {
+    fn counts(&self) -> (Losses, u64) {
         let counts = self.processor.counts();
         (counts.events_lost, counts.panics)
     }
 
     /// CLAP's `reset`.
-    pub(crate) fn reset(&mut self) -> Result<(), ProcessError> {
+    fn reset(&mut self) -> Result<(), ProcessError> {
         let mut audio = self
             .processor
             .enter()

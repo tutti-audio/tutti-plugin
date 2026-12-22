@@ -8,12 +8,11 @@ use tutti_plugin_types::{
 use tutti_units::{Latency, Samples, Tail};
 
 use crate::activate::Activated;
-use crate::clap::Audio;
-use crate::controller::Binding as ControllerBinding;
+use crate::clap::process::Audio;
+use crate::controller::ControllerBinding;
 use crate::convert::EVENT_BYTES;
 use crate::error_map;
-use crate::processor::Binding as ProcessorBinding;
-use crate::{Closed, Failed, Plugin};
+use crate::{Closed, Deactivated, Failed, Plugin};
 
 /// Activates the plugin for `F`: the plugin is told the render mode, the layout is applied, the plugin is activated
 /// (the smallest block is always 1) and what it reports is read.
@@ -21,11 +20,11 @@ pub(crate) fn activate<F: Float>(
     mut plugin: Binding<Inactive>,
     ports: &Ports,
     setup: &Setup,
-) -> Result<Activated, Failed<Plugin>> {
+) -> Result<Activated<F>, Failed<Plugin>> {
     if let Err(error) =
         render(&mut plugin, setup.mode).and_then(|()| switch::<F>(&mut plugin, &setup.layout))
     {
-        return Err(Failed::new(Plugin::from_clap(plugin), error));
+        return Err(Failed::new(Plugin::Clap(plugin), error));
     }
     let events = EventCapacity::new(
         usize::try_from(setup.capacity.events.get()).unwrap_or(usize::MAX),
@@ -37,7 +36,7 @@ pub(crate) fn activate<F: Float>(
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 return Err(Failed::new(
-                    Plugin::from_clap(plugin),
+                    Plugin::Clap(plugin),
                     error_map::clap("activate: the plugin was not activated", error),
                 ));
             }
@@ -49,34 +48,46 @@ pub(crate) fn activate<F: Float>(
     );
     let audio = Audio::new(processor, setup);
     Ok(Activated {
-        controller: ControllerBinding::Clap(active),
-        processor: ProcessorBinding::Clap(audio),
+        controller: Box::new(active),
+        processor: Box::new(audio),
         activation,
     })
 }
 
-/// Deactivates the plugin, which the layer's own typestate keeps from being busy.
-pub(crate) fn deactivate(
-    plugin: Binding<Active>,
-) -> Result<Binding<Inactive>, Failed<Binding<Active>>> {
-    plugin.deactivate().map_err(|failed| {
-        let (plugin, error) = failed.into_parts();
-        Failed::new(
-            plugin,
-            error_map::clap("deactivate: the plugin was not deactivated", error),
-        )
-    })
-}
+impl ControllerBinding for Binding<Active> {
+    /// The layer's own typestate keeps the plugin from being busy.
+    fn deactivate(self: Box<Self>) -> Result<Deactivated, Failed<Box<dyn ControllerBinding>>> {
+        match (*self).deactivate() {
+            Ok(plugin) => Ok(Deactivated {
+                plugin: Plugin::Clap(plugin),
+                refused: None,
+            }),
+            Err(failed) => {
+                let (plugin, error) = failed.into_parts();
+                Err(Failed::new(
+                    Box::new(plugin),
+                    error_map::clap("deactivate: the plugin was not deactivated", error),
+                ))
+            }
+        }
+    }
 
-/// Closes the plugin without waiting.
-pub(crate) fn close(plugin: Binding<Active>) -> Result<Closed, Failed<Binding<Active>>> {
-    plugin.close().map(Closed::clap).map_err(|failed| {
-        let (plugin, error) = failed.into_parts();
-        Failed::new(
-            plugin,
-            error_map::clap("close: the plugin was not closed", error),
-        )
-    })
+    fn close(self: Box<Self>) -> Result<Closed, Failed<Box<dyn ControllerBinding>>> {
+        match (*self).close() {
+            Ok(closed) => Ok(Closed::clap(closed)),
+            Err(failed) => {
+                let (plugin, error) = failed.into_parts();
+                Err(Failed::new(
+                    Box::new(plugin),
+                    error_map::clap("close: the plugin was not closed", error),
+                ))
+            }
+        }
+    }
+
+    fn as_clap(&mut self) -> Option<&mut Binding<Active>> {
+        Some(self)
+    }
 }
 
 /// Tells a plugin with `clap.render` how it is processed. The plugin keeps the mode, so every activation says it.

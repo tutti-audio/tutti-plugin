@@ -10,7 +10,6 @@ use tutti_units::{Frame, Losses, Samples};
 
 /// The most audio ports a plugin declares in one direction for the layer to activate it: the list of buffers one block
 /// is handed to the binding in lives on the stack, at this capacity.
-#[cfg(any(feature = "clap", feature = "vst3"))]
 pub(crate) const MAX_AUDIO_PORTS: usize = 128;
 
 /// One block: build it with [`new`](Self::new) and the methods below, and hand it to
@@ -156,10 +155,6 @@ pub(crate) enum Cause {
 }
 
 impl ProcessError {
-    #[cfg_attr(
-        not(any(feature = "clap", feature = "vst3")),
-        allow(dead_code, reason = "no format is on, so no block runs")
-    )]
     pub(crate) fn new(kind: ErrorKind, reason: &'static str) -> ProcessError {
         ProcessError {
             kind,
@@ -168,10 +163,6 @@ impl ProcessError {
         }
     }
 
-    #[cfg_attr(
-        not(any(feature = "clap", feature = "vst3")),
-        allow(dead_code, reason = "no format is on, so no binding fails")
-    )]
     pub(crate) fn caused(kind: ErrorKind, reason: &'static str, cause: Cause) -> ProcessError {
         ProcessError {
             kind,
@@ -204,8 +195,6 @@ impl std::error::Error for ProcessError {
             Cause::Clap(error) => error as &(dyn std::error::Error + 'static),
             #[cfg(feature = "vst3")]
             Cause::Vst3(error) => error as &(dyn std::error::Error + 'static),
-            #[cfg(not(any(feature = "clap", feature = "vst3")))]
-            _ => match *cause {},
         })
     }
 }
@@ -219,8 +208,6 @@ impl From<ProcessError> for Error {
             Some(Cause::Clap(cause)) => error.with_source(cause),
             #[cfg(feature = "vst3")]
             Some(Cause::Vst3(cause)) => error.with_source(cause),
-            #[cfg(not(any(feature = "clap", feature = "vst3")))]
-            Some(never) => match never {},
         }
     }
 }

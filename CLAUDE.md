@@ -17,18 +17,22 @@ rustdoc is the truth.
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings     # and again with --all-features
+cargo clippy --workspace --exclude tutti-plugin-host --all-targets -- -D warnings   # no feature
+cargo clippy --workspace --all-targets --all-features -- -D warnings                  # and --features clap, --features vst3
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                         # the library the probe's tests open
 cargo build -p tutti-shared-plugin                        # the witness the host's contract opens (its own tests need no build first)
-cargo nextest run --workspace                             # not `cargo test`; and with --all-features, --features clap, --features vst3
-cargo test --workspace --doc                              # nextest does not run doctests
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+cargo nextest run --workspace --exclude tutti-plugin-host # not `cargo test`; and with all of the workspace under --all-features, --features clap, --features vst3
+cargo test --workspace --exclude tutti-plugin-host --doc  # nextest does not run doctests; and again with --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --exclude tutti-plugin-host --no-deps   # and again with --all-features
 cargo tree -d --workspace --target all -e normal,build,dev --depth 0 --prefix none   # no `tutti-` line, with each feature set
 cargo deny check
-cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc
-cargo clippy --workspace --all-targets --target aarch64-apple-darwin
+cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc --all-features   # and with no feature, excluding the host
+cargo clippy --workspace --all-targets --target aarch64-apple-darwin --all-features     # likewise
 ```
+
+`tutti-plugin-host` needs a format feature, so a workspace run with no feature leaves it out
+(`--exclude tutti-plugin-host`).
 
 `rust-toolchain.toml` pins the toolchain and `Cargo.lock` is committed (`--locked`). Never set
 `RUSTFLAGS`; CI does.
@@ -56,7 +60,7 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    no future and no poll form.
 
 5. `tutti-plugin-host`: hosts a plugin in process, one module per format behind the features `clap` and `vst3` (no default;
-   with neither on, `Plugin` has no value and every load is `Unsupported`), and `serde` forwarding to the value crates.
+   at least one is required, and with neither the crate does not compile), and `serde` forwarding to the value crates.
    Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, optional), on `tutti-rt-main-thread`,
    for the audio path on `tutti-buffers`, `tutti-rt-metrics`, `flush-denormals` and `arrayvec`, and on `tracing`
    (`vst3`) for diagnostics; never on scan or probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.

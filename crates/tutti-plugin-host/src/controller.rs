@@ -1,19 +1,29 @@
 use std::fmt;
-use std::marker::PhantomData;
 
 use tutti_buffers::Float;
 use tutti_plugin_types::{Activation, Error, ErrorKind, InstanceId};
 
-#[cfg(any(feature = "clap", feature = "vst3"))]
-use crate::Plugin;
 use crate::{Closed, Deactivated, Failed, Processor};
 
-/// The binding's main-thread half of one activation.
-pub(crate) enum Binding {
+/// What a format does on the main thread for one activation: its half of [`Controller`].
+pub(crate) trait ControllerBinding {
+    /// Deactivates the plugin, or hands the binding back.
+    fn deactivate(self: Box<Self>) -> Result<Deactivated, Failed<Box<dyn ControllerBinding>>>;
+
+    /// Ends the plugin without waiting, or hands the binding back.
+    fn close(self: Box<Self>) -> Result<Closed, Failed<Box<dyn ControllerBinding>>>;
+
+    /// The CLAP plugin, when this is one.
     #[cfg(feature = "clap")]
-    Clap(tutti_clap::Plugin<tutti_clap::Active>),
+    fn as_clap(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Active>> {
+        None
+    }
+
+    /// The VST 3 plugin, when this is one.
     #[cfg(feature = "vst3")]
-    Vst3(tutti_vst3::Plugin<tutti_vst3::Active>),
+    fn as_vst3(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Active>> {
+        None
+    }
 }
 
 /// The main-thread half of an activated plugin.
@@ -23,42 +33,30 @@ pub(crate) enum Binding {
 /// at activation (its latency, its tail ceiling, the ports and the layout it granted) is [`activation`](Self::activation),
 /// which holds what was read then.
 pub struct Controller {
-    pub(crate) parts: Box<Parts>,
-    /// A raw pointer is neither `Send` nor `Sync`, whatever format is on.
-    main_thread: PhantomData<*const ()>,
+    /// The trait object has no `Send` or `Sync` bound, so a [`Controller`] is neither, whatever format is on.
+    binding: Box<dyn ControllerBinding>,
+    /// Boxed so that a [`Controller`] moves and is handed back at a small size.
+    parts: Box<Parts>,
 }
 
-/// What a controller holds, boxed so that a [`Controller`] moves and is handed back at the size of a pointer.
-pub(crate) struct Parts {
-    #[cfg_attr(
-        not(any(feature = "clap", feature = "vst3")),
-        allow(
-            dead_code,
-            reason = "no format is on, so only a format's accessor reads it"
-        )
-    )]
-    pub(crate) binding: Binding,
-    pub(crate) activation: Activation,
-    pub(crate) instance: InstanceId,
+/// What the layer keeps of an activation.
+struct Parts {
+    activation: Activation,
+    instance: InstanceId,
 }
 
 impl Controller {
-    #[cfg_attr(
-        not(any(feature = "clap", feature = "vst3")),
-        allow(dead_code, reason = "no format is on, so no activation makes one")
-    )]
     pub(crate) fn new(
-        binding: Binding,
+        binding: Box<dyn ControllerBinding>,
         activation: Activation,
         instance: InstanceId,
     ) -> Controller {
         Controller {
+            binding,
             parts: Box::new(Parts {
-                binding,
                 activation,
                 instance,
             }),
-            main_thread: PhantomData,
         }
     }
 }
@@ -82,31 +80,16 @@ impl Controller {
     /// The CLAP plugin, for what only CLAP has; `None` for a plugin of another format.
     #[cfg(feature = "clap")]
     pub fn as_clap(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Active>> {
-        match &mut self.parts.binding {
-            Binding::Clap(plugin) => Some(plugin),
-            #[cfg(feature = "vst3")]
-            Binding::Vst3(_) => None,
-        }
+        self.binding.as_clap()
     }
 
     /// The VST 3 plugin, for what only VST 3 has; `None` for a plugin of another format.
     #[cfg(feature = "vst3")]
     pub fn as_vst3(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Active>> {
-        match &mut self.parts.binding {
-            Binding::Vst3(plugin) => Some(plugin),
-            #[cfg(feature = "clap")]
-            Binding::Clap(_) => None,
-        }
+        self.binding.as_vst3()
     }
 }
 
-#[cfg_attr(
-    not(any(feature = "clap", feature = "vst3")),
-    allow(
-        clippy::drop_non_drop,
-        reason = "no format is on, so a processor holds nothing to drop"
-    )
-)]
 impl Controller {
     /// Whether `processor` is this activation's: the processor of another plugin is handed back.
     fn owns<F: Float>(&self, processor: &Processor<F>, call: &str) -> Result<(), Error> {
@@ -178,61 +161,19 @@ impl Controller {
     }
 
     /// Deactivates the binding's plugin.
-    #[cfg_attr(
-        not(any(feature = "clap", feature = "vst3")),
-        allow(unused_variables, reason = "no format is on, so no controller exists")
-    )]
     fn end(self) -> Result<Deactivated, Failed<Controller>> {
-        let Parts {
-            binding,
-            activation,
-            instance,
-        } = *self.parts;
-        match binding {
-            #[cfg(feature = "clap")]
-            Binding::Clap(plugin) => crate::clap::deactivate(plugin)
-                .map(|plugin| Deactivated {
-                    plugin: Plugin::from_clap(plugin),
-                    refused: None,
-                })
-                .map_err(|failed| {
-                    failed
-                        .map(|plugin| Controller::new(Binding::Clap(plugin), activation, instance))
-                }),
-            #[cfg(feature = "vst3")]
-            Binding::Vst3(plugin) => crate::vst3::deactivate(plugin)
-                .map(|(plugin, refused)| Deactivated {
-                    plugin: Plugin::from_vst3(plugin),
-                    refused,
-                })
-                .map_err(|failed| {
-                    failed
-                        .map(|plugin| Controller::new(Binding::Vst3(plugin), activation, instance))
-                }),
-        }
+        let Controller { binding, parts } = self;
+        binding
+            .deactivate()
+            .map_err(|failed| failed.map(|binding| Controller { binding, parts }))
     }
 
     /// Closes the binding's plugin.
-    #[cfg_attr(
-        not(any(feature = "clap", feature = "vst3")),
-        allow(unused_variables, reason = "no format is on, so no controller exists")
-    )]
     fn shut(self) -> Result<Closed, Failed<Controller>> {
-        let Parts {
-            binding,
-            activation,
-            instance,
-        } = *self.parts;
-        match binding {
-            #[cfg(feature = "clap")]
-            Binding::Clap(plugin) => crate::clap::close(plugin).map_err(|failed| {
-                failed.map(|plugin| Controller::new(Binding::Clap(plugin), activation, instance))
-            }),
-            #[cfg(feature = "vst3")]
-            Binding::Vst3(plugin) => crate::vst3::close(plugin).map_err(|failed| {
-                failed.map(|plugin| Controller::new(Binding::Vst3(plugin), activation, instance))
-            }),
-        }
+        let Controller { binding, parts } = self;
+        binding
+            .close()
+            .map_err(|failed| failed.map(|binding| Controller { binding, parts }))
     }
 }
 

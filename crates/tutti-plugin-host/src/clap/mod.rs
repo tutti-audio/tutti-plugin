@@ -7,9 +7,8 @@ mod params;
 mod ports;
 mod process;
 
-pub(crate) use activate::{activate, close, deactivate};
+pub(crate) use activate::activate;
 pub(crate) use layout::request_layout;
 pub(crate) use load::load;
 pub(crate) use params::params;
 pub(crate) use ports::ports;
-pub(crate) use process::Audio;

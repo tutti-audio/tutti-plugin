@@ -8,12 +8,11 @@ use tutti_vst3::{
 };
 
 use crate::activate::Activated;
-use crate::controller::Binding as ControllerBinding;
+use crate::controller::ControllerBinding;
 use crate::convert::EVENT_BYTES;
 use crate::error_map;
-use crate::processor::Binding as ProcessorBinding;
-use crate::vst3::Audio;
-use crate::{Closed, Failed, Plugin};
+use crate::vst3::process::Audio;
+use crate::{Closed, Deactivated, Failed, Plugin};
 
 /// The parameters whose changes one block carries, which `Capacity` has no field for.
 pub(crate) const PARAM_QUEUES: usize = 128;
@@ -23,7 +22,7 @@ pub(crate) fn activate<F: Float>(
     plugin: Binding<Inactive>,
     ports: &Ports,
     setup: &Setup,
-) -> Result<Activated, Failed<Plugin>> {
+) -> Result<Activated<F>, Failed<Plugin>> {
     let process = ProcessSetup::new(setup.max_block, setup.rate).with_mode(match setup.mode {
         ProcessMode::Realtime => Mode::Realtime,
         ProcessMode::Offline => Mode::Offline,
@@ -31,7 +30,7 @@ pub(crate) fn activate<F: Float>(
     let mut set_up = plugin.configure::<F>(process).map_err(|failed| {
         let (plugin, error) = failed.into_parts();
         Failed::new(
-            Plugin::from_vst3(plugin),
+            Plugin::Vst3(plugin),
             error_map::vst3("activate: the plugin was not set up", error),
         )
     })?;
@@ -64,8 +63,8 @@ pub(crate) fn activate<F: Float>(
         "the layout was checked against these ports before activation, so it has one entry per audio port",
     );
     Ok(Activated {
-        controller: ControllerBinding::Vst3(active),
-        processor: ProcessorBinding::Vst3(Audio::new(processor, setup)),
+        controller: Box::new(active),
+        processor: Box::new(Audio::new(processor, setup)),
         activation,
     })
 }
@@ -90,7 +89,7 @@ fn block_capacity(events: NonZeroU32, points: NonZeroU32) -> BlockCapacity {
 
 /// A plugin that was set up and not activated, back as the inactive plugin a [`Plugin`] holds.
 fn inactive(plugin: Binding<SetUp>) -> Plugin {
-    Plugin::from_vst3(plugin.into_inactive())
+    Plugin::Vst3(plugin.into_inactive())
 }
 
 /// The plugin deactivated again after an activation the layer did not finish.
@@ -112,38 +111,42 @@ fn undo(active: Binding<Active>) -> Plugin {
     }
 }
 
-/// A deactivated plugin and its refusal of `setActive(false)`, if it made one.
-type Deactivation = (Binding<Inactive>, Option<Error>);
-
-/// Deactivates the plugin, back to inactive. A plugin that refuses `setActive(false)` is deactivated all the same, and
-/// its refusal is beside the plugin.
-pub(crate) fn deactivate(plugin: Binding<Active>) -> Result<Deactivation, Failed<Binding<Active>>> {
-    match plugin.deactivate() {
-        Ok(deactivated) => Ok((
-            deactivated.plugin.into_inactive(),
-            deactivated
-                .refused
-                .map(|e| error_map::vst3("deactivate: the plugin refused setActive(false)", e)),
-        )),
-        Err(failed) => {
-            let (plugin, error) = failed.into_parts();
-            Err(Failed::new(
-                plugin,
-                error_map::vst3("deactivate: the plugin was not deactivated", error),
-            ))
+impl ControllerBinding for Binding<Active> {
+    /// A plugin that refuses `setActive(false)` is deactivated all the same, and its refusal is beside the plugin.
+    fn deactivate(self: Box<Self>) -> Result<Deactivated, Failed<Box<dyn ControllerBinding>>> {
+        match (*self).deactivate() {
+            Ok(deactivated) => Ok(Deactivated {
+                plugin: Plugin::Vst3(deactivated.plugin.into_inactive()),
+                refused: deactivated
+                    .refused
+                    .map(|e| error_map::vst3("deactivate: the plugin refused setActive(false)", e)),
+            }),
+            Err(failed) => {
+                let (plugin, error) = failed.into_parts();
+                Err(Failed::new(
+                    Box::new(plugin),
+                    error_map::vst3("deactivate: the plugin was not deactivated", error),
+                ))
+            }
         }
     }
-}
 
-/// Closes the plugin without waiting.
-pub(crate) fn close(plugin: Binding<Active>) -> Result<Closed, Failed<Binding<Active>>> {
-    plugin.close().map(Closed::vst3).map_err(|failed| {
-        let (plugin, error) = failed.into_parts();
-        Failed::new(
-            plugin,
-            error_map::vst3("close: the plugin was not closed", error),
-        )
-    })
+    fn close(self: Box<Self>) -> Result<Closed, Failed<Box<dyn ControllerBinding>>> {
+        match (*self).close() {
+            Ok(closed) => Ok(Closed::vst3(closed)),
+            Err(failed) => {
+                let (plugin, error) = failed.into_parts();
+                Err(Failed::new(
+                    Box::new(plugin),
+                    error_map::vst3("close: the plugin was not closed", error),
+                ))
+            }
+        }
+    }
+
+    fn as_vst3(&mut self) -> Option<&mut Binding<Active>> {
+        Some(self)
+    }
 }
 
 /// Switches each audio bus on or off as the layout says and every event bus on.

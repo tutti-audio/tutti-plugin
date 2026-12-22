@@ -18,6 +18,7 @@ all-features = true
 workspace = true
 
 [features]
+# No default; at least one format is required.
 # Hosting CLAP plugins, through `tutti-clap`.
 clap = ["dep:tutti-clap", "dep:arrayvec"]
 # Hosting VST 3 plugins, through `tutti-vst3`.

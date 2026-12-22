@@ -1,5 +1,4 @@
 use std::fmt;
-use std::marker::PhantomData;
 
 use flush_denormals::with_no_denormals;
 use tutti_buffers::Float;
@@ -10,18 +9,17 @@ use tutti_units::Losses;
 use crate::process::ProcessError;
 use crate::{Output, Process};
 
-/// The binding's audio-thread half of one activation, with what the layer keeps for it.
-pub(crate) enum Binding {
-    #[cfg(feature = "clap")]
-    Clap(crate::clap::Audio),
-    #[cfg(feature = "vst3")]
-    Vst3(crate::vst3::Audio),
-    #[cfg(not(any(feature = "clap", feature = "vst3")))]
-    #[allow(
-        dead_code,
-        reason = "never made: with no format on there is nothing to hold"
-    )]
-    None(std::convert::Infallible),
+/// What a format does on the audio thread for one activation: its half of [`Processor`], which keeps the rules on it
+/// (no allocation, free, lock, wait or log).
+pub(crate) trait ProcessorBinding<F: Float>: Send {
+    /// Runs one block, and answers how many events and points the plugin wrote.
+    fn process(&mut self, block: Process<'_, '_, '_, F>) -> Result<usize, ProcessError>;
+
+    /// Clears the plugin's audio state.
+    fn reset(&mut self) -> Result<(), ProcessError>;
+
+    /// The events the binding lost and the panics it caught, on the audio side.
+    fn counts(&self) -> (Losses, u64);
 }
 
 /// The audio-thread half of an activated plugin, for samples of type `F`.
@@ -41,12 +39,10 @@ pub(crate) enum Binding {
 /// It is `Send`, so it moves to the audio callback, and it holds nothing of the app's: drop it on a control thread,
 /// after the audio callback has stopped.
 pub struct Processor<F: Float> {
-    /// Boxed so that a [`Processor`] moves and is handed back at a small size.
-    binding: Box<Binding>,
+    binding: Box<dyn ProcessorBinding<F>>,
     instance: InstanceId,
     blocks_lost: CounterWriter<Losses>,
     blocks_lost_read: Counter<Losses>,
-    width: PhantomData<fn() -> F>,
 }
 
 /// The counts of a [`Processor`], from [`Processor::counts`]: cumulative, never reset on read.
@@ -63,29 +59,17 @@ pub struct ProcessorCounts {
 }
 
 impl<F: Float> Processor<F> {
-    #[cfg_attr(
-        not(any(feature = "clap", feature = "vst3")),
-        allow(dead_code, reason = "no format is on, so no activation makes one")
-    )]
-    pub(crate) fn new(binding: Binding, instance: InstanceId) -> Processor<F> {
+    pub(crate) fn new(binding: Box<dyn ProcessorBinding<F>>, instance: InstanceId) -> Processor<F> {
         let (blocks_lost, blocks_lost_read) = tutti_rt_metrics::counter::<Losses>();
         Processor {
-            binding: Box::new(binding),
+            binding,
             instance,
             blocks_lost,
             blocks_lost_read,
-            width: PhantomData,
         }
     }
 
     /// The instance this processor was made for.
-    #[cfg_attr(
-        not(any(feature = "clap", feature = "vst3")),
-        allow(
-            dead_code,
-            reason = "no format is on, so no controller exists to check it"
-        )
-    )]
     pub(crate) fn instance(&self) -> InstanceId {
         self.instance
     }
@@ -103,28 +87,13 @@ impl<F: Float> Processor<F> {
     ///   another number of views than the active ports, or a view that does not hold its port's channels and the
     ///   block's frames. The plugin is not called.
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): the plugin failed the block, or would not start processing.
-    #[cfg_attr(
-        not(any(feature = "clap", feature = "vst3")),
-        allow(
-            unreachable_code,
-            unused_variables,
-            reason = "no format is on, so no processor exists"
-        )
-    )]
     pub fn process(
         &mut self,
         block: Process<'_, '_, '_, F>,
         out: &mut Output,
     ) -> Result<(), ProcessError> {
         let binding = &mut *self.binding;
-        let result: Result<usize, ProcessError> = with_no_denormals(move || match binding {
-            #[cfg(feature = "clap")]
-            Binding::Clap(audio) => audio.process(block),
-            #[cfg(feature = "vst3")]
-            Binding::Vst3(audio) => audio.process(block),
-            #[cfg(not(any(feature = "clap", feature = "vst3")))]
-            Binding::None(never) => match *never {},
-        });
+        let result = with_no_denormals(move || binding.process(block));
         match result {
             Ok(written) => {
                 out.drop_written(written);
@@ -147,47 +116,20 @@ impl<F: Float> Processor<F> {
     /// - [`ErrorKind::Gone`](crate::ErrorKind::Gone): the activation has ended (the controller was dropped).
     /// - [`ErrorKind::MainThread`](crate::ErrorKind::MainThread): this is the plugin's own main thread.
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): a VST 3 plugin would not stop or start processing.
-    #[cfg_attr(
-        not(any(feature = "clap", feature = "vst3")),
-        allow(
-            unreachable_code,
-            unused_variables,
-            reason = "no format is on, so no processor exists"
-        )
-    )]
     pub fn reset(&mut self) -> Result<(), ProcessError> {
         let binding = &mut *self.binding;
-        with_no_denormals(move || match binding {
-            #[cfg(feature = "clap")]
-            Binding::Clap(audio) => audio.reset(),
-            #[cfg(feature = "vst3")]
-            Binding::Vst3(audio) => audio.reset(),
-            #[cfg(not(any(feature = "clap", feature = "vst3")))]
-            Binding::None(never) => match *never {},
-        })
+        with_no_denormals(move || binding.reset())
     }
 
     /// The counts of this processor, readable on the thread that holds it.
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
-        let (events_lost, panics) = binding_counts(&self.binding);
+        let (events_lost, panics) = self.binding.counts();
         ProcessorCounts {
             blocks_lost: self.blocks_lost_read.get(),
             events_lost,
             panics,
         }
-    }
-}
-
-/// What the binding counted: the events it lost and the panics it caught, on the audio side.
-fn binding_counts(binding: &Binding) -> (Losses, u64) {
-    match binding {
-        #[cfg(feature = "clap")]
-        Binding::Clap(audio) => audio.counts(),
-        #[cfg(feature = "vst3")]
-        Binding::Vst3(audio) => audio.counts(),
-        #[cfg(not(any(feature = "clap", feature = "vst3")))]
-        Binding::None(never) => match *never {},
     }
 }
 

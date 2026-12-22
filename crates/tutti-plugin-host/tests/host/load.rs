@@ -55,7 +55,6 @@ fn a_host_name_with_a_nul_is_invalid_input_before_the_library_is_opened() {
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
 }
 
-#[cfg(any(feature = "clap", feature = "vst3"))]
 /// A reason says what the layer was doing; the binding's words are the cause and are not printed twice.
 fn reason_does_not_repeat_the_cause(error: &tutti_plugin_host::Error) {
     let cause = std::error::Error::source(error)

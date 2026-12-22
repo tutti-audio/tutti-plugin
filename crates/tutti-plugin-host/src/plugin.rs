@@ -21,10 +21,6 @@ use crate::{Closed, Failed, Host};
 /// # let _ = load_value;
 /// ```
 #[derive(Debug, Clone)]
-#[cfg_attr(
-    not(any(feature = "clap", feature = "vst3")),
-    allow(dead_code, reason = "no format is on, so no load reads the host")
-)]
 pub struct Load {
     file: PluginFile,
     id: PluginId,
@@ -70,28 +66,24 @@ impl Load {
         match &self.id {
             #[cfg(feature = "clap")]
             PluginId::Clap(id) => {
-                crate::clap::load(main, &self.file, id, &self.host).map(Plugin::from_clap)
+                crate::clap::load(main, &self.file, id, &self.host).map(Plugin::Clap)
             }
             #[cfg(feature = "vst3")]
             PluginId::Vst3(uid) => {
-                crate::vst3::load(main, &self.file, uid, &self.host).map(Plugin::from_vst3)
+                crate::vst3::load(main, &self.file, uid, &self.host).map(Plugin::Vst3)
             }
             #[allow(
                 unreachable_patterns,
                 reason = "an arm is unreachable only when its format's feature is on"
             )]
-            other => {
-                let _ = main;
-                Err(error_map::unsupported(call, other.format()))
-            }
+            other => Err(error_map::unsupported(call, other.format())),
         }
     }
 }
 
 /// A loaded, inactive plugin: one arm per format the build hosts.
 ///
-/// With neither feature on the enum has no value, so no load succeeds. It is `!Send`: a plugin is used on the thread
-/// that loaded it, as both formats require.
+/// It is `!Send`: a plugin is used on the thread that loaded it, as both formats require.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Plugin {
@@ -104,16 +96,6 @@ pub enum Plugin {
 }
 
 impl Plugin {
-    #[cfg(feature = "clap")]
-    pub(crate) fn from_clap(plugin: tutti_clap::Plugin<tutti_clap::Inactive>) -> Plugin {
-        Plugin::Clap(plugin)
-    }
-
-    #[cfg(feature = "vst3")]
-    pub(crate) fn from_vst3(plugin: tutti_vst3::Plugin<tutti_vst3::Inactive>) -> Plugin {
-        Plugin::Vst3(plugin)
-    }
-
     /// The name of this instance: unique in the process, and the same one the binding gives it.
     #[must_use]
     pub fn id(&self) -> InstanceId {
@@ -122,8 +104,6 @@ impl Plugin {
             Plugin::Clap(plugin) => InstanceId(plugin.id().get()),
             #[cfg(feature = "vst3")]
             Plugin::Vst3(plugin) => InstanceId(plugin.id().get()),
-            #[cfg(not(any(feature = "clap", feature = "vst3")))]
-            _ => match *self {},
         }
     }
 
@@ -189,17 +169,12 @@ impl Plugin {
     /// [`ErrorKind::Malformed`] (or the binding's kind) when a port or bus cannot be read or contradicts itself: a
     /// count past what a port holds, a CLAP port with `CLAP_INVALID_ID`. The reason says `ports: ` and which port.
     pub fn ports(&mut self) -> Result<Ports, Error> {
-        #[cfg(any(feature = "clap", feature = "vst3"))]
-        {
-            match self {
-                #[cfg(feature = "clap")]
-                Plugin::Clap(plugin) => crate::clap::ports(plugin),
-                #[cfg(feature = "vst3")]
-                Plugin::Vst3(plugin) => crate::vst3::ports(plugin),
-            }
+        match self {
+            #[cfg(feature = "clap")]
+            Plugin::Clap(plugin) => crate::clap::ports(plugin),
+            #[cfg(feature = "vst3")]
+            Plugin::Vst3(plugin) => crate::vst3::ports(plugin),
         }
-        #[cfg(not(any(feature = "clap", feature = "vst3")))]
-        match *self {}
     }
 
     /// The parameters the plugin declares: one item per declared parameter, in the order the plugin lists them, so an
@@ -222,17 +197,12 @@ impl Plugin {
     /// The outer `Err` says the parameters could not be listed at all. None in process: a plugin with no parameters
     /// has an empty list. The out-of-process twin's call can fail, with the same type.
     pub fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
-        #[cfg(any(feature = "clap", feature = "vst3"))]
-        {
-            Ok(match self {
-                #[cfg(feature = "clap")]
-                Plugin::Clap(plugin) => crate::clap::params(plugin),
-                #[cfg(feature = "vst3")]
-                Plugin::Vst3(plugin) => crate::vst3::params(plugin),
-            })
-        }
-        #[cfg(not(any(feature = "clap", feature = "vst3")))]
-        match *self {}
+        Ok(match self {
+            #[cfg(feature = "clap")]
+            Plugin::Clap(plugin) => crate::clap::params(plugin),
+            #[cfg(feature = "vst3")]
+            Plugin::Vst3(plugin) => crate::vst3::params(plugin),
+        })
     }
 
     /// The format of this plugin.
@@ -243,8 +213,6 @@ impl Plugin {
             Plugin::Clap(_) => Format::Clap,
             #[cfg(feature = "vst3")]
             Plugin::Vst3(_) => Format::Vst3,
-            #[cfg(not(any(feature = "clap", feature = "vst3")))]
-            _ => match *self {},
         }
     }
 }

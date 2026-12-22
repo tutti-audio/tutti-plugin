@@ -1,8 +1,8 @@
 # tutti-plugin-host
 
 Hosts CLAP and VST 3 plugins in process. One vocabulary (`tutti-plugin-types`) over both bindings, one module per
-format behind the features `clap` and `vst3` (none on by default; with none on, `Plugin` has no value and every load is
-`Unsupported`). `serde` forwards to the value crates.
+format behind the features `clap` and `vst3` (none on by default, and at least one is required: with neither, the crate
+does not compile). `serde` forwards to the value crates.
 
 - `Host`: who is hosting (a name, a version, and a wake the plugin may raise from any thread).
 - `Load`: an inert value naming a plugin file, an id and a host; `run(main)` loads it on the main thread.

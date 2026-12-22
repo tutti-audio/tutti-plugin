@@ -10,6 +10,7 @@ use tutti_vst3::{
 };
 
 use crate::process::{Cause, MAX_AUDIO_PORTS, Process, ProcessError};
+use crate::processor::ProcessorBinding;
 use crate::vst3::activate::output_capacity;
 
 /// The audio-thread half of a VST 3 activation.
@@ -36,12 +37,11 @@ impl Audio {
             changes: OutChanges::with_capacity(output.changes),
         }
     }
+}
 
+impl<F: Float> ProcessorBinding<F> for Audio {
     /// One block: see [`Processor::process`](crate::Processor::process). Nothing here allocates.
-    pub(crate) fn process<F: Float>(
-        &mut self,
-        block: Process<'_, '_, '_, F>,
-    ) -> Result<usize, ProcessError> {
+    fn process(&mut self, block: Process<'_, '_, '_, F>) -> Result<usize, ProcessError> {
         let frames = block.frames;
         if frames.get() > self.max_block {
             return Err(invalid(
@@ -90,13 +90,13 @@ impl Audio {
     }
 
     /// The events and points the binding's lists refused, and the panics it caught on the audio side.
-    pub(crate) fn counts(&self) -> (Losses, u64) {
+    fn counts(&self) -> (Losses, u64) {
         let counts = self.processor.counts();
         (counts.events_lost + counts.changes_lost, counts.panics)
     }
 
     /// The binding's reset: processing stops and starts again, when the plugin is processing.
-    pub(crate) fn reset(&mut self) -> Result<(), ProcessError> {
+    fn reset(&mut self) -> Result<(), ProcessError> {
         let mut audio = self
             .processor
             .enter()
