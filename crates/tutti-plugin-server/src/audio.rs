@@ -22,6 +22,10 @@ use tutti_plugin_client::{Error, ErrorKind, Output, Process, Setup};
 use tutti_plugin_host::{ProcessError, Processor};
 use tutti_rt_scope::RealtimeScope;
 
+use crate::audio::gestures::Gestures;
+
+mod gestures;
+
 /// More audio ports than the host activates with.
 const PORTS: usize = 128;
 
@@ -132,9 +136,10 @@ pub(crate) fn start<F: Width>(
     responder: Responder,
     processor: Processor<F>,
     setup: &Setup,
+    params: usize,
     signal: Arc<Signal>,
 ) -> Result<Running, (Error, Option<Processor<F>>)> {
-    let audio = Audio::new(processor, setup);
+    let audio = Audio::new(processor, setup, params);
     let (give, taken) = mpsc::sync_channel::<Audio<F>>(1);
     let (report, priority) = mpsc::sync_channel(1);
     let spawned = thread::Builder::new().name(name).spawn(move || {
@@ -164,10 +169,11 @@ struct Audio<F: Float> {
     inputs: Box<[F]>,
     outputs: Box<[F]>,
     out: Output,
+    gestures: Gestures,
 }
 
 impl<F: Float> Audio<F> {
-    fn new(processor: Processor<F>, setup: &Setup) -> Audio<F> {
+    fn new(processor: Processor<F>, setup: &Setup, params: usize) -> Audio<F> {
         let shape = Shape::of::<F>(setup);
         let samples = |ports: &[usize]| {
             vec![F::SILENCE; ports.iter().sum::<usize>() * shape.max_block].into_boxed_slice()
@@ -179,6 +185,7 @@ impl<F: Float> Audio<F> {
             inputs: samples(&shape.inputs),
             outputs: samples(&shape.outputs),
             out: Output::new(&setup.capacity),
+            gestures: Gestures::new(params),
             shape,
         }
     }
@@ -285,6 +292,10 @@ impl<F: Float> Audio<F> {
         let mut put = Put::new(&mut self.reply);
         head.put(&mut put);
         block::put_output(&mut put, &self.out);
+        let gestures = &mut self.gestures;
+        self.processor
+            .take_gestures(|id, open| gestures.changed(id, open));
+        gestures.put(&mut put, self.shape.points);
         let samples = self.shape.outputs.iter().sum::<usize>() * frames;
         // The outputs' planes lie one after the other, each of the block's frames.
         put.bytes(bytemuck::cast_slice(&self.outputs[..samples]));

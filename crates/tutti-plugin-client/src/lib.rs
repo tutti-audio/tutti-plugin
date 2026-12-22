@@ -61,6 +61,8 @@
 
 mod activation;
 mod connection;
+mod gestures;
+mod heard;
 mod host;
 mod plugin;
 mod processor;

@@ -59,6 +59,8 @@ pub enum Ask<'a> {
         setup: Setup,
         /// `f64` samples, or `f32`.
         wide: bool,
+        /// The values of the edits of the inactive plugin's user that no take of the app's has had.
+        edits: Vec<(ParamId, Normalized)>,
     },
     /// Stops the audio thread and deactivates.
     Deactivate,
@@ -68,6 +70,25 @@ pub enum Ask<'a> {
     Tell {
         id: ParamId,
         value: Normalized,
+    },
+    Value {
+        id: ParamId,
+    },
+    ValueToText {
+        id: ParamId,
+        value: Normalized,
+    },
+    TextToValue {
+        id: ParamId,
+        text: Cow<'a, str>,
+    },
+    ToPlain {
+        id: ParamId,
+        value: Normalized,
+    },
+    ToNormalized {
+        id: ParamId,
+        plain: f64,
     },
     Close,
 }
@@ -85,6 +106,11 @@ impl Ask<'_> {
             Ask::Deactivate => "deactivate",
             Ask::Abandon => "abandon",
             Ask::Tell { .. } => "set",
+            Ask::Value { .. } => "value",
+            Ask::ValueToText { .. } => "value_to_text",
+            Ask::TextToValue { .. } => "text_to_value",
+            Ask::ToPlain { .. } => "to_plain",
+            Ask::ToNormalized { .. } => "to_normalized",
             Ask::Close => "close",
         }
     }
@@ -131,6 +157,10 @@ pub enum Answer {
     },
     Abandoned,
     Told,
+    /// Of [`Ask::Value`], [`Ask::TextToValue`] and [`Ask::ToNormalized`].
+    Value(Normalized),
+    Text(String),
+    Plain(f64),
     Closed(Closed),
 }
 

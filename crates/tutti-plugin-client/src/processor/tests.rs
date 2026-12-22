@@ -5,6 +5,7 @@ use tutti_param::ParamId;
 use tutti_units::Normalized;
 
 use super::*;
+use crate::gestures::Gestures;
 use crate::values;
 
 /// The count of restores a request's header has, and how many values follow it.
@@ -44,6 +45,7 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
         exchange,
         shape,
         waiting,
+        Arc::new(Gestures::new(std::iter::empty())),
         Arc::default(),
         Arc::new(()),
     );

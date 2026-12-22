@@ -10,12 +10,14 @@ use tutti_buffers::Float;
 use tutti_ipc_exchange::{Layout as Slots, Requester};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, Error, ErrorKind, Failed, InstanceId, Notice, ParamId,
-    Setup, State,
+    Activation, Closed, ControllerCounts, EditKind, Error, ErrorKind, Failed, InstanceId, Notice,
+    ParamId, ParamInfo, Setup, State,
 };
 use tutti_units::Normalized;
 
 use crate::connection::Connection;
+use crate::gestures::Gestures;
+use crate::heard::Heard;
 use crate::values::{self, Values};
 use crate::wire::block::Shape;
 use crate::wire::{Answer, Ask};
@@ -67,9 +69,12 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
     let alive = Arc::new(());
     connection.watch(exchange.disconnect_handle(), Arc::downgrade(&alive));
     let link = Arc::downgrade(&connection);
+    // What the app has not taken: the activation satisfies some of it, and its processor is owed the edits.
+    let untaken = connection.take_notices(instance);
     let ask = Ask::Activate {
         setup,
         wide: F::WIDTH == <f64 as Float>::WIDTH,
+        edits: edited(&untaken),
     };
     connection.ask_with(instance, ask, handles, move |answer| {
         let connection = link
@@ -81,13 +86,24 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                 params,
                 realtime,
             }) => {
+                let left = untaken.iter().filter_map(Notice::before_activation);
+                connection.give_back(instance, left.collect());
                 let (values, waiting) = values::channel(params);
+                let gestures = Arc::new(Gestures::new(waiting.ids()));
+                let heard = Heard {
+                    format,
+                    gestures: Arc::clone(&gestures),
+                    values: Arc::clone(&values),
+                };
+                // After the notices not taken are back: their edits are pending, as are those of the activation.
+                connection.hear(instance, heard);
                 let ended = Arc::new(AtomicBool::new(false));
                 let processor = Processor::new(
                     instance,
                     exchange,
                     shape,
                     waiting,
+                    gestures,
                     Arc::clone(&ended),
                     alive,
                 );
@@ -103,11 +119,17 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                 };
                 Ok((controller, processor))
             }
-            Ok(_) => back(
-                connection,
-                Error::new(ErrorKind::Malformed, "activate: another call's answer"),
-            ),
-            Err(error) => back(connection, error),
+            Ok(_) => {
+                connection.give_back(instance, untaken);
+                back(
+                    connection,
+                    Error::new(ErrorKind::Malformed, "activate: another call's answer"),
+                )
+            }
+            Err(error) => {
+                connection.give_back(instance, untaken);
+                back(connection, error)
+            }
         })
     })
 }
@@ -132,6 +154,39 @@ fn exchange(shape: &Shape) -> Result<(Requester, Vec<tutti_ipc_channel::OwnedHan
         .try_clone_to_owned()
         .map_err(|e| failed().with_source(e))?;
     Ok((exchange, handles))
+}
+
+/// The last value each parameter was edited to in `notices`.
+fn edited(notices: &[Notice]) -> Vec<(ParamId, Normalized)> {
+    let mut values = Vec::new();
+    for notice in notices {
+        if let &Notice::Edit {
+            id,
+            kind: EditKind::Value(value),
+        } = notice
+        {
+            merge(&mut values, vec![(id, value)]);
+        }
+    }
+    values
+}
+
+/// The error of an answer to another call than `call`.
+fn another(call: &str) -> Error {
+    Error::new(
+        ErrorKind::Malformed,
+        format!("{call}: another call's answer"),
+    )
+}
+
+/// Takes the answer of a `call` that answers a value.
+fn normalized(
+    call: &'static str,
+) -> impl FnOnce(Result<Answer, Error>) -> Result<Normalized, Error> + Send + 'static {
+    move |answer| match answer? {
+        Answer::Value(value) => Ok(value),
+        _ => Err(another(call)),
+    }
 }
 
 /// `values`, with those of `over` in place of their parameter's, in id order.
@@ -192,13 +247,75 @@ impl Controller {
         Ok(())
     }
 
-    /// The values set that the plugin is not known to have taken, in id order.
+    /// The values set, and for a VST 3 plugin those its user edited in the plugin's own window, that the plugin is not
+    /// known to have taken, in id order, as `tutti_plugin_host::Controller::pending`. An edit is here as soon as the
+    /// server has told of it.
     #[must_use]
     pub fn pending(&self) -> Vec<(ParamId, Normalized)> {
         self.values.set().pending()
     }
 
-    /// What the plugin told the host since the last take, of what has arrived. It never waits.
+    /// The parameter's value, as `tutti_plugin_host::Controller::value`: the [pending](Self::pending) one, ready at
+    /// once, else what the server's plugin answers.
+    ///
+    /// # Errors
+    ///
+    /// The in-process host's.
+    pub fn value(&mut self, id: ParamId) -> Reply<Normalized> {
+        let pending = self.values.set().pending_of(id);
+        match pending {
+            Some(value) => self.connection.ready(value),
+            None => self
+                .connection
+                .ask(self.id, Ask::Value { id }, normalized("value")),
+        }
+    }
+
+    /// The parameters with what the plugin says of each, as `tutti_plugin_host::Controller::params`.
+    pub fn params(&mut self) -> Reply<Vec<Result<ParamInfo, Error>>> {
+        self.connection
+            .ask(self.id, Ask::Params, |answer| match answer? {
+                Answer::Params(params) => Ok(params),
+                _ => Err(another("params")),
+            })
+    }
+
+    /// The plugin's text for `value`, as `tutti_plugin_host::Controller::value_to_text`.
+    pub fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Reply<String> {
+        let ask = Ask::ValueToText { id, value };
+        self.connection.ask(self.id, ask, |answer| match answer? {
+            Answer::Text(text) => Ok(text),
+            _ => Err(another("value_to_text")),
+        })
+    }
+
+    /// The value the plugin reads `text` as, as `tutti_plugin_host::Controller::text_to_value`.
+    pub fn text_to_value(&mut self, id: ParamId, text: &str) -> Reply<Normalized> {
+        let text = Cow::Borrowed(text);
+        let ask = Ask::TextToValue { id, text };
+        self.connection
+            .ask(self.id, ask, normalized("text_to_value"))
+    }
+
+    /// `value` on the plugin's plain scale, as `tutti_plugin_host::Controller::to_plain`.
+    pub fn to_plain(&mut self, id: ParamId, value: Normalized) -> Reply<f64> {
+        let ask = Ask::ToPlain { id, value };
+        self.connection.ask(self.id, ask, |answer| match answer? {
+            Answer::Plain(plain) => Ok(plain),
+            _ => Err(another("to_plain")),
+        })
+    }
+
+    /// The value of `plain`, a number on the plugin's plain scale, as
+    /// `tutti_plugin_host::Controller::to_normalized`.
+    pub fn to_normalized(&mut self, id: ParamId, plain: f64) -> Reply<Normalized> {
+        let ask = Ask::ToNormalized { id, plain };
+        self.connection
+            .ask(self.id, ask, normalized("to_normalized"))
+    }
+
+    /// What the plugin told the host since the last take, of what has arrived, in the order one take in process gives.
+    /// It never waits.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         let notices = self.connection.take_notices(self.id);
@@ -331,7 +448,9 @@ impl Controller {
                 .upgrade()
                 .ok_or_else(|| Error::new(ErrorKind::Gone, "deactivate: the server was dropped"))?;
             merge(&mut theirs, pending);
-            let notices = connection.take_notices(id);
+            let mut notices = connection.take_notices(id);
+            // The next activation reads the tail, as the in-process host's deactivate says nothing of it.
+            notices.retain(|notice| !matches!(notice, Notice::TailChanged(_)));
             Ok(Ok(Deactivated {
                 plugin: Plugin::new(connection, id, format),
                 refused,

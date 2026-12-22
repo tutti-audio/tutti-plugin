@@ -22,6 +22,7 @@ use tutti_ipc_exchange::DisconnectHandle;
 use tutti_plugin_child::Group;
 use tutti_plugin_types::{Activation, ControllerCounts, Error, ErrorKind, InstanceId, Notice};
 
+use crate::heard::Heard;
 use crate::host::Wake;
 use crate::wire::{self, Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, Request, VERSION};
 use crate::{Reply, ServerOptions};
@@ -68,6 +69,8 @@ struct Plugin {
     notices: Vec<Notice>,
     /// What the server last said of the active plugin.
     status: Option<(Activation, ControllerCounts)>,
+    /// What the notices keep up of its last activation.
+    heard: Option<Heard>,
 }
 
 impl Shared {
@@ -186,6 +189,7 @@ impl Connection {
             wake,
             notices: Vec::new(),
             status: None,
+            heard: None,
         };
         self.shared.state().plugins.insert(plugin, added);
     }
@@ -201,8 +205,23 @@ impl Connection {
             .state()
             .plugins
             .get_mut(&plugin)
-            .map(|plugin| mem::take(&mut plugin.notices))
+            .map(|plugin| {
+                let mut notices = mem::take(&mut plugin.notices);
+                // Stable: what the plugin's user did stays in the order it happened.
+                notices.sort_by_key(rank);
+                notices
+            })
             .unwrap_or_default()
+    }
+
+    /// Puts `older`, taken from `plugin`'s notices, back ahead of those that have arrived since.
+    pub(crate) fn give_back(&self, plugin: InstanceId, older: Vec<Notice>) {
+        if let Some(plugin) = self.shared.state().plugins.get_mut(&plugin) {
+            let newer = mem::replace(&mut plugin.notices, older);
+            for notice in newer {
+                add_notice(&mut plugin.notices, notice);
+            }
+        }
     }
 
     /// The activation and the controller's counts, as last heard.
@@ -212,6 +231,23 @@ impl Connection {
             .plugins
             .get(&plugin)
             .and_then(|plugin| plugin.status.clone())
+    }
+
+    /// Keeps `heard` up with what the server says of `plugin` from here on, ending its gestures with the server. The
+    /// notices not yet taken, from before the plugin was activated and while it was, are heard now.
+    pub(crate) fn hear(&self, plugin: InstanceId, heard: Heard) {
+        let mut state = self.shared.state();
+        // Under the lock the exit watcher takes after it has recorded the exit.
+        if self.shared.exit().is_some() {
+            heard.gestures.close();
+        }
+        if let Some(plugin) = state.plugins.get_mut(&plugin) {
+            plugin
+                .notices
+                .iter()
+                .for_each(|notice| heard.notice(notice));
+            plugin.heard = Some(heard);
+        }
     }
 
     /// Ends the waits of `exchange`'s processor, which holds the other end of `alive`, when the server ends; at once
@@ -353,9 +389,15 @@ fn wait(shared: &Shared, mut child: Child, stop: &ShutdownHandle, exited: &SyncS
     }
     stop.shutdown();
     // Every processor that waits, however long its deadline, is told at once.
-    for (exchange, _) in shared.state().exchanges.drain(..) {
+    let mut state = shared.state();
+    // First: a caller whose wait ends finds no gesture open.
+    for heard in state.plugins.values().filter_map(|p| p.heard.as_ref()) {
+        heard.gestures.close();
+    }
+    for (exchange, _) in state.exchanges.drain(..) {
         exchange.disconnect();
     }
+    drop(state);
     // The reader may be gone, and then nothing waits for this.
     let _ = exited.send(());
 }
@@ -438,9 +480,12 @@ fn arrived(shared: &Shared, message: Message) {
         }
         Message::Notices { plugin, notices } => {
             let wake = shared.state().plugins.get_mut(&plugin).and_then(|plugin| {
-                notices
-                    .into_iter()
-                    .for_each(|notice| add_notice(&mut plugin.notices, notice));
+                for notice in notices {
+                    if let Some(heard) = &plugin.heard {
+                        heard.notice(&notice);
+                    }
+                    add_notice(&mut plugin.notices, notice);
+                }
                 plugin.wake.clone()
             });
             raise(wake);
@@ -454,6 +499,25 @@ fn arrived(shared: &Shared, message: Message) {
                 plugin.status = Some((activation, counts));
             }
         }
+    }
+}
+
+/// Where a take in process puts `notice`: each level in its place, then what the plugin's user did. The server takes
+/// as the plugin raises, so what one take of the client's gets has come in several of the server's.
+fn rank(notice: &Notice) -> u8 {
+    match notice {
+        Notice::Restart(_) => 0,
+        Notice::ParamsChanged { .. } => 1,
+        Notice::PortsRenamed => 2,
+        Notice::TailChanged(_) => 3,
+        Notice::StateDirty => 4,
+        Notice::ProcessRequested => 5,
+        Notice::FlushRequested => 6,
+        Notice::EditorRequested => 7,
+        Notice::EditorResize(_) => 8,
+        Notice::EditorClosed => 9,
+        Notice::RunLoopChanged => 10,
+        _ => 11,
     }
 }
 

@@ -42,3 +42,26 @@ fn values_taken_before_a_restore_that_has_run_are_given_to_nobody() {
     assert_eq!(given(1), [(id, value)]);
     assert_eq!(given(2), []);
 }
+
+/// With room for one a reply, a second changed parameter goes with the next reply, and one that changed again before
+/// it was said is said once, as it is now.
+#[test]
+fn gestures_past_a_replys_room_go_with_the_next() {
+    let mut waiting = Gestures::new(2);
+    let (a, b) = (ParamId::new(1), ParamId::new(2));
+    waiting.changed(a, true);
+    waiting.changed(b, true);
+    waiting.changed(b, false);
+    let mut said = || {
+        let mut reply = [0; 64];
+        let mut put = Put::new(&mut reply);
+        waiting.put(&mut put, 1);
+        let mut get = Get::new(&reply);
+        (0..get.count().expect("a count"))
+            .map(|_| block::get_gesture(&mut get).expect("a gesture"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(said(), [(a, true)]);
+    assert_eq!(said(), [(b, false)]);
+    assert_eq!(said(), []);
+}

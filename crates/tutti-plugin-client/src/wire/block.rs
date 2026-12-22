@@ -6,7 +6,7 @@
 //!
 //! A request is a [`Header`], then the values, the parameter points, the modulations and the events, each list behind
 //! its count, then the active inputs' planes. A reply is a [`Head`], then the events and the parameter points the plugin
-//! wrote, each list behind its count, then the active outputs' planes.
+//! wrote and the gestures that changed, each list behind its count, then the active outputs' planes.
 
 use std::fmt::{self, Write as _};
 use std::mem::size_of;
@@ -37,6 +37,9 @@ const EVENT: usize = 24;
 const VALUE: usize = 12;
 /// The record of a point or a modulation: offset, id and value.
 const POINT: usize = 16;
+
+/// The record of a gesture: id and whether one is open.
+const GESTURE: usize = 5;
 
 /// The bytes of text a failed block or flush carries: its reason, then its cause.
 pub const TEXT: usize = 124;
@@ -112,6 +115,7 @@ impl Shape {
             HEAD_ROOM,
             self.out_events.saturating_mul(EVENT),
             self.out_points.saturating_mul(POINT),
+            self.points.saturating_mul(GESTURE),
             self.audio_len(&self.outputs, self.max_block),
         ]
         .into_iter()
@@ -733,6 +737,17 @@ pub fn get_modulation(get: &mut Get<'_>) -> Option<Timed<ParamModulation>> {
     let id = ParamId::new(get.u32()?);
     let amount = Bipolar::new(get.f64()?)?;
     Some(Timed::new(offset, ParamModulation { id, amount }))
+}
+
+/// Writes whether a gesture is open on `id`.
+pub fn put_gesture(put: &mut Put<'_>, id: ParamId, open: bool) {
+    put.u32(id.get());
+    put.u8(u8::from(open));
+}
+
+pub fn get_gesture(get: &mut Get<'_>) -> Option<(ParamId, bool)> {
+    let id = ParamId::new(get.u32()?);
+    Some((id, get.u8()? != 0))
 }
 
 /// Writes a value set for a parameter.

@@ -21,6 +21,10 @@ pub(crate) struct Values {
     restores: AtomicU32,
 }
 
+/// In the carrier, a value of the plugin's own: the server's processor has it from the server, so no request carries
+/// it. No `Normalized` has these bits.
+const PLUGINS: u64 = u64::MAX;
+
 /// What `set` answers for a parameter whatever the value, if it refuses it.
 type Refusal = Option<(ErrorKind, String)>;
 
@@ -106,6 +110,16 @@ impl Set {
         Ok(())
     }
 
+    /// Records a value the plugin's side gave a VST 3 parameter, an edit of its user's: it is pending, in place of an
+    /// earlier one, until an answer to a later request says the plugin has taken everything. An earlier one that no
+    /// request has carried yet is not sent.
+    pub(crate) fn edited(&mut self, id: ParamId, value: Normalized) {
+        if let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id) {
+            self.carrier.write(slot, PLUGINS);
+            self.values[slot] = Some((value, self.carrier.written()));
+        }
+    }
+
     fn write(&mut self, slot: usize, value: Normalized) {
         self.carrier.write(slot, value.get().to_bits());
         self.values[slot] = Some((value, self.carrier.written()));
@@ -114,6 +128,12 @@ impl Set {
     fn pending_in(&self, slot: usize) -> Option<Normalized> {
         let (value, at) = self.values[slot]?;
         (!self.applied.get().has_reached(at)).then_some(value)
+    }
+
+    /// The value set for `id` that the plugin is not known to have taken.
+    pub(crate) fn pending_of(&self, id: ParamId) -> Option<Normalized> {
+        let slot = self.params.binary_search_by_key(&id, |(id, _)| *id).ok()?;
+        self.pending_in(slot)
     }
 
     /// Every value the plugin is not known to have taken, in id order.
@@ -187,6 +207,12 @@ impl Waiting {
                 }
                 *epoch = of;
             }
+            if bits == PLUGINS {
+                if waiting[slot].take().is_some() {
+                    order.retain(|&other| other != slot);
+                }
+                return;
+            }
             // The writer stores what a `Normalized` holds, so nothing is changed here.
             let value = Normalized::clamped(f64::from_bits(bits));
             if waiting[slot].replace(value).is_none() && order.len() < waiting.len() {
@@ -196,6 +222,11 @@ impl Waiting {
         // With nothing written since the epoch ended, the drain yields nothing that says so.
         let now = self.carrier.epoch();
         self.enter(now);
+    }
+
+    /// The parameters, in order.
+    pub(crate) fn ids(&self) -> impl Iterator<Item = ParamId> + '_ {
+        self.ids.iter().copied()
     }
 
     pub(crate) fn restores(&self) -> u32 {
@@ -233,3 +264,6 @@ impl Waiting {
         self.applied.set(up_to);
     }
 }
+
+#[cfg(test)]
+mod tests;

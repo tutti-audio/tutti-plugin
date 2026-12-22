@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use tutti_ipc_channel::OwnedHandle;
-use tutti_plugin_client::tutti_plugin_types::Activation;
+use tutti_plugin_client::tutti_plugin_types::{Activation, ParamId};
+use tutti_plugin_client::tutti_units::Normalized;
 use tutti_plugin_client::wire::Answer;
 use tutti_plugin_client::{ControllerCounts, Error, ErrorKind, InstanceId, Notice, Setup};
 use tutti_plugin_host::{Controller, Plugin};
@@ -58,6 +59,7 @@ pub(super) fn activate<F: Width>(
     plugin: Plugin,
     setup: Setup,
     handles: Vec<OwnedHandle>,
+    edits: &[(ParamId, Normalized)],
     signal: &Arc<Signal>,
 ) -> (Option<State>, Result<Answer, Error>) {
     let responder = match audio::open::<F>(handles, &setup) {
@@ -71,10 +73,16 @@ pub(super) fn activate<F: Width>(
             return (Some(State::Inactive(plugin)), Err(error));
         }
     };
+    for &(param, value) in edits {
+        // A read-only parameter's is its controller's already, and no app could set it either.
+        let _ = controller.set(param, value);
+    }
     signal.begin();
     let name = format!("tp-audio-{}", id.0);
+    let params = controller.set_refusals();
+    let signal = Arc::clone(signal);
     let Running { thread, realtime } =
-        match audio::start(name, responder, processor, &setup, Arc::clone(signal)) {
+        match audio::start(name, responder, processor, &setup, params.len(), signal) {
             Ok(running) => running,
             Err((error, processor)) => {
                 let plugin = processor
@@ -86,7 +94,7 @@ pub(super) fn activate<F: Width>(
     let activation = controller.activation().clone();
     let answer = Answer::Activated {
         activation: activation.clone(),
-        params: controller.set_refusals(),
+        params,
         realtime,
     };
     let active = Active {

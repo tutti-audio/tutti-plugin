@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
 use tutti_plugin_client::wire::{self, Answer, Ask, Hello, Message, PROTOCOL, Request, VERSION};
-use tutti_plugin_client::{Error, ErrorKind, InstanceId};
+use tutti_plugin_client::{Error, ErrorKind, InstanceId, Notice};
 use tutti_plugin_host::{Host, Load, Plugin};
 use tutti_rt_main_thread::MainThreadMarker;
 
@@ -57,6 +57,11 @@ impl Plugins {
             return false;
         };
         let name = ask.name();
+        // Before a value is read, the controller is told what the blocks gave the plugin, as a take tells it: an
+        // answer to a block that the client has seen is then in the value.
+        if matches!(ask, Ask::Value { .. }) {
+            self.notices(plugin);
+        }
         let answer = match ask {
             // Answered once the audio thread has stopped.
             Ask::Deactivate => match self.end(plugin, call, End::Deactivate) {
@@ -248,12 +253,12 @@ impl Plugins {
                 if refused {
                     self.tell(&Message::Notices {
                         plugin: id,
-                        notices: vec![tutti_plugin_client::Notice::SetRefused { id: param }],
+                        notices: vec![Notice::SetRefused { id: param }],
                     });
                 }
                 Ok(Answer::Told)
             }
-            Ask::Activate { setup, wide } => {
+            Ask::Activate { setup, wide, edits } => {
                 let instance = self.plugins.remove(&id).ok_or_else(|| closed(name))?;
                 let State::Inactive(plugin) = instance.state else {
                     self.plugins.insert(id, instance);
@@ -264,9 +269,9 @@ impl Plugins {
                 };
                 let signal = instance.signal;
                 let (state, answer) = if wide {
-                    active::activate::<f64>(id, plugin, setup, handles, &signal)
+                    active::activate::<f64>(id, plugin, setup, handles, &edits, &signal)
                 } else {
-                    active::activate::<f32>(id, plugin, setup, handles, &signal)
+                    active::activate::<f32>(id, plugin, setup, handles, &edits, &signal)
                 };
                 if let Some(state) = state {
                     self.plugins.insert(id, Instance { signal, state });
@@ -292,6 +297,27 @@ impl Plugins {
                     (State::Inactive(plugin), Ask::Restore(state)) => {
                         plugin.restore(&state).map(|()| Answer::Restored)
                     }
+                    (State::Active(active), Ask::Params) => {
+                        active.controller()?.params().map(Answer::Params)
+                    }
+                    (State::Active(active), Ask::Value { id }) => {
+                        active.controller()?.value(id).map(Answer::Value)
+                    }
+                    (State::Active(active), Ask::ValueToText { id, value }) => active
+                        .controller()?
+                        .value_to_text(id, value)
+                        .map(Answer::Text),
+                    (State::Active(active), Ask::TextToValue { id, text }) => active
+                        .controller()?
+                        .text_to_value(id, &text)
+                        .map(Answer::Value),
+                    (State::Active(active), Ask::ToPlain { id, value }) => {
+                        active.controller()?.to_plain(id, value).map(Answer::Plain)
+                    }
+                    (State::Active(active), Ask::ToNormalized { id, plain }) => active
+                        .controller()?
+                        .to_normalized(id, plain)
+                        .map(Answer::Value),
                     (State::Active(active), Ask::Save) => {
                         active.controller()?.save().map(Answer::Saved)
                     }

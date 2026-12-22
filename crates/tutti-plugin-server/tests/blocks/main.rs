@@ -367,6 +367,8 @@ const GAIN: u32 = 0;
 const SCRIPT: u32 = 4;
 const REFUSE_LOAD: u8 = 43;
 const REFUSE_SET: u8 = 74;
+/// The value of `Script` that has the plugin open a gesture on `Gain` in a block.
+const EDIT_OPEN: u8 = 25;
 
 /// A state of the shared plugin that sets its trigger, which says what it refuses from then on.
 fn refusing(trigger: u8) -> State {
@@ -464,4 +466,74 @@ fn a_block_that_does_not_fit_is_invalid_input() {
     });
     assert_eq!(processor.counts().blocks_lost, Losses::refused(2));
     drop(controller);
+}
+
+fn run_block(processor: &mut Processor<f32>) {
+    let mut left = vec![0.0; FRAMES * 2];
+    let mut out = Output::new(&tutti_plugin_client::tutti_plugin_types::Capacity::default());
+    audio_thread(|| {
+        let input = [0.0; FRAMES * 2];
+        let inputs = [Planes::new(&input, ChannelCount::STEREO).expect("planes")];
+        let mut outputs = [PlanesMut::new(&mut left, ChannelCount::STEREO).expect("planes")];
+        processor
+            .send(&Process::new(Samples::new(FRAMES)).audio_in(&inputs))
+            .expect("a send");
+        processor
+            .recv_deadline(far(), &mut outputs, &mut out)
+            .expect("a block");
+    });
+}
+
+/// A VST 3 edit controller is told what a block gave the processor before its value is read: the answer is not older
+/// than the block.
+#[test]
+fn a_value_read_after_a_block_is_the_blocks() {
+    let (rig, server) = (Rig::new(), server());
+    let (mut controller, mut processor) = shared(&server, &rig, Format::Vst3);
+    let value = Normalized::new(0.625).expect("normalized");
+    let change = tutti_plugin_client::tutti_plugin_types::ParamChange {
+        id: ParamId::new(GAIN),
+        value,
+    };
+    processor
+        .push_param(Timed::new(Samples::ZERO, change))
+        .expect("room");
+    run_block(&mut processor);
+    assert_eq!(get(controller.value(ParamId::new(GAIN))), value);
+}
+
+#[test]
+fn a_gesture_ends_with_its_activation_and_with_the_server() {
+    let rig = Rig::new();
+    for end_by_kill in [false, true] {
+        let server = server();
+        let (mut controller, mut processor) = shared(&server, &rig, Format::Clap);
+        controller
+            .set(
+                ParamId::new(SCRIPT),
+                Normalized::new(f64::from(EDIT_OPEN) / 255.0).expect("normalized"),
+            )
+            .expect("a value");
+        let mut out = Output::new(&Default::default());
+        audio_thread(|| {
+            processor.flush().expect("a flush");
+            processor
+                .recv_deadline(far(), &mut [], &mut out)
+                .expect("a flush's answer");
+        });
+        assert!(processor.in_gesture(ParamId::new(GAIN)));
+        if end_by_kill {
+            server.kill();
+            // The next call ends once the server is known to be gone.
+            while processor.flush().is_ok() {
+                let _ = processor.recv_deadline(far(), &mut [], &mut out);
+            }
+        } else {
+            drop(controller);
+        }
+        assert!(
+            !processor.in_gesture(ParamId::new(GAIN)),
+            "killed: {end_by_kill}"
+        );
+    }
 }

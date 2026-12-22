@@ -25,7 +25,8 @@ const CALLBACK: u8 = 15;
 /// A main-thread call that asks for another, each time.
 const CALLBACK_AGAIN: u8 = 16;
 
-/// What a call raised is there when its reply is, once however often it was raised between two takes.
+/// What a call raised is there when its reply is, once however often it was raised between two takes, and in the order
+/// of a take in process, however the server's takes brought it.
 #[test]
 fn what_a_call_raised_is_there_with_its_reply() {
     let (rig, server) = (Rig::new(), server());
@@ -45,11 +46,11 @@ fn what_a_call_raised_is_there_with_its_reply() {
         assert_eq!(
             plugin.take_notices(),
             [
+                Notice::Restart(RestartReasons::LATENCY),
                 Notice::ParamsChanged {
                     values: true,
                     info: true
-                },
-                Notice::Restart(RestartReasons::LATENCY)
+                }
             ],
             "{format}"
         );

@@ -11,12 +11,13 @@ use tutti_buffers::{Float, PlanesMut};
 use tutti_events::Timed;
 use tutti_ipc_exchange::{RecvReplyTimeoutError, Requester, SendError, Seq, TryRecvReplyError};
 use tutti_plugin_types::{
-    Error, ErrorKind, Event, InstanceId, OutEvent, Output, ParamChange, ParamModulation, Process,
-    ProcessorCounts,
+    Error, ErrorKind, Event, InstanceId, OutEvent, Output, ParamChange, ParamId, ParamModulation,
+    Process, ProcessorCounts,
 };
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Losses, Samples};
 
+use crate::gestures::Gestures;
 use crate::values::Waiting;
 use crate::wire::block::{self, Get, Head, Header, Put, SYSEX_BYTES, Shape, Text};
 
@@ -188,6 +189,15 @@ impl List {
     }
 }
 
+/// Takes the gestures of an answer.
+fn gestures(get: &mut Get<'_>, into: &Gestures) -> Option<()> {
+    for _ in 0..get.count()? {
+        let (id, open) = block::get_gesture(get)?;
+        into.set(id, open);
+    }
+    Some(())
+}
+
 /// A request that is out.
 struct Owed {
     seq: Seq,
@@ -255,6 +265,7 @@ pub struct Processor<F: Float> {
     points: List,
     modulations: List,
     values: Waiting,
+    gestures: Arc<Gestures>,
     reset: bool,
     owed: Option<Owed>,
     late: Late,
@@ -274,6 +285,7 @@ impl<F: Float> Processor<F> {
         exchange: Requester,
         shape: Shape,
         values: Waiting,
+        gestures: Arc<Gestures>,
         ended: Arc<AtomicBool>,
         alive: Arc<()>,
     ) -> Processor<F> {
@@ -292,6 +304,7 @@ impl<F: Float> Processor<F> {
             points: List::new(points),
             modulations: List::new(points),
             values,
+            gestures,
             reset: false,
             owed: None,
             late: Late {
@@ -569,6 +582,7 @@ impl<F: Float> Processor<F> {
             let change = block::get_point(&mut get).ok_or_else(malformed)?;
             out.push_param(change.offset, change.value);
         }
+        gestures(&mut get, &self.gestures).ok_or_else(malformed)?;
         self.server = head.counts;
         out.add_lost(head.lost.saturating_sub(self.server_lost));
         self.server_lost = head.lost;
@@ -586,6 +600,14 @@ impl<F: Float> Processor<F> {
             return Ok(());
         }
         block::get_audio(get.rest(), audio, frames).ok_or_else(malformed)
+    }
+
+    /// Whether the plugin's user has a gesture open on the parameter `id`, as the in-process host's `in_gesture`: for a
+    /// CLAP plugin as of the last answer taken, for a VST 3 plugin as of the last edit the server told of, with or
+    /// without blocks. None is open once the controller was dropped or deactivated or the server has ended.
+    #[must_use]
+    pub fn in_gesture(&self, id: ParamId) -> bool {
+        !self.ended.load(Ordering::Acquire) && self.gestures.get(id)
     }
 
     /// The counts of this processor, as the in-process host's: what was refused and lost here, and what the server had
@@ -651,6 +673,9 @@ impl<F: Float> Processor<F> {
             } else {
                 late.lost += Losses::lost(1);
             }
+        }
+        if gestures(&mut get, &self.gestures).is_none() {
+            return Ok(());
         }
         self.server = head.counts;
         late.lost += head.lost.saturating_sub(self.server_lost);
