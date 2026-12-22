@@ -1,6 +1,6 @@
 //! The cases of the lifecycle: `Plugin::activate`, and `Controller::{deactivate, close}`.
 
-use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
 use tutti_plugin_host::{Controller, Failed, Plugin, Processor};
 use tutti_plugin_types::{ErrorKind, Layout, Setup};
 use tutti_shared_plugin::transcript::{Kind, Saved};
@@ -13,7 +13,7 @@ use crate::{Format, spec};
 
 /// The lifecycle cases that apply to `format`: a case only a format can fail is listed for that format alone.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
-    let common: [(&'static str, Case); 15] = [
+    let common: [(&'static str, Case); 19] = [
         (
             "activation_reads_the_ports_back",
             activation_reads_the_ports_back,
@@ -30,10 +30,6 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         (
             "a_layout_that_does_not_fit_is_invalid_input",
             a_layout_that_does_not_fit_is_invalid_input,
-        ),
-        (
-            "a_channel_map_the_plugin_does_not_declare_is_refused",
-            a_channel_map_the_plugin_does_not_declare_is_refused,
         ),
         (
             "latency_and_tail_come_from_the_plugin",
@@ -71,14 +67,42 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             "close_ends_deactivated_then_terminated",
             close_ends_deactivated_then_terminated,
         ),
+        (
+            "a_layout_is_asked_of_the_plugin_and_granted",
+            a_layout_is_asked_of_the_plugin_and_granted,
+        ),
+        (
+            "a_layout_that_asks_for_nothing_asks_nothing",
+            a_layout_that_asks_for_nothing_asks_nothing,
+        ),
+        (
+            "a_refused_layout_returns_the_plugin",
+            a_refused_layout_returns_the_plugin,
+        ),
+        (
+            "a_layout_answered_yes_and_not_granted_is_refused",
+            a_layout_answered_yes_and_not_granted_is_refused,
+        ),
+        (
+            "a_layout_no_port_carries_is_an_error",
+            a_layout_no_port_carries_is_an_error,
+        ),
     ];
     let only: Vec<(&'static str, Case)> = match format {
+        // CLAP's layout extension is optional; VST 3's call is not.
         #[cfg(feature = "clap")]
-        Format::Clap => vec![],
+        Format::Clap => vec![(
+            "a_plugin_that_cannot_change_its_layout_is_unsupported",
+            a_plugin_that_cannot_change_its_layout_is_unsupported,
+        )],
         // VST 3 has event buses a host switches on and a `setActive(false)` a plugin may refuse; CLAP has neither.
         #[cfg(feature = "vst3")]
         Format::Vst3 => vec![
             ("event_buses_are_switched_on", event_buses_are_switched_on),
+            (
+                "an_empty_arrangement_is_not_passed_back",
+                an_empty_arrangement_is_not_passed_back,
+            ),
             (
                 "a_refused_deactivation_is_reported",
                 a_refused_deactivation_is_reported,
@@ -210,32 +234,6 @@ fn a_layout_that_does_not_fit_is_invalid_input(ctx: &Ctx<'_>) {
         saved.of(Kind::Activate).count(),
         0,
         "the plugin was told nothing"
-    );
-    close(plugin);
-}
-
-/// A channel map other than the one a port declares is refused, naming the port, and the plugin comes back inactive.
-fn a_channel_map_the_plugin_does_not_declare_is_refused(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
-    let ports = plugin.ports().expect("ports");
-    let layout = Layout::new(
-        &ports,
-        vec![Some(ChannelMap::MONO), None],
-        vec![Some(ChannelMap::STEREO)],
-    )
-    .expect("a layout");
-    let (mut plugin, error) =
-        refused(plugin.activate::<f32>(setup_with(layout, SampleRate::HZ_44100, BLOCK)));
-    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
-    assert!(
-        error.reason().starts_with("activate: audio input"),
-        "{error}"
-    );
-    let saved = transcripts(&mut plugin).swap_remove(0);
-    assert_eq!(
-        saved.of(Kind::Activate).count(),
-        0,
-        "the plugin was not activated"
     );
     close(plugin);
 }
@@ -471,4 +469,142 @@ fn a_refused_deactivation_is_reported(ctx: &Ctx<'_>) {
     let saved = transcripts(&mut plugin).swap_remove(0);
     assert_eq!(saved.of(Kind::Deactivate).count(), 1, "the plugin was told");
     close(plugin);
+}
+
+/// The default layout with both main ports mono.
+fn mono(ctx: &Ctx<'_>) -> Layout {
+    let ports = spec::ports(ctx.format);
+    let default = spec::default_layout(ctx.format);
+    Layout::new(
+        &ports,
+        vec![Some(ChannelMap::MONO), default.inputs()[1]],
+        vec![Some(ChannelMap::MONO)],
+    )
+    .expect("one entry per audio port")
+}
+
+fn mono_setup(ctx: &Ctx<'_>) -> Setup {
+    setup_with(mono(ctx), SampleRate::HZ_44100, BLOCK)
+}
+
+fn asked(saved: &Saved) -> Vec<(u32, f64)> {
+    saved.of(Kind::Layout).map(|r| (r.id, r.value)).collect()
+}
+
+/// Channels the plugin does not declare are asked of it, read back and reported: the activation's ports and layout are
+/// the ones granted. A later activation asks for what it wants again.
+fn a_layout_is_asked_of_the_plugin_and_granted(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = activate(load(ctx), mono_setup(ctx));
+    let mut granted = spec::ports(ctx.format);
+    granted.audio_inputs[0].channels = ChannelMap::MONO;
+    granted.audio_outputs[0].channels = ChannelMap::MONO;
+    assert_eq!(controller.activation().ports(), &granted);
+    assert_eq!(controller.activation().layout(), &mono(ctx));
+    let saved = controller_transcripts(&mut controller).swap_remove(0);
+    assert_eq!(asked(&saved), spec::layout_records(ctx.format));
+    let plugin = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let (controller, processor) = activate(plugin, setup(ctx));
+    assert_eq!(controller.activation().ports(), &spec::ports(ctx.format));
+    end(controller, processor);
+}
+
+/// A layout that names only what the plugin declares asks it nothing.
+fn a_layout_that_asks_for_nothing_asks_nothing(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = activated(ctx);
+    let saved = controller_transcripts(&mut controller).swap_remove(0);
+    assert_eq!(asked(&saved), []);
+    end(controller, processor);
+}
+
+/// A plugin that says no is handed back with `Refused`, not activated; the same plugin activates mono once it takes it.
+fn a_refused_layout_returns_the_plugin(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    configure(&mut plugin, spec::script::REFUSE_LAYOUT);
+    let (mut plugin, error) = refused(plugin.activate::<f32>(mono_setup(ctx)));
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert!(error.reason().starts_with("activate: "), "{error}");
+    assert_eq!(plugin.ports().expect("ports"), spec::ports(ctx.format));
+    let saved = transcripts(&mut plugin).swap_remove(0);
+    assert_eq!(
+        saved.of(Kind::Activate).count(),
+        0,
+        "the plugin was not activated"
+    );
+    configure(&mut plugin, 0);
+    let (controller, processor) = activate(plugin, mono_setup(ctx));
+    end(controller, processor);
+}
+
+/// A plugin that says yes and keeps its channels is found out by reading them back.
+fn a_layout_answered_yes_and_not_granted_is_refused(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    configure(&mut plugin, spec::script::IGNORE_LAYOUT);
+    let (mut plugin, error) = refused(plugin.activate::<f32>(mono_setup(ctx)));
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert!(
+        error
+            .reason()
+            .starts_with("activate: audio input port 0 is asked for"),
+        "{error}"
+    );
+    let saved = transcripts(&mut plugin).swap_remove(0);
+    assert_eq!(
+        asked(&saved),
+        spec::layout_records(ctx.format),
+        "it was asked"
+    );
+    assert_eq!(
+        saved.of(Kind::Activate).count(),
+        0,
+        "the plugin was not activated"
+    );
+    close(plugin);
+}
+
+/// Three discrete channels on a main port: what each format makes of channels its ports do not carry.
+fn a_layout_no_port_carries_is_an_error(ctx: &Ctx<'_>) {
+    let ports = spec::ports(ctx.format);
+    let default = spec::default_layout(ctx.format);
+    let layout = Layout::new(
+        &ports,
+        default.inputs().to_vec(),
+        vec![Some(ChannelMap::Discrete(ChannelCount::from(3)))],
+    )
+    .expect("one entry per audio port");
+    let setup = setup_with(layout, SampleRate::HZ_44100, BLOCK);
+    let (plugin, error) = refused(load(ctx).activate::<f32>(setup));
+    assert_eq!(error.kind(), spec::discrete_error(ctx.format), "{error}");
+    assert!(error.reason().starts_with("activate: "), "{error}");
+    close(plugin);
+}
+
+/// Without the extension a CLAP plugin's channels cannot be changed; what it declares still activates.
+#[cfg(feature = "clap")]
+fn a_plugin_that_cannot_change_its_layout_is_unsupported(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    configure(&mut plugin, spec::script::FIXED_LAYOUT);
+    let (plugin, error) = refused(plugin.activate::<f32>(mono_setup(ctx)));
+    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+    assert!(error.reason().starts_with("activate: "), "{error}");
+    let (controller, processor) = activate(plugin, setup(ctx));
+    end(controller, processor);
+}
+
+/// A bus with no channels, whose current arrangement is empty, is sent a non-empty one when a layout asks another bus
+/// for other channels, never the empty one it has.
+#[cfg(feature = "vst3")]
+fn an_empty_arrangement_is_not_passed_back(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    configure(&mut plugin, spec::script::EMPTY_AUX);
+    let ports = plugin.ports().expect("ports");
+    assert_eq!(
+        ports.audio_inputs[1].channels.channels(),
+        ChannelCount::EMPTY
+    );
+    let (mut controller, processor) = activate(plugin, mono_setup(ctx));
+    let saved = controller_transcripts(&mut controller).swap_remove(0);
+    assert_eq!(asked(&saved), spec::layout_records(ctx.format));
+    end(controller, processor);
 }

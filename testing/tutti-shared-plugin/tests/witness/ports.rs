@@ -5,6 +5,10 @@ use clap_sys::ext::audio_ports::{
 use clap_sys::ext::audio_ports_activation::{
     CLAP_EXT_AUDIO_PORTS_ACTIVATION, clap_plugin_audio_ports_activation,
 };
+use clap_sys::ext::configurable_audio_ports::{
+    CLAP_EXT_CONFIGURABLE_AUDIO_PORTS, clap_audio_port_configuration_request,
+    clap_plugin_configurable_audio_ports,
+};
 use clap_sys::ext::note_ports::{CLAP_EXT_NOTE_PORTS, clap_note_port_info, clap_plugin_note_ports};
 
 use crate::host::{Plugin, text};
@@ -184,4 +188,86 @@ fn every_audio_port_flags_64_bit_audio_unless_the_script_says_the_plugin_does_no
     assert_eq!(flags(0), [true; 3]);
     // Bit 12.
     assert_eq!(flags(0x1000), [false; 3]);
+}
+
+#[test]
+fn a_main_port_takes_mono_and_reports_it_and_the_requests_are_recorded() {
+    let plugin = Plugin::new();
+    let ext: &clap_plugin_configurable_audio_ports = plugin
+        .ext(CLAP_EXT_CONFIGURABLE_AUDIO_PORTS)
+        .expect("configurable");
+    let requests = [request(true, 0, 1), request(false, 0, 1)];
+    // SAFETY: the instance is live and the list is valid.
+    unsafe {
+        assert!(ext.can_apply_configuration.expect("can")(
+            plugin.raw(),
+            requests.as_ptr(),
+            2
+        ));
+        assert!(ext.apply_configuration.expect("apply")(
+            plugin.raw(),
+            requests.as_ptr(),
+            2
+        ));
+    }
+    let ports: &clap_plugin_audio_ports = plugin.ext(CLAP_EXT_AUDIO_PORTS).expect("audio ports");
+    // SAFETY: a zeroed info is valid to fill.
+    let mut info: clap_audio_port_info = unsafe { std::mem::zeroed() };
+    // SAFETY: the instance is live and `info` is writable.
+    assert!(unsafe { ports.get.expect("get")(plugin.raw(), 0, true, &mut info) });
+    assert_eq!(info.channel_count, 1);
+    let asked: Vec<(u32, f64)> = plugin
+        .saved()
+        .of(tutti_shared_plugin::transcript::Kind::Layout)
+        .map(|r| (r.id, r.value))
+        .collect();
+    assert_eq!(asked, [(0, 1.0), (65536, 1.0)]);
+}
+
+#[test]
+fn a_script_refuses_ignores_or_removes_the_layout_extension() {
+    // Bit 14 refuses, bit 15 says yes and keeps what it has, bit 16 has no extension.
+    for (word, can, applied) in [(0x4000, false, false), (0x8000, true, true)] {
+        let plugin = Plugin::new();
+        assert!(plugin.restore(&blob(word, [0.5; 6])));
+        let ext: &clap_plugin_configurable_audio_ports = plugin
+            .ext(CLAP_EXT_CONFIGURABLE_AUDIO_PORTS)
+            .expect("configurable");
+        let requests = [request(true, 0, 1)];
+        // SAFETY: the instance is live and the list is valid.
+        unsafe {
+            assert_eq!(
+                ext.can_apply_configuration.expect("can")(plugin.raw(), requests.as_ptr(), 1),
+                can
+            );
+            assert_eq!(
+                ext.apply_configuration.expect("apply")(plugin.raw(), requests.as_ptr(), 1),
+                applied
+            );
+        }
+        let ports: &clap_plugin_audio_ports =
+            plugin.ext(CLAP_EXT_AUDIO_PORTS).expect("audio ports");
+        // SAFETY: a zeroed info is valid to fill.
+        let mut info: clap_audio_port_info = unsafe { std::mem::zeroed() };
+        // SAFETY: the instance is live and `info` is writable.
+        assert!(unsafe { ports.get.expect("get")(plugin.raw(), 0, true, &mut info) });
+        assert_eq!(info.channel_count, 2, "{word:#x}");
+    }
+    let plugin = Plugin::new();
+    assert!(plugin.restore(&blob(0x1_0000, [0.5; 6])));
+    assert!(
+        plugin
+            .ext::<clap_plugin_configurable_audio_ports>(CLAP_EXT_CONFIGURABLE_AUDIO_PORTS)
+            .is_none()
+    );
+}
+
+fn request(is_input: bool, port: u32, channels: u32) -> clap_audio_port_configuration_request {
+    clap_audio_port_configuration_request {
+        is_input,
+        port_index: port,
+        channel_count: channels,
+        port_type: std::ptr::null(),
+        port_details: std::ptr::null(),
+    }
 }

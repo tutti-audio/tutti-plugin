@@ -29,6 +29,8 @@ pub(crate) struct Core {
 #[derive(Debug)]
 struct Inner {
     script: Script,
+    /// The channels of the main input and the main output, which a host may change to mono.
+    main_channels: [u32; 2],
     /// Normalized values in id order.
     values: [f64; spec::COUNT],
     recorder: Recorder,
@@ -40,6 +42,7 @@ impl Core {
             serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
             inner: Mutex::new(Inner {
                 script: Script::default(),
+                main_channels: [2; 2],
                 values: spec::PARAMS.map(|p| p.default_normalized()),
                 recorder: Recorder::new(),
             }),
@@ -108,6 +111,45 @@ impl Core {
         self.lock()
             .recorder
             .note(Kind::EventBusActive, id, f64::from(u8::from(active)));
+        true
+    }
+
+    /// The channels of the main port of a direction.
+    pub(crate) fn main_channels(&self, is_input: bool) -> u32 {
+        self.lock().main_channels[usize::from(!is_input)]
+    }
+
+    /// A host asks ports for channels, `(is_input, port, channels)`, which the transcript records whatever becomes of
+    /// them. The requests are taken or not together: false when `offered` is (the caller found one it cannot express),
+    /// for one the plugin does not offer (a main port takes mono or
+    /// stereo, any other port only what it has) or when the script refuses; the script can also answer true and change
+    /// nothing.
+    pub(crate) fn request_layout(
+        &self,
+        requests: &[(bool, u32, u32)],
+        fixed: &[u32],
+        offered: bool,
+    ) -> bool {
+        let mut inner = self.lock();
+        for &(is_input, port, channels) in requests {
+            let id = port + if is_input { 0 } else { 1 << 16 };
+            inner.recorder.note(Kind::Layout, id, f64::from(channels));
+        }
+        if !offered || inner.script.refuse_layout {
+            return false;
+        }
+        if inner.script.ignore_layout {
+            return true;
+        }
+        let mut next = inner.main_channels;
+        for (&(is_input, port, channels), &has) in requests.iter().zip(fixed) {
+            if port == 0 && (1..=2).contains(&channels) {
+                next[usize::from(!is_input)] = channels;
+            } else if channels != has {
+                return false;
+            }
+        }
+        inner.main_channels = next;
         true
     }
 
@@ -250,8 +292,8 @@ mod tests {
     fn a_refused_state_changes_nothing() {
         let core = Core::new();
         core.restore(&blob(0x01, [0.25; 6])).unwrap();
-        // Mode 5, tail 3 and reserved bit 14 are each unknown to the word.
-        for word in [0x05, 0x30, 0x4000, u32::MAX] {
+        // Mode 5, tail 3 and reserved bit 18 are each unknown to the word.
+        for word in [0x05, 0x30, 0x40000, u32::MAX] {
             assert!(
                 core.restore(&blob(word, [0.75; 6])).is_err(),
                 "word {word:#x}"
@@ -276,7 +318,7 @@ mod tests {
         assert_eq!(Script::default().tail_frames(), 8191);
         assert!(Script::from_word(0x40).unwrap().refuse_activate);
         for word in [
-            0x00, 0x11, 0x24, 0x44, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x3fc0,
+            0x00, 0x11, 0x24, 0x44, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x3ffc0,
         ] {
             assert_eq!(Script::from_word(word).unwrap().word(), word);
         }
@@ -306,7 +348,7 @@ mod tests {
         assert!(both.no_f64 && both.refuse_deactivate);
         let no_f64 = Script::from_word(0x1000).unwrap();
         assert!(no_f64.no_f64 && !no_f64.refuse_deactivate);
-        assert!(Script::from_word(0x4000).is_none());
+        assert!(Script::from_word(0x40000).is_none());
     }
 
     #[test]
@@ -331,6 +373,19 @@ mod tests {
             )
         );
         assert_eq!(saved.records, []);
+    }
+
+    #[test]
+    fn a_layout_is_asked_of_the_main_ports_alone_and_all_or_nothing() {
+        let core = Core::new();
+        assert!(core.request_layout(&[(true, 0, 1), (true, 1, 1)], &[2, 1], true));
+        assert_eq!(
+            (core.main_channels(true), core.main_channels(false)),
+            (1, 2)
+        );
+        // The aux input takes only what it has, and a failed request changes none of the others.
+        assert!(!core.request_layout(&[(false, 0, 1), (true, 1, 2)], &[2, 1], true));
+        assert_eq!(core.main_channels(false), 2);
     }
 
     #[test]

@@ -76,6 +76,28 @@ pub(crate) fn channel_map(mask: SpeakerMask) -> ChannelMap {
     ChannelMap::Discrete(mask.channels())
 }
 
+/// The arrangement whose channel map is `map`, or `None` when no arrangement is: a discrete layout, an ambisonic format
+/// other than ambiX, a speaker `vstspeaker.h` names no bit for, or speakers in another order than their bits'.
+pub(crate) fn mask(map: ChannelMap) -> Option<SpeakerMask> {
+    let bits = match map {
+        ChannelMap::MONO => SpeakerMask::MONO.bits(),
+        ChannelMap::Ambisonic(format) => {
+            *AMBISONIC.get(usize::from(format.order().get()).checked_sub(1)?)?
+        }
+        ChannelMap::Speakers(speakers) => {
+            speakers.as_slice().iter().try_fold(0, |all, speaker| {
+                let (bit, _) = SPEAKERS
+                    .iter()
+                    .find(|(bit, s)| *bit != 19 && s == speaker)?;
+                Some(all | 1u64 << bit)
+            })?
+        }
+        ChannelMap::Discrete(_) => return None,
+    };
+    let found = SpeakerMask::from_bits(bits);
+    (channel_map(found) == map).then_some(found)
+}
+
 /// The order of the ambisonic arrangement `bits` is exactly, if it is one.
 fn ambisonic_order(bits: u64) -> Option<AmbisonicOrder> {
     let order = AMBISONIC.iter().position(|&mask| mask == bits)? + 1;
@@ -159,6 +181,30 @@ mod tests {
             ambix(5)
         );
         assert_eq!(channel_map(SpeakerMask::from_bits(u64::MAX)), ambix(7));
+    }
+
+    #[test]
+    fn a_map_has_the_arrangement_whose_map_it_is() {
+        for arrangement in [
+            bits([19]),
+            bits([0, 1]),
+            bits(0..=5),
+            bits([0, 1, 2, 3, 4, 5, 9, 10]),
+            bits(20..=23),
+        ] {
+            assert_eq!(mask(channel_map(arrangement)), Some(arrangement));
+        }
+    }
+
+    #[test]
+    fn a_map_with_no_arrangement_has_none() {
+        assert_eq!(mask(ChannelMap::Discrete(ChannelCount::from(3))), None);
+        // Right before left is not the order the bits give.
+        let swapped =
+            SpeakerArrangement::new(vec![Speaker::FrontRight, Speaker::FrontLeft]).unwrap();
+        assert_eq!(mask(ChannelMap::Speakers(swapped)), None);
+        let fuma = AmbisonicFormat::fuma(AmbisonicOrder::new(1).unwrap()).unwrap();
+        assert_eq!(mask(ChannelMap::Ambisonic(fuma)), None);
     }
 
     #[test]

@@ -9,6 +9,7 @@ use clap_sys::events::{
 };
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
 use clap_sys::ext::audio_ports_activation::CLAP_EXT_AUDIO_PORTS_ACTIVATION;
+use clap_sys::ext::configurable_audio_ports::CLAP_EXT_CONFIGURABLE_AUDIO_PORTS;
 use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_plugin_latency};
 use clap_sys::ext::note_ports::CLAP_EXT_NOTE_PORTS;
 use clap_sys::ext::params::CLAP_EXT_PARAMS;
@@ -176,12 +177,16 @@ unsafe extern "C" fn tail(plugin: *const clap_plugin) -> u32 {
     unsafe { Instance::of(plugin) }.core.script().tail_frames()
 }
 
-unsafe extern "C" fn get_extension(
-    _plugin: *const clap_plugin,
-    id: *const c_char,
-) -> *const c_void {
+unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char) -> *const c_void {
     // SAFETY: the host passes a NUL-terminated extension id.
     unsafe {
+        if is_id(id, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS) {
+            return if Instance::of(plugin).core.script().fixed_layout {
+                ptr::null()
+            } else {
+                ports::configurable()
+            };
+        }
         if is_id(id, CLAP_EXT_PARAMS) {
             params::table()
         } else if is_id(id, CLAP_EXT_AUDIO_PORTS) {

@@ -161,10 +161,11 @@ fn a_kind_is_named_by_its_code_and_a_code_past_the_kinds_names_none() {
         (11, Kind::MinBlock),
         (12, Kind::EventBusActive),
         (13, Kind::Terminate),
+        (14, Kind::Layout),
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(14), None);
+    assert_eq!(Kind::from_code(15), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

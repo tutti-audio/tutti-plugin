@@ -97,8 +97,8 @@ fn a_script_that_does_not_take_64_bit_samples_answers_so_to_can_process_sample_s
 fn an_unknown_script_word_or_a_malformed_blob_is_refused_and_changes_nothing() {
     let pair = Pair::new();
     assert_eq!(pair.set_component_state(&blob(0x01, [0.25; 6])), kResultOk);
-    // Mode 5, tail 3 and reserved bit 14 are each unknown.
-    for word in [0x05, 0x30, 0x4000, u32::MAX] {
+    // Mode 5, tail 3 and reserved bit 18 are each unknown.
+    for word in [0x05, 0x30, 0x40000, u32::MAX] {
         assert_eq!(
             pair.set_component_state(&blob(word, [0.75; 6])),
             kResultFalse,

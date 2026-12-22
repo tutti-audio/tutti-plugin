@@ -5,6 +5,7 @@ use tutti_vst3_sys::Class;
 use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Steinberg::Vst::BusDirections_::kInput;
 use tutti_vst3_sys::Steinberg::Vst::MediaTypes_::kAudio;
+use tutti_vst3_sys::Steinberg::Vst::SpeakerArr::{kMono, kStereo};
 use tutti_vst3_sys::Steinberg::Vst::SymbolicSampleSizes_::{kSample32, kSample64};
 use tutti_vst3_sys::Steinberg::Vst::{
     BusInfo, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait, IConnectionPoint,
@@ -83,6 +84,12 @@ impl IComponentTrait for Component {
             return kResultFalse;
         }
         found.describe(info);
+        if found.media == kAudio as i32 && !bus::is_aux_audio(found) {
+            info.channelCount = self.core.main_channels(found.input) as i32;
+        }
+        if bus::is_aux_audio(found) && script.empty_aux {
+            info.channelCount = 0;
+        }
         if bus::is_aux_audio(found) && script.odd_aux {
             info.channelCount = bus::ODD_CHANNELS;
         }
@@ -152,19 +159,34 @@ impl IAudioProcessorTrait for Component {
         else {
             return kInvalidArgument;
         };
-        let same = |given: &[SpeakerArrangement], input: bool| {
-            let fixed: Vec<_> = (0..)
-                .map_while(|i| bus::nth(kAudio as i32, i32::from(!input), i))
-                .map(|b| b.arrangement)
-                .collect();
-            given == fixed
-        };
-        tresult_of(
-            inputs.len() == ins
-                && outputs.len() == outs
-                && same(inputs, true)
-                && same(outputs, false),
-        )
+        if inputs.len() != ins || outputs.len() != outs {
+            return kResultFalse;
+        }
+        // Each bus of the lists: (is_input, index, channels asked, channels it has). A main bus takes the mono or the
+        // stereo arrangement; any other only its own.
+        let mut asked = Vec::new();
+        let mut has = Vec::new();
+        let mut offered = true;
+        for (given, input) in [(inputs, true), (outputs, false)] {
+            for (index, &arrangement) in (0..).zip(given) {
+                let Some(found) = bus::nth(kAudio as i32, i32::from(!input), index) else {
+                    return kResultFalse;
+                };
+                let main = !bus::is_aux_audio(found);
+                offered &= if main {
+                    arrangement == kMono || arrangement == kStereo
+                } else {
+                    arrangement == found.arrangement
+                };
+                asked.push((input, index as u32, arrangement.count_ones()));
+                has.push(if main {
+                    self.core.main_channels(input)
+                } else {
+                    found.channels as u32
+                });
+            }
+        }
+        tresult_of(self.core.request_layout(&asked, &has, offered))
     }
 
     unsafe fn getBusArrangement(
@@ -179,7 +201,15 @@ impl IAudioProcessorTrait for Component {
         else {
             return kInvalidArgument;
         };
-        *arr = if bus::is_aux_audio(found) && self.core.script().odd_aux {
+        *arr = if !bus::is_aux_audio(found) {
+            if self.core.main_channels(found.input) == 1 {
+                kMono
+            } else {
+                kStereo
+            }
+        } else if self.core.script().empty_aux {
+            0
+        } else if self.core.script().odd_aux {
             bus::ODD_ARRANGEMENT
         } else {
             found.arrangement

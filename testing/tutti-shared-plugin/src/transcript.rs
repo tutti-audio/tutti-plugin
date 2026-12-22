@@ -57,9 +57,13 @@ pub enum Kind {
     EventBusActive,
     /// The plugin object was destroyed (CLAP `destroy`, VST 3 `IPluginBase::terminate` of the object).
     Terminate,
+    /// A layout was asked of an audio port (CLAP `apply_configuration`, one record per request; VST 3
+    /// `setBusArrangements`, one per bus of the lists, inputs then outputs): the `id` is the port's index, plus 65536 for
+    /// an output; the `value` is the channels asked.
+    Layout,
 }
 
-const KINDS: [Kind; 14] = [
+const KINDS: [Kind; 15] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -74,6 +78,7 @@ const KINDS: [Kind; 14] = [
     Kind::MinBlock,
     Kind::EventBusActive,
     Kind::Terminate,
+    Kind::Layout,
 ];
 
 impl Kind {

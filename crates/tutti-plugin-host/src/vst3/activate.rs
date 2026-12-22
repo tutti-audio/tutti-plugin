@@ -1,6 +1,6 @@
 use tutti_buffers::Float;
 use tutti_plugin_types::{
-    Activation, Direction, Error, ErrorKind, InstanceId, Layout, Ports, ProcessMode, Setup,
+    Activation, Direction, Error, InstanceId, Layout, Ports, ProcessMode, Setup,
 };
 use tutti_vst3::{
     Active, ChangeCapacity, Direction as Wire, EventCapacity, Inactive, MediaType,
@@ -17,16 +17,12 @@ use crate::{Failed, Plugin};
 /// The parameters whose changes one block carries, which `Capacity` has no field for.
 const PARAM_QUEUES: usize = 128;
 
-/// Activates the plugin for `F`: the arrangements are checked, the plugin is set up for `F`, the buses are switched on or
-/// off, and it is activated.
+/// Activates the plugin for `F`: the plugin is set up for `F`, the buses are switched on or off, and it is activated.
 pub(crate) fn activate<F: Float>(
-    mut plugin: Binding<Inactive>,
+    plugin: Binding<Inactive>,
     ports: &Ports,
     setup: &Setup,
 ) -> Result<Activated, Failed<Plugin>> {
-    if let Err(error) = arrange(&mut plugin, ports, &setup.layout) {
-        return Err(Failed::new(Plugin::from_vst3(plugin), error));
-    }
     let process = ProcessSetup::new(setup.max_block, setup.rate).with_mode(match setup.mode {
         ProcessMode::Realtime => Mode::Realtime,
         ProcessMode::Offline => Mode::Offline,
@@ -134,29 +130,6 @@ pub(crate) fn close(plugin: Binding<Active>) -> Result<(), Failed<Binding<Active
             error_map::vst3("close: the plugin was not closed", error),
         )
     })
-}
-
-/// The arrangements the layout asks of the buses: the ones the plugin declares.
-fn arrange(_plugin: &mut Binding<Inactive>, ports: &Ports, layout: &Layout) -> Result<(), Error> {
-    for (direction, declared) in [
-        (Direction::Input, &ports.audio_inputs),
-        (Direction::Output, &ports.audio_outputs),
-    ] {
-        for (index, port) in declared.iter().enumerate() {
-            if let Some(asked) = layout.get(direction, index)
-                && *asked != port.channels
-            {
-                return Err(Error::new(
-                    ErrorKind::Refused,
-                    format!(
-                        "activate: audio {direction} bus {index} is asked for {asked:?} and the plugin declares {:?}",
-                        port.channels
-                    ),
-                ));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Switches each audio bus on or off as the layout says and every event bus on.

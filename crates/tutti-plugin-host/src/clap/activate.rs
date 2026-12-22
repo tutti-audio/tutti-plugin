@@ -20,7 +20,7 @@ pub(crate) fn activate<F: Float>(
     ports: &Ports,
     setup: &Setup,
 ) -> Result<Activated, Failed<Plugin>> {
-    if let Err(error) = apply::<F>(&mut plugin, ports, &setup.layout) {
+    if let Err(error) = apply::<F>(&mut plugin, &setup.layout) {
         return Err(Failed::new(Plugin::from_clap(plugin), error));
     }
     let events = EventCapacity::new(
@@ -75,30 +75,8 @@ pub(crate) fn close(plugin: Binding<Active>) -> Result<(), Failed<Binding<Active
 }
 
 /// What a plugin takes of the layout before it is activated: the width on every active port, then each port switched on
-/// or off. A port's channels are the ones the plugin declares.
-fn apply<F: Float>(
-    plugin: &mut Binding<Inactive>,
-    ports: &Ports,
-    layout: &Layout,
-) -> Result<(), Error> {
-    for (direction, declared) in [
-        (Direction::Input, &ports.audio_inputs),
-        (Direction::Output, &ports.audio_outputs),
-    ] {
-        for (index, port) in declared.iter().enumerate() {
-            if let Some(asked) = layout.get(direction, index)
-                && *asked != port.channels
-            {
-                return Err(Error::new(
-                    ErrorKind::Refused,
-                    format!(
-                        "activate: audio {direction} port {index} is asked for {asked:?} and the plugin declares {:?}",
-                        port.channels
-                    ),
-                ));
-            }
-        }
-    }
+/// or off.
+fn apply<F: Float>(plugin: &mut Binding<Inactive>, layout: &Layout) -> Result<(), Error> {
     if F::WIDTH == FloatWidth::F64 {
         for (direction, wire) in [
             (Direction::Input, Wire::Input),

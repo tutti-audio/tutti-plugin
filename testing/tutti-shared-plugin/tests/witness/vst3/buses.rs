@@ -95,7 +95,7 @@ fn the_speaker_arrangements_are_the_spec_and_nothing_else_is_accepted() {
                 .setBusArrangements(ins.as_mut_ptr(), 2, outs.as_mut_ptr(), 1),
             kResultOk
         );
-        ins[0] = kMono;
+        ins[1] = kStereo;
         assert_eq!(
             pair.processor
                 .setBusArrangements(ins.as_mut_ptr(), 2, outs.as_mut_ptr(), 1),
@@ -107,6 +107,89 @@ fn the_speaker_arrangements_are_the_spec_and_nothing_else_is_accepted() {
                 .setBusArrangements(one.as_mut_ptr(), 1, outs.as_mut_ptr(), 1),
             kResultFalse
         );
+    }
+}
+
+#[test]
+fn a_main_bus_takes_mono_and_reports_it_and_the_whole_list_is_recorded() {
+    let pair = Pair::new();
+    let mut arr: SpeakerArrangement = 0;
+    let (mut ins, mut outs) = ([kMono, kMono], [kMono]);
+    // SAFETY: the processor is live and every pointer names live slots.
+    unsafe {
+        assert_eq!(
+            pair.processor
+                .setBusArrangements(ins.as_mut_ptr(), 2, outs.as_mut_ptr(), 1),
+            kResultOk
+        );
+        for (dir, index) in [(IN, 0), (OUT, 0)] {
+            assert_eq!(
+                pair.processor.getBusArrangement(dir, index, &mut arr),
+                kResultOk
+            );
+            assert_eq!(arr, kMono);
+        }
+    }
+    assert_eq!(info(&pair, AUDIO, IN, 0).map(|i| i.1), Some(1));
+    let asked: Vec<(u32, f64)> = pair
+        .component_saved()
+        .of(Kind::Layout)
+        .map(|r| (r.id, r.value))
+        .collect();
+    assert_eq!(asked, [(0, 1.0), (1, 1.0), (65536, 1.0)]);
+}
+
+#[test]
+fn the_script_empties_the_aux_bus_alone_and_the_request_records_what_was_sent() {
+    let pair = Pair::new();
+    // Bit 17.
+    assert_eq!(
+        pair.set_component_state(&blob(0x2_0000, [0.5; 6])),
+        kResultOk
+    );
+    let mut arr: SpeakerArrangement = 0;
+    let (mut ins, mut outs) = ([kMono, 0], [kStereo]);
+    // SAFETY: the processor is live and every pointer names live slots.
+    unsafe {
+        assert_eq!(pair.processor.getBusArrangement(IN, 1, &mut arr), kResultOk);
+        assert_eq!(arr, 0);
+        assert_eq!(pair.processor.getBusArrangement(IN, 0, &mut arr), kResultOk);
+        assert_eq!(arr, kStereo);
+        // An empty arrangement is not offered back, and the record says it was sent.
+        assert_eq!(
+            pair.processor
+                .setBusArrangements(ins.as_mut_ptr(), 2, outs.as_mut_ptr(), 1),
+            kResultFalse
+        );
+    }
+    assert_eq!(info(&pair, AUDIO, IN, 1).map(|i| i.1), Some(0));
+    assert_eq!(info(&pair, AUDIO, IN, 0).map(|i| i.1), Some(2));
+    let asked: Vec<f64> = pair
+        .component_saved()
+        .of(Kind::Layout)
+        .map(|r| r.value)
+        .collect();
+    assert_eq!(asked, [1.0, 0.0, 2.0]);
+}
+
+#[test]
+fn a_script_refuses_or_ignores_a_layout() {
+    // Bit 14 refuses; bit 15 says yes and keeps what it has.
+    for (word, answer) in [(0x4000, kResultFalse), (0x8000, kResultOk)] {
+        let pair = Pair::new();
+        assert_eq!(pair.set_component_state(&blob(word, [0.5; 6])), kResultOk);
+        let (mut ins, mut outs) = ([kMono, kMono], [kMono]);
+        let mut arr: SpeakerArrangement = 0;
+        // SAFETY: the processor is live and every pointer names live slots.
+        unsafe {
+            assert_eq!(
+                pair.processor
+                    .setBusArrangements(ins.as_mut_ptr(), 2, outs.as_mut_ptr(), 1),
+                answer
+            );
+            assert_eq!(pair.processor.getBusArrangement(IN, 0, &mut arr), kResultOk);
+        }
+        assert_eq!(arr, kStereo, "{word:#x}");
     }
 }
 

@@ -117,6 +117,14 @@ pub mod script {
     pub const NO_F64: u32 = 1 << 12;
     /// VST 3: `setActive(false)` is refused.
     pub const REFUSE_DEACTIVATE: u32 = 1 << 13;
+    /// A request for another layout is refused.
+    pub const REFUSE_LAYOUT: u32 = 1 << 14;
+    /// A request for another layout is answered yes and nothing changes.
+    pub const IGNORE_LAYOUT: u32 = 1 << 15;
+    /// CLAP: the plugin has no `configurable-audio-ports` extension.
+    pub const FIXED_LAYOUT: u32 = 1 << 16;
+    /// VST 3: the aux input declares no channels and its current arrangement is empty.
+    pub const EMPTY_AUX: u32 = 1 << 17;
 }
 
 /// The latency the render mode `Delay` reports, in frames.
@@ -204,6 +212,29 @@ pub fn default_port_records(format: Format) -> Vec<(u32, f64)> {
         Format::Clap => vec![(0, 1.0), (1, 1.0), (65536, 1.0)],
         #[cfg(feature = "vst3")]
         Format::Vst3 => vec![(0, 1.0), (1, 0.0), (65536, 1.0)],
+    }
+}
+
+/// What the plugin recorded of being asked for mono main ports: `(id, value)` per port asked, the value the channels,
+/// an output's id 65536 above its index. CLAP asks only the ports that change; VST 3 sends the arrangement of every
+/// audio bus, both directions.
+pub fn layout_records(format: Format) -> Vec<(u32, f64)> {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![(0, 1.0), (65536, 1.0)],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![(0, 1.0), (1, 1.0), (65536, 1.0)],
+    }
+}
+
+/// How an activation that asks a main port for three discrete channels fails: CLAP can say it and the plugin declines;
+/// no VST 3 arrangement is it, so the plugin is not asked.
+pub fn discrete_error(format: Format) -> ErrorKind {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => ErrorKind::Refused,
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => ErrorKind::Unsupported,
     }
 }
 

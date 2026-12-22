@@ -7,6 +7,9 @@ use clap_sys::ext::audio_ports::{
     clap_audio_port_info, clap_plugin_audio_ports,
 };
 use clap_sys::ext::audio_ports_activation::clap_plugin_audio_ports_activation;
+use clap_sys::ext::configurable_audio_ports::{
+    clap_audio_port_configuration_request, clap_plugin_configurable_audio_ports,
+};
 use clap_sys::ext::note_ports::{
     CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI, clap_note_port_info, clap_plugin_note_ports,
 };
@@ -27,6 +30,10 @@ static ACTIVATION: clap_plugin_audio_ports_activation = clap_plugin_audio_ports_
     can_activate_while_processing: Some(while_processing),
     set_active: Some(set_active),
 };
+static CONFIGURABLE: clap_plugin_configurable_audio_ports = clap_plugin_configurable_audio_ports {
+    can_apply_configuration: Some(can_apply),
+    apply_configuration: Some(apply),
+};
 static NOTES: clap_plugin_note_ports = clap_plugin_note_ports {
     count: Some(note_count),
     get: Some(note_get),
@@ -38,6 +45,10 @@ pub(super) fn audio_ports() -> *const c_void {
 
 pub(super) fn activation() -> *const c_void {
     (&raw const ACTIVATION).cast()
+}
+
+pub(super) fn configurable() -> *const c_void {
+    (&raw const CONFIGURABLE).cast()
 }
 
 pub(super) fn note_ports() -> *const c_void {
@@ -55,11 +66,18 @@ unsafe extern "C" fn audio_get(
     info: *mut clap_audio_port_info,
 ) -> bool {
     // (name, flags, channels): main stereo in and out, then the aux mono input.
-    let (name, main, channels) = match (is_input, index) {
-        (true, 0) => ("Main in", true, 2),
-        (true, 1) => ("Aux in", false, 1),
-        (false, 0) => ("Main out", true, 2),
+    let (name, main) = match (is_input, index) {
+        (true, 0) => ("Main in", true),
+        (true, 1) => ("Aux in", false),
+        (false, 0) => ("Main out", true),
         _ => return false,
+    };
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let core = &unsafe { Instance::of(plugin) }.core;
+    let channels = if main {
+        core.main_channels(is_input)
+    } else {
+        1
     };
     // SAFETY: the host passes a valid `clap_audio_port_info` to fill.
     let info = unsafe { &mut *info };
@@ -93,6 +111,75 @@ unsafe extern "C" fn audio_get(
         }
     }
     true
+}
+
+/// The requests as `(is_input, port, channels)` and the channels each asked port has.
+type Asked = (Vec<(bool, u32, u32)>, Vec<u32>);
+
+/// The requests as the core takes them, with the channels each port has, or `None` for a list the host passed badly.
+///
+/// # Safety
+///
+/// `requests` points at `count` requests, or `count` is zero.
+unsafe fn read(
+    plugin: *const clap_plugin,
+    requests: *const clap_audio_port_configuration_request,
+    count: u32,
+) -> Option<Asked> {
+    if requests.is_null() && count != 0 {
+        return None;
+    }
+    // SAFETY: valid per the caller.
+    let requests = unsafe { std::slice::from_raw_parts(requests, count as usize) };
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let core = &unsafe { Instance::of(plugin) }.core;
+    let asked = requests
+        .iter()
+        .map(|r| (r.is_input, r.port_index, r.channel_count))
+        .collect();
+    let has = requests
+        .iter()
+        .map(|r| {
+            if r.port_index == 0 {
+                core.main_channels(r.is_input)
+            } else {
+                1
+            }
+        })
+        .collect();
+    Some((asked, has))
+}
+
+unsafe extern "C" fn can_apply(
+    plugin: *const clap_plugin,
+    requests: *const clap_audio_port_configuration_request,
+    count: u32,
+) -> bool {
+    // SAFETY: the host passes `count` requests.
+    let Some((asked, has)) = (unsafe { read(plugin, requests, count) }) else {
+        return false;
+    };
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let script = unsafe { Instance::of(plugin) }.core.script();
+    !script.refuse_layout
+        && asked.iter().zip(has).all(|(&(_, port, channels), has)| {
+            (port == 0 && (1..=2).contains(&channels)) || channels == has
+        })
+}
+
+unsafe extern "C" fn apply(
+    plugin: *const clap_plugin,
+    requests: *const clap_audio_port_configuration_request,
+    count: u32,
+) -> bool {
+    // SAFETY: the host passes `count` requests.
+    let Some((asked, has)) = (unsafe { read(plugin, requests, count) }) else {
+        return false;
+    };
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    unsafe { Instance::of(plugin) }
+        .core
+        .request_layout(&asked, &has, true)
 }
 
 unsafe extern "C" fn while_processing(_plugin: *const clap_plugin) -> bool {

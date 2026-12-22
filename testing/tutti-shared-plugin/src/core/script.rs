@@ -2,7 +2,7 @@
 //!
 //! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent), bits
 //! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap), bit 6 refuses `activate`, bits `7..=11` change
-//! what the plugin declares of itself and bits `12..=13` what it takes (see [`Script`]); every other bit is reserved and a word that sets one is
+//! what the plugin declares of itself and bits `12..=17` what it takes and answers (see [`Script`]); every other bit is reserved and a word that sets one is
 //! refused, so a test that scripts the plugin with a word this version does not know fails instead of running
 //! unconfigured.
 
@@ -66,6 +66,15 @@ pub(crate) struct Script {
     pub(crate) no_f64: bool,
     /// Bit 13 (VST 3 only; CLAP's `deactivate` answers nothing): `setActive(false)` is refused.
     pub(crate) refuse_deactivate: bool,
+    /// Bit 14: a request for another layout is refused: CLAP's `can_apply_configuration` and `apply_configuration`
+    /// say no, VST 3's `setBusArrangements` says `kResultFalse`.
+    pub(crate) refuse_layout: bool,
+    /// Bit 15: a request for another layout is answered yes and nothing changes.
+    pub(crate) ignore_layout: bool,
+    /// Bit 16 (CLAP only): the plugin has no `configurable-audio-ports` extension.
+    pub(crate) fixed_layout: bool,
+    /// Bit 17 (VST 3 only): the aux input declares no channels and `getBusArrangement` answers no speakers for it.
+    pub(crate) empty_aux: bool,
 }
 
 impl Default for Script {
@@ -81,6 +90,10 @@ impl Default for Script {
             identity_plain: false,
             no_f64: false,
             refuse_deactivate: false,
+            refuse_layout: false,
+            ignore_layout: false,
+            fixed_layout: false,
+            empty_aux: false,
         }
     }
 }
@@ -103,7 +116,7 @@ impl Script {
             _ => return None,
         };
         let bit = |n: u32| word & (1 << n) != 0;
-        (word >> 14 == 0).then_some(Script {
+        (word >> 18 == 0).then_some(Script {
             mode,
             tail,
             refuse_activate: bit(6),
@@ -114,6 +127,10 @@ impl Script {
             identity_plain: bit(11),
             no_f64: bit(12),
             refuse_deactivate: bit(13),
+            refuse_layout: bit(14),
+            ignore_layout: bit(15),
+            fixed_layout: bit(16),
+            empty_aux: bit(17),
         })
     }
 
@@ -130,6 +147,10 @@ impl Script {
             self.identity_plain,
             self.no_f64,
             self.refuse_deactivate,
+            self.refuse_layout,
+            self.ignore_layout,
+            self.fixed_layout,
+            self.empty_aux,
         ];
         let flags = flags
             .iter()
