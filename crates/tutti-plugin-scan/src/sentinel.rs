@@ -40,6 +40,7 @@
 
 mod dir;
 mod files;
+mod frame;
 mod holder;
 mod pending;
 mod recover;

@@ -6,7 +6,8 @@ use tutti_plugin_db::{AttemptId, Contents};
 
 use super::dir::SentinelDir;
 use super::files::{self, Part};
-use crate::{DescribeError, Phase, frame};
+use super::frame;
+use crate::{DescribeError, Phase};
 
 /// What a [`Sentinel`] and its [`PhaseWriter`]s share: the attempt and the phase last written.
 #[derive(Debug)]

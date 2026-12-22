@@ -7,8 +7,8 @@ use walkdir::{DirEntry, WalkDir};
 
 use tutti_plugin_db::{Format, IoKind, PluginFile, SearchResult, SearchRoot, Skipped, SkippedKind};
 
+use super::file::{PluginFileError, has_binding, io_kind, read_plugin_file};
 use crate::Root;
-use crate::file::{PluginFileError, has_binding, io_kind, read_plugin_file};
 
 /// Every plugin file under `roots`: the one walk of the file system.
 ///

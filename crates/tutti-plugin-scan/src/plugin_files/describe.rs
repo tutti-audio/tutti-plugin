@@ -8,9 +8,9 @@ use tutti_plugin_db::{
 };
 use tutti_rt_main_thread::MainThreadMarker;
 
+use super::file::{io_kind, module_of};
+use super::image::{Arch, Image, classify, read_header};
 use crate::DescribeError;
-use crate::file::{io_kind, module_of};
-use crate::image::{Arch, Image, classify, read_header};
 
 #[cfg(feature = "clap")]
 mod clap;
@@ -141,18 +141,11 @@ impl Loaded {
 /// loaded.unload(main);
 /// # Ok::<(), tutti_plugin_scan::PluginFileError>(())
 /// ```
-#[cfg_attr(
-    not(feature = "vst3"),
-    expect(
-        unused_variables,
-        reason = "only a VST 3 module is opened on the main thread"
-    )
-)]
 #[must_use]
 pub fn describe(file: &PluginFile, main: MainThreadMarker) -> Loaded {
     match file.format {
         #[cfg(feature = "clap")]
-        Format::Clap => clap::describe(file),
+        Format::Clap => clap::describe(file, main),
         #[cfg(feature = "vst3")]
         Format::Vst3 => vst3::describe(file, main),
         other => Loaded::without_library(Err(DescribeError {

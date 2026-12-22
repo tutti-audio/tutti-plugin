@@ -11,10 +11,11 @@ use std::time::Duration;
 use tutti_plugin_db::{AttemptId, PluginFile, Timestamp};
 
 use super::files::{self, Part};
+use super::frame;
 use super::holder::{Sentinel, SharedState};
 use super::pending::Claim;
 use super::recover::{self, Unreadable, UnreadableKind};
-use crate::{Attempt, Exit, ProbeResult, frame};
+use crate::{Attempt, Exit, ProbeResult};
 
 /// The directory the sentinel's files live in: a value that exists only where file locks work.
 ///

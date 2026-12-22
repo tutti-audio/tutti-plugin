@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use tutti_plugin_db::{Fingerprint, Format, IoKind, PluginFile, SearchRoot, SkippedKind};
 
-use crate::stamp;
+use super::stamp;
 
 /// How a fingerprint is computed: the module file's stamp and the stamps of its companions. Bumped whenever that
 /// changes, so a stored fingerprint of another scheme never matches.

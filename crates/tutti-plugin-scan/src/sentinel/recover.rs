@@ -9,10 +9,9 @@ use tutti_plugin_db::{AttemptId, Contents, Database, FileRecord, Timestamp};
 
 use super::dir::SentinelDir;
 use super::files::{self, Part};
+use super::frame;
 use super::pending::{Claim, Pending};
-use crate::{
-    Attempt, ChildResult, DescribeError, Exit, Policy, ProbeResult, Record, WireError, frame,
-};
+use crate::{Attempt, ChildResult, DescribeError, Exit, Policy, ProbeResult, Record, WireError};
 
 /// A file with no lock beside it is deleted once it is this many seconds older than `now`: younger, it may belong to
 /// an attempt that has not spawned its child yet, or to a child between making its lock and publishing it.

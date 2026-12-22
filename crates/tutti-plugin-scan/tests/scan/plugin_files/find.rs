@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use tutti_plugin_db::{Format, SearchRoot, Skipped, SkippedKind};
 use tutti_plugin_scan::{Root, find_plugin_files};
 
-use crate::tree::{EXT, absolute, make_plugin, only_format, paths_of, root, write};
+use crate::plugin_files::tree::{EXT, absolute, make_plugin, only_format, paths_of, root, write};
 
 fn rel(parts: &[&str]) -> PathBuf {
     parts.iter().collect()
@@ -143,7 +143,7 @@ fn an_extension_in_another_case_is_a_plugin_only_where_the_os_folds_case() {
     if EXT == "clap" {
         write(&upper, b"module");
     } else {
-        crate::tree::make_vst3(&upper);
+        crate::plugin_files::tree::make_vst3(&upper);
     }
 
     let result = find_plugin_files(&[root(tmp.path())]);
@@ -258,7 +258,7 @@ fn a_root_looks_only_for_its_formats() {
 #[cfg(feature = "vst3")]
 mod vst3 {
     use super::*;
-    use crate::tree::make_vst3;
+    use crate::plugin_files::tree::make_vst3;
 
     #[test]
     fn a_bundle_with_a_module_is_a_file_and_is_not_entered() {
@@ -345,7 +345,7 @@ mod vst3 {
     #[cfg(unix)]
     #[test]
     fn a_link_to_a_versioned_bundle_is_found_through_the_link() {
-        use crate::tree::make_vst3_named;
+        use crate::plugin_files::tree::make_vst3_named;
 
         let tmp = tempfile::tempdir().unwrap();
         let base = absolute(tmp.path());
@@ -396,8 +396,10 @@ mod clap_bundles {
     fn a_clap_bundle_is_a_file_and_is_not_entered_and_a_clap_file_is_not_a_module() {
         let tmp = tempfile::tempdir().unwrap();
         let base = absolute(tmp.path());
-        crate::tree::make_clap(&base.join("Synth.clap"));
-        crate::tree::make_clap(&base.join("Synth.clap").join("Contents").join("Inner.clap"));
+        crate::plugin_files::tree::make_clap(&base.join("Synth.clap"));
+        crate::plugin_files::tree::make_clap(
+            &base.join("Synth.clap").join("Contents").join("Inner.clap"),
+        );
         write(&base.join("flat.clap"), b"module");
 
         let result = find_plugin_files(&[root(tmp.path())]);

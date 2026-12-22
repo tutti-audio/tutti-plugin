@@ -10,9 +10,10 @@ use super::{
 };
 use crate::DescribeError;
 use tutti_plugin_db::Contents;
+use tutti_rt_main_thread::MainThreadMarker;
 
 /// Opens the library, reads every descriptor of its plugin factory and keeps the library loaded.
-pub(super) fn describe(file: &PluginFile) -> Loaded {
+pub(super) fn describe(file: &PluginFile, _: MainThreadMarker) -> Loaded {
     let entry = match Entry::open(&file.load_path) {
         Ok(entry) => entry,
         Err(error) => return Loaded::without_library(open_failure_result(file, &error)),

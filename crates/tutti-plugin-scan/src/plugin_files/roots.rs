@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use tutti_plugin_db::{Format, SearchRoot};
 
-use crate::file::has_binding;
+use super::file::has_binding;
 
 /// One folder to search and where it ranks.
 ///

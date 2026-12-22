@@ -189,7 +189,7 @@ pub(crate) mod plugins {
             .find(|path| path.is_file())
             .unwrap_or_else(|| {
                 panic!(
-                    "{file} is not above {}: build the test plugins first (see `tests/scan/tree.rs`)",
+                    "{file} is not above {}: build the test plugins first (see `tests/scan/plugin_files/tree.rs`)",
                     exe.display()
                 )
             })
@@ -199,7 +199,6 @@ pub(crate) mod plugins {
 /// The first bytes of an executable image of this OS's format for a processor other than this one: an ELF header on
 /// Linux, a thin Mach-O header on macOS, a PE header on Windows. A loader refuses it, and the file's own header says
 /// why.
-#[cfg(any(feature = "clap", feature = "vst3"))]
 pub(crate) fn foreign_image() -> Vec<u8> {
     let x86_64 = std::env::consts::ARCH == "x86_64";
     let mut bytes;

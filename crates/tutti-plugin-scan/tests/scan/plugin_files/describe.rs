@@ -4,7 +4,7 @@
 use tutti_plugin_db::{FailureKind, Format, MalformedKind};
 use tutti_plugin_scan::{DescribeError, Loaded, MainThreadMarker, describe, plugin_file_at};
 
-use crate::tree::{plugins, write};
+use crate::plugin_files::tree::{plugins, write};
 
 /// The proof that this thread is the host's main thread.
 fn main_thread() -> MainThreadMarker {
@@ -159,7 +159,7 @@ mod clap {
     fn a_library_for_another_processor_is_incompatible() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("foreign.clap");
-        write(&path, &crate::tree::foreign_image());
+        write(&path, &crate::plugin_files::tree::foreign_image());
         let file = plugin_file_at(&path, Format::Clap).unwrap();
 
         assert_eq!(failure(&described(&file)), FailureKind::Incompatible);
@@ -313,8 +313,8 @@ mod vst3 {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("Foreign.vst3");
         write(
-            &crate::tree::vst3_module(&bundle, "Foreign"),
-            &crate::tree::foreign_image(),
+            &crate::plugin_files::tree::vst3_module(&bundle, "Foreign"),
+            &crate::plugin_files::tree::foreign_image(),
         );
         if cfg!(target_os = "macos") {
             write(
@@ -334,7 +334,10 @@ mod vst3 {
     fn a_file_that_is_not_a_library_is_not_a_plugin_on_every_os() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("Text.vst3");
-        write(&crate::tree::vst3_module(&bundle, "Text"), b"not a library");
+        write(
+            &crate::plugin_files::tree::vst3_module(&bundle, "Text"),
+            b"not a library",
+        );
         if cfg!(target_os = "macos") {
             write(
                 &bundle.join("Contents").join("Info.plist"),
@@ -396,7 +399,7 @@ mod vst3 {
 }
 
 /// Whether `library` is mapped into this process.
-#[cfg(all(target_os = "linux", any(feature = "clap", feature = "vst3")))]
+#[cfg(target_os = "linux")]
 fn mapped(library: &std::path::Path) -> bool {
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
     let library = library.to_str().unwrap();

@@ -7,6 +7,11 @@
 //! the first and reads the second as the child's being abandoned, so neither is blamed on the plugin.
 #![deny(unsafe_code)]
 
+#[cfg_attr(
+    not(any(feature = "clap", feature = "vst3")),
+    path = "describe_none.rs"
+)]
+mod describe;
 mod os;
 
 use std::ffi::OsString;
@@ -35,7 +40,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), u8> {
-    let main_thread = main_thread().ok_or(SETUP_FAILED)?;
+    let main_thread = describe::main_thread().ok_or(SETUP_FAILED)?;
     os::suppress_error_ui();
     let parent = os::private_stdin().map_err(|_| SETUP_FAILED)?;
     let (dir, id) = parse(std::env::args_os().skip(1)).ok_or(SETUP_FAILED)?;
@@ -48,7 +53,7 @@ fn run() -> Result<(), u8> {
     // The last act before plugin code runs.
     sentinel.mark_loading().map_err(|_| SETUP_FAILED)?;
 
-    describe(main_thread, &attempt, &sentinel)
+    describe::describe(main_thread, &attempt, &sentinel)
 }
 
 /// The `--dir` and `--id` of the command line.
@@ -102,50 +107,6 @@ fn backstop(attempt: &Attempt, phases: PhaseWriter) -> io::Result<()> {
             std::process::abort()
         })
         .map(drop)
-}
-
-/// The proof that this is the process's main thread, which the formats' modules are opened on.
-#[cfg(any(feature = "clap", feature = "vst3"))]
-type MainThread = tutti_plugin_scan::MainThreadMarker;
-
-/// A build with no format opens no module, so there is no main thread to prove.
-#[cfg(not(any(feature = "clap", feature = "vst3")))]
-struct MainThread;
-
-#[cfg(any(feature = "clap", feature = "vst3"))]
-fn main_thread() -> Option<MainThread> {
-    MainThread::new()
-}
-
-#[cfg(not(any(feature = "clap", feature = "vst3")))]
-fn main_thread() -> Option<MainThread> {
-    Some(MainThread)
-}
-
-/// Describes the file, delivers the result and only then unloads the module.
-#[cfg(any(feature = "clap", feature = "vst3"))]
-fn describe(main_thread: MainThread, attempt: &Attempt, sentinel: &Sentinel) -> Result<(), u8> {
-    let loaded = tutti_plugin_scan::describe(&attempt.file, main_thread);
-    write_result(sentinel, loaded.result())?;
-    sentinel.mark_unloading().map_err(|_| NOT_DELIVERED)?;
-    loaded.unload(main_thread);
-    Ok(())
-}
-
-/// A build with no format's binding opens nothing: every file is one it cannot use.
-#[cfg(not(any(feature = "clap", feature = "vst3")))]
-fn describe(_: MainThread, _attempt: &Attempt, sentinel: &Sentinel) -> Result<(), u8> {
-    use tutti_plugin_db::FailureKind;
-    use tutti_plugin_scan::DescribeError;
-
-    write_result(
-        sentinel,
-        &Err(DescribeError {
-            kind: FailureKind::Incompatible,
-            message: Some("this probe was built with no plugin format".into()),
-        }),
-    )?;
-    sentinel.mark_unloading().map_err(|_| NOT_DELIVERED)
 }
 
 /// Writes the result; a child that cannot say what it found records that its result was lost and not that the

@@ -156,52 +156,28 @@
 #![forbid(unsafe_code)]
 
 mod clock;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod describe;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod file;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod find;
-#[cfg(feature = "sentinel")]
-mod frame;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod image;
 mod outcome;
+#[cfg(any(feature = "clap", feature = "vst3"))]
+mod plugin_files;
 mod policy;
 mod probe;
 mod role;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod roots;
 mod scan_job;
 #[cfg(feature = "sentinel")]
 mod sentinel;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod stamp;
 
 pub use clock::now;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-pub use describe::{Loaded, describe};
-#[cfg(any(feature = "clap", feature = "vst3"))]
-pub use file::{PluginFileError, plugin_file_at};
-#[cfg(any(feature = "clap", feature = "vst3"))]
-pub use find::find_plugin_files;
 pub use outcome::{NotRecorded, Outcome, Record};
+#[cfg(any(feature = "clap", feature = "vst3"))]
+pub use plugin_files::*;
 pub use policy::{Policy, Retries, SCANNER_VERSION};
 pub use probe::{
     Attempt, ChildResult, DescribeError, Exit, ExitStatus, Phase, ProbeResult, WireError,
 };
 pub use role::{Role, role};
-#[cfg(feature = "clap")]
-pub use roots::clap_roots;
-#[cfg(feature = "vst3")]
-pub use roots::vst3_roots;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-pub use roots::{Root, standard_roots};
 pub use scan_job::{GivenUp, Reason, ScanJob, cacheable, given_up, keep_loaded, scan_jobs};
 #[cfg(feature = "sentinel")]
 pub use sentinel::{
     Claim, OpenError, Pending, PhaseWriter, Recovered, Sentinel, SentinelDir, Undeleted,
     Unreadable, UnreadableKind, recover,
 };
-#[cfg(any(feature = "clap", feature = "vst3"))]
-pub use tutti_rt_main_thread::MainThreadMarker;

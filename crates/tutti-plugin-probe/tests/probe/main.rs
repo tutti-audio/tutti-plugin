@@ -21,18 +21,4 @@ mod no_format;
 mod threads;
 
 #[cfg(any(feature = "clap", feature = "vst3"))]
-mod cancel;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod confirmation;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod faults;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod limits;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod parallel;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod persistence;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod result_wins;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod usage;
+mod with_format;

@@ -3,7 +3,7 @@
 use tutti_plugin_db::Format;
 use tutti_plugin_scan::{PluginFileError, plugin_file_at};
 
-use crate::tree::{EXT, make_plugin, set_mtime, write};
+use crate::plugin_files::tree::{EXT, make_plugin, set_mtime, write};
 
 fn format() -> Format {
     if EXT == "clap" {
@@ -124,7 +124,7 @@ fn a_file_replaced_by_a_rename_has_another_creation_time() {
 #[cfg(feature = "vst3")]
 mod bundles {
     use super::*;
-    use crate::tree::make_vst3;
+    use crate::plugin_files::tree::make_vst3;
 
     const PLIST: &str = "Info.plist";
 
