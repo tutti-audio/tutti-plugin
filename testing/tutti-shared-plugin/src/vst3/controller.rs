@@ -2,14 +2,15 @@
 //! group paths, its MIDI controller mapping, and a state restored from the component's.
 
 use tutti_vst3_sys::Class;
+use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
     kCanAutomate, kIsHidden, kIsReadOnly,
 };
 use tutti_vst3_sys::Steinberg::Vst::{
-    IComponentHandler, IConnectionPoint, IConnectionPointTrait, IEditController,
-    IEditControllerHostEditing, IEditControllerHostEditingTrait, IEditControllerTrait, IMessage,
-    IMidiMapping, IMidiMappingTrait, IUnitInfo, IUnitInfoTrait, ParameterInfo, ProgramListInfo,
-    String128, TChar, UnitInfo, kNoParentUnitId, kRootUnitId,
+    IComponentHandler, IComponentHandlerTrait, IConnectionPoint, IConnectionPointTrait,
+    IEditController, IEditControllerHostEditing, IEditControllerHostEditingTrait,
+    IEditControllerTrait, IMessage, IMidiMapping, IMidiMappingTrait, IUnitInfo, IUnitInfoTrait,
+    ParameterInfo, ProgramListInfo, String128, TChar, UnitInfo, kNoParentUnitId, kRootUnitId,
 };
 use tutti_vst3_sys::Steinberg::{
     FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kResultFalse,
@@ -20,8 +21,9 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use super::state::{read_all, write_all};
 use super::{fill_wide, notices};
+use crate::core::Core;
+use crate::core::cue::{self, Edit};
 use crate::core::spec::{self, PARAMS, Param};
-use crate::core::{Core, cue};
 use crate::transcript::Kind;
 
 /// The edit controller object.
@@ -47,8 +49,18 @@ impl Controller {
         if matches!(told, cue::REMAP | cue::REMAP_AT_ACTIVATION) {
             self.remapped.store(true, Ordering::Release);
         }
+        // A window sets the controller's value and then performs the edit.
+        for &edit in cue::edits(told) {
+            if let Edit::Value(id, value) = edit {
+                self.core.set_normalized(id, value);
+            }
+        }
+        let handler = self.handler.load(Ordering::Acquire);
         // SAFETY: the handler is null or the live one the host set.
-        unsafe { notices::tell(self.handler.load(Ordering::Acquire), told) };
+        unsafe {
+            notices::tell(handler, told);
+            notices::edit(handler, told);
+        }
     }
 
     /// A state was restored: tells what its `Script` value names.
@@ -250,6 +262,14 @@ impl IEditControllerTrait for Controller {
             Some(p) if p.read_only => kResultFalse,
             Some(_) => {
                 self.core.set_normalized(id, value);
+                if self.core.cue() == cue::EDIT_ECHO && id != spec::SCRIPT {
+                    // SAFETY: null or the live handler the host set.
+                    let handler = unsafe { ComRef::from_raw(self.handler.load(Ordering::Acquire)) };
+                    if let Some(handler) = handler {
+                        // SAFETY: `handler` is live, and this is the main thread.
+                        unsafe { handler.performEdit(id, value) };
+                    }
+                }
                 kResultOk
             }
         }

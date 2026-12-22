@@ -1,6 +1,7 @@
 //! CLAP: the load of a plugin and what it declares before activation, through `tutti-clap`.
 
 mod activate;
+mod edits;
 mod events_in;
 mod events_out;
 mod expression;

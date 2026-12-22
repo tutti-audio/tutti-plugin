@@ -32,6 +32,9 @@ impl Host {
     /// ([`Controller::take_notices`](crate::Controller::take_notices)). A CLAP plugin's notice raised on the thread
     /// that loaded it runs no wake, so the app also takes after its own calls.
     ///
+    /// An edit a CLAP plugin's user makes arrives in a block's output and runs no wake, so the app also takes after
+    /// blocks.
+    ///
     /// It may run on the audio thread, so it must not allocate, lock or wait: unpark a thread, write an eventfd. A
     /// panic in it is caught by the binding.
     #[must_use]

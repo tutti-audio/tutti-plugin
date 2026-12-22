@@ -3,7 +3,7 @@ use std::fmt;
 use flush_denormals::with_no_denormals;
 use tutti_buffers::Float;
 use tutti_events::Timed;
-use tutti_plugin_types::{ErrorKind, Event, InstanceId, ParamChange};
+use tutti_plugin_types::{ErrorKind, Event, InstanceId, ParamChange, ParamId};
 use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_units::Losses;
 
@@ -27,6 +27,9 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
 
     /// The events the binding lost and the panics it caught, on the audio side.
     fn counts(&self) -> (Losses, u64);
+
+    /// Whether the plugin's user has a gesture open on the parameter `id`.
+    fn in_gesture(&self, id: ParamId) -> bool;
 }
 
 /// The audio-thread half of an activated plugin, for samples of type `F`.
@@ -243,6 +246,18 @@ impl<F: Float> Processor<F> {
         with_no_denormals(move || binding.reset())?;
         self.input.reset();
         Ok(())
+    }
+
+    /// Whether the plugin's user has a gesture open on the parameter `id` in the plugin's own window: `false` for an id
+    /// the plugin did not declare. It is a level for the app to act on, and the layer drops and arbitrates nothing: a
+    /// change pushed or a value set during a gesture is delivered. Wait-free.
+    ///
+    /// A CLAP gesture is known here as soon as the block that holds it has run. A VST 3 one is the controller's, so it
+    /// is as of the last [`Controller::take_notices`](crate::Controller::take_notices) (or
+    /// [`set`](crate::Controller::set)), and a gesture that was open when an earlier activation ended is not told again.
+    #[must_use]
+    pub fn in_gesture(&self, id: ParamId) -> bool {
+        self.binding.in_gesture(id)
     }
 
     /// The counts of this processor, readable on the thread that holds it.

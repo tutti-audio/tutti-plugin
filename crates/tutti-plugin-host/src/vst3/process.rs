@@ -5,7 +5,7 @@ use std::mem;
 
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
-use tutti_plugin_types::{ErrorKind, Setup};
+use tutti_plugin_types::{ErrorKind, ParamId, Setup};
 use tutti_units::Losses;
 use tutti_vst3::tutti_events::{Events, Timed};
 use tutti_vst3::{
@@ -139,6 +139,10 @@ impl<F: Float> ProcessorBinding<F> for Audio {
     fn counts(&self) -> (Losses, u64) {
         let counts = self.processor.counts();
         (counts.events_lost + counts.changes_lost, counts.panics)
+    }
+
+    fn in_gesture(&self, id: ParamId) -> bool {
+        self.params.in_gesture(id)
     }
 
     /// The binding's reset: processing stops and starts again, when the plugin is processing.

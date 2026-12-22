@@ -3,16 +3,23 @@
 //! of it from the processor), and the processor gives it to the plugin as a point at offset 0, with the pushed changes
 //! in the same queues.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use arrayvec::ArrayVec;
-use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamId, ParamInfo, Setup};
+use tutti_plugin_types::{
+    EditKind, Error, ErrorKind, Notice, ParamFlags, ParamId, ParamInfo, Setup,
+};
 use tutti_units::{Normalized, Tail};
 use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams};
 
 use crate::controller::{ControllerBinding, Reading};
+use crate::edits::Edits;
 use crate::error_map;
 use crate::input::{BlockInput, ParamSlot};
 use crate::notices::Levels;
 use crate::reader::Reader;
+use crate::vst3::edits;
 use crate::vst3::events_in::ParamQueues;
 use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::levels;
@@ -31,6 +38,8 @@ pub(crate) struct Main {
     /// The tail at activation or at the last take.
     tail: Tail,
     mapping: Mapping,
+    /// Whether a gesture is open on each parameter, in slot order, as of the last read of the edits.
+    gestures: Arc<[AtomicBool]>,
 }
 
 /// The audio thread's half of the values.
@@ -42,6 +51,7 @@ pub(crate) struct ParamIn {
     /// controller said at activation, then what each block gave the plugin and what the plugin wrote.
     last: Box<[Option<Normalized>]>,
     queues: ParamQueues,
+    gestures: Arc<[AtomicBool]>,
 }
 
 /// The parameters of an activation, read before the plugin is activated.
@@ -96,7 +106,9 @@ impl Table {
         };
         let items = usize::try_from(setup.capacity.points.get()).unwrap_or(usize::MAX);
         let (wanted, reader) = wanted::channel(self.0);
+        let gestures: Arc<[AtomicBool]> = ids.iter().map(|_| AtomicBool::new(false)).collect();
         let audio = ParamIn {
+            gestures: Arc::clone(&gestures),
             reader,
             params: ids.clone(),
             last,
@@ -107,6 +119,7 @@ impl Table {
             ids,
             tail,
             mapping,
+            gestures,
         };
         (main, wanted, audio)
     }
@@ -161,6 +174,13 @@ impl ParamIn {
         }
     }
 
+    /// Whether a gesture was open on the parameter `id` when the edits were last read.
+    pub(crate) fn in_gesture(&self, id: ParamId) -> bool {
+        self.params
+            .binary_search(&id)
+            .is_ok_and(|slot| self.gestures[slot].load(Ordering::Acquire))
+    }
+
     /// Whether the plugin declared a parameter `id`.
     pub(crate) fn declares(&self, id: ParamId) -> bool {
         self.params.binary_search(&id).is_ok()
@@ -200,6 +220,7 @@ impl ControllerBinding for Main {
             ids,
             tail,
             mapping,
+            gestures,
         } = *self;
         match plugin.deactivate() {
             Ok(deactivated) => Ok(Deactivated {
@@ -216,6 +237,7 @@ impl ControllerBinding for Main {
                         ids,
                         tail,
                         mapping,
+                        gestures,
                     }),
                     error_map::vst3("deactivate: the plugin was not deactivated", error),
                 ))
@@ -229,6 +251,7 @@ impl ControllerBinding for Main {
             ids,
             tail,
             mapping,
+            gestures,
         } = *self;
         match plugin.close() {
             Ok(closed) => Ok(Closed::vst3(closed)),
@@ -240,6 +263,7 @@ impl ControllerBinding for Main {
                         ids,
                         tail,
                         mapping,
+                        gestures,
                     }),
                     error_map::vst3("close: the plugin was not closed", error),
                 ))
@@ -259,6 +283,27 @@ impl ControllerBinding for Main {
         levels.tail = tail != self.tail;
         self.tail = tail;
         levels
+    }
+
+    /// The commands are read before the values, so a gesture's `beginEdit` is read before what it performed.
+    fn take_edits(&mut self) -> Edits {
+        let commands = self.plugin.host_events().collect();
+        let values = self.plugin.take_edits().collect();
+        let edits = edits::merge(commands, values);
+        for notice in &edits.notices {
+            let &Notice::Edit { id, kind } = notice else {
+                continue;
+            };
+            if let (Ok(slot), EditKind::Begin | EditKind::End) = (self.ids.binary_search(&id), kind)
+            {
+                self.gestures[slot].store(kind == EditKind::Begin, Ordering::Release);
+            }
+        }
+        edits
+    }
+
+    fn carries_edits(&self) -> bool {
+        true
     }
 
     fn value_follows_set(&self) -> bool {

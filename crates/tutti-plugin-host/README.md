@@ -22,13 +22,18 @@ does not compile). `serde` forwards to the value crates.
 - `Processor::push_event` and `push_param`: the events and parameter changes of the next block, each at its offset.
   A VST 3 control change, channel pressure or pitch bend is given to the plugin as a change of the parameter its
   `IMidiMapping` named at activation, and is refused when it named none.
+- `Processor::in_gesture`: whether the plugin's user has a gesture open on a parameter in the plugin's own window. The
+  layer arbitrates nothing: what is pushed during a gesture is delivered.
 - `Controller::set` and `value`: parameter values, normalized. A value set is carried as the latest per parameter,
   given to the plugin at offset 0 of the processor's next block, and listed by `unapplied` until the plugin has taken
   it. A VST 3 controller is told at the call. `to_plain`, `to_normalized`, `value_to_text` and `text_to_value` are the
   range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's.
-- `Output`: the events and parameter values the plugin wrote in the last block.
+- `Output`: the events and parameter values the plugin wrote in the last block, a CLAP plugin's gestured values not
+  among them.
 - `Controller::take_notices`: what the plugin told the host (a restart, changed parameters or ports' names, its tail, a
-  changed state, a request to be processed), each once. `counts` is what went wrong on the main side.
+  changed state, a request to be processed or for its editor), each once, and then the edits its user made, in order:
+  a gesture's begin and end, the values, and VST 3's edit groups. A VST 3 edit's value is also given to the processor.
+  `counts` is what went wrong on the main side.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on

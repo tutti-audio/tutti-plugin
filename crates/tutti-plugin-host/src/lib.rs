@@ -25,7 +25,9 @@
 //!   start of a block ([`Controller::unapplied`]). [`Controller::to_plain`], [`Controller::to_normalized`],
 //!   [`Controller::value_to_text`] and [`Controller::text_to_value`] convert, and [`Controller::params`] lists.
 //! - [`Controller::take_notices`]: what the plugin told the host, as [`Notice`](tutti_plugin_types::Notice)s, such as a
-//!   restart, changed parameters, a changed state. [`Controller::counts`] counts what went wrong on the main side.
+//!   restart, changed parameters, a changed state, and the edits its user makes in the plugin's own window.
+//!   [`Controller::counts`] counts what went wrong on the main side.
+//! - [`Processor::in_gesture`]: whether the plugin's user has a gesture open on a parameter.
 //! - [`Deactivated`] and [`Closed`]: what the end of a plugin answered (a refusal, CLAP's last log messages).
 //! - [`Failed`]: a call that consumed a value and did not happen: the value, and the [`Error`] saying why.
 //!
@@ -34,7 +36,7 @@
 //!
 //! ```
 //! use tutti_plugin_host::{Controller, Host};
-//! use tutti_plugin_types::{Notice, RestartReasons};
+//! use tutti_plugin_types::{EditKind, Notice, RestartReasons};
 //!
 //! let host = Host::new("my host", "1.0").with_wake(|| { /* unpark the thread that takes notices */ });
 //! assert_eq!(host.name(), "my host");
@@ -48,6 +50,16 @@
 //!             Notice::Restart(why) => restart = !why.contains(RestartReasons::RELOAD),
 //!             Notice::ParamsChanged { .. } => { /* list the parameters, read the values */ }
 //!             Notice::StateDirty => { /* mark the project modified */ }
+//!             Notice::EditorRequested => { /* open the plugin's editor */ }
+//!             // What the user did in the plugin's own window.
+//!             Notice::EditGroupBegin | Notice::EditGroupEnd => { /* one undo step around them */ }
+//!             Notice::Edit { id, kind } => match kind {
+//!                 EditKind::Begin => { /* begin an automation touch of `id` */ }
+//!                 EditKind::Value(value) => {
+//!                     let _ = (id, value); // record it
+//!                 }
+//!                 EditKind::End => { /* end the touch */ }
+//!             },
 //!             _ => {}
 //!         }
 //!     }
@@ -69,6 +81,7 @@ mod clap;
 mod closed;
 mod controller;
 mod convert;
+mod edits;
 mod error_map;
 mod failed;
 mod host;

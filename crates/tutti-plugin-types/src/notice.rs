@@ -1,5 +1,6 @@
 use bitflags::bitflags;
-use tutti_units::Tail;
+use tutti_param::ParamId;
+use tutti_units::{Normalized, Tail};
 
 bitflags! {
     /// Why a plugin asks to be restarted.
@@ -20,9 +21,27 @@ bitflags! {
     }
 }
 
+/// What a plugin's user did to one parameter in the plugin's own window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum EditKind {
+    /// A gesture started (a knob was grabbed): begin an automation touch.
+    Begin,
+    /// The parameter was set to this value: record it. It may stand with no [`Begin`](Self::Begin), from a plugin that
+    /// edits without a gesture.
+    Value(Normalized),
+    /// The gesture ended: end the automation touch.
+    End,
+}
+
+// A `Normalized` is never NaN, so equality is reflexive.
+impl Eq for EditKind {}
+
 /// Something a plugin told its host, for the app to act on.
 ///
-/// A notice is a level, not a count: a plugin that says a thing twice before the app takes its notices says it once.
+/// The edit notices ([`Edit`](Self::Edit), [`EditGroupBegin`](Self::EditGroupBegin),
+/// [`EditGroupEnd`](Self::EditGroupEnd)) are a sequence, in their order. Every other notice is a level, not a count: a
+/// plugin that says such a thing twice before the app takes its notices says it once.
 ///
 /// ```
 /// use tutti_plugin_types::{Notice, RestartReasons};
@@ -57,4 +76,17 @@ pub enum Notice {
     StateDirty,
     /// A sleeping plugin wants to be processed: a host that stops calling one starts again.
     ProcessRequested,
+    /// The plugin asks for its editor to be opened.
+    EditorRequested,
+    /// The plugin's user edited a parameter in the plugin's own window.
+    Edit {
+        /// The parameter.
+        id: ParamId,
+        /// What happened to it.
+        kind: EditKind,
+    },
+    /// The edits up to the matching [`EditGroupEnd`](Self::EditGroupEnd) are one change: make one undo step of them.
+    EditGroupBegin,
+    /// The end of a group of edits.
+    EditGroupEnd,
 }

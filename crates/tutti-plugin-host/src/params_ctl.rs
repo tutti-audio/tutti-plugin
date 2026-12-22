@@ -36,16 +36,19 @@ impl Controller {
     /// activation; [`ErrorKind::Refused`] for a read-only parameter (in VST 3 a hidden one is); [`ErrorKind::Malformed`] for a CLAP parameter whose
     /// declared range is none; for VST 3, the controller's refusal. The reason says `set: ` and the id.
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
-        let wanted = &mut self.parts.wanted;
-        let (slot, listed) = wanted.find("set", id)?;
+        let (slot, listed) = self.parts.wanted.find("set", id)?;
         if listed.flags.contains(ParamFlags::READ_ONLY) {
             return Err(Error::new(
                 ErrorKind::Refused,
                 format!("set: parameter {} is read-only", id.get()),
             ));
         }
+        // An edit the user made before this call is stored before this value, which is the newer.
+        if self.binding.carries_edits() {
+            self.collect_edits();
+        }
         self.binding.send(slot, listed, value)?;
-        wanted.store(slot, value);
+        self.parts.wanted.store(slot, value);
         Ok(())
     }
 

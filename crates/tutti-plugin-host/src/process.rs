@@ -96,9 +96,11 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
 ///
 /// [`events`](Self::events) are the notes and MIDI channel voice messages the plugin wrote (VST 3's key pressure and
 /// legacy controller events are MIDI messages here), and [`params`](Self::params) the parameter values, each list in
-/// offset order. What a plugin writes that neither holds is counted in [`lost`](Self::lost): a note expression, a system
-/// exclusive or system message, a parameter's edit gesture or a value for one note, a value of a parameter the plugin did
-/// not declare or outside its range, and a CLAP note-off that names no one key.
+/// offset order. A CLAP plugin's edits (a gesture, and the values it writes inside one) are not here but in
+/// [`Controller::take_notices`](crate::Controller::take_notices). What a plugin writes that neither list holds and that
+/// is no edit is counted in [`lost`](Self::lost): a note expression, a system exclusive or system message, a value for
+/// one note, a value or gesture of a parameter the plugin did not declare, a value outside its range, a gesture event
+/// out of turn, and a CLAP note-off that names no one key.
 ///
 /// ```
 /// use tutti_plugin_host::Output;
@@ -151,8 +153,8 @@ impl Output {
         &self.events
     }
 
-    /// The parameter values of the last block, in offset order, every point the plugin wrote: the parameter has
-    /// `value` at `offset`.
+    /// The parameter values of the last block, in offset order, every point the plugin wrote outside a gesture: the
+    /// parameter has `value` at `offset`.
     #[must_use]
     pub fn params(&self) -> &[Timed<ParamChange>] {
         &self.params

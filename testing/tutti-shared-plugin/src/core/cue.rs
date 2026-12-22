@@ -30,6 +30,30 @@
 //! | [`AT_ACTIVATION`] | from `activate`: latency, tail, restart, values, dirty; from `apply_configuration`: ports | from `setActive(true)`, the controller: latency, restart, values, dirty |
 //! | [`REMAP`] | | the MIDI mapping becomes `spec::remapped`, then `kMidiCCAssignmentChanged` |
 //! | [`REMAP_AT_ACTIVATION`] | | from `setActive(true)`: as [`REMAP`] |
+//!
+//! The rest are edits, as the plugin's own window would make them ([`edits`]): VST 3 from the main thread, through the
+//! component handler, the controller's value set first; CLAP as events in the output of the block that brought the cue
+//! ([`EDIT_GROUP`], [`EDIT_GROUP_VALUES`] and [`OPEN_EDITOR`] have no CLAP call).
+//!
+//! | cue | what is edited |
+//! |---|---|
+//! | [`EDIT_GESTURE`] | a gesture on `Gain` with two values |
+//! | [`EDIT_OPEN`] | a gesture on `Gain` begins, with a value |
+//! | [`EDIT_END`] | the gesture on `Gain` ends |
+//! | [`EDIT_AGAIN`] | the gesture on `Gain` ends, and another begins, with a value |
+//! | [`EDIT_LONE`] | a value of `Gain` with no gesture |
+//! | [`EDIT_TWICE`] | two gestures on `Gain` |
+//! | [`EDIT_INTERLEAVED`] | gestures on `Tone` and `Gain`, one inside the other |
+//! | [`EDIT_MIXED`] | a value with no gesture, a gesture, and another value with none, all of `Gain` |
+//! | [`EDIT_HIDDEN`] | values with no gesture of `Hidden` and `Meter` |
+//! | [`EDIT_UNDECLARED`] | a gesture on a parameter the plugin does not declare |
+//! | [`EDIT_GROUP`] | two gestures in one group |
+//! | [`EDIT_GROUP_VALUES`] | two values with no gesture in one group |
+//! | [`OPEN_EDITOR`] | `requestOpenEditor`, twice |
+//! | [`EDIT_ECHO`] | nothing now; from then on VST 3's `setParamNormalized` performs the value it is given |
+//! | [`EDIT_AT_ACTIVATION`] | from `setActive(true)`: as [`EDIT_GESTURE`] (VST 3) |
+
+use super::spec::{GAIN, HIDDEN, METER, TONE};
 
 pub(crate) const RESTART: u8 = 1;
 pub(crate) const LATENCY: u8 = 2;
@@ -54,10 +78,96 @@ pub(crate) const FLOOD: u8 = 20;
 pub(crate) const AT_ACTIVATION: u8 = 21;
 pub(crate) const REMAP: u8 = 22;
 pub(crate) const REMAP_AT_ACTIVATION: u8 = 23;
+pub(crate) const EDIT_GESTURE: u8 = 24;
+pub(crate) const EDIT_OPEN: u8 = 25;
+pub(crate) const EDIT_END: u8 = 26;
+pub(crate) const EDIT_AGAIN: u8 = 27;
+pub(crate) const EDIT_LONE: u8 = 28;
+pub(crate) const EDIT_TWICE: u8 = 29;
+pub(crate) const EDIT_INTERLEAVED: u8 = 30;
+pub(crate) const EDIT_MIXED: u8 = 31;
+pub(crate) const EDIT_HIDDEN: u8 = 32;
+pub(crate) const EDIT_UNDECLARED: u8 = 33;
+pub(crate) const EDIT_GROUP: u8 = 34;
+pub(crate) const EDIT_GROUP_VALUES: u8 = 35;
+pub(crate) const OPEN_EDITOR: u8 = 36;
+pub(crate) const EDIT_ECHO: u8 = 37;
+pub(crate) const EDIT_AT_ACTIVATION: u8 = 38;
+
+/// One thing a plugin's own window does. A value is normalized.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Edit {
+    Begin(u32),
+    Value(u32, f64),
+    End(u32),
+    StartGroup,
+    FinishGroup,
+    OpenEditor,
+}
+
+/// What the cue `told` edits, in order.
+pub(crate) fn edits(told: u8) -> &'static [Edit] {
+    use Edit::{Begin, End, FinishGroup, OpenEditor, StartGroup, Value};
+    match told {
+        EDIT_GESTURE | EDIT_AT_ACTIVATION => {
+            &[Begin(GAIN), Value(GAIN, 0.25), Value(GAIN, 0.5), End(GAIN)]
+        }
+        EDIT_OPEN => &[Begin(GAIN), Value(GAIN, 0.75)],
+        EDIT_END => &[End(GAIN)],
+        EDIT_AGAIN => &[End(GAIN), Begin(GAIN), Value(GAIN, 0.125)],
+        EDIT_LONE => &[Value(GAIN, 0.125)],
+        EDIT_TWICE => &[
+            Begin(GAIN),
+            Value(GAIN, 0.25),
+            End(GAIN),
+            Begin(GAIN),
+            Value(GAIN, 0.5),
+            End(GAIN),
+        ],
+        EDIT_INTERLEAVED => &[
+            Begin(TONE),
+            Begin(GAIN),
+            Value(TONE, 0.25),
+            Value(GAIN, 0.75),
+            End(GAIN),
+            End(TONE),
+        ],
+        EDIT_MIXED => &[
+            Value(GAIN, 0.125),
+            Begin(GAIN),
+            Value(GAIN, 0.25),
+            End(GAIN),
+            Value(GAIN, 0.5),
+        ],
+        EDIT_HIDDEN => &[Value(HIDDEN, 1.0), Value(METER, 0.5)],
+        EDIT_UNDECLARED => &[Begin(99), Value(99, 0.5), End(99)],
+        EDIT_GROUP => &[
+            StartGroup,
+            Begin(GAIN),
+            Value(GAIN, 0.25),
+            End(GAIN),
+            Begin(TONE),
+            Value(TONE, 0.75),
+            End(TONE),
+            FinishGroup,
+        ],
+        EDIT_GROUP_VALUES => &[
+            StartGroup,
+            Value(GAIN, 0.25),
+            Value(TONE, 0.75),
+            FinishGroup,
+        ],
+        OPEN_EDITOR => &[OpenEditor, OpenEditor],
+        _ => &[],
+    }
+}
 
 /// Whether `told` is told when the plugin is activated, not when its state is restored.
 pub(crate) fn at_activation(told: u8) -> bool {
-    matches!(told, AT_ACTIVATION | REMAP_AT_ACTIVATION)
+    matches!(
+        told,
+        AT_ACTIVATION | REMAP_AT_ACTIVATION | EDIT_AT_ACTIVATION
+    )
 }
 
 /// More commands than either binding's queue holds.

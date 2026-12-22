@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 mod cases;
+mod edits;
 mod events;
 mod expression;
 mod format;

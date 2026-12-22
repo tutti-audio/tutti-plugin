@@ -20,6 +20,7 @@ pub(crate) struct Levels {
     pub(crate) tail: bool,
     pub(crate) state_dirty: bool,
     pub(crate) process: bool,
+    pub(crate) editor: bool,
     /// CLAP `request_callback`: a main-thread call is owed. It is no notice.
     pub(crate) callback: bool,
 }
@@ -34,6 +35,7 @@ impl Levels {
         self.tail |= other.tail;
         self.state_dirty |= other.state_dirty;
         self.process |= other.process;
+        self.editor |= other.editor;
         self.callback |= other.callback;
     }
 
@@ -44,6 +46,7 @@ impl Levels {
             reasons: self.reasons & RestartReasons::RELOAD,
             state_dirty: self.state_dirty,
             process: self.process,
+            editor: self.editor,
             callback: self.callback,
             ..Levels::default()
         }
@@ -72,6 +75,7 @@ impl Levels {
             self.tail.then(|| Notice::TailChanged(tail())),
             self.state_dirty.then_some(Notice::StateDirty),
             self.process.then_some(Notice::ProcessRequested),
+            self.editor.then_some(Notice::EditorRequested),
         ]
         .into_iter()
         .flatten()
@@ -120,9 +124,31 @@ impl Controller {
     /// CLAP plugin's notice raised on the main thread runs no wake, and a VST 3 plugin raises nothing when its tail
     /// changes, so taking only on a wake misses both. The take never waits.
     ///
-    /// Each notice is there once however often it was raised, in this order: [`Notice::Restart`],
+    /// First the levels, each there once however often it was raised, in this order: [`Notice::Restart`],
     /// [`Notice::ParamsChanged`], [`Notice::PortsRenamed`], [`Notice::TailChanged`], [`Notice::StateDirty`],
-    /// [`Notice::ProcessRequested`]. Nothing is in an empty list.
+    /// [`Notice::ProcessRequested`], [`Notice::EditorRequested`]. Then what the plugin's user did in the plugin's own
+    /// window: [`Notice::Edit`], [`Notice::EditGroupBegin`] and [`Notice::EditGroupEnd`]. Nothing is in an empty list.
+    ///
+    /// The app begins an automation touch at [`EditKind::Begin`](tutti_plugin_types::EditKind::Begin), records each
+    /// [`Value`](tutti_plugin_types::EditKind::Value) and ends the touch at
+    /// [`End`](tutti_plugin_types::EditKind::End); it makes one undo step of what stands between a group's ends. A
+    /// `Value` may stand with no `Begin`. The layer drops and arbitrates nothing: a value set or pushed during a gesture
+    /// is delivered ([`Processor::in_gesture`](crate::Processor::in_gesture) says one is open).
+    ///
+    /// - CLAP: an edit is a gesture event a block's output holds, and a value the plugin writes between a parameter's
+    ///   two; it is not in [`Output::params`](crate::Output::params), where a value outside a gesture stays. An edit
+    ///   arrives in a block's output and runs no wake, so the app also takes after blocks. The edits
+    ///   of one parameter between two takes are one record: several gestures are one `Begin`, the latest `Value` and
+    ///   `End`, and one that ended while another is open, when the app has the `Begin` of the first, is `End`,
+    ///   `Begin`. The parameters are in id order, not in the order they were edited. An edit of a parameter the plugin
+    ///   did not declare at activation is counted in [`Output::lost`](crate::Output::lost). A gesture still open at a
+    ///   [`reset`](crate::Processor::reset) stays open, as CLAP's reset clears the processing state and says nothing of
+    ///   gestures; one still open at [`deactivate`](Self::deactivate) ends with the activation and no `End` is raised.
+    /// - VST 3: an edit is `beginEdit`, `performEdit` or `endEdit`, in the order the plugin called them, the latest value
+    ///   of a gesture standing before its `End`; a value with no place among them stands at the end, inside a group that
+    ///   ends the list. Each edited value of a parameter declared at activation, a hidden or read-only one among them,
+    ///   is also given to the plugin's processor as [`set`](Self::set) values are, and is
+    ///   [`unapplied`](Self::unapplied) until it has been. An edit of another id is returned and goes no further.
     ///
     /// What the layer does of its own in this call:
     ///
@@ -136,11 +162,14 @@ impl Controller {
     /// - A VST 3 tail: it has no notice, so it is read at each take and compared with the last.
     ///
     /// An activation reads the ports, parameters, latency and tail, so what was raised of them before it is not in the
-    /// first take, and neither is what was raised of the latency and tail while it ran. A reload, a changed state and
-    /// a request to be processed are. A notice not yet taken when the plugin is deactivated may not be delivered.
+    /// first take, and neither is what was raised of the latency and tail while it ran. A reload, a changed state,
+    /// a request to be processed or for the editor, and every edit are. A notice not yet taken when the plugin is
+    /// deactivated may not be delivered.
     ///
-    /// The take reads every notice the binding holds, and drops the ones the layer does not return yet: a CLAP
-    /// parameter flush request, and VST 3's note expression, key switch, routing and unit changes. The binding's queued commands and edits are not taken: read them through `as_clap` and `as_vst3`.
+    /// The take reads every notice the binding holds, and drops the ones the layer does not return: a CLAP parameter
+    /// flush request, and VST 3's note expression, key switch, routing and unit changes. It reads the VST 3 binding's
+    /// commands and edits too, so an app that takes notices does not read them through `as_vst3`; CLAP's commands are
+    /// not taken and stay readable through `as_clap`.
     pub fn take_notices(&mut self) -> Vec<Notice> {
         let mut levels = std::mem::take(&mut self.parts.kept);
         levels.merge(self.binding.take_levels());
@@ -151,10 +180,27 @@ impl Controller {
             // Asked again from inside the call: owed to the next take, so this one ends.
             self.parts.kept.callback = std::mem::take(&mut levels.callback);
         }
+        // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
+        self.collect_edits();
+        levels.editor |= std::mem::take(&mut self.parts.kept.editor);
         if levels.values && self.binding.value_follows_set() {
             self.follow_controller();
         }
-        levels.notices(|| self.binding.tail())
+        let mut notices = levels.notices(|| self.binding.tail());
+        notices.append(&mut self.parts.edits);
+        notices
+    }
+
+    /// Reads the edits, keeps their notices for the take and gives the processor the values it has not heard of.
+    pub(crate) fn collect_edits(&mut self) {
+        let edits = self.binding.take_edits();
+        for (id, value) in edits.values {
+            if let Some(slot) = self.parts.wanted.slot(id) {
+                self.parts.wanted.store(slot, value);
+            }
+        }
+        self.parts.edits.extend(edits.notices);
+        self.parts.kept.editor |= edits.editor;
     }
 
     /// Replaces each value still waiting for a block with the one the plugin's controller reports.

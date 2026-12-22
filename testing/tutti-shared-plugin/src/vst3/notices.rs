@@ -10,7 +10,51 @@ use tutti_vst3_sys::Steinberg::Vst::{
     IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
 };
 
-use crate::core::cue;
+use crate::core::cue::{self, Edit};
+
+/// Makes the handler's calls of the edits `told` names.
+///
+/// # Safety
+///
+/// `handler` is null or the host's live component handler, on the main thread.
+pub(super) unsafe fn edit(handler: *mut IComponentHandler, told: u8) {
+    // SAFETY: null or live per the caller.
+    let Some(handler) = (unsafe { ComRef::from_raw(handler) }) else {
+        return;
+    };
+    let second = handler.cast::<IComponentHandler2>();
+    for &edit in cue::edits(told) {
+        // SAFETY: `handler` and `second` are live, and the name is a NUL-terminated string.
+        unsafe {
+            match edit {
+                Edit::Begin(id) => {
+                    handler.beginEdit(id);
+                }
+                Edit::Value(id, value) => {
+                    handler.performEdit(id, value);
+                }
+                Edit::End(id) => {
+                    handler.endEdit(id);
+                }
+                Edit::StartGroup => {
+                    if let Some(second) = &second {
+                        second.startGroupEdit();
+                    }
+                }
+                Edit::FinishGroup => {
+                    if let Some(second) = &second {
+                        second.finishGroupEdit();
+                    }
+                }
+                Edit::OpenEditor => {
+                    if let Some(second) = &second {
+                        second.requestOpenEditor(c"editor".as_ptr());
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// Makes the calls `told` names.
 ///

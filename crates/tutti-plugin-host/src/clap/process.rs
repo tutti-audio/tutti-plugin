@@ -10,7 +10,7 @@ use tutti_clap::{
     AudioBuffer, AudioBufferMut, AudioInput, Event, EventCapacity, OutEvents, Process as Block,
     Processor,
 };
-use tutti_plugin_types::{ErrorKind, Setup};
+use tutti_plugin_types::{ErrorKind, ParamId, Setup};
 use tutti_units::Losses;
 
 use crate::clap::events_out;
@@ -96,6 +96,9 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .processor
             .enter()
             .map_err(|e| failed(e, "process: the audio-thread role was not taken"))?;
+        // A call the binding refuses before the plugin runs leaves the list as it was, and it is read after a failed
+        // block too.
+        self.out.clear();
         let mut call = Block::<F>::new(frames)
             .audio_inputs(&ins)
             .audio_outputs(&mut outs)
@@ -125,9 +128,12 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         drop(audio);
         // The list is kept whether or not the block ran.
         self.list = emptied(list);
-        result?;
+        if let Err(error) = result {
+            events_out::take_edits(&self.out, &mut self.params, output);
+            return Err(error);
+        }
         self.params.delivered(delivered);
-        events_out::take(&self.out, &self.params, input.note_table(), output);
+        events_out::take(&self.out, &mut self.params, input.note_table(), output);
         Ok(())
     }
 
@@ -135,6 +141,12 @@ impl<F: Float> ProcessorBinding<F> for Audio {
     fn counts(&self) -> (Losses, u64) {
         let counts = self.processor.counts();
         (counts.events_lost, counts.panics)
+    }
+
+    fn in_gesture(&self, id: ParamId) -> bool {
+        self.params
+            .slot(id)
+            .is_some_and(|slot| self.params.edits.open(slot))
     }
 
     /// CLAP's `reset`.

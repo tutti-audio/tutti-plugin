@@ -8,9 +8,17 @@ use crate::clap::param_io::ParamIn;
 use crate::note_table::NoteTable;
 use crate::process::Output;
 
-/// Gives `output` what the plugin wrote, and takes the notes it ended out of `table`.
-pub(crate) fn take(out: &OutEvents, params: &ParamIn, table: &mut NoteTable, output: &mut Output) {
+/// Gives `output` what the plugin wrote, records its edits, and takes the notes it ended out of `table`.
+pub(crate) fn take(
+    out: &OutEvents,
+    params: &mut ParamIn,
+    table: &mut NoteTable,
+    output: &mut Output,
+) {
     for timed in out {
+        if edit(timed.value.body, params, output) {
+            continue;
+        }
         match timed.value.body {
             EventBody::NoteOn(on) => {
                 let Ok(port) = u16::try_from(on.address.port_index.get()) else {
@@ -57,6 +65,48 @@ pub(crate) fn take(out: &OutEvents, params: &ParamIn, table: &mut NoteTable, out
             _ => output.lose(),
         }
     }
+}
+
+/// Records the edits of a block the plugin failed, whose other output is meaningless: an end of a gesture is not lost
+/// with the block.
+pub(crate) fn take_edits(out: &OutEvents, params: &mut ParamIn, output: &mut Output) {
+    for timed in out {
+        edit(timed.value.body, params, output);
+    }
+}
+
+/// Whether `body` is an edit, which is then recorded: a gesture's start or end, or a value inside one. A gesture event
+/// of a parameter the plugin did not declare, a start with a gesture open and an end with none are counted as lost.
+fn edit(body: EventBody<'_>, params: &mut ParamIn, output: &mut Output) -> bool {
+    let (id, begins) = match body {
+        EventBody::ParamGestureBegin(id) => (id, true),
+        EventBody::ParamGestureEnd(id) => (id, false),
+        EventBody::ParamValue(value) => {
+            let Some(slot) = params.slot(value.param_id) else {
+                return false;
+            };
+            // A value for one note, or outside the range, is no edit of the parameter.
+            match params.change(&value) {
+                Some(change) if params.edits.open(slot) => {
+                    params.edits.value(slot, change.value);
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+        _ => return false,
+    };
+    let recorded = params.slot(id).is_some_and(|slot| {
+        if begins {
+            params.edits.begin(slot)
+        } else {
+            params.edits.end(slot)
+        }
+    });
+    if !recorded {
+        output.lose();
+    }
+    true
 }
 
 /// A note-off that names its port, channel and key; CLAP's `-1` in one of them names no single note.

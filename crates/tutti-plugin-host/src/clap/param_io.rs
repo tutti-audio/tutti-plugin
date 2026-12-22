@@ -9,10 +9,12 @@ use tutti_plugin_types::{
 };
 use tutti_units::{Normalized, Samples, Tail};
 
+use crate::clap::edits::{self, Recorder, Taker};
 use crate::clap::events_in;
 use crate::clap::notices::levels;
 use crate::clap::params::{flags, listed, steps};
 use crate::controller::{ControllerBinding, Reading};
+use crate::edits::Edits;
 use crate::error_map;
 use crate::input::{BlockInput, ParamSlot, PushErrorKind};
 use crate::notices::Levels;
@@ -38,12 +40,15 @@ pub(crate) struct Main {
     pub(crate) plugin: Plugin<Active>,
     /// In slot order.
     params: Box<[Declared]>,
+    edits: Taker,
 }
 
 /// The audio thread's half of the values.
 pub(crate) struct ParamIn {
     reader: Reader,
     params: Box<[Declared]>,
+    /// The gestures in the plugin's output.
+    pub(crate) edits: Recorder,
 }
 
 /// The parameters of an activation, read before the plugin is activated.
@@ -102,14 +107,17 @@ impl Table {
             })
             .collect();
         let (wanted, reader) = wanted::channel(listed);
+        let (taker, recorder) = edits::channel(self.0.len());
         let audio = ParamIn {
             reader,
             params: self.0.clone(),
+            edits: recorder,
         };
         (
             Main {
                 plugin,
                 params: self.0,
+                edits: taker,
             },
             wanted,
             audio,
@@ -160,14 +168,16 @@ impl ParamIn {
         if value.address.note_id.is_some() || value.address.key.is_some() {
             return None;
         }
-        let slot = self
-            .params
-            .binary_search_by_key(&value.param_id, |p| p.id)
-            .ok()?;
+        let slot = self.slot(value.param_id)?;
         Some(ParamChange {
             id: value.param_id,
             value: self.params[slot].range?.normalize(value.value).ok()?,
         })
+    }
+
+    /// The slot of the parameter `id`, when the plugin declared it.
+    pub(crate) fn slot(&self, id: ParamId) -> Option<usize> {
+        self.params.binary_search_by_key(&id, |p| p.id).ok()
     }
 
     pub(crate) fn delivered(&mut self, count: usize) {
@@ -217,7 +227,11 @@ impl Main {
 impl ControllerBinding for Main {
     /// The layer's own typestate keeps the plugin from being busy.
     fn deactivate(self: Box<Self>) -> Result<Deactivated, Failed<Box<dyn ControllerBinding>>> {
-        let Main { plugin, params } = *self;
+        let Main {
+            plugin,
+            params,
+            edits,
+        } = *self;
         match plugin.deactivate() {
             Ok(plugin) => Ok(Deactivated {
                 plugin: crate::Plugin::Clap(plugin),
@@ -226,7 +240,11 @@ impl ControllerBinding for Main {
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(
-                    Box::new(Main { plugin, params }),
+                    Box::new(Main {
+                        plugin,
+                        params,
+                        edits,
+                    }),
                     error_map::clap("deactivate: the plugin was not deactivated", error),
                 ))
             }
@@ -234,13 +252,21 @@ impl ControllerBinding for Main {
     }
 
     fn close(self: Box<Self>) -> Result<Closed, Failed<Box<dyn ControllerBinding>>> {
-        let Main { plugin, params } = *self;
+        let Main {
+            plugin,
+            params,
+            edits,
+        } = *self;
         match plugin.close() {
             Ok(closed) => Ok(Closed::clap(closed)),
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(
-                    Box::new(Main { plugin, params }),
+                    Box::new(Main {
+                        plugin,
+                        params,
+                        edits,
+                    }),
                     error_map::clap("close: the plugin was not closed", error),
                 ))
             }
@@ -253,6 +279,11 @@ impl ControllerBinding for Main {
 
     fn take_levels(&mut self) -> Levels {
         levels(self.plugin.take_notices())
+    }
+
+    fn take_edits(&mut self) -> Edits {
+        let params = &self.params;
+        self.edits.take(|slot| params[slot].id)
     }
 
     fn on_main_thread(&mut self) {

@@ -8,9 +8,9 @@ use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_NOTE_END,
     CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON,
-    CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_VALUE, CLAP_NOTE_EXPRESSION_BRIGHTNESS,
-    clap_event_header, clap_event_midi, clap_event_midi_sysex, clap_event_note,
-    clap_event_note_expression, clap_event_param_gesture, clap_event_param_value,
+    CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_VALUE,
+    CLAP_NOTE_EXPRESSION_BRIGHTNESS, clap_event_header, clap_event_midi, clap_event_midi_sysex,
+    clap_event_note, clap_event_note_expression, clap_event_param_gesture, clap_event_param_value,
     clap_input_events, clap_output_events,
 };
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
@@ -32,7 +32,7 @@ use clap_sys::process::{
 };
 
 use super::{is_id, notices, params, ports, state};
-use crate::core::cue;
+use crate::core::cue::{self, Edit};
 use crate::core::script::Mode;
 use crate::core::spec::{GAIN, LAST_MESSAGE, PARAMS, TONE};
 use crate::core::{Core, NoteIn};
@@ -292,12 +292,17 @@ unsafe extern "C" fn process(
     core.begin_block();
     // SAFETY: the event list is the host's, valid for this call.
     unsafe { apply_events(core, process.in_events) };
+    let arrived = core.arrived();
     if let Some(
         told @ (cue::RESTART | cue::TAIL | cue::PROCESS | cue::CALLBACK | cue::CALLBACK_AGAIN),
-    ) = core.arrived()
+    ) = arrived
     {
         // SAFETY: the host passed at creation is live, and these calls are `[thread-safe]` or `[audio-thread]`.
         unsafe { notices::tell(instance.host, told) };
+    }
+    if let Some(told) = arrived {
+        // SAFETY: the host's list, valid for this call.
+        unsafe { emit_edits(process.out_events, told) };
     }
     if core.script().end_notes {
         // SAFETY: both lists are the host's, valid for this call.
@@ -394,9 +399,60 @@ unsafe fn emit(events: *const clap_output_events) {
     }
 }
 
+/// The gesture and value events of the edits `told` names, at frame 0, the values plain.
+///
+/// # Safety
+///
+/// `events` is null or the block's output list.
+unsafe fn emit_edits(events: *const clap_output_events, told: u8) {
+    // SAFETY: valid per the caller.
+    let Some(try_push) = (unsafe { events.as_ref() }).and_then(|list| list.try_push) else {
+        return;
+    };
+    let header = |size: usize, type_: u16| clap_event_header {
+        size: size as u32,
+        time: 0,
+        space_id: CLAP_CORE_EVENT_SPACE_ID,
+        type_,
+        flags: 0,
+    };
+    let gesture = |type_, param_id| {
+        let event = clap_event_param_gesture {
+            header: header(size_of::<clap_event_param_gesture>(), type_),
+            param_id,
+        };
+        // SAFETY: the event is valid for the call, which copies it.
+        unsafe { try_push(events, &event.header) };
+    };
+    for &edit in cue::edits(told) {
+        match edit {
+            Edit::Begin(id) => gesture(CLAP_EVENT_PARAM_GESTURE_BEGIN, id),
+            Edit::End(id) => gesture(CLAP_EVENT_PARAM_GESTURE_END, id),
+            Edit::Value(id, value) => {
+                // Linear in the declared range, as a CLAP host reads it, and `Tone`'s too.
+                let range = PARAMS.get(id as usize);
+                let value = range.map_or(value, |p| p.min + value * (p.max - p.min));
+                let event = clap_event_param_value {
+                    header: header(size_of::<clap_event_param_value>(), CLAP_EVENT_PARAM_VALUE),
+                    param_id: id,
+                    cookie: ptr::null_mut(),
+                    note_id: -1,
+                    port_index: -1,
+                    channel: -1,
+                    key: -1,
+                    value,
+                };
+                // SAFETY: the event is valid for the call, which copies it.
+                unsafe { try_push(events, &event.header) };
+            }
+            Edit::StartGroup | Edit::FinishGroup | Edit::OpenEditor => {}
+        }
+    }
+}
+
 /// The events and values of a block of [`Mode::Emit`], in time order: what a host's output holds (notes, a channel
 /// voice message, parameter values) among what it does not (a system message, a SysEx message, a note-off of no one
-/// key, a note expression, a value of no parameter, one out of range, a gesture).
+/// key, a note expression, a value of no parameter, one out of range), and a gesture with no value.
 ///
 /// # Safety
 ///
@@ -479,15 +535,13 @@ unsafe fn emit_events(events: *const clap_output_events) {
     push(&expression.header);
     push(&value(3, 99, 0.5).header);
     push(&value(3, gain.id, 100.0).header);
-    let gesture = clap_event_param_gesture {
-        header: header(
-            size_of::<clap_event_param_gesture>(),
-            3,
-            CLAP_EVENT_PARAM_GESTURE_BEGIN,
-        ),
-        param_id: gain.id,
-    };
-    push(&gesture.header);
+    for type_ in [CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END] {
+        let gesture = clap_event_param_gesture {
+            header: header(size_of::<clap_event_param_gesture>(), 3, type_),
+            param_id: gain.id,
+        };
+        push(&gesture.header);
+    }
 }
 
 /// The host's buffers of one direction.

@@ -349,8 +349,15 @@ mod event {
 }
 
 mod notice {
-    use tutti_plugin_types::{Notice, RestartReasons};
-    use tutti_units::{Samples, Tail};
+    use tutti_plugin_types::{EditKind, Notice, ParamId, RestartReasons};
+    use tutti_units::{Normalized, Samples, Tail};
+
+    fn edit(kind: EditKind) -> Notice {
+        Notice::Edit {
+            id: ParamId::new(7),
+            kind,
+        }
+    }
 
     #[test]
     fn every_notice_round_trips() {
@@ -366,6 +373,12 @@ mod notice {
             Notice::TailChanged(Tail::Unknown),
             Notice::StateDirty,
             Notice::ProcessRequested,
+            Notice::EditorRequested,
+            Notice::EditGroupBegin,
+            edit(EditKind::Begin),
+            edit(EditKind::Value(Normalized::new(0.25).unwrap())),
+            edit(EditKind::End),
+            Notice::EditGroupEnd,
         ];
         let json = serde_json::to_string(&notices).unwrap();
         assert_eq!(serde_json::from_str::<Vec<Notice>>(&json).unwrap(), notices);
@@ -389,6 +402,14 @@ mod notice {
             })
             .unwrap(),
             r#"{"ParamsChanged":{"values":false,"info":true}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&edit(EditKind::Value(Normalized::new(0.25).unwrap()))).unwrap(),
+            r#"{"Edit":{"id":7,"kind":{"Value":0.25}}}"#
+        );
+        // A value outside `0..=1` is refused as it comes in.
+        assert!(
+            serde_json::from_str::<Notice>(r#"{"Edit":{"id":7,"kind":{"Value":1.5}}}"#).is_err()
         );
     }
 }

@@ -7,7 +7,9 @@ use tutti_midi1::U7;
 use tutti_midi1::channel_voice::Message;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_plugin_host::{Output, Processor};
-use tutti_plugin_types::{Capacity, OutEvent, OutNoteId, ParamChange, ParamId};
+#[cfg(feature = "clap")]
+use tutti_plugin_types::EditKind;
+use tutti_plugin_types::{Capacity, Notice, OutEvent, OutNoteId, ParamChange, ParamId};
 use tutti_units::{Losses, Normalized, Samples, Velocity};
 
 use crate::cases::{Case, Ctx, configure_controller};
@@ -18,12 +20,12 @@ use crate::{Format, spec};
 const FRAMES: usize = 64;
 
 /// What the witness writes of each format that neither list carries: CLAP a system message, a SysEx message, a
-/// note-off of no one key, a note expression, a value of no parameter, one out of range and a gesture; VST 3 a
-/// SysEx message and the value of no parameter.
+/// note-off of no one key, a note expression, a value of no parameter and one out of range; VST 3 a SysEx message and
+/// the value of no parameter. CLAP's gesture there is an edit, so it is not counted.
 fn not_carried(format: Format) -> u64 {
     match format {
         #[cfg(feature = "clap")]
-        Format::Clap => 7,
+        Format::Clap => 6,
         #[cfg(feature = "vst3")]
         Format::Vst3 => 2,
     }
@@ -145,12 +147,24 @@ fn the_events_arrive(ctx: &Ctx<'_>) {
 /// Every point, with its offset, in offset order: the two parameters of a format that writes a queue for each are
 /// merged.
 fn the_values_arrive(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = start(ctx, spec::script::EMIT);
+    let (mut controller, mut processor) = start(ctx, spec::script::EMIT);
     let mut out = Output::new(&Capacity::default());
     written(&mut processor, &mut out);
     assert_eq!(out.params(), values());
     assert_eq!(out.lost(), Losses::lost(not_carried(ctx.format)));
     assert_eq!(processor.counts().events_lost, Losses::ZERO);
+    let gesture: Vec<Notice> = match ctx.format {
+        #[cfg(feature = "clap")]
+        Format::Clap => [EditKind::Begin, EditKind::End]
+            .map(|kind| Notice::Edit {
+                id: ParamId::new(spec::id::GAIN),
+                kind,
+            })
+            .to_vec(),
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => Vec::new(),
+    };
+    assert_eq!(controller.take_notices(), gesture);
     end(controller, processor);
 }
 

@@ -17,7 +17,7 @@
 //! - [`ParamChange`]: one step of a parameter's value.
 //! - [`OutEvent`] and [`OutNoteId`]: what a plugin writes in a block.
 //! - [`Transport`]: where the app's timeline is at a block.
-//! - [`Notice`] and [`RestartReasons`]: what a plugin tells its host.
+//! - [`Notice`], [`EditKind`] and [`RestartReasons`]: what a plugin tells its host.
 
 #![forbid(unsafe_code)]
 
@@ -41,7 +41,7 @@ pub use expression::Expression;
 pub use flags::ParamFlags;
 pub use instance::InstanceId;
 pub use note::{NoteId, OutNoteId};
-pub use notice::{Notice, RestartReasons};
+pub use notice::{EditKind, Notice, RestartReasons};
 pub use param::{ParamInfo, ParamInfoError};
 pub use ports::{AudioPort, Direction, EventPort, Layout, LayoutError, Ports, Role};
 pub use setup::{Capacity, ProcessMode, Setup};

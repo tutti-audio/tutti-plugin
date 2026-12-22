@@ -1,9 +1,10 @@
 use std::fmt;
 
 use tutti_buffers::Float;
-use tutti_plugin_types::{Activation, Error, ErrorKind, InstanceId, ParamInfo};
+use tutti_plugin_types::{Activation, Error, ErrorKind, InstanceId, Notice, ParamInfo};
 use tutti_units::{Normalized, Tail};
 
+use crate::edits::Edits;
 use crate::notices::Levels;
 use crate::wanted::{Listed, Wanted};
 use crate::{Closed, ControllerCounts, Deactivated, Failed, Processor};
@@ -44,6 +45,17 @@ pub(crate) trait ControllerBinding {
     /// Takes what the plugin raised since the last take, as levels. The VST 3 tail is read here, and a change of it
     /// is one of them.
     fn take_levels(&mut self) -> Levels;
+
+    /// Takes the edits the plugin's user made since the last call.
+    fn take_edits(&mut self) -> Edits {
+        Edits::default()
+    }
+
+    /// Whether the edits [`take_edits`](Self::take_edits) reads carry values the processor is owed. If so they are read
+    /// before a value is set, so that the newer of the two is what the processor is given last.
+    fn carries_edits(&self) -> bool {
+        false
+    }
 
     /// The main-thread call a CLAP plugin asks for with `request_callback`.
     fn on_main_thread(&mut self) {}
@@ -94,6 +106,8 @@ pub(crate) struct Parts {
     pub(crate) values_clamped: u64,
     /// The levels taken and not yet returned: what an activation did not satisfy, and a callback asked for again.
     pub(crate) kept: Levels,
+    /// The edit notices read and not yet returned.
+    pub(crate) edits: Vec<Notice>,
 }
 
 impl Controller {
@@ -112,6 +126,7 @@ impl Controller {
                 wanted,
                 values_clamped: 0,
                 kept,
+                edits: Vec::new(),
             }),
         }
     }

@@ -65,6 +65,11 @@ impl Wanted {
             })
     }
 
+    /// The slot of the parameter `id`, when the plugin declared it.
+    pub(crate) fn slot(&self, id: ParamId) -> Option<usize> {
+        self.params.binary_search_by_key(&id, |p| p.id).ok()
+    }
+
     /// Wants `value` in `slot`, and sends it.
     pub(crate) fn store(&mut self, slot: usize, value: Normalized) {
         self.carrier.write(slot, value.get());

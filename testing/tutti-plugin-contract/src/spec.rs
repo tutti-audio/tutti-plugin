@@ -214,6 +214,41 @@ pub mod cue {
     /// [`REMAP`] while the plugin is activated.
     #[cfg(feature = "vst3")]
     pub const REMAP_AT_ACTIVATION: u8 = 23;
+    /// Edits `Gain` as the plugin's window would: a gesture with the values 0.25 and 0.5.
+    pub const EDIT_GESTURE: u8 = 24;
+    /// A gesture on `Gain` begins and performs 0.75.
+    pub const EDIT_OPEN: u8 = 25;
+    /// The gesture on `Gain` ends.
+    pub const EDIT_END: u8 = 26;
+    /// The gesture on `Gain` ends, and another begins and performs 0.125.
+    pub const EDIT_AGAIN: u8 = 27;
+    /// `Gain` is performed at 0.125 with no gesture.
+    pub const EDIT_LONE: u8 = 28;
+    /// Two gestures on `Gain`, at 0.25 and at 0.5.
+    pub const EDIT_TWICE: u8 = 29;
+    /// `Tone`'s gesture begins, then `Gain`'s; `Tone` is performed at 0.25 and `Gain` at 0.75; `Gain`'s ends first.
+    pub const EDIT_INTERLEAVED: u8 = 30;
+    /// `Gain` at 0.125 with no gesture, a gesture at 0.25, and 0.5 with no gesture.
+    pub const EDIT_MIXED: u8 = 31;
+    /// `Hidden` at 1 and `Meter` at 0.5 with no gesture.
+    pub const EDIT_HIDDEN: u8 = 32;
+    /// A gesture at 0.5 on a parameter the plugin does not declare.
+    pub const EDIT_UNDECLARED: u8 = 33;
+    /// A group of two gestures: `Gain` at 0.25, `Tone` at 0.75 (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const EDIT_GROUP: u8 = 34;
+    /// A group of two values with no gesture: `Gain` at 0.25, `Tone` at 0.75 (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const EDIT_GROUP_VALUES: u8 = 35;
+    /// Asks for the editor, twice (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const OPEN_EDITOR: u8 = 36;
+    /// From now on the controller performs each value the host sets (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const EDIT_ECHO: u8 = 37;
+    /// [`EDIT_GESTURE`] while the plugin is activated (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const EDIT_AT_ACTIVATION: u8 = 38;
 }
 
 /// The commands of a flood that find the binding's queue of 256 full: it makes 300.

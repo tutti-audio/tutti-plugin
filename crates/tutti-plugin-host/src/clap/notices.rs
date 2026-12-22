@@ -27,6 +27,8 @@ pub(crate) fn levels(notices: Notices) -> Levels {
         tail: notices.changed.contains(Changed::TAIL),
         state_dirty: notices.changed.contains(Changed::STATE_DIRTY),
         process: notices.requests.contains(Requests::PROCESS),
+        // CLAP's request for its editor is a command, which the layer does not take.
+        editor: false,
         callback: notices.requests.contains(Requests::CALLBACK),
     }
 }
