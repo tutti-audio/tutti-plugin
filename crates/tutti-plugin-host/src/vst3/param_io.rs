@@ -208,6 +208,15 @@ impl ProcessorParams {
         (self.queues.with_ids(&self.params).collect(), count)
     }
 
+    /// Takes a value given on the audio side.
+    pub(crate) fn put(&mut self, slot: usize, value: Normalized) {
+        self.receiver.put(slot, value);
+    }
+
+    pub(crate) fn values_waiting(&self) -> bool {
+        self.receiver.any_waiting()
+    }
+
     /// The plugin took the block: its parameters have the last values they were given.
     pub(crate) fn delivered(&mut self, count: usize) {
         self.receiver.delivered(count);

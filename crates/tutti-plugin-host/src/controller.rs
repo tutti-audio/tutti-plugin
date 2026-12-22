@@ -37,6 +37,11 @@ pub(crate) trait ControllerBinding {
     /// not set.
     fn send(&mut self, slot: usize, param: Param, value: Normalized) -> Result<(), Error>;
 
+    /// The error [`send`](Self::send) answers for the parameter in `slot` whatever the value.
+    fn refusal(&mut self, _slot: usize) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// The plugin's own value of the parameter in `slot`.
     fn reading(&mut self, slot: usize) -> Result<Reading, Error>;
 

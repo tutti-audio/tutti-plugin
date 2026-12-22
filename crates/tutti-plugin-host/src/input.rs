@@ -624,6 +624,23 @@ impl BlockInput {
         Ok(slot)
     }
 
+    /// The slot of the parameter `change` is a value of, when it takes one; counted when it does not.
+    pub(crate) fn settable_slot(
+        &mut self,
+        change: ParamChange,
+    ) -> Result<usize, PushError<ParamChange>> {
+        let slot = self
+            .param(change.id)
+            .and_then(|slot| match self.params[slot].refused {
+                Some(kind) => Err(kind),
+                None => Ok(slot),
+            });
+        slot.map_err(|kind| {
+            self.params_dropped += lost(1);
+            PushError { kind, item: change }
+        })
+    }
+
     /// The slot of the parameter `id`.
     fn param(&self, id: ParamId) -> Result<usize, PushErrorKind> {
         self.params

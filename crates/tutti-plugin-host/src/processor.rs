@@ -8,7 +8,7 @@ use tutti_plugin_types::{
     ProcessorCounts,
 };
 use tutti_rt_metrics::{Counter, CounterWriter};
-use tutti_units::{Losses, Samples};
+use tutti_units::{Losses, Normalized, Samples};
 
 use crate::input::{BlockInput, PushError};
 use crate::process::ProcessError;
@@ -30,6 +30,12 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
 
     /// Clears the plugin's audio state.
     fn reset(&mut self) -> Result<(), ProcessError>;
+
+    /// Records `value` for the parameter in `slot`, to be given to the plugin as a value the controller set is.
+    fn set(&mut self, slot: usize, value: Normalized);
+
+    /// Whether a recorded value has not been taken by the plugin yet.
+    fn values_waiting(&self) -> bool;
 
     /// The events the binding lost and the panics it caught, on the audio side.
     fn counts(&self) -> (Losses, u64);
@@ -215,6 +221,34 @@ impl<F: Float> Processor<F> {
         modulation: Timed<ParamModulation>,
     ) -> Result<(), PushError<Timed<ParamModulation>>> {
         self.input.push_modulation(modulation)
+    }
+
+    /// Gives the processor a value of a parameter, as [`Controller::set`](crate::Controller::set) does, for a caller
+    /// that carries the values to the audio thread itself: it goes at offset 0 of the next block or flush, before the
+    /// pushed changes, so that a change pushed for that block wins, and waits for a later one when the block has no room
+    /// for it or does not run. [`values_waiting`](Self::values_waiting) says whether any still wait.
+    ///
+    /// A VST 3 edit controller is told of the value as of one [pushed](Self::push_param), at the next
+    /// [`take_notices`](crate::Controller::take_notices) after the block;
+    /// [`Controller::tell_edit_controller`](crate::Controller::tell_edit_controller) tells it at once.
+    ///
+    /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
+    ///
+    /// # Errors
+    ///
+    /// A [`PushError`] giving the change back, counted in [`params_dropped`](ProcessorCounts::params_dropped): the
+    /// plugin has no such parameter, it is read-only or its declared range is none.
+    pub fn set_value(&mut self, change: ParamChange) -> Result<(), PushError<ParamChange>> {
+        let slot = self.input.settable_slot(change)?;
+        self.binding.set(slot, change.value);
+        Ok(())
+    }
+
+    /// Whether a value given with [`set_value`](Self::set_value), or set on the controller and read by a block or flush,
+    /// still waits for the plugin to take it.
+    #[must_use]
+    pub fn values_waiting(&self) -> bool {
+        self.binding.values_waiting()
     }
 
     /// Runs one block through the plugin, with what was pushed since the last one. The first block starts processing.

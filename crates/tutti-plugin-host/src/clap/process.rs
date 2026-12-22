@@ -11,7 +11,7 @@ use tutti_clap::{
     Processor,
 };
 use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, Setup};
-use tutti_units::{Losses, SampleRate, Samples};
+use tutti_units::{Losses, Normalized, SampleRate, Samples};
 
 use crate::clap::events_out;
 use crate::clap::param_io::ProcessorParams;
@@ -191,6 +191,14 @@ impl<F: Float> ProcessorBinding<F> for Audio {
     }
 
     /// CLAP's `reset`.
+    fn set(&mut self, slot: usize, value: Normalized) {
+        self.params.put(slot, value);
+    }
+
+    fn values_waiting(&self) -> bool {
+        self.params.values_waiting()
+    }
+
     fn reset(&mut self) -> Result<(), ProcessError> {
         let mut audio = self
             .processor

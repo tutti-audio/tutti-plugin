@@ -50,6 +50,22 @@ impl Controller {
         Ok(())
     }
 
+    /// Every parameter listed at activation, with the error [`set`](Self::set) answers for it whatever the value: a
+    /// read-only one, or a CLAP one whose declared range is none. `None` for one `set` takes, which a VST 3 controller
+    /// may still refuse. For a caller that checks a value where the controller is not at hand.
+    pub fn set_refusals(&mut self) -> Vec<(ParamId, Option<Error>)> {
+        (0..self.inner.sender.len())
+            .map(|slot| {
+                let id = self.inner.sender.param(slot).id;
+                let refused = self
+                    .writable("set", id)
+                    .and_then(|(slot, _)| self.binding.refusal(slot))
+                    .err();
+                (id, refused)
+            })
+            .collect()
+    }
+
     /// Tells a VST 3 edit controller that the parameter `id` has `value`, and nothing else: for a caller that gives
     /// the processor the value itself, with [`Processor::push_param`](crate::Processor::push_param) on another thread.
     /// The value is not [pending](Self::pending), and the processor is given nothing of it. A CLAP plugin has no

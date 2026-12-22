@@ -212,6 +212,15 @@ impl ProcessorParams {
         self.params.binary_search_by_key(&id, |p| p.id).ok()
     }
 
+    /// Takes a value given on the audio side.
+    pub(crate) fn put(&mut self, slot: usize, value: Normalized) {
+        self.receiver.put(slot, value);
+    }
+
+    pub(crate) fn values_waiting(&self) -> bool {
+        self.receiver.any_waiting()
+    }
+
     pub(crate) fn delivered(&mut self, count: usize) {
         self.receiver.delivered(count);
     }
@@ -376,6 +385,10 @@ impl ControllerBinding for Main {
 
     fn params(&mut self) -> Vec<Result<ParamInfo, Error>> {
         listed(self.plugin.params())
+    }
+
+    fn refusal(&mut self, slot: usize) -> Result<(), Error> {
+        self.range("set", slot).map(drop)
     }
 
     /// CLAP hears of a value from the processor alone.

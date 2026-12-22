@@ -103,4 +103,10 @@ pub enum Notice {
     EditGroupBegin,
     /// The end of a group of edits.
     EditGroupEnd,
+    /// The plugin refused a value set for this parameter, which the host was given after the call that set it had
+    /// returned. An out-of-process host raises it, for a VST 3 edit controller; in process the call is refused.
+    SetRefused {
+        /// The parameter.
+        id: ParamId,
+    },
 }

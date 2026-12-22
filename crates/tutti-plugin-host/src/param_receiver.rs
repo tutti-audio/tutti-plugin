@@ -79,6 +79,17 @@ impl ParamReceiver {
         pending.enter(self.carrier.epoch());
     }
 
+    /// Takes a value given on the audio side, after those the carrier brought so far and in the carrier's epoch.
+    pub(crate) fn put(&mut self, slot: usize, value: Normalized) {
+        self.pending.enter(self.carrier.epoch());
+        self.pending.put(slot, value);
+    }
+
+    /// Whether any value still waits for a block.
+    pub(crate) fn any_waiting(&self) -> bool {
+        !self.pending.order.is_empty()
+    }
+
     /// How far the carrier has been swept.
     pub(crate) fn swept(&self) -> Generation {
         self.carrier.swept()
