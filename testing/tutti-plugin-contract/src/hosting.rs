@@ -22,7 +22,8 @@ use tutti_plugin_host as host;
 use tutti_plugin_host::PushErrorKind;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Error, ErrorKind, Event, Failed, InstanceId, Notice,
-    Output, ParamChange, ParamId, ParamModulation, Ports, Process, ProcessorCounts, Setup, State,
+    Output, ParamChange, ParamId, ParamInfo, ParamModulation, Ports, Process, ProcessorCounts,
+    Setup, State,
 };
 use tutti_units::Normalized;
 
@@ -99,6 +100,24 @@ impl Plugin {
         }
     }
 
+    pub(crate) fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.params(),
+            Plugin::Remote(plugin) => answer(&plugin.params()),
+        }
+    }
+
+    /// From a server, after a save, as [`Controller::take_notices`].
+    pub(crate) fn take_notices(&mut self) -> Vec<Notice> {
+        match self {
+            Plugin::Local(plugin) => plugin.take_notices(),
+            Plugin::Remote(plugin) => {
+                answered(&plugin.save());
+                plugin.take_notices()
+            }
+        }
+    }
+
     pub(crate) fn activate<F: Float>(
         self,
         setup: Setup,
@@ -168,6 +187,54 @@ impl Controller {
         match self {
             Controller::Local(controller) => controller.set(id, value),
             Controller::Remote(controller) => controller.set(id, value),
+        }
+    }
+
+    pub(crate) fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
+        match self {
+            Controller::Local(controller) => controller.value(id),
+            Controller::Remote(controller) => answer(&controller.value(id)),
+        }
+    }
+
+    pub(crate) fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
+        match self {
+            Controller::Local(controller) => controller.params(),
+            Controller::Remote(controller) => answer(&controller.params()),
+        }
+    }
+
+    pub(crate) fn value_to_text(
+        &mut self,
+        id: ParamId,
+        value: Normalized,
+    ) -> Result<String, Error> {
+        match self {
+            Controller::Local(controller) => controller.value_to_text(id, value),
+            Controller::Remote(controller) => answer(&controller.value_to_text(id, value)),
+        }
+    }
+
+    pub(crate) fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
+        match self {
+            Controller::Local(controller) => controller.text_to_value(id, text),
+            Controller::Remote(controller) => answer(&controller.text_to_value(id, text)),
+        }
+    }
+
+    #[expect(clippy::wrong_self_convention, reason = "the hostings' name")]
+    pub(crate) fn to_plain(&mut self, id: ParamId, value: Normalized) -> Result<f64, Error> {
+        match self {
+            Controller::Local(controller) => controller.to_plain(id, value),
+            Controller::Remote(controller) => answer(&controller.to_plain(id, value)),
+        }
+    }
+
+    #[expect(clippy::wrong_self_convention, reason = "the hostings' name")]
+    pub(crate) fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
+        match self {
+            Controller::Local(controller) => controller.to_normalized(id, plain),
+            Controller::Remote(controller) => answer(&controller.to_normalized(id, plain)),
         }
     }
 
@@ -471,6 +538,16 @@ impl<F: Float> Processor<F> {
             Processor::Remote(processor) => {
                 processor.reset();
                 Ok(())
+            }
+        }
+    }
+
+    pub(crate) fn in_gesture(&self, id: ParamId) -> bool {
+        match self {
+            Processor::Local(processor) => processor.in_gesture(id),
+            Processor::Remote(processor) => {
+                let _realtime = tutti_rt_scope::RealtimeScope::enter();
+                processor.in_gesture(id)
             }
         }
     }

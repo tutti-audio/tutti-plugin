@@ -3,8 +3,8 @@
 
 use std::num::NonZeroU32;
 
-use crate::hosting::{Controller, Processor};
-use tutti_plugin_types::{ErrorKind, ParamId, Setup};
+use crate::hosting::{Controller, Hosting, Processor};
+use tutti_plugin_types::{ErrorKind, ParamChange, ParamId, Setup};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::Normalized;
 
@@ -30,6 +30,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             a_stepped_value,
         ),
         ("only_the_latest_value_is_sent", only_the_latest_is_sent),
+        (
+            "the_processors_value_is_newer",
+            the_processors_value_is_newer,
+        ),
         (
             "telling_the_edit_controller_gives_the_processor_nothing",
             telling_the_edit_controller,
@@ -175,9 +179,14 @@ fn a_value_reaches_the_plugin(ctx: &Ctx<'_>) {
             [(spec::id::GAIN, 1.0)]
         ),
         Format::Vst3 => {
+            // Told at the call; a server has also taken since the block, which tells what the block was given.
+            let times = match ctx.hosting {
+                Hosting::InProcess => 1,
+                Hosting::Server(_) => 2,
+            };
             assert_eq!(
                 records(&transcripts[1], Kind::ControllerSet),
-                [(spec::id::GAIN, 0.25)]
+                vec![(spec::id::GAIN, 0.25); times]
             );
             assert_eq!(records(&transcripts[1], Kind::BeginEdit), [], "automatable");
         }
@@ -234,6 +243,25 @@ fn only_the_latest_is_sent(ctx: &Ctx<'_>) {
     assert_eq!(
         processor_records(&mut controller, Kind::ParamIn),
         [(spec::id::GAIN, spec::sent(ctx.format, spec::id::GAIN, 0.25))]
+    );
+    end(controller, processor);
+}
+
+/// Of a value set on the controller and then one given to the processor, both before a block, the plugin is given the
+/// processor's.
+fn the_processors_value_is_newer(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    let gain = spec::id::GAIN;
+    set(&mut controller, gain, 0.75);
+    let change = ParamChange {
+        id: id(gain),
+        value: n(0.25),
+    };
+    processor.set_value(change).expect("a value");
+    run(&mut processor);
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamIn),
+        [(gain, spec::sent(ctx.format, gain, 0.25))]
     );
     end(controller, processor);
 }

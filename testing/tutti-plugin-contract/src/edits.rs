@@ -4,7 +4,7 @@
 //! VST 3 edits through the component handler on the main thread; CLAP writes gesture and value events in the block that
 //! brought the trigger.
 
-use crate::hosting::{Controller, Processor};
+use crate::hosting::{Controller, Hosting, Processor};
 use tutti_plugin_host::Output;
 use tutti_plugin_types::{Capacity, EditKind, Notice, ParamId};
 use tutti_units::Losses;
@@ -268,19 +268,21 @@ fn mixed(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// A CLAP gesture is known to the processor when its block has run, a VST 3 one when the edits are read.
+/// A CLAP gesture is known to the processor when its block has run, a VST 3 one when the edits are read: a take in
+/// process, and in a server as they happen, before any take of the app's.
 fn in_gesture(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     let (gain, tone) = (ParamId::new(id::GAIN), ParamId::new(id::TONE));
+    let known_at_once = clap(ctx.format) || matches!(ctx.hosting, Hosting::Server(_));
     assert!(!processor.in_gesture(gain));
     edit(ctx, &mut controller, &mut processor, trigger::EDIT_OPEN);
-    assert_eq!(processor.in_gesture(gain), clap(ctx.format));
+    assert_eq!(processor.in_gesture(gain), known_at_once);
     let _ = controller.take_notices();
     assert!(processor.in_gesture(gain));
     assert!(!processor.in_gesture(tone));
     assert!(!processor.in_gesture(ParamId::new(1234)));
     edit(ctx, &mut controller, &mut processor, trigger::EDIT_END);
-    assert_eq!(processor.in_gesture(gain), !clap(ctx.format));
+    assert_eq!(processor.in_gesture(gain), !known_at_once);
     let _ = controller.take_notices();
     assert!(!processor.in_gesture(gain));
     end(controller, processor);
@@ -451,7 +453,12 @@ fn out_of_turn(ctx: &Ctx<'_>) {
 fn reaches_the_processor(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_LONE, None);
-    assert_eq!(pending(&controller), [], "not before the take");
+    // A server reads the edit as it happens, and its client has it as pending before any take.
+    let early = match ctx.hosting {
+        Hosting::InProcess => vec![],
+        Hosting::Server(_) => vec![(id::GAIN, 0.125)],
+    };
+    assert_eq!(pending(&controller), early, "before the take");
     assert_eq!(controller.take_notices(), [value(id::GAIN, 0.125)]);
     assert_eq!(pending(&controller), [(id::GAIN, 0.125)]);
     run(&mut processor);
