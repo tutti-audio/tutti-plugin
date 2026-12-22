@@ -53,10 +53,17 @@ tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
 # The plugins the tests load: their cdylibs are built first (`cargo build -p tutti-shared-plugin -p tutti-fault-plugin`).
 tutti-shared-plugin = { path = "../../testing/tutti-shared-plugin" }
 tutti-fault-plugin = { path = "../../testing/tutti-fault-plugin" }
+# The audio thread's checks: no allocation and no lock in a send or a receive.
+assert_no_alloc.workspace = true
+tutti-rt-scope.workspace = true
 
 # The tests load both formats.
 [[test]]
 name = "plugins"
+required-features = ["clap", "vst3"]
+
+[[test]]
+name = "blocks"
 required-features = ["clap", "vst3"]
 
 [[test]]

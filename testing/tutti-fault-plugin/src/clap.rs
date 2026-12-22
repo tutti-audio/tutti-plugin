@@ -91,5 +91,8 @@ unsafe extern "C" fn create(
     _host: *const clap_host,
     _id: *const c_char,
 ) -> *const clap_plugin {
-    ptr::null()
+    match Mode::current() {
+        Mode::SegfaultInProcess | Mode::WaitInProcess(_) => crate::process::instance(&DESCRIPTOR.0),
+        _ => ptr::null(),
+    }
 }

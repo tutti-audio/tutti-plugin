@@ -1239,6 +1239,7 @@ name = "tutti-plugin-server"
 version = "0.1.0"
 dependencies = [
  "arrayvec",
+ "assert_no_alloc",
  "bytemuck",
  "tempfile",
  "thread-priority",
@@ -1250,6 +1251,7 @@ dependencies = [
  "tutti-plugin-db",
  "tutti-plugin-host",
  "tutti-rt-main-thread",
+ "tutti-rt-scope",
  "tutti-shared-plugin",
 ]
 

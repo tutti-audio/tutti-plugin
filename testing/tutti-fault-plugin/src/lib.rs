@@ -3,7 +3,8 @@
 //!
 //! One library exports a CLAP entry (`clap_entry`) and a VST 3 module (`ModuleEntry`, `ModuleExit` and
 //! `GetPluginFactory`; `bundleEntry` and `bundleExit` on macOS, `InitDll` and `ExitDll` on Windows). It lists one
-//! plugin, `tutti.fault` in CLAP and one audio effect class in VST 3, and creates no instance.
+//! plugin, `tutti.fault` in CLAP and one audio effect class in VST 3. It creates an instance in the modes about
+//! `process` alone, and then in CLAP alone.
 //!
 //! What it does is written in a file beside the library, `<library path>.fault`, which the library reads when its
 //! module is entered: the plugin has no environment variable and no global switch, so a test copies the library
@@ -22,6 +23,9 @@
 //! In what the factory lists: `duplicate-id` (the one plugin twice) and `empty` (no plugin).
 //!
 //! At the module's exit: `hang-in-deinit` and `crash-in-deinit`.
+//!
+//! In `process`, of an instance with one mono output and one note output: `segfault-in-process`, and
+//! `wait-in-process(PATH)` (blocks until the file exists, then writes a note on at frame 0 and ones to its output).
 #![allow(
     unsafe_code,
     reason = "a plugin is a C ABI: the library exports raw entry points, and its modes crash the process"
@@ -30,6 +34,7 @@
 mod clap;
 mod mode;
 mod os;
+mod process;
 mod vst3;
 
 pub use mode::Mode;

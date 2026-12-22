@@ -44,6 +44,11 @@ pub enum Mode {
     HangInDeinit,
     /// Writes through an invalid address at the exit.
     CrashInDeinit,
+    /// Enters, and makes an instance that writes through an invalid address in `process` (CLAP).
+    SegfaultInProcess,
+    /// Enters, and makes an instance whose `process` blocks until the file exists, then writes one note on and ones to
+    /// its output (CLAP). A file that is never made is a hang.
+    WaitInProcess(PathBuf),
 }
 
 impl Mode {
@@ -71,6 +76,10 @@ impl Mode {
             "empty" => Mode::Empty,
             "hang-in-deinit" => Mode::HangInDeinit,
             "crash-in-deinit" => Mode::CrashInDeinit,
+            "segfault-in-process" => Mode::SegfaultInProcess,
+            _ if text.starts_with("wait-in-process(") => {
+                Mode::WaitInProcess(argument("wait-in-process")?.into())
+            }
             _ if text.starts_with("exit(") => Mode::Exit(argument("exit")?.parse().ok()?),
             _ if text.starts_with("slow(") => Mode::Slow(argument("slow")?.parse().ok()?),
             _ if text.starts_with("wait-for-file(") => {
@@ -127,7 +136,9 @@ impl Mode {
             | Mode::DuplicateId
             | Mode::Empty
             | Mode::HangInDeinit
-            | Mode::CrashInDeinit => {}
+            | Mode::CrashInDeinit
+            | Mode::SegfaultInProcess
+            | Mode::WaitInProcess(_) => {}
         }
         true
     }
@@ -178,6 +189,8 @@ mod tests {
             ("empty", Mode::Empty),
             ("hang-in-deinit", Mode::HangInDeinit),
             ("crash-in-deinit", Mode::CrashInDeinit),
+            ("segfault-in-process", Mode::SegfaultInProcess),
+            ("wait-in-process(x)", Mode::WaitInProcess("x".into())),
         ] {
             assert_eq!(Mode::parse(text), Some(mode), "{text:?}");
         }

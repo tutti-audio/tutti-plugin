@@ -1,0 +1,364 @@
+//! What a processor of a plugin in a server does when the server is late, hangs, crashes or is gone, over the fault
+//! plugin (`tutti-fault-plugin`), whose `process` waits for a file or faults, and over the host's test plugin.
+//!
+//! Every send and receive runs on a thread inside a `RealtimeScope` and the allocation check, as an app's audio
+//! callback does. A deadline that has passed is the test's way to miss: no test waits for time to pass.
+
+#![allow(clippy::result_large_err)]
+
+// What the other test binaries use more of.
+#[allow(dead_code)]
+#[path = "../process/fault.rs"]
+mod fault;
+#[allow(dead_code)]
+#[path = "../support/mod.rs"]
+mod support;
+
+use std::thread;
+use std::time::Instant;
+
+use assert_no_alloc::assert_no_alloc;
+use tutti_plugin_client::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
+use tutti_plugin_client::tutti_events::Timed;
+use tutti_plugin_client::tutti_param::ParamId;
+use tutti_plugin_client::tutti_plugin_types::{Layout, OutEvent};
+use tutti_plugin_client::tutti_units::{Losses, Normalized, SampleRate, Samples};
+use tutti_plugin_client::{
+    Controller, ErrorKind, Output, Process, ProcessError, Processor, Server, Setup,
+};
+use tutti_plugin_db::Format;
+
+use crate::support::*;
+
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
+const FRAMES: usize = 64;
+
+/// Runs `callback` as an audio callback runs: on a thread of its own, where an allocation aborts the test and a lock
+/// panics it.
+fn audio_thread<T: Send>(callback: impl FnOnce() -> T + Send) -> T {
+    thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                assert_no_alloc(|| {
+                    let _realtime = tutti_rt_scope::RealtimeScope::enter();
+                    callback()
+                })
+            })
+            .join()
+            .expect("the callback does not panic")
+    })
+}
+
+/// A deadline only a hang runs out.
+fn far() -> Instant {
+    Instant::now() + LIMIT
+}
+
+/// One block of the fault plugin, which has no input and one mono output: into `audio`.
+fn send(processor: &mut Processor<f32>) -> Result<(), ProcessError> {
+    processor.send(&Process::new(Samples::new(FRAMES)))
+}
+
+fn receive(
+    processor: &mut Processor<f32>,
+    deadline: Instant,
+    audio: &mut [f32; FRAMES],
+    out: &mut Output,
+) -> Result<(), ProcessError> {
+    let mut outputs = [PlanesMut::new(audio, ChannelCount::MONO).expect("planes")];
+    processor.recv_deadline(deadline, &mut outputs, out)
+}
+
+fn setup_of(plugin: &mut tutti_plugin_client::Plugin) -> Setup {
+    let ports = get(plugin.ports());
+    Setup::new(
+        SampleRate::HZ_44100,
+        MaxBlock::new(Samples::new(FRAMES)).expect("a block"),
+        Layout::default_for(&ports),
+    )
+}
+
+/// The fault plugin in `mode`, active.
+fn faulty(server: &Server, rig: &Rig, name: &str, mode: &str) -> (Controller, Processor<f32>) {
+    let file = rig.fault(Format::Clap, name, mode);
+    let mut plugin = load(server, &file);
+    let setup = setup_of(&mut plugin);
+    get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()))
+}
+
+/// A plugin whose blocks wait until the returned file is made.
+fn waiting(server: &Server, rig: &Rig, name: &str) -> (Controller, Processor<f32>, Release) {
+    let release = rig.path(&format!("release-{name}"));
+    let mode = format!("wait-in-process({})", release.display());
+    let (controller, processor) = faulty(server, rig, name, &mode);
+    (controller, processor, Release(release))
+}
+
+struct Release(std::path::PathBuf);
+
+impl Release {
+    fn now(&self) {
+        std::fs::write(&self.0, b"").expect("the file");
+    }
+}
+
+fn notes(out: &Output) -> Vec<usize> {
+    out.events()
+        .iter()
+        .filter(|e| matches!(e.value, OutEvent::NoteOn { .. }))
+        .map(|e| e.offset.get())
+        .collect()
+}
+
+/// Sends and receives until the server has answered what was missed: each send takes the late answer if it is there.
+fn send_once_free(processor: &mut Processor<f32>) {
+    let start = Instant::now();
+    loop {
+        match audio_thread(|| send(processor)) {
+            Ok(()) => return,
+            Err(error) => assert_eq!(error.kind(), ErrorKind::Busy, "{error}"),
+        }
+        assert!(start.elapsed() < LIMIT, "the late answer did not come");
+        thread::yield_now();
+    }
+}
+
+#[test]
+fn a_miss_is_timed_out_and_what_it_wrote_comes_with_the_next_block() {
+    let (rig, server) = (Rig::new(), server());
+    let (controller, mut processor, release) = waiting(&server, &rig, "miss");
+    let mut out = Output::new(&Default::default());
+    let mut audio = [0.5; FRAMES];
+    audio_thread(|| {
+        send(&mut processor).expect("sent");
+        let error = receive(&mut processor, Instant::now(), &mut audio, &mut out)
+            .expect_err("the plugin waits");
+        assert_eq!(error.kind(), ErrorKind::TimedOut, "{error}");
+        // The plugin still runs the block.
+        let error = send(&mut processor).expect_err("an answer is owed");
+        assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
+        let error = receive(&mut processor, far(), &mut audio, &mut out).expect_err("given up");
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    });
+    assert_eq!(audio, [0.5; FRAMES], "a miss writes no audio");
+    assert_eq!(processor.counts().blocks_lost.late, 1);
+    assert_eq!(processor.counts().blocks_lost.refused, 1, "the busy send");
+
+    release.now();
+    send_once_free(&mut processor);
+    audio_thread(|| receive(&mut processor, far(), &mut audio, &mut out)).expect("a block");
+    // The late block's note, then this block's.
+    assert_eq!(notes(&out), [0, 0]);
+    assert_eq!(audio, [1.0; FRAMES]);
+    drop(controller);
+}
+
+#[test]
+fn what_was_pushed_for_a_busy_send_is_dropped_and_counted() {
+    let (rig, server) = (Rig::new(), server());
+    let (controller, mut processor, release) = waiting(&server, &rig, "busy");
+    let change = tutti_plugin_client::tutti_plugin_types::ParamChange {
+        id: ParamId::new(1),
+        value: Normalized::new(0.5).expect("in range"),
+    };
+    audio_thread(|| {
+        send(&mut processor).expect("sent");
+        processor
+            .push_param(Timed::new(Samples::ZERO, change))
+            .expect("room");
+        let error = send(&mut processor).expect_err("not received");
+        assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
+    });
+    assert_eq!(processor.counts().params_dropped, Losses::refused(1));
+    release.now();
+    drop(controller);
+}
+
+#[test]
+fn a_crash_in_process_is_gone() {
+    let (rig, server) = (Rig::new(), server());
+    let (mut controller, mut processor) = faulty(&server, &rig, "crash", "segfault-in-process");
+    let mut out = Output::new(&Default::default());
+    let mut audio = [0.0; FRAMES];
+    let error = audio_thread(|| {
+        send(&mut processor).expect("sent");
+        receive(&mut processor, far(), &mut audio, &mut out).expect_err("the server dies")
+    });
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    let error = audio_thread(|| send(&mut processor)).expect_err("gone");
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    assert!(server.exit().is_some());
+    let error = answer(controller.save()).expect_err("gone");
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+}
+
+/// The wait's deadline is a day: only the server's end can end it in the test's time.
+#[test]
+fn a_kill_ends_a_wait_on_a_hung_plugin_at_once() {
+    let (rig, server) = (Rig::new(), server());
+    let (controller, mut processor, _never) = waiting(&server, &rig, "hang");
+    let mut out = Output::new(&Default::default());
+    let mut audio = [0.0; FRAMES];
+    let day = Instant::now() + std::time::Duration::from_secs(86_400);
+    audio_thread(|| send(&mut processor)).expect("sent");
+    let start = Instant::now();
+    let error = thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            audio_thread(|| receive(&mut processor, day, &mut audio, &mut out))
+                .expect_err("the server is killed")
+        });
+        server.kill();
+        waiting.join().expect("no panic")
+    });
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    assert!(start.elapsed() < LIMIT);
+    drop(controller);
+}
+
+#[test]
+fn a_hung_plugin_keeps_no_other_plugin_of_the_server_from_its_blocks() {
+    let (rig, server) = (Rig::new(), server());
+    let (hung, mut stuck, release) = waiting(&server, &rig, "stuck");
+    let (other, mut running, free) = waiting(&server, &rig, "running");
+    free.now();
+    let mut out = Output::new(&Default::default());
+    let mut audio = [0.0; FRAMES];
+    audio_thread(|| {
+        send(&mut stuck).expect("sent");
+        for _ in 0..3 {
+            send(&mut running).expect("sent");
+            receive(&mut running, far(), &mut audio, &mut out).expect("a block");
+        }
+    });
+    // The main thread of the server answers too.
+    get(load(&server, &rig.shared(Format::Clap)).ports());
+    release.now();
+    drop((hung, other));
+}
+
+#[test]
+fn two_plugins_are_sent_to_and_then_received_from() {
+    let (rig, server) = (Rig::new(), server());
+    let (first, mut a, release_a) = waiting(&server, &rig, "first");
+    let (second, mut b, release_b) = waiting(&server, &rig, "second");
+    let mut out = Output::new(&Default::default());
+    let mut audio = [0.0; FRAMES];
+    audio_thread(|| {
+        send(&mut a).expect("sent");
+        send(&mut b).expect("sent while the first is out");
+    });
+    // The second finishes first: they run at the same time, and neither waits for the other.
+    release_b.now();
+    audio_thread(|| receive(&mut b, far(), &mut audio, &mut out)).expect("the second");
+    release_a.now();
+    audio_thread(|| receive(&mut a, far(), &mut audio, &mut out)).expect("the first");
+    drop((first, second));
+}
+
+#[test]
+fn a_dropped_controller_leaves_the_processor_gone_and_a_dropped_processor_does_not_stop_the_controller()
+ {
+    let (rig, server) = (Rig::new(), server());
+    let (controller, mut processor, release) = waiting(&server, &rig, "controller");
+    release.now();
+    drop(controller);
+    let error = audio_thread(|| send(&mut processor)).expect_err("ended");
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+
+    let mut plugin = load(&server, &rig.shared(Format::Clap));
+    let setup = setup_of(&mut plugin);
+    let (mut controller, processor) =
+        get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()));
+    drop(processor);
+    // The plugin stays active and answers.
+    get(controller.save());
+}
+
+#[test]
+fn deactivation_waits_for_the_block_that_runs() {
+    let (rig, server) = (Rig::new(), server());
+    let (controller, mut processor, release) = waiting(&server, &rig, "deactivate");
+    audio_thread(|| send(&mut processor)).expect("sent");
+    let deactivated = controller.deactivate(processor);
+    // The server's main thread is free while its audio thread is in the plugin.
+    let other = rig.shared(Format::Clap);
+    drop(load(&server, &other));
+    assert!(deactivated.try_recv().is_err(), "the block still runs");
+    release.now();
+    let deactivated = get(deactivated).unwrap_or_else(|e| panic!("{}", e.error()));
+    let mut plugin = deactivated.plugin;
+    let setup = setup_of(&mut plugin);
+    let (again, processor) =
+        get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()));
+    get(again.close(processor)).unwrap_or_else(|e| panic!("{}", e.error()));
+}
+
+#[test]
+fn an_activation_too_large_for_the_exchange_is_unsupported() {
+    let (rig, server) = (Rig::new(), server());
+    let mut plugin = load(&server, &rig.shared(Format::Clap));
+    let mut setup = setup_of(&mut plugin);
+    setup.max_block = MaxBlock::new(Samples::new(1 << 22)).expect("a block");
+    let failed = get(plugin.activate::<f32>(setup.clone())).expect_err("too large");
+    let (plugin, error) = failed.into_parts();
+    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+    // The plugin came back as it was.
+    setup.max_block = MaxBlock::new(Samples::new(FRAMES)).expect("a block");
+    let (controller, processor) =
+        get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()));
+    get(controller.close(processor)).unwrap_or_else(|e| panic!("{}", e.error()));
+}
+
+#[test]
+fn a_value_set_between_a_send_and_its_receive_is_pending_until_a_later_answer() {
+    let (rig, server) = (Rig::new(), server());
+    let file = rig.shared(Format::Clap);
+    let mut plugin = load(&server, &file);
+    let setup = setup_of(&mut plugin);
+    let ports = get(plugin.ports());
+    let id = get(plugin.params())
+        .into_iter()
+        .filter_map(Result::ok)
+        .find(|p| {
+            !p.flags()
+                .contains(tutti_plugin_client::tutti_plugin_types::ParamFlags::READ_ONLY)
+        })
+        .expect("a writable parameter")
+        .id();
+    let (mut controller, mut processor) =
+        get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()));
+    let half = Normalized::new(0.5).expect("in range");
+    let mut out = Output::new(&Default::default());
+    let inputs: Vec<Vec<f32>> = ports
+        .audio_inputs
+        .iter()
+        .map(|p| vec![0.0; p.channels.channels().count() * FRAMES])
+        .collect();
+    let views: Vec<Planes<'_, f32>> = inputs
+        .iter()
+        .zip(&ports.audio_inputs)
+        .map(|(data, p)| Planes::new(data, p.channels.channels()).expect("planes"))
+        .collect();
+    let mut outputs: Vec<Vec<f32>> = ports
+        .audio_outputs
+        .iter()
+        .map(|p| vec![0.0; p.channels.channels().count() * FRAMES])
+        .collect();
+    let mut writable: Vec<PlanesMut<'_, f32>> = outputs
+        .iter_mut()
+        .zip(&ports.audio_outputs)
+        .map(|(data, p)| PlanesMut::new(data, p.channels.channels()).expect("planes"))
+        .collect();
+    let block = Process::new(Samples::new(FRAMES)).audio_in(&views);
+    audio_thread(|| processor.send(&block)).expect("sent");
+    controller.set(id, half).expect("set");
+    audio_thread(|| processor.recv_deadline(far(), &mut writable, &mut out)).expect("a block");
+    // The block that is answered was sent before the value was set.
+    assert_eq!(controller.pending(), [(id, half)]);
+    audio_thread(|| processor.send(&block)).expect("sent");
+    assert_eq!(controller.pending(), [(id, half)], "sent and not answered");
+    audio_thread(|| processor.recv_deadline(far(), &mut writable, &mut out)).expect("a block");
+    assert_eq!(controller.pending(), []);
+}
