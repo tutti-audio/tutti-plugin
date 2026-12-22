@@ -15,64 +15,58 @@ use crate::error_map;
 pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Vec<Result<ParamInfo, Error>> {
     // A unit the controller cannot describe is left out, and a parameter in it cannot be placed. With no `IUnitInfo`
     // the tree is empty and only the root has a path.
-    let mut unread = Vec::new();
     let units: UnitTree = plugin
         .units()
         .map(|view| {
             view.units()
                 .enumerate()
-                .filter_map(|(index, unit)| unit.map_err(|e| unread.push((index, e))).ok())
+                .filter_map(|(index, unit)| {
+                    unit.inspect_err(|error| {
+                        tracing::debug!(unit_index = index, %error, "a unit could not be read");
+                    })
+                    .ok()
+                })
                 .collect()
         })
         .unwrap_or_default();
-    // Whether a parameter's error already says that its unit is missing.
-    let mut unplaced = false;
-    let params = plugin.params().map_or_else(Vec::new, |view| {
-        view.iter()
-            .enumerate()
-            .map(|(index, item)| {
-                item.map_err(|e| {
-                    error_map::vst3(format!("params: parameter {index} could not be read"), e)
-                })
-                .and_then(|declared| {
-                    let failed = |what: &str, e| {
-                        error_map::vst3(
-                            format!("params: parameter {index} `{}`'s {what}", declared.title),
-                            e,
-                        )
-                    };
-                    let range = view
-                        .plain_range(declared.id)
-                        .map_err(|e| failed("plain range could not be read", e))?;
-                    let default = match declared.default {
-                        Some(at) => view
-                            .to_plain(declared.id, at)
-                            .map_err(|e| failed("plain value could not be read", e))?,
-                        None => *range.start(),
-                    };
-                    let group = match declared.unit {
-                        None => Vec::new(),
-                        Some(unit) => units
-                            .path(unit)
-                            .map_err(|e| {
-                                unplaced = true;
-                                failed("unit could not be placed", e)
-                            })?
-                            .into_iter()
-                            .map(str::to_owned)
-                            .collect(),
-                    };
-                    describe(index, &declared, range.into_inner(), default, group)
-                })
+    let Some(view) = plugin.params() else {
+        return Vec::new();
+    };
+    view.iter()
+        .enumerate()
+        .map(|(index, item)| {
+            item.map_err(|e| {
+                error_map::vst3(format!("params: parameter {index} could not be read"), e)
             })
-            .collect()
-    });
-    if !unplaced {
-        for (index, error) in unread {
-            tracing::debug!(unit_index = index, %error, "a unit could not be read");
-        }
-    }
-    params
+            .and_then(|declared| {
+                let failed = |what: &str, e| {
+                    error_map::vst3(
+                        format!("params: parameter {index} `{}`'s {what}", declared.title),
+                        e,
+                    )
+                };
+                let range = view
+                    .plain_range(declared.id)
+                    .map_err(|e| failed("plain range could not be read", e))?;
+                let default = match declared.default {
+                    Some(at) => view
+                        .to_plain(declared.id, at)
+                        .map_err(|e| failed("plain value could not be read", e))?,
+                    None => *range.start(),
+                };
+                let group = match declared.unit {
+                    None => Vec::new(),
+                    Some(unit) => units
+                        .path(unit)
+                        .map_err(|e| failed("unit could not be placed", e))?
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
+                };
+                describe(index, &declared, range.into_inner(), default, group)
+            })
+        })
+        .collect()
 }
 
 fn describe(
