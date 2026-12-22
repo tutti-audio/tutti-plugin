@@ -1,0 +1,68 @@
+[package]
+name = "tutti-plugin-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The process plugins run in for tutti-plugin-client: a library and its one-line executable"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "plugin", "clap", "vst3", "host"]
+categories = ["multimedia::audio"]
+readme = "README.md"
+documentation = "https://docs.rs/tutti-plugin-server"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true
+
+[features]
+# No default; at least one format is required.
+# Hosting CLAP plugins.
+clap = ["tutti-plugin-host/clap"]
+# Hosting VST 3 plugins.
+vst3 = ["tutti-plugin-host/vst3"]
+
+[lib]
+name = "tutti_plugin_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tutti-plugin-server"
+path = "src/main.rs"
+
+[dependencies]
+# The messages, and the client's values.
+tutti-plugin-client = { version = "0.1.0", path = "../tutti-plugin-client" }
+tutti-plugin-child = { version = "0.1.0", path = "../tutti-plugin-child" }
+tutti-plugin-host = { version = "0.1.0", path = "../tutti-plugin-host" }
+tutti-ipc-channel.workspace = true
+tutti-rt-main-thread.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+# The fake server writes the channel as the real one does.
+tutti-ipc-channel.workspace = true
+tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
+# The plugins the tests load: their cdylibs are built first (`cargo build -p tutti-shared-plugin -p tutti-fault-plugin`).
+tutti-shared-plugin = { path = "../../testing/tutti-shared-plugin" }
+tutti-fault-plugin = { path = "../../testing/tutti-fault-plugin" }
+
+# The tests load both formats.
+[[test]]
+name = "plugins"
+required-features = ["clap", "vst3"]
+
+[[test]]
+name = "process"
+required-features = ["clap", "vst3"]
+
+# Programs the `process` tests run, built with them: a server that misbehaves and a client that dies.
+[[example]]
+name = "plugin-server-fake"
+path = "tests/helpers/fake_server.rs"
+
+[[example]]
+name = "plugin-server-orphan"
+path = "tests/helpers/orphan.rs"

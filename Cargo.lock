@@ -1005,6 +1005,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-ipc-channel"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=ddd805eb8028a539de0493e3c376bcd539a113a8#ddd805eb8028a539de0493e3c376bcd539a113a8"
+dependencies = [
+ "rustix",
+ "thiserror",
+ "tutti-ipc-shm",
+ "windows-sys",
+]
+
+[[package]]
+name = "tutti-ipc-shm"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=ddd805eb8028a539de0493e3c376bcd539a113a8#ddd805eb8028a539de0493e3c376bcd539a113a8"
+dependencies = [
+ "rustix",
+ "thiserror",
+ "windows-sys",
+]
+
+[[package]]
 name = "tutti-midi-set"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=da93f0de3410bbe9bde8270deeabb91e1bf5aea3#da93f0de3410bbe9bde8270deeabb91e1bf5aea3"
@@ -1055,6 +1076,21 @@ dependencies = [
  "rustix",
  "tempfile",
  "windows-sys",
+]
+
+[[package]]
+name = "tutti-plugin-client"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "serde",
+ "tutti-buffers",
+ "tutti-ipc-channel",
+ "tutti-param",
+ "tutti-plugin-child",
+ "tutti-plugin-db",
+ "tutti-plugin-types",
+ "tutti-units",
 ]
 
 [[package]]
@@ -1148,6 +1184,21 @@ dependencies = [
  "tutti-vst3-test-plugin",
  "walkdir",
  "web-time",
+]
+
+[[package]]
+name = "tutti-plugin-server"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "tutti-fault-plugin",
+ "tutti-ipc-channel",
+ "tutti-plugin-child",
+ "tutti-plugin-client",
+ "tutti-plugin-db",
+ "tutti-plugin-host",
+ "tutti-rt-main-thread",
+ "tutti-shared-plugin",
 ]
 
 [[package]]

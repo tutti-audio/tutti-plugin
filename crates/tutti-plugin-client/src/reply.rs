@@ -1,0 +1,153 @@
+use std::error;
+use std::fmt;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use tutti_plugin_types::{Error, ErrorKind};
+
+use crate::connection::Connection;
+
+/// The receiving end of one answer of the server's.
+///
+/// Requests are answered in the order they were made. A wait that times out leaves the reply as it was, to be waited
+/// on again. A reply that is dropped, or an answer that comes after that, drops the value as any value drops: a
+/// [`Plugin`](crate::Plugin) nobody takes is closed in the server.
+///
+/// A reply keeps its server running.
+#[must_use = "what the server answers is only seen through the reply"]
+pub struct Reply<T> {
+    answer: Receiver<Result<T, Error>>,
+    _connection: Arc<Connection>,
+}
+
+impl<T> Reply<T> {
+    pub(crate) fn new(answer: Receiver<Result<T, Error>>, connection: Arc<Connection>) -> Reply<T> {
+        Reply {
+            answer,
+            _connection: connection,
+        }
+    }
+
+    /// Takes the answer if it has arrived. It never waits.
+    ///
+    /// # Errors
+    ///
+    /// [`TryRecvError::Empty`] while there is none, and [`TryRecvError::Failed`] when the call failed, the server has
+    /// ended ([`ErrorKind::Gone`]) or the answer was taken already (also `Gone`).
+    pub fn try_recv(&self) -> Result<T, TryRecvError> {
+        match self.answer.try_recv() {
+            Ok(answer) => answer.map_err(TryRecvError::Failed),
+            Err(mpsc::TryRecvError::Empty) => Err(TryRecvError::Empty),
+            Err(mpsc::TryRecvError::Disconnected) => Err(TryRecvError::Failed(taken())),
+        }
+    }
+
+    /// Waits for the answer, for `timeout` at most.
+    ///
+    /// # Errors
+    ///
+    /// [`RecvTimeoutError::Timeout`], and [`RecvTimeoutError::Failed`] as [`try_recv`](Self::try_recv).
+    pub fn recv_timeout(&self, timeout: Duration) -> Result<T, RecvTimeoutError> {
+        match self.answer.recv_timeout(timeout) {
+            Ok(answer) => answer.map_err(RecvTimeoutError::Failed),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(RecvTimeoutError::Timeout),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(RecvTimeoutError::Failed(taken())),
+        }
+    }
+
+    /// Waits for the answer until `deadline` at most. One that has passed takes what has arrived.
+    ///
+    /// # Errors
+    ///
+    /// As [`recv_timeout`](Self::recv_timeout).
+    pub fn recv_deadline(&self, deadline: Instant) -> Result<T, RecvTimeoutError> {
+        self.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    }
+
+    /// Waits for the answer, however long it takes: for a plugin that hangs, until the server is killed.
+    ///
+    /// # Errors
+    ///
+    /// The call failed, the server has ended or the answer was taken already.
+    pub fn recv(&self) -> Result<T, Error> {
+        self.answer.recv().unwrap_or_else(|_| Err(taken()))
+    }
+}
+
+impl<T> fmt::Debug for Reply<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reply").finish_non_exhaustive()
+    }
+}
+
+fn taken() -> Error {
+    Error::new(ErrorKind::Gone, "reply: the answer was taken already")
+}
+
+/// Why [`Reply::try_recv`] gave no value.
+#[derive(Debug)]
+pub enum TryRecvError {
+    /// No answer yet.
+    Empty,
+    /// The call failed.
+    Failed(Error),
+}
+
+/// Why [`Reply::recv_timeout`] and [`Reply::recv_deadline`] gave no value.
+#[derive(Debug)]
+pub enum RecvTimeoutError {
+    /// No answer in time. The call still runs, and the reply can be waited on again.
+    Timeout,
+    /// The call failed.
+    Failed(Error),
+}
+
+impl fmt::Display for TryRecvError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TryRecvError::Empty => f.write_str("reply: no answer yet"),
+            TryRecvError::Failed(error) => error.fmt(f),
+        }
+    }
+}
+
+impl fmt::Display for RecvTimeoutError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RecvTimeoutError::Timeout => f.write_str("reply: no answer in time"),
+            RecvTimeoutError::Failed(error) => error.fmt(f),
+        }
+    }
+}
+
+impl error::Error for TryRecvError {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match self {
+            TryRecvError::Empty => None,
+            TryRecvError::Failed(error) => error.source(),
+        }
+    }
+}
+
+impl error::Error for RecvTimeoutError {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match self {
+            RecvTimeoutError::Timeout => None,
+            RecvTimeoutError::Failed(error) => error.source(),
+        }
+    }
+}
+
+/// The call's own error, or [`ErrorKind::TimedOut`] for a wait that ran out, so that `?` works where an [`Error`] is
+/// returned.
+impl From<RecvTimeoutError> for Error {
+    fn from(error: RecvTimeoutError) -> Error {
+        match error {
+            RecvTimeoutError::Timeout => {
+                Error::new(ErrorKind::TimedOut, "reply: no answer in time")
+            }
+            RecvTimeoutError::Failed(error) => error,
+        }
+    }
+}

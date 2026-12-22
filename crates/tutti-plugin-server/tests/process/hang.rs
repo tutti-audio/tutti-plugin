@@ -1,0 +1,116 @@
+//! A plugin that hangs in a call: waits time out, nothing the app does waits, and a kill answers everything.
+
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use tutti_plugin_client::{
+    ErrorKind, RecvTimeoutError, Server, ServerOptions, State, TryRecvError,
+};
+use tutti_plugin_db::Format;
+
+use crate::fault::example;
+use crate::support::*;
+
+/// Runs `work` on a thread and fails when it does not end: the guard of a call that must not wait.
+fn ends(what: &str, work: impl FnOnce() + Send + 'static) {
+    let (done, finished) = mpsc::channel();
+    let thread = thread::spawn(move || {
+        work();
+        let _ = done.send(());
+    });
+    finished
+        .recv_timeout(LIMIT)
+        .unwrap_or_else(|e| panic!("{what} did not end: {e}"));
+    thread.join().expect("no panic");
+}
+
+#[test]
+fn a_timeout_leaves_the_reply_usable() {
+    for format in FORMATS {
+        let (rig, server) = (Rig::new(), server());
+        let mut other = load(&server, &rig.shared(format));
+        let release = rig.path("release");
+        let fault = rig.fault(
+            format,
+            "waits",
+            &format!("wait-for-file({})", release.display()),
+        );
+        let loading = server.load(&fault.path, &fault.id, host());
+        let ports = other.ports();
+        // The server's main thread waits for a file that is not there.
+        assert!(matches!(
+            ports.recv_timeout(Duration::from_millis(100)),
+            Err(RecvTimeoutError::Timeout)
+        ));
+        assert!(matches!(ports.try_recv(), Err(TryRecvError::Empty)));
+        std::fs::write(&release, b"").unwrap();
+        let error = answer(loading).expect_err("the fault plugin makes no instance");
+        assert_ne!(error.kind(), ErrorKind::Gone, "{error}");
+        assert_eq!(get(ports).audio_inputs.len(), 2);
+    }
+}
+
+#[test]
+fn a_kill_answers_what_a_hung_plugin_keeps_waiting() {
+    for format in FORMATS {
+        let (rig, server) = (Rig::new(), server());
+        let mut other = load(&server, &rig.shared(format));
+        let fault = rig.fault(format, "hangs", "hang");
+        let loading = server.load(&fault.path, &fault.id, host());
+        let ports = other.ports();
+        server.kill();
+        for error in [
+            answer(loading).map(drop).expect_err("killed"),
+            answer(ports).map(drop).expect_err("killed"),
+            answer(other.save()).map(drop).expect_err("killed"),
+        ] {
+            assert_eq!(error.kind(), ErrorKind::Gone, "{format}: {error}");
+        }
+        assert!(server.exit().is_some());
+    }
+}
+
+/// The calls queue far more than the channel's buffers take, to a plugin that hangs.
+#[test]
+fn no_call_and_no_drop_waits_for_a_hung_plugin() {
+    let (rig, server) = (Rig::new(), server());
+    let mut plugin = load(&server, &rig.shared(Format::Clap));
+    let fault = rig.fault(Format::Clap, "hangs", "hang");
+    ends("a call or a drop", move || {
+        let loading = server.load(&fault.path, &fault.id, host());
+        let long = State::new(vec![1; 1 << 20]);
+        let replies: Vec<_> = (0..32).map(|_| plugin.restore(&long)).collect();
+        let closing = load_nothing(&server);
+        drop(plugin);
+        drop(replies);
+        drop(closing);
+        drop(loading);
+        drop(server);
+    });
+}
+
+fn load_nothing(server: &Server) -> impl Sized {
+    let rig = Rig::new();
+    let file = rig.shared(Format::Clap);
+    server.load(&file.path, &file.id, host())
+}
+
+/// A server that reads nothing: only the client's own writer keeps a call from waiting.
+#[test]
+fn no_call_waits_for_a_server_that_reads_nothing() {
+    let rig = Rig::new();
+    let deaf = rig.path(&format!("fake-deaf{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(example("plugin-server-fake"), &deaf).unwrap();
+    let server = Server::spawn(ServerOptions::new(deaf)).expect("it says hello");
+    let file = rig.shared(Format::Clap);
+    ends("a call or a drop", move || {
+        // Each load's message is a megabyte of path.
+        let long = "a".repeat(1 << 20);
+        let replies: Vec<_> = (0..32)
+            .map(|_| server.load(&long, &file.id, host()))
+            .collect();
+        drop(server);
+        drop(replies);
+    });
+}

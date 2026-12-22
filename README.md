@@ -13,9 +13,14 @@ Built on the format bindings in [tutti-plugin-formats](https://github.com/tutti-
 | [`tutti-plugin-ump`](crates/tutti-plugin-ump) | Universal MIDI Packets (MIDI 2.0 and 1.0) to a plugin's events, one note id per note, and a plugin's events back. |
 | [`tutti-plugin-scan`](crates/tutti-plugin-scan) | Finding plugin files, deciding what to scan, judging a scan's result, and the crash sentinel. |
 | [`tutti-plugin-probe`](crates/tutti-plugin-probe) | Describing plugins out of process, with time limits, so a crashing plugin cannot take the host down. |
+| [`tutti-plugin-client`](crates/tutti-plugin-client) | Loading plugins in a server process, from the app's side: a plugin that crashes or hangs takes the server, not the app. |
+| [`tutti-plugin-server`](crates/tutti-plugin-server) | The server process: a library and the executable that hosts the plugins for one client. |
+| [`tutti-plugin-child`](crates/tutti-plugin-child) | What the probe and the server share about a child process: its group or job, and finding its executable. |
 
 A host that only lists plugins depends on `tutti-plugin-db` alone. A host that scans also depends on
-`tutti-plugin-scan` and `tutti-plugin-probe`, and ships the probe's binary beside its own executable.
+`tutti-plugin-scan` and `tutti-plugin-probe`, and ships the probe's binary beside its own executable. A host that
+runs plugins in a server depends on `tutti-plugin-client` and ships the server's binary the same way; inactive plugins
+only so far (ports, parameters, state, notices).
 
 ## The flow
 
@@ -45,7 +50,8 @@ The crates save no file and pick no format: the app does, with `serde` behind th
 
 ```bash
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
-cargo build -p tutti-fault-plugin                                                # the library the probe's tests open
+cargo build -p tutti-fault-plugin                                                # the library the probe's and server's tests open
+cargo build -p tutti-shared-plugin                                               # the library the server's tests open
 cargo nextest run --workspace --all-features   # not `cargo test`: nextest isolates each test
 cargo test --workspace --all-features --doc    # nextest does not run doctests
 ```

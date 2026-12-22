@@ -1,0 +1,163 @@
+//! Load, ports, parameters, state, and errors that cross.
+
+use std::error::Error as _;
+
+use tutti_plugin_client::tutti_buffers::{ChannelCount, ChannelMap};
+use tutti_plugin_client::tutti_plugin_types::{AudioPort, EventPort, ParamFlags, Role};
+use tutti_plugin_client::{ErrorKind, Ports, Server, ServerOptions, State, wire};
+use tutti_plugin_db::{ClapId, Format, PluginId};
+use tutti_shared_plugin::transcript::Kind;
+
+use crate::script::{VALUES, saved, state};
+use crate::support::*;
+
+fn audio(name: &str, role: Role, channels: ChannelMap, default_active: bool) -> AudioPort {
+    AudioPort {
+        name: name.to_owned(),
+        role,
+        channels,
+        default_active,
+    }
+}
+
+fn notes(name: &str) -> Vec<EventPort> {
+    vec![EventPort {
+        name: name.to_owned(),
+        channels: ChannelCount::from_count(16),
+    }]
+}
+
+#[test]
+fn a_loaded_plugin_declares_the_test_plugins_ports() {
+    let (rig, server) = (Rig::new(), server());
+    for format in FORMATS {
+        let mut plugin = load(&server, &rig.shared(format));
+        assert_eq!(plugin.format(), format);
+        // VST 3 marks the aux bus not default-active; CLAP has no such flag.
+        let aux_active = format == Format::Clap;
+        let expected = Ports {
+            audio_inputs: vec![
+                audio("Main in", Role::Main, ChannelMap::STEREO, true),
+                audio("Aux in", Role::Aux, ChannelMap::MONO, aux_active),
+            ],
+            audio_outputs: vec![audio("Main out", Role::Main, ChannelMap::STEREO, true)],
+            event_inputs: notes("Notes in"),
+            event_outputs: notes("Notes out"),
+        };
+        assert_eq!(get(plugin.ports()), expected, "{format}");
+    }
+}
+
+#[test]
+fn the_parameters_are_listed_as_the_plugin_declares_them() {
+    let (rig, server) = (Rig::new(), server());
+    for format in FORMATS {
+        let mut plugin = load(&server, &rig.shared(format));
+        let params: Vec<_> = get(plugin.params())
+            .into_iter()
+            .map(|p| p.expect("every parameter is read"))
+            .collect();
+        let names: Vec<_> = params.iter().map(|p| (p.id().get(), p.name())).collect();
+        assert_eq!(
+            names,
+            [
+                (0, "Gain"),
+                (1, "Mode"),
+                (2, "Meter"),
+                (3, "Hidden"),
+                (4, "Script"),
+                (5, "Tone")
+            ],
+            "{format}"
+        );
+        let gain = &params[0];
+        assert_eq!((gain.range().start(), gain.range().end()), (-12.0, 0.0));
+        assert_eq!(gain.default(), -6.0);
+        assert_eq!(
+            params[1].range().steps().map(std::num::NonZeroU32::get),
+            Some(3)
+        );
+        assert!(params[2].flags().contains(ParamFlags::READ_ONLY));
+        assert!(params[3].flags().contains(ParamFlags::HIDDEN));
+        assert_eq!(params[5].group(), ["Voices", "Filter"]);
+
+        // Script bit 7: `Mode` is declared unreadable, and is an error at its position.
+        get(plugin.restore(&state(1 << 7, VALUES)));
+        let params = get(plugin.params());
+        assert_eq!(params.len(), 6, "{format}");
+        let unread = params[1].as_ref().expect_err("Mode cannot be read");
+        assert_eq!(unread.kind(), ErrorKind::Malformed, "{unread}");
+        assert!(params[0].is_ok() && params[2].is_ok(), "{format}");
+    }
+}
+
+#[test]
+fn a_saved_state_holds_what_was_restored_and_goes_to_another_server() {
+    let rig = Rig::new();
+    let (first, second) = (server(), server());
+    for format in FORMATS {
+        let file = rig.shared(format);
+        let mut plugin = load(&first, &file);
+        // Script word 1: the mode that delays.
+        get(plugin.restore(&state(1, VALUES)));
+        let kept: State = get(plugin.save());
+
+        let mut other = load(&second, &file);
+        get(other.restore(&kept));
+        let read = saved(&mut other);
+        assert_eq!((read.word, read.values), (1, VALUES), "{format}");
+        assert!(read.of(Kind::Restore).next().is_some(), "{format}");
+    }
+}
+
+/// An error of the in-process host crosses with its kind, its reason and its cause as text.
+#[test]
+fn an_error_crosses_with_its_kind_reason_and_cause() {
+    let (rig, server) = (Rig::new(), server());
+    for format in FORMATS {
+        let file = rig.shared(format);
+        let unknown = PluginId::Clap(ClapId::new("tutti.shared.nope".to_owned()).unwrap());
+        if format == Format::Clap {
+            let error = answer(server.load(&file.path, &unknown, host())).expect_err("no such id");
+            assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
+            assert!(error.reason().starts_with("load: "), "{error}");
+        }
+        let mut plugin = load(&server, &file);
+        // Script bit 9: the aux input cannot be read, so the ports cannot.
+        get(plugin.restore(&state(1 << 9, VALUES)));
+        let error = answer(plugin.ports()).expect_err("an unreadable port");
+        assert!(error.reason().starts_with("ports: audio input"), "{error}");
+        assert!(error.source().is_some(), "{format}: the cause crosses");
+        // The plugin and the server go on.
+        get(plugin.save());
+    }
+}
+
+/// A state too long for a message is refused by name, and nothing of it is sent.
+#[test]
+fn a_state_longer_than_a_message_is_refused() {
+    let (rig, server) = (Rig::new(), server());
+    let mut plugin = load(&server, &rig.shared(Format::Clap));
+    let long = State::new(vec![0; wire::MAX_MESSAGE]);
+    let error = answer(plugin.restore(&long)).expect_err("too long");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert!(error.reason().starts_with("restore: "), "{error}");
+    get(plugin.save());
+}
+
+#[test]
+fn two_servers_never_give_two_plugins_one_id() {
+    let rig = Rig::new();
+    let first = server();
+    let second = Server::spawn(ServerOptions::new(SERVER)).unwrap();
+    let file = rig.shared(Format::Clap);
+    let ids = [
+        load(&first, &file).id(),
+        load(&second, &file).id(),
+        load(&first, &file).id(),
+    ];
+    assert!(
+        ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2],
+        "{ids:?}"
+    );
+}

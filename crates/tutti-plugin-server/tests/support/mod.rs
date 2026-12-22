@@ -1,0 +1,121 @@
+//! What both test binaries share: the built server, the plugin files and the figures of the test plugin.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use tempfile::TempDir;
+use tutti_plugin_client::{Error, Host, Plugin, Reply, Server, ServerOptions};
+use tutti_plugin_db::{ClapId, ClassUid, Format, PluginId};
+
+/// The server executable cargo built for these tests.
+pub(crate) const SERVER: &str = env!("CARGO_BIN_EXE_tutti-plugin-server");
+
+/// A bound on waiting for what must happen: it only guards a hang, and no test asserts that anything is quick.
+pub(crate) const LIMIT: Duration = Duration::from_secs(60);
+
+pub(crate) const FORMATS: [Format; 2] = [Format::Clap, Format::Vst3];
+
+/// The answer of a reply that must answer.
+pub(crate) fn get<T>(reply: Reply<T>) -> T {
+    answer(reply).unwrap_or_else(|e| panic!("{e}: {:?}", std::error::Error::source(&e)))
+}
+
+/// What a reply answered, a value or an error.
+pub(crate) fn answer<T>(reply: Reply<T>) -> Result<T, Error> {
+    Ok(reply.recv_timeout(LIMIT)?)
+}
+
+pub(crate) fn server() -> Server {
+    Server::spawn(ServerOptions::new(SERVER)).expect("the server starts")
+}
+
+pub(crate) fn host() -> Host {
+    Host::new("tutti-plugin-server tests", "1.0")
+}
+
+/// Plugin files of one test, each in the folder of its own.
+pub(crate) struct Rig {
+    dir: TempDir,
+}
+
+/// A plugin file and the id of the plugin in it.
+pub(crate) struct File {
+    pub(crate) path: PathBuf,
+    pub(crate) id: PluginId,
+}
+
+impl Rig {
+    pub(crate) fn new() -> Rig {
+        Rig {
+            dir: tempfile::tempdir().expect("a temporary folder"),
+        }
+    }
+
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    /// The host's test plugin (`tutti-shared-plugin`).
+    pub(crate) fn shared(&self, format: Format) -> File {
+        let id = match format {
+            Format::Clap => clap_id("tutti.shared"),
+            _ => vst3_id(*b"tutti-shared-cmp"),
+        };
+        File {
+            path: self.install("shared", "tutti_shared_plugin", format),
+            id,
+        }
+    }
+
+    pub(crate) fn install(&self, name: &str, library: &str, format: Format) -> PathBuf {
+        let extension = match format {
+            Format::Clap => "clap",
+            _ => "vst3",
+        };
+        let folder = self.path(&format!("{extension}-{name}"));
+        let path = folder.join(format!("{name}.{extension}"));
+        // A VST 3 module on macOS is a bundle whose binary the bundle names; elsewhere the library file is the module.
+        let module = if cfg!(target_os = "macos") && format == Format::Vst3 {
+            path.join("Contents/MacOS").join(name)
+        } else {
+            path.clone()
+        };
+        fs::create_dir_all(module.parent().expect("a folder")).expect("a folder");
+        fs::copy(built(library), module).expect("a copy of the plugin");
+        path
+    }
+}
+
+pub(crate) fn clap_id(id: &str) -> PluginId {
+    PluginId::Clap(ClapId::new(id.to_owned()).expect("a usable CLAP id"))
+}
+
+/// The persisted id of a class whose `TUID` holds `bytes`, which on Windows is not the memory order.
+pub(crate) fn vst3_id(mut bytes: [u8; 16]) -> PluginId {
+    if cfg!(windows) {
+        bytes[..4].reverse();
+        bytes[4..6].reverse();
+        bytes[6..8].reverse();
+    }
+    PluginId::Vst3(ClassUid::from(bytes))
+}
+
+/// The cdylib of the crate `name`, found walking up from the test binary.
+fn built(name: &str) -> PathBuf {
+    let name = format!(
+        "{}{name}{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let exe = std::env::current_exe().expect("the running executable's path");
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| panic!("{name} was not found: build it first (`cargo build -p ...`)"))
+}
+
+pub(crate) fn load(server: &Server, file: &File) -> Plugin {
+    get(server.load(&file.path, &file.id, host()))
+}

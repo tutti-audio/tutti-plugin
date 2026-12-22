@@ -1,12 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/tutti-plugin-child",
     "crates/tutti-plugin-db",
+    "crates/tutti-plugin-child",
     "crates/tutti-plugin-scan",
     "crates/tutti-plugin-probe",
     "crates/tutti-plugin-types",
     "crates/tutti-plugin-host",
+    "crates/tutti-plugin-client",
+    "crates/tutti-plugin-server",
     "crates/tutti-plugin-ump",
     "testing/tutti-plugin-contract",
     "testing/tutti-fault-plugin",
@@ -53,6 +55,8 @@ tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d
 tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.1.0" }
 # Universal MIDI Packets and their per-note state, at the revision of `tutti-midi1`.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "da93f0de3410bbe9bde8270deeabb91e1bf5aea3", version = "0.1.0" }
+# Messages between a host process and the plugin server it spawns, at a pinned revision until it is on crates.io.
+tutti-ipc-channel = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "ddd805eb8028a539de0493e3c376bcd539a113a8", version = "0.1.0" }
 # Process groups: killing a child with what it started, without `unsafe` on unix.
 rustix = { version = "1", default-features = false, features = ["std", "process"] }
 # The range contract a range-checked type is tested against.

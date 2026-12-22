@@ -20,9 +20,9 @@ jobs:
       - run: rustup toolchain install
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked
-      # No feature. The host needs a format feature, and the contract has every format of it on, so this run leaves
-      # both out.
-      - run: cargo clippy --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --all-targets --locked
+      # No feature. The host needs a format feature, as does the server, which forwards its own to it, and the
+      # contract has every format of the host on, so this run leaves the three out.
+      - run: cargo clippy --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --all-targets --locked
       # Each format's feature alone: neither pulls the other's binding. By package, since the contract turns every
       # format of the host on in a workspace run.
       - run: cargo clippy -p tutti-plugin-scan -p tutti-plugin-probe --all-targets --features clap --locked
@@ -31,12 +31,15 @@ jobs:
       - run: cargo clippy -p tutti-plugin-host --all-targets --features vst3 --locked
       - run: cargo clippy -p tutti-plugin-host --all-targets --features clap,ara --locked
       - run: cargo clippy -p tutti-plugin-host --all-targets --features vst3,ara --locked
+      # The server with one format. Its tests need both, so they run in the `--all-features` runs alone.
+      - run: cargo clippy -p tutti-plugin-server --all-targets --features clap --locked
+      - run: cargo clippy -p tutti-plugin-server --all-targets --features vst3 --locked
       - run: cargo test --workspace --all-features --doc --locked
-      - run: cargo test --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --doc --locked
+      - run: cargo test --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --doc --locked
       - run: cargo doc --workspace --no-deps --all-features --locked
         env:
           RUSTDOCFLAGS: -D warnings
-      - run: cargo doc --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --no-deps --locked
+      - run: cargo doc --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
       # One copy of each tutti crate: the bindings pin `tutti-units` and its neighbours by git revision, and a
@@ -53,9 +56,9 @@ jobs:
             fi
           done
       - run: cargo clippy --workspace --target aarch64-apple-darwin --all-targets --all-features --locked
-      - run: cargo clippy --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --target aarch64-apple-darwin --all-targets --locked
+      - run: cargo clippy --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --target aarch64-apple-darwin --all-targets --locked
       - run: cargo clippy --workspace --target x86_64-pc-windows-msvc --all-targets --all-features --locked
-      - run: cargo clippy --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --target x86_64-pc-windows-msvc --all-targets --locked
+      - run: cargo clippy --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --target x86_64-pc-windows-msvc --all-targets --locked
 
   # The tests on each OS, with and without the optional features.
   test:
@@ -77,16 +80,16 @@ jobs:
       # dev-dependency (it builds the rlib only): build their libraries first. `--all-targets` is what makes
       # cargo's resolver accept a dev-dependency to `-p`. A missing library fails the tests, never skips them.
       - run: cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets --locked
-      # The probe tests also open the fault plugin's library, and run the child binary cargo builds with them
+      # The probe and server tests also open the fault plugin's library, and the probe's run the child binary cargo builds with them
       # (`CARGO_BIN_EXE_tutti-plugin-probe`), with the formats the features under test name.
       - run: cargo build -p tutti-fault-plugin --locked
-      # The test plugin the host's contract opens (its own tests link it as a library; the contract opens the cdylib).
+      # The test plugin the host's contract and the server's tests open (its own tests link it as a library).
       - run: cargo build -p tutti-shared-plugin --locked
       # The ARA test plugin the contract's ARA tests open. `--examples` (it has none) is what makes cargo's resolver
       # accept a dev-dependency to `-p`; `--all-targets` would build the package's own tests, which it cannot.
       - run: cargo build -p tutti-ara-test-shell --lib --examples --locked
       - run: cargo nextest run --workspace --all-features --locked
-      - run: cargo nextest run --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --locked
+      - run: cargo nextest run --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --locked
       # One format alone, by package (see the check job).
       - run: cargo nextest run -p tutti-plugin-scan -p tutti-plugin-probe --features clap --locked
       - run: cargo nextest run -p tutti-plugin-scan -p tutti-plugin-probe --features vst3 --locked
@@ -96,7 +99,7 @@ jobs:
       - run: cargo nextest run -p tutti-plugin-host --features vst3,ara --locked
       # nextest does not run doctests.
       - run: cargo test --workspace --all-features --doc --locked
-      - run: cargo test --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --doc --locked
+      - run: cargo test --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --doc --locked
 
   # Licences, advisories, bans and sources of the dependency tree, from deny.toml.
   deny:

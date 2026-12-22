@@ -1,0 +1,121 @@
+//! The messages between a client and its server: `postcard` over `tutti-ipc-channel`, one value per message.
+//!
+//! It is public for `tutti-plugin-server` alone and is no part of this crate's API: the two are built from one
+//! revision, the server's first message says which, and no other is spoken with.
+
+use std::borrow::Cow;
+use std::ffi::OsString;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use tutti_plugin_db::PluginId;
+use tutti_plugin_types::{Closed, Error, ErrorKind, InstanceId, Notice, ParamInfo, Ports, State};
+
+/// The number of this protocol.
+pub const PROTOCOL: u32 = 1;
+
+/// The version of this crate, which a server must be built with.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The longest message either side sends or takes, in bytes. A plugin's state is the one thing that comes near it.
+pub const MAX_MESSAGE: usize = 1 << 30;
+
+/// The server's first message. Its form never changes, so that any client can read what any server speaks.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Hello {
+    pub protocol: u32,
+    pub version: String,
+}
+
+/// From the client: `ask` about `plugin`, answered under the number `call`.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Request<'a> {
+    pub call: u64,
+    pub plugin: InstanceId,
+    pub ask: Ask<'a>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Ask<'a> {
+    Load {
+        file: OsString,
+        id: PluginId,
+        host_name: String,
+        host_version: String,
+    },
+    Ports,
+    Params,
+    Save,
+    Restore(Cow<'a, State>),
+    Close,
+}
+
+impl Ask<'_> {
+    /// The call's name, as an error's reason starts with it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Ask::Load { .. } => "load",
+            Ask::Ports => "ports",
+            Ask::Params => "params",
+            Ask::Save => "save",
+            Ask::Restore(_) => "restore",
+            Ask::Close => "close",
+        }
+    }
+}
+
+/// From the server, after its [`Hello`].
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Message {
+    Answer {
+        call: u64,
+        plugin: InstanceId,
+        answer: Result<Answer, Error>,
+    },
+    /// What `plugin` told its host, sent before the answer of the call that raised it.
+    Notices {
+        plugin: InstanceId,
+        notices: Vec<Notice>,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Answer {
+    Loaded,
+    Ports(Ports),
+    Params(Vec<Result<ParamInfo, Error>>),
+    Saved(State),
+    Restored,
+    Closed(Closed),
+}
+
+/// The bytes of `message`, the one place the length of a message is limited.
+///
+/// # Errors
+///
+/// [`ErrorKind::InvalidInput`] for a message longer than [`MAX_MESSAGE`], found before any of it is written out, with
+/// a reason that starts with `call`. [`ErrorKind::Malformed`] for a value that has no encoding.
+pub fn encode(call: &str, message: &impl Serialize) -> Result<Vec<u8>, Error> {
+    let failed = |e: postcard::Error| {
+        Error::new(ErrorKind::Malformed, format!("{call}: not encoded")).with_source(e)
+    };
+    let len = postcard::experimental::serialized_size(message).map_err(failed)?;
+    if len > MAX_MESSAGE {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("{call}: a message of {len} bytes is longer than the {MAX_MESSAGE} one may be"),
+        ));
+    }
+    postcard::to_stdvec(message).map_err(failed)
+}
+
+/// The value a message's bytes are.
+///
+/// # Errors
+///
+/// [`ErrorKind::Malformed`] for bytes that are no such value.
+pub fn decode<T: DeserializeOwned>(message: &[u8]) -> Result<T, Error> {
+    postcard::from_bytes(message).map_err(|e| {
+        Error::new(ErrorKind::Malformed, "a message that cannot be read").with_source(e)
+    })
+}

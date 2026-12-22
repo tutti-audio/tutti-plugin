@@ -1,0 +1,39 @@
+//! The fault plugin (`tutti-fault-plugin`), and the programs built for these tests.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use tutti_plugin_db::Format;
+
+use crate::support::{File, Rig, SERVER, clap_id, vst3_id};
+
+impl Rig {
+    /// The fault plugin in `mode`, under `name`: each name is a library of its own.
+    pub(crate) fn fault(&self, format: Format, name: &str, mode: &str) -> File {
+        let path = self.install(name, "tutti_fault_plugin", format);
+        // The plugin reads the sidecar beside the library file, which in a macOS bundle is inside it.
+        let module = if cfg!(target_os = "macos") && format == Format::Vst3 {
+            path.join("Contents/MacOS").join(name)
+        } else {
+            path.clone()
+        };
+        let mut sidecar = module.into_os_string();
+        sidecar.push(".fault");
+        fs::write(sidecar, mode).expect("a sidecar");
+        let id = match format {
+            Format::Clap => clap_id("tutti.fault"),
+            _ => vst3_id(*b"tutti-fault-0001"),
+        };
+        File { path, id }
+    }
+}
+
+/// The example `name` of this package, which cargo builds beside the server.
+pub(crate) fn example(name: &str) -> PathBuf {
+    let folder = Path::new(SERVER).parent().expect("a folder");
+    let path = folder
+        .join("examples")
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    assert!(path.is_file(), "{} was not built", path.display());
+    path
+}

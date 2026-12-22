@@ -1,0 +1,28 @@
+[package]
+name = "tutti-plugin-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Using plugins that run in a server process, so that a crash or a hang in a plugin ends the server and not the app"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "plugin", "clap", "vst3", "host"]
+categories = ["multimedia::audio"]
+readme = "README.md"
+documentation = "https://docs.rs/tutti-plugin-client"
+
+[lints]
+workspace = true
+
+[dependencies]
+tutti-plugin-child = { version = "0.1.0", path = "../tutti-plugin-child" }
+tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db", features = ["serde"] }
+tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types", features = ["serde"] }
+# The crates whose types the API has, re-exported.
+tutti-buffers.workspace = true
+tutti-param.workspace = true
+tutti-units.workspace = true
+# The channel to the server, and the messages on it.
+tutti-ipc-channel.workspace = true
+serde.workspace = true
+postcard.workspace = true
