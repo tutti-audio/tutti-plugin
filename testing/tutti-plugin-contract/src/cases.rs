@@ -50,6 +50,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
             controller_class_is_not_a_plugin,
         ));
     }
+    list.extend(crate::bind_point::cases());
     list.extend(crate::ports::cases(format));
     list.extend(crate::params::cases(format));
     list.extend(crate::lifecycle::cases(format));

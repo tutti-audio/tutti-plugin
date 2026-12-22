@@ -20,9 +20,12 @@ workspace = true
 [features]
 # No default; at least one format is required.
 # Hosting CLAP plugins, through `tutti-clap`.
-clap = ["dep:tutti-clap", "dep:arrayvec"]
+clap = ["dep:tutti-clap", "dep:arrayvec", "tutti-ara?/clap"]
 # Hosting VST 3 plugins, through `tutti-vst3`.
-vst3 = ["dep:tutti-vst3", "dep:arrayvec", "dep:tracing"]
+vst3 = ["dep:tutti-vst3", "dep:arrayvec", "dep:tracing", "tutti-ara?/vst3"]
+# ARA (Audio Random Access) for the plugins of the formats that are on, through `tutti-ara`. It hosts no format of its
+# own.
+ara = ["dep:tutti-ara"]
 # `Serialize` and `Deserialize` for the values of `tutti-plugin-types` and the db's records.
 serde = ["tutti-plugin-types/serde", "tutti-plugin-db/serde"]
 
@@ -51,6 +54,7 @@ tutti-rt-seqlock.workspace = true
 tracing = { workspace = true, optional = true }
 tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }
+tutti-ara = { workspace = true, optional = true }
 
 [dev-dependencies]
 trybuild = "1"

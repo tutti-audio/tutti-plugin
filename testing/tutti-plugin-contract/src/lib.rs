@@ -13,10 +13,14 @@
 //!   differ. A figure is written here from the specs, never read from the plugin.
 //! - A case a format cannot pass is a `Gap`: it must fail with the stated text. `ratchet` holds a format's gap list to its count, so a gap cannot be added, or closed, unnoticed (`gaps = N` only shrinks).
 //!
+//! ARA has its own test binary, `tests/ara`, behind the feature `ara`: it opens the ARA test plugin's shells in place
+//! of the witness.
+//!
 //! With no format feature on the crate is empty: there is nothing to run a case against.
 #![cfg(any(feature = "clap", feature = "vst3"))]
 #![forbid(unsafe_code)]
 
+mod bind_point;
 mod cases;
 mod editor;
 mod edits;

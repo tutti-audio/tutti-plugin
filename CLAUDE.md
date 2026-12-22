@@ -18,11 +18,12 @@ rustdoc is the truth.
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --exclude tutti-plugin-host --all-targets -- -D warnings   # no feature
-cargo clippy --workspace --all-targets --all-features -- -D warnings                  # and --features clap, --features vst3
+cargo clippy --workspace --all-targets --all-features -- -D warnings                  # and --features clap, vst3, clap,ara, vst3,ara
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                         # the library the probe's tests open
 cargo build -p tutti-shared-plugin                        # the witness the host's contract opens (its own tests need no build first)
-cargo nextest run --workspace --exclude tutti-plugin-host # not `cargo test`; and with all of the workspace under --all-features, --features clap, --features vst3
+cargo build -p tutti-ara-test-shell --lib --examples         # the ARA plugin the contract's ARA tests open (not --all-targets)
+cargo nextest run --workspace --exclude tutti-plugin-host # not `cargo test`; and with all of the workspace under --all-features, --features clap, vst3, clap,ara, vst3,ara
 cargo test --workspace --exclude tutti-plugin-host --doc  # nextest does not run doctests; and again with --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --exclude tutti-plugin-host --no-deps   # and again with --all-features
 cargo tree -d --workspace --target all -e normal,build,dev --depth 0 --prefix none   # no `tutti-` line, with each feature set
@@ -61,8 +62,11 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    no future and no poll form.
 
 5. `tutti-plugin-host`: hosts a plugin in process, one module per format behind the features `clap` and `vst3` (no default;
-   at least one is required, and with neither the crate does not compile), and `serde` forwarding to the value crates.
-   Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, optional), on `tutti-rt-main-thread`,
+   at least one is required, and with neither the crate does not compile), `ara` (off by default, no format of its own:
+   ARA on a loaded plugin through `tutti-ara`, with its `clap` and `vst3` glue for the formats that are on) and `serde`
+   forwarding to the value crates.
+   Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, optional), on `tutti-ara` (`ara`,
+   from the bindings' repository at their revision), on `tutti-rt-main-thread`,
    for the audio path on `tutti-buffers`, `tutti-rt-metrics`, `tutti-rt-seqlock` (the parameter values' carrier),
    `tutti-events` (an event's place in a block), `tutti-midi1` (the MIDI messages a push tells apart), `tutti-music`
    (a transport's bar position, which the crate re-exports with the other crates whose types its API has),
@@ -81,7 +85,8 @@ read back through the transcript it saves (`tutti_shared_plugin::transcript`).
 `testing/tutti-plugin-contract` (never shipped, dev-only: nothing under `crates/` depends on it) is the host's contract: every
 case against every format that is on, over the witness, one `libtest-mimic` trial per (format, case) and one per format
 for its gap ratchet. The out-of-process twin's piece adds the trait that lets the cases run against a second host. It is
-empty with no format feature on.
+empty with no format feature on. Its feature `ara` adds `tests/ara`, a test binary of its own, over the ARA test
+plugin's CLAP and VST 3 shells (`tutti-ara-test-shell`, from `tutti-plugin-formats`).
 
 Scan and probe do not depend on types, and types does not depend on them; the host depends on neither scan nor probe. A tutti crate from another repository
 is named in `[workspace.dependencies]` at the revision the format bindings pin, and CI fails when a tutti crate appears

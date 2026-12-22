@@ -212,6 +212,10 @@ impl Plugin {
     /// has no variant for is `Discrete` with the channel count the plugin declared, and so is a VST 3 bus that gives no
     /// arrangement or one of another count.
     ///
+    /// On CLAP, reading the audio ports passes the binding's bind point: what a plugin must be given before it is used
+    /// (`set_bound_value` of the binding, which ARA's bind goes through) is given before this call.
+    /// [`activate`](Self::activate) reads the ports too.
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) (or the binding's kind) when a port or bus cannot be read

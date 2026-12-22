@@ -21,11 +21,29 @@ impl Rig {
     /// When the library is not built (`cargo build -p tutti-shared-plugin`) or is older than the witness's sources:
     /// absence and staleness are failures, never a skip.
     pub fn new() -> Rig {
-        let library = witness_library();
+        Rig::of(&witness_library())
+    }
+
+    /// The ARA test plugin's shell in place of the witness, copied once per format that is on. Each copy is its own
+    /// image, with its own state of the C plugin inside.
+    ///
+    /// # Panics
+    ///
+    /// When the library is not built (`cargo build -p tutti-ara-test-shell --lib --examples`): absence is a failure,
+    /// never a skip.
+    #[cfg(feature = "ara")]
+    pub fn ara_shell() -> Rig {
+        Rig::of(&built_library(
+            "tutti_ara_test_shell",
+            "cargo build -p tutti-ara-test-shell --lib --examples",
+        ))
+    }
+
+    fn of(library: &Path) -> Rig {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let files = Format::ALL
             .iter()
-            .map(|&format| (format, install(dir.path(), &library, format)))
+            .map(|&format| (format, install(dir.path(), library, format)))
             .collect();
         Rig { dir, files }
     }

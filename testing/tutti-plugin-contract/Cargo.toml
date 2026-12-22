@@ -17,6 +17,9 @@ workspace = true
 [features]
 clap = ["cases", "tutti-plugin-host/clap"]
 vst3 = ["cases", "tutti-plugin-host/vst3"]
+# The ARA tests (`tests/ara`), over the formats that are on. They open the ARA test shell's cdylib, which
+# `cargo build -p tutti-ara-test-shell --lib --examples` makes first.
+ara = ["cases", "tutti-plugin-host/ara"]
 # What the cases need, whichever format runs them.
 cases = [
     "dep:assert_no_alloc",
@@ -54,8 +57,14 @@ tutti-units = { workspace = true, optional = true }
 [dev-dependencies]
 tutti-rt-main-thread.workspace = true
 libtest-mimic = "0.8"
+# The plugin the ARA tests load; they open its cdylib.
+tutti-ara-test-shell.workspace = true
 
 # One trial per (format, case) and one per format's gap ratchet: a data-driven list, so the harness is libtest-mimic's.
 [[test]]
 name = "contract"
 harness = false
+
+[[test]]
+name = "ara"
+required-features = ["ara"]

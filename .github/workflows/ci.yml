@@ -25,6 +25,8 @@ jobs:
       # Each format's feature alone: neither pulls the other's binding.
       - run: cargo clippy --workspace --all-targets --features clap --locked
       - run: cargo clippy --workspace --all-targets --features vst3 --locked
+      - run: cargo clippy --workspace --all-targets --features clap,ara --locked
+      - run: cargo clippy --workspace --all-targets --features vst3,ara --locked
       - run: cargo test --workspace --all-features --doc --locked
       - run: cargo test --workspace --exclude tutti-plugin-host --doc --locked
       - run: cargo doc --workspace --no-deps --all-features --locked
@@ -37,7 +39,7 @@ jobs:
       # second revision in the tree makes `Samples` and `Samples` two types. `--depth 0` lists only the duplicated
       # packages, so any `tutti-` line fails the step; once per feature set the jobs above use.
       - run: |
-          for features in "" "--all-features" "--features clap" "--features vst3"; do
+          for features in "" "--all-features" "--features clap" "--features vst3" "--features clap,ara" "--features vst3,ara"; do
             duplicated=$(cargo tree -d --workspace $features --target all -e normal,build,dev --depth 0 --prefix none --locked 2>/dev/null | grep '^tutti-' || true)
             if [ -n "$duplicated" ]; then
               echo "tutti crates in the tree twice (features: '$features'):"
@@ -75,10 +77,15 @@ jobs:
       - run: cargo build -p tutti-fault-plugin --locked
       # The witness the host's contract opens (its own tests link it as a library; the contract opens the cdylib).
       - run: cargo build -p tutti-shared-plugin --locked
+      # The ARA test plugin the contract's ARA tests open. `--examples` (it has none) is what makes cargo's resolver
+      # accept a dev-dependency to `-p`; `--all-targets` would build the package's own tests, which it cannot.
+      - run: cargo build -p tutti-ara-test-shell --lib --examples --locked
       - run: cargo nextest run --workspace --all-features --locked
       - run: cargo nextest run --workspace --exclude tutti-plugin-host --locked
       - run: cargo nextest run --workspace --features clap --locked
       - run: cargo nextest run --workspace --features vst3 --locked
+      - run: cargo nextest run --workspace --features clap,ara --locked
+      - run: cargo nextest run --workspace --features vst3,ara --locked
       # nextest does not run doctests.
       - run: cargo test --workspace --all-features --doc --locked
       - run: cargo test --workspace --exclude tutti-plugin-host --doc --locked

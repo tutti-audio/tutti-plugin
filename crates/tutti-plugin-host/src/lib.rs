@@ -2,7 +2,8 @@
 //!
 //! The crate is a layer that stands on its own: it assumes nothing of a graph, a session or an executor, and a call
 //! does what it needs or tells the app to. Each format is a cargo feature (`clap`, `vst3`) and one module over its
-//! binding. None is on by default and at least one is required: with neither, the crate does not compile.
+//! binding. None is on by default and at least one is required: with neither, the crate does not compile. The feature
+//! `ara` (off by default, no format of its own) adds ARA to the formats that are on.
 //!
 //! - [`Host`]: who is hosting, and the wake a plugin may raise from any thread.
 //! - [`Load`]: an inert value naming a plugin file, an id and a host. The app runs it on the main thread
@@ -10,6 +11,9 @@
 //! - [`Plugin`]: a loaded, inactive plugin. [`Plugin::id`] names it, [`Plugin::close`] ends it, and
 //!   `Plugin::as_clap` and `Plugin::as_vst3` (with the format's feature) reach what only one format has.
 //! - [`Plugin::ports`] and [`Plugin::params`]: what a plugin declares, read before it is activated.
+//! - With the `ara` feature, `Plugin::ara_factory`, `Plugin::bind_ara` and `Plugin::ara_playback_renderer`: ARA on a
+//!   loaded plugin, over `tutti-ara`. A bind comes right after the load, before the ports, an activation, a restore or
+//!   the editor.
 //! - [`Plugin::activate`]: a plugin and a [`Setup`](tutti_plugin_types::Setup) become a [`Controller`] (main thread,
 //!   `!Send`) and a [`Processor<F>`](Processor) (`Send`; the sample width is its type). [`Controller::deactivate`] and
 //!   [`Controller::close`] take the processor back, so a processor never outlives its activation; a call that did not
@@ -126,6 +130,8 @@ compile_error!(
 );
 
 mod activate;
+#[cfg(feature = "ara")]
+mod ara;
 #[cfg(feature = "clap")]
 mod clap;
 mod closed;
@@ -166,6 +172,8 @@ pub use run_loop::FdEvents;
 pub use run_loop::RunLoop;
 // This and the other whole-crate re-exports: the crates whose types the public API has, so an app names them without
 // pinning their revisions itself.
+#[cfg(feature = "ara")]
+pub use tutti_ara;
 pub use tutti_buffers;
 #[cfg(feature = "clap")]
 pub use tutti_clap;

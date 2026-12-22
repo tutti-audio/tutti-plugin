@@ -48,6 +48,9 @@ does not compile). `serde` forwards to the value crates.
   `tutti_events`, `tutti_midi1`, `tutti_music`, `tutti_param`, `tutti_units`, the bindings, `raw_window_handle`,
   `web_time`).
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
+- ARA, behind the feature `ara` (off by default; it needs a format feature too): `Plugin::ara_factory`, `bind_ara` and
+  `ara_playback_renderer` over `tutti-ara`, which is re-exported for the rest. Bind right after `Load::run`, before the
+  first `ports`, `activate`, `restore` or `editor`.
 
 ## What an app does
 

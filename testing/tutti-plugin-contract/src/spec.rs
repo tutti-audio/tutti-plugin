@@ -63,6 +63,29 @@ pub fn gain_as_given(format: Format, normalized: f64) -> f64 {
     }
 }
 
+/// Whether reading the ports passes the plugin's bind point: CLAP's audio ports are one of the "processing related
+/// extensions" `ARACLAP.h` has a bind come before; `ARAVST3.h` names `setActive`, `setState`,
+/// `getProcessContextRequirements` and the GUI, so VST 3's buses do not.
+pub fn ports_pass_the_bind_point(format: Format) -> bool {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => true,
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => false,
+    }
+}
+
+/// Whether asking for the editor, with no window opened, passes the bind point: VST 3 has no way to ask but to make
+/// the view (`createView`), CLAP asks `is_api_supported`.
+pub fn asking_for_the_editor_passes_the_bind_point(format: Format) -> bool {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => false,
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => true,
+    }
+}
+
 /// The id of the witness's plugin in `format`.
 pub fn plugin_id(format: Format) -> PluginId {
     match format {
