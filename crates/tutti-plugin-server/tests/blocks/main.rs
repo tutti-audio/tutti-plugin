@@ -365,6 +365,8 @@ fn a_value_set_between_a_send_and_its_receive_is_pending_until_a_later_answer() 
 /// The shared plugin's `Gain` and `Script` parameters, and the values of `Script` that make it refuse what follows.
 const GAIN: u32 = 0;
 const SCRIPT: u32 = 4;
+/// Values the plugin changed by itself.
+const VALUES_CHANGED: u8 = 8;
 const REFUSE_LOAD: u8 = 43;
 const REFUSE_SET: u8 = 74;
 /// The value of `Script` that has the plugin open a gesture on `Gain` in a block.
@@ -401,6 +403,26 @@ fn a_value_the_edit_controller_refuses_is_a_notice() {
     let notices = controller.take_notices();
     assert!(notices.contains(&Notice::SetRefused { id }), "{notices:?}");
     get(controller.close(processor)).unwrap_or_else(|e| panic!("{}", e.error()));
+}
+
+/// The activation the server refuses has satisfied nothing: what the app had not taken is still there.
+#[test]
+fn an_activation_that_fails_gives_the_notices_back() {
+    let (rig, server) = (Rig::new(), server());
+    let mut plugin = load(&server, &rig.shared(Format::Clap));
+    drop(plugin.take_notices());
+    get(plugin.restore(&refusing(VALUES_CHANGED)));
+    let mut setup = setup_of(&mut plugin);
+    setup.layout = Layout::default();
+    let failed = get(plugin.activate::<f32>(setup)).expect_err("no ports in the layout");
+    let (mut plugin, _) = failed.into_parts();
+    assert_eq!(
+        plugin.take_notices(),
+        [Notice::ParamsChanged {
+            values: true,
+            info: false
+        }]
+    );
 }
 
 #[test]
