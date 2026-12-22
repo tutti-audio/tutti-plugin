@@ -1,7 +1,7 @@
 //! `Plugin::activate`: an inactive [`Plugin`] becomes a [`Controller`] and a [`Processor`].
 
 use tutti_buffers::{ChannelMap, Float};
-use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Layout, Ports, Setup};
+use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Failed, Layout, Ports, Setup};
 
 use crate::controller::ControllerBinding;
 use crate::format::{FormatPlugin, each_format};
@@ -11,7 +11,6 @@ use crate::param_sender::ParamSender;
 use crate::process::MAX_AUDIO_PORTS;
 use crate::processor::ProcessorBinding;
 use crate::{Controller, Plugin, Processor};
-use tutti_plugin_types::Failed;
 
 /// What a format's activation made: the halves and what the plugin reported.
 pub(crate) struct Activated<F: Float> {

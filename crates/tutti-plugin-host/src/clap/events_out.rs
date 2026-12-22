@@ -2,12 +2,11 @@
 
 use tutti_clap::{EventBody, NoteAddress, OutEvents};
 use tutti_midi1::Message;
-use tutti_plugin_types::{NoteId, OutEvent, OutNoteId};
+use tutti_plugin_types::{NoteId, OutEvent, OutNoteId, Output};
 use tutti_units::Losses;
 
 use crate::clap::param_io::ProcessorParams;
 use crate::note_table::NoteTable;
-use tutti_plugin_types::Output;
 
 /// Gives `output` what the plugin wrote, records its edits, and takes the notes it ended out of `table`.
 pub(crate) fn take(

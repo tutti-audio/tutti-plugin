@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use arrayvec::ArrayVec;
 use tutti_events::Timed;
 use tutti_plugin_types::{
-    EditKind, Error, ErrorKind, Notice, ParamFlags, ParamId, ParamInfo, Setup, State,
+    Closed, ControllerCounts, EditKind, Error, ErrorKind, Failed, Notice, ParamFlags, ParamId,
+    ParamInfo, Setup, State,
 };
 use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, Tail};
@@ -35,7 +36,6 @@ use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::levels;
 use crate::vst3::params::{flags, listed, units};
 use crate::vst3::state;
-use tutti_plugin_types::{Closed, ControllerCounts, Failed};
 
 /// The parameters whose changes one block carries, which `Capacity` has no field for.
 pub(crate) const PARAM_QUEUES: usize = 128;

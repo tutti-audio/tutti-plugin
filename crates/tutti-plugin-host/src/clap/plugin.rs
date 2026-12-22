@@ -3,7 +3,9 @@
 use tutti_buffers::Float;
 use tutti_clap::{Inactive, Plugin as Binding};
 use tutti_plugin_db::Format;
-use tutti_plugin_types::{Error, InstanceId, Layout, ParamInfo, Ports, Setup, State};
+use tutti_plugin_types::{
+    Closed, Error, Failed, InstanceId, Layout, ParamInfo, Ports, Setup, State,
+};
 
 use crate::Plugin;
 use crate::activate::Activated;
@@ -12,7 +14,6 @@ use crate::clap::{activate, error_map, layout, params, ports, state};
 use crate::edits::Edits;
 use crate::format::FormatPlugin;
 use crate::notices::Levels;
-use tutti_plugin_types::{Closed, Failed};
 
 impl FormatPlugin for Binding<Inactive> {
     fn format(&self) -> Format {

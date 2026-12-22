@@ -1,8 +1,8 @@
 use std::error::Error as _;
 use tutti_events::Timed;
 use tutti_plugin_types::{
-    Capacity, Closed, ControllerCounts, Failed, LogSeverity, Output, ParamChange, ParamId,
-    PluginLog, ProcessorCounts,
+    Capacity, Closed, ControllerCounts, LogSeverity, Output, ParamChange, ParamId, PluginLog,
+    ProcessorCounts,
 };
 use tutti_plugin_types::{Error, ErrorKind, InstanceId};
 use tutti_units::{Losses, Normalized, Samples};
@@ -466,10 +466,6 @@ fn counts_and_a_failed_call_cross() {
         serde_json::from_str::<ControllerCounts>(&json).unwrap(),
         controller
     );
-    let failed = Failed::new(7_u32, Error::new(ErrorKind::Busy, "close: in use"));
-    let back: Failed<u32> = serde_json::from_str(&serde_json::to_string(&failed).unwrap()).unwrap();
-    assert_eq!(back.error().kind(), ErrorKind::Busy);
-    assert_eq!(back.into_inner(), 7);
 }
 
 /// An event's place in a block crosses with it.

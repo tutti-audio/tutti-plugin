@@ -3,13 +3,14 @@
 
 use tutti_buffers::Float;
 use tutti_plugin_db::Format;
-use tutti_plugin_types::{Error, InstanceId, Layout, ParamInfo, Ports, Setup, State};
+use tutti_plugin_types::{
+    Closed, Error, Failed, InstanceId, Layout, ParamInfo, Ports, Setup, State,
+};
 
 use crate::Plugin;
 use crate::activate::Activated;
 use crate::edits::Edits;
 use crate::notices::Levels;
-use tutti_plugin_types::{Closed, Failed};
 
 /// Runs `$body` with `$inner` bound to what `$value` holds, whichever format's variant of `$of` it is. The body is
 /// compiled once per format that is on, each with that format's type.

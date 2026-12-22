@@ -3,7 +3,7 @@ use tutti_clap::{
     Direction as Wire, EventCapacity, Inactive, Plugin as Binding, RenderMode, SampleSize,
 };
 use tutti_plugin_types::{
-    Activation, Direction, Error, ErrorKind, Layout, Ports, ProcessMode, Setup,
+    Activation, Direction, Error, ErrorKind, Failed, Layout, Ports, ProcessMode, Setup,
 };
 use tutti_units::{Latency, Samples, Tail};
 
@@ -16,7 +16,6 @@ use crate::clap::ports::note_ports;
 use crate::clap::process::Audio;
 use crate::convert::EVENT_BYTES;
 use crate::input::BlockInput;
-use tutti_plugin_types::Failed;
 
 /// Activates the plugin for `F`: the plugin is told the render mode, the layout is applied, the plugin is activated
 /// (the smallest block is always 1) and what it reports is read.

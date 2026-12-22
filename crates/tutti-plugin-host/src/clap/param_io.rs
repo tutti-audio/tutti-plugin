@@ -8,7 +8,8 @@ use std::any::Any;
 use tutti_clap::tutti_events::Timed;
 use tutti_clap::{Active, Cookie, Event, Inactive, ParamMod, ParamValue, Plugin, PluginParams};
 use tutti_plugin_types::{
-    Error, ErrorKind, ParamChange, ParamFlags, ParamId, ParamInfo, ParamRange, State,
+    Closed, ControllerCounts, Error, ErrorKind, Failed, ParamChange, ParamFlags, ParamId,
+    ParamInfo, ParamRange, State,
 };
 use tutti_units::{Bipolar, Normalized, Samples, Tail};
 
@@ -27,7 +28,6 @@ use crate::notices::Levels;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
-use tutti_plugin_types::{Closed, ControllerCounts, Failed};
 
 /// Longer than any text a parameter value has.
 const TEXT_BYTES: usize = 256;

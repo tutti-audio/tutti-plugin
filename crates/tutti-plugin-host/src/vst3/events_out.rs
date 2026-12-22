@@ -2,13 +2,11 @@
 
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::Message;
-use tutti_plugin_types::{OutEvent, OutNoteId, ParamChange};
-use tutti_units::Losses;
-use tutti_units::{RoundFrom, Samples};
+use tutti_plugin_types::{OutEvent, OutNoteId, Output, ParamChange};
+use tutti_units::{Losses, RoundFrom, Samples};
 use tutti_vst3::{Event, EventBody, OutChanges, OutEvents};
 
 use crate::vst3::param_io::ProcessorParams;
-use tutti_plugin_types::Output;
 
 /// Gives `output` what the plugin wrote: its events, and every point of the changes, merged into one list by offset.
 pub(crate) fn take(

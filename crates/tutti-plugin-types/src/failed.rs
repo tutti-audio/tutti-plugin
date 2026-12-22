@@ -7,7 +7,6 @@ use crate::Error;
 /// The type is generic over what the call consumed, as [`std::io::IntoInnerError`] is over its writer.
 /// [`Display`](fmt::Display) says what did not happen and the [source](std::error::Error::source) is the cause, so a
 /// chain printer shows each once. `From<Failed<T>> for Error` drops the value and keeps the cause.
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Failed<T> {
     value: T,
     error: Error,

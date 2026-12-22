@@ -1,7 +1,7 @@
 use std::num::NonZeroU32;
 use tutti_buffers::Float;
 
-use tutti_plugin_types::{Activation, Direction, Error, Layout, Ports, ProcessMode, Setup};
+use tutti_plugin_types::{Activation, Direction, Error, Failed, Layout, Ports, ProcessMode, Setup};
 use tutti_vst3::{
     Active, BlockCapacity, ChangeCapacity, Direction as Wire, EventCapacity, Inactive, MediaType,
     Plugin as Binding, ProcessMode as Mode, ProcessSetup, SetUp,
@@ -18,7 +18,6 @@ use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::levels;
 use crate::vst3::param_io::{self, PARAM_QUEUES};
 use crate::vst3::process::Audio;
-use tutti_plugin_types::Failed;
 
 /// Activates the plugin for `F`: the plugin is set up for `F`, the buses are switched on or off, and it is activated.
 pub(crate) fn activate<F: Float>(
