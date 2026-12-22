@@ -512,7 +512,7 @@ impl Core {
 pub(crate) enum Refused {
     /// Not a blob of this plugin's format.
     Malformed,
-    /// A script word with an unknown mode, tail or reserved bit.
+    /// A script word with an unknown mode or tail.
     UnknownScript,
     /// A parameter value that is NaN or infinite.
     NotFinite,
@@ -580,8 +580,8 @@ mod tests {
     fn a_refused_state_changes_nothing() {
         let core = Core::new();
         core.restore(&blob(0x01, [0.25; 6])).unwrap();
-        // Mode 7, tail 3 and reserved bit 31 are each unknown to the word.
-        for word in [0x07, 0x30, 0x8000_0000, u32::MAX] {
+        // Mode 7 and tail 3 are each unknown to the word.
+        for word in [0x07, 0x30, u32::MAX] {
             assert!(
                 core.restore(&blob(word, [0.75; 6])).is_err(),
                 "word {word:#x}"
@@ -606,8 +606,21 @@ mod tests {
         assert_eq!(Script::default().tail_frames(), 8191);
         assert!(Script::from_word(0x40).unwrap().refuse_activate);
         for word in [
-            0x00, 0x11, 0x24, 0x44, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x40000,
-            0x7fffc0, 0x05,
+            0x00,
+            0x11,
+            0x24,
+            0x44,
+            0x80,
+            0x100,
+            0x200,
+            0x400,
+            0x800,
+            0x1000,
+            0x2000,
+            0x40000,
+            0x7fffc0,
+            0x05,
+            0x8000_0000,
         ] {
             assert_eq!(Script::from_word(word).unwrap().word(), word);
         }
@@ -637,7 +650,7 @@ mod tests {
         assert!(both.no_f64 && both.refuse_deactivate);
         let no_f64 = Script::from_word(0x1000).unwrap();
         assert!(no_f64.no_f64 && !no_f64.refuse_deactivate);
-        assert!(Script::from_word(0x8000_0000).is_none());
+        assert!(Script::from_word(0x8000_0000).unwrap().second_note_input);
     }
 
     #[test]

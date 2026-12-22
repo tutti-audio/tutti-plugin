@@ -110,9 +110,17 @@ impl<F: Float> Processor<F> {
     ///   ([`notes_as_midi`](ProcessorCounts::notes_as_midi)).
     /// - [`Event::NoteExpression`]: any port of VST 3, and a CLAP port that takes CLAP note events. VST 3 is given
     ///   [`Expression::Pressure`](tutti_plugin_types::Expression::Pressure) as polyphonic key pressure.
-    /// - [`Event::Midi`]: a CLAP port that takes MIDI, any message but a note; a VST 3 port, polyphonic key pressure.
+    /// - [`Event::Midi`]: a CLAP port that takes MIDI, any message but a note. A VST 3 port takes polyphonic key
+    ///   pressure as it is, and a control change, channel pressure or pitch bend that the plugin maps to a parameter on
+    ///   that port and channel (`IMidiMapping`); the mapping is the one the plugin had when it was activated.
     /// - [`Event::SysEx`]: any port of VST 3, and a CLAP port that takes MIDI. The bytes are copied at the push and
     ///   given to the plugin as they are.
+    ///
+    /// A mapped message is not an event to the plugin: it is a change of its parameter at the event's offset, the value
+    /// the message's over its range (`value / 127`, a pitch bend `value / 16383`). It is made whether or not the
+    /// parameter is hidden or read-only. It takes a place among the block's parameter changes
+    /// ([`Capacity::points`](tutti_plugin_types::Capacity::points)), not among its events, and is in offset order with
+    /// the events pushed here. At one offset a change [`push_param`](Self::push_param) gave the same parameter wins.
     ///
     /// A note-on with no id gets one. A note-off with no id takes the id of the oldest sounding note on its port,
     /// channel and key, and so does a note expression with none. At one offset the plugin is given the parameter
@@ -161,7 +169,8 @@ impl<F: Float> Processor<F> {
     /// Gives the next block a parameter change: the parameter has the value from `change.offset` on, a step and not the
     /// end of a ramp. A ramp is the app's, pushed as several changes.
     ///
-    /// Changes are pushed in offset order, apart from the events. A value [`Controller::set`](crate::Controller::set)
+    /// Changes are pushed in offset order, apart from the events, the MIDI messages VST 3 maps to parameters among them;
+    /// those share the changes' room, and at one offset a change pushed here for the same parameter wins. A value [`Controller::set`](crate::Controller::set)
     /// waits to deliver goes at offset 0 before them, so a change pushed at offset 0 for the same parameter wins; it
     /// takes the room the pushed changes leave, and waits for a later block when there is none. A pushed change is not
     /// a set value: [`Controller::value`](crate::Controller::value) answers it only as far as the plugin reports it,

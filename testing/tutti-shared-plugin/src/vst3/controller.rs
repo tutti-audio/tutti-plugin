@@ -1,5 +1,5 @@
 //! The edit controller: the parameters the spec lists, their plain and string conversions, the unit tree of their
-//! group paths, and a state restored from the component's.
+//! group paths, its MIDI controller mapping, and a state restored from the component's.
 
 use tutti_vst3_sys::Class;
 use tutti_vst3_sys::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
@@ -8,8 +8,8 @@ use tutti_vst3_sys::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
 use tutti_vst3_sys::Steinberg::Vst::{
     IComponentHandler, IConnectionPoint, IConnectionPointTrait, IEditController,
     IEditControllerHostEditing, IEditControllerHostEditingTrait, IEditControllerTrait, IMessage,
-    IUnitInfo, IUnitInfoTrait, ParameterInfo, ProgramListInfo, String128, TChar, UnitInfo,
-    kNoParentUnitId, kRootUnitId,
+    IMidiMapping, IMidiMappingTrait, IUnitInfo, IUnitInfoTrait, ParameterInfo, ProgramListInfo,
+    String128, TChar, UnitInfo, kNoParentUnitId, kRootUnitId,
 };
 use tutti_vst3_sys::Steinberg::{
     FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kResultFalse,
@@ -46,6 +46,7 @@ impl Class for Controller {
         IEditControllerHostEditing,
         IUnitInfo,
         IConnectionPoint,
+        IMidiMapping,
     );
 }
 
@@ -314,6 +315,28 @@ impl IUnitInfoTrait for Controller {
 
     unsafe fn setUnitProgramData(&self, _list: i32, _index: i32, _data: *mut IBStream) -> tresult {
         kResultFalse
+    }
+}
+
+impl IMidiMappingTrait for Controller {
+    unsafe fn getMidiControllerAssignment(
+        &self,
+        bus: i32,
+        channel: i16,
+        controller: i16,
+        id: *mut u32,
+    ) -> tresult {
+        // SAFETY: the host passes a writable id slot or null.
+        let Some(id) = (unsafe { id.as_mut() }) else {
+            return kInvalidArgument;
+        };
+        match spec::mapped(bus, channel, controller) {
+            Some(found) => {
+                *id = found;
+                kResultOk
+            }
+            None => kResultFalse,
+        }
     }
 }
 

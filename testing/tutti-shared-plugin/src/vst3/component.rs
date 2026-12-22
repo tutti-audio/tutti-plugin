@@ -95,16 +95,16 @@ impl IComponentTrait for Component {
     }
 
     unsafe fn getBusCount(&self, media: i32, dir: i32) -> i32 {
-        bus::count(media, dir)
+        bus::count(media, dir, self.core.script().second_note_input)
     }
 
     unsafe fn getBusInfo(&self, media: i32, dir: i32, index: i32, info: *mut BusInfo) -> tresult {
+        let script = self.core.script();
+        let found = bus::nth(media, dir, index, script.second_note_input);
         // SAFETY: the host passes a writable `BusInfo` or null.
-        let (Some(found), Some(info)) = (bus::nth(media, dir, index), unsafe { info.as_mut() })
-        else {
+        let (Some(found), Some(info)) = (found, unsafe { info.as_mut() }) else {
             return kInvalidArgument;
         };
-        let script = self.core.script();
         if bus::is_aux_audio(found) && script.bad_aux {
             return kResultFalse;
         }
@@ -130,7 +130,8 @@ impl IComponentTrait for Component {
     }
 
     unsafe fn activateBus(&self, media: i32, dir: i32, index: i32, state: u8) -> tresult {
-        let Some(found) = bus::nth(media, dir, index) else {
+        let second = self.core.script().second_note_input;
+        let Some(found) = bus::nth(media, dir, index, second) else {
             return kInvalidArgument;
         };
         let port = u32::try_from(index).unwrap_or(u32::MAX);
@@ -173,7 +174,7 @@ impl IAudioProcessorTrait for Component {
         outputs: *mut SpeakerArrangement,
         num_outs: i32,
     ) -> tresult {
-        let count = |media_dir: i32| bus::count(kAudio as i32, media_dir) as usize;
+        let count = |media_dir: i32| bus::count(kAudio as i32, media_dir, false) as usize;
         let (ins, outs) = (count(kInput as i32), count(1 - kInput as i32));
         let given = |ptr: *mut SpeakerArrangement, n: i32| {
             let n = usize::try_from(n).ok()?;
@@ -194,7 +195,7 @@ impl IAudioProcessorTrait for Component {
         let mut offered = true;
         for (given, input) in [(inputs, true), (outputs, false)] {
             for (index, &arrangement) in (0..).zip(given) {
-                let Some(found) = bus::nth(kAudio as i32, i32::from(!input), index) else {
+                let Some(found) = bus::nth(kAudio as i32, i32::from(!input), index, false) else {
                     return kResultFalse;
                 };
                 let main = !bus::is_aux_audio(found);
@@ -221,9 +222,9 @@ impl IAudioProcessorTrait for Component {
         arr: *mut SpeakerArrangement,
     ) -> tresult {
         // SAFETY: the host passes a writable arrangement or null.
-        let (Some(found), Some(arr)) =
-            (bus::nth(kAudio as i32, dir, index), unsafe { arr.as_mut() })
-        else {
+        let (Some(found), Some(arr)) = (bus::nth(kAudio as i32, dir, index, false), unsafe {
+            arr.as_mut()
+        }) else {
             return kInvalidArgument;
         };
         *arr = if !bus::is_aux_audio(found) {

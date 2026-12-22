@@ -6,6 +6,7 @@ mod events_out;
 mod expression;
 mod layout;
 mod load;
+mod midi_mapping;
 mod param_io;
 mod params;
 mod ports;

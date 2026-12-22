@@ -1,5 +1,5 @@
 //! The buses the spec declares: main stereo in and out, an aux mono input that is not default-active, and one event
-//! bus each way of 16 channels.
+//! bus each way of 16 channels, with a second event input when the script says so.
 
 use tutti_vst3_sys::Steinberg::Vst::BusDirections_::{kInput, kOutput};
 use tutti_vst3_sys::Steinberg::Vst::BusInfo_::BusFlags_::kDefaultActive;
@@ -70,9 +70,13 @@ const BUSES: [Bus; 5] = [
     events("Notes out", false),
 ];
 
-fn of(media: i32, direction: i32) -> impl Iterator<Item = &'static Bus> {
+/// The event input the script adds after `Notes in`.
+const SECOND_NOTES: Bus = events("More notes in", true);
+
+fn of(media: i32, direction: i32, second: bool) -> impl Iterator<Item = &'static Bus> {
     BUSES
         .iter()
+        .chain(second.then_some(&SECOND_NOTES))
         .filter(move |b| b.media == media && b.input == (direction == kInput as i32))
 }
 
@@ -82,19 +86,19 @@ fn is_direction(direction: i32) -> bool {
 }
 
 /// How many buses of this media type run this way.
-pub(super) fn count(media: i32, direction: i32) -> i32 {
+pub(super) fn count(media: i32, direction: i32, second: bool) -> i32 {
     if !is_direction(direction) {
         return 0;
     }
-    of(media, direction).count() as i32
+    of(media, direction, second).count() as i32
 }
 
 /// The bus at `index` among those of this media type and direction.
-pub(super) fn nth(media: i32, direction: i32, index: i32) -> Option<&'static Bus> {
+pub(super) fn nth(media: i32, direction: i32, index: i32, second: bool) -> Option<&'static Bus> {
     if !is_direction(direction) {
         return None;
     }
-    of(media, direction).nth(usize::try_from(index).ok()?)
+    of(media, direction, second).nth(usize::try_from(index).ok()?)
 }
 
 impl Bus {

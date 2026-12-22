@@ -33,7 +33,7 @@ pub enum ProcessMode {
 pub struct Capacity {
     /// Input events in one block. The default, 2048, is the per-block cap of the Steinberg Host Checker.
     pub events: NonZeroU32,
-    /// Parameter points in one block.
+    /// Parameter points in one block, the MIDI messages a VST 3 plugin maps to parameters among them.
     pub points: NonZeroU32,
     /// Events the plugin writes in one block.
     pub out_events: NonZeroU32,

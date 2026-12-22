@@ -159,7 +159,28 @@ pub mod script {
     pub const END_NOTES: u32 = 1 << 29;
     /// CLAP: the note input port takes MIDI alone.
     pub const MIDI_NOTES_ONLY: u32 = 1 << 30;
+    /// VST 3: the plugin has a second note input.
+    pub const SECOND_NOTE_INPUT: u32 = 1 << 31;
 }
+
+/// An id the witness's MIDI mapping names that is no parameter of it.
+#[cfg(feature = "vst3")]
+pub const UNDECLARED: u32 = 99;
+
+/// What the witness's VST 3 controller maps, and nothing else: `(event input, channel, controller, parameter)`, a
+/// controller of 128 the channel pressure and 129 the pitch bend. Input 1 is there under `script::SECOND_NOTE_INPUT`.
+#[cfg(feature = "vst3")]
+pub const VST3_MAPPING: [(u16, u16, u16, u32); 9] = [
+    (0, 0, 74, id::GAIN),
+    (0, 1, 74, id::TONE),
+    (1, 0, 74, id::MODE),
+    (0, 0, 129, id::TONE),
+    (0, 0, 128, id::MODE),
+    (0, 0, 1, id::HIDDEN),
+    (0, 0, 2, id::METER),
+    (0, 0, 3, UNDECLARED),
+    (0, 15, 0, id::GAIN),
+];
 
 /// The latency the render mode `Delay` reports, in frames.
 pub const LATENCY: u32 = 137;

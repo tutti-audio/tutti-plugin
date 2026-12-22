@@ -7,8 +7,6 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_midi1::U7;
-#[cfg(feature = "vst3")]
-use tutti_midi1::U14;
 use tutti_midi1::channel_voice::{Message, NoteNumber};
 #[cfg(feature = "vst3")]
 use tutti_midi1::control_change::ControllerNumber;
@@ -183,7 +181,7 @@ pub(crate) fn notes(controller: &mut Controller) -> Vec<(bool, u32, i32, u32)> {
 }
 
 /// `(parameter, value, offset)` of each value.
-fn points(controller: &mut Controller) -> Vec<(u32, f64, u32)> {
+pub(crate) fn points(controller: &mut Controller) -> Vec<(u32, f64, u32)> {
     heard(controller)
         .into_iter()
         .filter_map(|seen| match seen {
@@ -591,16 +589,14 @@ fn refused_pushes(ctx: &Ctx<'_>) {
             PushErrorKind::OutOfRange,
             event(10, expression(0, 0, volume(0.0))),
         )),
-        // VST 3 has no event for a controller, a pitch bend, a channel pressure or a program change.
+        // VST 3 has no event for a controller or a program change, and the witness maps no parameter to this one.
         #[cfg(feature = "vst3")]
         Format::Vst3 => {
             let other = [
                 Message::ControlChange {
-                    controller: ControllerNumber::new(1).expect("a controller"),
+                    controller: ControllerNumber::new(75).expect("a controller"),
                     value: seven,
                 },
-                Message::PitchBend(U14::new(100).expect("a bend")),
-                Message::ChannelPressure(seven),
                 Message::ProgramChange(seven),
             ];
             events.extend(

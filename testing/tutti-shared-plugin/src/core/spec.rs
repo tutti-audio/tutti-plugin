@@ -15,6 +15,23 @@
 //! from its plain-conversion calls and CLAP declares the plain range. Ports: main stereo input and output, an
 //! aux mono input (VST 3 marks it not default-active; CLAP has no such flag, so a CLAP port is active until a host
 //! switches it), one note input and one note output.
+//!
+//! VST 3's controller maps MIDI controllers to parameters (`IMidiMapping`), by event input bus, channel and controller
+//! number (128 is channel pressure, 129 pitch bend); it names no other:
+//!
+//! | bus | channel | controller | parameter |
+//! |---|---|---|---|
+//! | 0 | 0 | 74 | Gain |
+//! | 0 | 1 | 74 | Tone |
+//! | 1 | 0 | 74 | Mode |
+//! | 0 | 0 | 129 | Tone |
+//! | 0 | 0 | 128 | Mode |
+//! | 0 | 0 | 1 | Hidden (hidden) |
+//! | 0 | 0 | 2 | Meter (read-only) |
+//! | 0 | 0 | 3 | 99, which is no parameter |
+//! | 0 | 15 | 0 | Gain |
+//!
+//! Bus 1 is there only under script bit 31.
 
 /// The CLAP plugin id.
 pub const CLAP_ID: &str = "tutti.shared";
@@ -91,6 +108,19 @@ pub(crate) const PARAMS: [Param; COUNT] = [
         ..param(TONE, "Tone", 20.0, 20000.0, 632.455_532_033_675_9)
     },
 ];
+
+/// The parameter id VST 3's controller maps `controller` on `channel` of event input `bus` to.
+pub(crate) fn mapped(bus: i32, channel: i16, controller: i16) -> Option<u32> {
+    Some(match (bus, channel, controller) {
+        (0, 0, 74) | (0, 15, 0) => GAIN,
+        (0, 1, 74) | (0, 0, 129) => TONE,
+        (1, 0, 74) | (0, 0, 128) => MODE,
+        (0, 0, 1) => HIDDEN,
+        (0, 0, 2) => METER,
+        (0, 0, 3) => 99,
+        _ => return None,
+    })
+}
 
 /// The parameter with this id.
 pub(crate) fn find(id: u32) -> Option<&'static Param> {

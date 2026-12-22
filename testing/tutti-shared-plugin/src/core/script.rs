@@ -2,7 +2,7 @@
 //!
 //! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent, 5 Halve, 6 Emit), bits
 //! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap), bit 6 refuses `activate`, bits `7..=11` change
-//! what the plugin declares of itself and bits `12..=28` what it takes and answers (see [`Script`]); bits `29..=30` are CLAP notes (see [`Script`]); every other bit is reserved and a word that sets one is
+//! what the plugin declares of itself and bits `12..=28` what it takes and answers (see [`Script`]); bits `29..=30` are CLAP notes (see [`Script`]) and bit 31 is VST 3's second note input (see [`Script`]). A word with an unknown mode or tail is
 //! refused, so a test that scripts the plugin with a word this version does not know fails instead of running
 //! unconfigured.
 
@@ -109,6 +109,8 @@ pub(crate) struct Script {
     pub(crate) end_notes: bool,
     /// Bit 30, CLAP only: the note input port takes MIDI alone, not CLAP note events.
     pub(crate) midi_notes_only: bool,
+    /// Bit 31, VST 3 only: a second event input bus, of 16 channels, which the MIDI mapping names too.
+    pub(crate) second_note_input: bool,
 }
 
 impl Default for Script {
@@ -141,12 +143,13 @@ impl Default for Script {
             manual_gain: false,
             end_notes: false,
             midi_notes_only: false,
+            second_note_input: false,
         }
     }
 }
 
 impl Script {
-    /// The script a word names; `None` for a word with an unknown mode, tail or reserved bit.
+    /// The script a word names; `None` for a word with an unknown mode or tail.
     pub(crate) fn from_word(word: u32) -> Option<Script> {
         let mode = match word & 0xf {
             0 => Mode::Tag,
@@ -165,7 +168,7 @@ impl Script {
             _ => return None,
         };
         let bit = |n: u32| word & (1 << n) != 0;
-        (word >> 31 == 0).then_some(Script {
+        Some(Script {
             mode,
             tail,
             refuse_activate: bit(6),
@@ -193,6 +196,7 @@ impl Script {
             manual_gain: bit(28),
             end_notes: bit(29),
             midi_notes_only: bit(30),
+            second_note_input: bit(31),
         })
     }
 
@@ -226,6 +230,7 @@ impl Script {
             self.manual_gain,
             self.end_notes,
             self.midi_notes_only,
+            self.second_note_input,
         ];
         let flags = flags
             .iter()

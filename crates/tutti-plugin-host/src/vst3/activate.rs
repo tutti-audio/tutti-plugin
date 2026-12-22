@@ -13,6 +13,7 @@ use crate::error_map;
 use crate::input::{BlockInput, MidiTaken, NoteForm, NotePort};
 use crate::vst3::events_in::ParamQueues;
 use crate::vst3::expression;
+use crate::vst3::midi_mapping;
 use crate::vst3::param_io::{self, PARAM_QUEUES};
 use crate::vst3::process::Audio;
 use crate::{Failed, Plugin};
@@ -29,14 +30,16 @@ pub(crate) fn activate<F: Float>(
     });
     let params = param_io::table(&mut plugin);
     let slots = params.slots();
+    let maps = midi_mapping::read(&mut plugin, &ports.event_inputs, &slots);
     let note_ports = ports
         .event_inputs
         .iter()
-        .map(|port| NotePort {
+        .zip(maps)
+        .map(|(port, map)| NotePort {
             channels: port.channels.count(),
             notes: NoteForm::Events,
             expressions: Some(expression::fits),
-            midi: MidiTaken::KeyPressure,
+            midi: MidiTaken::Mapped(map),
             sysex: true,
         })
         .collect();

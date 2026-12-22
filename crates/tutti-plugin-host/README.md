@@ -19,11 +19,14 @@ does not compile). `serde` forwards to the value crates.
 - `Processor::process`: one `Process` block of audio and an `Output`, with denormals flushed to zero and no
   allocation, lock or wait; a block that did not run is a `ProcessError`, counted in `Processor::counts`.
   `Processor::reset` clears the plugin's audio.
+- `Processor::push_event` and `push_param`: the events and parameter changes of the next block, each at its offset.
+  A VST 3 control change, channel pressure or pitch bend is given to the plugin as a change of the parameter its
+  `IMidiMapping` named at activation, and is refused when it named none.
 - `Controller::set` and `value`: parameter values, normalized. A value set is carried as the latest per parameter,
   given to the plugin at offset 0 of the processor's next block, and listed by `unapplied` until the plugin has taken
   it. A VST 3 controller is told at the call. `to_plain`, `to_normalized`, `value_to_text` and `text_to_value` are the
-  range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's. What a plugin
-  writes in a block is not delivered yet: `Output::lost` counts it.
+  range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's.
+- `Output`: the events and parameter values the plugin wrote in the last block.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on
