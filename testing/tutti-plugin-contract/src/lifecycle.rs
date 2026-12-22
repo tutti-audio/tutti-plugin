@@ -1,7 +1,8 @@
 //! The cases of the lifecycle: `Plugin::activate`, and `Controller::{deactivate, close}`.
 
+use crate::hosting::{Controller, Plugin, Processor};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
-use tutti_plugin_host::{Controller, Failed, Plugin, Processor};
+use tutti_plugin_host::Failed;
 use tutti_plugin_types::{ErrorKind, Layout, ProcessMode, Setup};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 use tutti_units::{Latency, SampleRate, Samples, Tail};

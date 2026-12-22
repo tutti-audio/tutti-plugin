@@ -2,11 +2,12 @@
 //! its `Emit` mode. The list is in the test plugin's `emit_events`: notes, a channel voice message and parameter
 //! values, among items neither list carries.
 
+use crate::hosting::Processor;
 use tutti_events::Timed;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::Message;
 use tutti_midi1::control_change::ControllerNumber;
-use tutti_plugin_host::{Output, Processor};
+use tutti_plugin_host::Output;
 use tutti_plugin_types::{Capacity, EditKind, Notice, OutEvent, OutNoteId, ParamChange, ParamId};
 use tutti_units::{Losses, Normalized, Samples, Velocity};
 

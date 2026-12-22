@@ -1,9 +1,10 @@
 //! The cases of the note choke: `Event::NoteChoke`, checked against the CLAP events the test plugin records it was
 //! given. VST 3 has no choke, so there it is only refused.
 
+use crate::hosting::Controller;
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{Planes, PlanesMut};
-use tutti_plugin_host::{Controller, Output, Process, PushErrorKind};
+use tutti_plugin_host::{Output, Process, PushErrorKind};
 use tutti_plugin_types::{Capacity, Event, NoteId};
 use tutti_units::{Losses, Samples};
 

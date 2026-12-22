@@ -6,8 +6,9 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use crate::hosting::{Controller, Plugin, Processor};
+use tutti_plugin_host::RunLoop;
 use tutti_plugin_host::web_time::Instant;
-use tutti_plugin_host::{Controller, Plugin, Processor, RunLoop};
 use tutti_plugin_types::Notice;
 use tutti_shared_plugin::transcript::{Kind, Saved};
 

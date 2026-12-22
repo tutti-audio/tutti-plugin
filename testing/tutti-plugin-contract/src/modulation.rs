@@ -1,10 +1,11 @@
 //! The cases of parameter modulation: `Processor::push_modulation`, checked against the CLAP events the test plugin
 //! records it was given. VST 3 has no modulation, so there it is only refused.
 
+use crate::hosting::{Controller, Processor};
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{Planes, PlanesMut};
 use tutti_events::Timed;
-use tutti_plugin_host::{Controller, Output, Process, Processor, PushErrorKind};
+use tutti_plugin_host::{Output, Process, PushErrorKind};
 use tutti_plugin_types::{Capacity, ErrorKind, ParamId, ParamModulation};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Bipolar, Losses, Samples};

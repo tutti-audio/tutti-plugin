@@ -4,13 +4,14 @@
 //! (the SDK's own wrapper: `kMidiScaler` in `basewrapper.h`, `kPitchWheelScaler` in `basewrapper.cpp`). CLAP takes MIDI as it is, which
 //! `midi_messages_arrive` shows.
 
+use crate::hosting::{Controller, Processor};
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_midi1::channel_voice::Message;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{U7, U14};
-use tutti_plugin_host::{Controller, Output, Process, Processor, PushErrorKind};
+use tutti_plugin_host::{Output, Process, PushErrorKind};
 use tutti_plugin_types::{Capacity, ErrorKind, Event, Notice, ParamChange, ParamId};
 use tutti_units::{Losses, Samples};
 

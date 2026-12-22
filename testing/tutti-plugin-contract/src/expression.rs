@@ -3,12 +3,13 @@
 //! takes `0..=1` (`ivstnoteexpression.h`: volume is amplitude / 4, so `0.25` is 0 dB; pan `0.5` is the centre; tuning
 //! is semitones / 240 + 0.5).
 
+use crate::hosting::{Controller, Processor};
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{Planes, PlanesMut};
 use tutti_midi1::channel_voice::Message;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{U7, U14};
-use tutti_plugin_host::{Controller, Output, Process, Processor, PushErrorKind};
+use tutti_plugin_host::{Output, Process, PushErrorKind};
 use tutti_plugin_types::{Capacity, Event, Expression, NoteId};
 use tutti_shared_plugin::transcript::note_address;
 use tutti_units::{Amplitude, Losses, Pan, Samples, Semitones};

@@ -7,11 +7,12 @@ use std::hint::black_box;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
+use crate::hosting::{Controller, ProcessError, Processor};
 use assert_no_alloc::assert_no_alloc;
 use flush_denormals::with_no_denormals;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_events::Timed;
-use tutti_plugin_host::{Controller, Output, Process, ProcessError, Processor};
+use tutti_plugin_host::{Output, Process};
 use tutti_plugin_types::{Capacity, ErrorKind, Layout, ParamChange, ParamId, Setup};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 use tutti_units::{Frame, Losses, Normalized, SampleRate, Samples};

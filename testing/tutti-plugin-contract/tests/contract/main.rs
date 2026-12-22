@@ -10,7 +10,12 @@
 )]
 
 use libtest_mimic::{Arguments, Failed, Trial};
-use tutti_plugin_contract::{Ctx, Format, Rig, cases, check_case, ratchet, spec};
+use std::path::PathBuf;
+
+use tutti_plugin_client::{Server, ServerOptions};
+use tutti_plugin_contract::{
+    Ctx, Format, Hosting, Rig, cases, check_case, ratchet, server_cases, spec,
+};
 use tutti_rt_main_thread::MainThreadMarker;
 
 /// A block the cases run inside `assert_no_alloc` aborts the process on an allocation or a free.
@@ -23,6 +28,22 @@ fn expected_gaps(format: Format) -> usize {
         Format::Clap => 0,
         Format::Vst3 => 0,
     }
+}
+
+/// The `contract-server` example, which cargo builds with the tests: `target/<profile>/examples`, beside the
+/// directory the test binary is in.
+fn server_path() -> PathBuf {
+    let name = format!("contract-server{}", std::env::consts::EXE_SUFFIX);
+    let exe = std::env::current_exe().expect("the running executable's path");
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join("examples").join(&name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "{name} was not found: build it (`cargo build -p tutti-plugin-contract --examples`)"
+            )
+        })
 }
 
 fn main() {
@@ -38,9 +59,29 @@ fn main() {
                     rig: &rig,
                     format,
                     main,
+                    hosting: Hosting::InProcess,
                 };
                 check_case(spec::gaps(format), name, || case(&ctx)).map_err(Failed::from)
             }));
+        }
+        for (name, case) in server_cases(format) {
+            trials.push(Trial::test(
+                format!("{format}::server::{name}"),
+                move || {
+                    let rig = Rig::new();
+                    // SAFETY: as above. The plugins are the server's, whose main thread is its own.
+                    let main = unsafe { MainThreadMarker::new_unchecked() };
+                    let server = Server::spawn(ServerOptions::new(server_path()))
+                        .unwrap_or_else(|e| panic!("the server does not start: {e}"));
+                    let ctx = Ctx {
+                        rig: &rig,
+                        format,
+                        main,
+                        hosting: Hosting::Server(&server),
+                    };
+                    check_case(spec::gaps(format), name, || case(&ctx)).map_err(Failed::from)
+                },
+            ));
         }
         trials.push(Trial::test(format!("{format}::gaps"), move || {
             ratchet(format, spec::gaps(format), expected_gaps(format))

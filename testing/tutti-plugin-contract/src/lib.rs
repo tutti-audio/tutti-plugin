@@ -7,8 +7,9 @@
 //!
 //! - `Rig` builds what a host needs for each format: a copy of the test plugin's library under the name the
 //!   format expects, and its path.
-//! - A case calls the host's own API (`Load`, `Plugin`). The out-of-process twin's piece adds the trait that lets the
-//!   same cases run against it, when there is a second host to abstract over.
+//! - A case calls the host's own API, through the wrappers of the `hosting` module, so that it runs against the plugin in
+//!   this process or in a server (`tutti-plugin-client`). The modules in `server_cases` run in both; a case of theirs
+//!   that cannot run against a server is in `server_skips` with why.
 //! - `cases` is the case list and `spec` holds the figures a case expects, one per format where the formats
 //!   differ. A figure is written here from the specs, never read from the plugin.
 //! - A case a format cannot pass is a `Gap`: it must fail with the stated text. `ratchet` holds a format's gap list to its count, so a gap cannot be added, or closed, unnoticed (`gaps = N` only shrinks).
@@ -17,6 +18,8 @@
 //!
 //! The crate has no features: it builds the host with every format and ARA.
 #![forbid(unsafe_code)]
+// A server processor's error holds its text inline, so that an audio thread builds one without allocating.
+#![allow(clippy::result_large_err)]
 
 mod bind_point;
 mod cases;
@@ -29,6 +32,7 @@ mod flush;
 mod follow;
 mod format;
 mod harness;
+mod hosting;
 mod lifecycle;
 mod midi_mapping;
 mod modulation;
@@ -39,6 +43,7 @@ mod ports;
 mod process;
 mod rig;
 mod run_loop;
+mod server;
 pub mod spec;
 mod state;
 mod transport;
@@ -48,4 +53,6 @@ mod values;
 pub use cases::{Case, Ctx, cases};
 pub use format::Format;
 pub use harness::{Gap, check_case, ratchet};
+pub use hosting::Hosting;
 pub use rig::Rig;
+pub use server::{server_cases, server_skips};

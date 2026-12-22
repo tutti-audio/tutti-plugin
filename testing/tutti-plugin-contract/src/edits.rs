@@ -4,7 +4,8 @@
 //! VST 3 edits through the component handler on the main thread; CLAP writes gesture and value events in the block that
 //! brought the trigger.
 
-use tutti_plugin_host::{Controller, Output, Processor};
+use crate::hosting::{Controller, Processor};
+use tutti_plugin_host::Output;
 use tutti_plugin_types::{Capacity, EditKind, Notice, ParamId};
 use tutti_units::Losses;
 

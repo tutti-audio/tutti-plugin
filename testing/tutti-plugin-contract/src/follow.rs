@@ -4,10 +4,10 @@
 
 use std::num::NonZeroU32;
 
+use crate::hosting::{Controller, Processor};
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::Message;
 use tutti_midi1::control_change::ControllerNumber;
-use tutti_plugin_host::{Controller, Processor};
 use tutti_plugin_types::{Event, Notice, ParamId};
 use tutti_shared_plugin::transcript::Kind;
 

@@ -6,7 +6,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tutti_plugin_host::{Controller, Editor, EditorSize, Host, Load, Plugin, Processor};
+use crate::hosting::{Controller, Plugin, Processor};
+use tutti_plugin_host::{Editor, EditorSize, Host, Load};
 use tutti_plugin_types::{ErrorKind, Notice};
 use tutti_shared_plugin::Window;
 use tutti_shared_plugin::transcript::{Kind, Record, Saved};
@@ -107,6 +108,7 @@ fn editor_load(ctx: &Ctx<'_>, answer: impl FnMut(EditorSize) -> bool + 'static) 
 
 fn run(ctx: &Ctx<'_>, load: Load) -> Plugin {
     load.run(ctx.main)
+        .map(Plugin::Local)
         .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"))
 }
 
@@ -306,14 +308,19 @@ fn use_in_order<P>(
 
 fn order_inactive(ctx: &Ctx<'_>) {
     let (mut plugin, _) = plugin(ctx, true);
-    use_in_order(ctx, &mut plugin, Plugin::editor, Calls::of);
+    use_in_order(ctx, &mut plugin, |plugin| (**plugin).editor(), Calls::of);
     close(plugin);
 }
 
 fn order_active(ctx: &Ctx<'_>) {
     let (plugin, _) = plugin(ctx, true);
     let (mut controller, processor) = activate(ctx, plugin);
-    use_in_order(ctx, &mut controller, Controller::editor, Calls::active);
+    use_in_order(
+        ctx,
+        &mut controller,
+        |controller| (**controller).editor(),
+        Calls::active,
+    );
     end(controller, processor);
 }
 
@@ -437,6 +444,7 @@ fn watched(ctx: &Ctx<'_>) -> (Window, u32, Rc<Cell<Option<bool>>>) {
     let window = Window::new(handle, move || {
         let mut probe = Load::new(&path, &id, Host::new("contract", "1"))
             .run(main)
+            .map(Plugin::Local)
             .expect("the test plugin loads again");
         let saved = transcripts(&mut probe).pop().expect("a transcript");
         seen.set(Some(saved.parents.contains(&u64::from(handle))));

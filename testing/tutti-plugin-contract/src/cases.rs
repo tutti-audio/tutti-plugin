@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tutti_plugin_db::PluginId;
-use tutti_plugin_host::{Controller, Host, Load, Plugin, Processor};
-use tutti_plugin_types::{Error, ErrorKind};
+use tutti_plugin_types::{Error, ErrorKind, State};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_shared_plugin::transcript::{self, Kind, Saved};
 
+use crate::hosting::{Controller, Hosting, Plugin, Processor};
 use crate::{Format, Rig, spec};
 
 /// What a case runs with.
@@ -22,6 +22,8 @@ pub struct Ctx<'a> {
     pub format: Format,
     /// The proof that this is the main thread, which the host's calls take.
     pub main: MainThreadMarker,
+    /// Where the plugins run.
+    pub hosting: Hosting<'a>,
 }
 
 /// One case.
@@ -83,11 +85,7 @@ pub(crate) fn try_load(
     id: &PluginId,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> Result<Plugin, Error> {
-    let mut host = Host::new("contract", "1");
-    if let Some(wake) = wake {
-        host = host.with_wake(move || wake());
-    }
-    Load::new(path, id, host).run(ctx.main)
+    Plugin::load(ctx.hosting, ctx.main, path, id, ("contract", "1"), wake)
 }
 
 pub(crate) fn load(ctx: &Ctx<'_>) -> Plugin {
@@ -133,6 +131,9 @@ pub(crate) fn chain(error: &dyn std::error::Error) -> String {
 /// plugin; VST 3's component, then its controller. Until the layer has its own `save`, it is read through the binding's
 /// state call the hatches reach.
 pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
+    if matches!(plugin, Plugin::Remote(_)) {
+        return saved_transcripts(plugin.save());
+    }
     match plugin.as_clap() {
         Some(clap) => clap_transcripts(clap),
         None => vst3_transcripts(plugin.as_vst3().expect("a plugin is CLAP or VST 3")),
@@ -141,9 +142,57 @@ pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
 
 /// [`transcripts`] of an activated plugin.
 pub(crate) fn controller_transcripts(controller: &mut Controller) -> Vec<Saved> {
+    if matches!(controller, Controller::Remote(_)) {
+        return saved_transcripts(controller.save());
+    }
     match controller.as_clap() {
         Some(clap) => clap_transcripts(clap),
         None => vst3_transcripts(controller.as_vst3().expect("a plugin is CLAP or VST 3")),
+    }
+}
+
+/// The transcripts in a state a server saved: the component's, and the controller's where it has one of its own.
+fn saved_transcripts(state: Result<State, Error>) -> Vec<Saved> {
+    let state = state.unwrap_or_else(|e| panic!("the test plugin does not save: {e}"));
+    [Some(state.component), state.controller]
+        .into_iter()
+        .flatten()
+        .map(|bytes| transcript::parse(&bytes).expect("the test plugin saves a transcript"))
+        .collect()
+}
+
+/// A state with `blob` as the component's, to configure a plugin in a server with.
+fn scripted(blob: Vec<u8>) -> State {
+    let mut state = State::default();
+    state.component = blob;
+    state
+}
+
+fn configure_blob(plugin: &mut Plugin, blob: Vec<u8>) {
+    if matches!(plugin, Plugin::Remote(_)) {
+        return plugin
+            .restore(&scripted(blob))
+            .expect("the test plugin takes its script");
+    }
+    match plugin.as_clap() {
+        Some(clap) => clap_configure(clap, &blob),
+        None => vst3_configure(plugin.as_vst3().expect("a plugin is CLAP or VST 3"), &blob),
+    }
+}
+
+fn configure_controller_blob(controller: &mut Controller, blob: Vec<u8>) {
+    if matches!(controller, Controller::Remote(_)) {
+        controller
+            .restore(&scripted(blob))
+            .expect("the test plugin takes its script");
+        return;
+    }
+    match controller.as_clap() {
+        Some(clap) => clap_configure(clap, &blob),
+        None => vst3_configure(
+            controller.as_vst3().expect("a plugin is CLAP or VST 3"),
+            &blob,
+        ),
     }
 }
 
@@ -204,23 +253,14 @@ fn script_blob(before: &Saved, word: u32) -> Vec<u8> {
 /// When the test plugin refuses the state.
 pub(crate) fn configure(plugin: &mut Plugin, word: u32) {
     let blob = script_blob(&transcripts(plugin)[0], word);
-    match plugin.as_clap() {
-        Some(clap) => clap_configure(clap, &blob),
-        None => vst3_configure(plugin.as_vst3().expect("a plugin is CLAP or VST 3"), &blob),
-    }
+    configure_blob(plugin, blob);
 }
 
 /// [`configure`] of an activated plugin: the script takes effect at its next call, and what it changes in what the
 /// plugin reports waits for the next activation.
 pub(crate) fn configure_controller(controller: &mut Controller, word: u32) {
     let blob = script_blob(&controller_transcripts(controller)[0], word);
-    match controller.as_clap() {
-        Some(clap) => clap_configure(clap, &blob),
-        None => vst3_configure(
-            controller.as_vst3().expect("a plugin is CLAP or VST 3"),
-            &blob,
-        ),
-    }
+    configure_controller_blob(controller, blob);
 }
 
 /// The state that gives the test plugin the script `word`, the `Script` value `trigger` and, when given, `Gain` at
@@ -242,10 +282,7 @@ fn trigger_blob(before: &Saved, word: u32, trigger: u8, gain: Option<f64>) -> Ve
 /// host of.
 pub(crate) fn trigger_plugin(plugin: &mut Plugin, word: u32, trigger: u8) {
     let blob = trigger_blob(&transcripts(plugin)[0], word, trigger, None);
-    match plugin.as_clap() {
-        Some(clap) => clap_configure(clap, &blob),
-        None => vst3_configure(plugin.as_vst3().expect("a plugin is CLAP or VST 3"), &blob),
-    }
+    configure_blob(plugin, blob);
 }
 
 /// [`trigger_plugin`] of an activated plugin, which `gain` also gives a `Gain` of its own.
@@ -256,13 +293,7 @@ pub(crate) fn trigger_controller(
     gain: Option<f64>,
 ) {
     let blob = trigger_blob(&controller_transcripts(controller)[0], word, trigger, gain);
-    match controller.as_clap() {
-        Some(clap) => clap_configure(clap, &blob),
-        None => vst3_configure(
-            controller.as_vst3().expect("a plugin is CLAP or VST 3"),
-            &blob,
-        ),
-    }
+    configure_controller_blob(controller, blob);
 }
 
 fn clap_configure<S: tutti_plugin_host::tutti_clap::Main>(
@@ -314,9 +345,10 @@ fn load_activates_nothing(ctx: &Ctx<'_>) {
 
 /// The plugin hears the host's name, and, where the format tells one (CLAP), its version.
 fn the_plugin_is_told_the_hosts_name(ctx: &Ctx<'_>) {
-    let host = Host::new("the contract's host", "7.2");
-    let mut plugin = Load::new(ctx.rig.file(ctx.format), &spec::plugin_id(ctx.format), host)
-        .run(ctx.main)
+    let host = ("the contract's host", "7.2");
+    let id = spec::plugin_id(ctx.format);
+    let file = ctx.rig.file(ctx.format);
+    let mut plugin = Plugin::load(ctx.hosting, ctx.main, file, &id, host, None)
         .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
     let saved = transcripts(&mut plugin).swap_remove(0);
     assert_eq!(saved.host_name, "the contract's host");

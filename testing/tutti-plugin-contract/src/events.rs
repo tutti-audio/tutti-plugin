@@ -3,13 +3,14 @@
 
 use std::num::NonZeroU32;
 
+use crate::hosting::{Controller, Processor, PushError};
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::{Message, NoteNumber};
 use tutti_midi1::control_change::ControllerNumber;
-use tutti_plugin_host::{Controller, Output, Process, Processor, PushError, PushErrorKind};
+use tutti_plugin_host::{Output, Process, PushErrorKind};
 use tutti_plugin_types::{
     Capacity, ErrorKind, Event, Expression, NoteId, ParamChange, ParamId, Setup,
 };

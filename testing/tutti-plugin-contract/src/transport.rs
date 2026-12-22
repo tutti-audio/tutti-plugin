@@ -4,12 +4,13 @@
 //! `1 / 2^31` beat or second and a bar number counted from 0, VST 3's `ProcessContext` carries quarter notes as they are
 //! and the project time in frames.
 
+use crate::hosting::{Controller, ProcessError, Processor};
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_music::{BarNumber, BarPosition, TimeSignature};
-use tutti_plugin_host::{Controller, Output, Process, ProcessError, Processor};
+use tutti_plugin_host::{Output, Process};
 use tutti_plugin_types::{Capacity, ErrorKind, Event, Transport};
 use tutti_shared_plugin::transcript::{Kind, field};
 use tutti_units::{

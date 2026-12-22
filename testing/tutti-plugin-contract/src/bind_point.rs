@@ -4,7 +4,7 @@
 //! The test plugin and not the ARA test shell: the shell's CLAP side has no audio ports, so reading its ports passes
 //! nothing.
 
-use tutti_plugin_host::Plugin;
+use crate::hosting::Plugin;
 use tutti_shared_plugin::Window;
 
 use crate::cases::{Case, Ctx, close, deactivate, load};

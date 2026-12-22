@@ -53,7 +53,7 @@ fn assert_param(format: Format, info: &ParamInfo, expected: &Param) {
     );
 }
 
-fn params_of(plugin: &mut tutti_plugin_host::Plugin) -> Vec<ParamInfo> {
+fn params_of(plugin: &mut crate::hosting::Plugin) -> Vec<ParamInfo> {
     let answered = plugin.params().unwrap_or_else(|e| panic!("params: {e}"));
     answered
         .into_iter()

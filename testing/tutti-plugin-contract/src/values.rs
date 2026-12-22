@@ -3,7 +3,7 @@
 
 use std::num::NonZeroU32;
 
-use tutti_plugin_host::{Controller, Processor};
+use crate::hosting::{Controller, Processor};
 use tutti_plugin_types::{ErrorKind, ParamId, Setup};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::Normalized;

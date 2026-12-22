@@ -5,7 +5,7 @@
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tutti_plugin_host::{Controller, Plugin, Processor};
+use crate::hosting::{Controller, Plugin, Processor};
 use tutti_plugin_types::{ErrorKind, Notice, ParamId, State};
 use tutti_shared_plugin::transcript::{self, Kind, Saved};
 

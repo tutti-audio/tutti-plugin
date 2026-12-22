@@ -4,8 +4,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::hosting::{Controller, Plugin, Processor};
 use tutti_buffers::Float;
-use tutti_plugin_host::{Controller, ControllerCounts, Plugin, Processor};
+use tutti_plugin_host::ControllerCounts;
 use tutti_plugin_types::{Notice, ParamId, RestartReasons};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Latency, Losses, Normalized, Samples, Tail};
