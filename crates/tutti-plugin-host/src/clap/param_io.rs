@@ -137,7 +137,8 @@ impl ParamIn {
         input: &'a BlockInput,
         list: &mut Vec<Timed<Event<'a>>>,
     ) -> usize {
-        self.reader.sweep();
+        // Nothing is only known to a CLAP processor: the plugin holds its own values.
+        self.reader.sweep(|_, _| {});
         list.clear();
         let mut count = 0;
         for (slot, value) in self.reader.waiting(input.value_room()) {

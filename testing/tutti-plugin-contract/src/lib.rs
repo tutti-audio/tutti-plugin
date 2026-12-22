@@ -20,6 +20,8 @@ mod cases;
 mod edits;
 mod events;
 mod expression;
+#[cfg(feature = "vst3")]
+mod follow;
 mod format;
 mod harness;
 mod lifecycle;

@@ -156,7 +156,14 @@ impl Controller {
     ///   for another call from inside it gets it at the next take, for which no wake runs.
     /// - A VST 3 values change: each value [`set`](Self::set) still wants ([`unapplied`](Self::unapplied)) becomes
     ///   the edit controller's current value, which may be another than the one set, since the controller heard every
-    ///   `set` at the call. A CLAP plugin's waiting values stay as they are.
+    ///   `set` at the call. The processor is told the others too, without giving them to the plugin, so that the point
+    ///   before the next change carries the controller's value. A CLAP plugin's waiting values stay as they are.
+    /// - VST 3 values of the blocks since the last take: the last value of each parameter a block gave the plugin (a
+    ///   set or pushed one, or a mapped MIDI message) or the plugin wrote is told to the edit controller
+    ///   (`setParamNormalized`), one call per parameter, which raises no [`Notice::Edit`]. A value of the host's for a
+    ///   parameter that is neither automatable, read-only nor hidden is between `beginEditFromHost` and
+    ///   `endEditFromHost`. One older than what the app or the plugin's user set since is not told, nor one of a block
+    ///   before a values change. A [`set`](Self::set) value is told again when its block has run.
     /// - A VST 3 MIDI mapping that changed (`kMidiCCAssignmentChanged`): it is read again, and the next message pushed
     ///   goes by it. The parameters are to be listed again too, so [`Notice::ParamsChanged`] says so.
     /// - A VST 3 tail: it has no notice, so it is read at each take and compared with the last.
@@ -183,9 +190,12 @@ impl Controller {
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
         levels.editor |= std::mem::take(&mut self.parts.kept.editor);
+        #[cfg(feature = "vst3")]
         if levels.values && self.binding.value_follows_set() {
             self.follow_controller();
         }
+        // After the edits and a values change, so that what they brought is not overwritten.
+        self.binding.tell_values(&self.parts.wanted);
         let mut notices = levels.notices(|| self.binding.tail());
         notices.append(&mut self.parts.edits);
         notices
@@ -203,17 +213,23 @@ impl Controller {
         self.parts.kept.editor |= edits.editor;
     }
 
-    /// Replaces each value still waiting for a block with the one the plugin's controller reports.
+    /// Takes the values the plugin's controller reports after it changed them: each value still waiting for a block
+    /// is replaced, and the processor is told the others, which the plugin is not given.
+    #[cfg(feature = "vst3")]
     fn follow_controller(&mut self) {
-        for slot in self.parts.wanted.waiting_slots() {
-            // A parameter the controller answers nothing for keeps the value the app set.
+        for slot in 0..self.parts.wanted.len() {
+            // A parameter the controller answers nothing for keeps the value it had.
             let Ok(reading) = self.binding.reading(slot) else {
                 continue;
             };
             if reading.clamped {
                 self.parts.values_clamped = self.parts.values_clamped.saturating_add(1);
             }
-            self.parts.wanted.store(slot, reading.value);
+            if self.parts.wanted.unapplied_in(slot).is_some() {
+                self.parts.wanted.store(slot, reading.value);
+            } else {
+                self.parts.wanted.know(slot, reading.value);
+            }
         }
     }
 

@@ -62,9 +62,14 @@ pub(crate) trait ControllerBinding {
 
     /// Whether the plugin's own value of a parameter includes what [`send`](Self::send) told it, so that after a
     /// values change it is newer than a value still waiting for a block.
+    #[cfg(feature = "vst3")]
     fn value_follows_set(&self) -> bool {
         false
     }
+
+    /// Tells the plugin's controller the values its processor was given or wrote in the blocks since the last call,
+    /// where the controller does not hear of them itself. One older than what `wanted` holds is not told.
+    fn tell_values(&mut self, _wanted: &Wanted) {}
 
     /// The plugin's tail now.
     fn tail(&mut self) -> Tail;

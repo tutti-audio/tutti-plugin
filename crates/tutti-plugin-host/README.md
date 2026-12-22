@@ -26,8 +26,9 @@ does not compile). `serde` forwards to the value crates.
   layer arbitrates nothing: what is pushed during a gesture is delivered.
 - `Controller::set` and `value`: parameter values, normalized. A value set is carried as the latest per parameter,
   given to the plugin at offset 0 of the processor's next block, and listed by `unapplied` until the plugin has taken
-  it. A VST 3 controller is told at the call. `to_plain`, `to_normalized`, `value_to_text` and `text_to_value` are the
-  range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's.
+  it. A VST 3 controller is told at the call; of pushed changes, mapped MIDI messages and the values the plugin wrote,
+  at the next `take_notices` after their block. `to_plain`, `to_normalized`, `value_to_text` and `text_to_value` are
+  the range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's.
 - `Output`: the events and parameter values the plugin wrote in the last block, a CLAP plugin's gestured values not
   among them.
 - `Controller::take_notices`: what the plugin told the host (a restart, changed parameters or ports' names, its tail, a

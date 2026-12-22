@@ -8,8 +8,10 @@ use tutti_rt_metrics::GaugeWriter;
 use tutti_rt_seqlock::{Generation, SeqSlotsReader};
 use tutti_units::Normalized;
 
+use crate::wanted::Carried;
+
 pub(crate) struct Reader {
-    carrier: SeqSlotsReader<f64>,
+    carrier: SeqSlotsReader<Carried>,
     applied: GaugeWriter<Generation>,
     due: Due,
 }
@@ -32,7 +34,7 @@ impl Due {
 
 impl Reader {
     pub(crate) fn new(
-        carrier: SeqSlotsReader<f64>,
+        carrier: SeqSlotsReader<Carried>,
         applied: GaugeWriter<Generation>,
         slots: usize,
     ) -> Reader {
@@ -46,13 +48,30 @@ impl Reader {
         }
     }
 
-    /// Takes what was written since the last block.
-    pub(crate) fn sweep(&mut self) {
+    /// Takes what was written since the last block. A value the plugin is not to be given goes to `known`.
+    pub(crate) fn sweep(&mut self, mut known: impl FnMut(usize, Normalized)) {
         let due = &mut self.due;
-        self.carrier.drain(|slot, value, _| {
+        self.carrier.drain(|slot, [bits, only_known], _| {
             // The writer stores what a `Normalized` holds, so nothing is changed here.
-            due.put(slot, Normalized::clamped(value));
+            let value = Normalized::clamped(f64::from_bits(bits));
+            if only_known == 0 {
+                due.put(slot, value);
+            } else {
+                known(slot, value);
+            }
         });
+    }
+
+    /// How far the carrier has been swept.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn swept(&self) -> Generation {
+        self.carrier.swept()
+    }
+
+    /// Whether a value of `slot` still waits for a block.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn is_waiting(&self, slot: usize) -> bool {
+        self.due.values[slot].is_some()
     }
 
     /// The first `most` values the plugin has yet to take, as `(slot, value)`.

@@ -55,6 +55,10 @@ impl Controller {
     /// The parameter's value: the one [`set`](Self::set) wants while the plugin has not taken it, else the one the
     /// plugin reports.
     ///
+    /// What a VST 3 plugin reports is its edit controller's value. The controller hears of a `set` at the call; of a
+    /// pushed change, a mapped MIDI message and a value the plugin wrote in a block it hears at the next
+    /// [`take_notices`](Self::take_notices). A CLAP plugin is one object and reports what its processing made of them.
+    ///
     /// A value the plugin reports outside the parameter's range is brought to the nearer end (NaN to 0) and counted in
     /// [`ControllerCounts::values_clamped`](crate::ControllerCounts::values_clamped).
     ///

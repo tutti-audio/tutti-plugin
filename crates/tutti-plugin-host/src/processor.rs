@@ -177,7 +177,8 @@ impl<F: Float> Processor<F> {
     /// waits to deliver goes at offset 0 before them, so a change pushed at offset 0 for the same parameter wins; it
     /// takes the room the pushed changes leave, and waits for a later block when there is none. A pushed change is not
     /// a set value: [`Controller::value`](crate::Controller::value) answers it only as far as the plugin reports it,
-    /// and a VST 3 plugin's edit controller is not told of the change.
+    /// which for a VST 3 plugin is from the next [`Controller::take_notices`](crate::Controller::take_notices) after
+    /// the block, when its edit controller is told.
     ///
     /// VST 3 reads a parameter's points as a line, so the layer also gives the value before the change one sample
     /// before it.

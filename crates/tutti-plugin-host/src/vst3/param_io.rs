@@ -1,7 +1,10 @@
 //! VST 3 parameter values. VST 3 speaks normalized values and keeps the plain domain and the text to itself, so every
-//! conversion is the edit controller's. A value set is told to the controller at the call (the controller does not hear
-//! of it from the processor), and the processor gives it to the plugin as a point at offset 0, with the pushed changes
-//! in the same queues.
+//! conversion is the edit controller's. A value set is told to the controller at the call, and the processor gives it to
+//! the plugin as a point at offset 0, with the pushed changes in the same queues.
+//!
+//! The controller does not hear from the processor, so the host tells it what each block gave the plugin and what the
+//! plugin wrote: the processor writes the latest value of each parameter that changed to a slot, and the main thread
+//! reads the slots at each take of the notices.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +13,7 @@ use arrayvec::ArrayVec;
 use tutti_plugin_types::{
     EditKind, Error, ErrorKind, Notice, ParamFlags, ParamId, ParamInfo, Setup,
 };
+use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, Tail};
 use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams};
 
@@ -40,7 +44,13 @@ pub(crate) struct Main {
     mapping: Mapping,
     /// Whether a gesture is open on each parameter, in slot order, as of the last read of the edits.
     gestures: Arc<[AtomicBool]>,
+    /// What the blocks did to the parameters, which the controller is to be told.
+    changed: SeqSlotsReader<Change>,
 }
+
+/// One slot of what the blocks did to a parameter: the bits of its value, how far the processor had swept the wanted
+/// values ([`Generation`]), and 1 when the plugin wrote the value rather than being given it.
+type Change = [u64; 3];
 
 /// The audio thread's half of the values.
 pub(crate) struct ParamIn {
@@ -52,6 +62,7 @@ pub(crate) struct ParamIn {
     last: Box<[Option<Normalized>]>,
     queues: ParamQueues,
     gestures: Arc<[AtomicBool]>,
+    changed: SeqSlotsWriter<Change>,
 }
 
 /// The parameters of an activation, read before the plugin is activated.
@@ -107,7 +118,9 @@ impl Table {
         let items = usize::try_from(setup.capacity.points.get()).unwrap_or(usize::MAX);
         let (wanted, reader) = wanted::channel(self.0);
         let gestures: Arc<[AtomicBool]> = ids.iter().map(|_| AtomicBool::new(false)).collect();
+        let (changed_writer, changed) = seq_slots(ids.len());
         let audio = ParamIn {
+            changed: changed_writer,
             gestures: Arc::clone(&gestures),
             reader,
             params: ids.clone(),
@@ -120,6 +133,7 @@ impl Table {
             tail,
             mapping,
             gestures,
+            changed,
         };
         (main, wanted, audio)
     }
@@ -134,7 +148,9 @@ impl ParamIn {
         &mut self,
         input: &BlockInput,
     ) -> (ArrayVec<ParamQueue<'_>, PARAM_QUEUES>, usize) {
-        self.reader.sweep();
+        let last = &mut self.last;
+        // What the controller says a parameter has, when it changed it: the value the next change starts from.
+        self.reader.sweep(|slot, value| last[slot] = Some(value));
         self.queues.clear();
         let (mut count, mut queues) = (0, input.changed_len());
         for (slot, _) in self.reader.waiting(input.value_room()) {
@@ -167,9 +183,14 @@ impl ParamIn {
     /// The plugin took the block: its parameters have the last values they were given.
     pub(crate) fn delivered(&mut self, count: usize) {
         self.reader.delivered(count);
+        let seen = self.reader.swept();
         for (slot, points) in self.queues.iter() {
             if let Some(point) = points.last() {
                 self.last[slot] = Some(point.value);
+                // A value still waiting is newer than this one, and the block that gives it records it.
+                if !self.reader.is_waiting(slot) {
+                    self.changed.write(slot, change(point.value, seen, false));
+                }
             }
         }
     }
@@ -188,12 +209,50 @@ impl ParamIn {
 
     /// The values the plugin wrote in the block, which are what its parameters have now.
     pub(crate) fn follow(&mut self, changes: &OutChanges) {
+        let seen = self.reader.swept();
         for (id, points) in changes {
             if let (Ok(slot), Some(point)) = (self.params.binary_search(&id), points.last()) {
                 self.last[slot] = Some(point.value);
+                if !self.reader.is_waiting(slot) {
+                    self.changed.write(slot, change(point.value, seen, true));
+                }
             }
         }
     }
+}
+
+fn change(value: Normalized, seen: Generation, written: bool) -> Change {
+    [
+        value.get().to_bits(),
+        u64::from(seen.get()),
+        u64::from(written),
+    ]
+}
+
+/// Tells the controller that the parameter `id` has `value`. With `by_host`, for a change the host made to a parameter
+/// that is neither automatable, read-only nor hidden, the header has it between `beginEditFromHost` and
+/// `endEditFromHost`, when the controller has that interface.
+fn tell(
+    view: &mut PluginParams<'_, Active>,
+    id: ParamId,
+    flags: ParamFlags,
+    value: Normalized,
+    by_host: bool,
+) -> Result<(), tutti_vst3::Error> {
+    let plain = ParamFlags::AUTOMATABLE | ParamFlags::READ_ONLY | ParamFlags::HIDDEN;
+    let bracket = by_host
+        && !flags.intersects(plain)
+        && match view.begin_edit(id) {
+            Ok(()) => true,
+            Err(e) if e.kind() == tutti_vst3::ErrorKind::Unsupported => false,
+            Err(e) => return Err(e),
+        };
+    let told = view.set_value(id, value);
+    if bracket && let Err(error) = view.end_edit(id) {
+        // The value was set or refused already; no app can act on a refused end of an edit.
+        tracing::debug!(%error, "the controller refused to end a host's edit");
+    }
+    told
 }
 
 impl Main {
@@ -221,6 +280,7 @@ impl ControllerBinding for Main {
             tail,
             mapping,
             gestures,
+            changed,
         } = *self;
         match plugin.deactivate() {
             Ok(deactivated) => Ok(Deactivated {
@@ -238,6 +298,7 @@ impl ControllerBinding for Main {
                         tail,
                         mapping,
                         gestures,
+                        changed,
                     }),
                     error_map::vst3("deactivate: the plugin was not deactivated", error),
                 ))
@@ -252,6 +313,7 @@ impl ControllerBinding for Main {
             tail,
             mapping,
             gestures,
+            changed,
         } = *self;
         match plugin.close() {
             Ok(closed) => Ok(Closed::vst3(closed)),
@@ -264,6 +326,7 @@ impl ControllerBinding for Main {
                         tail,
                         mapping,
                         gestures,
+                        changed,
                     }),
                     error_map::vst3("close: the plugin was not closed", error),
                 ))
@@ -330,24 +393,33 @@ impl ControllerBinding for Main {
         listed(self.plugin.params(), &units)
     }
 
-    /// Tells the controller. The header has a host bracket a change to a parameter that is neither automatable,
-    /// read-only nor hidden in `beginEditFromHost` and `endEditFromHost`, when the controller has that interface. A
-    /// read-only or hidden one is refused before this call.
+    /// Tells the controller. A read-only or hidden parameter is refused before this call.
     fn send(&mut self, slot: usize, listed: Listed, value: Normalized) -> Result<(), Error> {
         let id = self.ids[slot];
         let mut view = self.view("set")?;
-        let bracket = !listed.flags.contains(ParamFlags::AUTOMATABLE)
-            && match view.begin_edit(id) {
-                Ok(()) => true,
-                Err(e) if e.kind() == tutti_vst3::ErrorKind::Unsupported => false,
-                Err(e) => return Err(refused("set", id, e)),
-            };
-        let set = view.set_value(id, value).map_err(|e| refused("set", id, e));
-        if bracket && let Err(error) = view.end_edit(id) {
-            // The value was set or refused already; no app can act on a refused end of an edit.
-            tracing::debug!(%error, "the controller refused to end a host's edit");
-        }
-        set
+        tell(&mut view, id, listed.flags, value, true).map_err(|e| refused("set", id, e))
+    }
+
+    /// The SDK's own wrapper gives its controller the values a processor writes the same way (`basewrapper.cpp`). The
+    /// binding drops the controller's echo.
+    fn tell_values(&mut self, wanted: &Wanted) {
+        let ids = &self.ids;
+        let Some(mut view) = self.plugin.params() else {
+            return;
+        };
+        self.changed.drain(|slot, [bits, seen, written], _| {
+            // `seen` is the generation's own 32 bits.
+            if !wanted.seen_by(slot, Generation::new(seen as u32)) {
+                return;
+            }
+            // The processor stores what a `Normalized` holds, so nothing is changed here.
+            let value = Normalized::clamped(f64::from_bits(bits));
+            let flags = wanted.listed(slot).flags;
+            if let Err(error) = tell(&mut view, ids[slot], flags, value, written == 0) {
+                // A controller that refuses a value shows the one it had, and no app can act on that.
+                tracing::debug!(%error, "the controller refused a parameter's value");
+            }
+        });
     }
 
     fn reading(&mut self, slot: usize) -> Result<Reading, Error> {

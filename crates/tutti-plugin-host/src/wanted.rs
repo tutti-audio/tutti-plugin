@@ -4,6 +4,9 @@
 //! A value is carried as a level, latest per parameter: [`seq_slots`] with one slot per parameter, in id order. The
 //! slot keeps the newest value; a value written over before the processor read it is never sent. The processor publishes
 //! the carrier's generation once the plugin has taken everything up to it, and a value is unapplied until then.
+//!
+//! The same slots carry the values a plugin's controller reports after it changed them
+//! ([`know`](Wanted::know)): the processor learns what its parameters have, and gives the plugin none of them.
 
 use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamId};
 use tutti_rt_metrics::{Gauge, gauge};
@@ -32,18 +35,28 @@ pub(crate) struct Wanted {
     params: Box<[Listed]>,
     /// The last value set in each slot, with the carrier's generation that includes it.
     set: Box<[Option<(Normalized, Generation)>]>,
-    carrier: SeqSlotsWriter<f64>,
+    carrier: SeqSlotsWriter<Carried>,
     /// The generation up to which the plugin has taken every value.
     applied: Gauge<Generation>,
+    /// The carrier's generation that includes every value last [known](Wanted::know).
+    #[cfg_attr(
+        not(feature = "vst3"),
+        expect(dead_code, reason = "only VST 3 reads it")
+    )]
+    known: Generation,
 }
+
+/// One slot of the carrier: the bits of a normalized value, and 1 when it is only [known](Wanted::know).
+pub(crate) type Carried = [u64; 2];
 
 /// The two ends of an activation's values: `params` is in slot order.
 pub(crate) fn channel(params: Box<[Listed]>) -> (Wanted, Reader) {
-    let (carrier, slots) = seq_slots::<f64>(params.len());
+    let (carrier, slots) = seq_slots::<Carried>(params.len());
     let (applied_writer, applied) = gauge(carrier.written());
     let reader = Reader::new(slots, applied_writer, params.len());
     let wanted = Wanted {
         set: vec![None; params.len()].into_boxed_slice(),
+        known: carrier.written(),
         params,
         carrier,
         applied,
@@ -72,8 +85,29 @@ impl Wanted {
 
     /// Wants `value` in `slot`, and sends it.
     pub(crate) fn store(&mut self, slot: usize, value: Normalized) {
-        self.carrier.write(slot, value.get());
+        self.carrier.write(slot, [value.get().to_bits(), 0]);
         self.set[slot] = Some((value, self.carrier.written()));
+    }
+
+    /// Tells the processor that the parameter in `slot` has `value`, which the plugin is not to be given. The slot has
+    /// no value [waiting](Self::unapplied_in), which this would replace.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn know(&mut self, slot: usize, value: Normalized) {
+        self.carrier.write(slot, [value.get().to_bits(), 1]);
+        self.known = self.carrier.written();
+    }
+
+    /// Whether a processor that had swept the carrier up to `seen` had every value [set](Self::store) in `slot` and
+    /// every value [known](Self::know): what it says of the parameter is then not older than what this side knows.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn seen_by(&self, slot: usize, seen: Generation) -> bool {
+        seen.has_reached(self.known) && self.set[slot].is_none_or(|(_, at)| seen.has_reached(at))
+    }
+
+    /// What is known of the parameter in `slot`.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn listed(&self, slot: usize) -> Listed {
+        self.params[slot]
     }
 
     /// The value set in `slot` that the plugin has not yet taken.
@@ -82,11 +116,10 @@ impl Wanted {
         (!self.applied.get().has_reached(at)).then_some(value)
     }
 
-    /// The slots whose value the plugin has not yet taken.
-    pub(crate) fn waiting_slots(&self) -> Vec<usize> {
-        (0..self.params.len())
-            .filter(|&slot| self.unapplied_in(slot).is_some())
-            .collect()
+    /// How many slots there are.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn len(&self) -> usize {
+        self.params.len()
     }
 
     /// Every value the plugin has not yet taken, in id order.
