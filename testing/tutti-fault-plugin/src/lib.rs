@@ -1,4 +1,5 @@
-//! A plugin of both formats that misbehaves on command, to test that the probe survives what plugins do.
+//! A plugin of both formats that misbehaves on command, to test that the probe and the plugin server's client
+//! survive what plugins do.
 //!
 //! One library exports a CLAP entry (`clap_entry`) and a VST 3 module (`ModuleEntry`, `ModuleExit` and
 //! `GetPluginFactory`; `bundleEntry` and `bundleExit` on macOS, `InitDll` and `ExitDll` on Windows). It lists one
@@ -13,8 +14,10 @@
 //!
 //! At the module's entry: `ok`, `segfault`, `abort`, `exit(N)`, `hang`, `refuse`, `slow(MS)` (sleeps, then enters),
 //! `wait-for-file(PATH)` (blocks until the file exists: the test, not a delay, releases it), `sigkill-self` and
-//! `close-fd-0` (Unix), and `fork-and-linger(PATH)` (Unix: a forked copy of the process lives until the file
-//! exists, holding what the process held, and the module enters).
+//! `close-fd-0` (Unix), `print` (a line on standard output and one on standard error), `print-and-hang`,
+//! `read-stdin` (to its end, then enters) and `fork-and-linger(PATH)` (Unix: a forked copy of the process lives until
+//! the file exists, holding what the process held, and the module enters; on Windows a process of its own that lasts
+//! a minute), and `fork-and-escape(PATH)` (the same, in a session of its own, out of reach of the process's group).
 //!
 //! In what the factory lists: `duplicate-id` (the one plugin twice) and `empty` (no plugin).
 //!

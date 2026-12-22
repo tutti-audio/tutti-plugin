@@ -27,6 +27,15 @@ pub enum Mode {
     CloseFd0,
     /// Forks at the entry: the copy lives until the file exists. The entry returns (Unix).
     ForkAndLinger(PathBuf),
+    /// Writes to standard output and standard error at the entry, then enters.
+    Print,
+    /// [`Print`](Mode::Print), then blocks for ever at the entry: the line says the entry was reached.
+    PrintAndHang,
+    /// Reads standard input to its end at the entry, then enters.
+    ReadStdin,
+    /// [`ForkAndLinger`](Mode::ForkAndLinger), with the copy in a session of its own, so that ending the process's
+    /// group does not end it (Unix).
+    ForkAndEscape(PathBuf),
     /// Lists its plugin twice.
     DuplicateId,
     /// Lists no plugin.
@@ -55,6 +64,9 @@ impl Mode {
             "refuse" => Mode::Refuse,
             "sigkill-self" => Mode::SigkillSelf,
             "close-fd-0" => Mode::CloseFd0,
+            "print" => Mode::Print,
+            "print-and-hang" => Mode::PrintAndHang,
+            "read-stdin" => Mode::ReadStdin,
             "duplicate-id" => Mode::DuplicateId,
             "empty" => Mode::Empty,
             "hang-in-deinit" => Mode::HangInDeinit,
@@ -66,6 +78,9 @@ impl Mode {
             }
             _ if text.starts_with("fork-and-linger(") => {
                 Mode::ForkAndLinger(argument("fork-and-linger")?.into())
+            }
+            _ if text.starts_with("fork-and-escape(") => {
+                Mode::ForkAndEscape(argument("fork-and-escape")?.into())
             }
             _ => return None,
         })
@@ -96,11 +111,18 @@ impl Mode {
             Mode::Exit(code) => std::process::exit(*code),
             Mode::Hang => crate::os::hang(),
             Mode::Refuse => return false,
+            Mode::Print => crate::os::print(),
+            Mode::PrintAndHang => {
+                crate::os::print();
+                crate::os::hang()
+            }
+            Mode::ReadStdin => crate::os::read_stdin(),
             Mode::Slow(millis) => std::thread::sleep(Duration::from_millis(*millis)),
             Mode::WaitForFile(path) => crate::os::wait_for(path),
             Mode::SigkillSelf => crate::os::sigkill_self(),
             Mode::CloseFd0 => crate::os::close_fd_0(),
-            Mode::ForkAndLinger(path) => crate::os::fork_and_linger(path),
+            Mode::ForkAndLinger(path) => crate::os::fork_and_linger(path, false),
+            Mode::ForkAndEscape(path) => crate::os::fork_and_linger(path, true),
             Mode::Ok
             | Mode::DuplicateId
             | Mode::Empty
@@ -148,6 +170,10 @@ mod tests {
             ("sigkill-self", Mode::SigkillSelf),
             ("close-fd-0", Mode::CloseFd0),
             ("fork-and-linger(x)", Mode::ForkAndLinger("x".into())),
+            ("print", Mode::Print),
+            ("print-and-hang", Mode::PrintAndHang),
+            ("read-stdin", Mode::ReadStdin),
+            ("fork-and-escape(x)", Mode::ForkAndEscape("x".into())),
             ("duplicate-id", Mode::DuplicateId),
             ("empty", Mode::Empty),
             ("hang-in-deinit", Mode::HangInDeinit),

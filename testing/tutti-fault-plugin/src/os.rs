@@ -21,6 +21,20 @@ pub(crate) fn wait_for(path: &Path) {
     }
 }
 
+/// The line [`print`] writes to standard output.
+const PRINTED: &str = "tutti-fault-plugin was entered";
+
+/// Writes a line to standard output and one to standard error, as a chatty plugin does.
+pub(crate) fn print() {
+    println!("{PRINTED}");
+    eprintln!("{PRINTED}");
+}
+
+/// Reads standard input until its end.
+pub(crate) fn read_stdin() {
+    let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+}
+
 /// Writes through an address no process maps: SIGSEGV, or an access violation.
 pub(crate) fn segfault() -> ! {
     // SAFETY: none; the write is the fault this mode exists for. Address 1 is not null, so the standard library's
@@ -93,17 +107,23 @@ pub(crate) fn close_fd_0() {
 }
 
 #[cfg(unix)]
-pub(crate) fn fork_and_linger(path: &Path) {
+pub(crate) fn fork_and_linger(path: &Path, escape: bool) {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
     let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
         return;
     };
-    // SAFETY: `fork` takes no pointer. The copy calls only `access`, `usleep` and `_exit` (all async-signal-safe),
+    // SAFETY: `fork` takes no pointer. The copy calls only `setsid`, `close`, `access`, `usleep` and `_exit` (all async-signal-safe),
     // on a string made before the fork, and the original goes on.
     unsafe {
         if libc::fork() == 0 {
+            if escape {
+                libc::setsid();
+                // Out of the group's reach, it must not keep the process's output open either.
+                libc::close(1);
+                libc::close(2);
+            }
             // The copy has no parent watcher, so it ends by itself: when the file exists, or after a minute if the
             // test that should have made it died.
             for _ in 0..LINGER_POLLS {
@@ -125,5 +145,10 @@ pub(crate) fn sigkill_self() {
 #[cfg(not(unix))]
 pub(crate) fn close_fd_0() {}
 
+/// Windows has no fork: a process of its own, which holds the standard output for a minute or so.
 #[cfg(not(unix))]
-pub(crate) fn fork_and_linger(_path: &Path) {}
+pub(crate) fn fork_and_linger(_path: &Path, _escape: bool) {
+    let _ = std::process::Command::new("cmd")
+        .args(["/c", "ping -n 60 127.0.0.1 >nul"])
+        .spawn();
+}
