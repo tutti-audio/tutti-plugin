@@ -15,7 +15,7 @@
 //!   [`tutti_param::ParamId`] and [`tutti_param::ParamRange`], which the public API exposes and this crate re-exports.
 //! - [`Event`], [`Expression`] and [`NoteId`]: what a plugin is given in a block.
 //! - [`ParamChange`]: one step of a parameter's value.
-//! - [`OutEvent`]: what a plugin writes in a block.
+//! - [`OutEvent`] and [`OutNoteId`]: what a plugin writes in a block.
 //! - [`Transport`]: where the app's timeline is at a block.
 
 #![forbid(unsafe_code)]
@@ -38,7 +38,7 @@ pub use event::{Event, OutEvent, ParamChange};
 pub use expression::Expression;
 pub use flags::ParamFlags;
 pub use instance::InstanceId;
-pub use note::NoteId;
+pub use note::{NoteId, OutNoteId};
 pub use param::{ParamInfo, ParamInfoError};
 pub use ports::{AudioPort, Direction, EventPort, Layout, LayoutError, Ports, Role};
 pub use setup::{Capacity, ProcessMode, Setup};

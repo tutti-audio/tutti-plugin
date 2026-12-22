@@ -11,10 +11,11 @@ use std::sync::Arc;
 use assert_no_alloc::assert_no_alloc;
 use flush_denormals::with_no_denormals;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
+use tutti_events::Timed;
 use tutti_plugin_host::{Controller, Output, Process, ProcessError, Processor};
-use tutti_plugin_types::{Capacity, ErrorKind, Layout, Setup};
+use tutti_plugin_types::{Capacity, ErrorKind, Layout, ParamChange, ParamId, Setup};
 use tutti_shared_plugin::transcript::{Kind, Saved};
-use tutti_units::{Frame, Losses, SampleRate, Samples};
+use tutti_units::{Frame, Losses, Normalized, SampleRate, Samples};
 
 use crate::cases::{
     Case, Ctx, configure, configure_controller, controller_transcripts, load, transcripts,
@@ -92,8 +93,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             denormals_are_flushed,
         ),
         (
-            "what_a_plugin_writes_is_counted_lost",
-            what_a_plugin_writes_is_counted_lost,
+            "every_point_a_plugin_writes_arrives",
+            every_point_a_plugin_writes_arrives,
         ),
         (
             "what_does_not_fit_the_output_lists_is_counted",
@@ -709,23 +710,35 @@ fn denormals<F: Float + PartialEq + std::fmt::Debug>(ctx: &Ctx<'_>, tiny: F) {
     end(controller, processor);
 }
 
-/// What the plugin writes in a block reaches nothing yet, and the output counts every item of it.
-fn what_a_plugin_writes_is_counted_lost(ctx: &Ctx<'_>) {
+/// The witness writes `Gain`'s default at offsets 0, 1 and 2 of a block: each point arrives with its offset, the lists
+/// are the last block's alone, and nothing is lost.
+fn every_point_a_plugin_writes_arrives(ctx: &Ctx<'_>) {
     let (controller, mut processor) =
         activated::<f32>(ctx, spec::script::EMIT_OUTPUT, layout(ctx, false));
     let mut out = Output::new(&Capacity::default());
     let inputs = [main_signal(2, FRAMES)];
-    for block in 1..=2 {
+    // `-6` dB of `-12..=0`.
+    let point = |at| {
+        let change = ParamChange {
+            id: ParamId::new(spec::id::GAIN),
+            value: Normalized::clamped(0.5),
+        };
+        Timed::new(Samples::new(at), change)
+    };
+    for _ in 0..2 {
         let mut outputs = [Audio::unwritten(2, FRAMES)];
         on_audio_thread(|| run_block(&mut processor, &mut out, &inputs, &mut outputs))
             .expect("a block");
-        assert_eq!(out.lost(), Losses::lost(3 * block));
+        assert_eq!(out.params(), [point(0), point(1), point(2)]);
+        assert!(out.events().is_empty());
+        assert_eq!(out.lost(), Losses::ZERO);
     }
     assert_eq!(processor.counts().events_lost, Losses::ZERO);
     end(controller, processor);
 }
 
-/// What the activation's lists have no room for is the processor's count; what they took is the output's.
+/// What the activation's lists have no room for is the processor's count; what they took and the output has no room
+/// for is the output's.
 fn what_does_not_fit_the_output_lists_is_counted(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::EMIT_OUTPUT);
@@ -742,8 +755,9 @@ fn what_does_not_fit_the_output_lists_is_counted(ctx: &Ctx<'_>) {
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     on_audio_thread(|| run_block(&mut processor, &mut out, &inputs, &mut outputs))
         .expect("a block");
-    let (taken, refused) = spec::narrow_output(ctx.format);
-    assert_eq!(out.lost(), Losses::lost(taken));
+    let (lost, refused) = spec::narrow_output(ctx.format);
+    assert_eq!(out.params().len(), 1);
+    assert_eq!(out.lost(), Losses::lost(lost));
     assert_eq!(processor.counts().events_lost, Losses::refused(refused));
     end(controller, processor);
 }
@@ -782,7 +796,7 @@ fn a_wake_that_panics_in_a_block_is_counted(ctx: &Ctx<'_>) {
 }
 
 /// One block of [`FRAMES`] stereo frames into `out`, inside `assert_no_alloc`.
-fn run_block(
+pub(crate) fn run_block(
     processor: &mut Processor<f32>,
     out: &mut Output,
     inputs: &[Audio<f32>; 1],

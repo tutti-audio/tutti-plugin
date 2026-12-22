@@ -1,52 +1,26 @@
-//! CLAP's one input list: the parameter values, the pushed changes and the notes, merged by offset with the parameters
-//! first at one offset.
+//! CLAP's one input list: the parameter values, the pushed changes and the block's events, merged by offset with the
+//! parameters first at one offset.
 
 use tutti_clap::tutti_events::Timed;
 use tutti_clap::{
-    Event, EventBody, Note as ClapNote, NoteAddress, NoteId, NoteOn, NoteOnAddress, OutEvents,
-    ParamValue, PortIndex,
+    Event, EventBody, Midi, MidiSysex, Note as ClapNote, NoteAddress, NoteExpression, NoteId,
+    NoteOn, NoteOnAddress, ParamValue, PortIndex,
 };
-use tutti_midi1::MidiChannel;
-use tutti_param::ParamId;
-use tutti_units::Samples;
+use tutti_midi1::channel_voice::{Message, NoteNumber};
+use tutti_midi1::{MidiChannel, U7};
+use tutti_units::{RoundFrom, Samples, Velocity};
 
-use crate::note_table::{Note, NoteTable};
+use crate::clap::expression;
+use crate::input::BlockInput;
+use crate::note_table::{BlockEvent, Note};
 
-/// The events of one block, built in a list sized at activation.
-pub(crate) struct EventList {
-    events: Box<[Timed<Event<'static>>]>,
-    len: usize,
-}
-
-impl EventList {
-    pub(crate) fn with_capacity(capacity: usize) -> EventList {
-        let empty = Timed {
-            offset: Samples::ZERO,
-            value: value(ParamValue::new(ParamId::new(0), 0.0)),
-        };
-        EventList {
-            events: vec![empty; capacity].into_boxed_slice(),
-            len: 0,
-        }
-    }
-
-    pub(crate) fn clear(&mut self) {
-        self.len = 0;
-    }
-
-    /// Appends one event. The list is sized for every value, change and note a block can have.
-    pub(crate) fn push(&mut self, offset: Samples, event: Event<'static>) {
-        if let Some(slot) = self.events.get_mut(self.len) {
-            *slot = Timed {
-                offset,
-                value: event,
-            };
-            self.len += 1;
-        }
-    }
-
-    pub(crate) fn as_slice(&self) -> &[Timed<Event<'static>>] {
-        &self.events[..self.len]
+/// Appends an event to a block's list, which has room for every value, change and event a block can have.
+pub(crate) fn push<'a>(list: &mut Vec<Timed<Event<'a>>>, offset: Samples, event: Event<'a>) {
+    if list.len() < list.capacity() {
+        list.push(Timed {
+            offset,
+            value: event,
+        });
     }
 }
 
@@ -54,39 +28,89 @@ pub(crate) fn value(value: ParamValue) -> Event<'static> {
     Event::new(EventBody::ParamValue(value))
 }
 
-/// A note as CLAP says it; `None` for a port or channel CLAP cannot name, which the push refuses.
-pub(crate) fn note(note: &Note) -> Option<Event<'static>> {
-    let port = PortIndex::new(i16::try_from(note.port).ok()?)?;
-    let channel = MidiChannel::new(u8::try_from(note.channel).ok()?)?;
-    let mut address = NoteOnAddress::new(port, channel, note.key);
+/// An event of the block `input` as CLAP says it; `None` for a port or channel CLAP cannot name, which the push
+/// refuses.
+pub(crate) fn event<'a>(event: &BlockEvent, input: &'a BlockInput) -> Option<Event<'a>> {
+    let body = match *event {
+        BlockEvent::Note(note) if input.sends_midi(note.port) => midi_note(&note)?,
+        BlockEvent::Note(note) => clap_note(&note)?,
+        BlockEvent::Expression {
+            port,
+            channel,
+            key,
+            id,
+            expression,
+        } => {
+            let mut address = NoteAddress::from(address(port, channel, key)?);
+            if let Some(id) = id.and_then(|id| NoteId::new(id.get())) {
+                address = address.with_note_id(id);
+            }
+            EventBody::NoteExpression(NoteExpression::new(address, expression::clap(expression)))
+        }
+        BlockEvent::Midi {
+            port,
+            channel,
+            message,
+        } => midi(port, channel, message)?,
+        BlockEvent::SysEx { port, start, len } => {
+            EventBody::MidiSysex(MidiSysex::new(port_index(port)?, input.sysex(start, len)))
+        }
+    };
+    Some(Event::new(body))
+}
+
+fn port_index(port: u16) -> Option<PortIndex> {
+    PortIndex::new(i16::try_from(port).ok()?)
+}
+
+fn midi_channel(channel: u16) -> Option<MidiChannel> {
+    MidiChannel::new(u8::try_from(channel).ok()?)
+}
+
+fn address(port: u16, channel: u16, key: NoteNumber) -> Option<NoteOnAddress> {
+    Some(NoteOnAddress::new(
+        port_index(port)?,
+        midi_channel(channel)?,
+        key,
+    ))
+}
+
+fn clap_note(note: &Note) -> Option<EventBody<'static>> {
+    let mut address = address(note.port, note.channel, note.key)?;
     if let Some(id) = note.id.and_then(|id| NoteId::new(id.get())) {
         address = address.with_note_id(id);
     }
-    Some(Event::new(if note.on {
+    Some(if note.on {
         EventBody::NoteOn(NoteOn::new(address, note.velocity))
     } else {
         EventBody::NoteOff(ClapNote::new(NoteAddress::from(address), note.velocity))
-    }))
+    })
 }
 
-/// Takes the notes the plugin ended out of the table, and answers how many note ends it wrote: the layer has used them,
-/// so they are not lost.
-pub(crate) fn end_notes(out: &OutEvents, table: &mut NoteTable) -> usize {
-    let mut ends = 0;
-    for event in out {
-        if let EventBody::NoteEnd(address) = event.value.body {
-            table.end(
-                address
-                    .port_index
-                    .and_then(|port| u16::try_from(port.get()).ok()),
-                address.channel.map(|channel| u16::from(channel.get())),
-                address.key,
-                address
-                    .note_id
-                    .and_then(|id| tutti_plugin_types::NoteId::new(id.get())),
-            );
-            ends += 1;
+fn midi(port: u16, channel: u16, message: Message) -> Option<EventBody<'static>> {
+    let message = tutti_midi1::Message::ChannelVoice(midi_channel(channel)?, message);
+    Midi::from_message(port_index(port)?, message).map(EventBody::Midi)
+}
+
+/// A note as the MIDI message of a port that takes nothing else.
+fn midi_note(note: &Note) -> Option<EventBody<'static>> {
+    let message = if note.on {
+        Message::NoteOn {
+            note: note.key,
+            velocity: note_on_velocity(note.velocity),
         }
-    }
-    ends
+    } else {
+        Message::NoteOff {
+            note: note.key,
+            velocity: U7::round_from(note.velocity),
+        }
+    };
+    midi(note.port, note.channel, message)
+}
+
+/// A note-on's velocity in MIDI: at least 1, since a note-on of velocity 0 is a note-off (MIDI 1.0 Detailed
+/// Specification, Note On).
+fn note_on_velocity(velocity: Velocity) -> U7 {
+    const ONE: U7 = U7::new(1).unwrap();
+    U7::round_from(velocity).max(ONE)
 }

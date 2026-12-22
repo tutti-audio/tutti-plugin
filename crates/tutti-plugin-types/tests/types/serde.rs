@@ -215,7 +215,7 @@ mod event {
     use tutti_midi1::{U7, U14};
     use tutti_music::TimeSignature;
     use tutti_plugin_types::{
-        Event, Expression, NoteId, OutEvent, ParamChange, ParamId, Transport,
+        Event, Expression, NoteId, OutEvent, OutNoteId, ParamChange, ParamId, Transport,
     };
     use tutti_units::{
         Amplitude, Beat, Bpm, FrameOffset, LoopRange, Normalized, Pan, Samples, Semitones, Velocity,
@@ -313,7 +313,7 @@ mod event {
             channel: 2,
             key: key(),
             velocity: half_velocity(),
-            id: NoteId::new(3),
+            id: OutNoteId::new(-1000),
         });
         through_json(OutEvent::NoteOff {
             port: 0,

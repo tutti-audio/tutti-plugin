@@ -6,8 +6,11 @@ use std::ptr;
 
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::events::{
-    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_END, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON,
-    CLAP_EVENT_PARAM_VALUE, clap_event_header, clap_event_note, clap_event_param_value,
+    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_NOTE_END,
+    CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON,
+    CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_VALUE, CLAP_NOTE_EXPRESSION_BRIGHTNESS,
+    clap_event_header, clap_event_midi, clap_event_midi_sysex, clap_event_note,
+    clap_event_note_expression, clap_event_param_gesture, clap_event_param_value,
     clap_input_events, clap_output_events,
 };
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
@@ -29,9 +32,10 @@ use clap_sys::process::{
 };
 
 use super::{is_id, params, ports, state};
-use crate::core::spec::{LAST_MESSAGE, PARAMS};
+use crate::core::script::Mode;
+use crate::core::spec::{GAIN, LAST_MESSAGE, PARAMS, TONE};
 use crate::core::{Core, NoteIn};
-use crate::transcript::Kind;
+use crate::transcript::{Kind, note_address};
 
 /// What `create_plugin` hands the host: the `clap_plugin` first, so a pointer to one is a pointer to the other.
 #[repr(C)]
@@ -198,6 +202,35 @@ pub(super) unsafe fn apply_events(core: &Core, events: *const clap_input_events)
                 velocity: event.velocity,
                 offset: header.time,
             });
+        } else if header.type_ == CLAP_EVENT_NOTE_EXPRESSION {
+            // SAFETY: a `CLAP_EVENT_NOTE_EXPRESSION` event is a `clap_event_note_expression`.
+            let event = unsafe { &*ptr::from_ref(header).cast::<clap_event_note_expression>() };
+            let address = note_address(
+                u16::try_from(event.port_index).unwrap_or(u16::MAX),
+                u16::try_from(event.channel).unwrap_or(u16::MAX),
+                u16::try_from(event.key).unwrap_or(u16::MAX),
+            );
+            let id = u32::try_from(event.expression_id).unwrap_or(u32::MAX);
+            core.aimed(
+                Kind::Expression,
+                (id, event.value),
+                (address, event.note_id),
+                header.time,
+            );
+        } else if header.type_ == CLAP_EVENT_MIDI {
+            // SAFETY: a `CLAP_EVENT_MIDI` event is a `clap_event_midi`.
+            let event = unsafe { &*ptr::from_ref(header).cast::<clap_event_midi>() };
+            core.midi(event.port_index, event.data, header.time);
+        } else if header.type_ == CLAP_EVENT_MIDI_SYSEX {
+            // SAFETY: a `CLAP_EVENT_MIDI_SYSEX` event is a `clap_event_midi_sysex`.
+            let event = unsafe { &*ptr::from_ref(header).cast::<clap_event_midi_sysex>() };
+            let bytes = if event.buffer.is_null() {
+                &[]
+            } else {
+                // SAFETY: the buffer is `size` bytes, valid for the block.
+                unsafe { std::slice::from_raw_parts(event.buffer, event.size as usize) }
+            };
+            core.sysex(event.port_index, bytes, header.time);
         } else if header.type_ == CLAP_EVENT_PARAM_VALUE {
             // SAFETY: a `CLAP_EVENT_PARAM_VALUE` event is a `clap_event_param_value`.
             let event = unsafe { &*ptr::from_ref(header).cast::<clap_event_param_value>() };
@@ -253,6 +286,10 @@ unsafe extern "C" fn process(
             // SAFETY: as above.
             unsafe { ask(instance.host) };
         }
+    }
+    if core.script().mode == Mode::Emit {
+        // SAFETY: the host's list, valid for this call.
+        unsafe { emit_events(process.out_events) };
     }
     if core.script().emit_output {
         // SAFETY: the event list is the host's, valid for this call.
@@ -331,6 +368,102 @@ unsafe fn emit(events: *const clap_output_events) {
         // SAFETY: the event is valid for the call, which copies it.
         unsafe { try_push(events, &event.header) };
     }
+}
+
+/// The events and values of a block of [`Mode::Emit`], in time order: what a host's output holds (notes, a channel
+/// voice message, parameter values) among what it does not (a system message, a SysEx message, a note-off of no one
+/// key, a note expression, a value of no parameter, one out of range, a gesture).
+///
+/// # Safety
+///
+/// `events` is null or the block's output list.
+unsafe fn emit_events(events: *const clap_output_events) {
+    // SAFETY: valid per the caller.
+    let Some(try_push) = (unsafe { events.as_ref() }).and_then(|list| list.try_push) else {
+        return;
+    };
+    // SAFETY: every event pushed below is a whole event, valid for the call, which copies it.
+    let push = |header: &clap_event_header| unsafe {
+        try_push(events, header);
+    };
+    let header = |size: usize, time: u32, type_: u16| clap_event_header {
+        size: size as u32,
+        time,
+        space_id: CLAP_CORE_EVENT_SPACE_ID,
+        type_,
+        flags: 0,
+    };
+    let note = |time, type_, note_id, key, velocity| clap_event_note {
+        header: header(size_of::<clap_event_note>(), time, type_),
+        note_id,
+        port_index: 0,
+        channel: 1,
+        key,
+        velocity,
+    };
+    let midi = |time, data| clap_event_midi {
+        header: header(size_of::<clap_event_midi>(), time, CLAP_EVENT_MIDI),
+        port_index: 0,
+        data,
+    };
+    let value = |time, param_id, value| clap_event_param_value {
+        header: header(
+            size_of::<clap_event_param_value>(),
+            time,
+            CLAP_EVENT_PARAM_VALUE,
+        ),
+        param_id,
+        cookie: ptr::null_mut(),
+        note_id: -1,
+        port_index: -1,
+        channel: -1,
+        key: -1,
+        value,
+    };
+    let (gain, tone) = (&PARAMS[GAIN as usize], &PARAMS[TONE as usize]);
+    push(&value(0, gain.id, gain.plain(0.25)).header);
+    // The middle of the declared range, which a host reads as 0.5 whatever `Tone`'s own map is.
+    push(&value(0, tone.id, f64::midpoint(tone.min, tone.max)).header);
+    push(&note(0, CLAP_EVENT_NOTE_ON, -1, 60, 0.5).header);
+    push(&note(0, CLAP_EVENT_NOTE_ON, 7, 61, 0.75).header);
+    push(&value(1, gain.id, gain.plain(0.75)).header);
+    push(&midi(1, [0xB2, 74, 100]).header);
+    push(&midi(1, [0xF8, 0, 0]).header);
+    let message = [0xF0, 0x7D, 0xF7];
+    let sysex = clap_event_midi_sysex {
+        header: header(size_of::<clap_event_midi_sysex>(), 1, CLAP_EVENT_MIDI_SYSEX),
+        port_index: 0,
+        buffer: message.as_ptr(),
+        size: 3,
+    };
+    push(&sysex.header);
+    push(&note(2, CLAP_EVENT_NOTE_OFF, 7, 61, 0.25).header);
+    push(&note(2, CLAP_EVENT_NOTE_OFF, -1, -1, 0.25).header);
+    let expression = clap_event_note_expression {
+        header: header(
+            size_of::<clap_event_note_expression>(),
+            2,
+            CLAP_EVENT_NOTE_EXPRESSION,
+        ),
+        expression_id: CLAP_NOTE_EXPRESSION_BRIGHTNESS,
+        note_id: -1,
+        port_index: 0,
+        channel: 1,
+        key: 60,
+        value: 0.5,
+    };
+    push(&expression.header);
+    push(&value(3, 99, 0.5).header);
+    push(&value(3, gain.id, 100.0).header);
+    let gesture = clap_event_param_gesture {
+        header: header(
+            size_of::<clap_event_param_gesture>(),
+            3,
+            CLAP_EVENT_PARAM_GESTURE_BEGIN,
+        ),
+        param_id: gain.id,
+    };
+    push(&gesture.header);
 }
 
 /// The host's buffers of one direction.

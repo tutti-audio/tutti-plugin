@@ -3,7 +3,9 @@ use tutti_clap::{
 };
 use tutti_plugin_types::{AudioPort, Error, EventPort, Ports, Role};
 
+use crate::clap::expression;
 use crate::error_map;
+use crate::input::{MidiTaken, NoteForm, NotePort};
 
 /// The plugin's ports, per direction, in the order the plugin lists them.
 ///
@@ -18,15 +20,45 @@ pub(crate) fn ports(plugin: &mut Plugin<Inactive>) -> Result<Ports, Error> {
     })
 }
 
-/// Whether each note input port takes CLAP note events, in port order. A port that cannot be read takes none; the
-/// ports were read before this, and a read that fails there refuses the activation.
-pub(crate) fn takes_notes(plugin: &mut Plugin<Inactive>) -> Vec<bool> {
-    let Some(view) = plugin.note_ports() else {
-        return Vec::new();
+/// What each note input port takes, in port order, `ports` being the ports as [`ports`] read them. A port that cannot
+/// be read takes nothing; the ports were read before this, and a read that fails there refuses the activation.
+pub(crate) fn note_ports(plugin: &mut Plugin<Inactive>, ports: &[EventPort]) -> Box<[NotePort]> {
+    let dialects: Vec<NoteDialects> = match plugin.note_ports() {
+        None => Vec::new(),
+        Some(view) => view
+            .ports(Direction::Input)
+            .map(|port| port.map_or(NoteDialects::empty(), |port| port.supported_dialects))
+            .collect(),
     };
-    view.ports(Direction::Input)
-        .map(|port| port.is_ok_and(|port| port.supported_dialects.contains(NoteDialects::CLAP)))
+    ports
+        .iter()
+        .zip(dialects)
+        .map(|(port, dialects)| note_port(port.channels.count(), dialects))
         .collect()
+}
+
+/// What a port of `channels` channels takes that supports `dialects` (`ext/note-ports.h`). CLAP's note events and note
+/// expressions are the CLAP dialect's; MIDI and SysEx events are the MIDI dialects'. MIDI 2.0 is not sent.
+fn note_port(channels: usize, dialects: NoteDialects) -> NotePort {
+    let clap = dialects.contains(NoteDialects::CLAP);
+    let midi = dialects.intersects(NoteDialects::MIDI | NoteDialects::MIDI_MPE);
+    NotePort {
+        channels,
+        notes: if clap {
+            NoteForm::Events
+        } else if midi {
+            NoteForm::Midi
+        } else {
+            NoteForm::Refused
+        },
+        expressions: clap.then_some(expression::fits),
+        midi: if midi {
+            MidiTaken::All
+        } else {
+            MidiTaken::Nothing
+        },
+        sysex: midi,
+    }
 }
 
 fn audio(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<AudioPort>, Error> {
@@ -92,4 +124,30 @@ fn events(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<Eve
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A port that supports neither the CLAP nor a MIDI dialect (MIDI 2.0 alone) takes nothing, and one that
+    /// supports no MIDI dialect takes no MIDI and no SysEx.
+    #[test]
+    fn a_port_takes_what_its_dialects_say() {
+        let port = |dialects| note_port(16, dialects);
+        let none = port(NoteDialects::MIDI2);
+        assert_eq!(none.notes, NoteForm::Refused);
+        assert_eq!((none.midi, none.sysex), (MidiTaken::Nothing, false));
+        assert!(none.expressions.is_none());
+        let clap = port(NoteDialects::CLAP);
+        assert_eq!(clap.notes, NoteForm::Events);
+        assert_eq!((clap.midi, clap.sysex), (MidiTaken::Nothing, false));
+        assert!(clap.expressions.is_some());
+        for dialects in [NoteDialects::MIDI, NoteDialects::MIDI_MPE] {
+            let midi = port(dialects);
+            assert_eq!(midi.notes, NoteForm::Midi);
+            assert_eq!((midi.midi, midi.sysex), (MidiTaken::All, true));
+            assert!(midi.expressions.is_none());
+        }
+    }
 }

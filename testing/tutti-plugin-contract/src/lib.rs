@@ -18,9 +18,11 @@
 
 mod cases;
 mod events;
+mod expression;
 mod format;
 mod harness;
 mod lifecycle;
+mod output;
 mod params;
 mod ports;
 mod process;

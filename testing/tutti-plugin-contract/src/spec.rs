@@ -153,6 +153,8 @@ pub mod script {
     pub const MANUAL_GAIN: u32 = 1 << 28;
     /// The render mode `Notes`: every output sample is the highest key down there, plus 1000 a channel, or 0.
     pub const NOTES: u32 = 3;
+    /// The render mode `Emit`: no audio, and each block writes the output events and values the witness lists.
+    pub const EMIT: u32 = 6;
     /// CLAP: each block ends every note it was told to start.
     pub const END_NOTES: u32 = 1 << 29;
     /// CLAP: the note input port takes MIDI alone.
@@ -473,15 +475,16 @@ pub fn reset_records(format: Format) -> Vec<Kind> {
     }
 }
 
-/// What a block that writes three points of one parameter loses when the activation takes one output event and one
-/// output point: `(taken into the lists, refused by them)`. CLAP has one list for events and points, so it holds two;
-/// VST 3 holds one point of a parameter.
+/// What a block that writes three points of one parameter loses when the activation and the output each take one
+/// output event and one output point: `(lost by the output, refused by the activation's lists)`. CLAP has one list for
+/// events and points, so the activation's holds two, of which the output keeps one; VST 3 holds one point of a
+/// parameter.
 pub fn narrow_output(format: Format) -> (u64, u64) {
     match format {
         #[cfg(feature = "clap")]
-        Format::Clap => (2, 1),
+        Format::Clap => (1, 1),
         #[cfg(feature = "vst3")]
-        Format::Vst3 => (1, 2),
+        Format::Vst3 => (0, 2),
     }
 }
 

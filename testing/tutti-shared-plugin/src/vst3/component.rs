@@ -4,8 +4,12 @@
 use tutti_vst3_sys::Class;
 use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Steinberg::Vst::BusDirections_::kInput;
+use tutti_vst3_sys::Steinberg::Vst::DataEvent_::DataTypes_::kMidiSysEx;
 use tutti_vst3_sys::Steinberg::Vst::Event;
-use tutti_vst3_sys::Steinberg::Vst::Event_::EventTypes_::{kNoteOffEvent, kNoteOnEvent};
+use tutti_vst3_sys::Steinberg::Vst::Event_::EventTypes_::{
+    kDataEvent, kLegacyMIDICCOutEvent, kNoteExpressionValueEvent, kNoteOffEvent, kNoteOnEvent,
+    kPolyPressureEvent,
+};
 use tutti_vst3_sys::Steinberg::Vst::MediaTypes_::kAudio;
 use tutti_vst3_sys::Steinberg::Vst::ProcessContext_::StatesAndFlags_::kContTimeValid;
 use tutti_vst3_sys::Steinberg::Vst::ProcessModes_::kOffline;
@@ -17,6 +21,9 @@ use tutti_vst3_sys::Steinberg::Vst::{
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ProcessData, ProcessSetup,
     RoutingInfo, SpeakerArrangement, kInfiniteTail,
 };
+use tutti_vst3_sys::Steinberg::Vst::{
+    DataEvent, Event__type0, LegacyMIDICCOutEvent, NoteOffEvent, NoteOnEvent, PolyPressureEvent,
+};
 use tutti_vst3_sys::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TUID, kInvalidArgument, kNotImplemented, kResultFalse,
     kResultOk, tresult,
@@ -25,10 +32,10 @@ use tutti_vst3_sys::Steinberg::{
 use super::CONTROLLER_CID;
 use super::bus;
 use super::state::{read_all, write_all};
-use crate::core::script::Tail;
-use crate::core::spec::PARAMS;
+use crate::core::script::{Mode, Tail};
+use crate::core::spec::{GAIN, PARAMS, TONE};
 use crate::core::{Core, NoteIn};
-use crate::transcript::Kind;
+use crate::transcript::{Kind, note_address};
 
 /// The effect object.
 pub(super) struct Component {
@@ -291,6 +298,10 @@ impl IAudioProcessorTrait for Component {
         unsafe { self.apply_changes(data.inputParameterChanges) };
         // SAFETY: the event list is the host's, valid for this call, or null.
         unsafe { self.apply_events(data.inputEvents) };
+        if self.core.script().mode == Mode::Emit {
+            // SAFETY: the host's lists, valid for this call.
+            unsafe { emit_events(data.outputEvents, data.outputParameterChanges) };
+        }
         if self.core.script().emit_output {
             // SAFETY: the change list is the host's, valid for this call, or null.
             unsafe { emit(data.outputParameterChanges) };
@@ -332,6 +343,103 @@ unsafe fn emit(changes: *mut IParameterChanges) {
     for offset in 0..3 {
         // SAFETY: `queue` is live and the index slot is writable.
         unsafe { queue.addPoint(offset, 0.5, &mut index) };
+    }
+}
+
+/// The events and values of a block of [`Mode::Emit`]: notes, one named with an id of the plugin's range, a legacy
+/// controller output, poly pressure and a SysEx message, and the points of two parameters, one queue after the other,
+/// and of one the plugin did not declare.
+///
+/// # Safety
+///
+/// `events` and `changes` are each null or the block's output list.
+unsafe fn emit_events(events: *mut IEventList, changes: *mut IParameterChanges) {
+    // SAFETY: null or live per the caller.
+    if let Some(events) = unsafe { ComRef::from_raw(events) } {
+        let push = |offset: i32, type_: u32, body: Event__type0| {
+            // SAFETY: an all-zero `Event` is a value of the C struct.
+            let mut event: Event = unsafe { std::mem::zeroed() };
+            event.sampleOffset = offset;
+            event.r#type = type_ as u16;
+            event.__field0 = body;
+            // SAFETY: `events` is live, and the event and what it points at are valid for the call, which copies
+            // them.
+            unsafe { events.addEvent(&mut event) };
+        };
+        let on = |pitch, velocity, id| Event__type0 {
+            noteOn: NoteOnEvent {
+                channel: 1,
+                pitch,
+                tuning: 0.0,
+                velocity,
+                length: 0,
+                noteId: id,
+            },
+        };
+        push(0, kNoteOnEvent as u32, on(60, 0.5, -1));
+        push(0, kNoteOnEvent as u32, on(61, 0.75, -1000));
+        let controller = LegacyMIDICCOutEvent {
+            controlNumber: 74,
+            channel: 2,
+            value: 100,
+            value2: 0,
+        };
+        push(
+            1,
+            kLegacyMIDICCOutEvent as u32,
+            Event__type0 {
+                midiCCOut: controller,
+            },
+        );
+        let off = NoteOffEvent {
+            channel: 1,
+            pitch: 61,
+            velocity: 0.25,
+            noteId: -1000,
+            tuning: 0.0,
+        };
+        push(2, kNoteOffEvent as u32, Event__type0 { noteOff: off });
+        let pressure = PolyPressureEvent {
+            channel: 1,
+            pitch: 60,
+            pressure: 0.5,
+            noteId: -1,
+        };
+        push(
+            2,
+            kPolyPressureEvent as u32,
+            Event__type0 {
+                polyPressure: pressure,
+            },
+        );
+        let message = [0xF0_u8, 0x7D, 0xF7];
+        let data = DataEvent {
+            size: 3,
+            r#type: kMidiSysEx as u32,
+            bytes: message.as_ptr(),
+        };
+        push(3, kDataEvent as u32, Event__type0 { data });
+    }
+    // SAFETY: null or live per the caller.
+    let Some(changes) = (unsafe { ComRef::from_raw(changes) }) else {
+        return;
+    };
+    let points: [(u32, &[(i32, f64)]); 3] = [
+        (GAIN, &[(0, 0.25), (1, 0.75)]),
+        (TONE, &[(0, 0.5)]),
+        (99, &[(3, 0.5)]),
+    ];
+    for (id, points) in points {
+        let mut index = 0;
+        // SAFETY: `changes` is live, the id and the index are valid for the call.
+        let queue = unsafe { ComRef::from_raw(changes.addParameterData(&id, &mut index)) };
+        let Some(queue) = queue else {
+            continue;
+        };
+        for &(offset, value) in points {
+            // SAFETY: `queue` is live and the index slot is writable.
+            unsafe { queue.addPoint(offset, value, &mut index) };
+        }
     }
 }
 
@@ -481,6 +589,7 @@ impl Component {
             if unsafe { events.getEvent(i, &mut event) } != kResultOk {
                 continue;
             }
+            let offset = u32::try_from(event.sampleOffset).unwrap_or(u32::MAX);
             let note = |on, channel: i16, pitch: i16, id, velocity| NoteIn {
                 on,
                 port: u16::try_from(event.busIndex).unwrap_or(u16::MAX),
@@ -488,7 +597,7 @@ impl Component {
                 key: u16::try_from(pitch).unwrap_or(u16::MAX),
                 id,
                 velocity,
-                offset: u32::try_from(event.sampleOffset).unwrap_or(u32::MAX),
+                offset,
             };
             if u32::from(event.r#type) == kNoteOnEvent as u32 {
                 // SAFETY: the type names the union's member.
@@ -500,6 +609,40 @@ impl Component {
                     on.noteId,
                     f64::from(on.velocity),
                 ));
+            } else if u32::from(event.r#type) == kNoteExpressionValueEvent as u32 {
+                // SAFETY: as above.
+                let value = unsafe { event.__field0.noteExpressionValue };
+                let bus = u16::try_from(event.busIndex).unwrap_or(u16::MAX);
+                self.core.aimed(
+                    Kind::Expression,
+                    (value.typeId, value.value),
+                    (note_address(bus, 0, 0), value.noteId),
+                    offset,
+                );
+            } else if u32::from(event.r#type) == kPolyPressureEvent as u32 {
+                // SAFETY: as above.
+                let pressure = unsafe { event.__field0.polyPressure };
+                let address = note_address(
+                    u16::try_from(event.busIndex).unwrap_or(u16::MAX),
+                    u16::try_from(pressure.channel).unwrap_or(u16::MAX),
+                    u16::try_from(pressure.pitch).unwrap_or(u16::MAX),
+                );
+                self.core.aimed(
+                    Kind::Pressure,
+                    (address, f64::from(pressure.pressure)),
+                    (address, pressure.noteId),
+                    offset,
+                );
+            } else if u32::from(event.r#type) == kDataEvent as u32 {
+                // SAFETY: as above.
+                let data = unsafe { event.__field0.data };
+                if data.r#type == kMidiSysEx as u32 && !data.bytes.is_null() {
+                    // SAFETY: the bytes are `size` long, valid for the block.
+                    let bytes =
+                        unsafe { std::slice::from_raw_parts(data.bytes, data.size as usize) };
+                    let bus = u16::try_from(event.busIndex).unwrap_or(u16::MAX);
+                    self.core.sysex(bus, bytes, offset);
+                }
             } else if u32::from(event.r#type) == kNoteOffEvent as u32 {
                 // SAFETY: as above.
                 let off = unsafe { event.__field0.noteOff };

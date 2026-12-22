@@ -2,6 +2,8 @@
 
 mod activate;
 mod events_in;
+mod events_out;
+mod expression;
 mod layout;
 mod load;
 mod param_io;

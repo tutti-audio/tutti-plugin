@@ -98,7 +98,31 @@ pub enum Kind {
     NoteAt,
     /// The velocity of the note before it: the `id` is its [`note_address`].
     NoteVelocity,
+    /// A MIDI message given to the processor (CLAP `CLAP_EVENT_MIDI`): the `id` is the port, the `value` the three
+    /// bytes as `status << 16 | data1 << 8 | data2`. [`Kind::EventAt`] follows.
+    Midi,
+    /// A System Exclusive message given to the processor (CLAP `CLAP_EVENT_MIDI_SYSEX`, VST 3 `kDataEvent` of
+    /// `kMidiSysEx`): the `id` is the port, the `value` the length. [`Kind::SysExBytes`] follow, for its first
+    /// [`SYSEX_RECORDED`] bytes, and then [`Kind::EventAt`].
+    SysEx,
+    /// Up to four bytes of the message before it: the `id` is the bytes, the first lowest, the `value` how many.
+    SysExBytes,
+    /// A note expression given to the processor (CLAP `CLAP_EVENT_NOTE_EXPRESSION`, VST 3
+    /// `kNoteExpressionValueEvent`): the `id` is the format's expression id, the `value` as received.
+    /// [`Kind::EventFor`] and [`Kind::EventAt`] follow.
+    Expression,
+    /// VST 3 `kPolyPressureEvent`: the `id` is the [`note_address`], the `value` the pressure.
+    /// [`Kind::EventFor`] and [`Kind::EventAt`] follow.
+    Pressure,
+    /// What the event before it is for: the `id` is the [`note_address`] it names (CLAP; VST 3's note expression
+    /// names a port alone, so channel and key are 0 there), the `value` the note id, -1 for none.
+    EventFor,
+    /// The sample offset of the event before it: the `value` is the offset.
+    EventAt,
 }
+
+/// The most bytes of one System Exclusive message the transcript records.
+pub const SYSEX_RECORDED: usize = 64;
 
 /// A note record's `id`: the port, the channel and the key.
 #[must_use]
@@ -106,7 +130,7 @@ pub fn note_address(port: u16, channel: u16, key: u16) -> u32 {
     u32::from(port) << 24 | u32::from(channel) << 8 | u32::from(key)
 }
 
-const KINDS: [Kind; 30] = [
+const KINDS: [Kind; 37] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -137,6 +161,13 @@ const KINDS: [Kind; 30] = [
     Kind::NoteOff,
     Kind::NoteAt,
     Kind::NoteVelocity,
+    Kind::Midi,
+    Kind::SysEx,
+    Kind::SysExBytes,
+    Kind::Expression,
+    Kind::Pressure,
+    Kind::EventFor,
+    Kind::EventAt,
 ];
 
 impl Kind {

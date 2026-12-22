@@ -142,6 +142,11 @@ impl ParamIn {
         }
     }
 
+    /// Whether the plugin declared a parameter `id`.
+    pub(crate) fn declares(&self, id: ParamId) -> bool {
+        self.params.binary_search(&id).is_ok()
+    }
+
     /// The values the plugin wrote in the block, which are what its parameters have now.
     pub(crate) fn follow(&mut self, changes: &OutChanges) {
         for (id, points) in changes {

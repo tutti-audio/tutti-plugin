@@ -2,7 +2,7 @@ use tutti_midi1::channel_voice::{Message, NoteNumber};
 use tutti_param::ParamId;
 use tutti_units::{Normalized, Velocity};
 
-use crate::{Expression, NoteId};
+use crate::{Expression, NoteId, OutNoteId};
 
 /// One event a plugin is given in a block.
 ///
@@ -132,7 +132,7 @@ pub enum OutEvent {
         /// How hard the key was struck.
         velocity: Velocity,
         /// The id the plugin named, if any.
-        id: Option<NoteId>,
+        id: Option<OutNoteId>,
     },
     /// A note is released.
     NoteOff {
@@ -145,7 +145,7 @@ pub enum OutEvent {
         /// How fast the key was released.
         velocity: Velocity,
         /// The id the plugin named, if any.
-        id: Option<NoteId>,
+        id: Option<OutNoteId>,
     },
     /// A MIDI 1.0 Channel Voice message.
     Midi {

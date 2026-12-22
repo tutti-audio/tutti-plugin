@@ -9,11 +9,11 @@ use tutti_units::{Latency, Samples, Tail};
 
 use crate::activate::Activated;
 use crate::clap::param_io;
-use crate::clap::ports::takes_notes;
+use crate::clap::ports::note_ports;
 use crate::clap::process::Audio;
 use crate::convert::EVENT_BYTES;
 use crate::error_map;
-use crate::input::{BlockInput, NotePort};
+use crate::input::BlockInput;
 use crate::{Failed, Plugin};
 
 /// Activates the plugin for `F`: the plugin is told the render mode, the layout is applied, the plugin is activated
@@ -29,15 +29,7 @@ pub(crate) fn activate<F: Float>(
         return Err(Failed::new(Plugin::Clap(plugin), error));
     }
     let events = input_events(setup);
-    let note_ports = ports
-        .event_inputs
-        .iter()
-        .zip(takes_notes(&mut plugin))
-        .map(|(port, notes)| NotePort {
-            channels: port.channels.count(),
-            notes,
-        })
-        .collect();
+    let note_ports = note_ports(&mut plugin, &ports.event_inputs);
     let params = param_io::table(&mut plugin);
     let slots = params.slots();
     let (mut active, processor) = match plugin.activate::<F>(
@@ -60,8 +52,8 @@ pub(crate) fn activate<F: Float>(
     let activation = Activation::new(latency, tail, ports.clone(), setup.layout.clone()).expect(
         "the layout was checked against these ports before activation, so it has one entry per audio port",
     );
-    let (main, wanted, params) = params.split(active, events);
-    let audio = Audio::new(processor, params, setup);
+    let (main, wanted, params) = params.split(active);
+    let audio = Audio::new(processor, params, events, setup);
     Ok(Activated {
         controller: Box::new(main),
         wanted,

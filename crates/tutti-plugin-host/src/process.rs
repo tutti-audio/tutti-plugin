@@ -2,9 +2,11 @@
 //! did not run. Nothing here allocates.
 
 use std::fmt;
+use std::num::NonZeroU32;
 
 use tutti_buffers::{Float, Planes, PlanesMut};
-use tutti_plugin_types::{Capacity, Error, ErrorKind};
+use tutti_events::Timed;
+use tutti_plugin_types::{Capacity, Error, ErrorKind, OutEvent, ParamChange};
 use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_units::{Frame, Losses, Samples};
 
@@ -89,46 +91,125 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
     }
 }
 
-/// Where what a plugin writes in a block goes. Build one before the audio starts and hand the same one to every
-/// block: its counts are cumulative.
+/// Where what a plugin writes in a block goes. Build one before the audio starts and hand the same one to every block:
+/// each [`process`](crate::Processor::process) replaces its lists, and its count is cumulative.
 ///
-/// The layer delivers none of what a plugin writes yet (events and parameter changes): it is counted as lost.
+/// [`events`](Self::events) are the notes and MIDI channel voice messages the plugin wrote (VST 3's key pressure and
+/// legacy controller events are MIDI messages here), and [`params`](Self::params) the parameter values, each list in
+/// offset order. What a plugin writes that neither holds is counted in [`lost`](Self::lost): a note expression, a system
+/// exclusive or system message, a parameter's edit gesture or a value for one note, a value of a parameter the plugin did
+/// not declare or outside its range, and a CLAP note-off that names no one key.
+///
+/// ```
+/// use tutti_plugin_host::Output;
+/// use tutti_plugin_types::{Capacity, OutEvent};
+///
+/// let out = Output::new(&Capacity::default());
+/// // After `processor.process(block, &mut out)`:
+/// for event in out.events() {
+///     if let OutEvent::NoteOn { key, .. } = event.value {
+///         let _ = (event.offset, key);
+///     }
+/// }
+/// for change in out.params() {
+///     let _ = (change.offset, change.value.id, change.value.value);
+/// }
+/// assert_eq!(out.events().len(), 0);
+/// ```
 pub struct Output {
+    /// Never longer than `most_events`.
+    events: Vec<Timed<OutEvent>>,
+    most_events: usize,
+    /// Never longer than `most_params`.
+    params: Vec<Timed<ParamChange>>,
+    most_params: usize,
     lost: CounterWriter<Losses>,
     lost_read: Counter<Losses>,
 }
 
 impl Output {
-    /// An output for blocks of an activation with `capacity`. The lists are sized from it.
+    /// An output for blocks of an activation with `capacity`: room for [`Capacity::out_events`] events and
+    /// [`Capacity::out_points`] parameter values a block.
     #[must_use]
     pub fn new(capacity: &Capacity) -> Output {
-        let _ = capacity;
+        let size = |n: NonZeroU32| usize::try_from(n.get()).unwrap_or(usize::MAX);
+        let (most_events, most_params) = (size(capacity.out_events), size(capacity.out_points));
         let (lost, lost_read) = tutti_rt_metrics::counter::<Losses>();
-        Output { lost, lost_read }
+        Output {
+            events: Vec::with_capacity(most_events),
+            most_events,
+            params: Vec::with_capacity(most_params),
+            most_params,
+            lost,
+            lost_read,
+        }
     }
 
-    /// The events and parameter points plugins wrote into blocks with this output that nothing took: cumulative,
-    /// never reset on read. What did not fit the activation's lists is counted by the processor instead
+    /// The events of the last block, in offset order.
+    #[must_use]
+    pub fn events(&self) -> &[Timed<OutEvent>] {
+        &self.events
+    }
+
+    /// The parameter values of the last block, in offset order, every point the plugin wrote: the parameter has
+    /// `value` at `offset`.
+    #[must_use]
+    pub fn params(&self) -> &[Timed<ParamChange>] {
+        &self.params
+    }
+
+    /// The events and parameter points plugins wrote into blocks with this output that it does not hold: cumulative,
+    /// never reset on read. It counts what a list had no room for and what neither list carries. What did not fit the
+    /// activation's own lists is counted by the processor instead
     /// ([`events_lost`](crate::ProcessorCounts::events_lost)).
     #[must_use]
     pub fn lost(&self) -> Losses {
         self.lost_read.get()
     }
 
-    /// Counts `written` items of one block that nothing takes.
-    pub(crate) fn drop_written(&mut self, written: usize) {
-        if written > 0 {
-            self.lost
-                .add(Losses::lost(u64::try_from(written).unwrap_or(u64::MAX)));
+    pub(crate) fn clear(&mut self) {
+        self.events.clear();
+        self.params.clear();
+    }
+
+    /// Appends an event; the binding gives them in offset order.
+    pub(crate) fn push_event(&mut self, offset: Samples, event: OutEvent) {
+        if self.events.len() < self.most_events {
+            self.events.push(Timed::new(offset, event));
+        } else {
+            self.lose();
         }
+    }
+
+    pub(crate) fn push_param(&mut self, offset: Samples, change: ParamChange) {
+        if self.params.len() < self.most_params {
+            self.params.push(Timed::new(offset, change));
+        } else {
+            self.lose();
+        }
+    }
+
+    /// Puts the values in offset order, those at one offset in id order: for a format that gives them a parameter at a
+    /// time, and no two of one parameter at one offset.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn sort_params(&mut self) {
+        self.params
+            .sort_unstable_by_key(|change| (change.offset, change.value.id));
+    }
+
+    /// Counts one item of a block that neither list takes.
+    pub(crate) fn lose(&mut self) {
+        self.lost.add(Losses::lost(1));
     }
 }
 
 impl fmt::Debug for Output {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Output")
+            .field("events", &self.events.len())
+            .field("params", &self.params.len())
             .field("lost", &self.lost())
-            .finish_non_exhaustive()
+            .finish()
     }
 }
 

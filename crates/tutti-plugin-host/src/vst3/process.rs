@@ -1,19 +1,24 @@
 //! The VST 3 audio path: the binding's processor and the lists the plugin writes to. The binding gives an inactive bus
 //! its own silent buffers, so a block names the active ones.
 
+use std::mem;
+
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
 use tutti_plugin_types::{ErrorKind, Setup};
 use tutti_units::Losses;
+use tutti_vst3::tutti_events::{Events, Timed};
 use tutti_vst3::{
-    AudioBuffer, AudioBufferMut, AudioInput, OutChanges, OutEvents, Process as Block, Processor,
+    AudioBuffer, AudioBufferMut, AudioInput, Event, OutChanges, OutEvents, Process as Block,
+    Processor,
 };
 
-use crate::input::BlockInput;
-use crate::process::{Cause, MAX_AUDIO_PORTS, Process, ProcessError};
+use crate::input::{BlockInput, emptied};
+use crate::process::{Cause, MAX_AUDIO_PORTS, Output, Process, ProcessError};
 use crate::processor::ProcessorBinding;
 use crate::vst3::activate::output_capacity;
-use crate::vst3::events_in::EventList;
+use crate::vst3::events_in;
+use crate::vst3::events_out;
 use crate::vst3::param_io::ParamIn;
 
 /// The audio-thread half of a VST 3 activation.
@@ -24,18 +29,19 @@ pub(crate) struct Audio {
     max_block: usize,
     /// The parameter values on their way to the plugin.
     params: ParamIn,
-    /// The list the block's notes are written to.
-    notes: EventList,
+    /// The list the block's events are written to, empty between blocks and with room for the most one carries.
+    list: Vec<Timed<Event<'static>>>,
     /// Where the plugin's events and parameter points go: always passed, since some plugins break on a null list.
     events: OutEvents,
     changes: OutChanges,
 }
 
 impl Audio {
+    /// `input_events` is the most events one block gives the plugin.
     pub(crate) fn new(
         processor: Processor,
         params: ParamIn,
-        notes: EventList,
+        input_events: usize,
         setup: &Setup,
     ) -> Audio {
         let active = |entries: &[Option<_>]| entries.iter().filter(|e| e.is_some()).count();
@@ -46,7 +52,7 @@ impl Audio {
             active_outputs: active(setup.layout.outputs()),
             max_block: setup.max_block.get(),
             params,
-            notes,
+            list: Vec::with_capacity(input_events),
             events: OutEvents::with_capacity(output.events),
             changes: OutChanges::with_capacity(output.changes),
         }
@@ -59,7 +65,8 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         &mut self,
         block: Process<'_, '_, '_, F>,
         input: &mut BlockInput,
-    ) -> Result<usize, ProcessError> {
+        output: &mut Output,
+    ) -> Result<(), ProcessError> {
         let frames = block.frames;
         if frames.get() > self.max_block {
             return Err(invalid(
@@ -90,7 +97,8 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .processor
             .enter()
             .map_err(|e| failed(e, "process: the audio-thread role was not taken"))?;
-        let notes = self.notes.block(input, frames);
+        let mut list: Vec<Timed<Event<'_>>> = mem::take(&mut self.list);
+        events_in::events(input, &mut list);
         let (changes, delivered) = self.params.block(input);
         let mut call = Block::<F>::new(frames)
             .audio_inputs(&ins)
@@ -98,22 +106,33 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .out_events(&mut self.events)
             .out_changes(&mut self.changes)
             .in_changes(&changes);
-        if let Some(notes) = notes {
-            call = call.in_events(notes);
+        // Every offset is inside the block, and they are in order (`BlockInput::begin`).
+        if let Some(events) = (!list.is_empty())
+            .then(|| Events::new(&list, frames).ok())
+            .flatten()
+        {
+            call = call.in_events(events);
         }
         if let Some(time) = block.steady_time {
             call = call.steady_time(time);
         }
-        audio
+        let result = audio
             .start_processing()
-            .map_err(|e| failed(e, "process: processing did not start"))?
-            .process(call)
-            .map_err(|e| failed(e, "process: the block was not processed"))?;
+            .map_err(|e| failed(e, "process: processing did not start"))
+            .and_then(|mut processing| {
+                processing
+                    .process(call)
+                    .map(drop)
+                    .map_err(|e| failed(e, "process: the block was not processed"))
+            });
         drop(changes);
+        // The list is kept whether or not the block ran.
+        self.list = emptied(list);
+        result?;
         self.params.delivered(delivered);
         self.params.follow(&self.changes);
-        let points: usize = self.changes.iter().map(|(_, points)| points.len()).sum();
-        Ok(self.events.len() + points)
+        events_out::take(&self.events, &self.changes, &self.params, output);
+        Ok(())
     }
 
     /// The events and points the binding's lists refused, and the panics it caught on the audio side.

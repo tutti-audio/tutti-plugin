@@ -5,12 +5,15 @@
 //! CLAP's `-1` is a wildcard that names every note on the key. So a note-on with no id gets one here, and a note-off with
 //! no id takes the id of the oldest matching note.
 //!
+//! A block's other events go through [`resolve`](NoteTable::resolve) with its notes: it puts everything a block has at
+//! one offset in the order the plugin is to hear it, and aims a note expression with no id at a note.
+//!
 //! The table changes only with a block that ran: [`resolve`](NoteTable::resolve) makes a block's changes,
 //! [`commit`](NoteTable::commit) keeps them and [`roll_back`](NoteTable::roll_back) undoes them. Nothing here allocates.
 
 use tutti_events::Timed;
-use tutti_midi1::channel_voice::NoteNumber;
-use tutti_plugin_types::NoteId;
+use tutti_midi1::channel_voice::{Message, NoteNumber};
+use tutti_plugin_types::{Expression, NoteId};
 use tutti_units::{Samples, Velocity};
 
 /// A note starting or stopping, on its way to the plugin.
@@ -24,6 +27,45 @@ pub(crate) struct Note {
     pub(crate) id: Option<NoteId>,
     /// Set on a note-off once it has stopped a note of the table and is in the block's list.
     pub(crate) matched: bool,
+}
+
+/// One event of a block, on its way to the plugin.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum BlockEvent {
+    Note(Note),
+    Expression {
+        port: u16,
+        channel: u16,
+        key: NoteNumber,
+        id: Option<NoteId>,
+        expression: Expression,
+    },
+    /// A channel voice message that is no note.
+    Midi {
+        port: u16,
+        channel: u16,
+        message: Message,
+    },
+    /// The bytes are at `start..start + len` of the block's.
+    SysEx {
+        port: u16,
+        start: usize,
+        len: usize,
+    },
+}
+
+impl BlockEvent {
+    /// Whether the event is for one note, and so follows the note-ons at its offset.
+    fn aimed(&self) -> bool {
+        matches!(
+            self,
+            BlockEvent::Expression { .. }
+                | BlockEvent::Midi {
+                    message: Message::PolyphonicKeyPressure { .. },
+                    ..
+                }
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,11 +120,17 @@ impl NoteTable {
         self.untracked
     }
 
-    /// Writes a block's notes to `out` as the plugin is to hear them, which `out` has room for: a note-off at offset 0
-    /// for every note a reset stopped, and then `pushed`, which is sorted by offset. At one offset come the note-offs of
-    /// notes already playing, then the note-ons, then the other note-offs, so that a key struck again is released first
-    /// and a note that starts and stops at one offset still stops.
-    pub(crate) fn resolve(&mut self, pushed: &mut [Timed<Note>], out: &mut Vec<Timed<Note>>) {
+    /// Writes a block's events to `out` as the plugin is to hear them, which `out` has room for: a note-off at offset
+    /// 0 for every note a reset stopped, and then `pushed`, which is sorted by offset. At one offset come the system
+    /// exclusive messages, the channel messages that are for no one note, the note-offs of notes already playing, the
+    /// note-ons, what is for one note (expressions and key pressure), and then the other note-offs. So a key struck
+    /// again is released first, a note's expression follows its note-on, and a note that starts and stops at one offset
+    /// still stops.
+    pub(crate) fn resolve(
+        &mut self,
+        pushed: &mut [Timed<BlockEvent>],
+        out: &mut Vec<Timed<BlockEvent>>,
+    ) {
         out.clear();
         for note in self.notes.iter().filter(|n| n.state == State::Reset) {
             let off = Note {
@@ -94,27 +142,80 @@ impl NoteTable {
                 id: Some(note.id),
                 matched: true,
             };
-            out.push(Timed::new(Samples::ZERO, off));
+            out.push(Timed::new(Samples::ZERO, BlockEvent::Note(off)));
         }
         for at_one_offset in pushed.chunk_by_mut(|a, b| a.offset == b.offset) {
-            for timed in at_one_offset.iter_mut().filter(|t| !t.value.on) {
-                if let Some(id) = self.stop(&timed.value) {
-                    timed.value.id = Some(id);
-                    timed.value.matched = true;
+            let sysex = |t: &&Timed<BlockEvent>| matches!(t.value, BlockEvent::SysEx { .. });
+            out.extend(at_one_offset.iter().filter(sysex).copied());
+            let channel = |t: &&Timed<BlockEvent>| {
+                matches!(t.value, BlockEvent::Midi { .. }) && !t.value.aimed()
+            };
+            out.extend(at_one_offset.iter().filter(channel).copied());
+            for timed in at_one_offset.iter_mut() {
+                if let BlockEvent::Note(off) = &mut timed.value
+                    && !off.on
+                    && let Some(id) = self.stop(off)
+                {
+                    off.id = Some(id);
+                    off.matched = true;
                     out.push(*timed);
                 }
             }
-            for timed in at_one_offset.iter().filter(|t| t.value.on) {
-                out.push(Timed::new(timed.offset, self.start(timed.value)));
+            for timed in at_one_offset.iter() {
+                if let BlockEvent::Note(on) = timed.value
+                    && on.on
+                {
+                    let on = BlockEvent::Note(self.start(on));
+                    out.push(Timed::new(timed.offset, on));
+                }
             }
-            for timed in at_one_offset
-                .iter()
-                .filter(|t| !t.value.on && !t.value.matched)
-            {
-                let id = self.stop(&timed.value).or(timed.value.id);
-                out.push(Timed::new(timed.offset, Note { id, ..timed.value }));
+            for timed in at_one_offset.iter().filter(|t| t.value.aimed()) {
+                out.push(Timed::new(timed.offset, self.aim(timed.value)));
+            }
+            for timed in at_one_offset.iter() {
+                if let BlockEvent::Note(off) = timed.value
+                    && !off.on
+                    && !off.matched
+                {
+                    let id = self.stop(&off).or(off.id);
+                    let off = BlockEvent::Note(Note { id, ..off });
+                    out.push(Timed::new(timed.offset, off));
+                }
             }
         }
+    }
+
+    /// An expression with no id takes that of the oldest playing note on its port, channel and key, when there is one.
+    fn aim(&self, mut event: BlockEvent) -> BlockEvent {
+        if let BlockEvent::Expression {
+            port,
+            channel,
+            key,
+            id,
+            ..
+        } = &mut event
+            && id.is_none()
+        {
+            *id = self
+                .oldest(*port, *channel, *key, None)
+                .map(|at| self.notes[at].id);
+        }
+        event
+    }
+
+    /// Where the oldest playing note on `port`, `channel` and `key` is, with `id` when one is given.
+    fn oldest(
+        &self,
+        port: u16,
+        channel: u16,
+        key: NoteNumber,
+        id: Option<NoteId>,
+    ) -> Option<usize> {
+        self.notes.iter().position(|n| {
+            n.playing()
+                && (n.port, n.channel, n.key) == (port, channel, key)
+                && id.is_none_or(|id| id == n.id)
+        })
     }
 
     /// Takes a note-on into the table, giving it an id when it has none. With the table full it goes as it is.
@@ -140,11 +241,7 @@ impl NoteTable {
     /// The id of the oldest playing note `off` names, which the block now stops: the one with its id on its port,
     /// channel and key, or the oldest there when it has no id.
     fn stop(&mut self, off: &Note) -> Option<NoteId> {
-        let at = self.notes.iter().position(|n| {
-            n.playing()
-                && (n.port, n.channel, n.key) == (off.port, off.channel, off.key)
-                && off.id.is_none_or(|id| id == n.id)
-        })?;
+        let at = self.oldest(off.port, off.channel, off.key, off.id)?;
         let id = self.notes[at].id;
         if self.notes[at].state == State::Starting {
             self.notes.remove(at);

@@ -177,10 +177,17 @@ fn a_kind_is_named_by_its_code_and_a_code_past_the_kinds_names_none() {
         (27, Kind::NoteOff),
         (28, Kind::NoteAt),
         (29, Kind::NoteVelocity),
+        (30, Kind::Midi),
+        (31, Kind::SysEx),
+        (32, Kind::SysExBytes),
+        (33, Kind::Expression),
+        (34, Kind::Pressure),
+        (35, Kind::EventFor),
+        (36, Kind::EventAt),
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(30), None);
+    assert_eq!(Kind::from_code(37), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

@@ -1,4 +1,4 @@
-//! VST 3's input lists: the block's notes as events, and each parameter's values and changes as one queue of points.
+//! VST 3's input lists: the block's events, and each parameter's values and changes as one queue of points.
 //!
 //! The SDK reads a queue's points as a line from one to the next, starting from the value the parameter had
 //! (`ivstparameterchanges.h`), and a jump is two points. A change here is a step, so it is written as the value before
@@ -6,62 +6,83 @@
 //! parameter at one offset are one point, the last, as the SDK's `ParameterValueQueue::addPoint` keeps them.
 
 use tutti_buffers::MaxBlock;
-use tutti_midi1::channel_voice::NoteNumber;
+use tutti_midi1::channel_voice::Message;
 use tutti_param::ParamId;
-use tutti_units::{Normalized, Samples, Velocity};
-use tutti_vst3::tutti_events::{Events, Timed};
-use tutti_vst3::{BusChannel, Event, EventBody, NoteId, NoteOff, NoteOn, ParamPoint, ParamQueue};
+use tutti_plugin_types::Expression;
+use tutti_units::{Normalized, RoundFrom};
+use tutti_vst3::tutti_events::Timed;
+use tutti_vst3::{
+    BusChannel, DataKind, Event, EventBody, NoteId, NoteOff, NoteOn, ParamPoint, ParamQueue,
+    PolyPressure,
+};
 
 use crate::input::BlockInput;
-use crate::note_table::Note;
+use crate::note_table::{BlockEvent, Note};
+use crate::vst3::expression;
 
-/// The events of one block, built in a list sized at activation.
-pub(crate) struct EventList {
-    events: Box<[Timed<Event<'static>>]>,
+/// Fills `list`, which has room for every event of a block, with the events of the block `input`.
+pub(crate) fn events<'a>(input: &'a BlockInput, list: &mut Vec<Timed<Event<'a>>>) {
+    list.clear();
+    for timed in input.events() {
+        if list.len() < list.capacity()
+            && let Some(value) = event(&timed.value, input)
+        {
+            list.push(Timed {
+                offset: timed.offset,
+                value,
+            });
+        }
+    }
 }
 
-impl EventList {
-    /// A list of up to `capacity` events: as many as one block's notes are.
-    pub(crate) fn with_capacity(capacity: usize) -> EventList {
-        let empty = Timed {
-            offset: Samples::ZERO,
-            value: Event::new(EventBody::NoteOff(NoteOff::new(
-                BusChannel::new(0),
-                NoteNumber::MIN,
-                Velocity::clamped(0.0),
-            ))),
-        };
-        EventList {
-            events: vec![empty; capacity].into_boxed_slice(),
-        }
-    }
-
-    /// The block's notes.
-    pub(crate) fn block(
-        &mut self,
-        input: &BlockInput,
-        frames: Samples,
-    ) -> Option<Events<'_, Event<'static>>> {
-        let mut len = 0;
-        for (slot, timed) in self.events.iter_mut().zip(input.notes()) {
-            *slot = Timed {
-                offset: timed.offset,
-                value: note(&timed.value),
+/// An event of the block `input` as VST 3 says it; `None` for one the push refuses.
+fn event<'a>(event: &BlockEvent, input: &'a BlockInput) -> Option<Event<'a>> {
+    let (port, body) = match *event {
+        BlockEvent::Note(note) => (note.port, note_body(&note)),
+        BlockEvent::Expression {
+            port,
+            channel,
+            key,
+            id,
+            expression,
+        } => {
+            let id = id.and_then(|id| NoteId::new(id.get()));
+            let body = if let Expression::Pressure(pressure) = expression {
+                let mut pressure = PolyPressure::new(BusChannel::new(channel), key, pressure);
+                pressure.note_id = id;
+                EventBody::PolyPressure(pressure)
+            } else {
+                EventBody::NoteExpression(expression::note_expression(id, expression)?)
             };
-            len += 1;
+            (port, body)
         }
-        // Every offset is inside the block, and they are in order (`BlockInput::begin`).
-        (len > 0)
-            .then(|| Events::new(&self.events[..len], frames).ok())
-            .flatten()
-    }
+        BlockEvent::Midi {
+            port,
+            channel,
+            message: Message::PolyphonicKeyPressure { note, pressure },
+        } => {
+            let pressure = Normalized::round_from(pressure);
+            let pressure = PolyPressure::new(BusChannel::new(channel), note, pressure);
+            (port, EventBody::PolyPressure(pressure))
+        }
+        // The push refuses every other channel message.
+        BlockEvent::Midi { .. } => return None,
+        BlockEvent::SysEx { port, start, len } => {
+            let body = EventBody::Data {
+                kind: DataKind::SysEx,
+                bytes: input.sysex(start, len),
+            };
+            (port, body)
+        }
+    };
+    Some(Event::new(body).with_bus(u32::from(port)))
 }
 
 /// A note as VST 3 says it.
-fn note(note: &Note) -> Event<'static> {
+fn note_body(note: &Note) -> EventBody<'static> {
     let channel = BusChannel::new(note.channel);
     let id = note.id.and_then(|id| NoteId::new(id.get()));
-    let body = if note.on {
+    if note.on {
         let mut on = NoteOn::new(channel, note.key, note.velocity);
         on.note_id = id;
         EventBody::NoteOn(on)
@@ -69,8 +90,7 @@ fn note(note: &Note) -> Event<'static> {
         let mut off = NoteOff::new(channel, note.key, note.velocity);
         off.note_id = id;
         EventBody::NoteOff(off)
-    };
-    Event::new(body).with_bus(u32::from(note.port))
+    }
 }
 
 /// Where one parameter's points are in the block's list of them.

@@ -16,8 +16,9 @@
 //!   happen hands both back ([`Failed`]). A restart is a deactivate and then an activate.
 //! - [`Processor::process`]: one [`Process`] block and an [`Output`], with no allocation, lock or wait; a block
 //!   that did not run is a [`ProcessError`].
-//! - [`Processor::push_event`] and [`Processor::push_param`]: the notes and parameter changes of the next block, each
-//!   at its offset. A refused push gives the item back ([`PushError`]).
+//! - [`Processor::push_event`] and [`Processor::push_param`]: the events (notes, note expressions, MIDI and SysEx) and
+//!   parameter changes of the next block, each at its offset. A refused push gives the item back ([`PushError`]).
+//! - [`Output`]: the events and parameter values the plugin wrote in the last block, in offset order.
 //! - [`Controller::set`] and [`Controller::value`]: a parameter value is wanted until the plugin has taken it, at the
 //!   start of a block ([`Controller::unapplied`]). [`Controller::to_plain`], [`Controller::to_normalized`],
 //!   [`Controller::value_to_text`] and [`Controller::text_to_value`] convert, and [`Controller::params`] lists.

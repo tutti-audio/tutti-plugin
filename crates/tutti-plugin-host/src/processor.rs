@@ -14,13 +14,13 @@ use crate::{Output, Process};
 /// What a format does on the audio thread for one activation: its half of [`Processor`], which keeps the rules on it
 /// (no allocation, free, lock, wait or log).
 pub(crate) trait ProcessorBinding<F: Float>: Send {
-    /// Runs one block with the notes and parameter changes of `input`, and answers how many events and points the
-    /// plugin wrote that nothing takes.
+    /// Runs one block with the events and parameter changes of `input`, and writes what the plugin wrote to `out`.
     fn process(
         &mut self,
         block: Process<'_, '_, '_, F>,
         input: &mut BlockInput,
-    ) -> Result<usize, ProcessError>;
+        out: &mut Output,
+    ) -> Result<(), ProcessError>;
 
     /// Clears the plugin's audio state.
     fn reset(&mut self) -> Result<(), ProcessError>;
@@ -73,6 +73,9 @@ pub struct ProcessorCounts {
     /// ([`Capacity::notes`](tutti_plugin_types::Capacity::notes)): each went with no id of the layer's, and
     /// [`Processor::reset`] sends no note-off for it.
     pub notes_untracked: u64,
+    /// Note-ons and note-offs given to a CLAP port that takes MIDI and no CLAP note events: each went as a MIDI
+    /// message, which carries no note id.
+    pub notes_as_midi: u64,
     /// Panics caught on the audio side and stopped: of the host's wake, when the plugin raised it from a block.
     pub panics: u64,
 }
@@ -100,10 +103,22 @@ impl<F: Float> Processor<F> {
 
     /// Gives the next block an event, `event.offset` frames into it.
     ///
-    /// Events are pushed in offset order. This layer delivers notes: [`Event::NoteOn`] and [`Event::NoteOff`]. A
-    /// note-on with no id gets one, and a note-off with no id takes the id of the oldest sounding note on its port,
-    /// channel and key. At one offset the plugin is given the parameter changes, then the note-offs of notes already
-    /// sounding, then the note-ons, then the other note-offs (those of notes starting at that offset).
+    /// Events are pushed in offset order. What a port takes is its format's and its own:
+    ///
+    /// - [`Event::NoteOn`] and [`Event::NoteOff`]: any port of VST 3, and a CLAP port that takes CLAP note events. A
+    ///   CLAP port that takes MIDI alone is given them as MIDI messages, with no id
+    ///   ([`notes_as_midi`](ProcessorCounts::notes_as_midi)).
+    /// - [`Event::NoteExpression`]: any port of VST 3, and a CLAP port that takes CLAP note events. VST 3 is given
+    ///   [`Expression::Pressure`](tutti_plugin_types::Expression::Pressure) as polyphonic key pressure.
+    /// - [`Event::Midi`]: a CLAP port that takes MIDI, any message but a note; a VST 3 port, polyphonic key pressure.
+    /// - [`Event::SysEx`]: any port of VST 3, and a CLAP port that takes MIDI. The bytes are copied at the push and
+    ///   given to the plugin as they are.
+    ///
+    /// A note-on with no id gets one. A note-off with no id takes the id of the oldest sounding note on its port,
+    /// channel and key, and so does a note expression with none. At one offset the plugin is given the parameter
+    /// changes, then the system exclusive messages, the channel messages that are for no one note, the note-offs of
+    /// notes already sounding, the note-ons, the note expressions and key pressure, and then the other note-offs (those
+    /// of notes starting at that offset).
     ///
     /// The next block takes what was pushed, whether or not it runs.
     ///
@@ -169,6 +184,7 @@ impl<F: Float> Processor<F> {
     }
 
     /// Runs one block through the plugin, with what was pushed since the last one. The first block starts processing.
+    /// `out` is left with the events and parameter points the plugin wrote in this block; after an error it has none.
     ///
     /// # Errors
     ///
@@ -186,25 +202,20 @@ impl<F: Float> Processor<F> {
         block: Process<'_, '_, '_, F>,
         out: &mut Output,
     ) -> Result<(), ProcessError> {
+        out.clear();
         let binding = &mut *self.binding;
         let input = &mut self.input;
         let result = with_no_denormals(move || {
             input
                 .begin(block.frames)
                 .map_err(|reason| ProcessError::new(ErrorKind::InvalidInput, reason))?;
-            binding.process(block, input)
+            binding.process(block, input, out)
         });
         self.input.end(result.is_ok());
-        match result {
-            Ok(written) => {
-                out.drop_written(written);
-                Ok(())
-            }
-            Err(error) => {
-                self.blocks_lost.add(Losses::refused(1));
-                Err(error)
-            }
+        if result.is_err() {
+            self.blocks_lost.add(Losses::refused(1));
         }
+        result
     }
 
     /// Clears the plugin's audio state (its tails and delay lines): CLAP's `reset`; VST 3 stops processing and starts
@@ -229,13 +240,14 @@ impl<F: Float> Processor<F> {
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
         let (events_lost, panics) = self.binding.counts();
-        let (events_dropped, params_dropped, notes_untracked) = self.input.counts();
+        let (events_dropped, params_dropped, notes_untracked, notes_as_midi) = self.input.counts();
         ProcessorCounts {
             blocks_lost: self.blocks_lost_read.get(),
             events_lost,
             events_dropped,
             params_dropped,
             notes_untracked,
+            notes_as_midi,
             panics,
         }
     }

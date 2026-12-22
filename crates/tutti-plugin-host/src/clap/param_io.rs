@@ -1,13 +1,15 @@
 //! CLAP parameter values. CLAP speaks plain values, so the range each parameter declared at activation converts both
 //! ways; text is the plugin's (`clap.params`). The processor gives the plugin the values and the pushed changes as
-//! `CLAP_EVENT_PARAM_VALUE` events, each with the cookie the plugin gave, in one list with the notes.
+//! `CLAP_EVENT_PARAM_VALUE` events, each with the cookie the plugin gave, in one list with the block's other events.
 
-use tutti_clap::tutti_events::Events;
+use tutti_clap::tutti_events::Timed;
 use tutti_clap::{Active, Cookie, Event, Inactive, ParamValue, Plugin, PluginParams};
-use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamId, ParamInfo, ParamRange};
+use tutti_plugin_types::{
+    Error, ErrorKind, ParamChange, ParamFlags, ParamId, ParamInfo, ParamRange,
+};
 use tutti_units::{Normalized, Samples};
 
-use crate::clap::events_in::{self, EventList};
+use crate::clap::events_in;
 use crate::clap::params::{flags, listed, steps};
 use crate::controller::{ControllerBinding, Reading};
 use crate::error_map;
@@ -40,8 +42,6 @@ pub(crate) struct Main {
 pub(crate) struct ParamIn {
     reader: Reader,
     params: Box<[Declared]>,
-    /// The events of one block.
-    events: EventList,
 }
 
 /// The parameters of an activation, read before the plugin is activated.
@@ -89,8 +89,8 @@ impl Table {
             .collect()
     }
 
-    /// The two halves of the activated plugin's values. `events` is the most events one block carries.
-    pub(crate) fn split(self, plugin: Plugin<Active>, events: usize) -> (Main, Wanted, ParamIn) {
+    /// The two halves of the activated plugin's values.
+    pub(crate) fn split(self, plugin: Plugin<Active>) -> (Main, Wanted, ParamIn) {
         let listed = self
             .0
             .iter()
@@ -103,7 +103,6 @@ impl Table {
         let audio = ParamIn {
             reader,
             params: self.0.clone(),
-            events: EventList::with_capacity(events),
         };
         (
             Main {
@@ -117,45 +116,56 @@ impl Table {
 }
 
 impl ParamIn {
-    /// The input list of a block of `frames` frames, and how many waiting values it stands for: give the count to
-    /// [`delivered`](Self::delivered) once the plugin has taken the block.
+    /// Fills `list`, which has room for a whole block, with the input of the block `input`, and answers how many
+    /// waiting values it stands for: give the count to [`delivered`](Self::delivered) once the plugin has taken the
+    /// block.
     ///
-    /// The waiting values come first, at offset 0, and then the pushed changes and notes by offset, a change before a
-    /// note at one offset.
-    pub(crate) fn block(
+    /// The waiting values come first, at offset 0, and then the pushed changes and events by offset, a change before an
+    /// event at one offset.
+    pub(crate) fn block<'a>(
         &mut self,
-        input: &BlockInput,
-        frames: Samples,
-    ) -> (Option<Events<'_, Event<'static>>>, usize) {
+        input: &'a BlockInput,
+        list: &mut Vec<Timed<Event<'a>>>,
+    ) -> usize {
         self.reader.sweep();
-        self.events.clear();
+        list.clear();
         let mut count = 0;
         for (slot, value) in self.reader.waiting(input.value_room()) {
             count += 1;
-            push_value(&mut self.events, &self.params[slot], value, Samples::ZERO);
+            push_value(list, &self.params[slot], value, Samples::ZERO);
         }
         let mut points = input.points().iter().peekable();
-        let mut notes = input.notes().iter().peekable();
+        let mut events = input.events().iter().peekable();
         loop {
-            let note_at = notes.peek().map(|t| t.offset);
-            if let Some(point) = points.next_if(|p| note_at.is_none_or(|at| p.offset <= at)) {
+            let event_at = events.peek().map(|t| t.offset);
+            if let Some(point) = points.next_if(|p| event_at.is_none_or(|at| p.offset <= at)) {
                 let param = &self.params[point.value.slot];
-                push_value(&mut self.events, param, point.value.value, point.offset);
-            } else if let Some(timed) = notes.next() {
-                if let Some(event) = events_in::note(&timed.value) {
-                    self.events.push(timed.offset, event);
+                push_value(list, param, point.value.value, point.offset);
+            } else if let Some(timed) = events.next() {
+                if let Some(event) = events_in::event(&timed.value, input) {
+                    events_in::push(list, timed.offset, event);
                 }
             } else {
                 break;
             }
         }
-        // Every offset is inside the block (`BlockInput::begin` checked the pushed ones, and 0 is inside every block the
-        // binding takes), and they are in order.
-        let events = self.events.as_slice();
-        let events = (!events.is_empty())
-            .then(|| Events::new(events, frames).ok())
-            .flatten();
-        (events, count)
+        count
+    }
+
+    /// The change a value the plugin wrote is: `None` for a parameter it did not declare, a value outside the declared
+    /// range, or a value for one note.
+    pub(crate) fn change(&self, value: &ParamValue) -> Option<ParamChange> {
+        if value.address.note_id.is_some() || value.address.key.is_some() {
+            return None;
+        }
+        let slot = self
+            .params
+            .binary_search_by_key(&value.param_id, |p| p.id)
+            .ok()?;
+        Some(ParamChange {
+            id: value.param_id,
+            value: self.params[slot].range?.normalize(value.value).ok()?,
+        })
     }
 
     pub(crate) fn delivered(&mut self, count: usize) {
@@ -164,13 +174,18 @@ impl ParamIn {
 }
 
 /// Appends a value of `param`.
-fn push_value(events: &mut EventList, param: &Declared, value: Normalized, offset: Samples) {
+fn push_value(
+    list: &mut Vec<Timed<Event<'_>>>,
+    param: &Declared,
+    value: Normalized,
+    offset: Samples,
+) {
     // A value is never wanted, and a change never pushed, for a parameter with no range.
     let Some(range) = param.range else {
         return;
     };
     let event = ParamValue::new(param.id, range.unnormalize(value)).with_cookie(param.cookie);
-    events.push(offset, events_in::value(event));
+    events_in::push(list, offset, events_in::value(event));
 }
 
 impl Main {

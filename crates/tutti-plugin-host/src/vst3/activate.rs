@@ -10,8 +10,9 @@ use tutti_vst3::{
 use crate::activate::Activated;
 use crate::convert::EVENT_BYTES;
 use crate::error_map;
-use crate::input::{BlockInput, NotePort};
-use crate::vst3::events_in::{EventList, ParamQueues};
+use crate::input::{BlockInput, MidiTaken, NoteForm, NotePort};
+use crate::vst3::events_in::ParamQueues;
+use crate::vst3::expression;
 use crate::vst3::param_io::{self, PARAM_QUEUES};
 use crate::vst3::process::Audio;
 use crate::{Failed, Plugin};
@@ -33,7 +34,10 @@ pub(crate) fn activate<F: Float>(
         .iter()
         .map(|port| NotePort {
             channels: port.channels.count(),
-            notes: true,
+            notes: NoteForm::Events,
+            expressions: Some(expression::fits),
+            midi: MidiTaken::KeyPressure,
+            sysex: true,
         })
         .collect();
     let mut set_up = plugin.configure::<F>(process).map_err(|failed| {
@@ -75,18 +79,13 @@ pub(crate) fn activate<F: Float>(
     Ok(Activated {
         controller: Box::new(main),
         wanted,
-        processor: Box::new(Audio::new(
-            processor,
-            params,
-            EventList::with_capacity(input_events(setup)),
-            setup,
-        )),
+        processor: Box::new(Audio::new(processor, params, input_events(setup), setup)),
         input: BlockInput::new(setup, note_ports, slots, PARAM_QUEUES),
         activation,
     })
 }
 
-/// The most events one block gives the plugin: every pushed note, and a note-off for every note a reset stopped.
+/// The most events one block gives the plugin: every pushed event, and a note-off for every note a reset stopped.
 fn input_events(setup: &Setup) -> usize {
     size(setup.capacity.events).saturating_add(size(setup.capacity.notes))
 }

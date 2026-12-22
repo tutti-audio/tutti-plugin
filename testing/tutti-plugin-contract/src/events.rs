@@ -7,14 +7,17 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_midi1::U7;
+#[cfg(feature = "vst3")]
+use tutti_midi1::U14;
 use tutti_midi1::channel_voice::{Message, NoteNumber};
+#[cfg(feature = "vst3")]
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_plugin_host::{Controller, Output, Process, Processor, PushError, PushErrorKind};
 use tutti_plugin_types::{
     Capacity, ErrorKind, Event, Expression, NoteId, ParamChange, ParamId, Setup,
 };
 use tutti_shared_plugin::transcript::{Kind, Saved, note_address};
-use tutti_units::{Losses, Normalized, Samples, Velocity};
+use tutti_units::{Amplitude, Losses, Normalized, Samples, Semitones, Velocity};
 
 use crate::cases::{Case, Ctx, configure, configure_controller, controller_transcripts, load};
 use crate::process::{Audio, block, end, layout, main_signal, on_audio_thread, setup};
@@ -78,7 +81,7 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 "a_parameter_with_no_range_is_refused",
                 a_parameter_with_no_range,
             ),
-            ("a_midi_only_port_takes_no_notes", a_midi_only_port),
+            ("a_midi_only_port_is_given_notes_as_midi", a_midi_only_port),
         ],
         // A queue of points that are read as a line is VST 3's.
         #[cfg(feature = "vst3")]
@@ -89,16 +92,24 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     }
 }
 
-/// A note or a parameter value as the witness recorded it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Seen {
+/// An event or a parameter value as the witness recorded it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Seen {
     /// `on`, the address, the note id (-1 for none), the offset and the velocity.
     Note(bool, u32, i32, u32, f64),
     /// The parameter, the value as received and the offset.
     Param(u32, f64, u32),
+    /// The port, the three bytes and the offset.
+    Midi(u32, [u8; 3], u32),
+    /// The port, the length, the first bytes and the offset.
+    SysEx(u32, u32, Vec<u8>, u32),
+    /// The format's expression id, the value, the note's address and id, and the offset.
+    Expression(u32, f64, u32, i32, u32),
+    /// VST 3 poly pressure: the note's address, the pressure, its id and the offset.
+    Pressure(u32, f64, i32, u32),
 }
 
-/// The witness's notes and values, in the order it was given them.
+/// The witness's events and values, in the order it was given them.
 fn seen(saved: &Saved) -> Vec<Seen> {
     let mut seen = Vec::new();
     let mut records = saved.records.iter();
@@ -119,23 +130,54 @@ fn seen(saved: &Saved) -> Vec<Seen> {
                 let at = records.next().expect("the offset follows a value").value;
                 seen.push(Seen::Param(record.id, record.value, at as u32));
             }
+            Kind::Midi => {
+                let at = records.next().expect("the offset follows").value;
+                let [_, status, first, second] = (record.value as u32).to_be_bytes();
+                seen.push(Seen::Midi(record.id, [status, first, second], at as u32));
+            }
+            Kind::SysEx => {
+                let mut bytes = Vec::new();
+                let at = loop {
+                    let next = records.next().expect("the offset follows the bytes");
+                    if next.kind == Kind::EventAt {
+                        break next.value;
+                    }
+                    bytes.extend_from_slice(&next.id.to_le_bytes()[..next.value as usize]);
+                };
+                seen.push(Seen::SysEx(
+                    record.id,
+                    record.value as u32,
+                    bytes,
+                    at as u32,
+                ));
+            }
+            Kind::Expression | Kind::Pressure => {
+                let note = records.next().expect("the note follows");
+                let at = records.next().expect("the offset follows").value;
+                let (id, at) = (note.value as i32, at as u32);
+                seen.push(if record.kind == Kind::Expression {
+                    Seen::Expression(record.id, record.value, note.id, id, at)
+                } else {
+                    Seen::Pressure(record.id, record.value, id, at)
+                });
+            }
             _ => {}
         }
     }
     seen
 }
 
-fn heard(controller: &mut Controller) -> Vec<Seen> {
+pub(crate) fn heard(controller: &mut Controller) -> Vec<Seen> {
     seen(&controller_transcripts(controller)[0])
 }
 
 /// `(on, key, note id, offset)` of each note, on port 0 and channel 0.
-fn notes(controller: &mut Controller) -> Vec<(bool, u32, i32, u32)> {
+pub(crate) fn notes(controller: &mut Controller) -> Vec<(bool, u32, i32, u32)> {
     heard(controller)
         .into_iter()
         .filter_map(|seen| match seen {
             Seen::Note(on, address, id, at, _) => Some((on, address, id, at)),
-            Seen::Param(..) => None,
+            _ => None,
         })
         .collect()
 }
@@ -146,24 +188,24 @@ fn points(controller: &mut Controller) -> Vec<(u32, f64, u32)> {
         .into_iter()
         .filter_map(|seen| match seen {
             Seen::Param(id, value, at) => Some((id, value, at)),
-            Seen::Note(..) => None,
+            _ => None,
         })
         .collect()
 }
 
-fn key(raw: u8) -> NoteNumber {
+pub(crate) fn key(raw: u8) -> NoteNumber {
     NoteNumber::new(raw).expect("a key")
 }
 
-fn velocity(raw: f64) -> Velocity {
+pub(crate) fn velocity(raw: f64) -> Velocity {
     Velocity::new(raw).expect("a velocity")
 }
 
-fn n(value: f64) -> Normalized {
+pub(crate) fn n(value: f64) -> Normalized {
     Normalized::new(value).expect("a normalized value")
 }
 
-fn on(raw: u8, id: Option<i32>) -> Event<'static> {
+pub(crate) fn on(raw: u8, id: Option<i32>) -> Event<'static> {
     Event::NoteOn {
         port: 0,
         channel: 0,
@@ -173,7 +215,7 @@ fn on(raw: u8, id: Option<i32>) -> Event<'static> {
     }
 }
 
-fn off(raw: u8, id: Option<i32>) -> Event<'static> {
+pub(crate) fn off(raw: u8, id: Option<i32>) -> Event<'static> {
     Event::NoteOff {
         port: 0,
         channel: 0,
@@ -183,7 +225,7 @@ fn off(raw: u8, id: Option<i32>) -> Event<'static> {
     }
 }
 
-fn event<'a>(at: usize, event: Event<'a>) -> Timed<Event<'a>> {
+pub(crate) fn event<'a>(at: usize, event: Event<'a>) -> Timed<Event<'a>> {
     Timed::new(Samples::new(at), event)
 }
 
@@ -195,20 +237,20 @@ fn change(at: usize, id: u32, value: f64) -> Timed<ParamChange> {
     Timed::new(Samples::new(at), change)
 }
 
-fn push(processor: &mut Processor<f32>, at: usize, what: Event<'_>) {
+pub(crate) fn push(processor: &mut Processor<f32>, at: usize, what: Event<'_>) {
     processor
         .push_event(event(at, what))
         .unwrap_or_else(|e| panic!("push {what:?} at {at}: {e}"));
 }
 
-fn push_value(processor: &mut Processor<f32>, at: usize, id: u32, value: f64) {
+pub(crate) fn push_value(processor: &mut Processor<f32>, at: usize, id: u32, value: f64) {
     processor
         .push_param(change(at, id, value))
         .unwrap_or_else(|e| panic!("push {id} = {value} at {at}: {e}"));
 }
 
 /// The witness scripted with `word` and activated, with `change` made to the setup.
-fn start_with(
+pub(crate) fn start_with(
     ctx: &Ctx<'_>,
     word: u32,
     change: impl FnOnce(&mut Setup),
@@ -222,12 +264,12 @@ fn start_with(
         .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"))
 }
 
-fn start(ctx: &Ctx<'_>, word: u32) -> (Controller, Processor<f32>) {
+pub(crate) fn start(ctx: &Ctx<'_>, word: u32) -> (Controller, Processor<f32>) {
     start_with(ctx, word, |_| {})
 }
 
 /// One block; the first output channel.
-fn run(processor: &mut Processor<f32>) -> Vec<f32> {
+pub(crate) fn run(processor: &mut Processor<f32>) -> Vec<f32> {
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(processor, FRAMES, None, &inputs, &mut outputs).expect("a block");
@@ -235,15 +277,15 @@ fn run(processor: &mut Processor<f32>) -> Vec<f32> {
 }
 
 /// Resets on an audio thread.
-fn reset(processor: &mut Processor<f32>) {
+pub(crate) fn reset(processor: &mut Processor<f32>) {
     on_audio_thread(|| processor.reset()).expect("a reset");
 }
 
-fn count(n: u32) -> NonZeroU32 {
+pub(crate) fn count(n: u32) -> NonZeroU32 {
     NonZeroU32::new(n).expect("a count")
 }
 
-fn address(raw: u8) -> u32 {
+pub(crate) fn address(raw: u8) -> u32 {
     note_address(0, 0, u16::from(raw))
 }
 
@@ -319,7 +361,7 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
             let notes: Vec<_> = all[1..]
                 .iter()
                 .filter(|s| matches!(s, Seen::Note(..)))
-                .copied()
+                .cloned()
                 .collect();
             assert_eq!(notes, [note_off, note_on]);
             assert!(all.contains(&value), "{all:?}");
@@ -451,7 +493,7 @@ fn a_failed_block_keeps_the_table(ctx: &Ctx<'_>) {
 }
 
 #[track_caller]
-fn assert_refused<T: PartialEq + std::fmt::Debug>(
+pub(crate) fn assert_refused<T: PartialEq + std::fmt::Debug>(
     result: Result<(), PushError<T>>,
     kind: PushErrorKind,
     item: T,
@@ -477,10 +519,33 @@ fn refused_pushes(ctx: &Ctx<'_>) {
         message,
     };
     let seven = U7::new(7).expect("a data byte");
+    let expression = |port: u16, channel: u16, expression| Event::NoteExpression {
+        port,
+        channel,
+        key: key(60),
+        id: None,
+        expression,
+    };
+    let bright = Expression::Brightness(n(0.5));
+    let volume = |amplitude| Expression::Volume(Amplitude::new(amplitude).expect("an amplitude"));
+    let tuning = |semitones| Expression::Tuning(Semitones::new(semitones));
+    let sysex = |port| Event::SysEx {
+        port,
+        data: &[0xf0, 0xf7],
+    };
     push(p, 10, on(60, Some(1)));
-    let events = [
+    let mut events = vec![
         (PushErrorKind::NoSuchPort, event(10, note(1, 0))),
+        (PushErrorKind::NoSuchPort, event(10, sysex(1))),
+        (
+            PushErrorKind::NoSuchPort,
+            event(10, expression(1, 0, bright)),
+        ),
         (PushErrorKind::NoSuchChannel, event(10, note(0, 16))),
+        (
+            PushErrorKind::NoSuchChannel,
+            event(10, expression(0, 16, bright)),
+        ),
         (
             PushErrorKind::NoteAsMidi,
             event(
@@ -501,54 +566,55 @@ fn refused_pushes(ctx: &Ctx<'_>) {
                 }),
             ),
         ),
+        // Both formats carry a volume of at most 4 and a tuning of at most 120 semitones.
         (
-            PushErrorKind::NotDelivered,
-            event(
-                10,
-                midi(Message::ControlChange {
-                    controller: ControllerNumber::new(1).expect("a controller"),
-                    value: seven,
-                }),
-            ),
+            PushErrorKind::OutOfRange,
+            event(10, expression(0, 0, volume(4.5))),
         ),
         (
-            PushErrorKind::NotDelivered,
-            event(
-                10,
-                midi(Message::PolyphonicKeyPressure {
-                    note: key(60),
-                    pressure: seven,
-                }),
-            ),
+            PushErrorKind::OutOfRange,
+            event(10, expression(0, 0, tuning(120.5))),
         ),
         (
-            PushErrorKind::NotDelivered,
-            event(
-                10,
-                Event::SysEx {
-                    port: 0,
-                    data: &[0xf0, 0xf7],
-                },
-            ),
-        ),
-        (
-            PushErrorKind::NotDelivered,
-            event(
-                10,
-                Event::NoteExpression {
-                    port: 0,
-                    channel: 0,
-                    key: key(60),
-                    id: None,
-                    expression: Expression::Brightness(n(0.5)),
-                },
-            ),
+            PushErrorKind::OutOfRange,
+            event(10, expression(0, 0, tuning(-121.0))),
         ),
         // The largest block is 256 frames.
         (PushErrorKind::PastBlock, event(256, note(0, 0))),
         (PushErrorKind::Unsorted, event(9, note(0, 0))),
+        (PushErrorKind::Unsorted, event(9, sysex(0))),
     ];
-    let refused = events.len() as u64;
+    match ctx.format {
+        // CLAP's volume is above 0 (`events.h`).
+        #[cfg(feature = "clap")]
+        Format::Clap => events.push((
+            PushErrorKind::OutOfRange,
+            event(10, expression(0, 0, volume(0.0))),
+        )),
+        // VST 3 has no event for a controller, a pitch bend, a channel pressure or a program change.
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => {
+            let other = [
+                Message::ControlChange {
+                    controller: ControllerNumber::new(1).expect("a controller"),
+                    value: seven,
+                },
+                Message::PitchBend(U14::new(100).expect("a bend")),
+                Message::ChannelPressure(seven),
+                Message::ProgramChange(seven),
+            ];
+            events.extend(
+                other.map(|message| (PushErrorKind::NotDelivered, event(10, midi(message)))),
+            );
+        }
+    }
+    let not_a_number = event(10, expression(0, 0, tuning(f64::NAN)));
+    let refused = p
+        .push_event(not_a_number)
+        .expect_err("a tuning that is no number");
+    assert_eq!(refused.kind(), PushErrorKind::OutOfRange);
+    // And the one that is no number, which equals nothing.
+    let refused = events.len() as u64 + 1;
     for (kind, item) in events {
         assert_refused(p.push_event(item), kind, item);
     }
@@ -834,15 +900,64 @@ fn a_parameter_with_no_range(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
+/// A CLAP port that takes MIDI alone is given notes as MIDI messages, which have no id: velocity 0.5 is 64 of 127,
+/// 0.25 is 32, and a note-on of velocity 0 is sent as 1, since 0 would be a note-off. A reset stops them as MIDI too.
+/// It takes no note expression.
 #[cfg(feature = "clap")]
 fn a_midi_only_port(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = start(ctx, spec::script::MIDI_NOTES_ONLY);
-    let note = event(0, on(60, None));
-    assert_refused(
-        processor.push_event(note),
-        PushErrorKind::NotDelivered,
-        note,
+    let (mut controller, mut processor) = start(ctx, spec::script::MIDI_NOTES_ONLY);
+    let note = |on, velocity: f64| {
+        let (port, channel, key, id) = (0, 2, key(60), NoteId::new(1));
+        let velocity = Velocity::new(velocity).expect("a velocity");
+        if on {
+            Event::NoteOn {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            }
+        } else {
+            Event::NoteOff {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            }
+        }
+    };
+    let expression = event(
+        0,
+        Event::NoteExpression {
+            port: 0,
+            channel: 0,
+            key: key(60),
+            id: None,
+            expression: Expression::Brightness(n(0.5)),
+        },
     );
+    assert_refused(
+        processor.push_event(expression),
+        PushErrorKind::NotDelivered,
+        expression,
+    );
+    push(&mut processor, 0, note(true, 0.5));
+    push(&mut processor, 1, note(false, 0.25));
+    push(&mut processor, 2, note(true, 0.0));
+    run(&mut processor);
+    reset(&mut processor);
+    run(&mut processor);
+    assert_eq!(
+        heard(&mut controller),
+        [
+            Seen::Midi(0, [0x92, 60, 64], 0),
+            Seen::Midi(0, [0x82, 60, 32], 1),
+            Seen::Midi(0, [0x92, 60, 1], 2),
+            Seen::Midi(0, [0x82, 60, 0], 0),
+        ]
+    );
+    assert_eq!(processor.counts().notes_as_midi, 4);
     end(controller, processor);
 }
 

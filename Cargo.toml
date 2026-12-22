@@ -47,7 +47,7 @@ tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3
 
 # Timed events in a block, MIDI 1.0 messages and musical values, at the same revisions.
 tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "7ab3ebfde6d5e4fbb34e57bc6c02404be0b22c8e", version = "0.1.0" }
-tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "a336826964ace9e87e57f5abb103cb08271b2a42", version = "0.1.0" }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6710d8d1cd7c5159af7e07f1727c95a75852c9af", version = "0.1.0" }
 tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.1.0" }
 # The range contract a range-checked type is tested against.
 tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.0.0" }
@@ -64,10 +64,10 @@ tracing = { version = "0.1", default-features = false }
 assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The format bindings and their test plugins, pinned by revision of their repository until they are on crates.io.
-tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "6cb00b5f28285600df9caa743fbb38349f8ab720", version = "0.1.0" }
-tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "6cb00b5f28285600df9caa743fbb38349f8ab720", version = "0.1.0" }
-tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "6cb00b5f28285600df9caa743fbb38349f8ab720" }
-tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "6cb00b5f28285600df9caa743fbb38349f8ab720" }
+tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "a3b91a31a2d20bf79227e24d37d546484f30945b", version = "0.1.0" }
+tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "a3b91a31a2d20bf79227e24d37d546484f30945b", version = "0.1.0" }
+tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "a3b91a31a2d20bf79227e24d37d546484f30945b" }
+tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "a3b91a31a2d20bf79227e24d37d546484f30945b" }
 # The main-thread marker `describe` takes: the bindings' own, at the revision they pin.
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
 # CLAP's C ABI and VST 3's COM ABI, which the fault plugin implements.

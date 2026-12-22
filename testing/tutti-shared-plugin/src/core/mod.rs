@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use self::script::{Mode, Script};
 use self::transcript_rec::Recorder;
-use crate::transcript::{self, Farewell, Kind, Saved, note_address};
+use crate::transcript::{self, Farewell, Kind, SYSEX_RECORDED, Saved, note_address};
 
 /// The channels of the main port, at most.
 const CHANNELS: usize = 2;
@@ -220,6 +220,51 @@ impl Core {
         }
     }
 
+    /// The processor is given a MIDI message.
+    pub(crate) fn midi(&self, port: u16, data: [u8; 3], offset: u32) {
+        let mut inner = self.lock();
+        let packed = u32::from_be_bytes([0, data[0], data[1], data[2]]);
+        inner
+            .recorder
+            .note(Kind::Midi, u32::from(port), f64::from(packed));
+        inner.recorder.note(Kind::EventAt, 0, f64::from(offset));
+    }
+
+    /// The processor is given a System Exclusive message.
+    pub(crate) fn sysex(&self, port: u16, bytes: &[u8], offset: u32) {
+        let mut inner = self.lock();
+        let length = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+        inner
+            .recorder
+            .note(Kind::SysEx, u32::from(port), f64::from(length));
+        for four in bytes[..bytes.len().min(SYSEX_RECORDED)].chunks(4) {
+            let mut id = [0; 4];
+            id[..four.len()].copy_from_slice(four);
+            inner.recorder.note(
+                Kind::SysExBytes,
+                u32::from_le_bytes(id),
+                f64::from(u8::try_from(four.len()).unwrap_or(4)),
+            );
+        }
+        inner.recorder.note(Kind::EventAt, 0, f64::from(offset));
+    }
+
+    /// The processor is given an event for one note: a [`Kind::Expression`] or a [`Kind::Pressure`].
+    pub(crate) fn aimed(
+        &self,
+        kind: Kind,
+        (id, value): (u32, f64),
+        (address, note): (u32, i32),
+        offset: u32,
+    ) {
+        let mut inner = self.lock();
+        inner.recorder.note(kind, id, value);
+        inner
+            .recorder
+            .note(Kind::EventFor, address, f64::from(note));
+        inner.recorder.note(Kind::EventAt, 0, f64::from(offset));
+    }
+
     /// The processor is given a plain value at `offset`, which the transcript records as `received`.
     pub(crate) fn automate(&self, id: u32, offset: u32, received: f64, plain: f64) {
         self.note(Kind::ParamIn, id, received);
@@ -392,7 +437,7 @@ impl Core {
                     *out = S::from_f64(value);
                 }
             }
-            Mode::Silent => {}
+            Mode::Silent | Mode::Emit => {}
         }
     }
 
@@ -535,8 +580,8 @@ mod tests {
     fn a_refused_state_changes_nothing() {
         let core = Core::new();
         core.restore(&blob(0x01, [0.25; 6])).unwrap();
-        // Mode 6, tail 3 and reserved bit 29 are each unknown to the word.
-        for word in [0x06, 0x30, 0x8000_0000, u32::MAX] {
+        // Mode 7, tail 3 and reserved bit 31 are each unknown to the word.
+        for word in [0x07, 0x30, 0x8000_0000, u32::MAX] {
             assert!(
                 core.restore(&blob(word, [0.75; 6])).is_err(),
                 "word {word:#x}"
