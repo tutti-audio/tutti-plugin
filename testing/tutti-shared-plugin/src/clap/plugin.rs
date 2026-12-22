@@ -6,7 +6,8 @@ use std::ptr;
 
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::events::{
-    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, clap_event_param_value, clap_input_events,
+    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, clap_event_header, clap_event_param_value,
+    clap_input_events, clap_output_events,
 };
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
 use clap_sys::ext::audio_ports_activation::CLAP_EXT_AUDIO_PORTS_ACTIVATION;
@@ -16,6 +17,7 @@ use clap_sys::ext::note_ports::CLAP_EXT_NOTE_PORTS;
 use clap_sys::ext::params::CLAP_EXT_PARAMS;
 use clap_sys::ext::state::CLAP_EXT_STATE;
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
+use clap_sys::host::clap_host;
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
 use clap_sys::process::{
     CLAP_PROCESS_CONTINUE, CLAP_PROCESS_ERROR, clap_process, clap_process_status,
@@ -23,6 +25,7 @@ use clap_sys::process::{
 
 use super::{is_id, params, ports, state};
 use crate::core::Core;
+use crate::core::spec::PARAMS;
 use crate::transcript::Kind;
 
 /// What `create_plugin` hands the host: the `clap_plugin` first, so a pointer to one is a pointer to the other.
@@ -30,11 +33,16 @@ use crate::transcript::Kind;
 pub(super) struct Instance {
     plugin: clap_plugin,
     pub(super) core: Core,
+    /// The host, which outlives the plugin.
+    host: *const clap_host,
 }
 
 impl Instance {
     /// Creates an instance the host owns until it calls `destroy`.
-    pub(super) fn create(desc: &'static clap_plugin_descriptor) -> *const clap_plugin {
+    pub(super) fn create(
+        desc: &'static clap_plugin_descriptor,
+        host: *const clap_host,
+    ) -> *const clap_plugin {
         let raw = Box::into_raw(Box::new(Instance {
             plugin: clap_plugin {
                 desc,
@@ -51,6 +59,7 @@ impl Instance {
                 on_main_thread: Some(on_main_thread),
             },
             core: Core::new(),
+            host,
         }));
         // SAFETY: `raw` is the box just leaked, not yet shared.
         unsafe { (*raw).plugin.plugin_data = raw.cast() };
@@ -115,9 +124,9 @@ unsafe extern "C" fn stop_processing(plugin: *const clap_plugin) {
 
 unsafe extern "C" fn reset(plugin: *const clap_plugin) {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    unsafe { Instance::of(plugin) }
-        .core
-        .note(Kind::Reset, 0, 0.0);
+    let core = &unsafe { Instance::of(plugin) }.core;
+    core.note(Kind::Reset, 0, 0.0);
+    core.clear_audio();
 }
 
 unsafe extern "C" fn on_main_thread(_plugin: *const clap_plugin) {}
@@ -156,7 +165,8 @@ unsafe extern "C" fn process(
     process: *const clap_process,
 ) -> clap_process_status {
     // SAFETY: the host calls with the pointer `create_plugin` returned and a valid `clap_process`.
-    let (core, process) = unsafe { (&Instance::of(plugin).core, process.as_ref()) };
+    let (instance, process) = unsafe { (Instance::of(plugin), process.as_ref()) };
+    let core = &instance.core;
     let Some(process) = process else {
         return CLAP_PROCESS_ERROR;
     };
@@ -171,14 +181,63 @@ unsafe extern "C" fn process(
     );
     // SAFETY: the buffers are the host's, valid for this call, as many as its counts say.
     unsafe { note_ports(core, process) };
+    core.note(
+        Kind::OutputLists,
+        0,
+        f64::from(u8::from(!process.out_events.is_null())),
+    );
     // SAFETY: the event list is the host's, valid for this call.
     unsafe { apply_params(core, process.in_events) };
+    if core.script().call_host {
+        // SAFETY: the host passed at creation is live, and `request_callback` is `[thread-safe]`.
+        let ask = unsafe { instance.host.as_ref() }.and_then(|host| host.request_callback);
+        if let Some(ask) = ask {
+            // SAFETY: as above.
+            unsafe { ask(instance.host) };
+        }
+    }
+    if core.script().emit_output {
+        // SAFETY: the event list is the host's, valid for this call.
+        unsafe { emit(process.out_events) };
+    }
     if core.script().refuse_process {
         return CLAP_PROCESS_ERROR;
     }
     // SAFETY: as above; the host's buffers hold `frames_count` samples each.
     unsafe { render(core, process) };
     CLAP_PROCESS_CONTINUE
+}
+
+/// Pushes three values of the first parameter, at frames 0, 1 and 2.
+///
+/// # Safety
+///
+/// `events` is null or the host's list, valid for the call.
+unsafe fn emit(events: *const clap_output_events) {
+    // SAFETY: valid per the caller.
+    let Some(try_push) = (unsafe { events.as_ref() }).and_then(|list| list.try_push) else {
+        return;
+    };
+    for time in 0..3 {
+        let event = clap_event_param_value {
+            header: clap_event_header {
+                size: size_of::<clap_event_param_value>() as u32,
+                time,
+                space_id: CLAP_CORE_EVENT_SPACE_ID,
+                type_: CLAP_EVENT_PARAM_VALUE,
+                flags: 0,
+            },
+            param_id: PARAMS[0].id,
+            cookie: ptr::null_mut(),
+            note_id: -1,
+            port_index: -1,
+            channel: -1,
+            key: -1,
+            value: PARAMS[0].default,
+        };
+        // SAFETY: the event is valid for the call, which copies it.
+        unsafe { try_push(events, &event.header) };
+    }
 }
 
 /// The host's buffers of one direction.

@@ -38,6 +38,7 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # The format bindings and the crates under them come from the tutti-audio organisation's repositories, pinned by
 # revision in Cargo.toml, until they are on crates.io.
 allow-git = [
+    "https://github.com/tutti-audio/flush-denormals",
     "https://github.com/tutti-audio/tutti-buffers",
     "https://github.com/tutti-audio/tutti-midi-spec",
     "https://github.com/tutti-audio/tutti-plugin-formats",

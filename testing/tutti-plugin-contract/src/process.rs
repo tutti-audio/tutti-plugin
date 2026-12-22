@@ -1,9 +1,15 @@
-//! The cases of the audio path: `Processor::process`. Every block runs inside `assert_no_alloc`, on a thread
+//! The cases of the audio path: `Processor::{process, reset}`. Every block runs inside `assert_no_alloc`, on a thread
 //! that is not the plugin's, and the contract binary installs the allocator that aborts on an allocation or a free.
 //!
 //! The signals are whole numbers, exact in both widths: `main[c][i] = 1000c + i` and `aux[i] = 5000 + i`.
 
+use std::hint::black_box;
+use std::num::NonZeroU32;
+#[cfg(feature = "clap")]
+use std::sync::Arc;
+
 use assert_no_alloc::assert_no_alloc;
+use flush_denormals::with_no_denormals;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_plugin_host::{Controller, Output, Process, ProcessError, Processor};
 use tutti_plugin_types::{Capacity, ErrorKind, Layout, Setup};
@@ -21,8 +27,8 @@ const MAX_BLOCK: usize = 256;
 const FRAMES: usize = 64;
 
 /// The cases of the audio path.
-pub(crate) fn cases(_format: Format) -> Vec<(&'static str, Case)> {
-    vec![
+pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
+    let mut list: Vec<(&'static str, Case)> = vec![
         ("a_block_hears_the_main_and_aux_inputs", |ctx| {
             hears_both::<f32>(ctx);
         }),
@@ -37,12 +43,20 @@ pub(crate) fn cases(_format: Format) -> Vec<(&'static str, Case)> {
         ),
         ("a_mono_layout_processes_mono", a_mono_layout_processes_mono),
         (
+            "delay_mode_delays_by_its_latency",
+            delay_mode_delays_by_its_latency,
+        ),
+        (
             "each_block_tells_its_frames_time_and_ports",
             each_block_tells_its_frames_time_and_ports,
         ),
         (
             "processing_starts_with_the_first_block",
             processing_starts_with_the_first_block,
+        ),
+        (
+            "reset_clears_the_plugins_audio",
+            reset_clears_the_plugins_audio,
         ),
         (
             "deactivation_stops_processing",
@@ -64,7 +78,58 @@ pub(crate) fn cases(_format: Format) -> Vec<(&'static str, Case)> {
             "a_block_on_the_plugins_main_thread_is_refused",
             a_block_on_the_plugins_main_thread_is_refused,
         ),
-    ]
+        (
+            "a_reset_without_a_controller_is_gone",
+            a_reset_without_a_controller_is_gone,
+        ),
+        (
+            "a_reset_on_the_plugins_main_thread_is_refused",
+            a_reset_on_the_plugins_main_thread_is_refused,
+        ),
+        ("output_lists_are_never_null", output_lists_are_never_null),
+        (
+            "denormals_are_flushed_in_a_block_and_the_mode_put_back",
+            denormals_are_flushed,
+        ),
+        (
+            "what_a_plugin_writes_is_counted_lost",
+            what_a_plugin_writes_is_counted_lost,
+        ),
+        (
+            "what_does_not_fit_the_output_lists_is_counted",
+            what_does_not_fit_the_output_lists_is_counted,
+        ),
+    ];
+    list.extend(audio_thread_calls(format));
+    list.extend(refused_stop(format));
+    list
+}
+
+/// VST 3's reset is a call the plugin can refuse; CLAP's answers nothing.
+fn refused_stop(format: Format) -> Vec<(&'static str, Case)> {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![(
+            "a_reset_the_plugin_refuses_is_an_error",
+            a_reset_the_plugin_refuses_is_an_error,
+        )],
+    }
+}
+
+/// The cases of a plugin that calls the host from a block, which only CLAP's `request_callback` can: VST 3 has no
+/// component callback for the audio thread that runs the app's code.
+fn audio_thread_calls(format: Format) -> Vec<(&'static str, Case)> {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![(
+            "a_wake_that_panics_in_a_block_is_counted",
+            a_wake_that_panics_in_a_block_is_counted,
+        )],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![],
+    }
 }
 
 /// A block's frames, its input views and its output room.
@@ -277,6 +342,33 @@ fn a_mono_layout_processes_mono(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
+/// The activation reports the plugin's 137 frames, and the frame `i` of the output of `Delay` is the input's frame
+/// `i - latency` by that report, across blocks.
+fn delay_mode_delays_by_its_latency(ctx: &Ctx<'_>) {
+    const BLOCK: usize = 100;
+    let (controller, mut processor) =
+        activated::<f32>(ctx, spec::script::DELAY, layout(ctx, false));
+    let whole = main_signal::<f32>(2, 2 * BLOCK);
+    let mut got: [Vec<f32>; 2] = Default::default();
+    for n in 0..2 {
+        let input = Audio::new(2, BLOCK, |c, i| (1000 * c + n * BLOCK + i) as f32);
+        let mut outputs = [Audio::unwritten(2, BLOCK)];
+        block(&mut processor, BLOCK, None, &[input], &mut outputs).expect("a block");
+        for (c, got) in got.iter_mut().enumerate() {
+            got.extend_from_slice(outputs[0].plane(c));
+        }
+    }
+    let latency = controller.activation().latency().get();
+    assert_eq!(latency, Samples::new(spec::LATENCY as usize));
+    let latency = latency.get();
+    for (c, got) in got.iter().enumerate() {
+        let mut expected = vec![0.0; latency];
+        expected.extend_from_slice(&whole.plane(c)[..2 * BLOCK - latency]);
+        assert_eq!(got, &expected, "output channel {c}");
+    }
+    end(controller, processor);
+}
+
 /// Each block tells the plugin its frame count, the steady time when there is one, and every port's channels.
 fn each_block_tells_its_frames_time_and_ports(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, true));
@@ -316,6 +408,99 @@ fn processing_starts_with_the_first_block(ctx: &Ctx<'_>) {
         controller_records(&mut controller, Kind::StartProcessing).len(),
         1
     );
+    end(controller, processor);
+}
+
+/// After a reset the plugin holds none of the audio before it, and it was told to clear.
+fn reset_clears_the_plugins_audio(ctx: &Ctx<'_>) {
+    const BLOCK: usize = 100;
+    let (mut controller, mut processor) =
+        activated::<f32>(ctx, spec::script::DELAY, layout(ctx, false));
+    let run = |processor: &mut Processor<f32>| {
+        let mut outputs = [Audio::unwritten(2, BLOCK)];
+        block(
+            processor,
+            BLOCK,
+            None,
+            &[main_signal(2, BLOCK)],
+            &mut outputs,
+        )
+        .expect("a block");
+        outputs
+    };
+    run(&mut processor);
+    let before = controller_transcripts(&mut controller)[0].records.len();
+    on_audio_thread(|| assert_no_alloc(|| processor.reset())).expect("a reset");
+    let outputs = run(&mut processor);
+    // Without the reset, frames 37..100 of this block would be the first block's frames 0..63.
+    assert_eq!(outputs[0].data, vec![0.0; 2 * BLOCK]);
+    let after = controller_transcripts(&mut controller).swap_remove(0);
+    let seen: Vec<Kind> = after.records[before..]
+        .iter()
+        .map(|r| r.kind)
+        .filter(|kind| spec::reset_records(ctx.format).contains(kind))
+        .collect();
+    assert_eq!(seen, spec::reset_records(ctx.format));
+    end(controller, processor);
+}
+
+/// A reset of a processor whose controller was dropped says that it did nothing.
+fn a_reset_without_a_controller_is_gone(ctx: &Ctx<'_>) {
+    let (controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+    drop(controller);
+    let error = on_audio_thread(|| assert_no_alloc(|| processor.reset()))
+        .expect_err("the activation ended");
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    assert!(error.reason().starts_with("reset: "), "{error}");
+    assert_eq!(processor.counts().blocks_lost, Losses::ZERO);
+}
+
+/// A reset on the thread that loaded the plugin is refused and the plugin is not told.
+fn a_reset_on_the_plugins_main_thread_is_refused(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+    let mut outputs = [Audio::unwritten(2, FRAMES)];
+    block(
+        &mut processor,
+        FRAMES,
+        None,
+        &[main_signal(2, FRAMES)],
+        &mut outputs,
+    )
+    .expect("a block");
+    let before = controller_transcripts(&mut controller)[0].records.len();
+    let error = assert_no_alloc(|| processor.reset()).expect_err("not the audio thread");
+    assert_eq!(error.kind(), ErrorKind::MainThread, "{error}");
+    assert!(error.reason().starts_with("reset: "), "{error}");
+    let after = controller_transcripts(&mut controller).swap_remove(0);
+    let told = after.records[before..]
+        .iter()
+        .filter(|r| spec::reset_records(ctx.format).contains(&r.kind))
+        .count();
+    assert_eq!(told, 0, "the plugin was told");
+    end(controller, processor);
+}
+
+/// A plugin that will not stop processing was not reset, and the reset says so.
+#[cfg(feature = "vst3")]
+fn a_reset_the_plugin_refuses_is_an_error(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+    let mut outputs = [Audio::unwritten(2, FRAMES)];
+    block(
+        &mut processor,
+        FRAMES,
+        None,
+        &[main_signal(2, FRAMES)],
+        &mut outputs,
+    )
+    .expect("a block");
+    configure_controller(&mut controller, spec::script::REFUSE_PROCESS);
+    let error = on_audio_thread(|| assert_no_alloc(|| processor.reset()))
+        .expect_err("the plugin refuses to stop");
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert_eq!(error.reason(), "reset: processing did not stop");
+    assert!(std::error::Error::source(&error).is_some(), "{error:?}");
+    configure_controller(&mut controller, 0);
+    on_audio_thread(|| assert_no_alloc(|| processor.reset())).expect("a reset");
     end(controller, processor);
 }
 
@@ -445,4 +630,151 @@ fn a_block_on_the_plugins_main_thread_is_refused(ctx: &Ctx<'_>) {
     .expect_err("the main thread is not the audio thread");
     assert_eq!(error.kind(), ErrorKind::MainThread, "{error}");
     end(controller, processor);
+}
+
+/// The plugin is given an output list for events and one for parameter changes in every block.
+fn output_lists_are_never_null(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+    let mut outputs = [Audio::unwritten(2, FRAMES)];
+    block(
+        &mut processor,
+        FRAMES,
+        None,
+        &[main_signal(2, FRAMES)],
+        &mut outputs,
+    )
+    .expect("a block");
+    assert_eq!(
+        controller_records(&mut controller, Kind::OutputLists),
+        [(0, 1.0)]
+    );
+    end(controller, processor);
+}
+
+/// Half of the smallest normal number is subnormal: the plugin gives zero inside a block whatever the caller's mode
+/// is, and the caller's mode is as it was after.
+fn denormals_are_flushed(ctx: &Ctx<'_>) {
+    denormals::<f32>(ctx, f32::MIN_POSITIVE);
+    denormals::<f64>(ctx, f64::MIN_POSITIVE);
+}
+
+fn denormals<F: Float + PartialEq + std::fmt::Debug>(ctx: &Ctx<'_>, tiny: F) {
+    let (controller, mut processor) = activated::<F>(ctx, spec::script::HALVE, layout(ctx, false));
+    let input = Audio {
+        channels: ChannelCount::STEREO,
+        data: vec![tiny; 2 * FRAMES],
+    };
+    let halved = || black_box(tiny) * black_box(F::from_f32(0.5));
+    let zero = F::from_f32(0.0);
+    on_audio_thread(|| {
+        for caller_flushes in [false, true] {
+            let mut run = || {
+                let mut outputs = [Audio::unwritten(2, FRAMES)];
+                block_here(
+                    &mut processor,
+                    FRAMES,
+                    None,
+                    std::slice::from_ref(&input),
+                    &mut outputs,
+                )
+                .expect("a block");
+                assert_eq!(outputs[0].data, vec![zero; 2 * FRAMES], "{caller_flushes}");
+                // The caller's own mode, after the block: flushing only when the caller set it.
+                assert_eq!(halved() == zero, caller_flushes, "the caller's mode");
+            };
+            if caller_flushes {
+                with_no_denormals(run);
+            } else {
+                run();
+            }
+        }
+    });
+    end(controller, processor);
+}
+
+/// What the plugin writes in a block reaches nothing yet, and the output counts every item of it.
+fn what_a_plugin_writes_is_counted_lost(ctx: &Ctx<'_>) {
+    let (controller, mut processor) =
+        activated::<f32>(ctx, spec::script::EMIT_OUTPUT, layout(ctx, false));
+    let mut out = Output::new(&Capacity::default());
+    let inputs = [main_signal(2, FRAMES)];
+    for block in 1..=2 {
+        let mut outputs = [Audio::unwritten(2, FRAMES)];
+        on_audio_thread(|| run_block(&mut processor, &mut out, &inputs, &mut outputs))
+            .expect("a block");
+        assert_eq!(out.lost(), Losses::lost(3 * block));
+    }
+    assert_eq!(processor.counts().events_lost, Losses::ZERO);
+    end(controller, processor);
+}
+
+/// What the activation's lists have no room for is the processor's count; what they took is the output's.
+fn what_does_not_fit_the_output_lists_is_counted(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    configure(&mut plugin, spec::script::EMIT_OUTPUT);
+    let mut narrow = setup(layout(ctx, false));
+    narrow.capacity.points = NonZeroU32::MIN;
+    narrow.capacity.out_events = NonZeroU32::MIN;
+    narrow.capacity.out_points = NonZeroU32::MIN;
+    let capacity = narrow.capacity;
+    let (controller, mut processor) = plugin
+        .activate::<f32>(narrow)
+        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+    let mut out = Output::new(&capacity);
+    let inputs = [main_signal(2, FRAMES)];
+    let mut outputs = [Audio::unwritten(2, FRAMES)];
+    on_audio_thread(|| run_block(&mut processor, &mut out, &inputs, &mut outputs))
+        .expect("a block");
+    let (taken, refused) = spec::narrow_output(ctx.format);
+    assert_eq!(out.lost(), Losses::lost(taken));
+    assert_eq!(processor.counts().events_lost, Losses::refused(refused));
+    end(controller, processor);
+}
+
+/// A wake that panics when a block raises it is caught and counted; the block and the next one run.
+#[cfg(feature = "clap")]
+fn a_wake_that_panics_in_a_block_is_counted(ctx: &Ctx<'_>) {
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| panic!("a wake that panics"));
+    let id = spec::plugin_id(ctx.format);
+    let mut plugin = crate::cases::try_load(ctx, ctx.rig.file(ctx.format), &id, Some(wake))
+        .unwrap_or_else(|e| panic!("the witness does not load: {e}"));
+    configure(&mut plugin, spec::script::CALL_HOST);
+    let (controller, mut processor) = plugin
+        .activate::<f32>(setup(layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+    assert_eq!(processor.counts().panics, 0);
+    let inputs = [main_signal::<f32>(2, FRAMES)];
+    // The second block asks too, and the binding raises the wake once until the main thread has served it.
+    for _ in 0..2 {
+        let mut outputs = [Audio::unwritten(2, FRAMES)];
+        // Outside `assert_no_alloc`: a panic allocates, and it is the app's.
+        on_audio_thread(|| {
+            let ins = [Planes::new(&inputs[0].data, inputs[0].channels).expect("planes")];
+            let mut outs =
+                [PlanesMut::new(&mut outputs[0].data, outputs[0].channels).expect("planes")];
+            let call = Process::<f32>::new(Samples::new(FRAMES))
+                .audio_in(&ins)
+                .audio_out(&mut outs);
+            processor.process(call, &mut Output::new(&Capacity::default()))
+        })
+        .expect("a block");
+        assert_tagged(&outputs[0], FRAMES, false);
+        assert_eq!(processor.counts().panics, 1);
+    }
+    end(controller, processor);
+}
+
+/// One block of [`FRAMES`] stereo frames into `out`, inside `assert_no_alloc`.
+fn run_block(
+    processor: &mut Processor<f32>,
+    out: &mut Output,
+    inputs: &[Audio<f32>; 1],
+    outputs: &mut [Audio<f32>; 1],
+) -> Result<(), ProcessError> {
+    let ins = [Planes::new(&inputs[0].data, inputs[0].channels).expect("planes")];
+    let mut outs = [PlanesMut::new(&mut outputs[0].data, outputs[0].channels).expect("planes")];
+    let call = Process::<f32>::new(Samples::new(FRAMES))
+        .audio_in(&ins)
+        .audio_out(&mut outs);
+    assert_no_alloc(|| processor.process(call, out))
 }

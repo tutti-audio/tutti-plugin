@@ -32,8 +32,9 @@ tutti-rt-main-thread.workspace = true
 tutti-buffers.workspace = true
 tutti-param.workspace = true
 tutti-units.workspace = true
-# The audio thread: a fixed-size list of port buffers and the counts.
+# The audio thread: a fixed-size list of port buffers, the denormal mode and the counts.
 arrayvec = { version = "0.7", optional = true }
+flush-denormals.workspace = true
 tutti-rt-metrics.workspace = true
 # An item a plugin declares and the layer cannot read is skipped and reported as an event, until the counts exist.
 tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }

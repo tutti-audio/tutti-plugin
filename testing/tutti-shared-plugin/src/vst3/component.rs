@@ -10,7 +10,7 @@ use tutti_vst3_sys::Steinberg::Vst::SpeakerArr::{kMono, kStereo};
 use tutti_vst3_sys::Steinberg::Vst::SymbolicSampleSizes_::{kSample32, kSample64};
 use tutti_vst3_sys::Steinberg::Vst::{
     AudioBusBuffers, BusInfo, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait,
-    IConnectionPoint, IConnectionPointTrait, IMessage, IParamValueQueueTrait,
+    IConnectionPoint, IConnectionPointTrait, IMessage, IParamValueQueueTrait, IParameterChanges,
     IParameterChangesTrait, ProcessData, ProcessSetup, RoutingInfo, SpeakerArrangement,
     kInfiniteTail,
 };
@@ -24,6 +24,7 @@ use super::bus;
 use super::state::{read_all, write_all};
 use crate::core::Core;
 use crate::core::script::Tail;
+use crate::core::spec::PARAMS;
 use crate::transcript::Kind;
 
 /// The effect object.
@@ -246,6 +247,12 @@ impl IAudioProcessorTrait for Component {
             Kind::StartProcessing
         };
         self.core.note(kind, 0, 0.0);
+        if state == 0 {
+            if self.core.script().refuse_process {
+                return kResultFalse;
+            }
+            self.core.clear_audio();
+        }
         kResultOk
     }
 
@@ -262,8 +269,15 @@ impl IAudioProcessorTrait for Component {
         self.core.note(Kind::Block, frames, steady);
         // SAFETY: the bus lists are the host's, as many as the counts say, valid for this call.
         unsafe { self.note_buses(data) };
+        let lists = !data.outputEvents.is_null() && !data.outputParameterChanges.is_null();
+        self.core
+            .note(Kind::OutputLists, 0, f64::from(u8::from(lists)));
         // SAFETY: the change list is the host's, valid for this call, or null.
         unsafe { self.apply_changes(data.inputParameterChanges) };
+        if self.core.script().emit_output {
+            // SAFETY: the change list is the host's, valid for this call, or null.
+            unsafe { emit(data.outputParameterChanges) };
+        }
         if self.core.script().refuse_process {
             return kResultFalse;
         }
@@ -279,6 +293,28 @@ impl IAudioProcessorTrait for Component {
         } else {
             script.tail_frames()
         }
+    }
+}
+
+/// Writes three points of the first parameter, at offsets 0, 1 and 2.
+///
+/// # Safety
+///
+/// `changes` is null or a live `IParameterChanges`.
+unsafe fn emit(changes: *mut IParameterChanges) {
+    // SAFETY: null or live per the caller.
+    let Some(changes) = (unsafe { ComRef::from_raw(changes) }) else {
+        return;
+    };
+    let mut index = 0;
+    // SAFETY: `changes` is live, the id and the index are valid for the call.
+    let queue = unsafe { ComRef::from_raw(changes.addParameterData(&PARAMS[0].id, &mut index)) };
+    let Some(queue) = queue else {
+        return;
+    };
+    for offset in 0..3 {
+        // SAFETY: `queue` is live and the index slot is writable.
+        unsafe { queue.addPoint(offset, 0.5, &mut index) };
     }
 }
 
@@ -383,10 +419,7 @@ impl Component {
     /// # Safety
     ///
     /// `changes` is null or a live `IParameterChanges`.
-    unsafe fn apply_changes(
-        &self,
-        changes: *mut tutti_vst3_sys::Steinberg::Vst::IParameterChanges,
-    ) {
+    unsafe fn apply_changes(&self, changes: *mut IParameterChanges) {
         // SAFETY: null or live per the caller.
         let Some(changes) = (unsafe { ComRef::from_raw(changes) }) else {
             return;

@@ -93,5 +93,5 @@ unsafe extern "C" fn create(
     if host.is_null() || !unsafe { is_id(id, c"tutti.shared") } {
         return ptr::null();
     }
-    Instance::create(&DESCRIPTOR.0)
+    Instance::create(&DESCRIPTOR.0, host)
 }

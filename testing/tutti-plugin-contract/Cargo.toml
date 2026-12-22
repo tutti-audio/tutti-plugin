@@ -20,6 +20,7 @@ vst3 = ["cases", "tutti-plugin-host/vst3"]
 # What the cases need, whichever format runs them.
 cases = [
     "dep:assert_no_alloc",
+    "dep:flush-denormals",
     "dep:tracing",
     "dep:tutti-buffers",
     "dep:tutti-plugin-db",
@@ -42,6 +43,8 @@ tutti-rt-main-thread = { workspace = true, optional = true }
 tutti-shared-plugin = { path = "../tutti-shared-plugin", optional = true }
 tempfile = { version = "3", optional = true }
 assert_no_alloc = { workspace = true, optional = true }
+# A case that wraps a block in the caller's own denormal mode.
+flush-denormals = { workspace = true, optional = true }
 tutti-units = { workspace = true, optional = true }
 
 [dev-dependencies]

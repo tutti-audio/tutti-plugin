@@ -4,6 +4,7 @@
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
 use tutti_plugin_types::{ErrorKind, Setup};
+use tutti_units::Losses;
 use tutti_vst3::{
     AudioBuffer, AudioBufferMut, AudioInput, ChangeCapacity, EventCapacity, OutChanges, OutEvents,
     Process as Block, Processor, Transport,
@@ -44,7 +45,7 @@ impl Audio {
     pub(crate) fn process<F: Float>(
         &mut self,
         block: Process<'_, '_, '_, F>,
-    ) -> Result<(), ProcessError> {
+    ) -> Result<usize, ProcessError> {
         let frames = block.frames;
         if frames.get() > self.max_block {
             return Err(invalid(
@@ -95,7 +96,29 @@ impl Audio {
                     .out_changes(&mut self.changes)
                     .transport(&transport),
             )
-            .map_err(|e| failed(e, "process: the block was not processed"))
+            .map_err(|e| failed(e, "process: the block was not processed"))?;
+        let points: usize = self.changes.iter().map(|(_, points)| points.len()).sum();
+        Ok(self.events.len() + points)
+    }
+
+    /// The events and points the binding's lists refused, and the panics it caught on the audio side.
+    pub(crate) fn counts(&self) -> (Losses, u64) {
+        let counts = self.processor.counts();
+        (counts.events_lost + counts.changes_lost, counts.panics)
+    }
+
+    /// VST 3 has no reset call: processing is stopped, and the next block starts it.
+    pub(crate) fn reset(&mut self) -> Result<(), ProcessError> {
+        let mut audio = self
+            .processor
+            .enter()
+            .map_err(|e| failed(e, "reset: the audio-thread role was not taken"))?;
+        if audio.is_processing() {
+            audio
+                .stop_processing()
+                .map_err(|e| failed(e, "reset: processing did not stop"))?;
+        }
+        Ok(())
     }
 }
 

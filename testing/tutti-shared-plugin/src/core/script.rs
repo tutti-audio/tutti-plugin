@@ -1,8 +1,8 @@
 //! The script word: the configuration a state carries.
 //!
-//! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent), bits
+//! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent, 5 Halve), bits
 //! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap), bit 6 refuses `activate`, bits `7..=11` change
-//! what the plugin declares of itself and bits `12..=18` what it takes and answers (see [`Script`]); every other bit is reserved and a word that sets one is
+//! what the plugin declares of itself and bits `12..=20` what it takes and answers (see [`Script`]); every other bit is reserved and a word that sets one is
 //! refused, so a test that scripts the plugin with a word this version does not know fails instead of running
 //! unconfigured.
 
@@ -12,7 +12,7 @@ pub(crate) enum Mode {
     /// `out[c][i] = main[c][i] + aux[0][i] + (c + 1)`; the aux is added when its port has channels, and a host gives
     /// an inactive one silence.
     Tag,
-    /// Like `Tag`, delayed by [`Mode::LATENCY`] frames, which the plugin reports.
+    /// `out[c][i] = main[c][i - LATENCY]`, zero before the start, the latency the plugin reports.
     Delay,
     /// `out = gain at sample i`.
     Level,
@@ -20,6 +20,9 @@ pub(crate) enum Mode {
     Notes,
     /// Writes nothing.
     Silent,
+    /// `out[c][i] = main[c][i] * 0.5`, the half behind a black box: a tiny input gives a subnormal result unless the
+    /// calling thread flushes denormals to zero.
+    Halve,
 }
 
 impl Mode {
@@ -76,8 +79,13 @@ pub(crate) struct Script {
     pub(crate) fixed_layout: bool,
     /// Bit 17 (VST 3 only): the aux input declares no channels and `getBusArrangement` answers no speakers for it.
     pub(crate) empty_aux: bool,
-    /// Bit 18: `process` fails: CLAP answers `CLAP_PROCESS_ERROR`, VST 3 `kResultFalse`.
+    /// Bit 18: `process` fails: CLAP answers `CLAP_PROCESS_ERROR`, VST 3 `kResultFalse`. VST 3 also answers
+    /// `kResultFalse` to `setProcessing(false)`, and keeps its audio.
     pub(crate) refuse_process: bool,
+    /// Bit 19, CLAP only: each block asks the host for a main-thread call (`request_callback`).
+    pub(crate) call_host: bool,
+    /// Bit 20: each block writes three points of the first parameter, at offsets 0, 1 and 2.
+    pub(crate) emit_output: bool,
 }
 
 impl Default for Script {
@@ -98,6 +106,8 @@ impl Default for Script {
             fixed_layout: false,
             empty_aux: false,
             refuse_process: false,
+            call_host: false,
+            emit_output: false,
         }
     }
 }
@@ -111,6 +121,7 @@ impl Script {
             2 => Mode::Level,
             3 => Mode::Notes,
             4 => Mode::Silent,
+            5 => Mode::Halve,
             _ => return None,
         };
         let tail = match (word >> 4) & 0x3 {
@@ -120,7 +131,7 @@ impl Script {
             _ => return None,
         };
         let bit = |n: u32| word & (1 << n) != 0;
-        (word >> 19 == 0).then_some(Script {
+        (word >> 21 == 0).then_some(Script {
             mode,
             tail,
             refuse_activate: bit(6),
@@ -136,6 +147,8 @@ impl Script {
             fixed_layout: bit(16),
             empty_aux: bit(17),
             refuse_process: bit(18),
+            call_host: bit(19),
+            emit_output: bit(20),
         })
     }
 
@@ -157,6 +170,8 @@ impl Script {
             self.fixed_layout,
             self.empty_aux,
             self.refuse_process,
+            self.call_host,
+            self.emit_output,
         ];
         let flags = flags
             .iter()

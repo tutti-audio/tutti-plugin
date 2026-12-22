@@ -1,6 +1,6 @@
 use std::marker::PhantomData;
-
 use tutti_buffers::Float;
+
 use tutti_plugin_types::{
     Activation, Direction, Error, InstanceId, Layout, Ports, ProcessMode, Setup,
 };

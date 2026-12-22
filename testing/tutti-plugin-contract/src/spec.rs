@@ -127,6 +127,12 @@ pub mod script {
     pub const EMPTY_AUX: u32 = 1 << 17;
     /// The plugin fails each block.
     pub const REFUSE_PROCESS: u32 = 1 << 18;
+    /// CLAP: each block asks the host for a main-thread call.
+    pub const CALL_HOST: u32 = 1 << 19;
+    /// Each block writes three points of one parameter.
+    pub const EMIT_OUTPUT: u32 = 1 << 20;
+    /// The render mode `Halve`, which gives half the main input.
+    pub const HALVE: u32 = 5;
 }
 
 /// The latency the render mode `Delay` reports, in frames.
@@ -416,5 +422,28 @@ pub fn block_ports(format: Format) -> Vec<(u32, f64)> {
         Format::Clap => vec![(0, 2.0), (1, 1.0), (65536, 2.0)],
         #[cfg(feature = "vst3")]
         Format::Vst3 => vec![(0, 2.0), (1, 1.0), (65536, 2.0)],
+    }
+}
+
+/// What a `reset` does to a processing plugin, before and after the next block: CLAP's `reset`; VST 3 has no reset
+/// call, so processing stops and the next block starts it.
+pub fn reset_records(format: Format) -> Vec<Kind> {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![Kind::Reset],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![Kind::StopProcessing, Kind::StartProcessing],
+    }
+}
+
+/// What a block that writes three points of one parameter loses when the activation takes one output event and one
+/// output point: `(taken into the lists, refused by them)`. CLAP has one list for events and points, so it holds two;
+/// VST 3 holds one point of a parameter.
+pub fn narrow_output(format: Format) -> (u64, u64) {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => (2, 1),
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => (1, 2),
     }
 }

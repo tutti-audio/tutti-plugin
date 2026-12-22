@@ -1,6 +1,7 @@
 use std::fmt;
 use std::marker::PhantomData;
 
+use flush_denormals::with_no_denormals;
 use tutti_buffers::Float;
 use tutti_plugin_types::InstanceId;
 use tutti_rt_metrics::{Counter, CounterWriter};
@@ -25,8 +26,10 @@ pub(crate) enum Binding<F: Float> {
 /// [`Plugin::activate`](crate::Plugin::activate) makes it with its [`Controller`](crate::Controller). The width is the
 /// type: a plugin that cannot take `F` is not activated for it.
 ///
-/// [`process`](Self::process) is the audio thread's: it never allocates, frees, locks or waits, and it is refused on
-/// the thread that loaded the plugin.
+/// [`process`](Self::process) and [`reset`](Self::reset) are the audio thread's: they never allocate, free, lock or
+/// wait, and they run the plugin with denormals flushed to zero ([`flush_denormals::with_no_denormals`]), whatever
+/// the caller's thread is set to, and put the caller's mode back. They are refused on the thread that loaded the
+/// plugin.
 ///
 /// The controller takes it back by value at [`deactivate`](crate::Controller::deactivate) and
 /// [`close`](crate::Controller::close): a block cannot be running when the plugin is deactivated, because the only thing
@@ -40,6 +43,8 @@ pub struct Processor<F: Float> {
     instance: InstanceId,
     blocks_lost: CounterWriter<Losses>,
     blocks_lost_read: Counter<Losses>,
+    /// The panics counted before this activation: CLAP counts them over the plugin's life.
+    panics_before: u64,
     width: PhantomData<fn() -> F>,
 }
 
@@ -49,6 +54,11 @@ pub struct Processor<F: Float> {
 pub struct ProcessorCounts {
     /// Blocks [`Processor::process`] returned an error for.
     pub blocks_lost: Losses,
+    /// Events and parameter points the plugin wrote that did not fit the activation's lists
+    /// ([`Capacity`](tutti_plugin_types::Capacity)) or that the format does not allow.
+    pub events_lost: Losses,
+    /// Panics caught on the audio side and stopped: of the host's wake, when the plugin raised it from a block.
+    pub panics: u64,
 }
 
 impl<F: Float> Processor<F> {
@@ -58,7 +68,9 @@ impl<F: Float> Processor<F> {
     )]
     pub(crate) fn new(binding: Binding<F>, instance: InstanceId) -> Processor<F> {
         let (blocks_lost, blocks_lost_read) = tutti_rt_metrics::counter::<Losses>();
+        let panics_before = binding_counts(&binding).1;
         Processor {
+            panics_before,
             binding: Box::new(binding),
             instance,
             blocks_lost,
@@ -105,27 +117,78 @@ impl<F: Float> Processor<F> {
         block: Process<'_, '_, '_, F>,
         out: &mut Output,
     ) -> Result<(), ProcessError> {
-        let _ = out;
-        let result: Result<(), ProcessError> = match &mut *self.binding {
+        let binding = &mut *self.binding;
+        let result: Result<usize, ProcessError> = with_no_denormals(move || match binding {
             #[cfg(feature = "clap")]
             Binding::Clap(audio) => audio.process(block),
             #[cfg(feature = "vst3")]
             Binding::Vst3(audio, _) => audio.process(block),
             #[cfg(not(any(feature = "clap", feature = "vst3")))]
             Binding::None(never, _) => match *never {},
-        };
-        if result.is_err() {
-            self.blocks_lost.add(Losses::refused(1));
+        });
+        match result {
+            Ok(written) => {
+                out.drop_written(written);
+                Ok(())
+            }
+            Err(error) => {
+                self.blocks_lost.add(Losses::refused(1));
+                Err(error)
+            }
         }
-        result
+    }
+
+    /// Clears the plugin's audio state (its tails and delay lines): CLAP's `reset`; VST 3 stops processing, which the
+    /// next block starts again.
+    ///
+    /// # Errors
+    ///
+    /// Nothing was cleared. A refused reset is not a lost block and is not counted.
+    ///
+    /// - [`ErrorKind::Gone`](crate::ErrorKind::Gone): the activation has ended (the controller was dropped).
+    /// - [`ErrorKind::MainThread`](crate::ErrorKind::MainThread): this is the plugin's own main thread.
+    /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): a VST 3 plugin would not stop processing.
+    #[cfg_attr(
+        not(any(feature = "clap", feature = "vst3")),
+        allow(
+            unreachable_code,
+            unused_variables,
+            reason = "no format is on, so no processor exists"
+        )
+    )]
+    pub fn reset(&mut self) -> Result<(), ProcessError> {
+        let binding = &mut *self.binding;
+        with_no_denormals(move || match binding {
+            #[cfg(feature = "clap")]
+            Binding::Clap(audio) => audio.reset(),
+            #[cfg(feature = "vst3")]
+            Binding::Vst3(audio, _) => audio.reset(),
+            #[cfg(not(any(feature = "clap", feature = "vst3")))]
+            Binding::None(never, _) => match *never {},
+        })
     }
 
     /// The counts of this processor, readable on the thread that holds it.
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
+        let (events_lost, panics) = binding_counts(&self.binding);
         ProcessorCounts {
             blocks_lost: self.blocks_lost_read.get(),
+            events_lost,
+            panics: panics.saturating_sub(self.panics_before),
         }
+    }
+}
+
+/// What the binding counted: the events it lost and the panics it caught, on the audio side.
+fn binding_counts<F: Float>(binding: &Binding<F>) -> (Losses, u64) {
+    match binding {
+        #[cfg(feature = "clap")]
+        Binding::Clap(audio) => audio.counts(),
+        #[cfg(feature = "vst3")]
+        Binding::Vst3(audio, _) => audio.counts(),
+        #[cfg(not(any(feature = "clap", feature = "vst3")))]
+        Binding::None(never, _) => match *never {},
     }
 }
 

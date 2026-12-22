@@ -5,7 +5,8 @@ pub(crate) mod script;
 pub(crate) mod spec;
 mod transcript_rec;
 
-use std::ops::Add;
+use std::hint::black_box;
+use std::ops::{Add, Mul};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -13,20 +14,45 @@ use self::script::{Mode, Script};
 use self::transcript_rec::Recorder;
 use crate::transcript::{self, Farewell, Kind, Saved};
 
+/// The channels of the main port, at most.
+const CHANNELS: usize = 2;
+
 /// A sample as the block's width has it.
-pub(crate) trait Sample: Copy + Default + Add<Output = Self> {
+pub(crate) trait Sample:
+    Copy + Default + Add<Output = Self> + Mul<Output = Self> + Into<f64>
+{
     fn from_u8(value: u8) -> Self;
+    /// A sample from the delay line, which holds `f64`: exact for a value that came from this width.
+    fn from_f64(value: f64) -> Self;
+    /// One half, read from behind a black box so a product with it is computed when the block runs.
+    fn half() -> Self;
 }
 
 impl Sample for f32 {
     fn from_u8(value: u8) -> Self {
         f32::from(value)
     }
+
+    fn from_f64(value: f64) -> Self {
+        value as f32
+    }
+
+    fn half() -> Self {
+        black_box(0.5)
+    }
 }
 
 impl Sample for f64 {
     fn from_u8(value: u8) -> Self {
         f64::from(value)
+    }
+
+    fn from_f64(value: f64) -> Self {
+        value
+    }
+
+    fn half() -> Self {
+        black_box(0.5)
     }
 }
 
@@ -52,6 +78,8 @@ struct Inner {
     /// Normalized values in id order.
     values: [f64; spec::COUNT],
     recorder: Recorder,
+    /// The delay line of each main channel, and where it is written next.
+    delay: [([f64; Mode::LATENCY as usize], usize); CHANNELS],
 }
 
 impl Core {
@@ -63,6 +91,7 @@ impl Core {
                 main_channels: [2; 2],
                 values: spec::PARAMS.map(|p| p.default_normalized()),
                 recorder: Recorder::new(),
+                delay: [([0.0; Mode::LATENCY as usize], 0); CHANNELS],
             }),
         }
     }
@@ -171,6 +200,11 @@ impl Core {
         true
     }
 
+    /// Forgets the audio the plugin holds.
+    pub(crate) fn clear_audio(&self) {
+        self.lock().delay = [([0.0; Mode::LATENCY as usize], 0); CHANNELS];
+    }
+
     /// Renders one channel of the main output. `main` is the input channel of the same index, `aux` the aux input's
     /// first channel when it has one; all are `out.len()` long.
     pub(crate) fn render<S: Sample>(
@@ -180,7 +214,8 @@ impl Core {
         aux: Option<&[S]>,
         out: &mut [S],
     ) {
-        match self.lock().script.mode {
+        let mut inner = self.lock();
+        match inner.script.mode {
             Mode::Tag => {
                 let tag = S::from_u8(u8::try_from(channel + 1).unwrap_or(u8::MAX));
                 for (i, (out, main)) in out.iter_mut().zip(main).enumerate() {
@@ -188,8 +223,23 @@ impl Core {
                     *out = *main + aux + tag;
                 }
             }
-            // `Delay`, `Level` and `Notes` follow audio, parameters and notes that no case sends yet.
-            Mode::Delay | Mode::Level | Mode::Notes | Mode::Silent => {}
+            Mode::Delay => {
+                if let Some((line, at)) = inner.delay.get_mut(channel) {
+                    for (out, main) in out.iter_mut().zip(main) {
+                        *out = S::from_f64(line[*at]);
+                        line[*at] = (*main).into();
+                        *at = (*at + 1) % line.len();
+                    }
+                }
+            }
+            Mode::Halve => {
+                let half = S::half();
+                for (out, main) in out.iter_mut().zip(main) {
+                    *out = *main * half;
+                }
+            }
+            // `Level` and `Notes` follow parameters and notes, which no case sends yet.
+            Mode::Level | Mode::Notes | Mode::Silent => {}
         }
     }
 
@@ -332,8 +382,8 @@ mod tests {
     fn a_refused_state_changes_nothing() {
         let core = Core::new();
         core.restore(&blob(0x01, [0.25; 6])).unwrap();
-        // Mode 5, tail 3 and reserved bit 19 are each unknown to the word.
-        for word in [0x05, 0x30, 0x80000, u32::MAX] {
+        // Mode 6, tail 3 and reserved bit 21 are each unknown to the word.
+        for word in [0x06, 0x30, 0x200000, u32::MAX] {
             assert!(
                 core.restore(&blob(word, [0.75; 6])).is_err(),
                 "word {word:#x}"
@@ -359,7 +409,7 @@ mod tests {
         assert!(Script::from_word(0x40).unwrap().refuse_activate);
         for word in [
             0x00, 0x11, 0x24, 0x44, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x40000,
-            0x7ffc0,
+            0x1fffc0, 0x05,
         ] {
             assert_eq!(Script::from_word(word).unwrap().word(), word);
         }
@@ -389,7 +439,7 @@ mod tests {
         assert!(both.no_f64 && both.refuse_deactivate);
         let no_f64 = Script::from_word(0x1000).unwrap();
         assert!(no_f64.no_f64 && !no_f64.refuse_deactivate);
-        assert!(Script::from_word(0x80000).is_none());
+        assert!(Script::from_word(0x200000).is_none());
     }
 
     #[test]

@@ -5,7 +5,8 @@ use std::fmt;
 
 use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_plugin_types::{Capacity, Error, ErrorKind};
-use tutti_units::{Frame, Samples};
+use tutti_rt_metrics::{Counter, CounterWriter};
+use tutti_units::{Frame, Losses, Samples};
 
 /// The most audio ports a plugin declares in one direction for the layer to activate it: the list of buffers one block
 /// is handed to the binding in lives on the stack, at this capacity.
@@ -54,8 +55,8 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
     }
 
     /// The steady sample counter at the block's start: it only goes forward, and it does not stop or loop with the
-    /// transport. CLAP's `steady_time`, VST 3's `continousTimeSamples`. A time that goes backward is refused by a CLAP
-    /// plugin (`reset` starts a new count).
+    /// transport. CLAP's `steady_time`, VST 3 `continousTimeSamples`. A CLAP plugin refuses a time that goes backward
+    /// until [`Processor::reset`](crate::Processor::reset).
     #[must_use]
     pub fn steady_time(mut self, time: Frame) -> Self {
         self.steady_time = Some(time);
@@ -89,20 +90,51 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
     }
 }
 
-/// Where what a plugin writes in a block goes. Build one before the audio starts.
-#[derive(Debug)]
-pub struct Output {}
+/// Where what a plugin writes in a block goes. Build one before the audio starts and hand the same one to every
+/// block: its counts are cumulative.
+///
+/// The layer delivers none of what a plugin writes yet (events and parameter changes): it is counted as lost.
+pub struct Output {
+    lost: CounterWriter<Losses>,
+    lost_read: Counter<Losses>,
+}
 
 impl Output {
     /// An output for blocks of an activation with `capacity`. The lists are sized from it.
     #[must_use]
     pub fn new(capacity: &Capacity) -> Output {
         let _ = capacity;
-        Output {}
+        let (lost, lost_read) = tutti_rt_metrics::counter::<Losses>();
+        Output { lost, lost_read }
+    }
+
+    /// The events and parameter points plugins wrote into blocks with this output that nothing took: cumulative,
+    /// never reset on read. What did not fit the activation's lists is counted by the processor instead
+    /// ([`events_lost`](crate::ProcessorCounts::events_lost)).
+    #[must_use]
+    pub fn lost(&self) -> Losses {
+        self.lost_read.get()
+    }
+
+    /// Counts `written` items of one block that nothing takes.
+    pub(crate) fn drop_written(&mut self, written: usize) {
+        if written > 0 {
+            self.lost
+                .add(Losses::lost(u64::try_from(written).unwrap_or(u64::MAX)));
+        }
     }
 }
 
-/// Why a block did not run. It is what [`Processor::process`](crate::Processor::process) returns, and unlike
+impl fmt::Debug for Output {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Output")
+            .field("lost", &self.lost())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a block did not run, or a reset did nothing. It is what [`Processor::process`](crate::Processor::process) and
+/// [`Processor::reset`](crate::Processor::reset) return, and unlike
 /// [`Error`] it is built without allocating: the reason is fixed text and the binding's own error, the
 /// [`source`](std::error::Error::source), is held by value. Off the audio thread, `?` turns it into an [`Error`]
 /// (which allocates).
@@ -153,7 +185,7 @@ impl ProcessError {
         self.kind
     }
 
-    /// The reason, as `Display` prints it: `"process: <what>"`.
+    /// The reason, as `Display` prints it: `"process: <what>"` or `"reset: <what>"`.
     pub fn reason(&self) -> &'static str {
         self.reason
     }

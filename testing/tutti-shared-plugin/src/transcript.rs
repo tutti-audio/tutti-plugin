@@ -69,9 +69,12 @@ pub enum Kind {
     /// The silent channels of one input port of a block, as the host flagged them: the `id` is the port's index, the
     /// `value` the mask (CLAP `constant_mask`, VST 3 `silenceFlags`).
     BusSilence,
+    /// Whether the block's output lists for events and parameter changes were both given: the `value` is 1 when they
+    /// were and 0 when one was null. CLAP has one list, `out_events`.
+    OutputLists,
 }
 
-const KINDS: [Kind; 18] = [
+const KINDS: [Kind; 19] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -90,6 +93,7 @@ const KINDS: [Kind; 18] = [
     Kind::Block,
     Kind::BusChannels,
     Kind::BusSilence,
+    Kind::OutputLists,
 ];
 
 impl Kind {

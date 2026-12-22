@@ -53,7 +53,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
 }
 
 /// The host's load of `id` of `file`, with `wake` as the host's wake when given.
-fn try_load(
+pub(crate) fn try_load(
     ctx: &Ctx<'_>,
     file: &PluginFile,
     id: &PluginId,
