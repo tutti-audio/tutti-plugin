@@ -2,8 +2,8 @@
 //! plugin and replies. It ends when the client drops its end of the exchange, and gives the processor back.
 //!
 //! After the setup, what this thread does itself allocates nothing, locks nothing and waits only for the next request.
-//! What it does between a request and its reply is in a `RealtimeScope` and in `assert_no_alloc`, which stops a process
-//! that installs its allocator at an allocation there (the contract's server does); this server installs none.
+//! What it does between a request and its reply is in a `RealtimeScope`, by which the allocator of the contract's server
+//! knows an allocation there.
 
 use std::error::Error as _;
 use std::sync::Arc;
@@ -13,7 +13,6 @@ use std::thread::{self, JoinHandle, Thread};
 use std::time::Duration;
 
 use arrayvec::ArrayVec;
-use assert_no_alloc::assert_no_alloc;
 use tutti_ipc_channel::OwnedHandle;
 use tutti_ipc_exchange::{Layout as Slots, Responder};
 use tutti_plugin_client::tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
@@ -200,11 +199,9 @@ fn run<F: Width>(
         };
         signal.in_block.store(true, Ordering::SeqCst);
         let realtime = RealtimeScope::enter();
-        assert_no_alloc(|| {
-            let len = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
-            // A client that is gone is found by the next receive.
-            let _ = responder.reply(received.seq, &audio.reply[..len]);
-        });
+        let len = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
+        // A client that is gone is found by the next receive.
+        let _ = responder.reply(received.seq, &audio.reply[..len]);
         drop(realtime);
         signal.in_block.store(false, Ordering::SeqCst);
         // The main thread takes what the block raised.

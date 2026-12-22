@@ -51,10 +51,10 @@ tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3
 
 # Timed events in a block, MIDI 1.0 messages and musical values, at the same revisions.
 tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "7ab3ebfde6d5e4fbb34e57bc6c02404be0b22c8e", version = "0.1.0" }
-tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "da93f0de3410bbe9bde8270deeabb91e1bf5aea3", version = "0.1.0" }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "20da4af92ddd20cd1d5c2d31f17ae01a05f9adef", version = "0.1.0" }
 tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.1.0" }
 # Universal MIDI Packets and their per-note state, at the revision of `tutti-midi1`.
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "da93f0de3410bbe9bde8270deeabb91e1bf5aea3", version = "0.1.0" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "20da4af92ddd20cd1d5c2d31f17ae01a05f9adef", version = "0.1.0" }
 # Messages between a host process and the plugin server it spawns, at a pinned revision until it is on crates.io.
 tutti-ipc-channel = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "00f184fcb660a38608bb80eb981278a540f53121", version = "0.1.0" }
 tutti-ipc-exchange = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "00f184fcb660a38608bb80eb981278a540f53121", version = "0.1.0" }
@@ -77,17 +77,17 @@ tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c9081
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
 # Debug events off the audio thread, for diagnostics no app acts on.
 tracing = { version = "0.1", default-features = false }
-# The allocation check an audio thread's work runs under.
+# The allocation check the contract runs `process` under.
 assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The format bindings and their test plugins, pinned by revision of their repository until they are on crates.io.
-tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "2df8ec2ced55280606de3daa8ff072496d8ccb30", version = "0.1.0" }
-tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "2df8ec2ced55280606de3daa8ff072496d8ccb30", version = "0.1.0" }
-tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "2df8ec2ced55280606de3daa8ff072496d8ccb30", version = "0.1.0" }
-tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "2df8ec2ced55280606de3daa8ff072496d8ccb30" }
-tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "2df8ec2ced55280606de3daa8ff072496d8ccb30" }
+tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ddf460bdf65b7297ba4f9a19a6488fe33bae1ed0", version = "0.1.0" }
+tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ddf460bdf65b7297ba4f9a19a6488fe33bae1ed0", version = "0.1.0" }
+tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ddf460bdf65b7297ba4f9a19a6488fe33bae1ed0", version = "0.1.0" }
+tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ddf460bdf65b7297ba4f9a19a6488fe33bae1ed0" }
+tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ddf460bdf65b7297ba4f9a19a6488fe33bae1ed0" }
 # The ARA test plugin in its CLAP and VST 3 shells, which the host's ARA tests open.
-tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "2df8ec2ced55280606de3daa8ff072496d8ccb30" }
+tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ddf460bdf65b7297ba4f9a19a6488fe33bae1ed0" }
 # The main-thread marker `describe` takes: the bindings' own, at the revision they pin.
 dpi = "0.1"
 raw-window-handle = { version = "0.6", features = ["std"] }
