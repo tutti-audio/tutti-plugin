@@ -36,6 +36,7 @@ mod params;
 mod ports;
 mod process;
 mod rig;
+mod run_loop;
 pub mod spec;
 mod state;
 mod transport;

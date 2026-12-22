@@ -38,6 +38,9 @@ does not compile). `serde` forwards to the value crates.
 - `Plugin` and `Controller` `save` and `restore`: the plugin's `State`, its own bytes (and a VST 3 controller's) with
   the values it had not taken. Restoring while active replaces what was set before. A deactivation gives back the
   values not taken (`Deactivated::unapplied`).
+- `Plugin::run_loop` and `Controller::run_loop`: the plugin's timers and, on unix, file descriptors. The layer starts
+  no thread and waits on nothing: the app waits until `deadline` or a descriptor of `fds`, then calls `poll(now)` or
+  `fd_ready`. On Linux most plugins' windows draw from it.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on

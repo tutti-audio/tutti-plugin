@@ -6,6 +6,7 @@ mod notices;
 mod params;
 mod plugin;
 mod ports;
+mod run_loop;
 mod state;
 
 pub use entry::clap_entry;

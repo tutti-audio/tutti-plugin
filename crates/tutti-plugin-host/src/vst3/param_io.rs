@@ -25,6 +25,7 @@ use crate::error_map;
 use crate::input::{BlockInput, ParamSlot, Point};
 use crate::notices::Levels;
 use crate::reader::Reader;
+use crate::run_loop::RunLoopBinding;
 use crate::vst3::edits;
 use crate::vst3::events_in::ParamQueues;
 use crate::vst3::midi_mapping::Mapping;
@@ -365,6 +366,10 @@ impl ControllerBinding for Main {
     }
 
     fn editor(&mut self) -> &mut dyn EditorBinding {
+        &mut self.plugin
+    }
+
+    fn run_loop(&mut self) -> &mut dyn RunLoopBinding {
         &mut self.plugin
     }
 

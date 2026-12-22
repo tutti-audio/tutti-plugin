@@ -28,8 +28,10 @@ pub(crate) fn load(
             e,
         )
     })?;
-    // `IComponentHandler2` is where a plugin says its state changed (`setDirty`).
-    binding = binding.with_extensions(HostExtensions::COMPONENT_HANDLER_2);
+    // `IComponentHandler2` is where a plugin says its state changed (`setDirty`); `IRunLoop`, which the SDK has on
+    // Linux alone, is where it registers its timers and descriptors.
+    binding =
+        binding.with_extensions(HostExtensions::COMPONENT_HANDLER_2 | HostExtensions::RUN_LOOP);
     binding = binding.with_gui(Requests { resize });
     if let Some(wake) = host.wake() {
         binding = binding.with_notify(move |_| wake());

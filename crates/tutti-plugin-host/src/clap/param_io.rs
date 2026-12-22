@@ -21,6 +21,7 @@ use crate::error_map;
 use crate::input::{BlockInput, ParamSlot, PushErrorKind};
 use crate::notices::Levels;
 use crate::reader::Reader;
+use crate::run_loop::RunLoopBinding;
 use crate::wanted::{self, Listed, Wanted};
 use crate::{Closed, ControllerCounts, Deactivated, Failed};
 
@@ -294,6 +295,10 @@ impl ControllerBinding for Main {
     }
 
     fn editor(&mut self) -> &mut dyn EditorBinding {
+        &mut self.plugin
+    }
+
+    fn run_loop(&mut self) -> &mut dyn RunLoopBinding {
         &mut self.plugin
     }
 

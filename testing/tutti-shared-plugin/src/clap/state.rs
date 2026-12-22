@@ -7,7 +7,7 @@ use clap_sys::plugin::clap_plugin;
 use clap_sys::stream::{clap_istream, clap_ostream};
 
 use super::plugin::Instance;
-use super::{gui, notices};
+use super::{gui, notices, run_loop};
 use crate::core::cue;
 
 /// The largest state a load reads; a stream that goes on past it is refused.
@@ -76,6 +76,8 @@ unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istrea
         unsafe { notices::tell(Instance::of(plugin).host, told) };
         // SAFETY: as above.
         unsafe { gui::ask(core, Instance::of(plugin).host, told) };
+        // SAFETY: as above.
+        unsafe { run_loop::ask(core, Instance::of(plugin).host, told) };
     }
     true
 }

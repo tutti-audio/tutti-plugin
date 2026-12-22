@@ -67,6 +67,21 @@
 //! | [`NO_EDITOR`] | the plugin has no `clap.gui` | `createView` answers null |
 //! | [`EDITOR_OTHER_SYSTEM`] | only another window api | only another platform type |
 //!
+//! The next register with the host's run loop: CLAP through `clap.timer-support` and `clap.posix-fd-support`, VST 3
+//! through `IRunLoop` of the host context (and, for [`FRAME_RUN_LOOP`], of the view's frame). The descriptors are
+//! numbers of the plugin's own that name nothing, and each callback is recorded. A host that offers none of it is not
+//! asked.
+//!
+//! | cue | CLAP | VST 3 |
+//! |---|---|---|
+//! | [`TIMER`] | a timer of [`run_loop::PERIODS`]' first period, slot 0 | likewise |
+//! | [`SECOND_TIMER`] | a timer of the second period, slot 1 | likewise |
+//! | [`TIMER_KILLER`] | slots 0 and 1, both of the first period; slot 0's callback unregisters slot 1 | likewise |
+//! | [`TIMERS_OFF`] | unregisters slots 0 and 1 | likewise |
+//! | [`FDS`] | the first descriptor to be read, the second to be written and for its errors | handler 0 the first, handler 1 the second and the first |
+//! | [`FDS_OFF`] | unregisters both | unregisters handlers 0 and 1 |
+//! | [`FRAME_RUN_LOOP`] | | through the view's frame: a timer, slot 2, and the third descriptor |
+//!
 //! The rest are edits, as the plugin's own window would make them ([`edits`]): VST 3 from the main thread, through the
 //! component handler, the controller's value set first; CLAP as events in the output of the block that brought the cue
 //! ([`EDIT_GROUP`], [`EDIT_GROUP_VALUES`] and [`OPEN_EDITOR`] have no CLAP call).
@@ -153,6 +168,13 @@ pub(crate) const EDITOR_REFUSE_SHOW: u8 = 59;
 pub(crate) const EDITOR_REFUSE_SCALE: u8 = 60;
 pub(crate) const NO_EDITOR: u8 = 61;
 pub(crate) const EDITOR_OTHER_SYSTEM: u8 = 62;
+pub(crate) const TIMER: u8 = 63;
+pub(crate) const SECOND_TIMER: u8 = 64;
+pub(crate) const TIMER_KILLER: u8 = 65;
+pub(crate) const TIMERS_OFF: u8 = 66;
+pub(crate) const FDS: u8 = 67;
+pub(crate) const FDS_OFF: u8 = 68;
+pub(crate) const FRAME_RUN_LOOP: u8 = 69;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

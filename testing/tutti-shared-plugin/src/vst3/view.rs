@@ -33,6 +33,13 @@ impl Class for View {
     type Interfaces = (IPlugView, IPlugViewContentScaleSupport);
 }
 
+impl Window {
+    /// The frame the host gave the view, or null.
+    pub(super) fn frame(&self) -> *mut IPlugFrame {
+        self.frame.load(Ordering::Acquire)
+    }
+}
+
 /// A new view of the controller whose core is `core`, the caller's reference.
 pub(super) fn create(core: &Arc<Core>, window: &Arc<Window>) -> *mut IPlugView {
     core.note(Kind::EditorCreate, 0, 0.0);

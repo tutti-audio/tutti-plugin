@@ -31,6 +31,7 @@ pub(crate) fn levels(notices: Notices) -> Levels {
         editor_resize: notices
             .view_resize
             .and_then(|rect| editor_size(rect.width(), rect.height())),
+        run_loop: notices.changed.intersects(Changed::TIMERS | Changed::FDS),
         ..Levels::default()
     }
 }

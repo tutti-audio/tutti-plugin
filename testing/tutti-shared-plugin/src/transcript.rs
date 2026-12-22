@@ -160,6 +160,12 @@ pub enum Kind {
     /// What the host answered a request of the plugin's: the `id` is 0 for a resize, 1 for a show and 2 for a hide, the
     /// `value` 1 for yes.
     EditorAnswer,
+    /// A timer's callback (CLAP `on_timer`, VST 3 `onTimer`): the `id` is the timer's slot, or `u32::MAX` for a CLAP
+    /// id the plugin has no timer of.
+    TimerCalled,
+    /// A descriptor's callback (CLAP `on_fd`, VST 3 `onFDIsSet`): the `id` is the descriptor, the `value` CLAP's flags
+    /// as received, or the VST 3 handler's slot.
+    FdCalled,
 }
 
 /// What a [`Kind::TransportValue`] is of. The host's system time is not recorded: it is a clock's.
@@ -205,7 +211,7 @@ pub fn note_address(port: u16, channel: u16, key: u16) -> u32 {
     u32::from(port) << 24 | u32::from(channel) << 8 | u32::from(key)
 }
 
-const KINDS: [Kind; 53] = [
+const KINDS: [Kind; 55] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -259,6 +265,8 @@ const KINDS: [Kind; 53] = [
     Kind::EditorRemoved,
     Kind::EditorDestroy,
     Kind::EditorAnswer,
+    Kind::TimerCalled,
+    Kind::FdCalled,
 ];
 
 impl Kind {

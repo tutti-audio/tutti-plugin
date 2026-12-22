@@ -33,7 +33,10 @@ pub(crate) fn load(
             HostExtensions::PARAMS
                 | HostExtensions::LATENCY
                 | HostExtensions::TAIL
-                | HostExtensions::STATE,
+                | HostExtensions::STATE
+                // The run loop's; the descriptors are unix only, and the binding offers nothing of them elsewhere.
+                | HostExtensions::TIMER_SUPPORT
+                | HostExtensions::POSIX_FD_SUPPORT,
         )
         .with_audio_ports(AudioPortsRescan::all())
         .with_note_ports(NoteDialects::CLAP | NoteDialects::MIDI);

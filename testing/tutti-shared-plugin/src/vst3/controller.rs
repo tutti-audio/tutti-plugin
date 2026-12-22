@@ -20,6 +20,7 @@ use tutti_vst3_sys::Steinberg::{
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
+use super::run_loop::RunLoop;
 use super::state::{read_all, write_all};
 use super::view::{self, Window};
 use super::{fill_wide, notices};
@@ -33,6 +34,8 @@ pub(super) struct Controller {
     core: Arc<Core>,
     /// The view the controller made last, shared with the view so that it can ask through its frame.
     window: Arc<Window>,
+    /// What the plugin registered with the host's run loop.
+    run_loop: RunLoop,
     /// The host's component handler, which the host keeps alive until it sets another or null.
     handler: AtomicPtr<IComponentHandler>,
     /// Whether the MIDI mapping has changed to `spec::remapped`.
@@ -44,6 +47,7 @@ impl Controller {
         Controller {
             core: Arc::new(Core::new()),
             window: Arc::default(),
+            run_loop: RunLoop::default(),
             handler: AtomicPtr::new(std::ptr::null_mut()),
             remapped: AtomicBool::new(false),
         }
@@ -67,6 +71,7 @@ impl Controller {
             notices::edit(handler, told);
         }
         view::ask(&self.core, &self.window, told);
+        self.run_loop.ask(&self.core, &self.window, told);
     }
 
     /// A state was restored: tells what its `Script` value names.
@@ -120,12 +125,14 @@ fn step_count(p: &Param) -> i32 {
 }
 
 impl IPluginBaseTrait for Controller {
-    unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
+    unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
         self.core.note(Kind::Init, 0, 0.0);
+        self.run_loop.set_context(context);
         kResultOk
     }
 
     unsafe fn terminate(&self) -> tresult {
+        self.run_loop.forget();
         self.core.terminate();
         kResultOk
     }

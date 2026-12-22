@@ -65,7 +65,8 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, optional), on `tutti-rt-main-thread`,
    for the audio path on `tutti-buffers`, `tutti-rt-metrics`, `tutti-rt-seqlock` (the parameter values' carrier),
    `tutti-events` (an event's place in a block), `tutti-midi1` (the MIDI messages a push tells apart),
-   `dpi` and `raw-window-handle` (the editor's size and parent window), `flush-denormals` and `arrayvec`, and on `tracing`
+   `dpi` and `raw-window-handle` (the editor's size and parent window), `web-time` and `bitflags` (the run loop's
+   instants and descriptor events), `flush-denormals` and `arrayvec`, and on `tracing`
    (`vst3`) for diagnostics; never on scan or probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.
    `Processor::{process, flush, reset}` never allocate, free, lock, wait or log, and the contract runs them under
    `assert_no_alloc`.

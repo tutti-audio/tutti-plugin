@@ -3,6 +3,7 @@
 
 pub(crate) mod cue;
 pub(crate) mod editor;
+pub(crate) mod run_loop;
 pub(crate) mod script;
 pub(crate) mod spec;
 mod transcript_rec;
@@ -92,6 +93,8 @@ struct Inner {
     editor: (u32, u32),
     /// The handle of the window the editor holds.
     window: Option<u64>,
+    /// The ids a CLAP host gave the timers of each slot.
+    timers: [Option<u32>; 2],
 }
 
 /// The keys down through one block: those down at its start, one bit a key, and each change.
@@ -148,6 +151,7 @@ impl Core {
                 cued: false,
                 editor: editor::SIZE,
                 window: None,
+                timers: [None; 2],
             }),
         }
     }
@@ -171,6 +175,20 @@ impl Core {
 
     pub(crate) fn set_editor_size(&self, size: (u32, u32)) {
         self.lock().editor = size;
+    }
+
+    /// The host's id of the timer in `slot`.
+    pub(crate) fn timer(&self, slot: usize) -> Option<u32> {
+        self.lock().timers[slot]
+    }
+
+    pub(crate) fn set_timer(&self, slot: usize, id: Option<u32>) {
+        self.lock().timers[slot] = id;
+    }
+
+    /// The slot of the timer the host names `id`.
+    pub(crate) fn timer_slot(&self, id: u32) -> Option<usize> {
+        self.lock().timers.iter().position(|t| *t == Some(id))
     }
 
     /// The editor was given the window `handle`.

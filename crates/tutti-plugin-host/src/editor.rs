@@ -48,8 +48,9 @@ pub(crate) trait EditorBinding {
 /// What only one format has is reached through `as_clap` (floating windows: `gui().create(None,
 /// Embedding::Floating)`) and `as_vst3` (key, wheel and focus forwarding: `gui().key_down`).
 ///
-/// On Linux a plugin's window needs its timers and file descriptors served, which this layer does not do yet, so most
-/// real plugins draw nothing there.
+/// A plugin draws and reads its window from its timers and file descriptors, above all on Linux: while the editor is
+/// open the app serves them through [`run_loop`](Plugin::run_loop) from its main loop, or most plugins' windows stay
+/// blank. [`RunLoop`](crate::RunLoop) shows the loop.
 pub struct Editor<'a> {
     binding: &'a mut dyn EditorBinding,
 }

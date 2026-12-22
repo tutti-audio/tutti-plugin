@@ -170,6 +170,21 @@ pub mod script {
 
 /// The values of the witness's `Script` parameter that make it tell its host something, as the witness documents them.
 pub mod cue {
+    /// Registers a timer of the first period.
+    pub const TIMER: u8 = 63;
+    /// Registers a timer of the second period.
+    pub const SECOND_TIMER: u8 = 64;
+    /// Registers two timers of the first period; the first one's callback unregisters the second.
+    pub const TIMER_KILLER: u8 = 65;
+    /// Unregisters those timers.
+    pub const TIMERS_OFF: u8 = 66;
+    /// Registers two descriptors.
+    pub const FDS: u8 = 67;
+    /// Unregisters them.
+    pub const FDS_OFF: u8 = 68;
+    /// Registers a timer and a descriptor through the editor's frame (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const FRAME_RUN_LOOP: u8 = 69;
     /// A request for a flush (CLAP).
     #[cfg(feature = "clap")]
     pub const FLUSH: u8 = 46;
@@ -776,4 +791,16 @@ pub mod transport {
         /// `kTimeSigValid`.
         pub const SIGNATURE: u32 = 1 << 13;
     }
+}
+
+/// What the witness registers with a run loop.
+pub mod run_loop {
+    /// The periods of its timers, in milliseconds: the first, the second and the editor's.
+    pub const PERIODS_MS: [u64; 3] = [30, 70, 50];
+    /// Its descriptors: numbers that name nothing.
+    pub const FIRST_FD: i32 = 901;
+    /// The second.
+    pub const SECOND_FD: i32 = 902;
+    /// The one it registers through the editor's frame, which no other case does.
+    pub const FRAME_FD: i32 = 903;
 }

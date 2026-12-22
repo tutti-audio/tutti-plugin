@@ -7,6 +7,7 @@ use tutti_units::{Normalized, Tail};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::notices::Levels;
+use crate::run_loop::RunLoopBinding;
 use crate::wanted::{Listed, Wanted};
 use crate::{Closed, ControllerCounts, Deactivated, Failed, Processor};
 
@@ -89,6 +90,9 @@ pub(crate) trait ControllerBinding {
 
     /// What an [`Editor`](crate::Editor) calls.
     fn editor(&mut self) -> &mut dyn EditorBinding;
+
+    /// What a [`RunLoop`](crate::RunLoop) calls.
+    fn run_loop(&mut self) -> &mut dyn RunLoopBinding;
 
     /// The CLAP plugin, when this is one.
     #[cfg(feature = "clap")]

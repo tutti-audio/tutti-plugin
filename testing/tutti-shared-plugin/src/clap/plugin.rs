@@ -23,18 +23,20 @@ use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_plugin_latency};
 use clap_sys::ext::log::{CLAP_EXT_LOG, CLAP_LOG_WARNING, clap_host_log};
 use clap_sys::ext::note_ports::CLAP_EXT_NOTE_PORTS;
 use clap_sys::ext::params::CLAP_EXT_PARAMS;
+use clap_sys::ext::posix_fd_support::CLAP_EXT_POSIX_FD_SUPPORT;
 use clap_sys::ext::render::{
     CLAP_EXT_RENDER, CLAP_RENDER_OFFLINE, clap_plugin_render, clap_plugin_render_mode,
 };
 use clap_sys::ext::state::CLAP_EXT_STATE;
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
+use clap_sys::ext::timer_support::CLAP_EXT_TIMER_SUPPORT;
 use clap_sys::host::clap_host;
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
 use clap_sys::process::{
     CLAP_PROCESS_CONTINUE, CLAP_PROCESS_ERROR, clap_process, clap_process_status,
 };
 
-use super::{gui, is_id, notices, params, ports, state};
+use super::{gui, is_id, notices, params, ports, run_loop, state};
 use crate::core::cue::{self, Edit};
 use crate::core::script::Mode;
 use crate::core::spec::{GAIN, LAST_MESSAGE, PARAMS, TONE};
@@ -718,6 +720,12 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
         }
         if is_id(id, CLAP_EXT_GUI) && Instance::of(plugin).core.cue() != cue::NO_EDITOR {
             return gui::table();
+        }
+        if is_id(id, CLAP_EXT_TIMER_SUPPORT) {
+            return run_loop::timers();
+        }
+        if is_id(id, CLAP_EXT_POSIX_FD_SUPPORT) {
+            return run_loop::fds();
         }
         if is_id(id, CLAP_EXT_RENDER) {
             return (&raw const RENDER).cast();

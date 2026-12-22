@@ -17,6 +17,7 @@ mod component;
 mod controller;
 mod factory;
 mod notices;
+mod run_loop;
 mod state;
 mod view;
 

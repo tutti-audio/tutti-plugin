@@ -51,6 +51,7 @@ fn levels(notices: Notices) -> Levels {
             .resize
             .and_then(|size| editor_size(size.width.into(), size.height.into())),
         editor_closed: notices.gui.closed.is_some(),
+        run_loop: notices.changed.intersects(Changed::TIMERS | Changed::FDS),
         callback: notices.requests.contains(Requests::CALLBACK),
     }
 }

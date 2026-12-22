@@ -27,6 +27,8 @@ pub(crate) struct Levels {
     pub(crate) editor_resize: Option<EditorSize>,
     /// CLAP `gui.closed`.
     pub(crate) editor_closed: bool,
+    /// Timers or descriptors were registered or unregistered.
+    pub(crate) run_loop: bool,
     /// CLAP `request_callback`: a main-thread call is owed. It is no notice.
     pub(crate) callback: bool,
 }
@@ -45,6 +47,7 @@ impl Levels {
         self.editor |= other.editor;
         self.editor_resize = other.editor_resize.or(self.editor_resize);
         self.editor_closed |= other.editor_closed;
+        self.run_loop |= other.run_loop;
         self.callback |= other.callback;
     }
 
@@ -59,6 +62,7 @@ impl Levels {
             editor: self.editor,
             editor_resize: self.editor_resize,
             editor_closed: self.editor_closed,
+            run_loop: self.run_loop,
             callback: self.callback,
             ..Levels::default()
         }
@@ -91,6 +95,7 @@ impl Levels {
             self.editor.then_some(Notice::EditorRequested),
             self.editor_resize.map(Notice::EditorResize),
             self.editor_closed.then_some(Notice::EditorClosed),
+            self.run_loop.then_some(Notice::RunLoopChanged),
         ]
         .into_iter()
         .flatten()
@@ -134,7 +139,8 @@ impl Plugin {
 impl Controller {
     /// What the plugin told the host since the last take, and does what the layer owes for it.
     ///
-    /// Take after every call into the plugin on the main thread, after blocks and flushes, and when the host's wake
+    /// Take after every call into the plugin on the main thread (a [`RunLoop`](crate::RunLoop)'s among them), after
+    /// blocks and flushes, and when the host's wake
     /// runs ([`Host::with_wake`](crate::Host::with_wake)), and once after
     /// [`Plugin::activate`](crate::Plugin::activate). A CLAP plugin's notice raised on the main thread runs no wake,
     /// and a VST 3 plugin raises nothing when its tail changes, so taking only on a wake misses both. The take never
@@ -143,7 +149,7 @@ impl Controller {
     /// First the levels, each there once however often it was raised, in this order: [`Notice::Restart`],
     /// [`Notice::ParamsChanged`], [`Notice::PortsRenamed`], [`Notice::TailChanged`], [`Notice::StateDirty`],
     /// [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`], [`Notice::EditorResize`],
-    /// [`Notice::EditorClosed`]. Then what the plugin's
+    /// [`Notice::EditorClosed`], [`Notice::RunLoopChanged`]. Then what the plugin's
     /// user did in the plugin's own window: [`Notice::Edit`], [`Notice::EditGroupBegin`] and [`Notice::EditGroupEnd`].
     /// Nothing is in an empty list.
     ///
@@ -193,7 +199,8 @@ impl Controller {
     ///
     /// An activation reads the ports, parameters, latency and tail, so what was raised of them before it is not in the
     /// first take, and neither is what was raised of the latency and tail while it ran. A reload, a changed state,
-    /// a request to be processed, for a flush or for the editor, what is said of the editor, and every edit are. A notice not yet taken when the
+    /// a request to be processed, for a flush or for the editor, what is said of the editor, a changed run loop, and
+    /// every edit are. A notice not yet taken when the
     /// plugin is deactivated may not be delivered.
     ///
     /// The take reads every notice the binding holds, and drops the ones the layer does not return: VST 3's note

@@ -29,6 +29,8 @@
 //!   [`Controller::params`] lists.
 //! - [`Plugin::editor`] or [`Controller::editor`]: the plugin's own window, an [`Editor`] in a window of the app's,
 //!   sized in [`EditorSize`]. [`Load::with_editor_resize`] answers the sizes the plugin asks for.
+//! - [`Plugin::run_loop`] or [`Controller::run_loop`]: the plugin's timers and, on unix, file descriptors, a
+//!   [`RunLoop`] the app drives from its main loop. On Linux most plugins' windows draw from it.
 //! - [`Controller::take_notices`]: what the plugin told the host, as [`Notice`](tutti_plugin_types::Notice)s, such as a
 //!   restart, changed parameters, a changed state, and the edits its user makes in the plugin's own window.
 //!   [`Controller::counts`] counts what went wrong on the main side.
@@ -60,6 +62,7 @@
 //!             Notice::EditorRequested => { /* open the plugin's editor */ }
 //!             Notice::EditorResize(_size) => { /* resize the app's window, then `Editor::set_size` */ }
 //!             Notice::EditorClosed => { /* take the editor's window down */ }
+//!             Notice::RunLoopChanged => { /* register the run loop's timers and descriptors again */ }
 //!             // What the user did in the plugin's own window.
 //!             Notice::EditGroupBegin | Notice::EditGroupEnd => { /* one undo step around them */ }
 //!             Notice::Edit { id, kind } => match kind {
@@ -103,6 +106,7 @@ mod plugin;
 mod process;
 mod processor;
 mod reader;
+mod run_loop;
 mod state_ctl;
 #[cfg(feature = "vst3")]
 mod vst3;
@@ -119,9 +123,13 @@ pub use plugin::{Load, Plugin};
 pub use process::{Output, Process, ProcessError};
 pub use processor::{Processor, ProcessorCounts};
 pub use raw_window_handle;
+#[cfg(unix)]
+pub use run_loop::FdEvents;
+pub use run_loop::RunLoop;
 #[cfg(feature = "clap")]
 pub use tutti_clap;
 pub use tutti_plugin_types::{EditorSize, Error, ErrorKind, InstanceId, State};
 pub use tutti_rt_main_thread::MainThreadMarker;
 #[cfg(feature = "vst3")]
 pub use tutti_vst3;
+pub use web_time;
