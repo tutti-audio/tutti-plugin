@@ -39,6 +39,11 @@ tutti-plugin-child = { version = "0.1.0", path = "../tutti-plugin-child" }
 tutti-plugin-host = { version = "0.1.0", path = "../tutti-plugin-host" }
 tutti-ipc-channel.workspace = true
 tutti-rt-main-thread.workspace = true
+# The audio threads: the blocks from the client, their samples as bytes, and real-time priority.
+tutti-ipc-exchange.workspace = true
+bytemuck.workspace = true
+arrayvec.workspace = true
+thread-priority.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

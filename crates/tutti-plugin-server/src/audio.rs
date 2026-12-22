@@ -1,0 +1,390 @@
+//! The audio thread of one active plugin: it takes each request from the activation's exchange, runs it through the
+//! plugin and replies. It ends when the client drops its end of the exchange, and gives the processor back.
+//!
+//! After the setup, what this thread does itself allocates nothing, locks nothing and waits only for the next request.
+
+use std::fmt::{self, Write as _};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, SyncSender};
+use std::thread::{self, JoinHandle, Thread};
+use std::time::Duration;
+
+use arrayvec::ArrayVec;
+use tutti_ipc_channel::OwnedHandle;
+use tutti_ipc_exchange::{Layout as Slots, Responder};
+use tutti_plugin_client::tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
+use tutti_plugin_client::wire::block::{self, Failure, Get, Head, Header, Put, REASON, Shape};
+use tutti_plugin_client::{Error, ErrorKind, Output, Process, Setup};
+use tutti_plugin_host::{ProcessError, Processor};
+
+/// More audio ports than the host activates with.
+const PORTS: usize = 128;
+
+/// How long a wait for a request is before the thread waits again. Nothing runs out: the client's end of the exchange
+/// going away is what ends the thread.
+const IDLE: Duration = Duration::from_secs(3600);
+
+/// What the main thread and a plugin's audio thread tell each other. The audio thread's side allocates, locks and waits
+/// for nothing.
+pub(crate) struct Signal {
+    main: Thread,
+    raised: AtomicBool,
+    /// A request is being run.
+    in_block: AtomicBool,
+    stopped: AtomicBool,
+    /// The restores the main thread has run in this activation.
+    restores: AtomicU32,
+}
+
+impl Signal {
+    /// For the thread that calls this, which is the one to be woken.
+    pub(crate) fn new() -> Signal {
+        Signal {
+            main: thread::current(),
+            raised: AtomicBool::new(false),
+            in_block: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            restores: AtomicU32::new(0),
+        }
+    }
+
+    /// Has the main thread attend to the plugin.
+    pub(crate) fn raise(&self) {
+        self.raised.store(true, Ordering::Release);
+        self.main.unpark();
+    }
+
+    pub(crate) fn take(&self) -> bool {
+        self.raised.swap(false, Ordering::Acquire)
+    }
+
+    pub(crate) fn in_block(&self) -> bool {
+        self.in_block.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn restoring(&self) {
+        self.restores.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// An activation begins.
+    pub(crate) fn begin(&self) {
+        self.stopped.store(false, Ordering::Release);
+        self.restores.store(0, Ordering::Release);
+    }
+}
+
+/// The host's processor, of either width.
+pub(crate) enum Either {
+    Single(Processor<f32>),
+    Double(Processor<f64>),
+}
+
+/// A width of the two, to and from [`Either`].
+pub(crate) trait Width: Float {
+    fn either(processor: Processor<Self>) -> Either;
+}
+
+impl Width for f32 {
+    fn either(processor: Processor<f32>) -> Either {
+        Either::Single(processor)
+    }
+}
+
+impl Width for f64 {
+    fn either(processor: Processor<f64>) -> Either {
+        Either::Double(processor)
+    }
+}
+
+/// The server's end of an activation's exchange.
+pub(crate) fn open<F: Float>(handles: Vec<OwnedHandle>, setup: &Setup) -> Result<Responder, Error> {
+    let failed = || {
+        Error::new(
+            ErrorKind::Io,
+            "activate: the server did not get the blocks' memory",
+        )
+    };
+    let shape = Shape::of::<F>(setup);
+    let slots = Slots::new(shape.request_len(), shape.reply_len(), 2)
+        .map_err(|e| failed().with_source(e))?;
+    Responder::open_owned(handles, slots).map_err(|e| failed().with_source(e))
+}
+
+/// The running audio thread.
+pub(crate) struct Running {
+    pub(crate) thread: JoinHandle<Either>,
+    /// Why it does not have real-time priority.
+    pub(crate) realtime: Option<Error>,
+}
+
+/// Starts the thread, named `name`. The OS refusing it gives the processor back.
+pub(crate) fn start<F: Width>(
+    name: String,
+    responder: Responder,
+    processor: Processor<F>,
+    setup: &Setup,
+    signal: Arc<Signal>,
+) -> Result<Running, (Error, Option<Processor<F>>)> {
+    let audio = Audio::new(processor, setup);
+    let (give, taken) = mpsc::sync_channel::<Audio<F>>(1);
+    let (report, priority) = mpsc::sync_channel(1);
+    let spawned = thread::Builder::new().name(name).spawn(move || {
+        // Sent before the thread has anything to wait for.
+        let audio = taken.recv().expect("the processor is sent to the thread");
+        run(audio, responder, &signal, &report)
+    });
+    let thread = match spawned {
+        Ok(thread) => thread,
+        Err(e) => {
+            let error = Error::new(ErrorKind::Io, "activate: no audio thread").with_source(e);
+            return Err((error, Some(audio.processor)));
+        }
+    };
+    // The thread waits for it.
+    let _ = give.send(audio);
+    let realtime = priority.recv().unwrap_or(None);
+    Ok(Running { thread, realtime })
+}
+
+/// A processor and the room its blocks need.
+struct Audio<F: Float> {
+    processor: Processor<F>,
+    shape: Shape,
+    request: Box<[u8]>,
+    reply: Box<[u8]>,
+    inputs: Box<[F]>,
+    outputs: Box<[F]>,
+    out: Output,
+}
+
+impl<F: Float> Audio<F> {
+    fn new(processor: Processor<F>, setup: &Setup) -> Audio<F> {
+        let shape = Shape::of::<F>(setup);
+        let samples = |ports: &[usize]| {
+            vec![F::SILENCE; ports.iter().sum::<usize>() * shape.max_block].into_boxed_slice()
+        };
+        Audio {
+            processor,
+            request: vec![0; shape.request_len()].into_boxed_slice(),
+            reply: vec![0; shape.reply_len()].into_boxed_slice(),
+            inputs: samples(&shape.inputs),
+            outputs: samples(&shape.outputs),
+            out: Output::new(&setup.capacity),
+            shape,
+        }
+    }
+}
+
+fn run<F: Width>(
+    mut audio: Audio<F>,
+    mut responder: Responder,
+    signal: &Signal,
+    report: &SyncSender<Option<Error>>,
+) -> Either {
+    let refused = crate::os::realtime()
+        .err()
+        .map(|e| Error::new(ErrorKind::Refused, "activate: no real-time priority").with_source(e));
+    let _ = report.send(refused);
+    loop {
+        let received = match responder.recv_timeout(IDLE, &mut audio.request) {
+            Ok(received) => received,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        signal.in_block.store(true, Ordering::SeqCst);
+        let len = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
+        // A client that is gone is found by the next receive.
+        let _ = responder.reply(received.seq, &audio.reply[..len]);
+        signal.in_block.store(false, Ordering::SeqCst);
+        // The main thread takes what the block raised.
+        signal.raise();
+    }
+    signal.stopped.store(true, Ordering::Release);
+    signal.raise();
+    F::either(audio.processor)
+}
+
+/// Text of a failure's cause, cut to what a reply carries.
+struct Cause {
+    bytes: [u8; REASON],
+    len: usize,
+}
+
+impl fmt::Write for Cause {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let text = block::cut(text, REASON - self.len);
+        self.bytes[self.len..self.len + text.len()].copy_from_slice(text.as_bytes());
+        self.len += text.len();
+        Ok(())
+    }
+}
+
+impl Cause {
+    fn of(error: &ProcessError) -> Option<Cause> {
+        let source = std::error::Error::source(error)?;
+        let mut cause = Cause {
+            bytes: [0; REASON],
+            len: 0,
+        };
+        // Writing into it does not fail.
+        let _ = write!(cause, "{source}");
+        Some(cause)
+    }
+
+    fn get(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default()
+    }
+}
+
+/// Why a request failed.
+enum Failed {
+    /// It could not be read.
+    Request,
+    /// The plugin's reset, block or flush failed.
+    Plugin(ProcessError),
+    /// The reset was refused.
+    Reset(ProcessError),
+}
+
+impl<F: Float> Audio<F> {
+    /// Runs the request of `len` bytes and writes its reply, returning the reply's length.
+    fn answer(&mut self, len: usize, restores: u32) -> usize {
+        let done = self.run(len, restores);
+        let (frames, failed) = match done {
+            Ok(frames) => (frames, None),
+            Err(failed) => (0, Some(failed)),
+        };
+        let cause = match &failed {
+            Some(Failed::Plugin(error) | Failed::Reset(error)) => Cause::of(error),
+            _ => None,
+        };
+        let mut reason = Cause {
+            bytes: [0; REASON],
+            len: 0,
+        };
+        let failure = failed.as_ref().map(|failed| {
+            let (kind, text) = match failed {
+                Failed::Request => (ErrorKind::Malformed, "process: the request cannot be read"),
+                Failed::Plugin(error) => (error.kind(), error.reason()),
+                Failed::Reset(error) => {
+                    let _ = write!(reason, "reset: {}", error.reason());
+                    (error.kind(), "")
+                }
+            };
+            (kind, text)
+        });
+        let head = Head {
+            failure: failure.map(|(kind, text)| Failure {
+                kind,
+                reason: if text.is_empty() { reason.get() } else { text },
+                cause: cause.as_ref().map(Cause::get),
+            }),
+            settled: !self.processor.values_waiting(),
+            counts: self.processor.counts(),
+            lost: self.out.lost(),
+        };
+        let mut put = Put::new(&mut self.reply);
+        head.put(&mut put);
+        block::put_output(&mut put, &self.out);
+        let samples = self.shape.outputs.iter().sum::<usize>() * frames;
+        // The outputs' planes lie one after the other, each of the block's frames.
+        put.bytes(bytemuck::cast_slice(&self.outputs[..samples]));
+        // The slots are sized for the activation's largest reply.
+        put.written().unwrap_or(0)
+    }
+
+    /// Reads the request and runs it. Returns the frames of audio the reply carries.
+    fn run(&mut self, len: usize, restores: u32) -> Result<usize, Failed> {
+        let Audio {
+            processor,
+            shape,
+            request,
+            inputs,
+            outputs,
+            out,
+            ..
+        } = self;
+        out.clear();
+        let mut get = Get::new(&request[..len.min(request.len())]);
+        let header = Header::get(&mut get).ok_or(Failed::Request)?;
+        // Values taken before a restore that has run are what the state replaced.
+        let current = header.restores >= restores;
+        for _ in 0..get.count().ok_or(Failed::Request)? {
+            let value = block::get_value(&mut get).ok_or(Failed::Request)?;
+            if current {
+                // One the plugin does not take is counted by the processor.
+                let _ = processor.set_value(value);
+            }
+        }
+        let reset = match header.reset {
+            true => processor.reset().map_err(Failed::Reset),
+            false => Ok(()),
+        };
+        // The processor counts what it refuses.
+        for _ in 0..get.count().ok_or(Failed::Request)? {
+            let change = block::get_point(&mut get).ok_or(Failed::Request)?;
+            let _ = processor.push_param(change);
+        }
+        for _ in 0..get.count().ok_or(Failed::Request)? {
+            let modulation = block::get_modulation(&mut get).ok_or(Failed::Request)?;
+            let _ = processor.push_modulation(modulation);
+        }
+        for _ in 0..get.count().ok_or(Failed::Request)? {
+            let event = block::get_event(&mut get).ok_or(Failed::Request)?;
+            let _ = processor.push_event(event);
+        }
+        if header.flush {
+            let flushed = processor.flush(out).map_err(Failed::Plugin);
+            return reset.and(flushed).map(|()| 0);
+        }
+        let frames = usize::try_from(header.frames).map_err(|_| Failed::Request)?;
+        let audio = get.rest();
+        if frames > shape.max_block || audio.len() != shape.audio_len(&shape.inputs, frames) {
+            return Err(Failed::Request);
+        }
+        let taken = audio.len() / size_of::<F>();
+        bytemuck::cast_slice_mut::<F, u8>(&mut inputs[..taken]).copy_from_slice(audio);
+        let given = shape.outputs.iter().sum::<usize>() * frames;
+        outputs[..given].fill(F::SILENCE);
+
+        let mut ins = ArrayVec::<Planes<'_, F>, PORTS>::new();
+        let mut rest = &inputs[..taken];
+        for &channels in &shape.inputs {
+            let (port, after) = rest.split_at(channels * frames);
+            rest = after;
+            ins.try_push(Planes::new(port, count(channels)?).map_err(|_| Failed::Request)?)
+                .map_err(|_| Failed::Request)?;
+        }
+        let mut outs = ArrayVec::<PlanesMut<'_, F>, PORTS>::new();
+        let mut rest = &mut outputs[..given];
+        for &channels in &shape.outputs {
+            let (port, after) = rest.split_at_mut(channels * frames);
+            rest = after;
+            outs.try_push(PlanesMut::new(port, count(channels)?).map_err(|_| Failed::Request)?)
+                .map_err(|_| Failed::Request)?;
+        }
+        let mut block = Process::new(tutti_plugin_client::tutti_units::Samples::new(frames))
+            .audio_in(&ins)
+            .audio_out(&mut outs);
+        if let Some(time) = header.steady_time {
+            block = block.steady_time(time);
+        }
+        if let Some(transport) = header.transport {
+            block = block.transport(transport);
+        }
+        let processed = processor.process(block, out).map_err(Failed::Plugin);
+        reset.and(processed).map(|()| frames)
+    }
+}
+
+fn count(channels: usize) -> Result<ChannelCount, Failed> {
+    u32::try_from(channels)
+        .ok()
+        .and_then(|n| ChannelCount::try_from(n).ok())
+        .ok_or(Failed::Request)
+}

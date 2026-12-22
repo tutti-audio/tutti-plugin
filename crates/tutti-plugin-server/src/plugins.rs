@@ -1,30 +1,43 @@
 //! The plugins of this server and the answers to what the client asks of them, all on the main thread.
 
-use std::collections::HashMap;
-use std::sync::mpsc::Sender;
+mod active;
 
-use tutti_ipc_channel::Sender as Channel;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
 use tutti_plugin_client::wire::{self, Answer, Ask, Hello, Message, PROTOCOL, Request, VERSION};
 use tutti_plugin_client::{Error, ErrorKind, InstanceId};
 use tutti_plugin_host::{Host, Load, Plugin};
 use tutti_rt_main_thread::MainThreadMarker;
 
-use crate::Event;
+use crate::audio::Signal;
+use crate::plugins::active::{Active, End};
+
+/// One loaded plugin.
+struct Instance {
+    /// What its wake and its audio thread raise.
+    signal: Arc<Signal>,
+    state: State,
+}
+
+enum State {
+    Inactive(Plugin),
+    Active(Box<Active>),
+}
 
 pub(crate) struct Plugins {
     main: MainThreadMarker,
     channel: Channel,
-    queue: Sender<Event>,
     /// By the client's ids.
-    plugins: HashMap<InstanceId, Plugin>,
+    plugins: HashMap<InstanceId, Instance>,
 }
 
 impl Plugins {
-    pub(crate) fn new(main: MainThreadMarker, channel: Channel, queue: Sender<Event>) -> Plugins {
+    pub(crate) fn new(main: MainThreadMarker, channel: Channel) -> Plugins {
         Plugins {
             main,
             channel,
-            queue,
             plugins: HashMap::new(),
         }
     }
@@ -38,15 +51,46 @@ impl Plugins {
         wire::encode("hello", &hello).is_ok_and(|bytes| self.channel.send(&bytes).is_ok())
     }
 
-    /// Answers one request; false for one that cannot be read. A client that is gone is found by the reader.
-    pub(crate) fn request(&mut self, message: &[u8]) -> bool {
+    /// Takes one request; false for one that cannot be read. A client that is gone is found by the reader.
+    pub(crate) fn request(&mut self, message: &[u8], handles: Vec<OwnedHandle>) -> bool {
         let Ok(Request { call, plugin, ask }) = wire::decode(message) else {
             return false;
         };
         let name = ask.name();
-        let answer = self.answer(plugin, ask);
+        let answer = match ask {
+            // Answered once the audio thread has stopped.
+            Ask::Deactivate => match self.end(plugin, call, End::Deactivate) {
+                Ok(()) => return true,
+                Err(error) => Err(error),
+            },
+            Ask::Close if self.is_active(plugin) => match self.end(plugin, call, End::Close) {
+                Ok(()) => return true,
+                Err(error) => Err(error),
+            },
+            ask => self.answer(plugin, ask, handles),
+        };
         // As an app takes after each of its own calls: a notice raised on this thread runs no wake.
         self.notices(plugin);
+        self.send(name, call, plugin, answer);
+        true
+    }
+
+    /// Does what the plugins that raised their signals wait for; true when there was one.
+    pub(crate) fn attend(&mut self) -> bool {
+        let raised: Vec<InstanceId> = self
+            .plugins
+            .iter()
+            .filter(|(_, instance)| instance.signal.take())
+            .map(|(&id, _)| id)
+            .collect();
+        for &id in &raised {
+            self.notices(id);
+            self.advance(id);
+        }
+        !raised.is_empty()
+    }
+
+    fn send(&mut self, name: &str, call: u64, plugin: InstanceId, answer: Result<Answer, Error>) {
         let message = Message::Answer {
             call,
             plugin,
@@ -65,58 +109,210 @@ impl Plugins {
         if let Ok(bytes) = bytes {
             let _ = self.channel.send(&bytes);
         }
-        true
     }
 
-    /// Takes what `plugin` told its host and sends it.
-    pub(crate) fn notices(&mut self, plugin: InstanceId) {
-        let Some(loaded) = self.plugins.get_mut(&plugin) else {
-            return;
-        };
-        let notices = loaded.take_notices();
-        if notices.is_empty() {
-            return;
-        }
-        if let Ok(bytes) = wire::encode("notices", &Message::Notices { plugin, notices }) {
+    fn tell(&mut self, message: &Message) {
+        if let Ok(bytes) = wire::encode("notices", message) {
             let _ = self.channel.send(&bytes);
         }
     }
 
-    fn answer(&mut self, id: InstanceId, ask: Ask<'_>) -> Result<Answer, Error> {
-        let name = ask.name();
-        let closed = || Error::new(ErrorKind::Gone, format!("{name}: the plugin is closed"));
-        if let Ask::Load {
-            file,
-            id: plugin,
-            host_name,
-            host_version,
-        } = ask
-        {
-            let queue = self.queue.clone();
-            let host = Host::new(host_name, host_version).with_wake(move || {
-                // The main loop is gone only when the process is ending.
-                let _ = queue.send(Event::Wake(id));
-            });
-            let loaded = Load::new(file, &plugin, host).run(self.main)?;
-            self.plugins.insert(id, loaded);
-            return Ok(Answer::Loaded);
-        }
-        let mut plugin = self.plugins.remove(&id).ok_or_else(closed)?;
-        let answer = match ask {
-            // An inactive plugin has no audio thread to be busy on; one that says so is dropped.
-            Ask::Close => {
-                return plugin
-                    .close()
-                    .map(Answer::Closed)
-                    .map_err(|failed| failed.into_parts().1);
-            }
-            Ask::Ports => plugin.ports().map(Answer::Ports),
-            Ask::Params => plugin.params().map(Answer::Params),
-            Ask::Save => plugin.save().map(Answer::Saved),
-            Ask::Restore(state) => plugin.restore(&state).map(|()| Answer::Restored),
-            Ask::Load { .. } => Err(Error::new(ErrorKind::InvalidInput, "load: answered above")),
+    /// Takes what `plugin` told its host and sends it, with what its controller now reads.
+    fn notices(&mut self, plugin: InstanceId) {
+        let Some(instance) = self.plugins.get_mut(&plugin) else {
+            return;
         };
-        self.plugins.insert(id, plugin);
-        answer
+        let (notices, status) = match &mut instance.state {
+            State::Inactive(loaded) => (loaded.take_notices(), None),
+            State::Active(active) => active.take(),
+        };
+        if !notices.is_empty() {
+            self.tell(&Message::Notices { plugin, notices });
+        }
+        if let Some((activation, counts)) = status {
+            self.tell(&Message::Status {
+                plugin,
+                activation,
+                counts,
+            });
+        }
     }
+
+    fn is_active(&self, id: InstanceId) -> bool {
+        matches!(
+            self.plugins.get(&id),
+            Some(Instance {
+                state: State::Active(_),
+                ..
+            })
+        )
+    }
+
+    fn active(&mut self, name: &str, id: InstanceId) -> Result<&mut Active, Error> {
+        match self
+            .plugins
+            .get_mut(&id)
+            .map(|instance| &mut instance.state)
+        {
+            Some(State::Active(active)) => Ok(active),
+            _ => Err(closed(name)),
+        }
+    }
+
+    /// Records that the activation of `id` is to end, and ends it if its audio thread has stopped.
+    fn end(&mut self, id: InstanceId, call: u64, how: End) -> Result<(), Error> {
+        self.active(how.name(), id)?.ending = Some((call, how));
+        self.advance(id);
+        Ok(())
+    }
+
+    /// Takes the next step of an activation that is ending, if its audio thread lets it.
+    fn advance(&mut self, id: InstanceId) {
+        let Some(Instance {
+            signal,
+            state: State::Active(active),
+        }) = self.plugins.get_mut(&id)
+        else {
+            return;
+        };
+        active.join(signal);
+        if active.abandoned {
+            // The host's drop of a controller waits for a block in flight, which the main thread must not.
+            if !signal.in_block() {
+                drop(active.controller.take());
+            }
+            if active.controller.is_none() && active.processor.is_some() {
+                self.plugins.remove(&id);
+            }
+            return;
+        }
+        if active.ending.is_none() || active.processor.is_none() {
+            return;
+        }
+        let Some(Instance {
+            signal,
+            state: State::Active(active),
+        }) = self.plugins.remove(&id)
+        else {
+            return;
+        };
+        let Some(ended) = active.finish() else {
+            return;
+        };
+        if let Some((plugin, notices)) = ended.plugin {
+            if !notices.is_empty() {
+                self.tell(&Message::Notices {
+                    plugin: id,
+                    notices,
+                });
+            }
+            let state = State::Inactive(plugin);
+            self.plugins.insert(id, Instance { signal, state });
+        }
+        self.send(ended.how.name(), ended.call, id, ended.answer);
+    }
+
+    fn answer(
+        &mut self,
+        id: InstanceId,
+        ask: Ask<'_>,
+        handles: Vec<OwnedHandle>,
+    ) -> Result<Answer, Error> {
+        let name = ask.name();
+        match ask {
+            Ask::Load {
+                file,
+                id: plugin,
+                host_name,
+                host_version,
+            } => {
+                let signal = Arc::new(Signal::new());
+                let raise = Arc::clone(&signal);
+                let host = Host::new(host_name, host_version).with_wake(move || raise.raise());
+                let loaded = Load::new(file, &plugin, host).run(self.main)?;
+                let state = State::Inactive(loaded);
+                self.plugins.insert(id, Instance { signal, state });
+                Ok(Answer::Loaded)
+            }
+            Ask::Abandon => {
+                self.active(name, id)?.abandoned = true;
+                self.advance(id);
+                Ok(Answer::Abandoned)
+            }
+            Ask::Tell { id: param, value } => {
+                let refused = self
+                    .active(name, id)?
+                    .controller()?
+                    .tell_edit_controller(param, value)
+                    .is_err();
+                if refused {
+                    self.tell(&Message::Notices {
+                        plugin: id,
+                        notices: vec![tutti_plugin_client::Notice::SetRefused { id: param }],
+                    });
+                }
+                Ok(Answer::Told)
+            }
+            Ask::Activate { setup, wide } => {
+                let instance = self.plugins.remove(&id).ok_or_else(|| closed(name))?;
+                let State::Inactive(plugin) = instance.state else {
+                    self.plugins.insert(id, instance);
+                    return Err(Error::new(
+                        ErrorKind::InvalidInput,
+                        "activate: the plugin is active",
+                    ));
+                };
+                let signal = instance.signal;
+                let (state, answer) = if wide {
+                    active::activate::<f64>(id, plugin, setup, handles, &signal)
+                } else {
+                    active::activate::<f32>(id, plugin, setup, handles, &signal)
+                };
+                if let Some(state) = state {
+                    self.plugins.insert(id, Instance { signal, state });
+                }
+                answer
+            }
+            ask => {
+                let instance = self.plugins.get_mut(&id).ok_or_else(|| closed(name))?;
+                match (&mut instance.state, ask) {
+                    // An inactive plugin has no audio thread to be busy on; one that says so is dropped.
+                    (State::Inactive(_), Ask::Close) => {
+                        match self.plugins.remove(&id).map(|instance| instance.state) {
+                            Some(State::Inactive(plugin)) => plugin
+                                .close()
+                                .map(Answer::Closed)
+                                .map_err(|failed| failed.into_parts().1),
+                            _ => Err(closed(name)),
+                        }
+                    }
+                    (State::Inactive(plugin), Ask::Ports) => plugin.ports().map(Answer::Ports),
+                    (State::Inactive(plugin), Ask::Params) => plugin.params().map(Answer::Params),
+                    (State::Inactive(plugin), Ask::Save) => plugin.save().map(Answer::Saved),
+                    (State::Inactive(plugin), Ask::Restore(state)) => {
+                        plugin.restore(&state).map(|()| Answer::Restored)
+                    }
+                    (State::Active(active), Ask::Save) => {
+                        active.controller()?.save().map(Answer::Saved)
+                    }
+                    (State::Active(active), Ask::Restore(state)) => {
+                        // Before the plugin is called: a block sent before the restore gives it no value after it.
+                        instance.signal.restoring();
+                        active
+                            .controller()?
+                            .restore(&state)
+                            .map(|_| Answer::Restored)
+                    }
+                    _ => Err(Error::new(
+                        ErrorKind::InvalidInput,
+                        format!("{name}: not a call of the plugin's state"),
+                    )),
+                }
+            }
+        }
+    }
+}
+
+fn closed(name: &str) -> Error {
+    Error::new(ErrorKind::Gone, format!("{name}: the plugin is closed"))
 }

@@ -6,7 +6,8 @@
 //!
 //! - [`Server`]: one server process. [`Server::spawn`] starts it, [`Server::load`] loads a plugin in it, as often as
 //!   the app likes: the plugins of one server end together. [`Server::kill`] and [`Server::exit`].
-//! - [`Plugin`]: a loaded, inactive plugin. So far a plugin cannot be activated.
+//! - [`Plugin`]: a loaded, inactive plugin. [`Plugin::activate`] gives the in-process host's two halves of an active
+//!   one: a [`Controller`] for the main thread and a [`Processor`] for the audio thread.
 //! - [`Reply`]: what asks the server returns one at once, the receiving end of one answer.
 //! - [`Host`]: who is hosting, and the wake that runs when an answer or a notice has arrived.
 //!
@@ -16,8 +17,14 @@
 //!
 //! # What blocks
 //!
-//! [`Server::spawn`] and the waits of a [`Reply`], each up to a limit the caller gives ([`Reply::recv`] has none). No
-//! other call waits for the server, and no drop waits for a hung one.
+//! [`Server::spawn`] and the waits of a [`Reply`], each up to a limit the caller gives ([`Reply::recv`] has none), and
+//! [`Processor::recv_deadline`], up to the caller's deadline. No other call waits for the server, and no drop waits for
+//! a hung one.
+//!
+//! # The audio thread
+//!
+//! An activation's blocks go through shared memory of their own, made when the plugin is activated, to a thread of
+//! their own in the server. [`Processor`]'s methods allocate nothing, lock nothing and never touch the channel.
 //!
 //! # Threads
 //!
@@ -26,8 +33,9 @@
 //!
 //! # Handles
 //!
-//! A [`Server`], its [`Plugin`]s and their [`Reply`]s each keep the server running. When the last of them is dropped
-//! the server process is killed, with what it started.
+//! A [`Server`], its [`Plugin`]s, their [`Controller`]s and the [`Reply`]s each keep the server running. When the last
+//! of them is dropped the server process is killed, with what it started. A [`Processor`] does not keep it: once the
+//! server ends it answers [`ErrorKind::Gone`].
 //!
 //! ```no_run
 //! use std::time::Duration;
@@ -51,25 +59,34 @@
 
 #![forbid(unsafe_code)]
 
+mod activation;
 mod connection;
 mod host;
 mod plugin;
+mod processor;
 mod reply;
 mod server;
+mod values;
 #[doc(hidden)]
 pub mod wire;
 
+pub use activation::{Activate, Close, Controller, Deactivate, Deactivated};
 pub use host::Host;
 pub use plugin::Plugin;
+pub use processor::{ProcessError, Processor, PushError, PushErrorKind};
 pub use reply::{RecvTimeoutError, Reply, TryRecvError};
 pub use server::{Server, ServerOptions, default_server_path};
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
 pub use tutti_buffers;
+pub use tutti_events;
+pub use tutti_midi1;
+pub use tutti_music;
 pub use tutti_param;
 pub use tutti_plugin_db;
 pub use tutti_plugin_types;
 pub use tutti_plugin_types::{
-    Closed, Error, ErrorKind, InstanceId, Notice, ParamInfo, Ports, State,
+    Activation, Closed, ControllerCounts, Error, ErrorKind, Event, Failed, InstanceId, Notice,
+    OutEvent, Output, ParamInfo, Ports, Process, ProcessorCounts, Setup, State,
 };
 pub use tutti_units;
 
@@ -79,4 +96,7 @@ const _: () = {
     send::<Server>();
     send::<Plugin>();
     send::<Reply<Plugin>>();
+    send::<Controller>();
+    send::<Processor<f32>>();
+    send::<Processor<f64>>();
 };

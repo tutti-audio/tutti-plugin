@@ -1,0 +1,235 @@
+//! The values set for an active plugin, from [`Controller::set`](crate::Controller::set) to the processor that puts
+//! them into its requests: the in-process host's carrier, a slot per parameter with the latest value, and the
+//! generation up to which the server said the plugin has taken everything.
+
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tutti_param::ParamId;
+use tutti_plugin_types::{Error, ErrorKind};
+use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
+use tutti_rt_seqlock::{Epoch, Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
+use tutti_units::Normalized;
+
+/// What the main side, and the thread that completes a restore, share.
+pub(crate) struct Values {
+    set: Mutex<Set>,
+    /// The restores the server has not answered. While there is one, no value is sent: one set after a restore was
+    /// asked for must reach the plugin after the state.
+    restoring: AtomicUsize,
+    /// Every restore asked for in this activation.
+    restores: AtomicU32,
+}
+
+/// What `set` answers for a parameter whatever the value, if it refuses it.
+type Refusal = Option<(ErrorKind, String)>;
+
+pub(crate) struct Set {
+    /// In id order, which is slot order, each with what `set` answers for it whatever the value.
+    params: Box<[(ParamId, Refusal)]>,
+    /// The last value set in each slot, with the carrier's generation that includes it.
+    values: Box<[Option<(Normalized, Generation)>]>,
+    carrier: SeqSlotsWriter<u64>,
+    applied: Gauge<Generation>,
+}
+
+/// The two ends of an activation's values. `refusals` is what the server listed.
+pub(crate) fn channel(mut refusals: Vec<(ParamId, Option<Error>)>) -> (Arc<Values>, Waiting) {
+    refusals.sort_by_key(|(id, _)| *id);
+    refusals.dedup_by_key(|(id, _)| *id);
+    let ids: Box<[ParamId]> = refusals.iter().map(|(id, _)| *id).collect();
+    let params: Box<[_]> = refusals
+        .into_iter()
+        .map(|(id, refused)| {
+            let refused = refused.map(|error| (error.kind(), error.reason().to_owned()));
+            (id, refused)
+        })
+        .collect();
+    let slots = ids.len();
+    let (carrier, reader) = seq_slots::<u64>(slots);
+    let (applied_writer, applied) = gauge(carrier.written());
+    let epoch = reader.epoch();
+    let values = Arc::new(Values {
+        set: Mutex::new(Set {
+            params,
+            values: vec![None; slots].into_boxed_slice(),
+            carrier,
+            applied,
+        }),
+        restoring: AtomicUsize::new(0),
+        restores: AtomicU32::new(0),
+    });
+    let waiting = Waiting {
+        values: Arc::clone(&values),
+        ids,
+        carrier: reader,
+        applied: applied_writer,
+        waiting: vec![None; slots].into_boxed_slice(),
+        order: Vec::with_capacity(slots),
+        epoch,
+    };
+    (values, waiting)
+}
+
+impl Values {
+    /// The main side. The audio thread never takes this lock.
+    pub(crate) fn set(&self) -> MutexGuard<'_, Set> {
+        self.set.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn begin_restore(&self) {
+        self.restoring.fetch_add(1, Ordering::AcqRel);
+        self.restores.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn end_restore(&self) {
+        self.restoring.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl Set {
+    /// Records `value` for `id`, or says why not, as the in-process host's `set` does.
+    pub(crate) fn store(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
+        let slot = self
+            .params
+            .binary_search_by_key(&id, |(id, _)| *id)
+            .map_err(|_| {
+                Error::new(
+                    ErrorKind::NotFound,
+                    format!("set: the plugin has no parameter {}", id.get()),
+                )
+            })?;
+        if let Some((kind, reason)) = &self.params[slot].1 {
+            return Err(Error::new(*kind, reason.clone()));
+        }
+        self.write(slot, value);
+        Ok(())
+    }
+
+    fn write(&mut self, slot: usize, value: Normalized) {
+        self.carrier.write(slot, value.get().to_bits());
+        self.values[slot] = Some((value, self.carrier.written()));
+    }
+
+    fn pending_in(&self, slot: usize) -> Option<Normalized> {
+        let (value, at) = self.values[slot]?;
+        (!self.applied.get().has_reached(at)).then_some(value)
+    }
+
+    /// Every value the plugin is not known to have taken, in id order.
+    pub(crate) fn pending(&self) -> Vec<(ParamId, Normalized)> {
+        (0..self.params.len())
+            .filter_map(|slot| Some((self.params[slot].0, self.pending_in(slot)?)))
+            .collect()
+    }
+
+    /// Drops every value set so far: none of them is sent from here on. Returns those that were pending, to be
+    /// [put back](Self::put_back) if what replaces them does not happen.
+    pub(crate) fn new_epoch(&mut self) -> Vec<(ParamId, Normalized)> {
+        let pending = self.pending();
+        self.carrier.new_epoch();
+        self.values.fill(None);
+        pending
+    }
+
+    /// Sets again each of `values` whose parameter has had no value since [`new_epoch`](Self::new_epoch).
+    pub(crate) fn put_back(&mut self, values: &[(ParamId, Normalized)]) {
+        for &(id, value) in values {
+            if let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id)
+                && self.values[slot].is_none()
+                && self.params[slot].1.is_none()
+            {
+                self.write(slot, value);
+            }
+        }
+    }
+}
+
+/// The processor's side: the values no request has carried yet. Nothing here allocates, frees, locks or waits.
+pub(crate) struct Waiting {
+    values: Arc<Values>,
+    ids: Box<[ParamId]>,
+    carrier: SeqSlotsReader<u64>,
+    applied: GaugeWriter<Generation>,
+    waiting: Box<[Option<Normalized>]>,
+    /// The slots that have a value, oldest first: each at most once, so never longer than `waiting`, which is the room
+    /// it was allocated with.
+    order: Vec<usize>,
+    epoch: Epoch,
+}
+
+impl Waiting {
+    fn enter(&mut self, epoch: Epoch) {
+        if epoch != self.epoch {
+            for slot in self.order.drain(..) {
+                self.waiting[slot] = None;
+            }
+            self.epoch = epoch;
+        }
+    }
+
+    /// Takes what was set since the last request, unless a restore is waiting for its answer.
+    pub(crate) fn sweep(&mut self) {
+        if self.values.restoring.load(Ordering::Acquire) > 0 {
+            return;
+        }
+        let Waiting {
+            carrier,
+            waiting,
+            order,
+            epoch,
+            ..
+        } = self;
+        carrier.drain(|slot, bits, of| {
+            if of != *epoch {
+                for slot in order.drain(..) {
+                    waiting[slot] = None;
+                }
+                *epoch = of;
+            }
+            // The writer stores what a `Normalized` holds, so nothing is changed here.
+            let value = Normalized::clamped(f64::from_bits(bits));
+            if waiting[slot].replace(value).is_none() && order.len() < waiting.len() {
+                order.push(slot);
+            }
+        });
+        // With nothing written since the epoch ended, the drain yields nothing that says so.
+        let now = self.carrier.epoch();
+        self.enter(now);
+    }
+
+    pub(crate) fn restores(&self) -> u32 {
+        self.values.restores.load(Ordering::Acquire)
+    }
+
+    /// How many values the next request carries, `most` at most; none while a restore waits.
+    pub(crate) fn sendable(&self, most: usize) -> usize {
+        if self.values.restoring.load(Ordering::Acquire) > 0 {
+            0
+        } else {
+            self.order.len().min(most)
+        }
+    }
+
+    /// The first `count` values that wait.
+    pub(crate) fn first(&self, count: usize) -> impl Iterator<Item = (ParamId, Normalized)> + '_ {
+        self.order
+            .iter()
+            .take(count)
+            .filter_map(|&slot| Some((self.ids[slot], self.waiting[slot]?)))
+    }
+
+    /// A request carried the first `count`. With nothing left, answers how far the carrier is in the requests sent: what
+    /// is [applied](Self::applied) once the server says the plugin has taken everything.
+    pub(crate) fn sent(&mut self, count: usize) -> Option<Generation> {
+        let count = count.min(self.order.len());
+        for slot in self.order.drain(..count) {
+            self.waiting[slot] = None;
+        }
+        self.order.is_empty().then(|| self.carrier.swept())
+    }
+
+    pub(crate) fn applied(&mut self, up_to: Generation) {
+        self.applied.set(up_to);
+    }
+}

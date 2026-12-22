@@ -26,3 +26,14 @@ tutti-units.workspace = true
 tutti-ipc-channel.workspace = true
 serde.workspace = true
 postcard.workspace = true
+# A block's values, and the MIDI and musical types among them.
+tutti-events.workspace = true
+tutti-midi1.workspace = true
+tutti-music.workspace = true
+# The planes of a block as bytes.
+bytemuck.workspace = true
+# A plugin's blocks, between the processes' audio threads.
+tutti-ipc-exchange.workspace = true
+# The values set for an active plugin, to its processor.
+tutti-rt-seqlock.workspace = true
+tutti-rt-metrics.workspace = true

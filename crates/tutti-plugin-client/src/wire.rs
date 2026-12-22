@@ -9,7 +9,13 @@ use std::ffi::OsString;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tutti_plugin_db::PluginId;
-use tutti_plugin_types::{Closed, Error, ErrorKind, InstanceId, Notice, ParamInfo, Ports, State};
+use tutti_plugin_types::{
+    Activation, Closed, ControllerCounts, Error, ErrorKind, InstanceId, Notice, ParamId, ParamInfo,
+    Ports, Setup, State,
+};
+use tutti_units::Normalized;
+
+pub mod block;
 
 /// The number of this protocol.
 pub const PROTOCOL: u32 = 1;
@@ -47,6 +53,22 @@ pub enum Ask<'a> {
     Params,
     Save,
     Restore(Cow<'a, State>),
+    /// Activates the plugin and runs its blocks on a thread of its own. The exchange's handles travel with this
+    /// message; its slots are those of [`block::Shape`] for `setup` and the sample width.
+    Activate {
+        setup: Setup,
+        /// `f64` samples, or `f32`.
+        wide: bool,
+    },
+    /// Stops the audio thread and deactivates.
+    Deactivate,
+    /// The app dropped the controller of an active plugin.
+    Abandon,
+    /// The app set a value: a VST 3 edit controller is told at once.
+    Tell {
+        id: ParamId,
+        value: Normalized,
+    },
     Close,
 }
 
@@ -59,6 +81,10 @@ impl Ask<'_> {
             Ask::Params => "params",
             Ask::Save => "save",
             Ask::Restore(_) => "restore",
+            Ask::Activate { .. } => "activate",
+            Ask::Deactivate => "deactivate",
+            Ask::Abandon => "abandon",
+            Ask::Tell { .. } => "set",
             Ask::Close => "close",
         }
     }
@@ -77,6 +103,12 @@ pub enum Message {
         plugin: InstanceId,
         notices: Vec<Notice>,
     },
+    /// What an active plugin's controller reads changed.
+    Status {
+        plugin: InstanceId,
+        activation: Activation,
+        counts: ControllerCounts,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -86,6 +118,19 @@ pub enum Answer {
     Params(Vec<Result<ParamInfo, Error>>),
     Saved(State),
     Restored,
+    Activated {
+        activation: Activation,
+        /// Every parameter, with what `set` answers for it whatever the value.
+        params: Vec<(ParamId, Option<Error>)>,
+        /// Why the audio thread does not have real-time priority.
+        realtime: Option<Error>,
+    },
+    Deactivated {
+        refused: Option<Error>,
+        pending: Vec<(ParamId, Normalized)>,
+    },
+    Abandoned,
+    Told,
     Closed(Closed),
 }
 

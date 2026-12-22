@@ -1,0 +1,320 @@
+use std::num::NonZeroU32;
+
+use tutti_buffers::ChannelCount;
+use tutti_midi1::{U7, U14};
+
+use super::*;
+
+fn key(n: u8) -> NoteNumber {
+    NoteNumber::new(n).unwrap()
+}
+
+fn velocity(v: f64) -> Velocity {
+    Velocity::new(v).unwrap()
+}
+
+/// Every kind of event an app can push, each with values its neighbours do not have.
+fn events(data: &[u8]) -> Vec<Event<'_>> {
+    let id = NoteId::new(7);
+    vec![
+        Event::NoteOn {
+            port: 1,
+            channel: 2,
+            key: key(60),
+            velocity: velocity(0.5),
+            id,
+        },
+        Event::NoteOff {
+            port: 3,
+            channel: 4,
+            key: key(61),
+            velocity: velocity(0.25),
+            id: None,
+        },
+        Event::NoteChoke {
+            port: 5,
+            channel: 6,
+            key: key(62),
+            id,
+        },
+        Event::NoteExpression {
+            port: 0,
+            channel: 1,
+            key: key(63),
+            id: None,
+            expression: Expression::Tuning(Semitones::new(-1.5)),
+        },
+        Event::NoteExpression {
+            port: 0,
+            channel: 1,
+            key: key(63),
+            id,
+            expression: Expression::Pressure(Normalized::new(0.75).unwrap()),
+        },
+        Event::Midi {
+            port: 2,
+            channel: 9,
+            message: Message::ControlChange {
+                controller: tutti_midi1::control_change::ControllerNumber::masked(74),
+                value: U7::new(100).unwrap(),
+            },
+        },
+        Event::Midi {
+            port: 2,
+            channel: 9,
+            message: Message::PitchBend(U14::new(12_345).unwrap()),
+        },
+        Event::SysEx { port: 1, data },
+    ]
+}
+
+#[test]
+fn events_read_back_as_written() {
+    let data = [0xF0, 0x7E, 0x01, 0xF7];
+    let mut buf = [0; 512];
+    let mut put = Put::new(&mut buf);
+    for (offset, event) in events(&data).iter().enumerate() {
+        assert!(put_event(&mut put, u32::try_from(offset).unwrap(), event));
+    }
+    let len = put.written().unwrap();
+    let mut get = Get::new(&buf[..len]);
+    for (offset, event) in events(&data).into_iter().enumerate() {
+        let read = get_event(&mut get).unwrap();
+        assert_eq!((read.offset.get(), read.value), (offset, event));
+    }
+    assert!(get.rest().is_empty());
+}
+
+#[expect(
+    clippy::field_reassign_with_default,
+    reason = "`Transport` is non-exhaustive"
+)]
+fn transport() -> Transport {
+    let mut at = Transport::default();
+    at.playing = true;
+    at.loop_range = LoopRange::new(Beat::new(4.0), Beat::new(8.0));
+    at.tempo = Bpm::new(97.0);
+    at.bar = Some(BarPosition {
+        bar: BarNumber::new(-2),
+        beat_in_bar: BeatsPerBar::new(3).unwrap(),
+        bar_start: Beat::new(12.0),
+        fraction: BeatDuration::new(0.5),
+        signature: TimeSignature::from_numbers(7, 8).unwrap(),
+    });
+    at.beat = Some(Beat::new(14.5));
+    at.project_time = Some(FrameOffset::new(-64));
+    at
+}
+
+#[test]
+fn a_header_reads_back_as_written() {
+    for header in [
+        Header {
+            flush: false,
+            reset: true,
+            frames: 512,
+            restores: 3,
+            steady_time: Some(Frame::new(1 << 40)),
+            transport: Some(transport()),
+        },
+        Header {
+            flush: true,
+            reset: false,
+            frames: 0,
+            restores: 0,
+            steady_time: None,
+            transport: None,
+        },
+        Header {
+            flush: false,
+            reset: false,
+            frames: 1,
+            restores: u32::MAX,
+            steady_time: None,
+            transport: Some(Transport::default()),
+        },
+    ] {
+        let mut buf = [0; HEAD_ROOM];
+        let mut put = Put::new(&mut buf);
+        header.put(&mut put);
+        let len = put.written().unwrap();
+        let mut get = Get::new(&buf[..len]);
+        assert_eq!(Header::get(&mut get), Some(header));
+        assert!(get.rest().is_empty());
+    }
+}
+
+#[test]
+fn a_reply_s_head_reads_back_as_written() {
+    let mut counts = ProcessorCounts::default();
+    counts.blocks_lost = Losses::refused(1);
+    counts.events_lost = Losses::lost(2);
+    counts.events_dropped = Losses::refused(3);
+    counts.params_dropped = Losses::refused(4);
+    counts.notes_untracked = 5;
+    counts.notes_as_midi = 6;
+    counts.panics = 7;
+    let long = "é".repeat(REASON);
+    for failure in KINDS.map(|kind| {
+        Some(Failure {
+            kind,
+            reason: "process: it failed",
+            cause: Some(&long),
+        })
+    }) {
+        let head = Head {
+            failure,
+            settled: true,
+            counts,
+            lost: Losses::evicted(8),
+        };
+        let mut buf = [0; HEAD_ROOM];
+        let mut put = Put::new(&mut buf);
+        head.put(&mut put);
+        let len = put.written().unwrap();
+        let read = Head::get(&mut Get::new(&buf[..len])).unwrap();
+        // The cause was cut at a character.
+        let cut = Failure {
+            cause: Some(&long[..REASON]),
+            ..head.failure.unwrap()
+        };
+        assert_eq!(
+            read,
+            Head {
+                failure: Some(cut),
+                ..head
+            }
+        );
+    }
+}
+
+#[test]
+fn audio_of_either_width_reads_back_and_a_wrong_length_is_refused() {
+    fn check<F: Float>() {
+        let stereo: [F; 8] = std::array::from_fn(|i| F::from_f32(i as f32 / 8.0));
+        let ports = [Planes::new(&stereo, ChannelCount::STEREO).unwrap()];
+        let mut buf = [0; 128];
+        // Three of the four frames.
+        let mut put = Put::new(&mut buf);
+        put_audio(&mut put, &ports, 3);
+        let len = put.written().unwrap();
+        assert_eq!(len, 6 * size_of::<F>());
+
+        let mut read = [F::SILENCE; 6];
+        let mut into = [PlanesMut::new(&mut read, ChannelCount::STEREO).unwrap()];
+        assert_eq!(get_audio(&buf[..len], &mut into, 3), Some(()));
+        assert_eq!(read[..3], stereo[..3]);
+        assert_eq!(read[3..], stereo[4..7]);
+
+        let mut into = [PlanesMut::new(&mut read, ChannelCount::STEREO).unwrap()];
+        assert_eq!(get_audio(&buf[..len - 1], &mut into, 3), None);
+        assert_eq!(get_audio(&buf[..len + 1], &mut into, 3), None);
+        // Views too short for the frames asked.
+        assert_eq!(get_audio(&buf[..len], &mut into, 4), None);
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+/// The other process wrote the bytes: any prefix, and any one byte changed, reads as a value or as nothing.
+#[test]
+fn no_bytes_panic_a_read() {
+    let data = [1, 2, 3];
+    let mut buf = [0; 512];
+    let mut put = Put::new(&mut buf);
+    Header {
+        flush: false,
+        reset: false,
+        frames: 64,
+        restores: 1,
+        steady_time: None,
+        transport: Some(transport()),
+    }
+    .put(&mut put);
+    Head {
+        failure: None,
+        settled: false,
+        counts: ProcessorCounts::default(),
+        lost: Losses::ZERO,
+    }
+    .put(&mut put);
+    for event in events(&data) {
+        put_event(&mut put, 1, &event);
+    }
+    let len = put.written().unwrap();
+
+    let read = |bytes: &[u8]| {
+        let mut get = Get::new(bytes);
+        let _ = Header::get(&mut get)
+            .and_then(|_| Head::get(&mut get))
+            .map(|_| while get_event(&mut get).is_some() {});
+        // And as the other things a list holds.
+        let mut get = Get::new(bytes);
+        while get_out_event(&mut get).is_some() {}
+        let mut get = Get::new(bytes);
+        while get_point(&mut get).is_some() {}
+        let mut get = Get::new(bytes);
+        while get_modulation(&mut get).is_some() {}
+    };
+    for end in 0..len {
+        read(&buf[..end]);
+    }
+    for at in 0..len {
+        for value in [0, 1, 0x7F, 0x80, 0xFF] {
+            let mut bytes = buf;
+            bytes[at] = value;
+            read(&bytes[..len]);
+        }
+    }
+}
+
+/// A full block of the longest records fits the request's and the reply's lengths.
+#[test]
+fn the_longest_block_fits_its_slots() {
+    let mut setup = Setup::new(
+        tutti_units::SampleRate::HZ_44100,
+        tutti_buffers::MaxBlock::new(Samples::new(32)).unwrap(),
+        tutti_plugin_types::Layout::default_for(&tutti_plugin_types::Ports::default()),
+    );
+    let four = NonZeroU32::new(4).unwrap();
+    (setup.capacity.events, setup.capacity.points) = (four, four);
+    (setup.capacity.out_events, setup.capacity.out_points) = (four, four);
+    let shape = Shape::of::<f64>(&setup);
+
+    let longest = Event::NoteExpression {
+        port: u16::MAX,
+        channel: u16::MAX,
+        key: key(127),
+        id: NoteId::new(i32::MAX),
+        expression: Expression::Brightness(Normalized::new(1.0).unwrap()),
+    };
+    let mut buf = vec![0; shape.request_len()];
+    let mut put = Put::new(&mut buf);
+    Header {
+        flush: false,
+        reset: true,
+        frames: 32,
+        restores: 1,
+        steady_time: Some(Frame::new(u64::MAX)),
+        transport: Some(transport()),
+    }
+    .put(&mut put);
+    for _ in 0..4 {
+        put.count(4);
+    }
+    for _ in 0..4 {
+        put_value(&mut put, ParamId::new(1), Normalized::new(1.0).unwrap());
+        put_point(
+            &mut put,
+            Samples::ZERO,
+            ParamChange {
+                id: ParamId::new(1),
+                value: Normalized::new(1.0).unwrap(),
+            },
+        );
+        assert!(put_event(&mut put, 0, &longest));
+    }
+    put.bytes(&vec![0; SYSEX_BYTES]);
+    put.bytes(&vec![0; shape.audio_len(&shape.inputs, 32)]);
+    assert!(put.written().is_some());
+}

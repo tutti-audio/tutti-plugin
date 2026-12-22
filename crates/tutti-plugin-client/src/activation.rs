@@ -1,0 +1,404 @@
+//! An activation's two ends on the app's side: how [`Plugin::activate`](crate::Plugin::activate) makes them, and the
+//! main thread's [`Controller`].
+
+use std::borrow::Cow;
+use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tutti_buffers::Float;
+use tutti_ipc_exchange::{Layout as Slots, Requester};
+use tutti_plugin_db::Format;
+use tutti_plugin_types::{
+    Activation, Closed, ControllerCounts, Error, ErrorKind, Failed, InstanceId, Notice, ParamId,
+    Setup, State,
+};
+use tutti_units::Normalized;
+
+use crate::connection::Connection;
+use crate::values::{self, Values};
+use crate::wire::block::Shape;
+use crate::wire::{Answer, Ask};
+use crate::{Plugin, Processor, Reply};
+
+/// What an activation answers.
+pub type Activate<F> = Reply<Result<(Controller, Processor<F>), Failed<Plugin>>>;
+
+/// What [`Controller::deactivate`] answers.
+pub type Deactivate<F> = Reply<Result<Deactivated, Failed<(Controller, Processor<F>)>>>;
+
+/// What [`Controller::close`] answers.
+pub type Close<F> = Reply<Result<Closed, Failed<(Controller, Processor<F>)>>>;
+
+/// What [`Controller::deactivate`] gives back, as `tutti_plugin_host::Deactivated`.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Deactivated {
+    /// The plugin, inactive again.
+    pub plugin: Plugin,
+    /// The plugin's refusal of `setActive(false)` (VST 3), which ended the activation all the same.
+    pub refused: Option<Error>,
+    /// The values set that the plugin is not known to have taken, in id order, as [`Controller::pending`] lists them:
+    /// the app sets them after the next activation to keep them.
+    pub pending: Vec<(ParamId, Normalized)>,
+    /// What the plugin told the host and no [`Controller::take_notices`] had returned.
+    pub notices: Vec<Notice>,
+}
+
+/// The slots of an activation's exchange. Two: the request that is out and the one after a miss.
+const DEPTH: usize = 2;
+
+pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
+    let (connection, instance, format) = plugin.pass_on();
+    let back = move |connection, error: Error| {
+        Err(Failed::new(
+            Plugin::new(connection, instance, format),
+            error,
+        ))
+    };
+    let shape = Shape::of::<F>(&setup);
+    let (exchange, handles) = match exchange(&shape) {
+        Ok(made) => made,
+        Err(error) => {
+            let value = back(Arc::clone(&connection), error);
+            return connection.ready(value);
+        }
+    };
+    let alive = Arc::new(());
+    connection.watch(exchange.disconnect_handle(), Arc::downgrade(&alive));
+    let link = Arc::downgrade(&connection);
+    let ask = Ask::Activate {
+        setup,
+        wide: F::WIDTH == <f64 as Float>::WIDTH,
+    };
+    connection.ask_with(instance, ask, handles, move |answer| {
+        let connection = link
+            .upgrade()
+            .ok_or_else(|| Error::new(ErrorKind::Gone, "activate: the server was dropped"))?;
+        Ok(match answer {
+            Ok(Answer::Activated {
+                activation,
+                params,
+                realtime,
+            }) => {
+                let (values, waiting) = values::channel(params);
+                let ended = Arc::new(AtomicBool::new(false));
+                let processor = Processor::new(
+                    instance,
+                    exchange,
+                    shape,
+                    waiting,
+                    Arc::clone(&ended),
+                    alive,
+                );
+                let controller = Controller {
+                    connection,
+                    id: instance,
+                    format,
+                    activation,
+                    values,
+                    ended,
+                    realtime,
+                    open: true,
+                };
+                Ok((controller, processor))
+            }
+            Ok(_) => back(
+                connection,
+                Error::new(ErrorKind::Malformed, "activate: another call's answer"),
+            ),
+            Err(error) => back(connection, error),
+        })
+    })
+}
+
+/// An exchange of `shape`'s slots, and the handles of the server's end.
+fn exchange(shape: &Shape) -> Result<(Requester, Vec<tutti_ipc_channel::OwnedHandle>), Error> {
+    let slots = Slots::new(shape.request_len(), shape.reply_len(), DEPTH).map_err(|e| {
+        Error::new(
+            ErrorKind::Unsupported,
+            "activate: the blocks of this setup are too large to carry to the server",
+        )
+        .with_source(e)
+    })?;
+    let failed = || {
+        Error::new(
+            ErrorKind::Io,
+            "activate: no shared memory for the plugin's blocks",
+        )
+    };
+    let exchange = Requester::create(slots).map_err(|e| failed().with_source(e))?;
+    let handles = exchange
+        .try_clone_to_owned()
+        .map_err(|e| failed().with_source(e))?;
+    Ok((exchange, handles))
+}
+
+/// `values`, with those of `over` in place of their parameter's, in id order.
+fn merge(values: &mut Vec<(ParamId, Normalized)>, over: Vec<(ParamId, Normalized)>) {
+    values.retain(|(id, _)| over.binary_search_by_key(id, |(id, _)| *id).is_err());
+    values.extend(over);
+    values.sort_by_key(|(id, _)| *id);
+}
+
+/// The main thread's half of an activated plugin in a server: `tutti_plugin_host::Controller` over there.
+///
+/// Dropping it ends the plugin, without waiting; the processor then answers [`ErrorKind::Gone`].
+pub struct Controller {
+    connection: Arc<Connection>,
+    id: InstanceId,
+    format: Format,
+    activation: Activation,
+    values: Arc<Values>,
+    /// Tells the processor that the activation has ended.
+    ended: Arc<AtomicBool>,
+    realtime: Option<Error>,
+    open: bool,
+}
+
+impl Controller {
+    /// The activation's report: latency, tail, ports and layout, as of the last [`take_notices`](Self::take_notices).
+    #[must_use]
+    pub fn activation(&self) -> &Activation {
+        &self.activation
+    }
+
+    /// The name of this instance.
+    #[must_use]
+    pub fn id(&self) -> InstanceId {
+        self.id
+    }
+
+    /// Why the server's audio thread for this plugin does not have real-time priority; `None` when it has.
+    #[must_use]
+    pub fn realtime_refused(&self) -> Option<&Error> {
+        self.realtime.as_ref()
+    }
+
+    /// Sets a parameter, as `tutti_plugin_host::Controller::set`. It never waits: the value is recorded here, goes to
+    /// the plugin with the next block or flush, where a change pushed for that block wins over it, and is
+    /// [pending](Self::pending) until an answer says the plugin took it. A VST 3 edit controller is told at once; a
+    /// value it refuses comes back as [`Notice::SetRefused`].
+    ///
+    /// # Errors
+    ///
+    /// As the in-process host's: [`ErrorKind::NotFound`] for a parameter the plugin did not list at activation,
+    /// [`ErrorKind::Refused`] for a read-only one and [`ErrorKind::Malformed`] for one without a range.
+    pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
+        self.values.set().store(id, value)?;
+        if self.format == Format::Vst3 {
+            tell(&self.connection, self.id, id, value);
+        }
+        Ok(())
+    }
+
+    /// The values set that the plugin is not known to have taken, in id order.
+    #[must_use]
+    pub fn pending(&self) -> Vec<(ParamId, Normalized)> {
+        self.values.set().pending()
+    }
+
+    /// What the plugin told the host since the last take, of what has arrived. It never waits.
+    #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        let notices = self.connection.take_notices(self.id);
+        if let Some((activation, _)) = self.connection.status(self.id) {
+            self.activation = activation;
+        }
+        notices
+    }
+
+    /// The controller's counts, as the server last sent them.
+    #[must_use]
+    pub fn counts(&self) -> ControllerCounts {
+        self.connection
+            .status(self.id)
+            .map(|(_, counts)| counts)
+            .unwrap_or_default()
+    }
+
+    /// The plugin's state, as `tutti_plugin_host::Controller::save`, with the values that are
+    /// [pending](Self::pending) at this call among [`State::pending`].
+    pub fn save(&mut self) -> Reply<State> {
+        let pending = self.pending();
+        self.connection.ask(self.id, Ask::Save, move |answer| {
+            let Answer::Saved(mut state) = answer? else {
+                return Err(Error::new(
+                    ErrorKind::Malformed,
+                    "save: another call's answer",
+                ));
+            };
+            merge(&mut state.pending, pending);
+            Ok(state)
+        })
+    }
+
+    /// Restores `state` into the active plugin while blocks may run, as `tutti_plugin_host::Controller::restore`: a
+    /// value set before this call is no longer pending and no block sent after it gives it to the plugin, and
+    /// [`State::pending`] is [set](Self::set) when the answer arrives. Values set meanwhile wait for the answer.
+    ///
+    /// The answer has the values of [`State::pending`] that `set` refused.
+    ///
+    /// # Errors
+    ///
+    /// The in-process host's. The values pending before the call then still are.
+    pub fn restore(&mut self, state: &State) -> Reply<Vec<(ParamId, Error)>> {
+        // The values go to the processor from here, after the state: the server gets none.
+        let pending = state.pending.clone();
+        let state = if pending.is_empty() {
+            Cow::Borrowed(state)
+        } else {
+            let mut stripped = state.clone();
+            stripped.pending.clear();
+            Cow::Owned(stripped)
+        };
+        self.values.begin_restore();
+        let before = self.values.set().new_epoch();
+        let values = Arc::clone(&self.values);
+        let link = Arc::downgrade(&self.connection);
+        let (instance, format) = (self.id, self.format);
+        self.connection
+            .ask(self.id, Ask::Restore(state), move |answer| {
+                let restored = match answer {
+                    Ok(Answer::Restored) => Ok(()),
+                    Ok(_) => Err(Error::new(
+                        ErrorKind::Malformed,
+                        "restore: another call's answer",
+                    )),
+                    Err(error) => Err(error),
+                };
+                let outcome = match restored {
+                    Ok(()) => {
+                        let mut refused = Vec::new();
+                        for (id, value) in pending {
+                            let stored = values.set().store(id, value);
+                            match stored {
+                                Err(error) => refused.push((id, error)),
+                                Ok(()) if format == Format::Vst3 => {
+                                    if let Some(connection) = link.upgrade() {
+                                        tell(&connection, instance, id, value);
+                                    }
+                                }
+                                Ok(()) => {}
+                            }
+                        }
+                        Ok(refused)
+                    }
+                    Err(error) => {
+                        values.set().put_back(&before);
+                        Err(error)
+                    }
+                };
+                values.end_restore();
+                outcome
+            })
+    }
+
+    /// Ends the activation, as `tutti_plugin_host::Controller::deactivate`: the server stops the plugin's audio thread,
+    /// after the block it runs, and deactivates on its main thread.
+    ///
+    /// # Errors
+    ///
+    /// A [`Failed`] giving both back, at once, when the processor is another plugin's. The reply itself fails, and the
+    /// plugin is gone, when the server has ended.
+    pub fn deactivate<F: Float>(mut self, processor: Processor<F>) -> Deactivate<F> {
+        let connection = Arc::clone(&self.connection);
+        if processor.instance() != self.id {
+            let error = Error::new(
+                ErrorKind::InvalidInput,
+                "deactivate: the processor belongs to another plugin",
+            );
+            return connection.ready(Err(Failed::new((self, processor), error)));
+        }
+        // A late answer that has arrived may say a value was taken.
+        processor.end();
+        let pending = self.pending();
+        let (id, format) = (self.id, self.format);
+        self.end();
+        let link = Arc::downgrade(&connection);
+        connection.ask(id, Ask::Deactivate, move |answer| {
+            let Answer::Deactivated {
+                refused,
+                pending: mut theirs,
+            } = answer?
+            else {
+                return Err(Error::new(
+                    ErrorKind::Malformed,
+                    "deactivate: another call's answer",
+                ));
+            };
+            let connection = link
+                .upgrade()
+                .ok_or_else(|| Error::new(ErrorKind::Gone, "deactivate: the server was dropped"))?;
+            merge(&mut theirs, pending);
+            let notices = connection.take_notices(id);
+            Ok(Ok(Deactivated {
+                plugin: Plugin::new(connection, id, format),
+                refused,
+                pending: theirs,
+                notices,
+            }))
+        })
+    }
+
+    /// Ends the plugin, as `tutti_plugin_host::Controller::close`. It is closed whether or not the reply is taken.
+    ///
+    /// # Errors
+    ///
+    /// As [`deactivate`](Self::deactivate).
+    pub fn close<F: Float>(mut self, processor: Processor<F>) -> Close<F> {
+        let connection = Arc::clone(&self.connection);
+        if processor.instance() != self.id {
+            let error = Error::new(
+                ErrorKind::InvalidInput,
+                "close: the processor belongs to another plugin",
+            );
+            return connection.ready(Err(Failed::new((self, processor), error)));
+        }
+        drop(processor);
+        let id = self.id;
+        self.end();
+        let reply = connection.ask(id, Ask::Close, |answer| match answer? {
+            Answer::Closed(closed) => Ok(Ok(closed)),
+            _ => Err(Error::new(
+                ErrorKind::Malformed,
+                "close: another call's answer",
+            )),
+        });
+        connection.remove(id);
+        reply
+    }
+
+    /// The activation is over: the processor answers `Gone`, and the drop has nothing left to do.
+    fn end(&mut self) {
+        self.ended.store(true, Ordering::Release);
+        self.open = false;
+    }
+}
+
+fn tell(connection: &Arc<Connection>, plugin: InstanceId, id: ParamId, value: Normalized) {
+    // Nothing waits for the answer: a refusal is a notice.
+    drop(connection.ask(plugin, Ask::Tell { id, value }, |answer| answer.map(drop)));
+}
+
+impl Drop for Controller {
+    fn drop(&mut self) {
+        if self.open {
+            self.end();
+            drop(
+                self.connection
+                    .ask(self.id, Ask::Abandon, |answer| answer.map(drop)),
+            );
+            self.connection.remove(self.id);
+        }
+    }
+}
+
+impl fmt::Debug for Controller {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Controller")
+            .field("id", &self.id)
+            .field("format", &self.format)
+            .finish_non_exhaustive()
+    }
+}

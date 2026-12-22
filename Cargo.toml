@@ -57,6 +57,12 @@ tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "da93f0de3410bbe9bde8270deeabb91e1bf5aea3", version = "0.1.0" }
 # Messages between a host process and the plugin server it spawns, at a pinned revision until it is on crates.io.
 tutti-ipc-channel = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "00f184fcb660a38608bb80eb981278a540f53121", version = "0.1.0" }
+tutti-ipc-exchange = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "00f184fcb660a38608bb80eb981278a540f53121", version = "0.1.0" }
+# Samples as the bytes of shared memory.
+bytemuck = "1"
+arrayvec = "0.7"
+# Real-time priority for the server's audio threads.
+thread-priority = "3"
 # Process groups: killing a child with what it started, without `unsafe` on unix.
 rustix = { version = "1", default-features = false, features = ["std", "process"] }
 # The range contract a range-checked type is tested against.
@@ -67,6 +73,7 @@ postcard = { version = "1", default-features = false, features = ["use-std"] }
 # Audio-thread crates: the denormal mode around a plugin call, and the counts an app reads.
 flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev = "b438703814f8e762ef4a953408e132473f42f267", version = "0.1.0" }
 tutti-rt-seqlock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
+tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
 # Debug events off the audio thread, for diagnostics no app acts on.
 tracing = { version = "0.1", default-features = false }

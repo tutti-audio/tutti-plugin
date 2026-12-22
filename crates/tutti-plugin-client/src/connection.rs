@@ -11,13 +11,16 @@ use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use tutti_ipc_channel::{HandleSender, Receiver as ChannelReceiver, ShutdownHandle, channel};
+use tutti_ipc_channel::{
+    HandleSender, OwnedHandle, Receiver as ChannelReceiver, ShutdownHandle, channel,
+};
+use tutti_ipc_exchange::DisconnectHandle;
 use tutti_plugin_child::Group;
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice};
+use tutti_plugin_types::{Activation, ControllerCounts, Error, ErrorKind, InstanceId, Notice};
 
 use crate::host::Wake;
 use crate::wire::{self, Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, Request, VERSION};
@@ -43,10 +46,13 @@ struct Shared {
 #[derive(Default)]
 struct State {
     /// To the writer thread; `None` once the server has ended.
-    queue: Option<Sender<Vec<u8>>>,
+    queue: Option<Sender<(Vec<u8>, Vec<OwnedHandle>)>>,
     last_call: u64,
     calls: HashMap<u64, Call>,
     plugins: HashMap<InstanceId, Plugin>,
+    /// What ends the waits of each processor, for when the server has ended. An entry whose processor is gone is
+    /// dropped with the next one added.
+    exchanges: Vec<(DisconnectHandle, Weak<()>)>,
 }
 
 /// A request that has no answer yet.
@@ -60,6 +66,8 @@ struct Call {
 struct Plugin {
     wake: Option<Wake>,
     notices: Vec<Notice>,
+    /// What the server last said of the active plugin.
+    status: Option<(Activation, ControllerCounts)>,
 }
 
 impl Shared {
@@ -177,6 +185,7 @@ impl Connection {
         let added = Plugin {
             wake,
             notices: Vec::new(),
+            status: None,
         };
         self.shared.state().plugins.insert(plugin, added);
     }
@@ -196,6 +205,38 @@ impl Connection {
             .unwrap_or_default()
     }
 
+    /// The activation and the controller's counts, as last heard.
+    pub(crate) fn status(&self, plugin: InstanceId) -> Option<(Activation, ControllerCounts)> {
+        self.shared
+            .state()
+            .plugins
+            .get(&plugin)
+            .and_then(|plugin| plugin.status.clone())
+    }
+
+    /// Ends the waits of `exchange`'s processor, which holds the other end of `alive`, when the server ends; at once
+    /// if it has.
+    pub(crate) fn watch(&self, exchange: DisconnectHandle, alive: Weak<()>) {
+        let mut state = self.shared.state();
+        // Under the lock the exit watcher takes after it has recorded the exit.
+        if self.shared.exit().is_some() {
+            exchange.disconnect();
+        } else {
+            state
+                .exchanges
+                .retain(|(_, alive)| alive.strong_count() > 0);
+            state.exchanges.push((exchange, alive));
+        }
+    }
+
+    /// A reply that has its answer already.
+    pub(crate) fn ready<T>(self: &Arc<Connection>, value: T) -> Reply<T> {
+        let (sender, reply) = mpsc::sync_channel(1);
+        // The receiver is at hand.
+        let _ = sender.send(Ok(value));
+        Reply::new(reply, Arc::clone(self))
+    }
+
     /// Queues `ask` about `plugin`. `take` makes the reply's value of the answer, on the reader thread, or here when
     /// the request cannot be sent.
     pub(crate) fn ask<T: Send + 'static>(
@@ -204,12 +245,23 @@ impl Connection {
         ask: Ask<'_>,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, Error> + Send + 'static,
     ) -> Reply<T> {
+        self.ask_with(plugin, ask, Vec::new(), take)
+    }
+
+    /// [`ask`](Self::ask), with OS handles that travel with the request.
+    pub(crate) fn ask_with<T: Send + 'static>(
+        self: &Arc<Connection>,
+        plugin: InstanceId,
+        ask: Ask<'_>,
+        handles: Vec<OwnedHandle>,
+        take: impl FnOnce(Result<Answer, Error>) -> Result<T, Error> + Send + 'static,
+    ) -> Reply<T> {
         let (value, reply) = mpsc::sync_channel(1);
         let answer = move |answer| {
             // A reply that was dropped gives the value back, and it is dropped here.
             let _ = value.send(take(answer));
         };
-        if let Err((answer, error)) = self.send(plugin, ask, Box::new(answer)) {
+        if let Err((answer, error)) = self.send(plugin, ask, handles, Box::new(answer)) {
             answer(Err(error));
         }
         Reply::new(reply, Arc::clone(self))
@@ -220,6 +272,7 @@ impl Connection {
         &self,
         plugin: InstanceId,
         ask: Ask<'_>,
+        handles: Vec<OwnedHandle>,
         answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
     ) -> Result<(), (Box<dyn FnOnce(Result<Answer, Error>) + Send>, Error)> {
         let name = ask.name();
@@ -237,7 +290,7 @@ impl Connection {
         match &state.queue {
             Some(queue) => {
                 // A writer that has stopped has ended the channel, and the reader then answers this call.
-                let _ = queue.send(message);
+                let _ = queue.send((message, handles));
                 state.calls.insert(call, Call { name, wake, answer });
                 Ok(())
             }
@@ -260,6 +313,7 @@ impl Drop for Connection {
                 state.queue.take(),
                 mem::take(&mut state.calls),
                 mem::take(&mut state.plugins),
+                mem::take(&mut state.exchanges),
             )
         };
         drop(left);
@@ -298,13 +352,21 @@ fn wait(shared: &Shared, mut child: Child, stop: &ShutdownHandle, exited: &SyncS
         let _ = shared.exit.set(status);
     }
     stop.shutdown();
+    // Every processor that waits, however long its deadline, is told at once.
+    for (exchange, _) in shared.state().exchanges.drain(..) {
+        exchange.disconnect();
+    }
     // The reader may be gone, and then nothing waits for this.
     let _ = exited.send(());
 }
 
-fn write(mut channel: HandleSender, queued: &Receiver<Vec<u8>>, stop: &ShutdownHandle) {
-    for message in queued {
-        if channel.send(&message).is_err() {
+fn write(
+    mut channel: HandleSender,
+    queued: &Receiver<(Vec<u8>, Vec<OwnedHandle>)>,
+    stop: &ShutdownHandle,
+) {
+    for (message, handles) in queued {
+        if channel.send_with_handles(&message, &handles).is_err() {
             stop.shutdown();
             break;
         }
@@ -382,6 +444,15 @@ fn arrived(shared: &Shared, message: Message) {
                 plugin.wake.clone()
             });
             raise(wake);
+        }
+        Message::Status {
+            plugin,
+            activation,
+            counts,
+        } => {
+            if let Some(plugin) = shared.state().plugins.get_mut(&plugin) {
+                plugin.status = Some((activation, counts));
+            }
         }
     }
 }

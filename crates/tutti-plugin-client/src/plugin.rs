@@ -2,10 +2,14 @@ use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
+use tutti_buffers::Float;
 use tutti_plugin_db::Format;
-use tutti_plugin_types::{Closed, Error, ErrorKind, InstanceId, Notice, ParamInfo, Ports, State};
+use tutti_plugin_types::{
+    Closed, Error, ErrorKind, InstanceId, Notice, ParamInfo, Ports, Setup, State,
+};
 
 use crate::Reply;
+use crate::activation::{self, Activate};
 use crate::connection::Connection;
 use crate::wire::{Answer, Ask};
 
@@ -21,6 +25,8 @@ pub struct Plugin {
     format: Format,
     /// Whether the server still has to be told to close it.
     open: bool,
+    /// Whether the instance has gone on to another handle, which the drop then leaves alone.
+    moved: bool,
 }
 
 impl Plugin {
@@ -30,6 +36,7 @@ impl Plugin {
             id,
             format,
             open: true,
+            moved: false,
         }
     }
 
@@ -100,6 +107,26 @@ impl Plugin {
         })
     }
 
+    /// Activates the plugin in its server, as `tutti_plugin_host::Plugin::activate`, on an audio thread of its own
+    /// there: the [`Controller`] stays with the app's main thread and the [`Processor`] goes to its audio thread.
+    ///
+    /// `F` is the width of the blocks' samples.
+    ///
+    /// # Errors
+    ///
+    /// A [`Failed`] giving the plugin back, inactive, with the in-process host's kind and reason;
+    /// [`ErrorKind::Unsupported`] for an activation too large to carry between the processes, and
+    /// [`ErrorKind::Gone`] when the server has ended.
+    pub fn activate<F: Float>(self, setup: Setup) -> Activate<F> {
+        activation::activate(self, setup)
+    }
+
+    /// Gives up this handle for another of the same instance.
+    pub(crate) fn pass_on(mut self) -> (Arc<Connection>, InstanceId, Format) {
+        self.moved = true;
+        (Arc::clone(&self.connection), self.id, self.format)
+    }
+
     fn ask<T: Send + 'static>(
         &mut self,
         ask: Ask<'_>,
@@ -119,6 +146,9 @@ impl Plugin {
 
 impl Drop for Plugin {
     fn drop(&mut self) {
+        if self.moved {
+            return;
+        }
         if self.open {
             // The reply is dropped at once: nothing waits for the answer.
             drop(

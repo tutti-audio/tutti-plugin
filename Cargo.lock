@@ -773,6 +773,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "thread-priority"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d2e834949be5111506bb252643498af1514f600d9e1dceedaa42afae155b67f"
+dependencies = [
+ "bitflags",
+ "cfg-if",
+ "libc",
+ "log",
+ "rustversion",
+ "windows",
+]
+
+[[package]]
 name = "thread_local"
 version = "1.1.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1016,6 +1030,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-ipc-exchange"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=00f184fcb660a38608bb80eb981278a540f53121#00f184fcb660a38608bb80eb981278a540f53121"
+dependencies = [
+ "loom",
+ "thiserror",
+ "tutti-ipc-notify",
+ "tutti-ipc-shm",
+]
+
+[[package]]
+name = "tutti-ipc-notify"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=00f184fcb660a38608bb80eb981278a540f53121#00f184fcb660a38608bb80eb981278a540f53121"
+dependencies = [
+ "libc",
+ "loom",
+ "rustix",
+ "thiserror",
+ "tutti-ipc-shm",
+ "windows-sys",
+]
+
+[[package]]
 name = "tutti-ipc-shm"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-ipc?rev=00f184fcb660a38608bb80eb981278a540f53121#00f184fcb660a38608bb80eb981278a540f53121"
@@ -1082,14 +1120,21 @@ dependencies = [
 name = "tutti-plugin-client"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "postcard",
  "serde",
  "tutti-buffers",
+ "tutti-events",
  "tutti-ipc-channel",
+ "tutti-ipc-exchange",
+ "tutti-midi1",
+ "tutti-music",
  "tutti-param",
  "tutti-plugin-child",
  "tutti-plugin-db",
  "tutti-plugin-types",
+ "tutti-rt-metrics",
+ "tutti-rt-seqlock",
  "tutti-units",
 ]
 
@@ -1106,11 +1151,14 @@ dependencies = [
  "tutti-events",
  "tutti-midi1",
  "tutti-music",
+ "tutti-plugin-client",
  "tutti-plugin-db",
  "tutti-plugin-host",
+ "tutti-plugin-server",
  "tutti-plugin-types",
  "tutti-plugin-ump",
  "tutti-rt-main-thread",
+ "tutti-rt-scope",
  "tutti-shared-plugin",
  "tutti-units",
 ]
@@ -1190,9 +1238,13 @@ dependencies = [
 name = "tutti-plugin-server"
 version = "0.1.0"
 dependencies = [
+ "arrayvec",
+ "bytemuck",
  "tempfile",
+ "thread-priority",
  "tutti-fault-plugin",
  "tutti-ipc-channel",
+ "tutti-ipc-exchange",
  "tutti-plugin-child",
  "tutti-plugin-client",
  "tutti-plugin-db",

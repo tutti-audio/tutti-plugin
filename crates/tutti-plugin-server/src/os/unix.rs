@@ -1,0 +1,20 @@
+use thread_priority::unix::{
+    RealtimeThreadSchedulePolicy, ThreadSchedulePolicy, set_thread_priority_and_policy,
+    thread_native_id,
+};
+use thread_priority::{Error, ThreadPriority, ThreadPriorityValue};
+
+/// Where the thread stands among the real-time ones, of thread-priority's 0 to 99: high, and below the top, which
+/// audio systems keep for their drivers.
+const PRIORITY: u8 = 70;
+
+/// Gives the calling thread real-time priority. On Linux this takes an `rtprio` limit or `CAP_SYS_NICE`.
+pub(crate) fn realtime() -> Result<(), Error> {
+    let priority = ThreadPriorityValue::try_from(PRIORITY)
+        .map_err(|_| Error::Priority("the priority is out of range"))?;
+    set_thread_priority_and_policy(
+        thread_native_id(),
+        ThreadPriority::Crossplatform(priority),
+        ThreadSchedulePolicy::Realtime(RealtimeThreadSchedulePolicy::Fifo),
+    )
+}
