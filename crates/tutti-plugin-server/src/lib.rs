@@ -7,14 +7,15 @@
 //! # Threads
 //!
 //! The thread that calls [`run`] is the plugins' main thread: every plugin is loaded, used and closed on it, by
-//! `tutti-plugin-host`, and every plugin's `RunLoop` is served from it. Between requests it waits as the OS has a main
-//! thread wait: on Linux in `poll`, over the plugins' descriptors and until their next timer; on Windows in
-//! `MsgWaitForMultipleObjectsEx`, dispatching the window messages, on a thread set up for OLE; on macOS in the thread's
-//! `CFRunLoop`, where the plugins' own sources and timers and the main dispatch queue run. One more thread, `tp-server-read`, reads the channel into a queue, so that the client's writes
-//! never wait for a plugin. Each active plugin has an audio thread of its own, `tp-audio-<instance>`, which takes its
-//! blocks from shared memory and runs them, at real-time priority where the OS grants it. A plugin that hangs in a
-//! block holds up its own thread alone. When the channel ends (the client dropped the server, or its process died), that thread
-//! gives the main thread 2 seconds to finish and then ends the process, also with a plugin hung in a call.
+//! `tutti-plugin-host`, and every plugin's `RunLoop` is served from it. Between requests it waits as the OS has a
+//! main thread wait: on Linux in `poll`, over the plugins' descriptors and until their next timer; on Windows in
+//! `MsgWaitForMultipleObjectsEx`, dispatching the window messages, on a thread set up for OLE; on macOS in the
+//! thread's `CFRunLoop`, where the plugins' own sources and timers and the main dispatch queue run. One more thread,
+//! `tp-server-read`, reads the channel into a queue, so that the client's writes never wait for a plugin. Each active
+//! plugin has an audio thread of its own, `tp-audio-<instance>`, which takes its blocks from shared memory and runs
+//! them, at real-time priority where the OS grants it. A plugin that hangs in a block holds up its own thread alone.
+//! When the channel ends (the client dropped the server, or its process died), that thread gives the main thread 2
+//! seconds to finish and then ends the process, also with a plugin hung in a call.
 //!
 //! # Features
 //!
