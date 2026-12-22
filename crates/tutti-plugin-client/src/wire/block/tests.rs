@@ -183,9 +183,11 @@ fn a_reason_has_the_room_before_its_cause() {
     assert_eq!(text.cause(), None);
     let text = Text::new("reason", None::<&str>);
     assert_eq!((text.reason(), text.cause()), ("reason", None));
-    // What follows a piece that was cut is left out, though it would fit.
+    // What follows a piece that was cut is left out, though it would fit. The last one is not a literal, which would
+    // be written in one piece with the one before it.
+    let after = String::from("x");
     let cut = Text::new(
-        format_args!("{}é{}", "r".repeat(TEXT - 1), "x"),
+        format_args!("{}é{after}", "r".repeat(TEXT - 1)),
         None::<&str>,
     );
     assert_eq!(cut.reason(), &long[..TEXT - 1]);
