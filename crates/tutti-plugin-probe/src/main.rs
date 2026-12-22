@@ -5,7 +5,7 @@
 //!
 //! Exit code 2 is a failure of the probe's own setup, 3 a result it could not deliver; the parent finds no phase for
 //! the first and reads the second as the child's being abandoned, so neither is blamed on the plugin.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 
 #[cfg_attr(
     not(any(feature = "clap", feature = "vst3")),
@@ -41,7 +41,7 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), u8> {
     let main_thread = describe::main_thread().ok_or(SETUP_FAILED)?;
-    os::suppress_error_ui();
+    tutti_plugin_child::suppress_error_ui();
     let parent = os::private_stdin().map_err(|_| SETUP_FAILED)?;
     let (dir, id) = parse(std::env::args_os().skip(1)).ok_or(SETUP_FAILED)?;
     let dir = SentinelDir::open(dir).map_err(|_| SETUP_FAILED)?;

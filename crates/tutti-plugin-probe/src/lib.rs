@@ -138,7 +138,7 @@
 //!
 //! 1. On Windows, switches off the crash dialogs and error boxes (`SetErrorMode`, `WerSetFlags`). Other systems have
 //!    none to switch off for a process with no window; on macOS a crash is written to the crash reports and shown to
-//!    nobody (see `os.rs`).
+//!    nobody (see `tutti_plugin_child::suppress_error_ui`).
 //! 2. Keeps a private duplicate of its standard input, which its parent holds the other end of: a plugin that closes
 //!    descriptor 0 cannot make the watcher read an end of file.
 //! 3. Reads the attempt, takes the attempt's lock and starts two threads that end the process by `abort` (which runs

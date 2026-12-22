@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/tutti-plugin-child",
     "crates/tutti-plugin-db",
     "crates/tutti-plugin-scan",
     "crates/tutti-plugin-probe",
@@ -52,6 +53,8 @@ tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d
 tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.1.0" }
 # Universal MIDI Packets and their per-note state, at the revision of `tutti-midi1`.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "da93f0de3410bbe9bde8270deeabb91e1bf5aea3", version = "0.1.0" }
+# Process groups: killing a child with what it started, without `unsafe` on unix.
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
 # The range contract a range-checked type is tested against.
 tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.0.0" }
 serde_bytes = { version = "0.11", default-features = false }

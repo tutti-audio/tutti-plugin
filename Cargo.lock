@@ -1048,6 +1048,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-plugin-child"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rustix",
+ "tempfile",
+ "windows-sys",
+]
+
+[[package]]
 name = "tutti-plugin-contract"
 version = "0.1.0"
 dependencies = [
@@ -1115,11 +1125,11 @@ dependencies = [
  "tracing",
  "tutti-clap-test-plugin",
  "tutti-fault-plugin",
+ "tutti-plugin-child",
  "tutti-plugin-db",
  "tutti-plugin-scan",
  "tutti-vst3-test-plugin",
  "web-time",
- "windows-sys",
 ]
 
 [[package]]
