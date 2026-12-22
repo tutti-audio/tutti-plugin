@@ -1,4 +1,4 @@
-use tutti_shared_plugin::transcript::{self, Saved};
+use tutti_shared_plugin::transcript::{self, Kind, Saved};
 use tutti_vst3_sys::Steinberg::Vst::{IAudioProcessorTrait, IComponentTrait, kInfiniteTail};
 use tutti_vst3_sys::Steinberg::{kResultFalse, kResultOk};
 
@@ -9,8 +9,7 @@ pub(crate) fn blob(word: u32, values: [f64; 6]) -> Vec<u8> {
     transcript::encode(&Saved {
         word,
         values,
-        dropped: 0,
-        records: Vec::new(),
+        ..Saved::default()
     })
 }
 
@@ -69,6 +68,19 @@ fn a_script_that_refuses_activation_makes_set_active_fail() {
 }
 
 #[test]
+fn a_script_that_refuses_deactivation_makes_set_active_false_fail_and_is_recorded_all_the_same() {
+    let pair = Pair::new();
+    // SAFETY: the component is live.
+    unsafe {
+        assert_eq!(pair.component.setActive(1), kResultOk);
+        // Bit 13.
+        assert_eq!(pair.set_component_state(&blob(0x2000, [0.5; 6])), kResultOk);
+        assert_eq!(pair.component.setActive(0), kResultFalse);
+    }
+    assert_eq!(pair.component_saved().of(Kind::Deactivate).count(), 1);
+}
+
+#[test]
 fn a_script_that_does_not_take_64_bit_samples_answers_so_to_can_process_sample_size() {
     let pair = Pair::new();
     let can = |size: i32| {
@@ -85,8 +97,8 @@ fn a_script_that_does_not_take_64_bit_samples_answers_so_to_can_process_sample_s
 fn an_unknown_script_word_or_a_malformed_blob_is_refused_and_changes_nothing() {
     let pair = Pair::new();
     assert_eq!(pair.set_component_state(&blob(0x01, [0.25; 6])), kResultOk);
-    // Mode 5, tail 3 and reserved bit 13 are each unknown.
-    for word in [0x05, 0x30, 0x2000, u32::MAX] {
+    // Mode 5, tail 3 and reserved bit 14 are each unknown.
+    for word in [0x05, 0x30, 0x4000, u32::MAX] {
         assert_eq!(
             pair.set_component_state(&blob(word, [0.75; 6])),
             kResultFalse,

@@ -2,7 +2,7 @@
 //!
 //! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent), bits
 //! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap), bit 6 refuses `activate`, bits `7..=11` change
-//! what the plugin declares of itself and bit 12 what it takes (see [`Script`]); every other bit is reserved and a word that sets one is
+//! what the plugin declares of itself and bits `12..=13` what it takes (see [`Script`]); every other bit is reserved and a word that sets one is
 //! refused, so a test that scripts the plugin with a word this version does not know fails instead of running
 //! unconfigured.
 
@@ -64,6 +64,8 @@ pub(crate) struct Script {
     /// Bit 12: the plugin does not process 64-bit samples: CLAP's audio ports do not flag 64-bit support, VST 3's
     /// `canProcessSampleSize` says no to `kSample64`.
     pub(crate) no_f64: bool,
+    /// Bit 13 (VST 3 only; CLAP's `deactivate` answers nothing): `setActive(false)` is refused.
+    pub(crate) refuse_deactivate: bool,
 }
 
 impl Default for Script {
@@ -78,6 +80,7 @@ impl Default for Script {
             untyped_aux: false,
             identity_plain: false,
             no_f64: false,
+            refuse_deactivate: false,
         }
     }
 }
@@ -100,7 +103,7 @@ impl Script {
             _ => return None,
         };
         let bit = |n: u32| word & (1 << n) != 0;
-        (word >> 13 == 0).then_some(Script {
+        (word >> 14 == 0).then_some(Script {
             mode,
             tail,
             refuse_activate: bit(6),
@@ -110,6 +113,7 @@ impl Script {
             untyped_aux: bit(10),
             identity_plain: bit(11),
             no_f64: bit(12),
+            refuse_deactivate: bit(13),
         })
     }
 
@@ -125,6 +129,7 @@ impl Script {
             self.untyped_aux,
             self.identity_plain,
             self.no_f64,
+            self.refuse_deactivate,
         ];
         let flags = flags
             .iter()

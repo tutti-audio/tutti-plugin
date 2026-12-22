@@ -5,7 +5,7 @@ mod load;
 mod params;
 mod ports;
 
-pub(crate) use activate::activate;
+pub(crate) use activate::{activate, close, deactivate};
 pub(crate) use load::load;
 pub(crate) use params::params;
 pub(crate) use ports::ports;

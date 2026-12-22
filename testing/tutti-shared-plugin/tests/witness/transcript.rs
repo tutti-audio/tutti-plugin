@@ -1,4 +1,4 @@
-use tutti_shared_plugin::transcript::{self, CAPACITY, Kind, ParseError};
+use tutti_shared_plugin::transcript::{self, CAPACITY, FAREWELLS, Kind, ParseError};
 
 use crate::host::Plugin;
 
@@ -14,6 +14,18 @@ fn head(word: u32, dropped: u32, count: u32) -> Vec<u8> {
     b
 }
 
+/// What follows the records: the saving object's serial, then each ended object's serial and record kinds.
+fn tail(serial: u32, farewells: &[(u32, &[u8])]) -> Vec<u8> {
+    let mut b = serial.to_le_bytes().to_vec();
+    b.extend((farewells.len() as u32).to_le_bytes());
+    for (serial, kinds) in farewells {
+        b.extend(serial.to_le_bytes());
+        b.extend((kinds.len() as u32).to_le_bytes());
+        b.extend(*kinds);
+    }
+    b
+}
+
 fn record(kind: u8, id: u32, value: f64) -> Vec<u8> {
     let mut b = vec![kind];
     b.extend(id.to_le_bytes());
@@ -26,6 +38,7 @@ fn the_reader_parses_the_layout() {
     let mut b = head(0x21, 3, 2);
     b.extend(record(1, 512, 48_000.0));
     b.extend(record(7, 65_536, 1.0));
+    b.extend(tail(9, &[(4, &[0, 13])]));
     let saved = transcript::parse(&b).unwrap();
     assert_eq!((saved.word, saved.dropped), (0x21, 3));
     assert_eq!(saved.values, [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]);
@@ -41,6 +54,9 @@ fn the_reader_parses_the_layout() {
             (Kind::PortActive, 65_536, 1.0)
         ]
     );
+    assert_eq!(saved.serial, 9);
+    assert_eq!(saved.farewell(4), Some(&[Kind::Init, Kind::Terminate][..]));
+    assert_eq!(saved.farewell(9), None);
 }
 
 #[test]
@@ -48,6 +64,7 @@ fn the_reader_refuses_what_is_not_a_state() {
     let good = head(0, 0, 1)
         .into_iter()
         .chain(record(0, 0, 0.0))
+        .chain(tail(1, &[]))
         .collect::<Vec<_>>();
     assert!(transcript::parse(&good).is_ok());
     assert_eq!(transcript::parse(&good[..2]), Err(ParseError::Truncated));
@@ -64,6 +81,13 @@ fn the_reader_refuses_what_is_not_a_state() {
     assert_eq!(transcript::parse(&trailing), Err(ParseError::TrailingBytes));
     let mut unknown = head(0, 0, 1);
     unknown.extend(record(200, 0, 0.0));
+    let mut crowd = head(0, 0, 0);
+    crowd.extend(1u32.to_le_bytes());
+    crowd.extend((FAREWELLS as u32 + 1).to_le_bytes());
+    assert_eq!(
+        transcript::parse(&crowd),
+        Err(ParseError::TooManyFarewells(FAREWELLS as u32 + 1))
+    );
     assert_eq!(
         transcript::parse(&unknown),
         Err(ParseError::UnknownKind(200))
@@ -102,6 +126,33 @@ fn the_plugin_records_the_calls_in_the_order_they_arrived() {
 }
 
 #[test]
+fn a_destroyed_plugin_is_remembered_by_its_serial_and_none_of_it_is_in_the_records_of_another() {
+    let remaining = Plugin::new();
+    let serial = {
+        let ended = Plugin::new();
+        assert!(ended.activate(44_100.0, 1, 256));
+        ended.deactivate();
+        ended.saved().serial
+    };
+    let saved = remaining.saved();
+    assert_ne!(saved.serial, serial);
+    assert_eq!(
+        saved.farewell(serial),
+        Some(
+            &[
+                Kind::Init,
+                Kind::MinBlock,
+                Kind::Activate,
+                Kind::Deactivate,
+                Kind::Terminate
+            ][..]
+        )
+    );
+    let own: Vec<Kind> = saved.records.iter().map(|r| r.kind).collect();
+    assert_eq!(own, [Kind::Init]);
+}
+
+#[test]
 fn a_kind_is_named_by_its_code_and_a_code_past_the_kinds_names_none() {
     // The codes are the kinds' positions in their declaration, which a blob's records carry.
     for (code, kind) in [
@@ -109,10 +160,11 @@ fn a_kind_is_named_by_its_code_and_a_code_past_the_kinds_names_none() {
         (10, Kind::Connect),
         (11, Kind::MinBlock),
         (12, Kind::EventBusActive),
+        (13, Kind::Terminate),
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(13), None);
+    assert_eq!(Kind::from_code(14), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

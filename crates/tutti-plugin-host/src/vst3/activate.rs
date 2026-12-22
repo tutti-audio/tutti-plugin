@@ -1,6 +1,6 @@
 use tutti_buffers::Float;
 use tutti_plugin_types::{
-    Activation, Direction, Error, ErrorKind, Layout, Ports, ProcessMode, Setup,
+    Activation, Direction, Error, ErrorKind, InstanceId, Layout, Ports, ProcessMode, Setup,
 };
 use tutti_vst3::{
     Active, ChangeCapacity, Direction as Wire, EventCapacity, Inactive, MediaType,
@@ -93,6 +93,47 @@ fn undo(active: Binding<Active>) -> Plugin {
             "deactivation is busy only for a thread that forgot an audio-thread guard, and the layer forgets none"
         ),
     }
+}
+
+/// Deactivates the plugin, back to inactive. A plugin that refuses `setActive(false)` is deactivated all the same, and
+/// the refusal is reported as one event.
+pub(crate) fn deactivate(
+    plugin: Binding<Active>,
+    instance: InstanceId,
+) -> Result<Binding<Inactive>, Failed<Binding<Active>>> {
+    let before = plugin.counts().deactivate_refusals;
+    match plugin.deactivate() {
+        Ok(plugin) => {
+            let refused = plugin.counts().deactivate_refusals.saturating_sub(before);
+            if refused > 0 {
+                tracing::warn!(
+                    instance = instance.0,
+                    call = "deactivate",
+                    refused,
+                    "the plugin refused setActive(false) and is deactivated all the same"
+                );
+            }
+            Ok(plugin.into_inactive())
+        }
+        Err(failed) => {
+            let (plugin, error) = failed.into_parts();
+            Err(Failed::new(
+                plugin,
+                error_map::vst3("deactivate: the plugin was not deactivated", error),
+            ))
+        }
+    }
+}
+
+/// Closes the plugin without waiting.
+pub(crate) fn close(plugin: Binding<Active>) -> Result<(), Failed<Binding<Active>>> {
+    plugin.close().map_err(|failed| {
+        let (plugin, error) = failed.into_parts();
+        Failed::new(
+            plugin,
+            error_map::vst3("close: the plugin was not closed", error),
+        )
+    })
 }
 
 /// The arrangements the layout asks of the buses: the ones the plugin declares.

@@ -1,7 +1,10 @@
 use std::fmt;
 use std::marker::PhantomData;
 
-use tutti_plugin_types::{Activation, InstanceId};
+use tutti_buffers::Float;
+use tutti_plugin_types::{Activation, Error, ErrorKind, InstanceId};
+
+use crate::{Failed, Plugin, Processor};
 
 /// The binding's main-thread half of one activation.
 pub(crate) enum Binding {
@@ -23,7 +26,7 @@ pub struct Controller {
     main_thread: PhantomData<*const ()>,
 }
 
-/// What a controller holds, boxed so that a [`Controller`] moves at the size of a pointer.
+/// What a controller holds, boxed so that a [`Controller`] moves and is handed back at the size of a pointer.
 pub(crate) struct Parts {
     #[cfg_attr(
         not(any(feature = "clap", feature = "vst3")),
@@ -62,7 +65,7 @@ impl Controller {
     /// What the plugin reported when it was activated.
     ///
     /// The latency, the tail ceiling, the ports and the layout are what the plugin said then: a plugin that changes one
-    /// of them later is still reported as it was.
+    /// of them later is still reported as it was, until the app deactivates and activates it again.
     #[must_use]
     pub fn activation(&self) -> &Activation {
         &self.parts.activation
@@ -91,6 +94,136 @@ impl Controller {
             Binding::Vst3(plugin) => Some(plugin),
             #[cfg(feature = "clap")]
             Binding::Clap(_) => None,
+        }
+    }
+}
+
+#[cfg_attr(
+    not(any(feature = "clap", feature = "vst3")),
+    allow(
+        clippy::drop_non_drop,
+        reason = "no format is on, so a processor holds nothing to drop"
+    )
+)]
+impl Controller {
+    /// Whether `processor` is this activation's: the processor of another plugin is handed back.
+    fn owns<F: Float>(&self, processor: &Processor<F>, call: &str) -> Result<(), Error> {
+        if processor.instance() == self.parts.instance {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!("{call}: the processor belongs to another plugin"),
+            ))
+        }
+    }
+
+    /// Deactivates the plugin: it stops processing if it was, `setActive(false)` runs, and the plugin is inactive again,
+    /// to be activated with another setup or width or closed. A restart is this and then
+    /// [`Plugin::activate`](crate::Plugin::activate): neither format has a restart call, and the latency, the tail
+    /// ceiling, the ports and the layout are read again by the activation.
+    ///
+    /// The old processor is taken by value, so no block can be running: it is dropped here, on the calling thread.
+    /// A plugin that refuses `setActive(false)` (VST 3) is deactivated all the same, and the refusal is one `tracing`
+    /// event at `WARN` with the fields `instance`, `call` (`"deactivate"`) and `refused`, until the layer counts it.
+    ///
+    /// # Errors
+    ///
+    /// A [`Failed`] giving the controller and the processor back, as they were:
+    /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when the processor is another plugin's,
+    /// [`ErrorKind::Busy`](crate::ErrorKind::Busy) when the binding's audio-thread role is held, which the layer itself
+    /// never holds. The reason says `deactivate: `.
+    pub fn deactivate<F: Float>(
+        self,
+        old: Processor<F>,
+    ) -> Result<Plugin, Failed<(Controller, Processor<F>)>> {
+        if let Err(error) = self.owns(&old, "deactivate") {
+            return Err(Failed::new((self, old), error));
+        }
+        match self.end() {
+            Ok(plugin) => {
+                drop(old);
+                Ok(plugin)
+            }
+            Err(failed) => Err(failed.map(|controller| (controller, old))),
+        }
+    }
+
+    /// Ends the plugin: it is deactivated, destroyed and, when it was the last of its library, the library is unloaded.
+    ///
+    /// It never waits, and takes the old processor by value as [`deactivate`](Self::deactivate) does.
+    ///
+    /// # Errors
+    ///
+    /// A [`Failed`] giving the controller and the processor back:
+    /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when the processor is another plugin's,
+    /// [`ErrorKind::Busy`](crate::ErrorKind::Busy) while another thread holds the plugin's audio-thread role. Retry
+    /// later.
+    pub fn close<F: Float>(
+        self,
+        old: Processor<F>,
+    ) -> Result<(), Failed<(Controller, Processor<F>)>> {
+        if let Err(error) = self.owns(&old, "close") {
+            return Err(Failed::new((self, old), error));
+        }
+        match self.shut() {
+            Ok(()) => {
+                drop(old);
+                Ok(())
+            }
+            Err(failed) => Err(failed.map(|controller| (controller, old))),
+        }
+    }
+
+    /// Deactivates the binding's plugin, and reports a refusal of `setActive(false)`.
+    #[cfg_attr(
+        not(any(feature = "clap", feature = "vst3")),
+        allow(unused_variables, reason = "no format is on, so no controller exists")
+    )]
+    fn end(self) -> Result<Plugin, Failed<Controller>> {
+        let Parts {
+            binding,
+            activation,
+            instance,
+        } = *self.parts;
+        match binding {
+            #[cfg(feature = "clap")]
+            Binding::Clap(plugin) => crate::clap::deactivate(plugin)
+                .map(Plugin::from_clap)
+                .map_err(|failed| {
+                    failed
+                        .map(|plugin| Controller::new(Binding::Clap(plugin), activation, instance))
+                }),
+            #[cfg(feature = "vst3")]
+            Binding::Vst3(plugin) => crate::vst3::deactivate(plugin, instance)
+                .map(Plugin::from_vst3)
+                .map_err(|failed| {
+                    failed
+                        .map(|plugin| Controller::new(Binding::Vst3(plugin), activation, instance))
+                }),
+        }
+    }
+
+    /// Closes the binding's plugin.
+    #[cfg_attr(
+        not(any(feature = "clap", feature = "vst3")),
+        allow(unused_variables, reason = "no format is on, so no controller exists")
+    )]
+    fn shut(self) -> Result<(), Failed<Controller>> {
+        let Parts {
+            binding,
+            activation,
+            instance,
+        } = *self.parts;
+        match binding {
+            #[cfg(feature = "clap")]
+            Binding::Clap(plugin) => crate::clap::close(plugin).map_err(|failed| {
+                failed.map(|plugin| Controller::new(Binding::Clap(plugin), activation, instance))
+            }),
+            #[cfg(feature = "vst3")]
+            Binding::Vst3(plugin) => crate::vst3::close(plugin).map_err(|failed| {
+                failed.map(|plugin| Controller::new(Binding::Vst3(plugin), activation, instance))
+            }),
         }
     }
 }

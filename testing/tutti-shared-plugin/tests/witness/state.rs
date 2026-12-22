@@ -9,8 +9,7 @@ pub(crate) fn blob(word: u32, values: [f64; 6]) -> Vec<u8> {
     transcript::encode(&Saved {
         word,
         values,
-        dropped: 0,
-        records: Vec::new(),
+        ..Saved::default()
     })
 }
 
@@ -64,8 +63,8 @@ fn a_script_that_refuses_activation_makes_activate_fail() {
 fn an_unknown_script_word_is_refused_and_changes_nothing() {
     let plugin = Plugin::new();
     assert!(plugin.restore(&blob(0x01, [0.25; 6])));
-    // Mode 5, tail 3 and reserved bit 13 are each unknown.
-    for word in [0x05, 0x30, 0x2000, u32::MAX] {
+    // Mode 5, tail 3 and reserved bit 14 are each unknown.
+    for word in [0x05, 0x30, 0x4000, u32::MAX] {
         assert!(!plugin.restore(&blob(word, [0.75; 6])), "word {word:#x}");
     }
     let saved = plugin.saved();

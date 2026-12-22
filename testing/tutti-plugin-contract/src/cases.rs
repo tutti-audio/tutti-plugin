@@ -142,8 +142,7 @@ fn script_blob(before: &Saved, word: u32) -> Vec<u8> {
     transcript::encode(&Saved {
         word,
         values: before.values,
-        dropped: 0,
-        records: Vec::new(),
+        ..Saved::default()
     })
 }
 
@@ -311,21 +310,28 @@ fn wake_is_not_raised_by_load(ctx: &Ctx<'_>) {
     assert_eq!(woken.load(Ordering::Relaxed), 0, "the wake ran");
 }
 
-/// A close ends the plugin; the same library loads again after, as a fresh instance with a fresh transcript.
+/// A close ends the plugin; the same library loads again after, as a fresh instance with a fresh transcript. Some OSes
+/// keep a library loaded after its last plugin and some do not, so the case also loads one with another plugin of the
+/// library still there.
 fn close_ends_the_plugin(ctx: &Ctx<'_>) {
     let first = load(ctx);
     let first_id = instance(&first);
     close(first);
-    let mut again = load(ctx);
-    assert_ne!(
-        instance(&again),
-        first_id,
-        "an instance's name is not reused"
-    );
-    let transcripts = transcripts(&mut again);
-    let kinds: Vec<Kind> = transcripts[0].records.iter().map(|r| r.kind).collect();
-    assert_eq!(kinds, spec::load_records(ctx.format), "a fresh instance");
-    close(again);
+    let fresh = |closed| {
+        let mut again = load(ctx);
+        assert_ne!(instance(&again), closed, "an instance's name is not reused");
+        let transcripts = transcripts(&mut again);
+        let kinds: Vec<Kind> = transcripts[0].records.iter().map(|r| r.kind).collect();
+        assert_eq!(kinds, spec::load_records(ctx.format), "a fresh instance");
+        close(again);
+    };
+    fresh(first_id);
+    let held = load(ctx);
+    let second = load(ctx);
+    let second_id = instance(&second);
+    close(second);
+    fresh(second_id);
+    close(held);
 }
 
 fn instance(plugin: &Plugin) -> tutti_plugin_types::InstanceId {

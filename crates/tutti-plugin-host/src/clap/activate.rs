@@ -1,6 +1,7 @@
 use tutti_buffers::{Float, FloatWidth};
 use tutti_clap::{
-    AudioPortFlags, Direction as Wire, EventCapacity, Inactive, Plugin as Binding, SampleSize,
+    Active, AudioPortFlags, Direction as Wire, EventCapacity, Inactive, Plugin as Binding,
+    SampleSize,
 };
 use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Layout, Ports, Setup};
 use tutti_units::{Latency, Samples, Tail};
@@ -46,6 +47,30 @@ pub(crate) fn activate<F: Float>(
         controller: ControllerBinding::Clap(active),
         processor: ProcessorBinding::Clap(processor),
         activation,
+    })
+}
+
+/// Deactivates the plugin, which the layer's own typestate keeps from being busy.
+pub(crate) fn deactivate(
+    plugin: Binding<Active>,
+) -> Result<Binding<Inactive>, Failed<Binding<Active>>> {
+    plugin.deactivate().map_err(|failed| {
+        let (plugin, error) = failed.into_parts();
+        Failed::new(
+            plugin,
+            error_map::clap("deactivate: the plugin was not deactivated", error),
+        )
+    })
+}
+
+/// Closes the plugin without waiting.
+pub(crate) fn close(plugin: Binding<Active>) -> Result<(), Failed<Binding<Active>>> {
+    plugin.close().map_err(|failed| {
+        let (plugin, error) = failed.into_parts();
+        Failed::new(
+            plugin,
+            error_map::clap("close: the plugin was not closed", error),
+        )
     })
 }
 

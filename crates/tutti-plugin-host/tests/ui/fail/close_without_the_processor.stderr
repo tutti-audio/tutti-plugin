@@ -1,0 +1,15 @@
+error[E0061]: this method takes 1 argument but 0 arguments were supplied
+ --> tests/ui/fail/close_without_the_processor.rs:5:24
+  |
+5 |     let _ = controller.close();
+  |                        ^^^^^-- argument #1 of type `tutti_plugin_host::Processor<_>` is missing
+  |
+note: method defined here
+ --> src/controller.rs
+  |
+  |     pub fn close<F: Float>(
+  |            ^^^^^
+help: provide the argument
+  |
+5 |     let _ = controller.close(/* old */);
+  |                              +++++++++

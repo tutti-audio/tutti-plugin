@@ -11,7 +11,8 @@ format behind the features `clap` and `vst3` (none on by default; with none on, 
   the call (an index is a position in its own list); a parameter that cannot be read is skipped and reported as a
   `tracing` event.
 - `Plugin::activate::<F>(Setup)`: a `Controller` (main thread, `!Send`) and a `Processor<F>` (`Send`; the width is its
-  type); a refused activation hands the plugin back. The layer grants the layout the plugin declares: a request for
+  type); a refused activation hands the plugin back. `Controller::deactivate` and `close` take the processor back; a
+  restart is a deactivate and then an activate. The layer grants the layout the plugin declares: a request for
   another channel map is `Refused`.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 

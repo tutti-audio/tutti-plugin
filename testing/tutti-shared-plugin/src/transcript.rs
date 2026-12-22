@@ -3,7 +3,9 @@
 //!
 //! The blob is little-endian: [`MAGIC`], the script word (`u32`), the six parameter values (`f64`, normalized, in
 //! id order), the count of records the plugin had no room for (`u32`), the record count (`u32`), and the records,
-//! each a kind byte, an id (`u32`) and a value (`f64`). Restoring it sets the script word and the values and
+//! each a kind byte, an id (`u32`) and a value (`f64`). Then the saving object's serial number (`u32`), the count of
+//! ended objects the plugin's library remembers (`u32`) and each of them: its serial number (`u32`), its record count
+//! (`u32`) and the kind byte of each record. Restoring it sets the script word and the values and
 //! imports nothing else: a restored plugin starts its own transcript.
 
 use std::fmt;
@@ -12,6 +14,8 @@ use std::fmt;
 pub const MAGIC: [u8; 4] = *b"TSP1";
 /// The most records one transcript holds; a later one is counted in [`Saved::dropped`].
 pub const CAPACITY: usize = 1024;
+/// The most ended objects the library remembers, and so a blob names.
+pub const FAREWELLS: usize = 64;
 /// How many parameter values the blob holds.
 pub const VALUES: usize = 6;
 
@@ -51,9 +55,11 @@ pub enum Kind {
     /// An event bus was switched (VST 3 `activateBus` of an event bus): the `id` is the bus's index, plus 65536 for an
     /// output; the `value` is 1 for active and 0 for inactive.
     EventBusActive,
+    /// The plugin object was destroyed (CLAP `destroy`, VST 3 `IPluginBase::terminate` of the object).
+    Terminate,
 }
 
-const KINDS: [Kind; 13] = [
+const KINDS: [Kind; 14] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -67,6 +73,7 @@ const KINDS: [Kind; 13] = [
     Kind::Connect,
     Kind::MinBlock,
     Kind::EventBusActive,
+    Kind::Terminate,
 ];
 
 impl Kind {
@@ -92,8 +99,17 @@ pub struct Record {
     pub value: f64,
 }
 
+/// What an object that ended recorded, as the library remembers it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Farewell {
+    /// The ended object's [`Saved::serial`].
+    pub serial: u32,
+    /// The kinds of its records in order; the last is [`Kind::Terminate`].
+    pub kinds: Vec<Kind>,
+}
+
 /// A saved state, parsed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Saved {
     /// The script word.
     pub word: u32,
@@ -101,14 +117,29 @@ pub struct Saved {
     pub values: [f64; VALUES],
     /// How many records did not fit in [`CAPACITY`].
     pub dropped: u32,
-    /// The records, in the order the host's calls arrived.
+    /// The records of the object that saved, in the order the host's calls arrived.
     pub records: Vec<Record>,
+    /// The number that names the object that saved: each object of the library has its own.
+    pub serial: u32,
+    /// The objects that ended while the library has been loaded, in the order they ended. How long that is depends on
+    /// the OS (some never unload a library), so it may name objects of a much earlier use of the library: look one up
+    /// by its serial number.
+    pub farewells: Vec<Farewell>,
 }
 
 impl Saved {
     /// The records of one kind, in order.
     pub fn of(&self, kind: Kind) -> impl Iterator<Item = &Record> {
         self.records.iter().filter(move |r| r.kind == kind)
+    }
+
+    /// What the ended object `serial` recorded, or `None` when the library does not remember one.
+    #[must_use]
+    pub fn farewell(&self, serial: u32) -> Option<&[Kind]> {
+        self.farewells
+            .iter()
+            .find(|f| f.serial == serial)
+            .map(|f| f.kinds.as_slice())
     }
 }
 
@@ -124,8 +155,10 @@ pub enum ParseError {
     TrailingBytes,
     /// A record names a kind this version does not know.
     UnknownKind(u8),
-    /// More records than [`CAPACITY`].
+    /// More records than [`CAPACITY`], in one list.
     TooManyRecords(u32),
+    /// More ended objects than [`FAREWELLS`].
+    TooManyFarewells(u32),
 }
 
 impl fmt::Display for ParseError {
@@ -137,6 +170,12 @@ impl fmt::Display for ParseError {
             ParseError::UnknownKind(k) => write!(f, "unknown record kind {k}"),
             ParseError::TooManyRecords(n) => {
                 write!(f, "{n} records, more than the {CAPACITY} the plugin holds")
+            }
+            ParseError::TooManyFarewells(n) => {
+                write!(
+                    f,
+                    "{n} ended objects, more than the {FAREWELLS} the library remembers"
+                )
             }
         }
     }
@@ -174,40 +213,82 @@ pub fn parse(bytes: &[u8]) -> Result<Saved, ParseError> {
     if count as usize > CAPACITY {
         return Err(ParseError::TooManyRecords(count));
     }
-    let body = &bytes[HEAD_SIZE..];
-    let need = count as usize * RECORD_SIZE;
-    if body.len() < need {
-        return Err(ParseError::Truncated);
-    }
-    if body.len() > need {
-        return Err(ParseError::TrailingBytes);
-    }
+    let mut body = Cursor(&bytes[HEAD_SIZE..]);
     let mut records = Vec::with_capacity(count as usize);
-    for chunk in body.as_chunks::<RECORD_SIZE>().0 {
-        let kind = *KINDS
-            .get(usize::from(chunk[0]))
-            .ok_or(ParseError::UnknownKind(chunk[0]))?;
+    for _ in 0..count {
+        let kind = body.kind()?;
         records.push(Record {
             kind,
-            id: u32::from_le_bytes(chunk[1..5].try_into().expect("four bytes")),
-            value: f64::from_le_bytes(chunk[5..13].try_into().expect("eight bytes")),
+            id: body.u32()?,
+            value: f64::from_le_bytes(body.take()?),
         });
+    }
+    let serial = body.u32()?;
+    let ended = body.u32()?;
+    if ended as usize > FAREWELLS {
+        return Err(ParseError::TooManyFarewells(ended));
+    }
+    let mut farewells = Vec::with_capacity(ended as usize);
+    for _ in 0..ended {
+        let serial = body.u32()?;
+        let count = body.u32()?;
+        if count as usize > CAPACITY {
+            return Err(ParseError::TooManyRecords(count));
+        }
+        let kinds = (0..count)
+            .map(|_| body.kind())
+            .collect::<Result<Vec<_>, _>>()?;
+        farewells.push(Farewell { serial, kinds });
+    }
+    if !body.0.is_empty() {
+        return Err(ParseError::TrailingBytes);
     }
     Ok(Saved {
         word: u32_at(4),
         values,
         dropped,
         records,
+        serial,
+        farewells,
     })
+}
+
+/// What is left of a blob to read.
+struct Cursor<'a>(&'a [u8]);
+
+impl Cursor<'_> {
+    fn take<const N: usize>(&mut self) -> Result<[u8; N], ParseError> {
+        let (head, rest) = self.0.split_first_chunk().ok_or(ParseError::Truncated)?;
+        self.0 = rest;
+        Ok(*head)
+    }
+
+    fn u32(&mut self) -> Result<u32, ParseError> {
+        self.take().map(u32::from_le_bytes)
+    }
+
+    fn kind(&mut self) -> Result<Kind, ParseError> {
+        let [code] = self.take()?;
+        KINDS
+            .get(usize::from(code))
+            .copied()
+            .ok_or(ParseError::UnknownKind(code))
+    }
 }
 
 /// Writes a state: the inverse of [`parse`], for the plugin and for a test that builds a blob to restore.
 ///
 /// # Panics
 ///
-/// When `saved` holds more than [`CAPACITY`] records.
+/// When `saved` holds more than [`CAPACITY`] records in a list, or more than [`FAREWELLS`] ended objects.
 #[must_use]
 pub fn encode(saved: &Saved) -> Vec<u8> {
+    let count = |n: usize, most: usize| {
+        assert!(n <= most, "{n} is more than the {most} a blob holds");
+        u32::try_from(n)
+            .expect("at most a few thousand")
+            .to_le_bytes()
+    };
     let mut out = Vec::with_capacity(HEAD_SIZE + saved.records.len() * RECORD_SIZE);
     out.extend_from_slice(&MAGIC);
     out.extend_from_slice(&saved.word.to_le_bytes());
@@ -215,15 +296,18 @@ pub fn encode(saved: &Saved) -> Vec<u8> {
         out.extend_from_slice(&v.to_le_bytes());
     }
     out.extend_from_slice(&saved.dropped.to_le_bytes());
-    out.extend_from_slice(
-        &u32::try_from(saved.records.len())
-            .expect("at most CAPACITY")
-            .to_le_bytes(),
-    );
+    out.extend_from_slice(&count(saved.records.len(), CAPACITY));
     for r in &saved.records {
         out.push(r.kind.code());
         out.extend_from_slice(&r.id.to_le_bytes());
         out.extend_from_slice(&r.value.to_le_bytes());
+    }
+    out.extend_from_slice(&saved.serial.to_le_bytes());
+    out.extend_from_slice(&count(saved.farewells.len(), FAREWELLS));
+    for farewell in &saved.farewells {
+        out.extend_from_slice(&farewell.serial.to_le_bytes());
+        out.extend_from_slice(&count(farewell.kinds.len(), CAPACITY));
+        out.extend(farewell.kinds.iter().map(|kind| kind.code()));
     }
     out
 }

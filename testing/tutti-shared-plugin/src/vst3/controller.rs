@@ -74,6 +74,7 @@ impl IPluginBaseTrait for Controller {
     }
 
     unsafe fn terminate(&self) -> tresult {
+        self.core.terminate();
         kResultOk
     }
 }

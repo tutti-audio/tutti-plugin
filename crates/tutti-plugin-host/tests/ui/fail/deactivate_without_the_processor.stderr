@@ -1,0 +1,15 @@
+error[E0061]: this method takes 1 argument but 0 arguments were supplied
+ --> tests/ui/fail/deactivate_without_the_processor.rs:5:30
+  |
+5 |     let _plugin = controller.deactivate();
+  |                              ^^^^^^^^^^-- argument #1 of type `tutti_plugin_host::Processor<_>` is missing
+  |
+note: method defined here
+ --> src/controller.rs
+  |
+  |     pub fn deactivate<F: Float>(
+  |            ^^^^^^^^^^
+help: provide the argument
+  |
+5 |     let _plugin = controller.deactivate(/* old */);
+  |                                         +++++++++

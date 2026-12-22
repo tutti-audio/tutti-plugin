@@ -11,7 +11,9 @@
 //!   `Plugin::as_clap` and `Plugin::as_vst3` (with the format's feature) reach what only one format has.
 //! - [`Plugin::ports`] and [`Plugin::params`]: what a plugin declares, read before it is activated.
 //! - [`Plugin::activate`]: a plugin and a [`Setup`](tutti_plugin_types::Setup) become a [`Controller`] (main thread,
-//!   `!Send`) and a [`Processor<F>`](Processor) (`Send`; the sample width is its type).
+//!   `!Send`) and a [`Processor<F>`](Processor) (`Send`; the sample width is its type). [`Controller::deactivate`] and
+//!   [`Controller::close`] take the processor back, so a processor never outlives its activation; a call that did not
+//!   happen hands both back ([`Failed`]). A restart is a deactivate and then an activate.
 //! - [`Failed`]: a call that consumed a value and did not happen: the value, and the [`Error`] saying why.
 //!
 //! Every failure is a [`tutti_plugin_types::Error`] whose [`source`](std::error::Error::source) is the binding's own

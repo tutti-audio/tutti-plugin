@@ -1,6 +1,6 @@
 use tutti_shared_plugin::transcript::Kind;
 use tutti_vst3_sys::Steinberg::Vst::{IAudioProcessorTrait, IComponentTrait};
-use tutti_vst3_sys::Steinberg::kResultOk;
+use tutti_vst3_sys::Steinberg::{IPluginBaseTrait, kResultOk};
 
 use super::host::Pair;
 
@@ -78,4 +78,47 @@ fn a_connection_to_nothing_is_refused_and_not_recorded() {
     // SAFETY: the component is live; a null peer is the case under test.
     assert_ne!(unsafe { point.connect(std::ptr::null_mut()) }, kResultOk);
     assert!(pair.component_saved().of(Kind::Connect).next().is_none());
+}
+
+#[test]
+fn each_object_records_its_terminate_and_the_library_remembers_both_by_serial() {
+    let remaining = Pair::start();
+    let (component, controller) = {
+        let ended = Pair::start();
+        // SAFETY: both objects are live.
+        unsafe {
+            assert_eq!(ended.component.setActive(1), kResultOk);
+            assert_eq!(ended.component.setActive(0), kResultOk);
+        }
+        let serials = (
+            ended.component_saved().serial,
+            ended.controller_saved().serial,
+        );
+        // SAFETY: both objects are live until the pair is dropped.
+        unsafe {
+            assert_eq!(ended.component.terminate(), kResultOk);
+            assert_eq!(ended.controller.terminate(), kResultOk);
+        }
+        serials
+    };
+    let saved = remaining.component_saved();
+    assert_eq!(
+        saved.farewell(component),
+        Some(
+            &[
+                Kind::Init,
+                Kind::Connect,
+                Kind::Activate,
+                Kind::Deactivate,
+                Kind::Terminate
+            ][..]
+        )
+    );
+    assert_eq!(
+        saved.farewell(controller),
+        Some(&[Kind::Init, Kind::Connect, Kind::Terminate][..])
+    );
+    // The component ended first.
+    let at = |serial| saved.farewells.iter().position(|f| f.serial == serial);
+    assert!(at(component) < at(controller), "{:?}", saved.farewells);
 }

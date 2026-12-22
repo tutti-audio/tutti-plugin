@@ -5,15 +5,24 @@ pub(crate) mod script;
 pub(crate) mod spec;
 mod transcript_rec;
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use self::script::Script;
 use self::transcript_rec::Recorder;
-use crate::transcript::{self, Kind, Saved};
+use crate::transcript::{self, Farewell, Kind, Saved};
+
+/// The serial number the next object gets.
+static NEXT_SERIAL: AtomicU32 = AtomicU32::new(1);
+
+/// What the objects that ended recorded, oldest first. It lives as long as the library stays loaded (on some OSes, as
+/// long as the process), so an object still alive can say how another ended, which no object can say of itself.
+static ENDED: Mutex<Vec<Farewell>> = Mutex::new(Vec::new());
 
 /// The state of one instance. Every call takes `&self`: the plugin's threads (main and audio) share it.
 #[derive(Debug)]
 pub(crate) struct Core {
+    serial: u32,
     inner: Mutex<Inner>,
 }
 
@@ -28,6 +37,7 @@ struct Inner {
 impl Core {
     pub(crate) fn new() -> Core {
         Core {
+            serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
             inner: Mutex::new(Inner {
                 script: Script::default(),
                 values: spec::PARAMS.map(|p| p.default_normalized()),
@@ -101,14 +111,35 @@ impl Core {
         true
     }
 
-    /// The state: the script word, the values and the transcript.
+    /// The object ends: the transcript says so, and the library keeps what it recorded for the objects that remain.
+    pub(crate) fn terminate(&self) {
+        let kinds = {
+            let mut inner = self.lock();
+            inner.recorder.note(Kind::Terminate, 0, 0.0);
+            inner.recorder.records().iter().map(|r| r.kind).collect()
+        };
+        let mut ended = ENDED.lock().unwrap_or_else(PoisonError::into_inner);
+        ended.push(Farewell {
+            serial: self.serial,
+            kinds,
+        });
+        if ended.len() > transcript::FAREWELLS {
+            ended.remove(0);
+        }
+    }
+
+    /// The state: the script word, the values and this object's transcript, and apart from it what the objects that ended
+    /// recorded.
     pub(crate) fn save(&self) -> Vec<u8> {
         let inner = self.lock();
+        let farewells = ENDED.lock().unwrap_or_else(PoisonError::into_inner).clone();
         transcript::encode(&Saved {
             word: inner.script.word(),
             values: inner.values,
             dropped: inner.recorder.dropped(),
             records: inner.recorder.records().to_vec(),
+            serial: self.serial,
+            farewells,
         })
     }
 
@@ -171,8 +202,7 @@ mod tests {
         transcript::encode(&Saved {
             word,
             values,
-            dropped: 0,
-            records: Vec::new(),
+            ..Saved::default()
         })
     }
 
@@ -220,8 +250,8 @@ mod tests {
     fn a_refused_state_changes_nothing() {
         let core = Core::new();
         core.restore(&blob(0x01, [0.25; 6])).unwrap();
-        // Mode 5, tail 3 and reserved bit 13 are each unknown to the word.
-        for word in [0x05, 0x30, 0x2000, u32::MAX] {
+        // Mode 5, tail 3 and reserved bit 14 are each unknown to the word.
+        for word in [0x05, 0x30, 0x4000, u32::MAX] {
             assert!(
                 core.restore(&blob(word, [0.75; 6])).is_err(),
                 "word {word:#x}"
@@ -246,7 +276,7 @@ mod tests {
         assert_eq!(Script::default().tail_frames(), 8191);
         assert!(Script::from_word(0x40).unwrap().refuse_activate);
         for word in [
-            0x00, 0x11, 0x24, 0x44, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x1fc0,
+            0x00, 0x11, 0x24, 0x44, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x3fc0,
         ] {
             assert_eq!(Script::from_word(word).unwrap().word(), word);
         }
@@ -272,9 +302,35 @@ mod tests {
 
     #[test]
     fn the_script_word_names_what_the_plugin_takes() {
-        assert!(Script::from_word(0x1000).unwrap().no_f64);
-        assert!(!Script::from_word(0).unwrap().no_f64);
-        assert!(Script::from_word(0x2000).is_none());
+        let both = Script::from_word(0x3000).unwrap();
+        assert!(both.no_f64 && both.refuse_deactivate);
+        let no_f64 = Script::from_word(0x1000).unwrap();
+        assert!(no_f64.no_f64 && !no_f64.refuse_deactivate);
+        assert!(Script::from_word(0x4000).is_none());
+    }
+
+    #[test]
+    fn an_object_that_ended_is_remembered_apart_from_the_records_of_one_that_remains() {
+        let ended = Core::new();
+        ended.note(Kind::Init, 0, 0.0);
+        ended.note(Kind::Activate, 512, 48_000.0);
+        ended.note(Kind::Deactivate, 0, 0.0);
+        let serial = transcript::parse(&ended.save()).unwrap().serial;
+        ended.terminate();
+        let saved = transcript::parse(&Core::new().save()).unwrap();
+        assert_ne!(saved.serial, serial);
+        assert_eq!(
+            saved.farewell(serial),
+            Some(
+                &[
+                    Kind::Init,
+                    Kind::Activate,
+                    Kind::Deactivate,
+                    Kind::Terminate
+                ][..]
+            )
+        );
+        assert_eq!(saved.records, []);
     }
 
     #[test]

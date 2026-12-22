@@ -21,6 +21,10 @@ pub(crate) enum Binding {
 /// [`Plugin::activate`](crate::Plugin::activate) makes it with its [`Controller`](crate::Controller). The width is the
 /// type: a plugin that cannot take `F` is not activated for it.
 ///
+/// The controller takes it back by value at [`deactivate`](crate::Controller::deactivate) and
+/// [`close`](crate::Controller::close): a block cannot be running when the plugin is deactivated, because the only thing
+/// that runs one is given up first.
+///
 /// It is `Send`, so it moves to the audio callback, and it holds nothing of the app's: drop it on a control thread,
 /// after the audio callback has stopped.
 pub struct Processor<F: Float> {
@@ -44,6 +48,18 @@ impl<F: Float> Processor<F> {
             instance,
             width: PhantomData,
         }
+    }
+
+    /// The instance this processor was made for.
+    #[cfg_attr(
+        not(any(feature = "clap", feature = "vst3")),
+        allow(
+            dead_code,
+            reason = "no format is on, so no controller exists to check it"
+        )
+    )]
+    pub(crate) fn instance(&self) -> InstanceId {
+        self.instance
     }
 }
 

@@ -1,0 +1,10 @@
+error[E0382]: use of moved value: `processor`
+ --> tests/ui/fail/processor_after_deactivate.rs:6:10
+  |
+3 | fn after(controller: Controller, processor: Processor<f32>) {
+  |                                  --------- move occurs because `processor` has type `tutti_plugin_host::Processor<f32>`, which does not implement the `Copy` trait
+4 |     // The processor goes with the deactivation: it cannot be used for the next block.
+5 |     let _plugin = controller.deactivate(processor);
+  |                                         --------- value moved here
+6 |     drop(processor);
+  |          ^^^^^^^^^ value used here after move

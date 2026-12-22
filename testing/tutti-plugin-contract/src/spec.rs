@@ -115,6 +115,8 @@ pub mod script {
     pub const REFUSE_ACTIVATE: u32 = 1 << 6;
     /// The plugin does not take 64-bit samples.
     pub const NO_F64: u32 = 1 << 12;
+    /// VST 3: `setActive(false)` is refused.
+    pub const REFUSE_DEACTIVATE: u32 = 1 << 13;
 }
 
 /// The latency the render mode `Delay` reports, in frames.
@@ -202,6 +204,42 @@ pub fn default_port_records(format: Format) -> Vec<(u32, f64)> {
         Format::Clap => vec![(0, 1.0), (1, 1.0), (65536, 1.0)],
         #[cfg(feature = "vst3")]
         Format::Vst3 => vec![(0, 1.0), (1, 0.0), (65536, 1.0)],
+    }
+}
+
+/// What the plugin recorded of the host ending an activated plugin: processing never started, so the component is
+/// deactivated and then ended, and CLAP's one object is all there is; VST 3's controller ends after it. Each list is
+/// one object's records, after what the activation recorded before them.
+pub fn closing_records(format: Format) -> Vec<Vec<Kind>> {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![vec![
+            Kind::Init,
+            Kind::PortActive,
+            Kind::PortActive,
+            Kind::PortActive,
+            Kind::MinBlock,
+            Kind::Activate,
+            Kind::Deactivate,
+            Kind::Terminate,
+        ]],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![
+            vec![
+                Kind::Init,
+                Kind::Connect,
+                Kind::Setup,
+                Kind::PortActive,
+                Kind::PortActive,
+                Kind::PortActive,
+                Kind::EventBusActive,
+                Kind::EventBusActive,
+                Kind::Activate,
+                Kind::Deactivate,
+                Kind::Terminate,
+            ],
+            vec![Kind::Init, Kind::Connect, Kind::Terminate],
+        ],
     }
 }
 

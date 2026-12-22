@@ -75,6 +75,8 @@ unsafe extern "C" fn init(plugin: *const clap_plugin) -> bool {
 }
 
 unsafe extern "C" fn destroy(plugin: *const clap_plugin) {
+    // SAFETY: the host calls with the pointer `create_plugin` returned, which is not destroyed yet.
+    unsafe { Instance::of(plugin) }.core.terminate();
     // SAFETY: the host calls once, with the pointer `create_plugin` returned, from a leaked `Box<Instance>`.
     drop(unsafe { Box::from_raw(plugin.cast_mut().cast::<Instance>()) });
 }

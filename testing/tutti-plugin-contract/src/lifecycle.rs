@@ -1,4 +1,4 @@
-//! The cases of the lifecycle: `Plugin::activate`.
+//! The cases of the lifecycle: `Plugin::activate`, and `Controller::{deactivate, close}`.
 
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_plugin_host::{Controller, Failed, Plugin, Processor};
@@ -13,7 +13,7 @@ use crate::{Format, spec};
 
 /// The lifecycle cases that apply to `format`: a case only a format can fail is listed for that format alone.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
-    let common: [(&'static str, Case); 11] = [
+    let common: [(&'static str, Case); 15] = [
         (
             "activation_reads_the_ports_back",
             activation_reads_the_ports_back,
@@ -55,13 +55,35 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             "each_activation_tells_the_plugin_its_own_setup",
             each_activation_tells_the_plugin_its_own_setup,
         ),
+        (
+            "deactivate_hands_the_plugin_back",
+            deactivate_hands_the_plugin_back,
+        ),
+        (
+            "the_next_activation_reads_latency_and_tail_again",
+            the_next_activation_reads_latency_and_tail_again,
+        ),
+        (
+            "a_processor_of_another_plugin_is_handed_back",
+            a_processor_of_another_plugin_is_handed_back,
+        ),
+        (
+            "close_ends_deactivated_then_terminated",
+            close_ends_deactivated_then_terminated,
+        ),
     ];
     let only: Vec<(&'static str, Case)> = match format {
         #[cfg(feature = "clap")]
         Format::Clap => vec![],
-        // VST 3 has event buses a host switches on; CLAP has none.
+        // VST 3 has event buses a host switches on and a `setActive(false)` a plugin may refuse; CLAP has neither.
         #[cfg(feature = "vst3")]
-        Format::Vst3 => vec![("event_buses_are_switched_on", event_buses_are_switched_on)],
+        Format::Vst3 => vec![
+            ("event_buses_are_switched_on", event_buses_are_switched_on),
+            (
+                "a_refused_deactivation_is_reported",
+                a_refused_deactivation_is_reported,
+            ),
+        ],
     };
     common.into_iter().chain(only).collect()
 }
@@ -94,10 +116,10 @@ fn activated(ctx: &Ctx<'_>) -> (Controller, Processor<f32>) {
     activate(load(ctx), setup(ctx))
 }
 
-/// The activation ends by being dropped: the processor first, as the binding asks.
 fn end<F: Float>(controller: Controller, processor: Processor<F>) {
-    drop(processor);
-    drop(controller);
+    controller
+        .close(processor)
+        .unwrap_or_else(|e| panic!("the witness does not close: {e:?}"));
 }
 
 /// The plugin an activation that did not happen gave back, with the error.
@@ -342,4 +364,111 @@ fn event_buses_are_switched_on(ctx: &Ctx<'_>) {
         .collect();
     assert_eq!(seen, [(0, 1.0), (65536, 1.0)]);
     end(controller, processor);
+}
+
+/// Deactivating gives the plugin back; it was told so, and it activates again.
+fn deactivate_hands_the_plugin_back(ctx: &Ctx<'_>) {
+    let (controller, processor) = activated(ctx);
+    let mut plugin = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let saved = transcripts(&mut plugin).swap_remove(0);
+    assert_eq!(saved.of(Kind::Deactivate).count(), 1);
+    let (controller, processor) = activate(plugin, setup(ctx));
+    assert_eq!(
+        controller.activation().layout(),
+        &spec::default_layout(ctx.format)
+    );
+    end(controller, processor);
+}
+
+/// A plugin whose latency or tail changed is reported with them by the activation after a deactivation, which is how a
+/// host restarts it.
+fn the_next_activation_reads_latency_and_tail_again(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = activated(ctx);
+    configure_controller(
+        &mut controller,
+        spec::script::DELAY | spec::script::INFINITE_TAIL,
+    );
+    let plugin = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let (controller, processor) = activate(plugin, setup(ctx));
+    assert_eq!(
+        (
+            controller.activation().latency(),
+            controller.activation().tail()
+        ),
+        (latency(), Tail::Unbounded)
+    );
+    end(controller, processor);
+}
+
+/// A processor of another plugin is `InvalidInput` for each call that takes one, and both come back as they were: the
+/// plugin is still active and each ends with its own.
+fn a_processor_of_another_plugin_is_handed_back(ctx: &Ctx<'_>) {
+    let (a, pa) = activated(ctx);
+    let (b, pb) = activated(ctx);
+    let failed = a.deactivate(pb).expect_err("another plugin's processor");
+    assert_eq!(failed.error().kind(), ErrorKind::InvalidInput);
+    assert_eq!(
+        failed.error().reason(),
+        "deactivate: the processor belongs to another plugin"
+    );
+    let (a, pb) = failed.into_inner();
+    let failed = a.close(pb).expect_err("another plugin's processor");
+    assert_eq!(
+        failed.error().reason(),
+        "close: the processor belongs to another plugin"
+    );
+    let (a, pb) = failed.into_inner();
+    end(a, pa);
+    end(b, pb);
+}
+
+/// A plugin that ends is deactivated and then terminated, as another plugin of the same library sees: processing never
+/// started, so nothing stops it.
+fn close_ends_deactivated_then_terminated(ctx: &Ctx<'_>) {
+    let mut witness = load(ctx);
+    let (mut controller, processor) = activated(ctx);
+    let serials: Vec<u32> = controller_transcripts(&mut controller)
+        .iter()
+        .map(|saved| saved.serial)
+        .collect();
+    end(controller, processor);
+    let saved = transcripts(&mut witness).swap_remove(0);
+    for (serial, ended) in serials.iter().zip(spec::closing_records(ctx.format)) {
+        assert_eq!(saved.farewell(*serial), Some(&ended[..]), "object {serial}");
+    }
+    // One object ended before the other, in the order the binding ends them.
+    let order: Vec<Option<usize>> = serials
+        .iter()
+        .map(|serial| saved.farewells.iter().position(|f| f.serial == *serial))
+        .collect();
+    assert!(order.is_sorted(), "{:?}", saved.farewells);
+    close(witness);
+}
+
+/// A plugin that refuses `setActive(false)` is deactivated all the same, handed back, and the refusal is one event.
+#[cfg(feature = "vst3")]
+fn a_refused_deactivation_is_reported(ctx: &Ctx<'_>) {
+    use crate::capture::capture;
+    let (mut controller, processor) = activated(ctx);
+    configure_controller(&mut controller, spec::script::REFUSE_DEACTIVATE);
+    let id = controller.id();
+    let (result, events) = capture(|| controller.deactivate(processor));
+    let mut plugin = result.unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    assert_eq!(events.len(), 1, "{events:?}");
+    let event = &events[0];
+    assert_eq!(event.level, tracing::Level::WARN);
+    assert_eq!(event.field("call"), Some("\"deactivate\""), "{event:?}");
+    assert_eq!(event.field("refused"), Some("1"), "{event:?}");
+    assert_eq!(
+        event.field("instance"),
+        Some(id.0.to_string().as_str()),
+        "{event:?}"
+    );
+    let saved = transcripts(&mut plugin).swap_remove(0);
+    assert_eq!(saved.of(Kind::Deactivate).count(), 1, "the plugin was told");
+    close(plugin);
 }

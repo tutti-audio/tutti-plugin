@@ -49,6 +49,7 @@ impl IPluginBaseTrait for Component {
     }
 
     unsafe fn terminate(&self) -> tresult {
+        self.core.terminate();
         kResultOk
     }
 }
@@ -113,7 +114,7 @@ impl IComponentTrait for Component {
     unsafe fn setActive(&self, state: u8) -> tresult {
         if state == 0 {
             self.core.note(Kind::Deactivate, 0, 0.0);
-            return kResultOk;
+            return tresult_of(!self.core.script().refuse_deactivate);
         }
         self.core.note(Kind::Activate, 0, 0.0);
         tresult_of(!self.core.script().refuse_activate)
