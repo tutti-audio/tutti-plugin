@@ -215,10 +215,11 @@ fn a_kind_is_named_by_its_code_and_a_code_past_the_kinds_names_none() {
         (54, Kind::FdCalled),
         (55, Kind::Modulation),
         (56, Kind::ModulationAt),
+        (57, Kind::NoteChoke),
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(57), None);
+    assert_eq!(Kind::from_code(58), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

@@ -59,6 +59,24 @@ pub enum Event<'a> {
         /// The id the note was started with.
         id: Option<NoteId>,
     },
+    /// A note stops at once, with no release: CLAP's `CLAP_EVENT_NOTE_CHOKE`. It reaches a CLAP port that takes CLAP
+    /// note events; VST 3 has no choke, and neither has MIDI 1.0.
+    ///
+    /// With an `id` it is that note. With none it is every note of the key (CLAP `events.h`: -1 is a wildcard),
+    /// unlike a [`NoteOff`](Self::NoteOff) with no id, which releases the oldest.
+    ///
+    /// Among the note-ons at its offset it keeps the place it was pushed in: pushed before a note-on, it cuts what the
+    /// key had, a release tail too, and the new note sounds; pushed after, it cuts the new note as well.
+    NoteChoke {
+        /// The event port.
+        port: u16,
+        /// The channel.
+        channel: u16,
+        /// The key.
+        key: NoteNumber,
+        /// The id the note was started with; `None` for every note of the key.
+        id: Option<NoteId>,
+    },
     /// One sounding note changes.
     NoteExpression {
         /// The event port.

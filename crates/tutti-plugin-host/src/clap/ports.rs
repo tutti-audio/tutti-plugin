@@ -51,6 +51,7 @@ fn note_port(channels: usize, dialects: NoteDialects) -> NotePort {
         } else {
             NoteForm::Refused
         },
+        chokes: clap,
         expressions: clap.then_some(expression::fits),
         midi: if midi {
             MidiTaken::All

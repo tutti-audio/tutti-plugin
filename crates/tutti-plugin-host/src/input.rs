@@ -47,10 +47,10 @@ pub enum PushErrorKind {
     NotModulatable,
     /// A MIDI note on or note off: a note is an [`Event::NoteOn`] or an [`Event::NoteOff`], which the layer tracks.
     NoteAsMidi,
-    /// The port does not take this event. A CLAP port takes note expressions when it takes CLAP note events, and MIDI
-    /// and SysEx messages when it takes MIDI. A VST 3 port takes polyphonic key pressure, and a control change,
-    /// channel pressure or pitch bend that the plugin maps to a parameter on that port and channel; no program change.
-    /// A port that takes neither CLAP note events nor MIDI takes no note.
+    /// The port does not take this event. A CLAP port takes note expressions and note chokes when it takes CLAP note
+    /// events, and MIDI and SysEx messages when it takes MIDI. A VST 3 port takes polyphonic key pressure, and a
+    /// control change, channel pressure or pitch bend that the plugin maps to a parameter on that port and channel; no
+    /// program change and no note choke. A port that takes neither CLAP note events nor MIDI takes no note.
     NotDelivered,
     /// A note expression's value is past what the format carries: a volume above an amplitude of 4, or a tuning past
     /// 120 semitones either way. A volume of 0 silences a note in both formats: CLAP, whose range is open at 0
@@ -222,6 +222,8 @@ pub(crate) enum MidiTaken {
 pub(crate) struct NotePort {
     pub(crate) channels: usize,
     pub(crate) notes: NoteForm,
+    /// Whether the port takes a note choke.
+    pub(crate) chokes: bool,
     /// Whether the format carries an expression's value; `None` for a port that takes no expression.
     pub(crate) expressions: Option<fn(&Expression) -> bool>,
     pub(crate) midi: MidiTaken,
@@ -425,6 +427,22 @@ impl BlockInput {
                     return Err(PushErrorKind::NotDelivered);
                 }
                 note(false, port, channel, key, velocity, id)
+            }
+            Event::NoteChoke {
+                port,
+                channel,
+                key,
+                id,
+            } => {
+                if !self.port(port, Some(channel))?.chokes {
+                    return Err(PushErrorKind::NotDelivered);
+                }
+                BlockEvent::Choke {
+                    port,
+                    channel,
+                    key,
+                    id,
+                }
             }
             Event::NoteExpression {
                 port,
@@ -783,6 +801,7 @@ mod tests {
         let port = NotePort {
             channels: 16,
             notes: NoteForm::Refused,
+            chokes: false,
             expressions: None,
             midi: MidiTaken::Nothing,
             sysex: false,
@@ -802,6 +821,12 @@ mod tests {
                 channel: 0,
                 key,
                 velocity: Velocity::clamped(0.5),
+                id: None,
+            },
+            Event::NoteChoke {
+                port: 0,
+                channel: 0,
+                key,
                 id: None,
             },
             Event::NoteExpression {
@@ -855,6 +880,7 @@ mod tests {
         let port = NotePort {
             channels: 1,
             notes: NoteForm::Events,
+            chokes: false,
             expressions: None,
             midi: MidiTaken::Mapped(map),
             sysex: false,

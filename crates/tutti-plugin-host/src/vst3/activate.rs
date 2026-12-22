@@ -39,6 +39,7 @@ pub(crate) fn activate<F: Float>(
         .map(|(port, map)| NotePort {
             channels: port.channels.count(),
             notes: NoteForm::Events,
+            chokes: false,
             expressions: Some(expression::fits),
             midi: MidiTaken::Mapped(map.clone()),
             sysex: true,

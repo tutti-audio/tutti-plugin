@@ -784,6 +784,16 @@ pub fn modulatable(format: Format) -> bool {
     }
 }
 
+/// Whether `format` has a note choke.
+pub fn chokes(format: Format) -> bool {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => true,
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => false,
+    }
+}
+
 /// The ids of the witness's parameters, by name.
 pub mod id {
     /// Hidden, 0..=255, stepped: its value names what the plugin tells its host.

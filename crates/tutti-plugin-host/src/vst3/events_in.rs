@@ -65,8 +65,8 @@ fn event<'a>(event: &BlockEvent, input: &'a BlockInput) -> Option<Event<'a>> {
             let pressure = PolyPressure::new(BusChannel::new(channel), note, pressure);
             (port, EventBody::PolyPressure(pressure))
         }
-        // The push refuses every other channel message.
-        BlockEvent::Midi { .. } => return None,
+        // The push refuses every other channel message, and a choke, which VST 3 has not.
+        BlockEvent::Midi { .. } | BlockEvent::Choke { .. } => return None,
         BlockEvent::SysEx { port, start, len } => {
             let body = EventBody::Data {
                 kind: DataKind::SysEx,

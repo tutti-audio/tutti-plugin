@@ -6,8 +6,8 @@ use std::ptr;
 
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::events::{
-    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_NOTE_END,
-    CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON,
+    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_NOTE_CHOKE,
+    CLAP_EVENT_NOTE_END, CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON,
     CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_MOD,
     CLAP_EVENT_PARAM_VALUE, CLAP_NOTE_EXPRESSION_BRIGHTNESS, CLAP_TRANSPORT_HAS_BEATS_TIMELINE,
     CLAP_TRANSPORT_HAS_SECONDS_TIMELINE, CLAP_TRANSPORT_HAS_TEMPO,
@@ -263,6 +263,18 @@ pub(super) unsafe fn apply_events(core: &Core, events: *const clap_input_events)
             let event = unsafe { &*ptr::from_ref(header).cast::<clap_event_note>() };
             core.play(NoteIn {
                 on: header.type_ == CLAP_EVENT_NOTE_ON,
+                port: u16::try_from(event.port_index).unwrap_or(u16::MAX),
+                channel: u16::try_from(event.channel).unwrap_or(u16::MAX),
+                key: u16::try_from(event.key).unwrap_or(u16::MAX),
+                id: event.note_id,
+                velocity: event.velocity,
+                offset: header.time,
+            });
+        } else if header.type_ == CLAP_EVENT_NOTE_CHOKE {
+            // SAFETY: a note choke is a `clap_event_note`.
+            let event = unsafe { &*ptr::from_ref(header).cast::<clap_event_note>() };
+            core.choke(NoteIn {
+                on: false,
                 port: u16::try_from(event.port_index).unwrap_or(u16::MAX),
                 channel: u16::try_from(event.channel).unwrap_or(u16::MAX),
                 key: u16::try_from(event.key).unwrap_or(u16::MAX),

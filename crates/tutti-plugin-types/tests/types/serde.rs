@@ -258,6 +258,12 @@ mod event {
                 velocity: Velocity::new(0.123).unwrap(),
                 id: NoteId::new(4),
             },
+            Event::NoteChoke {
+                port: 1,
+                channel: 2,
+                key: key(),
+                id: None,
+            },
             Event::NoteOff {
                 port: 0,
                 channel: 15,

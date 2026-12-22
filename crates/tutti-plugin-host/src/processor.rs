@@ -116,6 +116,9 @@ impl<F: Float> Processor<F> {
     /// - [`Event::NoteOn`] and [`Event::NoteOff`]: any port of VST 3, and a CLAP port that takes CLAP note events. A
     ///   CLAP port that takes MIDI alone is given them as MIDI messages, with no id
     ///   ([`notes_as_midi`](ProcessorCounts::notes_as_midi)).
+    /// - [`Event::NoteChoke`]: a CLAP port that takes CLAP note events. A CLAP port that takes MIDI alone and a VST 3
+    ///   port refuse it ([`NotDelivered`](crate::PushErrorKind::NotDelivered)): no note-off stands in for it. The
+    ///   layer forgets the notes it chokes, and a reset sends them no note-off.
     /// - [`Event::NoteExpression`]: any port of VST 3, and a CLAP port that takes CLAP note events. VST 3 is given
     ///   [`Expression::Pressure`](tutti_plugin_types::Expression::Pressure) as polyphonic key pressure.
     /// - [`Event::Midi`]: a CLAP port that takes MIDI, any message but a note. A VST 3 port takes polyphonic key
@@ -132,9 +135,9 @@ impl<F: Float> Processor<F> {
     ///
     /// A note-on with no id gets one. A note-off with no id takes the id of the oldest sounding note on its port,
     /// channel and key, and so does a note expression with none. At one offset the plugin is given the parameter
-    /// changes, then the parameter modulations, then the system exclusive messages, the channel messages that are for no one note, the note-offs of
-    /// notes already sounding, the note-ons, the note expressions and key pressure, and then the other note-offs (those
-    /// of notes starting at that offset).
+    /// changes, then the parameter modulations, then the system exclusive messages, the channel messages that are for no
+    /// one note, the note-offs of notes already sounding, the note-ons and chokes in the order pushed, the note
+    /// expressions and key pressure, and then the other note-offs (those of notes starting at that offset).
     ///
     /// The next block takes what was pushed, whether or not it runs; a [`flush`](Self::flush) is not a block.
     ///

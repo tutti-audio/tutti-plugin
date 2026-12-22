@@ -38,6 +38,18 @@ pub(crate) fn event<'a>(event: &BlockEvent, input: &'a BlockInput) -> Option<Eve
     let body = match *event {
         BlockEvent::Note(note) if input.sends_midi(note.port) => midi_note(&note)?,
         BlockEvent::Note(note) => clap_note(&note)?,
+        BlockEvent::Choke {
+            port,
+            channel,
+            key,
+            id,
+        } => {
+            let mut address = NoteAddress::from(address(port, channel, key)?);
+            if let Some(id) = id.and_then(|id| NoteId::new(id.get())) {
+                address = address.with_note_id(id);
+            }
+            EventBody::NoteChoke(address)
+        }
         BlockEvent::Expression {
             port,
             channel,

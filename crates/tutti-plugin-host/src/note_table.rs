@@ -33,6 +33,13 @@ pub(crate) struct Note {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum BlockEvent {
     Note(Note),
+    Choke {
+        port: u16,
+        channel: u16,
+        key: NoteNumber,
+        /// `None` for every note of the key.
+        id: Option<NoteId>,
+    },
     Expression {
         port: u16,
         channel: u16,
@@ -123,9 +130,9 @@ impl NoteTable {
     /// Writes a block's events to `out` as the plugin is to hear them, which `out` has room for: a note-off at offset
     /// 0 for every note a reset stopped, and then `pushed`, which is sorted by offset. At one offset come the system
     /// exclusive messages, the channel messages that are for no one note, the note-offs of notes already playing, the
-    /// note-ons, what is for one note (expressions and key pressure), and then the other note-offs. So a key struck
-    /// again is released first, a note's expression follows its note-on, and a note that starts and stops at one offset
-    /// still stops.
+    /// note-ons and chokes in the order they were pushed, what is for one note (expressions and key pressure), and then
+    /// the other note-offs. So a key struck again is released first, a choke cuts the notes pushed before it and none
+    /// after, a note's expression follows its note-on, and a note that starts and stops at one offset still stops.
     pub(crate) fn resolve(
         &mut self,
         pushed: &mut [Timed<BlockEvent>],
@@ -162,11 +169,21 @@ impl NoteTable {
                 }
             }
             for timed in at_one_offset.iter() {
-                if let BlockEvent::Note(on) = timed.value
-                    && on.on
-                {
-                    let on = BlockEvent::Note(self.start(on));
-                    out.push(Timed::new(timed.offset, on));
+                match timed.value {
+                    BlockEvent::Note(on) if on.on => {
+                        let on = BlockEvent::Note(self.start(on));
+                        out.push(Timed::new(timed.offset, on));
+                    }
+                    BlockEvent::Choke {
+                        port,
+                        channel,
+                        key,
+                        id,
+                    } => {
+                        self.choke(port, channel, key, id);
+                        out.push(*timed);
+                    }
+                    _ => {}
                 }
             }
             for timed in at_one_offset.iter().filter(|t| t.value.aimed()) {
@@ -243,12 +260,25 @@ impl NoteTable {
     fn stop(&mut self, off: &Note) -> Option<NoteId> {
         let at = self.oldest(off.port, off.channel, off.key, off.id)?;
         let id = self.notes[at].id;
+        self.stop_at(at);
+        Some(id)
+    }
+
+    /// The block now stops every playing note on `port`, `channel` and `key`, those with `id` when one is given. Each
+    /// turn takes one note out of the playing ones.
+    fn choke(&mut self, port: u16, channel: u16, key: NoteNumber, id: Option<NoteId>) {
+        while let Some(at) = self.oldest(port, channel, key, id) {
+            self.stop_at(at);
+        }
+    }
+
+    /// The block stops the playing note at `at`.
+    fn stop_at(&mut self, at: usize) {
         if self.notes[at].state == State::Starting {
             self.notes.remove(at);
         } else {
             self.notes[at].state = State::Stopping;
         }
-        Some(id)
     }
 
     /// An id no note of the table has. It takes at most one try more than the table has notes.

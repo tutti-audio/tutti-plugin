@@ -111,6 +111,22 @@ struct Keys {
 /// The note changes of one block that [`Mode::Notes`] follows.
 const NOTES: usize = 16;
 
+impl Keys {
+    fn change(&mut self, key: u16, offset: u32, on: bool) {
+        if let Ok(key @ 0..128) = u8::try_from(key) {
+            if on {
+                self.now |= 1 << key;
+            } else {
+                self.now &= !(1 << key);
+            }
+            if self.len < NOTES {
+                self.changes[self.len] = (offset, key, on);
+                self.len += 1;
+            }
+        }
+    }
+}
+
 /// One note on or off as a host gave it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NoteIn {
@@ -275,18 +291,20 @@ impl Core {
         inner
             .recorder
             .note(Kind::NoteVelocity, address, note.velocity);
-        let keys = &mut inner.keys;
-        if let Ok(key @ 0..128) = u8::try_from(note.key) {
-            if note.on {
-                keys.now |= 1 << key;
-            } else {
-                keys.now &= !(1 << key);
-            }
-            if keys.len < NOTES {
-                keys.changes[keys.len] = (note.offset, key, note.on);
-                keys.len += 1;
-            }
-        }
+        inner.keys.change(note.key, note.offset, note.on);
+    }
+
+    /// The processor is given a note choke, which silences the key.
+    pub(crate) fn choke(&self, note: NoteIn) {
+        let mut inner = self.lock();
+        let address = note_address(note.port, note.channel, note.key);
+        inner
+            .recorder
+            .note(Kind::NoteChoke, address, f64::from(note.id));
+        inner
+            .recorder
+            .note(Kind::NoteAt, address, f64::from(note.offset));
+        inner.keys.change(note.key, note.offset, false);
     }
 
     /// The processor is given a modulation of a parameter at `offset`, which changes no value.

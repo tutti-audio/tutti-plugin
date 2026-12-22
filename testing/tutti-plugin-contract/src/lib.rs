@@ -22,6 +22,7 @@
 
 mod bind_point;
 mod cases;
+mod choke;
 mod editor;
 mod edits;
 mod events;

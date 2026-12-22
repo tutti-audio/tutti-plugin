@@ -107,6 +107,8 @@ pub(crate) enum Seen {
     Pressure(u32, f64, i32, u32),
     /// The parameter, the plain amount and the offset.
     Modulation(u32, f64, u32),
+    /// The address, the note id (-1 for none) and the offset.
+    Choke(u32, i32, u32),
 }
 
 /// The witness's events and values, in the order it was given them.
@@ -133,6 +135,10 @@ fn seen(saved: &Saved) -> Vec<Seen> {
             Kind::Modulation => {
                 let at = records.next().expect("the offset follows").value;
                 seen.push(Seen::Modulation(record.id, record.value, at as u32));
+            }
+            Kind::NoteChoke => {
+                let at = records.next().expect("the offset follows").value;
+                seen.push(Seen::Choke(record.id, record.value as i32, at as u32));
             }
             Kind::Midi => {
                 let at = records.next().expect("the offset follows").value;

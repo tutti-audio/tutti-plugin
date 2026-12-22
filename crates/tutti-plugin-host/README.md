@@ -63,7 +63,7 @@ flight). The layer never changes the working directory.
 ## What it does not do
 
 `as_clap` and `as_vst3` reach the main thread only, so a running processor cannot be given CLAP per-note, per-key or
-per-channel parameter modulation and values, note choke, chord, scale or text expressions, MIDI 2.0 or in-place
+per-channel parameter modulation and values, chord, scale or text expressions, MIDI 2.0 or in-place
 buffers. A load offers a fixed set of host extensions. The crate docs list them and say where to go.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on
