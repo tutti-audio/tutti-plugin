@@ -5,74 +5,18 @@
 use std::num::NonZeroU32;
 
 use tutti_param::{ParamId, ParamRange};
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, ParamFlags, ParamInfo};
+use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamInfo, Params, SkippedParam};
 
 /// The bytes of raw event payload (system exclusive data and the like) one block carries, which `Capacity` has no field
 /// for.
 pub(crate) const EVENT_BYTES: usize = 64 * 1024;
 
-/// An item a plugin declared and the layer could not read.
-#[derive(Debug)]
-pub(crate) struct Skipped {
-    /// The item's position in the plugin's own list.
-    pub(crate) index: usize,
-    /// Why it could not be read.
-    pub(crate) error: Error,
-}
-
-/// The items of a plugin's list that were read, and the ones that were skipped, in the plugin's order.
-#[derive(Debug)]
-pub(crate) struct Listing<T> {
-    pub(crate) items: Vec<T>,
-    pub(crate) skipped: Vec<Skipped>,
-}
-
-impl<T> Default for Listing<T> {
-    fn default() -> Self {
-        Listing {
-            items: Vec::new(),
-            skipped: Vec::new(),
-        }
+/// Takes the parameter at `index` of the plugin's list into `params`, or notes why it could not be read.
+pub(crate) fn take_param(params: &mut Params, index: usize, item: Result<ParamInfo, Error>) {
+    match item {
+        Ok(info) => params.params.push(info),
+        Err(error) => params.skipped.push(SkippedParam { index, error }),
     }
-}
-
-impl<T> Listing<T> {
-    /// Takes the item at `index`, or notes why it could not be read.
-    pub(crate) fn push(&mut self, index: usize, item: Result<T, Error>) {
-        match item {
-            Ok(item) => self.items.push(item),
-            Err(error) => self.skipped.push(Skipped { index, error }),
-        }
-    }
-
-    /// The items read; each item skipped is reported as one `tracing` event of `call` for the plugin `instance`.
-    ///
-    /// The event is the count of piece 15 until the layer has its own: `skipped` is the item's index in the plugin's
-    /// list and `reason` its error with the causes after it.
-    pub(crate) fn report(self, instance: InstanceId, call: &str) -> Vec<T> {
-        for skipped in &self.skipped {
-            tracing::warn!(
-                instance = instance.0,
-                call,
-                skipped = skipped.index,
-                reason = %chain(&skipped.error),
-                "the plugin declared an item the layer could not read, and skips it"
-            );
-        }
-        self.items
-    }
-}
-
-/// An error and its causes, one after the other.
-fn chain(error: &Error) -> String {
-    let mut text = error.to_string();
-    let mut cause = std::error::Error::source(error);
-    while let Some(next) = cause {
-        text.push_str(": ");
-        text.push_str(&next.to_string());
-        cause = next.source();
-    }
-    text
 }
 
 /// What a format declares of one parameter, in the plugin's own unit.

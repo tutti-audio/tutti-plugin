@@ -85,7 +85,7 @@ fn cancel_after_the_iterator_ended_does_nothing() {
         let mut probes = fx.prober.probe_all(vec![plugin.item()]);
         let cancel_handle = probes.cancel_handle();
         let output = probes.next().unwrap();
-        output.pending.commit();
+        output.pending.commit().unwrap();
         assert!(probes.next().is_none());
         cancel_handle.cancel();
         cancel_handle.clone().cancel();
@@ -130,7 +130,7 @@ fn dropping_the_iterator_mid_run_writes_the_same_evidence_and_frees_every_lock()
         // The file that behaves ends while the other waits.
         let first = probes.next().unwrap();
         assert_eq!(first.pending.outcome().path, done.file.path);
-        first.pending.commit();
+        first.pending.commit().unwrap();
         let running = attempts(&fx.dir);
         assert_eq!(running.len(), 1);
 
@@ -215,7 +215,7 @@ fn a_probe_whose_lock_a_forked_copy_keeps_is_read_without_a_sentinel_to_delete()
         assert!(output.pending.outcome().result.is_ok());
         // The child delivered and exited, but its forked copy holds the lock: the parent could not take it, so
         // there is no sentinel for the commit to delete.
-        output.pending.commit();
+        output.pending.commit().unwrap();
         assert!(lock_is_held(&fx.dir, id));
         assert_eq!(fx.extensions(), ["input", "lock", "result", "state"]);
 
@@ -224,7 +224,7 @@ fn a_probe_whose_lock_a_forked_copy_keeps_is_read_without_a_sentinel_to_delete()
         // A later recovery finishes the job.
         let recovered = recover(&fx.dir, now(), &Database::new(), &Policy::default());
         let [pending] = <[_; 1]>::try_from(recovered.pending).unwrap();
-        pending.commit();
+        pending.commit().unwrap();
         assert!(fx.extensions().is_empty());
     }
 }

@@ -24,7 +24,7 @@ fn commit_deletes_every_file_of_the_attempt_after_the_app_saved() {
     let (row, _) = recorded(pending.outcome().clone());
     saved.insert(row).unwrap();
     assert_eq!(fx.extensions(), ["input", "lock", "state"]);
-    pending.commit();
+    pending.commit().unwrap();
     assert_eq!(fx.extensions(), Vec::<String>::new());
     assert_eq!(saved.len(), 1);
     let again = fx.recover(&saved);
@@ -55,7 +55,7 @@ fn a_dropped_pending_is_adopted_as_the_identity_once_saved() {
     let (again, retry) = recorded(second.outcome().clone());
     assert_eq!(again, row);
     assert!(!retry);
-    second.commit();
+    second.commit().unwrap();
     assert!(fx.recover(&db).pending.is_empty());
 }
 
@@ -70,7 +70,7 @@ fn a_pending_without_a_claim_deletes_nothing() {
     let before = fx.extensions();
     let pending = Pending::new(outcome.clone(), None);
     assert_eq!(pending.outcome(), &outcome);
-    pending.commit();
+    pending.commit().unwrap();
     assert_eq!(fx.extensions(), before);
 }
 
@@ -84,7 +84,7 @@ fn an_unrecorded_outcome_commits_like_any_other() {
         pending.outcome().result,
         Err(NotRecorded::NeverStarted(_))
     ));
-    pending.commit();
+    pending.commit().unwrap();
     assert_eq!(fx.extensions(), Vec::<String>::new());
 }
 
@@ -96,7 +96,7 @@ fn the_suspect_a_pending_holds_is_the_row_the_app_applies() {
     let (row, retry) = recorded(pending.outcome().clone());
     assert!(retry);
     assert!(matches!(row.status, Status::Suspected(_)));
-    pending.commit();
+    pending.commit().unwrap();
 }
 
 #[test]
@@ -106,10 +106,12 @@ fn a_deletion_that_fails_keeps_the_lock_for_the_next_recovery() {
     sentinel.mark_loading().unwrap();
     drop(sentinel);
     // A directory where the cancel marker would be: it cannot be deleted as a file.
-    std::fs::create_dir(fx.file(&attempt, "cancel")).unwrap();
+    let cancel = fx.file(&attempt, "cancel");
+    std::fs::create_dir(&cancel).unwrap();
     let pending = only(fx.recover(&Database::new()));
-    // The save is what the app is owed: the failed cleanup is logged, never an error to it.
-    pending.commit();
+    let undeleted = pending.commit().expect_err("the marker cannot be deleted");
+    assert_eq!(undeleted.path, cancel);
+    assert!(std::error::Error::source(&undeleted).is_some());
     assert!(
         fx.file(&attempt, "lock").exists(),
         "the lock goes last, and only if the rest did"

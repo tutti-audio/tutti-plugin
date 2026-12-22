@@ -16,6 +16,7 @@
 //!   happen hands both back ([`Failed`]). A restart is a deactivate and then an activate.
 //! - [`Processor::process`]: one [`Process`] block and an [`Output`], with no allocation, lock or wait; a block
 //!   that did not run is a [`ProcessError`].
+//! - [`Deactivated`] and [`Closed`]: what the end of a plugin answered (a refusal, CLAP's last log messages).
 //! - [`Failed`]: a call that consumed a value and did not happen: the value, and the [`Error`] saying why.
 //!
 //! Every failure is a [`tutti_plugin_types::Error`] whose [`source`](std::error::Error::source) is the binding's own
@@ -34,6 +35,7 @@
 mod activate;
 #[cfg(feature = "clap")]
 mod clap;
+mod closed;
 mod controller;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod convert;
@@ -46,6 +48,7 @@ mod processor;
 #[cfg(feature = "vst3")]
 mod vst3;
 
+pub use closed::{Closed, Deactivated};
 pub use controller::Controller;
 pub use failed::Failed;
 pub use host::Host;

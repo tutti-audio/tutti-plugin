@@ -6,8 +6,11 @@ use tutti_plugin_types::{ErrorKind, Layout, ProcessMode, Setup};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 use tutti_units::{Latency, SampleRate, Samples, Tail};
 
+#[cfg(feature = "vst3")]
+use crate::cases::chain;
 use crate::cases::{
-    Case, Ctx, close, configure, configure_controller, controller_transcripts, load, transcripts,
+    Case, Ctx, close, configure, configure_controller, controller_transcripts, deactivate, load,
+    transcripts,
 };
 use crate::{Format, spec};
 
@@ -109,6 +112,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
                 "f64_is_asked_of_active_ports_only",
                 f64_is_asked_of_active_ports_only,
             ),
+            (
+                "close_answers_what_the_plugin_logged_as_it_ended",
+                close_answers_what_the_plugin_logged_as_it_ended,
+            ),
         ],
         // VST 3 has event buses a host switches on and a `setActive(false)` a plugin may refuse; CLAP has neither.
         #[cfg(feature = "vst3")]
@@ -121,6 +128,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             (
                 "a_refused_deactivation_is_reported",
                 a_refused_deactivation_is_reported,
+            ),
+            (
+                "a_refused_deactivation_is_reported_by_close",
+                a_refused_deactivation_is_reported_by_close,
             ),
         ],
     };
@@ -156,9 +167,10 @@ fn activated(ctx: &Ctx<'_>) -> (Controller, Processor<f32>) {
 }
 
 fn end<F: Float>(controller: Controller, processor: Processor<F>) {
-    controller
+    let closed = controller
         .close(processor)
         .unwrap_or_else(|e| panic!("the witness does not close: {e:?}"));
+    assert!(closed.refused.is_none(), "{:?}", closed.refused);
 }
 
 /// The plugin an activation that did not happen gave back, with the error.
@@ -314,9 +326,7 @@ fn the_plugin_is_told_the_render_mode(ctx: &Ctx<'_>) {
     let mut offline = setup(ctx);
     offline.mode = ProcessMode::Offline;
     let (controller, processor) = activate(load(ctx), offline);
-    let plugin = controller
-        .deactivate(processor)
-        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let plugin = deactivate(controller, processor);
     let (mut controller, processor) = activate(plugin, setup(ctx));
     let modes: Vec<f64> = controller_transcripts(&mut controller)[0]
         .of(Kind::RenderMode)
@@ -450,9 +460,7 @@ fn event_buses_are_switched_on(ctx: &Ctx<'_>) {
 /// Deactivating gives the plugin back; it was told so, and it activates again.
 fn deactivate_hands_the_plugin_back(ctx: &Ctx<'_>) {
     let (controller, processor) = activated(ctx);
-    let mut plugin = controller
-        .deactivate(processor)
-        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let mut plugin = deactivate(controller, processor);
     let saved = transcripts(&mut plugin).swap_remove(0);
     assert_eq!(saved.of(Kind::Deactivate).count(), 1);
     let (controller, processor) = activate(plugin, setup(ctx));
@@ -471,9 +479,7 @@ fn the_next_activation_reads_latency_and_tail_again(ctx: &Ctx<'_>) {
         &mut controller,
         spec::script::DELAY | spec::script::INFINITE_TAIL,
     );
-    let plugin = controller
-        .deactivate(processor)
-        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let plugin = deactivate(controller, processor);
     let (controller, processor) = activate(plugin, setup(ctx));
     assert_eq!(
         (
@@ -530,28 +536,62 @@ fn close_ends_deactivated_then_terminated(ctx: &Ctx<'_>) {
     close(witness);
 }
 
-/// A plugin that refuses `setActive(false)` is deactivated all the same, handed back, and the refusal is one event.
+/// A plugin that refuses `setActive(false)` is deactivated all the same and handed back, with the refusal beside it.
 #[cfg(feature = "vst3")]
 fn a_refused_deactivation_is_reported(ctx: &Ctx<'_>) {
-    use crate::capture::capture;
     let (mut controller, processor) = activated(ctx);
     configure_controller(&mut controller, spec::script::REFUSE_DEACTIVATE);
-    let id = controller.id();
-    let (result, events) = capture(|| controller.deactivate(processor));
-    let mut plugin = result.unwrap_or_else(|e| panic!("deactivate: {e:?}"));
-    assert_eq!(events.len(), 1, "{events:?}");
-    let event = &events[0];
-    assert_eq!(event.level, tracing::Level::WARN);
-    assert_eq!(event.field("call"), Some("\"deactivate\""), "{event:?}");
-    assert_eq!(event.field("refused"), Some("1"), "{event:?}");
-    assert_eq!(
-        event.field("instance"),
-        Some(id.0.to_string().as_str()),
-        "{event:?}"
-    );
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    assert_refused_deactivation(deactivated.refused);
+    let mut plugin = deactivated.plugin;
     let saved = transcripts(&mut plugin).swap_remove(0);
     assert_eq!(saved.of(Kind::Deactivate).count(), 1, "the plugin was told");
     close(plugin);
+}
+
+/// Closing an active plugin that refuses `setActive(false)` closes it, and answers the refusal.
+#[cfg(feature = "vst3")]
+fn a_refused_deactivation_is_reported_by_close(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = activated(ctx);
+    configure_controller(&mut controller, spec::script::REFUSE_DEACTIVATE);
+    let closed = controller
+        .close(processor)
+        .unwrap_or_else(|e| panic!("close: {e:?}"));
+    assert_refused_deactivation(closed.refused);
+}
+
+#[cfg(feature = "vst3")]
+fn assert_refused_deactivation(refused: Option<tutti_plugin_types::Error>) {
+    let refused = refused.expect("the refusal is answered");
+    let text = chain(&refused);
+    assert!(text.contains("setActive(false)"), "{text}");
+}
+
+/// What a CLAP plugin logs while it is destroyed is in what closing it answers, whether it was active or not.
+#[cfg(feature = "clap")]
+fn close_answers_what_the_plugin_logged_as_it_ended(ctx: &Ctx<'_>) {
+    use tutti_plugin_host::tutti_clap::LogSeverity;
+    let assert_logged = |closed: tutti_plugin_host::Closed| {
+        let logged: Vec<(LogSeverity, &str)> = closed
+            .plugin_logs
+            .iter()
+            .map(|log| (log.severity, log.text.as_str()))
+            .collect();
+        assert_eq!(logged, [(LogSeverity::Warning, spec::LAST_MESSAGE)]);
+        assert_eq!(closed.plugin_logs_lost, tutti_units::Losses::ZERO);
+    };
+    let mut plugin = load(ctx);
+    configure(&mut plugin, spec::script::LOG_AT_DESTROY);
+    assert_logged(plugin.close().unwrap_or_else(|e| panic!("close: {e:?}")));
+    let (mut controller, processor) = activated(ctx);
+    configure_controller(&mut controller, spec::script::LOG_AT_DESTROY);
+    assert_logged(
+        controller
+            .close(processor)
+            .unwrap_or_else(|e| panic!("close: {e:?}")),
+    );
 }
 
 /// The default layout with both main ports mono.
@@ -585,9 +625,7 @@ fn a_layout_is_asked_of_the_plugin_and_granted(ctx: &Ctx<'_>) {
     assert_eq!(controller.activation().layout(), &mono(ctx));
     let saved = controller_transcripts(&mut controller).swap_remove(0);
     assert_eq!(asked(&saved), spec::layout_records(ctx.format));
-    let plugin = controller
-        .deactivate(processor)
-        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let plugin = deactivate(controller, processor);
     let (controller, processor) = activate(plugin, setup(ctx));
     assert_eq!(controller.activation().ports(), &spec::ports(ctx.format));
     end(controller, processor);

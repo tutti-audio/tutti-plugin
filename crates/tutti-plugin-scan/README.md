@@ -13,6 +13,9 @@ An app scans in five steps, and each is one call of this crate (steps 1 and 2 be
 4. probe the picks in child processes (`tutti-plugin-probe`);
 5. insert each `Outcome`'s row, save the database, and then `commit` its `Pending`.
 
+Nothing is logged: what a step could not do is in what it answers, down to the sentinel files that could not be deleted
+(`Recovered::undeleted`, and the error of `commit`).
+
 Features (all off by default):
 
 - `clap` and `vst3`: the format's bindings, its standard folders, `find_plugin_files`, `plugin_file_at`, and

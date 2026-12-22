@@ -965,7 +965,6 @@ dependencies = [
  "flush-denormals",
  "libtest-mimic",
  "tempfile",
- "tracing",
  "tutti-buffers",
  "tutti-plugin-db",
  "tutti-plugin-host",
@@ -989,7 +988,6 @@ version = "0.1.0"
 dependencies = [
  "arrayvec",
  "flush-denormals",
- "tracing",
  "trybuild",
  "tutti-buffers",
  "tutti-clap",
@@ -1025,7 +1023,6 @@ dependencies = [
  "postcard",
  "serde",
  "tempfile",
- "tracing",
  "tutti-clap",
  "tutti-clap-test-plugin",
  "tutti-plugin-db",

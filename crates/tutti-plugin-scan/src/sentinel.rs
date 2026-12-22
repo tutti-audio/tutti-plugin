@@ -45,6 +45,7 @@ mod pending;
 mod recover;
 
 pub use dir::{OpenError, SentinelDir};
+pub use files::Undeleted;
 pub use holder::{PhaseWriter, Sentinel};
 pub use pending::{Claim, Pending};
 pub use recover::{Recovered, Unreadable, UnreadableKind, recover};

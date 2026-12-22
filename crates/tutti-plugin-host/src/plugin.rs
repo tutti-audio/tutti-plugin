@@ -1,9 +1,9 @@
 use tutti_plugin_db::{Format, PluginFile, PluginId};
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, ParamInfo, Ports};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId, Params, Ports};
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::error_map;
-use crate::{Failed, Host};
+use crate::{Closed, Failed, Host};
 
 /// A plugin load that has not run: the file, the id of the plugin in it and the host to load it for.
 ///
@@ -129,16 +129,16 @@ impl Plugin {
 
     /// Ends the plugin: it is destroyed and, when it was the last of its library, the library is unloaded.
     ///
-    /// It never waits.
+    /// It never waits. [`Closed`] holds what the end of the plugin answered.
     ///
     /// # Errors
     ///
     /// A [`Failed`] giving the plugin back: [`ErrorKind::Busy`] while another thread holds the plugin's audio-thread
     /// role. Retry later.
-    pub fn close(self) -> Result<(), Failed<Plugin>> {
+    pub fn close(self) -> Result<Closed, Failed<Plugin>> {
         match self {
             #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => plugin.close().map(drop).map_err(|failed| {
+            Plugin::Clap(plugin) => plugin.close().map(Closed::clap).map_err(|failed| {
                 let (plugin, error) = failed.into_parts();
                 Failed::new(
                     Plugin::Clap(plugin),
@@ -146,7 +146,7 @@ impl Plugin {
                 )
             }),
             #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => plugin.close().map(drop).map_err(|failed| {
+            Plugin::Vst3(plugin) => plugin.close().map(Closed::vst3).map_err(|failed| {
                 let (plugin, error) = failed.into_parts();
                 Failed::new(
                     Plugin::Vst3(plugin),
@@ -207,8 +207,8 @@ impl Plugin {
     /// A parameter is named by its [`ParamId`](tutti_plugin_types::ParamId), never by its position. One the layer cannot
     /// read is skipped and the rest are kept: a CLAP stepped parameter whose ends are not integers, a range
     /// that is no range, a default outside it, an id an earlier parameter has, a VST 3 parameter with a negative
-    /// step count or in a unit that has no path to the root (not listed, or its parents do not lead there). Each skipped parameter is one `tracing` event at `WARN`
-    /// with the fields `instance`, `call` (`"params"`), `skipped` (its index in the plugin's list) and `reason`.
+    /// step count or in a unit that has no path to the root (not listed, or its parents do not lead there). Each is in
+    /// [`Params::skipped`], with its index in the plugin's list and the error saying why.
     ///
     /// CLAP gives the range and the default in plain values and the module path as the group. VST 3 gives the range as
     /// what the controller answers for the normalized values 0 and 1 (the lesser first), the
@@ -220,17 +220,15 @@ impl Plugin {
     ///
     /// None in process: a parameter that cannot be read is skipped, and a plugin with no parameters has an empty list. The
     /// call returns a `Result` because the out-of-process twin's call can fail, with the same type.
-    pub fn params(&mut self) -> Result<Vec<ParamInfo>, Error> {
+    pub fn params(&mut self) -> Result<Params, Error> {
         #[cfg(any(feature = "clap", feature = "vst3"))]
         {
-            let instance = self.id();
-            let listing = match self {
+            Ok(match self {
                 #[cfg(feature = "clap")]
                 Plugin::Clap(plugin) => crate::clap::params(plugin),
                 #[cfg(feature = "vst3")]
                 Plugin::Vst3(plugin) => crate::vst3::params(plugin),
-            };
-            Ok(listing.report(instance, "params"))
+            })
         }
         #[cfg(not(any(feature = "clap", feature = "vst3")))]
         match *self {}

@@ -13,6 +13,7 @@ use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
 use clap_sys::ext::audio_ports_activation::CLAP_EXT_AUDIO_PORTS_ACTIVATION;
 use clap_sys::ext::configurable_audio_ports::CLAP_EXT_CONFIGURABLE_AUDIO_PORTS;
 use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_plugin_latency};
+use clap_sys::ext::log::{CLAP_EXT_LOG, CLAP_LOG_WARNING, clap_host_log};
 use clap_sys::ext::note_ports::CLAP_EXT_NOTE_PORTS;
 use clap_sys::ext::params::CLAP_EXT_PARAMS;
 use clap_sys::ext::render::{
@@ -28,7 +29,7 @@ use clap_sys::process::{
 
 use super::{is_id, params, ports, state};
 use crate::core::Core;
-use crate::core::spec::PARAMS;
+use crate::core::spec::{LAST_MESSAGE, PARAMS};
 use crate::transcript::Kind;
 
 /// What `create_plugin` hands the host: the `clap_plugin` first, so a pointer to one is a pointer to the other.
@@ -90,9 +91,35 @@ unsafe extern "C" fn init(plugin: *const clap_plugin) -> bool {
 
 unsafe extern "C" fn destroy(plugin: *const clap_plugin) {
     // SAFETY: the host calls with the pointer `create_plugin` returned, which is not destroyed yet.
-    unsafe { Instance::of(plugin) }.core.terminate();
+    let instance = unsafe { Instance::of(plugin) };
+    if instance.core.script().log_at_destroy {
+        // SAFETY: the host passed at creation is live until `destroy` returns.
+        unsafe { log(instance.host, LAST_MESSAGE) };
+    }
+    instance.core.terminate();
     // SAFETY: the host calls once, with the pointer `create_plugin` returned, from a leaked `Box<Instance>`.
     drop(unsafe { Box::from_raw(plugin.cast_mut().cast::<Instance>()) });
+}
+
+/// Logs `message` through the host's `clap.log` as a warning, when it has one.
+///
+/// # Safety
+///
+/// `host` is null or the live host the plugin was created with.
+unsafe fn log(host: *const clap_host, message: &std::ffi::CStr) {
+    // SAFETY: the caller's contract.
+    let Some(get_extension) = (unsafe { host.as_ref() }).and_then(|host| host.get_extension) else {
+        return;
+    };
+    // SAFETY: the host's own function with its own pointer and a NUL-terminated id.
+    let extension = unsafe { get_extension(host, CLAP_EXT_LOG.as_ptr()) };
+    // SAFETY: a `clap.log` extension pointer is a `clap_host_log` of the host's, or null.
+    let Some(log) = (unsafe { extension.cast::<clap_host_log>().as_ref() }).and_then(|it| it.log)
+    else {
+        return;
+    };
+    // SAFETY: the host's own function with its own pointer and a NUL-terminated message.
+    unsafe { log(host, CLAP_LOG_WARNING, message.as_ptr()) };
 }
 
 unsafe extern "C" fn activate(plugin: *const clap_plugin, rate: f64, min: u32, max: u32) -> bool {

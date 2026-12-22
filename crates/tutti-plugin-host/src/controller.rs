@@ -4,7 +4,9 @@ use std::marker::PhantomData;
 use tutti_buffers::Float;
 use tutti_plugin_types::{Activation, Error, ErrorKind, InstanceId};
 
-use crate::{Failed, Plugin, Processor};
+#[cfg(any(feature = "clap", feature = "vst3"))]
+use crate::Plugin;
+use crate::{Closed, Deactivated, Failed, Processor};
 
 /// The binding's main-thread half of one activation.
 pub(crate) enum Binding {
@@ -124,8 +126,8 @@ impl Controller {
     /// ceiling, the ports and the layout are read again by the activation.
     ///
     /// The old processor is taken by value, so no block can be running: it is dropped here, on the calling thread.
-    /// A plugin that refuses `setActive(false)` (VST 3) is deactivated all the same, and the refusal is one `tracing`
-    /// event at `WARN` with the fields `instance`, `call` (`"deactivate"`) and `refused`, until the layer counts it.
+    /// A plugin that refuses `setActive(false)` (VST 3) is deactivated all the same, and the refusal is in
+    /// [`Deactivated::refused`].
     ///
     /// # Errors
     ///
@@ -136,14 +138,14 @@ impl Controller {
     pub fn deactivate<F: Float>(
         self,
         old: Processor<F>,
-    ) -> Result<Plugin, Failed<(Controller, Processor<F>)>> {
+    ) -> Result<Deactivated, Failed<(Controller, Processor<F>)>> {
         if let Err(error) = self.owns(&old, "deactivate") {
             return Err(Failed::new((self, old), error));
         }
         match self.end() {
-            Ok(plugin) => {
+            Ok(deactivated) => {
                 drop(old);
-                Ok(plugin)
+                Ok(deactivated)
             }
             Err(failed) => Err(failed.map(|controller| (controller, old))),
         }
@@ -162,25 +164,25 @@ impl Controller {
     pub fn close<F: Float>(
         self,
         old: Processor<F>,
-    ) -> Result<(), Failed<(Controller, Processor<F>)>> {
+    ) -> Result<Closed, Failed<(Controller, Processor<F>)>> {
         if let Err(error) = self.owns(&old, "close") {
             return Err(Failed::new((self, old), error));
         }
         match self.shut() {
-            Ok(()) => {
+            Ok(closed) => {
                 drop(old);
-                Ok(())
+                Ok(closed)
             }
             Err(failed) => Err(failed.map(|controller| (controller, old))),
         }
     }
 
-    /// Deactivates the binding's plugin, and reports a refusal of `setActive(false)`.
+    /// Deactivates the binding's plugin.
     #[cfg_attr(
         not(any(feature = "clap", feature = "vst3")),
         allow(unused_variables, reason = "no format is on, so no controller exists")
     )]
-    fn end(self) -> Result<Plugin, Failed<Controller>> {
+    fn end(self) -> Result<Deactivated, Failed<Controller>> {
         let Parts {
             binding,
             activation,
@@ -189,14 +191,20 @@ impl Controller {
         match binding {
             #[cfg(feature = "clap")]
             Binding::Clap(plugin) => crate::clap::deactivate(plugin)
-                .map(Plugin::from_clap)
+                .map(|plugin| Deactivated {
+                    plugin: Plugin::from_clap(plugin),
+                    refused: None,
+                })
                 .map_err(|failed| {
                     failed
                         .map(|plugin| Controller::new(Binding::Clap(plugin), activation, instance))
                 }),
             #[cfg(feature = "vst3")]
-            Binding::Vst3(plugin) => crate::vst3::deactivate(plugin, instance)
-                .map(Plugin::from_vst3)
+            Binding::Vst3(plugin) => crate::vst3::deactivate(plugin)
+                .map(|(plugin, refused)| Deactivated {
+                    plugin: Plugin::from_vst3(plugin),
+                    refused,
+                })
                 .map_err(|failed| {
                     failed
                         .map(|plugin| Controller::new(Binding::Vst3(plugin), activation, instance))
@@ -209,7 +217,7 @@ impl Controller {
         not(any(feature = "clap", feature = "vst3")),
         allow(unused_variables, reason = "no format is on, so no controller exists")
     )]
-    fn shut(self) -> Result<(), Failed<Controller>> {
+    fn shut(self) -> Result<Closed, Failed<Controller>> {
         let Parts {
             binding,
             activation,

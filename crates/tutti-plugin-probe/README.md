@@ -17,7 +17,7 @@ use tutti_plugin_scan::SentinelDir;
 let prober = Prober::new(default_probe_path()?, SentinelDir::open("/var/tmp/my-app/probes")?);
 for output in prober.probe_all(items) {
     // Insert the row of `output.pending.outcome()` into your database and save it; then the attempt's files may go.
-    output.pending.commit();
+    output.pending.commit()?;
 }
 # Ok(()) }
 ```

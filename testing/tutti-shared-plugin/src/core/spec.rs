@@ -122,3 +122,6 @@ impl Param {
         self.normalize(self.default)
     }
 }
+
+/// What the CLAP plugin logs from `destroy` when its script says so.
+pub(crate) const LAST_MESSAGE: &std::ffi::CStr = c"tutti.shared is destroyed";

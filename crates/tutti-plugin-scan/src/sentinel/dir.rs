@@ -281,18 +281,18 @@ impl SentinelDir {
     ///
     /// A file could not be deleted; the rest were tried.
     pub fn remove_attempt(&self, attempt: &Attempt) -> io::Result<()> {
-        files::remove_all(&self.path, attempt.id)
+        files::remove_all(&self.path, attempt.id).map_err(|undeleted| undeleted.error)
     }
 
     /// Deletes every file of the attempt an [`Unreadable`] names: the app's call, after it has shown the user or the
-    /// log what could not be read. [`recover`](crate::recover) never deletes one.
+    /// report what could not be read. [`recover`](crate::recover) never deletes one.
     ///
     /// # Errors
     ///
     /// A file could not be deleted; the rest were tried.
     pub fn remove_unreadable(&self, unreadable: &Unreadable) -> io::Result<()> {
         match unreadable.id {
-            Some(id) => files::remove_all(&self.path, id),
+            Some(id) => files::remove_all(&self.path, id).map_err(|undeleted| undeleted.error),
             None => Ok(()),
         }
     }

@@ -26,7 +26,7 @@ fn a_claimed_attempt_is_read_and_cannot_be_adopted_by_a_second_recovery() {
 
     let pending = Pending::new(probe.outcome(None, &Policy::default()), claim);
     assert!(pending.outcome().result.is_ok());
-    pending.commit();
+    pending.commit().unwrap();
     assert_eq!(fx.extensions(), Vec::<String>::new());
 }
 
@@ -40,7 +40,7 @@ fn an_attempt_whose_lock_another_holder_keeps_is_read_without_a_sentinel_to_dele
     assert!(claim.is_none());
     assert_eq!(probe.phase, Some(Phase::Loading));
     let pending = Pending::new(probe.outcome(None, &Policy::default()), claim);
-    pending.commit();
+    pending.commit().unwrap();
     assert_eq!(fx.extensions(), ["input", "lock", "state"]);
     drop(sentinel);
 }

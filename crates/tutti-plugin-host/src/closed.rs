@@ -1,0 +1,66 @@
+//! What the end of a plugin answers.
+
+use std::fmt;
+
+use tutti_plugin_types::Error;
+
+use crate::Plugin;
+
+/// What [`Controller::deactivate`](crate::Controller::deactivate) gives back.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Deactivated {
+    /// The plugin, inactive again.
+    pub plugin: Plugin,
+    /// The plugin's refusal of `setActive(false)` (VST 3; CLAP's `deactivate` answers nothing), which ended the
+    /// activation all the same.
+    pub refused: Option<Error>,
+}
+
+/// What [`Controller::close`](crate::Controller::close) and [`Plugin::close`] give back.
+#[derive(Default)]
+#[non_exhaustive]
+pub struct Closed {
+    /// The plugin's refusal of `setActive(false)` (VST 3), when it was still active and refused. It is closed all the
+    /// same.
+    pub refused: Option<Error>,
+    /// The `clap.log` messages the app had not taken, oldest first, those logged while the plugin was deactivated and
+    /// destroyed among them.
+    #[cfg(feature = "clap")]
+    pub plugin_logs: Vec<tutti_clap::PluginLog>,
+    /// The messages of the plugin's log that were lost over its life, the teardown included.
+    #[cfg(feature = "clap")]
+    pub plugin_logs_lost: tutti_units::Losses,
+}
+
+impl fmt::Debug for Closed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut out = f.debug_struct("Closed");
+        out.field("refused", &self.refused);
+        #[cfg(feature = "clap")]
+        out.field("plugin_logs", &self.plugin_logs)
+            .field("plugin_logs_lost", &self.plugin_logs_lost);
+        out.finish()
+    }
+}
+
+impl Closed {
+    #[cfg(feature = "clap")]
+    pub(crate) fn clap(closed: tutti_clap::PluginClosed) -> Closed {
+        Closed {
+            plugin_logs: closed.logs,
+            plugin_logs_lost: closed.logs_lost,
+            ..Closed::default()
+        }
+    }
+
+    #[cfg(feature = "vst3")]
+    pub(crate) fn vst3(closed: tutti_vst3::Closed) -> Closed {
+        Closed {
+            refused: closed
+                .refused
+                .map(|e| crate::error_map::vst3("close: the plugin refused setActive(false)", e)),
+            ..Closed::default()
+        }
+    }
+}

@@ -186,7 +186,7 @@ fn a_file_alone_starts_only_when_nothing_else_runs_and_holds_the_rest_back() {
             .probe_all(vec![first.item(), alone.item_in(true), later.item()])
             .map(|output| {
                 let path = output.pending.outcome().path.clone();
-                output.pending.commit();
+                output.pending.commit().unwrap();
                 path
             })
             .collect();

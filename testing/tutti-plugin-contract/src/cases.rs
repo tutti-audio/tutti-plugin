@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tutti_plugin_db::{PluginFile, PluginId};
-use tutti_plugin_host::{Controller, Host, Load, Plugin};
+use tutti_plugin_host::{Controller, Host, Load, Plugin, Processor};
 use tutti_plugin_types::{Error, ErrorKind};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_shared_plugin::transcript::{self, Kind, Saved};
@@ -76,6 +76,33 @@ pub(crate) fn close(plugin: Plugin) {
     plugin
         .close()
         .unwrap_or_else(|e| panic!("the witness does not close: {e}"));
+}
+
+/// Deactivates a plugin that must not refuse it, and hands it back.
+pub(crate) fn deactivate<F: tutti_buffers::Float>(
+    controller: Controller,
+    processor: Processor<F>,
+) -> Plugin {
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    assert!(
+        deactivated.refused.is_none(),
+        "nothing was refused: {:?}",
+        deactivated.refused
+    );
+    deactivated.plugin
+}
+
+/// `error` with its causes, one line.
+pub(crate) fn chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text = format!("{text}: {cause}");
+        source = cause.source();
+    }
+    text
 }
 
 /// What the witness recorded of the host's calls to it, one transcript per object the format keeps: CLAP's one plugin;

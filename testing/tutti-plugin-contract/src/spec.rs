@@ -135,6 +135,8 @@ pub mod script {
     pub const AUX_NO_F64: u32 = 1 << 21;
     /// CLAP: the plugin refuses the offline render mode.
     pub const REFUSE_OFFLINE: u32 = 1 << 22;
+    /// CLAP: the plugin logs [`LAST_MESSAGE`](super::LAST_MESSAGE) as it is destroyed.
+    pub const LOG_AT_DESTROY: u32 = 1 << 23;
     /// The render mode `Halve`, which gives half the main input.
     pub const HALVE: u32 = 5;
 }
@@ -245,6 +247,10 @@ pub fn layout_records(format: Format) -> Vec<(u32, f64)> {
 pub fn empty_aux_records() -> Vec<(u32, f64)> {
     vec![(0, 1.0), (1, 0.0), (65536, 1.0)]
 }
+
+/// What the CLAP plugin logs as a warning from `destroy`, when its script says so.
+#[cfg(feature = "clap")]
+pub const LAST_MESSAGE: &str = "tutti.shared is destroyed";
 
 /// How an activation that asks a main port for three discrete channels fails: CLAP can say it and the plugin declines;
 /// no VST 3 arrangement is it, so the plugin is not asked.

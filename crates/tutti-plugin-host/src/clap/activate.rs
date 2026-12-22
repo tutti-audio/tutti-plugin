@@ -13,7 +13,7 @@ use crate::controller::Binding as ControllerBinding;
 use crate::convert::EVENT_BYTES;
 use crate::error_map;
 use crate::processor::Binding as ProcessorBinding;
-use crate::{Failed, Plugin};
+use crate::{Closed, Failed, Plugin};
 
 /// Activates the plugin for `F`: the plugin is told the render mode, the layout is applied, the plugin is activated
 /// (the smallest block is always 1) and what it reports is read.
@@ -69,8 +69,8 @@ pub(crate) fn deactivate(
 }
 
 /// Closes the plugin without waiting.
-pub(crate) fn close(plugin: Binding<Active>) -> Result<(), Failed<Binding<Active>>> {
-    plugin.close().map(drop).map_err(|failed| {
+pub(crate) fn close(plugin: Binding<Active>) -> Result<Closed, Failed<Binding<Active>>> {
+    plugin.close().map(Closed::clap).map_err(|failed| {
         let (plugin, error) = failed.into_parts();
         Failed::new(
             plugin,

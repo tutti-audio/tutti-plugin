@@ -93,7 +93,7 @@ impl App {
         for pending in recovered.pending {
             adopted.push(pending.outcome().path.clone());
             fold(&mut db, pending.outcome(), &self.cache)?;
-            pending.commit();
+            pending.commit().unwrap();
         }
 
         let found = find_plugin_files(&self.roots);
@@ -133,7 +133,7 @@ impl App {
             for result in probes {
                 output.push(result.pending.outcome().path.clone());
                 fold(&mut db, result.pending.outcome(), &cache)?;
-                result.pending.commit();
+                result.pending.commit().unwrap();
                 lingering.extend(result.child_handle);
             }
             lingering.retain_mut(|child_handle| matches!(child_handle.try_wait(), Ok(None)));

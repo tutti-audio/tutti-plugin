@@ -1,5 +1,7 @@
 //! Where each file of an attempt is and how it is written: the layout [`sentinel`](super) documents.
 
+use std::error::Error;
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -162,12 +164,39 @@ pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// A sentinel file that could not be deleted, and why. It stays on disk, and a later
+/// [`recover`](crate::recover) tries it again.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Undeleted {
+    /// The file.
+    pub path: PathBuf,
+    /// What the OS said.
+    pub error: io::Error,
+}
+
+impl fmt::Display for Undeleted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the sentinel file {} was not deleted",
+            self.path.display()
+        )
+    }
+}
+
+impl Error for Undeleted {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
 /// Deletes the files of an attempt: the input first, then result, state, cancel, and the lock last. A file that is not
 /// there is deleted already. With the input gone, a lock that is left says "saved, only the cleanup is unfinished",
 /// which recovery finishes without folding anything again; the lock is deleted last, and only if every other
 /// deletion went, so a deletion that failed is also left for the next recovery. Every file but the lock is tried; the
-/// first error is returned.
-pub(super) fn remove_all(dir: &Path, id: AttemptId) -> io::Result<()> {
+/// first that could not be deleted is returned.
+pub(super) fn remove_all(dir: &Path, id: AttemptId) -> Result<(), Undeleted> {
     let others = [
         file_name(id, Part::Input),
         file_name(id, Part::Result),
@@ -176,16 +205,20 @@ pub(super) fn remove_all(dir: &Path, id: AttemptId) -> io::Result<()> {
         temp_name(id, Part::Result),
         temp_name(id, Part::State),
     ];
-    let mut first: Option<io::Error> = None;
+    let mut first = None;
     for name in &others {
-        if let Err(error) = remove(&dir.join(name)) {
-            first.get_or_insert(error);
+        let path = dir.join(name);
+        if let Err(error) = remove(&path) {
+            first.get_or_insert(Undeleted { path, error });
         }
     }
-    match first {
-        Some(error) => Err(error),
-        None => remove(&dir.join(file_name(id, Part::Lock))).and_then(|()| sync_dir(dir)),
+    if let Some(undeleted) = first {
+        return Err(undeleted);
     }
+    let lock = dir.join(file_name(id, Part::Lock));
+    remove(&lock)
+        .and_then(|()| sync_dir(dir))
+        .map_err(|error| Undeleted { path: lock, error })
 }
 
 /// `fs::remove_file`, where a file that is not there is deleted already.

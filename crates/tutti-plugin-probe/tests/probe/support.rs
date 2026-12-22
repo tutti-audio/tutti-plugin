@@ -400,6 +400,6 @@ pub(crate) fn commit(database: &mut Database, output: ProbeOutput) -> Outcome {
     if let Ok(record) = &outcome.result {
         database.insert(record.row.clone()).unwrap();
     }
-    output.pending.commit();
+    output.pending.commit().unwrap();
     outcome
 }

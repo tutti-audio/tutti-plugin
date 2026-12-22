@@ -52,7 +52,7 @@
 //!         database.insert(record.row.clone())?;
 //!     }
 //!     // Save the database here, then commit.
-//!     pending.commit();
+//!     pending.commit()?;
 //! }
 //!
 //! // What needs no process: a moved file keeps its row, a removed one loses it.
@@ -77,7 +77,7 @@
 //!             database.insert(record.row.clone())?;
 //!         }
 //!         // Save the database here: the attempt's files are deleted only by the commit after it.
-//!         output.pending.commit();
+//!         output.pending.commit()?;
 //!     }
 //!     Ok(database)
 //! });

@@ -21,7 +21,7 @@ workspace = true
 # `Serialize` and `Deserialize` for `Attempt` and `DescribeError`, and the db's records they hold.
 serde = ["dep:serde", "tutti-plugin-db/serde"]
 # The crash sentinel and the private frame its files and a probe's result are written in (postcard).
-sentinel = ["serde", "dep:postcard", "dep:tracing"]
+sentinel = ["serde", "dep:postcard"]
 # Finding and describing CLAP plugin files, through `tutti-clap` (and `walkdir`).
 clap = ["dep:tutti-clap", "dep:tutti-rt-main-thread", "dep:walkdir"]
 # Finding and describing VST 3 plugin files, through `tutti-vst3` (and `walkdir`).
@@ -33,7 +33,6 @@ walkdir = { version = "2", optional = true }
 web-time = "1"
 serde = { workspace = true, optional = true }
 postcard = { version = "1", default-features = false, features = ["use-std"], optional = true }
-tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }
 tutti-rt-main-thread = { workspace = true, optional = true }

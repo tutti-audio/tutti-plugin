@@ -3,8 +3,7 @@
 use tutti_plugin_types::ParamInfo;
 
 use crate::Format;
-use crate::capture::capture;
-use crate::cases::{Case, Ctx, close, configure, load};
+use crate::cases::{Case, Ctx, chain, close, configure, load};
 use crate::spec::{self, Param};
 
 /// The parameter cases that apply to `format`.
@@ -53,7 +52,9 @@ fn assert_param(info: &ParamInfo, expected: &Param) {
 }
 
 fn params_of(plugin: &mut tutti_plugin_host::Plugin) -> Vec<ParamInfo> {
-    plugin.params().unwrap_or_else(|e| panic!("params: {e}"))
+    let answered = plugin.params().unwrap_or_else(|e| panic!("params: {e}"));
+    assert!(answered.skipped.is_empty(), "{:?}", answered.skipped);
+    answered.params
 }
 
 /// Every parameter, in the plugin's order: id, name, group path (CLAP `Voices/Filter` and VST 3's unit chain are one
@@ -68,31 +69,27 @@ fn params_are_the_witnesss(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-/// A parameter the layer cannot read is skipped, the rest are kept in order, and the skip is one event naming the call
-/// and the parameter's index in the plugin's own list.
+/// A parameter the layer cannot read is skipped, the rest are kept in order, and the skip is listed with the parameter's
+/// index in the plugin's own list and why.
 fn unreadable_param_is_skipped_and_reported(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::MALFORMED_PARAM);
-    let (params, events) = capture(|| params_of(&mut plugin));
+    let answered = plugin.params().unwrap_or_else(|e| panic!("params: {e}"));
+    let params = &answered.params;
     let kept: Vec<&Param> = spec::PARAMS.iter().filter(|p| p.name != "Mode").collect();
     assert_eq!(params.len(), kept.len(), "{params:?}");
     for (info, expected) in params.iter().zip(kept) {
         assert_param(info, expected);
     }
-    assert_eq!(
-        events.len(),
-        1,
-        "one skipped parameter, one event: {events:?}"
-    );
-    let event = &events[0];
-    assert_eq!(event.level, tracing::Level::WARN);
-    assert_eq!(event.field("call"), Some("\"params\""), "{event:?}");
-    assert_eq!(event.field("skipped"), Some("1"), "{event:?}");
-    let reason = event.field("reason").unwrap_or_default();
-    assert!(reason.starts_with("params: parameter 1 "), "{event:?}");
+    let [skipped] = &answered.skipped[..] else {
+        panic!("one skipped parameter: {:?}", answered.skipped);
+    };
+    assert_eq!(skipped.index, 1);
+    let reason = chain(&skipped.error);
+    assert!(reason.starts_with("params: parameter 1 "), "{reason}");
     assert!(
         reason.contains(spec::unreadable_param_cause(ctx.format)),
-        "{event:?}"
+        "{reason}"
     );
     close(plugin);
 }

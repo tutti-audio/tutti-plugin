@@ -90,6 +90,8 @@ pub(crate) struct Script {
     pub(crate) aux_no_f64: bool,
     /// Bit 22, CLAP only: `clap.render` refuses the offline mode.
     pub(crate) refuse_offline: bool,
+    /// Bit 23, CLAP only: `destroy` logs [`LAST_MESSAGE`](super::spec::LAST_MESSAGE) through `clap.log`, as a warning.
+    pub(crate) log_at_destroy: bool,
 }
 
 impl Default for Script {
@@ -114,6 +116,7 @@ impl Default for Script {
             emit_output: false,
             aux_no_f64: false,
             refuse_offline: false,
+            log_at_destroy: false,
         }
     }
 }
@@ -137,7 +140,7 @@ impl Script {
             _ => return None,
         };
         let bit = |n: u32| word & (1 << n) != 0;
-        (word >> 23 == 0).then_some(Script {
+        (word >> 24 == 0).then_some(Script {
             mode,
             tail,
             refuse_activate: bit(6),
@@ -157,6 +160,7 @@ impl Script {
             emit_output: bit(20),
             aux_no_f64: bit(21),
             refuse_offline: bit(22),
+            log_at_destroy: bit(23),
         })
     }
 
@@ -182,6 +186,7 @@ impl Script {
             self.emit_output,
             self.aux_no_f64,
             self.refuse_offline,
+            self.log_at_destroy,
         ];
         let flags = flags
             .iter()

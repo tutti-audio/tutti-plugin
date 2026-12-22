@@ -1,15 +1,15 @@
 use std::num::NonZeroU32;
 
 use tutti_clap::{Inactive, ParamInfo as Declared, ParamInfoFlags, Plugin};
-use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamInfo};
+use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamInfo, Params};
 
-use crate::convert::{self, Listing};
+use crate::convert;
 use crate::error_map;
 
 /// The plugin's parameters in its order. One that cannot be read is skipped: a parameter is named by its id, never
 /// by its position.
-pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Listing<ParamInfo> {
-    let mut listing = Listing::default();
+pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Params {
+    let mut listing = Params::default();
     let Some(view) = plugin.params() else {
         return listing;
     };
@@ -17,7 +17,7 @@ pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Listing<ParamInfo> {
         let info = item
             .map_err(|e| error_map::clap(format!("params: parameter {index} could not be read"), e))
             .and_then(|declared| describe(index, &declared));
-        listing.push(index, info);
+        convert::take_param(&mut listing, index, info);
     }
     listing
 }

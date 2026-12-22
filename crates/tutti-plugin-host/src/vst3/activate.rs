@@ -1,9 +1,7 @@
 use std::num::NonZeroU32;
 use tutti_buffers::Float;
 
-use tutti_plugin_types::{
-    Activation, Direction, Error, InstanceId, Layout, Ports, ProcessMode, Setup,
-};
+use tutti_plugin_types::{Activation, Direction, Error, Layout, Ports, ProcessMode, Setup};
 use tutti_vst3::{
     Active, BlockCapacity, ChangeCapacity, Direction as Wire, EventCapacity, Inactive, MediaType,
     Plugin as Binding, ProcessMode as Mode, ProcessSetup, SetUp,
@@ -15,7 +13,7 @@ use crate::convert::EVENT_BYTES;
 use crate::error_map;
 use crate::processor::Binding as ProcessorBinding;
 use crate::vst3::Audio;
-use crate::{Failed, Plugin};
+use crate::{Closed, Failed, Plugin};
 
 /// The parameters whose changes one block carries, which `Capacity` has no field for.
 pub(crate) const PARAM_QUEUES: usize = 128;
@@ -105,24 +103,19 @@ fn undo(active: Binding<Active>) -> Plugin {
     }
 }
 
+/// A deactivated plugin and its refusal of `setActive(false)`, if it made one.
+type Deactivation = (Binding<Inactive>, Option<Error>);
+
 /// Deactivates the plugin, back to inactive. A plugin that refuses `setActive(false)` is deactivated all the same, and
-/// the refusal is reported as one event.
-pub(crate) fn deactivate(
-    plugin: Binding<Active>,
-    instance: InstanceId,
-) -> Result<Binding<Inactive>, Failed<Binding<Active>>> {
+/// its refusal is beside the plugin.
+pub(crate) fn deactivate(plugin: Binding<Active>) -> Result<Deactivation, Failed<Binding<Active>>> {
     match plugin.deactivate() {
-        Ok(deactivated) => {
-            if deactivated.refused.is_some() {
-                tracing::warn!(
-                    instance = instance.0,
-                    call = "deactivate",
-                    refused = 1_u64,
-                    "the plugin refused setActive(false) and is deactivated all the same"
-                );
-            }
-            Ok(deactivated.plugin.into_inactive())
-        }
+        Ok(deactivated) => Ok((
+            deactivated.plugin.into_inactive(),
+            deactivated
+                .refused
+                .map(|e| error_map::vst3("deactivate: the plugin refused setActive(false)", e)),
+        )),
         Err(failed) => {
             let (plugin, error) = failed.into_parts();
             Err(Failed::new(
@@ -134,8 +127,8 @@ pub(crate) fn deactivate(
 }
 
 /// Closes the plugin without waiting.
-pub(crate) fn close(plugin: Binding<Active>) -> Result<(), Failed<Binding<Active>>> {
-    plugin.close().map(drop).map_err(|failed| {
+pub(crate) fn close(plugin: Binding<Active>) -> Result<Closed, Failed<Binding<Active>>> {
+    plugin.close().map(Closed::vst3).map_err(|failed| {
         let (plugin, error) = failed.into_parts();
         Failed::new(
             plugin,

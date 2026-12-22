@@ -37,6 +37,9 @@
 //!    between the save and the commit is harmless: the next `recover` folds the attempt again and the row does not
 //!    change ([`FileRecord::contains_attempt`](tutti_plugin_db::FileRecord::contains_attempt)).
 //!
+//! Nothing is logged. A sentinel file that could not be deleted is in `Recovered::undeleted`, or is the error of
+//! `commit` (`Undeleted`); the row is saved all the same, and the next recovery tries again.
+//!
 //! The pure half, picking and judging, as a test of it runs:
 //!
 //! ```
@@ -197,8 +200,8 @@ pub use roots::{Root, standard_roots};
 pub use scan_job::{GivenUp, Reason, ScanJob, cacheable, given_up, keep_loaded, scan_jobs};
 #[cfg(feature = "sentinel")]
 pub use sentinel::{
-    Claim, OpenError, Pending, PhaseWriter, Recovered, Sentinel, SentinelDir, Unreadable,
-    UnreadableKind, recover,
+    Claim, OpenError, Pending, PhaseWriter, Recovered, Sentinel, SentinelDir, Undeleted,
+    Unreadable, UnreadableKind, recover,
 };
 #[cfg(any(feature = "clap", feature = "vst3"))]
 pub use tutti_rt_main_thread::MainThreadMarker;

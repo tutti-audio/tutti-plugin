@@ -519,9 +519,7 @@ fn deactivation_stops_processing(ctx: &Ctx<'_>) {
         &mut outputs,
     )
     .expect("a block");
-    let mut plugin = controller
-        .deactivate(processor)
-        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let mut plugin = crate::cases::deactivate(controller, processor);
     let kinds: Vec<Kind> = transcripts(&mut plugin)[0]
         .records
         .iter()

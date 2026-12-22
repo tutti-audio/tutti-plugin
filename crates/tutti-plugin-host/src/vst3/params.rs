@@ -1,10 +1,10 @@
 use std::num::NonZeroU32;
 
-use tutti_plugin_types::{Error, ParamFlags, ParamInfo};
+use tutti_plugin_types::{Error, ParamFlags, ParamInfo, Params};
 use tutti_vst3::ParamFlags as Flags;
 use tutti_vst3::{Inactive, ParamInfo as Declared, Plugin, UnitTree};
 
-use crate::convert::{self, Listing};
+use crate::convert;
 use crate::error_map;
 
 /// The plugin's parameters in the controller's order. One that cannot be read is skipped: a parameter is named by its
@@ -12,8 +12,8 @@ use crate::error_map;
 ///
 /// The plain range is what the controller answers for the normalized values 0 and 1, the lesser first, and the default
 /// is its plain value at the declared normalized default (the start of the range when the plugin declares none).
-pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Listing<ParamInfo> {
-    let mut listing = Listing::default();
+pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Params {
+    let mut listing = Params::default();
     // A unit the controller cannot describe is left out, and a parameter in it cannot be placed. With no `IUnitInfo`
     // the tree is empty and only the root has a path.
     let units: UnitTree = plugin
@@ -53,7 +53,7 @@ pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Listing<ParamInfo> {
                 };
                 describe(index, &declared, range.into_inner(), default, group)
             });
-        listing.push(index, info);
+        convert::take_param(&mut listing, index, info);
     }
     listing
 }

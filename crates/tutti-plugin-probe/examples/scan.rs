@@ -127,13 +127,19 @@ mod scan {
             for unreadable in &recovered.unreadable {
                 println!("sentinel left unread: {unreadable}");
             }
+            for undeleted in &recovered.undeleted {
+                println!("{undeleted}: {}", undeleted.error);
+            }
             for pending in recovered.pending {
                 println!(
                     "adopting an earlier attempt at {}",
                     pending.outcome().path.display()
                 );
                 fold(&mut db, pending.outcome(), cache)?;
-                pending.commit();
+                // The row is saved, so a failed deletion only leaves files for the next recovery.
+                if let Err(undeleted) = pending.commit() {
+                    println!("{undeleted}: {}", undeleted.error);
+                }
             }
         }
 
@@ -180,7 +186,9 @@ mod scan {
                     );
                 }
                 fold(&mut db, output.pending.outcome(), cache)?;
-                output.pending.commit();
+                if let Err(undeleted) = output.pending.commit() {
+                    println!("{undeleted}: {}", undeleted.error);
+                }
             }
         }
 

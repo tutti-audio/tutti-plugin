@@ -3,7 +3,7 @@ use std::fs::File;
 use tutti_plugin_db::AttemptId;
 
 use super::dir::SentinelDir;
-use super::files;
+use super::files::{self, Undeleted};
 use crate::Outcome;
 
 /// The lock on a stale or just-ended attempt, held until the app has saved what the attempt showed.
@@ -47,16 +47,18 @@ impl Pending {
 
     /// Deletes the attempt's files and releases its lock. Call it once the app has saved the outcome.
     ///
-    /// A deletion that fails is logged and otherwise ignored: the next recovery adopts the attempt as a repeat of what
-    /// was saved.
-    pub fn commit(self) {
-        if let Some(claim) = self.claim {
-            if let Err(error) = files::remove_all(claim.dir.path(), claim.id) {
-                tracing::warn!(attempt = %claim.id, %error, "a sentinel's files were not all deleted");
-            }
-            // On Windows the deleted lock file is delete-pending until this handle closes; a second instance's
-            // recovery that meets it skips it.
-            drop(claim.lock);
-        }
+    /// # Errors
+    ///
+    /// The first file that could not be deleted. The row is saved all the same, and nothing is lost: the next recovery
+    /// adopts the attempt as a repeat of what was saved. The lock is released either way.
+    pub fn commit(self) -> Result<(), Undeleted> {
+        let Some(claim) = self.claim else {
+            return Ok(());
+        };
+        let removed = files::remove_all(claim.dir.path(), claim.id);
+        // On Windows the deleted lock file is delete-pending until this handle closes; a second instance's
+        // recovery that meets it skips it.
+        drop(claim.lock);
+        removed
     }
 }

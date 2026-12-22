@@ -31,7 +31,7 @@ fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, bool, Exit)> {
             let output = fx.prober.probe(plugin.item());
             let (row, retry) = recorded(output.pending.outcome());
             let observations = (row.clone(), retry, output.exit);
-            output.pending.commit();
+            output.pending.commit().unwrap();
             observations
         })
         .collect()
