@@ -1,14 +1,16 @@
 //! What a plugin tells its host, and the wake.
 
 use std::sync::mpsc;
+use std::time::Instant;
 
 use tutti_plugin_client::Notice;
 use tutti_plugin_client::tutti_param::ParamId;
 use tutti_plugin_client::tutti_plugin_types::{EditKind, RestartReasons};
 use tutti_plugin_client::tutti_units::Normalized;
 use tutti_plugin_db::Format;
+use tutti_shared_plugin::transcript::Kind;
 
-use crate::script::telling;
+use crate::script::{saved, telling};
 use crate::support::*;
 
 /// The test plugin's triggers: parameter values changed, a changed state, and a main-thread call that changes it.
@@ -20,6 +22,8 @@ const TEXT_CHANGED: u8 = 9;
 const EDIT_GESTURE: u8 = 24;
 const DIRTY: u8 = 13;
 const CALLBACK: u8 = 15;
+/// A main-thread call that asks for another, each time.
+const CALLBACK_AGAIN: u8 = 16;
 
 /// What a call raised is there when its reply is, once however often it was raised between two takes.
 #[test]
@@ -80,6 +84,22 @@ fn a_plugin_gets_the_main_thread_call_it_asked_for() {
     let mut plugin = load(&server, &rig.shared(Format::Clap));
     get(plugin.restore(&telling(CALLBACK)));
     assert_eq!(plugin.take_notices(), [Notice::StateDirty]);
+}
+
+/// A main-thread call asked for from inside one is made with no request of the client's: the server takes once after
+/// each request, so more calls than requests are the server's own.
+#[test]
+fn a_plugin_that_asks_again_inside_its_main_thread_call_gets_another() {
+    let (rig, server) = (Rig::new(), server());
+    let mut plugin = load(&server, &rig.shared(Format::Clap));
+    get(plugin.restore(&telling(CALLBACK_AGAIN)));
+    let hung = Instant::now() + LIMIT;
+    for requests in 1.. {
+        if saved(&mut plugin).of(Kind::MainThread).count() > requests {
+            break;
+        }
+        assert!(Instant::now() < hung, "no call but those of the requests");
+    }
 }
 
 /// Two plugins of one server each have their own notices, state and wake.

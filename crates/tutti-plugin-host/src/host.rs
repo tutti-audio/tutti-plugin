@@ -30,7 +30,8 @@ impl Host {
     /// Sets the wake a plugin raises when it has something for the main thread: `wake` runs after the plugin raises a
     /// notice, at most once between two takes
     /// ([`Controller::take_notices`](crate::Controller::take_notices)). A CLAP plugin's notice raised on the thread
-    /// that loaded it runs no wake, so the app also takes after its own calls.
+    /// that loaded it runs no wake, so the app also takes after its own calls. The exception is a main-thread call it asks
+    /// for from inside one, for which the wake runs in the take that made the first.
     ///
     /// An edit a CLAP plugin's user makes arrives in a block's output and runs no wake, so the app also takes after
     /// blocks.

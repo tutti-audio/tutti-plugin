@@ -305,9 +305,8 @@ fn waiting_values(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// The wake runs when a notice is raised, once until the next take, and not when nothing is. A CLAP notice wakes from
-/// the audio thread and not from the plugin's own; a VST 3 one from the main thread.
-fn the_wake(ctx: &Ctx<'_>) {
+/// The test plugin, loaded by a host that counts its wakes.
+fn load_counting_wakes(ctx: &Ctx<'_>) -> (Plugin, Arc<AtomicUsize>) {
     let wakes = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&wakes);
     let plugin = try_load(
@@ -319,6 +318,13 @@ fn the_wake(ctx: &Ctx<'_>) {
         })),
     )
     .expect("the test plugin loads");
+    (plugin, wakes)
+}
+
+/// The wake runs when a notice is raised, once until the next take, and not when nothing is. A CLAP notice wakes from
+/// the audio thread and not from the plugin's own; a VST 3 one from the main thread.
+fn the_wake(ctx: &Ctx<'_>) {
+    let (plugin, wakes) = load_counting_wakes(ctx);
     let (mut controller, mut processor) = activate::<f32>(ctx, plugin);
     let _ = controller.take_notices();
     let seen = || wakes.load(Ordering::SeqCst);
@@ -398,14 +404,16 @@ fn not_taken(ctx: &Ctx<'_>) {
     assert_eq!(deactivated.plugin.take_notices(), []);
 }
 
+/// Each take makes the call asked for from inside the last one, and wakes the app for the next.
 fn a_callback_inactive(ctx: &Ctx<'_>) {
-    let mut plugin = crate::cases::load(ctx);
+    let (mut plugin, wakes) = load_counting_wakes(ctx);
     let calls = |plugin: &mut Plugin| records(&transcripts(plugin)[0], Kind::MainThread).len();
     trigger_plugin(&mut plugin, 0, trigger::CALLBACK_AGAIN);
     assert_eq!(calls(&mut plugin), 0, "not before the take");
     for made in 1..=3 {
         assert_eq!(plugin.take_notices(), []);
         assert_eq!(calls(&mut plugin), made);
+        assert_eq!(wakes.load(Ordering::SeqCst), made);
     }
 }
 
@@ -431,12 +439,16 @@ fn a_callback(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
+/// As [`a_callback_inactive`], of an active plugin.
 fn a_callback_again(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = start(ctx);
+    let (plugin, wakes) = load_counting_wakes(ctx);
+    let (mut controller, processor) = activate::<f32>(ctx, plugin);
+    let _ = controller.take_notices();
     tell(&mut controller, trigger::CALLBACK_AGAIN);
     for calls in 1..=3 {
         assert_eq!(controller.take_notices(), []);
         assert_eq!(main_thread_calls(&mut controller), calls);
+        assert_eq!(wakes.load(Ordering::SeqCst), calls);
     }
     end(controller, processor);
 }

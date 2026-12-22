@@ -178,7 +178,7 @@ impl Controller {
     ///   [`Notice::EditorResize`], in both formats.
     /// - CLAP `closed` saying the editor was destroyed: the editor is destroyed as `gui.h` asks, so it is not open.
     /// - CLAP `request_callback`: `on_main_thread` runs, once, and what it raises is in this take. A plugin that asks
-    ///   for another call from inside it gets it at the next take, for which no wake runs.
+    ///   for another call from inside it gets it at the next take, for which the wake runs.
     /// - A VST 3 values change: each value [`set`](Self::set) and still [`pending`](Self::pending) becomes
     ///   the edit controller's current value, which may be another than the one set, since the controller heard every
     ///   `set` at the call. The processor is told the others too, without giving them to the plugin, so that the point
