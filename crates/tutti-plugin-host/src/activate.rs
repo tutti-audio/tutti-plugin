@@ -5,6 +5,7 @@ use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Layout, Ports,
 
 use crate::controller::ControllerBinding;
 use crate::input::BlockInput;
+use crate::notices::Levels;
 use crate::process::MAX_AUDIO_PORTS;
 use crate::processor::ProcessorBinding;
 use crate::wanted::Wanted;
@@ -17,6 +18,8 @@ pub(crate) struct Activated<F: Float> {
     pub(crate) wanted: Wanted,
     pub(crate) input: BlockInput,
     pub(crate) activation: Activation,
+    /// What the plugin raised while it was activated that the activation does not satisfy.
+    pub(crate) raised: Levels,
 }
 
 impl Plugin {
@@ -49,9 +52,11 @@ impl Plugin {
     ) -> Result<(Controller, Processor<F>), Failed<Plugin>> {
         let mut plugin = self;
         let instance = plugin.id();
+        // Taken before anything is read, so what is raised from here on is not lost.
+        let mut kept = plugin.take_levels().before_activation();
         let ports = match plugin
             .fit(&setup)
-            .and_then(|ports| plugin.negotiate(ports, &setup))
+            .and_then(|ports| plugin.negotiate(ports, &setup, &mut kept))
         {
             Ok(ports) => ports,
             Err(error) => return Err(Failed::new(plugin, error)),
@@ -62,12 +67,14 @@ impl Plugin {
             #[cfg(feature = "vst3")]
             Plugin::Vst3(plugin) => crate::vst3::activate::<F>(plugin, &ports, &setup),
         }?;
+        kept.merge(activated.raised);
         Ok((
             Controller::new(
                 activated.controller,
                 activated.activation,
                 instance,
                 activated.wanted,
+                kept,
             ),
             Processor::new(activated.processor, activated.input, instance),
         ))
@@ -100,7 +107,12 @@ impl Plugin {
 
     /// Asks the plugin for the channels the layout names that it does not declare now, reads its ports again, and
     /// refuses when what it grants is not what was asked. A layout that asks for nothing else asks the plugin nothing.
-    fn negotiate(&mut self, ports: Ports, setup: &Setup) -> Result<Ports, Error> {
+    fn negotiate(
+        &mut self,
+        ports: Ports,
+        setup: &Setup,
+        kept: &mut Levels,
+    ) -> Result<Ports, Error> {
         if differing(&ports, &setup.layout).next().is_none() {
             return Ok(ports);
         }
@@ -110,6 +122,8 @@ impl Plugin {
             #[cfg(feature = "vst3")]
             Plugin::Vst3(plugin) => crate::vst3::request_layout(plugin, &ports, &setup.layout)?,
         }
+        // A plugin may say its ports changed because it was asked to change them: they are read next.
+        kept.merge(self.take_levels().before_activation());
         let granted = self.fit(setup)?;
         let refused = differing(&granted, &setup.layout).next();
         match refused {

@@ -7,16 +7,18 @@ use tutti_clap::{Active, Cookie, Event, Inactive, ParamValue, Plugin, PluginPara
 use tutti_plugin_types::{
     Error, ErrorKind, ParamChange, ParamFlags, ParamId, ParamInfo, ParamRange,
 };
-use tutti_units::{Normalized, Samples};
+use tutti_units::{Normalized, Samples, Tail};
 
 use crate::clap::events_in;
+use crate::clap::notices::levels;
 use crate::clap::params::{flags, listed, steps};
 use crate::controller::{ControllerBinding, Reading};
 use crate::error_map;
 use crate::input::{BlockInput, ParamSlot, PushErrorKind};
+use crate::notices::Levels;
 use crate::reader::Reader;
 use crate::wanted::{self, Listed, Wanted};
-use crate::{Closed, Deactivated, Failed};
+use crate::{Closed, ControllerCounts, Deactivated, Failed};
 
 /// Longer than any text a parameter value has.
 const TEXT_BYTES: usize = 256;
@@ -247,6 +249,29 @@ impl ControllerBinding for Main {
 
     fn as_clap(&mut self) -> Option<&mut Plugin<Active>> {
         Some(&mut self.plugin)
+    }
+
+    fn take_levels(&mut self) -> Levels {
+        levels(self.plugin.take_notices())
+    }
+
+    fn on_main_thread(&mut self) {
+        self.plugin.on_main_thread();
+    }
+
+    fn tail(&mut self) -> Tail {
+        self.plugin.tail().map_or(Tail::None, |view| view.get())
+    }
+
+    fn counts(&self) -> ControllerCounts {
+        let counts = self.plugin.counts();
+        ControllerCounts {
+            wrong_thread_calls: counts.wrong_thread_calls,
+            panics: counts.panics,
+            busy_calls: counts.busy_calls,
+            notices_lost: counts.host_events_lost,
+            ..ControllerCounts::default()
+        }
     }
 
     fn params(&mut self) -> Vec<Result<ParamInfo, Error>> {

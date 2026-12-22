@@ -24,6 +24,7 @@ mod harness;
 mod lifecycle;
 #[cfg(feature = "vst3")]
 mod midi_mapping;
+mod notices;
 mod output;
 mod params;
 mod ports;

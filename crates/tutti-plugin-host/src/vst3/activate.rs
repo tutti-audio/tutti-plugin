@@ -14,6 +14,7 @@ use crate::input::{BlockInput, MidiTaken, NoteForm, NotePort};
 use crate::vst3::events_in::ParamQueues;
 use crate::vst3::expression;
 use crate::vst3::midi_mapping;
+use crate::vst3::notices::levels;
 use crate::vst3::param_io::{self, PARAM_QUEUES};
 use crate::vst3::process::Audio;
 use crate::{Failed, Plugin};
@@ -64,6 +65,7 @@ pub(crate) fn activate<F: Float>(
             ));
         }
     };
+    let raised = levels(active.take_notices()).during_activation();
     let latency = match active.latency() {
         Ok(latency) => latency,
         Err(error) => {
@@ -78,13 +80,14 @@ pub(crate) fn activate<F: Float>(
     let activation = Activation::new(latency, tail, ports.clone(), setup.layout.clone()).expect(
         "the layout was checked against these ports before activation, so it has one entry per audio port",
     );
-    let (main, wanted, params) = params.split(active, setup);
+    let (main, wanted, params) = params.split(active, setup, tail);
     Ok(Activated {
         controller: Box::new(main),
         wanted,
         processor: Box::new(Audio::new(processor, params, input_events(setup), setup)),
         input: BlockInput::new(setup, note_ports, slots, PARAM_QUEUES),
         activation,
+        raised,
     })
 }
 

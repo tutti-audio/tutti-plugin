@@ -31,7 +31,8 @@ use clap_sys::process::{
     CLAP_PROCESS_CONTINUE, CLAP_PROCESS_ERROR, clap_process, clap_process_status,
 };
 
-use super::{is_id, params, ports, state};
+use super::{is_id, notices, params, ports, state};
+use crate::core::cue;
 use crate::core::script::Mode;
 use crate::core::spec::{GAIN, LAST_MESSAGE, PARAMS, TONE};
 use crate::core::{Core, NoteIn};
@@ -43,7 +44,7 @@ pub(super) struct Instance {
     plugin: clap_plugin,
     pub(super) core: Core,
     /// The host, which outlives the plugin.
-    host: *const clap_host,
+    pub(super) host: *const clap_host,
 }
 
 impl Instance {
@@ -132,6 +133,10 @@ unsafe extern "C" fn activate(plugin: *const clap_plugin, rate: f64, min: u32, m
     let core = &unsafe { Instance::of(plugin) }.core;
     core.note(Kind::MinBlock, min, 0.0);
     core.note(Kind::Activate, max, rate);
+    if core.cue() == cue::AT_ACTIVATION {
+        // SAFETY: the host passed at creation is live, and this is its main thread.
+        unsafe { notices::tell(Instance::of(plugin).host, cue::AT_ACTIVATION) };
+    }
     !core.script().refuse_activate
 }
 
@@ -164,7 +169,19 @@ unsafe extern "C" fn reset(plugin: *const clap_plugin) {
     core.clear_audio();
 }
 
-unsafe extern "C" fn on_main_thread(_plugin: *const clap_plugin) {}
+unsafe extern "C" fn on_main_thread(plugin: *const clap_plugin) {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let instance = unsafe { Instance::of(plugin) };
+    instance.core.note(Kind::MainThread, 0, 0.0);
+    // SAFETY: the host passed at creation is live, and this is its main thread.
+    unsafe {
+        match instance.core.cue() {
+            cue::CALLBACK => notices::tell(instance.host, cue::DIRTY),
+            cue::CALLBACK_AGAIN => notices::tell(instance.host, cue::CALLBACK),
+            _ => {}
+        }
+    }
+}
 
 /// Applies every parameter value and note in a host's event list, in its order.
 ///
@@ -275,6 +292,13 @@ unsafe extern "C" fn process(
     core.begin_block();
     // SAFETY: the event list is the host's, valid for this call.
     unsafe { apply_events(core, process.in_events) };
+    if let Some(
+        told @ (cue::RESTART | cue::TAIL | cue::PROCESS | cue::CALLBACK | cue::CALLBACK_AGAIN),
+    ) = core.arrived()
+    {
+        // SAFETY: the host passed at creation is live, and these calls are `[thread-safe]` or `[audio-thread]`.
+        unsafe { notices::tell(instance.host, told) };
+    }
     if core.script().end_notes {
         // SAFETY: both lists are the host's, valid for this call.
         unsafe { end_notes(process.in_events, process.out_events) };

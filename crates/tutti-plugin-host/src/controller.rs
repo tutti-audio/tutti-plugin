@@ -2,10 +2,11 @@ use std::fmt;
 
 use tutti_buffers::Float;
 use tutti_plugin_types::{Activation, Error, ErrorKind, InstanceId, ParamInfo};
-use tutti_units::Normalized;
+use tutti_units::{Normalized, Tail};
 
+use crate::notices::Levels;
 use crate::wanted::{Listed, Wanted};
-use crate::{Closed, Deactivated, Failed, Processor};
+use crate::{Closed, ControllerCounts, Deactivated, Failed, Processor};
 
 /// What the plugin answered for a parameter's value.
 pub(crate) struct Reading {
@@ -40,6 +41,25 @@ pub(crate) trait ControllerBinding {
 
     fn text_to_value(&mut self, slot: usize, text: &str) -> Result<Normalized, Error>;
 
+    /// Takes what the plugin raised since the last take, as levels. The VST 3 tail is read here, and a change of it
+    /// is one of them.
+    fn take_levels(&mut self) -> Levels;
+
+    /// The main-thread call a CLAP plugin asks for with `request_callback`.
+    fn on_main_thread(&mut self) {}
+
+    /// Whether the plugin's own value of a parameter includes what [`send`](Self::send) told it, so that after a
+    /// values change it is newer than a value still waiting for a block.
+    fn value_follows_set(&self) -> bool {
+        false
+    }
+
+    /// The plugin's tail now.
+    fn tail(&mut self) -> Tail;
+
+    /// The binding's counts of the main side. [`ControllerCounts::values_clamped`] is the layer's own.
+    fn counts(&self) -> ControllerCounts;
+
     /// The CLAP plugin, when this is one.
     #[cfg(feature = "clap")]
     fn as_clap(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Active>> {
@@ -72,6 +92,8 @@ pub(crate) struct Parts {
     instance: InstanceId,
     pub(crate) wanted: Wanted,
     pub(crate) values_clamped: u64,
+    /// The levels taken and not yet returned: what an activation did not satisfy, and a callback asked for again.
+    pub(crate) kept: Levels,
 }
 
 impl Controller {
@@ -80,6 +102,7 @@ impl Controller {
         activation: Activation,
         instance: InstanceId,
         wanted: Wanted,
+        kept: Levels,
     ) -> Controller {
         Controller {
             binding,
@@ -88,6 +111,7 @@ impl Controller {
                 instance,
                 wanted,
                 values_clamped: 0,
+                kept,
             }),
         }
     }
@@ -98,6 +122,7 @@ impl Controller {
     ///
     /// The latency, the tail ceiling, the ports and the layout are what the plugin said then: a plugin that changes one
     /// of them later is still reported as it was, until the app deactivates and activates it again.
+    /// [`take_notices`](Self::take_notices) says that it did.
     #[must_use]
     pub fn activation(&self) -> &Activation {
         &self.parts.activation
@@ -142,7 +167,8 @@ impl Controller {
     ///
     /// The old processor is taken by value, so no block can be running: it is dropped here, on the calling thread.
     /// A value [`set`](Self::set) wants that the plugin has not taken goes with the activation; read
-    /// [`unapplied`](Self::unapplied) first to keep it.
+    /// [`unapplied`](Self::unapplied) first to keep it. Take the notices ([`take_notices`](Self::take_notices)) first
+    /// too: one taken but not yet returned goes with the activation.
     /// A plugin that refuses `setActive(false)` (VST 3) is deactivated all the same, and the refusal is in
     /// [`Deactivated::refused`].
     ///

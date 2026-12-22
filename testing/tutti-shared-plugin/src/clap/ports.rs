@@ -16,8 +16,9 @@ use clap_sys::ext::note_ports::{
 use clap_sys::id::CLAP_INVALID_ID;
 use clap_sys::plugin::clap_plugin;
 
-use super::fill;
 use super::plugin::Instance;
+use super::{fill, notices};
+use crate::core::cue;
 
 /// The port type of an aux input whose layout no named map holds.
 const ODD_TYPE: &std::ffi::CStr = c"tutti.odd";
@@ -178,9 +179,13 @@ unsafe extern "C" fn apply(
         return false;
     };
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    unsafe { Instance::of(plugin) }
-        .core
-        .request_layout(&asked, &has, true)
+    let instance = unsafe { Instance::of(plugin) };
+    let granted = instance.core.request_layout(&asked, &has, true);
+    if instance.core.cue() == cue::AT_ACTIVATION {
+        // SAFETY: the host passed at creation is live, and a layout is applied on its main thread.
+        unsafe { notices::tell(instance.host, cue::AUDIO_PORTS) };
+    }
+    granted
 }
 
 unsafe extern "C" fn while_processing(_plugin: *const clap_plugin) -> bool {

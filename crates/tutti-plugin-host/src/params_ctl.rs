@@ -53,7 +53,7 @@ impl Controller {
     /// plugin reports.
     ///
     /// A value the plugin reports outside the parameter's range is brought to the nearer end (NaN to 0) and counted in
-    /// [`values_clamped`](Self::values_clamped).
+    /// [`ControllerCounts::values_clamped`](crate::ControllerCounts::values_clamped).
     ///
     /// # Errors
     ///
@@ -74,12 +74,6 @@ impl Controller {
     /// The values [`set`](Self::set) wants that the plugin has not yet taken, in id order.
     pub fn unapplied(&self) -> impl Iterator<Item = (ParamId, Normalized)> + '_ {
         self.parts.wanted.unapplied()
-    }
-
-    /// How many readings [`value`](Self::value) has had to bring into range, over this activation.
-    #[must_use]
-    pub fn values_clamped(&self) -> u64 {
-        self.parts.values_clamped
     }
 
     /// The plain value of the parameter `id` at `value`: for CLAP, by the range declared at activation; for VST 3, what

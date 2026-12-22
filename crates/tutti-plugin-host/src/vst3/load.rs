@@ -1,7 +1,7 @@
 use tutti_plugin_db::{ClassUid, PluginFile};
 use tutti_plugin_types::Error;
 use tutti_rt_main_thread::MainThreadMarker;
-use tutti_vst3::{ClassId, Host as Binding, Inactive, Module, Plugin};
+use tutti_vst3::{ClassId, Host as Binding, HostExtensions, Inactive, Module, Plugin};
 
 use crate::Host;
 use crate::error_map;
@@ -25,6 +25,8 @@ pub(crate) fn load(
             e,
         )
     })?;
+    // `IComponentHandler2` is where a plugin says its state changed (`setDirty`).
+    binding = binding.with_extensions(HostExtensions::COMPONENT_HANDLER_2);
     if let Some(wake) = host.wake() {
         binding = binding.with_notify(move |_| wake());
     }

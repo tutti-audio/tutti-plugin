@@ -11,5 +11,6 @@ process, no thread, no unsafe code. `serde` behind a feature.
 - `Event`, `Expression`, `NoteId`, `ParamChange`, `OutEvent`: what a plugin is given and writes in a block,
   timed by `tutti_events::Timed`.
 - `Transport`: where the app's timeline is at a block.
+- `Notice`, `RestartReasons`: what a plugin tells its host.
 
 The crate is part of a layer that stands on its own: it assumes no graph, session or executor.

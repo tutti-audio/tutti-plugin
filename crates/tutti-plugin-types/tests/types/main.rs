@@ -5,6 +5,7 @@ mod error;
 mod event;
 mod instance;
 mod note;
+mod notice;
 mod param;
 mod ports;
 #[cfg(feature = "serde")]

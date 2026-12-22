@@ -5,17 +5,19 @@
 
 use arrayvec::ArrayVec;
 use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamId, ParamInfo, Setup};
-use tutti_units::Normalized;
+use tutti_units::{Normalized, Tail};
 use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams};
 
 use crate::controller::{ControllerBinding, Reading};
 use crate::error_map;
 use crate::input::{BlockInput, ParamSlot};
+use crate::notices::Levels;
 use crate::reader::Reader;
 use crate::vst3::events_in::ParamQueues;
+use crate::vst3::notices::levels;
 use crate::vst3::params::{flags, listed, units};
 use crate::wanted::{self, Listed, Wanted};
-use crate::{Closed, Deactivated, Failed};
+use crate::{Closed, ControllerCounts, Deactivated, Failed};
 
 /// The parameters whose changes one block carries, which `Capacity` has no field for.
 pub(crate) const PARAM_QUEUES: usize = 128;
@@ -25,6 +27,8 @@ pub(crate) struct Main {
     pub(crate) plugin: Plugin<Active>,
     /// In slot order.
     ids: Box<[ParamId]>,
+    /// The tail at activation or at the last take.
+    tail: Tail,
 }
 
 /// The audio thread's half of the values.
@@ -71,6 +75,7 @@ impl Table {
         self,
         mut plugin: Plugin<Active>,
         setup: &Setup,
+        tail: Tail,
     ) -> (Main, Wanted, ParamIn) {
         let ids: Box<[ParamId]> = self.0.iter().map(|p| p.id).collect();
         // A value the controller does not give, or one that is none, is not known.
@@ -89,7 +94,7 @@ impl Table {
             last,
             queues: ParamQueues::new(ids.len(), PARAM_QUEUES.min(ids.len()), items),
         };
-        (Main { plugin, ids }, wanted, audio)
+        (Main { plugin, ids, tail }, wanted, audio)
     }
 }
 
@@ -176,7 +181,7 @@ fn refused(call: &str, id: ParamId, error: tutti_vst3::Error) -> Error {
 impl ControllerBinding for Main {
     /// A plugin that refuses `setActive(false)` is deactivated all the same, and its refusal is beside the plugin.
     fn deactivate(self: Box<Self>) -> Result<Deactivated, Failed<Box<dyn ControllerBinding>>> {
-        let Main { plugin, ids } = *self;
+        let Main { plugin, ids, tail } = *self;
         match plugin.deactivate() {
             Ok(deactivated) => Ok(Deactivated {
                 plugin: crate::Plugin::Vst3(deactivated.plugin.into_inactive()),
@@ -187,7 +192,7 @@ impl ControllerBinding for Main {
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(
-                    Box::new(Main { plugin, ids }),
+                    Box::new(Main { plugin, ids, tail }),
                     error_map::vst3("deactivate: the plugin was not deactivated", error),
                 ))
             }
@@ -195,13 +200,13 @@ impl ControllerBinding for Main {
     }
 
     fn close(self: Box<Self>) -> Result<Closed, Failed<Box<dyn ControllerBinding>>> {
-        let Main { plugin, ids } = *self;
+        let Main { plugin, ids, tail } = *self;
         match plugin.close() {
             Ok(closed) => Ok(Closed::vst3(closed)),
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(
-                    Box::new(Main { plugin, ids }),
+                    Box::new(Main { plugin, ids, tail }),
                     error_map::vst3("close: the plugin was not closed", error),
                 ))
             }
@@ -210,6 +215,33 @@ impl ControllerBinding for Main {
 
     fn as_vst3(&mut self) -> Option<&mut Plugin<Active>> {
         Some(&mut self.plugin)
+    }
+
+    fn take_levels(&mut self) -> Levels {
+        let mut levels = levels(self.plugin.take_notices());
+        let tail = self.plugin.tail();
+        levels.tail = tail != self.tail;
+        self.tail = tail;
+        levels
+    }
+
+    fn value_follows_set(&self) -> bool {
+        true
+    }
+
+    fn tail(&mut self) -> Tail {
+        self.tail
+    }
+
+    fn counts(&self) -> ControllerCounts {
+        let counts = self.plugin.counts();
+        ControllerCounts {
+            wrong_thread_calls: counts.wrong_thread_calls,
+            panics: counts.panics,
+            busy_calls: counts.busy_calls,
+            notices_lost: counts.host_events_lost,
+            ..ControllerCounts::default()
+        }
     }
 
     fn params(&mut self) -> Vec<Result<ParamInfo, Error>> {

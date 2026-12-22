@@ -1,0 +1,174 @@
+//! The host's `clap_host` calls a cue names.
+
+use std::ffi::CStr;
+
+use clap_sys::ext::audio_ports::{
+    CLAP_AUDIO_PORTS_RESCAN_CHANNEL_COUNT, CLAP_AUDIO_PORTS_RESCAN_NAMES, CLAP_EXT_AUDIO_PORTS,
+    clap_host_audio_ports,
+};
+use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_host_latency};
+use clap_sys::ext::note_ports::{
+    CLAP_EXT_NOTE_PORTS, CLAP_NOTE_PORTS_RESCAN_ALL, CLAP_NOTE_PORTS_RESCAN_NAMES,
+    clap_host_note_ports,
+};
+use clap_sys::ext::params::{
+    CLAP_EXT_PARAMS, CLAP_PARAM_CLEAR_ALL, CLAP_PARAM_RESCAN_ALL, CLAP_PARAM_RESCAN_INFO,
+    CLAP_PARAM_RESCAN_TEXT, CLAP_PARAM_RESCAN_VALUES, clap_host_params,
+};
+use clap_sys::ext::state::{CLAP_EXT_STATE, clap_host_state};
+use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_host_tail};
+use clap_sys::host::clap_host;
+
+use crate::core::cue;
+
+/// Makes the calls `told` names. A call of an extension the host does not offer is not made.
+///
+/// # Safety
+///
+/// `host` is the live host the plugin was created with, on a thread the calls of `told` may be made on (or `told` is
+/// [`cue::MISUSE`], which breaks that rule on purpose).
+pub(super) unsafe fn tell(host: *const clap_host, told: u8) {
+    // SAFETY: the caller's contract.
+    let Some(table) = (unsafe { host.as_ref() }) else {
+        return;
+    };
+    let request = |call: Option<unsafe extern "C" fn(*const clap_host)>| {
+        if let Some(call) = call {
+            // SAFETY: the host's own function with its own pointer.
+            unsafe { call(host) };
+        }
+    };
+    // SAFETY: each extension pointer is the host's table of the id asked for, or null; its functions take the host.
+    unsafe {
+        match told {
+            cue::RESTART => request(table.request_restart),
+            cue::PROCESS => request(table.request_process),
+            cue::CALLBACK | cue::CALLBACK_AGAIN => request(table.request_callback),
+            cue::LATENCY => {
+                if let Some(t) = extension::<clap_host_latency>(host, CLAP_EXT_LATENCY) {
+                    request(t.changed);
+                }
+            }
+            cue::TAIL => {
+                if let Some(t) = extension::<clap_host_tail>(host, CLAP_EXT_TAIL) {
+                    request(t.changed);
+                }
+            }
+            cue::DIRTY => {
+                if let Some(t) = extension::<clap_host_state>(host, CLAP_EXT_STATE) {
+                    request(t.mark_dirty);
+                }
+            }
+            cue::AUDIO_PORTS => audio_ports(host, CLAP_AUDIO_PORTS_RESCAN_CHANNEL_COUNT),
+            cue::AUDIO_NAMES => audio_ports(host, CLAP_AUDIO_PORTS_RESCAN_NAMES),
+            cue::NOTE_PORTS => note_ports(host, CLAP_NOTE_PORTS_RESCAN_ALL),
+            cue::NOTE_NAMES => note_ports(host, CLAP_NOTE_PORTS_RESCAN_NAMES),
+            cue::VALUES => rescan(host, CLAP_PARAM_RESCAN_VALUES),
+            cue::TEXT => rescan(host, CLAP_PARAM_RESCAN_TEXT),
+            cue::INFO => rescan(host, CLAP_PARAM_RESCAN_INFO),
+            cue::ALL_PARAMS => rescan(host, CLAP_PARAM_RESCAN_ALL),
+            cue::EVERYTHING => {
+                for each in cue::EVERY {
+                    tell(host, each);
+                }
+            }
+            cue::TWICE => {
+                for each in [cue::DIRTY, cue::VALUES, cue::DIRTY, cue::VALUES] {
+                    tell(host, each);
+                }
+            }
+            cue::MISUSE => {
+                let address = host as usize;
+                let _ = std::thread::spawn(move || clear(address as *const clap_host)).join();
+            }
+            cue::FLOOD => {
+                for _ in 0..cue::FLOOD_COMMANDS {
+                    clear(host);
+                }
+            }
+            cue::AT_ACTIVATION => {
+                for each in [
+                    cue::LATENCY,
+                    cue::TAIL,
+                    cue::RESTART,
+                    cue::VALUES,
+                    cue::DIRTY,
+                ] {
+                    tell(host, each);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The host's table of the extension `id`, or `None` when it does not offer it.
+///
+/// # Safety
+///
+/// `host` is the live host, and `T` is the table CLAP defines for `id`.
+unsafe fn extension<'a, T>(host: *const clap_host, id: &CStr) -> Option<&'a T> {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let get = host.as_ref()?.get_extension?;
+        get(host, id.as_ptr()).cast::<T>().as_ref()
+    }
+}
+
+/// # Safety
+///
+/// `host` is the live host.
+unsafe fn audio_ports(host: *const clap_host, flags: u32) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        if let Some(call) = extension::<clap_host_audio_ports>(host, CLAP_EXT_AUDIO_PORTS)
+            .and_then(|table| table.rescan)
+        {
+            call(host, flags);
+        }
+    }
+}
+
+/// # Safety
+///
+/// `host` is the live host.
+unsafe fn note_ports(host: *const clap_host, flags: u32) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        if let Some(call) = extension::<clap_host_note_ports>(host, CLAP_EXT_NOTE_PORTS)
+            .and_then(|table| table.rescan)
+        {
+            call(host, flags);
+        }
+    }
+}
+
+/// # Safety
+///
+/// `host` is the live host.
+unsafe fn rescan(host: *const clap_host, flags: u32) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        if let Some(call) =
+            extension::<clap_host_params>(host, CLAP_EXT_PARAMS).and_then(|table| table.rescan)
+        {
+            call(host, flags);
+        }
+    }
+}
+
+/// `params.clear` of the first parameter.
+///
+/// # Safety
+///
+/// `host` is the live host.
+unsafe fn clear(host: *const clap_host) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        if let Some(call) =
+            extension::<clap_host_params>(host, CLAP_EXT_PARAMS).and_then(|table| table.clear)
+        {
+            call(host, 0, CLAP_PARAM_CLEAR_ALL);
+        }
+    }
+}

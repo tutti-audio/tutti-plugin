@@ -24,6 +24,8 @@
 //! - [`Controller::set`] and [`Controller::value`]: a parameter value is wanted until the plugin has taken it, at the
 //!   start of a block ([`Controller::unapplied`]). [`Controller::to_plain`], [`Controller::to_normalized`],
 //!   [`Controller::value_to_text`] and [`Controller::text_to_value`] convert, and [`Controller::params`] lists.
+//! - [`Controller::take_notices`]: what the plugin told the host, as [`Notice`](tutti_plugin_types::Notice)s, such as a
+//!   restart, changed parameters, a changed state. [`Controller::counts`] counts what went wrong on the main side.
 //! - [`Deactivated`] and [`Closed`]: what the end of a plugin answered (a refusal, CLAP's last log messages).
 //! - [`Failed`]: a call that consumed a value and did not happen: the value, and the [`Error`] saying why.
 //!
@@ -31,11 +33,27 @@
 //! error, so no cause is lost.
 //!
 //! ```
-//! use tutti_plugin_host::Host;
+//! use tutti_plugin_host::{Controller, Host};
+//! use tutti_plugin_types::{Notice, RestartReasons};
 //!
-//! let host = Host::new("my host", "1.0").with_wake(|| { /* unpark the thread that drains notices */ });
+//! let host = Host::new("my host", "1.0").with_wake(|| { /* unpark the thread that takes notices */ });
 //! assert_eq!(host.name(), "my host");
-//! assert_eq!(host.version(), "1.0");
+//!
+//! /// What the app's main thread does after a call into the plugin, after blocks and when woken.
+//! fn drain(controller: &mut Controller) -> bool {
+//!     let mut restart = false;
+//!     for notice in controller.take_notices() {
+//!         match notice {
+//!             // With `RestartReasons::RELOAD`, close and load again instead.
+//!             Notice::Restart(why) => restart = !why.contains(RestartReasons::RELOAD),
+//!             Notice::ParamsChanged { .. } => { /* list the parameters, read the values */ }
+//!             Notice::StateDirty => { /* mark the project modified */ }
+//!             _ => {}
+//!         }
+//!     }
+//!     // The app deactivates and activates the plugin.
+//!     restart
+//! }
 //! ```
 
 #![forbid(unsafe_code)]
@@ -56,6 +74,7 @@ mod failed;
 mod host;
 mod input;
 mod note_table;
+mod notices;
 mod params_ctl;
 mod plugin;
 mod process;
@@ -70,6 +89,7 @@ pub use controller::Controller;
 pub use failed::Failed;
 pub use host::Host;
 pub use input::{PushError, PushErrorKind};
+pub use notices::ControllerCounts;
 pub use plugin::{Load, Plugin};
 pub use process::{Output, Process, ProcessError};
 pub use processor::{Processor, ProcessorCounts};

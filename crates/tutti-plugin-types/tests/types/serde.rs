@@ -347,3 +347,48 @@ mod event {
         });
     }
 }
+
+mod notice {
+    use tutti_plugin_types::{Notice, RestartReasons};
+    use tutti_units::{Samples, Tail};
+
+    #[test]
+    fn every_notice_round_trips() {
+        let notices = vec![
+            Notice::Restart(RestartReasons::empty()),
+            Notice::Restart(RestartReasons::PORTS | RestartReasons::LATENCY),
+            Notice::ParamsChanged {
+                values: true,
+                info: false,
+            },
+            Notice::PortsRenamed,
+            Notice::TailChanged(Tail::Finite(Samples::new(8191))),
+            Notice::TailChanged(Tail::Unknown),
+            Notice::StateDirty,
+            Notice::ProcessRequested,
+        ];
+        let json = serde_json::to_string(&notices).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<Notice>>(&json).unwrap(), notices);
+        let bytes = postcard::to_allocvec(&notices).unwrap();
+        assert_eq!(
+            postcard::from_bytes::<Vec<Notice>>(&bytes).unwrap(),
+            notices
+        );
+    }
+
+    #[test]
+    fn the_wire_form_is_pinned() {
+        assert_eq!(
+            serde_json::to_string(&Notice::Restart(RestartReasons::PORTS)).unwrap(),
+            r#"{"Restart":"PORTS"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Notice::ParamsChanged {
+                values: false,
+                info: true
+            })
+            .unwrap(),
+            r#"{"ParamsChanged":{"values":false,"info":true}}"#
+        );
+    }
+}

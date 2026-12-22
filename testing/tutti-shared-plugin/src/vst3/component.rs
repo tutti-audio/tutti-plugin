@@ -29,9 +29,12 @@ use tutti_vst3_sys::Steinberg::{
     kResultOk, tresult,
 };
 
+use std::sync::atomic::{AtomicPtr, Ordering};
+
 use super::CONTROLLER_CID;
 use super::bus;
 use super::state::{read_all, write_all};
+use crate::core::cue;
 use crate::core::script::{Mode, Tail};
 use crate::core::spec::{GAIN, PARAMS, TONE};
 use crate::core::{Core, NoteIn};
@@ -40,6 +43,8 @@ use crate::transcript::{Kind, note_address};
 /// The effect object.
 pub(super) struct Component {
     core: Core,
+    /// The other side of the connection, which the host keeps alive until it disconnects.
+    peer: AtomicPtr<IConnectionPoint>,
 }
 
 impl Component {
@@ -56,7 +61,10 @@ impl Component {
     }
 
     pub(super) fn new() -> Component {
-        Component { core: Core::new() }
+        Component {
+            core: Core::new(),
+            peer: AtomicPtr::new(std::ptr::null_mut()),
+        }
     }
 }
 
@@ -150,6 +158,14 @@ impl IComponentTrait for Component {
             return tresult_of(!self.core.script().refuse_deactivate);
         }
         self.core.note(Kind::Activate, 0, 0.0);
+        if self.core.cue() == cue::AT_ACTIVATION {
+            // The controller has the component handler: it is told with a null message, on this thread.
+            // SAFETY: the peer is null or the live connection point the host gave.
+            if let Some(peer) = unsafe { ComRef::from_raw(self.peer.load(Ordering::Acquire)) } {
+                // SAFETY: a null message is what the witness's controller reads as the cue.
+                unsafe { peer.notify(std::ptr::null_mut()) };
+            }
+        }
         tresult_of(!self.core.script().refuse_activate)
     }
 
@@ -665,10 +681,12 @@ impl IConnectionPointTrait for Component {
             return kInvalidArgument;
         }
         self.core.note(Kind::Connect, 0, 0.0);
+        self.peer.store(other, Ordering::Release);
         kResultOk
     }
 
     unsafe fn disconnect(&self, _other: *mut IConnectionPoint) -> tresult {
+        self.peer.store(std::ptr::null_mut(), Ordering::Release);
         kResultOk
     }
 

@@ -119,6 +119,8 @@ pub enum Kind {
     EventFor,
     /// The sample offset of the event before it: the `value` is the offset.
     EventAt,
+    /// CLAP `on_main_thread`.
+    MainThread,
 }
 
 /// The most bytes of one System Exclusive message the transcript records.
@@ -130,7 +132,7 @@ pub fn note_address(port: u16, channel: u16, key: u16) -> u32 {
     u32::from(port) << 24 | u32::from(channel) << 8 | u32::from(key)
 }
 
-const KINDS: [Kind; 37] = [
+const KINDS: [Kind; 38] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -168,6 +170,7 @@ const KINDS: [Kind; 37] = [
     Kind::Pressure,
     Kind::EventFor,
     Kind::EventAt,
+    Kind::MainThread,
 ];
 
 impl Kind {

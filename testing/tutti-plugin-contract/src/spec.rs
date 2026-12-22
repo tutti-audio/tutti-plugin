@@ -163,6 +163,55 @@ pub mod script {
     pub const SECOND_NOTE_INPUT: u32 = 1 << 31;
 }
 
+/// The values of the witness's `Script` parameter that make it tell its host something, as the witness documents them.
+pub mod cue {
+    /// A restart with no reason.
+    pub const RESTART: u8 = 1;
+    /// The latency changed.
+    pub const LATENCY: u8 = 2;
+    /// The audio ports changed.
+    pub const AUDIO_PORTS: u8 = 3;
+    /// The note ports changed.
+    pub const NOTE_PORTS: u8 = 4;
+    /// The component is to be reloaded (VST 3).
+    pub const RELOAD: u8 = 5;
+    /// Audio ports renamed.
+    pub const AUDIO_NAMES: u8 = 6;
+    /// Note ports renamed.
+    pub const NOTE_NAMES: u8 = 7;
+    /// Parameter values changed.
+    pub const VALUES: u8 = 8;
+    /// Parameter texts or titles changed.
+    pub const TEXT: u8 = 9;
+    /// Parameter info or ids changed.
+    pub const INFO: u8 = 10;
+    /// Everything of the parameters changed.
+    pub const ALL_PARAMS: u8 = 11;
+    /// The tail changed (CLAP).
+    pub const TAIL: u8 = 12;
+    /// The state is dirty.
+    pub const DIRTY: u8 = 13;
+    /// Processing is asked for (CLAP).
+    pub const PROCESS: u8 = 14;
+    /// A main-thread callback, which marks the state dirty (CLAP).
+    pub const CALLBACK: u8 = 15;
+    /// A callback that asks for another from inside it (CLAP).
+    pub const CALLBACK_AGAIN: u8 = 16;
+    /// All of the above but the callbacks, last first.
+    pub const EVERYTHING: u8 = 17;
+    /// A changed state and changed values, each twice.
+    pub const TWICE: u8 = 18;
+    /// A call from a thread of the plugin's own.
+    pub const MISUSE: u8 = 19;
+    /// More commands than the binding's queue holds.
+    pub const FLOOD: u8 = 20;
+    /// Told while the plugin is activated.
+    pub const AT_ACTIVATION: u8 = 21;
+}
+
+/// The commands of a flood that find the binding's queue of 256 full: it makes 300.
+pub const FLOOD_LOST: u64 = 44;
+
 /// An id the witness's MIDI mapping names that is no parameter of it.
 #[cfg(feature = "vst3")]
 pub const UNDECLARED: u32 = 99;
@@ -526,6 +575,8 @@ pub fn flags(format: Format, param: &Param) -> ParamFlags {
 
 /// The ids of the witness's parameters, by name.
 pub mod id {
+    /// Hidden, 0..=255, stepped: its value names what the plugin tells its host.
+    pub const SCRIPT: u32 = 4;
     /// -12..=0 dB.
     pub const GAIN: u32 = 0;
     /// 0..=3, stepped.

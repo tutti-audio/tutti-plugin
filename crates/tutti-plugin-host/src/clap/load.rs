@@ -1,4 +1,6 @@
-use tutti_clap::{Entry, Host as Binding, Inactive, Plugin};
+use tutti_clap::{
+    AudioPortsRescan, Entry, Host as Binding, HostExtensions, Inactive, NoteDialects, Plugin,
+};
 use tutti_plugin_db::{ClapId, PluginFile};
 use tutti_plugin_types::{Error, ErrorKind};
 use tutti_rt_main_thread::MainThreadMarker;
@@ -22,6 +24,16 @@ pub(crate) fn load(
             e,
         )
     })?;
+    // What `Controller::take_notices` returns: a plugin is answered null for what is not offered, and tells nothing.
+    binding = binding
+        .with_extensions(
+            HostExtensions::PARAMS
+                | HostExtensions::LATENCY
+                | HostExtensions::TAIL
+                | HostExtensions::STATE,
+        )
+        .with_audio_ports(AudioPortsRescan::all())
+        .with_note_ports(NoteDialects::CLAP | NoteDialects::MIDI);
     if let Some(wake) = host.wake() {
         binding = binding.with_notify(move |_| wake());
     }

@@ -201,7 +201,7 @@ fn a_value_is_wanted_until_delivered(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(unapplied(&controller), []);
     assert_near(value(&mut controller, spec::id::MODE), 1.0 / 3.0);
-    assert_eq!(controller.values_clamped(), 0);
+    assert_eq!(controller.counts().values_clamped, 0);
     end(controller, processor);
 }
 
@@ -330,7 +330,7 @@ fn a_value_outside_the_range(ctx: &Ctx<'_>) {
     ] {
         let (mut controller, processor) = start(ctx, word);
         assert_near(value(&mut controller, spec::id::GAIN), clamped);
-        assert_eq!(controller.values_clamped(), 1);
+        assert_eq!(controller.counts().values_clamped, 1);
         end(controller, processor);
     }
 }

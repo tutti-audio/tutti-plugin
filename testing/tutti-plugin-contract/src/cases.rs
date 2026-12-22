@@ -57,6 +57,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
     }
     list.extend(crate::output::cases());
     list.extend(crate::values::cases(format));
+    list.extend(crate::notices::cases(format));
     list
 }
 
@@ -206,6 +207,49 @@ pub(crate) fn configure(plugin: &mut Plugin, word: u32) {
 /// plugin reports waits for the next activation.
 pub(crate) fn configure_controller(controller: &mut Controller, word: u32) {
     let blob = script_blob(&controller_transcripts(controller)[0], word);
+    #[cfg(feature = "clap")]
+    if let Some(clap) = controller.as_clap() {
+        return clap_configure(clap, &blob);
+    }
+    #[cfg(feature = "vst3")]
+    if let Some(vst3) = controller.as_vst3() {
+        return vst3_configure(vst3, &blob);
+    }
+    unreachable!("a plugin of a format that is on")
+}
+
+/// The state that gives the witness the script `word`, the `Script` value `cue` and, when given, `Gain` at `gain`,
+/// and the values it had besides.
+fn cue_blob(before: &Saved, word: u32, cue: u8, gain: Option<f64>) -> Vec<u8> {
+    let mut values = before.values;
+    values[spec::id::SCRIPT as usize] = f64::from(cue) / 255.0;
+    if let Some(gain) = gain {
+        values[spec::id::GAIN as usize] = gain;
+    }
+    transcript::encode(&Saved {
+        word,
+        values,
+        ..Saved::default()
+    })
+}
+
+/// Restores into the inactive witness a state with the script `word` and the cue `cue`, which it tells its host of.
+pub(crate) fn cue_plugin(plugin: &mut Plugin, word: u32, cue: u8) {
+    let blob = cue_blob(&transcripts(plugin)[0], word, cue, None);
+    #[cfg(feature = "clap")]
+    if let Some(clap) = plugin.as_clap() {
+        return clap_configure(clap, &blob);
+    }
+    #[cfg(feature = "vst3")]
+    if let Some(vst3) = plugin.as_vst3() {
+        return vst3_configure(vst3, &blob);
+    }
+    unreachable!("a plugin of a format that is on")
+}
+
+/// [`cue_plugin`] of an activated plugin, which `gain` also gives a `Gain` of its own.
+pub(crate) fn cue_controller(controller: &mut Controller, word: u32, cue: u8, gain: Option<f64>) {
+    let blob = cue_blob(&controller_transcripts(controller)[0], word, cue, gain);
     #[cfg(feature = "clap")]
     if let Some(clap) = controller.as_clap() {
         return clap_configure(clap, &blob);

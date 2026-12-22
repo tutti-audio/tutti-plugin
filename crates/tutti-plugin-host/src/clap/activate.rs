@@ -8,6 +8,7 @@ use tutti_plugin_types::{
 use tutti_units::{Latency, Samples, Tail};
 
 use crate::activate::Activated;
+use crate::clap::notices::levels;
 use crate::clap::param_io;
 use crate::clap::ports::note_ports;
 use crate::clap::process::Audio;
@@ -47,6 +48,7 @@ pub(crate) fn activate<F: Float>(
             ));
         }
     };
+    let raised = levels(active.take_notices()).during_activation();
     let latency = active.latency().map_or(Latency::ZERO, |view| view.get());
     let tail = active.tail().map_or(Tail::None, |view| view.get());
     let activation = Activation::new(latency, tail, ports.clone(), setup.layout.clone()).expect(
@@ -61,6 +63,7 @@ pub(crate) fn activate<F: Float>(
         // CLAP's one list changes any number of parameters.
         input: BlockInput::new(setup, note_ports, slots, usize::MAX),
         activation,
+        raised,
     })
 }
 

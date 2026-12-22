@@ -6,7 +6,9 @@ use clap_sys::ext::state::clap_plugin_state;
 use clap_sys::plugin::clap_plugin;
 use clap_sys::stream::{clap_istream, clap_ostream};
 
+use super::notices;
 use super::plugin::Instance;
+use crate::core::cue;
 
 /// The largest state a load reads; a stream that goes on past it is refused.
 const LIMIT: usize = 1 << 20;
@@ -59,5 +61,13 @@ unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istrea
             _ => return false,
         }
     }
-    core.restore(&bytes).is_ok()
+    if core.restore(&bytes).is_err() {
+        return false;
+    }
+    let told = core.cue();
+    if told != cue::AT_ACTIVATION {
+        // SAFETY: the host passed at creation is live, and a state is loaded on its main thread.
+        unsafe { notices::tell(Instance::of(plugin).host, told) };
+    }
+    true
 }

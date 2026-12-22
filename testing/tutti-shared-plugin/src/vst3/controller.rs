@@ -16,20 +16,41 @@ use tutti_vst3_sys::Steinberg::{
     kResultOk, tresult,
 };
 
-use super::fill_wide;
+use std::sync::atomic::{AtomicPtr, Ordering};
+
 use super::state::{read_all, write_all};
-use crate::core::Core;
+use super::{fill_wide, notices};
 use crate::core::spec::{self, PARAMS, Param};
+use crate::core::{Core, cue};
 use crate::transcript::Kind;
 
 /// The edit controller object.
 pub(super) struct Controller {
     core: Core,
+    /// The host's component handler, which the host keeps alive until it sets another or null.
+    handler: AtomicPtr<IComponentHandler>,
 }
 
 impl Controller {
     pub(super) fn new() -> Controller {
-        Controller { core: Core::new() }
+        Controller {
+            core: Core::new(),
+            handler: AtomicPtr::new(std::ptr::null_mut()),
+        }
+    }
+
+    /// Makes the handler's calls `told` names, on the main thread.
+    fn tell(&self, told: u8) {
+        // SAFETY: the handler is null or the live one the host set.
+        unsafe { notices::tell(self.handler.load(Ordering::Acquire), told) };
+    }
+
+    /// A state was restored: tells what its `Script` value names.
+    fn restored(&self) {
+        let told = self.core.cue();
+        if told != cue::AT_ACTIVATION {
+            self.tell(told);
+        }
     }
 }
 
@@ -90,13 +111,22 @@ impl IEditControllerTrait for Controller {
     unsafe fn setComponentState(&self, state: *mut IBStream) -> tresult {
         // SAFETY: the host passes a live stream or null.
         let bytes = unsafe { read_all(state) };
-        tresult_of(bytes.is_some_and(|b| self.core.restore_as(Kind::ComponentState, &b).is_ok()))
+        let restored =
+            bytes.is_some_and(|b| self.core.restore_as(Kind::ComponentState, &b).is_ok());
+        if restored {
+            self.restored();
+        }
+        tresult_of(restored)
     }
 
     unsafe fn setState(&self, state: *mut IBStream) -> tresult {
         // SAFETY: the host passes a live stream or null.
         let bytes = unsafe { read_all(state) };
-        tresult_of(bytes.is_some_and(|b| self.core.restore(&b).is_ok()))
+        let restored = bytes.is_some_and(|b| self.core.restore(&b).is_ok());
+        if restored {
+            self.restored();
+        }
+        tresult_of(restored)
     }
 
     unsafe fn getState(&self, state: *mut IBStream) -> tresult {
@@ -219,7 +249,8 @@ impl IEditControllerTrait for Controller {
         }
     }
 
-    unsafe fn setComponentHandler(&self, _handler: *mut IComponentHandler) -> tresult {
+    unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
+        self.handler.store(handler, Ordering::Release);
         kResultOk
     }
 
@@ -353,7 +384,12 @@ impl IConnectionPointTrait for Controller {
         kResultOk
     }
 
-    unsafe fn notify(&self, _message: *mut IMessage) -> tresult {
+    unsafe fn notify(&self, message: *mut IMessage) -> tresult {
+        // A null message is the component saying it was activated.
+        if message.is_null() {
+            self.tell(cue::AT_ACTIVATION);
+            return kResultOk;
+        }
         kResultFalse
     }
 }

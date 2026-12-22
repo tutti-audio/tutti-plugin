@@ -77,6 +77,13 @@ impl Wanted {
         (!self.applied.get().has_reached(at)).then_some(value)
     }
 
+    /// The slots whose value the plugin has not yet taken.
+    pub(crate) fn waiting_slots(&self) -> Vec<usize> {
+        (0..self.params.len())
+            .filter(|&slot| self.unapplied_in(slot).is_some())
+            .collect()
+    }
+
     /// Every value the plugin has not yet taken, in id order.
     pub(crate) fn unapplied(&self) -> impl Iterator<Item = (ParamId, Normalized)> + '_ {
         self.params

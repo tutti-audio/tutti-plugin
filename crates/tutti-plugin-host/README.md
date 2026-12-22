@@ -27,6 +27,8 @@ does not compile). `serde` forwards to the value crates.
   it. A VST 3 controller is told at the call. `to_plain`, `to_normalized`, `value_to_text` and `text_to_value` are the
   range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's.
 - `Output`: the events and parameter values the plugin wrote in the last block.
+- `Controller::take_notices`: what the plugin told the host (a restart, changed parameters or ports' names, its tail, a
+  changed state, a request to be processed), each once. `counts` is what went wrong on the main side.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on

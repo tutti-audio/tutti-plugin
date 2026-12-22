@@ -1,6 +1,7 @@
 //! The plugin without a format: parameters, script, state and the transcript of what the host did. A format shell
 //! decodes its host's calls into the calls below and encodes the answers back; nothing here names a format.
 
+pub(crate) mod cue;
 pub(crate) mod script;
 pub(crate) mod spec;
 mod transcript_rec;
@@ -84,6 +85,8 @@ struct Inner {
     level: Level,
     /// The notes of the block being processed, for [`Mode::Notes`].
     keys: Keys,
+    /// Whether the processor was given the `Script` parameter since the shell last asked.
+    cued: bool,
 }
 
 /// The keys down through one block: those down at its start, one bit a key, and each change.
@@ -137,6 +140,7 @@ impl Core {
                     len: 0,
                 },
                 keys: Keys::default(),
+                cued: false,
             }),
         }
     }
@@ -152,6 +156,17 @@ impl Core {
 
     pub(crate) fn script(&self) -> Script {
         self.lock().script
+    }
+
+    /// What the `Script` parameter's value names, one of [`cue`].
+    pub(crate) fn cue(&self) -> u8 {
+        (self.lock().values[index(spec::SCRIPT)] * 255.0).round() as u8
+    }
+
+    /// The cue the processor was given since the last call.
+    pub(crate) fn arrived(&self) -> Option<u8> {
+        let cued = std::mem::take(&mut self.lock().cued);
+        cued.then(|| self.cue())
     }
 
     /// The plain value of a parameter, or `None` for an id the plugin does not declare.
@@ -271,6 +286,7 @@ impl Core {
         self.note(Kind::ParamAt, id, f64::from(offset));
         self.set_plain(id, plain);
         let mut inner = self.lock();
+        inner.cued |= id == spec::SCRIPT;
         if id == spec::GAIN && inner.level.len < POINTS {
             let gain = spec::find(id).expect("the spec lists Gain");
             let now = gain.plain(inner.values[index(id)]);

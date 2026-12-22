@@ -28,7 +28,9 @@ impl Host {
     }
 
     /// Sets the wake a plugin raises when it has something for the main thread: `wake` runs after the plugin raises a
-    /// notice, at most once between two drains.
+    /// notice, at most once between two takes
+    /// ([`Controller::take_notices`](crate::Controller::take_notices)). A CLAP plugin's notice raised on the thread
+    /// that loaded it runs no wake, so the app also takes after its own calls.
     ///
     /// It may run on the audio thread, so it must not allocate, lock or wait: unpark a thread, write an eventfd. A
     /// panic in it is caught by the binding.
