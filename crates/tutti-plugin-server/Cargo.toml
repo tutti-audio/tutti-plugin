@@ -78,3 +78,8 @@ path = "tests/helpers/fake_server.rs"
 [[example]]
 name = "plugin-server-orphan"
 path = "tests/helpers/orphan.rs"
+
+# A measurement, not a test: `-- measure` (see its header).
+[[example]]
+name = "block_times"
+required-features = ["clap"]
