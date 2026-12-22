@@ -11,15 +11,15 @@ use tutti_midi1::channel_voice::Message;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{U7, U14};
 use tutti_plugin_host::{Controller, Output, Process, Processor, PushErrorKind};
-use tutti_plugin_types::{Capacity, ErrorKind, Event, ParamChange, ParamId};
+use tutti_plugin_types::{Capacity, ErrorKind, Event, Notice, ParamChange, ParamId};
 use tutti_units::{Losses, Samples};
 
-use crate::cases::{Case, Ctx, configure_controller};
+use crate::cases::{Case, Ctx, configure_controller, cue_controller, cue_plugin, load};
 use crate::events::{
     Seen, assert_refused, count, event, heard, n, on, points, push, push_value, reset, run, start,
     start_with,
 };
-use crate::process::{Audio, block, end, main_signal, on_audio_thread};
+use crate::process::{Audio, block, end, layout, main_signal, on_audio_thread, setup};
 use crate::spec;
 
 const FRAMES: usize = 64;
@@ -59,6 +59,11 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
         (
             "mapped_controllers_and_blocks_allocate_nothing",
             nothing_allocates,
+        ),
+        ("a_changed_mapping_is_read_again_at_the_take", remapped),
+        (
+            "a_mapping_changed_during_activation_is_the_one_used",
+            remapped_at_activation,
         ),
     ]
 }
@@ -410,5 +415,60 @@ fn nothing_allocates(ctx: &Ctx<'_>) {
     });
     assert_eq!(processor.counts().events_dropped, Losses::refused(3));
     reset(&mut processor);
+    end(controller, processor);
+}
+
+/// What the witness maps once its mapping has changed, and that a controller it no longer maps is refused.
+fn assert_remapped(controller: &mut Controller, processor: &mut Processor<f32>, offset: usize) {
+    let gone = event(offset, midi(0, 0, bend(1)));
+    assert_refused(
+        processor.push_event(gone),
+        PushErrorKind::NotDelivered,
+        gone,
+    );
+    push(processor, offset, midi(0, 0, control(74, 127)));
+    push(processor, offset, midi(0, 0, control(75, 127)));
+    run(processor);
+    let at_offset = u32::try_from(offset).expect("an offset");
+    assert_eq!(
+        at(controller, &[at_offset]),
+        [
+            (at_offset, spec::id::MODE, 1.0),
+            (at_offset, spec::id::TONE, 1.0)
+        ]
+    );
+}
+
+const PARAMS_TO_LIST: Notice = Notice::ParamsChanged {
+    values: false,
+    info: true,
+};
+
+/// The mapping changes while the plugin runs: the old one stays until the take, which reads the new one for the
+/// processor and says the parameters are to be listed again. A message pushed before the take keeps its parameter.
+fn remapped(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    cue_controller(&mut controller, 0, spec::cue::REMAP, None);
+    push(&mut processor, 11, midi(0, 0, control(74, 127)));
+    assert_eq!(controller.take_notices(), [PARAMS_TO_LIST]);
+    run(&mut processor);
+    assert_eq!(
+        at(&mut controller, &[11]),
+        [(11, spec::id::GAIN, 1.0)],
+        "pushed before the take"
+    );
+    assert_remapped(&mut controller, &mut processor, 21);
+    assert_eq!(controller.take_notices(), []);
+    end(controller, processor);
+}
+
+fn remapped_at_activation(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    cue_plugin(&mut plugin, 0, spec::cue::REMAP_AT_ACTIVATION);
+    let (mut controller, mut processor) = plugin
+        .activate::<f32>(setup(layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+    assert_remapped(&mut controller, &mut processor, 21);
+    assert_eq!(controller.take_notices(), [PARAMS_TO_LIST]);
     end(controller, processor);
 }

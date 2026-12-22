@@ -131,6 +131,8 @@ impl Controller {
     /// - A VST 3 values change: each value [`set`](Self::set) still wants ([`unapplied`](Self::unapplied)) becomes
     ///   the edit controller's current value, which may be another than the one set, since the controller heard every
     ///   `set` at the call. A CLAP plugin's waiting values stay as they are.
+    /// - A VST 3 MIDI mapping that changed (`kMidiCCAssignmentChanged`): it is read again, and the next message pushed
+    ///   goes by it. The parameters are to be listed again too, so [`Notice::ParamsChanged`] says so.
     /// - A VST 3 tail: it has no notice, so it is read at each take and compared with the last.
     ///
     /// An activation reads the ports, parameters, latency and tail, so what was raised of them before it is not in the
@@ -138,8 +140,7 @@ impl Controller {
     /// a request to be processed are. A notice not yet taken when the plugin is deactivated may not be delivered.
     ///
     /// The take reads every notice the binding holds, and drops the ones the layer does not return yet: a CLAP
-    /// parameter flush request, and VST 3's note expression, key switch, routing, MIDI controller assignment and unit
-    /// changes. The binding's queued commands and edits are not taken: read them through `as_clap` and `as_vst3`.
+    /// parameter flush request, and VST 3's note expression, key switch, routing and unit changes. The binding's queued commands and edits are not taken: read them through `as_clap` and `as_vst3`.
     pub fn take_notices(&mut self) -> Vec<Notice> {
         let mut levels = std::mem::take(&mut self.parts.kept);
         levels.merge(self.binding.take_levels());

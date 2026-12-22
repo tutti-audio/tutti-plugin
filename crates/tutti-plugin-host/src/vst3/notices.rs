@@ -20,8 +20,11 @@ pub(crate) fn levels(notices: Notices) -> Levels {
         reasons,
         ports_renamed: flags.contains(RestartFlags::IO_TITLES_CHANGED),
         values: flags.contains(RestartFlags::PARAM_VALUES_CHANGED),
+        // A changed MIDI mapping also says that a program change parameter's steps or unit may have changed.
         info: flags.intersects(
-            RestartFlags::PARAM_TITLES_CHANGED | RestartFlags::PARAM_ID_MAPPING_CHANGED,
+            RestartFlags::PARAM_TITLES_CHANGED
+                | RestartFlags::PARAM_ID_MAPPING_CHANGED
+                | RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED,
         ),
         state_dirty: notices.changed.contains(Changed::STATE_DIRTY),
         ..Levels::default()

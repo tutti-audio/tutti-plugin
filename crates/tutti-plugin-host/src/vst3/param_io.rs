@@ -14,6 +14,7 @@ use crate::input::{BlockInput, ParamSlot};
 use crate::notices::Levels;
 use crate::reader::Reader;
 use crate::vst3::events_in::ParamQueues;
+use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::levels;
 use crate::vst3::params::{flags, listed, units};
 use crate::wanted::{self, Listed, Wanted};
@@ -29,6 +30,7 @@ pub(crate) struct Main {
     ids: Box<[ParamId]>,
     /// The tail at activation or at the last take.
     tail: Tail,
+    mapping: Mapping,
 }
 
 /// The audio thread's half of the values.
@@ -70,14 +72,20 @@ impl Table {
             .collect()
     }
 
+    /// The parameters' ids, in slot order.
+    pub(crate) fn ids(&self) -> Box<[ParamId]> {
+        self.0.iter().map(|p| p.id).collect()
+    }
+
     /// The two halves of the activated plugin's values.
     pub(crate) fn split(
         self,
         mut plugin: Plugin<Active>,
         setup: &Setup,
         tail: Tail,
+        mapping: Mapping,
     ) -> (Main, Wanted, ParamIn) {
-        let ids: Box<[ParamId]> = self.0.iter().map(|p| p.id).collect();
+        let ids = self.ids();
         // A value the controller does not give, or one that is none, is not known.
         let last = match plugin.params() {
             Some(view) => ids
@@ -94,7 +102,13 @@ impl Table {
             last,
             queues: ParamQueues::new(ids.len(), PARAM_QUEUES.min(ids.len()), items),
         };
-        (Main { plugin, ids, tail }, wanted, audio)
+        let main = Main {
+            plugin,
+            ids,
+            tail,
+            mapping,
+        };
+        (main, wanted, audio)
     }
 }
 
@@ -181,7 +195,12 @@ fn refused(call: &str, id: ParamId, error: tutti_vst3::Error) -> Error {
 impl ControllerBinding for Main {
     /// A plugin that refuses `setActive(false)` is deactivated all the same, and its refusal is beside the plugin.
     fn deactivate(self: Box<Self>) -> Result<Deactivated, Failed<Box<dyn ControllerBinding>>> {
-        let Main { plugin, ids, tail } = *self;
+        let Main {
+            plugin,
+            ids,
+            tail,
+            mapping,
+        } = *self;
         match plugin.deactivate() {
             Ok(deactivated) => Ok(Deactivated {
                 plugin: crate::Plugin::Vst3(deactivated.plugin.into_inactive()),
@@ -192,7 +211,12 @@ impl ControllerBinding for Main {
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(
-                    Box::new(Main { plugin, ids, tail }),
+                    Box::new(Main {
+                        plugin,
+                        ids,
+                        tail,
+                        mapping,
+                    }),
                     error_map::vst3("deactivate: the plugin was not deactivated", error),
                 ))
             }
@@ -200,13 +224,23 @@ impl ControllerBinding for Main {
     }
 
     fn close(self: Box<Self>) -> Result<Closed, Failed<Box<dyn ControllerBinding>>> {
-        let Main { plugin, ids, tail } = *self;
+        let Main {
+            plugin,
+            ids,
+            tail,
+            mapping,
+        } = *self;
         match plugin.close() {
             Ok(closed) => Ok(Closed::vst3(closed)),
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(
-                    Box::new(Main { plugin, ids, tail }),
+                    Box::new(Main {
+                        plugin,
+                        ids,
+                        tail,
+                        mapping,
+                    }),
                     error_map::vst3("close: the plugin was not closed", error),
                 ))
             }
@@ -218,7 +252,9 @@ impl ControllerBinding for Main {
     }
 
     fn take_levels(&mut self) -> Levels {
-        let mut levels = levels(self.plugin.take_notices());
+        let notices = self.plugin.take_notices();
+        self.mapping.follow(&mut self.plugin, notices.restart);
+        let mut levels = levels(notices);
         let tail = self.plugin.tail();
         levels.tail = tail != self.tail;
         self.tail = tail;

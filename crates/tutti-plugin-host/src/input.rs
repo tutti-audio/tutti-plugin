@@ -6,6 +6,8 @@
 
 use std::fmt;
 use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tutti_events::Timed;
 use tutti_midi1::channel_voice::Message;
@@ -127,23 +129,46 @@ pub(crate) const CHANNEL_PRESSURE: usize = 128;
 pub(crate) const PITCH_BEND: usize = 129;
 
 /// The parameter each controller of each channel of one port changes, by slot.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ControllerMap(Box<[Option<usize>]>);
+///
+/// A clone is the same map: the main thread replaces what the audio thread reads. A controller is one atomic that
+/// stands for itself, so a read needs no order with any other.
+#[derive(Debug, Clone)]
+pub(crate) struct ControllerMap(Arc<[AtomicUsize]>);
+
+/// The slot of a controller mapped to nothing.
+const NOT_MAPPED: usize = usize::MAX;
 
 #[cfg_attr(not(feature = "vst3"), allow(dead_code))]
 impl ControllerMap {
     /// A map of `channels` channels with no controller mapped.
     pub(crate) fn new(channels: usize) -> ControllerMap {
-        ControllerMap(vec![None; channels * CONTROLLERS].into_boxed_slice())
+        ControllerMap(
+            (0..channels * CONTROLLERS)
+                .map(|_| AtomicUsize::new(NOT_MAPPED))
+                .collect(),
+        )
+    }
+
+    /// The channels the map has.
+    pub(crate) fn channels(&self) -> usize {
+        self.0.len() / CONTROLLERS
+    }
+
+    /// Makes this map, and so every clone of it, the same as `new`, which has as many channels.
+    pub(crate) fn replace(&self, new: &ControllerMap) {
+        for (place, slot) in self.0.iter().zip(&*new.0) {
+            place.store(slot.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
     }
 
     /// Maps `controller` of `channel` to the parameter in `slot`. A controller that is mapped already keeps its
     /// parameter, and a channel or controller the map does not have is none.
-    pub(crate) fn assign(&mut self, channel: usize, controller: usize, slot: usize) {
+    pub(crate) fn assign(&self, channel: usize, controller: usize, slot: usize) {
         if controller < CONTROLLERS
-            && let Some(place) = self.0.get_mut(channel * CONTROLLERS + controller)
+            && let Some(place) = self.0.get(channel * CONTROLLERS + controller)
+            && place.load(Ordering::Relaxed) == NOT_MAPPED
         {
-            place.get_or_insert(slot);
+            place.store(slot, Ordering::Relaxed);
         }
     }
 
@@ -151,7 +176,11 @@ impl ControllerMap {
         if controller >= CONTROLLERS {
             return None;
         }
-        *self.0.get(channel * CONTROLLERS + controller)?
+        let slot = self
+            .0
+            .get(channel * CONTROLLERS + controller)?
+            .load(Ordering::Relaxed);
+        (slot != NOT_MAPPED).then_some(slot)
     }
 }
 
@@ -170,7 +199,7 @@ fn controller_value(message: Message) -> Option<(usize, Normalized)> {
 }
 
 /// The MIDI channel voice messages a port takes, notes apart.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) enum MidiTaken {
     #[cfg_attr(not(feature = "clap"), allow(dead_code))]
     All,
@@ -749,7 +778,7 @@ mod tests {
     /// A mapped controller's parameter counts among those that change in a block, as a named change's does.
     #[test]
     fn a_mapped_controller_of_one_parameter_more_than_the_format_carries_is_refused() {
-        let mut map = ControllerMap::new(1);
+        let map = ControllerMap::new(1);
         for (controller, slot) in [(1, 0), (2, 1), (3, 2)] {
             map.assign(0, controller, slot);
         }

@@ -2,8 +2,9 @@
 
 use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Steinberg::Vst::RestartFlags_::{
-    kIoChanged, kIoTitlesChanged, kLatencyChanged, kParamIDMappingChanged, kParamTitlesChanged,
-    kParamValuesChanged, kPrefetchableSupportChanged, kReloadComponent,
+    kIoChanged, kIoTitlesChanged, kLatencyChanged, kMidiCCAssignmentChanged,
+    kParamIDMappingChanged, kParamTitlesChanged, kParamValuesChanged, kPrefetchableSupportChanged,
+    kReloadComponent,
 };
 use tutti_vst3_sys::Steinberg::Vst::{
     IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
@@ -47,6 +48,7 @@ pub(super) unsafe fn tell(handler: *mut IComponentHandler, told: u8) {
         cue::VALUES => restart(kParamValuesChanged as u32),
         cue::TEXT | cue::ALL_PARAMS => restart(kParamTitlesChanged as u32),
         cue::INFO => restart(kParamIDMappingChanged as u32),
+        cue::REMAP | cue::REMAP_AT_ACTIVATION => restart(kMidiCCAssignmentChanged as u32),
         cue::DIRTY => dirty(),
         cue::EVERYTHING => {
             for each in cue::EVERY {

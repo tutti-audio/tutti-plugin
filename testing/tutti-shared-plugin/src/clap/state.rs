@@ -65,7 +65,7 @@ unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istrea
         return false;
     }
     let told = core.cue();
-    if told != cue::AT_ACTIVATION {
+    if !cue::at_activation(told) {
         // SAFETY: the host passed at creation is live, and a state is loaded on its main thread.
         unsafe { notices::tell(Instance::of(plugin).host, told) };
     }

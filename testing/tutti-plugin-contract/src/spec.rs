@@ -207,6 +207,13 @@ pub mod cue {
     pub const FLOOD: u8 = 20;
     /// Told while the plugin is activated.
     pub const AT_ACTIVATION: u8 = 21;
+    /// The MIDI mapping changed: controller 74 of channel 0 moves to `Tone`, 75 is new, for `Mode`, and nothing else
+    /// is mapped (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const REMAP: u8 = 22;
+    /// [`REMAP`] while the plugin is activated.
+    #[cfg(feature = "vst3")]
+    pub const REMAP_AT_ACTIVATION: u8 = 23;
 }
 
 /// The commands of a flood that find the binding's queue of 256 full: it makes 300.

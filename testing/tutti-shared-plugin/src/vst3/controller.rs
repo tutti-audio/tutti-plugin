@@ -16,7 +16,7 @@ use tutti_vst3_sys::Steinberg::{
     kResultOk, tresult,
 };
 
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use super::state::{read_all, write_all};
 use super::{fill_wide, notices};
@@ -29,6 +29,8 @@ pub(super) struct Controller {
     core: Core,
     /// The host's component handler, which the host keeps alive until it sets another or null.
     handler: AtomicPtr<IComponentHandler>,
+    /// Whether the MIDI mapping has changed to `spec::remapped`.
+    remapped: AtomicBool,
 }
 
 impl Controller {
@@ -36,11 +38,15 @@ impl Controller {
         Controller {
             core: Core::new(),
             handler: AtomicPtr::new(std::ptr::null_mut()),
+            remapped: AtomicBool::new(false),
         }
     }
 
     /// Makes the handler's calls `told` names, on the main thread.
     fn tell(&self, told: u8) {
+        if matches!(told, cue::REMAP | cue::REMAP_AT_ACTIVATION) {
+            self.remapped.store(true, Ordering::Release);
+        }
         // SAFETY: the handler is null or the live one the host set.
         unsafe { notices::tell(self.handler.load(Ordering::Acquire), told) };
     }
@@ -48,7 +54,7 @@ impl Controller {
     /// A state was restored: tells what its `Script` value names.
     fn restored(&self) {
         let told = self.core.cue();
-        if told != cue::AT_ACTIVATION {
+        if !cue::at_activation(told) {
             self.tell(told);
         }
     }
@@ -361,7 +367,12 @@ impl IMidiMappingTrait for Controller {
         let Some(id) = (unsafe { id.as_mut() }) else {
             return kInvalidArgument;
         };
-        match spec::mapped(bus, channel, controller) {
+        let mapped = if self.remapped.load(Ordering::Acquire) {
+            spec::remapped
+        } else {
+            spec::mapped
+        };
+        match mapped(bus, channel, controller) {
             Some(found) => {
                 *id = found;
                 kResultOk
@@ -387,7 +398,7 @@ impl IConnectionPointTrait for Controller {
     unsafe fn notify(&self, message: *mut IMessage) -> tresult {
         // A null message is the component saying it was activated.
         if message.is_null() {
-            self.tell(cue::AT_ACTIVATION);
+            self.tell(self.core.cue());
             return kResultOk;
         }
         kResultFalse

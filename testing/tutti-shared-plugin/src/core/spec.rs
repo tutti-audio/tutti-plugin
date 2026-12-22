@@ -124,6 +124,15 @@ pub(crate) fn mapped(bus: i32, channel: i16, controller: i16) -> Option<u32> {
     })
 }
 
+/// [`mapped`] once the mapping has changed: one controller moved, one is new, and the rest are gone.
+pub(crate) fn remapped(bus: i32, channel: i16, controller: i16) -> Option<u32> {
+    match (bus, channel, controller) {
+        (0, 0, 74) => Some(TONE),
+        (0, 0, 75) => Some(MODE),
+        _ => None,
+    }
+}
+
 /// The parameter with this id.
 pub(crate) fn find(id: u32) -> Option<&'static Param> {
     PARAMS.iter().find(|p| p.id == id)

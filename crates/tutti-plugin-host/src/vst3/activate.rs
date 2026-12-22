@@ -13,7 +13,7 @@ use crate::error_map;
 use crate::input::{BlockInput, MidiTaken, NoteForm, NotePort};
 use crate::vst3::events_in::ParamQueues;
 use crate::vst3::expression;
-use crate::vst3::midi_mapping;
+use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::levels;
 use crate::vst3::param_io::{self, PARAM_QUEUES};
 use crate::vst3::process::Audio;
@@ -31,16 +31,16 @@ pub(crate) fn activate<F: Float>(
     });
     let params = param_io::table(&mut plugin);
     let slots = params.slots();
-    let maps = midi_mapping::read(&mut plugin, &ports.event_inputs, &slots);
+    let mapping = Mapping::new(&mut plugin, &ports.event_inputs, params.ids());
     let note_ports = ports
         .event_inputs
         .iter()
-        .zip(maps)
+        .zip(mapping.maps())
         .map(|(port, map)| NotePort {
             channels: port.channels.count(),
             notes: NoteForm::Events,
             expressions: Some(expression::fits),
-            midi: MidiTaken::Mapped(map),
+            midi: MidiTaken::Mapped(map.clone()),
             sysex: true,
         })
         .collect();
@@ -55,7 +55,7 @@ pub(crate) fn activate<F: Float>(
         return Err(Failed::new(inactive(set_up), error));
     }
     let (input, output) = (input_capacity(setup), output_capacity(setup));
-    let (active, processor) = match set_up.activate(input, output) {
+    let (mut active, processor) = match set_up.activate(input, output) {
         Ok(halves) => halves,
         Err(failed) => {
             let (plugin, error) = failed.into_parts();
@@ -65,7 +65,10 @@ pub(crate) fn activate<F: Float>(
             ));
         }
     };
-    let raised = levels(active.take_notices()).during_activation();
+    let notices = active.take_notices();
+    // The mapping was read before the plugin was activated.
+    mapping.follow(&mut active, notices.restart);
+    let raised = levels(notices).during_activation();
     let latency = match active.latency() {
         Ok(latency) => latency,
         Err(error) => {
@@ -80,7 +83,7 @@ pub(crate) fn activate<F: Float>(
     let activation = Activation::new(latency, tail, ports.clone(), setup.layout.clone()).expect(
         "the layout was checked against these ports before activation, so it has one entry per audio port",
     );
-    let (main, wanted, params) = params.split(active, setup, tail);
+    let (main, wanted, params) = params.split(active, setup, tail, mapping);
     Ok(Activated {
         controller: Box::new(main),
         wanted,

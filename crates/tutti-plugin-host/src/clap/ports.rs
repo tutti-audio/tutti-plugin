@@ -137,16 +137,22 @@ mod tests {
         let port = |dialects| note_port(16, dialects);
         let none = port(NoteDialects::MIDI2);
         assert_eq!(none.notes, NoteForm::Refused);
-        assert_eq!((none.midi, none.sysex), (MidiTaken::Nothing, false));
+        assert!(matches!(
+            (none.midi, none.sysex),
+            (MidiTaken::Nothing, false)
+        ));
         assert!(none.expressions.is_none());
         let clap = port(NoteDialects::CLAP);
         assert_eq!(clap.notes, NoteForm::Events);
-        assert_eq!((clap.midi, clap.sysex), (MidiTaken::Nothing, false));
+        assert!(matches!(
+            (clap.midi, clap.sysex),
+            (MidiTaken::Nothing, false)
+        ));
         assert!(clap.expressions.is_some());
         for dialects in [NoteDialects::MIDI, NoteDialects::MIDI_MPE] {
             let midi = port(dialects);
             assert_eq!(midi.notes, NoteForm::Midi);
-            assert_eq!((midi.midi, midi.sysex), (MidiTaken::All, true));
+            assert!(matches!((midi.midi, midi.sysex), (MidiTaken::All, true)));
             assert!(midi.expressions.is_none());
         }
     }

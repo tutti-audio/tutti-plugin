@@ -3,7 +3,7 @@
 //!
 //! It is told when the value arrives on the main thread (a state restored into the plugin), and, for the CLAP calls a
 //! plugin may make from `process`, when it arrives there.
-//! [`AT_ACTIVATION`] alone is told when the plugin is activated instead. A cue a format has no call for tells nothing.
+//! [`AT_ACTIVATION`] and [`REMAP_AT_ACTIVATION`] are told when the plugin is activated instead. A cue a format has no call for tells nothing.
 //!
 //! | cue | CLAP | VST 3 |
 //! |---|---|---|
@@ -28,6 +28,8 @@
 //! | [`MISUSE`] | `params.clear` from a thread of its own | `setDirty` from a thread of its own |
 //! | [`FLOOD`] | [`FLOOD_COMMANDS`] calls of `params.clear` | as many of `requestOpenEditor` |
 //! | [`AT_ACTIVATION`] | from `activate`: latency, tail, restart, values, dirty; from `apply_configuration`: ports | from `setActive(true)`, the controller: latency, restart, values, dirty |
+//! | [`REMAP`] | | the MIDI mapping becomes `spec::remapped`, then `kMidiCCAssignmentChanged` |
+//! | [`REMAP_AT_ACTIVATION`] | | from `setActive(true)`: as [`REMAP`] |
 
 pub(crate) const RESTART: u8 = 1;
 pub(crate) const LATENCY: u8 = 2;
@@ -50,6 +52,13 @@ pub(crate) const TWICE: u8 = 18;
 pub(crate) const MISUSE: u8 = 19;
 pub(crate) const FLOOD: u8 = 20;
 pub(crate) const AT_ACTIVATION: u8 = 21;
+pub(crate) const REMAP: u8 = 22;
+pub(crate) const REMAP_AT_ACTIVATION: u8 = 23;
+
+/// Whether `told` is told when the plugin is activated, not when its state is restored.
+pub(crate) fn at_activation(told: u8) -> bool {
+    matches!(told, AT_ACTIVATION | REMAP_AT_ACTIVATION)
+}
 
 /// More commands than either binding's queue holds.
 pub(crate) const FLOOD_COMMANDS: u32 = 300;

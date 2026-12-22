@@ -158,7 +158,7 @@ impl IComponentTrait for Component {
             return tresult_of(!self.core.script().refuse_deactivate);
         }
         self.core.note(Kind::Activate, 0, 0.0);
-        if self.core.cue() == cue::AT_ACTIVATION {
+        if cue::at_activation(self.core.cue()) {
             // The controller has the component handler: it is told with a null message, on this thread.
             // SAFETY: the peer is null or the live connection point the host gave.
             if let Some(peer) = unsafe { ComRef::from_raw(self.peer.load(Ordering::Acquire)) } {
