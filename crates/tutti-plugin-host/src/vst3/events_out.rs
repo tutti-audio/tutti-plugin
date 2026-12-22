@@ -3,11 +3,12 @@
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::Message;
 use tutti_plugin_types::{OutEvent, OutNoteId, ParamChange};
+use tutti_units::Losses;
 use tutti_units::{RoundFrom, Samples};
 use tutti_vst3::{Event, EventBody, OutChanges, OutEvents};
 
-use crate::process::Output;
 use crate::vst3::param_io::ProcessorParams;
+use tutti_plugin_types::Output;
 
 /// Gives `output` what the plugin wrote: its events, and every point of the changes, merged into one list by offset.
 pub(crate) fn take(
@@ -19,7 +20,7 @@ pub(crate) fn take(
     for timed in events {
         match event(&timed.value) {
             Some(event) => output.push_event(timed.offset, event),
-            None => output.lose(),
+            None => output.add_lost(Losses::lost(1)),
         }
     }
     take_params(changes, params, output);
@@ -37,7 +38,7 @@ pub(crate) fn take_params(changes: &OutChanges, params: &ProcessorParams, output
                 };
                 output.push_param(Samples::from(point.offset), change);
             } else {
-                output.lose();
+                output.add_lost(Losses::lost(1));
             }
         }
     }

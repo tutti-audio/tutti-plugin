@@ -7,6 +7,7 @@ use tutti_plugin_types::{
 };
 use tutti_units::{Latency, Samples, Tail};
 
+use crate::Plugin;
 use crate::activate::Activated;
 use crate::clap::error_map;
 use crate::clap::notices::take_levels;
@@ -15,7 +16,7 @@ use crate::clap::ports::note_ports;
 use crate::clap::process::Audio;
 use crate::convert::EVENT_BYTES;
 use crate::input::BlockInput;
-use crate::{Failed, Plugin};
+use tutti_plugin_types::Failed;
 
 /// Activates the plugin for `F`: the plugin is told the render mode, the layout is applied, the plugin is activated
 /// (the smallest block is always 1) and what it reports is read.

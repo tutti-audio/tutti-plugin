@@ -56,10 +56,10 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
 1. `tutti-plugin-db`: plain records and facts. No binding, no file system, no process, no thread,
    no decision (blame, retry, cacheability are scan's). Depends on std, and `serde` behind a feature.
 2. `tutti-plugin-types`: the values a host and its out-of-process twin exchange (`Error`, `ErrorKind`, `InstanceId`,
-   the parameter, port, event, transport and state values). Values only: no binding, no file system, no process, no
-   thread, no `unsafe`. Depends on db, the value crates of the other repositories (`tutti-units`, `tutti-param`,
-   `tutti-music`, `tutti-buffers`, `tutti-midi1`; `tutti-events` in tests, whose `Timed` times its events), `dpi`,
-   `bitflags`, and `serde` (with `serde_bytes`) behind a feature; never on scan, probe, host, a format binding, IPC, a graph or a UI toolkit.
+   the parameter, port, event, transport and state values, a block's `Process` and `Output`, `Closed` with the plugin's
+   log, `Failed` and the counts). Values only: no binding, no file system, no process, no thread, no `unsafe`. Depends
+   on db, the value crates of the other repositories (`tutti-units`, `tutti-param`, `tutti-music`, `tutti-buffers`,
+   `tutti-midi1`, and `tutti-events`, whose `Timed` times its events), `dpi`, `bitflags`, and `serde` (with `serde_bytes`) behind a feature; never on scan, probe, host, a format binding, IPC, a graph or a UI toolkit.
 3. `tutti-plugin-scan`: finding plugin files (the one walk of the file system) and all policy as pure functions,
    and behind feature `sentinel` the crash sentinel (files and a private `postcard` frame, no process and no
    thread). The format bindings (`tutti-clap`, `tutti-vst3`) come in only behind per-format features, and with

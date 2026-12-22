@@ -1,5 +1,11 @@
 use std::error::Error as _;
+use tutti_events::Timed;
+use tutti_plugin_types::{
+    Capacity, Closed, ControllerCounts, Failed, LogSeverity, Output, ParamChange, ParamId,
+    PluginLog, ProcessorCounts,
+};
 use tutti_plugin_types::{Error, ErrorKind, InstanceId};
+use tutti_units::{Losses, Normalized, Samples};
 
 #[derive(Debug)]
 struct Outer(std::io::Error);
@@ -426,4 +432,60 @@ mod notice {
             serde_json::from_str::<Notice>(r#"{"Edit":{"id":7,"kind":{"Value":1.5}}}"#).is_err()
         );
     }
+}
+
+#[test]
+fn what_closing_answers_crosses() {
+    let mut closed = Closed::default();
+    closed.refused = Some(Error::new(ErrorKind::TimedOut, "close: no answer"));
+    closed.plugin_logs = vec![PluginLog {
+        severity: LogSeverity::Other(9),
+        text: "bye".to_owned(),
+    }];
+    closed.plugin_logs_lost = Losses::lost(2);
+    let back: Closed = serde_json::from_str(&serde_json::to_string(&closed).unwrap()).unwrap();
+    assert_eq!(back.refused.unwrap().kind(), ErrorKind::TimedOut);
+    assert_eq!(back.plugin_logs, closed.plugin_logs);
+    assert_eq!(back.plugin_logs_lost, Losses::lost(2));
+}
+
+#[test]
+fn counts_and_a_failed_call_cross() {
+    let mut processor = ProcessorCounts::default();
+    processor.events_dropped = Losses::refused(3);
+    processor.panics = 4;
+    let json = serde_json::to_string(&processor).unwrap();
+    assert_eq!(
+        serde_json::from_str::<ProcessorCounts>(&json).unwrap(),
+        processor
+    );
+    let mut controller = ControllerCounts::default();
+    controller.values_clamped = 5;
+    let json = serde_json::to_string(&controller).unwrap();
+    assert_eq!(
+        serde_json::from_str::<ControllerCounts>(&json).unwrap(),
+        controller
+    );
+    let failed = Failed::new(7_u32, Error::new(ErrorKind::Busy, "close: in use"));
+    let back: Failed<u32> = serde_json::from_str(&serde_json::to_string(&failed).unwrap()).unwrap();
+    assert_eq!(back.error().kind(), ErrorKind::Busy);
+    assert_eq!(back.into_inner(), 7);
+}
+
+/// An event's place in a block crosses with it.
+#[test]
+fn what_an_output_holds_crosses() {
+    let mut out = Output::new(&Capacity::default());
+    out.push_param(
+        Samples::new(3),
+        ParamChange {
+            id: ParamId::new(1),
+            value: Normalized::new(0.25).unwrap(),
+        },
+    );
+    let json = serde_json::to_string(out.params()).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Vec<Timed<ParamChange>>>(&json).unwrap(),
+        out.params()
+    );
 }

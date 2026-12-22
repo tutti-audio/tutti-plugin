@@ -23,5 +23,6 @@ mod run_loop;
 mod state;
 mod transport;
 
+pub(crate) use closed::closed_answer;
 pub(crate) use gui::Requests;
 pub(crate) use load::load;

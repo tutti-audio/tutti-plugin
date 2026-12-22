@@ -19,6 +19,7 @@ use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, Tail};
 use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams};
 
+use crate::Deactivated;
 use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
@@ -34,7 +35,7 @@ use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::levels;
 use crate::vst3::params::{flags, listed, units};
 use crate::vst3::state;
-use crate::{Closed, ControllerCounts, Deactivated, Failed};
+use tutti_plugin_types::{Closed, ControllerCounts, Failed};
 
 /// The parameters whose changes one block carries, which `Capacity` has no field for.
 pub(crate) const PARAM_QUEUES: usize = 128;
@@ -345,7 +346,7 @@ impl ControllerBinding for Main {
             changed,
         } = *self;
         match plugin.close() {
-            Ok(closed) => Ok(Closed::vst3(closed)),
+            Ok(closed) => Ok(crate::vst3::closed_answer(closed)),
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(
@@ -425,13 +426,12 @@ impl ControllerBinding for Main {
 
     fn counts(&self) -> ControllerCounts {
         let counts = self.plugin.counts();
-        ControllerCounts {
-            wrong_thread_calls: counts.wrong_thread_calls,
-            panics: counts.panics,
-            busy_calls: counts.busy_calls,
-            notices_lost: counts.host_events_lost,
-            ..ControllerCounts::default()
-        }
+        let mut answer = ControllerCounts::default();
+        answer.wrong_thread_calls = counts.wrong_thread_calls;
+        answer.panics = counts.panics;
+        answer.busy_calls = counts.busy_calls;
+        answer.notices_lost = counts.host_events_lost;
+        answer
     }
 
     fn params(&mut self) -> Vec<Result<ParamInfo, Error>> {

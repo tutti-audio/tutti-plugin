@@ -1,26 +1,31 @@
 //! What the end of a CLAP plugin answers: its log.
 
-use crate::Closed;
+use tutti_plugin_types::{Closed, LogSeverity, PluginLog};
 
-impl Closed {
-    /// The `clap.log` messages the app had not taken, oldest first, those logged while the plugin was deactivated and
-    /// destroyed among them.
-    #[must_use]
-    pub fn plugin_logs(&self) -> &[tutti_clap::PluginLog] {
-        &self.plugin_logs
-    }
+/// The binding's answer as the layer's.
+pub(crate) fn closed_answer(closed: tutti_clap::PluginClosed) -> Closed {
+    let mut answer = Closed::default();
+    answer.plugin_logs = closed.logs.into_iter().map(log).collect();
+    answer.plugin_logs_lost = closed.logs_lost;
+    answer
+}
 
-    /// The messages of the plugin's log that were lost over its life, the teardown included.
-    #[must_use]
-    pub fn plugin_logs_lost(&self) -> tutti_units::Losses {
-        self.plugin_logs_lost
-    }
-
-    pub(crate) fn clap(closed: tutti_clap::PluginClosed) -> Closed {
-        Closed {
-            refused: None,
-            plugin_logs: closed.logs,
-            plugin_logs_lost: closed.logs_lost,
-        }
+fn log(log: tutti_clap::PluginLog) -> PluginLog {
+    use tutti_clap::LogSeverity as Clap;
+    let severity = match log.severity {
+        Clap::Debug => LogSeverity::Debug,
+        Clap::Info => LogSeverity::Info,
+        Clap::Warning => LogSeverity::Warning,
+        Clap::Error => LogSeverity::Error,
+        Clap::Fatal => LogSeverity::Fatal,
+        Clap::HostMisbehaving => LogSeverity::HostMisbehaving,
+        Clap::PluginMisbehaving => LogSeverity::PluginMisbehaving,
+        Clap::Other(raw) => LogSeverity::Other(raw),
+        // A severity the binding names after this was written: no value of CLAP's is -1.
+        _ => LogSeverity::Other(-1),
+    };
+    PluginLog {
+        severity,
+        text: log.text,
     }
 }

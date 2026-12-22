@@ -10,14 +10,14 @@ use tutti_clap::{
     AudioBuffer, AudioBufferMut, AudioInput, Event, EventCapacity, OutEvents, Process as Block,
     Processor,
 };
-use tutti_plugin_types::{ErrorKind, ParamId, Setup};
+use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, Setup};
 use tutti_units::{Losses, SampleRate, Samples};
 
 use crate::clap::events_out;
 use crate::clap::param_io::ProcessorParams;
 use crate::clap::transport;
 use crate::input::{BlockInput, emptied};
-use crate::process::{Cause, MAX_AUDIO_PORTS, Output, Process, ProcessError};
+use crate::process::{Cause, MAX_AUDIO_PORTS, ProcessError};
 use crate::processor::ProcessorBinding;
 
 /// The frames a flush's lists are made for. A flush has none, and the binding takes an event before its list's last

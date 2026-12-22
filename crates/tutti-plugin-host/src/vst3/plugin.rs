@@ -5,12 +5,13 @@ use tutti_plugin_db::Format;
 use tutti_plugin_types::{Error, InstanceId, Layout, ParamInfo, Ports, Setup, State};
 use tutti_vst3::{Inactive, Plugin as Binding};
 
+use crate::Plugin;
 use crate::activate::Activated;
 use crate::edits::Edits;
 use crate::format::FormatPlugin;
 use crate::notices::Levels;
 use crate::vst3::{activate, edits, error_map, layout, notices, params, ports, state};
-use crate::{Closed, Failed, Plugin};
+use tutti_plugin_types::{Closed, Failed};
 
 impl FormatPlugin for Binding<Inactive> {
     fn format(&self) -> Format {
@@ -54,13 +55,15 @@ impl FormatPlugin for Binding<Inactive> {
     }
 
     fn close(self) -> Result<Closed, Failed<Plugin>> {
-        Binding::close(self).map(Closed::vst3).map_err(|failed| {
-            let (plugin, error) = failed.into_parts();
-            Failed::new(
-                Plugin::Vst3(plugin),
-                error_map::vst3("close: the plugin was not closed", error),
-            )
-        })
+        Binding::close(self)
+            .map(crate::vst3::closed_answer)
+            .map_err(|failed| {
+                let (plugin, error) = failed.into_parts();
+                Failed::new(
+                    Plugin::Vst3(plugin),
+                    error_map::vst3("close: the plugin was not closed", error),
+                )
+            })
     }
 
     fn activate<F: Float>(

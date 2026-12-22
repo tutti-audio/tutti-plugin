@@ -47,7 +47,7 @@ does not compile). `serde` forwards to the value crates.
   `fd_ready`. On Linux most plugins' windows draw from it.
 - Re-exported: the crates whose types the API has (`tutti_plugin_db`, `tutti_plugin_types`, `tutti_buffers`,
   `tutti_events`, `tutti_midi1`, `tutti_music`, `tutti_param`, `tutti_units`, the bindings, `raw_window_handle`,
-  `web_time`).
+  `web_time`). `Process`, `Output`, `Closed`, `Failed` and the counts are `tutti-plugin-types`', named here too.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 - ARA, behind the feature `ara` (off by default; it needs a format feature too): `Plugin::ara_factory`, `bind_ara` and
   `ara_playback_renderer` over `tutti-ara`, which is re-exported for the rest. Bind right after `Load::run`, before the

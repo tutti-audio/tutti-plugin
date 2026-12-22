@@ -10,7 +10,8 @@ use crate::notices::Levels;
 use crate::param_sender::ParamSender;
 use crate::process::MAX_AUDIO_PORTS;
 use crate::processor::ProcessorBinding;
-use crate::{Controller, Failed, Plugin, Processor};
+use crate::{Controller, Plugin, Processor};
+use tutti_plugin_types::Failed;
 
 /// What a format's activation made: the halves and what the plugin reported.
 pub(crate) struct Activated<F: Float> {

@@ -7,6 +7,7 @@ use tutti_vst3::{
     Plugin as Binding, ProcessMode as Mode, ProcessSetup, SetUp,
 };
 
+use crate::Plugin;
 use crate::activate::Activated;
 use crate::convert::EVENT_BYTES;
 use crate::input::{BlockInput, MidiSupport, NoteForm, NotePort};
@@ -17,7 +18,7 @@ use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::levels;
 use crate::vst3::param_io::{self, PARAM_QUEUES};
 use crate::vst3::process::Audio;
-use crate::{Failed, Plugin};
+use tutti_plugin_types::Failed;
 
 /// Activates the plugin for `F`: the plugin is set up for `F`, the buses are switched on or off, and it is activated.
 pub(crate) fn activate<F: Float>(

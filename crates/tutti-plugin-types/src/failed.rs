@@ -1,12 +1,13 @@
 use std::fmt;
 
-use tutti_plugin_types::Error;
+use crate::Error;
 
 /// A call that consumed a value and did not happen: the value back, and why.
 ///
 /// The type is generic over what the call consumed, as [`std::io::IntoInnerError`] is over its writer.
 /// [`Display`](fmt::Display) says what did not happen and the [source](std::error::Error::source) is the cause, so a
 /// chain printer shows each once. `From<Failed<T>> for Error` drops the value and keeps the cause.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Failed<T> {
     value: T,
     error: Error,
@@ -36,7 +37,15 @@ impl<T> Failed<T> {
     }
 
     /// The same failure with the value seen as another type.
-    pub(crate) fn map<U>(self, change: impl FnOnce(T) -> U) -> Failed<U> {
+    ///
+    /// ```
+    /// use tutti_plugin_types::{Error, ErrorKind, Failed};
+    ///
+    /// let failed = Failed::new(2, Error::new(ErrorKind::Busy, "close: in use"));
+    /// let failed = failed.map(|handle| (handle, "its processor"));
+    /// assert_eq!(failed.into_inner(), (2, "its processor"));
+    /// ```
+    pub fn map<U>(self, change: impl FnOnce(T) -> U) -> Failed<U> {
         Failed {
             value: change(self.value),
             error: self.error,

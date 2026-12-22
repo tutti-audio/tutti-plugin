@@ -1,4 +1,4 @@
-//! What the end of a plugin answers.
+//! What the end of an activation answers. What the end of a plugin answers is [`Closed`](tutti_plugin_types::Closed).
 
 use tutti_plugin_types::{Error, Notice, ParamId};
 use tutti_units::Normalized;
@@ -22,34 +22,4 @@ pub struct Deactivated {
     /// returns it. A tail change is not among them: the next activation reads the tail. The value of an edit is in
     /// [`pending`](Self::pending) too when the plugin's processor had not been given it.
     pub notices: Vec<Notice>,
-}
-
-/// What [`Controller::close`](crate::Controller::close) and [`Plugin::close`] give back.
-#[derive(Debug)]
-pub struct Closed {
-    pub(crate) refused: Option<Error>,
-    #[cfg(feature = "clap")]
-    pub(crate) plugin_logs: Vec<tutti_clap::PluginLog>,
-    #[cfg(feature = "clap")]
-    pub(crate) plugin_logs_lost: tutti_units::Losses,
-}
-
-impl Closed {
-    /// A plugin that ended with `refused`, and with an empty log in a build that keeps one.
-    pub(crate) fn new(refused: Option<Error>) -> Closed {
-        Closed {
-            refused,
-            #[cfg(feature = "clap")]
-            plugin_logs: Vec::new(),
-            #[cfg(feature = "clap")]
-            plugin_logs_lost: tutti_units::Losses::ZERO,
-        }
-    }
-
-    /// The plugin's refusal of `setActive(false)` (VST 3), when it was still active and refused. It is closed all the
-    /// same.
-    #[must_use]
-    pub fn refused(&self) -> Option<&Error> {
-        self.refused.as_ref()
-    }
 }

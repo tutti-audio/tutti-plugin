@@ -3,10 +3,11 @@
 use tutti_clap::{EventBody, NoteAddress, OutEvents};
 use tutti_midi1::Message;
 use tutti_plugin_types::{NoteId, OutEvent, OutNoteId};
+use tutti_units::Losses;
 
 use crate::clap::param_io::ProcessorParams;
 use crate::note_table::NoteTable;
-use crate::process::Output;
+use tutti_plugin_types::Output;
 
 /// Gives `output` what the plugin wrote, records its edits, and takes the notes it ended out of `table`.
 pub(crate) fn take(
@@ -22,7 +23,7 @@ pub(crate) fn take(
         match timed.value.body {
             EventBody::NoteOn(on) => {
                 let Ok(port) = u16::try_from(on.address.port_index.get()) else {
-                    output.lose();
+                    output.add_lost(Losses::lost(1));
                     continue;
                 };
                 let event = OutEvent::NoteOn {
@@ -36,7 +37,7 @@ pub(crate) fn take(
             }
             EventBody::NoteOff(off) => match note_off(off.address, off.velocity) {
                 Some(event) => output.push_event(timed.offset, event),
-                None => output.lose(),
+                None => output.add_lost(Losses::lost(1)),
             },
             EventBody::Midi(midi) => match (midi.message(), u16::try_from(midi.port_index.get())) {
                 (Some(Message::ChannelVoice(channel, message)), Ok(port)) => {
@@ -47,7 +48,7 @@ pub(crate) fn take(
                     };
                     output.push_event(timed.offset, event);
                 }
-                _ => output.lose(),
+                _ => output.add_lost(Losses::lost(1)),
             },
             // The layer's own, not the app's: the note is gone.
             EventBody::NoteEnd(address) => table.end(
@@ -60,9 +61,9 @@ pub(crate) fn take(
             ),
             EventBody::ParamValue(value) => match params.change(&value) {
                 Some(change) => output.push_param(timed.offset, change),
-                None => output.lose(),
+                None => output.add_lost(Losses::lost(1)),
             },
-            _ => output.lose(),
+            _ => output.add_lost(Losses::lost(1)),
         }
     }
 }
@@ -104,7 +105,7 @@ fn edit(body: EventBody<'_>, params: &mut ProcessorParams, output: &mut Output) 
         }
     });
     if !recorded {
-        output.lose();
+        output.add_lost(Losses::lost(1));
     }
     true
 }

@@ -5,13 +5,14 @@ use tutti_clap::{Inactive, Plugin as Binding};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{Error, InstanceId, Layout, ParamInfo, Ports, Setup, State};
 
+use crate::Plugin;
 use crate::activate::Activated;
 use crate::clap::notices::take_levels;
 use crate::clap::{activate, error_map, layout, params, ports, state};
 use crate::edits::Edits;
 use crate::format::FormatPlugin;
 use crate::notices::Levels;
-use crate::{Closed, Failed, Plugin};
+use tutti_plugin_types::{Closed, Failed};
 
 impl FormatPlugin for Binding<Inactive> {
     fn format(&self) -> Format {
@@ -61,13 +62,15 @@ impl FormatPlugin for Binding<Inactive> {
     }
 
     fn close(self) -> Result<Closed, Failed<Plugin>> {
-        Binding::close(self).map(Closed::clap).map_err(|failed| {
-            let (plugin, error) = failed.into_parts();
-            Failed::new(
-                Plugin::Clap(plugin),
-                error_map::clap("close: the plugin was not closed", error),
-            )
-        })
+        Binding::close(self)
+            .map(crate::clap::closed_answer)
+            .map_err(|failed| {
+                let (plugin, error) = failed.into_parts();
+                Failed::new(
+                    Plugin::Clap(plugin),
+                    error_map::clap("close: the plugin was not closed", error),
+                )
+            })
     }
 
     fn activate<F: Float>(

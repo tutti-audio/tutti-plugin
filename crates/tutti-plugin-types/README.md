@@ -10,7 +10,12 @@ process, no thread, no unsafe code. `serde` behind a feature.
 - `Setup`, `Capacity`, `ProcessMode`, `Activation`: what a plugin is activated with and what it reports.
 - `Event`, `Expression`, `NoteId`, `ParamChange`, `ParamModulation`, `OutEvent`: what a plugin is given and writes in a block,
   timed by `tutti_events::Timed`.
+- `Process` and `Output`: the block a processor is handed, and where what the plugin writes goes. An `Output` has a
+  fixed capacity, allocates nothing after `new`, and counts what does not fit.
 - `Transport`: where the app's timeline is at a block.
+- `Closed`, `PluginLog`, `LogSeverity`: what closing a plugin answers.
+- `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
+- `ProcessorCounts`, `ControllerCounts`: what a host counted on each side.
 - `Notice`, `RestartReasons`: what a plugin tells its host.
 - `State`: a plugin's saved state.
 

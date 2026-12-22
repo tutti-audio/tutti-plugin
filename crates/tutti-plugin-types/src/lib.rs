@@ -2,7 +2,8 @@
 //!
 //! The crate holds values only: no format binding, no file system, no process, no thread and no `unsafe`. Every
 //! value is `Send + Sync`, and with the `serde` feature it is `Serialize` and `Deserialize`; the app picks the
-//! format. The layer assumes no graph, session or executor.
+//! format. The two exceptions are a block's buffers: [`Process`] borrows the app's audio, and [`Output`] is a list of
+//! fixed room, whose contents are values. The layer assumes no graph, session or executor.
 //!
 //! An event's place in a block is a `tutti_events::Timed` around it, so a list of them is read as
 //! `tutti_events::Events`.
@@ -17,18 +18,26 @@
 //! - [`ParamChange`]: one step of a parameter's value.
 //! - [`ParamModulation`]: an offset a plugin adds to a parameter's value.
 //! - [`OutEvent`] and [`OutNoteId`]: what a plugin writes in a block.
+//! - [`Process`] and [`Output`]: the block a processor is handed, and where what the plugin writes goes.
 //! - [`Transport`]: where the app's timeline is at a block.
 //! - [`Notice`], [`EditKind`] and [`RestartReasons`]: what a plugin tells its host.
 //! - [`State`]: a plugin's saved state.
+//! - [`Closed`], with [`PluginLog`] and [`LogSeverity`]: what closing a plugin answers.
+//! - [`Failed`]: a call that consumed a value and did not happen: the value, and why.
+//! - [`ProcessorCounts`] and [`ControllerCounts`]: what a host counted on each side.
 //! - [`EditorSize`]: the size of a plugin's window, in [`dpi`]'s types.
 
 #![forbid(unsafe_code)]
 
 mod activation;
+mod block;
+mod closed;
+mod counts;
 mod editor;
 mod error;
 mod event;
 mod expression;
+mod failed;
 mod flags;
 mod instance;
 mod note;
@@ -40,11 +49,15 @@ mod state;
 mod transport;
 
 pub use activation::Activation;
+pub use block::{Output, Process};
+pub use closed::{Closed, LogSeverity, PluginLog};
+pub use counts::{ControllerCounts, ProcessorCounts};
 pub use dpi;
 pub use editor::EditorSize;
 pub use error::{Error, ErrorKind};
 pub use event::{Event, OutEvent, ParamChange, ParamModulation};
 pub use expression::Expression;
+pub use failed::Failed;
 pub use flags::ParamFlags;
 pub use instance::InstanceId;
 pub use note::{NoteId, OutNoteId};

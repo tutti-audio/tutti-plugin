@@ -170,7 +170,7 @@ fn end<F: Float>(controller: Controller, processor: Processor<F>) {
     let closed = controller
         .close(processor)
         .unwrap_or_else(|e| panic!("the test plugin does not close: {e:?}"));
-    assert!(closed.refused().is_none(), "{:?}", closed.refused());
+    assert!(closed.refused.is_none(), "{:?}", closed.refused);
 }
 
 /// The plugin an activation that did not happen gave back, with the error.
@@ -574,7 +574,7 @@ fn a_refused_deactivation_is_reported_by_close(ctx: &Ctx<'_>) {
     let closed = controller
         .close(processor)
         .unwrap_or_else(|e| panic!("close: {e:?}"));
-    assert_refused_deactivation(closed.refused());
+    assert_refused_deactivation(closed.refused.as_ref());
 }
 
 fn assert_refused_deactivation(refused: Option<&tutti_plugin_types::Error>) {
@@ -585,15 +585,15 @@ fn assert_refused_deactivation(refused: Option<&tutti_plugin_types::Error>) {
 
 /// What a CLAP plugin logs while it is destroyed is in what closing it answers, whether it was active or not.
 fn close_answers_what_the_plugin_logged_as_it_ended(ctx: &Ctx<'_>) {
-    use tutti_plugin_host::tutti_clap::LogSeverity;
+    use tutti_plugin_host::LogSeverity;
     let assert_logged = |closed: tutti_plugin_host::Closed| {
         let logged: Vec<(LogSeverity, &str)> = closed
-            .plugin_logs()
+            .plugin_logs
             .iter()
             .map(|log| (log.severity, log.text.as_str()))
             .collect();
         assert_eq!(logged, [(LogSeverity::Warning, spec::LAST_MESSAGE)]);
-        assert_eq!(closed.plugin_logs_lost(), tutti_units::Losses::ZERO);
+        assert_eq!(closed.plugin_logs_lost, tutti_units::Losses::ZERO);
     };
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::LOG_AT_DESTROY);

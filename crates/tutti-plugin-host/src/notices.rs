@@ -3,8 +3,8 @@
 //! A format answers a take as [`Levels`], the same flags for both; the layer merges takes and turns them into
 //! [`Notice`]s. The layer keeps nothing but the levels an activation took and could not satisfy.
 
-use tutti_plugin_types::{EditorSize, Notice, RestartReasons};
-use tutti_units::{Losses, Tail};
+use tutti_plugin_types::{ControllerCounts, EditorSize, Notice, RestartReasons};
+use tutti_units::Tail;
 
 use crate::format::{FormatPlugin, each_format};
 use crate::{Controller, Plugin};
@@ -101,27 +101,6 @@ impl Levels {
         .flatten()
         .collect()
     }
-}
-
-/// The counts of a [`Controller`], from [`Controller::counts`]: what happened on the main side, cumulative and never
-/// reset on read. The audio side's are [`ProcessorCounts`](crate::ProcessorCounts); nothing is counted in both.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ControllerCounts {
-    /// Host callbacks refused for the thread the plugin made them on, since it was loaded. The plugin has a bug, and
-    /// what it asked did not happen.
-    pub wrong_thread_calls: u64,
-    /// Panics caught on the main side and stopped, since the plugin was loaded: of the host's wake, say.
-    pub panics: u64,
-    /// Host callbacks refused because they were re-entrant or what they needed was in use, since the plugin was
-    /// loaded. The plugin got a refusal it may not handle.
-    pub busy_calls: u64,
-    /// Commands the plugin made that the binding's queue did not take, since it was loaded: the app does not read
-    /// them often enough, or the plugin floods it.
-    pub notices_lost: Losses,
-    /// Values the plugin reported outside a parameter's range and that were brought into it, over this activation.
-    /// The plugin has a bug, and [`Controller::value`] is not what it said.
-    pub values_clamped: u64,
 }
 
 impl Plugin {
@@ -296,9 +275,8 @@ impl Controller {
     /// The counts of the plugin's main side.
     #[must_use]
     pub fn counts(&self) -> ControllerCounts {
-        ControllerCounts {
-            values_clamped: self.inner.values_clamped,
-            ..self.binding.counts()
-        }
+        let mut counts = self.binding.counts();
+        counts.values_clamped = self.inner.values_clamped;
+        counts
     }
 }

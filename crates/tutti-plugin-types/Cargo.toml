@@ -27,6 +27,7 @@ serde = [
     "tutti-buffers/serde",
     "tutti-midi1/serde",
     "tutti-music/serde",
+    "tutti-events/serde",
     "bitflags/serde",
     "dpi/serde",
 ]
@@ -40,10 +41,10 @@ tutti-units.workspace = true
 tutti-buffers.workspace = true
 tutti-midi1.workspace = true
 tutti-music.workspace = true
+tutti-events.workspace = true
 serde_bytes = { workspace = true, optional = true, features = ["alloc"] }
 
 [dev-dependencies]
-tutti-events = { workspace = true, features = ["serde"] }
 tutti-test-support.workspace = true
 serde_json.workspace = true
 postcard.workspace = true

@@ -142,7 +142,6 @@ mod convert;
 mod editor;
 mod edits;
 mod error_map;
-mod failed;
 mod format;
 mod host;
 mod input;
@@ -159,16 +158,14 @@ mod state;
 #[cfg(feature = "vst3")]
 mod vst3;
 
-pub use closed::{Closed, Deactivated};
+pub use closed::Deactivated;
 pub use controller::Controller;
 pub use editor::Editor;
-pub use failed::Failed;
 pub use host::Host;
 pub use input::{PushError, PushErrorKind};
-pub use notices::ControllerCounts;
 pub use plugin::{Load, Plugin};
-pub use process::{Output, Process, ProcessError};
-pub use processor::{Processor, ProcessorCounts};
+pub use process::ProcessError;
+pub use processor::Processor;
 pub use raw_window_handle;
 #[cfg(unix)]
 pub use run_loop::FdEvents;
@@ -186,7 +183,10 @@ pub use tutti_music;
 pub use tutti_param;
 pub use tutti_plugin_db;
 pub use tutti_plugin_types;
-pub use tutti_plugin_types::{EditorSize, Error, ErrorKind, InstanceId, State};
+pub use tutti_plugin_types::{
+    Closed, ControllerCounts, EditorSize, Error, ErrorKind, Failed, InstanceId, LogSeverity,
+    Output, PluginLog, Process, ProcessorCounts, State,
+};
 pub use tutti_rt_main_thread::MainThreadMarker;
 pub use tutti_units;
 #[cfg(feature = "vst3")]

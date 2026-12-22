@@ -2,7 +2,10 @@ use std::any::Any;
 use std::fmt;
 
 use tutti_buffers::Float;
-use tutti_plugin_types::{Activation, Error, ErrorKind, InstanceId, Notice, ParamInfo, State};
+use tutti_plugin_types::{
+    Activation, Closed, ControllerCounts, Error, ErrorKind, Failed, InstanceId, Notice, ParamInfo,
+    State,
+};
 use tutti_units::{Normalized, Tail};
 
 use crate::editor::EditorBinding;
@@ -10,7 +13,7 @@ use crate::edits::Edits;
 use crate::notices::Levels;
 use crate::param_sender::{Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
-use crate::{Closed, ControllerCounts, Deactivated, Failed, Processor};
+use crate::{Deactivated, Processor};
 
 /// What the plugin answered for a parameter's value.
 pub(crate) struct Reading {

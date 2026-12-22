@@ -1,14 +1,14 @@
 //! What the end of a VST 3 plugin answers: its refusal to be deactivated.
 
-use crate::Closed;
+use tutti_plugin_types::Closed;
+
 use crate::vst3::error_map;
 
-impl Closed {
-    pub(crate) fn vst3(closed: tutti_vst3::Closed) -> Closed {
-        Closed::new(
-            closed
-                .refused
-                .map(|e| error_map::vst3("close: the plugin refused setActive(false)", e)),
-        )
-    }
+/// The binding's answer as the layer's.
+pub(crate) fn closed_answer(closed: tutti_vst3::Closed) -> Closed {
+    let mut answer = Closed::default();
+    answer.refused = closed
+        .refused
+        .map(|e| error_map::vst3("close: the plugin refused setActive(false)", e));
+    answer
 }

@@ -5,7 +5,7 @@ use std::mem;
 
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
-use tutti_plugin_types::{ErrorKind, ParamId, Setup};
+use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, Setup};
 use tutti_units::Losses;
 use tutti_vst3::tutti_events::{Events, Timed};
 use tutti_vst3::{
@@ -14,7 +14,7 @@ use tutti_vst3::{
 };
 
 use crate::input::{BlockInput, emptied};
-use crate::process::{Cause, MAX_AUDIO_PORTS, Output, Process, ProcessError};
+use crate::process::{Cause, MAX_AUDIO_PORTS, ProcessError};
 use crate::processor::ProcessorBinding;
 use crate::vst3::activate::output_capacity;
 use crate::vst3::events_in;

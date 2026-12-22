@@ -4,6 +4,7 @@ use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamId, ParamInfo};
 use tutti_units::Normalized;
 
 use crate::Controller;
+use crate::param_sender::Param;
 
 impl Controller {
     /// The parameters the plugin declares now, as [`Plugin::params`](crate::Plugin::params) lists them.
@@ -39,13 +40,7 @@ impl Controller {
     /// activation; [`ErrorKind::Refused`] for a read-only parameter (in VST 3 a hidden one is); [`ErrorKind::Malformed`] for a CLAP parameter whose
     /// declared range is none; for VST 3, the controller's refusal. The reason says `set: ` and the id.
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
-        let (slot, param) = self.inner.sender.find("set", id)?;
-        if param.flags.contains(ParamFlags::READ_ONLY) {
-            return Err(Error::new(
-                ErrorKind::Refused,
-                format!("set: parameter {} is read-only", id.get()),
-            ));
-        }
+        let (slot, param) = self.writable("set", id)?;
         // An edit the user made before this call is stored before this value, which is the newer.
         if self.binding.carries_edits() {
             self.collect_edits();
@@ -53,6 +48,18 @@ impl Controller {
         self.binding.send(slot, param, value)?;
         self.inner.sender.store(slot, value);
         Ok(())
+    }
+
+    /// The slot of the parameter `id`, which takes a value.
+    fn writable(&self, call: &str, id: ParamId) -> Result<(usize, Param), Error> {
+        let (slot, param) = self.inner.sender.find(call, id)?;
+        if param.flags.contains(ParamFlags::READ_ONLY) {
+            return Err(Error::new(
+                ErrorKind::Refused,
+                format!("{call}: parameter {} is read-only", id.get()),
+            ));
+        }
+        Ok((slot, param))
     }
 
     /// The parameter's value: the one [`set`](Self::set) wants while the plugin has not taken it, else the one the

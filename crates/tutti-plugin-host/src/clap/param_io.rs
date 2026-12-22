@@ -12,6 +12,7 @@ use tutti_plugin_types::{
 };
 use tutti_units::{Bipolar, Normalized, Samples, Tail};
 
+use crate::Deactivated;
 use crate::clap::edits::{self, Recorder, Taker};
 use crate::clap::error_map;
 use crate::clap::events_in;
@@ -26,7 +27,7 @@ use crate::notices::Levels;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
-use crate::{Closed, ControllerCounts, Deactivated, Failed};
+use tutti_plugin_types::{Closed, ControllerCounts, Failed};
 
 /// Longer than any text a parameter value has.
 const TEXT_BYTES: usize = 256;
@@ -307,7 +308,7 @@ impl ControllerBinding for Main {
             edits,
         } = *self;
         match plugin.close() {
-            Ok(closed) => Ok(Closed::clap(closed)),
+            Ok(closed) => Ok(crate::clap::closed_answer(closed)),
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(
@@ -365,13 +366,12 @@ impl ControllerBinding for Main {
 
     fn counts(&self) -> ControllerCounts {
         let counts = self.plugin.counts();
-        ControllerCounts {
-            wrong_thread_calls: counts.wrong_thread_calls,
-            panics: counts.panics,
-            busy_calls: counts.busy_calls,
-            notices_lost: counts.host_events_lost,
-            ..ControllerCounts::default()
-        }
+        let mut answer = ControllerCounts::default();
+        answer.wrong_thread_calls = counts.wrong_thread_calls;
+        answer.panics = counts.panics;
+        answer.busy_calls = counts.busy_calls;
+        answer.notices_lost = counts.host_events_lost;
+        answer
     }
 
     fn params(&mut self) -> Vec<Result<ParamInfo, Error>> {

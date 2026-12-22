@@ -8,10 +8,11 @@ use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{EditorSize, Error, InstanceId, ParamInfo, Ports};
 use tutti_rt_main_thread::MainThreadMarker;
 
+use crate::Host;
 use crate::editor::Resize;
 use crate::error_map;
 use crate::format::{FormatPlugin, each_format};
-use crate::{Closed, Failed, Host};
+use tutti_plugin_types::{Closed, Failed};
 
 /// A plugin load that has not run: the path of the plugin's file, the id of the plugin in it and the host to load it
 /// for.
