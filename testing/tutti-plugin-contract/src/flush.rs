@@ -1,0 +1,499 @@
+//! The cases of `Processor::flush`: the values set while no block runs, and what the plugin writes back. Every flush
+//! runs inside `assert_no_alloc`, on a thread that is not the plugin's.
+//!
+//! What the witness records of a flush is the format's: CLAP's `params.flush` is one `Flush` record, and VST 3's is a
+//! `Block` of no frames, with `setProcessing` around it when it was not processing.
+
+use assert_no_alloc::assert_no_alloc;
+use tutti_plugin_host::{Controller, Output, ProcessError, Processor};
+use tutti_plugin_types::{Capacity, ErrorKind, ParamId};
+use tutti_shared_plugin::transcript::{Kind, Record};
+use tutti_units::Losses;
+
+use crate::Format;
+use crate::cases::{Case, Ctx, chain, controller_transcripts, cue_controller, load};
+use crate::events::{count, n, notes, on, points, push, push_value, reset, start, start_with};
+use crate::process::{Audio, block, end, layout, main_signal, on_audio_thread, setup};
+use crate::spec::{cue, id, script, sent};
+
+const FRAMES: usize = 64;
+
+/// The cases of a flush.
+pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
+    let mut list: Vec<(&'static str, Case)> = vec![
+        (
+            "a_value_set_while_no_block_runs_reaches_the_plugin",
+            reaches_the_plugin,
+        ),
+        ("a_flush_after_a_block_leaves_processing_on", after_a_block),
+        ("a_flush_leaves_what_was_pushed", leaves_what_was_pushed),
+        (
+            "a_flush_with_nothing_waiting_calls_the_plugin",
+            nothing_waiting,
+        ),
+        (
+            "what_the_plugin_writes_in_a_flush_arrives",
+            what_the_plugin_writes,
+        ),
+        ("a_flush_after_a_reset_owes_the_note_offs", after_a_reset),
+        (
+            "a_flush_after_a_restore_gives_nothing_set_before_it",
+            after_a_restore,
+        ),
+        ("a_flush_without_a_controller_is_gone", gone),
+        ("a_flush_on_the_plugins_main_thread_is_refused", main_thread),
+        ("values_past_the_room_go_in_later_flushes", past_the_room),
+        ("a_block_of_no_frames_is_refused", no_frames),
+        ("a_flush_serves_an_f64_activation", in_f64),
+    ];
+    list.extend(format_cases(format));
+    list
+}
+
+fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![
+            ("a_gesture_spans_two_flushes", a_gesture),
+            ("a_request_for_a_flush_is_told_once", requested),
+            (
+                "a_flush_of_a_plugin_without_parameters_calls_nothing",
+                no_parameters,
+            ),
+        ],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![
+            ("a_refused_flush_keeps_its_values", a_refused_flush),
+            ("a_refused_stop_after_a_flush_loses_nothing", a_refused_stop),
+        ],
+    }
+}
+
+/// One flush on an audio thread, inside `assert_no_alloc`.
+fn flush_into(processor: &mut Processor<f32>, out: &mut Output) -> Result<(), ProcessError> {
+    on_audio_thread(|| assert_no_alloc(|| processor.flush(out)))
+}
+
+fn flush(processor: &mut Processor<f32>) -> Output {
+    let mut out = Output::new(&Capacity::default());
+    flush_into(processor, &mut out).unwrap_or_else(|e| panic!("a flush: {}", chain(&e)));
+    out
+}
+
+fn run(processor: &mut Processor<f32>) {
+    let mut outputs = [Audio::unwritten(2, FRAMES)];
+    block(
+        processor,
+        FRAMES,
+        None,
+        &[main_signal(2, FRAMES)],
+        &mut outputs,
+    )
+    .expect("a block");
+}
+
+fn set(controller: &mut Controller, param: u32, value: f64) {
+    controller
+        .set(ParamId::new(param), n(value))
+        .expect("a value");
+}
+
+fn unapplied(controller: &Controller) -> Vec<(u32, f64)> {
+    controller
+        .unapplied()
+        .map(|(param, value)| (param.get(), value.get()))
+        .collect()
+}
+
+fn written(out: &Output) -> Vec<(u32, f64, usize)> {
+    out.params()
+        .iter()
+        .map(|p| (p.value.id.get(), p.value.value.get(), p.offset.get()))
+        .collect()
+}
+
+/// The witness's records so far, of its component.
+fn records(controller: &mut Controller) -> Vec<Record> {
+    controller_transcripts(controller).swap_remove(0).records
+}
+
+/// The calls among the records from `before` on: processing's starts and stops, blocks and flushes.
+fn calls(controller: &mut Controller, before: usize) -> Vec<Kind> {
+    records(controller)[before..]
+        .iter()
+        .map(|r| r.kind)
+        .filter(|kind| {
+            matches!(
+                kind,
+                Kind::StartProcessing | Kind::StopProcessing | Kind::Block | Kind::Flush
+            )
+        })
+        .collect()
+}
+
+fn of(records: &[Record], kind: Kind) -> Vec<(u32, f64)> {
+    records
+        .iter()
+        .filter(|r| r.kind == kind)
+        .map(|r| (r.id, r.value))
+        .collect()
+}
+
+/// What a flush of a plugin that is not processing is made of.
+fn first_flush_calls(format: Format) -> Vec<Kind> {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![Kind::Flush],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![Kind::StartProcessing, Kind::Block, Kind::StopProcessing],
+    }
+}
+
+/// What a flush of a processing plugin is made of.
+fn flush_call(format: Format) -> Vec<Kind> {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![Kind::Flush],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![Kind::Block],
+    }
+}
+
+/// The value arrives once, at offset 0: in the flush, and not again with the next block. VST 3 is given no samples and
+/// no channels.
+fn reaches_the_plugin(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    set(&mut controller, id::GAIN, 0.25);
+    let before = records(&mut controller).len();
+    let out = flush(&mut processor);
+    assert_eq!(written(&out), []);
+    assert_eq!(unapplied(&controller), []);
+    let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.25), 0);
+    assert_eq!(points(&mut controller), [gain]);
+    assert_eq!(
+        calls(&mut controller, before),
+        first_flush_calls(ctx.format)
+    );
+    let flushed = records(&mut controller).split_off(before);
+    match ctx.format {
+        #[cfg(feature = "clap")]
+        Format::Clap => assert_eq!(of(&flushed, Kind::Flush), [(1, 1.0)]),
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => {
+            assert_eq!(of(&flushed, Kind::Block), [(0, -1.0)]);
+            // The main and aux inputs and the output.
+            assert_eq!(
+                of(&flushed, Kind::BusChannels),
+                [(0, 0.0), (1, 0.0), (1 << 16, 0.0)]
+            );
+        }
+    }
+    assert_eq!(processor.counts().blocks_lost, Losses::ZERO);
+    run(&mut processor);
+    assert_eq!(points(&mut controller), [gain]);
+    end(controller, processor);
+}
+
+fn after_a_block(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    run(&mut processor);
+    set(&mut controller, id::GAIN, 0.25);
+    let before = records(&mut controller).len();
+    flush(&mut processor);
+    assert_eq!(unapplied(&controller), []);
+    assert_eq!(calls(&mut controller, before), flush_call(ctx.format));
+    run(&mut processor);
+    let mut expected = flush_call(ctx.format);
+    expected.push(Kind::Block);
+    assert_eq!(calls(&mut controller, before), expected);
+    end(controller, processor);
+}
+
+/// A pushed change and note wait for the next block and arrive at their offsets; neither is counted as dropped.
+fn leaves_what_was_pushed(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    push_value(&mut processor, 10, id::GAIN, 0.75);
+    push(&mut processor, 5, on(60, None));
+    set(&mut controller, id::MODE, 1.0);
+    flush(&mut processor);
+    let mode = (id::MODE, sent(ctx.format, id::MODE, 1.0), 0);
+    assert_eq!(points(&mut controller), [mode]);
+    assert_eq!(notes(&mut controller), []);
+    run(&mut processor);
+    let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.75), 10);
+    let given = points(&mut controller);
+    assert_eq!(given.last(), Some(&gain), "{given:?}");
+    assert_eq!(
+        given.iter().filter(|p| p.0 == id::MODE).count(),
+        1,
+        "{given:?}"
+    );
+    let notes = notes(&mut controller);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!((notes[0].0, notes[0].3), (true, 5));
+    let counts = processor.counts();
+    assert_eq!(counts.events_dropped, Losses::ZERO);
+    assert_eq!(counts.params_dropped, Losses::ZERO);
+    end(controller, processor);
+}
+
+fn nothing_waiting(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    let before = records(&mut controller).len();
+    flush(&mut processor);
+    assert_eq!(
+        calls(&mut controller, before),
+        first_flush_calls(ctx.format)
+    );
+    assert_eq!(points(&mut controller), []);
+    end(controller, processor);
+}
+
+/// CLAP: the value of the script the flush delivers makes the witness write `Gain` with no gesture. VST 3: the witness
+/// writes in any call six events, `Gain` at offsets 0 and 1, `Tone` at 0 and a parameter it did not declare at 3; a
+/// flush takes the two points at offset 0.
+fn what_the_plugin_writes(ctx: &Ctx<'_>) {
+    match ctx.format {
+        #[cfg(feature = "clap")]
+        Format::Clap => {
+            let (mut controller, mut processor) = start(ctx, 0);
+            set(
+                &mut controller,
+                id::SCRIPT,
+                f64::from(cue::EDIT_LONE) / 255.0,
+            );
+            let out = flush(&mut processor);
+            assert_eq!(written(&out), [(id::GAIN, 0.125, 0)]);
+            assert_eq!(out.lost(), Losses::ZERO);
+            assert_eq!(controller.take_notices(), []);
+            end(controller, processor);
+        }
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => {
+            let (mut controller, mut processor) = start(ctx, script::EMIT);
+            let mut out = flush(&mut processor);
+            let expected = [(id::GAIN, 0.25, 0), (id::TONE, 0.5, 0)];
+            assert_eq!(written(&out), expected);
+            let refused = processor.counts().events_lost;
+            // Its six events, which a flush has no list for, and the two points at other offsets.
+            assert_eq!(refused, Losses::refused(8));
+            assert_eq!(controller.take_notices(), []);
+            for (param, value, _) in expected {
+                let found = controller.value(ParamId::new(param)).expect("a value");
+                assert_eq!(found.get(), value, "parameter {param}");
+            }
+            // The next flush replaces the list.
+            flush_into(&mut processor, &mut out).expect("a flush");
+            assert_eq!(written(&out), expected);
+            end(controller, processor);
+        }
+    }
+}
+
+fn after_a_reset(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, script::NOTES);
+    push(&mut processor, 3, on(60, None));
+    run(&mut processor);
+    reset(&mut processor);
+    flush(&mut processor);
+    let sounded = notes(&mut controller).len();
+    assert_eq!(sounded, 1, "the note-on alone");
+    run(&mut processor);
+    let notes = notes(&mut controller);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert_eq!((notes[1].0, notes[1].3), (false, 0));
+    end(controller, processor);
+}
+
+fn after_a_restore(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    let state = controller.save().expect("a save");
+    set(&mut controller, id::GAIN, 0.25);
+    controller.restore(&state).expect("a restore");
+    let before = records(&mut controller).len();
+    flush(&mut processor);
+    let flushed = records(&mut controller).split_off(before);
+    assert_eq!(of(&flushed, Kind::ParamIn), []);
+    end(controller, processor);
+}
+
+fn gone(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    set(&mut controller, id::GAIN, 0.25);
+    drop(controller);
+    let mut out = Output::new(&Capacity::default());
+    let error = flush_into(&mut processor, &mut out).expect_err("the activation ended");
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    assert!(error.reason().starts_with("flush: "), "{error}");
+    assert_eq!(processor.counts().blocks_lost, Losses::ZERO);
+}
+
+fn main_thread(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    set(&mut controller, id::GAIN, 0.25);
+    let before = records(&mut controller).len();
+    let mut out = Output::new(&Capacity::default());
+    let error = assert_no_alloc(|| processor.flush(&mut out)).expect_err("not the audio thread");
+    assert_eq!(error.kind(), ErrorKind::MainThread, "{error}");
+    assert_eq!(calls(&mut controller, before), []);
+    assert_eq!(unapplied(&controller), [(id::GAIN, 0.25)]);
+    end(controller, processor);
+}
+
+/// With room for two values a call, three go in two flushes, each once, and all are unapplied until the last has gone.
+fn past_the_room(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
+        setup.capacity.points = count(2);
+    });
+    let set_values = [(id::GAIN, 0.25), (id::MODE, 1.0), (id::TONE, 0.5)];
+    for (param, value) in set_values {
+        set(&mut controller, param, value);
+    }
+    flush(&mut processor);
+    assert_eq!(points(&mut controller).len(), 2);
+    assert_eq!(unapplied(&controller).len(), 3);
+    flush(&mut processor);
+    assert_eq!(unapplied(&controller), []);
+    let given: Vec<u32> = points(&mut controller).iter().map(|p| p.0).collect();
+    assert_eq!(given, [id::GAIN, id::MODE, id::TONE]);
+    end(controller, processor);
+}
+
+/// A block of no frames is refused and counted, the plugin is not called and the value waits.
+fn no_frames(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    set(&mut controller, id::GAIN, 0.25);
+    let before = records(&mut controller).len();
+    let mut outputs = [Audio::unwritten(2, 0)];
+    let error =
+        block(&mut processor, 0, None, &[main_signal(2, 0)], &mut outputs).expect_err("no frames");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert!(error.reason().contains("`flush`"), "{error}");
+    assert_eq!(processor.counts().blocks_lost, Losses::refused(1));
+    assert_eq!(calls(&mut controller, before), []);
+    assert_eq!(unapplied(&controller), [(id::GAIN, 0.25)]);
+    end(controller, processor);
+}
+
+fn in_f64(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = load(ctx)
+        .activate::<f64>(setup(layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+    set(&mut controller, id::GAIN, 0.25);
+    let mut out = Output::new(&Capacity::default());
+    let flushed = on_audio_thread(|| assert_no_alloc(|| processor.flush(&mut out)));
+    if let Err(error) = flushed {
+        panic!("a flush: {}", chain(&error));
+    }
+    assert_eq!(unapplied(&controller), []);
+    let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.25), 0);
+    assert_eq!(points(&mut controller), [gain]);
+    end(controller, processor);
+}
+
+/// A CLAP gesture begun in one flush and ended in the next is told as edits and seen by `in_gesture`.
+#[cfg(feature = "clap")]
+fn a_gesture(ctx: &Ctx<'_>) {
+    use tutti_plugin_types::{EditKind, Notice};
+
+    let (mut controller, mut processor) = start(ctx, 0);
+    let gain = ParamId::new(id::GAIN);
+    let edit = |kind| Notice::Edit { id: gain, kind };
+    set(
+        &mut controller,
+        id::SCRIPT,
+        f64::from(cue::EDIT_OPEN) / 255.0,
+    );
+    let out = flush(&mut processor);
+    assert_eq!(written(&out), [], "a gestured value is an edit alone");
+    assert!(processor.in_gesture(gain));
+    assert_eq!(
+        controller.take_notices(),
+        [edit(EditKind::Begin), edit(EditKind::Value(n(0.75)))]
+    );
+    set(
+        &mut controller,
+        id::SCRIPT,
+        f64::from(cue::EDIT_END) / 255.0,
+    );
+    flush(&mut processor);
+    assert!(!processor.in_gesture(gain));
+    assert_eq!(controller.take_notices(), [edit(EditKind::End)]);
+    end(controller, processor);
+}
+
+#[cfg(feature = "clap")]
+fn requested(ctx: &Ctx<'_>) {
+    use tutti_plugin_types::Notice;
+
+    let (mut controller, mut processor) = start(ctx, 0);
+    assert_eq!(controller.take_notices(), []);
+    cue_controller(&mut controller, 0, cue::FLUSH, None);
+    assert_eq!(controller.take_notices(), [Notice::FlushRequested]);
+    assert_eq!(controller.take_notices(), []);
+    let before = records(&mut controller).len();
+    flush(&mut processor);
+    assert_eq!(calls(&mut controller, before), [Kind::Flush]);
+    assert_eq!(controller.take_notices(), []);
+    end(controller, processor);
+}
+
+#[cfg(feature = "clap")]
+fn no_parameters(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    crate::cases::cue_plugin(&mut plugin, 0, cue::NO_PARAMS_EXTENSION);
+    let (mut controller, mut processor) = plugin
+        .activate::<f32>(setup(layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+    let before = records(&mut controller).len();
+    let out = flush(&mut processor);
+    assert_eq!(written(&out), []);
+    assert_eq!(calls(&mut controller, before), []);
+    end(controller, processor);
+}
+
+/// A plugin that fails the call has its values again with the next block, and processing is stopped again.
+#[cfg(feature = "vst3")]
+fn a_refused_flush(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    cue_controller(&mut controller, 0, cue::REFUSE_FLUSH, None);
+    set(&mut controller, id::GAIN, 0.25);
+    let before = records(&mut controller).len();
+    let mut out = Output::new(&Capacity::default());
+    let error = flush_into(&mut processor, &mut out).expect_err("the plugin refuses");
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert_eq!(error.reason(), "flush: the parameters were not flushed");
+    assert!(std::error::Error::source(&error).is_some(), "{error:?}");
+    assert_eq!(processor.counts().blocks_lost, Losses::ZERO);
+    assert_eq!(unapplied(&controller), [(id::GAIN, 0.25)]);
+    assert_eq!(
+        calls(&mut controller, before),
+        first_flush_calls(ctx.format)
+    );
+    let before = records(&mut controller).len();
+    run(&mut processor);
+    let block = records(&mut controller).split_off(before);
+    assert_eq!(of(&block, Kind::ParamIn), [(id::GAIN, 0.25)]);
+    assert_eq!(unapplied(&controller), []);
+    end(controller, processor);
+}
+
+/// A plugin that took the values and will not stop has them, what it wrote is in the output, and it is left processing.
+#[cfg(feature = "vst3")]
+fn a_refused_stop(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, script::EMIT);
+    cue_controller(&mut controller, script::EMIT, cue::REFUSE_STOP, None);
+    set(&mut controller, id::MODE, 1.0);
+    let mut out = Output::new(&Capacity::default());
+    let error = flush_into(&mut processor, &mut out).expect_err("the plugin will not stop");
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert_eq!(error.reason(), "flush: processing did not stop");
+    assert_eq!(unapplied(&controller), []);
+    assert_eq!(points(&mut controller), [(id::MODE, 1.0, 0)]);
+    assert_eq!(written(&out), [(id::GAIN, 0.25, 0), (id::TONE, 0.5, 0)]);
+    let before = records(&mut controller).len();
+    flush(&mut processor);
+    assert_eq!(calls(&mut controller, before), [Kind::Block]);
+    cue_controller(&mut controller, 0, 0, None);
+    end(controller, processor);
+}

@@ -21,9 +21,12 @@
 //!   control change, channel pressure or pitch bend for a VST 3 plugin is a change of the parameter the plugin mapped it
 //!   to when it was activated.
 //! - [`Output`]: the events and parameter values the plugin wrote in the last block, in offset order.
+//! - [`Processor::flush`]: for an app that runs no blocks, the waiting parameter values to the plugin and what it
+//!   writes back.
 //! - [`Controller::set`] and [`Controller::value`]: a parameter value is wanted until the plugin has taken it, at the
-//!   start of a block ([`Controller::unapplied`]). [`Controller::to_plain`], [`Controller::to_normalized`],
-//!   [`Controller::value_to_text`] and [`Controller::text_to_value`] convert, and [`Controller::params`] lists.
+//!   start of a block or in a flush ([`Controller::unapplied`]). [`Controller::to_plain`],
+//!   [`Controller::to_normalized`], [`Controller::value_to_text`] and [`Controller::text_to_value`] convert, and
+//!   [`Controller::params`] lists.
 //! - [`Controller::take_notices`]: what the plugin told the host, as [`Notice`](tutti_plugin_types::Notice)s, such as a
 //!   restart, changed parameters, a changed state, and the edits its user makes in the plugin's own window.
 //!   [`Controller::counts`] counts what went wrong on the main side.

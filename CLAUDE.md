@@ -67,7 +67,7 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    `tutti-events` (an event's place in a block), `tutti-midi1` (the MIDI messages a push tells apart),
    `flush-denormals` and `arrayvec`, and on `tracing`
    (`vst3`) for diagnostics; never on scan or probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.
-   `Processor::{process, reset}` never allocate, free, lock, wait or log, and the contract runs them under
+   `Processor::{process, flush, reset}` never allocate, free, lock, wait or log, and the contract runs them under
    `assert_no_alloc`.
 
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's tests load: a CLAP and VST 3 library that

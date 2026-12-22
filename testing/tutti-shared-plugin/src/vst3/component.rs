@@ -299,7 +299,7 @@ impl IAudioProcessorTrait for Component {
         };
         self.core.note(kind, 0, 0.0);
         if state == 0 {
-            if self.core.script().refuse_process {
+            if self.core.script().refuse_process || self.core.cue() == cue::REFUSE_STOP {
                 return kResultFalse;
             }
             self.core.clear_audio();
@@ -338,7 +338,9 @@ impl IAudioProcessorTrait for Component {
             // SAFETY: the change list is the host's, valid for this call, or null.
             unsafe { emit(data.outputParameterChanges) };
         }
-        if self.core.script().refuse_process {
+        if self.core.script().refuse_process
+            || (frames == 0 && self.core.cue() == cue::REFUSE_FLUSH)
+        {
             return kResultFalse;
         }
         // SAFETY: as above; each channel holds `numSamples` samples of the width the block names.

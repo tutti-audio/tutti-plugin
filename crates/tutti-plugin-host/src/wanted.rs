@@ -89,8 +89,8 @@ impl Wanted {
         self.set[slot] = Some((value, self.carrier.written()));
     }
 
-    /// Ends the epoch: nothing set or [known](Self::know) before reaches a block that starts after this, and no value
-    /// is waiting. Returns the values the plugin had not taken, as `(slot, value)`, for a caller that
+    /// Ends the epoch: nothing set or [known](Self::know) before reaches a block or flush that starts after this, and
+    /// no value is waiting. Returns the values the plugin had not taken, as `(slot, value)`, for a caller that
     /// [wants](Self::store) them again.
     pub(crate) fn new_epoch(&mut self) -> Vec<(usize, Normalized)> {
         let waiting = (0..self.params.len())

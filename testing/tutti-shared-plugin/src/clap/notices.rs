@@ -63,6 +63,13 @@ pub(super) unsafe fn tell(host: *const clap_host, told: u8) {
             cue::AUDIO_NAMES => audio_ports(host, CLAP_AUDIO_PORTS_RESCAN_NAMES),
             cue::NOTE_PORTS => note_ports(host, CLAP_NOTE_PORTS_RESCAN_ALL),
             cue::NOTE_NAMES => note_ports(host, CLAP_NOTE_PORTS_RESCAN_NAMES),
+            cue::FLUSH => {
+                if let Some(call) = extension::<clap_host_params>(host, CLAP_EXT_PARAMS)
+                    .and_then(|table| table.request_flush)
+                {
+                    call(host);
+                }
+            }
             cue::VALUES => rescan(host, CLAP_PARAM_RESCAN_VALUES),
             cue::TEXT => rescan(host, CLAP_PARAM_RESCAN_TEXT),
             cue::INFO => rescan(host, CLAP_PARAM_RESCAN_INFO),

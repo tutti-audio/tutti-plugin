@@ -10,8 +10,9 @@ use clap_sys::ext::params::{
 use clap_sys::plugin::clap_plugin;
 
 use super::fill;
-use super::plugin::{Instance, apply_events};
+use super::plugin::{Instance, apply_events, emit_edits};
 use crate::core::spec::{self, PARAMS};
+use crate::transcript::Kind;
 
 /// One byte per parameter, in the order the plugin lists them: a parameter's cookie is its byte's address.
 static COOKIES: [u8; spec::COUNT] = [0; spec::COUNT];
@@ -136,8 +137,24 @@ unsafe extern "C" fn text_to_value(
 unsafe extern "C" fn flush(
     plugin: *const clap_plugin,
     input: *const clap_input_events,
-    _out: *const clap_output_events,
+    out: *const clap_output_events,
 ) {
-    // SAFETY: the host calls with the pointer `create_plugin` returned and its own event lists.
-    unsafe { apply_events(&Instance::of(plugin).core, input) };
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let core = &unsafe { Instance::of(plugin) }.core;
+    // SAFETY: the input list is null or the host's, valid for this call.
+    let events = unsafe { input.as_ref() }
+        .and_then(|list| {
+            list.size.map(|size| {
+                // SAFETY: the list's own function with its own pointer.
+                unsafe { size(input) }
+            })
+        })
+        .unwrap_or(0);
+    core.note(Kind::Flush, events, f64::from(u8::from(!out.is_null())));
+    // SAFETY: as above.
+    unsafe { apply_events(core, input) };
+    if let Some(told) = core.arrived() {
+        // SAFETY: the output list is the host's, valid for this call.
+        unsafe { emit_edits(out, told) };
+    }
 }

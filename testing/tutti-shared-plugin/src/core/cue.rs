@@ -21,6 +21,7 @@
 //! | [`TAIL`] | `tail.changed` | (the tail is the script word's) |
 //! | [`DIRTY`] | `state.mark_dirty` | `setDirty(true)` |
 //! | [`PROCESS`] | `request_process` | |
+//! | [`FLUSH`] | `params.request_flush` | |
 //! | [`CALLBACK`] | `request_callback`; `on_main_thread` then calls `mark_dirty` | |
 //! | [`CALLBACK_AGAIN`] | `request_callback`, and again from each `on_main_thread` | |
 //! | [`EVERYTHING`] | all of the above but the callbacks and `ALL_PARAMS`, last first | likewise |
@@ -42,6 +43,9 @@
 //! | [`REFUSE_LOAD`] | `load` answers false | the component's `setState` answers `kResultFalse` |
 //! | [`REFUSE_CONTROLLER_LOAD`] | | the controller's `setState` answers `kResultFalse` |
 //! | [`NO_STATE_EXTENSION`] | the plugin has no `clap.state` | |
+//! | [`REFUSE_FLUSH`] | | a `process` of no frames answers `kResultFalse` |
+//! | [`REFUSE_STOP`] | | `setProcessing(false)` answers `kResultFalse` |
+//! | [`NO_PARAMS_EXTENSION`] | the plugin has no `clap.params` | |
 //!
 //! The rest are edits, as the plugin's own window would make them ([`edits`]): VST 3 from the main thread, through the
 //! component handler, the controller's value set first; CLAP as events in the output of the block that brought the cue
@@ -112,6 +116,10 @@ pub(crate) const REFUSE_CONTROLLER_SAVE: u8 = 42;
 pub(crate) const REFUSE_LOAD: u8 = 43;
 pub(crate) const REFUSE_CONTROLLER_LOAD: u8 = 44;
 pub(crate) const NO_STATE_EXTENSION: u8 = 45;
+pub(crate) const FLUSH: u8 = 46;
+pub(crate) const REFUSE_FLUSH: u8 = 47;
+pub(crate) const REFUSE_STOP: u8 = 48;
+pub(crate) const NO_PARAMS_EXTENSION: u8 = 49;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

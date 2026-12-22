@@ -70,7 +70,7 @@ pub(crate) trait ControllerBinding {
     fn on_main_thread(&mut self) {}
 
     /// Whether the plugin's own value of a parameter includes what [`send`](Self::send) told it, so that after a
-    /// values change it is newer than a value still waiting for a block.
+    /// values change it is newer than a value still waiting for the processor.
     #[cfg(feature = "vst3")]
     fn value_follows_set(&self) -> bool {
         false

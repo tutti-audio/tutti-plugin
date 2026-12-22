@@ -128,6 +128,9 @@ pub enum Kind {
     EventAt,
     /// CLAP `on_main_thread`.
     MainThread,
+    /// CLAP `clap_plugin_params::flush`: the `id` is how many events the input list holds, the `value` 1 when an output
+    /// list was given. What each event was follows, as in a block. A VST 3 flush is a [`Kind::Block`] of no frames.
+    Flush,
 }
 
 /// What a [`Kind::TransportValue`] is of. The host's system time is not recorded: it is a clock's.
@@ -173,7 +176,7 @@ pub fn note_address(port: u16, channel: u16, key: u16) -> u32 {
     u32::from(port) << 24 | u32::from(channel) << 8 | u32::from(key)
 }
 
-const KINDS: [Kind; 40] = [
+const KINDS: [Kind; 41] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -214,6 +217,7 @@ const KINDS: [Kind; 40] = [
     Kind::MainThread,
     Kind::Transport,
     Kind::TransportValue,
+    Kind::Flush,
 ];
 
 impl Kind {

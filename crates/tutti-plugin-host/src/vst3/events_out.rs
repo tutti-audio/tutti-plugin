@@ -22,6 +22,11 @@ pub(crate) fn take(
             None => output.lose(),
         }
     }
+    take_params(changes, params, output);
+}
+
+/// Gives `output` every point of the changes, in offset order: all a flush has, its points all at offset 0.
+pub(crate) fn take_params(changes: &OutChanges, params: &ParamIn, output: &mut Output) {
     for (id, points) in changes {
         let declared = params.declares(id);
         for point in points {

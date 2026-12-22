@@ -641,6 +641,11 @@ impl BlockInput {
         self.most_points - self.points.len()
     }
 
+    /// How many parameter values a call with none of the pushed changes has room for: a flush's.
+    pub(crate) fn most_values(&self) -> usize {
+        self.most_points
+    }
+
     /// Whether a pushed change is of the parameter in `slot`.
     #[cfg(feature = "vst3")]
     pub(crate) fn changes(&self, slot: usize) -> bool {

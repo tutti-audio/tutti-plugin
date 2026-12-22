@@ -81,8 +81,8 @@ impl Plugin {
 
 impl Controller {
     /// Saves the state of the active plugin, as [`Plugin::save`] does, while blocks may run. [`State::unapplied`] holds
-    /// the values [`unapplied`](Self::unapplied) listed before the plugin saved: one a block takes during the save may
-    /// be in both.
+    /// the values [`unapplied`](Self::unapplied) listed before the plugin saved: one a block or flush takes during the
+    /// save may be in both.
     ///
     /// # Errors
     ///
@@ -104,9 +104,10 @@ impl Controller {
     ///
     /// The state replaces what came before it:
     ///
-    /// - A value set, or edited by the plugin's user, before this call is no longer unapplied and no block that starts
-    ///   after the call began gives it to the plugin, one that was waiting for room included. A block already running
-    ///   may still give it. The edits' notices are still returned by the next [`take_notices`](Self::take_notices).
+    /// - A value set, or edited by the plugin's user, before this call is no longer unapplied and no block or flush
+    ///   that starts after the call began gives it to the plugin, one that was waiting for room included. One already
+    ///   running may still give it. The edits' notices are still returned by the next
+    ///   [`take_notices`](Self::take_notices).
     /// - [`value`](Self::value) answers the restored value at once.
     /// - VST 3: what earlier blocks gave the plugin or the plugin wrote is not told to the edit controller, and the
     ///   processor is told the controller's values, so that the point before the next change carries the restored one.

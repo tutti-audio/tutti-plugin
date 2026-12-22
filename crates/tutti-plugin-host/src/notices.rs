@@ -20,6 +20,8 @@ pub(crate) struct Levels {
     pub(crate) tail: bool,
     pub(crate) state_dirty: bool,
     pub(crate) process: bool,
+    /// CLAP `params.request_flush`.
+    pub(crate) flush: bool,
     pub(crate) editor: bool,
     /// CLAP `request_callback`: a main-thread call is owed. It is no notice.
     pub(crate) callback: bool,
@@ -35,6 +37,7 @@ impl Levels {
         self.tail |= other.tail;
         self.state_dirty |= other.state_dirty;
         self.process |= other.process;
+        self.flush |= other.flush;
         self.editor |= other.editor;
         self.callback |= other.callback;
     }
@@ -46,6 +49,7 @@ impl Levels {
             reasons: self.reasons & RestartReasons::RELOAD,
             state_dirty: self.state_dirty,
             process: self.process,
+            flush: self.flush,
             editor: self.editor,
             callback: self.callback,
             ..Levels::default()
@@ -75,6 +79,7 @@ impl Levels {
             self.tail.then(|| Notice::TailChanged(tail())),
             self.state_dirty.then_some(Notice::StateDirty),
             self.process.then_some(Notice::ProcessRequested),
+            self.flush.then_some(Notice::FlushRequested),
             self.editor.then_some(Notice::EditorRequested),
         ]
         .into_iter()
@@ -119,15 +124,17 @@ impl Plugin {
 impl Controller {
     /// What the plugin told the host since the last take, and does what the layer owes for it.
     ///
-    /// Take after every call into the plugin on the main thread, after blocks, and when the host's wake runs
-    /// ([`Host::with_wake`](crate::Host::with_wake)), and once after [`Plugin::activate`](crate::Plugin::activate). A
-    /// CLAP plugin's notice raised on the main thread runs no wake, and a VST 3 plugin raises nothing when its tail
-    /// changes, so taking only on a wake misses both. The take never waits.
+    /// Take after every call into the plugin on the main thread, after blocks and flushes, and when the host's wake
+    /// runs ([`Host::with_wake`](crate::Host::with_wake)), and once after
+    /// [`Plugin::activate`](crate::Plugin::activate). A CLAP plugin's notice raised on the main thread runs no wake,
+    /// and a VST 3 plugin raises nothing when its tail changes, so taking only on a wake misses both. The take never
+    /// waits.
     ///
     /// First the levels, each there once however often it was raised, in this order: [`Notice::Restart`],
     /// [`Notice::ParamsChanged`], [`Notice::PortsRenamed`], [`Notice::TailChanged`], [`Notice::StateDirty`],
-    /// [`Notice::ProcessRequested`], [`Notice::EditorRequested`]. Then what the plugin's user did in the plugin's own
-    /// window: [`Notice::Edit`], [`Notice::EditGroupBegin`] and [`Notice::EditGroupEnd`]. Nothing is in an empty list.
+    /// [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`]. Then what the plugin's
+    /// user did in the plugin's own window: [`Notice::Edit`], [`Notice::EditGroupBegin`] and [`Notice::EditGroupEnd`].
+    /// Nothing is in an empty list.
     ///
     /// The app begins an automation touch at [`EditKind::Begin`](tutti_plugin_types::EditKind::Begin), records each
     /// [`Value`](tutti_plugin_types::EditKind::Value) and ends the touch at
@@ -137,7 +144,7 @@ impl Controller {
     ///
     /// - CLAP: an edit is a gesture event a block's output holds, and a value the plugin writes between a parameter's
     ///   two; it is not in [`Output::params`](crate::Output::params), where a value outside a gesture stays. An edit
-    ///   arrives in a block's output and runs no wake, so the app also takes after blocks. The edits
+    ///   arrives in the output of a block or a flush and runs no wake, so the app also takes after those. The edits
     ///   of one parameter between two takes are one record: several gestures are one `Begin`, the latest `Value` and
     ///   `End`, and one that ended while another is open, when the app has the `Begin` of the first, is `End`,
     ///   `Begin`. The parameters are in id order, not in the order they were edited. An edit of a parameter the plugin
@@ -158,8 +165,8 @@ impl Controller {
     ///   the edit controller's current value, which may be another than the one set, since the controller heard every
     ///   `set` at the call. The processor is told the others too, without giving them to the plugin, so that the point
     ///   before the next change carries the controller's value. A CLAP plugin's waiting values stay as they are.
-    /// - VST 3 values of the blocks since the last take: the last value of each parameter a block gave the plugin (a
-    ///   set or pushed one, or a mapped MIDI message) or the plugin wrote is told to the edit controller
+    /// - VST 3 values of the blocks and flushes since the last take: the last value of each parameter one gave the
+    ///   plugin (a set or pushed one, or a mapped MIDI message) or the plugin wrote is told to the edit controller
     ///   (`setParamNormalized`), one call per parameter, which raises no [`Notice::Edit`]. A value of the host's for a
     ///   parameter that is neither automatable, read-only nor hidden is between `beginEditFromHost` and
     ///   `endEditFromHost`. One older than what the app or the plugin's user set since is not told, nor one of a block
@@ -171,11 +178,11 @@ impl Controller {
     ///
     /// An activation reads the ports, parameters, latency and tail, so what was raised of them before it is not in the
     /// first take, and neither is what was raised of the latency and tail while it ran. A reload, a changed state,
-    /// a request to be processed or for the editor, and every edit are. A notice not yet taken when the plugin is
-    /// deactivated may not be delivered.
+    /// a request to be processed, for a flush or for the editor, and every edit are. A notice not yet taken when the
+    /// plugin is deactivated may not be delivered.
     ///
-    /// The take reads every notice the binding holds, and drops the ones the layer does not return: a CLAP parameter
-    /// flush request, and VST 3's note expression, key switch, routing and unit changes. It reads the VST 3 binding's
+    /// The take reads every notice the binding holds, and drops the ones the layer does not return: VST 3's note
+    /// expression, key switch, routing and unit changes. It reads the VST 3 binding's
     /// commands and edits too, so an app that takes notices does not read them through `as_vst3`; CLAP's commands are
     /// not taken and stay readable through `as_clap`.
     pub fn take_notices(&mut self) -> Vec<Notice> {
@@ -214,8 +221,8 @@ impl Controller {
         self.parts.kept.editor |= edits.editor;
     }
 
-    /// Takes the values the plugin's controller reports after it changed them: each value still waiting for a block
-    /// is replaced, and the processor is told the others, which the plugin is not given.
+    /// Takes the values the plugin's controller reports after it changed them: each value still waiting for the
+    /// processor is replaced, and the processor is told the others, which the plugin is not given.
     #[cfg(feature = "vst3")]
     pub(crate) fn follow_controller(&mut self) {
         for slot in 0..self.parts.wanted.len() {

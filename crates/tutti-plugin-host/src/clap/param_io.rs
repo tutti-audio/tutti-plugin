@@ -138,14 +138,7 @@ impl ParamIn {
         input: &'a BlockInput,
         list: &mut Vec<Timed<Event<'a>>>,
     ) -> usize {
-        // Nothing is only known to a CLAP processor: the plugin holds its own values.
-        self.reader.sweep(|_, _| {});
-        list.clear();
-        let mut count = 0;
-        for (slot, value) in self.reader.waiting(input.value_room()) {
-            count += 1;
-            push_value(list, &self.params[slot], value, Samples::ZERO);
-        }
+        let count = self.waiting(input.value_room(), list);
         let mut points = input.points().iter().peekable();
         let mut events = input.events().iter().peekable();
         loop {
@@ -160,6 +153,25 @@ impl ParamIn {
             } else {
                 break;
             }
+        }
+        count
+    }
+
+    /// Fills `list` with the input of a flush, the first `room` waiting values, and answers how many they are, as
+    /// [`block`](Self::block) does.
+    pub(crate) fn flush(&mut self, room: usize, list: &mut Vec<Timed<Event<'_>>>) -> usize {
+        self.waiting(room, list)
+    }
+
+    /// Empties `list` and gives it the first `room` waiting values, at offset 0; how many they are.
+    fn waiting(&mut self, room: usize, list: &mut Vec<Timed<Event<'_>>>) -> usize {
+        // Nothing is only known to a CLAP processor: the plugin holds its own values.
+        self.reader.sweep(|_, _| {});
+        list.clear();
+        let mut count = 0;
+        for (slot, value) in self.reader.waiting(room) {
+            count += 1;
+            push_value(list, &self.params[slot], value, Samples::ZERO);
         }
         count
     }

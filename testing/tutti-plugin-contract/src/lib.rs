@@ -21,6 +21,7 @@ mod cases;
 mod edits;
 mod events;
 mod expression;
+mod flush;
 #[cfg(feature = "vst3")]
 mod follow;
 mod format;

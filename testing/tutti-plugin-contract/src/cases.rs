@@ -62,6 +62,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
     list.extend(crate::notices::cases(format));
     list.extend(crate::edits::cases(format));
     list.extend(crate::state::cases(format));
+    list.extend(crate::flush::cases(format));
     list
 }
 

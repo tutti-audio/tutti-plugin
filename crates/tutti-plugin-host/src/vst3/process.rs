@@ -140,6 +140,40 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         Ok(())
     }
 
+    /// The binding's flush, with processing on for the call: see
+    /// [`Processor::flush`](crate::Processor::flush). Nothing here allocates.
+    fn flush(&mut self, input: &mut BlockInput, output: &mut Output) -> Result<(), ProcessError> {
+        let mut audio = self
+            .processor
+            .enter()
+            .map_err(|e| failed(e, "flush: the audio-thread role was not taken"))?;
+        let was_processing = audio.is_processing();
+        let (changes, delivered) = self.params.flush(input.most_values());
+        let result = audio
+            .start_processing()
+            .map_err(|e| failed(e, "flush: processing did not start"))
+            .and_then(|mut processing| {
+                processing
+                    .flush(&changes, &mut self.changes)
+                    .map_err(|e| failed(e, "flush: the parameters were not flushed"))
+            });
+        drop(changes);
+        if result.is_ok() {
+            self.params.delivered(delivered);
+            self.params.follow(&self.changes);
+            events_out::take_params(&self.changes, &self.params, output);
+        }
+        // Stopped after what the call did is recorded, so that a refused stop loses none of it.
+        let stopped = if was_processing {
+            Ok(())
+        } else {
+            audio
+                .stop_processing()
+                .map_err(|e| failed(e, "flush: processing did not stop"))
+        };
+        result.and(stopped)
+    }
+
     /// The events and points the binding's lists refused, and the panics it caught on the audio side.
     fn counts(&self) -> (Losses, u64) {
         let counts = self.processor.counts();

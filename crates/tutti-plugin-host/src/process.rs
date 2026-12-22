@@ -116,7 +116,8 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
 }
 
 /// Where what a plugin writes in a block goes. Build one before the audio starts and hand the same one to every block:
-/// each [`process`](crate::Processor::process) replaces its lists, and its count is cumulative.
+/// each [`process`](crate::Processor::process) and [`flush`](crate::Processor::flush) replaces its lists, and its count
+/// is cumulative.
 ///
 /// [`events`](Self::events) are the notes and MIDI channel voice messages the plugin wrote (VST 3's key pressure and
 /// legacy controller events are MIDI messages here), and [`params`](Self::params) the parameter values, each list in
@@ -239,7 +240,8 @@ impl fmt::Debug for Output {
     }
 }
 
-/// Why a block did not run, or a reset did nothing. It is what [`Processor::process`](crate::Processor::process) and
+/// Why a block did not run, a flush failed or a reset did nothing. It is what
+/// [`Processor::process`](crate::Processor::process), [`Processor::flush`](crate::Processor::flush) and
 /// [`Processor::reset`](crate::Processor::reset) return, and unlike
 /// [`Error`] it is built without allocating: the reason is fixed text and the binding's own error, the
 /// [`source`](std::error::Error::source), is held by value. Off the audio thread, `?` turns it into an [`Error`]
@@ -283,7 +285,7 @@ impl ProcessError {
         self.kind
     }
 
-    /// The reason, as `Display` prints it: `"process: <what>"` or `"reset: <what>"`.
+    /// The reason, as `Display` prints it: `"process: <what>"`, `"flush: <what>"` or `"reset: <what>"`.
     pub fn reason(&self) -> &'static str {
         self.reason
     }

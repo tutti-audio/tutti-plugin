@@ -170,6 +170,18 @@ pub mod script {
 
 /// The values of the witness's `Script` parameter that make it tell its host something, as the witness documents them.
 pub mod cue {
+    /// A request for a flush (CLAP).
+    #[cfg(feature = "clap")]
+    pub const FLUSH: u8 = 46;
+    /// From then on a `process` of no frames is refused (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const REFUSE_FLUSH: u8 = 47;
+    /// From then on `setProcessing(false)` is refused (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const REFUSE_STOP: u8 = 48;
+    /// The plugin has no `clap.params`.
+    #[cfg(feature = "clap")]
+    pub const NO_PARAMS_EXTENSION: u8 = 49;
     /// A restart with no reason.
     pub const RESTART: u8 = 1;
     /// The latency changed.

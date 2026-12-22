@@ -438,7 +438,7 @@ unsafe fn emit(events: *const clap_output_events) {
 /// # Safety
 ///
 /// `events` is null or the block's output list.
-unsafe fn emit_edits(events: *const clap_output_events, told: u8) {
+pub(super) unsafe fn emit_edits(events: *const clap_output_events, told: u8) {
     // SAFETY: valid per the caller.
     let Some(try_push) = (unsafe { events.as_ref() }).and_then(|list| list.try_push) else {
         return;
@@ -718,7 +718,8 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
         if is_id(id, CLAP_EXT_RENDER) {
             return (&raw const RENDER).cast();
         }
-        if is_id(id, CLAP_EXT_PARAMS) {
+        if is_id(id, CLAP_EXT_PARAMS) && Instance::of(plugin).core.cue() != cue::NO_PARAMS_EXTENSION
+        {
             params::table()
         } else if is_id(id, CLAP_EXT_AUDIO_PORTS) {
             ports::audio_ports()

@@ -76,6 +76,9 @@ pub enum Notice {
     StateDirty,
     /// A sleeping plugin wants to be processed: a host that stops calling one starts again.
     ProcessRequested,
+    /// The plugin has parameter values or edits to write and asks to be given the chance: run a block, or, when the
+    /// app runs none, call the processor's `flush`. CLAP `params.request_flush`.
+    FlushRequested,
     /// The plugin asks for its editor to be opened.
     EditorRequested,
     /// The plugin's user edited a parameter in the plugin's own window.

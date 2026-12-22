@@ -11,7 +11,7 @@ use tutti_clap::{
     Processor,
 };
 use tutti_plugin_types::{ErrorKind, ParamId, Setup};
-use tutti_units::{Losses, SampleRate};
+use tutti_units::{Losses, SampleRate, Samples};
 
 use crate::clap::events_out;
 use crate::clap::param_io::ParamIn;
@@ -19,6 +19,10 @@ use crate::clap::transport;
 use crate::input::{BlockInput, emptied};
 use crate::process::{Cause, MAX_AUDIO_PORTS, Output, Process, ProcessError};
 use crate::processor::ProcessorBinding;
+
+/// The frames a flush's lists are made for. A flush has none, and the binding takes an event before its list's last
+/// frame: one frame is room for offset 0 alone.
+const FLUSH_FRAMES: Samples = Samples::new(1);
 
 /// The audio-thread half of a CLAP activation.
 pub(crate) struct Audio {
@@ -142,6 +146,33 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             events_out::take_edits(&self.out, &mut self.params, output);
             return Err(error);
         }
+        self.params.delivered(delivered);
+        events_out::take(&self.out, &mut self.params, input.note_table(), output);
+        Ok(())
+    }
+
+    /// CLAP's `params.flush`: see [`Processor::flush`](crate::Processor::flush). Nothing here allocates.
+    fn flush(&mut self, input: &mut BlockInput, output: &mut Output) -> Result<(), ProcessError> {
+        let mut audio = self
+            .processor
+            .enter()
+            .map_err(|e| failed(e, "flush: the audio-thread role was not taken"))?;
+        // A plugin without `clap.params` declared no parameter, so nothing waits for it.
+        let Some(mut params) = audio.params() else {
+            return Ok(());
+        };
+        let delivered = self.params.flush(input.most_values(), &mut self.list);
+        self.out.clear();
+        let result = Events::new(&self.list, FLUSH_FRAMES)
+            .map_err(|_| ProcessError::new(ErrorKind::Refused, "flush: the values were not listed"))
+            .and_then(|events| {
+                params
+                    .flush(events, &mut self.out)
+                    .map_err(|e| failed(e, "flush: the parameters were not flushed"))
+            });
+        drop(audio);
+        self.list.clear();
+        result?;
         self.params.delivered(delivered);
         events_out::take(&self.out, &mut self.params, input.note_table(), output);
         Ok(())

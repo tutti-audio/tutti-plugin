@@ -17,13 +17,14 @@ impl Controller {
         Ok(self.binding.params())
     }
 
-    /// Wants the parameter `id` at `value`. The processor gives it to the plugin at the start of its next block, and
-    /// until the plugin has taken it [`value`](Self::value) answers `value` and [`unapplied`](Self::unapplied) lists it.
+    /// Wants the parameter `id` at `value`. The processor gives it to the plugin at the start of its next block, or in
+    /// a [`Processor::flush`](crate::Processor::flush) when the app runs none, and until the plugin has taken it
+    /// [`value`](Self::value) answers `value` and [`unapplied`](Self::unapplied) lists it.
     ///
-    /// Only the latest value of a parameter is carried: one set again before a block is never sent. A block carries a
-    /// bounded number of values (the setup's [`Capacity`](tutti_plugin_types::Capacity), and 128 parameters for
-    /// VST 3); the rest follow in the blocks after, and all are unapplied until the last has gone. A block the plugin does not
-    /// take keeps its values for the next.
+    /// Only the latest value of a parameter is carried: one set again before it was sent is never sent. A block or a
+    /// flush carries a bounded number of values (the setup's [`Capacity`](tutti_plugin_types::Capacity), and 128 parameters for
+    /// VST 3); the rest follow in the blocks and flushes after, and all are unapplied until the last has gone. A block
+    /// or flush the plugin does not take keeps its values for the next.
     ///
     /// A VST 3 controller is told at this call (`setParamNormalized`), between `beginEditFromHost` and
     /// `endEditFromHost` for a parameter that is not automatable, when it has that interface.

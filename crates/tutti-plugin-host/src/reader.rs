@@ -1,8 +1,8 @@
 //! The processor's side of the parameter values: what the carrier brought and the plugin has not yet taken.
 //!
-//! A format sends what [`waiting`](Reader::waiting) gives at the start of the next block and says how many the plugin
-//! took with [`delivered`](Reader::delivered). A block the plugin did not take keeps them for the one after. Nothing
-//! here allocates: every list is sized at activation.
+//! A format sends what [`waiting`](Reader::waiting) gives at the start of the next block, or in a flush, and says how
+//! many the plugin took with [`delivered`](Reader::delivered). A block or flush the plugin did not take keeps them for
+//! the one after. Nothing here allocates: every list is sized at activation.
 
 use tutti_rt_metrics::GaugeWriter;
 use tutti_rt_seqlock::{Epoch, Generation, SeqSlotsReader};

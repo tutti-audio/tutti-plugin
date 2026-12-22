@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use arrayvec::ArrayVec;
+use tutti_events::Timed;
 use tutti_plugin_types::{
     EditKind, Error, ErrorKind, Notice, ParamFlags, ParamId, ParamInfo, Setup, State,
 };
@@ -20,7 +21,7 @@ use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams}
 use crate::controller::{ControllerBinding, Reading};
 use crate::edits::Edits;
 use crate::error_map;
-use crate::input::{BlockInput, ParamSlot};
+use crate::input::{BlockInput, ParamSlot, Point};
 use crate::notices::Levels;
 use crate::reader::Reader;
 use crate::vst3::edits;
@@ -149,13 +150,35 @@ impl ParamIn {
         &mut self,
         input: &BlockInput,
     ) -> (ArrayVec<ParamQueue<'_>, PARAM_QUEUES>, usize) {
+        self.queued(
+            input.points(),
+            input.value_room(),
+            input.changed_len(),
+            |slot| input.changes(slot),
+        )
+    }
+
+    /// The queues of a flush, the first `room` waiting values, as [`block`](Self::block) gives them.
+    pub(crate) fn flush(&mut self, room: usize) -> (ArrayVec<ParamQueue<'_>, PARAM_QUEUES>, usize) {
+        self.queued(&[], room, 0, |_| false)
+    }
+
+    /// The queues of `points`, which change `changed` parameters, those `changes` names, and of the first `room`
+    /// waiting values.
+    fn queued(
+        &mut self,
+        points: &[Timed<Point>],
+        room: usize,
+        changed: usize,
+        changes: impl Fn(usize) -> bool,
+    ) -> (ArrayVec<ParamQueue<'_>, PARAM_QUEUES>, usize) {
         let last = &mut self.last;
         // What the controller says a parameter has, when it changed it: the value the next change starts from.
         self.reader.sweep(|slot, value| last[slot] = Some(value));
         self.queues.clear();
-        let (mut count, mut queues) = (0, input.changed_len());
-        for (slot, _) in self.reader.waiting(input.value_room()) {
-            if !input.changes(slot) {
+        let (mut count, mut queues) = (0, changed);
+        for (slot, _) in self.reader.waiting(room) {
+            if !changes(slot) {
                 if queues == PARAM_QUEUES {
                     break;
                 }
@@ -164,14 +187,14 @@ impl ParamIn {
             self.queues.count(slot);
             count += 1;
         }
-        for point in input.points() {
+        for point in points {
             self.queues.count(point.value.slot);
         }
         self.queues.place();
         for (slot, value) in self.reader.waiting(count) {
             self.queues.step(slot, 0, value, self.last[slot]);
         }
-        for point in input.points() {
+        for point in points {
             let (slot, value) = (point.value.slot, point.value.value);
             // An offset is inside the block, and the binding refuses a block whose frames do not fit a `u32`.
             let offset = u32::try_from(point.offset.get()).unwrap_or(u32::MAX);
