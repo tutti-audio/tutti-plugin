@@ -8,7 +8,7 @@
 //! its count, then the active inputs' planes. A reply is a [`Head`], then the events and the parameter points the plugin
 //! wrote, each list behind its count, then the active outputs' planes.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::mem::size_of;
 
 use tutti_buffers::{Float, Planes, PlanesMut};
@@ -38,8 +38,8 @@ const VALUE: usize = 12;
 /// The record of a point or a modulation: offset, id and value.
 const POINT: usize = 16;
 
-/// The bytes of a reason that crosses with a failed block; a longer one is cut.
-pub const REASON: usize = 128;
+/// The bytes of text a failed block or flush carries: its reason, then its cause.
+pub const TEXT: usize = 124;
 
 /// What an activation fixes of its blocks: both sides make it from the same [`Setup`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,16 +198,15 @@ impl<'a> Put<'a> {
         }
     }
 
-    fn text(&mut self, text: &str) {
-        let text = cut(text, REASON);
-        // No longer than `REASON`, which a byte holds.
-        self.u8(u8::try_from(text.len()).unwrap_or(0));
-        self.bytes(text.as_bytes());
+    fn text(&mut self, text: &Text) {
+        self.u8(text.len);
+        self.u8(text.cause_at);
+        self.bytes(&text.bytes[..usize::from(text.len)]);
     }
 }
 
 /// `text` cut at a character so that it is `most` bytes at most.
-pub fn cut(text: &str, most: usize) -> &str {
+fn cut(text: &str, most: usize) -> &str {
     let mut end = text.len().min(most);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -274,12 +273,23 @@ impl<'a> Get<'a> {
         Some(losses)
     }
 
-    fn text(&mut self) -> Option<&'a str> {
-        let len = usize::from(self.u8()?);
-        if len > REASON {
+    fn text(&mut self) -> Option<Text> {
+        let len = self.u8()?;
+        let cause_at = self.u8()?;
+        if usize::from(len) > TEXT || cause_at > len {
             return None;
         }
-        std::str::from_utf8(self.bytes(len)?).ok()
+        let read = std::str::from_utf8(self.bytes(usize::from(len))?).ok()?;
+        if !read.is_char_boundary(usize::from(cause_at)) {
+            return None;
+        }
+        let mut bytes = [0; TEXT];
+        bytes[..read.len()].copy_from_slice(read.as_bytes());
+        Some(Text {
+            bytes,
+            len,
+            cause_at,
+        })
     }
 
     /// What has not been read.
@@ -762,18 +772,95 @@ pub fn get_audio<F: Float>(
     get.rest().is_empty().then_some(())
 }
 
-/// Why a block, a flush or the reset before it failed on the server: the kind, the reason and the cause as text.
+/// A failure's reason and then its cause, inline, so that an audio thread writes and reads one without allocating.
+/// The reason has all the room it needs before the cause has any; what does not fit is cut at a character.
+///
+/// As an error it is the cause, which is what a failure's [`source`](std::error::Error::source) gives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Text {
+    bytes: [u8; TEXT],
+    len: u8,
+    /// Where the cause starts; [`len`](Self::len) when there is none.
+    cause_at: u8,
+}
+
+impl Text {
+    pub fn new(reason: impl fmt::Display, cause: Option<impl fmt::Display>) -> Text {
+        let mut text = Text {
+            bytes: [0; TEXT],
+            len: 0,
+            cause_at: 0,
+        };
+        // A write that fails is one that was cut.
+        let _ = write!(text, "{reason}");
+        text.cause_at = text.len;
+        if let Some(cause) = cause {
+            let _ = write!(text, "{cause}");
+        }
+        text
+    }
+
+    fn all(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+
+    pub fn reason(&self) -> &str {
+        self.all()
+            .get(..usize::from(self.cause_at))
+            .unwrap_or_default()
+    }
+
+    pub fn cause(&self) -> Option<&str> {
+        self.all()
+            .get(usize::from(self.cause_at)..)
+            .filter(|cause| !cause.is_empty())
+    }
+}
+
+impl fmt::Write for Text {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let at = usize::from(self.len);
+        let taken = cut(text, TEXT - at);
+        self.bytes[at..at + taken.len()].copy_from_slice(taken.as_bytes());
+        // No longer than `TEXT`, which a byte holds.
+        self.len = u8::try_from(at + taken.len()).unwrap_or(0);
+        // An error stops what is being formatted, so nothing is written after a cut.
+        if taken.len() == text.len() {
+            Ok(())
+        } else {
+            Err(fmt::Error)
+        }
+    }
+}
+
+impl fmt::Display for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.cause().unwrap_or_default())
+    }
+}
+
+impl fmt::Debug for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Text")
+            .field("reason", &self.reason())
+            .field("cause", &self.cause())
+            .finish()
+    }
+}
+
+impl std::error::Error for Text {}
+
+/// Why a block, a flush or the reset before it failed on the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Failure<'a> {
+pub struct Failure {
     pub kind: ErrorKind,
-    pub reason: &'a str,
-    pub cause: Option<&'a str>,
+    pub text: Text,
 }
 
 /// What a reply says besides what the plugin wrote.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Head<'a> {
-    pub failure: Option<Failure<'a>>,
+pub struct Head {
+    pub failure: Option<Failure>,
     /// Whether no value given to the processor still waits for the plugin.
     pub settled: bool,
     /// The server's processor's counts, cumulative.
@@ -798,7 +885,7 @@ const KINDS: [ErrorKind; 13] = [
     ErrorKind::TimedOut,
 ];
 
-impl Head<'_> {
+impl Head {
     pub fn put(&self, put: &mut Put<'_>) {
         match &self.failure {
             None => put.u8(0),
@@ -806,11 +893,7 @@ impl Head<'_> {
                 let code = KINDS.iter().position(|&kind| kind == failure.kind);
                 // A kind added since is told as the plugin's refusal.
                 put.u8(u8::try_from(code.map_or(1, |code| code + 1)).unwrap_or(1));
-                put.text(failure.reason);
-                put.u8(u8::from(failure.cause.is_some()));
-                if let Some(cause) = failure.cause {
-                    put.text(cause);
-                }
+                put.text(&failure.text);
             }
         }
         put.u8(u8::from(self.settled));
@@ -829,21 +912,13 @@ impl Head<'_> {
         }
     }
 
-    pub fn get<'a>(get: &mut Get<'a>) -> Option<Head<'a>> {
+    pub fn get(get: &mut Get<'_>) -> Option<Head> {
         let failure = match get.u8()? {
             0 => None,
             code => {
                 let kind = *KINDS.get(usize::from(code) - 1)?;
-                let reason = get.text()?;
-                let cause = match get.u8()? {
-                    0 => None,
-                    _ => Some(get.text()?),
-                };
-                Some(Failure {
-                    kind,
-                    reason,
-                    cause,
-                })
+                let text = get.text()?;
+                Some(Failure { kind, text })
             }
         };
         let settled = get.u8()? != 0;

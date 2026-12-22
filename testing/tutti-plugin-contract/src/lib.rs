@@ -18,8 +18,6 @@
 //!
 //! The crate has no features: it builds the host with every format and ARA.
 #![forbid(unsafe_code)]
-// A server processor's error holds its text inline, so that an audio thread builds one without allocating.
-#![allow(clippy::result_large_err)]
 
 mod bind_point;
 mod cases;

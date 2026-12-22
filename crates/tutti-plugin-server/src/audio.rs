@@ -2,8 +2,10 @@
 //! plugin and replies. It ends when the client drops its end of the exchange, and gives the processor back.
 //!
 //! After the setup, what this thread does itself allocates nothing, locks nothing and waits only for the next request.
+//! What it does between a request and its reply is in a `RealtimeScope` and in `assert_no_alloc`, which stops a process
+//! that installs its allocator at an allocation there (the contract's server does); this server installs none.
 
-use std::fmt::{self, Write as _};
+use std::error::Error as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender};
@@ -11,12 +13,14 @@ use std::thread::{self, JoinHandle, Thread};
 use std::time::Duration;
 
 use arrayvec::ArrayVec;
+use assert_no_alloc::assert_no_alloc;
 use tutti_ipc_channel::OwnedHandle;
 use tutti_ipc_exchange::{Layout as Slots, Responder};
 use tutti_plugin_client::tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
-use tutti_plugin_client::wire::block::{self, Failure, Get, Head, Header, Put, REASON, Shape};
+use tutti_plugin_client::wire::block::{self, Failure, Get, Head, Header, Put, Shape, Text};
 use tutti_plugin_client::{Error, ErrorKind, Output, Process, Setup};
 use tutti_plugin_host::{ProcessError, Processor};
+use tutti_rt_scope::RealtimeScope;
 
 /// More audio ports than the host activates with.
 const PORTS: usize = 128;
@@ -197,9 +201,13 @@ fn run<F: Width>(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         signal.in_block.store(true, Ordering::SeqCst);
-        let len = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
-        // A client that is gone is found by the next receive.
-        let _ = responder.reply(received.seq, &audio.reply[..len]);
+        let realtime = RealtimeScope::enter();
+        assert_no_alloc(|| {
+            let len = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
+            // A client that is gone is found by the next receive.
+            let _ = responder.reply(received.seq, &audio.reply[..len]);
+        });
+        drop(realtime);
         signal.in_block.store(false, Ordering::SeqCst);
         // The main thread takes what the block raised.
         signal.raise();
@@ -207,38 +215,6 @@ fn run<F: Width>(
     signal.stopped.store(true, Ordering::Release);
     signal.raise();
     F::either(audio.processor)
-}
-
-/// Text of a failure's cause, cut to what a reply carries.
-struct Cause {
-    bytes: [u8; REASON],
-    len: usize,
-}
-
-impl fmt::Write for Cause {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        let text = block::cut(text, REASON - self.len);
-        self.bytes[self.len..self.len + text.len()].copy_from_slice(text.as_bytes());
-        self.len += text.len();
-        Ok(())
-    }
-}
-
-impl Cause {
-    fn of(error: &ProcessError) -> Option<Cause> {
-        let source = std::error::Error::source(error)?;
-        let mut cause = Cause {
-            bytes: [0; REASON],
-            len: 0,
-        };
-        // Writing into it does not fail.
-        let _ = write!(cause, "{source}");
-        Some(cause)
-    }
-
-    fn get(&self) -> &str {
-        std::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default()
-    }
 }
 
 /// Why a request failed.
@@ -251,6 +227,24 @@ enum Failed {
     Reset(ProcessError),
 }
 
+impl Failed {
+    /// What the reply says of it.
+    fn reply(&self) -> Failure {
+        let (kind, text) = match self {
+            Failed::Request => (
+                ErrorKind::Malformed,
+                Text::new("process: the request cannot be read", None::<&str>),
+            ),
+            Failed::Plugin(error) => (error.kind(), Text::new(error.reason(), error.source())),
+            Failed::Reset(error) => (
+                error.kind(),
+                Text::new(format_args!("reset: {}", error.reason()), error.source()),
+            ),
+        };
+        Failure { kind, text }
+    }
+}
+
 impl<F: Float> Audio<F> {
     /// Runs the request of `len` bytes and writes its reply, returning the reply's length.
     fn answer(&mut self, len: usize, restores: u32) -> usize {
@@ -259,31 +253,8 @@ impl<F: Float> Audio<F> {
             Ok(frames) => (frames, None),
             Err(failed) => (0, Some(failed)),
         };
-        let cause = match &failed {
-            Some(Failed::Plugin(error) | Failed::Reset(error)) => Cause::of(error),
-            _ => None,
-        };
-        let mut reason = Cause {
-            bytes: [0; REASON],
-            len: 0,
-        };
-        let failure = failed.as_ref().map(|failed| {
-            let (kind, text) = match failed {
-                Failed::Request => (ErrorKind::Malformed, "process: the request cannot be read"),
-                Failed::Plugin(error) => (error.kind(), error.reason()),
-                Failed::Reset(error) => {
-                    let _ = write!(reason, "reset: {}", error.reason());
-                    (error.kind(), "")
-                }
-            };
-            (kind, text)
-        });
         let head = Head {
-            failure: failure.map(|(kind, text)| Failure {
-                kind,
-                reason: if text.is_empty() { reason.get() } else { text },
-                cause: cause.as_ref().map(Cause::get),
-            }),
+            failure: failed.as_ref().map(Failed::reply),
             settled: !self.processor.values_waiting(),
             counts: self.processor.counts(),
             lost: self.out.lost(),

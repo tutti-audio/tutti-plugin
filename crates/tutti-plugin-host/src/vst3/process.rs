@@ -184,7 +184,6 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         self.params.in_gesture(id)
     }
 
-    /// The binding's reset: processing stops and starts again, when the plugin is processing.
     fn set(&mut self, slot: usize, value: Normalized) {
         self.params.put(slot, value);
     }
@@ -193,6 +192,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         self.params.values_waiting()
     }
 
+    /// The binding's reset: processing stops and starts again, when the plugin is processing.
     fn reset(&mut self) -> Result<(), ProcessError> {
         let mut audio = self
             .processor

@@ -154,16 +154,15 @@ fn a_reply_s_head_reads_back_as_written() {
     counts.notes_untracked = 5;
     counts.notes_as_midi = 6;
     counts.panics = 7;
-    let long = "é".repeat(REASON);
-    for failure in KINDS.map(|kind| {
-        Some(Failure {
-            kind,
-            reason: "process: it failed",
-            cause: Some(&long),
-        })
-    }) {
+    let long = "é".repeat(TEXT);
+    let reason = "process: it failed";
+    for kind in KINDS {
+        let text = Text::new(reason, Some(&long));
+        // The reason is whole; the cause has what is left, cut at a character.
+        assert_eq!(text.reason(), reason);
+        assert_eq!(text.cause(), Some(&long[..(TEXT - reason.len()) / 2 * 2]));
         let head = Head {
-            failure,
+            failure: Some(Failure { kind, text }),
             settled: true,
             counts,
             lost: Losses::evicted(8),
@@ -172,20 +171,24 @@ fn a_reply_s_head_reads_back_as_written() {
         let mut put = Put::new(&mut buf);
         head.put(&mut put);
         let len = put.written().unwrap();
-        let read = Head::get(&mut Get::new(&buf[..len])).unwrap();
-        // The cause was cut at a character.
-        let cut = Failure {
-            cause: Some(&long[..REASON]),
-            ..head.failure.unwrap()
-        };
-        assert_eq!(
-            read,
-            Head {
-                failure: Some(cut),
-                ..head
-            }
-        );
+        assert_eq!(Head::get(&mut Get::new(&buf[..len])), Some(head));
     }
+}
+
+#[test]
+fn a_reason_has_the_room_before_its_cause() {
+    let long = "r".repeat(TEXT + 1);
+    let text = Text::new(&long, Some("the cause"));
+    assert_eq!(text.reason(), &long[..TEXT]);
+    assert_eq!(text.cause(), None);
+    let text = Text::new("reason", None::<&str>);
+    assert_eq!((text.reason(), text.cause()), ("reason", None));
+    // What follows a piece that was cut is left out, though it would fit.
+    let cut = Text::new(
+        format_args!("{}é{}", "r".repeat(TEXT - 1), "x"),
+        None::<&str>,
+    );
+    assert_eq!(cut.reason(), &long[..TEXT - 1]);
 }
 
 #[test]

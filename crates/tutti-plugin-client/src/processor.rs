@@ -1,9 +1,6 @@
 //! The audio thread's half of an activated plugin: a block goes to the server with [`Processor::send`] and comes back
 //! with [`Processor::recv_deadline`]. Nothing here allocates, locks or touches the channel.
 
-// A `ProcessError` holds its text inline, so that the audio thread builds one without allocating.
-#![allow(clippy::result_large_err)]
-
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -21,7 +18,7 @@ use tutti_rt_seqlock::Generation;
 use tutti_units::{Losses, Samples};
 
 use crate::values::Waiting;
-use crate::wire::block::{self, Get, Head, Header, Put, REASON, SYSEX_BYTES, Shape};
+use crate::wire::block::{self, Get, Head, Header, Put, SYSEX_BYTES, Shape, Text};
 
 /// Why a push was refused. What the plugin itself does not take is refused in the server and counted
 /// ([`ProcessorCounts`]), so this is only what does not fit or is out of order.
@@ -78,61 +75,25 @@ impl<T> fmt::Display for PushError<T> {
 
 impl<T: fmt::Debug> std::error::Error for PushError<T> {}
 
-/// Text of a fixed room, cut when it is longer: an error of the audio thread is built without allocating.
-#[derive(Clone, Copy)]
-struct Text {
-    bytes: [u8; REASON],
-    len: u8,
-}
-
-impl Text {
-    fn new(text: &str) -> Text {
-        let text = block::cut(text, REASON);
-        let mut bytes = [0; REASON];
-        bytes[..text.len()].copy_from_slice(text.as_bytes());
-        Text {
-            bytes,
-            // No longer than `REASON`, which a byte holds.
-            len: u8::try_from(text.len()).unwrap_or(0),
-        }
-    }
-
-    fn get(&self) -> &str {
-        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
-    }
-}
-
-impl fmt::Debug for Text {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self.get(), f)
-    }
-}
-
-impl fmt::Display for Text {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.get())
-    }
-}
-
-impl std::error::Error for Text {}
-
 /// Why a block or a flush was not sent or gave no result. It is built without allocating; off the audio thread `?`
 /// turns it into an [`Error`].
 ///
-/// The caller writes silence to the outputs of a block that returned one.
+/// The caller writes silence to the outputs of a block that returned one. Its reason and its cause lie inline, cut to
+/// 124 bytes together, the reason first.
 #[derive(Debug)]
 pub struct ProcessError {
     kind: ErrorKind,
-    reason: Text,
-    cause: Option<Text>,
+    text: Text,
 }
+
+// Small enough to return in a `Result`: `clippy::result_large_err` refuses 128 bytes and more.
+const _: () = assert!(size_of::<ProcessError>() < 128);
 
 impl ProcessError {
     fn new(kind: ErrorKind, reason: &str) -> ProcessError {
         ProcessError {
             kind,
-            reason: Text::new(reason),
-            cause: None,
+            text: Text::new(reason, None::<&str>),
         }
     }
 
@@ -143,30 +104,30 @@ impl ProcessError {
 
     /// The reason, as `Display` prints it. A failure of the plugin's has the in-process host's words.
     pub fn reason(&self) -> &str {
-        self.reason.get()
+        self.text.reason()
     }
 }
 
 impl fmt::Display for ProcessError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.reason.get())
+        f.write_str(self.reason())
     }
 }
 
 impl std::error::Error for ProcessError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.cause
-            .as_ref()
-            .map(|cause| cause as &(dyn std::error::Error + 'static))
+        self.text
+            .cause()
+            .map(|_| &self.text as &(dyn std::error::Error + 'static))
     }
 }
 
 impl From<ProcessError> for Error {
     fn from(failed: ProcessError) -> Error {
-        let error = Error::new(failed.kind, failed.reason.get());
-        match failed.cause {
+        let error = Error::new(failed.kind, failed.reason());
+        match failed.text.cause() {
             None => error,
-            Some(cause) => error.with_source(cause),
+            Some(_) => error.with_source(failed.text),
         }
     }
 }
@@ -615,8 +576,10 @@ impl<F: Float> Processor<F> {
             self.values.applied(values);
         }
         if let Some(failure) = head.failure {
-            let mut error = ProcessError::new(failure.kind, failure.reason);
-            error.cause = failure.cause.map(Text::new);
+            let error = ProcessError {
+                kind: failure.kind,
+                text: failure.text,
+            };
             return Err(error);
         }
         if flush {

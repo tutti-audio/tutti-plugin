@@ -212,6 +212,8 @@ impl Controller {
         }
     }
 
+    // The failure gives both halves back, as the hosting's own does.
+    #[allow(clippy::result_large_err)]
     pub(crate) fn deactivate<F: Float>(
         self,
         processor: Processor<F>,
@@ -247,6 +249,8 @@ impl Controller {
         }
     }
 
+    // The failure gives both halves back, as the hosting's own does.
+    #[allow(clippy::result_large_err)]
     pub(crate) fn close<F: Float>(
         self,
         processor: Processor<F>,

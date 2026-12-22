@@ -190,7 +190,6 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .is_some_and(|slot| self.params.edits.open(slot))
     }
 
-    /// CLAP's `reset`.
     fn set(&mut self, slot: usize, value: Normalized) {
         self.params.put(slot, value);
     }
@@ -199,6 +198,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         self.params.values_waiting()
     }
 
+    /// CLAP's `reset`.
     fn reset(&mut self) -> Result<(), ProcessError> {
         let mut audio = self
             .processor

@@ -4,8 +4,6 @@
 //! Every send and receive runs on a thread inside a `RealtimeScope` and the allocation check, as an app's audio
 //! callback does. A deadline that has passed is the test's way to miss: no test waits for time to pass.
 
-#![allow(clippy::result_large_err)]
-
 // What the other test binaries use more of.
 #[allow(dead_code)]
 #[path = "../process/fault.rs"]
