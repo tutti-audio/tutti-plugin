@@ -85,7 +85,8 @@ unsafe extern "C" fn audio_get(
     fill(&mut info.name, name);
     info.flags = if main { CLAP_AUDIO_PORT_IS_MAIN } else { 0 };
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    if !unsafe { Instance::of(plugin) }.core.script().no_f64 {
+    let script = unsafe { Instance::of(plugin) }.core.script();
+    if !(script.no_f64 || script.aux_no_f64 && !main) {
         info.flags |= CLAP_AUDIO_PORT_SUPPORTS_64BITS;
     }
     info.channel_count = channels;

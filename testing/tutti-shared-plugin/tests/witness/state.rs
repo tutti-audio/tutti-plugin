@@ -63,8 +63,8 @@ fn a_script_that_refuses_activation_makes_activate_fail() {
 fn an_unknown_script_word_is_refused_and_changes_nothing() {
     let plugin = Plugin::new();
     assert!(plugin.restore(&blob(0x01, [0.25; 6])));
-    // Mode 6, tail 3 and reserved bit 21 are each unknown.
-    for word in [0x06, 0x30, 0x200000, u32::MAX] {
+    // Mode 6, tail 3 and reserved bit 23 are each unknown.
+    for word in [0x06, 0x30, 0x800000, u32::MAX] {
         assert!(!plugin.restore(&blob(word, [0.75; 6])), "word {word:#x}");
     }
     let saved = plugin.saved();

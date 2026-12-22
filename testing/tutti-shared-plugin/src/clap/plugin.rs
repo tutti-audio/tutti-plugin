@@ -15,6 +15,9 @@ use clap_sys::ext::configurable_audio_ports::CLAP_EXT_CONFIGURABLE_AUDIO_PORTS;
 use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_plugin_latency};
 use clap_sys::ext::note_ports::CLAP_EXT_NOTE_PORTS;
 use clap_sys::ext::params::CLAP_EXT_PARAMS;
+use clap_sys::ext::render::{
+    CLAP_EXT_RENDER, CLAP_RENDER_OFFLINE, clap_plugin_render, clap_plugin_render_mode,
+};
 use clap_sys::ext::state::CLAP_EXT_STATE;
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
 use clap_sys::host::clap_host;
@@ -337,6 +340,23 @@ unsafe fn channel_mut<'a, S>(channels: *mut *mut S, c: usize, n: usize) -> &'a m
     unsafe { std::slice::from_raw_parts_mut(*channels.add(c), n) }
 }
 
+static RENDER: clap_plugin_render = clap_plugin_render {
+    has_hard_realtime_requirement: Some(hard_realtime),
+    set: Some(render_set),
+};
+
+unsafe extern "C" fn hard_realtime(_plugin: *const clap_plugin) -> bool {
+    false
+}
+
+unsafe extern "C" fn render_set(plugin: *const clap_plugin, mode: clap_plugin_render_mode) -> bool {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let core = &unsafe { Instance::of(plugin) }.core;
+    let offline = mode == CLAP_RENDER_OFFLINE;
+    core.note(Kind::RenderMode, 0, f64::from(u8::from(offline)));
+    !(offline && core.script().refuse_offline)
+}
+
 static LATENCY: clap_plugin_latency = clap_plugin_latency { get: Some(latency) };
 static TAIL: clap_plugin_tail = clap_plugin_tail { get: Some(tail) };
 
@@ -359,6 +379,9 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
             } else {
                 ports::configurable()
             };
+        }
+        if is_id(id, CLAP_EXT_RENDER) {
+            return (&raw const RENDER).cast();
         }
         if is_id(id, CLAP_EXT_PARAMS) {
             params::table()

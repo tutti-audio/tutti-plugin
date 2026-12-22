@@ -41,7 +41,8 @@ impl Plugin {
     ///
     /// - [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput): the layout has other ports than the plugin declares (a [`Setup`] made for
     ///   another plugin), or the plugin refuses a block of the setup's size.
-    /// - [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported): the plugin cannot take `F` on an active port, cannot
+    /// - [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported): the plugin cannot take `F` on an active port (a CLAP
+    ///   plugin: on any port it declares), cannot
     ///   switch a port off or cannot change its layout, declares more than 128 audio ports one way, or the format cannot
     ///   express the channels asked.
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): the plugin declines the channels asked of a port (it says

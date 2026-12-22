@@ -131,6 +131,10 @@ pub mod script {
     pub const CALL_HOST: u32 = 1 << 19;
     /// Each block writes three points of one parameter.
     pub const EMIT_OUTPUT: u32 = 1 << 20;
+    /// CLAP: the aux input does not take 64-bit audio.
+    pub const AUX_NO_F64: u32 = 1 << 21;
+    /// CLAP: the plugin refuses the offline render mode.
+    pub const REFUSE_OFFLINE: u32 = 1 << 22;
     /// The render mode `Halve`, which gives half the main input.
     pub const HALVE: u32 = 5;
 }
@@ -254,6 +258,7 @@ pub fn closing_records(format: Format) -> Vec<Vec<Kind>> {
         #[cfg(feature = "clap")]
         Format::Clap => vec![vec![
             Kind::Init,
+            Kind::RenderMode,
             Kind::PortActive,
             Kind::PortActive,
             Kind::PortActive,
@@ -268,6 +273,7 @@ pub fn closing_records(format: Format) -> Vec<Vec<Kind>> {
                 Kind::Init,
                 Kind::Connect,
                 Kind::Setup,
+                Kind::RenderMode,
                 Kind::PortActive,
                 Kind::PortActive,
                 Kind::PortActive,

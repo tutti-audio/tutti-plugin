@@ -1,9 +1,11 @@
 use tutti_buffers::{Float, FloatWidth};
 use tutti_clap::{
     Active, AudioPortFlags, Direction as Wire, EventCapacity, Inactive, Plugin as Binding,
-    SampleSize,
+    RenderMode, SampleSize,
 };
-use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Layout, Ports, Setup};
+use tutti_plugin_types::{
+    Activation, Direction, Error, ErrorKind, Layout, Ports, ProcessMode, Setup,
+};
 use tutti_units::{Latency, Samples, Tail};
 
 use crate::activate::Activated;
@@ -14,14 +16,16 @@ use crate::error_map;
 use crate::processor::Binding as ProcessorBinding;
 use crate::{Failed, Plugin};
 
-/// Activates the plugin for `F`: the layout is applied, the plugin is activated (the smallest block is always 1) and
-/// what it reports is read.
+/// Activates the plugin for `F`: the plugin is told the render mode, the layout is applied, the plugin is activated
+/// (the smallest block is always 1) and what it reports is read.
 pub(crate) fn activate<F: Float>(
     mut plugin: Binding<Inactive>,
     ports: &Ports,
     setup: &Setup,
 ) -> Result<Activated<F>, Failed<Plugin>> {
-    if let Err(error) = apply::<F>(&mut plugin, &setup.layout) {
+    if let Err(error) =
+        render(&mut plugin, setup.mode).and_then(|()| apply::<F>(&mut plugin, ports, &setup.layout))
+    {
         return Err(Failed::new(Plugin::from_clap(plugin), error));
     }
     let events = EventCapacity::new(
@@ -99,18 +103,38 @@ pub(crate) fn close(plugin: Binding<Active>) -> Result<(), Failed<Binding<Active
     })
 }
 
-/// What a plugin takes of the layout before it is activated: the width on every active port, then each port switched on
-/// or off.
-fn apply<F: Float>(plugin: &mut Binding<Inactive>, layout: &Layout) -> Result<(), Error> {
+/// Tells a plugin with `clap.render` how it is processed. The plugin keeps the mode, so every activation says it.
+fn render(plugin: &mut Binding<Inactive>, mode: ProcessMode) -> Result<(), Error> {
+    let Some(view) = plugin.render() else {
+        return Ok(());
+    };
+    let wanted = match mode {
+        ProcessMode::Realtime => RenderMode::Realtime,
+        ProcessMode::Offline => RenderMode::Offline,
+    };
+    view.set(wanted).map_err(|e| {
+        error_map::clap(
+            format!("activate: the render mode {wanted} was not applied"),
+            e,
+        )
+    })
+}
+
+/// What a plugin takes of the layout before it is activated: the width, then each port switched on or off.
+///
+/// `f64` asks every declared port, active or not: CLAP hands the plugin a buffer for each, all of one width.
+fn apply<F: Float>(
+    plugin: &mut Binding<Inactive>,
+    ports: &Ports,
+    layout: &Layout,
+) -> Result<(), Error> {
     if F::WIDTH == FloatWidth::F64 {
-        for (direction, wire) in [
-            (Direction::Input, Wire::Input),
-            (Direction::Output, Wire::Output),
+        for (direction, wire, declared) in [
+            (Direction::Input, Wire::Input, ports.audio_inputs.len()),
+            (Direction::Output, Wire::Output, ports.audio_outputs.len()),
         ] {
-            for (index, entry) in layout_entries(layout, direction).iter().enumerate() {
-                if entry.is_some() {
-                    takes_f64(plugin, direction, wire, index)?;
-                }
+            for index in 0..declared {
+                takes_f64(plugin, direction, wire, index)?;
             }
         }
     }
@@ -124,7 +148,7 @@ fn layout_entries(layout: &Layout, direction: Direction) -> &[Option<tutti_buffe
     }
 }
 
-/// An active port takes 64-bit audio only when the plugin flags it.
+/// A port takes 64-bit audio only when the plugin flags it.
 fn takes_f64(
     plugin: &mut Binding<Inactive>,
     direction: Direction,

@@ -2,7 +2,7 @@
 //!
 //! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent, 5 Halve), bits
 //! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap), bit 6 refuses `activate`, bits `7..=11` change
-//! what the plugin declares of itself and bits `12..=20` what it takes and answers (see [`Script`]); every other bit is reserved and a word that sets one is
+//! what the plugin declares of itself and bits `12..=22` what it takes and answers (see [`Script`]); every other bit is reserved and a word that sets one is
 //! refused, so a test that scripts the plugin with a word this version does not know fails instead of running
 //! unconfigured.
 
@@ -86,6 +86,10 @@ pub(crate) struct Script {
     pub(crate) call_host: bool,
     /// Bit 20: each block writes three points of the first parameter, at offsets 0, 1 and 2.
     pub(crate) emit_output: bool,
+    /// Bit 21, CLAP only: the aux input does not take 64-bit audio.
+    pub(crate) aux_no_f64: bool,
+    /// Bit 22, CLAP only: `clap.render` refuses the offline mode.
+    pub(crate) refuse_offline: bool,
 }
 
 impl Default for Script {
@@ -108,6 +112,8 @@ impl Default for Script {
             refuse_process: false,
             call_host: false,
             emit_output: false,
+            aux_no_f64: false,
+            refuse_offline: false,
         }
     }
 }
@@ -131,7 +137,7 @@ impl Script {
             _ => return None,
         };
         let bit = |n: u32| word & (1 << n) != 0;
-        (word >> 21 == 0).then_some(Script {
+        (word >> 23 == 0).then_some(Script {
             mode,
             tail,
             refuse_activate: bit(6),
@@ -149,6 +155,8 @@ impl Script {
             refuse_process: bit(18),
             call_host: bit(19),
             emit_output: bit(20),
+            aux_no_f64: bit(21),
+            refuse_offline: bit(22),
         })
     }
 
@@ -172,6 +180,8 @@ impl Script {
             self.refuse_process,
             self.call_host,
             self.emit_output,
+            self.aux_no_f64,
+            self.refuse_offline,
         ];
         let flags = flags
             .iter()

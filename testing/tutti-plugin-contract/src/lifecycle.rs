@@ -2,7 +2,7 @@
 
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
 use tutti_plugin_host::{Controller, Failed, Plugin, Processor};
-use tutti_plugin_types::{ErrorKind, Layout, Setup};
+use tutti_plugin_types::{ErrorKind, Layout, ProcessMode, Setup};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 use tutti_units::{Latency, SampleRate, Samples, Tail};
 
@@ -13,7 +13,11 @@ use crate::{Format, spec};
 
 /// The lifecycle cases that apply to `format`: a case only a format can fail is listed for that format alone.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
-    let common: [(&'static str, Case); 19] = [
+    let common: [(&'static str, Case); 20] = [
+        (
+            "the_plugin_is_told_the_render_mode",
+            the_plugin_is_told_the_render_mode,
+        ),
         (
             "activation_reads_the_ports_back",
             activation_reads_the_ports_back,
@@ -91,10 +95,21 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     let only: Vec<(&'static str, Case)> = match format {
         // CLAP's layout extension is optional; VST 3's call is not.
         #[cfg(feature = "clap")]
-        Format::Clap => vec![(
-            "a_plugin_that_cannot_change_its_layout_is_unsupported",
-            a_plugin_that_cannot_change_its_layout_is_unsupported,
-        )],
+        Format::Clap => vec![
+            (
+                "a_plugin_that_cannot_change_its_layout_is_unsupported",
+                a_plugin_that_cannot_change_its_layout_is_unsupported,
+            ),
+            // Only CLAP has a render mode a plugin may refuse, and one buffer width for ports that are off.
+            (
+                "a_refused_offline_mode_hands_the_plugin_back",
+                a_refused_offline_mode_hands_the_plugin_back,
+            ),
+            (
+                "f64_is_asked_of_an_inactive_port_too",
+                f64_is_asked_of_an_inactive_port_too,
+            ),
+        ],
         // VST 3 has event buses a host switches on and a `setActive(false)` a plugin may refuse; CLAP has neither.
         #[cfg(feature = "vst3")]
         Format::Vst3 => vec![
@@ -290,6 +305,65 @@ fn a_refused_activation_returns_the_plugin(ctx: &Ctx<'_>) {
         "the binding's error is the cause"
     );
     configure(&mut plugin, 0);
+    let (controller, processor) = activate(plugin, setup(ctx));
+    end(controller, processor);
+}
+
+/// Every activation says whether it processes under realtime pressure, so a mode does not outlive its activation.
+fn the_plugin_is_told_the_render_mode(ctx: &Ctx<'_>) {
+    let mut offline = setup(ctx);
+    offline.mode = ProcessMode::Offline;
+    let (controller, processor) = activate(load(ctx), offline);
+    let plugin = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let (mut controller, processor) = activate(plugin, setup(ctx));
+    let modes: Vec<f64> = controller_transcripts(&mut controller)[0]
+        .of(Kind::RenderMode)
+        .map(|r| r.value)
+        .collect();
+    assert_eq!(modes, [1.0, 0.0]);
+    end(controller, processor);
+}
+
+/// A plugin that refuses the mode is not activated, and takes the other one.
+#[cfg(feature = "clap")]
+fn a_refused_offline_mode_hands_the_plugin_back(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    configure(&mut plugin, spec::script::REFUSE_OFFLINE);
+    let mut offline = setup(ctx);
+    offline.mode = ProcessMode::Offline;
+    let failed = plugin
+        .activate::<f32>(offline)
+        .expect_err("the plugin refuses the offline mode");
+    let (mut plugin, error) = failed.into_parts();
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert!(error.reason().starts_with("activate: "), "{error}");
+    let saved = transcripts(&mut plugin).swap_remove(0);
+    assert_eq!(saved.of(Kind::Activate).count(), 0);
+    let (controller, processor) = activate(plugin, setup(ctx));
+    end(controller, processor);
+}
+
+/// A CLAP plugin is handed a buffer for a port that is off too, so `f64` needs every declared port to take it.
+#[cfg(feature = "clap")]
+fn f64_is_asked_of_an_inactive_port_too(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    configure(&mut plugin, spec::script::AUX_NO_F64);
+    let aux_off = Layout::new(
+        &spec::ports(ctx.format),
+        vec![Some(ChannelMap::STEREO), None],
+        vec![Some(ChannelMap::STEREO)],
+    )
+    .expect("one entry per audio port");
+    let mut wanted = setup(ctx);
+    wanted.layout = aux_off;
+    let failed = plugin
+        .activate::<f64>(wanted)
+        .expect_err("the aux input does not take f64");
+    let (plugin, error) = failed.into_parts();
+    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+    assert!(error.reason().contains("input port 1"), "{error}");
     let (controller, processor) = activate(plugin, setup(ctx));
     end(controller, processor);
 }

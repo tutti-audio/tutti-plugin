@@ -6,6 +6,7 @@ use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Steinberg::Vst::BusDirections_::kInput;
 use tutti_vst3_sys::Steinberg::Vst::MediaTypes_::kAudio;
 use tutti_vst3_sys::Steinberg::Vst::ProcessContext_::StatesAndFlags_::kContTimeValid;
+use tutti_vst3_sys::Steinberg::Vst::ProcessModes_::kOffline;
 use tutti_vst3_sys::Steinberg::Vst::SpeakerArr::{kMono, kStereo};
 use tutti_vst3_sys::Steinberg::Vst::SymbolicSampleSizes_::{kSample32, kSample64};
 use tutti_vst3_sys::Steinberg::Vst::{
@@ -237,6 +238,9 @@ impl IAudioProcessorTrait for Component {
         };
         let max = u32::try_from(setup.maxSamplesPerBlock).unwrap_or(0);
         self.core.note(Kind::Setup, max, setup.sampleRate);
+        let offline = setup.processMode == kOffline as i32;
+        self.core
+            .note(Kind::RenderMode, 0, f64::from(u8::from(offline)));
         kResultOk
     }
 

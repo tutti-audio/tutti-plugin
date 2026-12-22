@@ -26,6 +26,7 @@ fn the_component_records_the_calls_in_the_order_they_arrived() {
             (Kind::Init, 0, 0.0),
             (Kind::Connect, 0, 0.0),
             (Kind::Setup, 512, 48_000.0),
+            (Kind::RenderMode, 0, 0.0),
             (Kind::Activate, 0, 0.0),
             (Kind::StartProcessing, 0, 0.0),
             (Kind::StopProcessing, 0, 0.0),

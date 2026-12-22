@@ -72,9 +72,12 @@ pub enum Kind {
     /// Whether the block's output lists for events and parameter changes were both given: the `value` is 1 when they
     /// were and 0 when one was null. CLAP has one list, `out_events`.
     OutputLists,
+    /// The render mode the host set: the `value` is 1 for offline and 0 for realtime (CLAP `clap.render`; VST 3
+    /// `ProcessSetup::processMode`).
+    RenderMode,
 }
 
-const KINDS: [Kind; 19] = [
+const KINDS: [Kind; 20] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -94,6 +97,7 @@ const KINDS: [Kind; 19] = [
     Kind::BusChannels,
     Kind::BusSilence,
     Kind::OutputLists,
+    Kind::RenderMode,
 ];
 
 impl Kind {
