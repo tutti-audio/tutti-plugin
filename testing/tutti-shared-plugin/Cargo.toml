@@ -16,4 +16,5 @@ workspace = true
 
 [dependencies]
 clap-sys.workspace = true
+raw-window-handle.workspace = true
 tutti-vst3-sys.workspace = true

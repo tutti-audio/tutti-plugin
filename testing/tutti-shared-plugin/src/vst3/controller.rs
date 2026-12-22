@@ -17,9 +17,11 @@ use tutti_vst3_sys::Steinberg::{
     kResultFalse, kResultOk, tresult,
 };
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use super::state::{read_all, write_all};
+use super::view::{self, Window};
 use super::{fill_wide, notices};
 use crate::core::Core;
 use crate::core::cue::{self, Edit};
@@ -28,7 +30,9 @@ use crate::transcript::Kind;
 
 /// The edit controller object.
 pub(super) struct Controller {
-    core: Core,
+    core: Arc<Core>,
+    /// The view the controller made last, shared with the view so that it can ask through its frame.
+    window: Arc<Window>,
     /// The host's component handler, which the host keeps alive until it sets another or null.
     handler: AtomicPtr<IComponentHandler>,
     /// Whether the MIDI mapping has changed to `spec::remapped`.
@@ -38,7 +42,8 @@ pub(super) struct Controller {
 impl Controller {
     pub(super) fn new() -> Controller {
         Controller {
-            core: Core::new(),
+            core: Arc::new(Core::new()),
+            window: Arc::default(),
             handler: AtomicPtr::new(std::ptr::null_mut()),
             remapped: AtomicBool::new(false),
         }
@@ -61,6 +66,7 @@ impl Controller {
             notices::tell(handler, told);
             notices::edit(handler, told);
         }
+        view::ask(&self.core, &self.window, told);
     }
 
     /// A state was restored: tells what its `Script` value names.
@@ -291,7 +297,10 @@ impl IEditControllerTrait for Controller {
     }
 
     unsafe fn createView(&self, _name: FIDString) -> *mut IPlugView {
-        std::ptr::null_mut()
+        if self.core.cue() == cue::NO_EDITOR {
+            return std::ptr::null_mut();
+        }
+        view::create(&self.core, &self.window)
     }
 }
 

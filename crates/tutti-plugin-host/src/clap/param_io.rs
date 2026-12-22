@@ -11,10 +11,11 @@ use tutti_units::{Normalized, Samples, Tail};
 
 use crate::clap::edits::{self, Recorder, Taker};
 use crate::clap::events_in;
-use crate::clap::notices::levels;
+use crate::clap::notices::take_levels;
 use crate::clap::params::{flags, listed, steps};
 use crate::clap::state;
 use crate::controller::{ControllerBinding, Reading};
+use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::error_map;
 use crate::input::{BlockInput, ParamSlot, PushErrorKind};
@@ -292,6 +293,10 @@ impl ControllerBinding for Main {
         Some(&mut self.plugin)
     }
 
+    fn editor(&mut self) -> &mut dyn EditorBinding {
+        &mut self.plugin
+    }
+
     fn save_state(&mut self) -> Result<State, Error> {
         state::save(&mut self.plugin)
     }
@@ -305,7 +310,7 @@ impl ControllerBinding for Main {
     }
 
     fn take_levels(&mut self) -> Levels {
-        levels(self.plugin.take_notices())
+        take_levels(&mut self.plugin)
     }
 
     fn take_edits(&mut self) -> Edits {

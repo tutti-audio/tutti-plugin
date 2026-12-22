@@ -28,11 +28,13 @@ serde = [
     "tutti-midi1/serde",
     "tutti-music/serde",
     "bitflags/serde",
+    "dpi/serde",
 ]
 
 [dependencies]
 serde = { workspace = true, optional = true }
 bitflags.workspace = true
+dpi.workspace = true
 tutti-param.workspace = true
 tutti-units.workspace = true
 tutti-buffers.workspace = true

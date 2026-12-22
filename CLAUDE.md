@@ -65,7 +65,7 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, optional), on `tutti-rt-main-thread`,
    for the audio path on `tutti-buffers`, `tutti-rt-metrics`, `tutti-rt-seqlock` (the parameter values' carrier),
    `tutti-events` (an event's place in a block), `tutti-midi1` (the MIDI messages a push tells apart),
-   `flush-denormals` and `arrayvec`, and on `tracing`
+   `dpi` and `raw-window-handle` (the editor's size and parent window), `flush-denormals` and `arrayvec`, and on `tracing`
    (`vst3`) for diagnostics; never on scan or probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.
    `Processor::{process, flush, reset}` never allocate, free, lock, wait or log, and the contract runs them under
    `assert_no_alloc`.
@@ -73,7 +73,7 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's tests load: a CLAP and VST 3 library that
 crashes, hangs, exits or refuses as its sidecar file says.
 `testing/tutti-shared-plugin` (never shipped) is the witness the host's contract opens: one library exporting CLAP (and, later,
-VST 3), depending on the format headers only and on no tutti crate, configured only through its state (a script word) and
+VST 3), depending on the format headers and `raw-window-handle` (the window of its fake editor) only and on no tutti crate, configured only through its state (a script word) and
 read back through the transcript it saves (`tutti_shared_plugin::transcript`).
 
 `testing/tutti-plugin-contract` (never shipped, dev-only: nothing under `crates/` depends on it) is the host's contract: every

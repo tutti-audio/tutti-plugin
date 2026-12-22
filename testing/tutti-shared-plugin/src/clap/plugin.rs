@@ -18,6 +18,7 @@ use clap_sys::events::{
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
 use clap_sys::ext::audio_ports_activation::CLAP_EXT_AUDIO_PORTS_ACTIVATION;
 use clap_sys::ext::configurable_audio_ports::CLAP_EXT_CONFIGURABLE_AUDIO_PORTS;
+use clap_sys::ext::gui::CLAP_EXT_GUI;
 use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_plugin_latency};
 use clap_sys::ext::log::{CLAP_EXT_LOG, CLAP_LOG_WARNING, clap_host_log};
 use clap_sys::ext::note_ports::CLAP_EXT_NOTE_PORTS;
@@ -33,7 +34,7 @@ use clap_sys::process::{
     CLAP_PROCESS_CONTINUE, CLAP_PROCESS_ERROR, clap_process, clap_process_status,
 };
 
-use super::{is_id, notices, params, ports, state};
+use super::{gui, is_id, notices, params, ports, state};
 use crate::core::cue::{self, Edit};
 use crate::core::script::Mode;
 use crate::core::spec::{GAIN, LAST_MESSAGE, PARAMS, TONE};
@@ -714,6 +715,9 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
             } else {
                 ports::configurable()
             };
+        }
+        if is_id(id, CLAP_EXT_GUI) && Instance::of(plugin).core.cue() != cue::NO_EDITOR {
+            return gui::table();
         }
         if is_id(id, CLAP_EXT_RENDER) {
             return (&raw const RENDER).cast();

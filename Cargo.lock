@@ -206,6 +206,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
+name = "dpi"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "embedded-io"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -873,7 +882,7 @@ dependencies = [
 [[package]]
 name = "tutti-clap"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=5f03a7f569a0e51e9309b2a7f78e85fbc35db131#5f03a7f569a0e51e9309b2a7f78e85fbc35db131"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=638d5844ccf7b785f21762c6c87575114276cd6e#638d5844ccf7b785f21762c6c87575114276cd6e"
 dependencies = [
  "bitflags",
  "clap-sys",
@@ -901,7 +910,7 @@ dependencies = [
 [[package]]
 name = "tutti-clap-test-plugin"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=5f03a7f569a0e51e9309b2a7f78e85fbc35db131#5f03a7f569a0e51e9309b2a7f78e85fbc35db131"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=638d5844ccf7b785f21762c6c87575114276cd6e#638d5844ccf7b785f21762c6c87575114276cd6e"
 dependencies = [
  "clap-sys",
 ]
@@ -1003,7 +1012,9 @@ name = "tutti-plugin-host"
 version = "0.1.0"
 dependencies = [
  "arrayvec",
+ "dpi",
  "flush-denormals",
+ "raw-window-handle",
  "tracing",
  "trybuild",
  "tutti-buffers",
@@ -1060,6 +1071,7 @@ name = "tutti-plugin-types"
 version = "0.1.0"
 dependencies = [
  "bitflags",
+ "dpi",
  "postcard",
  "serde",
  "serde_bytes",
@@ -1150,6 +1162,7 @@ name = "tutti-shared-plugin"
 version = "0.1.0"
 dependencies = [
  "clap-sys",
+ "raw-window-handle",
  "tutti-vst3-sys",
 ]
 
@@ -1203,7 +1216,7 @@ dependencies = [
 [[package]]
 name = "tutti-vst3"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=5f03a7f569a0e51e9309b2a7f78e85fbc35db131#5f03a7f569a0e51e9309b2a7f78e85fbc35db131"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=638d5844ccf7b785f21762c6c87575114276cd6e#638d5844ccf7b785f21762c6c87575114276cd6e"
 dependencies = [
  "bitflags",
  "keyboard-types",
@@ -1235,7 +1248,7 @@ source = "git+https://github.com/tutti-audio/tutti-vst3-sys?rev=3f3a24bea6405b7f
 [[package]]
 name = "tutti-vst3-test-plugin"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=5f03a7f569a0e51e9309b2a7f78e85fbc35db131#5f03a7f569a0e51e9309b2a7f78e85fbc35db131"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=638d5844ccf7b785f21762c6c87575114276cd6e#638d5844ccf7b785f21762c6c87575114276cd6e"
 dependencies = [
  "tutti-vst3-sys",
 ]

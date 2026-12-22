@@ -5,7 +5,8 @@
 //! id order), the count of records the plugin had no room for (`u32`), the record count (`u32`), and the records,
 //! each a kind byte, an id (`u32`) and a value (`f64`). Then the saving object's serial number (`u32`), the count of
 //! ended objects the plugin's library remembers (`u32`) and each of them: its serial number (`u32`), its record count
-//! (`u32`) and the kind byte of each record. Restoring it sets the script word and the values and
+//! (`u32`) and the kind byte of each record. Then the count of parent windows the library's editors hold (`u32`) and
+//! each handle (`u64`). Restoring it sets the script word and the values and
 //! imports nothing else: a restored plugin starts its own transcript.
 
 use std::fmt;
@@ -131,6 +132,34 @@ pub enum Kind {
     /// CLAP `clap_plugin_params::flush`: the `id` is how many events the input list holds, the `value` 1 when an output
     /// list was given. What each event was follows, as in a block. A VST 3 flush is a [`Kind::Block`] of no frames.
     Flush,
+    /// The editor was made (CLAP `gui.create`, the `id` the window api and the `value` 1 when floating; VST 3
+    /// `createView`).
+    EditorCreate,
+    /// VST 3 `IPlugView::setFrame`: the `value` is 1 for a frame and 0 for null.
+    EditorFrame,
+    /// The scale (CLAP `gui.set_scale`, VST 3 `setContentScaleFactor`): the `value` is the factor as received.
+    EditorScale,
+    /// The window (CLAP `gui.set_parent`, VST 3 `attached`): the `id` is the window system (1 Win32, 2 Cocoa, 3 X11),
+    /// the `value` the handle.
+    EditorParent,
+    /// CLAP `gui.show`.
+    EditorShow,
+    /// The size was asked (CLAP `gui.get_size`, VST 3 `getSize`).
+    EditorSize,
+    /// Whether it resizes was asked (CLAP `gui.can_resize`, VST 3 `canResize`).
+    EditorCanResize,
+    /// A size to adjust (CLAP `gui.adjust_size`, VST 3 `checkSizeConstraint`): the `id` is the width and the `value`
+    /// the height.
+    EditorAdjust,
+    /// A size set (CLAP `gui.set_size`, VST 3 `onSize`), as [`Kind::EditorAdjust`].
+    EditorSetSize,
+    /// VST 3 `IPlugView::removed`.
+    EditorRemoved,
+    /// The editor ended (CLAP `gui.destroy`; VST 3 the view's last reference released).
+    EditorDestroy,
+    /// What the host answered a request of the plugin's: the `id` is 0 for a resize, 1 for a show and 2 for a hide, the
+    /// `value` 1 for yes.
+    EditorAnswer,
 }
 
 /// What a [`Kind::TransportValue`] is of. The host's system time is not recorded: it is a clock's.
@@ -176,7 +205,7 @@ pub fn note_address(port: u16, channel: u16, key: u16) -> u32 {
     u32::from(port) << 24 | u32::from(channel) << 8 | u32::from(key)
 }
 
-const KINDS: [Kind; 41] = [
+const KINDS: [Kind; 53] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -218,6 +247,18 @@ const KINDS: [Kind; 41] = [
     Kind::Transport,
     Kind::TransportValue,
     Kind::Flush,
+    Kind::EditorCreate,
+    Kind::EditorFrame,
+    Kind::EditorScale,
+    Kind::EditorParent,
+    Kind::EditorShow,
+    Kind::EditorSize,
+    Kind::EditorCanResize,
+    Kind::EditorAdjust,
+    Kind::EditorSetSize,
+    Kind::EditorRemoved,
+    Kind::EditorDestroy,
+    Kind::EditorAnswer,
 ];
 
 impl Kind {
@@ -269,6 +310,8 @@ pub struct Saved {
     /// the OS (some never unload a library), so it may name objects of a much earlier use of the library: look one up
     /// by its serial number.
     pub farewells: Vec<Farewell>,
+    /// The handles of the parent windows the library's editors hold, one per editor attached and not yet ended.
+    pub parents: Vec<u64>,
 }
 
 impl Saved {
@@ -384,6 +427,13 @@ pub fn parse(bytes: &[u8]) -> Result<Saved, ParseError> {
             .collect::<Result<Vec<_>, _>>()?;
         farewells.push(Farewell { serial, kinds });
     }
+    let parents = body.u32()?;
+    if parents as usize > CAPACITY {
+        return Err(ParseError::TooManyRecords(parents));
+    }
+    let parents = (0..parents)
+        .map(|_| body.take().map(u64::from_le_bytes))
+        .collect::<Result<Vec<_>, _>>()?;
     if !body.0.is_empty() {
         return Err(ParseError::TrailingBytes);
     }
@@ -394,6 +444,7 @@ pub fn parse(bytes: &[u8]) -> Result<Saved, ParseError> {
         records,
         serial,
         farewells,
+        parents,
     })
 }
 
@@ -452,6 +503,10 @@ pub fn encode(saved: &Saved) -> Vec<u8> {
         out.extend_from_slice(&farewell.serial.to_le_bytes());
         out.extend_from_slice(&count(farewell.kinds.len(), CAPACITY));
         out.extend(farewell.kinds.iter().map(|kind| kind.code()));
+    }
+    out.extend_from_slice(&count(saved.parents.len(), CAPACITY));
+    for parent in &saved.parents {
+        out.extend_from_slice(&parent.to_le_bytes());
     }
     out
 }

@@ -1,11 +1,28 @@
 //! CLAP's notices as the layer's levels.
 
-use tutti_clap::{AudioPortsRescan, Changed, NotePortsRescan, Notices, ParamRescan, Requests};
+use tutti_clap::{
+    AudioPortsRescan, Changed, Main, NotePortsRescan, Notices, ParamRescan, Plugin, Requests,
+};
 use tutti_plugin_types::RestartReasons;
 
+use crate::editor::editor_size;
 use crate::notices::Levels;
 
-pub(crate) fn levels(notices: Notices) -> Levels {
+/// Takes the plugin's notices, and destroys a gui it says is destroyed, as `gui.h` asks.
+pub(crate) fn take_levels<S: Main>(plugin: &mut Plugin<S>) -> Levels {
+    let notices = plugin.take_notices();
+    if notices
+        .gui
+        .closed
+        .is_some_and(|closed| closed.was_destroyed)
+        && let Some(mut gui) = plugin.gui()
+    {
+        gui.destroy();
+    }
+    levels(notices)
+}
+
+fn levels(notices: Notices) -> Levels {
     let mut reasons = RestartReasons::empty();
     reasons.set(
         RestartReasons::LATENCY,
@@ -28,8 +45,12 @@ pub(crate) fn levels(notices: Notices) -> Levels {
         state_dirty: notices.changed.contains(Changed::STATE_DIRTY),
         process: notices.requests.contains(Requests::PROCESS),
         flush: notices.requests.contains(Requests::PARAMS_FLUSH),
-        // CLAP's request for its editor is a command, which the layer does not take.
-        editor: false,
+        editor: notices.gui.visible == Some(true),
+        editor_resize: notices
+            .gui
+            .resize
+            .and_then(|size| editor_size(size.width.into(), size.height.into())),
+        editor_closed: notices.gui.closed.is_some(),
         callback: notices.requests.contains(Requests::CALLBACK),
     }
 }

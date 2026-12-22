@@ -2,6 +2,7 @@
 //! decodes its host's calls into the calls below and encodes the answers back; nothing here names a format.
 
 pub(crate) mod cue;
+pub(crate) mod editor;
 pub(crate) mod script;
 pub(crate) mod spec;
 mod transcript_rec;
@@ -87,6 +88,10 @@ struct Inner {
     keys: Keys,
     /// Whether the processor was given the `Script` parameter since the shell last asked.
     cued: bool,
+    /// The size of the object's fake editor.
+    editor: (u32, u32),
+    /// The handle of the window the editor holds.
+    window: Option<u64>,
 }
 
 /// The keys down through one block: those down at its start, one bit a key, and each change.
@@ -141,6 +146,8 @@ impl Core {
                 },
                 keys: Keys::default(),
                 cued: false,
+                editor: editor::SIZE,
+                window: None,
             }),
         }
     }
@@ -156,6 +163,27 @@ impl Core {
 
     pub(crate) fn script(&self) -> Script {
         self.lock().script
+    }
+
+    pub(crate) fn editor_size(&self) -> (u32, u32) {
+        self.lock().editor
+    }
+
+    pub(crate) fn set_editor_size(&self, size: (u32, u32)) {
+        self.lock().editor = size;
+    }
+
+    /// The editor was given the window `handle`.
+    pub(crate) fn take_window(&self, handle: u64) {
+        self.lock().window = Some(handle);
+        editor::take_parent(handle);
+    }
+
+    /// The editor no longer holds its window.
+    pub(crate) fn leave_window(&self) {
+        if let Some(handle) = self.lock().window.take() {
+            editor::leave_parent(handle);
+        }
     }
 
     /// What the `Script` parameter's value names, one of [`cue`].
@@ -486,6 +514,7 @@ impl Core {
             records: inner.recorder.records().to_vec(),
             serial: self.serial,
             farewells,
+            parents: editor::parents(),
         })
     }
 

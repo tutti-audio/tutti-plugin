@@ -2,6 +2,8 @@ use bitflags::bitflags;
 use tutti_param::ParamId;
 use tutti_units::{Normalized, Tail};
 
+use crate::EditorSize;
+
 bitflags! {
     /// Why a plugin asks to be restarted.
     ///
@@ -81,6 +83,12 @@ pub enum Notice {
     FlushRequested,
     /// The plugin asks for its editor to be opened.
     EditorRequested,
+    /// The plugin asked, from a thread that is not the main one, for its editor to have this size; the last ask wins.
+    /// The app resizes its window and gives the editor the size (`set_size`).
+    EditorResize(EditorSize),
+    /// The plugin says its window was closed or its connection to it lost (CLAP `gui.closed`). Where the plugin says
+    /// the editor was destroyed the host has ended it, and it is not open; otherwise it is, and the app closes it.
+    EditorClosed,
     /// The plugin's user edited a parameter in the plugin's own window.
     Edit {
         /// The parameter.

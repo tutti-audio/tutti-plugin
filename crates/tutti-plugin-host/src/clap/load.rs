@@ -6,6 +6,8 @@ use tutti_plugin_types::{Error, ErrorKind};
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::Host;
+use crate::clap::Requests;
+use crate::editor::Resize;
 use crate::error_map;
 
 /// Opens the library, makes the binding's host and creates the plugin `id` of the library's factory.
@@ -16,6 +18,7 @@ pub(crate) fn load(
     file: &PluginFile,
     id: &ClapId,
     host: &Host,
+    resize: Resize,
 ) -> Result<Plugin<Inactive>, Error> {
     let call = "load";
     let mut binding = Binding::new(main, host.name(), host.version()).map_err(|e| {
@@ -34,6 +37,7 @@ pub(crate) fn load(
         )
         .with_audio_ports(AudioPortsRescan::all())
         .with_note_ports(NoteDialects::CLAP | NoteDialects::MIDI);
+    binding = binding.with_gui(Requests { resize });
     if let Some(wake) = host.wake() {
         binding = binding.with_notify(move |_| wake());
     }

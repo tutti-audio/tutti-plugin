@@ -257,8 +257,7 @@ pub mod cue {
     /// A group of two values with no gesture: `Gain` at 0.25, `Tone` at 0.75 (VST 3).
     #[cfg(feature = "vst3")]
     pub const EDIT_GROUP_VALUES: u8 = 35;
-    /// Asks for the editor, twice (VST 3).
-    #[cfg(feature = "vst3")]
+    /// Asks for the editor: twice in VST 3, once in CLAP.
     pub const OPEN_EDITOR: u8 = 36;
     /// From now on the controller performs each value the host sets (VST 3).
     #[cfg(feature = "vst3")]
@@ -286,6 +285,38 @@ pub mod cue {
     /// From now on the plugin has no `clap.state`.
     #[cfg(feature = "clap")]
     pub const NO_STATE_EXTENSION: u8 = 45;
+    /// The editor asks to be resized.
+    pub const EDITOR_RESIZE: u8 = 50;
+    /// The editor asks to be resized from a thread of its own.
+    pub const EDITOR_RESIZE_THREAD: u8 = 51;
+    /// The editor asks to be shown from a thread of its own (CLAP).
+    #[cfg(feature = "clap")]
+    pub const EDITOR_SHOW_THREAD: u8 = 52;
+    /// The editor asks to be hidden (CLAP).
+    #[cfg(feature = "clap")]
+    pub const EDITOR_HIDE: u8 = 53;
+    /// The editor says it was destroyed (CLAP).
+    #[cfg(feature = "clap")]
+    pub const EDITOR_CLOSED: u8 = 54;
+    /// The editor says its window is lost, not destroyed (CLAP).
+    #[cfg(feature = "clap")]
+    pub const EDITOR_LOST: u8 = 55;
+    /// From then on the editor gives a side past `i32::MAX`.
+    pub const EDITOR_OVERFLOW: u8 = 56;
+    /// From then on the editor gives a rect of negative width (VST 3).
+    #[cfg(feature = "vst3")]
+    pub const EDITOR_NEGATIVE: u8 = 57;
+    /// From then on the editor refuses its window.
+    pub const EDITOR_REFUSE_PARENT: u8 = 58;
+    /// From then on the editor is not shown (CLAP).
+    #[cfg(feature = "clap")]
+    pub const EDITOR_REFUSE_SHOW: u8 = 59;
+    /// From then on the editor takes no scale.
+    pub const EDITOR_REFUSE_SCALE: u8 = 60;
+    /// From then on the plugin has no editor.
+    pub const NO_EDITOR: u8 = 61;
+    /// From then on the editor is for no window system of this platform.
+    pub const EDITOR_OTHER_SYSTEM: u8 = 62;
 }
 
 /// The values the state cases restore, normalized and in id order: none but `Meter` and `Script` is its default.

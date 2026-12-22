@@ -1,6 +1,7 @@
 //! The CLAP shell over `clap-sys`: the entry, the factory, one plugin and the extensions it answers.
 
 mod entry;
+mod gui;
 mod notices;
 mod params;
 mod plugin;

@@ -27,6 +27,8 @@
 //!   start of a block or in a flush ([`Controller::unapplied`]). [`Controller::to_plain`],
 //!   [`Controller::to_normalized`], [`Controller::value_to_text`] and [`Controller::text_to_value`] convert, and
 //!   [`Controller::params`] lists.
+//! - [`Plugin::editor`] or [`Controller::editor`]: the plugin's own window, an [`Editor`] in a window of the app's,
+//!   sized in [`EditorSize`]. [`Load::with_editor_resize`] answers the sizes the plugin asks for.
 //! - [`Controller::take_notices`]: what the plugin told the host, as [`Notice`](tutti_plugin_types::Notice)s, such as a
 //!   restart, changed parameters, a changed state, and the edits its user makes in the plugin's own window.
 //!   [`Controller::counts`] counts what went wrong on the main side.
@@ -56,6 +58,8 @@
 //!             Notice::ParamsChanged { .. } => { /* list the parameters, read the values */ }
 //!             Notice::StateDirty => { /* mark the project modified */ }
 //!             Notice::EditorRequested => { /* open the plugin's editor */ }
+//!             Notice::EditorResize(_size) => { /* resize the app's window, then `Editor::set_size` */ }
+//!             Notice::EditorClosed => { /* take the editor's window down */ }
 //!             // What the user did in the plugin's own window.
 //!             Notice::EditGroupBegin | Notice::EditGroupEnd => { /* one undo step around them */ }
 //!             Notice::Edit { id, kind } => match kind {
@@ -86,6 +90,7 @@ mod clap;
 mod closed;
 mod controller;
 mod convert;
+mod editor;
 mod edits;
 mod error_map;
 mod failed;
@@ -105,6 +110,7 @@ mod wanted;
 
 pub use closed::{Closed, Deactivated};
 pub use controller::Controller;
+pub use editor::Editor;
 pub use failed::Failed;
 pub use host::Host;
 pub use input::{PushError, PushErrorKind};
@@ -112,9 +118,10 @@ pub use notices::ControllerCounts;
 pub use plugin::{Load, Plugin};
 pub use process::{Output, Process, ProcessError};
 pub use processor::{Processor, ProcessorCounts};
+pub use raw_window_handle;
 #[cfg(feature = "clap")]
 pub use tutti_clap;
-pub use tutti_plugin_types::{Error, ErrorKind, InstanceId, State};
+pub use tutti_plugin_types::{EditorSize, Error, ErrorKind, InstanceId, State};
 pub use tutti_rt_main_thread::MainThreadMarker;
 #[cfg(feature = "vst3")]
 pub use tutti_vst3;

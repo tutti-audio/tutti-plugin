@@ -3,6 +3,7 @@
 use tutti_plugin_types::RestartReasons;
 use tutti_vst3::{Changed, Notices, RestartFlags};
 
+use crate::editor::editor_size;
 use crate::notices::Levels;
 
 pub(crate) fn levels(notices: Notices) -> Levels {
@@ -27,6 +28,9 @@ pub(crate) fn levels(notices: Notices) -> Levels {
                 | RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED,
         ),
         state_dirty: notices.changed.contains(Changed::STATE_DIRTY),
+        editor_resize: notices
+            .view_resize
+            .and_then(|rect| editor_size(rect.width(), rect.height())),
         ..Levels::default()
     }
 }

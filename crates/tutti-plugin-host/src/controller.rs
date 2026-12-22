@@ -4,6 +4,7 @@ use tutti_buffers::Float;
 use tutti_plugin_types::{Activation, Error, ErrorKind, InstanceId, Notice, ParamInfo, State};
 use tutti_units::{Normalized, Tail};
 
+use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::notices::Levels;
 use crate::wanted::{Listed, Wanted};
@@ -85,6 +86,9 @@ pub(crate) trait ControllerBinding {
 
     /// The binding's counts of the main side. [`ControllerCounts::values_clamped`] is the layer's own.
     fn counts(&self) -> ControllerCounts;
+
+    /// What an [`Editor`](crate::Editor) calls.
+    fn editor(&mut self) -> &mut dyn EditorBinding;
 
     /// The CLAP plugin, when this is one.
     #[cfg(feature = "clap")]

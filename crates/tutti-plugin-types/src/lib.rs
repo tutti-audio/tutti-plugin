@@ -19,10 +19,12 @@
 //! - [`Transport`]: where the app's timeline is at a block.
 //! - [`Notice`], [`EditKind`] and [`RestartReasons`]: what a plugin tells its host.
 //! - [`State`]: a plugin's saved state.
+//! - [`EditorSize`]: the size of a plugin's window, in [`dpi`]'s types.
 
 #![forbid(unsafe_code)]
 
 mod activation;
+mod editor;
 mod error;
 mod event;
 mod expression;
@@ -37,6 +39,8 @@ mod state;
 mod transport;
 
 pub use activation::Activation;
+pub use dpi;
+pub use editor::EditorSize;
 pub use error::{Error, ErrorKind};
 pub use event::{Event, OutEvent, ParamChange};
 pub use expression::Expression;

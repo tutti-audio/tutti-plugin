@@ -37,6 +37,8 @@ tutti-midi1.workspace = true
 tutti-param.workspace = true
 tutti-units.workspace = true
 # The audio thread: a fixed-size list of port buffers, the denormal mode and the counts.
+dpi.workspace = true
+raw-window-handle.workspace = true
 arrayvec = { version = "0.7", optional = true }
 flush-denormals.workspace = true
 tutti-rt-metrics.workspace = true

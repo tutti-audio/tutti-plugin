@@ -4,7 +4,9 @@ use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3::{ClassId, Host as Binding, HostExtensions, Inactive, Module, Plugin};
 
 use crate::Host;
+use crate::editor::Resize;
 use crate::error_map;
+use crate::vst3::Requests;
 
 /// Opens the module, makes the binding's host and creates the effect class `uid` of the module's factory.
 ///
@@ -15,6 +17,7 @@ pub(crate) fn load(
     file: &PluginFile,
     uid: &ClassUid,
     host: &Host,
+    resize: Resize,
 ) -> Result<Plugin<Inactive>, Error> {
     let call = "load";
     // The db holds the id as it is printed, in Steinberg's order, on every OS.
@@ -27,6 +30,7 @@ pub(crate) fn load(
     })?;
     // `IComponentHandler2` is where a plugin says its state changed (`setDirty`).
     binding = binding.with_extensions(HostExtensions::COMPONENT_HANDLER_2);
+    binding = binding.with_gui(Requests { resize });
     if let Some(wake) = host.wake() {
         binding = binding.with_notify(move |_| wake());
     }

@@ -14,14 +14,19 @@ fn head(word: u32, dropped: u32, count: u32) -> Vec<u8> {
     b
 }
 
-/// What follows the records: the saving object's serial, then each ended object's serial and record kinds.
-fn tail(serial: u32, farewells: &[(u32, &[u8])]) -> Vec<u8> {
+/// What follows the records: the saving object's serial, then each ended object's serial and record kinds, then the
+/// handles of the windows the library's editors are in.
+fn tail(serial: u32, farewells: &[(u32, &[u8])], parents: &[u64]) -> Vec<u8> {
     let mut b = serial.to_le_bytes().to_vec();
     b.extend((farewells.len() as u32).to_le_bytes());
     for (serial, kinds) in farewells {
         b.extend(serial.to_le_bytes());
         b.extend((kinds.len() as u32).to_le_bytes());
         b.extend(*kinds);
+    }
+    b.extend((parents.len() as u32).to_le_bytes());
+    for parent in parents {
+        b.extend(parent.to_le_bytes());
     }
     b
 }
@@ -38,7 +43,7 @@ fn the_reader_parses_the_layout() {
     let mut b = head(0x21, 3, 2);
     b.extend(record(1, 512, 48_000.0));
     b.extend(record(7, 65_536, 1.0));
-    b.extend(tail(9, &[(4, &[0, 13])]));
+    b.extend(tail(9, &[(4, &[0, 13])], &[7, 1 << 40]));
     let saved = transcript::parse(&b).unwrap();
     assert_eq!((saved.word, saved.dropped), (0x21, 3));
     assert_eq!(saved.values, [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]);
@@ -57,6 +62,7 @@ fn the_reader_parses_the_layout() {
     assert_eq!(saved.serial, 9);
     assert_eq!(saved.farewell(4), Some(&[Kind::Init, Kind::Terminate][..]));
     assert_eq!(saved.farewell(9), None);
+    assert_eq!(saved.parents, [7, 1 << 40]);
 }
 
 #[test]
@@ -64,7 +70,7 @@ fn the_reader_refuses_what_is_not_a_state() {
     let good = head(0, 0, 1)
         .into_iter()
         .chain(record(0, 0, 0.0))
-        .chain(tail(1, &[]))
+        .chain(tail(1, &[], &[]))
         .collect::<Vec<_>>();
     assert!(transcript::parse(&good).is_ok());
     assert_eq!(transcript::parse(&good[..2]), Err(ParseError::Truncated));
@@ -188,10 +194,22 @@ fn a_kind_is_named_by_its_code_and_a_code_past_the_kinds_names_none() {
         (38, Kind::Transport),
         (39, Kind::TransportValue),
         (40, Kind::Flush),
+        (41, Kind::EditorCreate),
+        (42, Kind::EditorFrame),
+        (43, Kind::EditorScale),
+        (44, Kind::EditorParent),
+        (45, Kind::EditorShow),
+        (46, Kind::EditorSize),
+        (47, Kind::EditorCanResize),
+        (48, Kind::EditorAdjust),
+        (49, Kind::EditorSetSize),
+        (50, Kind::EditorRemoved),
+        (51, Kind::EditorDestroy),
+        (52, Kind::EditorAnswer),
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(41), None);
+    assert_eq!(Kind::from_code(53), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

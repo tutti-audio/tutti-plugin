@@ -19,6 +19,7 @@ use tutti_units::{Normalized, Tail};
 use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams};
 
 use crate::controller::{ControllerBinding, Reading};
+use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::error_map;
 use crate::input::{BlockInput, ParamSlot, Point};
@@ -361,6 +362,10 @@ impl ControllerBinding for Main {
 
     fn as_vst3(&mut self) -> Option<&mut Plugin<Active>> {
         Some(&mut self.plugin)
+    }
+
+    fn editor(&mut self) -> &mut dyn EditorBinding {
+        &mut self.plugin
     }
 
     fn save_state(&mut self) -> Result<State, Error> {

@@ -3,7 +3,7 @@
 //! A format answers a take as [`Levels`], the same flags for both; the layer merges takes and turns them into
 //! [`Notice`]s. The layer keeps nothing but the levels an activation took and could not satisfy.
 
-use tutti_plugin_types::{Notice, RestartReasons};
+use tutti_plugin_types::{EditorSize, Notice, RestartReasons};
 use tutti_units::{Losses, Tail};
 
 use crate::{Controller, Plugin};
@@ -23,6 +23,10 @@ pub(crate) struct Levels {
     /// CLAP `params.request_flush`.
     pub(crate) flush: bool,
     pub(crate) editor: bool,
+    /// The size asked for off the main thread.
+    pub(crate) editor_resize: Option<EditorSize>,
+    /// CLAP `gui.closed`.
+    pub(crate) editor_closed: bool,
     /// CLAP `request_callback`: a main-thread call is owed. It is no notice.
     pub(crate) callback: bool,
 }
@@ -39,6 +43,8 @@ impl Levels {
         self.process |= other.process;
         self.flush |= other.flush;
         self.editor |= other.editor;
+        self.editor_resize = other.editor_resize.or(self.editor_resize);
+        self.editor_closed |= other.editor_closed;
         self.callback |= other.callback;
     }
 
@@ -51,6 +57,8 @@ impl Levels {
             process: self.process,
             flush: self.flush,
             editor: self.editor,
+            editor_resize: self.editor_resize,
+            editor_closed: self.editor_closed,
             callback: self.callback,
             ..Levels::default()
         }
@@ -81,6 +89,8 @@ impl Levels {
             self.process.then_some(Notice::ProcessRequested),
             self.flush.then_some(Notice::FlushRequested),
             self.editor.then_some(Notice::EditorRequested),
+            self.editor_resize.map(Notice::EditorResize),
+            self.editor_closed.then_some(Notice::EditorClosed),
         ]
         .into_iter()
         .flatten()
@@ -114,7 +124,7 @@ impl Plugin {
     pub(crate) fn take_levels(&mut self) -> Levels {
         match self {
             #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => crate::clap::levels(plugin.take_notices()),
+            Plugin::Clap(plugin) => crate::clap::take_levels(plugin),
             #[cfg(feature = "vst3")]
             Plugin::Vst3(plugin) => crate::vst3::levels(plugin.take_notices()),
         }
@@ -132,7 +142,8 @@ impl Controller {
     ///
     /// First the levels, each there once however often it was raised, in this order: [`Notice::Restart`],
     /// [`Notice::ParamsChanged`], [`Notice::PortsRenamed`], [`Notice::TailChanged`], [`Notice::StateDirty`],
-    /// [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`]. Then what the plugin's
+    /// [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`], [`Notice::EditorResize`],
+    /// [`Notice::EditorClosed`]. Then what the plugin's
     /// user did in the plugin's own window: [`Notice::Edit`], [`Notice::EditGroupBegin`] and [`Notice::EditGroupEnd`].
     /// Nothing is in an empty list.
     ///
@@ -159,6 +170,10 @@ impl Controller {
     ///
     /// What the layer does of its own in this call:
     ///
+    /// - CLAP `request_show`, from any thread, is [`Notice::EditorRequested`]; `request_hide` on the main thread is
+    ///   answered no, as the app's window is the app's to hide. A resize asked off the main thread is
+    ///   [`Notice::EditorResize`], in both formats.
+    /// - CLAP `closed` saying the editor was destroyed: the editor is destroyed as `gui.h` asks, so it is not open.
     /// - CLAP `request_callback`: `on_main_thread` runs, once, and what it raises is in this take. A plugin that asks
     ///   for another call from inside it gets it at the next take, for which no wake runs.
     /// - A VST 3 values change: each value [`set`](Self::set) still wants ([`unapplied`](Self::unapplied)) becomes
@@ -178,7 +193,7 @@ impl Controller {
     ///
     /// An activation reads the ports, parameters, latency and tail, so what was raised of them before it is not in the
     /// first take, and neither is what was raised of the latency and tail while it ran. A reload, a changed state,
-    /// a request to be processed, for a flush or for the editor, and every edit are. A notice not yet taken when the
+    /// a request to be processed, for a flush or for the editor, what is said of the editor, and every edit are. A notice not yet taken when the
     /// plugin is deactivated may not be delivered.
     ///
     /// The take reads every notice the binding holds, and drops the ones the layer does not return: VST 3's note

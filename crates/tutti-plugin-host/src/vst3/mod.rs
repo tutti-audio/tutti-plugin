@@ -5,6 +5,7 @@ mod edits;
 mod events_in;
 mod events_out;
 mod expression;
+mod gui;
 mod layout;
 mod load;
 mod midi_mapping;
@@ -17,6 +18,7 @@ mod state;
 mod transport;
 
 pub(crate) use activate::activate;
+pub(crate) use gui::Requests;
 pub(crate) use layout::request_layout;
 pub(crate) use load::load;
 pub(crate) use notices::levels;

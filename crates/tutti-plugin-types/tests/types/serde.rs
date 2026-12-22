@@ -349,7 +349,7 @@ mod event {
 }
 
 mod notice {
-    use tutti_plugin_types::{EditKind, Notice, ParamId, RestartReasons};
+    use tutti_plugin_types::{EditKind, EditorSize, Notice, ParamId, RestartReasons};
     use tutti_units::{Normalized, Samples, Tail};
 
     fn edit(kind: EditKind) -> Notice {
@@ -374,6 +374,8 @@ mod notice {
             Notice::StateDirty,
             Notice::ProcessRequested,
             Notice::EditorRequested,
+            Notice::EditorResize(EditorSize::new(640, 480)),
+            Notice::EditorClosed,
             Notice::EditGroupBegin,
             edit(EditKind::Begin),
             edit(EditKind::Value(Normalized::new(0.25).unwrap())),

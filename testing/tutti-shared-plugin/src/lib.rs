@@ -19,7 +19,9 @@ mod clap;
 mod core;
 pub mod transcript;
 mod vst3;
+mod window;
 
 pub use clap::clap_entry;
 pub use core::spec::CLAP_ID;
 pub use vst3::GetPluginFactory;
+pub use window::Window;

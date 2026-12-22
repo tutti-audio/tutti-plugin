@@ -1,14 +1,20 @@
+use std::cell::RefCell;
+use std::fmt;
+use std::rc::Rc;
+
 use tutti_plugin_db::{Format, PluginFile, PluginId};
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, ParamInfo, Ports};
+use tutti_plugin_types::{EditorSize, Error, ErrorKind, InstanceId, ParamInfo, Ports};
 use tutti_rt_main_thread::MainThreadMarker;
 
+use crate::editor::Resize;
 use crate::error_map;
 use crate::{Closed, Failed, Host};
 
 /// A plugin load that has not run: the file, the id of the plugin in it and the host to load it for.
 ///
 /// The load is the app's to run: [`Load::run`] on the main thread, where both formats want a plugin created. The value
-/// is inert and `Send`; it holds copies, so the file and the id it was made from may go.
+/// is inert and, since the app's answer of [`with_editor_resize`](Load::with_editor_resize) may hold its window, not `Send`; it holds
+/// copies, so the file and the id it was made from may go. A clone shares that answer.
 ///
 /// ```
 /// use tutti_plugin_db::{ClapId, PluginFile, PluginId};
@@ -20,11 +26,22 @@ use crate::{Closed, Failed, Host};
 /// }
 /// # let _ = load_value;
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Load {
     file: PluginFile,
     id: PluginId,
     host: Host,
+    resize: Resize,
+}
+
+impl fmt::Debug for Load {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Load")
+            .field("file", &self.file)
+            .field("id", &self.id)
+            .field("host", &self.host)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Load {
@@ -34,7 +51,29 @@ impl Load {
             file: file.clone(),
             id: id.clone(),
             host,
+            resize: Rc::new(RefCell::new(|_| false)),
         }
+    }
+
+    /// Answers the resizes the plugin's editor asks for; without this every one is refused.
+    ///
+    /// `resize` runs on the main thread, inside the plugin's call, and answers true when the app's window took the size.
+    /// It must not call the plugin; a request made while it runs is answered false. One asked for
+    /// from another thread does not reach it and is [`Notice::EditorResize`](tutti_plugin_types::Notice::EditorResize).
+    ///
+    /// ```
+    /// use tutti_plugin_host::Load;
+    /// # fn with(load: Load) -> Load {
+    /// load.with_editor_resize(|size| {
+    ///     // Resize the app's window to `size`.
+    ///     size.width <= 4096 && size.height <= 4096
+    /// })
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn with_editor_resize(mut self, resize: impl FnMut(EditorSize) -> bool + 'static) -> Load {
+        self.resize = Rc::new(RefCell::new(resize));
+        self
     }
 
     /// Loads the plugin: opens the file's library, creates the plugin `id` names and returns it inactive.
@@ -66,11 +105,11 @@ impl Load {
         match &self.id {
             #[cfg(feature = "clap")]
             PluginId::Clap(id) => {
-                crate::clap::load(main, &self.file, id, &self.host).map(Plugin::Clap)
+                crate::clap::load(main, &self.file, id, &self.host, self.resize).map(Plugin::Clap)
             }
             #[cfg(feature = "vst3")]
             PluginId::Vst3(uid) => {
-                crate::vst3::load(main, &self.file, uid, &self.host).map(Plugin::Vst3)
+                crate::vst3::load(main, &self.file, uid, &self.host, self.resize).map(Plugin::Vst3)
             }
             #[allow(
                 unreachable_patterns,

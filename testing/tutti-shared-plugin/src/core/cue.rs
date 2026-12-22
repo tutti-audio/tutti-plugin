@@ -47,6 +47,26 @@
 //! | [`REFUSE_STOP`] | | `setProcessing(false)` answers `kResultFalse` |
 //! | [`NO_PARAMS_EXTENSION`] | the plugin has no `clap.params` | |
 //!
+//! The next are the fake editor's. Those that tell ask the host, on the main thread unless they say otherwise, and
+//! record its answer; the others change what the editor answers from then on.
+//!
+//! | cue | CLAP | VST 3 |
+//! |---|---|---|
+//! | [`EDITOR_RESIZE`] | `gui.request_resize` | `resizeView` |
+//! | [`EDITOR_RESIZE_THREAD`] | likewise, from a thread of its own | likewise |
+//! | [`OPEN_EDITOR`] | `gui.request_show` | `requestOpenEditor`, twice |
+//! | [`EDITOR_SHOW_THREAD`] | `gui.request_show` from a thread of its own | |
+//! | [`EDITOR_HIDE`] | `gui.request_hide` | |
+//! | [`EDITOR_CLOSED`] | `gui.closed(true)` | |
+//! | [`EDITOR_LOST`] | `gui.closed(false)` | |
+//! | [`EDITOR_OVERFLOW`] | the size is `2^31` wide | the rect from -1 to `i32::MAX` |
+//! | [`EDITOR_NEGATIVE`] | | the rect's right is left of its left |
+//! | [`EDITOR_REFUSE_PARENT`] | `set_parent` answers false | `attached` answers `kResultFalse` |
+//! | [`EDITOR_REFUSE_SHOW`] | `show` answers false | |
+//! | [`EDITOR_REFUSE_SCALE`] | `set_scale` answers false | `setContentScaleFactor` answers `kResultFalse` |
+//! | [`NO_EDITOR`] | the plugin has no `clap.gui` | `createView` answers null |
+//! | [`EDITOR_OTHER_SYSTEM`] | only another window api | only another platform type |
+//!
 //! The rest are edits, as the plugin's own window would make them ([`edits`]): VST 3 from the main thread, through the
 //! component handler, the controller's value set first; CLAP as events in the output of the block that brought the cue
 //! ([`EDIT_GROUP`], [`EDIT_GROUP_VALUES`] and [`OPEN_EDITOR`] have no CLAP call).
@@ -120,6 +140,19 @@ pub(crate) const FLUSH: u8 = 46;
 pub(crate) const REFUSE_FLUSH: u8 = 47;
 pub(crate) const REFUSE_STOP: u8 = 48;
 pub(crate) const NO_PARAMS_EXTENSION: u8 = 49;
+pub(crate) const EDITOR_RESIZE: u8 = 50;
+pub(crate) const EDITOR_RESIZE_THREAD: u8 = 51;
+pub(crate) const EDITOR_SHOW_THREAD: u8 = 52;
+pub(crate) const EDITOR_HIDE: u8 = 53;
+pub(crate) const EDITOR_CLOSED: u8 = 54;
+pub(crate) const EDITOR_LOST: u8 = 55;
+pub(crate) const EDITOR_OVERFLOW: u8 = 56;
+pub(crate) const EDITOR_NEGATIVE: u8 = 57;
+pub(crate) const EDITOR_REFUSE_PARENT: u8 = 58;
+pub(crate) const EDITOR_REFUSE_SHOW: u8 = 59;
+pub(crate) const EDITOR_REFUSE_SCALE: u8 = 60;
+pub(crate) const NO_EDITOR: u8 = 61;
+pub(crate) const EDITOR_OTHER_SYSTEM: u8 = 62;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

@@ -18,6 +18,7 @@ mod controller;
 mod factory;
 mod notices;
 mod state;
+mod view;
 
 pub use factory::GetPluginFactory;
 
