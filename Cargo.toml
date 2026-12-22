@@ -48,6 +48,8 @@ tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "3df58
 # Audio-thread crates: the denormal mode around a plugin call, and the counts an app reads.
 flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev = "b438703814f8e762ef4a953408e132473f42f267", version = "0.1.0" }
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
+# Debug events off the audio thread, for diagnostics no app acts on.
+tracing = { version = "0.1", default-features = false }
 # The allocation check the contract runs `process` under.
 assert_no_alloc = { version = "1.1.2", default-features = false }
 

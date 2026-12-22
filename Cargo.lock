@@ -988,6 +988,7 @@ version = "0.1.0"
 dependencies = [
  "arrayvec",
  "flush-denormals",
+ "tracing",
  "trybuild",
  "tutti-buffers",
  "tutti-clap",
@@ -1007,6 +1008,7 @@ dependencies = [
  "serde_json",
  "shared_child",
  "tempfile",
+ "tracing",
  "tutti-clap-test-plugin",
  "tutti-fault-plugin",
  "tutti-plugin-db",
@@ -1023,6 +1025,7 @@ dependencies = [
  "postcard",
  "serde",
  "tempfile",
+ "tracing",
  "tutti-clap",
  "tutti-clap-test-plugin",
  "tutti-plugin-db",

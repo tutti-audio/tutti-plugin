@@ -85,7 +85,14 @@ pub(crate) fn start(
         .map(Arc::new)
         .map_err(|source| {
             // No process ever had the attempt: its input is nobody's evidence.
-            let _ = prober.dir.remove_attempt(&attempt);
+            // Best effort: what stays is an orphan a later recovery deletes.
+            if let Err(error) = prober.dir.remove_attempt(&attempt) {
+                tracing::debug!(
+                    attempt = %attempt.id,
+                    %error,
+                    "the files of an unstarted attempt were not deleted"
+                );
+            }
             failed("the probe could not be started", source)
         })?;
     // The pipe's write end is the child's proof that its parent lives: it closes when this value drops.

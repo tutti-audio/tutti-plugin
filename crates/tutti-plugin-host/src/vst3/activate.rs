@@ -96,7 +96,16 @@ fn inactive(plugin: Binding<SetUp>) -> Plugin {
 /// The plugin deactivated again after an activation the layer did not finish.
 fn undo(active: Binding<Active>) -> Plugin {
     match active.deactivate() {
-        Ok(deactivated) => inactive(deactivated.plugin),
+        Ok(deactivated) => {
+            // The activation's own error is what the caller gets.
+            if let Some(error) = &deactivated.refused {
+                tracing::debug!(
+                    %error,
+                    "the plugin refused setActive(false) while its activation was undone"
+                );
+            }
+            inactive(deactivated.plugin)
+        }
         Err(_) => unreachable!(
             "deactivation is busy only for a thread that forgot an audio-thread guard, and the layer forgets none"
         ),

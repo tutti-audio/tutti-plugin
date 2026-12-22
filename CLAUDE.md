@@ -50,16 +50,18 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    thread). The format bindings (`tutti-clap`, `tutti-vst3`) come in only behind per-format features, and with
    them `describe`, which loads a plugin's module.
 4. `tutti-plugin-probe`: describes plugins out of process with time limits: the child binary, `Prober`, `Probes`.
-   Depends on db and scan (with its `sentinel` feature), and on `shared_child` to wait for a child and kill it from
-   two threads. It follows the I/O-crate rule: a call blocks only on a child's exit, up to the limit the caller sets;
-   it owns and names the thread that waits for each child, and joins it on drop. It has no future and no poll form.
+   Depends on db and scan (with its `sentinel` feature), on `tracing` for diagnostics, and on `shared_child` to wait
+   for a child and kill it from two threads. It follows the I/O-crate rule: a call blocks only on a child's exit, up
+   to the limit the caller sets; it owns and names the thread that waits for each child, and joins it on drop. It has
+   no future and no poll form.
 
 5. `tutti-plugin-host`: hosts a plugin in process, one module per format behind the features `clap` and `vst3` (no default;
    with neither on, `Plugin` has no value and every load is `Unsupported`), and `serde` forwarding to the value crates.
-   Depends on db and types and on the format bindings (`tutti-clap`, `tutti-vst3`, optional) and `tutti-rt-main-thread`,
-   and for the audio path on `tutti-buffers`, `tutti-rt-metrics`, `flush-denormals` and `arrayvec`; never on scan or
-   probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge. `Processor::{process, reset}` never allocate,
-   free, lock, wait or log, and the contract runs them under `assert_no_alloc`.
+   Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, optional), on `tutti-rt-main-thread`,
+   for the audio path on `tutti-buffers`, `tutti-rt-metrics`, `flush-denormals` and `arrayvec`, and on `tracing`
+   (`vst3`) for diagnostics; never on scan or probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.
+   `Processor::{process, reset}` never allocate, free, lock, wait or log, and the contract runs them under
+   `assert_no_alloc`.
 
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's tests load: a CLAP and VST 3 library that
 crashes, hangs, exits or refuses as its sidecar file says.
@@ -118,6 +120,9 @@ root. A comment states what the code does and the invariant it holds, in the pre
   an API shape that forces a workaround (an inverse found by search, two calls always paired, a
   value the caller threads back, information the binding had and dropped) are fixed in
   `tutti-plugin-formats`; this repository takes the new revision and deletes its copy.
-- A library reports by value and never logs: a skipped item, a refusal or a cleanup that failed
-  is a `Result`, a field beside the result, or a count, never a `tracing` event. A failure inside
-  `Drop` is returned by the explicit call (`close`) and the drop itself stays silent.
+- A library reports by value what an app could act on: a skipped item, a refusal or `commit`'s
+  error is a `Result`, a field beside the result, or a count, never a `tracing` or `log` event in
+  its place. Off the audio thread it may emit `tracing` `debug` and `trace` events for diagnostics
+  no app acts on (a best-effort cleanup the next run retries, a fallback it took); it never
+  installs a subscriber. A failure inside `Drop` is returned by the explicit call (`close`) and
+  the drop itself stays silent.

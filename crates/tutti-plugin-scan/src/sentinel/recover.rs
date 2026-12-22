@@ -192,11 +192,27 @@ fn tidy(dir: &SentinelDir, now: Timestamp) -> io::Result<BTreeSet<AttemptId>> {
         .filter(|(_, (id, _))| !locked.contains(id))
         .map(|(path, (_, modified))| (path, modified));
     // The folder a lock is made in is ours alone: what is left in it is from a process that died there.
-    let staged = regular_files(&dir.tmp()).unwrap_or_default().into_iter();
+    let staged = regular_files(&dir.tmp())
+        .inspect_err(|error| {
+            tracing::debug!(
+                path = %dir.tmp().display(),
+                %error,
+                "the sentinel's tmp folder could not be listed"
+            );
+        })
+        .unwrap_or_default()
+        .into_iter();
     for (path, modified) in orphans.chain(staged) {
-        if modified.is_some_and(|modified| older_than_an_hour(modified, now)) {
-            // Best effort: a file that stays is an orphan the next recovery tries again.
-            let _ = fs::remove_file(path);
+        // Best effort: a file that stays is an orphan the next recovery tries again.
+        if modified.is_some_and(|modified| older_than_an_hour(modified, now))
+            && let Err(error) = fs::remove_file(&path)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            tracing::debug!(
+                path = %path.display(),
+                %error,
+                "an orphaned sentinel file was not deleted"
+            );
         }
     }
     Ok(locked)
@@ -252,7 +268,13 @@ fn claim(dir: &SentinelDir, id: AttemptId) -> Result<Option<(ProbeResult, Claim)
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             // A deletion that a crash cut short: the files before the input are gone, so the attempt was saved.
             // Best effort: on a failure the lock stays, so the next recovery finishes it.
-            let _ = files::remove_all(dir.path(), id);
+            if let Err(undeleted) = files::remove_all(dir.path(), id) {
+                tracing::debug!(
+                    attempt = %id,
+                    error = %undeleted.error,
+                    "the rest of a cut-short deletion was not deleted"
+                );
+            }
             return Ok(None);
         }
         Err(error) => return Err(io_error(id, Part::Input, error)),
