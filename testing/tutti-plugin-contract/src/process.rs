@@ -497,7 +497,10 @@ fn a_reset_the_plugin_refuses_is_an_error(ctx: &Ctx<'_>) {
     let error = on_audio_thread(|| assert_no_alloc(|| processor.reset()))
         .expect_err("the plugin refuses to stop");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
-    assert_eq!(error.reason(), "reset: processing did not stop");
+    assert_eq!(
+        error.reason(),
+        "reset: processing did not stop and start again"
+    );
     assert!(std::error::Error::source(&error).is_some(), "{error:?}");
     configure_controller(&mut controller, 0);
     on_audio_thread(|| assert_no_alloc(|| processor.reset())).expect("a reset");

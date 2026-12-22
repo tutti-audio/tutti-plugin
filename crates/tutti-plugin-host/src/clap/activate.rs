@@ -1,7 +1,6 @@
 use tutti_buffers::{Float, FloatWidth};
 use tutti_clap::{
-    Active, AudioPortFlags, Direction as Wire, EventCapacity, Inactive, Plugin as Binding,
-    RenderMode, SampleSize,
+    Active, Direction as Wire, EventCapacity, Inactive, Plugin as Binding, RenderMode, SampleSize,
 };
 use tutti_plugin_types::{
     Activation, Direction, Error, ErrorKind, Layout, Ports, ProcessMode, Setup,
@@ -24,7 +23,7 @@ pub(crate) fn activate<F: Float>(
     setup: &Setup,
 ) -> Result<Activated, Failed<Plugin>> {
     if let Err(error) =
-        render(&mut plugin, setup.mode).and_then(|()| apply::<F>(&mut plugin, ports, &setup.layout))
+        render(&mut plugin, setup.mode).and_then(|()| switch::<F>(&mut plugin, &setup.layout))
     {
         return Err(Failed::new(Plugin::from_clap(plugin), error));
     }
@@ -97,60 +96,10 @@ fn render(plugin: &mut Binding<Inactive>, mode: ProcessMode) -> Result<(), Error
     })
 }
 
-/// What a plugin takes of the layout before it is activated: the width, then each port switched on or off.
-///
-/// `f64` asks every declared port, active or not: CLAP hands the plugin a buffer for each, all of one width.
-fn apply<F: Float>(
-    plugin: &mut Binding<Inactive>,
-    ports: &Ports,
-    layout: &Layout,
-) -> Result<(), Error> {
-    if F::WIDTH == FloatWidth::F64 {
-        for (direction, wire, declared) in [
-            (Direction::Input, Wire::Input, ports.audio_inputs.len()),
-            (Direction::Output, Wire::Output, ports.audio_outputs.len()),
-        ] {
-            for index in 0..declared {
-                takes_f64(plugin, direction, wire, index)?;
-            }
-        }
-    }
-    switch::<F>(plugin, layout)
-}
-
 fn layout_entries(layout: &Layout, direction: Direction) -> &[Option<tutti_buffers::ChannelMap>] {
     match direction {
         Direction::Input => layout.inputs(),
         Direction::Output => layout.outputs(),
-    }
-}
-
-/// A port takes 64-bit audio only when the plugin flags it.
-fn takes_f64(
-    plugin: &mut Binding<Inactive>,
-    direction: Direction,
-    wire: Wire,
-    index: usize,
-) -> Result<(), Error> {
-    let what = format!("audio {direction} port {index}");
-    let at = u32::try_from(index).unwrap_or(u32::MAX);
-    let info = plugin
-        .audio_ports()
-        .ok_or_else(|| {
-            Error::new(
-                ErrorKind::Unsupported,
-                format!("activate: {what}: the plugin has no audio ports to take 64-bit audio"),
-            )
-        })?
-        .port(at, wire)
-        .map_err(|e| error_map::clap(format!("activate: {what} could not be read"), e))?;
-    if info.flags.contains(AudioPortFlags::SUPPORTS_64BITS) {
-        Ok(())
-    } else {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            format!("activate: the plugin does not take 64-bit audio on {what}"),
-        ))
     }
 }
 

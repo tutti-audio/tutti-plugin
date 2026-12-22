@@ -155,21 +155,27 @@ fn the_script_empties_the_aux_bus_alone_and_the_request_records_what_was_sent() 
         assert_eq!(arr, 0);
         assert_eq!(pair.processor.getBusArrangement(IN, 0, &mut arr), kResultOk);
         assert_eq!(arr, kStereo);
-        // An empty arrangement is not offered back, and the record says it was sent.
+        // The arrangement the aux bus has now, empty, is taken; one it does not have is not.
+        let mut filled = [kMono, kMono];
+        assert_eq!(
+            pair.processor
+                .setBusArrangements(filled.as_mut_ptr(), 2, outs.as_mut_ptr(), 1),
+            kResultFalse
+        );
         assert_eq!(
             pair.processor
                 .setBusArrangements(ins.as_mut_ptr(), 2, outs.as_mut_ptr(), 1),
-            kResultFalse
+            kResultOk
         );
     }
     assert_eq!(info(&pair, AUDIO, IN, 1).map(|i| i.1), Some(0));
-    assert_eq!(info(&pair, AUDIO, IN, 0).map(|i| i.1), Some(2));
+    assert_eq!(info(&pair, AUDIO, IN, 0).map(|i| i.1), Some(1));
     let asked: Vec<f64> = pair
         .component_saved()
         .of(Kind::Layout)
         .map(|r| r.value)
         .collect();
-    assert_eq!(asked, [1.0, 0.0, 2.0]);
+    assert_eq!(asked, [1.0, 1.0, 2.0, 1.0, 0.0, 2.0]);
 }
 
 #[test]

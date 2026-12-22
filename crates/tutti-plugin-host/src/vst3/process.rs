@@ -95,18 +95,15 @@ impl Audio {
         (counts.events_lost + counts.changes_lost, counts.panics)
     }
 
-    /// VST 3 has no reset call: processing is stopped, and the next block starts it.
+    /// The binding's reset: processing stops and starts again, when the plugin is processing.
     pub(crate) fn reset(&mut self) -> Result<(), ProcessError> {
         let mut audio = self
             .processor
             .enter()
             .map_err(|e| failed(e, "reset: the audio-thread role was not taken"))?;
-        if audio.is_processing() {
-            audio
-                .stop_processing()
-                .map_err(|e| failed(e, "reset: processing did not stop"))?;
-        }
-        Ok(())
+        audio
+            .reset()
+            .map_err(|e| failed(e, "reset: processing did not stop and start again"))
     }
 }
 

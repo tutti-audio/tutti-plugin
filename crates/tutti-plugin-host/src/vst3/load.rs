@@ -1,5 +1,5 @@
 use tutti_plugin_db::{ClassUid, PluginFile};
-use tutti_plugin_types::{Error, ErrorKind};
+use tutti_plugin_types::Error;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3::{ClassId, Host as Binding, Inactive, Module, Plugin};
 
@@ -17,14 +17,8 @@ pub(crate) fn load(
     host: &Host,
 ) -> Result<Plugin<Inactive>, Error> {
     let call = "load";
-    // The db's text and the binding's `Display` are the same 32 digits in Steinberg's order, on every OS.
-    let class: ClassId = uid.to_string().parse().map_err(|e| {
-        Error::new(
-            ErrorKind::InvalidInput,
-            format!("{call}: the class id {uid} is not a VST 3 class id"),
-        )
-        .with_source(e)
-    })?;
+    // The db holds the id as it is printed, in Steinberg's order, on every OS.
+    let class = ClassId::from_be_bytes(*uid.as_bytes());
     let mut binding = Binding::new(main, host.name()).map_err(|e| {
         error_map::vst3(
             format!("{call}: the host could not be described to the plugin"),

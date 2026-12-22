@@ -6,8 +6,6 @@ mod load;
 mod params;
 mod ports;
 pub(crate) mod process;
-mod speakers;
-mod units;
 
 pub(crate) use activate::{activate, close, deactivate};
 pub(crate) use layout::request_layout;

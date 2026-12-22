@@ -1,8 +1,7 @@
-use tutti_buffers::ChannelMap;
-use tutti_plugin_types::{AudioPort, Error, ErrorKind, EventPort, Ports, Role};
-use tutti_vst3::{BusFlags, BusInfo, BusType, Direction, Inactive, MediaType, Plugin};
+use tutti_buffers::{ChannelCount, ChannelMap};
+use tutti_plugin_types::{AudioPort, Error, EventPort, Ports, Role};
+use tutti_vst3::{BusFlags, BusInfo, BusType, Direction, Inactive, MediaType, Plugin, SpeakerMask};
 
-use super::speakers;
 use crate::error_map;
 
 /// The plugin's buses, per media type and direction, in the order the plugin lists them.
@@ -18,13 +17,6 @@ pub(crate) fn ports(plugin: &mut Plugin<Inactive>) -> Result<Ports, Error> {
     })
 }
 
-fn name(direction: Direction) -> &'static str {
-    match direction {
-        Direction::Input => "input",
-        _ => "output",
-    }
-}
-
 /// The buses of `media` and `direction`, each read with its index.
 fn buses(
     plugin: &Plugin<Inactive>,
@@ -36,7 +28,7 @@ fn buses(
     } else {
         "event"
     };
-    let call = format!("ports: {kind} {} bus", name(direction));
+    let call = format!("ports: {kind} {direction} bus");
     plugin
         .buses(media, direction)
         .map_err(|e| error_map::vst3(format!("{call}es could not be counted"), e))?
@@ -48,39 +40,28 @@ fn buses(
 }
 
 fn audio(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<AudioPort>, Error> {
-    let infos = buses(plugin, MediaType::Audio, direction)?;
-    infos
+    Ok(buses(plugin, MediaType::Audio, direction)?
         .into_iter()
-        .enumerate()
-        .map(|(index, info)| {
-            let what = format!("audio {} bus {index}", name(direction));
-            let mask = plugin.bus_arrangement(direction, index).map_err(|e| {
-                error_map::vst3(format!("ports: {what}'s arrangement could not be read"), e)
-            })?;
-            let declared = info.channels;
-            if mask.channels() != declared {
-                return Err(Error::new(
-                    ErrorKind::Malformed,
-                    format!(
-                        "ports: {what} declares {} channels and an arrangement of {}",
-                        declared.count(),
-                        mask.channels().count()
-                    ),
-                ));
-            }
-            let channels: ChannelMap = speakers::channel_map(mask);
-            Ok(AudioPort {
-                name: info.name,
-                role: if info.kind == BusType::Main {
-                    Role::Main
-                } else {
-                    Role::Aux
-                },
-                channels,
-                default_active: info.flags.contains(BusFlags::DEFAULT_ACTIVE),
-            })
+        .map(|info| AudioPort {
+            channels: channel_map(info.arrangement, info.channels),
+            role: if info.kind == BusType::Main {
+                Role::Main
+            } else {
+                Role::Aux
+            },
+            default_active: info.flags.contains(BusFlags::DEFAULT_ACTIVE),
+            name: info.name,
         })
-        .collect()
+        .collect())
+}
+
+/// What a bus carries: the speakers of its arrangement, or `Discrete` with the count the bus declares when the
+/// plugin gives no arrangement or one of another count (a buffer is sized by the declared count, as the SDK's host
+/// sizes it).
+fn channel_map(arrangement: Option<SpeakerMask>, channels: ChannelCount) -> ChannelMap {
+    arrangement
+        .filter(|mask| mask.channels() == channels)
+        .map_or(ChannelMap::Discrete(channels), ChannelMap::from)
 }
 
 fn events(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<EventPort>, Error> {
@@ -93,4 +74,23 @@ fn events(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<Eve
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bus_with_no_arrangement_or_one_of_another_count_is_discrete_at_its_declared_count() {
+        let two = ChannelCount::STEREO;
+        assert_eq!(
+            channel_map(Some(SpeakerMask::STEREO), two),
+            ChannelMap::STEREO
+        );
+        assert_eq!(channel_map(None, two), ChannelMap::Discrete(two));
+        assert_eq!(
+            channel_map(Some(SpeakerMask::MONO), two),
+            ChannelMap::Discrete(two)
+        );
+    }
 }

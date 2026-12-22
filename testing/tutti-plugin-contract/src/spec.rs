@@ -239,6 +239,13 @@ pub fn layout_records(format: Format) -> Vec<(u32, f64)> {
     }
 }
 
+/// What the plugin recorded of being asked for mono main ports while its aux input declares no channels: the aux bus is
+/// offered its current, empty arrangement.
+#[cfg(feature = "vst3")]
+pub fn empty_aux_records() -> Vec<(u32, f64)> {
+    vec![(0, 1.0), (1, 0.0), (65536, 1.0)]
+}
+
 /// How an activation that asks a main port for three discrete channels fails: CLAP can say it and the plugin declines;
 /// no VST 3 arrangement is it, so the plugin is not asked.
 pub fn discrete_error(format: Format) -> ErrorKind {

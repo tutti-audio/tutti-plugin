@@ -137,8 +137,8 @@ impl<F: Float> Processor<F> {
         }
     }
 
-    /// Clears the plugin's audio state (its tails and delay lines): CLAP's `reset`; VST 3 stops processing, which the
-    /// next block starts again.
+    /// Clears the plugin's audio state (its tails and delay lines): CLAP's `reset`; VST 3 stops processing and starts
+    /// it again, when the plugin is processing.
     ///
     /// # Errors
     ///
@@ -146,7 +146,7 @@ impl<F: Float> Processor<F> {
     ///
     /// - [`ErrorKind::Gone`](crate::ErrorKind::Gone): the activation has ended (the controller was dropped).
     /// - [`ErrorKind::MainThread`](crate::ErrorKind::MainThread): this is the plugin's own main thread.
-    /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): a VST 3 plugin would not stop processing.
+    /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): a VST 3 plugin would not stop or start processing.
     #[cfg_attr(
         not(any(feature = "clap", feature = "vst3")),
         allow(

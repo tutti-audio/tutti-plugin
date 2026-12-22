@@ -34,6 +34,18 @@ pub(super) struct Component {
 }
 
 impl Component {
+    /// The arrangement `getBusArrangement` answers for an aux bus now.
+    fn aux_arrangement(&self, found: &bus::Bus) -> SpeakerArrangement {
+        let script = self.core.script();
+        if script.empty_aux {
+            0
+        } else if script.odd_aux {
+            bus::ODD_ARRANGEMENT
+        } else {
+            found.arrangement
+        }
+    }
+
     pub(super) fn new() -> Component {
         Component { core: Core::new() }
     }
@@ -167,7 +179,7 @@ impl IAudioProcessorTrait for Component {
             return kResultFalse;
         }
         // Each bus of the lists: (is_input, index, channels asked, channels it has). A main bus takes the mono or the
-        // stereo arrangement; any other only its own.
+        // stereo arrangement; any other only the one `getBusArrangement` answers for it now.
         let mut asked = Vec::new();
         let mut has = Vec::new();
         let mut offered = true;
@@ -180,13 +192,13 @@ impl IAudioProcessorTrait for Component {
                 offered &= if main {
                     arrangement == kMono || arrangement == kStereo
                 } else {
-                    arrangement == found.arrangement
+                    arrangement == self.aux_arrangement(found)
                 };
                 asked.push((input, index as u32, arrangement.count_ones()));
                 has.push(if main {
                     self.core.main_channels(input)
                 } else {
-                    found.channels as u32
+                    self.aux_arrangement(found).count_ones()
                 });
             }
         }
@@ -211,12 +223,8 @@ impl IAudioProcessorTrait for Component {
             } else {
                 kStereo
             }
-        } else if self.core.script().empty_aux {
-            0
-        } else if self.core.script().odd_aux {
-            bus::ODD_ARRANGEMENT
         } else {
-            found.arrangement
+            self.aux_arrangement(found)
         };
         kResultOk
     }

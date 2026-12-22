@@ -100,14 +100,14 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
                 "a_plugin_that_cannot_change_its_layout_is_unsupported",
                 a_plugin_that_cannot_change_its_layout_is_unsupported,
             ),
-            // Only CLAP has a render mode a plugin may refuse, and one buffer width for ports that are off.
+            // Only CLAP has a render mode a plugin may refuse, and says per port which takes 64-bit audio.
             (
                 "a_refused_offline_mode_hands_the_plugin_back",
                 a_refused_offline_mode_hands_the_plugin_back,
             ),
             (
-                "f64_is_asked_of_an_inactive_port_too",
-                f64_is_asked_of_an_inactive_port_too,
+                "f64_is_asked_of_active_ports_only",
+                f64_is_asked_of_active_ports_only,
             ),
         ],
         // VST 3 has event buses a host switches on and a `setActive(false)` a plugin may refuse; CLAP has neither.
@@ -115,8 +115,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         Format::Vst3 => vec![
             ("event_buses_are_switched_on", event_buses_are_switched_on),
             (
-                "an_empty_arrangement_is_not_passed_back",
-                an_empty_arrangement_is_not_passed_back,
+                "an_empty_arrangement_is_offered_as_it_is",
+                an_empty_arrangement_is_offered_as_it_is,
             ),
             (
                 "a_refused_deactivation_is_reported",
@@ -345,11 +345,24 @@ fn a_refused_offline_mode_hands_the_plugin_back(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// A CLAP plugin is handed a buffer for a port that is off too, so `f64` needs every declared port to take it.
+/// A CLAP port says whether it takes `f64` (32-bit is required, 64-bit optional). An active port that does not refuses
+/// the activation; one the layout leaves off is not asked.
 #[cfg(feature = "clap")]
-fn f64_is_asked_of_an_inactive_port_too(ctx: &Ctx<'_>) {
+fn f64_is_asked_of_active_ports_only(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::AUX_NO_F64);
+    let failed = plugin
+        .activate::<f64>(setup(ctx))
+        .expect_err("the active aux input does not take f64");
+    let (mut plugin, error) = failed.into_parts();
+    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+    assert!(error.reason().starts_with("activate: "), "{error}");
+    let saved = transcripts(&mut plugin).swap_remove(0);
+    assert_eq!(
+        saved.of(Kind::Activate).count(),
+        0,
+        "the plugin was not activated"
+    );
     let aux_off = Layout::new(
         &spec::ports(ctx.format),
         vec![Some(ChannelMap::STEREO), None],
@@ -358,13 +371,9 @@ fn f64_is_asked_of_an_inactive_port_too(ctx: &Ctx<'_>) {
     .expect("one entry per audio port");
     let mut wanted = setup(ctx);
     wanted.layout = aux_off;
-    let failed = plugin
+    let (controller, processor) = plugin
         .activate::<f64>(wanted)
-        .expect_err("the aux input does not take f64");
-    let (plugin, error) = failed.into_parts();
-    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
-    assert!(error.reason().contains("input port 1"), "{error}");
-    let (controller, processor) = activate(plugin, setup(ctx));
+        .unwrap_or_else(|e| panic!("the aux input is off: {e:?}"));
     end(controller, processor);
 }
 
@@ -666,10 +675,10 @@ fn a_plugin_that_cannot_change_its_layout_is_unsupported(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// A bus with no channels, whose current arrangement is empty, is sent a non-empty one when a layout asks another bus
-/// for other channels, never the empty one it has.
+/// A bus with no channels, whose current arrangement is empty, is offered that empty arrangement when a layout asks
+/// another bus for other channels, as the SDK's hosting code does: nothing is filled in.
 #[cfg(feature = "vst3")]
-fn an_empty_arrangement_is_not_passed_back(ctx: &Ctx<'_>) {
+fn an_empty_arrangement_is_offered_as_it_is(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::EMPTY_AUX);
     let ports = plugin.ports().expect("ports");
@@ -679,6 +688,6 @@ fn an_empty_arrangement_is_not_passed_back(ctx: &Ctx<'_>) {
     );
     let (mut controller, processor) = activate(plugin, mono_setup(ctx));
     let saved = controller_transcripts(&mut controller).swap_remove(0);
-    assert_eq!(asked(&saved), spec::layout_records(ctx.format));
+    assert_eq!(asked(&saved), spec::empty_aux_records());
     end(controller, processor);
 }

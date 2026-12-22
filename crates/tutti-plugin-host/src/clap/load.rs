@@ -33,17 +33,6 @@ pub(crate) fn load(
             format!("{call}: the library has no plugin factory"),
         )
     })?;
-    // CLAP's `create_plugin` answers null for an id it does not have and for a plugin that declined, so the factory's
-    // own list says which: an id the factory does not list is `NotFound`.
-    if !factory
-        .descriptors()
-        .any(|d| d.is_ok_and(|d| d.id == id.as_str()))
-    {
-        return Err(Error::new(
-            ErrorKind::NotFound,
-            format!("{call}: the library has no plugin with the id {id}"),
-        ));
-    }
     factory
         .create_plugin(&binding, id.as_str(), None)
         .map_err(|e| {

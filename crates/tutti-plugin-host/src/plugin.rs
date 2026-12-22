@@ -181,13 +181,13 @@ impl Plugin {
     /// An index is a position in its own list, as both formats number ports. A port the layer cannot read fails the
     /// call: skipping one would move the index of every port after it. A CLAP audio port is default-active (CLAP has no
     /// flag for it); a VST 3 bus is as the plugin flags it. A channel layout [`ChannelMap`](tutti_buffers::ChannelMap)
-    /// has no variant for is `Discrete` with the channel count the plugin declared.
+    /// has no variant for is `Discrete` with the channel count the plugin declared, and so is a VST 3 bus that gives no
+    /// arrangement or one of another count.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Malformed`] (or the binding's kind) when a port or bus cannot be read or contradicts itself: a
-    /// bus whose arrangement has another channel count than it declares, a count past what a port holds, a CLAP port
-    /// with `CLAP_INVALID_ID`. The reason says `ports: ` and which port.
+    /// count past what a port holds, a CLAP port with `CLAP_INVALID_ID`. The reason says `ports: ` and which port.
     pub fn ports(&mut self) -> Result<Ports, Error> {
         #[cfg(any(feature = "clap", feature = "vst3"))]
         {
@@ -205,16 +205,16 @@ impl Plugin {
     /// The parameters the plugin declares, in the order it lists them.
     ///
     /// A parameter is named by its [`ParamId`](tutti_plugin_types::ParamId), never by its position. One the layer cannot
-    /// read is skipped and the rest are kept: a CLAP stepped parameter whose `max - min` is no whole number, a range
+    /// read is skipped and the rest are kept: a CLAP stepped parameter whose ends are not integers, a range
     /// that is no range, a default outside it, an id an earlier parameter has, a VST 3 parameter with a negative
-    /// step count or in a unit the controller does not list. Each skipped parameter is one `tracing` event at `WARN`
+    /// step count or in a unit that has no path to the root (not listed, or its parents do not lead there). Each skipped parameter is one `tracing` event at `WARN`
     /// with the fields `instance`, `call` (`"params"`), `skipped` (its index in the plugin's list) and `reason`.
     ///
     /// CLAP gives the range and the default in plain values and the module path as the group. VST 3 gives the range as
-    /// what the controller answers for the normalized values 0 and 1 (ends in order when it answers them falling), the
+    /// what the controller answers for the normalized values 0 and 1 (the lesser first), the
     /// default as its plain value at the declared normalized default (the start of the range when none), and the group as
     /// the names of the unit chain from the root's child to the parameter's unit. A stepped range's steps are CLAP's
-    /// `max - min` and VST 3's `stepCount`, never derived from a conversion.
+    /// `max - min` (between integer ends) and VST 3's `stepCount`, never derived from a conversion.
     ///
     /// # Errors
     ///
