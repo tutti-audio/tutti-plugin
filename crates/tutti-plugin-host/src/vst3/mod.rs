@@ -3,6 +3,7 @@
 mod activate;
 mod layout;
 mod load;
+mod param_io;
 mod params;
 mod ports;
 mod process;

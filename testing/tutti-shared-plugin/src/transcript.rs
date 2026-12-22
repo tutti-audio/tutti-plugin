@@ -75,9 +75,23 @@ pub enum Kind {
     /// The render mode the host set: the `value` is 1 for offline and 0 for realtime (CLAP `clap.render`; VST 3
     /// `ProcessSetup::processMode`).
     RenderMode,
+    /// A parameter value given to the processor (CLAP `CLAP_EVENT_PARAM_VALUE`, in `process` or `flush`; a VST 3 point
+    /// of the input changes): the `id` is the parameter's, the `value` as received (plain in CLAP, normalized in VST 3).
+    ParamIn,
+    /// The sample offset of the [`Kind::ParamIn`] before it: the `id` is the parameter's, the `value` the offset.
+    ParamAt,
+    /// CLAP only: the cookie of the [`Kind::ParamIn`] before it: the `value` is 1 when it is the one `get_info` gave
+    /// for the parameter and 0 when it is not.
+    ParamCookie,
+    /// VST 3 `IEditController::setParamNormalized`: the `id` is the parameter's, the `value` as received.
+    ControllerSet,
+    /// VST 3 `IEditControllerHostEditing::beginEditFromHost` of the parameter `id`.
+    BeginEdit,
+    /// VST 3 `IEditControllerHostEditing::endEditFromHost` of the parameter `id`.
+    EndEdit,
 }
 
-const KINDS: [Kind; 20] = [
+const KINDS: [Kind; 26] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -98,6 +112,12 @@ const KINDS: [Kind; 20] = [
     Kind::BusSilence,
     Kind::OutputLists,
     Kind::RenderMode,
+    Kind::ParamIn,
+    Kind::ParamAt,
+    Kind::ParamCookie,
+    Kind::ControllerSet,
+    Kind::BeginEdit,
+    Kind::EndEdit,
 ];
 
 impl Kind {

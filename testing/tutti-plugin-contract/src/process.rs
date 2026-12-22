@@ -137,13 +137,17 @@ type Misfit = (usize, Vec<Audio<f32>>, Vec<Audio<f32>>);
 
 /// A port's planar samples.
 #[derive(Clone)]
-struct Audio<F> {
+pub(crate) struct Audio<F> {
     channels: ChannelCount,
     data: Vec<F>,
 }
 
 impl<F: Float> Audio<F> {
-    fn new(channels: u16, frames: usize, sample: impl Fn(usize, usize) -> f32) -> Audio<F> {
+    pub(crate) fn new(
+        channels: u16,
+        frames: usize,
+        sample: impl Fn(usize, usize) -> f32,
+    ) -> Audio<F> {
         let data = (0..usize::from(channels))
             .flat_map(|c| (0..frames).map(move |i| (c, i)))
             .map(|(c, i)| F::from_f32(sample(c, i)))
@@ -155,17 +159,17 @@ impl<F: Float> Audio<F> {
     }
 
     /// Output room, holding a value no case expects.
-    fn unwritten(channels: u16, frames: usize) -> Audio<F> {
+    pub(crate) fn unwritten(channels: u16, frames: usize) -> Audio<F> {
         Audio::new(channels, frames, |_, _| -1.0)
     }
 
-    fn plane(&self, c: usize) -> &[F] {
+    pub(crate) fn plane(&self, c: usize) -> &[F] {
         let frames = self.data.len() / self.channels.count();
         &self.data[c * frames..(c + 1) * frames]
     }
 }
 
-fn main_signal<F: Float>(channels: u16, frames: usize) -> Audio<F> {
+pub(crate) fn main_signal<F: Float>(channels: u16, frames: usize) -> Audio<F> {
     Audio::new(channels, frames, |c, i| (1000 * c + i) as f32)
 }
 
@@ -200,7 +204,7 @@ fn block_here<F: Float>(
 }
 
 /// Runs one block on an audio thread.
-fn block<F: Float>(
+pub(crate) fn block<F: Float>(
     processor: &mut Processor<F>,
     frames: usize,
     time: Option<u64>,
@@ -211,19 +215,19 @@ fn block<F: Float>(
 }
 
 /// Runs `run` on another thread than the plugin's, as an audio callback does.
-fn on_audio_thread<T: Send>(run: impl FnOnce() -> T + Send) -> T {
+pub(crate) fn on_audio_thread<T: Send>(run: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| match scope.spawn(run).join() {
         Ok(value) => value,
         Err(panic) => std::panic::resume_unwind(panic),
     })
 }
 
-fn setup(layout: Layout) -> Setup {
+pub(crate) fn setup(layout: Layout) -> Setup {
     let block = MaxBlock::new(Samples::new(MAX_BLOCK)).expect("a block");
     Setup::new(SampleRate::HZ_44100, block, layout)
 }
 
-fn layout(ctx: &Ctx<'_>, aux: bool) -> Layout {
+pub(crate) fn layout(ctx: &Ctx<'_>, aux: bool) -> Layout {
     Layout::new(
         &spec::ports(ctx.format),
         vec![Some(ChannelMap::STEREO), aux.then_some(ChannelMap::MONO)],
@@ -241,13 +245,13 @@ fn activated<F: Float>(ctx: &Ctx<'_>, word: u32, layout: Layout) -> (Controller,
         .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"))
 }
 
-fn end<F: Float>(controller: Controller, processor: Processor<F>) {
+pub(crate) fn end<F: Float>(controller: Controller, processor: Processor<F>) {
     controller
         .close(processor)
         .unwrap_or_else(|e| panic!("the witness does not close: {e:?}"));
 }
 
-fn records(saved: &Saved, kind: Kind) -> Vec<(u32, f64)> {
+pub(crate) fn records(saved: &Saved, kind: Kind) -> Vec<(u32, f64)> {
     saved.of(kind).map(|r| (r.id, r.value)).collect()
 }
 

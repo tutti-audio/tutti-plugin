@@ -1,9 +1,18 @@
 use std::fmt;
 
 use tutti_buffers::Float;
-use tutti_plugin_types::{Activation, Error, ErrorKind, InstanceId};
+use tutti_plugin_types::{Activation, Error, ErrorKind, InstanceId, ParamInfo};
+use tutti_units::Normalized;
 
+use crate::wanted::{Listed, Wanted};
 use crate::{Closed, Deactivated, Failed, Processor};
+
+/// What the plugin answered for a parameter's value.
+pub(crate) struct Reading {
+    pub(crate) value: Normalized,
+    /// The answer was outside the parameter's range.
+    pub(crate) clamped: bool,
+}
 
 /// What a format does on the main thread for one activation: its half of [`Controller`].
 pub(crate) trait ControllerBinding {
@@ -12,6 +21,24 @@ pub(crate) trait ControllerBinding {
 
     /// Ends the plugin without waiting, or hands the binding back.
     fn close(self: Box<Self>) -> Result<Closed, Failed<Box<dyn ControllerBinding>>>;
+
+    /// The parameters the plugin lists now.
+    fn params(&mut self) -> Vec<Result<ParamInfo, Error>>;
+
+    /// Does what the main thread owes a value set in `slot`, before the carrier takes it. An error means the value is
+    /// not set.
+    fn send(&mut self, slot: usize, listed: Listed, value: Normalized) -> Result<(), Error>;
+
+    /// The plugin's own value of the parameter in `slot`.
+    fn reading(&mut self, slot: usize) -> Result<Reading, Error>;
+
+    fn to_plain(&mut self, slot: usize, value: Normalized) -> Result<f64, Error>;
+
+    fn to_normalized(&mut self, slot: usize, plain: f64) -> Result<Normalized, Error>;
+
+    fn value_to_text(&mut self, slot: usize, value: Normalized) -> Result<String, Error>;
+
+    fn text_to_value(&mut self, slot: usize, text: &str) -> Result<Normalized, Error>;
 
     /// The CLAP plugin, when this is one.
     #[cfg(feature = "clap")]
@@ -34,15 +61,17 @@ pub(crate) trait ControllerBinding {
 /// which holds what was read then.
 pub struct Controller {
     /// The trait object has no `Send` or `Sync` bound, so a [`Controller`] is neither, whatever format is on.
-    binding: Box<dyn ControllerBinding>,
+    pub(crate) binding: Box<dyn ControllerBinding>,
     /// Boxed so that a [`Controller`] moves and is handed back at a small size.
-    parts: Box<Parts>,
+    pub(crate) parts: Box<Parts>,
 }
 
 /// What the layer keeps of an activation.
-struct Parts {
+pub(crate) struct Parts {
     activation: Activation,
     instance: InstanceId,
+    pub(crate) wanted: Wanted,
+    pub(crate) values_clamped: u64,
 }
 
 impl Controller {
@@ -50,12 +79,15 @@ impl Controller {
         binding: Box<dyn ControllerBinding>,
         activation: Activation,
         instance: InstanceId,
+        wanted: Wanted,
     ) -> Controller {
         Controller {
             binding,
             parts: Box::new(Parts {
                 activation,
                 instance,
+                wanted,
+                values_clamped: 0,
             }),
         }
     }
@@ -109,6 +141,8 @@ impl Controller {
     /// ceiling, the ports and the layout are read again by the activation.
     ///
     /// The old processor is taken by value, so no block can be running: it is dropped here, on the calling thread.
+    /// A value [`set`](Self::set) wants that the plugin has not taken goes with the activation; read
+    /// [`unapplied`](Self::unapplied) first to keep it.
     /// A plugin that refuses `setActive(false)` (VST 3) is deactivated all the same, and the refusal is in
     /// [`Deactivated::refused`].
     ///

@@ -1,6 +1,6 @@
 use tutti_buffers::{Float, FloatWidth};
 use tutti_clap::{
-    Active, Direction as Wire, EventCapacity, Inactive, Plugin as Binding, RenderMode, SampleSize,
+    Direction as Wire, EventCapacity, Inactive, Plugin as Binding, RenderMode, SampleSize,
 };
 use tutti_plugin_types::{
     Activation, Direction, Error, ErrorKind, Layout, Ports, ProcessMode, Setup,
@@ -8,11 +8,11 @@ use tutti_plugin_types::{
 use tutti_units::{Latency, Samples, Tail};
 
 use crate::activate::Activated;
+use crate::clap::param_io;
 use crate::clap::process::Audio;
-use crate::controller::ControllerBinding;
 use crate::convert::EVENT_BYTES;
 use crate::error_map;
-use crate::{Closed, Deactivated, Failed, Plugin};
+use crate::{Failed, Plugin};
 
 /// Activates the plugin for `F`: the plugin is told the render mode, the layout is applied, the plugin is activated
 /// (the smallest block is always 1) and what it reports is read.
@@ -30,6 +30,7 @@ pub(crate) fn activate<F: Float>(
         usize::try_from(setup.capacity.events.get()).unwrap_or(usize::MAX),
         EVENT_BYTES,
     );
+    let params = param_io::table(&mut plugin);
     let (mut active, processor) =
         match plugin.activate::<F>(setup.rate, Samples::new(1), setup.max_block, events) {
             Ok(halves) => halves,
@@ -46,48 +47,14 @@ pub(crate) fn activate<F: Float>(
     let activation = Activation::new(latency, tail, ports.clone(), setup.layout.clone()).expect(
         "the layout was checked against these ports before activation, so it has one entry per audio port",
     );
-    let audio = Audio::new(processor, setup);
+    let (main, wanted, params) = params.split(active, setup);
+    let audio = Audio::new(processor, params, setup);
     Ok(Activated {
-        controller: Box::new(active),
+        controller: Box::new(main),
+        wanted,
         processor: Box::new(audio),
         activation,
     })
-}
-
-impl ControllerBinding for Binding<Active> {
-    /// The layer's own typestate keeps the plugin from being busy.
-    fn deactivate(self: Box<Self>) -> Result<Deactivated, Failed<Box<dyn ControllerBinding>>> {
-        match (*self).deactivate() {
-            Ok(plugin) => Ok(Deactivated {
-                plugin: Plugin::Clap(plugin),
-                refused: None,
-            }),
-            Err(failed) => {
-                let (plugin, error) = failed.into_parts();
-                Err(Failed::new(
-                    Box::new(plugin),
-                    error_map::clap("deactivate: the plugin was not deactivated", error),
-                ))
-            }
-        }
-    }
-
-    fn close(self: Box<Self>) -> Result<Closed, Failed<Box<dyn ControllerBinding>>> {
-        match (*self).close() {
-            Ok(closed) => Ok(Closed::clap(closed)),
-            Err(failed) => {
-                let (plugin, error) = failed.into_parts();
-                Err(Failed::new(
-                    Box::new(plugin),
-                    error_map::clap("close: the plugin was not closed", error),
-                ))
-            }
-        }
-    }
-
-    fn as_clap(&mut self) -> Option<&mut Binding<Active>> {
-        Some(self)
-    }
 }
 
 /// Tells a plugin with `clap.render` how it is processed. The plugin keeps the mode, so every activation says it.

@@ -16,6 +16,9 @@
 //!   happen hands both back ([`Failed`]). A restart is a deactivate and then an activate.
 //! - [`Processor::process`]: one [`Process`] block and an [`Output`], with no allocation, lock or wait; a block
 //!   that did not run is a [`ProcessError`].
+//! - [`Controller::set`] and [`Controller::value`]: a parameter value is wanted until the plugin has taken it, at the
+//!   start of a block ([`Controller::unapplied`]). [`Controller::to_plain`], [`Controller::to_normalized`],
+//!   [`Controller::value_to_text`] and [`Controller::text_to_value`] convert, and [`Controller::params`] lists.
 //! - [`Deactivated`] and [`Closed`]: what the end of a plugin answered (a refusal, CLAP's last log messages).
 //! - [`Failed`]: a call that consumed a value and did not happen: the value, and the [`Error`] saying why.
 //!
@@ -46,11 +49,14 @@ mod convert;
 mod error_map;
 mod failed;
 mod host;
+mod params_ctl;
 mod plugin;
 mod process;
 mod processor;
+mod reader;
 #[cfg(feature = "vst3")]
 mod vst3;
+mod wanted;
 
 pub use closed::{Closed, Deactivated};
 pub use controller::Controller;

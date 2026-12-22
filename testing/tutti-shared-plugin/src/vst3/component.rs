@@ -284,6 +284,7 @@ impl IAudioProcessorTrait for Component {
         let lists = !data.outputEvents.is_null() && !data.outputParameterChanges.is_null();
         self.core
             .note(Kind::OutputLists, 0, f64::from(u8::from(lists)));
+        self.core.begin_block();
         // SAFETY: the change list is the host's, valid for this call, or null.
         unsafe { self.apply_changes(data.inputParameterChanges) };
         if self.core.script().emit_output {
@@ -449,7 +450,8 @@ impl Component {
                 let (mut offset, mut value) = (0, 0.0);
                 // SAFETY: `queue` is live and both slots are writable.
                 if unsafe { queue.getPoint(point, &mut offset, &mut value) } == kResultOk {
-                    self.core.set_normalized(id, value);
+                    self.core
+                        .automate_normalized(id, u32::try_from(offset).unwrap_or(0), value);
                 }
             }
         }

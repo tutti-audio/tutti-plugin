@@ -12,6 +12,7 @@ use tutti_vst3::{
 use crate::process::{Cause, MAX_AUDIO_PORTS, Process, ProcessError};
 use crate::processor::ProcessorBinding;
 use crate::vst3::activate::output_capacity;
+use crate::vst3::param_io::ParamIn;
 
 /// The audio-thread half of a VST 3 activation.
 pub(crate) struct Audio {
@@ -19,13 +20,15 @@ pub(crate) struct Audio {
     active_inputs: usize,
     active_outputs: usize,
     max_block: usize,
+    /// The parameter values on their way to the plugin.
+    params: ParamIn,
     /// Where the plugin's events and parameter points go: always passed, since some plugins break on a null list.
     events: OutEvents,
     changes: OutChanges,
 }
 
 impl Audio {
-    pub(crate) fn new(processor: Processor, setup: &Setup) -> Audio {
+    pub(crate) fn new(processor: Processor, params: ParamIn, setup: &Setup) -> Audio {
         let active = |entries: &[Option<_>]| entries.iter().filter(|e| e.is_some()).count();
         let output = output_capacity(setup);
         Audio {
@@ -33,6 +36,7 @@ impl Audio {
             active_inputs: active(setup.layout.inputs()),
             active_outputs: active(setup.layout.outputs()),
             max_block: setup.max_block.get(),
+            params,
             events: OutEvents::with_capacity(output.events),
             changes: OutChanges::with_capacity(output.changes),
         }
@@ -72,11 +76,13 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .processor
             .enter()
             .map_err(|e| failed(e, "process: the audio-thread role was not taken"))?;
+        let (changes, delivered) = self.params.block();
         let mut call = Block::<F>::new(frames)
             .audio_inputs(&ins)
             .audio_outputs(&mut outs)
             .out_events(&mut self.events)
-            .out_changes(&mut self.changes);
+            .out_changes(&mut self.changes)
+            .in_changes(&changes);
         if let Some(time) = block.steady_time {
             call = call.steady_time(time);
         }
@@ -85,6 +91,8 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .map_err(|e| failed(e, "process: processing did not start"))?
             .process(call)
             .map_err(|e| failed(e, "process: the block was not processed"))?;
+        drop(changes);
+        self.params.delivered(delivered);
         let points: usize = self.changes.iter().map(|(_, points)| points.len()).sum();
         Ok(self.events.len() + points)
     }

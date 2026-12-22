@@ -18,7 +18,11 @@ does not compile). `serde` forwards to the value crates.
   plugin and read back: a plugin that does not grant them is `Refused`.
 - `Processor::process`: one `Process` block of audio and an `Output`, with denormals flushed to zero and no
   allocation, lock or wait; a block that did not run is a `ProcessError`, counted in `Processor::counts`.
-  `Processor::reset` clears the plugin's audio. What a plugin
+  `Processor::reset` clears the plugin's audio.
+- `Controller::set` and `value`: parameter values, normalized. A value set is carried as the latest per parameter,
+  given to the plugin at offset 0 of the processor's next block, and listed by `unapplied` until the plugin has taken
+  it. A VST 3 controller is told at the call. `to_plain`, `to_normalized`, `value_to_text` and `text_to_value` are the
+  range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's. What a plugin
   writes in a block is not delivered yet: `Output::lost` counts it.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 

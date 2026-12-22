@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use tutti_clap::{Inactive, ParamInfo as Declared, ParamInfoFlags, Plugin};
+use tutti_clap::{Inactive, Main, ParamInfo as Declared, ParamInfoFlags, Plugin, PluginParams};
 use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamInfo};
 
 use crate::convert;
@@ -9,7 +9,12 @@ use crate::error_map;
 /// The plugin's parameters in its order, one item per declared parameter: one that cannot be read is an error in its
 /// place.
 pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Vec<Result<ParamInfo, Error>> {
-    let Some(view) = plugin.params() else {
+    listed(plugin.params())
+}
+
+/// [`params`] of a plugin's view, whatever state it is in.
+pub(super) fn listed<S: Main>(view: Option<PluginParams<'_, S>>) -> Vec<Result<ParamInfo, Error>> {
+    let Some(view) = view else {
         return Vec::new();
     };
     view.iter()
@@ -42,7 +47,7 @@ fn describe(index: usize, declared: &Declared) -> Result<ParamInfo, Error> {
 
 /// The steps of a stepped parameter; `None` for a continuous one or one of a single value. A stepped parameter whose
 /// ends are no integers (or whose step count does not fit) is malformed.
-fn steps(index: usize, declared: &Declared) -> Result<Option<NonZeroU32>, Error> {
+pub(super) fn steps(index: usize, declared: &Declared) -> Result<Option<NonZeroU32>, Error> {
     let Some(count) = declared.step_count() else {
         return Ok(None);
     };
@@ -61,7 +66,7 @@ fn steps(index: usize, declared: &Declared) -> Result<Option<NonZeroU32>, Error>
 }
 
 /// The six flags both formats share.
-fn flags(flags: ParamInfoFlags) -> ParamFlags {
+pub(super) fn flags(flags: ParamInfoFlags) -> ParamFlags {
     [
         (ParamInfoFlags::IS_AUTOMATABLE, ParamFlags::AUTOMATABLE),
         (ParamInfoFlags::IS_READONLY, ParamFlags::READ_ONLY),

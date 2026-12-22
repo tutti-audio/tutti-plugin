@@ -6,12 +6,14 @@ use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Layout, Ports,
 use crate::controller::ControllerBinding;
 use crate::process::MAX_AUDIO_PORTS;
 use crate::processor::ProcessorBinding;
+use crate::wanted::Wanted;
 use crate::{Controller, Failed, Plugin, Processor};
 
 /// What a format's activation made: the halves and what the plugin reported.
 pub(crate) struct Activated<F: Float> {
     pub(crate) controller: Box<dyn ControllerBinding>,
     pub(crate) processor: Box<dyn ProcessorBinding<F>>,
+    pub(crate) wanted: Wanted,
     pub(crate) activation: Activation,
 }
 
@@ -59,7 +61,12 @@ impl Plugin {
             Plugin::Vst3(plugin) => crate::vst3::activate::<F>(plugin, &ports, &setup),
         }?;
         Ok((
-            Controller::new(activated.controller, activated.activation, instance),
+            Controller::new(
+                activated.controller,
+                activated.activation,
+                instance,
+                activated.wanted,
+            ),
             Processor::new(activated.processor, instance),
         ))
     }

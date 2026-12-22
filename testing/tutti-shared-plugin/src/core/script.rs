@@ -2,7 +2,7 @@
 //!
 //! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent, 5 Halve), bits
 //! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap), bit 6 refuses `activate`, bits `7..=11` change
-//! what the plugin declares of itself and bits `12..=22` what it takes and answers (see [`Script`]); every other bit is reserved and a word that sets one is
+//! what the plugin declares of itself and bits `12..=28` what it takes and answers (see [`Script`]); every other bit is reserved and a word that sets one is
 //! refused, so a test that scripts the plugin with a word this version does not know fails instead of running
 //! unconfigured.
 
@@ -14,7 +14,7 @@ pub(crate) enum Mode {
     Tag,
     /// `out[c][i] = main[c][i - LATENCY]`, zero before the start, the latency the plugin reports.
     Delay,
-    /// `out = gain at sample i`.
+    /// `out[c][i]` = the `Gain` in effect at sample `i`, as its plain value in dB.
     Level,
     /// `key + 1000 c` while held.
     Notes,
@@ -92,6 +92,16 @@ pub(crate) struct Script {
     pub(crate) refuse_offline: bool,
     /// Bit 23, CLAP only: `destroy` logs [`LAST_MESSAGE`](super::spec::LAST_MESSAGE) through `clap.log`, as a warning.
     pub(crate) log_at_destroy: bool,
+    /// Bit 24: the parameter `Gain` reports a value past its range, 1.5 normalized (plain 6 dB).
+    pub(crate) high_value: bool,
+    /// Bit 25: the parameter `Gain` reports NaN.
+    pub(crate) nan_value: bool,
+    /// Bit 26: the text of `Tone` and, in VST 3, the plain value at 0.5 are read as 40000, past its range.
+    pub(crate) wild_tone: bool,
+    /// Bit 27, CLAP only (VST 3 has no plain range): `Hidden` is declared from 0.5 to 0.5.
+    pub(crate) flat_hidden: bool,
+    /// Bit 28: `Gain` is not automatable.
+    pub(crate) manual_gain: bool,
 }
 
 impl Default for Script {
@@ -117,6 +127,11 @@ impl Default for Script {
             aux_no_f64: false,
             refuse_offline: false,
             log_at_destroy: false,
+            high_value: false,
+            nan_value: false,
+            wild_tone: false,
+            flat_hidden: false,
+            manual_gain: false,
         }
     }
 }
@@ -140,7 +155,7 @@ impl Script {
             _ => return None,
         };
         let bit = |n: u32| word & (1 << n) != 0;
-        (word >> 24 == 0).then_some(Script {
+        (word >> 29 == 0).then_some(Script {
             mode,
             tail,
             refuse_activate: bit(6),
@@ -161,6 +176,11 @@ impl Script {
             aux_no_f64: bit(21),
             refuse_offline: bit(22),
             log_at_destroy: bit(23),
+            high_value: bit(24),
+            nan_value: bit(25),
+            wild_tone: bit(26),
+            flat_hidden: bit(27),
+            manual_gain: bit(28),
         })
     }
 
@@ -187,6 +207,11 @@ impl Script {
             self.aux_no_f64,
             self.refuse_offline,
             self.log_at_destroy,
+            self.high_value,
+            self.nan_value,
+            self.wild_tone,
+            self.flat_hidden,
+            self.manual_gain,
         ];
         let flags = flags
             .iter()

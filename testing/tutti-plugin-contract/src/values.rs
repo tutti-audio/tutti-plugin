@@ -1,0 +1,465 @@
+//! The cases of the parameter values: `Controller::{set, value, unapplied}` and the conversions, checked against what
+//! the witness records it was given.
+
+use std::num::NonZeroU32;
+
+use tutti_plugin_host::{Controller, Processor};
+use tutti_plugin_types::{ErrorKind, ParamId, Setup};
+use tutti_shared_plugin::transcript::Kind;
+use tutti_units::Normalized;
+
+use crate::cases::{Case, Ctx, configure, configure_controller, controller_transcripts, load};
+use crate::process::{Audio, block, end, layout, main_signal, records, setup};
+use crate::{Format, spec};
+
+const FRAMES: usize = 64;
+
+/// The cases of the values.
+pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
+    let mut list: Vec<(&'static str, Case)> = vec![
+        (
+            "a_value_reaches_the_plugin_at_the_next_block",
+            a_value_reaches_the_plugin,
+        ),
+        (
+            "a_value_is_wanted_until_the_plugin_has_it",
+            a_value_is_wanted_until_delivered,
+        ),
+        (
+            "a_stepped_value_is_sent_as_the_format_has_it",
+            a_stepped_value,
+        ),
+        ("only_the_latest_value_is_sent", only_the_latest_is_sent),
+        (
+            "a_value_that_cannot_be_set_is_an_error",
+            refused_at_the_call,
+        ),
+        (
+            "values_past_a_blocks_capacity_follow",
+            values_past_capacity_follow,
+        ),
+        (
+            "a_block_the_plugin_fails_keeps_its_values",
+            a_failed_block_keeps_its_values,
+        ),
+        (
+            "a_value_outside_the_range_is_not_passed_on",
+            a_value_outside_the_range,
+        ),
+        ("conversions_are_the_witnesss", conversions),
+        ("an_answer_outside_the_range_is_malformed", wild_answers),
+        (
+            "an_active_plugin_lists_its_parameters",
+            lists_its_parameters,
+        ),
+    ];
+    list.extend(format_cases(format));
+    list
+}
+
+fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
+    match format {
+        // VST 3 has no plain range that could have equal ends.
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![("a_range_of_one_value_sends_it", a_range_of_one_value)],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![
+            (
+                "a_manual_parameter_is_edited_between_begin_and_end",
+                a_manual_parameter_is_bracketed,
+            ),
+            (
+                "a_hidden_parameter_is_read_only",
+                a_hidden_parameter_is_read_only,
+            ),
+        ],
+    }
+}
+
+fn id(raw: u32) -> ParamId {
+    ParamId::new(raw)
+}
+
+fn n(value: f64) -> Normalized {
+    Normalized::new(value).expect("a normalized value")
+}
+
+/// The witness scripted with `word` and activated with the default layout, with `change` made to the setup.
+fn start_with(
+    ctx: &Ctx<'_>,
+    word: u32,
+    change: impl FnOnce(&mut Setup),
+) -> (Controller, Processor<f32>) {
+    let mut plugin = load(ctx);
+    configure(&mut plugin, word);
+    let mut setup = setup(layout(ctx, false));
+    change(&mut setup);
+    plugin
+        .activate::<f32>(setup)
+        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"))
+}
+
+fn start(ctx: &Ctx<'_>, word: u32) -> (Controller, Processor<f32>) {
+    start_with(ctx, word, |_| {})
+}
+
+/// One block; the first output channel.
+fn run(processor: &mut Processor<f32>) -> Vec<f32> {
+    let inputs = [main_signal(2, FRAMES)];
+    let mut outputs = [Audio::unwritten(2, FRAMES)];
+    block(processor, FRAMES, None, &inputs, &mut outputs).expect("a block");
+    outputs[0].plane(0).to_vec()
+}
+
+/// What the processor's side of the plugin recorded.
+fn processor_records(controller: &mut Controller, kind: Kind) -> Vec<(u32, f64)> {
+    records(&controller_transcripts(controller)[0], kind)
+}
+
+fn set(controller: &mut Controller, param: u32, value: f64) {
+    controller
+        .set(id(param), n(value))
+        .unwrap_or_else(|e| panic!("set {param} {value}: {e}"));
+}
+
+fn value(controller: &mut Controller, param: u32) -> f64 {
+    controller
+        .value(id(param))
+        .unwrap_or_else(|e| panic!("value {param}: {e}"))
+        .get()
+}
+
+fn unapplied(controller: &Controller) -> Vec<(u32, f64)> {
+    controller
+        .unapplied()
+        .map(|(id, value)| (id.get(), value.get()))
+        .collect()
+}
+
+#[track_caller]
+fn assert_near(found: f64, expected: f64) {
+    assert!(
+        (found - expected).abs() < 1e-9,
+        "found {found}, expected {expected}"
+    );
+}
+
+/// A value set before any block is given to the processor in the first one, at offset 0 and as the format speaks it
+/// (CLAP plain -9 dB with the cookie the plugin gave; VST 3 the point 0.25), and the block renders with it from its
+/// first sample. A VST 3 controller is told at the call, apart from the processor.
+fn a_value_reaches_the_plugin(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, spec::script::LEVEL);
+    set(&mut controller, spec::id::GAIN, 0.25);
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamIn),
+        [],
+        "nothing before a block"
+    );
+    let out = run(&mut processor);
+    assert_eq!(out, vec![-9.0; FRAMES], "from the block's first sample");
+    let sent = spec::sent(ctx.format, spec::id::GAIN, 0.25);
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamIn),
+        [(spec::id::GAIN, sent)]
+    );
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamAt),
+        [(spec::id::GAIN, 0.0)]
+    );
+    let transcripts = controller_transcripts(&mut controller);
+    match ctx.format {
+        #[cfg(feature = "clap")]
+        Format::Clap => assert_eq!(
+            records(&transcripts[0], Kind::ParamCookie),
+            [(spec::id::GAIN, 1.0)]
+        ),
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => {
+            assert_eq!(
+                records(&transcripts[1], Kind::ControllerSet),
+                [(spec::id::GAIN, 0.25)]
+            );
+            assert_eq!(records(&transcripts[1], Kind::BeginEdit), [], "automatable");
+        }
+    }
+    run(&mut processor);
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamIn).len(),
+        1,
+        "sent once"
+    );
+    end(controller, processor);
+}
+
+/// `value` is the wanted value while the plugin has not taken it, and the plugin's own after: a stepped parameter set
+/// to 0.4 reads 0.4, then the step the plugin took, 1 of 3.
+fn a_value_is_wanted_until_delivered(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    set(&mut controller, spec::id::MODE, 0.4);
+    assert_near(value(&mut controller, spec::id::MODE), 0.4);
+    assert_eq!(unapplied(&controller), [(spec::id::MODE, 0.4)]);
+    run(&mut processor);
+    assert_eq!(unapplied(&controller), []);
+    assert_near(value(&mut controller, spec::id::MODE), 1.0 / 3.0);
+    assert_eq!(controller.values_clamped(), 0);
+    end(controller, processor);
+}
+
+/// CLAP is sent a step, to the nearest with halves away from zero (0.4 of three is step 1, 0.5 is step 2); VST 3 the
+/// value as set.
+fn a_stepped_value(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    for value in [0.4, 0.5] {
+        set(&mut controller, spec::id::MODE, value);
+        run(&mut processor);
+    }
+    let sent = |value| {
+        (
+            spec::id::MODE,
+            spec::sent(ctx.format, spec::id::MODE, value),
+        )
+    };
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamIn),
+        [sent(0.4), sent(0.5)]
+    );
+    end(controller, processor);
+}
+
+fn only_the_latest_is_sent(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    set(&mut controller, spec::id::GAIN, 0.75);
+    set(&mut controller, spec::id::GAIN, 0.25);
+    run(&mut processor);
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamIn),
+        [(spec::id::GAIN, spec::sent(ctx.format, spec::id::GAIN, 0.25))]
+    );
+    end(controller, processor);
+}
+
+/// An unknown id and a read-only parameter fail at the call, naming the id, and neither half of the plugin hears of
+/// them. Every call that takes an id refuses an unknown one.
+fn refused_at_the_call(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    for (param, kind) in [
+        (99, ErrorKind::NotFound),
+        (spec::id::METER, ErrorKind::Refused),
+    ] {
+        let error = controller.set(id(param), n(0.5)).expect_err("not settable");
+        assert_eq!(error.kind(), kind, "{error}");
+        assert!(
+            error.reason().starts_with("set: ") && error.reason().contains(&param.to_string()),
+            "{error}"
+        );
+    }
+    let kinds = [
+        controller.value(id(99)).map(drop),
+        controller.to_plain(id(99), n(0.5)).map(drop),
+        controller.to_normalized(id(99), 0.5).map(drop),
+        controller.value_to_text(id(99), n(0.5)).map(drop),
+        controller.text_to_value(id(99), "0.5").map(drop),
+    ]
+    .map(|result| result.expect_err("no such parameter").kind());
+    assert_eq!(kinds, [ErrorKind::NotFound; 5]);
+    assert_eq!(unapplied(&controller), []);
+    run(&mut processor);
+    for transcript in controller_transcripts(&mut controller) {
+        assert_eq!(records(&transcript, Kind::ParamIn), []);
+        assert_eq!(records(&transcript, Kind::ControllerSet), []);
+    }
+    end(controller, processor);
+}
+
+/// With room for two parameter points a block, the third value waits for the next, and everything is unapplied until
+/// it has gone.
+fn values_past_capacity_follow(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
+        setup.capacity.points = NonZeroU32::new(2).expect("two");
+    });
+    let wanted = [
+        (spec::id::GAIN, 0.25),
+        (spec::id::MODE, 1.0),
+        (spec::id::TONE, 0.5),
+    ];
+    for (param, value) in wanted {
+        set(&mut controller, param, value);
+    }
+    let sent = |controller: &mut Controller| {
+        processor_records(controller, Kind::ParamIn)
+            .iter()
+            .map(|&(id, _)| id)
+            .collect::<Vec<_>>()
+    };
+    run(&mut processor);
+    assert_eq!(sent(&mut controller), [spec::id::GAIN, spec::id::MODE]);
+    assert_eq!(unapplied(&controller), wanted);
+    run(&mut processor);
+    assert_eq!(
+        sent(&mut controller),
+        [spec::id::GAIN, spec::id::MODE, spec::id::TONE]
+    );
+    assert_eq!(unapplied(&controller), []);
+    end(controller, processor);
+}
+
+/// A block the plugin answers with an error leaves its values unapplied, and the next block sends them again.
+fn a_failed_block_keeps_its_values(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, spec::script::REFUSE_PROCESS);
+    set(&mut controller, spec::id::GAIN, 0.25);
+    let inputs = [main_signal(2, FRAMES)];
+    let mut outputs = [Audio::unwritten(2, FRAMES)];
+    block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect_err("a failing block");
+    assert_eq!(unapplied(&controller), [(spec::id::GAIN, 0.25)]);
+    configure_controller(&mut controller, 0);
+    run(&mut processor);
+    assert_eq!(unapplied(&controller), []);
+    let sent = spec::sent(ctx.format, spec::id::GAIN, 0.25);
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamIn),
+        [(spec::id::GAIN, sent); 2]
+    );
+    end(controller, processor);
+}
+
+/// A value the plugin reports past the range is brought to the nearer end, NaN to 0, and counted.
+fn a_value_outside_the_range(ctx: &Ctx<'_>) {
+    for (word, clamped) in [
+        (spec::script::HIGH_VALUE, 1.0),
+        (spec::script::NAN_VALUE, 0.0),
+    ] {
+        let (mut controller, processor) = start(ctx, word);
+        assert_near(value(&mut controller, spec::id::GAIN), clamped);
+        assert_eq!(controller.values_clamped(), 1);
+        end(controller, processor);
+    }
+}
+
+/// `Gain` is -12..=0 dB, `Mode` 0..=3 stepped and `Tone` the log map `20000 * 1000^(-n)`: CLAP declares `Tone` as the
+/// plain range 20..=20000, so its conversions there are the linear range's, and VST 3 answers the map.
+fn conversions(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = start(ctx, 0);
+    let c = &mut controller;
+    let gain = id(spec::id::GAIN);
+    assert_near(c.to_plain(gain, n(0.25)).expect("plain"), -9.0);
+    assert_near(c.to_normalized(gain, -9.0).expect("normalized").get(), 0.25);
+    assert_near(
+        c.to_normalized(id(spec::id::MODE), 1.6)
+            .expect("a step")
+            .get(),
+        2.0 / 3.0,
+    );
+    let (middle, low) = match ctx.format {
+        #[cfg(feature = "clap")]
+        Format::Clap => (10_010.0, 0.0),
+        // sqrt(20 * 20000)
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => (400_000.0_f64.sqrt(), 1.0),
+    };
+    let tone = id(spec::id::TONE);
+    assert_near(c.to_plain(tone, n(0.5)).expect("plain"), middle);
+    assert_near(c.to_normalized(tone, 20.0).expect("normalized").get(), low);
+    assert_eq!(c.value_to_text(gain, n(0.25)).expect("text"), "-9.000");
+    assert_near(c.text_to_value(gain, "-3").expect("a value").get(), 0.75);
+    let error = c.text_to_value(gain, "loud").expect_err("no number");
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    match ctx.format {
+        #[cfg(feature = "clap")]
+        Format::Clap => {
+            let error = c.to_normalized(gain, 5.0).expect_err("past the range");
+            assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+        }
+        // The witness's controller clamps; the answer is its own.
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => assert_near(c.to_normalized(gain, 5.0).expect("clamped").get(), 1.0),
+    }
+    end(controller, processor);
+}
+
+fn wild_answers(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = start(ctx, spec::script::WILD_TONE);
+    let tone = id(spec::id::TONE);
+    let error = controller
+        .text_to_value(tone, "100")
+        .expect_err("past the range");
+    assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+    match ctx.format {
+        // CLAP's plain value is the range's, so the plugin is not asked.
+        #[cfg(feature = "clap")]
+        Format::Clap => assert_near(controller.to_plain(tone, n(0.5)).expect("plain"), 10_010.0),
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => {
+            let error = controller
+                .to_plain(tone, n(0.5))
+                .expect_err("past the range");
+            assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+        }
+    }
+    end(controller, processor);
+}
+
+fn lists_its_parameters(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    let listed = |answer: Result<Vec<Result<tutti_plugin_types::ParamInfo, _>>, _>| {
+        let answer: Result<_, tutti_plugin_types::Error> = answer;
+        answer
+            .expect("a list")
+            .into_iter()
+            .map(|item: Result<_, tutti_plugin_types::Error>| item.expect("readable"))
+            .collect::<Vec<_>>()
+    };
+    let inactive = listed(plugin.params());
+    let (mut controller, processor) = plugin
+        .activate::<f32>(setup(layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+    assert_eq!(listed(controller.params()), inactive);
+    assert_eq!(inactive.len(), spec::PARAMS.len());
+    end(controller, processor);
+}
+
+#[cfg(feature = "clap")]
+fn a_range_of_one_value(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, spec::script::FLAT_HIDDEN);
+    set(&mut controller, spec::id::HIDDEN, 0.7);
+    assert_near(
+        controller
+            .to_plain(id(spec::id::HIDDEN), n(0.9))
+            .expect("plain"),
+        0.5,
+    );
+    run(&mut processor);
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamIn),
+        [(spec::id::HIDDEN, 0.5)]
+    );
+    assert_near(value(&mut controller, spec::id::HIDDEN), 0.0);
+    end(controller, processor);
+}
+
+/// `kIsHidden` implies `kIsReadOnly`; the witness declares `Hidden` with the first alone.
+#[cfg(feature = "vst3")]
+fn a_hidden_parameter_is_read_only(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = start(ctx, 0);
+    let error = controller
+        .set(id(spec::id::HIDDEN), n(0.5))
+        .expect_err("not settable");
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    let transcripts = controller_transcripts(&mut controller);
+    assert_eq!(records(&transcripts[1], Kind::ControllerSet), []);
+    end(controller, processor);
+}
+
+/// The header brackets a host's change to a parameter that is neither automatable, read-only nor hidden.
+#[cfg(feature = "vst3")]
+fn a_manual_parameter_is_bracketed(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = start(ctx, spec::script::MANUAL_GAIN);
+    set(&mut controller, spec::id::GAIN, 0.25);
+    let edits: Vec<Kind> = controller_transcripts(&mut controller)[1]
+        .records
+        .iter()
+        .map(|r| r.kind)
+        .filter(|k| matches!(k, Kind::BeginEdit | Kind::ControllerSet | Kind::EndEdit))
+        .collect();
+    assert_eq!(edits, [Kind::BeginEdit, Kind::ControllerSet, Kind::EndEdit]);
+    end(controller, processor);
+}

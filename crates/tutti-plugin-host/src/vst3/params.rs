@@ -2,7 +2,9 @@ use std::num::NonZeroU32;
 
 use tutti_plugin_types::{Error, ParamFlags, ParamInfo};
 use tutti_vst3::ParamFlags as Flags;
-use tutti_vst3::{Inactive, ParamInfo as Declared, Plugin, UnitTree};
+use tutti_vst3::{
+    Inactive, Main, ParamInfo as Declared, Plugin, PluginParams, PluginUnits, UnitTree,
+};
 
 use crate::convert;
 use crate::error_map;
@@ -13,23 +15,34 @@ use crate::error_map;
 /// The plain range is what the controller answers for the normalized values 0 and 1, the lesser first, and the default
 /// is its plain value at the declared normalized default (the start of the range when the plugin declares none).
 pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Vec<Result<ParamInfo, Error>> {
+    let units = units(plugin.units());
+    listed(plugin.params(), &units)
+}
+
+/// The unit tree a plugin's view lists.
+pub(super) fn units<S: Main>(view: Option<PluginUnits<'_, S>>) -> UnitTree {
     // A unit the controller cannot describe is left out, and a parameter in it cannot be placed. With no `IUnitInfo`
     // the tree is empty and only the root has a path.
-    let units: UnitTree = plugin
-        .units()
-        .map(|view| {
-            view.units()
-                .enumerate()
-                .filter_map(|(index, unit)| {
-                    unit.inspect_err(|error| {
-                        tracing::debug!(unit_index = index, %error, "a unit could not be read");
-                    })
-                    .ok()
+    view.map(|view| {
+        view.units()
+            .enumerate()
+            .filter_map(|(index, unit)| {
+                unit.inspect_err(|error| {
+                    tracing::debug!(unit_index = index, %error, "a unit could not be read");
                 })
-                .collect()
-        })
-        .unwrap_or_default();
-    let Some(view) = plugin.params() else {
+                .ok()
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// [`params`] of a plugin's view, whatever state it is in.
+pub(super) fn listed<S: Main>(
+    view: Option<PluginParams<'_, S>>,
+    units: &UnitTree,
+) -> Vec<Result<ParamInfo, Error>> {
+    let Some(view) = view else {
         return Vec::new();
     };
     view.iter()
@@ -91,12 +104,16 @@ fn describe(
     )
 }
 
-/// The six flags both formats share. A program-change parameter has no flag of its own here.
-fn flags(flags: Flags) -> ParamFlags {
+/// The six flags both formats share. A program-change parameter has no flag of its own here. `kIsHidden` implies
+/// `kIsReadOnly` (`ivsteditcontroller.h`), so a hidden parameter is read-only whether or not the plugin says so.
+pub(super) fn flags(flags: Flags) -> ParamFlags {
     [
         (Flags::CAN_AUTOMATE, ParamFlags::AUTOMATABLE),
         (Flags::IS_READ_ONLY, ParamFlags::READ_ONLY),
-        (Flags::IS_HIDDEN, ParamFlags::HIDDEN),
+        (
+            Flags::IS_HIDDEN,
+            ParamFlags::HIDDEN.union(ParamFlags::READ_ONLY),
+        ),
         (Flags::IS_BYPASS, ParamFlags::BYPASS),
         (Flags::IS_LIST, ParamFlags::ENUM),
         (Flags::IS_WRAP_AROUND, ParamFlags::PERIODIC),

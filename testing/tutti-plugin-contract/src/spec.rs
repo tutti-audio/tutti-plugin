@@ -139,6 +139,18 @@ pub mod script {
     pub const LOG_AT_DESTROY: u32 = 1 << 23;
     /// The render mode `Halve`, which gives half the main input.
     pub const HALVE: u32 = 5;
+    /// The render mode `Level`: every output sample is the `Gain` in effect there, in dB.
+    pub const LEVEL: u32 = 2;
+    /// `Gain` reports 1.5 normalized, past its range.
+    pub const HIGH_VALUE: u32 = 1 << 24;
+    /// `Gain` reports NaN.
+    pub const NAN_VALUE: u32 = 1 << 25;
+    /// `Tone`'s text and, in VST 3, its plain value at 0.5 are read as 40000, past its range.
+    pub const WILD_TONE: u32 = 1 << 26;
+    /// CLAP: `Hidden` is declared from 0.5 to 0.5.
+    pub const FLAT_HIDDEN: u32 = 1 << 27;
+    /// `Gain` is not automatable.
+    pub const MANUAL_GAIN: u32 = 1 << 28;
 }
 
 /// The latency the render mode `Delay` reports, in frames.
@@ -464,5 +476,52 @@ pub fn narrow_output(format: Format) -> (u64, u64) {
         Format::Clap => (2, 1),
         #[cfg(feature = "vst3")]
         Format::Vst3 => (1, 2),
+    }
+}
+
+/// The flags of `param`. VST 3's `kIsHidden` implies `kIsReadOnly` (`ivsteditcontroller.h`); CLAP's hidden parameter
+/// can be set.
+pub fn flags(format: Format, param: &Param) -> ParamFlags {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => param.flags,
+        #[cfg(feature = "vst3")]
+        Format::Vst3 if param.flags.contains(ParamFlags::HIDDEN) => {
+            param.flags | ParamFlags::READ_ONLY
+        }
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => param.flags,
+    }
+}
+
+/// The ids of the witness's parameters, by name.
+pub mod id {
+    /// -12..=0 dB.
+    pub const GAIN: u32 = 0;
+    /// 0..=3, stepped.
+    pub const MODE: u32 = 1;
+    /// Read-only.
+    pub const METER: u32 = 2;
+    /// Hidden, 0..=1.
+    pub const HIDDEN: u32 = 3;
+    /// The log map from 20000 down to 20.
+    pub const TONE: u32 = 5;
+}
+
+/// What the plugin is given for the normalized value `n` of `Gain` (-12..=0 dB) and `Mode` (0..=3, stepped): CLAP the
+/// plain value, a stepped one at the nearest step with halves away from zero; VST 3 `n` itself, whose steps the plugin
+/// decides.
+pub fn sent(format: Format, id: u32, n: f64) -> f64 {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => match id {
+            id::GAIN => -12.0 + 12.0 * n,
+            _ => (3.0 * n).round(),
+        },
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => {
+            let _ = id;
+            n
+        }
     }
 }

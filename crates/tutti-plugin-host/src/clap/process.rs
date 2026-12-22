@@ -9,6 +9,7 @@ use tutti_clap::{
 use tutti_plugin_types::{ErrorKind, Setup};
 use tutti_units::Losses;
 
+use crate::clap::param_io::ParamIn;
 use crate::process::{Cause, MAX_AUDIO_PORTS, Process, ProcessError};
 use crate::processor::ProcessorBinding;
 
@@ -18,12 +19,14 @@ pub(crate) struct Audio {
     active_inputs: usize,
     active_outputs: usize,
     max_block: usize,
+    /// The parameter values on their way to the plugin.
+    params: ParamIn,
     /// Where the plugin's events go, sized at activation. CLAP puts events and parameter points in one list.
     out: OutEvents,
 }
 
 impl Audio {
-    pub(crate) fn new(processor: Processor, setup: &Setup) -> Audio {
+    pub(crate) fn new(processor: Processor, params: ParamIn, setup: &Setup) -> Audio {
         let active = |entries: &[Option<_>]| entries.iter().filter(|e| e.is_some()).count();
         let capacity = setup.capacity;
         let events = usize::try_from(capacity.out_events.get())
@@ -34,6 +37,7 @@ impl Audio {
             active_inputs: active(setup.layout.inputs()),
             active_outputs: active(setup.layout.outputs()),
             max_block: setup.max_block.get(),
+            params,
             out: OutEvents::with_capacity(EventCapacity::new(events, crate::convert::EVENT_BYTES)),
         }
     }
@@ -79,12 +83,17 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         if let Some(time) = block.steady_time {
             call = call.steady_time(time);
         }
+        let (values, delivered) = self.params.block(frames);
+        if let Some(values) = values {
+            call = call.in_events(values);
+        }
         audio
             .start_processing()
             .map_err(|e| failed(e, "process: processing did not start"))?
             .process(call)
             .map_err(|e| failed(e, "process: the block was not processed"))?;
         drop(audio);
+        self.params.delivered(delivered);
         Ok(self.out.len())
     }
 

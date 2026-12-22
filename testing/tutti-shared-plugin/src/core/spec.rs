@@ -22,6 +22,7 @@ pub const CLAP_ID: &str = "tutti.shared";
 pub(crate) const GAIN: u32 = 0;
 pub(crate) const MODE: u32 = 1;
 pub(crate) const METER: u32 = 2;
+pub(crate) const HIDDEN: u32 = 3;
 pub(crate) const SCRIPT: u32 = 4;
 pub(crate) const TONE: u32 = 5;
 
@@ -76,7 +77,7 @@ pub(crate) const PARAMS: [Param; COUNT] = [
     },
     Param {
         hidden: true,
-        ..param(3, "Hidden", 0.0, 1.0, 0.0)
+        ..param(HIDDEN, "Hidden", 0.0, 1.0, 0.0)
     },
     Param {
         stepped: true,

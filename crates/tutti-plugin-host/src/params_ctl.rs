@@ -1,0 +1,132 @@
+//! The parameter calls of an active plugin.
+
+use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamId, ParamInfo};
+use tutti_units::Normalized;
+
+use crate::Controller;
+
+impl Controller {
+    /// The parameters the plugin declares now, as [`Plugin::params`](crate::Plugin::params) lists them.
+    ///
+    /// [`set`](Self::set) and the conversions know the parameters the plugin listed when it was activated.
+    ///
+    /// # Errors
+    ///
+    /// The outer `Err` says the parameters could not be listed at all. None in process.
+    pub fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
+        Ok(self.binding.params())
+    }
+
+    /// Wants the parameter `id` at `value`. The processor gives it to the plugin at the start of its next block, and
+    /// until the plugin has taken it [`value`](Self::value) answers `value` and [`unapplied`](Self::unapplied) lists it.
+    ///
+    /// Only the latest value of a parameter is carried: one set again before a block is never sent. A block carries a
+    /// bounded number of values (the setup's [`Capacity`](tutti_plugin_types::Capacity), and 128 parameters for
+    /// VST 3); the rest follow in the blocks after, and all are unapplied until the last has gone. A block the plugin does not
+    /// take keeps its values for the next.
+    ///
+    /// A VST 3 controller is told at this call (`setParamNormalized`), between `beginEditFromHost` and
+    /// `endEditFromHost` for a parameter that is not automatable, when it has that interface.
+    ///
+    /// A value the plugin has not taken when it is deactivated or closed goes with the activation.
+    ///
+    /// # Errors
+    ///
+    /// The value is then not wanted and nothing is sent. [`ErrorKind::NotFound`] for an id the plugin did not list at
+    /// activation; [`ErrorKind::Refused`] for a read-only parameter (in VST 3 a hidden one is); [`ErrorKind::Malformed`] for a CLAP parameter whose
+    /// declared range is none; for VST 3, the controller's refusal. The reason says `set: ` and the id.
+    pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
+        let wanted = &mut self.parts.wanted;
+        let (slot, listed) = wanted.find("set", id)?;
+        if listed.flags.contains(ParamFlags::READ_ONLY) {
+            return Err(Error::new(
+                ErrorKind::Refused,
+                format!("set: parameter {} is read-only", id.get()),
+            ));
+        }
+        self.binding.send(slot, listed, value)?;
+        wanted.store(slot, value);
+        Ok(())
+    }
+
+    /// The parameter's value: the one [`set`](Self::set) wants while the plugin has not taken it, else the one the
+    /// plugin reports.
+    ///
+    /// A value the plugin reports outside the parameter's range is brought to the nearer end (NaN to 0) and counted in
+    /// [`values_clamped`](Self::values_clamped).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::NotFound`] for an id the plugin did not list at activation; [`ErrorKind::Refused`] when a CLAP
+    /// plugin gives no value; [`ErrorKind::Malformed`] for a CLAP parameter whose declared range is none.
+    pub fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
+        let (slot, _) = self.parts.wanted.find("value", id)?;
+        if let Some(value) = self.parts.wanted.unapplied_in(slot) {
+            return Ok(value);
+        }
+        let reading = self.binding.reading(slot)?;
+        if reading.clamped {
+            self.parts.values_clamped = self.parts.values_clamped.saturating_add(1);
+        }
+        Ok(reading.value)
+    }
+
+    /// The values [`set`](Self::set) wants that the plugin has not yet taken, in id order.
+    pub fn unapplied(&self) -> impl Iterator<Item = (ParamId, Normalized)> + '_ {
+        self.parts.wanted.unapplied()
+    }
+
+    /// How many readings [`value`](Self::value) has had to bring into range, over this activation.
+    #[must_use]
+    pub fn values_clamped(&self) -> u64 {
+        self.parts.values_clamped
+    }
+
+    /// The plain value of the parameter `id` at `value`: for CLAP, by the range declared at activation; for VST 3, what
+    /// the controller answers (`normalizedParamToPlain`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::NotFound`] for an id the plugin did not list at activation; [`ErrorKind::Malformed`] for a range
+    /// that is none, and for a VST 3 answer outside the controller's own plain range.
+    pub fn to_plain(&mut self, id: ParamId, value: Normalized) -> Result<f64, Error> {
+        let (slot, _) = self.parts.wanted.find("to_plain", id)?;
+        self.binding.to_plain(slot, value)
+    }
+
+    /// The normalized value of the plain value `plain`: for CLAP, by the range declared at activation (a stepped one
+    /// gives the nearest step); for VST 3, what the controller answers (`plainParamToNormalized`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::NotFound`] for an id the plugin did not list at activation; [`ErrorKind::InvalidInput`] for a CLAP
+    /// value outside the range and for a VST 3 value that is not finite; [`ErrorKind::Malformed`] for a range that is
+    /// none and for a VST 3 answer outside `0..=1`.
+    pub fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
+        let (slot, _) = self.parts.wanted.find("to_normalized", id)?;
+        self.binding.to_normalized(slot, plain)
+    }
+
+    /// The text the plugin shows for the parameter `id` at `value`.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::NotFound`] for an id the plugin did not list at activation; [`ErrorKind::Refused`] when the plugin
+    /// has no text for the value; [`ErrorKind::Malformed`] for text that is none, and for a CLAP range that is none.
+    pub fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Result<String, Error> {
+        let (slot, _) = self.parts.wanted.find("value_to_text", id)?;
+        self.binding.value_to_text(slot, value)
+    }
+
+    /// The value the plugin reads in `text` for the parameter `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::NotFound`] for an id the plugin did not list at activation; [`ErrorKind::Refused`] when the plugin
+    /// cannot read the text; [`ErrorKind::InvalidInput`] for text with a NUL; [`ErrorKind::Malformed`] for an answer
+    /// outside the parameter's range.
+    pub fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
+        let (slot, _) = self.parts.wanted.find("text_to_value", id)?;
+        self.binding.text_to_value(slot, text)
+    }
+}

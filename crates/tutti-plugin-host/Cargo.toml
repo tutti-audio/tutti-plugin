@@ -37,6 +37,7 @@ tutti-units.workspace = true
 arrayvec = { version = "0.7", optional = true }
 flush-denormals.workspace = true
 tutti-rt-metrics.workspace = true
+tutti-rt-seqlock.workspace = true
 tracing = { workspace = true, optional = true }
 tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }

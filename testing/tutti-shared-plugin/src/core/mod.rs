@@ -80,7 +80,20 @@ struct Inner {
     recorder: Recorder,
     /// The delay line of each main channel, and where it is written next.
     delay: [([f64; Mode::LATENCY as usize], usize); CHANNELS],
+    /// The `Gain` of the block being processed, for [`Mode::Level`].
+    level: Level,
 }
+
+/// The `Gain` through one block: what it was at the block's start and what each point made it.
+#[derive(Clone, Copy, Debug)]
+struct Level {
+    start: f64,
+    points: [(u32, f64); POINTS],
+    len: usize,
+}
+
+/// The `Gain` points of one block that [`Mode::Level`] follows.
+const POINTS: usize = 8;
 
 impl Core {
     pub(crate) fn new() -> Core {
@@ -92,6 +105,11 @@ impl Core {
                 values: spec::PARAMS.map(|p| p.default_normalized()),
                 recorder: Recorder::new(),
                 delay: [([0.0; Mode::LATENCY as usize], 0); CHANNELS],
+                level: Level {
+                    start: 0.0,
+                    points: [(0, 0.0); POINTS],
+                    len: 0,
+                },
             }),
         }
     }
@@ -110,6 +128,7 @@ impl Core {
     }
 
     /// The plain value of a parameter, or `None` for an id the plugin does not declare.
+    #[cfg(test)]
     pub(crate) fn plain(&self, id: u32) -> Option<f64> {
         let p = spec::find(id)?;
         Some(p.plain(self.lock().values[index(id)]))
@@ -119,6 +138,53 @@ impl Core {
     pub(crate) fn normalized(&self, id: u32) -> Option<f64> {
         spec::find(id)?;
         Some(self.lock().values[index(id)])
+    }
+
+    /// What the plugin answers a host that asks for a plain value: the value, or what the script makes of `Gain`'s.
+    pub(crate) fn reported_plain(&self, id: u32) -> Option<f64> {
+        let p = spec::find(id)?;
+        self.reported_normalized(id).map(|n| p.plain(n))
+    }
+
+    /// [`Core::reported_plain`], normalized.
+    pub(crate) fn reported_normalized(&self, id: u32) -> Option<f64> {
+        let value = self.normalized(id)?;
+        let script = self.script();
+        Some(match id {
+            spec::GAIN if script.nan_value => f64::NAN,
+            spec::GAIN if script.high_value => 1.5,
+            _ => value,
+        })
+    }
+
+    /// A block starts: what [`Mode::Level`] renders until the block's first point.
+    pub(crate) fn begin_block(&self) {
+        let mut inner = self.lock();
+        let gain = spec::find(spec::GAIN).expect("the spec lists Gain");
+        inner.level.start = gain.plain(inner.values[index(spec::GAIN)]);
+        inner.level.len = 0;
+    }
+
+    /// The processor is given a plain value at `offset`, which the transcript records as `received`.
+    pub(crate) fn automate(&self, id: u32, offset: u32, received: f64, plain: f64) {
+        self.note(Kind::ParamIn, id, received);
+        self.note(Kind::ParamAt, id, f64::from(offset));
+        self.set_plain(id, plain);
+        let mut inner = self.lock();
+        if id == spec::GAIN && inner.level.len < POINTS {
+            let gain = spec::find(id).expect("the spec lists Gain");
+            let now = gain.plain(inner.values[index(id)]);
+            let at = inner.level.len;
+            inner.level.points[at] = (offset, now);
+            inner.level.len += 1;
+        }
+    }
+
+    /// The processor is given a normalized value at `offset`.
+    pub(crate) fn automate_normalized(&self, id: u32, offset: u32, normalized: f64) {
+        if let Some(p) = spec::find(id) {
+            self.automate(id, offset, normalized, p.plain(normalized));
+        }
     }
 
     /// A host writes a normalized value; it lands as [`Core::set_plain`] lands the plain value it names.
@@ -238,8 +304,19 @@ impl Core {
                     *out = *main * half;
                 }
             }
-            // `Level` and `Notes` follow parameters and notes, which no case sends yet.
-            Mode::Level | Mode::Notes | Mode::Silent => {}
+            Mode::Level => {
+                let level = inner.level;
+                let (mut value, mut next) = (level.start, 0);
+                for (i, out) in out.iter_mut().enumerate() {
+                    while next < level.len && level.points[next].0 as usize <= i {
+                        value = level.points[next].1;
+                        next += 1;
+                    }
+                    *out = S::from_f64(value);
+                }
+            }
+            // `Notes` follows notes, which no case sends yet.
+            Mode::Notes | Mode::Silent => {}
         }
     }
 
@@ -382,8 +459,8 @@ mod tests {
     fn a_refused_state_changes_nothing() {
         let core = Core::new();
         core.restore(&blob(0x01, [0.25; 6])).unwrap();
-        // Mode 6, tail 3 and reserved bit 24 are each unknown to the word.
-        for word in [0x06, 0x30, 0x100_0000, u32::MAX] {
+        // Mode 6, tail 3 and reserved bit 29 are each unknown to the word.
+        for word in [0x06, 0x30, 0x2000_0000, u32::MAX] {
             assert!(
                 core.restore(&blob(word, [0.75; 6])).is_err(),
                 "word {word:#x}"
@@ -439,7 +516,7 @@ mod tests {
         assert!(both.no_f64 && both.refuse_deactivate);
         let no_f64 = Script::from_word(0x1000).unwrap();
         assert!(no_f64.no_f64 && !no_f64.refuse_deactivate);
-        assert!(Script::from_word(0x100_0000).is_none());
+        assert!(Script::from_word(0x2000_0000).is_none());
     }
 
     #[test]

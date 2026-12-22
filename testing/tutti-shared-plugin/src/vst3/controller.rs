@@ -7,8 +7,9 @@ use tutti_vst3_sys::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
 };
 use tutti_vst3_sys::Steinberg::Vst::{
     IComponentHandler, IConnectionPoint, IConnectionPointTrait, IEditController,
-    IEditControllerTrait, IMessage, IUnitInfo, IUnitInfoTrait, ParameterInfo, ProgramListInfo,
-    String128, TChar, UnitInfo, kNoParentUnitId, kRootUnitId,
+    IEditControllerHostEditing, IEditControllerHostEditingTrait, IEditControllerTrait, IMessage,
+    IUnitInfo, IUnitInfoTrait, ParameterInfo, ProgramListInfo, String128, TChar, UnitInfo,
+    kNoParentUnitId, kRootUnitId,
 };
 use tutti_vst3_sys::Steinberg::{
     FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kResultFalse,
@@ -40,7 +41,12 @@ impl Controller {
 }
 
 impl Class for Controller {
-    type Interfaces = (IEditController, IUnitInfo, IConnectionPoint);
+    type Interfaces = (
+        IEditController,
+        IEditControllerHostEditing,
+        IUnitInfo,
+        IConnectionPoint,
+    );
 }
 
 fn tresult_of(ok: bool) -> tresult {
@@ -118,8 +124,9 @@ impl IEditControllerTrait for Controller {
         };
         info.defaultNormalizedValue = p.default_normalized();
         info.unitId = unit_of(p);
+        let manual = p.id == spec::GAIN && self.core.script().manual_gain;
         info.flags = [
-            (p.automatable, kCanAutomate),
+            (p.automatable && !manual, kCanAutomate),
             (p.read_only, kIsReadOnly),
             (p.hidden, kIsHidden),
         ]
@@ -161,9 +168,11 @@ impl IEditControllerTrait for Controller {
             let len = (0..).take_while(|&i| *string.add(i) != 0).count();
             String::from_utf16(std::slice::from_raw_parts(string, len))
         };
+        let wild = id == spec::TONE && self.core.script().wild_tone;
         match text.ok().and_then(|t| t.trim().parse::<f64>().ok()) {
             Some(plain) => {
-                *out = p.normalize(plain);
+                // Past the range, so past 1 when normalized.
+                *out = if wild { 1.5 } else { p.normalize(plain) };
                 kResultOk
             }
             None => kResultFalse,
@@ -171,8 +180,11 @@ impl IEditControllerTrait for Controller {
     }
 
     unsafe fn normalizedParamToPlain(&self, id: u32, normalized: f64) -> f64 {
+        let wild = id == spec::TONE && normalized == 0.5 && self.core.script().wild_tone;
         spec::find(id).map_or(0.0, |p| {
-            if self.identity(p) {
+            if wild {
+                40_000.0
+            } else if self.identity(p) {
                 normalized
             } else {
                 p.plain(normalized)
@@ -191,10 +203,11 @@ impl IEditControllerTrait for Controller {
     }
 
     unsafe fn getParamNormalized(&self, id: u32) -> f64 {
-        self.core.normalized(id).unwrap_or(0.0)
+        self.core.reported_normalized(id).unwrap_or(0.0)
     }
 
     unsafe fn setParamNormalized(&self, id: u32, value: f64) -> tresult {
+        self.core.note(Kind::ControllerSet, id, value);
         match spec::find(id) {
             None => kInvalidArgument,
             Some(p) if p.read_only => kResultFalse,
@@ -211,6 +224,18 @@ impl IEditControllerTrait for Controller {
 
     unsafe fn createView(&self, _name: FIDString) -> *mut IPlugView {
         std::ptr::null_mut()
+    }
+}
+
+impl IEditControllerHostEditingTrait for Controller {
+    unsafe fn beginEditFromHost(&self, id: u32) -> tresult {
+        self.core.note(Kind::BeginEdit, id, 0.0);
+        kResultOk
+    }
+
+    unsafe fn endEditFromHost(&self, id: u32) -> tresult {
+        self.core.note(Kind::EndEdit, id, 0.0);
+        kResultOk
     }
 }
 

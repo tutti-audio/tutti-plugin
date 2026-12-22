@@ -167,10 +167,16 @@ fn a_kind_is_named_by_its_code_and_a_code_past_the_kinds_names_none() {
         (17, Kind::BusSilence),
         (18, Kind::OutputLists),
         (19, Kind::RenderMode),
+        (20, Kind::ParamIn),
+        (21, Kind::ParamAt),
+        (22, Kind::ParamCookie),
+        (23, Kind::ControllerSet),
+        (24, Kind::BeginEdit),
+        (25, Kind::EndEdit),
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(20), None);
+    assert_eq!(Kind::from_code(26), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

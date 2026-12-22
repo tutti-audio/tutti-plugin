@@ -185,7 +185,14 @@ pub(super) unsafe fn apply_params(core: &Core, events: *const clap_input_events)
         if header.space_id == CLAP_CORE_EVENT_SPACE_ID && header.type_ == CLAP_EVENT_PARAM_VALUE {
             // SAFETY: a `CLAP_EVENT_PARAM_VALUE` event is a `clap_event_param_value`.
             let event = unsafe { &*ptr::from_ref(header).cast::<clap_event_param_value>() };
-            core.set_plain(event.param_id, event.value);
+            core.automate(event.param_id, header.time, event.value, event.value);
+            // Ids are the positions the plugin lists them at.
+            let issued = params::cookie(event.param_id as usize);
+            core.note(
+                Kind::ParamCookie,
+                event.param_id,
+                f64::from(u8::from(event.cookie == issued)),
+            );
         }
     }
 }
@@ -216,6 +223,7 @@ unsafe extern "C" fn process(
         0,
         f64::from(u8::from(!process.out_events.is_null())),
     );
+    core.begin_block();
     // SAFETY: the event list is the host's, valid for this call.
     unsafe { apply_params(core, process.in_events) };
     if core.script().call_host {

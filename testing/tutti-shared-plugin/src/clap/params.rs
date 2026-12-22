@@ -13,6 +13,16 @@ use super::fill;
 use super::plugin::{Instance, apply_params};
 use crate::core::spec::{self, PARAMS};
 
+/// One byte per parameter, in the order the plugin lists them: a parameter's cookie is its byte's address.
+static COOKIES: [u8; spec::COUNT] = [0; spec::COUNT];
+
+/// The cookie of the parameter at `index`.
+pub(super) fn cookie(index: usize) -> *mut c_void {
+    COOKIES.get(index).map_or(std::ptr::null_mut(), |byte| {
+        std::ptr::from_ref(byte).cast_mut().cast()
+    })
+}
+
 static TABLE: clap_plugin_params = clap_plugin_params {
     count: Some(count),
     get_info: Some(get_info),
@@ -53,29 +63,32 @@ unsafe extern "C" fn get_info(
     let info = unsafe { &mut *info };
     info.id = p.id;
     info.flags = flags;
-    info.cookie = std::ptr::null_mut();
+    info.cookie = cookie(index as usize);
     fill(&mut info.name, p.name);
     fill(&mut info.module, p.group);
-    info.min_value = p.min;
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    let malformed = unsafe { Instance::of(plugin) }
-        .core
-        .script()
-        .malformed_param;
-    // A step span of 3.5 is no whole number of steps.
-    info.max_value = if malformed && p.id == spec::MODE {
-        p.max + 0.5
+    let script = unsafe { Instance::of(plugin) }.core.script();
+    if script.manual_gain && p.id == spec::GAIN {
+        info.flags &= !CLAP_PARAM_IS_AUTOMATABLE;
+    }
+    let (min, max, default) = if script.flat_hidden && p.id == spec::HIDDEN {
+        (0.5, 0.5, 0.5)
+    } else if script.malformed_param && p.id == spec::MODE {
+        // A step span of 3.5 is no whole number of steps.
+        (p.min, p.max + 0.5, p.default)
     } else {
-        p.max
+        (p.min, p.max, p.default)
     };
-    info.default_value = p.default;
+    info.min_value = min;
+    info.max_value = max;
+    info.default_value = default;
     true
 }
 
 unsafe extern "C" fn get_value(plugin: *const clap_plugin, id: u32, out: *mut f64) -> bool {
     // SAFETY: the host calls with the pointer `create_plugin` returned and a valid `out`.
     let (core, out) = unsafe { (&Instance::of(plugin).core, &mut *out) };
-    core.plain(id).inspect(|v| *out = *v).is_some()
+    core.reported_plain(id).inspect(|v| *out = *v).is_some()
 }
 
 unsafe extern "C" fn value_to_text(
@@ -103,7 +116,7 @@ unsafe extern "C" fn value_to_text(
 }
 
 unsafe extern "C" fn text_to_value(
-    _plugin: *const clap_plugin,
+    plugin: *const clap_plugin,
     id: u32,
     text: *const c_char,
     out: *mut f64,
@@ -114,6 +127,9 @@ unsafe extern "C" fn text_to_value(
         .to_str()
         .ok()
         .and_then(|t| t.trim().parse::<f64>().ok());
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let wild = id == spec::TONE && unsafe { Instance::of(plugin) }.core.script().wild_tone;
+    let parsed = parsed.map(|v| if wild { 40_000.0 } else { v });
     spec::find(id).is_some() && parsed.inspect(|v| *out = *v).is_some()
 }
 

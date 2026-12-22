@@ -30,7 +30,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 
 /// `info` is parameter `expected`: id, name, group, range ends and steps, flags, and the default to the digits a plain
 /// conversion through a plugin's own normalized default can keep.
-fn assert_param(info: &ParamInfo, expected: &Param) {
+fn assert_param(format: Format, info: &ParamInfo, expected: &Param) {
     let name = expected.name;
     assert_eq!(info.id().get(), expected.id, "{name}: id");
     assert_eq!(info.name(), expected.name, "{name}: name");
@@ -42,7 +42,7 @@ fn assert_param(info: &ParamInfo, expected: &Param) {
         expected.steps,
         "{name}: steps"
     );
-    assert_eq!(info.flags(), expected.flags, "{name}: flags");
+    assert_eq!(info.flags(), spec::flags(format, expected), "{name}: flags");
     assert!(
         (info.default() - expected.default).abs() <= 1e-9 * expected.default.abs().max(1.0),
         "{name}: default {} is not {}",
@@ -66,7 +66,7 @@ fn params_are_the_witnesss(ctx: &Ctx<'_>) {
     let params = params_of(&mut plugin);
     assert_eq!(params.len(), spec::PARAMS.len(), "{params:?}");
     for (info, expected) in params.iter().zip(&spec::PARAMS) {
-        assert_param(info, expected);
+        assert_param(ctx.format, info, expected);
     }
     close(plugin);
 }
@@ -94,7 +94,7 @@ fn unreadable_param_is_an_error_at_its_position(ctx: &Ctx<'_>) {
             let info = item
                 .as_ref()
                 .unwrap_or_else(|e| panic!("parameter {index}: {}", chain(e)));
-            assert_param(info, expected);
+            assert_param(ctx.format, info, expected);
         }
     }
     close(plugin);
@@ -109,7 +109,7 @@ fn steps_are_the_step_count_not_the_conversion(ctx: &Ctx<'_>) {
     let params = params_of(&mut plugin);
     for (info, expected) in params.iter().zip(&spec::PARAMS) {
         let stepped = spec::IDENTITY_STEPPED.iter().find(|p| p.id == expected.id);
-        assert_param(info, stepped.unwrap_or(expected));
+        assert_param(ctx.format, info, stepped.unwrap_or(expected));
     }
     close(plugin);
 }

@@ -35,9 +35,11 @@ impl std::error::Error for ParamInfoError {}
 /// What a plugin tells about one of its parameters, read once when the plugin is inspected.
 ///
 /// The `range` and the `default` are in the plugin's own unit (dB, Hz, an index): a plain value is a bare `f64`
-/// that crosses to and from a [`Normalized`](tutti_param::tutti_units::Normalized) only through the range's
-/// [`normalize`](ParamRange::normalize) and [`unnormalize`](ParamRange::unnormalize). The `default` lies in the
-/// `range`, which [`new`](Self::new) checks; with the `serde` feature a value reads back through it.
+/// that crosses to and from a [`Normalized`](tutti_param::tutti_units::Normalized) by the format's rule. For CLAP it is
+/// the range's [`normalize`](ParamRange::normalize) and [`unnormalize`](ParamRange::unnormalize). For VST 3 only the
+/// plugin knows it, so a host asks the plugin (the host's `Controller::to_plain` and `to_normalized`): the range gives
+/// bounds and steps and is no conversion. The `default` lies in the `range`, which [`new`](Self::new) checks; with the
+/// `serde` feature a value reads back through it.
 ///
 /// ```
 /// use tutti_param::{ParamId, ParamRange};
