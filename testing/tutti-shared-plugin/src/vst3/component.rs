@@ -100,10 +100,12 @@ impl IComponentTrait for Component {
         let Some(found) = bus::nth(media, dir, index) else {
             return kInvalidArgument;
         };
-        // Only an audio port is recorded: the event buses carry no transcript kind yet.
+        let port = u32::try_from(index).unwrap_or(u32::MAX);
         if media == kAudio as i32 {
-            let port = u32::try_from(index).unwrap_or(u32::MAX);
             self.core.set_port_active(found.input, port, state != 0);
+        } else {
+            self.core
+                .set_event_bus_active(found.input, port, state != 0);
         }
         kResultOk
     }
@@ -185,7 +187,9 @@ impl IAudioProcessorTrait for Component {
     }
 
     unsafe fn canProcessSampleSize(&self, size: i32) -> tresult {
-        tresult_of(size == kSample32 as i32 || size == kSample64 as i32)
+        tresult_of(
+            size == kSample32 as i32 || (size == kSample64 as i32 && !self.core.script().no_f64),
+        )
     }
 
     unsafe fn getLatencySamples(&self) -> u32 {

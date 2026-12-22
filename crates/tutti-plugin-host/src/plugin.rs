@@ -105,12 +105,12 @@ pub enum Plugin {
 
 impl Plugin {
     #[cfg(feature = "clap")]
-    fn from_clap(plugin: tutti_clap::Plugin<tutti_clap::Inactive>) -> Plugin {
+    pub(crate) fn from_clap(plugin: tutti_clap::Plugin<tutti_clap::Inactive>) -> Plugin {
         Plugin::Clap(plugin)
     }
 
     #[cfg(feature = "vst3")]
-    fn from_vst3(plugin: tutti_vst3::Plugin<tutti_vst3::Inactive>) -> Plugin {
+    pub(crate) fn from_vst3(plugin: tutti_vst3::Plugin<tutti_vst3::Inactive>) -> Plugin {
         Plugin::Vst3(plugin)
     }
 

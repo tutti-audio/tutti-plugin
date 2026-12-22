@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tutti_plugin_db::{PluginFile, PluginId};
-use tutti_plugin_host::{Host, Load, Plugin};
+use tutti_plugin_host::{Controller, Host, Load, Plugin};
 use tutti_plugin_types::{Error, ErrorKind};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_shared_plugin::transcript::{self, Kind, Saved};
@@ -47,6 +47,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
     }
     list.extend(crate::ports::cases(format));
     list.extend(crate::params::cases(format));
+    list.extend(crate::lifecycle::cases(format));
     list
 }
 
@@ -80,35 +81,70 @@ pub(crate) fn close(plugin: Plugin) {
 /// VST 3's component, then its controller. Until the layer has its own `save`, it is read through the binding's state
 /// call the hatches reach.
 pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
-    let mut out = Vec::new();
     #[cfg(feature = "clap")]
     if let Some(clap) = plugin.as_clap() {
-        let mut bytes = Vec::new();
-        clap.state()
-            .expect("the witness has the state extension")
-            .save(&mut bytes)
-            .expect("the witness saves");
-        out.push(transcript::parse(&bytes).expect("the witness saves a transcript"));
+        return clap_transcripts(clap);
     }
     #[cfg(feature = "vst3")]
     if let Some(vst3) = plugin.as_vst3() {
-        let state = vst3.state();
-        let mut component = std::io::Cursor::new(Vec::new());
-        state
-            .save_component(&mut component)
-            .expect("the witness saves its component");
-        out.push(
-            transcript::parse(&component.into_inner()).expect("the component saves a transcript"),
-        );
-        let mut controller = std::io::Cursor::new(Vec::new());
-        state
-            .save_controller(&mut controller)
-            .expect("the witness saves its controller");
-        out.push(
-            transcript::parse(&controller.into_inner()).expect("the controller saves a transcript"),
-        );
+        return vst3_transcripts(vst3);
     }
-    out
+    unreachable!("a plugin of a format that is on")
+}
+
+/// [`transcripts`] of an activated plugin.
+pub(crate) fn controller_transcripts(controller: &mut Controller) -> Vec<Saved> {
+    #[cfg(feature = "clap")]
+    if let Some(clap) = controller.as_clap() {
+        return clap_transcripts(clap);
+    }
+    #[cfg(feature = "vst3")]
+    if let Some(vst3) = controller.as_vst3() {
+        return vst3_transcripts(vst3);
+    }
+    unreachable!("a plugin of a format that is on")
+}
+
+#[cfg(feature = "clap")]
+fn clap_transcripts<S: tutti_plugin_host::tutti_clap::Main>(
+    plugin: &mut tutti_plugin_host::tutti_clap::Plugin<S>,
+) -> Vec<Saved> {
+    let mut bytes = Vec::new();
+    plugin
+        .state()
+        .expect("the witness has the state extension")
+        .save(&mut bytes)
+        .expect("the witness saves");
+    vec![transcript::parse(&bytes).expect("the witness saves a transcript")]
+}
+
+#[cfg(feature = "vst3")]
+fn vst3_transcripts<S: tutti_plugin_host::tutti_vst3::Main>(
+    plugin: &mut tutti_plugin_host::tutti_vst3::Plugin<S>,
+) -> Vec<Saved> {
+    let state = plugin.state();
+    let mut component = std::io::Cursor::new(Vec::new());
+    state
+        .save_component(&mut component)
+        .expect("the witness saves its component");
+    let mut controller = std::io::Cursor::new(Vec::new());
+    state
+        .save_controller(&mut controller)
+        .expect("the witness saves its controller");
+    vec![
+        transcript::parse(&component.into_inner()).expect("the component saves a transcript"),
+        transcript::parse(&controller.into_inner()).expect("the controller saves a transcript"),
+    ]
+}
+
+/// The state that gives the witness the script `word` and the values it had.
+fn script_blob(before: &Saved, word: u32) -> Vec<u8> {
+    transcript::encode(&Saved {
+        word,
+        values: before.values,
+        dropped: 0,
+        records: Vec::new(),
+    })
 }
 
 /// Configures the witness the only way it is configured: restores its state with the script `word` and the values it
@@ -119,26 +155,54 @@ pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
 ///
 /// When the witness refuses the state.
 pub(crate) fn configure(plugin: &mut Plugin, word: u32) {
-    let before = transcripts(plugin).swap_remove(0);
-    let blob = transcript::encode(&Saved {
-        word,
-        values: before.values,
-        dropped: 0,
-        records: Vec::new(),
-    });
+    let blob = script_blob(&transcripts(plugin)[0], word);
     #[cfg(feature = "clap")]
     if let Some(clap) = plugin.as_clap() {
-        clap.state()
-            .expect("the witness has the state extension")
-            .load(&mut blob.as_slice())
-            .expect("the witness takes its script");
+        return clap_configure(clap, &blob);
     }
     #[cfg(feature = "vst3")]
     if let Some(vst3) = plugin.as_vst3() {
-        vst3.state()
-            .load(&mut blob.as_slice(), None)
-            .expect("the witness takes its script");
+        return vst3_configure(vst3, &blob);
     }
+    unreachable!("a plugin of a format that is on")
+}
+
+/// [`configure`] of an activated plugin: the script takes effect at its next call, and what it changes in what the
+/// plugin reports waits for the next activation.
+pub(crate) fn configure_controller(controller: &mut Controller, word: u32) {
+    let blob = script_blob(&controller_transcripts(controller)[0], word);
+    #[cfg(feature = "clap")]
+    if let Some(clap) = controller.as_clap() {
+        return clap_configure(clap, &blob);
+    }
+    #[cfg(feature = "vst3")]
+    if let Some(vst3) = controller.as_vst3() {
+        return vst3_configure(vst3, &blob);
+    }
+    unreachable!("a plugin of a format that is on")
+}
+
+#[cfg(feature = "clap")]
+fn clap_configure<S: tutti_plugin_host::tutti_clap::Main>(
+    plugin: &mut tutti_plugin_host::tutti_clap::Plugin<S>,
+    blob: &[u8],
+) {
+    plugin
+        .state()
+        .expect("the witness has the state extension")
+        .load(&mut &*blob)
+        .expect("the witness takes its script");
+}
+
+#[cfg(feature = "vst3")]
+fn vst3_configure<S: tutti_plugin_host::tutti_vst3::Main>(
+    plugin: &mut tutti_plugin_host::tutti_vst3::Plugin<S>,
+    blob: &[u8],
+) {
+    plugin
+        .state()
+        .load(&mut &*blob, None)
+        .expect("the witness takes its script");
 }
 
 /// A plugin is loaded by the id a file's scan gave it, from the file's own library, and the transcript shows the

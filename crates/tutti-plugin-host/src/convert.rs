@@ -8,6 +8,10 @@ use tutti_buffers::ChannelCount;
 use tutti_param::{ParamId, ParamRange};
 use tutti_plugin_types::{Error, ErrorKind, InstanceId, ParamFlags, ParamInfo};
 
+/// The bytes of raw event payload (system exclusive data and the like) one block carries, which `Capacity` has no field
+/// for.
+pub(crate) const EVENT_BYTES: usize = 64 * 1024;
+
 /// An item a plugin declared and the layer could not read.
 #[derive(Debug)]
 pub(crate) struct Skipped {

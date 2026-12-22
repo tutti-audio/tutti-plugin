@@ -3,8 +3,8 @@
 use std::ffi::c_void;
 
 use clap_sys::ext::audio_ports::{
-    CLAP_AUDIO_PORT_IS_MAIN, CLAP_PORT_MONO, CLAP_PORT_STEREO, clap_audio_port_info,
-    clap_plugin_audio_ports,
+    CLAP_AUDIO_PORT_IS_MAIN, CLAP_AUDIO_PORT_SUPPORTS_64BITS, CLAP_PORT_MONO, CLAP_PORT_STEREO,
+    clap_audio_port_info, clap_plugin_audio_ports,
 };
 use clap_sys::ext::audio_ports_activation::clap_plugin_audio_ports_activation;
 use clap_sys::ext::note_ports::{
@@ -66,6 +66,10 @@ unsafe extern "C" fn audio_get(
     info.id = index + if is_input { 0 } else { 100 };
     fill(&mut info.name, name);
     info.flags = if main { CLAP_AUDIO_PORT_IS_MAIN } else { 0 };
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    if !unsafe { Instance::of(plugin) }.core.script().no_f64 {
+        info.flags |= CLAP_AUDIO_PORT_SUPPORTS_64BITS;
+    }
     info.channel_count = channels;
     info.port_type = if channels == 1 {
         CLAP_PORT_MONO

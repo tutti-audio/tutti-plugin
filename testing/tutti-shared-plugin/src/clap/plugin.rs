@@ -79,9 +79,10 @@ unsafe extern "C" fn destroy(plugin: *const clap_plugin) {
     drop(unsafe { Box::from_raw(plugin.cast_mut().cast::<Instance>()) });
 }
 
-unsafe extern "C" fn activate(plugin: *const clap_plugin, rate: f64, _min: u32, max: u32) -> bool {
+unsafe extern "C" fn activate(plugin: *const clap_plugin, rate: f64, min: u32, max: u32) -> bool {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
     let core = &unsafe { Instance::of(plugin) }.core;
+    core.note(Kind::MinBlock, min, 0.0);
     core.note(Kind::Activate, max, rate);
     !core.script().refuse_activate
 }

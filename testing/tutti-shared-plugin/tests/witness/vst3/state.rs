@@ -69,11 +69,24 @@ fn a_script_that_refuses_activation_makes_set_active_fail() {
 }
 
 #[test]
+fn a_script_that_does_not_take_64_bit_samples_answers_so_to_can_process_sample_size() {
+    let pair = Pair::new();
+    let can = |size: i32| {
+        // SAFETY: the processor is live.
+        unsafe { pair.processor.canProcessSampleSize(size) }
+    };
+    assert_eq!((can(0), can(1)), (kResultOk, kResultOk));
+    // Bit 12.
+    assert_eq!(pair.set_component_state(&blob(0x1000, [0.5; 6])), kResultOk);
+    assert_eq!((can(0), can(1)), (kResultOk, kResultFalse));
+}
+
+#[test]
 fn an_unknown_script_word_or_a_malformed_blob_is_refused_and_changes_nothing() {
     let pair = Pair::new();
     assert_eq!(pair.set_component_state(&blob(0x01, [0.25; 6])), kResultOk);
-    // Mode 5, tail 3 and reserved bit 12 are each unknown.
-    for word in [0x05, 0x30, 0x1000, u32::MAX] {
+    // Mode 5, tail 3 and reserved bit 13 are each unknown.
+    for word in [0x05, 0x30, 0x2000, u32::MAX] {
         assert_eq!(
             pair.set_component_state(&blob(word, [0.75; 6])),
             kResultFalse,

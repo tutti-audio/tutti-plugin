@@ -88,6 +88,19 @@ impl Core {
         true
     }
 
+    /// A host switches the event bus each way has, which the transcript records; false for a bus the plugin does not
+    /// have.
+    pub(crate) fn set_event_bus_active(&self, is_input: bool, bus: u32, active: bool) -> bool {
+        if bus != 0 {
+            return false;
+        }
+        let id = bus + if is_input { 0 } else { 1 << 16 };
+        self.lock()
+            .recorder
+            .note(Kind::EventBusActive, id, f64::from(u8::from(active)));
+        true
+    }
+
     /// The state: the script word, the values and the transcript.
     pub(crate) fn save(&self) -> Vec<u8> {
         let inner = self.lock();
@@ -207,8 +220,8 @@ mod tests {
     fn a_refused_state_changes_nothing() {
         let core = Core::new();
         core.restore(&blob(0x01, [0.25; 6])).unwrap();
-        // Mode 5, tail 3 and reserved bit 12 are each unknown to the word.
-        for word in [0x05, 0x30, 0x1000, u32::MAX] {
+        // Mode 5, tail 3 and reserved bit 13 are each unknown to the word.
+        for word in [0x05, 0x30, 0x2000, u32::MAX] {
             assert!(
                 core.restore(&blob(word, [0.75; 6])).is_err(),
                 "word {word:#x}"
@@ -233,7 +246,7 @@ mod tests {
         assert_eq!(Script::default().tail_frames(), 8191);
         assert!(Script::from_word(0x40).unwrap().refuse_activate);
         for word in [
-            0x00, 0x11, 0x24, 0x44, 0x80, 0x100, 0x200, 0x400, 0x800, 0xfc0,
+            0x00, 0x11, 0x24, 0x44, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x1fc0,
         ] {
             assert_eq!(Script::from_word(word).unwrap().word(), word);
         }
@@ -255,6 +268,13 @@ mod tests {
                 value: 0.0
             }
         );
+    }
+
+    #[test]
+    fn the_script_word_names_what_the_plugin_takes() {
+        assert!(Script::from_word(0x1000).unwrap().no_f64);
+        assert!(!Script::from_word(0).unwrap().no_f64);
+        assert!(Script::from_word(0x2000).is_none());
     }
 
     #[test]

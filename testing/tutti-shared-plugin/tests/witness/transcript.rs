@@ -87,16 +87,33 @@ fn the_plugin_records_the_calls_in_the_order_they_arrived() {
         .iter()
         .map(|r| (r.kind, r.id, r.value))
         .collect();
-    // init before activate, activate before start_processing; Activate carries the largest block and the rate.
+    // init before activate, activate before start_processing; Activate carries the largest block and the rate, and
+    // the smallest block comes just before it.
     assert_eq!(
         got,
         [
             (Kind::Init, 0, 0.0),
+            (Kind::MinBlock, 1, 0.0),
             (Kind::Activate, 512, 48_000.0),
             (Kind::StartProcessing, 0, 0.0),
             (Kind::Deactivate, 0, 0.0),
         ]
     );
+}
+
+#[test]
+fn a_kind_is_named_by_its_code_and_a_code_past_the_kinds_names_none() {
+    // The codes are the kinds' positions in their declaration, which a blob's records carry.
+    for (code, kind) in [
+        (0, Kind::Init),
+        (10, Kind::Connect),
+        (11, Kind::MinBlock),
+        (12, Kind::EventBusActive),
+    ] {
+        assert_eq!(Kind::from_code(code), Some(kind));
+    }
+    assert_eq!(Kind::from_code(13), None);
+    assert_eq!(Kind::from_code(u32::MAX), None);
 }
 
 #[test]

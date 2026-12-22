@@ -5,7 +5,7 @@ use tutti_buffers::{ChannelCount, ChannelMap};
 #[cfg(feature = "clap")]
 use tutti_plugin_db::ClapId;
 use tutti_plugin_db::{ClassUid, PluginId};
-use tutti_plugin_types::{AudioPort, ErrorKind, EventPort, ParamFlags, Ports, Role};
+use tutti_plugin_types::{AudioPort, ErrorKind, EventPort, Layout, ParamFlags, Ports, Role};
 use tutti_shared_plugin::transcript::Kind;
 
 use crate::Format;
@@ -105,7 +105,24 @@ pub mod script {
     pub const UNTYPED_AUX: u32 = 1 << 10;
     /// VST 3: the plain conversions of a stepped parameter are the identity.
     pub const IDENTITY_PLAIN: u32 = 1 << 11;
+    /// The render mode `Delay`, which reports the latency [`LATENCY`](super::LATENCY).
+    pub const DELAY: u32 = 1;
+    /// The tail is infinite.
+    pub const INFINITE_TAIL: u32 = 1 << 4;
+    /// The tail is finite and 61 seconds at 48 kHz.
+    pub const PAST_CAP_TAIL: u32 = 2 << 4;
+    /// `activate` (CLAP) and `setActive(true)` (VST 3) are refused.
+    pub const REFUSE_ACTIVATE: u32 = 1 << 6;
+    /// The plugin does not take 64-bit samples.
+    pub const NO_F64: u32 = 1 << 12;
 }
+
+/// The latency the render mode `Delay` reports, in frames.
+pub const LATENCY: u32 = 137;
+/// The tail the plugin reports unless the script says otherwise, in frames.
+pub const DEFAULT_TAIL: usize = 8191;
+/// The finite tail of [`script::PAST_CAP_TAIL`], in frames: 61 seconds at 48 kHz.
+pub const PAST_CAP_TAIL: usize = 61 * 48_000;
 
 fn audio_port(name: &str, role: Role, channels: ChannelMap, default_active: bool) -> AudioPort {
     AudioPort {
@@ -140,6 +157,51 @@ pub fn ports(format: Format) -> Ports {
         audio_outputs: vec![audio_port("Main out", Role::Main, ChannelMap::STEREO, true)],
         event_inputs: note_port("Notes in"),
         event_outputs: note_port("Notes out"),
+    }
+}
+
+/// The layout an activation with no request has: the ports the plugin has active by default, with the channels it
+/// declares. CLAP has the aux input active; a VST 3 aux bus is not.
+///
+/// # Panics
+///
+/// Never: it has one entry per audio port of [`ports`].
+pub fn default_layout(format: Format) -> Layout {
+    let aux = match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => Some(ChannelMap::MONO),
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => None,
+    };
+    Layout::new(
+        &ports(format),
+        vec![Some(ChannelMap::STEREO), aux],
+        vec![Some(ChannelMap::STEREO)],
+    )
+    .expect("one entry per audio port")
+}
+
+/// What the plugin recorded of being told the setup, in the order the calls arrived: CLAP's `activate` (the smallest
+/// block, then the largest block and the rate); VST 3's `setupProcessing` (the largest block and the rate), then
+/// `setActive(true)`, which carries neither. Each is `(kind, id, value)`.
+pub fn setup_records(format: Format, max_block: u32, rate: f64) -> Vec<(Kind, u32, f64)> {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![(Kind::MinBlock, 1, 0.0), (Kind::Activate, max_block, rate)],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![(Kind::Setup, max_block, rate), (Kind::Activate, 0, 0.0)],
+    }
+}
+
+/// What the plugin recorded of the host switching the audio ports of the default layout, in the order the calls arrived:
+/// `(id, value)` with an output's id 65536 above its index and the value 1 for on. CLAP tells every port; VST 3 tells
+/// every bus too.
+pub fn default_port_records(format: Format) -> Vec<(u32, f64)> {
+    match format {
+        #[cfg(feature = "clap")]
+        Format::Clap => vec![(0, 1.0), (1, 1.0), (65536, 1.0)],
+        #[cfg(feature = "vst3")]
+        Format::Vst3 => vec![(0, 1.0), (1, 0.0), (65536, 1.0)],
     }
 }
 

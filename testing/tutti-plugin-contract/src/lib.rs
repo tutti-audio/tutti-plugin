@@ -20,6 +20,7 @@ mod capture;
 mod cases;
 mod format;
 mod harness;
+mod lifecycle;
 mod params;
 mod ports;
 mod rig;

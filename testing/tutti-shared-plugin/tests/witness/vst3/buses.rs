@@ -134,6 +134,29 @@ fn switching_a_bus_records_an_audio_port_and_refuses_a_missing_bus() {
 }
 
 #[test]
+fn switching_an_event_bus_records_an_event_bus_and_refuses_a_missing_one() {
+    let pair = Pair::new();
+    // SAFETY: the component is live.
+    unsafe {
+        assert_eq!(pair.component.activateBus(EVENT, IN, 0, 1), kResultOk);
+        assert_eq!(pair.component.activateBus(EVENT, OUT, 0, 0), kResultOk);
+        assert_eq!(pair.component.activateBus(AUDIO, IN, 0, 1), kResultOk);
+        assert_eq!(
+            pair.component.activateBus(EVENT, IN, 1, 1),
+            kInvalidArgument
+        );
+    }
+    let saved = pair.component_saved();
+    let seen: Vec<(u32, f64)> = saved
+        .of(Kind::EventBusActive)
+        .map(|r| (r.id, r.value))
+        .collect();
+    // The output bus's id carries 65536; an audio bus is not an event bus.
+    assert_eq!(seen, [(0, 1.0), (65536, 0.0)]);
+    assert_eq!(saved.of(Kind::PortActive).count(), 1);
+}
+
+#[test]
 fn the_script_makes_the_aux_input_odd_or_unreadable_and_no_other_bus() {
     let pair = Pair::new();
     // Bit 8: three channels, and the speakers Lcs, Rcs and Bfl (bits 26, 27 and 28).

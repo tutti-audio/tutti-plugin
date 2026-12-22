@@ -36,3 +36,6 @@ tutti-units.workspace = true
 tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }
+
+[dev-dependencies]
+trybuild = "1"

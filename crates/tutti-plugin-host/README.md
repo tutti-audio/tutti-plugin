@@ -10,6 +10,9 @@ format behind the features `clap` and `vst3` (none on by default; with none on, 
 - `Plugin::ports` and `Plugin::params`: what a plugin declares before it is activated. A port that cannot be read fails
   the call (an index is a position in its own list); a parameter that cannot be read is skipped and reported as a
   `tracing` event.
+- `Plugin::activate::<F>(Setup)`: a `Controller` (main thread, `!Send`) and a `Processor<F>` (`Send`; the width is its
+  type); a refused activation hands the plugin back. The layer grants the layout the plugin declares: a request for
+  another channel map is `Refused`.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on

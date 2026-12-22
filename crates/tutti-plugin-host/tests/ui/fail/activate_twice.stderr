@@ -1,0 +1,10 @@
+error[E0382]: use of moved value: `plugin`
+ --> tests/ui/fail/activate_twice.rs:7:19
+  |
+4 | fn twice(plugin: Plugin, setup: Setup) {
+  |          ------ move occurs because `plugin` has type `tutti_plugin_host::Plugin`, which does not implement the `Copy` trait
+5 |     // The first activation takes the plugin.
+6 |     let _first = plugin.activate::<f32>(setup.clone());
+  |                  ------ value moved here
+7 |     let _second = plugin.activate::<f32>(setup);
+  |                   ^^^^^^ value used here after move

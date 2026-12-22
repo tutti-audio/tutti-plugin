@@ -46,9 +46,14 @@ pub enum Kind {
     ComponentState,
     /// VST 3 `IConnectionPoint::connect`.
     Connect,
+    /// CLAP `activate`'s smallest block, the `id`, recorded just before the [`Kind::Activate`] it came with.
+    MinBlock,
+    /// An event bus was switched (VST 3 `activateBus` of an event bus): the `id` is the bus's index, plus 65536 for an
+    /// output; the `value` is 1 for active and 0 for inactive.
+    EventBusActive,
 }
 
-const KINDS: [Kind; 11] = [
+const KINDS: [Kind; 13] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -60,11 +65,19 @@ const KINDS: [Kind; 11] = [
     Kind::Setup,
     Kind::ComponentState,
     Kind::Connect,
+    Kind::MinBlock,
+    Kind::EventBusActive,
 ];
 
 impl Kind {
     pub(crate) fn code(self) -> u8 {
         KINDS.iter().position(|k| *k == self).map_or(0, |i| i as u8)
+    }
+
+    /// The kind a code names, or `None` for a code no kind has.
+    #[must_use]
+    pub fn from_code(code: u32) -> Option<Kind> {
+        KINDS.get(usize::try_from(code).ok()?).copied()
     }
 }
 

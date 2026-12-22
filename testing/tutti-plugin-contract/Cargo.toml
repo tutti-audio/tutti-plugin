@@ -26,6 +26,7 @@ cases = [
     "dep:tutti-plugin-types",
     "dep:tutti-rt-main-thread",
     "dep:tutti-shared-plugin",
+    "dep:tutti-units",
     "dep:tempfile",
 ]
 
@@ -39,6 +40,7 @@ tutti-rt-main-thread = { workspace = true, optional = true }
 # The transcript's reader, which the witness owns so the contract has no layout code of its own.
 tutti-shared-plugin = { path = "../tutti-shared-plugin", optional = true }
 tempfile = { version = "3", optional = true }
+tutti-units = { workspace = true, optional = true }
 
 [dev-dependencies]
 tutti-rt-main-thread.workspace = true

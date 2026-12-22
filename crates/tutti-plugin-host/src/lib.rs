@@ -10,6 +10,8 @@
 //! - [`Plugin`]: a loaded, inactive plugin. [`Plugin::id`] names it, [`Plugin::close`] ends it, and
 //!   `Plugin::as_clap` and `Plugin::as_vst3` (with the format's feature) reach what only one format has.
 //! - [`Plugin::ports`] and [`Plugin::params`]: what a plugin declares, read before it is activated.
+//! - [`Plugin::activate`]: a plugin and a [`Setup`](tutti_plugin_types::Setup) become a [`Controller`] (main thread,
+//!   `!Send`) and a [`Processor<F>`](Processor) (`Send`; the sample width is its type).
 //! - [`Failed`]: a call that consumed a value and did not happen: the value, and the [`Error`] saying why.
 //!
 //! Every failure is a [`tutti_plugin_types::Error`] whose [`source`](std::error::Error::source) is the binding's own
@@ -25,20 +27,25 @@
 
 #![forbid(unsafe_code)]
 
+mod activate;
 #[cfg(feature = "clap")]
 mod clap;
+mod controller;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod convert;
 mod error_map;
 mod failed;
 mod host;
 mod plugin;
+mod processor;
 #[cfg(feature = "vst3")]
 mod vst3;
 
+pub use controller::Controller;
 pub use failed::Failed;
 pub use host::Host;
 pub use plugin::{Load, Plugin};
+pub use processor::Processor;
 #[cfg(feature = "clap")]
 pub use tutti_clap;
 pub use tutti_plugin_types::{Error, ErrorKind, InstanceId};
