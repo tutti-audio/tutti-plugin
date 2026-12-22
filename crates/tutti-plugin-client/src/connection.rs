@@ -516,8 +516,7 @@ fn rank(notice: &Notice) -> u8 {
         Notice::EditorRequested => 7,
         Notice::EditorResize(_) => 8,
         Notice::EditorClosed => 9,
-        Notice::RunLoopChanged => 10,
-        _ => 11,
+        _ => 10,
     }
 }
 

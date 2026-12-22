@@ -12,8 +12,9 @@
 //! sleep as they are under a device. The server is this program, started by itself.
 
 // The server's own: the measuring thread asks for the priority the server's audio threads do.
-#[path = "../src/os/mod.rs"]
-mod os;
+#[cfg_attr(unix, path = "../src/os/unix/priority.rs")]
+#[cfg_attr(windows, path = "../src/os/windows/priority.rs")]
+mod priority;
 
 use std::process::ExitCode;
 use std::thread;
@@ -145,7 +146,7 @@ fn in_process(path: &std::path::Path, frames: usize, plugins: usize) -> Result<F
         let active = &mut active;
         scope
             .spawn(move || {
-                let _ = os::realtime();
+                let _ = priority::realtime();
                 let mut out = Output::new(&Default::default());
                 let mut missed = 0;
                 let half = Duration::from_secs_f64(frames as f64 / RATE / 2.0);
@@ -212,7 +213,7 @@ fn in_server(path: &std::path::Path, frames: usize, plugins: usize) -> Result<Fi
         let active = &mut active;
         scope
             .spawn(move || {
-                let _ = os::realtime();
+                let _ = priority::realtime();
                 let mut out = Output::new(&Default::default());
                 let half = Duration::from_secs_f64(frames as f64 / RATE / 2.0);
                 let times = paced(frames, |start| {
@@ -267,7 +268,7 @@ fn measure() -> Result<(), Failure> {
     let path = folder.join("shared.clap");
     std::fs::copy(library()?, &path)?;
 
-    match thread::spawn(os::realtime).join() {
+    match thread::spawn(priority::realtime).join() {
         Ok(Ok(())) => println!("real-time priority is granted to this process"),
         Ok(Err(e)) => println!("real-time priority is refused to this process: {e:?}"),
         Err(_) => return Err("the priority check panicked".into()),

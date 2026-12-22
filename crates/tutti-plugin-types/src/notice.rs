@@ -90,7 +90,8 @@ pub enum Notice {
     /// the editor was destroyed the host has ended it, and it is not open; otherwise it is, and the app closes it.
     EditorClosed,
     /// The plugin registered or unregistered a timer or a file descriptor. An app that registers them with an event
-    /// loop of its own reads them again; one that reads them before each wait needs nothing of this.
+    /// loop of its own reads them again; one that reads them before each wait needs nothing of this. It does not come
+    /// from a plugin in a server, which serves them itself.
     RunLoopChanged,
     /// The plugin's user edited a parameter in the plugin's own window.
     Edit {

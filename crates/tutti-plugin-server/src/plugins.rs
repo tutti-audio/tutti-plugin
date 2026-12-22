@@ -1,6 +1,7 @@
 //! The plugins of this server and the answers to what the client asks of them, all on the main thread.
 
 mod active;
+mod run_loop;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use tutti_plugin_host::{Host, Load, Plugin};
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::audio::Signal;
+use crate::os::Waker;
 use crate::plugins::active::{Active, End};
 
 /// One loaded plugin.
@@ -29,15 +31,18 @@ enum State {
 pub(crate) struct Plugins {
     main: MainThreadMarker,
     channel: Channel,
+    /// Wakes the main loop, for the plugins' signals.
+    waker: Waker,
     /// By the client's ids.
     plugins: HashMap<InstanceId, Instance>,
 }
 
 impl Plugins {
-    pub(crate) fn new(main: MainThreadMarker, channel: Channel) -> Plugins {
+    pub(crate) fn new(main: MainThreadMarker, channel: Channel, waker: Waker) -> Plugins {
         Plugins {
             main,
             channel,
+            waker,
             plugins: HashMap::new(),
         }
     }
@@ -131,15 +136,21 @@ impl Plugins {
             State::Inactive(loaded) => (loaded.take_notices(), None),
             State::Active(active) => active.take(),
         };
-        if !notices.is_empty() {
-            self.tell(&Message::Notices { plugin, notices });
-        }
+        self.tell_notices(plugin, notices);
         if let Some((activation, counts)) = status {
             self.tell(&Message::Status {
                 plugin,
                 activation,
                 counts,
             });
+        }
+    }
+
+    /// Sends `notices`, but for the change of a run loop, which the server serves and the client has no use for.
+    fn tell_notices(&mut self, plugin: InstanceId, mut notices: Vec<Notice>) {
+        notices.retain(|notice| *notice != Notice::RunLoopChanged);
+        if !notices.is_empty() {
+            self.tell(&Message::Notices { plugin, notices });
         }
     }
 
@@ -205,12 +216,7 @@ impl Plugins {
             return;
         };
         if let Some((plugin, notices)) = ended.plugin {
-            if !notices.is_empty() {
-                self.tell(&Message::Notices {
-                    plugin: id,
-                    notices,
-                });
-            }
+            self.tell_notices(id, notices);
             let state = State::Inactive(plugin);
             self.plugins.insert(id, Instance { signal, state });
         }
@@ -231,7 +237,7 @@ impl Plugins {
                 host_name,
                 host_version,
             } => {
-                let signal = Arc::new(Signal::new());
+                let signal = Arc::new(Signal::new(self.waker.clone()));
                 let raise = Arc::clone(&signal);
                 let host = Host::new(host_name, host_version).with_wake(move || raise.raise());
                 let loaded = Load::new(file, &plugin, host).run(self.main)?;
@@ -251,10 +257,7 @@ impl Plugins {
                     .tell_edit_controller(param, value)
                     .is_err();
                 if refused {
-                    self.tell(&Message::Notices {
-                        plugin: id,
-                        notices: vec![Notice::SetRefused { id: param }],
-                    });
+                    self.tell_notices(id, vec![Notice::SetRefused { id: param }]);
                 }
                 Ok(Answer::Told)
             }

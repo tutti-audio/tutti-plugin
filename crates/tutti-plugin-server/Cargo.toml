@@ -47,6 +47,26 @@ thread-priority.workspace = true
 # The mark of an audio thread's work, for a process that checks it.
 tutti-rt-scope.workspace = true
 
+# The main loop, and the other OS calls (`src/os`).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+rustix = { workspace = true, features = ["event"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix.workspace = true
+core-foundation-sys.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [dev-dependencies]
 tempfile = "3"
 # The fake server writes the channel as the real one does.

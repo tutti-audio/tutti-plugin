@@ -96,4 +96,6 @@ tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = 
 clap-sys = "0.6"
 libc = "0.2"
 windows-sys = "0.61"
+# The run loop of a macOS main thread, for the plugin server.
+core-foundation-sys = "0.8"
 tutti-vst3-sys = { git = "https://github.com/tutti-audio/tutti-vst3-sys", rev = "3f3a24bea6405b7ff3a4dc191d1a3847b2b6cafa", version = "0.1.0" }

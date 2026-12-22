@@ -91,8 +91,10 @@ impl Plugin {
 
     /// What the plugin told the host since the last take, of what has arrived. It never waits.
     ///
-    /// The server takes after each call into the plugin and when the plugin raises its wake, so what a call raised is
+    /// The server takes after each call into the plugin, those of its run loop among them, and when the plugin raises
+    /// its wake, so what a call raised is
     /// here when its reply is. Each [`Notice`] means what it does in `tutti_plugin_host::Plugin::take_notices`.
+    /// [`Notice::RunLoopChanged`] never comes: the server serves the plugin's timers and descriptors itself.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         self.connection.take_notices(self.id)

@@ -201,6 +201,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
+name = "core-foundation-sys"
+version = "0.8.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+
+[[package]]
 name = "crossbeam-queue"
 version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1241,6 +1247,9 @@ dependencies = [
  "arrayvec",
  "assert_no_alloc",
  "bytemuck",
+ "core-foundation-sys",
+ "libc",
+ "rustix",
  "tempfile",
  "thread-priority",
  "tutti-fault-plugin",
@@ -1253,6 +1262,7 @@ dependencies = [
  "tutti-rt-main-thread",
  "tutti-rt-scope",
  "tutti-shared-plugin",
+ "windows-sys",
 ]
 
 [[package]]

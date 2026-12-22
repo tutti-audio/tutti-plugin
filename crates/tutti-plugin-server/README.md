@@ -9,6 +9,9 @@ Ship the executable beside the app's, built from the same revision as the client
 cargo build -p tutti-plugin-server --features clap,vst3
 ```
 
+The server's main thread is the plugins' main thread: their timers, descriptors and window messages are served there,
+as each OS has it, with no call of the app's.
+
 An app may ship an executable of its own instead, whose `main` is `tutti_plugin_server::run()`.
 
 ## Licence

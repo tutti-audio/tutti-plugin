@@ -9,7 +9,7 @@ use std::error::Error as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::thread::{self, JoinHandle, Thread};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use arrayvec::ArrayVec;
@@ -23,6 +23,7 @@ use tutti_plugin_host::{ProcessError, Processor};
 use tutti_rt_scope::RealtimeScope;
 
 use crate::audio::gestures::Gestures;
+use crate::os::Waker;
 
 mod gestures;
 
@@ -36,7 +37,7 @@ const IDLE: Duration = Duration::from_secs(3600);
 /// What the main thread and a plugin's audio thread tell each other. The audio thread's side allocates, locks and waits
 /// for nothing.
 pub(crate) struct Signal {
-    main: Thread,
+    main: Waker,
     raised: AtomicBool,
     /// A request is being run.
     in_block: AtomicBool,
@@ -46,10 +47,10 @@ pub(crate) struct Signal {
 }
 
 impl Signal {
-    /// For the thread that calls this, which is the one to be woken.
-    pub(crate) fn new() -> Signal {
+    /// For the main thread, which `main` wakes.
+    pub(crate) fn new(main: Waker) -> Signal {
         Signal {
-            main: thread::current(),
+            main,
             raised: AtomicBool::new(false),
             in_block: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -60,7 +61,7 @@ impl Signal {
     /// Has the main thread attend to the plugin.
     pub(crate) fn raise(&self) {
         self.raised.store(true, Ordering::Release);
-        self.main.unpark();
+        self.main.wake();
     }
 
     pub(crate) fn take(&self) -> bool {
