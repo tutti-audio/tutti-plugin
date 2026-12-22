@@ -151,6 +151,12 @@ pub mod script {
     pub const FLAT_HIDDEN: u32 = 1 << 27;
     /// `Gain` is not automatable.
     pub const MANUAL_GAIN: u32 = 1 << 28;
+    /// The render mode `Notes`: every output sample is the highest key down there, plus 1000 a channel, or 0.
+    pub const NOTES: u32 = 3;
+    /// CLAP: each block ends every note it was told to start.
+    pub const END_NOTES: u32 = 1 << 29;
+    /// CLAP: the note input port takes MIDI alone.
+    pub const MIDI_NOTES_ONLY: u32 = 1 << 30;
 }
 
 /// The latency the render mode `Delay` reports, in frames.

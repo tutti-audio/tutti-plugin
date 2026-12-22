@@ -10,6 +10,8 @@ use tutti_vst3::{
 use crate::activate::Activated;
 use crate::convert::EVENT_BYTES;
 use crate::error_map;
+use crate::input::{BlockInput, NotePort};
+use crate::vst3::events_in::{EventList, ParamQueues};
 use crate::vst3::param_io::{self, PARAM_QUEUES};
 use crate::vst3::process::Audio;
 use crate::{Failed, Plugin};
@@ -25,6 +27,15 @@ pub(crate) fn activate<F: Float>(
         ProcessMode::Offline => Mode::Offline,
     });
     let params = param_io::table(&mut plugin);
+    let slots = params.slots();
+    let note_ports = ports
+        .event_inputs
+        .iter()
+        .map(|port| NotePort {
+            channels: port.channels.count(),
+            notes: true,
+        })
+        .collect();
     let mut set_up = plugin.configure::<F>(process).map_err(|failed| {
         let (plugin, error) = failed.into_parts();
         Failed::new(
@@ -64,14 +75,30 @@ pub(crate) fn activate<F: Float>(
     Ok(Activated {
         controller: Box::new(main),
         wanted,
-        processor: Box::new(Audio::new(processor, params, setup)),
+        processor: Box::new(Audio::new(
+            processor,
+            params,
+            EventList::with_capacity(input_events(setup)),
+            setup,
+        )),
+        input: BlockInput::new(setup, note_ports, slots, PARAM_QUEUES),
         activation,
     })
 }
 
-/// What one block can carry to the plugin, as the app's [`Capacity`](tutti_plugin_types::Capacity) says.
+/// The most events one block gives the plugin: every pushed note, and a note-off for every note a reset stopped.
+fn input_events(setup: &Setup) -> usize {
+    size(setup.capacity.events).saturating_add(size(setup.capacity.notes))
+}
+
+/// What one block can carry to the plugin, as the app's [`Capacity`](tutti_plugin_types::Capacity) says. A queue
+/// has room for the points that keep a value before each change.
 fn input_capacity(setup: &Setup) -> BlockCapacity {
-    block_capacity(setup.capacity.events, setup.capacity.points)
+    let points = ParamQueues::most_points(size(setup.capacity.points), setup.max_block);
+    BlockCapacity {
+        events: EventCapacity::new(input_events(setup), EVENT_BYTES),
+        changes: ChangeCapacity::new(PARAM_QUEUES, points),
+    }
 }
 
 /// What one block can carry from the plugin, as the app's [`Capacity`](tutti_plugin_types::Capacity) says.
@@ -79,8 +106,11 @@ pub(crate) fn output_capacity(setup: &Setup) -> BlockCapacity {
     block_capacity(setup.capacity.out_events, setup.capacity.out_points)
 }
 
+fn size(n: NonZeroU32) -> usize {
+    usize::try_from(n.get()).unwrap_or(usize::MAX)
+}
+
 fn block_capacity(events: NonZeroU32, points: NonZeroU32) -> BlockCapacity {
-    let size = |n: NonZeroU32| usize::try_from(n.get()).unwrap_or(usize::MAX);
     BlockCapacity {
         events: EventCapacity::new(size(events), EVENT_BYTES),
         changes: ChangeCapacity::new(PARAM_QUEUES, size(points)),

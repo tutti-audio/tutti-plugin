@@ -9,9 +9,11 @@ use tutti_units::{Latency, Samples, Tail};
 
 use crate::activate::Activated;
 use crate::clap::param_io;
+use crate::clap::ports::takes_notes;
 use crate::clap::process::Audio;
 use crate::convert::EVENT_BYTES;
 use crate::error_map;
+use crate::input::{BlockInput, NotePort};
 use crate::{Failed, Plugin};
 
 /// Activates the plugin for `F`: the plugin is told the render mode, the layout is applied, the plugin is activated
@@ -26,35 +28,58 @@ pub(crate) fn activate<F: Float>(
     {
         return Err(Failed::new(Plugin::Clap(plugin), error));
     }
-    let events = EventCapacity::new(
-        usize::try_from(setup.capacity.events.get()).unwrap_or(usize::MAX),
-        EVENT_BYTES,
-    );
+    let events = input_events(setup);
+    let note_ports = ports
+        .event_inputs
+        .iter()
+        .zip(takes_notes(&mut plugin))
+        .map(|(port, notes)| NotePort {
+            channels: port.channels.count(),
+            notes,
+        })
+        .collect();
     let params = param_io::table(&mut plugin);
-    let (mut active, processor) =
-        match plugin.activate::<F>(setup.rate, Samples::new(1), setup.max_block, events) {
-            Ok(halves) => halves,
-            Err(failed) => {
-                let (plugin, error) = failed.into_parts();
-                return Err(Failed::new(
-                    Plugin::Clap(plugin),
-                    error_map::clap("activate: the plugin was not activated", error),
-                ));
-            }
-        };
+    let slots = params.slots();
+    let (mut active, processor) = match plugin.activate::<F>(
+        setup.rate,
+        Samples::new(1),
+        setup.max_block,
+        EventCapacity::new(events, EVENT_BYTES),
+    ) {
+        Ok(halves) => halves,
+        Err(failed) => {
+            let (plugin, error) = failed.into_parts();
+            return Err(Failed::new(
+                Plugin::Clap(plugin),
+                error_map::clap("activate: the plugin was not activated", error),
+            ));
+        }
+    };
     let latency = active.latency().map_or(Latency::ZERO, |view| view.get());
     let tail = active.tail().map_or(Tail::None, |view| view.get());
     let activation = Activation::new(latency, tail, ports.clone(), setup.layout.clone()).expect(
         "the layout was checked against these ports before activation, so it has one entry per audio port",
     );
-    let (main, wanted, params) = params.split(active, setup);
+    let (main, wanted, params) = params.split(active, events);
     let audio = Audio::new(processor, params, setup);
     Ok(Activated {
         controller: Box::new(main),
         wanted,
         processor: Box::new(audio),
+        // CLAP's one list changes any number of parameters.
+        input: BlockInput::new(setup, note_ports, slots, usize::MAX),
         activation,
     })
+}
+
+/// The most events one block's input list carries: every pushed event, every parameter change and value (which share
+/// [`Capacity::points`](tutti_plugin_types::Capacity::points)), and a note-off for every note a reset stopped.
+fn input_events(setup: &Setup) -> usize {
+    let capacity = setup.capacity;
+    [capacity.events, capacity.points, capacity.notes]
+        .into_iter()
+        .map(|n| usize::try_from(n.get()).unwrap_or(usize::MAX))
+        .fold(0, usize::saturating_add)
 }
 
 /// Tells a plugin with `clap.render` how it is processed. The plugin keeps the mode, so every activation says it.

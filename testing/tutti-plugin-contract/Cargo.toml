@@ -22,6 +22,8 @@ cases = [
     "dep:assert_no_alloc",
     "dep:flush-denormals",
     "dep:tutti-buffers",
+    "dep:tutti-events",
+    "dep:tutti-midi1",
     "dep:tutti-plugin-db",
     "dep:tutti-plugin-host",
     "dep:tutti-plugin-types",
@@ -33,6 +35,8 @@ cases = [
 
 [dependencies]
 tutti-buffers = { workspace = true, optional = true }
+tutti-events = { workspace = true, optional = true }
+tutti-midi1 = { workspace = true, optional = true }
 tutti-plugin-db = { version = "0.1.0", path = "../../crates/tutti-plugin-db", optional = true }
 tutti-plugin-host = { version = "0.1.0", path = "../../crates/tutti-plugin-host", optional = true }
 tutti-plugin-types = { version = "0.1.0", path = "../../crates/tutti-plugin-types", optional = true }

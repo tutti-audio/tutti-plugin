@@ -4,6 +4,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Layout, Ports, Setup};
 
 use crate::controller::ControllerBinding;
+use crate::input::BlockInput;
 use crate::process::MAX_AUDIO_PORTS;
 use crate::processor::ProcessorBinding;
 use crate::wanted::Wanted;
@@ -14,6 +15,7 @@ pub(crate) struct Activated<F: Float> {
     pub(crate) controller: Box<dyn ControllerBinding>,
     pub(crate) processor: Box<dyn ProcessorBinding<F>>,
     pub(crate) wanted: Wanted,
+    pub(crate) input: BlockInput,
     pub(crate) activation: Activation,
 }
 
@@ -67,7 +69,7 @@ impl Plugin {
                 instance,
                 activated.wanted,
             ),
-            Processor::new(activated.processor, instance),
+            Processor::new(activated.processor, activated.input, instance),
         ))
     }
 

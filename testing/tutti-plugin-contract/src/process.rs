@@ -163,6 +163,18 @@ impl<F: Float> Audio<F> {
         Audio::new(channels, frames, |_, _| -1.0)
     }
 
+    pub(crate) fn channels(&self) -> ChannelCount {
+        self.channels
+    }
+
+    pub(crate) fn data(&self) -> &[F] {
+        &self.data
+    }
+
+    pub(crate) fn data_mut(&mut self) -> &mut [F] {
+        &mut self.data
+    }
+
     pub(crate) fn plane(&self, c: usize) -> &[F] {
         let frames = self.data.len() / self.channels.count();
         &self.data[c * frames..(c + 1) * frames]

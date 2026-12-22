@@ -1,6 +1,7 @@
 //! VST 3: the load of a plugin and what it declares before activation, through `tutti-vst3`.
 
 mod activate;
+mod events_in;
 mod layout;
 mod load;
 mod param_io;

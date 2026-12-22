@@ -1,4 +1,6 @@
-use tutti_clap::{AudioPortFlags, AudioPortInfo, Direction, Inactive, NotePortInfo, Plugin};
+use tutti_clap::{
+    AudioPortFlags, AudioPortInfo, Direction, Inactive, NoteDialects, NotePortInfo, Plugin,
+};
 use tutti_plugin_types::{AudioPort, Error, EventPort, Ports, Role};
 
 use crate::error_map;
@@ -14,6 +16,17 @@ pub(crate) fn ports(plugin: &mut Plugin<Inactive>) -> Result<Ports, Error> {
         event_inputs: events(plugin, Direction::Input)?,
         event_outputs: events(plugin, Direction::Output)?,
     })
+}
+
+/// Whether each note input port takes CLAP note events, in port order. A port that cannot be read takes none; the
+/// ports were read before this, and a read that fails there refuses the activation.
+pub(crate) fn takes_notes(plugin: &mut Plugin<Inactive>) -> Vec<bool> {
+    let Some(view) = plugin.note_ports() else {
+        return Vec::new();
+    };
+    view.ports(Direction::Input)
+        .map(|port| port.is_ok_and(|port| port.supported_dialects.contains(NoteDialects::CLAP)))
+        .collect()
 }
 
 fn audio(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<AudioPort>, Error> {

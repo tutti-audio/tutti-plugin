@@ -1,0 +1,213 @@
+//! The active-note table: which notes the plugin has been told to start and not yet to stop, and the order a block's
+//! notes go to it in.
+//!
+//! A note the plugin is given without an id cannot be told from another on its key: VST 3 has only `noteId = -1` and
+//! CLAP's `-1` is a wildcard that names every note on the key. So a note-on with no id gets one here, and a note-off with
+//! no id takes the id of the oldest matching note.
+//!
+//! The table changes only with a block that ran: [`resolve`](NoteTable::resolve) makes a block's changes,
+//! [`commit`](NoteTable::commit) keeps them and [`roll_back`](NoteTable::roll_back) undoes them. Nothing here allocates.
+
+use tutti_events::Timed;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_plugin_types::NoteId;
+use tutti_units::{Samples, Velocity};
+
+/// A note starting or stopping, on its way to the plugin.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Note {
+    pub(crate) on: bool,
+    pub(crate) port: u16,
+    pub(crate) channel: u16,
+    pub(crate) key: NoteNumber,
+    pub(crate) velocity: Velocity,
+    pub(crate) id: Option<NoteId>,
+    /// Set on a note-off once it has stopped a note of the table and is in the block's list.
+    pub(crate) matched: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// Started by a block that ran.
+    Sounding,
+    /// Started by the block being made.
+    Starting,
+    /// Stopped by the block being made.
+    Stopping,
+    /// Owed a note-off since a reset, which the next block that runs sends.
+    Reset,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveNote {
+    port: u16,
+    channel: u16,
+    key: NoteNumber,
+    id: NoteId,
+    state: State,
+}
+
+impl ActiveNote {
+    fn playing(&self) -> bool {
+        matches!(self.state, State::Sounding | State::Starting)
+    }
+}
+
+pub(crate) struct NoteTable {
+    /// Oldest first. Its room is twice `most`: beside the playing notes, those the block stops or owes a note-off.
+    notes: Vec<ActiveNote>,
+    /// The most playing notes.
+    most: usize,
+    /// The next id to give, counting down so that it meets an app's own ids, which tend to count up, late.
+    next_id: i32,
+    /// The note-ons that went to the plugin with the table full.
+    untracked: u64,
+}
+
+impl NoteTable {
+    pub(crate) fn new(most: usize) -> NoteTable {
+        NoteTable {
+            notes: Vec::with_capacity(most.saturating_mul(2)),
+            most,
+            next_id: i32::MAX,
+            untracked: 0,
+        }
+    }
+
+    pub(crate) fn untracked(&self) -> u64 {
+        self.untracked
+    }
+
+    /// Writes a block's notes to `out` as the plugin is to hear them, which `out` has room for: a note-off at offset 0
+    /// for every note a reset stopped, and then `pushed`, which is sorted by offset. At one offset come the note-offs of
+    /// notes already playing, then the note-ons, then the other note-offs, so that a key struck again is released first
+    /// and a note that starts and stops at one offset still stops.
+    pub(crate) fn resolve(&mut self, pushed: &mut [Timed<Note>], out: &mut Vec<Timed<Note>>) {
+        out.clear();
+        for note in self.notes.iter().filter(|n| n.state == State::Reset) {
+            let off = Note {
+                on: false,
+                port: note.port,
+                channel: note.channel,
+                key: note.key,
+                velocity: Velocity::clamped(0.0),
+                id: Some(note.id),
+                matched: true,
+            };
+            out.push(Timed::new(Samples::ZERO, off));
+        }
+        for at_one_offset in pushed.chunk_by_mut(|a, b| a.offset == b.offset) {
+            for timed in at_one_offset.iter_mut().filter(|t| !t.value.on) {
+                if let Some(id) = self.stop(&timed.value) {
+                    timed.value.id = Some(id);
+                    timed.value.matched = true;
+                    out.push(*timed);
+                }
+            }
+            for timed in at_one_offset.iter().filter(|t| t.value.on) {
+                out.push(Timed::new(timed.offset, self.start(timed.value)));
+            }
+            for timed in at_one_offset
+                .iter()
+                .filter(|t| !t.value.on && !t.value.matched)
+            {
+                let id = self.stop(&timed.value).or(timed.value.id);
+                out.push(Timed::new(timed.offset, Note { id, ..timed.value }));
+            }
+        }
+    }
+
+    /// Takes a note-on into the table, giving it an id when it has none. With the table full it goes as it is.
+    fn start(&mut self, note: Note) -> Note {
+        if self.notes.iter().filter(|n| n.playing()).count() >= self.most {
+            self.untracked = self.untracked.saturating_add(1);
+            return note;
+        }
+        let id = note.id.unwrap_or_else(|| self.unused_id());
+        self.notes.push(ActiveNote {
+            port: note.port,
+            channel: note.channel,
+            key: note.key,
+            id,
+            state: State::Starting,
+        });
+        Note {
+            id: Some(id),
+            ..note
+        }
+    }
+
+    /// The id of the oldest playing note `off` names, which the block now stops: the one with its id on its port,
+    /// channel and key, or the oldest there when it has no id.
+    fn stop(&mut self, off: &Note) -> Option<NoteId> {
+        let at = self.notes.iter().position(|n| {
+            n.playing()
+                && (n.port, n.channel, n.key) == (off.port, off.channel, off.key)
+                && off.id.is_none_or(|id| id == n.id)
+        })?;
+        let id = self.notes[at].id;
+        if self.notes[at].state == State::Starting {
+            self.notes.remove(at);
+        } else {
+            self.notes[at].state = State::Stopping;
+        }
+        Some(id)
+    }
+
+    /// An id no note of the table has. It takes at most one try more than the table has notes.
+    fn unused_id(&mut self) -> NoteId {
+        loop {
+            let id = NoteId::new(self.next_id).expect("the counter is never negative");
+            self.next_id = match self.next_id {
+                0 => i32::MAX,
+                n => n - 1,
+            };
+            if !self.notes.iter().any(|n| n.id == id) {
+                return id;
+            }
+        }
+    }
+
+    /// The block ran: what it stopped is gone, and what it started sounds.
+    pub(crate) fn commit(&mut self) {
+        self.notes
+            .retain(|n| !matches!(n.state, State::Stopping | State::Reset));
+        for note in &mut self.notes {
+            note.state = State::Sounding;
+        }
+    }
+
+    /// The block did not run: the table is as it was before it.
+    pub(crate) fn roll_back(&mut self) {
+        self.notes.retain(|n| n.state != State::Starting);
+        for note in &mut self.notes {
+            if note.state == State::Stopping {
+                note.state = State::Sounding;
+            }
+        }
+    }
+
+    /// Every sounding note is owed a note-off.
+    pub(crate) fn reset(&mut self) {
+        for note in &mut self.notes {
+            note.state = State::Reset;
+        }
+    }
+
+    /// The plugin ended the notes these name (CLAP `NOTE_END`), `None` naming any.
+    #[cfg(feature = "clap")]
+    pub(crate) fn end(
+        &mut self,
+        port: Option<u16>,
+        channel: Option<u16>,
+        key: Option<NoteNumber>,
+        id: Option<NoteId>,
+    ) {
+        self.notes.retain(|n| {
+            !(port.is_none_or(|port| port == n.port)
+                && channel.is_none_or(|channel| channel == n.channel)
+                && key.is_none_or(|key| key == n.key)
+                && id.is_none_or(|id| id == n.id))
+        });
+    }
+}

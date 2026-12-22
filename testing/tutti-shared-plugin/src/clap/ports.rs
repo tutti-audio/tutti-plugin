@@ -205,7 +205,7 @@ unsafe extern "C" fn note_count(_plugin: *const clap_plugin, _is_input: bool) ->
 }
 
 unsafe extern "C" fn note_get(
-    _plugin: *const clap_plugin,
+    plugin: *const clap_plugin,
     index: u32,
     is_input: bool,
     info: *mut clap_note_port_info,
@@ -216,8 +216,20 @@ unsafe extern "C" fn note_get(
     // SAFETY: the host passes a valid `clap_note_port_info` to fill.
     let info = unsafe { &mut *info };
     info.id = if is_input { 0 } else { 1 };
-    info.supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
-    info.preferred_dialect = CLAP_NOTE_DIALECT_CLAP;
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let midi_only = is_input
+        && unsafe { Instance::of(plugin) }
+            .core
+            .script()
+            .midi_notes_only;
+    (info.supported_dialects, info.preferred_dialect) = if midi_only {
+        (CLAP_NOTE_DIALECT_MIDI, CLAP_NOTE_DIALECT_MIDI)
+    } else {
+        (
+            CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI,
+            CLAP_NOTE_DIALECT_CLAP,
+        )
+    };
     fill(
         &mut info.name,
         if is_input { "Notes in" } else { "Notes out" },

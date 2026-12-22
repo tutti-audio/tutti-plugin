@@ -10,7 +10,7 @@ use clap_sys::ext::params::{
 use clap_sys::plugin::clap_plugin;
 
 use super::fill;
-use super::plugin::{Instance, apply_params};
+use super::plugin::{Instance, apply_events};
 use crate::core::spec::{self, PARAMS};
 
 /// One byte per parameter, in the order the plugin lists them: a parameter's cookie is its byte's address.
@@ -139,5 +139,5 @@ unsafe extern "C" fn flush(
     _out: *const clap_output_events,
 ) {
     // SAFETY: the host calls with the pointer `create_plugin` returned and its own event lists.
-    unsafe { apply_params(&Instance::of(plugin).core, input) };
+    unsafe { apply_events(&Instance::of(plugin).core, input) };
 }

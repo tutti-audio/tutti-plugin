@@ -2,7 +2,7 @@
 //!
 //! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent, 5 Halve), bits
 //! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap), bit 6 refuses `activate`, bits `7..=11` change
-//! what the plugin declares of itself and bits `12..=28` what it takes and answers (see [`Script`]); every other bit is reserved and a word that sets one is
+//! what the plugin declares of itself and bits `12..=28` what it takes and answers (see [`Script`]); bits `29..=30` are CLAP notes (see [`Script`]); every other bit is reserved and a word that sets one is
 //! refused, so a test that scripts the plugin with a word this version does not know fails instead of running
 //! unconfigured.
 
@@ -102,6 +102,11 @@ pub(crate) struct Script {
     pub(crate) flat_hidden: bool,
     /// Bit 28: `Gain` is not automatable.
     pub(crate) manual_gain: bool,
+    /// Bit 29, CLAP only (VST 3 has no note end): each block ends every note it was told to start, with
+    /// `CLAP_EVENT_NOTE_END`.
+    pub(crate) end_notes: bool,
+    /// Bit 30, CLAP only: the note input port takes MIDI alone, not CLAP note events.
+    pub(crate) midi_notes_only: bool,
 }
 
 impl Default for Script {
@@ -132,6 +137,8 @@ impl Default for Script {
             wild_tone: false,
             flat_hidden: false,
             manual_gain: false,
+            end_notes: false,
+            midi_notes_only: false,
         }
     }
 }
@@ -155,7 +162,7 @@ impl Script {
             _ => return None,
         };
         let bit = |n: u32| word & (1 << n) != 0;
-        (word >> 29 == 0).then_some(Script {
+        (word >> 31 == 0).then_some(Script {
             mode,
             tail,
             refuse_activate: bit(6),
@@ -181,6 +188,8 @@ impl Script {
             wild_tone: bit(26),
             flat_hidden: bit(27),
             manual_gain: bit(28),
+            end_notes: bit(29),
+            midi_notes_only: bit(30),
         })
     }
 
@@ -212,6 +221,8 @@ impl Script {
             self.wild_tone,
             self.flat_hidden,
             self.manual_gain,
+            self.end_notes,
+            self.midi_notes_only,
         ];
         let flags = flags
             .iter()

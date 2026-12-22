@@ -9,9 +9,11 @@ use tutti_vst3::{
     AudioBuffer, AudioBufferMut, AudioInput, OutChanges, OutEvents, Process as Block, Processor,
 };
 
+use crate::input::BlockInput;
 use crate::process::{Cause, MAX_AUDIO_PORTS, Process, ProcessError};
 use crate::processor::ProcessorBinding;
 use crate::vst3::activate::output_capacity;
+use crate::vst3::events_in::EventList;
 use crate::vst3::param_io::ParamIn;
 
 /// The audio-thread half of a VST 3 activation.
@@ -22,13 +24,20 @@ pub(crate) struct Audio {
     max_block: usize,
     /// The parameter values on their way to the plugin.
     params: ParamIn,
+    /// The list the block's notes are written to.
+    notes: EventList,
     /// Where the plugin's events and parameter points go: always passed, since some plugins break on a null list.
     events: OutEvents,
     changes: OutChanges,
 }
 
 impl Audio {
-    pub(crate) fn new(processor: Processor, params: ParamIn, setup: &Setup) -> Audio {
+    pub(crate) fn new(
+        processor: Processor,
+        params: ParamIn,
+        notes: EventList,
+        setup: &Setup,
+    ) -> Audio {
         let active = |entries: &[Option<_>]| entries.iter().filter(|e| e.is_some()).count();
         let output = output_capacity(setup);
         Audio {
@@ -37,6 +46,7 @@ impl Audio {
             active_outputs: active(setup.layout.outputs()),
             max_block: setup.max_block.get(),
             params,
+            notes,
             events: OutEvents::with_capacity(output.events),
             changes: OutChanges::with_capacity(output.changes),
         }
@@ -45,7 +55,11 @@ impl Audio {
 
 impl<F: Float> ProcessorBinding<F> for Audio {
     /// One block: see [`Processor::process`](crate::Processor::process). Nothing here allocates.
-    fn process(&mut self, block: Process<'_, '_, '_, F>) -> Result<usize, ProcessError> {
+    fn process(
+        &mut self,
+        block: Process<'_, '_, '_, F>,
+        input: &mut BlockInput,
+    ) -> Result<usize, ProcessError> {
         let frames = block.frames;
         if frames.get() > self.max_block {
             return Err(invalid(
@@ -76,13 +90,17 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .processor
             .enter()
             .map_err(|e| failed(e, "process: the audio-thread role was not taken"))?;
-        let (changes, delivered) = self.params.block();
+        let notes = self.notes.block(input, frames);
+        let (changes, delivered) = self.params.block(input);
         let mut call = Block::<F>::new(frames)
             .audio_inputs(&ins)
             .audio_outputs(&mut outs)
             .out_events(&mut self.events)
             .out_changes(&mut self.changes)
             .in_changes(&changes);
+        if let Some(notes) = notes {
+            call = call.in_events(notes);
+        }
         if let Some(time) = block.steady_time {
             call = call.steady_time(time);
         }
@@ -93,6 +111,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .map_err(|e| failed(e, "process: the block was not processed"))?;
         drop(changes);
         self.params.delivered(delivered);
+        self.params.follow(&self.changes);
         let points: usize = self.changes.iter().map(|(_, points)| points.len()).sum();
         Ok(self.events.len() + points)
     }

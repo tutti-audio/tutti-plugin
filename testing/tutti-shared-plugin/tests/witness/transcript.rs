@@ -173,10 +173,14 @@ fn a_kind_is_named_by_its_code_and_a_code_past_the_kinds_names_none() {
         (23, Kind::ControllerSet),
         (24, Kind::BeginEdit),
         (25, Kind::EndEdit),
+        (26, Kind::NoteOn),
+        (27, Kind::NoteOff),
+        (28, Kind::NoteAt),
+        (29, Kind::NoteVelocity),
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(26), None);
+    assert_eq!(Kind::from_code(30), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

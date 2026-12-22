@@ -2,18 +2,25 @@ use std::fmt;
 
 use flush_denormals::with_no_denormals;
 use tutti_buffers::Float;
-use tutti_plugin_types::InstanceId;
+use tutti_events::Timed;
+use tutti_plugin_types::{ErrorKind, Event, InstanceId, ParamChange};
 use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_units::Losses;
 
+use crate::input::{BlockInput, PushError};
 use crate::process::ProcessError;
 use crate::{Output, Process};
 
 /// What a format does on the audio thread for one activation: its half of [`Processor`], which keeps the rules on it
 /// (no allocation, free, lock, wait or log).
 pub(crate) trait ProcessorBinding<F: Float>: Send {
-    /// Runs one block, and answers how many events and points the plugin wrote.
-    fn process(&mut self, block: Process<'_, '_, '_, F>) -> Result<usize, ProcessError>;
+    /// Runs one block with the notes and parameter changes of `input`, and answers how many events and points the
+    /// plugin wrote that nothing takes.
+    fn process(
+        &mut self,
+        block: Process<'_, '_, '_, F>,
+        input: &mut BlockInput,
+    ) -> Result<usize, ProcessError>;
 
     /// Clears the plugin's audio state.
     fn reset(&mut self) -> Result<(), ProcessError>;
@@ -40,6 +47,8 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
 /// after the audio callback has stopped.
 pub struct Processor<F: Float> {
     binding: Box<dyn ProcessorBinding<F>>,
+    /// Boxed so that a [`Processor`] moves and is handed back at a small size.
+    input: Box<BlockInput>,
     instance: InstanceId,
     blocks_lost: CounterWriter<Losses>,
     blocks_lost_read: Counter<Losses>,
@@ -54,15 +63,30 @@ pub struct ProcessorCounts {
     /// Events and parameter points the plugin wrote that did not fit the activation's lists
     /// ([`Capacity`](tutti_plugin_types::Capacity)) or that the format does not allow.
     pub events_lost: Losses,
+    /// Events pushed for the plugin that did not reach it: refused by
+    /// [`Processor::push_event`], or pushed for a block that returned an error.
+    pub events_dropped: Losses,
+    /// Parameter changes pushed for the plugin that did not reach it: refused by
+    /// [`Processor::push_param`], or pushed for a block that returned an error.
+    pub params_dropped: Losses,
+    /// Note-ons given to the plugin with the note table full
+    /// ([`Capacity::notes`](tutti_plugin_types::Capacity::notes)): each went with no id of the layer's, and
+    /// [`Processor::reset`] sends no note-off for it.
+    pub notes_untracked: u64,
     /// Panics caught on the audio side and stopped: of the host's wake, when the plugin raised it from a block.
     pub panics: u64,
 }
 
 impl<F: Float> Processor<F> {
-    pub(crate) fn new(binding: Box<dyn ProcessorBinding<F>>, instance: InstanceId) -> Processor<F> {
+    pub(crate) fn new(
+        binding: Box<dyn ProcessorBinding<F>>,
+        input: BlockInput,
+        instance: InstanceId,
+    ) -> Processor<F> {
         let (blocks_lost, blocks_lost_read) = tutti_rt_metrics::counter::<Losses>();
         Processor {
             binding,
+            input: Box::new(input),
             instance,
             blocks_lost,
             blocks_lost_read,
@@ -74,7 +98,77 @@ impl<F: Float> Processor<F> {
         self.instance
     }
 
-    /// Runs one block through the plugin. The first block starts processing.
+    /// Gives the next block an event, `event.offset` frames into it.
+    ///
+    /// Events are pushed in offset order. This layer delivers notes: [`Event::NoteOn`] and [`Event::NoteOff`]. A
+    /// note-on with no id gets one, and a note-off with no id takes the id of the oldest sounding note on its port,
+    /// channel and key. At one offset the plugin is given the parameter changes, then the note-offs of notes already
+    /// sounding, then the note-ons, then the other note-offs (those of notes starting at that offset).
+    ///
+    /// The next block takes what was pushed, whether or not it runs.
+    ///
+    /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
+    ///
+    /// ```
+    /// # use tutti_events::Timed;
+    /// # use tutti_midi1::channel_voice::NoteNumber;
+    /// # use tutti_plugin_host::{Processor, PushErrorKind};
+    /// # use tutti_plugin_types::Event;
+    /// # use tutti_units::{Samples, Velocity};
+    /// fn strike(processor: &mut Processor<f32>, at: usize) {
+    ///     let note = Event::NoteOn {
+    ///         port: 0,
+    ///         channel: 0,
+    ///         key: NoteNumber::new(60).unwrap(),
+    ///         velocity: Velocity::new(0.8).unwrap(),
+    ///         id: None,
+    ///     };
+    ///     if let Err(refused) = processor.push_event(Timed::new(Samples::new(at), note)) {
+    ///         // The event is the caller's again.
+    ///         assert_ne!(refused.kind(), PushErrorKind::NoteAsMidi);
+    ///         let _late = refused.into_inner();
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// A [`PushError`] giving the event back, counted in [`events_dropped`](ProcessorCounts::events_dropped); its
+    /// [`kind`](PushError::kind) says whether the port, the channel, the offset, the order, the capacity or the event
+    /// itself was at fault.
+    pub fn push_event<'a>(
+        &mut self,
+        event: Timed<Event<'a>>,
+    ) -> Result<(), PushError<Timed<Event<'a>>>> {
+        self.input.push_event(event)
+    }
+
+    /// Gives the next block a parameter change: the parameter has the value from `change.offset` on, a step and not the
+    /// end of a ramp. A ramp is the app's, pushed as several changes.
+    ///
+    /// Changes are pushed in offset order, apart from the events. A value [`Controller::set`](crate::Controller::set)
+    /// waits to deliver goes at offset 0 before them, so a change pushed at offset 0 for the same parameter wins; it
+    /// takes the room the pushed changes leave, and waits for a later block when there is none. A pushed change is not
+    /// a set value: [`Controller::value`](crate::Controller::value) answers it only as far as the plugin reports it,
+    /// and a VST 3 plugin's edit controller is not told of the change.
+    ///
+    /// VST 3 reads a parameter's points as a line, so the layer also gives the value before the change one sample
+    /// before it.
+    ///
+    /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
+    ///
+    /// # Errors
+    ///
+    /// A [`PushError`] giving the change back, counted in [`params_dropped`](ProcessorCounts::params_dropped): the
+    /// plugin has no such parameter or it is read-only, or the offset, the order or the capacity was at fault.
+    pub fn push_param(
+        &mut self,
+        change: Timed<ParamChange>,
+    ) -> Result<(), PushError<Timed<ParamChange>>> {
+        self.input.push_param(change)
+    }
+
+    /// Runs one block through the plugin, with what was pushed since the last one. The first block starts processing.
     ///
     /// # Errors
     ///
@@ -85,7 +179,7 @@ impl<F: Float> Processor<F> {
     /// - [`ErrorKind::MainThread`](crate::ErrorKind::MainThread): this is the plugin's own main thread.
     /// - [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput): the block is longer than the largest block, has
     ///   another number of views than the active ports, or a view that does not hold its port's channels and the
-    ///   block's frames. The plugin is not called.
+    ///   block's frames, or a pushed event or change is at or past the block's frames. The plugin is not called.
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): the plugin failed the block, or would not start processing.
     pub fn process(
         &mut self,
@@ -93,7 +187,14 @@ impl<F: Float> Processor<F> {
         out: &mut Output,
     ) -> Result<(), ProcessError> {
         let binding = &mut *self.binding;
-        let result = with_no_denormals(move || binding.process(block));
+        let input = &mut self.input;
+        let result = with_no_denormals(move || {
+            input
+                .begin(block.frames)
+                .map_err(|reason| ProcessError::new(ErrorKind::InvalidInput, reason))?;
+            binding.process(block, input)
+        });
+        self.input.end(result.is_ok());
         match result {
             Ok(written) => {
                 out.drop_written(written);
@@ -107,7 +208,8 @@ impl<F: Float> Processor<F> {
     }
 
     /// Clears the plugin's audio state (its tails and delay lines): CLAP's `reset`; VST 3 stops processing and starts
-    /// it again, when the plugin is processing.
+    /// it again, when the plugin is processing. Every sounding note is stopped: the next block that runs begins with a
+    /// note-off for each, at offset 0 and velocity 0. What was pushed for that block stays.
     ///
     /// # Errors
     ///
@@ -118,16 +220,22 @@ impl<F: Float> Processor<F> {
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): a VST 3 plugin would not stop or start processing.
     pub fn reset(&mut self) -> Result<(), ProcessError> {
         let binding = &mut *self.binding;
-        with_no_denormals(move || binding.reset())
+        with_no_denormals(move || binding.reset())?;
+        self.input.reset();
+        Ok(())
     }
 
     /// The counts of this processor, readable on the thread that holds it.
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
         let (events_lost, panics) = self.binding.counts();
+        let (events_dropped, params_dropped, notes_untracked) = self.input.counts();
         ProcessorCounts {
             blocks_lost: self.blocks_lost_read.get(),
             events_lost,
+            events_dropped,
+            params_dropped,
+            notes_untracked,
             panics,
         }
     }

@@ -89,9 +89,24 @@ pub enum Kind {
     BeginEdit,
     /// VST 3 `IEditControllerHostEditing::endEditFromHost` of the parameter `id`.
     EndEdit,
+    /// A note on given to the processor (CLAP `CLAP_EVENT_NOTE_ON`, VST 3 `kNoteOnEvent`): the `id` is
+    /// [`note_address`], the `value` the note id, -1 for none. [`Kind::NoteAt`] and [`Kind::NoteVelocity`] follow.
+    NoteOn,
+    /// A note off, as [`Kind::NoteOn`].
+    NoteOff,
+    /// The sample offset of the note before it: the `id` is its [`note_address`], the `value` the offset.
+    NoteAt,
+    /// The velocity of the note before it: the `id` is its [`note_address`].
+    NoteVelocity,
 }
 
-const KINDS: [Kind; 26] = [
+/// A note record's `id`: the port, the channel and the key.
+#[must_use]
+pub fn note_address(port: u16, channel: u16, key: u16) -> u32 {
+    u32::from(port) << 24 | u32::from(channel) << 8 | u32::from(key)
+}
+
+const KINDS: [Kind; 30] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -118,6 +133,10 @@ const KINDS: [Kind; 26] = [
     Kind::ControllerSet,
     Kind::BeginEdit,
     Kind::EndEdit,
+    Kind::NoteOn,
+    Kind::NoteOff,
+    Kind::NoteAt,
+    Kind::NoteVelocity,
 ];
 
 impl Kind {

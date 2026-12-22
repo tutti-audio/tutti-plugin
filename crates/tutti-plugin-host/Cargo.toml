@@ -31,6 +31,9 @@ tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
 tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types" }
 tutti-rt-main-thread.workspace = true
 tutti-buffers.workspace = true
+# The pushed events: their place in a block, and the MIDI messages a push tells apart.
+tutti-events.workspace = true
+tutti-midi1.workspace = true
 tutti-param.workspace = true
 tutti-units.workspace = true
 # The audio thread: a fixed-size list of port buffers, the denormal mode and the counts.

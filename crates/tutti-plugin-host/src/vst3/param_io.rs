@@ -1,15 +1,18 @@
 //! VST 3 parameter values. VST 3 speaks normalized values and keeps the plain domain and the text to itself, so every
 //! conversion is the edit controller's. A value set is told to the controller at the call (the controller does not hear
-//! of it from the processor), and the processor gives it to the plugin as a point at offset 0.
+//! of it from the processor), and the processor gives it to the plugin as a point at offset 0, with the pushed changes
+//! in the same queues.
 
 use arrayvec::ArrayVec;
 use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamId, ParamInfo, Setup};
 use tutti_units::Normalized;
-use tutti_vst3::{Active, Inactive, ParamPoint, ParamQueue, Plugin, PluginParams};
+use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams};
 
 use crate::controller::{ControllerBinding, Reading};
 use crate::error_map;
+use crate::input::{BlockInput, ParamSlot};
 use crate::reader::Reader;
+use crate::vst3::events_in::ParamQueues;
 use crate::vst3::params::{flags, listed, units};
 use crate::wanted::{self, Listed, Wanted};
 use crate::{Closed, Deactivated, Failed};
@@ -29,9 +32,10 @@ pub(crate) struct ParamIn {
     reader: Reader,
     /// In slot order.
     params: Box<[ParamId]>,
-    /// The ids and points of one block, as many as one block carries, each id with its one point.
-    ids: Box<[ParamId]>,
-    points: Box<[ParamPoint]>,
+    /// The value each parameter has at the start of the next block, as far as the processor has heard: what the
+    /// controller said at activation, then what each block gave the plugin and what the plugin wrote.
+    last: Box<[Option<Normalized>]>,
+    queues: ParamQueues,
 }
 
 /// The parameters of an activation, read before the plugin is activated.
@@ -54,17 +58,36 @@ pub(crate) fn table(plugin: &mut Plugin<Inactive>) -> Table {
 }
 
 impl Table {
+    /// What a push needs of the parameters, in slot order.
+    pub(crate) fn slots(&self) -> Box<[ParamSlot]> {
+        self.0
+            .iter()
+            .map(|p| ParamSlot::new(p.id, p.flags))
+            .collect()
+    }
+
     /// The two halves of the activated plugin's values.
-    pub(crate) fn split(self, plugin: Plugin<Active>, setup: &Setup) -> (Main, Wanted, ParamIn) {
+    pub(crate) fn split(
+        self,
+        mut plugin: Plugin<Active>,
+        setup: &Setup,
+    ) -> (Main, Wanted, ParamIn) {
         let ids: Box<[ParamId]> = self.0.iter().map(|p| p.id).collect();
-        let points = usize::try_from(setup.capacity.points.get()).unwrap_or(usize::MAX);
-        let most = PARAM_QUEUES.min(points).min(ids.len());
+        // A value the controller does not give, or one that is none, is not known.
+        let last = match plugin.params() {
+            Some(view) => ids
+                .iter()
+                .map(|&id| view.value(id).ok().and_then(Normalized::new))
+                .collect(),
+            None => vec![None; ids.len()].into_boxed_slice(),
+        };
+        let items = usize::try_from(setup.capacity.points.get()).unwrap_or(usize::MAX);
         let (wanted, reader) = wanted::channel(self.0);
         let audio = ParamIn {
             reader,
             params: ids.clone(),
-            ids: vec![ParamId::new(0); most].into_boxed_slice(),
-            points: vec![ParamPoint::new(0, Normalized::clamped(0.0)); most].into_boxed_slice(),
+            last,
+            queues: ParamQueues::new(ids.len(), PARAM_QUEUES.min(ids.len()), items),
         };
         (Main { plugin, ids }, wanted, audio)
     }
@@ -73,27 +96,59 @@ impl Table {
 impl ParamIn {
     /// The queues of one block, and how many waiting values they stand for: give the count to
     /// [`delivered`](Self::delivered) once the plugin has taken the block.
-    pub(crate) fn block(&mut self) -> (ArrayVec<ParamQueue<'_>, PARAM_QUEUES>, usize) {
+    ///
+    /// The pushed changes have their queues first; the waiting values take the room they leave.
+    pub(crate) fn block(
+        &mut self,
+        input: &BlockInput,
+    ) -> (ArrayVec<ParamQueue<'_>, PARAM_QUEUES>, usize) {
         self.reader.sweep();
-        let mut len = 0;
-        for (slot, value) in self.reader.waiting(self.ids.len()) {
-            self.ids[len] = self.params[slot];
-            self.points[len] = ParamPoint::new(0, value);
-            len += 1;
+        self.queues.clear();
+        let (mut count, mut queues) = (0, input.changed_len());
+        for (slot, _) in self.reader.waiting(input.value_room()) {
+            if !input.changes(slot) {
+                if queues == PARAM_QUEUES {
+                    break;
+                }
+                queues += 1;
+            }
+            self.queues.count(slot);
+            count += 1;
         }
-        // The lists hold no more than `PARAM_QUEUES`, so the queues fit.
-        let queues = self
-            .ids
-            .iter()
-            .zip(&self.points)
-            .take(len)
-            .map(|(&id, point)| ParamQueue::new(id, std::slice::from_ref(point)))
-            .collect();
-        (queues, len)
+        for point in input.points() {
+            self.queues.count(point.value.slot);
+        }
+        self.queues.place();
+        for (slot, value) in self.reader.waiting(count) {
+            self.queues.step(slot, 0, value, self.last[slot]);
+        }
+        for point in input.points() {
+            let (slot, value) = (point.value.slot, point.value.value);
+            // An offset is inside the block, and the binding refuses a block whose frames do not fit a `u32`.
+            let offset = u32::try_from(point.offset.get()).unwrap_or(u32::MAX);
+            self.queues.step(slot, offset, value, self.last[slot]);
+        }
+        // There are no more queues than `PARAM_QUEUES`, so they fit.
+        (self.queues.with_ids(&self.params).collect(), count)
     }
 
+    /// The plugin took the block: its parameters have the last values they were given.
     pub(crate) fn delivered(&mut self, count: usize) {
         self.reader.delivered(count);
+        for (slot, points) in self.queues.iter() {
+            if let Some(point) = points.last() {
+                self.last[slot] = Some(point.value);
+            }
+        }
+    }
+
+    /// The values the plugin wrote in the block, which are what its parameters have now.
+    pub(crate) fn follow(&mut self, changes: &OutChanges) {
+        for (id, points) in changes {
+            if let (Ok(slot), Some(point)) = (self.params.binary_search(&id), points.last()) {
+                self.last[slot] = Some(point.value);
+            }
+        }
     }
 }
 

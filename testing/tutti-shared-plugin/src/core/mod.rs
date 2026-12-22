@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use self::script::{Mode, Script};
 use self::transcript_rec::Recorder;
-use crate::transcript::{self, Farewell, Kind, Saved};
+use crate::transcript::{self, Farewell, Kind, Saved, note_address};
 
 /// The channels of the main port, at most.
 const CHANNELS: usize = 2;
@@ -82,6 +82,32 @@ struct Inner {
     delay: [([f64; Mode::LATENCY as usize], usize); CHANNELS],
     /// The `Gain` of the block being processed, for [`Mode::Level`].
     level: Level,
+    /// The notes of the block being processed, for [`Mode::Notes`].
+    keys: Keys,
+}
+
+/// The keys down through one block: those down at its start, one bit a key, and each change.
+#[derive(Clone, Copy, Debug, Default)]
+struct Keys {
+    start: u128,
+    now: u128,
+    changes: [(u32, u8, bool); NOTES],
+    len: usize,
+}
+
+/// The note changes of one block that [`Mode::Notes`] follows.
+const NOTES: usize = 16;
+
+/// One note on or off as a host gave it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NoteIn {
+    pub(crate) on: bool,
+    pub(crate) port: u16,
+    pub(crate) channel: u16,
+    pub(crate) key: u16,
+    pub(crate) id: i32,
+    pub(crate) velocity: f64,
+    pub(crate) offset: u32,
 }
 
 /// The `Gain` through one block: what it was at the block's start and what each point made it.
@@ -110,6 +136,7 @@ impl Core {
                     points: [(0, 0.0); POINTS],
                     len: 0,
                 },
+                keys: Keys::default(),
             }),
         }
     }
@@ -163,6 +190,34 @@ impl Core {
         let gain = spec::find(spec::GAIN).expect("the spec lists Gain");
         inner.level.start = gain.plain(inner.values[index(spec::GAIN)]);
         inner.level.len = 0;
+        inner.keys.start = inner.keys.now;
+        inner.keys.len = 0;
+    }
+
+    /// The processor is given a note on or off.
+    pub(crate) fn play(&self, note: NoteIn) {
+        let mut inner = self.lock();
+        let address = note_address(note.port, note.channel, note.key);
+        let kind = if note.on { Kind::NoteOn } else { Kind::NoteOff };
+        inner.recorder.note(kind, address, f64::from(note.id));
+        inner
+            .recorder
+            .note(Kind::NoteAt, address, f64::from(note.offset));
+        inner
+            .recorder
+            .note(Kind::NoteVelocity, address, note.velocity);
+        let keys = &mut inner.keys;
+        if let Ok(key @ 0..128) = u8::try_from(note.key) {
+            if note.on {
+                keys.now |= 1 << key;
+            } else {
+                keys.now &= !(1 << key);
+            }
+            if keys.len < NOTES {
+                keys.changes[keys.len] = (note.offset, key, note.on);
+                keys.len += 1;
+            }
+        }
     }
 
     /// The processor is given a plain value at `offset`, which the transcript records as `received`.
@@ -268,7 +323,9 @@ impl Core {
 
     /// Forgets the audio the plugin holds.
     pub(crate) fn clear_audio(&self) {
-        self.lock().delay = [([0.0; Mode::LATENCY as usize], 0); CHANNELS];
+        let mut inner = self.lock();
+        inner.delay = [([0.0; Mode::LATENCY as usize], 0); CHANNELS];
+        inner.keys = Keys::default();
     }
 
     /// Renders one channel of the main output. `main` is the input channel of the same index, `aux` the aux input's
@@ -315,8 +372,27 @@ impl Core {
                     *out = S::from_f64(value);
                 }
             }
-            // `Notes` follows notes, which no case sends yet.
-            Mode::Notes | Mode::Silent => {}
+            Mode::Notes => {
+                let keys = inner.keys;
+                let (mut down, mut next) = (keys.start, 0);
+                for (i, out) in out.iter_mut().enumerate() {
+                    while next < keys.len && keys.changes[next].0 as usize <= i {
+                        let (_, key, on) = keys.changes[next];
+                        if on {
+                            down |= 1 << key;
+                        } else {
+                            down &= !(1 << key);
+                        }
+                        next += 1;
+                    }
+                    // The highest key down, plus 1000 for each channel after the first; zero with none down.
+                    let value = down
+                        .checked_ilog2()
+                        .map_or(0.0, |key| f64::from(key) + 1000.0 * channel as f64);
+                    *out = S::from_f64(value);
+                }
+            }
+            Mode::Silent => {}
         }
     }
 
@@ -460,7 +536,7 @@ mod tests {
         let core = Core::new();
         core.restore(&blob(0x01, [0.25; 6])).unwrap();
         // Mode 6, tail 3 and reserved bit 29 are each unknown to the word.
-        for word in [0x06, 0x30, 0x2000_0000, u32::MAX] {
+        for word in [0x06, 0x30, 0x8000_0000, u32::MAX] {
             assert!(
                 core.restore(&blob(word, [0.75; 6])).is_err(),
                 "word {word:#x}"
@@ -516,7 +592,7 @@ mod tests {
         assert!(both.no_f64 && both.refuse_deactivate);
         let no_f64 = Script::from_word(0x1000).unwrap();
         assert!(no_f64.no_f64 && !no_f64.refuse_deactivate);
-        assert!(Script::from_word(0x2000_0000).is_none());
+        assert!(Script::from_word(0x8000_0000).is_none());
     }
 
     #[test]

@@ -9,7 +9,9 @@ use tutti_clap::{
 use tutti_plugin_types::{ErrorKind, Setup};
 use tutti_units::Losses;
 
+use crate::clap::events_in;
 use crate::clap::param_io::ParamIn;
+use crate::input::BlockInput;
 use crate::process::{Cause, MAX_AUDIO_PORTS, Process, ProcessError};
 use crate::processor::ProcessorBinding;
 
@@ -19,7 +21,7 @@ pub(crate) struct Audio {
     active_inputs: usize,
     active_outputs: usize,
     max_block: usize,
-    /// The parameter values on their way to the plugin.
+    /// The parameter values on their way to the plugin, and the list the block's events are merged into.
     params: ParamIn,
     /// Where the plugin's events go, sized at activation. CLAP puts events and parameter points in one list.
     out: OutEvents,
@@ -45,7 +47,11 @@ impl Audio {
 
 impl<F: Float> ProcessorBinding<F> for Audio {
     /// One block: see [`Processor::process`](crate::Processor::process). Nothing here allocates.
-    fn process(&mut self, block: Process<'_, '_, '_, F>) -> Result<usize, ProcessError> {
+    fn process(
+        &mut self,
+        block: Process<'_, '_, '_, F>,
+        input: &mut BlockInput,
+    ) -> Result<usize, ProcessError> {
         let frames = block.frames;
         if frames.get() > self.max_block {
             return Err(invalid(
@@ -83,9 +89,9 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         if let Some(time) = block.steady_time {
             call = call.steady_time(time);
         }
-        let (values, delivered) = self.params.block(frames);
-        if let Some(values) = values {
-            call = call.in_events(values);
+        let (events, delivered) = self.params.block(input, frames);
+        if let Some(events) = events {
+            call = call.in_events(events);
         }
         audio
             .start_processing()
@@ -94,7 +100,8 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .map_err(|e| failed(e, "process: the block was not processed"))?;
         drop(audio);
         self.params.delivered(delivered);
-        Ok(self.out.len())
+        let ends = events_in::end_notes(&self.out, input.note_table());
+        Ok(self.out.len() - ends)
     }
 
     /// The events the binding's list refused, and the panics it caught on the audio side.

@@ -6,7 +6,8 @@ use std::ptr;
 
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::events::{
-    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, clap_event_header, clap_event_param_value,
+    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_END, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON,
+    CLAP_EVENT_PARAM_VALUE, clap_event_header, clap_event_note, clap_event_param_value,
     clap_input_events, clap_output_events,
 };
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
@@ -28,8 +29,8 @@ use clap_sys::process::{
 };
 
 use super::{is_id, params, ports, state};
-use crate::core::Core;
 use crate::core::spec::{LAST_MESSAGE, PARAMS};
+use crate::core::{Core, NoteIn};
 use crate::transcript::Kind;
 
 /// What `create_plugin` hands the host: the `clap_plugin` first, so a pointer to one is a pointer to the other.
@@ -161,12 +162,12 @@ unsafe extern "C" fn reset(plugin: *const clap_plugin) {
 
 unsafe extern "C" fn on_main_thread(_plugin: *const clap_plugin) {}
 
-/// Applies every parameter value in a host's event list.
+/// Applies every parameter value and note in a host's event list, in its order.
 ///
 /// # Safety
 ///
 /// `events` is null or a valid input event list.
-pub(super) unsafe fn apply_params(core: &Core, events: *const clap_input_events) {
+pub(super) unsafe fn apply_events(core: &Core, events: *const clap_input_events) {
     // SAFETY: valid per the caller.
     let Some(list) = (unsafe { events.as_ref() }) else {
         return;
@@ -182,7 +183,22 @@ pub(super) unsafe fn apply_params(core: &Core, events: *const clap_input_events)
         let Some(header) = (unsafe { header.as_ref() }) else {
             continue;
         };
-        if header.space_id == CLAP_CORE_EVENT_SPACE_ID && header.type_ == CLAP_EVENT_PARAM_VALUE {
+        if header.space_id != CLAP_CORE_EVENT_SPACE_ID {
+            continue;
+        }
+        if matches!(header.type_, CLAP_EVENT_NOTE_ON | CLAP_EVENT_NOTE_OFF) {
+            // SAFETY: a note on or off is a `clap_event_note`.
+            let event = unsafe { &*ptr::from_ref(header).cast::<clap_event_note>() };
+            core.play(NoteIn {
+                on: header.type_ == CLAP_EVENT_NOTE_ON,
+                port: u16::try_from(event.port_index).unwrap_or(u16::MAX),
+                channel: u16::try_from(event.channel).unwrap_or(u16::MAX),
+                key: u16::try_from(event.key).unwrap_or(u16::MAX),
+                id: event.note_id,
+                velocity: event.velocity,
+                offset: header.time,
+            });
+        } else if header.type_ == CLAP_EVENT_PARAM_VALUE {
             // SAFETY: a `CLAP_EVENT_PARAM_VALUE` event is a `clap_event_param_value`.
             let event = unsafe { &*ptr::from_ref(header).cast::<clap_event_param_value>() };
             core.automate(event.param_id, header.time, event.value, event.value);
@@ -225,7 +241,11 @@ unsafe extern "C" fn process(
     );
     core.begin_block();
     // SAFETY: the event list is the host's, valid for this call.
-    unsafe { apply_params(core, process.in_events) };
+    unsafe { apply_events(core, process.in_events) };
+    if core.script().end_notes {
+        // SAFETY: both lists are the host's, valid for this call.
+        unsafe { end_notes(process.in_events, process.out_events) };
+    }
     if core.script().call_host {
         // SAFETY: the host passed at creation is live, and `request_callback` is `[thread-safe]`.
         let ask = unsafe { instance.host.as_ref() }.and_then(|host| host.request_callback);
@@ -244,6 +264,41 @@ unsafe extern "C" fn process(
     // SAFETY: as above; the host's buffers hold `frames_count` samples each.
     unsafe { render(core, process) };
     CLAP_PROCESS_CONTINUE
+}
+
+/// Ends every note the input list starts.
+///
+/// # Safety
+///
+/// Each list is null or the host's, valid for the call.
+unsafe fn end_notes(input: *const clap_input_events, output: *const clap_output_events) {
+    // SAFETY: valid per the caller.
+    let (Some(list), Some(out)) = (unsafe { input.as_ref() }, unsafe { output.as_ref() }) else {
+        return;
+    };
+    let (Some(size), Some(get), Some(try_push)) = (list.size, list.get, out.try_push) else {
+        return;
+    };
+    // SAFETY: `list` is valid.
+    for i in 0..unsafe { size(input) } {
+        // SAFETY: an index below the list's size names an event it owns for this call, or null.
+        let Some(header) = (unsafe { get(input, i).as_ref() }) else {
+            continue;
+        };
+        if header.space_id == CLAP_CORE_EVENT_SPACE_ID && header.type_ == CLAP_EVENT_NOTE_ON {
+            // SAFETY: a note on is a `clap_event_note`.
+            let on = unsafe { *ptr::from_ref(header).cast::<clap_event_note>() };
+            let end = clap_event_note {
+                header: clap_event_header {
+                    type_: CLAP_EVENT_NOTE_END,
+                    ..on.header
+                },
+                ..on
+            };
+            // SAFETY: the event is valid for the call, which copies it.
+            unsafe { try_push(output, &end.header) };
+        }
+    }
 }
 
 /// Pushes three values of the first parameter, at frames 0, 1 and 2.

@@ -98,7 +98,7 @@ fn an_unknown_script_word_or_a_malformed_blob_is_refused_and_changes_nothing() {
     let pair = Pair::new();
     assert_eq!(pair.set_component_state(&blob(0x01, [0.25; 6])), kResultOk);
     // Mode 6, tail 3 and reserved bit 29 are each unknown.
-    for word in [0x06, 0x30, 0x2000_0000, u32::MAX] {
+    for word in [0x06, 0x30, 0x8000_0000, u32::MAX] {
         assert_eq!(
             pair.set_component_state(&blob(word, [0.75; 6])),
             kResultFalse,

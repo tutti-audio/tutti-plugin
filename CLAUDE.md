@@ -64,6 +64,7 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    at least one is required, and with neither the crate does not compile), and `serde` forwarding to the value crates.
    Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, optional), on `tutti-rt-main-thread`,
    for the audio path on `tutti-buffers`, `tutti-rt-metrics`, `tutti-rt-seqlock` (the parameter values' carrier),
+   `tutti-events` (an event's place in a block), `tutti-midi1` (the MIDI messages a push tells apart),
    `flush-denormals` and `arrayvec`, and on `tracing`
    (`vst3`) for diagnostics; never on scan or probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.
    `Processor::{process, reset}` never allocate, free, lock, wait or log, and the contract runs them under

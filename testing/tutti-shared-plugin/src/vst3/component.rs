@@ -4,6 +4,8 @@
 use tutti_vst3_sys::Class;
 use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Steinberg::Vst::BusDirections_::kInput;
+use tutti_vst3_sys::Steinberg::Vst::Event;
+use tutti_vst3_sys::Steinberg::Vst::Event_::EventTypes_::{kNoteOffEvent, kNoteOnEvent};
 use tutti_vst3_sys::Steinberg::Vst::MediaTypes_::kAudio;
 use tutti_vst3_sys::Steinberg::Vst::ProcessContext_::StatesAndFlags_::kContTimeValid;
 use tutti_vst3_sys::Steinberg::Vst::ProcessModes_::kOffline;
@@ -11,9 +13,9 @@ use tutti_vst3_sys::Steinberg::Vst::SpeakerArr::{kMono, kStereo};
 use tutti_vst3_sys::Steinberg::Vst::SymbolicSampleSizes_::{kSample32, kSample64};
 use tutti_vst3_sys::Steinberg::Vst::{
     AudioBusBuffers, BusInfo, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait,
-    IConnectionPoint, IConnectionPointTrait, IMessage, IParamValueQueueTrait, IParameterChanges,
-    IParameterChangesTrait, ProcessData, ProcessSetup, RoutingInfo, SpeakerArrangement,
-    kInfiniteTail,
+    IConnectionPoint, IConnectionPointTrait, IEventList, IEventListTrait, IMessage,
+    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ProcessData, ProcessSetup,
+    RoutingInfo, SpeakerArrangement, kInfiniteTail,
 };
 use tutti_vst3_sys::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TUID, kInvalidArgument, kNotImplemented, kResultFalse,
@@ -23,9 +25,9 @@ use tutti_vst3_sys::Steinberg::{
 use super::CONTROLLER_CID;
 use super::bus;
 use super::state::{read_all, write_all};
-use crate::core::Core;
 use crate::core::script::Tail;
 use crate::core::spec::PARAMS;
+use crate::core::{Core, NoteIn};
 use crate::transcript::Kind;
 
 /// The effect object.
@@ -287,6 +289,8 @@ impl IAudioProcessorTrait for Component {
         self.core.begin_block();
         // SAFETY: the change list is the host's, valid for this call, or null.
         unsafe { self.apply_changes(data.inputParameterChanges) };
+        // SAFETY: the event list is the host's, valid for this call, or null.
+        unsafe { self.apply_events(data.inputEvents) };
         if self.core.script().emit_output {
             // SAFETY: the change list is the host's, valid for this call, or null.
             unsafe { emit(data.outputParameterChanges) };
@@ -453,6 +457,59 @@ impl Component {
                     self.core
                         .automate_normalized(id, u32::try_from(offset).unwrap_or(0), value);
                 }
+            }
+        }
+    }
+}
+
+impl Component {
+    /// Takes every note on and off of a host's event list, in the order the list gives them.
+    ///
+    /// # Safety
+    ///
+    /// `events` is null or a live `IEventList`.
+    unsafe fn apply_events(&self, events: *mut IEventList) {
+        // SAFETY: null or live per the caller.
+        let Some(events) = (unsafe { ComRef::from_raw(events) }) else {
+            return;
+        };
+        // SAFETY: `events` is live.
+        for i in 0..unsafe { events.getEventCount() } {
+            // SAFETY: an all-zero `Event` is a value of the C struct.
+            let mut event: Event = unsafe { std::mem::zeroed() };
+            // SAFETY: `events` is live and the slot is writable.
+            if unsafe { events.getEvent(i, &mut event) } != kResultOk {
+                continue;
+            }
+            let note = |on, channel: i16, pitch: i16, id, velocity| NoteIn {
+                on,
+                port: u16::try_from(event.busIndex).unwrap_or(u16::MAX),
+                channel: u16::try_from(channel).unwrap_or(u16::MAX),
+                key: u16::try_from(pitch).unwrap_or(u16::MAX),
+                id,
+                velocity,
+                offset: u32::try_from(event.sampleOffset).unwrap_or(u32::MAX),
+            };
+            if u32::from(event.r#type) == kNoteOnEvent as u32 {
+                // SAFETY: the type names the union's member.
+                let on = unsafe { event.__field0.noteOn };
+                self.core.play(note(
+                    true,
+                    on.channel,
+                    on.pitch,
+                    on.noteId,
+                    f64::from(on.velocity),
+                ));
+            } else if u32::from(event.r#type) == kNoteOffEvent as u32 {
+                // SAFETY: as above.
+                let off = unsafe { event.__field0.noteOff };
+                self.core.play(note(
+                    false,
+                    off.channel,
+                    off.pitch,
+                    off.noteId,
+                    f64::from(off.velocity),
+                ));
             }
         }
     }
