@@ -29,7 +29,8 @@ pub(crate) struct Levels {
     pub(crate) editor_closed: bool,
     /// Timers or descriptors were registered or unregistered.
     pub(crate) run_loop: bool,
-    /// CLAP `request_callback`: a main-thread call is owed. It is no notice.
+    /// CLAP `request_callback`: a main-thread call is owed. It is no notice, and the binding says it at every take until
+    /// the call is made, so it is not kept.
     pub(crate) callback: bool,
 }
 
@@ -48,7 +49,6 @@ impl Levels {
         self.editor_resize = other.editor_resize.or(self.editor_resize);
         self.editor_closed |= other.editor_closed;
         self.run_loop |= other.run_loop;
-        self.callback |= other.callback;
     }
 
     /// What is left of notices raised before an activation read the plugin: a reload, which no activation does, and
@@ -63,7 +63,6 @@ impl Levels {
             editor_resize: self.editor_resize,
             editor_closed: self.editor_closed,
             run_loop: self.run_loop,
-            callback: self.callback,
             ..Levels::default()
         }
     }
@@ -78,8 +77,8 @@ impl Levels {
         }
     }
 
-    /// The notices, in the order of [`Notice`]'s variants.
-    fn notices(self, tail: impl FnOnce() -> Tail) -> Vec<Notice> {
+    /// The notices, in the order of [`Notice`]'s variants. `tail` is the tail to tell, when it changed.
+    pub(crate) fn notices(self, tail: Option<Tail>) -> Vec<Notice> {
         let restart = self.restart || !self.reasons.is_empty();
         [
             restart.then_some(Notice::Restart(self.reasons)),
@@ -88,7 +87,7 @@ impl Levels {
                 info: self.info,
             }),
             self.ports_renamed.then_some(Notice::PortsRenamed),
-            self.tail.then(|| Notice::TailChanged(tail())),
+            tail.map(Notice::TailChanged),
             self.state_dirty.then_some(Notice::StateDirty),
             self.process.then_some(Notice::ProcessRequested),
             self.flush.then_some(Notice::FlushRequested),
@@ -133,6 +132,40 @@ impl Plugin {
             #[cfg(feature = "vst3")]
             Plugin::Vst3(plugin) => crate::vst3::levels(plugin.take_notices()),
         }
+    }
+
+    /// What the inactive plugin told the host since the last take, as [`Controller::take_notices`] returns it of an
+    /// active one and in the same order. A CLAP plugin's `request_callback` is answered here too.
+    ///
+    /// Take after a load, a [`restore`](Self::restore), a [`RunLoop`](crate::RunLoop)'s calls and a deactivation, and
+    /// when the host's wake runs. What is not taken is not lost: an activation satisfies it, or the first take of the
+    /// [`Controller`] returns it.
+    ///
+    /// - [`Notice::Restart`] says what to read again ([`ports`](Self::ports)); the next activation is the restart.
+    /// - [`Notice::TailChanged`] is not returned: an activation reads the tail.
+    /// - The value of a [`Notice::Edit`] is the app's to keep, as [`Deactivated::unapplied`](crate::Deactivated::unapplied)
+    ///   is: there is no processor to give it to. The app [sets](Controller::set) it after the activation, and puts it in
+    ///   [`State::unapplied`](tutti_plugin_types::State::unapplied) of a state it saves before.
+    #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        let mut levels = self.take_levels();
+        #[cfg(feature = "clap")]
+        if levels.callback
+            && let Plugin::Clap(plugin) = self
+        {
+            plugin.on_main_thread();
+            levels.merge(self.take_levels());
+        }
+        let edits = match self {
+            #[cfg(feature = "clap")]
+            Plugin::Clap(_) => crate::edits::Edits::default(),
+            #[cfg(feature = "vst3")]
+            Plugin::Vst3(plugin) => crate::vst3::take_edits(plugin),
+        };
+        levels.editor |= edits.editor;
+        let mut notices = levels.notices(None);
+        notices.extend(edits.notices);
+        notices
     }
 }
 
@@ -200,8 +233,9 @@ impl Controller {
     /// An activation reads the ports, parameters, latency and tail, so what was raised of them before it is not in the
     /// first take, and neither is what was raised of the latency and tail while it ran. A reload, a changed state,
     /// a request to be processed, for a flush or for the editor, what is said of the editor, a changed run loop, and
-    /// every edit are. A notice not yet taken when the
-    /// plugin is deactivated may not be delivered.
+    /// every edit are. The notices not yet taken when the plugin is deactivated are in
+    /// [`Deactivated::notices`](crate::Deactivated::notices), and an inactive plugin's are
+    /// [`Plugin::take_notices`]'s.
     ///
     /// The take reads every notice the binding holds, and drops the ones the layer does not return: VST 3's note
     /// expression, key switch, routing and unit changes. It reads the VST 3 binding's
@@ -209,32 +243,42 @@ impl Controller {
     /// not taken and stay readable through `as_clap`.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
-        let mut levels = std::mem::take(&mut self.parts.kept);
+        // Asked again from inside the call: owed to the next take, so this one ends.
+        if self.keep_levels().callback {
+            self.binding.on_main_thread();
+        }
+        self.catch_up();
+        let levels = std::mem::take(&mut self.parts.kept);
+        let tail = levels.tail.then(|| self.binding.tail());
+        let mut notices = levels.notices(tail);
+        notices.append(&mut self.parts.edits);
+        notices
+    }
+
+    /// Takes what the plugin raised and keeps it for the take. Returns what was raised.
+    fn keep_levels(&mut self) -> Levels {
         let raised = self.binding.take_levels();
         #[cfg(feature = "vst3")]
         {
             self.parts.values_to_follow |= raised.values;
         }
-        levels.merge(raised);
-        if levels.callback {
-            levels.callback = false;
-            self.binding.on_main_thread();
-            levels.merge(self.binding.take_levels());
-            // Asked again from inside the call: owed to the next take, so this one ends.
-            self.parts.kept.callback = std::mem::take(&mut levels.callback);
-        }
+        self.parts.kept.merge(raised);
+        raised
+    }
+
+    /// Reads what the plugin told so far, and keeps its notices for the take. A VST 3 edit controller that is an object
+    /// of its own is brought up to date: a values change it raised is followed, and the values of the last blocks are
+    /// told to it.
+    pub(crate) fn catch_up(&mut self) {
+        self.keep_levels();
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
-        levels.editor |= std::mem::take(&mut self.parts.kept.editor);
         #[cfg(feature = "vst3")]
         if std::mem::take(&mut self.parts.values_to_follow) && self.binding.value_follows_set() {
             self.follow_controller();
         }
         // After the edits and a values change, so that what they brought is not overwritten.
         self.binding.tell_values(&self.parts.wanted);
-        let mut notices = levels.notices(|| self.binding.tail());
-        notices.append(&mut self.parts.edits);
-        notices
     }
 
     /// Reads the edits, keeps their notices for the take and gives the processor the values it has not heard of.

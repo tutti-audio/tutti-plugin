@@ -31,7 +31,7 @@
 //!   sized in [`EditorSize`]. [`Load::with_editor_resize`] answers the sizes the plugin asks for.
 //! - [`Plugin::run_loop`] or [`Controller::run_loop`]: the plugin's timers and, on unix, file descriptors, a
 //!   [`RunLoop`] the app drives from its main loop. On Linux most plugins' windows draw from it.
-//! - [`Controller::take_notices`]: what the plugin told the host, as [`Notice`](tutti_plugin_types::Notice)s, such as a
+//! - [`Plugin::take_notices`] and [`Controller::take_notices`]: what the plugin told the host, as [`Notice`](tutti_plugin_types::Notice)s, such as a
 //!   restart, changed parameters, a changed state, and the edits its user makes in the plugin's own window.
 //!   [`Controller::counts`] counts what went wrong on the main side.
 //! - [`Plugin::save`], [`Plugin::restore`], [`Controller::save`] and [`Controller::restore`]: the plugin's [`State`],
@@ -52,7 +52,7 @@
 //! - **Runs the platform's event loop for editors on Windows and macOS.** A plugin's window there is drawn and clicked
 //!   through Win32 messages and the Cocoa run loop, which the app dispatches on the main thread. A loop that only waits
 //!   for the run loop's deadline and descriptors leaves the editor blank and dead.
-//! - **Takes notices** ([`Controller::take_notices`]) after each call into the plugin, after blocks and flushes, and
+//! - **Takes notices** ([`Plugin::take_notices`], [`Controller::take_notices`]) after each call into the plugin, after blocks and flushes, and
 //!   when the host's wake runs.
 //! - **Calls blocks from its audio callback** with nothing to set up: [`Processor::process`], [`Processor::flush`] and
 //!   [`Processor::reset`] turn on flush-to-zero and denormals-are-zero around the plugin's call and put the caller's

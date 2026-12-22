@@ -315,6 +315,7 @@ impl ControllerBinding for Main {
                     .refused
                     .map(|e| error_map::vst3("deactivate: the plugin refused setActive(false)", e)),
                 unapplied: Vec::new(),
+                notices: Vec::new(),
             }),
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
@@ -395,11 +396,8 @@ impl ControllerBinding for Main {
         levels
     }
 
-    /// The commands are read before the values, so a gesture's `beginEdit` is read before what it performed.
     fn take_edits(&mut self) -> Edits {
-        let commands = self.plugin.host_events().collect();
-        let values = self.plugin.take_edits().collect();
-        let edits = edits::merge(commands, values);
+        let edits = edits::take(&mut self.plugin);
         for notice in &edits.notices {
             let &Notice::Edit { id, kind } = notice else {
                 continue;

@@ -198,8 +198,8 @@ fn has(state: &State) -> (u32, [f64; 6]) {
 const DEFAULT_GAIN: f64 = 0.5;
 
 /// What the plugin was given of a restore of `state`: VST 3's controller is shown the component's bytes and then given
-/// its own, each read from its start (the record's `id` is the bytes read); a VST 3 component and CLAP's one object are
-/// given one state.
+/// its own, each read from its start (the record's `id` is the bytes read), after the component's bytes it was shown
+/// when it was created; a VST 3 component and CLAP's one object are given one state.
 #[track_caller]
 fn assert_restored(ctx: &Ctx<'_>, transcripts: &[Saved], state: &State) {
     let calls = |saved: &Saved| -> Vec<(Kind, usize)> {
@@ -222,8 +222,11 @@ fn assert_restored(ctx: &Ctx<'_>, transcripts: &[Saved], state: &State) {
                 .as_ref()
                 .expect("a controller's part")
                 .len();
+            let calls = calls(&transcripts[1]);
+            let (created, restored) = calls.split_first().expect("a call");
+            assert_eq!(created.0, Kind::ComponentState, "at its creation");
             assert_eq!(
-                calls(&transcripts[1]),
+                restored,
                 [(Kind::ComponentState, component), (Kind::Restore, own)]
             );
         }

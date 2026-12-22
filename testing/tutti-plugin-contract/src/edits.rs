@@ -72,6 +72,8 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             ("the_echo_of_a_set_value_is_no_edit", the_echo),
             ("edits_before_activation_are_not_lost", before_activation),
             ("edits_during_activation_are_not_lost", during_activation),
+            ("an_inactive_plugins_edits_are_taken", inactive),
+            ("deactivation_returns_the_edits_not_taken", not_taken),
             ("a_group_of_gestures", a_group),
             ("a_group_of_values", a_group_of_values),
             ("a_request_for_the_editor_is_told_once", the_editor),
@@ -577,4 +579,39 @@ fn the_editor(ctx: &Ctx<'_>) {
     assert_eq!(controller.take_notices(), [Notice::EditorRequested]);
     assert_eq!(controller.take_notices(), []);
     end(controller, processor);
+}
+
+/// The edits of an inactive plugin's user are taken with their values, and an activation is not given them again.
+#[cfg(feature = "vst3")]
+fn inactive(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    cue_plugin(&mut plugin, 0, cue::EDIT_GESTURE);
+    let gain = id::GAIN;
+    assert_eq!(
+        plugin.take_notices(),
+        [begin(gain), value(gain, 0.5), done(gain)]
+    );
+    assert_eq!(plugin.take_notices(), []);
+    let (mut controller, processor) = plugin
+        .activate::<f32>(setup(layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("the witness does not activate: {e:?}"));
+    assert_eq!(controller.take_notices(), []);
+    assert_eq!(unapplied(&controller), []);
+    end(controller, processor);
+}
+
+/// An edit no take returned comes back from the deactivation, its value among those the processor was not given.
+#[cfg(feature = "vst3")]
+fn not_taken(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = start(ctx, 0);
+    cue_controller(&mut controller, 0, cue::EDIT_GESTURE, None);
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let gain = id::GAIN;
+    assert_eq!(
+        deactivated.notices,
+        [begin(gain), value(gain, 0.5), done(gain)]
+    );
+    assert_eq!(deactivated.unapplied, [(ParamId::new(gain), n(0.5))]);
 }

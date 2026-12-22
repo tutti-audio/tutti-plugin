@@ -253,6 +253,7 @@ impl ControllerBinding for Main {
                 plugin: crate::Plugin::Clap(plugin),
                 refused: None,
                 unapplied: Vec::new(),
+                notices: Vec::new(),
             }),
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();

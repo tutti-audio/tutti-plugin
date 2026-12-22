@@ -10,6 +10,8 @@ use tutti_plugin_types::{Notice, ParamId, RestartReasons};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Latency, Losses, Normalized, Samples, Tail};
 
+#[cfg(feature = "clap")]
+use crate::cases::transcripts;
 use crate::cases::{
     Case, Ctx, controller_transcripts, cue_controller, cue_plugin, deactivate, try_load,
 };
@@ -33,6 +35,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             before_activation,
         ),
         ("notices_during_activation_are_not_lost", during_activation),
+        ("an_inactive_plugins_notices_are_taken", inactive),
+        ("deactivation_returns_the_notices_not_taken", not_taken),
         ("a_values_change_and_a_waiting_value", waiting_values),
         ("the_wake_runs_once_between_takes", the_wake),
         ("a_call_from_the_wrong_thread_is_counted", wrong_thread),
@@ -51,6 +55,14 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             (
                 "a_callback_asked_again_runs_at_the_next_take",
                 a_callback_again,
+            ),
+            (
+                "a_callback_runs_in_an_inactive_plugins_take",
+                a_callback_inactive,
+            ),
+            (
+                "a_callback_asked_for_and_not_run_outlives_the_activation",
+                a_callback_after_deactivation,
             ),
             (
                 "a_callback_asked_before_activation_runs_at_the_first_take",
@@ -373,6 +385,61 @@ fn flood(ctx: &Ctx<'_>) {
         Losses::lost(spec::FLOOD_LOST)
     );
     end(controller, processor);
+}
+
+/// An inactive plugin tells what an active one does, its tail apart, which only an activation reads.
+fn inactive(ctx: &Ctx<'_>) {
+    let mut plugin = crate::cases::load(ctx);
+    let _ = plugin.take_notices();
+    for told in (cue::RESTART..=cue::CALLBACK).filter(|&told| told != cue::TAIL) {
+        cue_plugin(&mut plugin, 0, told);
+        assert_eq!(
+            plugin.take_notices(),
+            expected(ctx.format, told),
+            "cue {told}"
+        );
+        assert_eq!(plugin.take_notices(), [], "after cue {told}");
+    }
+    cue_plugin(&mut plugin, 0, cue::TAIL);
+    assert_eq!(plugin.take_notices(), []);
+}
+
+fn not_taken(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = start(ctx);
+    for told in [cue::LATENCY, cue::TAIL, cue::DIRTY] {
+        tell(&mut controller, told);
+    }
+    let mut deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    assert_eq!(
+        deactivated.notices,
+        [restart(RestartReasons::LATENCY), Notice::StateDirty]
+    );
+    assert_eq!(deactivated.plugin.take_notices(), []);
+}
+
+#[cfg(feature = "clap")]
+fn a_callback_inactive(ctx: &Ctx<'_>) {
+    let mut plugin = crate::cases::load(ctx);
+    let calls = |plugin: &mut Plugin| records(&transcripts(plugin)[0], Kind::MainThread).len();
+    cue_plugin(&mut plugin, 0, cue::CALLBACK_AGAIN);
+    assert_eq!(calls(&mut plugin), 0, "not before the take");
+    for made in 1..=3 {
+        assert_eq!(plugin.take_notices(), []);
+        assert_eq!(calls(&mut plugin), made);
+    }
+}
+
+#[cfg(feature = "clap")]
+fn a_callback_after_deactivation(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = start(ctx);
+    tell(&mut controller, cue::CALLBACK);
+    let mut deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    assert_eq!(deactivated.notices, []);
+    assert_eq!(deactivated.plugin.take_notices(), [Notice::StateDirty]);
 }
 
 /// `request_callback` runs `on_main_thread` once, in the take, and what it tells is in that take.

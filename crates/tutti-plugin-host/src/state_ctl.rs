@@ -10,7 +10,8 @@ impl Plugin {
     ///
     /// [`State::unapplied`] is empty, and the bytes need not hold every value: one set on an activation that the plugin
     /// had not taken when it was deactivated is in [`Deactivated::unapplied`](crate::Deactivated::unapplied), which the
-    /// app puts in the state it saves ([`Controller::deactivate`] shows it).
+    /// app puts in the state it saves ([`Controller::deactivate`] shows it). So is, for VST 3, a value the user edited
+    /// while the plugin was inactive: [take the notices](Self::take_notices) before a save.
     ///
     /// A VST 3 part the plugin does not implement is empty.
     ///

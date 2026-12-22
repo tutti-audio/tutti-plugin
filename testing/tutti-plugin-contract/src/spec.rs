@@ -558,7 +558,12 @@ pub fn closing_records(format: Format) -> Vec<Vec<Kind>> {
                 Kind::Deactivate,
                 Kind::Terminate,
             ],
-            vec![Kind::Init, Kind::Connect, Kind::Terminate],
+            vec![
+                Kind::Init,
+                Kind::Connect,
+                Kind::ComponentState,
+                Kind::Terminate,
+            ],
         ],
     }
 }

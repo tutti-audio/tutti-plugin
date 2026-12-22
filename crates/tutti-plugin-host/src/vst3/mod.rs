@@ -19,6 +19,7 @@ mod state;
 mod transport;
 
 pub(crate) use activate::activate;
+pub(crate) use edits::take as take_edits;
 pub(crate) use gui::Requests;
 pub(crate) use layout::request_layout;
 pub(crate) use load::load;

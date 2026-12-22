@@ -32,10 +32,11 @@ does not compile). `serde` forwards to the value crates.
   the range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's.
 - `Output`: the events and parameter values the plugin wrote in the last block, a CLAP plugin's gestured values not
   among them.
-- `Controller::take_notices`: what the plugin told the host (a restart, changed parameters or ports' names, its tail, a
+- `Plugin::take_notices` and `Controller::take_notices`: what the plugin told the host (a restart, changed parameters or ports' names, its tail, a
   changed state, a request to be processed or for its editor), each once, and then the edits its user made, in order:
   a gesture's begin and end, the values, and VST 3's edit groups. A VST 3 edit's value is also given to the processor.
-  `counts` is what went wrong on the main side.
+  A deactivation gives back what no take had returned (`Deactivated::notices`). `counts` is what went wrong on the
+  main side.
 - `Plugin` and `Controller` `save` and `restore`: the plugin's `State`, its own bytes (and a VST 3 controller's) with
   the values it had not taken. Restoring while active replaces what was set before. A deactivation gives back the
   values not taken (`Deactivated::unapplied`), which an inactive plugin's `save` does not hold: the app puts them in

@@ -4,15 +4,23 @@
 
 use tutti_plugin_types::{EditKind, Notice, ParamId};
 use tutti_units::Normalized;
-use tutti_vst3::HostEvent;
+use tutti_vst3::{HostEvent, Main, Plugin};
 
 use crate::edits::Edits;
+
+/// Takes the plugin's edits. The commands are read before the values, so a gesture's `beginEdit` is read before what it
+/// performed.
+pub(crate) fn take<S: Main>(plugin: &mut Plugin<S>) -> Edits {
+    let commands = plugin.host_events().collect();
+    let values = plugin.take_edits().collect();
+    merge(commands, values)
+}
 
 /// The notices of the queued `commands` and the edited `values`, the latest per parameter.
 ///
 /// An `endEdit` carries the value at it, which stands before its `End`. A value no `End` gave stands after its
 /// parameter's `Begin` while that gesture is open, and else at the end of the list, inside a group that ends there.
-pub(crate) fn merge(commands: Vec<HostEvent>, values: Vec<(ParamId, Normalized)>) -> Edits {
+fn merge(commands: Vec<HostEvent>, values: Vec<(ParamId, Normalized)>) -> Edits {
     let mut notices = Vec::new();
     let mut editor = false;
     for command in commands {

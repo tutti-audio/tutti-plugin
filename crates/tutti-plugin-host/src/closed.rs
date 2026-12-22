@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use tutti_plugin_types::{Error, ParamId};
+use tutti_plugin_types::{Error, Notice, ParamId};
 use tutti_units::Normalized;
 
 use crate::Plugin;
@@ -20,6 +20,10 @@ pub struct Deactivated {
     /// taken, in id order, as [`Controller::unapplied`](crate::Controller::unapplied) lists them: the app
     /// [sets](crate::Controller::set) them after the next activation to keep them.
     pub unapplied: Vec<(ParamId, Normalized)>,
+    /// What the plugin told the host and no [`take_notices`](crate::Controller::take_notices) had returned, as that
+    /// returns it. A tail change is not among them: the next activation reads the tail. The value of an edit is in
+    /// [`unapplied`](Self::unapplied) too when the plugin's processor had not been given it.
+    pub notices: Vec<Notice>,
 }
 
 /// What [`Controller::close`](crate::Controller::close) and [`Plugin::close`] give back.

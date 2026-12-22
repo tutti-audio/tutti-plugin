@@ -129,7 +129,7 @@ pub(crate) struct Parts {
     instance: InstanceId,
     pub(crate) wanted: Wanted,
     pub(crate) values_clamped: u64,
-    /// The levels taken and not yet returned: what an activation did not satisfy, and a callback asked for again.
+    /// The levels taken and not yet returned.
     pub(crate) kept: Levels,
     /// The edit notices read and not yet returned.
     pub(crate) edits: Vec<Notice>,
@@ -234,9 +234,9 @@ impl Controller {
     /// # let _ = deactivate_and_save;
     /// ```
     ///
-    /// Take the notices
-    /// ([`take_notices`](Self::take_notices)) first: one taken but not yet returned goes with the activation, and so
-    /// does the notice of an edit not yet taken, though its value comes back.
+    /// The notices not taken yet come back in [`Deactivated::notices`]; what the plugin tells while it is deactivated is
+    /// the inactive plugin's ([`Plugin::take_notices`](crate::Plugin::take_notices)).
+    ///
     /// A plugin that refuses `setActive(false)` (VST 3) is deactivated all the same, and the refusal is in
     /// [`Deactivated::refused`].
     ///
@@ -288,28 +288,6 @@ impl Controller {
         }
     }
 
-    /// Brings a controller that is an object of its own up to date before the activation ends or is saved: the edits
-    /// are read, a values change the plugin raised is followed, and then the values of the last blocks are told to it,
-    /// so that none is told over a newer one. The notices stay for the next take. A CLAP plugin has no such object and
-    /// is not called.
-    pub(crate) fn catch_up(&mut self) {
-        if !self.binding.carries_edits() {
-            return;
-        }
-        let raised = self.binding.take_levels();
-        #[cfg(feature = "vst3")]
-        {
-            self.parts.values_to_follow |= raised.values;
-        }
-        self.parts.kept.merge(raised);
-        self.collect_edits();
-        #[cfg(feature = "vst3")]
-        if std::mem::take(&mut self.parts.values_to_follow) {
-            self.follow_controller();
-        }
-        self.binding.tell_values(&self.parts.wanted);
-    }
-
     /// Deactivates the binding's plugin.
     fn end(mut self) -> Result<Deactivated, Failed<Controller>> {
         self.catch_up();
@@ -317,6 +295,9 @@ impl Controller {
         match binding.deactivate() {
             Ok(mut deactivated) => {
                 deactivated.unapplied = parts.wanted.unapplied().collect();
+                // The next activation reads the tail.
+                deactivated.notices = parts.kept.notices(None);
+                deactivated.notices.extend(parts.edits);
                 Ok(deactivated)
             }
             Err(failed) => Err(failed.map(|binding| Controller { binding, parts })),
