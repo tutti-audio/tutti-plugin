@@ -322,7 +322,6 @@ impl NoteTable {
     }
 
     /// The plugin ended the notes these name (CLAP `NOTE_END`), `None` naming any.
-    #[cfg(feature = "clap")]
     pub(crate) fn end(
         &mut self,
         port: Option<u16>,

@@ -198,7 +198,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
 
 fn failed(error: tutti_vst3::Error, reason: &'static str) -> ProcessError {
     ProcessError::caused(
-        crate::error_map::vst3_kind(error.kind()),
+        crate::vst3::error_map::vst3_kind(error.kind()),
         reason,
         Cause::Vst3(error),
     )

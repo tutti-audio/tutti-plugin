@@ -2,7 +2,7 @@ use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_plugin_types::{AudioPort, Error, EventPort, Ports, Role};
 use tutti_vst3::{BusFlags, BusInfo, BusType, Direction, Inactive, MediaType, Plugin, SpeakerMask};
 
-use crate::error_map;
+use crate::vst3::error_map;
 
 /// The plugin's buses, per media type and direction, in the order the plugin lists them.
 ///

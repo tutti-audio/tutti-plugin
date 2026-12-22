@@ -80,13 +80,11 @@ impl Reader {
     }
 
     /// How far the carrier has been swept.
-    #[cfg(feature = "vst3")]
     pub(crate) fn swept(&self) -> Generation {
         self.carrier.swept()
     }
 
     /// Whether a value of `slot` still waits for a block.
-    #[cfg(feature = "vst3")]
     pub(crate) fn is_waiting(&self, slot: usize) -> bool {
         self.due.values[slot].is_some()
     }

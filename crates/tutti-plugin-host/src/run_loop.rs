@@ -1,40 +1,77 @@
 //! A plugin's run loop: [`RunLoop`], its timers and file descriptors, driven by the app.
 
 use std::fmt;
-#[cfg(unix)]
-use std::os::fd::RawFd;
 
 use web_time::Instant;
 
+use crate::format::each_format;
 use crate::{Controller, Plugin};
 
+/// The descriptors of a run loop, which only unix has.
 #[cfg(unix)]
-bitflags::bitflags! {
-    /// The events of a file descriptor: the ones a plugin wants, and the ones that happened.
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-    pub struct FdEvents: u32 {
-        /// The descriptor is readable.
-        const READ = 1;
-        /// The descriptor is writable.
-        const WRITE = 1 << 1;
-        /// The descriptor has an error.
-        const ERROR = 1 << 2;
+mod os {
+    use std::os::fd::RawFd;
+
+    use super::RunLoop;
+
+    bitflags::bitflags! {
+        /// The events of a file descriptor: the ones a plugin wants, and the ones that happened.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+        pub struct FdEvents: u32 {
+            /// The descriptor is readable.
+            const READ = 1;
+            /// The descriptor is writable.
+            const WRITE = 1 << 1;
+            /// The descriptor has an error.
+            const ERROR = 1 << 2;
+        }
+    }
+
+    /// What a format does for a [`RunLoop`]'s descriptors.
+    pub(crate) trait Descriptors {
+        /// Each descriptor once.
+        fn fds(&mut self) -> Vec<(RawFd, FdEvents)>;
+
+        /// `events` is not empty. Nothing is called for a descriptor the plugin has not registered.
+        fn fd_ready(&mut self, fd: RawFd, events: FdEvents);
+    }
+
+    impl RunLoop<'_> {
+        /// The descriptors the plugin wants watched, each once, with the events it wants of each. A VST 3 plugin's are
+        /// all [`FdEvents::READ`]: its interface has no other.
+        #[must_use]
+        pub fn fds(&mut self) -> Vec<(RawFd, FdEvents)> {
+            self.binding.fds()
+        }
+
+        /// Tells the plugin that `events` happened on `fd`. Nothing is called for empty `events` or a descriptor the
+        /// plugin does not have now, so a list read before the last call does no harm. A VST 3 plugin hears of
+        /// [`FdEvents::READ`] and [`FdEvents::ERROR`], which a read finds, and not of [`FdEvents::WRITE`] alone.
+        pub fn fd_ready(&mut self, fd: RawFd, events: FdEvents) {
+            if !events.is_empty() {
+                self.binding.fd_ready(fd, events);
+            }
+        }
     }
 }
 
+#[cfg(not(unix))]
+mod os {
+    /// There are no descriptors here, and nothing for a format to do.
+    pub(crate) trait Descriptors {}
+
+    impl<T> Descriptors for T {}
+}
+
+pub(crate) use os::Descriptors;
+#[cfg(unix)]
+pub use os::FdEvents;
+
 /// What a format does for a [`RunLoop`].
-pub(crate) trait RunLoopBinding {
+pub(crate) trait RunLoopBinding: Descriptors {
     fn deadline(&mut self) -> Option<Instant>;
 
     fn poll(&mut self, now: Instant);
-
-    /// Each descriptor once.
-    #[cfg(unix)]
-    fn fds(&mut self) -> Vec<(RawFd, FdEvents)>;
-
-    /// `events` is not empty. Nothing is called for a descriptor the plugin has not registered.
-    #[cfg(unix)]
-    fn fd_ready(&mut self, fd: RawFd, events: FdEvents);
 }
 
 /// The timers and file descriptors a plugin registered, which the app serves from its main loop.
@@ -115,35 +152,12 @@ impl RunLoop<'_> {
     pub fn poll(&mut self, now: Instant) {
         self.binding.poll(now);
     }
-
-    /// The descriptors the plugin wants watched, each once, with the events it wants of each. A VST 3 plugin's are
-    /// all [`FdEvents::READ`]: its interface has no other.
-    #[cfg(unix)]
-    #[must_use]
-    pub fn fds(&mut self) -> Vec<(RawFd, FdEvents)> {
-        self.binding.fds()
-    }
-
-    /// Tells the plugin that `events` happened on `fd`. Nothing is called for empty `events` or a descriptor the
-    /// plugin does not have now, so a list read before the last call does no harm. A VST 3 plugin hears of
-    /// [`FdEvents::READ`] and [`FdEvents::ERROR`], which a read finds, and not of [`FdEvents::WRITE`] alone.
-    #[cfg(unix)]
-    pub fn fd_ready(&mut self, fd: RawFd, events: FdEvents) {
-        if !events.is_empty() {
-            self.binding.fd_ready(fd, events);
-        }
-    }
 }
 
 impl Plugin {
     /// The plugin's timers and file descriptors, for the app to serve.
     pub fn run_loop(&mut self) -> RunLoop<'_> {
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => RunLoop { binding: plugin },
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => RunLoop { binding: plugin },
-        }
+        each_format!(self, Plugin(plugin) => RunLoop { binding: plugin })
     }
 }
 

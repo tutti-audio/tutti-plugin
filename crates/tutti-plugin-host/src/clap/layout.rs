@@ -5,7 +5,7 @@ use tutti_clap::{ConfigurationRequest, Direction as Wire, Inactive, Plugin};
 use tutti_plugin_types::{Direction, Error, ErrorKind, Layout, Ports};
 
 use crate::activate::differing;
-use crate::error_map;
+use crate::clap::error_map;
 
 /// Asks the plugin for the channels of every port the layout gives channels it does not declare. The caller reads the
 /// ports again to see what it granted.

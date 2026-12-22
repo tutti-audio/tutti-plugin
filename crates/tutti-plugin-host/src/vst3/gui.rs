@@ -5,7 +5,7 @@ use tutti_plugin_types::{EditorSize, Error};
 use tutti_vst3::{HostGui, InstanceId, Main, PlatformType, Plugin, PluginGui, ViewRect};
 
 use crate::editor::{EditorBinding, Resize, answer, not_open, plugin_size};
-use crate::error_map;
+use crate::vst3::error_map;
 
 /// The host's side of `IPlugFrame::resizeView`.
 pub(crate) struct Requests {

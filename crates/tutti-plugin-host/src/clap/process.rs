@@ -203,7 +203,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
 
 fn failed(error: tutti_clap::Error, reason: &'static str) -> ProcessError {
     ProcessError::caused(
-        crate::error_map::clap_kind(error.kind()),
+        crate::clap::error_map::clap_kind(error.kind()),
         reason,
         Cause::Clap(error),
     )

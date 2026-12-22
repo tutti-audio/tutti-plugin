@@ -10,6 +10,8 @@ use tutti_plugin_types::{Capacity, Error, ErrorKind, OutEvent, ParamChange, Tran
 use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_units::{Frame, Losses, Samples};
 
+use crate::format::each_format;
+
 /// The most audio ports a plugin declares in one direction for the layer to activate it: the list of buffers one block
 /// is handed to the binding in lives on the stack, at this capacity.
 pub(crate) const MAX_AUDIO_PORTS: usize = 128;
@@ -218,7 +220,6 @@ impl Output {
 
     /// Puts the values in offset order, those at one offset in id order: for a format that gives them a parameter at a
     /// time, and no two of one parameter at one offset.
-    #[cfg(feature = "vst3")]
     pub(crate) fn sort_params(&mut self) {
         self.params
             .sort_unstable_by_key(|change| (change.offset, change.value.id));
@@ -299,11 +300,8 @@ impl fmt::Display for ProcessError {
 
 impl std::error::Error for ProcessError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.cause.as_ref().map(|cause| match cause {
-            #[cfg(feature = "clap")]
-            Cause::Clap(error) => error as &(dyn std::error::Error + 'static),
-            #[cfg(feature = "vst3")]
-            Cause::Vst3(error) => error as &(dyn std::error::Error + 'static),
+        self.cause.as_ref().map(|cause| {
+            each_format!(cause, Cause(error) => error as &(dyn std::error::Error + 'static))
         })
     }
 }
@@ -313,10 +311,7 @@ impl From<ProcessError> for Error {
         let error = Error::new(failed.kind, failed.reason);
         match failed.cause {
             None => error,
-            #[cfg(feature = "clap")]
-            Some(Cause::Clap(cause)) => error.with_source(cause),
-            #[cfg(feature = "vst3")]
-            Some(Cause::Vst3(cause)) => error.with_source(cause),
+            Some(cause) => each_format!(cause, Cause(cause) => error.with_source(cause)),
         }
     }
 }

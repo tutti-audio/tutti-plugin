@@ -7,7 +7,7 @@ use std::io::{self, Cursor};
 use tutti_plugin_types::{Error, ErrorKind, State};
 use tutti_vst3::{Main, Plugin};
 
-use crate::error_map;
+use crate::vst3::error_map;
 
 pub(crate) fn save<S: Main>(plugin: &mut Plugin<S>) -> Result<State, Error> {
     let separate = plugin.has_separate_controller();

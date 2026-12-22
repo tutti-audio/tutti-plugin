@@ -3,8 +3,8 @@ use std::num::NonZeroU32;
 use tutti_clap::{Inactive, Main, ParamInfo as Declared, ParamInfoFlags, Plugin, PluginParams};
 use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamInfo};
 
+use crate::clap::error_map;
 use crate::convert;
-use crate::error_map;
 
 /// The plugin's parameters in its order, one item per declared parameter: one that cannot be read is an error in its
 /// place.

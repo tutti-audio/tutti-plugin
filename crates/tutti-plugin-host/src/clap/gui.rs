@@ -4,16 +4,17 @@ use raw_window_handle::HasWindowHandle;
 use tutti_clap::{Embedding, GuiSize, HostGui, InstanceId, Main, Plugin, PluginGui, WindowApi};
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
+use crate::clap::error_map;
 use crate::editor::{EditorBinding, Resize, answer, not_open, plugin_size};
-use crate::error_map;
 
 /// The window api of the platform, whose sizes [`EditorSize`] is in.
-#[cfg(windows)]
-const API: WindowApi = WindowApi::Win32;
-#[cfg(target_os = "macos")]
-const API: WindowApi = WindowApi::Cocoa;
-#[cfg(not(any(windows, target_os = "macos")))]
-const API: WindowApi = WindowApi::X11;
+const API: WindowApi = if cfg!(windows) {
+    WindowApi::Win32
+} else if cfg!(target_os = "macos") {
+    WindowApi::Cocoa
+} else {
+    WindowApi::X11
+};
 
 /// The host's side of `clap.gui`.
 pub(crate) struct Requests {

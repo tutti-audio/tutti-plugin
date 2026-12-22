@@ -2,6 +2,7 @@
 
 use tutti_plugin_types::{Error, ParamId, State};
 
+use crate::format::{FormatPlugin, each_format};
 use crate::{Controller, Plugin};
 
 impl Plugin {
@@ -25,12 +26,7 @@ impl Plugin {
     /// - [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported): a CLAP plugin without `clap.state`.
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused), or the binding's kind: the plugin did not save.
     pub fn save(&mut self) -> Result<State, Error> {
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => crate::clap::save_state(plugin),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => crate::vst3::save_state(plugin),
-        }
+        each_format!(self, Plugin(plugin) => FormatPlugin::save_state(plugin))
     }
 
     /// Gives the plugin the bytes of `state`, which its activation then reads: CLAP's `load`; VST 3's component
@@ -72,14 +68,10 @@ impl Plugin {
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused), or the binding's kind: the plugin did not take a part. The
     ///   first call to fail ends the load, so the plugin may have taken what came before it.
     pub fn restore(&mut self, state: &State) -> Result<(), Error> {
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => crate::clap::check_state(plugin, state)
-                .and_then(|()| crate::clap::load_state(plugin, state)),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => crate::vst3::check_state(plugin, state)
-                .and_then(|()| crate::vst3::load_state(plugin, state)),
-        }
+        each_format!(self, Plugin(plugin) => {
+            FormatPlugin::check_state(plugin, state)
+                .and_then(|()| FormatPlugin::load_state(plugin, state))
+        })
     }
 }
 
@@ -141,7 +133,6 @@ impl Controller {
             }
             return Err(error);
         }
-        #[cfg(feature = "vst3")]
         if self.binding.value_follows_set() {
             self.follow_controller();
         }

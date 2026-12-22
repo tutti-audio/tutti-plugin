@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::fmt;
 
 use tutti_buffers::Float;
@@ -73,7 +74,6 @@ pub(crate) trait ControllerBinding {
 
     /// Whether the plugin's own value of a parameter includes what [`send`](Self::send) told it, so that after a
     /// values change it is newer than a value still waiting for the processor.
-    #[cfg(feature = "vst3")]
     fn value_follows_set(&self) -> bool {
         false
     }
@@ -94,17 +94,8 @@ pub(crate) trait ControllerBinding {
     /// What a [`RunLoop`](crate::RunLoop) calls.
     fn run_loop(&mut self) -> &mut dyn RunLoopBinding;
 
-    /// The CLAP plugin, when this is one.
-    #[cfg(feature = "clap")]
-    fn as_clap(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Active>> {
-        None
-    }
-
-    /// The VST 3 plugin, when this is one.
-    #[cfg(feature = "vst3")]
-    fn as_vst3(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Active>> {
-        None
-    }
+    /// The binding's plugin, of the type its format has.
+    fn plugin(&mut self) -> &mut dyn Any;
 }
 
 /// The main-thread half of an activated plugin.
@@ -134,7 +125,6 @@ pub(crate) struct Parts {
     /// The edit notices read and not yet returned.
     pub(crate) edits: Vec<Notice>,
     /// Whether a values change was raised that the controller's values have not been followed for.
-    #[cfg(feature = "vst3")]
     pub(crate) values_to_follow: bool,
 }
 
@@ -149,7 +139,6 @@ impl Controller {
         Controller {
             binding,
             parts: Box::new(Parts {
-                #[cfg(feature = "vst3")]
                 values_to_follow: kept.values,
                 activation,
                 instance,
@@ -182,13 +171,13 @@ impl Controller {
     /// The CLAP plugin, for what only CLAP has; `None` for a plugin of another format.
     #[cfg(feature = "clap")]
     pub fn as_clap(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Active>> {
-        self.binding.as_clap()
+        self.binding.plugin().downcast_mut()
     }
 
     /// The VST 3 plugin, for what only VST 3 has; `None` for a plugin of another format.
     #[cfg(feature = "vst3")]
     pub fn as_vst3(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Active>> {
-        self.binding.as_vst3()
+        self.binding.plugin().downcast_mut()
     }
 }
 

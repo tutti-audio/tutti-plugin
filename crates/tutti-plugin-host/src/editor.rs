@@ -7,6 +7,7 @@ use std::rc::Rc;
 use raw_window_handle::HasWindowHandle;
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
+use crate::format::each_format;
 use crate::{Controller, Plugin};
 
 /// The app's answer to a resize the plugin asks for, shared with the binding's host.
@@ -212,12 +213,7 @@ impl Plugin {
     /// What the plugin tells an inactive plugin's host of its editor is in the first
     /// [`take_notices`](Controller::take_notices) after it is activated.
     pub fn editor(&mut self) -> Option<Editor<'_>> {
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => Editor::new(plugin),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => Editor::new(plugin),
-        }
+        each_format!(self, Plugin(plugin) => Editor::new(plugin))
     }
 }
 

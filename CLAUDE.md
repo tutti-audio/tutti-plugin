@@ -108,9 +108,11 @@ in the tree twice.
 
 ## Features
 
-A feature's `cfg` stands where the feature is chosen (its module, its re-export, its enum variant, a dispatch to
-that format's code), never on each item, field, statement or test that follows from it. What one format needs lives in that format's
-module. The contract always builds both formats and has no format `cfg`.
+A feature's `cfg` stands where the feature is chosen (its module, its re-export, its enum variant, a dispatch to that
+format's code), never on each item, field, statement or test that follows from it. What one format needs lives in that
+format's module. The host takes a `Plugin` apart in `each_format!` alone, over a trait each format implements, and
+allows `dead_code` once, at its root, for a build with one format. The contract always builds both formats and has no
+format `cfg`.
 
 ## Unsafe
 

@@ -119,10 +119,8 @@ pub(crate) enum NoteForm {
     /// As the format's note events.
     Events,
     /// As MIDI note messages, which carry no id (a CLAP port that takes MIDI alone).
-    #[cfg_attr(not(feature = "clap"), allow(dead_code))]
     Midi,
     /// Not at all.
-    #[cfg_attr(not(feature = "clap"), allow(dead_code))]
     Refused,
 }
 
@@ -144,7 +142,6 @@ pub(crate) struct ControllerMap(Arc<[AtomicUsize]>);
 /// The slot of a controller mapped to nothing.
 const NOT_MAPPED: usize = usize::MAX;
 
-#[cfg_attr(not(feature = "vst3"), allow(dead_code))]
 impl ControllerMap {
     /// A map of `channels` channels with no controller mapped.
     pub(crate) fn new(channels: usize) -> ControllerMap {
@@ -207,13 +204,10 @@ fn controller_value(message: Message) -> Option<(usize, Normalized)> {
 /// The MIDI channel voice messages a port takes, notes apart.
 #[derive(Debug, Clone)]
 pub(crate) enum MidiTaken {
-    #[cfg_attr(not(feature = "clap"), allow(dead_code))]
     All,
     /// VST 3, which has an event for polyphonic key pressure alone: that, and the controllers the map names, each as
     /// a change of its parameter.
-    #[cfg_attr(not(feature = "vst3"), allow(dead_code))]
     Mapped(ControllerMap),
-    #[cfg_attr(not(feature = "clap"), allow(dead_code))]
     Nothing,
 }
 
@@ -730,18 +724,15 @@ impl BlockInput {
     }
 
     /// Whether a pushed change is of the parameter in `slot`.
-    #[cfg(feature = "vst3")]
     pub(crate) fn changes(&self, slot: usize) -> bool {
         self.changed[slot]
     }
 
     /// How many parameters the pushed changes are of.
-    #[cfg(feature = "vst3")]
     pub(crate) fn changed_len(&self) -> usize {
         self.changed_len
     }
 
-    #[cfg(feature = "clap")]
     pub(crate) fn note_table(&mut self) -> &mut NoteTable {
         &mut self.table
     }

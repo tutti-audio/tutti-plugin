@@ -9,8 +9,8 @@ use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::Host;
 use crate::clap::Requests;
+use crate::clap::error_map;
 use crate::editor::Resize;
-use crate::error_map;
 
 /// Opens the library, makes the binding's host and creates the plugin `id` of the library's factory.
 ///

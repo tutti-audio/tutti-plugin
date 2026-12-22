@@ -4,6 +4,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Layout, Ports, Setup};
 
 use crate::controller::ControllerBinding;
+use crate::format::{FormatPlugin, each_format};
 use crate::input::BlockInput;
 use crate::notices::Levels;
 use crate::process::MAX_AUDIO_PORTS;
@@ -62,12 +63,10 @@ impl Plugin {
             Ok(ports) => ports,
             Err(error) => return Err(Failed::new(plugin, error)),
         };
-        let activated = match plugin {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => crate::clap::activate::<F>(plugin, &ports, &setup),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => crate::vst3::activate::<F>(plugin, &ports, &setup),
-        }?;
+        let activated = each_format!(
+            plugin,
+            Plugin(plugin) => FormatPlugin::activate::<F>(plugin, &ports, &setup)
+        )?;
         kept.merge(activated.raised);
         Ok((
             Controller::new(
@@ -117,12 +116,10 @@ impl Plugin {
         if differing(&ports, &setup.layout).next().is_none() {
             return Ok(ports);
         }
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => crate::clap::request_layout(plugin, &ports, &setup.layout)?,
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => crate::vst3::request_layout(plugin, &ports, &setup.layout)?,
-        }
+        each_format!(
+            self,
+            Plugin(plugin) => FormatPlugin::request_layout(plugin, &ports, &setup.layout)
+        )?;
         // A plugin may say its ports changed because it was asked to change them: they are read next.
         kept.merge(self.take_levels().before_activation());
         let granted = self.fit(setup)?;

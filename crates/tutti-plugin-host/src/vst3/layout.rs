@@ -4,7 +4,7 @@ use tutti_plugin_types::{Error, ErrorKind, Layout, Ports};
 use tutti_vst3::{Direction as Wire, Inactive, Plugin, SpeakerMask};
 
 use crate::activate::differing;
-use crate::error_map;
+use crate::vst3::error_map;
 
 /// Offers the plugin the arrangement of each audio bus the layout gives other channels than it declares; the binding
 /// sends the others at the arrangement they have. What the plugin answers is not trusted: the caller reads the

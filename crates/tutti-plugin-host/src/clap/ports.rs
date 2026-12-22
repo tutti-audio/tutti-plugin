@@ -3,8 +3,8 @@ use tutti_clap::{
 };
 use tutti_plugin_types::{AudioPort, Error, EventPort, Ports, Role};
 
+use crate::clap::error_map;
 use crate::clap::expression;
-use crate::error_map;
 use crate::input::{MidiTaken, NoteForm, NotePort};
 
 /// The plugin's ports, per direction, in the order the plugin lists them.

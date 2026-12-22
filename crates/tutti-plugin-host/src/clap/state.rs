@@ -5,7 +5,7 @@
 use tutti_clap::{Main, Plugin};
 use tutti_plugin_types::{Error, ErrorKind, State};
 
-use crate::error_map;
+use crate::clap::error_map;
 
 pub(crate) fn save<S: Main>(plugin: &mut Plugin<S>) -> Result<State, Error> {
     let mut component = Vec::new();

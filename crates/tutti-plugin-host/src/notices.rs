@@ -6,6 +6,7 @@
 use tutti_plugin_types::{EditorSize, Notice, RestartReasons};
 use tutti_units::{Losses, Tail};
 
+use crate::format::{FormatPlugin, each_format};
 use crate::{Controller, Plugin};
 
 /// The notices raised and not yet returned, as levels.
@@ -126,12 +127,7 @@ pub struct ControllerCounts {
 impl Plugin {
     /// Takes what the plugin raised so far, as levels.
     pub(crate) fn take_levels(&mut self) -> Levels {
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => crate::clap::take_levels(plugin),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => crate::vst3::levels(plugin.take_notices()),
-        }
+        each_format!(self, Plugin(plugin) => FormatPlugin::take_levels(plugin))
     }
 
     /// What the inactive plugin told the host since the last take, as [`Controller::take_notices`] returns it of an
@@ -149,19 +145,8 @@ impl Plugin {
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         let mut levels = self.take_levels();
-        #[cfg(feature = "clap")]
-        if levels.callback
-            && let Plugin::Clap(plugin) = self
-        {
-            plugin.on_main_thread();
-            levels.merge(self.take_levels());
-        }
-        let edits = match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(_) => crate::edits::Edits::default(),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => crate::vst3::take_edits(plugin),
-        };
+        let edits =
+            each_format!(self, Plugin(plugin) => FormatPlugin::finish_take(plugin, &mut levels));
         levels.editor |= edits.editor;
         let mut notices = levels.notices(None);
         notices.extend(edits.notices);
@@ -258,10 +243,7 @@ impl Controller {
     /// Takes what the plugin raised and keeps it for the take. Returns what was raised.
     fn keep_levels(&mut self) -> Levels {
         let raised = self.binding.take_levels();
-        #[cfg(feature = "vst3")]
-        {
-            self.parts.values_to_follow |= raised.values;
-        }
+        self.parts.values_to_follow |= raised.values;
         self.parts.kept.merge(raised);
         raised
     }
@@ -273,7 +255,6 @@ impl Controller {
         self.keep_levels();
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
-        #[cfg(feature = "vst3")]
         if std::mem::take(&mut self.parts.values_to_follow) && self.binding.value_follows_set() {
             self.follow_controller();
         }
@@ -295,7 +276,6 @@ impl Controller {
 
     /// Takes the values the plugin's controller reports after it changed them: each value still waiting for the
     /// processor is replaced, and the processor is told the others, which the plugin is not given.
-    #[cfg(feature = "vst3")]
     pub(crate) fn follow_controller(&mut self) {
         for slot in 0..self.parts.wanted.len() {
             // A parameter the controller answers nothing for keeps the value it had.

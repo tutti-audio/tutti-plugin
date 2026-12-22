@@ -5,6 +5,24 @@ use tutti_ara::{Bound, DocumentController, Error, Factory, PlaybackRenderer, Rol
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::Plugin;
+use crate::format::each_format;
+
+/// What a format's inactive plugin does for ARA: the calls of `tutti-ara`'s glue for that format.
+pub(crate) trait AraPlugin {
+    fn ara_factory(&self, main: MainThreadMarker) -> Result<Option<Factory>, Error>;
+
+    fn bind_ara(
+        &mut self,
+        document: &DocumentController,
+        known: Roles,
+        assigned: Roles,
+    ) -> Result<Bound, Error>;
+
+    fn ara_playback_renderer<'a>(
+        &'a mut self,
+        bound: &'a mut Bound,
+    ) -> Result<PlaybackRenderer<'a>, Error>;
+}
 
 impl Plugin {
     /// The plugin's own ARA factory, read from its library; `None` for a plugin without ARA.
@@ -18,16 +36,7 @@ impl Plugin {
     /// cannot be read; [`Unsupported`](tutti_ara::ErrorKind::Unsupported) for a VST 3 ARA class that gives no factory
     /// object.
     pub fn ara_factory(&self, main: MainThreadMarker) -> Result<Option<Factory>, Error> {
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => {
-                // CLAP's factory list is readable from any thread.
-                let _ = main;
-                tutti_ara::clap::factory(plugin)
-            }
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => tutti_ara::vst3::factory(main, plugin),
-        }
+        each_format!(self, Plugin(plugin) => AraPlugin::ara_factory(plugin, main))
     }
 
     /// Binds the plugin to an ARA document controller with the roles `assigned` among the `known` ones. A VST 3 plugin
@@ -136,12 +145,10 @@ impl Plugin {
         known: Roles,
         assigned: Roles,
     ) -> Result<Bound, Error> {
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => tutti_ara::clap::bind(plugin, document, known, assigned),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => tutti_ara::vst3::bind(plugin, document, known, assigned),
-        }
+        each_format!(
+            self,
+            Plugin(plugin) => AraPlugin::bind_ara(plugin, document, known, assigned)
+        )
     }
 
     /// The playback renderer of `bound`: which playback regions the plugin renders.
@@ -157,11 +164,6 @@ impl Plugin {
         &'a mut self,
         bound: &'a mut Bound,
     ) -> Result<PlaybackRenderer<'a>, Error> {
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => tutti_ara::clap::playback_renderer(bound, plugin),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => tutti_ara::vst3::playback_renderer(bound, plugin),
-        }
+        each_format!(self, Plugin(plugin) => AraPlugin::ara_playback_renderer(plugin, bound))
     }
 }

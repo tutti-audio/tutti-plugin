@@ -3,6 +3,8 @@
 //! `CLAP_EVENT_PARAM_VALUE` events, and the pushed modulations as `CLAP_EVENT_PARAM_MOD` events, each with the cookie
 //! the plugin gave, in one list with the block's other events.
 
+use std::any::Any;
+
 use tutti_clap::tutti_events::Timed;
 use tutti_clap::{Active, Cookie, Event, Inactive, ParamMod, ParamValue, Plugin, PluginParams};
 use tutti_plugin_types::{
@@ -11,6 +13,7 @@ use tutti_plugin_types::{
 use tutti_units::{Bipolar, Normalized, Samples, Tail};
 
 use crate::clap::edits::{self, Recorder, Taker};
+use crate::clap::error_map;
 use crate::clap::events_in;
 use crate::clap::notices::take_levels;
 use crate::clap::params::{flags, listed, steps};
@@ -18,7 +21,6 @@ use crate::clap::state;
 use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
-use crate::error_map;
 use crate::input::{BlockInput, ParamSlot, PushErrorKind};
 use crate::notices::Levels;
 use crate::reader::Reader;
@@ -320,8 +322,8 @@ impl ControllerBinding for Main {
         }
     }
 
-    fn as_clap(&mut self) -> Option<&mut Plugin<Active>> {
-        Some(&mut self.plugin)
+    fn plugin(&mut self) -> &mut dyn Any {
+        &mut self.plugin
     }
 
     fn editor(&mut self) -> &mut dyn EditorBinding {

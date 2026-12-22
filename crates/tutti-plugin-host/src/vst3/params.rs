@@ -7,7 +7,7 @@ use tutti_vst3::{
 };
 
 use crate::convert;
-use crate::error_map;
+use crate::vst3::error_map;
 
 /// The plugin's parameters in the controller's order, one item per declared parameter: one that cannot be read is an
 /// error in its place.

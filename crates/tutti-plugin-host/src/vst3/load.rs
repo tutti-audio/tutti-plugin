@@ -7,8 +7,8 @@ use tutti_vst3::{ClassId, Host as Binding, HostExtensions, Inactive, Module, Plu
 
 use crate::Host;
 use crate::editor::Resize;
-use crate::error_map;
 use crate::vst3::Requests;
+use crate::vst3::error_map;
 
 /// Opens the module, makes the binding's host and creates the effect class `uid` of the module's factory.
 ///

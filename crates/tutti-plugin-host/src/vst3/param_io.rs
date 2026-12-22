@@ -6,6 +6,7 @@
 //! plugin wrote: the processor writes the latest value of each parameter that changed to a slot, and the main thread
 //! reads the slots at each take of the notices.
 
+use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -21,12 +22,12 @@ use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams}
 use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
-use crate::error_map;
 use crate::input::{BlockInput, ParamSlot, Point};
 use crate::notices::Levels;
 use crate::reader::Reader;
 use crate::run_loop::RunLoopBinding;
 use crate::vst3::edits;
+use crate::vst3::error_map;
 use crate::vst3::events_in::ParamQueues;
 use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::levels;
@@ -362,8 +363,8 @@ impl ControllerBinding for Main {
         }
     }
 
-    fn as_vst3(&mut self) -> Option<&mut Plugin<Active>> {
-        Some(&mut self.plugin)
+    fn plugin(&mut self) -> &mut dyn Any {
+        &mut self.plugin
     }
 
     fn editor(&mut self) -> &mut dyn EditorBinding {

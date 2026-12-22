@@ -39,10 +39,6 @@ pub(crate) struct Wanted {
     /// The generation up to which the plugin has taken every value.
     applied: Gauge<Generation>,
     /// The carrier's generation that includes every value last [known](Wanted::know).
-    #[cfg_attr(
-        not(feature = "vst3"),
-        expect(dead_code, reason = "only VST 3 reads it")
-    )]
     known: Generation,
 }
 
@@ -103,7 +99,6 @@ impl Wanted {
 
     /// Tells the processor that the parameter in `slot` has `value`, which the plugin is not to be given. The slot has
     /// no value [waiting](Self::unapplied_in), which this would replace.
-    #[cfg(feature = "vst3")]
     pub(crate) fn know(&mut self, slot: usize, value: Normalized) {
         self.carrier.write(slot, [value.get().to_bits(), 1]);
         self.known = self.carrier.written();
@@ -111,13 +106,11 @@ impl Wanted {
 
     /// Whether a processor that had swept the carrier up to `seen` had every value [set](Self::store) in `slot` and
     /// every value [known](Self::know): what it says of the parameter is then not older than what this side knows.
-    #[cfg(feature = "vst3")]
     pub(crate) fn seen_by(&self, slot: usize, seen: Generation) -> bool {
         seen.has_reached(self.known) && self.set[slot].is_none_or(|(_, at)| seen.has_reached(at))
     }
 
     /// What is known of the parameter in `slot`.
-    #[cfg(feature = "vst3")]
     pub(crate) fn listed(&self, slot: usize) -> Listed {
         self.params[slot]
     }
@@ -129,7 +122,6 @@ impl Wanted {
     }
 
     /// How many slots there are.
-    #[cfg(feature = "vst3")]
     pub(crate) fn len(&self) -> usize {
         self.params.len()
     }

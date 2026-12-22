@@ -9,8 +9,8 @@ use tutti_vst3::{
 
 use crate::activate::Activated;
 use crate::convert::EVENT_BYTES;
-use crate::error_map;
 use crate::input::{BlockInput, MidiTaken, NoteForm, NotePort};
+use crate::vst3::error_map;
 use crate::vst3::events_in::ParamQueues;
 use crate::vst3::expression;
 use crate::vst3::midi_mapping::Mapping;

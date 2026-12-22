@@ -123,6 +123,8 @@
 //! ```
 
 #![forbid(unsafe_code)]
+// A build with one format leaves unused what only the other needs; the build with both finds what nothing uses.
+#![cfg_attr(not(all(feature = "clap", feature = "vst3")), allow(dead_code))]
 
 #[cfg(not(any(feature = "clap", feature = "vst3")))]
 compile_error!(
@@ -141,6 +143,7 @@ mod editor;
 mod edits;
 mod error_map;
 mod failed;
+mod format;
 mod host;
 mod input;
 mod note_table;

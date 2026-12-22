@@ -17,57 +17,6 @@ pub(crate) fn unsupported(call: &str, format: Format) -> Error {
     )
 }
 
-/// The layer's kind for CLAP's.
-#[cfg(feature = "clap")]
-pub(crate) fn clap_kind(kind: tutti_clap::ErrorKind) -> ErrorKind {
-    use tutti_clap::ErrorKind as K;
-    match kind {
-        K::Gone => ErrorKind::Gone,
-        K::Busy => ErrorKind::Busy,
-        K::InvalidInput => ErrorKind::InvalidInput,
-        K::MainThread => ErrorKind::MainThread,
-        K::Incompatible => ErrorKind::Incompatible,
-        K::NotFound => ErrorKind::NotFound,
-        K::Unsupported => ErrorKind::Unsupported,
-        K::Malformed => ErrorKind::Malformed,
-        K::Panicked => ErrorKind::Panicked,
-        K::Io => ErrorKind::Io,
-        _ => ErrorKind::Refused,
-    }
-}
-
-/// The layer's kind for VST 3's. `WrongState` (a call out of order) is `Refused`, as CLAP's out-of-order kinds are.
-#[cfg(feature = "vst3")]
-pub(crate) fn vst3_kind(kind: tutti_vst3::ErrorKind) -> ErrorKind {
-    use tutti_vst3::ErrorKind as K;
-    match kind {
-        K::Gone => ErrorKind::Gone,
-        K::Busy => ErrorKind::Busy,
-        K::InvalidInput => ErrorKind::InvalidInput,
-        K::MainThread => ErrorKind::MainThread,
-        K::Incompatible => ErrorKind::Incompatible,
-        K::NotFound => ErrorKind::NotFound,
-        K::Unsupported => ErrorKind::Unsupported,
-        K::Malformed => ErrorKind::Malformed,
-        K::OutOfMemory => ErrorKind::OutOfMemory,
-        K::Panicked => ErrorKind::Panicked,
-        K::Io => ErrorKind::Io,
-        _ => ErrorKind::Refused,
-    }
-}
-
-/// CLAP's error, with `reason` (what the layer was doing, `"<call>: ..."`) and the binding's error as the cause.
-#[cfg(feature = "clap")]
-pub(crate) fn clap(reason: impl Into<String>, error: tutti_clap::Error) -> Error {
-    Error::new(clap_kind(error.kind()), reason).with_source(error)
-}
-
-/// VST 3's error, with `reason` (what the layer was doing, `"<call>: ..."`) and the binding's error as the cause.
-#[cfg(feature = "vst3")]
-pub(crate) fn vst3(reason: impl Into<String>, error: tutti_vst3::Error) -> Error {
-    Error::new(vst3_kind(error.kind()), reason).with_source(error)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,50 +28,6 @@ mod tests {
             assert_eq!(error.kind(), ErrorKind::Unsupported);
             assert!(error.reason().starts_with("load: "), "{error}");
             assert!(error.reason().contains(feature), "{error}");
-        }
-    }
-
-    #[cfg(feature = "clap")]
-    #[test]
-    fn each_clap_kind_has_the_layers_kind() {
-        use tutti_clap::ErrorKind as K;
-        for (binding, layer) in [
-            (K::Refused, ErrorKind::Refused),
-            (K::Gone, ErrorKind::Gone),
-            (K::Busy, ErrorKind::Busy),
-            (K::InvalidInput, ErrorKind::InvalidInput),
-            (K::MainThread, ErrorKind::MainThread),
-            (K::Incompatible, ErrorKind::Incompatible),
-            (K::NotFound, ErrorKind::NotFound),
-            (K::Unsupported, ErrorKind::Unsupported),
-            (K::Malformed, ErrorKind::Malformed),
-            (K::Panicked, ErrorKind::Panicked),
-            (K::Io, ErrorKind::Io),
-        ] {
-            assert_eq!(clap_kind(binding), layer, "{binding}");
-        }
-    }
-
-    #[cfg(feature = "vst3")]
-    #[test]
-    fn each_vst3_kind_has_the_layers_kind() {
-        use tutti_vst3::ErrorKind as K;
-        for (binding, layer) in [
-            (K::Refused, ErrorKind::Refused),
-            (K::Gone, ErrorKind::Gone),
-            (K::Busy, ErrorKind::Busy),
-            (K::InvalidInput, ErrorKind::InvalidInput),
-            (K::MainThread, ErrorKind::MainThread),
-            (K::Incompatible, ErrorKind::Incompatible),
-            (K::NotFound, ErrorKind::NotFound),
-            (K::Unsupported, ErrorKind::Unsupported),
-            (K::Malformed, ErrorKind::Malformed),
-            (K::WrongState, ErrorKind::Refused),
-            (K::OutOfMemory, ErrorKind::OutOfMemory),
-            (K::Panicked, ErrorKind::Panicked),
-            (K::Io, ErrorKind::Io),
-        ] {
-            assert_eq!(vst3_kind(binding), layer, "{binding}");
         }
     }
 }

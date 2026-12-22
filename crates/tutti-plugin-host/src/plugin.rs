@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::cell::RefCell;
 use std::fmt;
 use std::path::PathBuf;
@@ -9,6 +10,7 @@ use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::editor::Resize;
 use crate::error_map;
+use crate::format::{FormatPlugin, each_format};
 use crate::{Closed, Failed, Host};
 
 /// A plugin load that has not run: the path of the plugin's file, the id of the plugin in it and the host to load it
@@ -147,12 +149,7 @@ impl Plugin {
     /// The name of this instance: unique in the process, and the same one the binding gives it.
     #[must_use]
     pub fn id(&self) -> InstanceId {
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => InstanceId(plugin.id().get()),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => InstanceId(plugin.id().get()),
-        }
+        each_format!(self, Plugin(plugin) => FormatPlugin::instance(plugin))
     }
 
     /// Ends the plugin: it is destroyed and, when it was the last of its library, the library is unloaded.
@@ -164,44 +161,19 @@ impl Plugin {
     /// A [`Failed`] giving the plugin back: [`ErrorKind::Busy`](crate::ErrorKind::Busy) while another thread holds the
     /// plugin's audio-thread role. Retry later.
     pub fn close(self) -> Result<Closed, Failed<Plugin>> {
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => plugin.close().map(Closed::clap).map_err(|failed| {
-                let (plugin, error) = failed.into_parts();
-                Failed::new(
-                    Plugin::Clap(plugin),
-                    error_map::clap("close: the plugin was not closed", error),
-                )
-            }),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => plugin.close().map(Closed::vst3).map_err(|failed| {
-                let (plugin, error) = failed.into_parts();
-                Failed::new(
-                    Plugin::Vst3(plugin),
-                    error_map::vst3("close: the plugin was not closed", error),
-                )
-            }),
-        }
+        each_format!(self, Plugin(plugin) => FormatPlugin::close(plugin))
     }
 
     /// The CLAP plugin, for what only CLAP has; `None` for a plugin of another format.
     #[cfg(feature = "clap")]
     pub fn as_clap(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Inactive>> {
-        match self {
-            Plugin::Clap(plugin) => Some(plugin),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(_) => None,
-        }
+        each_format!(self, Plugin(plugin) => (plugin as &mut dyn Any).downcast_mut())
     }
 
     /// The VST 3 plugin, for what only VST 3 has; `None` for a plugin of another format.
     #[cfg(feature = "vst3")]
     pub fn as_vst3(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Inactive>> {
-        match self {
-            Plugin::Vst3(plugin) => Some(plugin),
-            #[cfg(feature = "clap")]
-            Plugin::Clap(_) => None,
-        }
+        each_format!(self, Plugin(plugin) => (plugin as &mut dyn Any).downcast_mut())
     }
 
     /// The ports the plugin declares: audio and event, inputs and outputs apart, each in the order the plugin lists them.
@@ -222,12 +194,7 @@ impl Plugin {
     /// or contradicts itself: a count past what a port holds, a CLAP port with `CLAP_INVALID_ID`. The reason says
     /// `ports: ` and which port.
     pub fn ports(&mut self) -> Result<Ports, Error> {
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => crate::clap::ports(plugin),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => crate::vst3::ports(plugin),
-        }
+        each_format!(self, Plugin(plugin) => FormatPlugin::ports(plugin))
     }
 
     /// The parameters the plugin declares: one item per declared parameter, in the order the plugin lists them, so an
@@ -250,22 +217,12 @@ impl Plugin {
     /// The outer `Err` says the parameters could not be listed at all. None in process: a plugin with no parameters
     /// has an empty list. The out-of-process twin's call can fail, with the same type.
     pub fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
-        Ok(match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(plugin) => crate::clap::params(plugin),
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(plugin) => crate::vst3::params(plugin),
-        })
+        Ok(each_format!(self, Plugin(plugin) => FormatPlugin::params(plugin)))
     }
 
     /// The format of this plugin.
     #[must_use]
     pub fn format(&self) -> Format {
-        match self {
-            #[cfg(feature = "clap")]
-            Plugin::Clap(_) => Format::Clap,
-            #[cfg(feature = "vst3")]
-            Plugin::Vst3(_) => Format::Vst3,
-        }
+        each_format!(self, Plugin(plugin) => FormatPlugin::format(plugin))
     }
 }
