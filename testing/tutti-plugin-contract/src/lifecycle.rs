@@ -170,7 +170,7 @@ fn end<F: Float>(controller: Controller, processor: Processor<F>) {
     let closed = controller
         .close(processor)
         .unwrap_or_else(|e| panic!("the witness does not close: {e:?}"));
-    assert!(closed.refused.is_none(), "{:?}", closed.refused);
+    assert!(closed.refused().is_none(), "{:?}", closed.refused());
 }
 
 /// The plugin an activation that did not happen gave back, with the error.
@@ -544,7 +544,7 @@ fn a_refused_deactivation_is_reported(ctx: &Ctx<'_>) {
     let deactivated = controller
         .deactivate(processor)
         .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
-    assert_refused_deactivation(deactivated.refused);
+    assert_refused_deactivation(deactivated.refused.as_ref());
     let mut plugin = deactivated.plugin;
     let saved = transcripts(&mut plugin).swap_remove(0);
     assert_eq!(saved.of(Kind::Deactivate).count(), 1, "the plugin was told");
@@ -559,13 +559,13 @@ fn a_refused_deactivation_is_reported_by_close(ctx: &Ctx<'_>) {
     let closed = controller
         .close(processor)
         .unwrap_or_else(|e| panic!("close: {e:?}"));
-    assert_refused_deactivation(closed.refused);
+    assert_refused_deactivation(closed.refused());
 }
 
 #[cfg(feature = "vst3")]
-fn assert_refused_deactivation(refused: Option<tutti_plugin_types::Error>) {
+fn assert_refused_deactivation(refused: Option<&tutti_plugin_types::Error>) {
     let refused = refused.expect("the refusal is answered");
-    let text = chain(&refused);
+    let text = chain(refused);
     assert!(text.contains("setActive(false)"), "{text}");
 }
 
@@ -575,12 +575,12 @@ fn close_answers_what_the_plugin_logged_as_it_ended(ctx: &Ctx<'_>) {
     use tutti_plugin_host::tutti_clap::LogSeverity;
     let assert_logged = |closed: tutti_plugin_host::Closed| {
         let logged: Vec<(LogSeverity, &str)> = closed
-            .plugin_logs
+            .plugin_logs()
             .iter()
             .map(|log| (log.severity, log.text.as_str()))
             .collect();
         assert_eq!(logged, [(LogSeverity::Warning, spec::LAST_MESSAGE)]);
-        assert_eq!(closed.plugin_logs_lost, tutti_units::Losses::ZERO);
+        assert_eq!(closed.plugin_logs_lost(), tutti_units::Losses::ZERO);
     };
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::LOG_AT_DESTROY);

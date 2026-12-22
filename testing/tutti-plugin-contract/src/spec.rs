@@ -317,7 +317,7 @@ pub fn unreadable_port(format: Format) -> ErrorKind {
     }
 }
 
-/// What the reason of a skipped `Mode` says when the plugin declares it unreadable: CLAP's span of 3.5 is no whole
+/// What the reason of an unreadable `Mode` says when the plugin declares it unreadable: CLAP's span of 3.5 is no whole
 /// number of steps, which the layer finds; VST 3's negative step count is what the binding refuses.
 pub fn unreadable_param_cause(format: Format) -> &'static str {
     match format {

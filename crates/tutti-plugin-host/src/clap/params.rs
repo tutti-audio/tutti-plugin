@@ -1,25 +1,26 @@
 use std::num::NonZeroU32;
 
 use tutti_clap::{Inactive, ParamInfo as Declared, ParamInfoFlags, Plugin};
-use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamInfo, Params};
+use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamInfo};
 
 use crate::convert;
 use crate::error_map;
 
-/// The plugin's parameters in its order. One that cannot be read is skipped: a parameter is named by its id, never
-/// by its position.
-pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Params {
-    let mut listing = Params::default();
+/// The plugin's parameters in its order, one item per declared parameter: one that cannot be read is an error in its
+/// place.
+pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Vec<Result<ParamInfo, Error>> {
     let Some(view) = plugin.params() else {
-        return listing;
+        return Vec::new();
     };
-    for (index, item) in view.iter().enumerate() {
-        let info = item
-            .map_err(|e| error_map::clap(format!("params: parameter {index} could not be read"), e))
-            .and_then(|declared| describe(index, &declared));
-        convert::take_param(&mut listing, index, info);
-    }
-    listing
+    view.iter()
+        .enumerate()
+        .map(|(index, item)| {
+            item.map_err(|e| {
+                error_map::clap(format!("params: parameter {index} could not be read"), e)
+            })
+            .and_then(|declared| describe(index, &declared))
+        })
+        .collect()
 }
 
 /// One parameter: a stepped one has `max - min` steps, and the module path is its group.

@@ -1,5 +1,5 @@
 use tutti_plugin_db::{Format, PluginFile, PluginId};
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, Params, Ports};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId, ParamInfo, Ports};
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::error_map;
@@ -202,13 +202,14 @@ impl Plugin {
         match *self {}
     }
 
-    /// The parameters the plugin declares, in the order it lists them.
+    /// The parameters the plugin declares: one item per declared parameter, in the order the plugin lists them, so an
+    /// item's index is the parameter's position.
     ///
     /// A parameter is named by its [`ParamId`](tutti_plugin_types::ParamId), never by its position. One the layer cannot
-    /// read is skipped and the rest are kept: a CLAP stepped parameter whose ends are not integers, a range
-    /// that is no range, a default outside it, an id an earlier parameter has, a VST 3 parameter with a negative
-    /// step count or in a unit that has no path to the root (not listed, or its parents do not lead there). Each is in
-    /// [`Params::skipped`], with its index in the plugin's list and the error saying why.
+    /// read is an `Err` in its place, saying why, and the others are still read: a CLAP stepped parameter whose ends
+    /// are not integers, a range that is no range, a default outside it, an id an earlier parameter has, a VST 3
+    /// parameter with a negative step count or in a unit that has no path to the root (not listed, or its parents do
+    /// not lead there).
     ///
     /// CLAP gives the range and the default in plain values and the module path as the group. VST 3 gives the range as
     /// what the controller answers for the normalized values 0 and 1 (the lesser first), the
@@ -218,9 +219,9 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// None in process: a parameter that cannot be read is skipped, and a plugin with no parameters has an empty list. The
-    /// call returns a `Result` because the out-of-process twin's call can fail, with the same type.
-    pub fn params(&mut self) -> Result<Params, Error> {
+    /// The outer `Err` says the parameters could not be listed at all. None in process: a plugin with no parameters
+    /// has an empty list. The out-of-process twin's call can fail, with the same type.
+    pub fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
         #[cfg(any(feature = "clap", feature = "vst3"))]
         {
             Ok(match self {

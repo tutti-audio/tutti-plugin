@@ -18,19 +18,12 @@ pub struct Deactivated {
 }
 
 /// What [`Controller::close`](crate::Controller::close) and [`Plugin::close`] give back.
-#[derive(Default)]
-#[non_exhaustive]
 pub struct Closed {
-    /// The plugin's refusal of `setActive(false)` (VST 3), when it was still active and refused. It is closed all the
-    /// same.
-    pub refused: Option<Error>,
-    /// The `clap.log` messages the app had not taken, oldest first, those logged while the plugin was deactivated and
-    /// destroyed among them.
+    refused: Option<Error>,
     #[cfg(feature = "clap")]
-    pub plugin_logs: Vec<tutti_clap::PluginLog>,
-    /// The messages of the plugin's log that were lost over its life, the teardown included.
+    plugin_logs: Vec<tutti_clap::PluginLog>,
     #[cfg(feature = "clap")]
-    pub plugin_logs_lost: tutti_units::Losses,
+    plugin_logs_lost: tutti_units::Losses,
 }
 
 impl fmt::Debug for Closed {
@@ -45,12 +38,34 @@ impl fmt::Debug for Closed {
 }
 
 impl Closed {
+    /// The plugin's refusal of `setActive(false)` (VST 3), when it was still active and refused. It is closed all the
+    /// same.
+    #[must_use]
+    pub fn refused(&self) -> Option<&Error> {
+        self.refused.as_ref()
+    }
+
+    /// The `clap.log` messages the app had not taken, oldest first, those logged while the plugin was deactivated and
+    /// destroyed among them.
+    #[cfg(feature = "clap")]
+    #[must_use]
+    pub fn plugin_logs(&self) -> &[tutti_clap::PluginLog] {
+        &self.plugin_logs
+    }
+
+    /// The messages of the plugin's log that were lost over its life, the teardown included.
+    #[cfg(feature = "clap")]
+    #[must_use]
+    pub fn plugin_logs_lost(&self) -> tutti_units::Losses {
+        self.plugin_logs_lost
+    }
+
     #[cfg(feature = "clap")]
     pub(crate) fn clap(closed: tutti_clap::PluginClosed) -> Closed {
         Closed {
+            refused: None,
             plugin_logs: closed.logs,
             plugin_logs_lost: closed.logs_lost,
-            ..Closed::default()
         }
     }
 
@@ -60,7 +75,10 @@ impl Closed {
             refused: closed
                 .refused
                 .map(|e| crate::error_map::vst3("close: the plugin refused setActive(false)", e)),
-            ..Closed::default()
+            #[cfg(feature = "clap")]
+            plugin_logs: Vec::new(),
+            #[cfg(feature = "clap")]
+            plugin_logs_lost: tutti_units::Losses::ZERO,
         }
     }
 }

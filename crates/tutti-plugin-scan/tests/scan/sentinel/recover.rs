@@ -581,7 +581,7 @@ fn an_unreadable_directory_is_reported_as_such() {
 }
 
 #[test]
-fn a_cut_short_deletion_that_still_fails_is_listed() {
+fn a_cut_short_deletion_that_fails_is_retried_by_the_next_recovery() {
     let fx = fixture();
     let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     drop(sentinel);
@@ -591,39 +591,11 @@ fn a_cut_short_deletion_that_still_fails_is_listed() {
     std::fs::create_dir(&result).unwrap();
     let recovered = fx.recover(&empty());
     assert!(recovered.pending.is_empty() && recovered.unreadable.is_empty());
-    let paths: Vec<_> = recovered.undeleted.iter().map(|u| &u.path).collect();
-    assert_eq!(paths, [&result]);
     assert_eq!(fx.extensions(), ["lock"]);
-}
+    assert!(result.is_dir());
 
-#[cfg(unix)]
-#[test]
-fn an_orphan_that_cannot_be_deleted_is_listed() {
-    use std::os::unix::fs::PermissionsExt;
-
-    /// Gives the folder its mode back so the temporary tree can be removed.
-    struct Restore<'a>(&'a std::path::Path);
-    impl Drop for Restore<'_> {
-        fn drop(&mut self) {
-            std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
-    }
-
-    let fx = fixture();
-    let attempt = finished(&fx);
-    std::fs::remove_file(fx.file(&attempt, "lock")).unwrap();
-    let orphan = fx.file(&attempt, "result");
-    touch(&orphan, 1_000);
-    let _restore = Restore(&fx.path);
-    std::fs::set_permissions(&fx.path, std::fs::Permissions::from_mode(0o500)).unwrap();
-
-    let recovered = tutti_plugin_scan::recover(
-        &fx.dir,
-        crate::support::ts(1_000_000),
-        &empty(),
-        &tutti_plugin_scan::Policy::default(),
-    );
-
-    let paths: Vec<_> = recovered.undeleted.iter().map(|u| &u.path).collect();
-    assert!(paths.contains(&&orphan), "{paths:?}");
+    std::fs::remove_dir(&result).unwrap();
+    let recovered = fx.recover(&empty());
+    assert!(recovered.pending.is_empty() && recovered.unreadable.is_empty());
+    assert_eq!(fx.extensions(), [""; 0]);
 }

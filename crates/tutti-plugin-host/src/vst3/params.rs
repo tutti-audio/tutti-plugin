@@ -1,19 +1,18 @@
 use std::num::NonZeroU32;
 
-use tutti_plugin_types::{Error, ParamFlags, ParamInfo, Params};
+use tutti_plugin_types::{Error, ParamFlags, ParamInfo};
 use tutti_vst3::ParamFlags as Flags;
 use tutti_vst3::{Inactive, ParamInfo as Declared, Plugin, UnitTree};
 
 use crate::convert;
 use crate::error_map;
 
-/// The plugin's parameters in the controller's order. One that cannot be read is skipped: a parameter is named by its
-/// id, never by its position.
+/// The plugin's parameters in the controller's order, one item per declared parameter: one that cannot be read is an
+/// error in its place.
 ///
 /// The plain range is what the controller answers for the normalized values 0 and 1, the lesser first, and the default
 /// is its plain value at the declared normalized default (the start of the range when the plugin declares none).
-pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Params {
-    let mut listing = Params::default();
+pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Vec<Result<ParamInfo, Error>> {
     // A unit the controller cannot describe is left out, and a parameter in it cannot be placed. With no `IUnitInfo`
     // the tree is empty and only the root has a path.
     let units: UnitTree = plugin
@@ -21,11 +20,14 @@ pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Params {
         .map(|view| view.units().filter_map(Result::ok).collect())
         .unwrap_or_default();
     let Some(view) = plugin.params() else {
-        return listing;
+        return Vec::new();
     };
-    for (index, item) in view.iter().enumerate() {
-        let info = item
-            .map_err(|e| error_map::vst3(format!("params: parameter {index} could not be read"), e))
+    view.iter()
+        .enumerate()
+        .map(|(index, item)| {
+            item.map_err(|e| {
+                error_map::vst3(format!("params: parameter {index} could not be read"), e)
+            })
             .and_then(|declared| {
                 let failed = |what: &str, e| {
                     error_map::vst3(
@@ -52,10 +54,9 @@ pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Params {
                         .collect(),
                 };
                 describe(index, &declared, range.into_inner(), default, group)
-            });
-        convert::take_param(&mut listing, index, info);
-    }
-    listing
+            })
+        })
+        .collect()
 }
 
 fn describe(

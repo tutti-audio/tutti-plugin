@@ -127,9 +127,6 @@ mod scan {
             for unreadable in &recovered.unreadable {
                 println!("sentinel left unread: {unreadable}");
             }
-            for undeleted in &recovered.undeleted {
-                println!("{undeleted}: {}", undeleted.error);
-            }
             for pending in recovered.pending {
                 println!(
                     "adopting an earlier attempt at {}",

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use tutti_plugin_db::{AttemptId, Contents, Database, FileRecord, Timestamp};
 
 use super::dir::SentinelDir;
-use super::files::{self, Part, Undeleted};
+use super::files::{self, Part};
 use super::pending::{Claim, Pending};
 use crate::{
     Attempt, ChildResult, DescribeError, Exit, Policy, ProbeResult, Record, WireError, frame,
@@ -27,9 +27,6 @@ pub struct Recovered {
     pub pending: Vec<Pending>,
     /// What could not be read: reported, kept, and never blamed on the plugin.
     pub unreadable: Vec<Unreadable>,
-    /// Files this recovery should have deleted and could not: an orphan past its hour, or the rest of a deletion a
-    /// crash cut short. They stay, and the next recovery tries again.
-    pub undeleted: Vec<Undeleted>,
 }
 
 /// A sentinel that could not be read, and why. It is kept on disk until the app calls
@@ -106,7 +103,8 @@ impl Error for UnreadableKind {
 /// - What cannot be read is in [`Recovered::unreadable`], kept, and blames nobody.
 /// - A file with no lock beside it that is more than an hour older than `now` is deleted; a younger one may belong to
 ///   an attempt that is only starting. A file whose name is not an attempt's is never touched.
-/// - A file it could not delete is in [`Recovered::undeleted`].
+/// - A file it cannot delete (an orphan, or what is left of a deletion a crash cut short) stays, unreported, and the
+///   next recovery tries again. [`Pending::commit`] reports its own as `Err(Undeleted)`.
 ///
 /// It does file-system work: run it on a thread of the app's own. `db` is what the app has applied so far.
 ///
@@ -137,8 +135,7 @@ impl Error for UnreadableKind {
 /// ```
 pub fn recover(dir: &SentinelDir, now: Timestamp, db: &Database, policy: &Policy) -> Recovered {
     let mut unreadable = Vec::new();
-    let mut undeleted = Vec::new();
-    let locked = match tidy(dir, now, &mut undeleted) {
+    let locked = match tidy(dir, now) {
         Ok(locked) => locked,
         Err(error) => {
             unreadable.push(Unreadable {
@@ -150,7 +147,7 @@ pub fn recover(dir: &SentinelDir, now: Timestamp, db: &Database, policy: &Policy
     };
     let mut stale = Vec::new();
     for id in locked {
-        match claim(dir, id, &mut undeleted) {
+        match claim(dir, id) {
             Ok(Some(claimed)) => stale.push(claimed),
             Ok(None) => {}
             Err(kind) => unreadable.push(Unreadable { id: Some(id), kind }),
@@ -174,16 +171,11 @@ pub fn recover(dir: &SentinelDir, now: Timestamp, db: &Database, policy: &Policy
     Recovered {
         pending,
         unreadable,
-        undeleted,
     }
 }
 
 /// Deletes the orphans and returns the attempts that have a lock file.
-fn tidy(
-    dir: &SentinelDir,
-    now: Timestamp,
-    undeleted: &mut Vec<Undeleted>,
-) -> io::Result<BTreeSet<AttemptId>> {
+fn tidy(dir: &SentinelDir, now: Timestamp) -> io::Result<BTreeSet<AttemptId>> {
     let mut attempts = BTreeMap::new();
     let mut locked = BTreeSet::new();
     for (path, modified) in regular_files(dir.path())? {
@@ -202,11 +194,9 @@ fn tidy(
     // The folder a lock is made in is ours alone: what is left in it is from a process that died there.
     let staged = regular_files(&dir.tmp()).unwrap_or_default().into_iter();
     for (path, modified) in orphans.chain(staged) {
-        if modified.is_some_and(|modified| older_than_an_hour(modified, now))
-            && let Err(error) = fs::remove_file(&path)
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            undeleted.push(Undeleted { path, error });
+        if modified.is_some_and(|modified| older_than_an_hour(modified, now)) {
+            // Best effort: a file that stays is an orphan the next recovery tries again.
+            let _ = fs::remove_file(path);
         }
     }
     Ok(locked)
@@ -248,11 +238,7 @@ fn is_held_or_going(error: &io::Error, windows: bool) -> bool {
 
 /// Takes the lock of an attempt, if its holder is gone, and reads its input and files: `Ok(None)` for one to leave
 /// alone (its holder lives, or it was deleted but for its lock).
-fn claim(
-    dir: &SentinelDir,
-    id: AttemptId,
-    undeleted: &mut Vec<Undeleted>,
-) -> Result<Option<(ProbeResult, Claim)>, UnreadableKind> {
+fn claim(dir: &SentinelDir, id: AttemptId) -> Result<Option<(ProbeResult, Claim)>, UnreadableKind> {
     let Some(lock) = lock_of(dir, id)? else {
         return Ok(None);
     };
@@ -265,9 +251,8 @@ fn claim(
         Ok(bytes) => frame::decode::<Attempt>(&bytes).map_err(UnreadableKind::Input)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             // A deletion that a crash cut short: the files before the input are gone, so the attempt was saved.
-            if let Err(left) = files::remove_all(dir.path(), id) {
-                undeleted.push(left);
-            }
+            // Best effort: on a failure the lock stays, so the next recovery finishes it.
+            let _ = files::remove_all(dir.path(), id);
             return Ok(None);
         }
         Err(error) => return Err(io_error(id, Part::Input, error)),

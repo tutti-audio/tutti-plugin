@@ -11,8 +11,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     let common: [(&'static str, Case); 2] = [
         ("params_are_the_witnesss", params_are_the_witnesss),
         (
-            "unreadable_param_is_skipped_and_reported",
-            unreadable_param_is_skipped_and_reported,
+            "unreadable_param_is_an_error_at_its_position",
+            unreadable_param_is_an_error_at_its_position,
         ),
     ];
     let only: Vec<(&'static str, Case)> = match format {
@@ -53,8 +53,10 @@ fn assert_param(info: &ParamInfo, expected: &Param) {
 
 fn params_of(plugin: &mut tutti_plugin_host::Plugin) -> Vec<ParamInfo> {
     let answered = plugin.params().unwrap_or_else(|e| panic!("params: {e}"));
-    assert!(answered.skipped.is_empty(), "{:?}", answered.skipped);
-    answered.params
+    answered
+        .into_iter()
+        .map(|param| param.unwrap_or_else(|e| panic!("a parameter: {}", chain(&e))))
+        .collect()
 }
 
 /// Every parameter, in the plugin's order: id, name, group path (CLAP `Voices/Filter` and VST 3's unit chain are one
@@ -69,28 +71,32 @@ fn params_are_the_witnesss(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-/// A parameter the layer cannot read is skipped, the rest are kept in order, and the skip is listed with the parameter's
-/// index in the plugin's own list and why.
-fn unreadable_param_is_skipped_and_reported(ctx: &Ctx<'_>) {
+/// A parameter the layer cannot read is an error at its position in the plugin's own list, saying why, and every other
+/// position holds its parameter.
+fn unreadable_param_is_an_error_at_its_position(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::MALFORMED_PARAM);
     let answered = plugin.params().unwrap_or_else(|e| panic!("params: {e}"));
-    let params = &answered.params;
-    let kept: Vec<&Param> = spec::PARAMS.iter().filter(|p| p.name != "Mode").collect();
-    assert_eq!(params.len(), kept.len(), "{params:?}");
-    for (info, expected) in params.iter().zip(kept) {
-        assert_param(info, expected);
+    assert_eq!(answered.len(), spec::PARAMS.len(), "{answered:?}");
+    for (index, (item, expected)) in answered.iter().zip(&spec::PARAMS).enumerate() {
+        if expected.name == "Mode" {
+            assert_eq!(index, 1);
+            let Err(error) = item else {
+                panic!("an unreadable parameter: {item:?}");
+            };
+            let reason = chain(error);
+            assert!(reason.starts_with("params: parameter 1 "), "{reason}");
+            assert!(
+                reason.contains(spec::unreadable_param_cause(ctx.format)),
+                "{reason}"
+            );
+        } else {
+            let info = item
+                .as_ref()
+                .unwrap_or_else(|e| panic!("parameter {index}: {}", chain(e)));
+            assert_param(info, expected);
+        }
     }
-    let [skipped] = &answered.skipped[..] else {
-        panic!("one skipped parameter: {:?}", answered.skipped);
-    };
-    assert_eq!(skipped.index, 1);
-    let reason = chain(&skipped.error);
-    assert!(reason.starts_with("params: parameter 1 "), "{reason}");
-    assert!(
-        reason.contains(spec::unreadable_param_cause(ctx.format)),
-        "{reason}"
-    );
     close(plugin);
 }
 

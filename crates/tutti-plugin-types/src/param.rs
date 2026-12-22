@@ -2,7 +2,7 @@ use std::fmt;
 
 use tutti_param::{ParamId, ParamRange};
 
-use crate::{Error, ParamFlags};
+use crate::ParamFlags;
 
 /// Why a [`ParamInfo`] could not be made.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -165,25 +165,4 @@ impl ParamInfo {
     pub fn flags(&self) -> ParamFlags {
         self.flags
     }
-}
-
-/// What [`Plugin::params`](https://docs.rs/tutti-plugin-host) answers: the parameters that could be read and the ones
-/// that could not, each in the plugin's order.
-#[derive(Debug, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Params {
-    /// The parameters that were read.
-    pub params: Vec<ParamInfo>,
-    /// The parameters that were skipped. Empty for a plugin whose every parameter was read.
-    pub skipped: Vec<SkippedParam>,
-}
-
-/// A parameter a plugin declares and the host could not read.
-#[derive(Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct SkippedParam {
-    /// The parameter's position in the plugin's own list.
-    pub index: usize,
-    /// Why it could not be read; its [`source`](std::error::Error::source) is the cause when there is one.
-    pub error: Error,
 }

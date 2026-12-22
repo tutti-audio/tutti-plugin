@@ -1,23 +1,15 @@
 //! What a format declares, as the layer's values: the conversions both formats share. Each is exact or refused, never
 //! rounded and never clamped; a value a format cannot say is an [`Error`] that names the call, the item and the
-//! reason, and the format modules decide whether the item is skipped.
+//! reason, and the format modules answer it in the item's place.
 
 use std::num::NonZeroU32;
 
 use tutti_param::{ParamId, ParamRange};
-use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamInfo, Params, SkippedParam};
+use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamInfo};
 
 /// The bytes of raw event payload (system exclusive data and the like) one block carries, which `Capacity` has no field
 /// for.
 pub(crate) const EVENT_BYTES: usize = 64 * 1024;
-
-/// Takes the parameter at `index` of the plugin's list into `params`, or notes why it could not be read.
-pub(crate) fn take_param(params: &mut Params, index: usize, item: Result<ParamInfo, Error>) {
-    match item {
-        Ok(info) => params.params.push(info),
-        Err(error) => params.skipped.push(SkippedParam { index, error }),
-    }
-}
 
 /// What a format declares of one parameter, in the plugin's own unit.
 #[derive(Debug, Clone)]

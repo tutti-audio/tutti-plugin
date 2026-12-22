@@ -8,11 +8,12 @@ format behind the features `clap` and `vst3` (none on by default; with none on, 
 - `Load`: an inert value naming a plugin file, an id and a host; `run(main)` loads it on the main thread.
 - `Plugin`: a loaded plugin, one arm per format; `id`, `close`, and `as_clap` / `as_vst3` for what only one format has.
 - `Plugin::ports` and `Plugin::params`: what a plugin declares before it is activated. A port that cannot be read fails
-  the call (an index is a position in its own list); a parameter that cannot be read is skipped and listed, with why,
-  in `Params::skipped`.
+  the call (an index is a position in its own list); `params` answers one `Result`
+  per declared parameter, in the plugin's order, so one that cannot be read is an `Err` at its position.
 - `Plugin::activate::<F>(Setup)`: a `Controller` (main thread, `!Send`) and a `Processor<F>` (`Send`; the width is its
   type); a refused activation hands the plugin back. `Controller::deactivate` and `close` take the processor back and
-  answer what the plugin's end did (`Deactivated`, `Closed`: a refused `setActive(false)`, CLAP's last log messages); a
+  answer what the plugin's end did (`Deactivated`; `Closed::refused` and, for CLAP, `Closed::plugin_logs`: a refused
+  `setActive(false)`, the last log messages); a
   restart is a deactivate and then an activate. A layout that asks a port for other channels is offered to the
   plugin and read back: a plugin that does not grant them is `Refused`.
 - `Processor::process`: one `Process` block of audio and an `Output`, with denormals flushed to zero and no
