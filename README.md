@@ -8,7 +8,9 @@ Built on the format bindings in [tutti-plugin-formats](https://github.com/tutti-
 | Crate | What it is |
 |---|---|
 | [`tutti-plugin-db`](crates/tutti-plugin-db) | The plugin database: plain records of plugin files, what each holds, and what failed. Pure data, `serde` behind a feature. |
-| [`tutti-plugin-types`](crates/tutti-plugin-types) | The values a plugin host and its out-of-process twin exchange: `Error`, `ErrorKind`, `InstanceId`. `serde` behind a feature. |
+| [`tutti-plugin-types`](crates/tutti-plugin-types) | The values a plugin host takes and gives: events, expressions, parameters, ports, layouts, errors. `serde` behind a feature. |
+| [`tutti-plugin-host`](crates/tutti-plugin-host) | Hosting a CLAP or VST 3 plugin in process: audio, events, parameters, state, the editor, and ARA behind a feature. |
+| [`tutti-plugin-ump`](crates/tutti-plugin-ump) | Universal MIDI Packets (MIDI 2.0 and 1.0) to a plugin's events, one note id per note, and a plugin's events back. |
 | [`tutti-plugin-scan`](crates/tutti-plugin-scan) | Finding plugin files, deciding what to scan, judging a scan's result, and the crash sentinel. |
 | [`tutti-plugin-probe`](crates/tutti-plugin-probe) | Describing plugins out of process, with time limits, so a crashing plugin cannot take the host down. |
 

@@ -44,6 +44,7 @@ mod run_loop;
 pub mod spec;
 mod state;
 mod transport;
+mod ump;
 mod values;
 
 pub use cases::{Case, Ctx, cases};

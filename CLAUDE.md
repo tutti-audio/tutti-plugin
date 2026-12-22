@@ -76,6 +76,11 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    `Processor::{process, flush, reset}` never allocate, free, lock, wait or log, and the contract runs them under
    `assert_no_alloc`.
 
+6. `tutti-plugin-ump`: Universal MIDI Packets to the events a host pushes, one note id per note, and a plugin's
+   output events back to packets. Sans-IO: only `Converter::new` allocates. Depends on `tutti-ump` (from
+   `tutti-midi-spec`, its per-note state) and types, and their value crates (`tutti-midi1`, `tutti-units`); never on the
+   host, a format binding, scan or probe. Nothing depends on it but the contract. `#![forbid(unsafe_code)]`.
+
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's tests load: a CLAP and VST 3 library that
 crashes, hangs, exits or refuses as its sidecar file says.
 `testing/tutti-shared-plugin` (never shipped) is the witness the host's contract opens: one library exporting CLAP (and, later,

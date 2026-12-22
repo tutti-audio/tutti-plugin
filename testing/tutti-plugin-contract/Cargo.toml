@@ -31,6 +31,7 @@ cases = [
     "dep:tutti-plugin-db",
     "dep:tutti-plugin-host",
     "dep:tutti-plugin-types",
+    "dep:tutti-plugin-ump",
     "dep:tutti-rt-main-thread",
     "dep:tutti-shared-plugin",
     "dep:tutti-units",
@@ -45,6 +46,7 @@ tutti-music = { workspace = true, optional = true }
 tutti-plugin-db = { version = "0.1.0", path = "../../crates/tutti-plugin-db", optional = true }
 tutti-plugin-host = { version = "0.1.0", path = "../../crates/tutti-plugin-host", optional = true }
 tutti-plugin-types = { version = "0.1.0", path = "../../crates/tutti-plugin-types", optional = true }
+tutti-plugin-ump = { version = "0.1.0", path = "../../crates/tutti-plugin-ump", optional = true }
 tutti-rt-main-thread = { workspace = true, optional = true }
 # The transcript's reader, which the witness owns so the contract has no layout code of its own.
 tutti-shared-plugin = { path = "../tutti-shared-plugin", optional = true }
