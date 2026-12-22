@@ -202,6 +202,13 @@ pub mod trigger {
     pub const HARD_REALTIME: u8 = 73;
     /// Registers a timer of the first period.
     pub const TIMER: u8 = 63;
+    /// Registers a timer of the first period, whose third call marks the state dirty and unregisters it.
+    pub const TIMER_DIRTY: u8 = 75;
+    /// Registers an empty pipe and a timer that writes to it once; the pipe's callback unregisters it, leaving it
+    /// readable, and marks the state dirty (unix).
+    pub const FD_LATER: u8 = 76;
+    /// Registers a pipe that is always readable, and records its first callback alone (unix).
+    pub const FD_STUCK: u8 = 77;
     /// Registers a timer of the second period.
     pub const SECOND_TIMER: u8 = 64;
     /// Registers two timers of the first period; the first one's callback unregisters the second.

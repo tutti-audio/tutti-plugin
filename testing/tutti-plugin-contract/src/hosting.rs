@@ -107,6 +107,14 @@ impl Plugin {
         }
     }
 
+    /// What has arrived from a server, with no call made to it.
+    pub(crate) fn arrived_notices(&mut self) -> Vec<Notice> {
+        match self {
+            Plugin::Local(_) => panic!("a plugin in process has nothing arrive"),
+            Plugin::Remote(plugin) => plugin.take_notices(),
+        }
+    }
+
     /// From a server, after a save, as [`Controller::take_notices`].
     pub(crate) fn take_notices(&mut self) -> Vec<Notice> {
         match self {
@@ -244,6 +252,14 @@ impl Controller {
             Controller::Remote(controller) => controller.pending(),
         }
         .into_iter()
+    }
+
+    /// As [`Plugin::arrived_notices`].
+    pub(crate) fn arrived_notices(&mut self) -> Vec<Notice> {
+        match self {
+            Controller::Local(_) => panic!("a plugin in process has nothing arrive"),
+            Controller::Remote(controller) => controller.take_notices(),
+        }
     }
 
     /// In process, what the plugin told the host. From a server, the same after a call that the server answers once it

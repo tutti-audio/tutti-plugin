@@ -95,6 +95,7 @@ struct Inner {
     window: Option<u64>,
     /// The ids a CLAP host gave the timers of each slot.
     timers: [Option<u32>; 2],
+    live: run_loop::Live,
     /// The name and version the host gave.
     host: (String, String),
 }
@@ -170,6 +171,7 @@ impl Core {
                 editor: editor::SIZE,
                 window: None,
                 timers: [None; 2],
+                live: run_loop::Live::default(),
                 host: (String::new(), String::new()),
             }),
         }

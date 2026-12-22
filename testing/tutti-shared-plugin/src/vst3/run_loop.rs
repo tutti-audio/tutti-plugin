@@ -7,10 +7,12 @@ use tutti_vst3_sys::Steinberg::FUnknown;
 use tutti_vst3_sys::Steinberg::Linux::{
     IEventHandler, IEventHandlerTrait, IRunLoop, IRunLoopTrait, ITimerHandler, ITimerHandlerTrait,
 };
+use tutti_vst3_sys::Steinberg::Vst::IComponentHandler;
 use tutti_vst3_sys::{Class, ComPtr, ComRef, ComWrapper, Interface};
 
+use super::notices;
 use super::view::Window;
-use crate::core::run_loop::{FIRST_FD, FRAME_FD, PERIODS, SECOND_FD};
+use crate::core::run_loop::{FIRST_FD, FRAME_FD, PERIODS, SECOND_FD, Step};
 use crate::core::{Core, trigger};
 use crate::transcript::Kind;
 
@@ -20,6 +22,8 @@ use crate::transcript::Kind;
 struct Shared {
     /// The host context the controller was initialized with, which the host keeps alive until `terminate`.
     context: AtomicPtr<FUnknown>,
+    /// The component handler, as it was at the last registration.
+    handler: AtomicPtr<IComponentHandler>,
     timers: [AtomicPtr<ITimerHandler>; 3],
     events: [AtomicPtr<IEventHandler>; 3],
 }
@@ -41,20 +45,28 @@ impl Class for Timer {
 impl ITimerHandlerTrait for Timer {
     unsafe fn onTimer(&self) {
         self.core.note(Kind::TimerCalled, self.slot, 0.0);
-        if self.slot == 0 && self.core.trigger() == trigger::TIMER_KILLER {
-            let other = self.shared.timers[1].load(Ordering::Acquire);
-            let context = self.shared.context.load(Ordering::Acquire);
-            // SAFETY: the context is null or live, and `onTimer` runs on the main thread.
-            if let Some(run_loop) = unsafe { run_loop_of(context) } {
-                // SAFETY: the run loop is live, and `other` is null or a handler the list keeps.
-                unsafe { run_loop.unregisterTimer(other) };
-            }
+        let step = self.core.timer_step(self.slot);
+        let gone = match step {
+            Step::Nothing => return,
+            Step::UnregisterOther => 1,
+            Step::Unregister | Step::Done => self.slot as usize,
+        };
+        let gone = self.shared.timers[gone].load(Ordering::Acquire);
+        let context = self.shared.context.load(Ordering::Acquire);
+        // SAFETY: the context is null or live, and `onTimer` runs on the main thread.
+        if let Some(run_loop) = unsafe { run_loop_of(context) } {
+            // SAFETY: the run loop is live, and `gone` is null or a handler the list keeps.
+            unsafe { run_loop.unregisterTimer(gone) };
+        }
+        if step == Step::Done {
+            self.shared.dirty();
         }
     }
 }
 
 struct Events {
     core: Arc<Core>,
+    shared: Arc<Shared>,
     slot: u32,
 }
 
@@ -64,8 +76,30 @@ impl Class for Events {
 
 impl IEventHandlerTrait for Events {
     unsafe fn onFDIsSet(&self, fd: i32) {
-        self.core
-            .note(Kind::FdCalled, fd.cast_unsigned(), f64::from(self.slot));
+        let (record, step) = self.core.fd_step();
+        if record {
+            self.core
+                .note(Kind::FdCalled, fd.cast_unsigned(), f64::from(self.slot));
+        }
+        if step != Step::Done {
+            return;
+        }
+        let gone = self.shared.events[self.slot as usize].load(Ordering::Acquire);
+        let context = self.shared.context.load(Ordering::Acquire);
+        // SAFETY: the context is null or live, and `onFDIsSet` runs on the main thread.
+        if let Some(run_loop) = unsafe { run_loop_of(context) } {
+            // SAFETY: the run loop is live, and `gone` is a handler the list keeps.
+            unsafe { run_loop.unregisterEventHandler(gone) };
+        }
+        self.shared.dirty();
+    }
+}
+
+impl Shared {
+    /// Marks the state dirty, from a callback, which runs on the main thread.
+    fn dirty(&self) {
+        // SAFETY: the handler is null or the live one the host set, on the main thread.
+        unsafe { notices::tell(self.handler.load(Ordering::Acquire), trigger::DIRTY) };
     }
 }
 
@@ -106,6 +140,9 @@ impl RunLoop {
         self.0
             .context
             .store(std::ptr::null_mut(), Ordering::Release);
+        self.0
+            .handler
+            .store(std::ptr::null_mut(), Ordering::Release);
         self.0.timers.iter().for_each(release);
         self.0.events.iter().for_each(release);
     }
@@ -126,6 +163,7 @@ impl RunLoop {
         kept(&self.0.events[slot as usize], || {
             ComWrapper::new(Events {
                 core: Arc::clone(core),
+                shared: Arc::clone(&self.0),
                 slot,
             })
             .to_com_ptr::<IEventHandler>()
@@ -134,7 +172,14 @@ impl RunLoop {
     }
 
     /// Makes the registrations the trigger `told` names, on the main thread. A host without `IRunLoop` is not asked.
-    pub(super) fn ask(&self, core: &Arc<Core>, window: &Window, told: u8) {
+    pub(super) fn ask(
+        &self,
+        core: &Arc<Core>,
+        window: &Window,
+        handler: *mut IComponentHandler,
+        told: u8,
+    ) {
+        self.0.handler.store(handler, Ordering::Release);
         let unknown = if told == trigger::FRAME_RUN_LOOP {
             window.frame().cast::<FUnknown>()
         } else {
@@ -171,6 +216,22 @@ impl RunLoop {
                 register_fd(0, FIRST_FD);
                 register_fd(1, SECOND_FD);
                 register_fd(1, FIRST_FD);
+            }
+            trigger::TIMER_DIRTY => {
+                core.start_run_loop();
+                register_timer(0, PERIODS[0]);
+            }
+            trigger::FD_LATER | trigger::FD_STUCK => {
+                core.start_run_loop();
+                let Some(fd) = core.open_pipe() else {
+                    return;
+                };
+                if told == trigger::FD_LATER {
+                    register_timer(0, PERIODS[0]);
+                } else {
+                    core.stick_pipe();
+                }
+                register_fd(0, fd);
             }
             trigger::FDS_OFF => {
                 for slot in &self.0.events[..2] {

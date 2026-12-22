@@ -2,6 +2,9 @@
 //! test plugin registers and the callbacks it records. Every case that drives the loop runs on an inactive plugin, on
 //! an active one, and on an active one whose processor another thread has. Time is the instants the cases make from the
 //! loop's own deadline, and the descriptors are numbers that name nothing, so nothing waits.
+//!
+//! A server serves the loop itself, so its cases are apart, in `served`: there the plugin's timers and descriptors run
+//! in the server's own time, and the plugin marks its state dirty when what a case waits for has happened.
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -32,6 +35,10 @@ mod fds {
         Vec::new()
     }
 }
+
+mod served;
+
+pub(crate) use served::cases as served_cases;
 
 const FRAMES: usize = 64;
 

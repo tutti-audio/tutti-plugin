@@ -71,7 +71,7 @@ impl Controller {
             notices::edit(handler, told);
         }
         view::ask(&self.core, &self.window, told);
-        self.run_loop.ask(&self.core, &self.window, told);
+        self.run_loop.ask(&self.core, &self.window, handler, told);
     }
 
     /// A state was restored: tells what its `Script` value names.

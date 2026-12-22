@@ -88,6 +88,15 @@
 //! | [`FDS_OFF`] | unregisters both | unregisters handlers 0 and 1 |
 //! | [`FRAME_RUN_LOOP`] | | through the view's frame: a timer, slot 2, and the third descriptor |
 //!
+//! The next are for a host that serves the run loop itself, and say what happened by marking the state dirty. Their
+//! descriptor is one end of a pipe of the plugin's own, so it can be ready (unix).
+//!
+//! | trigger | what is registered, and what its callbacks do |
+//! |---|---|
+//! | [`TIMER_DIRTY`] | a timer of the first period, slot 0; its third call marks the state dirty and unregisters it |
+//! | [`FD_LATER`] | the empty pipe, to be read, and that timer; the timer's first call writes a byte and unregisters the timer; the descriptor's callback leaves the byte, unregisters the descriptor and marks dirty |
+//! | [`FD_STUCK`] | the pipe with a byte in it that nothing reads; the first callback is recorded and no other |
+//!
 //! The rest are edits, as the plugin's own window would make them ([`edits`]): VST 3 from the main thread, through the
 //! component handler, the controller's value set first; CLAP as events in the output of the block that brought the
 //! trigger ([`EDIT_GROUP`], [`EDIT_GROUP_VALUES`] and [`OPEN_EDITOR`] have no CLAP call).
@@ -186,6 +195,9 @@ pub(crate) const SURROUND_AUX: u8 = 71;
 pub(crate) const AMBISONIC_AUX: u8 = 72;
 pub(crate) const HARD_REALTIME: u8 = 73;
 pub(crate) const REFUSE_SET: u8 = 74;
+pub(crate) const TIMER_DIRTY: u8 = 75;
+pub(crate) const FD_LATER: u8 = 76;
+pub(crate) const FD_STUCK: u8 = 77;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

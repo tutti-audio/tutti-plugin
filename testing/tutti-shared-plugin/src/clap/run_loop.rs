@@ -14,8 +14,9 @@ use clap_sys::host::clap_host;
 use clap_sys::id::clap_id;
 use clap_sys::plugin::clap_plugin;
 
+use super::notices;
 use super::plugin::Instance;
-use crate::core::run_loop::{FIRST_FD, PERIODS, SECOND_FD};
+use crate::core::run_loop::{FIRST_FD, PERIODS, SECOND_FD, Step};
 use crate::core::{Core, trigger};
 use crate::transcript::Kind;
 
@@ -38,19 +39,47 @@ unsafe extern "C" fn on_timer(plugin: *const clap_plugin, id: clap_id) {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
     let instance = unsafe { Instance::of(plugin) };
     let core = &instance.core;
-    let slot = core.timer_slot(id);
-    let named = slot.and_then(|slot| u32::try_from(slot).ok());
-    core.note(Kind::TimerCalled, named.unwrap_or(u32::MAX), 0.0);
-    if slot == Some(0) && core.trigger() == trigger::TIMER_KILLER {
-        // SAFETY: the host passed at creation is live, and `on_timer` runs on its main thread.
-        unsafe { unregister_timer(core, instance.host, 1) };
+    let slot = core
+        .timer_slot(id)
+        .and_then(|slot| u32::try_from(slot).ok());
+    core.note(Kind::TimerCalled, slot.unwrap_or(u32::MAX), 0.0);
+    let Some(slot) = slot else {
+        return;
+    };
+    // SAFETY: the host passed at creation is live, and `on_timer` runs on its main thread, for every call below.
+    unsafe {
+        match core.timer_step(slot) {
+            Step::Nothing => {}
+            Step::UnregisterOther => unregister_timer(core, instance.host, 1),
+            Step::Unregister => unregister_timer(core, instance.host, slot as usize),
+            Step::Done => {
+                unregister_timer(core, instance.host, slot as usize);
+                notices::tell(instance.host, trigger::DIRTY);
+            }
+        }
     }
 }
 
 unsafe extern "C" fn on_fd(plugin: *const clap_plugin, fd: i32, flags: clap_posix_fd_flags) {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    let core = &unsafe { Instance::of(plugin) }.core;
-    core.note(Kind::FdCalled, fd.cast_unsigned(), f64::from(flags));
+    let instance = unsafe { Instance::of(plugin) };
+    let (record, step) = instance.core.fd_step();
+    if record {
+        instance
+            .core
+            .note(Kind::FdCalled, fd.cast_unsigned(), f64::from(flags));
+    }
+    if step == Step::Done {
+        // SAFETY: the host passed at creation is live, and `on_fd` runs on its main thread.
+        unsafe {
+            let table =
+                extension::<clap_host_posix_fd_support>(instance.host, CLAP_EXT_POSIX_FD_SUPPORT);
+            if let Some(unregister) = table.and_then(|table| table.unregister_fd) {
+                unregister(instance.host, fd);
+            }
+            notices::tell(instance.host, trigger::DIRTY);
+        }
+    }
 }
 
 /// The host's table of the extension `id`, or `None` when it does not offer it.
@@ -131,6 +160,24 @@ pub(super) unsafe fn ask(core: &Core, host: *const clap_host, told: u8) {
                     register(host, FIRST_FD, CLAP_POSIX_FD_READ);
                     register(host, SECOND_FD, CLAP_POSIX_FD_WRITE | CLAP_POSIX_FD_ERROR);
                 }
+            }
+            trigger::TIMER_DIRTY => {
+                core.start_run_loop();
+                register_timer(core, host, 0, PERIODS[0]);
+            }
+            trigger::FD_LATER | trigger::FD_STUCK => {
+                core.start_run_loop();
+                let (Some(register), Some(fd)) =
+                    (table.and_then(|table| table.register_fd), core.open_pipe())
+                else {
+                    return;
+                };
+                if told == trigger::FD_LATER {
+                    register_timer(core, host, 0, PERIODS[0]);
+                } else {
+                    core.stick_pipe();
+                }
+                register(host, fd, CLAP_POSIX_FD_READ);
             }
             trigger::FDS_OFF => {
                 if let Some(unregister) = table.and_then(|table| table.unregister_fd) {
