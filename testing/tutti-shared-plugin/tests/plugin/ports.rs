@@ -288,14 +288,14 @@ fn triggered(word: u32, trigger: u8) -> Plugin {
 }
 
 /// The channels and port types of a configuration's main input and output.
-fn main_ports(plugin: &Plugin, index: u32) -> (u32, [(u32, String); 2]) {
+fn main_ports(plugin: &Plugin, index: u32) -> (u32, u32, [(u32, String); 2]) {
     let ext: &clap_plugin_audio_ports_config =
         plugin.ext(CLAP_EXT_AUDIO_PORTS_CONFIG).expect("configs");
     // SAFETY: a zeroed config is valid to fill; the instance is live.
     let mut config: clap_audio_ports_config = unsafe { std::mem::zeroed() };
     // SAFETY: the instance is live and `config` is writable.
     assert!(unsafe { ext.get.expect("get")(plugin.raw(), index, &mut config) });
-    assert_eq!((config.input_port_count, config.output_port_count), (2, 1));
+    assert_eq!(config.output_port_count, 1);
     assert!(config.has_main_input && config.has_main_output);
     let port = |channels, kind| {
         // SAFETY: the plugin sets a NUL-terminated static port type.
@@ -304,6 +304,7 @@ fn main_ports(plugin: &Plugin, index: u32) -> (u32, [(u32, String); 2]) {
     };
     (
         config.id,
+        config.input_port_count,
         [
             port(config.main_input_channel_count, config.main_input_port_type),
             port(
@@ -350,18 +351,20 @@ fn layouts_asked(plugin: &Plugin) -> Vec<(u32, f64)> {
 }
 
 #[test]
-fn the_configurations_are_stereo_and_mono_main_ports() {
+fn the_configurations_are_stereo_and_mono_main_ports_and_mono_without_the_aux() {
     let plugin = triggered(0, 103);
     let ext: &clap_plugin_audio_ports_config =
         plugin.ext(CLAP_EXT_AUDIO_PORTS_CONFIG).expect("configs");
     // SAFETY: the instance is live.
-    assert_eq!(unsafe { ext.count.expect("count")(plugin.raw()) }, 2);
+    assert_eq!(unsafe { ext.count.expect("count")(plugin.raw()) }, 3);
     let pair = |channels, kind: &CStr| {
         let port = (channels, kind.to_str().unwrap().to_owned());
         [port.clone(), port]
     };
-    assert_eq!(main_ports(&plugin, 0), (10, pair(2, CLAP_PORT_STEREO)));
-    assert_eq!(main_ports(&plugin, 1), (11, pair(1, CLAP_PORT_MONO)));
+    assert_eq!(main_ports(&plugin, 0), (10, 2, pair(2, CLAP_PORT_STEREO)));
+    assert_eq!(main_ports(&plugin, 1), (12, 1, pair(1, CLAP_PORT_MONO)));
+    assert_eq!(main_ports(&plugin, 2), (11, 2, pair(1, CLAP_PORT_MONO)));
+    assert_eq!(config_port(&plugin, 12, true, 1), None);
     for (config, main) in [(10, 2), (11, 1)] {
         assert_eq!(config_port(&plugin, config, true, 0), Some(main));
         assert_eq!(config_port(&plugin, config, false, 0), Some(main));
@@ -369,13 +372,15 @@ fn the_configurations_are_stereo_and_mono_main_ports() {
         assert_eq!(config_port(&plugin, config, true, 1), Some(1));
         assert_eq!(config_port(&plugin, config, false, 1), None);
     }
-    assert_eq!(config_port(&plugin, 12, true, 0), None);
+    assert_eq!(config_port(&plugin, 13, true, 0), None);
 }
 
 #[test]
 fn selecting_a_configuration_changes_the_main_ports_and_is_recorded() {
     let plugin = triggered(0, 103);
     assert_eq!(current_config(&plugin), 10);
+    // No such configuration, and the one without the aux input.
+    assert!(!select(&plugin, 13));
     assert!(!select(&plugin, 12));
     assert_eq!(layouts_asked(&plugin), []);
     assert!(select(&plugin, 11));
