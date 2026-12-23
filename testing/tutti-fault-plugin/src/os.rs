@@ -111,11 +111,15 @@ pub(crate) fn fork_and_linger(path: &Path, escape: bool) {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
-    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+    let folder = path.parent().unwrap_or(path);
+    let (Ok(path), Ok(folder)) = (
+        CString::new(path.as_os_str().as_bytes()),
+        CString::new(folder.as_os_str().as_bytes()),
+    ) else {
         return;
     };
     // SAFETY: `fork` takes no pointer. The copy calls only `setsid`, `close`, `access`, `usleep` and `_exit` (all async-signal-safe),
-    // on a string made before the fork, and the original goes on.
+    // on strings made before the fork, and the original goes on.
     unsafe {
         if libc::fork() == 0 {
             if escape {
@@ -124,10 +128,12 @@ pub(crate) fn fork_and_linger(path: &Path, escape: bool) {
                 libc::close(1);
                 libc::close(2);
             }
-            // The copy has no parent watcher, so it ends by itself: when the file exists, or after a minute if the
-            // test that should have made it died.
+            // The copy has no parent watcher, so it ends by itself: when the file exists or its folder is
+            // gone (a test makes the file and removes the folder at once), or after a minute if the test died.
             for _ in 0..LINGER_POLLS {
-                if libc::access(path.as_ptr(), libc::F_OK) == 0 {
+                if libc::access(path.as_ptr(), libc::F_OK) == 0
+                    || libc::access(folder.as_ptr(), libc::F_OK) != 0
+                {
                     break;
                 }
                 libc::usleep(5_000);

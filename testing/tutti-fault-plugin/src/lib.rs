@@ -17,8 +17,8 @@
 //! `wait-for-file(PATH)` (blocks until the file exists: the test, not a delay, releases it), `sigkill-self` and
 //! `close-fd-0` (Unix), `print` (a line on standard output and one on standard error), `print-and-hang`,
 //! `read-stdin` (to its end, then enters) and `fork-and-linger(PATH)` (Unix: a forked copy of the process lives until
-//! the file exists, holding what the process held, and the module enters; on Windows a process of its own that lasts
-//! a minute), and `fork-and-escape(PATH)` (the same, in a session of its own, out of reach of the process's group).
+//! the file exists or its folder is gone, holding what the process held, and the module enters; on Windows a process of
+//! its own that lasts a minute), and `fork-and-escape(PATH)` (the same, in a session of its own, out of reach of the process's group).
 //!
 //! In what the factory lists: `duplicate-id` (the one plugin twice) and `empty` (no plugin).
 //!
