@@ -88,7 +88,9 @@ impl Evidence {
     /// seen the same, and an interruption is never confirmed.
     ///
     /// The attempt's own fingerprint is compared with the record's by equality. Folding an attempt the record already
-    /// holds ([`FileRecord::contains_attempt`]) gives that record back, so a replayed recovery changes nothing.
+    /// holds ([`FileRecord::contains_attempt`]) gives that record back. The attempts' times are not compared: the wall
+    /// clock may have been ahead when the record was made. A recovered attempt is folded with
+    /// [`recovered_outcome`](Self::recovered_outcome).
     pub(crate) fn outcome(&self, previous: Option<&FileRecord>, policy: &Policy) -> Outcome {
         Outcome {
             path: self.attempt.file.path.clone(),
@@ -100,6 +102,25 @@ impl Evidence {
                 fold(&self.attempt, described, previous, policy)
             }),
         }
+    }
+
+    /// [`outcome`](Self::outcome) for an attempt that an earlier run left behind, which may be older than what the
+    /// file's record says: one that started before the record's newest evidence gives that record back, so a recovery
+    /// after later attempts does not overwrite them.
+    pub(crate) fn recovered_outcome(
+        &self,
+        previous: Option<&FileRecord>,
+        policy: &Policy,
+    ) -> Outcome {
+        let mut outcome = self.outcome(previous, policy);
+        let later = previous.filter(|record| self.attempt.started < newest(record));
+        if let (Some(record), Ok(verdict)) = (later, &mut outcome.result) {
+            *verdict = Verdict {
+                record: record.clone(),
+                retry_alone: false,
+            };
+        }
+        outcome
     }
 }
 
@@ -202,11 +223,8 @@ fn fold(
     previous: Option<&FileRecord>,
     policy: &Policy,
 ) -> Verdict {
-    // An attempt the record holds, or one that started before the record's newest evidence, is folded already: a replay
-    // of it after later attempts must not overwrite them.
-    if let Some(record) = previous
-        .filter(|record| record.contains_attempt(attempt.id) || attempt.started < newest(record))
-    {
+    // An attempt the record holds is folded already.
+    if let Some(record) = previous.filter(|record| record.contains_attempt(attempt.id)) {
         return Verdict {
             record: record.clone(),
             retry_alone: false,

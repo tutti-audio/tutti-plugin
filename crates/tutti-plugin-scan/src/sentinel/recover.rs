@@ -95,7 +95,7 @@ impl Error for UnreadableKind {
 ///
 /// - A lock that is still held (another instance, or a child still unwinding) is skipped.
 /// - A lock that is free belongs to a stale attempt: its result, phase and `.cancel` marker are read into a
-///   [`Evidence`] (a missing process is [`Exit::Unknown`]) and [`Evidence::outcome`] makes the record. The lock
+///   [`Evidence`] (a missing process is [`Exit::Unknown`]) and [`Evidence::recovered_outcome`] makes the record. The lock
 ///   stays held in the [`Pending`] until it is committed, so two instances never adopt one attempt.
 /// - Several stale attempts at one file fold in the order they started, each against the record the one before made.
 ///   A `retry_alone` of an attempt found here is not acted on: the next scan's [`scan_jobs`](crate::scan_jobs) sees the
@@ -140,7 +140,8 @@ pub(crate) fn recover(
         .into_iter()
         .map(|(probe, claim)| {
             let path = probe.attempt.file.path.clone();
-            let outcome = probe.outcome(records.get(&path).or_else(|| db.get(&path)), policy);
+            let previous = records.get(&path).or_else(|| db.get(&path));
+            let outcome = probe.recovered_outcome(previous, policy);
             if let Ok(Verdict { record, .. }) = &outcome.result {
                 records.insert(path, record.clone());
             }

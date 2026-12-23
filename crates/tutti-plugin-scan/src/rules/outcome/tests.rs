@@ -696,6 +696,24 @@ fn a_streak_on_another_fingerprint_does_not_carry() {
 }
 
 #[test]
+fn an_updated_file_is_recorded_over_a_record_dated_ahead_of_the_clock() {
+    let before = file_sized("a.clap", tutti_plugin_db::Format::Clap, 1);
+    let (ahead, _) = recorded(described(attempt(9, &before, false)).outcome(None, &policy()));
+    let (record, _) = recorded(described(not_alone(2)).outcome(Some(&ahead), &policy()));
+    assert_eq!((record.attempt, record.started), (id(2), ts(2)));
+    assert_eq!(record.file, not_alone(2).file);
+}
+
+#[test]
+fn a_recovered_attempt_does_not_overwrite_what_a_later_one_recorded() {
+    let (later, _) = recorded(described(not_alone(9)).outcome(None, &policy()));
+    let recovered = crash(alone(2)).recovered_outcome(Some(&later), &policy());
+    let (record, retry) = recorded(recovered);
+    assert_eq!(record, later);
+    assert!(!retry);
+}
+
+#[test]
 fn the_same_attempt_folded_twice_is_the_identity() {
     // Each kind of record, replayed as a recovery does after the app was killed between save and cleanup.
     let cases: Vec<Vec<Evidence>> = vec![
@@ -749,7 +767,7 @@ fn an_older_success_does_not_overwrite_a_newer_failure() {
         recorded(failed(not_alone(2), FailureKind::Refused).outcome(Some(&listed), &policy()));
     assert!(is_failed(&failed_record));
     let (replayed, retry) =
-        recorded(described(not_alone(1)).outcome(Some(&failed_record), &policy()));
+        recorded(described(not_alone(1)).recovered_outcome(Some(&failed_record), &policy()));
     assert_eq!(replayed, failed_record);
     assert!(!retry);
 }
@@ -759,7 +777,8 @@ fn an_older_crash_does_not_leave_a_note_on_a_newer_listing() {
     let records = fold(&[crash(not_alone(1)), described(alone(2))], &policy());
     let (listed, _) = &records[1];
     assert!(notes(listed).is_empty());
-    let (replayed, retry) = recorded(crash(not_alone(1)).outcome(Some(listed), &policy()));
+    let (replayed, retry) =
+        recorded(crash(not_alone(1)).recovered_outcome(Some(listed), &policy()));
     assert_eq!(&replayed, listed);
     assert!(!retry);
 }
@@ -770,10 +789,10 @@ fn an_older_attempt_is_older_than_the_observations_of_a_kept_listing() {
     let records = fold(&[described(not_alone(1)), crash(not_alone(5))], &policy());
     let (kept, _) = &records[1];
     assert_eq!(kept.started, ts(1));
-    let (replayed, _) = recorded(crash(not_alone(3)).outcome(Some(kept), &policy()));
+    let (replayed, _) = recorded(crash(not_alone(3)).recovered_outcome(Some(kept), &policy()));
     assert_eq!(&replayed, kept);
     // A newer one is folded.
-    let (folded, _) = recorded(crash(alone(6)).outcome(Some(kept), &policy()));
+    let (folded, _) = recorded(crash(alone(6)).recovered_outcome(Some(kept), &policy()));
     assert_ne!(&folded, kept);
 }
 
