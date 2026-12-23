@@ -31,9 +31,12 @@ jobs:
       - run: cargo clippy -p tutti-plugin-host --all-targets --features vst3 --locked
       - run: cargo clippy -p tutti-plugin-host --all-targets --features clap,ara --locked
       - run: cargo clippy -p tutti-plugin-host --all-targets --features vst3,ara --locked
-      # The server with one format. Its tests need both, so they run in the `--all-features` runs alone.
+      # The server with one format. Its tests need both, so they run in the test job, with and without `ara`.
       - run: cargo clippy -p tutti-plugin-server --all-targets --features clap --locked
       - run: cargo clippy -p tutti-plugin-server --all-targets --features vst3 --locked
+      - run: cargo clippy -p tutti-plugin-server --all-targets --features clap,ara --locked
+      - run: cargo clippy -p tutti-plugin-server --all-targets --features vst3,ara --locked
+      - run: cargo clippy -p tutti-plugin-client --all-targets --features ara --locked
       - run: cargo test --workspace --all-features --doc --locked
       - run: cargo test --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --doc --locked
       - run: cargo doc --workspace --no-deps --all-features --locked
@@ -99,6 +102,8 @@ jobs:
       - run: cargo nextest run -p tutti-plugin-host --features vst3 --locked
       - run: cargo nextest run -p tutti-plugin-host --features clap,ara --locked
       - run: cargo nextest run -p tutti-plugin-host --features vst3,ara --locked
+      # The server without ARA, which `--all-features` builds in: what it answers an ARA request.
+      - run: cargo nextest run -p tutti-plugin-server --features clap,vst3 --locked
       # nextest does not run doctests.
       - run: cargo test --workspace --all-features --doc --locked
       - run: cargo test --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --doc --locked
