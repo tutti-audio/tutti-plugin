@@ -14,6 +14,7 @@ mod support;
 
 #[cfg(target_os = "linux")]
 mod priority;
+mod restores;
 
 use std::thread;
 use std::time::Instant;
@@ -622,4 +623,37 @@ fn a_server_runs_a_thousand_plugins() {
     for (controller, processor) in plugins {
         get(controller.close(processor));
     }
+}
+
+/// The second block follows the first too closely for the server to wake its main thread for what it left, so the value
+/// is read before any wake: the server gives its controller what the blocks left before it reads one.
+#[test]
+fn a_value_read_right_after_a_block_is_the_blocks() {
+    let (rig, server) = (Rig::new(), server());
+    let (mut controller, mut processor) = shared(&server, &rig, Format::Vst3);
+    let id = ParamId::new(GAIN);
+    let mut out = Output::new(&Default::default());
+    let mut audio = [0.0; FRAMES * 2];
+    for value in [0.25, 0.75] {
+        let value = Normalized::new(value).expect("in range");
+        let change = tutti_plugin_client::tutti_plugin_types::ParamChange { id, value };
+        audio_thread(|| {
+            let input = [0.0_f32; FRAMES * 2];
+            let inputs = [Planes::new(&input, ChannelCount::STEREO).expect("planes")];
+            processor
+                .push_param(Timed::new(Samples::ZERO, change))
+                .expect("room");
+            processor
+                .send(Process::new(Samples::new(FRAMES)).audio_in(&inputs))
+                .expect("sent");
+            let mut outputs = [PlanesMut::new(&mut audio, ChannelCount::STEREO).expect("planes")];
+            processor
+                .recv_deadline(far(), &mut outputs, &mut out)
+                .expect("a block");
+        });
+        if value.get() == 0.75 {
+            assert_eq!(get(controller.value(id)), value);
+        }
+    }
+    drop(controller);
 }
