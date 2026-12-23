@@ -5,8 +5,8 @@ use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
     Closed, Error, ErrorKind, Failed, Host, Layout, MenuAction, MenuItem, NoteName, ParamId,
-    ParamInfo, PluginSource, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
-    TrackInfo,
+    ParamInfo, PluginSource, PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup,
+    State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -136,6 +136,12 @@ pub(crate) trait FormatPlugin: Sized {
     /// What a take of an inactive plugin does besides reading `raised`: makes the calls the plugin asked for, adding
     /// what they raise, and reads the edits of the plugin's user.
     fn finish_take(&mut self, raised: &mut PendingNotices) -> Edits;
+
+    fn port_configs(&mut self) -> Result<Vec<PortConfig>, Error>;
+
+    fn current_port_config(&mut self) -> Result<Option<PortConfigId>, Error>;
+
+    fn select_port_config(&mut self, id: PortConfigId) -> Result<(), Error>;
 
     fn note_names(&mut self) -> Result<Vec<NoteName>, Error>;
 

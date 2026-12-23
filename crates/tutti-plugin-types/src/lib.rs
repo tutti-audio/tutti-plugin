@@ -10,7 +10,8 @@
 //!   loaded one.
 //! - **Activating:** [`Ports`] lists what a plugin has, [`Layout`] says which ports to use, and [`Setup`] adds the
 //!   sample rate and block size. [`Activation`] is what the plugin reports back, and [`Accepts`] what it takes of what
-//!   is pushed to it.
+//!   is pushed to it. A [`PortConfig`] is a set of audio ports the plugin offers ready-made, which you select by its
+//!   [`PortConfigId`].
 //! - **Playing:** [`Process`] is one block of audio, [`Event`] a note or MIDI message for the plugin, and [`Output`]
 //!   what the plugin sends back, which [`Event::try_from`] turns into events for another one, unless it says a
 //!   [`TryFromOutEventError`]. [`ProcessStatus`] says whether it needs more blocks. [`Transport`] tells the plugin
@@ -56,6 +57,7 @@ mod note;
 mod note_name;
 mod notice;
 mod param;
+mod port_config;
 mod ports;
 mod preset;
 mod process_error;
@@ -89,6 +91,7 @@ pub use note::{NoteId, OutNoteId};
 pub use note_name::NoteName;
 pub use notice::{EditKind, Notice, Notices, RestartReasons};
 pub use param::{ParamInfo, ParamInfoError};
+pub use port_config::{PortConfig, PortConfigId};
 pub use ports::{
     AudioPort, Direction, EventPort, Layout, LayoutError, MAX_AUDIO_PORTS, PortRole, Ports,
 };

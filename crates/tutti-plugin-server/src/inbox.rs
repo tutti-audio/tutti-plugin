@@ -79,6 +79,9 @@ fn ends(event: &Event) -> bool {
         | Ask::Save(_)
         | Ask::Restore(..)
         | Ask::SetTrack(_)
+        | Ask::PortConfigs
+        | Ask::CurrentPortConfig
+        | Ask::SelectPortConfig(_)
         | Ask::NoteNames
         | Ask::Programs
         | Ask::LoadPreset { .. }

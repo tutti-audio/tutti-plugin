@@ -37,7 +37,7 @@ pub(crate) fn request_layout(
         .collect::<Result<Vec<_>, Error>>()?;
     let failed = |e| error_map::clap("activate: the layout could not be applied", e);
     let Some(view) = plugin.configurable_audio_ports() else {
-        return port_configs::select(plugin, ports, layout);
+        return port_configs::select_for_layout(plugin, ports, layout);
     };
     if !view.can_apply_configuration(&requests).map_err(failed)? {
         return Err(Error::new(

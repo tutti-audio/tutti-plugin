@@ -5,8 +5,9 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
-    Closed, Error, InstanceId, MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, Ports,
-    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Closed, Error, InstanceId, MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo,
+    PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
+    TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -97,6 +98,74 @@ impl Plugin {
     /// Inputs and outputs are separate lists, in the plugin's own order. A port is identified by its index in its list.
     pub fn ports(&mut self) -> Reply<Ports> {
         self.connection.ask_for(self.id, Ask::Ports)
+    }
+
+    /// Asks for the port configurations the plugin offers, in the plugin's own order. A configuration can change how
+    /// many audio ports the plugin has, which a [`Layout`](crate::Layout) cannot.
+    ///
+    /// The list is empty for a plugin that offers none.
+    ///
+    /// # Errors
+    ///
+    /// [`Malformed`](tutti_plugin_types::ErrorKind::Malformed) if the plugin describes a configuration in a way that
+    /// makes no sense. A plugin can also fail with another kind.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    /// use tutti_plugin_client::Layout;
+    ///
+    /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// let timeout = Duration::from_secs(10);
+    /// let configs = plugin.port_configs().recv_timeout(timeout)?;
+    /// if let Some(most) = configs.iter().max_by_key(|config| config.audio_outputs) {
+    ///     plugin.select_port_config(most.id).recv_timeout(timeout)?;
+    /// }
+    /// // Read the ports after selecting, and activate with a layout made from them.
+    /// let layout = Layout::default_for(&plugin.ports().recv_timeout(timeout)?);
+    /// # let _ = layout;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Format details
+    ///
+    /// - CLAP: the plugin's `audio-ports-config` list.
+    /// - VST 3 has no such list, so it is always empty.
+    pub fn port_configs(&mut self) -> Reply<Vec<PortConfig>> {
+        self.connection.ask_for(self.id, Ask::PortConfigs)
+    }
+
+    /// Asks which configuration the plugin's ports are in.
+    ///
+    /// It is `None` when the plugin does not say, or when its ports are as none of its configurations.
+    ///
+    /// # Errors
+    ///
+    /// A plugin can fail with any kind.
+    ///
+    /// # Format details
+    ///
+    /// - CLAP: what `audio-ports-config-info` says. A plugin without that optional extension does not say.
+    /// - VST 3 has no configurations, so it is always `None`.
+    pub fn current_port_config(&mut self) -> Reply<Option<PortConfigId>> {
+        self.connection.ask_for(self.id, Ask::CurrentPortConfig)
+    }
+
+    /// Changes the plugin's audio ports to those of one of its [configurations](Self::port_configs).
+    ///
+    /// Read [`ports`](Self::ports) again afterwards, and make the [`Layout`](crate::Layout) you activate with from
+    /// those. An activation with such a layout keeps the configuration.
+    ///
+    /// # Errors
+    ///
+    /// - [`Refused`](tutti_plugin_types::ErrorKind::Refused): the plugin does not select it, as for an id it does not
+    ///   have.
+    /// - [`Unsupported`](tutti_plugin_types::ErrorKind::Unsupported): the plugin has no port configurations, as no
+    ///   VST 3 plugin has.
+    pub fn select_port_config(&mut self, id: PortConfigId) -> Reply<()> {
+        self.connection.ask_for(self.id, Ask::SelectPortConfig(id))
     }
 
     /// Asks for the plugin's parameters, in the plugin's own order.

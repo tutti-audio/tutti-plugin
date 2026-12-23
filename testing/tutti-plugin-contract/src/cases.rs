@@ -65,6 +65,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
     list.extend(crate::ump::cases());
     list.extend(crate::track::cases(format));
     list.extend(crate::note_names::cases(format));
+    list.extend(crate::port_configs::cases(format));
     list.extend(crate::programs::cases(format));
     list.extend(crate::presets::cases(format));
     list.extend(crate::menus::cases(format));

@@ -7,6 +7,7 @@ loads no plugin, touches no file and starts no thread or process. The feature `s
 - `InstanceId`: names one loaded plugin instance.
 - `ParamInfo { id, name, group, range, default, flags }` and `ParamFlags`: what a plugin says of one parameter.
 - `Ports`, `AudioPort`, `EventPort`, `Layout`: the ports a plugin declares, per direction, and the active layout.
+- `PortConfig`, `PortConfigId`: a set of audio ports a plugin offers ready-made.
 - `Setup`, `Capacity`, `ProcessMode`, `Activation`: what a plugin is activated with and what it reports.
 - `Event`, `Expression`, `NoteId`, `ParamChange`, `ParamModulation`, `OutEvent`: what a plugin is given and writes in a block
   (notes, note expressions, MIDI and SysEx messages, both ways), timed by `tutti_events::Timed`.

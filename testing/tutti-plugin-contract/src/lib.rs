@@ -44,6 +44,7 @@ mod notices;
 mod os;
 mod output;
 mod params;
+mod port_configs;
 mod ports;
 mod presets;
 mod process;

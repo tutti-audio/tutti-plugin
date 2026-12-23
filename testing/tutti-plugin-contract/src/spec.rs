@@ -5,8 +5,8 @@ use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_plugin_db::{ClapId, ClassUid, PluginId};
 use tutti_plugin_types::{
-    AudioPort, ErrorKind, EventPort, Expression, Layout, OutEvent, OutNoteId, ParamFlags, PortRole,
-    Ports, ProcessStatus,
+    AudioPort, ErrorKind, EventPort, Expression, Layout, OutEvent, OutNoteId, ParamFlags,
+    PortConfig, PortConfigId, PortRole, Ports, ProcessStatus,
 };
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Amplitude, Normalized, Pan, Semitones};
@@ -480,6 +480,8 @@ pub mod trigger {
     pub const PORT_CONFIGS: u8 = 103;
     /// CLAP: the plugin has `clap.audio-ports-config` alone.
     pub const PORT_CONFIGS_WITHOUT_INFO: u8 = 104;
+    /// CLAP: the plugin has `clap.audio-ports-config` alone, and counts one configuration more than it can give.
+    pub const PORT_CONFIGS_UNREADABLE: u8 = 105;
     /// From then on every call to switch an audio port is refused (CLAP).
     pub const REFUSE_PORTS: u8 = 79;
     /// Registers a timer of the first period.
@@ -716,6 +718,49 @@ pub const LATENCY: u32 = 137;
 pub const DEFAULT_TAIL: usize = 8191;
 /// The finite tail of [`script::PAST_CAP_TAIL`], in frames: 61 seconds at 48 kHz.
 pub const PAST_CAP_TAIL: usize = 61 * 48_000;
+
+/// The id of the test plugin's port configuration of stereo main ports.
+pub const STEREO_CONFIG: u32 = 10;
+/// The id of the one of mono main ports.
+pub const MONO_CONFIG: u32 = 11;
+/// The id of the one of mono main ports and a second, stereo, output.
+pub const TWO_OUTPUTS: u32 = 12;
+
+/// The CLAP test plugin's port configurations, in its order.
+pub fn port_configs() -> Vec<PortConfig> {
+    let config = |id, name: &str, audio_outputs, main| PortConfig {
+        id: PortConfigId::new(id),
+        name: name.to_owned(),
+        audio_inputs: 2,
+        audio_outputs,
+        main_input: Some(main),
+        main_output: Some(main),
+    };
+    vec![
+        config(STEREO_CONFIG, "Stereo", 1, ChannelCount::STEREO),
+        config(
+            TWO_OUTPUTS,
+            "Mono with a second output",
+            2,
+            ChannelCount::MONO,
+        ),
+        config(MONO_CONFIG, "Mono", 1, ChannelCount::MONO),
+    ]
+}
+
+/// The CLAP test plugin's ports once [`TWO_OUTPUTS`] is selected.
+pub fn two_output_ports() -> Ports {
+    let mut ports = ports(Format::Clap);
+    ports.audio_inputs[0].channels = ChannelMap::MONO;
+    ports.audio_outputs[0].channels = ChannelMap::MONO;
+    ports.audio_outputs.push(audio_port(
+        "Second out",
+        PortRole::Aux,
+        ChannelMap::STEREO,
+        true,
+    ));
+    ports
+}
 
 fn audio_port(name: &str, role: PortRole, channels: ChannelMap, default_active: bool) -> AudioPort {
     AudioPort {

@@ -22,8 +22,9 @@ use tutti_plugin_host as host;
 use tutti_plugin_types::{
     Accepts, Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId,
     MenuAction, MenuItem, NoteName, Notice, Output, ParamChange, ParamId, ParamInfo,
-    ParamModulation, PluginSource, Ports, PresetLocation, Process, ProcessError, ProcessStatus,
-    ProcessorCounts, ProgramList, PushError, Setup, State, StatePurpose, TrackInfo,
+    ParamModulation, PluginSource, PortConfig, PortConfigId, Ports, PresetLocation, Process,
+    ProcessError, ProcessStatus, ProcessorCounts, ProgramList, PushError, Setup, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -210,6 +211,27 @@ impl Plugin {
         match self {
             Plugin::Local(plugin) => plugin.close().map_err(|failed| failed.map(Plugin::Local)),
             Plugin::Remote(plugin) => Ok(answered(&plugin.close())),
+        }
+    }
+
+    pub(crate) fn port_configs(&mut self) -> Result<Vec<PortConfig>, Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.port_configs(),
+            Plugin::Remote(plugin) => answer(&plugin.port_configs()),
+        }
+    }
+
+    pub(crate) fn current_port_config(&mut self) -> Result<Option<PortConfigId>, Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.current_port_config(),
+            Plugin::Remote(plugin) => answer(&plugin.current_port_config()),
+        }
+    }
+
+    pub(crate) fn select_port_config(&mut self, id: PortConfigId) -> Result<(), Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.select_port_config(id),
+            Plugin::Remote(plugin) => answer(&plugin.select_port_config(id)),
         }
     }
 

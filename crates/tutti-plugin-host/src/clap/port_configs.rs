@@ -1,47 +1,104 @@
-//! A channel layout asked of a CLAP plugin through `audio-ports-config`: one of its ready-made configurations.
+//! A CLAP plugin's ready-made configurations (`audio-ports-config`): their list, the one selected, and the choice of
+//! one for a channel layout.
 
 use tutti_buffers::{ChannelCount, ChannelMap, MAX_CHANNELS};
 use tutti_clap::{
     AudioPortsConfig, ConfigurationRequest, Direction as Wire, Id, Inactive, Plugin,
-    PluginAudioPortsConfig, PluginAudioPortsConfigInfo, PortType,
+    PluginAudioPortsConfigInfo, PortType,
 };
-use tutti_plugin_types::{Direction, Error, ErrorKind, Layout, PortRole, Ports};
+use tutti_plugin_types::{
+    Direction, Error, ErrorKind, Layout, PortConfig, PortConfigId, PortRole, Ports,
+};
 
 use crate::clap::error_map;
 
+/// The plugin's configurations, in its order; none for a plugin without `audio-ports-config`.
+pub(crate) fn port_configs(plugin: &mut Plugin<Inactive>) -> Result<Vec<PortConfig>, Error> {
+    Ok(listed(plugin, "port_configs")?
+        .unwrap_or_default()
+        .into_iter()
+        .map(port_config)
+        .collect())
+}
+
+/// The configuration the plugin says is selected, which `audio-ports-config-info` alone says.
+pub(crate) fn current(plugin: &mut Plugin<Inactive>) -> Option<PortConfigId> {
+    let id = plugin.audio_ports_config_info()?.current_config()?;
+    Some(PortConfigId::new(id.get()))
+}
+
+/// Selects the configuration the app names.
+pub(crate) fn select(plugin: &mut Plugin<Inactive>, id: PortConfigId) -> Result<(), Error> {
+    let view = plugin.audio_ports_config().ok_or_else(|| {
+        Error::new(
+            ErrorKind::Unsupported,
+            "select_port_config: the plugin has no port configurations",
+        )
+    })?;
+    // CLAP's invalid id names no configuration, so the plugin is not asked for it.
+    let id = Id::new(id.get()).ok_or_else(|| {
+        Error::new(
+            ErrorKind::Refused,
+            "select_port_config: no configuration has this id",
+        )
+    })?;
+    view.select(id)
+        .map_err(|e| error_map::clap("select_port_config: the configuration was not selected", e))
+}
+
 /// Selects the first configuration, in the plugin's order, that fits `layout`. A configuration that cannot be read
 /// fails the call.
-pub(crate) fn select(
+pub(crate) fn select_for_layout(
     plugin: &mut Plugin<Inactive>,
     ports: &Ports,
     layout: &Layout,
 ) -> Result<(), Error> {
-    let configs = configs(plugin)?;
+    let unsupported = || {
+        Error::new(
+            ErrorKind::Unsupported,
+            "activate: the plugin cannot change its port layout",
+        )
+    };
+    let configs = listed(plugin, "activate")?.ok_or_else(unsupported)?;
     let id = first_fit(plugin, &configs, ports, layout)?.ok_or_else(|| {
         Error::new(
             ErrorKind::Refused,
             "activate: no port configuration of the plugin fits the layout",
         )
     })?;
-    view(plugin)?
+    plugin
+        .audio_ports_config()
+        .ok_or_else(unsupported)?
         .select(id)
         .map_err(|e| error_map::clap("activate: the layout could not be applied", e))
 }
 
-fn view(plugin: &mut Plugin<Inactive>) -> Result<PluginAudioPortsConfig<'_, Inactive>, Error> {
-    plugin.audio_ports_config().ok_or_else(|| {
-        Error::new(
-            ErrorKind::Unsupported,
-            "activate: the plugin cannot change its port layout",
-        )
-    })
+/// The list of configurations, or `None` for a plugin without `audio-ports-config`. One that cannot be read fails
+/// `call`.
+fn listed(
+    plugin: &mut Plugin<Inactive>,
+    call: &str,
+) -> Result<Option<Vec<AudioPortsConfig>>, Error> {
+    plugin
+        .audio_ports_config()
+        .map(|view| {
+            view.configs().collect::<Result<_, _>>().map_err(|e| {
+                error_map::clap(format!("{call}: a port configuration could not be read"), e)
+            })
+        })
+        .transpose()
 }
 
-fn configs(plugin: &mut Plugin<Inactive>) -> Result<Vec<AudioPortsConfig>, Error> {
-    view(plugin)?
-        .configs()
-        .collect::<Result<_, _>>()
-        .map_err(|e| error_map::clap("activate: a port configuration could not be read", e))
+fn port_config(config: AudioPortsConfig) -> PortConfig {
+    let count = |ports| usize::try_from(ports).unwrap_or(usize::MAX);
+    PortConfig {
+        id: PortConfigId::new(config.id.get()),
+        name: config.name,
+        audio_inputs: count(config.input_port_count),
+        audio_outputs: count(config.output_port_count),
+        main_input: config.main_input.map(|main| main.channel_count),
+        main_output: config.main_output.map(|main| main.channel_count),
+    }
 }
 
 /// The first of `configs` that fits `layout`: each port is compared when the plugin has `audio-ports-config-info`, and

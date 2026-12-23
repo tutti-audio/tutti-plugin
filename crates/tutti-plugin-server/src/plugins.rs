@@ -460,6 +460,15 @@ impl Plugins {
                 .controller()?
                 .menu_items(param)
                 .map(Answer::MenuItems),
+            (State::Inactive(plugin), Ask::PortConfigs) => {
+                plugin.port_configs().map(Answer::PortConfigs)
+            }
+            (State::Inactive(plugin), Ask::CurrentPortConfig) => {
+                plugin.current_port_config().map(Answer::CurrentPortConfig)
+            }
+            (State::Inactive(plugin), Ask::SelectPortConfig(config)) => {
+                plugin.select_port_config(config).map(|()| Answer::Done)
+            }
             (State::Inactive(plugin), Ask::NoteNames) => plugin.note_names().map(Answer::NoteNames),
             (State::Active(active), Ask::NoteNames) => {
                 active.controller()?.note_names().map(Answer::NoteNames)

@@ -53,6 +53,7 @@
 //! | Load a preset a CLAP plugin finds itself | [`Controller::load_preset`] |
 //! | Read and write VST 3's `.vstpreset` files (feature `vst3`) | the `vstpreset` module |
 //! | Tell the plugin its track's name and colour | [`Controller::set_track`] |
+//! | Switch a plugin to more outputs | [`Plugin::port_configs`], [`Plugin::select_port_config`] |
 //! | Name the notes in your piano roll | [`Controller::note_names`] |
 //! | List and choose the plugin's programs | [`Controller::programs`], [`Controller::set`] |
 //! | Show the plugin's window | [`Controller::editor`] |
@@ -123,6 +124,7 @@ mod param_receiver;
 mod param_sender;
 mod params;
 mod plugin;
+mod port_configs;
 mod presets;
 mod processor;
 mod programs;
@@ -163,10 +165,10 @@ pub use tutti_plugin_types::{
     Layout, LayoutError, LogSeverity, MAX_SYSEX_BYTES, MenuAction, MenuItem, MenuPosition,
     MenuRequest, MidiAccepts, NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange,
     Output, ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError,
-    ParamModulation, ParamRange, PluginLog, PluginSource, PortAccepts, PortRole, Ports,
-    PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts, Program,
-    ProgramList, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, StatePurpose,
-    TrackInfo, Transport, TryFromOutEventError, Wake,
+    ParamModulation, ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId,
+    PortRole, Ports, PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus,
+    ProcessorCounts, Program, ProgramList, PushError, PushErrorKind, RangeError, RestartReasons,
+    Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError, Wake,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_rt_main_thread::MainThreadMarker;

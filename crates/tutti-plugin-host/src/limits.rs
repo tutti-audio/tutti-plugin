@@ -7,8 +7,8 @@
 //!
 //! - CLAP: remote control pages, voice info, a state for duplicating a plugin,
 //!   what kind of track the plugin is on and its channels, parameter indication,
-//!   choosing a port configuration yourself, note port dialects, the 64-bit and in-place flags of audio ports, a floating editor window,
-//!   and the plugin's log while it runs.
+//!   note port dialects, the 64-bit and in-place flags of audio ports, a floating editor window, and the plugin's log
+//!   while it runs.
 //! - VST 3: units, program data, note expression types and their physical controls, key
 //!   switches, parameter function names and ids of replaced parameters, the rest of the channel context (beside the
 //!   track's name and colour), automation state,
@@ -20,10 +20,14 @@
 //!
 //! # Port layouts
 //!
-//! CLAP: a plugin that offers only ready-made port configurations has one of them selected for the layout you activate
-//! with. A configuration whose number of ports differs from the number the plugin declares now cannot be reached this
-//! way. For a plugin that describes only the main ports of its configurations, the choice is made by those alone, so a
-//! layout that also changes another port can be [`Refused`](crate::ErrorKind::Refused).
+//! A [`Layout`](crate::Layout) cannot change how many audio ports a plugin has. To do that,
+//! [select](crate::Plugin::select_port_config) one of the plugin's port configurations and make the layout from the
+//! ports it has then. Only CLAP has configurations.
+//!
+//! CLAP: a plugin that changes its channels through configurations alone has one selected when you activate with a
+//! layout that asks for other channels. CLAP describes only the main ports of a configuration, unless the plugin has
+//! the optional `audio-ports-config-info` extension. Without it, what the other ports are is not known until the
+//! configuration is selected, so a layout that also changes one of them can be [`Refused`](crate::ErrorKind::Refused).
 //!
 //! # Events and audio
 //!

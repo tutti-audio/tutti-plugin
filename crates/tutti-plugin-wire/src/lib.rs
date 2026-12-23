@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Accepts, Activation, Closed, ControllerCounts, EditorSize, Error, ErrorKind, InstanceId,
-    MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, Ports, PresetLocation, ProgramList,
-    Setup, State, StatePurpose, TrackInfo,
+    MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, PortConfig, PortConfigId, Ports,
+    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -70,7 +70,7 @@ pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 14;
+pub const PROTOCOL: u32 = 15;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -118,6 +118,9 @@ pub enum Ask<'a> {
     Params,
     Save(StatePurpose),
     Restore(Cow<'a, State>, StatePurpose),
+    PortConfigs,
+    CurrentPortConfig,
+    SelectPortConfig(PortConfigId),
     NoteNames,
     Programs,
     LoadPreset {
@@ -207,6 +210,9 @@ impl Ask<'_> {
             Ask::Save(_) => "save",
             Ask::Restore(..) => "restore",
             Ask::SetTrack(_) => "set_track",
+            Ask::PortConfigs => "port_configs",
+            Ask::CurrentPortConfig => "current_port_config",
+            Ask::SelectPortConfig(_) => "select_port_config",
             Ask::NoteNames => "note_names",
             Ask::Programs => "programs",
             Ask::LoadPreset { .. } => "load_preset",
@@ -274,6 +280,8 @@ pub enum Answer {
     Ports(Ports),
     Params(Vec<Result<ParamInfo, Error>>),
     Saved(State),
+    PortConfigs(Vec<PortConfig>),
+    CurrentPortConfig(Option<PortConfigId>),
     NoteNames(Vec<NoteName>),
     Programs(Vec<ProgramList>),
     MenuItems(Vec<MenuItem>),

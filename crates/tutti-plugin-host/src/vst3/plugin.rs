@@ -3,8 +3,9 @@
 use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
-    Closed, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo, Ports,
-    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Closed, Error, ErrorKind, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo,
+    PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
+    TrackInfo,
 };
 use tutti_units::Normalized;
 use tutti_vst3::{ClassId, Direction, Inactive, Plugin as Binding};
@@ -86,6 +87,22 @@ impl FormatPlugin for Binding<Inactive> {
 
     fn finish_take(&mut self, _: &mut PendingNotices) -> Edits {
         edits::take(self)
+    }
+
+    /// VST 3 has no list of port configurations.
+    fn port_configs(&mut self) -> Result<Vec<PortConfig>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn current_port_config(&mut self) -> Result<Option<PortConfigId>, Error> {
+        Ok(None)
+    }
+
+    fn select_port_config(&mut self, _: PortConfigId) -> Result<(), Error> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "select_port_config: a VST 3 plugin has no port configurations",
+        ))
     }
 
     fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {

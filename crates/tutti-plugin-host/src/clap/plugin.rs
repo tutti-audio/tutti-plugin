@@ -4,8 +4,8 @@ use tutti_buffers::Float;
 use tutti_clap::{Descriptor, Inactive, Plugin as Binding};
 use tutti_plugin_db::{ClapId, Format, PluginId};
 use tutti_plugin_types::{
-    Closed, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo, Ports,
-    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Closed, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo, PortConfig,
+    PortConfigId, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -14,7 +14,8 @@ use crate::clap::notices::take_raised;
 use crate::clap::param_io;
 use crate::clap::param_io::flushed_edits;
 use crate::clap::{
-    activate, error_map, layout, menu, note_names, params, ports, presets, state, track,
+    activate, error_map, layout, menu, note_names, params, port_configs, ports, presets, state,
+    track,
 };
 use crate::edits::Edits;
 use crate::format::FormatPlugin;
@@ -93,6 +94,18 @@ impl FormatPlugin for Binding<Inactive> {
             edits.notices = flushed_edits(self);
         }
         edits
+    }
+
+    fn port_configs(&mut self) -> Result<Vec<PortConfig>, Error> {
+        port_configs::port_configs(self)
+    }
+
+    fn current_port_config(&mut self) -> Result<Option<PortConfigId>, Error> {
+        Ok(port_configs::current(self))
+    }
+
+    fn select_port_config(&mut self, id: PortConfigId) -> Result<(), Error> {
+        port_configs::select(self, id)
     }
 
     fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
