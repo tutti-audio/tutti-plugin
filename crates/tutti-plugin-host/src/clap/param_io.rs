@@ -10,6 +10,7 @@ use tutti_clap::{
     Active, Cookie, Event, EventBody, EventCapacity, Inactive, OutEvents, ParamMod, ParamValue,
     Plugin, PluginParams,
 };
+use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Closed, ControllerCounts, EditKind, Error, ErrorKind, Failed, MenuAction, MenuItem, NoteName,
     Notice, ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamRange, PresetLocation,
@@ -24,6 +25,7 @@ use crate::clap::menu;
 use crate::clap::note_names;
 use crate::clap::notices::take_raised;
 use crate::clap::params::{flags, listed, steps};
+use crate::clap::plugin::plugin_id;
 use crate::clap::presets;
 use crate::clap::process::FLUSH_FRAMES;
 use crate::clap::state;
@@ -407,6 +409,14 @@ impl ControllerBinding for Main {
 
     fn plugin(&mut self) -> &mut dyn Any {
         &mut self.plugin
+    }
+
+    fn plugin_id(&self) -> PluginId {
+        plugin_id(self.plugin.descriptor())
+    }
+
+    fn name(&self) -> &str {
+        &self.plugin.descriptor().name
     }
 
     fn editor(&mut self) -> &mut dyn EditorBinding {

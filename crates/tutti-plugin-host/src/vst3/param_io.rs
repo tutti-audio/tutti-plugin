@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_events::Timed;
+use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Closed, ControllerCounts, EditKind, Error, ErrorKind, EventPort, Failed, MenuAction, MenuItem,
     NoteName, Notice, ParamAccepts, ParamFlags, ParamId, ParamInfo, PresetLocation, ProgramList,
@@ -37,6 +38,7 @@ use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::note_names;
 use crate::vst3::notices::raised;
 use crate::vst3::params::{flags, listed, units};
+use crate::vst3::plugin::plugin_id;
 use crate::vst3::presets;
 use crate::vst3::programs;
 use crate::vst3::state;
@@ -416,6 +418,14 @@ impl ControllerBinding for Main {
 
     fn plugin(&mut self) -> &mut dyn Any {
         &mut self.plugin
+    }
+
+    fn plugin_id(&self) -> PluginId {
+        plugin_id(self.plugin.class_id())
+    }
+
+    fn name(&self) -> &str {
+        &self.plugin.class_info().name
     }
 
     fn editor(&mut self) -> &mut dyn EditorBinding {

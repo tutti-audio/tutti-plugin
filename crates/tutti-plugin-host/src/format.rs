@@ -105,6 +105,12 @@ pub(crate) fn only<T>(ids: Vec<T>, show: impl Fn(T) -> Option<PluginId>) -> Resu
 pub(crate) trait FormatPlugin: Sized {
     fn format(&self) -> Format;
 
+    /// The id of the plugin, as [`PluginSource::with_id`] takes it.
+    fn plugin_id(&self) -> PluginId;
+
+    /// The plugin's own name.
+    fn name(&self) -> &str;
+
     fn ports(&mut self) -> Result<Ports, Error>;
 
     fn params(&mut self) -> Vec<Result<ParamInfo, Error>>;

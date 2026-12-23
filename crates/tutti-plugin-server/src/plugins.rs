@@ -305,6 +305,7 @@ impl Plugins {
                 // A CLAP plugin is asked, which is cheap. A VST 3 plugin answers only by making its view, which for
                 // many is their whole interface: it is taken to have one, and an open finds out.
                 let editor = loaded.format() == Format::Vst3 || loaded.editor().is_some();
+                let (plugin_id, name) = (loaded.plugin_id(), loaded.name().to_owned());
                 let state = State::Inactive(loaded);
                 let instance = Instance {
                     signal,
@@ -313,7 +314,11 @@ impl Plugins {
                     ara: ara::Extension::default(),
                 };
                 self.plugins.insert(id, instance);
-                Ok(Answer::Loaded { editor })
+                Ok(Answer::Loaded {
+                    editor,
+                    plugin_id,
+                    name,
+                })
             }
             Ask::Abandon => {
                 self.active(name, id)?.abandoned = true;

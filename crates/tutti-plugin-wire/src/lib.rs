@@ -70,7 +70,7 @@ pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 13;
+pub const PROTOCOL: u32 = 14;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -266,6 +266,10 @@ pub enum Answer {
     Loaded {
         /// Whether the plugin has an editor, as far as that is known without making one: true for VST 3.
         editor: bool,
+        /// Which plugin was loaded.
+        plugin_id: PluginId,
+        /// The plugin's own name.
+        name: String,
     },
     Ports(Ports),
     Params(Vec<Result<ParamInfo, Error>>),

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_buffers::Float;
 use tutti_ipc_exchange::{Layout as Slots, Requester};
-use tutti_plugin_db::Format;
+use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, EditKind, Error, ErrorKind, Failed,
     InstanceId, MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, PresetLocation,
@@ -19,6 +19,7 @@ use tutti_units::Normalized;
 use crate::connection::Connection;
 use crate::gestures::Gestures;
 use crate::notice_tracker::NoticeTracker;
+use crate::plugin::Identity;
 use crate::reply::{another, lost};
 use crate::values::{self, Values};
 use crate::{Editor, Plugin, Processor, Reply};
@@ -44,10 +45,11 @@ pub type Close<F> = Reply<Closed, Failed<Option<(Controller, Processor<F>)>>>;
 const DEPTH: usize = 2;
 
 pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
-    let (connection, instance, format, editor) = plugin.pass_on();
+    let (connection, instance, identity, editor) = plugin.pass_on();
+    let of_failed = Arc::clone(&identity);
     let back = move |connection, error: Error| {
         Err(Failed::new(
-            Some(Plugin::new(connection, instance, format, editor)),
+            Some(Plugin::new(connection, instance, of_failed, editor)),
             error,
         ))
     };
@@ -56,7 +58,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
         Ok(made) => made,
         Err(error) => {
             return connection.refused(
-                Plugin::new(Arc::clone(&connection), instance, format, editor),
+                Plugin::new(Arc::clone(&connection), instance, identity, editor),
                 error,
             );
         }
@@ -90,7 +92,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                 let (values, waiting) = values::channel(params);
                 let gestures = Arc::new(Gestures::new(waiting.ids()));
                 let tracker = NoticeTracker {
-                    format,
+                    format: identity.plugin_id.format(),
                     gestures: Arc::clone(&gestures),
                     values: Arc::clone(&values),
                 };
@@ -110,7 +112,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                 let controller = Controller {
                     connection,
                     id: instance,
-                    format,
+                    identity,
                     activation,
                     values,
                     ended,
@@ -190,7 +192,7 @@ fn merge(values: &mut Vec<(ParamId, Normalized)>, over: Vec<(ParamId, Normalized
 pub struct Controller {
     connection: Arc<Connection>,
     id: InstanceId,
-    format: Format,
+    identity: Arc<Identity>,
     activation: Activation,
     values: Arc<Values>,
     /// Tells the processor that the activation has ended.
@@ -202,6 +204,22 @@ pub struct Controller {
 }
 
 impl Controller {
+    fn format(&self) -> Format {
+        self.identity.plugin_id.format()
+    }
+
+    /// Returns which plugin this is, the same as [`Plugin::plugin_id`](crate::Plugin::plugin_id).
+    #[must_use]
+    pub fn plugin_id(&self) -> PluginId {
+        self.identity.plugin_id.clone()
+    }
+
+    /// Returns the plugin's name, the same as [`Plugin::name`](crate::Plugin::name).
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.identity.name
+    }
+
     /// Returns what the plugin reported when it was activated, such as its latency.
     ///
     /// This does not change while the plugin is active. If the plugin wants to change one of these values,
@@ -265,7 +283,7 @@ impl Controller {
     /// A VST 3 plugin can also reject the value later. You then get [`Notice::SetRefused`].
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         self.values.set().store(id, value)?;
-        if self.format == Format::Vst3 {
+        if self.format() == Format::Vst3 {
             self.connection.set_value(self.id, id, value);
         }
         Ok(())
@@ -520,7 +538,7 @@ impl Controller {
         self.values.begin_restore();
         let values = Arc::clone(&self.values);
         let link = Arc::downgrade(&self.connection);
-        let (instance, format, name) = (self.id, self.format, ask.name());
+        let (instance, format, name) = (self.id, self.format(), ask.name());
         self.connection.ask(self.id, ask, move |answer| {
             let replaced = match answer {
                 Ok(Answer::Done) => Ok(()),
@@ -571,7 +589,7 @@ impl Controller {
         // A late answer that has arrived may say a value was taken.
         processor.end();
         let values = Arc::clone(&self.values);
-        let (id, format, editor) = (self.id, self.format, self.editor);
+        let (id, identity, editor) = (self.id, Arc::clone(&self.identity), self.editor);
         self.end();
         let link = Arc::downgrade(&connection);
         connection.ask_as(id, Ask::Deactivate, Vec::new(), move |answer| {
@@ -593,7 +611,7 @@ impl Controller {
             let mut notices = connection.take_notices(id);
             // The next activation reads the tail, as the in-process host's deactivate says nothing of it.
             notices.retain(|notice| !matches!(notice, Notice::TailChanged(_)));
-            let mut deactivated = Deactivated::new(Plugin::new(connection, id, format, editor));
+            let mut deactivated = Deactivated::new(Plugin::new(connection, id, identity, editor));
             deactivated.stop_error = stop_error;
             deactivated.pending = theirs;
             deactivated.notices = notices;
@@ -659,7 +677,7 @@ impl fmt::Debug for Controller {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Controller")
             .field("id", &self.id)
-            .field("format", &self.format)
+            .field("format", &self.format())
             .finish_non_exhaustive()
     }
 }

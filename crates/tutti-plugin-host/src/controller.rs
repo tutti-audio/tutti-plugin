@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use tutti_buffers::Float;
+use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, Error, ErrorKind, Failed, InstanceId,
     MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, PresetLocation, ProgramList, State,
@@ -124,6 +125,10 @@ pub(crate) trait ControllerBinding {
 
     /// The binding's plugin, of the type its format has.
     fn plugin(&mut self) -> &mut dyn Any;
+
+    fn plugin_id(&self) -> PluginId;
+
+    fn name(&self) -> &str;
 }
 
 /// The main-thread half of an active plugin.
@@ -226,6 +231,18 @@ impl Controller {
     #[must_use]
     pub fn activation(&self) -> &Activation {
         &self.inner.activation
+    }
+
+    /// Returns which plugin this is, the same as [`Plugin::plugin_id`](crate::Plugin::plugin_id).
+    #[must_use]
+    pub fn plugin_id(&self) -> PluginId {
+        self.binding.plugin_id()
+    }
+
+    /// Returns the plugin's name, the same as [`Plugin::name`](crate::Plugin::name).
+    #[must_use]
+    pub fn name(&self) -> &str {
+        self.binding.name()
     }
 
     /// Returns the id of this instance, the same as [`Plugin::id`](crate::Plugin::id) before it was activated.

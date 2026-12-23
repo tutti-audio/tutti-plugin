@@ -15,7 +15,8 @@ use crate::{Format, spec};
 
 /// The lifecycle cases that apply to `format`: a case only a format can fail is listed for that format alone.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
-    let common: [(&'static str, Case); 22] = [
+    let common: [(&'static str, Case); 23] = [
+        ("a_plugin_says_which_plugin_it_is", says_which_plugin_it_is),
         (
             "the_plugin_is_told_the_render_mode",
             the_plugin_is_told_the_render_mode,
@@ -153,6 +154,24 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 
 const RATE: f64 = 44_100.0;
 const BLOCK: u32 = 256;
+
+/// The id is the one the plugin was loaded by and the name is the plugin's own, before and after an activation.
+fn says_which_plugin_it_is(ctx: &Ctx<'_>) {
+    let id = spec::plugin_id(ctx.format);
+    let name = "Tutti Shared";
+    let plugin = load(ctx);
+    assert_eq!((plugin.plugin_id(), plugin.name()), (id.clone(), name));
+    let (controller, processor) = plugin
+        .activate::<f32>(crate::process::setup(crate::process::layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
+    assert_eq!(
+        (controller.plugin_id(), controller.name()),
+        (id.clone(), name)
+    );
+    let plugin = deactivate(controller, processor);
+    assert_eq!((plugin.plugin_id(), plugin.name()), (id, name));
+    close(plugin);
+}
 
 fn setup_with(layout: Layout, rate: SampleRate, block: u32) -> Setup {
     let block = MaxBlock::new(Samples::new(block as usize)).expect("a block");

@@ -1,8 +1,8 @@
 //! CLAP's inactive plugin as the layer's [`Plugin`](crate::Plugin) asks of it.
 
 use tutti_buffers::Float;
-use tutti_clap::{Inactive, Plugin as Binding};
-use tutti_plugin_db::Format;
+use tutti_clap::{Descriptor, Inactive, Plugin as Binding};
+use tutti_plugin_db::{ClapId, Format, PluginId};
 use tutti_plugin_types::{
     Closed, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo, Ports,
     PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
@@ -20,9 +20,23 @@ use crate::format::Loaded;
 use crate::menu::Menus;
 use crate::notices::Raised;
 
+/// The id the plugin was created by.
+pub(super) fn plugin_id(descriptor: &Descriptor) -> PluginId {
+    let id = ClapId::new(descriptor.id.clone()).expect("a plugin is created only by a usable id");
+    PluginId::Clap(id)
+}
+
 impl FormatPlugin for Binding<Inactive> {
     fn format(&self) -> Format {
         Format::Clap
+    }
+
+    fn plugin_id(&self) -> PluginId {
+        plugin_id(self.descriptor())
+    }
+
+    fn name(&self) -> &str {
+        &self.descriptor().name
     }
 
     fn ports(&mut self) -> Result<Ports, Error> {

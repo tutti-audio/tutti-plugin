@@ -1,12 +1,12 @@
 //! VST 3's inactive plugin as the layer's [`Plugin`](crate::Plugin) asks of it.
 
 use tutti_buffers::Float;
-use tutti_plugin_db::Format;
+use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
     Closed, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo, Ports,
     PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
-use tutti_vst3::{Direction, Inactive, Plugin as Binding};
+use tutti_vst3::{ClassId, Direction, Inactive, Plugin as Binding};
 
 use crate::activate::Activated;
 use crate::edits::Edits;
@@ -19,9 +19,26 @@ use crate::vst3::{
     programs, state, track,
 };
 
+/// The id of the class, as it is printed: Steinberg's order, on every OS.
+pub(super) fn plugin_id(class: &ClassId) -> PluginId {
+    let uid = class
+        .to_string()
+        .parse()
+        .expect("a class id prints as 32 hex digits");
+    PluginId::Vst3(uid)
+}
+
 impl FormatPlugin for Binding<Inactive> {
     fn format(&self) -> Format {
         Format::Vst3
+    }
+
+    fn plugin_id(&self) -> PluginId {
+        plugin_id(self.class_id())
+    }
+
+    fn name(&self) -> &str {
+        &self.class_info().name
     }
 
     fn ports(&mut self) -> Result<Ports, Error> {

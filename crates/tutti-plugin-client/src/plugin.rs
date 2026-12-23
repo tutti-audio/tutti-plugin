@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use tutti_buffers::Float;
-use tutti_plugin_db::Format;
+use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
     Closed, Error, InstanceId, MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, Ports,
     PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
@@ -15,6 +15,12 @@ use crate::activation::{self, Activate};
 use crate::connection::Connection;
 use tutti_plugin_wire::Ask;
 
+/// Which plugin an instance is, as the server said when it loaded it.
+pub(crate) struct Identity {
+    pub(crate) plugin_id: PluginId,
+    pub(crate) name: String,
+}
+
 /// A loaded plugin in a [`Server`](crate::Server) that is not playing yet.
 ///
 /// It works like the `Plugin` of `tutti-plugin-host`, which runs in your own process. The difference is that the
@@ -25,7 +31,7 @@ use tutti_plugin_wire::Ask;
 pub struct Plugin {
     connection: Arc<Connection>,
     id: InstanceId,
-    format: Format,
+    identity: Arc<Identity>,
     /// Whether the plugin has an editor, as the server said.
     editor: bool,
     /// Whether the server still has to be told to close it.
@@ -38,13 +44,13 @@ impl Plugin {
     pub(crate) fn new(
         connection: Arc<Connection>,
         id: InstanceId,
-        format: Format,
+        identity: Arc<Identity>,
         editor: bool,
     ) -> Plugin {
         Plugin {
             connection,
             id,
-            format,
+            identity,
             editor,
             open: true,
             moved: false,
@@ -67,7 +73,22 @@ impl Plugin {
     /// Returns whether this is a CLAP or a VST 3 plugin.
     #[must_use]
     pub fn format(&self) -> Format {
-        self.format
+        self.identity.plugin_id.format()
+    }
+
+    /// Returns which plugin this is: the id a scan lists it under and
+    /// [`PluginSource::with_id`](tutti_plugin_types::PluginSource::with_id) loads it by.
+    ///
+    /// [`id`](Self::id) is the id of this instance, which two instances of one plugin do not share.
+    #[must_use]
+    pub fn plugin_id(&self) -> PluginId {
+        self.identity.plugin_id.clone()
+    }
+
+    /// Returns the plugin's own name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.identity.name
     }
 
     /// Asks for the plugin's audio and event ports.
@@ -304,12 +325,12 @@ impl Plugin {
     }
 
     /// Gives up this handle for another of the same instance.
-    pub(crate) fn pass_on(mut self) -> (Arc<Connection>, InstanceId, Format, bool) {
+    pub(crate) fn pass_on(mut self) -> (Arc<Connection>, InstanceId, Arc<Identity>, bool) {
         self.moved = true;
         (
             Arc::clone(&self.connection),
             self.id,
-            self.format,
+            Arc::clone(&self.identity),
             self.editor,
         )
     }
@@ -335,7 +356,7 @@ impl fmt::Debug for Plugin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Plugin")
             .field("id", &self.id)
-            .field("format", &self.format)
+            .field("format", &self.format())
             .finish_non_exhaustive()
     }
 }

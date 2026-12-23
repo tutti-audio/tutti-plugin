@@ -98,6 +98,20 @@ impl Plugin {
         }
     }
 
+    pub(crate) fn plugin_id(&self) -> PluginId {
+        match self {
+            Plugin::Local(plugin) => plugin.plugin_id(),
+            Plugin::Remote(plugin) => plugin.plugin_id(),
+        }
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Plugin::Local(plugin) => plugin.name(),
+            Plugin::Remote(plugin) => plugin.name(),
+        }
+    }
+
     pub(crate) fn ports(&mut self) -> Result<Ports, Error> {
         match self {
             Plugin::Local(plugin) => plugin.ports(),
@@ -260,6 +274,20 @@ impl Controller {
         match self {
             Controller::Local(controller) => controller.value(id),
             Controller::Remote(controller) => answer(&controller.value(id)),
+        }
+    }
+
+    pub(crate) fn plugin_id(&self) -> PluginId {
+        match self {
+            Controller::Local(controller) => controller.plugin_id(),
+            Controller::Remote(controller) => controller.plugin_id(),
+        }
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Controller::Local(controller) => controller.name(),
+            Controller::Remote(controller) => controller.name(),
         }
     }
 

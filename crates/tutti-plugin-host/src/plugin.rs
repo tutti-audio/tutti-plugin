@@ -4,7 +4,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use tutti_plugin_db::Format;
+use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{Closed, Error, Failed, Host, InstanceId, ParamInfo, PluginSource, Ports};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Losses;
@@ -227,5 +227,33 @@ impl Plugin {
     #[must_use]
     pub fn format(&self) -> Format {
         each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::format(plugin))
+    }
+
+    /// Returns which plugin this is: the id a scan lists it under and [`PluginSource::with_id`] loads it by.
+    ///
+    /// [`id`](Self::id) is the id of this instance, which two instances of one plugin do not share.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::{Plugin, PluginSource};
+    ///
+    /// # fn example(plugin: Plugin) {
+    /// // Store this with the plugin's state, to load it again.
+    /// let id = plugin.plugin_id();
+    /// println!("{} is {id}", plugin.name());
+    /// let again = PluginSource::new("/path/to/plugin.clap").with_id(id);
+    /// # let _ = again;
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn plugin_id(&self) -> PluginId {
+        each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::plugin_id(plugin))
+    }
+
+    /// Returns the plugin's own name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::name(plugin))
     }
 }

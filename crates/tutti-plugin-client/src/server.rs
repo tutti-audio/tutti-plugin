@@ -7,6 +7,7 @@ use std::time::Duration;
 use tutti_plugin_types::{Error, ErrorKind, Host, InstanceId, PluginSource};
 
 use crate::connection::Connection;
+use crate::plugin::Identity;
 use crate::reply::another;
 use crate::{Plugin, Reply};
 use tutti_plugin_wire::{Answer, Ask};
@@ -81,12 +82,9 @@ impl Server {
     /// A relative path starts from the folder your app was in when it started the server.
     pub fn load(&self, source: impl Into<PluginSource>, host: &Host) -> Reply<Plugin> {
         let source = source.into();
-        let format = match source.format() {
-            Ok(format) => format,
-            Err(error) => {
-                return Reply::failed(error, Arc::clone(&self.connection));
-            }
-        };
+        if let Err(error) = source.format() {
+            return Reply::failed(error, Arc::clone(&self.connection));
+        }
         let instance = next_id();
         self.connection.add(instance, host.wake());
         let ask = Ask::Load {
@@ -101,8 +99,13 @@ impl Server {
                 .upgrade()
                 .ok_or_else(|| Error::new(ErrorKind::Gone, "load: the server was dropped"))?;
             match answer {
-                Ok(Answer::Loaded { editor }) => {
-                    Ok(Plugin::new(connection, instance, format, editor))
+                Ok(Answer::Loaded {
+                    editor,
+                    plugin_id,
+                    name,
+                }) => {
+                    let identity = Arc::new(Identity { plugin_id, name });
+                    Ok(Plugin::new(connection, instance, identity, editor))
                 }
                 Ok(_) => {
                     connection.remove(instance);
