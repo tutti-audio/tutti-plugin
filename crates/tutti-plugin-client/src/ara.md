@@ -28,7 +28,9 @@ calls are [`tutti_ara::Error`].
   thread that reads the server, with nothing locked.
 - **What the plugin tells arrives later.** [`DocumentController::events`] and
   [`DocumentController::take_notices`] give what has arrived, and never wait; the wake of the host of the plugin the
-  factory came from runs when something has.
+  factory came from runs when something has. What the plugin tells on a thread of its own (a failed
+  read, a panic in the app's reader) is sent with the server's answer to the next request about its documents:
+  [`DocumentController::notify_model_updates`], which an ARA host calls regularly, is one.
 - **A message has a limit** ([`wire::MAX_MESSAGE`](crate::wire::MAX_MESSAGE)): an archive longer than it is refused,
   by name, before anything is sent, and a store that would be longer is the error of its reply.
 

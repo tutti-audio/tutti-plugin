@@ -52,15 +52,13 @@ fn sample(channel: usize, frame: i64) -> f64 {
 }
 
 fn format(channels: u32, is_64_bit: bool) -> ReaderFormat {
-    // It has no constructor: written as its fields, in their order.
-    let fields = (
-        channels,
-        tutti_units::SampleRate::HZ_48000,
-        tutti_units::Samples::new(10_000_000),
-        is_64_bit,
-    );
-    let written = wire::encode("test", &fields).expect("encoded");
-    wire::decode(&written).expect("a format")
+    let rate = tutti_units::SampleRate::HZ_48000;
+    let format = ReaderFormat::new(channels, rate, tutti_units::Samples::new(10_000_000));
+    if is_64_bit {
+        format.with_64_bit()
+    } else {
+        format
+    }
 }
 
 /// A client whose readers have [`sample`]s, and the frames of each read it was asked for.

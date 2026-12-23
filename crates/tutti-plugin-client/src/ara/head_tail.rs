@@ -47,6 +47,11 @@ impl HeadTailTimes {
     /// `None` until the server has said it (the reply of the cycle that made the region comes after), from the call
     /// that destroys the region on, once the document is closed or the server has ended, and for an answer of the
     /// plugin's that the header does not allow. A render during an edit may see the times of before it.
+    ///
+    /// It can also answer `None` once while new values are being written: it copies them up to 64 times, and gives up
+    /// when every copy ran into the write, as when the writing thread is preempted in the middle of one. A render
+    /// thread keeps the last times it read and goes on with those; whether its region is still there is the app's to
+    /// know, which destroys it.
     #[must_use]
     pub fn get(&self) -> Option<HeadTail> {
         let shared = &self.shared;

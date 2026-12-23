@@ -144,15 +144,12 @@ impl Asker {
     }
 
     fn open(&mut self, reader: u64, source: u64, channels: u32, is_64_bit: bool) -> Tag {
-        // It has no constructor: written as its fields, in their order.
-        let fields = (
-            channels,
-            SampleRate::HZ_48000,
-            Samples::new(1_000_000),
-            is_64_bit,
-        );
-        let written = crate::wire::encode("test", &fields).expect("encoded");
-        let format = crate::wire::decode(&written).expect("a format");
+        let format = ReaderFormat::new(channels, SampleRate::HZ_48000, Samples::new(1_000_000));
+        let format = if is_64_bit {
+            format.with_64_bit()
+        } else {
+            format
+        };
         let source = AudioSourceId::new(source);
         self.ask(Request::Open {
             reader,
