@@ -141,7 +141,7 @@ impl<F: Float> Processor<F> {
     ///
     /// ```no_run
     /// use tutti_plugin_host::Processor;
-    /// use tutti_plugin_host::tutti_events::Timed;
+    /// use tutti_plugin_host::Timed;
     /// use tutti_plugin_host::tutti_midi1::channel_voice::NoteNumber;
     /// use tutti_plugin_host::Event;
     /// use tutti_plugin_host::tutti_units::{Samples, Velocity};
@@ -213,7 +213,7 @@ impl<F: Float> Processor<F> {
     ///
     /// ```no_run
     /// use tutti_plugin_host::Processor;
-    /// use tutti_plugin_host::tutti_events::Timed;
+    /// use tutti_plugin_host::Timed;
     /// use tutti_plugin_host::tutti_units::Normalized;
     /// use tutti_plugin_host::{ParamChange, ParamId};
     /// use tutti_plugin_host::tutti_units::Samples;

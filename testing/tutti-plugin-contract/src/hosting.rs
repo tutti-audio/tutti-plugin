@@ -20,10 +20,10 @@ use tutti_plugin_client as client;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_host as host;
 use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId, MenuAction,
-    MenuItem, NoteName, Notice, Output, ParamChange, ParamId, ParamInfo, ParamModulation,
-    PluginSource, Ports, PresetLocation, Process, ProcessError, ProcessStatus, ProcessorCounts,
-    ProgramList, PushError, Setup, State, StatePurpose, TrackInfo,
+    Accepts, Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId,
+    MenuAction, MenuItem, NoteName, Notice, Output, ParamChange, ParamId, ParamInfo,
+    ParamModulation, PluginSource, Ports, PresetLocation, Process, ProcessError, ProcessStatus,
+    ProcessorCounts, ProgramList, PushError, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -239,6 +239,13 @@ impl Controller {
         match self {
             Controller::Local(controller) => controller.activation(),
             Controller::Remote(controller) => controller.activation(),
+        }
+    }
+
+    pub(crate) fn check_writable(&mut self) -> Vec<(ParamId, Result<(), Error>)> {
+        match self {
+            Controller::Local(controller) => controller.check_writable(),
+            Controller::Remote(controller) => controller.check_writable(),
         }
     }
 
@@ -488,6 +495,13 @@ impl<F: Float> fmt::Debug for Processor<F> {
 }
 
 impl<F: Float> Processor<F> {
+    pub(crate) fn accepts(&self) -> &Accepts {
+        match self {
+            Processor::Local(processor) => processor.accepts(),
+            Processor::Remote(processor) => processor.accepts(),
+        }
+    }
+
     pub(crate) fn push_event<'a>(
         &mut self,
         event: Timed<Event<'a>>,

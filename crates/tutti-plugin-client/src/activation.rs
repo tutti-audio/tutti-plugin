@@ -253,6 +253,27 @@ impl Controller {
         Ok(())
     }
 
+    /// Returns every parameter, sorted by id, with what [`set`](Self::set) answers for it whatever the value: `Err` if
+    /// it takes none.
+    ///
+    /// The refusals are those of the parameters the plugin had when it was activated. A VST 3 plugin may still refuse a
+    /// value of a parameter that is writable here.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(controller: &mut tutti_plugin_client::Controller) {
+    /// for (id, writable) in controller.check_writable() {
+    ///     if let Err(why) = writable {
+    ///         println!("parameter {} takes no value: {why}", id.get());
+    ///     }
+    /// }
+    /// # }
+    /// ```
+    pub fn check_writable(&mut self) -> Vec<(ParamId, Result<(), Error>)> {
+        self.values.set().writable()
+    }
+
     /// Returns the values you have [set](Self::set) that the plugin has not received yet, sorted by id.
     ///
     /// A value leaves this list when you receive the block or flush that delivered it.

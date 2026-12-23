@@ -92,6 +92,7 @@ pub use tutti_buffers as buffers;
 #[cfg(feature = "clap")]
 pub use tutti_clap as clap;
 pub use tutti_events as events;
+pub use tutti_events::Timed;
 pub use tutti_midi1 as midi1;
 pub use tutti_music as music;
 pub use tutti_plugin_host::{keyboard_types, raw_window_handle, web_time};
@@ -106,14 +107,15 @@ pub use tutti_plugin_host::vstpreset;
 
 pub use tutti_plugin_db::{ClapId, ClassUid, Format, ParseIdError, PluginId};
 pub use tutti_plugin_types::{
-    Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction, EditKind,
-    EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout,
-    LayoutError, LogSeverity, MenuAction, MenuItem, MenuPosition, MenuRequest, NoteId, NoteName,
-    Notice, OutEvent, OutEvents, OutNoteId, OutOfRange, Output, ParamChange, ParamFlags, ParamId,
-    ParamInfo, ParamInfoError, ParamModulation, ParamRange, PluginLog, PluginSource, PortRole,
-    Ports, PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts,
-    Program, ProgramList, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State,
-    StatePurpose, TrackInfo, Transport, TryFromOutEventError, Wake,
+    Accepts, Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction,
+    EditKind, EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId,
+    Layout, LayoutError, LogSeverity, MAX_SYSEX_BYTES, MenuAction, MenuItem, MenuPosition,
+    MenuRequest, MidiAccepts, NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange,
+    Output, ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError,
+    ParamModulation, ParamRange, PluginLog, PluginSource, PortAccepts, PortRole, Ports,
+    PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts, Program,
+    ProgramList, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, StatePurpose,
+    TrackInfo, Transport, TryFromOutEventError, Wake,
 };
 pub use tutti_rt_main_thread::MainThreadMarker;
 

@@ -143,6 +143,14 @@ impl Set {
         (!self.applied.get().has_reached(at)).then_some(value)
     }
 
+    /// Every parameter with what `set` answers for it whatever the value, in id order.
+    pub(crate) fn writable(&self) -> Vec<(ParamId, Result<(), Error>)> {
+        self.params
+            .iter()
+            .map(|(id, _)| (*id, self.settable(*id).map(drop)))
+            .collect()
+    }
+
     /// The value set for `id` that the plugin is not known to have taken.
     pub(crate) fn pending_of(&self, id: ParamId) -> Option<Normalized> {
         let slot = self.params.binary_search_by_key(&id, |(id, _)| *id).ok()?;

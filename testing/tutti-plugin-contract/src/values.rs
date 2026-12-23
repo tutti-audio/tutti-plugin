@@ -4,7 +4,7 @@
 use std::num::NonZeroU32;
 
 use crate::hosting::{Controller, Hosting, Processor};
-use tutti_plugin_types::{ErrorKind, ParamChange, ParamId, Setup};
+use tutti_plugin_types::{ErrorKind, ParamChange, ParamFlags, ParamId, PushErrorKind, Setup};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::Normalized;
 
@@ -53,6 +53,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         (
             "a_value_outside_the_range_is_not_passed_on",
             a_value_outside_the_range,
+        ),
+        (
+            "what_takes_no_value_is_listed",
+            what_takes_no_value_is_listed,
         ),
         ("conversions_are_the_test_plugins", conversions),
         ("an_answer_outside_the_range_is_malformed", wild_answers),
@@ -305,6 +309,38 @@ fn telling_the_edit_controller(ctx: &Ctx<'_>) {
         .set_controller_value(id(u32::MAX), n(0.0))
         .expect_err("no such parameter");
     assert_eq!(error.kind(), ErrorKind::NotFound);
+    end(controller, processor);
+}
+
+/// Every parameter is listed once, the read-only one as refused, and the processor refuses a change of it alike.
+fn what_takes_no_value_is_listed(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = start(ctx, 0);
+    let listed: Vec<_> = controller
+        .check_writable()
+        .into_iter()
+        .map(|(id, writable)| (id.get(), writable.map_err(|error| error.kind())))
+        .collect();
+    let mut expected: Vec<_> = spec::PARAMS
+        .iter()
+        .map(|param| {
+            // VST 3's hidden parameters are read-only too.
+            let refused = spec::flags(ctx.format, param).contains(ParamFlags::READ_ONLY);
+            let writable = if refused {
+                Err(ErrorKind::Refused)
+            } else {
+                Ok(())
+            };
+            (param.id, writable)
+        })
+        .collect();
+    expected.sort_by_key(|(id, _)| *id);
+    assert_eq!(listed, expected);
+    let accepts = processor.accepts();
+    assert_eq!(
+        accepts.check_change(id(spec::id::METER)),
+        Err(PushErrorKind::ReadOnly)
+    );
+    assert!(accepts.check_change(id(spec::id::GAIN)).is_ok());
     end(controller, processor);
 }
 

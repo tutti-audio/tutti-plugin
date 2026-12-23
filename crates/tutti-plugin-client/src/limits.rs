@@ -9,7 +9,14 @@
 //! - A CLAP plugin that has only a floating editor window has no editor.
 //! - [`editor`](crate::Plugin::editor) is `Some` for every VST 3 plugin: one without a window is found out when you
 //!   open it.
-//! - You cannot send keys or focus changes to an editor inside your window.
+//! - You cannot send keys or focus changes to an editor inside your window, and there is no `open_sized`: an editor
+//!   is opened with [`open_in`](crate::Editor::open_in), which takes the size from the plugin.
+//! - A value cannot be set on the audio thread: the processor has no `set_value` and no `has_pending_values`, and the
+//!   controller no `set_controller_value`. [`Controller::set`](crate::Controller::set) and
+//!   [`Processor::push_param`](crate::Processor::push_param) are the two ways to change a parameter.
+//! - The processor has no `take_gestures` and no `take_for_controller`. Ask
+//!   [`in_gesture`](crate::Processor::in_gesture) about a parameter; what else the plugin has for your app comes with
+//!   [`take_notices`](crate::Controller::take_notices) without a take from the processor.
 //! - A plugin that draws its own context menus gets no items of your app's in them, and a VST 3 plugin cannot be asked
 //!   for its items for a menu of yours.
 //! - A context menu a plugin asks for at a position in its window: for an editor in a window of the server's own, your

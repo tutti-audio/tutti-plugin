@@ -251,6 +251,22 @@ impl<F: Float> Processor<F> {
         let _ = self.take_late(Call::Process);
     }
 
+    /// Returns what the processor accepts of what is pushed to it, fixed for the activation.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_client::Processor;
+    ///
+    /// fn event_inputs(processor: &Processor<f32>) -> usize {
+    ///     processor.accepts().event_inputs.len()
+    /// }
+    /// ```
+    #[must_use]
+    pub fn accepts(&self) -> &Accepts {
+        &self.accepts
+    }
+
     /// Sends a note or another event to the plugin with the next block.
     ///
     /// `event.offset` says when it happens, counted in samples from the start of the block. Push events in the order
