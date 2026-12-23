@@ -112,6 +112,26 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
                 a_fixed_layout_is_unsupported,
             ),
             (
+                "a_ready_made_configuration_grants_a_layout",
+                a_ready_made_configuration_grants_a_layout,
+            ),
+            (
+                "a_layout_no_configuration_fits_is_refused",
+                a_layout_no_configuration_fits_is_refused,
+            ),
+            (
+                "a_configuration_selected_and_not_applied_is_refused",
+                a_configuration_selected_and_not_applied_is_refused,
+            ),
+            (
+                "a_refused_configuration_returns_the_plugin",
+                a_refused_configuration_returns_the_plugin,
+            ),
+            (
+                "configurable_ports_come_before_configurations",
+                configurable_ports_come_before_configurations,
+            ),
+            (
                 "a_plugin_that_switches_no_port_keeps_them_on",
                 a_plugin_that_switches_no_port_keeps_them_on,
             ),
@@ -814,6 +834,135 @@ fn a_fixed_layout_is_unsupported(ctx: &Ctx<'_>) {
     assert!(error.reason().starts_with("activate: "), "{error}");
     let (controller, processor) = activate(plugin, setup(ctx));
     end(controller, processor);
+}
+
+/// The plugin as one that offers its layouts as ready-made configurations alone, with the script `word` besides.
+fn load_with_configurations(ctx: &Ctx<'_>, word: u32, trigger: u8) -> Plugin {
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, spec::script::FIXED_LAYOUT | word, trigger);
+    plugin
+}
+
+/// Without `configurable-audio-ports` a configuration is selected, with each port's details and without them, and a
+/// later activation selects the one it needs.
+fn a_ready_made_configuration_grants_a_layout(ctx: &Ctx<'_>) {
+    for trigger in [
+        spec::trigger::PORT_CONFIGS,
+        spec::trigger::PORT_CONFIGS_WITHOUT_INFO,
+    ] {
+        let plugin = load_with_configurations(ctx, 0, trigger);
+        let (mut controller, processor) = activate(plugin, mono_setup(ctx));
+        let mut granted = spec::ports(ctx.format);
+        granted.audio_inputs[0].channels = ChannelMap::MONO;
+        granted.audio_outputs[0].channels = ChannelMap::MONO;
+        assert_eq!(controller.activation().ports(), &granted, "{trigger}");
+        assert_eq!(controller.activation().layout(), &mono(ctx), "{trigger}");
+        let saved = controller_transcripts(&mut controller).swap_remove(0);
+        assert_eq!(asked(&saved), spec::layout_records(ctx.format), "{trigger}");
+
+        let plugin = deactivate(controller, processor);
+        let (mut controller, processor) = activate(plugin, setup(ctx));
+        assert_eq!(controller.activation().ports(), &spec::ports(ctx.format));
+        let saved = controller_transcripts(&mut controller).swap_remove(0);
+        let mut both = spec::layout_records(ctx.format);
+        both.extend(spec::stereo_records());
+        assert_eq!(asked(&saved), both, "{trigger}");
+        end(controller, processor);
+    }
+}
+
+/// A layout that no configuration has is `Refused` with nothing selected: an aux input of other channels, which the
+/// details of each port tell, and main ports that differ from each other.
+fn a_layout_no_configuration_fits_is_refused(ctx: &Ctx<'_>) {
+    let ports = spec::ports(ctx.format);
+    let default = spec::default_layout(ctx.format);
+    let stereo_aux = Layout::new(
+        &ports,
+        vec![Some(ChannelMap::MONO), Some(ChannelMap::STEREO)],
+        vec![Some(ChannelMap::MONO)],
+    )
+    .expect("one entry per audio port");
+    let mono_in = Layout::new(
+        &ports,
+        vec![Some(ChannelMap::MONO), default.inputs()[1]],
+        default.outputs().to_vec(),
+    )
+    .expect("one entry per audio port");
+    for (trigger, layout) in [
+        (spec::trigger::PORT_CONFIGS, stereo_aux),
+        (spec::trigger::PORT_CONFIGS, mono_in.clone()),
+        (spec::trigger::PORT_CONFIGS_WITHOUT_INFO, mono_in),
+    ] {
+        let plugin = load_with_configurations(ctx, 0, trigger);
+        let asked_for = setup_with(layout, SampleRate::HZ_44100, BLOCK);
+        let (mut plugin, error) = refused(plugin.activate::<f32>(asked_for));
+        assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+        assert_eq!(
+            error.reason(),
+            "activate: no port configuration of the plugin fits the layout"
+        );
+        let saved = transcripts(&mut plugin).swap_remove(0);
+        assert_eq!(asked(&saved), [], "nothing was selected");
+        assert_eq!(saved.of(Kind::Activate).count(), 0, "not activated");
+        let (controller, processor) = activate(plugin, setup(ctx));
+        end(controller, processor);
+    }
+}
+
+/// A plugin that says yes to a selection and keeps its channels is found out by reading them back.
+fn a_configuration_selected_and_not_applied_is_refused(ctx: &Ctx<'_>) {
+    let plugin = load_with_configurations(
+        ctx,
+        spec::script::IGNORE_LAYOUT,
+        spec::trigger::PORT_CONFIGS,
+    );
+    let (mut plugin, error) = refused(plugin.activate::<f32>(mono_setup(ctx)));
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert!(
+        error
+            .reason()
+            .starts_with("activate: audio input port 0 is asked for"),
+        "{error}"
+    );
+    let saved = transcripts(&mut plugin).swap_remove(0);
+    assert_eq!(
+        asked(&saved),
+        spec::layout_records(ctx.format),
+        "it was selected"
+    );
+    assert_eq!(saved.of(Kind::Activate).count(), 0, "not activated");
+    close(plugin);
+}
+
+/// A plugin that refuses the selection is handed back with `Refused`, not activated.
+fn a_refused_configuration_returns_the_plugin(ctx: &Ctx<'_>) {
+    let plugin = load_with_configurations(
+        ctx,
+        spec::script::REFUSE_LAYOUT,
+        spec::trigger::PORT_CONFIGS,
+    );
+    let (mut plugin, error) = refused(plugin.activate::<f32>(mono_setup(ctx)));
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert_eq!(error.reason(), "activate: the layout could not be applied");
+    let saved = transcripts(&mut plugin).swap_remove(0);
+    assert_eq!(saved.of(Kind::Activate).count(), 0, "not activated");
+    close(plugin);
+}
+
+/// A plugin with both ways is asked through `configurable-audio-ports`, and its declining selects no configuration.
+fn configurable_ports_come_before_configurations(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    trigger_plugin(
+        &mut plugin,
+        spec::script::REFUSE_LAYOUT,
+        spec::trigger::PORT_CONFIGS,
+    );
+    let (mut plugin, error) = refused(plugin.activate::<f32>(mono_setup(ctx)));
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert_eq!(error.reason(), "activate: the plugin declines the layout");
+    let saved = transcripts(&mut plugin).swap_remove(0);
+    assert_eq!(asked(&saved), [], "nothing was selected");
+    close(plugin);
 }
 
 /// A bus with no channels, whose current arrangement is empty, is offered that empty arrangement when a layout asks

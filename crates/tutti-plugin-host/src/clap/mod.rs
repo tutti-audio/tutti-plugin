@@ -19,6 +19,7 @@ mod notices;
 mod param_io;
 mod params;
 mod plugin;
+mod port_configs;
 mod ports;
 mod presets;
 mod process;

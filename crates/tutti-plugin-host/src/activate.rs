@@ -76,6 +76,9 @@ impl Plugin {
     /// # Format details
     ///
     /// A [`Layout`](crate::Layout) lists audio ports only. All event ports are always switched on.
+    ///
+    /// A CLAP plugin that offers only ready-made port configurations has one of them selected for the layout.
+    /// [`limits`](crate::limits) says which layouts that cannot reach.
     pub fn activate<F: Float>(
         self,
         setup: Setup,

@@ -476,6 +476,10 @@ pub mod trigger {
     pub const AMBISONIC_AUX: u8 = 72;
     /// CLAP: the plugin must be processed in real time.
     pub const HARD_REALTIME: u8 = 73;
+    /// CLAP: the plugin has `clap.audio-ports-config` and `clap.audio-ports-config-info`.
+    pub const PORT_CONFIGS: u8 = 103;
+    /// CLAP: the plugin has `clap.audio-ports-config` alone.
+    pub const PORT_CONFIGS_WITHOUT_INFO: u8 = 104;
     /// From then on every call to switch an audio port is refused (CLAP).
     pub const REFUSE_PORTS: u8 = 79;
     /// Registers a timer of the first period.
@@ -800,6 +804,11 @@ pub fn layout_records(format: Format) -> Vec<(u32, f64)> {
         Format::Clap => vec![(0, 1.0), (65536, 1.0)],
         Format::Vst3 => vec![(0, 1.0), (1, 1.0), (65536, 1.0)],
     }
+}
+
+/// What the CLAP plugin recorded of a stereo configuration being selected: each main port asked for two channels.
+pub fn stereo_records() -> Vec<(u32, f64)> {
+    vec![(0, 2.0), (65536, 2.0)]
 }
 
 /// What the plugin recorded of being asked for mono main ports while its aux input declares no channels: the aux bus is

@@ -18,6 +18,8 @@ An app uses it through [`tutti-plugin`](../tutti-plugin), as its `in_process` mo
   `setActive(false)`, the last log messages); a
   restart is a deactivate and then an activate. A layout that asks a port for other channels is offered to the
   plugin and read back: a plugin that does not grant them is `Refused`.
+  A CLAP plugin that offers only ready-made port configurations has one of them selected; the `limits` module says
+  which layouts that cannot reach.
 - `Processor::process`: one `Process` block of audio and an `Output`, with denormals flushed to zero and no
   allocation, lock or wait; a block that did not run is a `ProcessError`, counted in `Processor::counts`.
   `Processor::reset` clears the plugin's audio.

@@ -7,7 +7,7 @@
 //!
 //! - CLAP: remote control pages, voice info, a state for duplicating a plugin,
 //!   what kind of track the plugin is on and its channels, parameter indication,
-//!   port configurations, note port dialects, the 64-bit and in-place flags of audio ports, a floating editor window,
+//!   choosing a port configuration yourself, note port dialects, the 64-bit and in-place flags of audio ports, a floating editor window,
 //!   and the plugin's log while it runs.
 //! - VST 3: units, program data, note expression types and their physical controls, key
 //!   switches, parameter function names and ids of replaced parameters, the rest of the channel context (beside the
@@ -17,6 +17,13 @@
 //!   under the mouse, whether a sample type can be processed, and the mouse wheel in the editor.
 //!
 //! A CLAP plugin that has only a floating editor window has no [`editor`](crate::Plugin::editor) here.
+//!
+//! # Port layouts
+//!
+//! CLAP: a plugin that offers only ready-made port configurations has one of them selected for the layout you activate
+//! with. A configuration whose number of ports differs from the number the plugin declares now cannot be reached this
+//! way. For a plugin that describes only the main ports of its configurations, the choice is made by those alone, so a
+//! layout that also changes another port can be [`Refused`](crate::ErrorKind::Refused).
 //!
 //! # Events and audio
 //!
