@@ -27,10 +27,10 @@ use crate::support::main_thread;
 /// Only a hang runs this out.
 const LIMIT: Duration = Duration::from_secs(60);
 
-/// The `contract-server` example, which cargo builds with the tests: `target/<profile>/examples`, beside the
-/// directory the test binary is in.
-fn server_path() -> PathBuf {
-    let name = format!("contract-server{}", std::env::consts::EXE_SUFFIX);
+/// The example `name`, which cargo builds with the tests: `target/<profile>/examples`, beside the directory the test
+/// binary is in.
+pub(crate) fn example(name: &str) -> PathBuf {
+    let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let exe = std::env::current_exe().expect("the running executable's path");
     exe.ancestors()
         .skip(1)
@@ -66,7 +66,7 @@ pub(crate) enum Hosting {
 
 impl Hosting {
     pub(crate) fn server() -> Hosting {
-        let server = client::Server::spawn(client::ServerOptions::new(server_path()))
+        let server = client::Server::spawn(client::ServerOptions::new(example("contract-server")))
             .unwrap_or_else(|e| panic!("the server does not start: {e}"));
         Hosting::Server(server)
     }
@@ -366,6 +366,10 @@ impl Document {
         }
     }
 
+    #[expect(
+        clippy::result_large_err,
+        reason = "the failure gives the document back, as the hosting's own does"
+    )]
     pub(crate) fn close(self) -> Result<Counts, (Document, Error)> {
         match self {
             Document::Local(document) => document.close(main_thread()).map_err(|failed| {

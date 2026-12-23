@@ -1224,11 +1224,13 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "flush-denormals",
+ "libloading",
  "libtest-mimic",
  "tempfile",
  "tutti-ara-test-shell",
  "tutti-buffers",
  "tutti-events",
+ "tutti-ipc-channel",
  "tutti-midi1",
  "tutti-music",
  "tutti-plugin-client",

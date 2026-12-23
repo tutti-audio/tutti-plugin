@@ -24,7 +24,7 @@ pub(crate) fn main_thread() -> MainThreadMarker {
     unsafe { MainThreadMarker::new_unchecked() }
 }
 
-fn shell_id(format: Format) -> PluginId {
+pub(crate) fn shell_id(format: Format) -> PluginId {
     match format {
         Format::Clap => PluginId::Clap(
             ClapId::new("org.example.ara-test.clap".to_owned()).expect("a usable id"),
@@ -45,7 +45,7 @@ pub(crate) fn test_plugin(hosting: &Hosting, rig: &Rig, format: Format) -> Plugi
 }
 
 /// These tests read no audio.
-struct NoAudio;
+pub(crate) struct NoAudio;
 
 impl AudioAccess for NoAudio {
     fn open(

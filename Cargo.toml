@@ -101,6 +101,8 @@ tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c9081
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
 # Debug events off the audio thread, for diagnostics no app acts on.
 tracing = { version = "0.1", default-features = false }
+# A test plugin's own doors, read by the server the contract's ARA order cases load into.
+libloading = "0.8"
 # The allocation check the contract runs `process` under.
 assert_no_alloc = { version = "1.1.2", default-features = false }
 

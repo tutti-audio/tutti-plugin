@@ -1,0 +1,683 @@
+//! What only a server's hosting has to show: the errors of a cycle that waited for nothing, what is sent ahead, the order
+//! the plugin is called in, drops and a killed server.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use tutti_plugin_client as client;
+use tutti_plugin_client::tutti_ara::{
+    AnalysisState, AssertMode, AudioModificationId, AudioModificationProperties, AudioSourceId,
+    AudioSourceProperties, ChannelArrangement, ContentAccess, ContentGrade, ContentTypeId,
+    ContentUpdateFlags, DocumentProperties, ErrorKind, Event, EventSource, Generation, HostEvent,
+    HostRequest, HostServices, HostSubject, ModelUpdate, MusicalContextId,
+    MusicalContextProperties, PersistentId, PlaybackRegionId, PlaybackRegionProperties,
+    RegionSequenceId, RegionSequenceProperties, Roles, TempoEntry, TimeRange, TransformationFlags,
+};
+use tutti_plugin_contract::{Format, Rig};
+use tutti_plugin_db::PluginId;
+use tutti_units::{Beat, SampleRate, Samples, Seconds};
+
+use crate::hosting::example;
+use crate::support::{FACTORY_ID, NoAudio, REGION, shell_id};
+
+/// Only a hang runs this out.
+const LIMIT: Duration = Duration::from_secs(60);
+
+const RENDERER: Roles = Roles::PLAYBACK_RENDERER;
+const SOURCE: AudioSourceId = AudioSourceId::new(1);
+const MODIFICATION: AudioModificationId = AudioModificationId::new(1);
+const CONTEXT: MusicalContextId = MusicalContextId::new(1);
+
+fn answer<T, E: std::fmt::Display>(reply: client::Reply<T, E>) -> Result<T, E> {
+    reply.recv_timeout(LIMIT).map_err(|e| match e {
+        client::RecvTimeoutError::Failed(error) => error,
+        other => panic!("the server did not answer: {other}"),
+    })
+}
+
+#[track_caller]
+fn get<T, E: std::fmt::Display>(reply: client::Reply<T, E>) -> T {
+    answer(reply).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn server() -> client::Server {
+    client::Server::spawn(client::ServerOptions::new(example("contract-server")))
+        .unwrap_or_else(|e| panic!("the server does not start: {e}"))
+}
+
+fn load(server: &client::Server, rig: &Rig, format: Format) -> client::Plugin {
+    let id: PluginId = shell_id(format);
+    get(server.load(rig.file(format), &id, client::Host::new("ara", "1")))
+}
+
+fn initialized(plugin: &client::Plugin) -> client::Initialized {
+    let factory = get(plugin.ara_factory()).expect("the test plugin has ARA");
+    get(factory.initialize(Generation::V2_3Final, AssertMode::Count))
+}
+
+/// The song of `support::document`, in a client's edit.
+fn song(edit: &mut client::Edit<'_>) {
+    let sequence = RegionSequenceId::new(1);
+    edit.create_musical_context(CONTEXT, &MusicalContextProperties::new());
+    edit.create_region_sequence(sequence, &RegionSequenceProperties::new(CONTEXT));
+    edit.create_audio_source(
+        SOURCE,
+        &AudioSourceProperties::new(
+            PersistentId::new("source").expect("an id"),
+            Samples::new(48_000),
+            SampleRate::HZ_48000,
+            2,
+            ChannelArrangement::Undefined,
+        ),
+    );
+    edit.create_audio_modification(
+        MODIFICATION,
+        SOURCE,
+        &AudioModificationProperties::new(PersistentId::new("modification").expect("an id")),
+    );
+    let second = TimeRange::new(Seconds::new(0.0), Seconds::new(1.0));
+    edit.create_playback_region(
+        REGION,
+        MODIFICATION,
+        &PlaybackRegionProperties::new(
+            sequence,
+            TimeRange::new(Seconds::new(0.0), Seconds::new(1.0)),
+            second,
+        ),
+    );
+}
+
+/// A document with [`song`] in it.
+fn document(
+    initialized: &client::Initialized,
+    services: &HostServices,
+) -> client::DocumentController {
+    let mut document = get(initialized.create_controller(
+        services.clone(),
+        &DocumentProperties::new().with_name("doc"),
+    ));
+    let mut edit = document.edit();
+    song(&mut edit);
+    let outcome = get(edit.finish());
+    assert!(outcome.is_ok(), "{:?}", outcome.errors);
+    document
+}
+
+fn services() -> HostServices {
+    HostServices::builder(NoAudio).with_model_updates().build()
+}
+
+/// An archive of the test plugin's that configures it with `script`, one setting a line.
+fn script(script: &str) -> Vec<u8> {
+    let mut archive = format!("TARA1 {}\n", script.len()).into_bytes();
+    archive.resize(32, 0);
+    archive.extend_from_slice(script.as_bytes());
+    archive
+}
+
+fn configure(document: &mut client::DocumentController, lines: &str) {
+    let mut edit = document.edit();
+    let id = PersistentId::new("script").expect("an id");
+    edit.restore(&script(lines), id, None);
+    let outcome = get(edit.finish());
+    assert!(outcome.is_ok(), "{:?}", outcome.errors);
+}
+
+/// A server whose test plugin's log can be read (the `ara-log-server` example).
+struct Logged {
+    server: client::Server,
+    dir: tempfile::TempDir,
+    library: PathBuf,
+}
+
+impl Logged {
+    /// A server, and the CLAP shell of `rig` loaded in it.
+    fn new(rig: &Rig) -> (Logged, client::Plugin) {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let link = dir
+            .path()
+            .join(format!("ara-log-server{}", std::env::consts::EXE_SUFFIX));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(example("ara-log-server"), &link).expect("a link");
+        #[cfg(windows)]
+        fs::copy(example("ara-log-server"), &link).expect("a copy");
+        let server = client::Server::spawn(client::ServerOptions::new(link))
+            .unwrap_or_else(|e| panic!("the server does not start: {e}"));
+        let plugin = load(&server, rig, Format::Clap);
+        let logged = Logged {
+            server,
+            dir,
+            library: rig.file(Format::Clap).to_owned(),
+        };
+        // Opens the library for the log's reader before anything can let go of it.
+        logged.log();
+        (logged, plugin)
+    }
+
+    /// The log, up to what the server has answered.
+    fn log(&self) -> Vec<String> {
+        // Asked behind everything sent so far: the server takes its requests in turn.
+        let other = Rig::new();
+        let id = tutti_plugin_contract::spec::plugin_id(Format::Clap);
+        get(self
+            .server
+            .load(other.file(Format::Clap), &id, client::Host::new("ara", "1")));
+        let (ask, log) = (self.dir.path().join("ask"), self.dir.path().join("log"));
+        let new = self.dir.path().join("ask.new");
+        fs::write(&new, self.library.to_str().expect("a UTF-8 path")).expect("the ask is written");
+        fs::rename(new, ask).expect("the ask is in place");
+        let asked = Instant::now();
+        while !log.exists() {
+            assert!(asked.elapsed() < LIMIT, "the server never gave its log");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let lines = fs::read_to_string(&log).expect("the log");
+        fs::remove_file(log).expect("the log is taken");
+        lines.lines().map(str::to_owned).collect()
+    }
+}
+
+/// The calls of a log, in order, without their arguments.
+fn calls(log: &[String]) -> Vec<&str> {
+    log.iter()
+        .map(|line| line.split(' ').next().unwrap_or_default())
+        .collect()
+}
+
+#[track_caller]
+fn position(calls: &[&str], call: &str) -> usize {
+    calls
+        .iter()
+        .position(|c| *c == call)
+        .unwrap_or_else(|| panic!("{call} was not called: {calls:?}"))
+}
+
+#[test]
+fn errors_come_back_by_their_places() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let plugin = load(&server, &rig, Format::Clap);
+    let services = services();
+    let mut document = document(&initialized(&plugin), &services);
+    let mut edit = document.edit();
+    edit.create_musical_context(MusicalContextId::new(2), &MusicalContextProperties::new());
+    edit.create_audio_modification(
+        AudioModificationId::new(2),
+        AudioSourceId::new(9),
+        &AudioModificationProperties::new(PersistentId::new("m2").expect("an id")),
+    );
+    edit.destroy_musical_context(MusicalContextId::new(2));
+    edit.destroy_playback_region(PlaybackRegionId::new(9));
+    let outcome = get(edit.finish());
+    let places: Vec<usize> = outcome.errors.iter().map(|(place, _)| *place).collect();
+    assert_eq!(places, [1, 3], "{:?}", outcome.errors);
+}
+
+#[test]
+fn a_dropped_edit_ends_its_cycle_and_its_errors_arrive_as_a_notice() {
+    let rig = Rig::ara_shell();
+    let (logged, plugin) = Logged::new(&rig);
+    let services = services();
+    let mut document = document(&initialized(&plugin), &services);
+    let before = logged.log().len();
+    let mut edit = document.edit();
+    edit.destroy_playback_region(PlaybackRegionId::new(9));
+    drop(edit);
+    let log = logged.log();
+    assert_eq!(calls(&log[before..]), ["beginEditing", "endEditing"]);
+    let notices = document.take_notices();
+    let [dropped] = &notices.dropped_edits[..] else {
+        panic!("{:?}", notices.dropped_edits);
+    };
+    assert_eq!(dropped.errors.len(), 1, "{:?}", dropped.errors);
+    assert_eq!(dropped.errors[0].0, 0);
+    assert!(document.take_notices().dropped_edits.is_empty());
+    let outcome = get(document.edit().finish());
+    assert!(outcome.is_ok(), "{:?}", outcome.errors);
+}
+
+#[test]
+fn two_documents_and_their_plugins_share_a_server() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let mut first = load(&server, &rig, Format::Clap);
+    let mut second = load(&server, &rig, Format::Vst3);
+    let services = services();
+    let (init_first, init_second) = (initialized(&first), initialized(&second));
+    let mut one = document(&init_first, &services);
+    let two = document(&init_second, &services);
+    let mut bound_one = get(first.bind_ara(&one, RENDERER, RENDERER));
+    let mut bound_two = get(second.bind_ara(&two, RENDERER, RENDERER));
+    get(first
+        .ara_playback_renderer(&mut bound_one)
+        .expect("assigned")
+        .add_region(REGION));
+    get(second
+        .ara_playback_renderer(&mut bound_two)
+        .expect("assigned")
+        .add_region(REGION));
+    let error = first
+        .ara_playback_renderer(&mut bound_two)
+        .expect_err("another plugin's");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    get(first
+        .ara_playback_renderer(&mut bound_one)
+        .expect("assigned")
+        .remove_region(REGION));
+    get(first.close());
+    let mut edit = one.edit();
+    edit.destroy_playback_region(REGION);
+    assert!(get(edit.finish()).is_ok());
+    assert!(get(one.close()).is_ok());
+    // The other is as it was: its region is its renderer's still.
+    let mut renderer = second
+        .ara_playback_renderer(&mut bound_two)
+        .expect("assigned");
+    get(renderer.remove_region(REGION));
+    get(second.close());
+    assert!(get(two.close()).is_ok());
+}
+
+#[test]
+fn a_plugin_and_a_document_of_two_servers_are_refused() {
+    let rig = Rig::ara_shell();
+    let (one, two) = (server(), server());
+    let of_one = load(&one, &rig, Format::Clap);
+    let mut of_two = load(&two, &rig, Format::Clap);
+    let services = services();
+    let document = document(&initialized(&of_one), &services);
+    let Err(error) = answer(of_two.bind_ara(&document, RENDERER, RENDERER)) else {
+        panic!("bound across servers");
+    };
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert!(error.to_string().contains("two servers"), "{error}");
+}
+
+#[test]
+fn the_plugin_is_called_in_the_order_the_app_called() {
+    let rig = Rig::ara_shell();
+    let (logged, mut plugin) = Logged::new(&rig);
+    let services = services();
+    let mut document = document(&initialized(&plugin), &services);
+    let before = logged.log().len();
+    let mut edit = document.edit();
+    edit.destroy_playback_region(REGION);
+    let finished = edit.finish();
+    let stored = document.store(None);
+    let bound = plugin.bind_ara(&document, RENDERER, RENDERER);
+    let ports = plugin.ports();
+    assert!(get(finished).is_ok());
+    get(stored);
+    let bound = get(bound);
+    get(ports);
+    let log = logged.log();
+    assert_eq!(
+        calls(&log[before..]),
+        [
+            "beginEditing",
+            "destroyPlaybackRegion",
+            "endEditing",
+            "notifyModelUpdates",
+            "notifyModelUpdates",
+            "storeObjectsToArchive",
+            "bind",
+        ],
+        "{:#?}",
+        &log[before..]
+    );
+    drop(bound);
+}
+
+/// The song's tempo map as the app has it, one entry at the quarter the app says.
+struct Song(Arc<Mutex<f64>>);
+
+struct Tempo(f64);
+
+impl EventSource for Tempo {
+    fn len(&self) -> usize {
+        2
+    }
+
+    fn event(&mut self, index: usize) -> Option<HostEvent> {
+        let time = index as f64;
+        Some(HostEvent::Tempo(TempoEntry::new(
+            Seconds::new(time),
+            Beat::new(self.0 * time),
+        )))
+    }
+}
+
+impl ContentAccess for Song {
+    fn grade(&mut self, _: HostSubject, content: ContentTypeId) -> Option<ContentGrade> {
+        (content == ContentTypeId::TempoEntries).then_some(ContentGrade::Adjusted)
+    }
+
+    fn reader(&mut self, _: HostRequest, content: ContentTypeId) -> Option<Box<dyn EventSource>> {
+        let quarters = *self.0.lock().expect("the quarters");
+        (content == ContentTypeId::TempoEntries).then(|| Box::new(Tempo(quarters)) as _)
+    }
+}
+
+/// The tempo events a log has the plug-in reading.
+fn tempo(log: &[String]) -> String {
+    log.iter()
+        .filter(|line| line.starts_with("hostEvent") && line.contains("tempo"))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+#[test]
+fn content_is_read_when_the_call_is_made_and_sent_with_it() {
+    let rig = Rig::ara_shell();
+    let (logged, plugin) = Logged::new(&rig);
+    let quarters = Arc::new(Mutex::new(2.0));
+    let services = HostServices::builder(NoAudio)
+        .with_content_access(Song(Arc::clone(&quarters)))
+        .build();
+    let mut document = document(&initialized(&plugin), &services);
+    // The plug-in reads the host's tempo map at the end of each cycle from here on.
+    configure(&mut document, "host_read context 1 20 0 0 0\n");
+    *quarters.lock().expect("the quarters") = 3.0;
+    // A cycle that says nothing of the content: the plug-in reads what was sent last, not what the app has now.
+    let before = logged.log().len();
+    configure(&mut document, "host_read context 1 20 0 0 0\n");
+    let read = tempo(&logged.log()[before..]);
+    assert!(read.contains("quarter=2"), "{read}");
+    assert!(!read.contains("quarter=3"), "{read}");
+    // And one that says it changed.
+    let before = logged.log().len();
+    let mut edit = document.edit();
+    edit.musical_context_content_changed(CONTEXT, None, ContentUpdateFlags::empty());
+    edit.restore(
+        &script("host_read context 1 20 0 0 0\n"),
+        PersistentId::new("script").expect("an id"),
+        None,
+    );
+    assert!(get(edit.finish()).is_ok());
+    let read = tempo(&logged.log()[before..]);
+    assert!(read.contains("quarter=3"), "{read}");
+}
+
+#[test]
+fn drops_in_every_order_leave_the_header_s_order_in_the_server() {
+    // 0: the plugin, 1: its bound value, 2: the document, 3: the initialization.
+    for order in [
+        [0, 1, 2, 3],
+        [3, 2, 1, 0],
+        [2, 0, 3, 1],
+        [1, 3, 0, 2],
+        [2, 3, 1, 0],
+        [3, 0, 2, 1],
+    ] {
+        let rig = Rig::ara_shell();
+        let (logged, mut plugin) = Logged::new(&rig);
+        let services = services();
+        let init = initialized(&plugin);
+        let document = document(&init, &services);
+        let bound = get(plugin.bind_ara(&document, RENDERER, RENDERER));
+        let mut all: [Option<Box<dyn std::any::Any>>; 4] = [
+            Some(Box::new(plugin)),
+            Some(Box::new(bound)),
+            Some(Box::new(document)),
+            Some(Box::new(init)),
+        ];
+        for one in order {
+            all[one] = None;
+        }
+        let log = logged.log();
+        let calls = calls(&log);
+        let controller = position(&calls, "destroyDocumentController");
+        let uninitialize = position(&calls, "uninitialize");
+        assert!(controller < uninitialize, "{order:?}: {calls:?}");
+        // The server is as it was before the document: it makes another.
+        let plugin = load(&logged.server, &rig, Format::Clap);
+        let init = initialized(&plugin);
+        let again = self::document(&init, &services);
+        assert!(get(again.close()).is_ok());
+    }
+}
+
+#[test]
+fn a_killed_server_answers_gone() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let mut plugin = load(&server, &rig, Format::Clap);
+    let services = services();
+    let init = initialized(&plugin);
+    let mut document = document(&init, &services);
+    let mut bound = get(plugin.bind_ara(&document, RENDERER, RENDERER));
+    server.kill();
+    let gone = |error: client::tutti_ara::Error| {
+        assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    };
+    let mut edit = document.edit();
+    edit.destroy_playback_region(REGION);
+    gone(answer(edit.finish()).expect_err("a finish"));
+    gone(answer(document.store(None)).expect_err("a store"));
+    gone(
+        answer(
+            plugin
+                .ara_playback_renderer(&mut bound)
+                .expect("assigned")
+                .add_region(REGION),
+        )
+        .expect_err("a region"),
+    );
+    let closed = answer(document.close()).expect("the document comes back");
+    let failed = closed.expect_err("nothing closed it");
+    gone(failed.error);
+    drop((failed.document, bound, plugin, init));
+}
+
+#[test]
+fn an_archive_past_the_limit_is_refused_by_name() {
+    let rig = Rig::ara_shell();
+    let (logged, plugin) = Logged::new(&rig);
+    let services = services();
+    let mut document = document(&initialized(&plugin), &services);
+    let before = logged.log().len();
+    let mut edit = document.edit();
+    let archive = vec![0; client::wire::MAX_MESSAGE];
+    edit.restore(&archive, PersistentId::new("long").expect("an id"), None);
+    edit.destroy_playback_region(REGION);
+    let outcome = get(edit.finish());
+    let [(0, error)] = &outcome.errors[..] else {
+        panic!("{:?}", outcome.errors);
+    };
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert!(
+        error
+            .to_string()
+            .contains(&client::wire::MAX_MESSAGE.to_string()),
+        "{error}"
+    );
+    let log = logged.log();
+    assert_eq!(
+        calls(&log[before..]),
+        [
+            "beginEditing",
+            "destroyPlaybackRegion",
+            "endEditing",
+            "notifyModelUpdates"
+        ]
+    );
+}
+
+#[test]
+fn an_open_edit_leaves_the_server_to_other_requests() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let plugin = load(&server, &rig, Format::Clap);
+    let services = services();
+    let init = initialized(&plugin);
+    let mut one = document(&init, &services);
+    let mut edit = one.edit();
+    edit.destroy_playback_region(REGION);
+    // All of these are answered while the cycle is open.
+    let mut other = load(&server, &rig, Format::Vst3);
+    let init_other = initialized(&other);
+    let mut two = document(&init_other, &services);
+    let mut bound = get(other.bind_ara(&two, RENDERER, RENDERER));
+    get(other
+        .ara_playback_renderer(&mut bound)
+        .expect("assigned")
+        .add_region(REGION));
+    get(two.store(None));
+    let ports = get(other.ports());
+    assert_eq!(ports.audio_outputs.len(), 1);
+    edit.destroy_audio_modification(MODIFICATION);
+    edit.destroy_audio_source(SOURCE);
+    let outcome = get(edit.finish());
+    assert!(outcome.is_ok(), "{:?}", outcome.errors);
+}
+
+/// The next event of `document` that `wanted` picks, after a `notifyModelUpdates`.
+fn told(
+    document: &mut client::DocumentController,
+    wanted: impl Fn(&Event) -> bool,
+) -> Option<Event> {
+    document.notify_model_updates();
+    // What the plug-in told arrives before the answer to a call made after it.
+    get(document.preserves_source_signal(MODIFICATION));
+    document.events().find(wanted)
+}
+
+#[test]
+fn what_the_plugin_says_is_read_back() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let plugin = load(&server, &rig, Format::Clap);
+    let services = services();
+    let init = initialized(&plugin);
+    assert_eq!(init.factory().factory_id().to_string(), FACTORY_ID);
+    let mut document = document(&init, &services);
+    configure(
+        &mut document,
+        "algorithms 2\n\
+         algorithm 0 org.example.fast Fast\n\
+         algorithm 1 org.example.fine Fine\n\
+         algorithm_of 1 1\n\
+         licensed 1\n\
+         preserving 1 1\n\
+         chunk_id org.example.chunk\n\
+         chunk_open 1\n\
+         content source 1 20 1 2 3 -1 1\n\
+         notify analysis 1 1 0.5\n\
+         notify source 1 1 1.0 2.0 0\n",
+    );
+    let algorithms = get(document.processing_algorithms());
+    let names: Vec<String> = algorithms
+        .iter()
+        .map(|a| a.as_ref().expect("readable").1.name.clone())
+        .collect();
+    assert_eq!(names, ["Fast", "Fine"]);
+    let chosen = get(document.algorithm_for(SOURCE));
+    assert_eq!(chosen, algorithms[1].as_ref().expect("readable").0);
+    assert!(get(document.is_licensed(&[], TransformationFlags::empty())));
+    assert!(get(document.preserves_source_signal(MODIFICATION)));
+    assert!(get(document.analysis_incomplete::<TempoEntry>(SOURCE)));
+    let content = get(document.content::<TempoEntry, _>(SOURCE, None)).expect("available");
+    assert_eq!(content.grade, ContentGrade::Adjusted);
+    let quarters: Vec<f64> = content
+        .events
+        .iter()
+        .map(|event| event.as_ref().expect("readable").quarter.get())
+        .collect();
+    assert_eq!(quarters, [0.0, 1.0, 2.0]);
+    let (chunk, bytes) = get(document.store_audio_file_chunk(SOURCE));
+    assert_eq!(chunk.document_archive_id.as_str(), "org.example.chunk");
+    assert!(chunk.open_automatically);
+    assert_eq!(u64::try_from(bytes.len()), Ok(chunk.bytes));
+
+    let changed = told(&mut document, |event| {
+        matches!(
+            event,
+            Event::ModelUpdate(ModelUpdate::AudioSource { id: SOURCE, .. })
+        )
+    });
+    assert!(changed.is_some());
+    let notices = document.take_notices();
+    let [analysis] = &notices.analysis[..] else {
+        panic!("{:?}", notices.analysis);
+    };
+    assert_eq!(analysis.source, SOURCE);
+    assert_eq!(analysis.state, AnalysisState::Updated);
+    assert_eq!(analysis.progress.get(), 0.5);
+}
+
+#[test]
+fn the_plugin_s_readers_of_the_app_s_audio_are_refused_by_name() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let plugin = load(&server, &rig, Format::Clap);
+    let services = services();
+    let mut document = document(&initialized(&plugin), &services);
+    configure(&mut document, "hold_readers 1\n");
+    get(document.enable_samples_access(SOURCE));
+    let failures = document.take_notices().read_failures;
+    assert!(!failures.is_empty());
+    let said = format!("{failures:?}");
+    assert!(said.contains("does not read the app's audio"), "{said}");
+    get(document.disable_samples_access(SOURCE));
+}
+
+#[test]
+fn an_initialization_with_a_document_is_not_closed() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let plugin = load(&server, &rig, Format::Clap);
+    let services = services();
+    let init = initialized(&plugin);
+    let document = document(&init, &services);
+    let Err(init) = get(init.close()) else {
+        panic!("closed under its document");
+    };
+    drop(document);
+    assert!(get(init.close()).is_ok());
+}
+
+/// The app has let go of the document, and the server has it still for the plug-in bound to it.
+#[test]
+fn an_initialization_whose_released_document_a_plugin_is_bound_to_is_not_closed() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let mut plugin = load(&server, &rig, Format::Clap);
+    let services = services();
+    let init = initialized(&plugin);
+    let document = document(&init, &services);
+    let bound = get(plugin.bind_ara(&document, RENDERER, RENDERER));
+    drop(document);
+    let Err(init) = get(init.close()) else {
+        panic!("closed under a bound plug-in");
+    };
+    get(plugin.close());
+    drop(bound);
+    assert!(get(init.close()).is_ok());
+}
+
+#[test]
+fn what_a_plugin_tells_runs_the_wake_of_its_host() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let (woken, wakes) = mpsc::channel();
+    let host = client::Host::new("ara", "1").with_wake(move || {
+        let _ = woken.send(());
+    });
+    let plugin = get(server.load(rig.file(Format::Clap), &shell_id(Format::Clap), host));
+    let services = services();
+    let mut document = document(&initialized(&plugin), &services);
+    // Restored by a cycle that is dropped, which ends it and tells nothing: the plug-in has the notification queued for
+    // the next notifyModelUpdates.
+    let mut edit = document.edit();
+    edit.restore(
+        &script("notify source 1 0 0 0 0\n"),
+        PersistentId::new("script").expect("an id"),
+        None,
+    );
+    drop(edit);
+    // Answered after the document's calls, and with no wake of its own: every wake of theirs has run by then.
+    let mut quiet = load(&server, &rig, Format::Vst3);
+    get(quiet.ports());
+    while wakes.try_recv().is_ok() {}
+    document.notify_model_updates();
+    wakes.recv_timeout(LIMIT).expect("a wake for what was told");
+    get(quiet.ports());
+    assert!(
+        document
+            .events()
+            .any(|e| matches!(e, Event::ModelUpdate(_)))
+    );
+}

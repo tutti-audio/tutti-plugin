@@ -6,5 +6,7 @@ mod support;
 
 mod calls;
 mod close;
+#[cfg(not(feature = "ara"))]
+mod no_ara;
 mod notices;
 mod script;
