@@ -107,13 +107,13 @@ libloading = "0.8"
 assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The format bindings and their test plugins, pinned by revision of their repository until they are on crates.io.
-tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "7e7ce57e0fc2c11a1e38c3f812b46a051c8e8f3e", version = "0.1.0" }
-tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "7e7ce57e0fc2c11a1e38c3f812b46a051c8e8f3e", version = "0.1.0" }
-tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "7e7ce57e0fc2c11a1e38c3f812b46a051c8e8f3e", version = "0.1.0" }
-tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "7e7ce57e0fc2c11a1e38c3f812b46a051c8e8f3e" }
-tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "7e7ce57e0fc2c11a1e38c3f812b46a051c8e8f3e" }
+tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "24918e83b6875782d8223e31343ff9274ea00015", version = "0.1.0" }
+tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "24918e83b6875782d8223e31343ff9274ea00015", version = "0.1.0" }
+tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "24918e83b6875782d8223e31343ff9274ea00015", version = "0.1.0" }
+tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "24918e83b6875782d8223e31343ff9274ea00015" }
+tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "24918e83b6875782d8223e31343ff9274ea00015" }
 # The ARA test plugin in its CLAP and VST 3 shells, which the host's ARA tests open.
-tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "7e7ce57e0fc2c11a1e38c3f812b46a051c8e8f3e" }
+tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "24918e83b6875782d8223e31343ff9274ea00015" }
 # The main-thread marker `describe` takes: the bindings' own, at the revision they pin.
 dpi = "0.1"
 raw-window-handle = { version = "0.6", features = ["std"] }
