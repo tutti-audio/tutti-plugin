@@ -95,7 +95,10 @@ impl Plugin {
 impl Controller {
     /// Saves the plugin's state. The plugin can keep playing.
     ///
-    /// The result is complete: values the plugin has not received yet are in [`State::pending`].
+    /// Values [set](Self::set) on this controller that the plugin has not received yet are in [`State::pending`].
+    /// Values set with [`Processor::set_value`](crate::Processor::set_value) that wait for a block are not: only the
+    /// processor has them. [`deactivate`](Self::deactivate) returns those in
+    /// [`Deactivated::pending`](crate::Deactivated::pending).
     ///
     /// # Errors
     ///
@@ -141,14 +144,11 @@ impl Controller {
             self.collect_edits();
         }
         self.binding.check_state(state)?;
-        // Ended before the load, so that no block that starts during it gives an earlier value over the restored one.
-        let waiting = self.inner.sender.new_epoch();
-        if let Err(error) = self.binding.load_state(state, purpose) {
-            for (slot, value) in waiting {
-                self.inner.sender.store(slot, value);
-            }
-            return Err(error);
-        }
+        // No block that starts during the load gives an earlier value over the restored one.
+        let loading = self.inner.sender.loading();
+        self.binding.load_state(state, purpose)?;
+        self.inner.sender.new_epoch();
+        drop(loading);
         if self.binding.separate_controller() {
             self.follow_controller();
         }

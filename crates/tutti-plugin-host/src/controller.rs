@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::collections::BTreeMap;
 use std::fmt;
 
 use tutti_buffers::Float;
@@ -274,7 +275,8 @@ impl Controller {
     ///
     /// The result holds the inactive plugin, and:
     ///
-    /// - [`pending`](Deactivated::pending): parameter values you set that the plugin did not get to see. Set them again
+    /// - [`pending`](Deactivated::pending): parameter values you set, here or with
+    ///   [`Processor::set_value`](crate::Processor::set_value), that the plugin did not get to see. Set them again
     ///   after the next activation, or add them to the state you save, as below.
     /// - [`notices`](Deactivated::notices): what the plugin told your app since you last asked.
     /// - [`stop_error`](Deactivated::stop_error): the error of a VST 3 plugin that did not want to stop. It is deactivated
@@ -308,12 +310,14 @@ impl Controller {
     /// ```
     pub fn deactivate<F: Float>(
         self,
-        old: Processor<F>,
+        mut old: Processor<F>,
     ) -> Result<Deactivated<Plugin>, Failed<(Controller, Processor<F>)>> {
         if let Err(error) = self.owns(&old, "deactivate") {
             return Err(Failed::new((self, old), error));
         }
-        match self.end() {
+        // Read before the processor is dropped: what was set on it is newer than what was set here.
+        let untaken = old.untaken_values();
+        match self.end(untaken) {
             Ok(deactivated) => {
                 drop(old);
                 Ok(deactivated)
@@ -350,7 +354,10 @@ impl Controller {
     }
 
     /// Deactivates the binding's plugin.
-    fn end(mut self) -> Result<Deactivated<Plugin>, Failed<Controller>> {
+    fn end(
+        mut self,
+        untaken: Vec<(ParamId, Normalized)>,
+    ) -> Result<Deactivated<Plugin>, Failed<Controller>> {
         self.sync_controller();
         if self.inner.notices.editor_closed {
             self.forget_ended_editor();
@@ -362,7 +369,9 @@ impl Controller {
         } = self;
         match binding.deactivate() {
             Ok(mut deactivated) => {
-                deactivated.pending = inner.sender.pending().collect();
+                let mut pending: BTreeMap<_, _> = inner.sender.pending().collect();
+                pending.extend(untaken);
+                deactivated.pending = pending.into_iter().collect();
                 // The next activation reads the tail.
                 let notices_lost = inner.notices_lost + inner.notices.param_clears.lost();
                 deactivated.notices = inner.notices.notices(None);

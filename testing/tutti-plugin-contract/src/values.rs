@@ -4,11 +4,15 @@
 use std::num::NonZeroU32;
 
 use crate::hosting::{Controller, Hosting, Processor};
-use tutti_plugin_types::{ErrorKind, ParamChange, ParamFlags, ParamId, PushErrorKind, Setup};
+use tutti_plugin_types::{
+    ErrorKind, ParamChange, ParamFlags, ParamId, PresetLocation, PushErrorKind, Setup, StatePurpose,
+};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::Normalized;
 
-use crate::cases::{Case, Ctx, configure, configure_controller, controller_transcripts, load};
+use crate::cases::{
+    Case, Ctx, configure, configure_controller, controller_transcripts, load, trigger_controller,
+};
 use crate::process::{Audio, block, end, layout, main_signal, records, setup};
 use crate::{Format, spec};
 
@@ -33,6 +37,14 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         (
             "the_processors_value_is_newer",
             the_processors_value_is_newer,
+        ),
+        (
+            "the_processors_waiting_value_comes_back_at_the_deactivation",
+            the_processors_value_comes_back,
+        ),
+        (
+            "a_load_that_fails_keeps_the_processors_value",
+            a_failed_load_keeps_the_processors_value,
         ),
         (
             "telling_the_edit_controller_gives_the_processor_nothing",
@@ -262,11 +274,80 @@ fn the_processors_value_is_newer(ctx: &Ctx<'_>) {
         id: id(gain),
         value: n(0.25),
     };
-    processor.set_value(change).expect("a value");
+    assert_no_alloc::assert_no_alloc(|| processor.set_value(change)).expect("a value");
     run(&mut processor);
     assert_eq!(
         processor_records(&mut controller, Kind::ParamIn),
         [(gain, spec::sent(ctx.format, gain, 0.25))]
+    );
+    end(controller, processor);
+}
+
+/// Sets `value` of Gain on the processor, which allocates nothing.
+fn set_on_the_processor(processor: &mut Processor<f32>, value: f64) {
+    let change = ParamChange {
+        id: id(spec::id::GAIN),
+        value: n(value),
+    };
+    assert_no_alloc::assert_no_alloc(|| processor.set_value(change)).expect("a value");
+}
+
+/// A value set on the processor that no block has given comes back with the controller's, and a state that loads
+/// replaces it.
+fn the_processors_value_comes_back(ctx: &Ctx<'_>) {
+    let gain = spec::id::GAIN;
+    let (mut controller, mut processor) = start(ctx, 0);
+    let state = controller.save(StatePurpose::Project).expect("a state");
+    set_on_the_processor(&mut processor, 0.25);
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
+    set(&mut controller, spec::id::TONE, 0.5);
+    set(&mut controller, gain, 0.75);
+    set_on_the_processor(&mut processor, 0.875);
+    let deactivated = controller.deactivate(processor).expect("a deactivation");
+    let mut waiting = vec![(id(gain), n(0.875)), (id(spec::id::TONE), n(0.5))];
+    waiting.sort_by_key(|&(id, _)| id);
+    assert_eq!(deactivated.pending, waiting);
+    deactivated.plugin.close().expect("a close");
+
+    let (mut controller, mut processor) = start(ctx, 0);
+    set_on_the_processor(&mut processor, 0.25);
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
+    let deactivated = controller.deactivate(processor).expect("a deactivation");
+    assert_eq!(deactivated.pending, []);
+    deactivated.plugin.close().expect("a close");
+}
+
+/// Neither a state nor a preset that fails to load takes a value from the processor.
+fn a_failed_load_keeps_the_processors_value(ctx: &Ctx<'_>) {
+    let gain = spec::id::GAIN;
+    let (mut controller, mut processor) = start(ctx, 0);
+    let state = controller.save(StatePurpose::Project).expect("a state");
+    trigger_controller(&mut controller, 0, spec::trigger::REFUSE_LOAD, None);
+    run(&mut processor);
+    let before = processor_records(&mut controller, Kind::ParamIn).len();
+
+    set_on_the_processor(&mut processor, 0.25);
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect_err("a refused load");
+    run(&mut processor);
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamIn)[before..],
+        [(gain, spec::sent(ctx.format, gain, 0.25))]
+    );
+
+    set_on_the_processor(&mut processor, 0.75);
+    controller
+        .load_preset(PresetLocation::Plugin, Some(spec::preset::REFUSED))
+        .expect_err("a refused preset");
+    run(&mut processor);
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamIn)[before + 1..],
+        [(gain, spec::sent(ctx.format, gain, 0.75))]
     );
     end(controller, processor);
 }

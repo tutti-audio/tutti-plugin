@@ -47,6 +47,9 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
     /// Whether blocks and flushes since the last call wrote something the controller's next take reads.
     fn take_for_controller(&mut self) -> bool;
 
+    /// Every value set that the plugin has not taken, in id order.
+    fn untaken_values(&mut self) -> Vec<(ParamId, Normalized)>;
+
     /// The gestures that blocks and flushes changed since the last call. A format whose gestures are the controller's
     /// has none.
     fn take_gestures(&mut self, _changed: &mut dyn FnMut(ParamId, bool)) {}
@@ -289,6 +292,13 @@ impl<F: Float> Processor<F> {
     /// The value is newer than every one [`Controller::set`](crate::Controller::set) or your user's edit in the
     /// plugin's window recorded before this call.
     ///
+    /// Until the plugin takes it, only the processor has it: it is not in the
+    /// [`State::pending`](crate::State::pending) of [`Controller::save`](crate::Controller::save), and
+    /// [`Controller::value`](crate::Controller::value) does not answer it.
+    /// [`Controller::deactivate`](crate::Controller::deactivate) returns it in
+    /// [`Deactivated::pending`](crate::Deactivated::pending). A state or preset that loads replaces it, also one set
+    /// while the load runs; a load that fails keeps it.
+    ///
     /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
     ///
     /// # Errors
@@ -305,6 +315,11 @@ impl<F: Float> Processor<F> {
         let slot = self.input.settable_slot(change)?;
         self.binding.set(slot, change.value);
         Ok(())
+    }
+
+    /// Every value set that the plugin has not taken, in id order.
+    pub(crate) fn untaken_values(&mut self) -> Vec<(ParamId, Normalized)> {
+        self.binding.untaken_values()
     }
 
     /// Returns whether a value set with [`set_value`](Self::set_value) or [`Controller::set`](crate::Controller::set)

@@ -230,6 +230,16 @@ impl ProcessorParams {
         self.receiver.put(slot, value);
     }
 
+    /// Every value set that the plugin has not taken, in id order.
+    pub(crate) fn untaken_values(&mut self) -> Vec<(ParamId, Normalized)> {
+        let last = &mut self.last;
+        self.receiver.sweep(|slot, value| last[slot] = Some(value));
+        self.receiver
+            .untaken()
+            .map(|(slot, value)| (self.params[slot], value))
+            .collect()
+    }
+
     pub(crate) fn has_pending_values(&self) -> bool {
         self.receiver.any_waiting()
     }

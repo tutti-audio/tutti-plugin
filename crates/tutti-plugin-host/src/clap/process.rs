@@ -207,6 +207,10 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         self.params.put(slot, value);
     }
 
+    fn untaken_values(&mut self) -> Vec<(ParamId, Normalized)> {
+        self.params.untaken_values()
+    }
+
     fn has_pending_values(&self) -> bool {
         self.params.has_pending_values()
     }

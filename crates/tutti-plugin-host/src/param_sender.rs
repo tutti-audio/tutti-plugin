@@ -10,7 +10,7 @@
 
 use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamId};
 use tutti_rt_metrics::{Gauge, gauge};
-use tutti_rt_seqlock::{Generation, SeqSlotsWriter, seq_slots};
+use tutti_rt_seqlock::{Generation, SeqSlotsWriter, WriteGuard, WriteGuards, seq_slots};
 use tutti_units::Normalized;
 
 use crate::param_receiver::ParamReceiver;
@@ -43,6 +43,8 @@ pub(crate) struct ParamSender {
     /// What the controller answered in each slot after it was [told](ParamSender::told) a value that the processor
     /// gets from the caller.
     told: Box<[Option<Normalized>]>,
+    /// Shared with the processor, which takes no value while a guard is in force.
+    loads: WriteGuards,
 }
 
 /// One slot of the carrier: the bits of a normalized value, and 1 when it is only [synced](ParamSender::sync).
@@ -52,7 +54,8 @@ pub(crate) type ParamWord = [u64; 2];
 pub(crate) fn channel(params: Box<[Param]>) -> (ParamSender, ParamReceiver) {
     let (carrier, slots) = seq_slots::<ParamWord>(params.len());
     let (applied_writer, applied) = gauge(carrier.written());
-    let receiver = ParamReceiver::new(slots, applied_writer, params.len());
+    let loads = WriteGuards::default();
+    let receiver = ParamReceiver::new(slots, applied_writer, loads.clone(), params.len());
     let sender = ParamSender {
         set: vec![None; params.len()].into_boxed_slice(),
         told: vec![None; params.len()].into_boxed_slice(),
@@ -60,6 +63,7 @@ pub(crate) fn channel(params: Box<[Param]>) -> (ParamSender, ParamReceiver) {
         params,
         carrier,
         applied,
+        loads,
     };
     (sender, receiver)
 }
@@ -101,17 +105,18 @@ impl ParamSender {
         self.told[slot] == Some(value)
     }
 
-    /// Ends the epoch: nothing set or [synced](Self::sync) before reaches a block or flush that starts after this, and
-    /// no value is waiting. Returns the values the plugin had not taken, as `(slot, value)`, for a caller that
-    /// [sets](Self::store) them again.
-    pub(crate) fn new_epoch(&mut self) -> Vec<(usize, Normalized)> {
-        let waiting = (0..self.params.len())
-            .filter_map(|slot| Some((slot, self.pending_in(slot)?)))
-            .collect();
+    /// Keeps every value from the plugin until the guard is dropped, for the length of a load. A load that replaces
+    /// the values [ends the epoch](Self::new_epoch) before the drop; one that fails only drops, and nothing is lost.
+    pub(crate) fn loading(&self) -> WriteGuard {
+        self.loads.begin()
+    }
+
+    /// Ends the epoch: nothing set or [synced](Self::sync) before, here or by the processor, reaches a block or flush
+    /// that starts after this, and no value is waiting.
+    pub(crate) fn new_epoch(&mut self) {
         self.carrier.new_epoch();
         self.set.fill(None);
         self.told.fill(None);
-        waiting
     }
 
     /// Tells the processor that the parameter in `slot` has `value`, which the plugin is not to be given. The slot has
@@ -149,5 +154,41 @@ impl ParamSender {
             .iter()
             .enumerate()
             .filter_map(|(slot, p)| Some((p.id, self.pending_in(slot)?)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one_param() -> (ParamSender, ParamReceiver) {
+        channel(Box::new([Param {
+            id: ParamId::new(0),
+            flags: ParamFlags::empty(),
+        }]))
+    }
+
+    fn given(receiver: &mut ParamReceiver) -> Vec<(usize, Normalized)> {
+        receiver.sweep(|_, _| {});
+        receiver.waiting(1).collect()
+    }
+
+    #[test]
+    fn a_running_load_keeps_every_value_from_the_plugin() {
+        let value = Normalized::clamped(0.25);
+        let (mut sender, mut receiver) = one_param();
+        sender.store(0, value);
+        let loading = sender.loading();
+        assert_eq!(given(&mut receiver), []);
+        assert!(receiver.any_waiting());
+        drop(loading);
+        assert_eq!(given(&mut receiver), [(0, value)]);
+
+        let loading = sender.loading();
+        assert_eq!(given(&mut receiver), []);
+        sender.new_epoch();
+        drop(loading);
+        assert_eq!(given(&mut receiver), []);
+        assert!(!receiver.any_waiting());
     }
 }

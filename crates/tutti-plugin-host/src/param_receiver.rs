@@ -5,7 +5,7 @@
 //! keeps them for the one after. Nothing here allocates: every list is sized at activation.
 
 use tutti_rt_metrics::GaugeWriter;
-use tutti_rt_seqlock::{Epoch, Generation, SeqSlotsReader};
+use tutti_rt_seqlock::{Epoch, Generation, SeqSlotsReader, WriteGuards};
 use tutti_units::Normalized;
 
 use crate::param_sender::ParamWord;
@@ -14,6 +14,11 @@ pub(crate) struct ParamReceiver {
     carrier: SeqSlotsReader<ParamWord>,
     applied: GaugeWriter<Generation>,
     pending: Pending,
+    /// In force while the main thread loads a state or a preset, which may replace every value here.
+    loads: WriteGuards,
+    /// A load was running at the last [`sweep`](ParamReceiver::sweep): nothing is [waiting](ParamReceiver::waiting)
+    /// for a block until one finds it over.
+    loading: bool,
 }
 
 /// The values taken from the carrier and not yet given to the plugin, the latest per slot.
@@ -48,12 +53,15 @@ impl ParamReceiver {
     pub(crate) fn new(
         carrier: SeqSlotsReader<ParamWord>,
         applied: GaugeWriter<Generation>,
+        loads: WriteGuards,
         slots: usize,
     ) -> ParamReceiver {
         let epoch = carrier.epoch();
         ParamReceiver {
             carrier,
             applied,
+            loads,
+            loading: false,
             pending: Pending {
                 epoch,
                 values: vec![None; slots].into_boxed_slice(),
@@ -65,16 +73,18 @@ impl ParamReceiver {
     /// Takes what was written since the last block. A value the plugin is not to be given goes to `synced`.
     pub(crate) fn sweep(&mut self, mut synced: impl FnMut(usize, Normalized)) {
         let pending = &mut self.pending;
-        self.carrier.drain(|slot, [bits, only_sync], epoch| {
-            pending.enter(epoch);
-            // The writer stores what a `Normalized` holds, so nothing is changed here.
-            let value = Normalized::clamped(f64::from_bits(bits));
-            if only_sync == 0 {
-                pending.put(slot, value);
-            } else {
-                synced(slot, value);
-            }
-        });
+        self.loading = self
+            .carrier
+            .drain_guarded(&self.loads, |slot, [bits, only_sync], epoch| {
+                pending.enter(epoch);
+                // The writer stores what a `Normalized` holds, so nothing is changed here.
+                let value = Normalized::clamped(f64::from_bits(bits));
+                if only_sync == 0 {
+                    pending.put(slot, value);
+                } else {
+                    synced(slot, value);
+                }
+            });
         // With nothing written since the epoch ended, the drain yields nothing that says so.
         pending.enter(self.carrier.epoch());
     }
@@ -100,13 +110,20 @@ impl ParamReceiver {
         self.pending.values[slot].is_some()
     }
 
-    /// The first `most` values the plugin has yet to take, as `(slot, value)`.
+    /// The first `most` values the plugin is to be given now, as `(slot, value)`: none while a load runs.
     pub(crate) fn waiting(&self, most: usize) -> impl Iterator<Item = (usize, Normalized)> + '_ {
+        let most = if self.loading { 0 } else { most };
         self.pending
             .order
             .iter()
             .take(most)
             .filter_map(|&slot| Some((slot, self.pending.values[slot]?)))
+    }
+
+    /// Every value the plugin has not taken, as `(slot, value)` in slot order.
+    pub(crate) fn untaken(&self) -> impl Iterator<Item = (usize, Normalized)> + '_ {
+        let values = self.pending.values.iter().enumerate();
+        values.filter_map(|(slot, value)| Some((slot, (*value)?)))
     }
 
     /// The plugin took the first `count` of what was waiting. With nothing left, everything the carrier was swept up to

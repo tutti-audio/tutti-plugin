@@ -78,14 +78,11 @@ impl Controller {
         key: Option<&str>,
     ) -> Result<(), Error> {
         let location = location.into();
-        // Ended before the load, so that no block that starts during it gives an earlier value over the preset's.
-        let waiting = self.inner.sender.new_epoch();
-        let loaded = self.binding.load_preset(&location, key);
-        if loaded.is_err() {
-            for (slot, value) in waiting {
-                self.inner.sender.store(slot, value);
-            }
-        }
-        loaded
+        // No block that starts during the load gives an earlier value over the preset's.
+        let loading = self.inner.sender.loading();
+        self.binding.load_preset(&location, key)?;
+        self.inner.sender.new_epoch();
+        drop(loading);
+        Ok(())
     }
 }

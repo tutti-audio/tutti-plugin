@@ -52,6 +52,7 @@ pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
     list
 }
 
+const SET_VALUE: &str = "`set_value` on the processor is in process only";
 const ANSWER: &str =
     "the server answers a plugin's resize with its own window, not with a closure of the app's";
 const MAIN_THREAD: &str =
@@ -92,10 +93,12 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
             "a_block_says_what_it_left_for_the_take",
             "`take_for_controller` is what the server asks its own processor",
         ),
+        ("the_processors_value_is_newer", SET_VALUE),
         (
-            "the_processors_value_is_newer",
-            "`set_value` on the processor is in process only",
+            "the_processors_waiting_value_comes_back_at_the_deactivation",
+            SET_VALUE,
         ),
+        ("a_load_that_fails_keeps_the_processors_value", SET_VALUE),
     ];
     match format {
         Format::Clap => skips.extend([
