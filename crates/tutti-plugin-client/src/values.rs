@@ -134,6 +134,20 @@ impl Set {
         }
     }
 
+    /// Drops every value set that the plugin has not taken: a CLAP plugin reported new values, which take effect at
+    /// once (`params.h`). While a restore is unanswered nothing is dropped: what was set since it was asked for comes
+    /// after the state.
+    pub(crate) fn replaced(&mut self) {
+        if !self.restores.is_empty() {
+            return;
+        }
+        for slot in 0..self.values.len() {
+            if self.values[slot].take().is_some() {
+                self.carrier.write(slot, PLUGINS);
+            }
+        }
+    }
+
     fn write(&mut self, slot: usize, value: Normalized) {
         self.carrier.write(slot, value.get().to_bits());
         self.values[slot] = Some((value, self.carrier.written()));
