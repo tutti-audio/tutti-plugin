@@ -70,7 +70,7 @@ pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 15;
+pub const PROTOCOL: u32 = 16;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -114,6 +114,8 @@ pub enum Ask<'a> {
         host_name: String,
         host_version: String,
     },
+    /// The audio threads of every plugin join the workgroup of this name (macOS), or leave the one they are in.
+    SetWorkgroup(Option<Cow<'a, str>>),
     Ports,
     Params,
     Save(StatePurpose),
@@ -205,6 +207,7 @@ impl Ask<'_> {
     pub fn name(&self) -> &'static str {
         match self {
             Ask::Load { .. } => "load",
+            Ask::SetWorkgroup(_) => "set_workgroup",
             Ask::Ports => "ports",
             Ask::Params => "params",
             Ask::Save(_) => "save",

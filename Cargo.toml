@@ -126,8 +126,10 @@ tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "0ff6a
 # Universal MIDI Packets and their per-note state, at the revision of `tutti-midi1`.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "f918076d2defc7009d58dfd0b83701dd1d878851", version = "0.1.0" }
 # Messages between a host process and the plugin server it spawns, at a pinned revision until it is on crates.io.
-tutti-ipc-channel = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "99a3a7ca47bb11f2ac11a3231618c10503e964a3", version = "0.1.0" }
-tutti-ipc-exchange = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "99a3a7ca47bb11f2ac11a3231618c10503e964a3", version = "0.1.0" }
+tutti-ipc-channel = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "f9071d4e530f1a8cb46f9e3bbdff684893eb1c40", version = "0.1.0" }
+tutti-ipc-exchange = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "f9071d4e530f1a8cb46f9e3bbdff684893eb1c40", version = "0.1.0" }
+# macOS: the audio workgroup of the app's device, for the server's audio threads.
+tutti-ipc-workgroup = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "f9071d4e530f1a8cb46f9e3bbdff684893eb1c40", version = "0.1.0" }
 # Samples as the bytes of shared memory.
 bytemuck = "1"
 arrayvec = "0.7"

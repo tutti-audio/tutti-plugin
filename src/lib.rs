@@ -214,6 +214,8 @@ pub mod in_process {
 /// }
 /// ```
 pub mod server {
+    #[cfg(target_os = "macos")]
+    pub use tutti_plugin_client::Workgroup;
     pub use tutti_plugin_client::{
         Activate, Close, Controller, Deactivate, Editor, Plugin, Processor, RecvTimeoutError,
         Reply, Server, TryRecvError,

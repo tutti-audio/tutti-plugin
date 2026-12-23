@@ -74,6 +74,7 @@ fn ends(event: &Event) -> bool {
             true
         }
         Ask::Load { .. }
+        | Ask::SetWorkgroup(_)
         | Ask::Ports
         | Ask::Params
         | Ask::Save(_)

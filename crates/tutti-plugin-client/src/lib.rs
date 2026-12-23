@@ -59,6 +59,12 @@
 //!   thread that drops it.
 //! - On Windows, an editor [inside your own window](Editor::open_in) ties your window's thread to the plugin's.
 //!
+//! # Audio on macOS
+//!
+//! On macOS, call `Server::set_workgroup` with the workgroup of your app's audio device after you start a server, and
+//! again when the device changes. macOS then schedules the server's audio threads together with your app's. Without it
+//! they can run late, and the audio drops out although the computer is not busy.
+//!
 //! # The server program
 //!
 //! The program has to call `tutti_plugin_server::run`, and must be built from the same source revision as this crate.
@@ -91,6 +97,8 @@ mod processor;
 mod reply;
 mod server;
 mod values;
+#[cfg(target_os = "macos")]
+mod workgroup;
 
 pub use activation::{Activate, Close, Controller, Deactivate};
 pub use editor::Editor;
@@ -105,6 +113,8 @@ pub use tutti_ara;
 pub use tutti_buffers;
 pub use tutti_events;
 pub use tutti_events::Timed;
+#[cfg(target_os = "macos")]
+pub use tutti_ipc_workgroup::Workgroup;
 pub use tutti_midi1;
 pub use tutti_music;
 pub use tutti_param;

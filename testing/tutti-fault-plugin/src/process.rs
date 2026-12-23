@@ -66,11 +66,15 @@ unsafe extern "C" fn process(
     _plugin: *const clap_plugin,
     process: *const clap_process,
 ) -> clap_process_status {
-    match Mode::current() {
+    let sample = match Mode::current() {
         Mode::SegfaultInProcess => crate::os::segfault(),
-        Mode::WaitInProcess(path) => crate::os::wait_for(path),
-        _ => {}
-    }
+        Mode::WaitInProcess(path) => {
+            crate::os::wait_for(path);
+            1.0
+        }
+        Mode::WorkgroupInProcess if !crate::workgroup::is_joined() => 0.0,
+        _ => 1.0,
+    };
     // SAFETY: the host passes a process whose lists and buffers are valid for this call.
     let process = unsafe { &*process };
     if process.audio_outputs_count > 0 {
@@ -80,7 +84,7 @@ unsafe extern "C" fn process(
             if !output.data32.is_null() {
                 let channel = *output.data32;
                 for frame in 0..process.frames_count as usize {
-                    *channel.add(frame) = 1.0;
+                    *channel.add(frame) = sample;
                 }
             }
         }

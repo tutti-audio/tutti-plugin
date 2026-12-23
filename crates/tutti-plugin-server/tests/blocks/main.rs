@@ -15,6 +15,8 @@ mod support;
 #[cfg(target_os = "linux")]
 mod priority;
 mod restores;
+#[cfg(target_os = "macos")]
+mod workgroup;
 
 use std::thread;
 use std::time::Instant;

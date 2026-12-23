@@ -1,5 +1,6 @@
 //! What differs between the operating systems, and so all of the crate's `unsafe`: the main thread's wait and its wake,
-//! the descriptors of a plugin's run loop, the editor windows and real-time priority.
+//! the descriptors of a plugin's run loop, the editor windows, real-time priority and
+//! audio workgroups.
 //!
 //! Each system's file has the same items:
 //!
@@ -25,11 +26,15 @@
 //!   them cannot keep the process alive.
 //! - `realtime` gives the calling thread real-time priority, until the thread drops the `Realtime` it returns. On Linux
 //!   it may wait, a bounded time, for a system service to give it.
+//! - `CurrentWorkgroup`, the app's audio workgroup as the main thread sets it, and `Membership`, an audio thread's place
+//!   in it, which `update` keeps to the one set last without allocating, freeing or waiting. Only macOS has workgroups.
 
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(not(target_os = "macos"))]
+mod no_workgroup;
 #[cfg(any(windows, target_os = "macos"))]
 mod served;
 #[cfg(unix)]
@@ -43,7 +48,9 @@ use tutti_plugin_host::keyboard_types::{Key, KeyState, KeyboardEvent, Location, 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) use linux::{MainLoop, Window, Windows, pool, realtime};
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{MainLoop, Window, Windows, pool, realtime};
+pub(crate) use macos::{CurrentWorkgroup, MainLoop, Membership, Window, Windows, pool, realtime};
+#[cfg(not(target_os = "macos"))]
+pub(crate) use no_workgroup::{CurrentWorkgroup, Membership};
 #[cfg(unix)]
 pub(crate) use unix::{Descriptor, Waker, exit_now, tell, watch};
 #[cfg(windows)]

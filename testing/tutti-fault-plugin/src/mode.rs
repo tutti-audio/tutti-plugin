@@ -49,6 +49,9 @@ pub enum Mode {
     /// Enters, and makes an instance whose `process` blocks until the file exists, then writes one note on and ones to
     /// its output (CLAP). A file that is never made is a hang.
     WaitInProcess(PathBuf),
+    /// Enters, and makes an instance that writes ones to its output while its thread is in an audio workgroup, and zeros
+    /// while it is in none (CLAP, macOS).
+    WorkgroupInProcess,
 }
 
 impl Mode {
@@ -77,6 +80,7 @@ impl Mode {
             "hang-in-deinit" => Mode::HangInDeinit,
             "crash-in-deinit" => Mode::CrashInDeinit,
             "segfault-in-process" => Mode::SegfaultInProcess,
+            "workgroup-in-process" => Mode::WorkgroupInProcess,
             _ if text.starts_with("wait-in-process(") => {
                 Mode::WaitInProcess(argument("wait-in-process")?.into())
             }
@@ -138,6 +142,7 @@ impl Mode {
             | Mode::HangInDeinit
             | Mode::CrashInDeinit
             | Mode::SegfaultInProcess
+            | Mode::WorkgroupInProcess
             | Mode::WaitInProcess(_) => {}
         }
         true
@@ -190,6 +195,7 @@ mod tests {
             ("hang-in-deinit", Mode::HangInDeinit),
             ("crash-in-deinit", Mode::CrashInDeinit),
             ("segfault-in-process", Mode::SegfaultInProcess),
+            ("workgroup-in-process", Mode::WorkgroupInProcess),
             ("wait-in-process(x)", Mode::WaitInProcess("x".into())),
         ] {
             assert_eq!(Mode::parse(text), Some(mode), "{text:?}");

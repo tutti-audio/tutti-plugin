@@ -77,8 +77,9 @@ zruntime = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rustix.workspace = true
-# The audio threads' time constraint.
+# The audio threads' time constraint, and the workgroup they join.
 mach2.workspace = true
+tutti-ipc-workgroup.workspace = true
 # The editor windows.
 objc2.workspace = true
 objc2-app-kit.workspace = true

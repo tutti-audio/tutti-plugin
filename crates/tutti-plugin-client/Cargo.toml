@@ -56,6 +56,10 @@ tutti-rt-scope = { workspace = true, optional = true }
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
 
+# The workgroup of the app's audio device.
+[target.'cfg(target_os = "macos")'.dependencies]
+tutti-ipc-workgroup.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 process-wrap = { workspace = true, features = ["std", "creation-flags", "job-object", "kill-on-drop"] }
 windows-sys = { workspace = true, features = ["Win32_System_Threading"] }

@@ -595,6 +595,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-audio"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1eebcea8b0dbff5f7c8504f3107c68fc061a3eb44932051c8cf8a68d969c3b2"
+dependencies = [
+ "objc2-core-foundation",
+]
+
+[[package]]
 name = "objc2-core-foundation"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1194,6 +1203,7 @@ version = "0.1.0"
 dependencies = [
  "clap-sys",
  "libc",
+ "tutti-ipc-workgroup",
  "tutti-vst3-sys",
  "windows-sys 0.61.2",
 ]
@@ -1201,7 +1211,7 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-channel"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=99a3a7ca47bb11f2ac11a3231618c10503e964a3#99a3a7ca47bb11f2ac11a3231618c10503e964a3"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=f9071d4e530f1a8cb46f9e3bbdff684893eb1c40#f9071d4e530f1a8cb46f9e3bbdff684893eb1c40"
 dependencies = [
  "rustix",
  "thiserror",
@@ -1212,7 +1222,7 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-exchange"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=99a3a7ca47bb11f2ac11a3231618c10503e964a3#99a3a7ca47bb11f2ac11a3231618c10503e964a3"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=f9071d4e530f1a8cb46f9e3bbdff684893eb1c40#f9071d4e530f1a8cb46f9e3bbdff684893eb1c40"
 dependencies = [
  "loom",
  "thiserror",
@@ -1223,7 +1233,7 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-notify"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=99a3a7ca47bb11f2ac11a3231618c10503e964a3#99a3a7ca47bb11f2ac11a3231618c10503e964a3"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=f9071d4e530f1a8cb46f9e3bbdff684893eb1c40#f9071d4e530f1a8cb46f9e3bbdff684893eb1c40"
 dependencies = [
  "libc",
  "loom",
@@ -1236,11 +1246,20 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-shm"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=99a3a7ca47bb11f2ac11a3231618c10503e964a3#99a3a7ca47bb11f2ac11a3231618c10503e964a3"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=f9071d4e530f1a8cb46f9e3bbdff684893eb1c40#f9071d4e530f1a8cb46f9e3bbdff684893eb1c40"
 dependencies = [
  "rustix",
  "thiserror",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tutti-ipc-workgroup"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=f9071d4e530f1a8cb46f9e3bbdff684893eb1c40#f9071d4e530f1a8cb46f9e3bbdff684893eb1c40"
+dependencies = [
+ "mach2",
+ "objc2-core-audio",
 ]
 
 [[package]]
@@ -1334,6 +1353,7 @@ dependencies = [
  "tutti-events",
  "tutti-ipc-channel",
  "tutti-ipc-exchange",
+ "tutti-ipc-workgroup",
  "tutti-midi1",
  "tutti-music",
  "tutti-param",
@@ -1464,6 +1484,7 @@ dependencies = [
  "tutti-fault-plugin",
  "tutti-ipc-channel",
  "tutti-ipc-exchange",
+ "tutti-ipc-workgroup",
  "tutti-midi1",
  "tutti-param",
  "tutti-plugin-child",

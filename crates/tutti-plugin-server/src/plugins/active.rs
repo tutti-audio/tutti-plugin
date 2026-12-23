@@ -10,6 +10,7 @@ use tutti_plugin_wire::Answer;
 use tutti_units::Normalized;
 
 use crate::audio::{self, Either, Running, Signal, Width};
+use crate::os::CurrentWorkgroup;
 use crate::plugins::{State, closed};
 
 /// How an activation is to end.
@@ -61,6 +62,7 @@ pub(super) fn activate<F: Width>(
     handles: Vec<OwnedHandle>,
     edits: &[(ParamId, Normalized)],
     signal: &Arc<Signal>,
+    workgroup: CurrentWorkgroup,
 ) -> (Option<State>, Result<Answer, Error>) {
     let responder = match audio::open::<F>(handles, &setup) {
         Ok(responder) => responder,
@@ -86,16 +88,23 @@ pub(super) fn activate<F: Width>(
         .map(|(id, writable)| (id, writable.err()))
         .collect();
     let signal = Arc::clone(signal);
-    let Running { thread, realtime } =
-        match audio::start(name, responder, processor, &setup, params.len(), signal) {
-            Ok(running) => running,
-            Err((error, processor)) => {
-                let plugin = processor
-                    .and_then(|processor| controller.deactivate(processor).ok())
-                    .map(|deactivated| State::Inactive(deactivated.plugin));
-                return (plugin, Err(error));
-            }
-        };
+    let Running { thread, realtime } = match audio::start(
+        name,
+        responder,
+        processor,
+        &setup,
+        params.len(),
+        signal,
+        workgroup,
+    ) {
+        Ok(running) => running,
+        Err((error, processor)) => {
+            let plugin = processor
+                .and_then(|processor| controller.deactivate(processor).ok())
+                .map(|deactivated| State::Inactive(deactivated.plugin));
+            return (plugin, Err(error));
+        }
+    };
     let answer = Answer::Activated {
         activation: controller.activation().clone(),
         params,

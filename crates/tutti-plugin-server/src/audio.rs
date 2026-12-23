@@ -5,7 +5,7 @@
 //! What it does between a request and its reply is in a `RealtimeScope`, by which the allocator of the contract's
 //! server knows an allocation there.
 //!
-//! The audio thread of a plugin that renders offline has no real-time priority and no scope: the plugin runs without a
+//! The audio thread of a plugin that renders offline has no real-time priority, no workgroup and no scope: the plugin runs without a
 //! pause, and may block.
 
 use std::sync::Arc;
@@ -28,7 +28,7 @@ use tutti_rt_scope::RealtimeScope;
 
 use crate::audio::gestures::Gestures;
 use crate::audio::wakes::Wakes;
-use crate::os::Waker;
+use crate::os::{CurrentWorkgroup, Membership, Waker};
 
 mod gestures;
 mod wakes;
@@ -134,6 +134,14 @@ pub(crate) struct Running {
     pub(crate) realtime: Option<Error>,
 }
 
+/// How the OS is to schedule a thread that plays in real time.
+struct Schedule {
+    /// How long the longest block lasts.
+    period: Duration,
+    /// The app's workgroup, for the thread to join.
+    workgroup: CurrentWorkgroup,
+}
+
 /// Starts the thread, named `name`. The OS refusing it gives the processor back.
 pub(crate) fn start<F: Width>(
     name: String,
@@ -142,16 +150,19 @@ pub(crate) fn start<F: Width>(
     setup: &Setup,
     params: usize,
     signal: Arc<Signal>,
+    workgroup: CurrentWorkgroup,
 ) -> Result<Running, (Error, Option<Processor<F>>)> {
     let runner = BlockRunner::new(processor, setup, params);
-    let mode = setup.mode;
-    let period = block_time(setup);
+    let schedule = (setup.mode == ProcessMode::Realtime).then(|| Schedule {
+        period: block_time(setup),
+        workgroup,
+    });
     let (give, taken) = mpsc::sync_channel::<BlockRunner<F>>(1);
     let (report, priority) = mpsc::sync_channel(1);
     let spawned = thread::Builder::new().name(name).spawn(move || {
         // Sent before the thread has anything to wait for.
         let runner = taken.recv().expect("the processor is sent to the thread");
-        run(runner, mode, period, responder, &signal, &report)
+        run(runner, schedule, responder, &signal, &report)
     });
     let thread = match spawned {
         Ok(thread) => thread,
@@ -212,8 +223,7 @@ impl<F: Fn()> Drop for OnPanic<F> {
 
 fn run<F: Width>(
     mut runner: BlockRunner<F>,
-    mode: ProcessMode,
-    period: Duration,
+    schedule: Option<Schedule>,
     mut responder: Responder,
     signal: &Signal,
     report: &SyncSender<Option<Error>>,
@@ -221,11 +231,14 @@ fn run<F: Width>(
     // The plugin's panics are caught where it is called. One of this thread's own would leave the main thread waiting
     // for the processor for ever, and the app for its answers, so it ends the process.
     let _ends = OnPanic(|| crate::os::exit_now(1));
-    let is_realtime = mode == ProcessMode::Realtime;
-    let (_priority, refused) = match is_realtime.then(|| crate::os::realtime(period)).transpose() {
+    let is_realtime = schedule.is_some();
+    let priority = schedule.as_ref().map(|s| crate::os::realtime(s.period));
+    let (_priority, refused) = match priority.transpose() {
         Ok(priority) => (priority, None),
         Err(e) => (None, Some(refusal(e))),
     };
+    // After the priority, which joining a workgroup takes on some systems.
+    let mut membership = schedule.map(|s| Membership::new(s.workgroup));
     let _ = report.send(refused);
     loop {
         let received = match responder.recv_timeout(runner.wakes.wait(), &mut runner.request) {
@@ -239,6 +252,9 @@ fn run<F: Width>(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         signal.in_block.store(true, Ordering::SeqCst);
+        if let Some(membership) = &mut membership {
+            membership.update();
+        }
         // What the plugin's Objective-C hands out unowned in a block is released with it.
         let wake = crate::os::pool(|| {
             let realtime = is_realtime.then(RealtimeScope::enter);

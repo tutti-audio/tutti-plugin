@@ -47,7 +47,7 @@ pub(crate) fn next_id() -> InstanceId {
 /// ```
 #[derive(Debug)]
 pub struct Server {
-    connection: Arc<Connection>,
+    pub(crate) connection: Arc<Connection>,
 }
 
 impl Server {

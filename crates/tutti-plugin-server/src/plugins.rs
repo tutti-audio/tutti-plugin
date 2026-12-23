@@ -23,7 +23,7 @@ use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Normalized;
 
 use crate::audio::Signal;
-use crate::os::{self, Waker};
+use crate::os::{self, CurrentWorkgroup, Waker};
 use crate::plugins::active::{Active, End};
 use crate::plugins::editor::Place;
 
@@ -54,6 +54,8 @@ pub(crate) struct Plugins {
     windows: os::Windows,
     /// The editors their user or their plugin has closed, until [`finish`](Plugins::finish) ends them.
     closing: Vec<InstanceId>,
+    /// The app's audio workgroup.
+    workgroup: CurrentWorkgroup,
     /// The ARA objects that are no plugin's.
     ara: ara::Ara,
 }
@@ -67,6 +69,7 @@ impl Plugins {
             plugins: HashMap::new(),
             windows: os::Windows::new(),
             closing: Vec::new(),
+            workgroup: CurrentWorkgroup::new(),
             ara: Default::default(),
         }
     }
@@ -297,6 +300,7 @@ impl Plugins {
                 let host = (host_name, host_version);
                 self.load(id, PluginSource::new(file), plugin, host)
             }
+            Ask::SetWorkgroup(workgroup) => self.set_workgroup(workgroup.as_deref()),
             Ask::Abandon => {
                 self.active(name, id)?.abandoned = true;
                 Ok(Answer::Done)
@@ -360,6 +364,14 @@ impl Plugins {
         })
     }
 
+    fn set_workgroup(&mut self, name: Option<&str>) -> Result<Answer, Error> {
+        self.workgroup.set(name).map_err(|e| {
+            let what = "set_workgroup: the server could not open the workgroup";
+            Error::new(ErrorKind::Io, what).with_source(e)
+        })?;
+        Ok(Answer::Done)
+    }
+
     /// Gives the plugin's controller a value its processor was told.
     fn tell_value(
         &mut self,
@@ -403,9 +415,9 @@ impl Plugins {
             ..
         } = instance;
         let (state, answer) = if wide {
-            active::activate::<f64>(id, plugin, setup, handles, edits, &signal)
+            active::activate::<f64>(id, plugin, setup, handles, edits, &signal, self.workgroup)
         } else {
-            active::activate::<f32>(id, plugin, setup, handles, edits, &signal)
+            active::activate::<f32>(id, plugin, setup, handles, edits, &signal, self.workgroup)
         };
         if let Some(state) = state {
             let instance = Instance {

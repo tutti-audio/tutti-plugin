@@ -30,9 +30,11 @@ use crate::os::{Served, Woken, served};
 
 mod priority;
 mod window;
+mod workgroup;
 
 pub(crate) use priority::realtime;
 pub(crate) use window::{Window, Windows};
+pub(crate) use workgroup::{CurrentWorkgroup, Membership};
 
 /// Runs `pass` in an autorelease pool, which what AppKit and a plugin's Objective-C hand out unowned goes into.
 pub(crate) fn pool<R>(pass: impl FnOnce() -> R) -> R {
