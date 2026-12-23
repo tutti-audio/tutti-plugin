@@ -28,7 +28,7 @@ fn companion(format: Format) -> Companion {
 }
 
 /// The shell's stereo ports each way: the VST 3 shell has one, the CLAP shell none.
-fn ports(format: Format) -> usize {
+pub(crate) fn ports(format: Format) -> usize {
     match format {
         Format::Clap => 0,
         Format::Vst3 => 1,

@@ -1,7 +1,7 @@
 //! The plugin reads the app's audio and asks for playback, from threads of its own, each case in both hostings.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -15,6 +15,7 @@ use tutti_plugin_host::tutti_ara::{
     ChannelArrangement, DocumentProperties, ErrorKind, Event, HostServices, PersistentId,
     PlaybackRequest, ReadError, ReaderFormat, TransformationFlags,
 };
+use tutti_plugin_types::ProcessMode;
 use tutti_units::{FrameOffset, SampleRate, Samples};
 
 use crate::doors::{self, Read, Shape};
@@ -54,6 +55,7 @@ both!(
     two_threads_of_a_plugin_s_read_two_readers_over_one_exchange,
     samples_access_is_off_once_the_reader_that_has_read_is_dropped,
     a_playback_request_runs_the_wake_and_is_in_the_events,
+    a_block_rendered_offline_reads_the_app_s_audio_and_a_realtime_one_does_not,
 );
 
 /// Only a hang runs this out.
@@ -79,7 +81,10 @@ enum Doors {
 
 impl Doors {
     fn here(rig: &Rig) -> Doors {
-        let path = rig.file(Format::Clap);
+        Doors::of(rig.file(Format::Clap))
+    }
+
+    fn of(path: &Path) -> Doors {
         // SAFETY: the ARA test shell, whose loading runs no code that asks anything of its loader.
         let library = unsafe { Library::new(path) }.expect("the library opens");
         Doors::Here(Arc::new(library))
@@ -117,6 +122,15 @@ impl Bench {
             rig,
             hosting: Hosting::Server(server),
             doors,
+        }
+    }
+
+    /// The calls of the plugin in `format`, whose library is an image of its own.
+    fn doors(&self, format: Format) -> Doors {
+        let path = self.rig.file(format);
+        match &self.doors {
+            Doors::Here(_) => Doors::of(path),
+            Doors::There(address, _) => Doors::There(*address, path.to_owned()),
         }
     }
 
@@ -213,23 +227,24 @@ struct Case {
     dropped: Receiver<u64>,
     /// How many sources the plugin has a reader of.
     readers: i32,
-    _plugin: Plugin,
+    plugin: Plugin,
 }
 
 impl Case {
     fn new(bench: &Bench, threads: usize, then: Then) -> Case {
-        Case::with(bench, threads, then, |services| services)
+        Case::with(bench, Format::Clap, threads, then, |services| services)
     }
 
     fn with(
         bench: &Bench,
+        format: Format,
         threads: usize,
         then: Then,
         services: impl FnOnce(
             tutti_plugin_host::tutti_ara::HostServicesBuilder,
         ) -> tutti_plugin_host::tutti_ara::HostServicesBuilder,
     ) -> Case {
-        let plugin = shell(&bench.hosting, &bench.rig, Format::Clap);
+        let plugin = shell(&bench.hosting, &bench.rig, format);
         let threads = std::num::NonZeroUsize::new(threads).expect("some");
         let init = plugin
             .ara_factory()
@@ -254,7 +269,7 @@ impl Case {
             app,
             dropped,
             readers: 0,
-            _plugin: plugin,
+            plugin,
         }
     }
 
@@ -485,7 +500,7 @@ fn samples_access_is_off_once_the_reader_that_has_read_is_dropped(bench: &Bench)
 
 fn a_playback_request_runs_the_wake_and_is_in_the_events(bench: &Bench) {
     let (woken, wakes) = mpsc::channel();
-    let mut case = Case::with(bench, 1, answers(), |services| {
+    let mut case = Case::with(bench, Format::Clap, 1, answers(), |services| {
         services
             .with_playback_requests(8)
             .with_playback_wake(move || {
@@ -497,6 +512,26 @@ fn a_playback_request_runs_the_wake_and_is_in_the_events(bench: &Bench) {
     wakes.recv_timeout(LIMIT).expect("the wake runs");
     let request = Event::PlaybackRequest(PlaybackRequest::Start);
     assert_eq!(case.document.events(), [request]);
+}
+
+/// The header lets a plugin read on a thread that renders offline, and on no realtime one.
+fn a_block_rendered_offline_reads_the_app_s_audio_and_a_realtime_one_does_not(bench: &Bench) {
+    for format in [Format::Clap, Format::Vst3] {
+        for (mode, reads) in [(ProcessMode::Offline, 1), (ProcessMode::Realtime, 0)] {
+            let mut case = Case::with(bench, format, 1, answers(), |services| services);
+            let (id, _) = case.source(1, false);
+            let doors = bench.doors(format);
+            doors.run("read-in-process").expect("armed");
+            let (controller, mut processor) = case.plugin.activate_in(mode);
+            crate::hosting::run_a_block(crate::bind::ports(format), &mut processor);
+            assert_eq!(
+                std::mem::take(&mut *case.app.calls.lock().expect("the calls")),
+                vec![(id.get(), 0, 1); reads],
+                "{format:?} {mode:?}"
+            );
+            let _plugin = controller.deactivate(processor);
+        }
+    }
 }
 
 #[test]

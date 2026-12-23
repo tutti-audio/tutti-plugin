@@ -23,7 +23,7 @@ use tutti_plugin_host::tutti_ara::{
     PlaybackTime, RegionSequenceId, RegionSequenceProperties, Roles, TimeRange,
     TransformationFlags, ViewSelection,
 };
-use tutti_plugin_types::{Output, Ports, Process, Setup, State};
+use tutti_plugin_types::{Output, Ports, Process, ProcessMode, Setup, State};
 use tutti_units::Samples;
 
 use crate::support::main_thread;
@@ -189,9 +189,15 @@ impl Plugin {
     }
 
     /// Activates with each port at the channels the plugin declares. Reads the ports, so a bind comes before it.
-    pub(crate) fn activate(mut self) -> (Controller, Processor) {
+    pub(crate) fn activate(self) -> (Controller, Processor) {
+        self.activate_in(ProcessMode::Realtime)
+    }
+
+    /// As [`activate`](Self::activate), to process in `mode`.
+    pub(crate) fn activate_in(mut self, mode: ProcessMode) -> (Controller, Processor) {
         let ports = self.ports();
-        let setup = setup(&ports);
+        let mut setup = setup(&ports);
+        setup.mode = mode;
         match self {
             Plugin::Local(plugin) => {
                 let (controller, processor) = plugin

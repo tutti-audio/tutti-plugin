@@ -105,18 +105,34 @@ fn start_playback(library: &Library) {
     }
 }
 
+/// Has the plug-in read a frame of its first reader in every block it processes from now on.
+fn read_in_process(library: &Library) {
+    // SAFETY: the shell's door, whose signature this is.
+    unsafe {
+        let door: Symbol<'_, extern "C" fn(i32)> = library
+            .get(b"ara_shell_set_process_reads\0")
+            .expect("the door");
+        door(1);
+    }
+}
+
 /// Runs one command on the calling thread:
 ///
 /// - `read <reader> <position> <frames> <channels> <64>`: a byte, 1 for a read answered true, then the samples as
 ///   `f64`;
 /// - `time <reader> <position> <frames> <channels> <64> <reads>`: `<answered> <median ns> <99th percentile ns>`;
-/// - `playback`.
+/// - `playback`;
+/// - `read-in-process`: every block the plug-in processes from now on reads a frame of its first reader.
 pub(crate) fn run(library: &Library, command: &str) -> Vec<u8> {
     let mut words = command.split_whitespace();
     let kind = words.next().expect("a command");
     if kind == "playback" {
         start_playback(library);
         return Vec::new();
+    }
+    if kind == "read-in-process" {
+        read_in_process(library);
+        return vec![1];
     }
     let mut number = || -> i64 {
         let word = words.next().expect("an argument");
@@ -203,7 +219,7 @@ pub(crate) fn serve() -> SocketAddr {
 }
 
 /// Has the program that [`serve`]s at `address` run `command` over the plug-in in `library`; `None` when it ended
-/// first. A `read` and a `time` answer at least a byte.
+/// first. Every command but `playback` answers at least a byte.
 pub(crate) fn ask(address: SocketAddr, library: &Path, command: &str) -> Option<Vec<u8>> {
     let mut stream = TcpStream::connect(address).ok()?;
     let library = library.to_str().expect("a UTF-8 path");

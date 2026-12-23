@@ -221,7 +221,8 @@ impl Controller {
         self.id
     }
 
-    /// Why the server's audio thread for this plugin does not have real-time priority; `None` when it has.
+    /// Why the server's audio thread for this plugin does not have real-time priority; `None` when it has, and for an
+    /// offline setup, which asks for none.
     #[must_use]
     pub fn realtime_refused(&self) -> Option<&Error> {
         self.realtime.as_ref()

@@ -4,6 +4,9 @@
 //! After the setup, what this thread does itself allocates nothing, locks nothing and waits only for the next request.
 //! What it does between a request and its reply is in a `RealtimeScope`, by which the allocator of the contract's server
 //! knows an allocation there.
+//!
+//! The audio thread of a plugin that renders offline has no real-time priority and no scope: the plugin runs without a
+//! pause, and may block.
 
 use std::error::Error as _;
 use std::sync::Arc;
@@ -16,7 +19,7 @@ use arrayvec::ArrayVec;
 use tutti_ipc_channel::OwnedHandle;
 use tutti_ipc_exchange::{Layout as Slots, Responder};
 use tutti_plugin_client::tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
-use tutti_plugin_client::tutti_plugin_types::ParamChange;
+use tutti_plugin_client::tutti_plugin_types::{ParamChange, ProcessMode};
 use tutti_plugin_client::wire::block::{self, Failure, Get, Head, Header, Put, Shape, Text};
 use tutti_plugin_client::{Error, ErrorKind, Output, Process, Setup};
 use tutti_plugin_host::{ProcessError, Processor};
@@ -141,12 +144,13 @@ pub(crate) fn start<F: Width>(
     signal: Arc<Signal>,
 ) -> Result<Running, (Error, Option<Processor<F>>)> {
     let audio = Audio::new(processor, setup, params);
+    let mode = setup.mode;
     let (give, taken) = mpsc::sync_channel::<Audio<F>>(1);
     let (report, priority) = mpsc::sync_channel(1);
     let spawned = thread::Builder::new().name(name).spawn(move || {
         // Sent before the thread has anything to wait for.
         let audio = taken.recv().expect("the processor is sent to the thread");
-        run(audio, responder, &signal, &report)
+        run(audio, mode, responder, &signal, &report)
     });
     let thread = match spawned {
         Ok(thread) => thread,
@@ -194,12 +198,14 @@ impl<F: Float> Audio<F> {
 
 fn run<F: Width>(
     mut audio: Audio<F>,
+    mode: ProcessMode,
     mut responder: Responder,
     signal: &Signal,
     report: &SyncSender<Option<Error>>,
 ) -> Either {
-    let (_priority, refused) = match crate::os::realtime() {
-        Ok(priority) => (Some(priority), None),
+    let is_realtime = mode == ProcessMode::Realtime;
+    let (_priority, refused) = match is_realtime.then(crate::os::realtime).transpose() {
+        Ok(priority) => (priority, None),
         Err(e) => (None, Some(refusal(e))),
     };
     let _ = report.send(refused);
@@ -212,7 +218,7 @@ fn run<F: Width>(
         signal.in_block.store(true, Ordering::SeqCst);
         // What the plugin's Objective-C hands out unowned in a block is released with it.
         crate::os::pool(|| {
-            let realtime = RealtimeScope::enter();
+            let realtime = is_realtime.then(RealtimeScope::enter);
             let len = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
             // A client that is gone is found by the next receive.
             let _ = responder.reply(received.seq, &audio.reply[..len]);
