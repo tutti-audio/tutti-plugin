@@ -233,6 +233,7 @@ pub enum Call<'a> {
     },
     DestroyPlaybackRegion(PlaybackRegionId),
     Restore {
+        #[serde(borrow, with = "serde_bytes")]
         archive: Cow<'a, [u8]>,
         #[serde(borrow)]
         archive_id: PersistentId<'a>,
@@ -288,8 +289,8 @@ pub enum Answer {
     Closed(Counts),
     /// Of [`Ask::End`]: the calls that failed, by their places.
     Outcome(Vec<(u32, Error)>),
-    Stored(ArchiveInfo, Vec<u8>),
-    Chunk(ChunkInfo, Vec<u8>),
+    Stored(ArchiveInfo, #[serde(with = "serde_bytes")] Vec<u8>),
+    Chunk(ChunkInfo, #[serde(with = "serde_bytes")] Vec<u8>),
     Content(Option<(ContentGrade, Vec<Result<HostEvent, Error>>)>),
     Flag(bool),
     Algorithms(Vec<Result<(AlgorithmIndex, AlgorithmProperties), Error>>),

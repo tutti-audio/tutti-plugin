@@ -39,6 +39,7 @@ pub struct Hello {
 pub struct Request<'a> {
     pub call: u64,
     pub plugin: InstanceId,
+    #[serde(borrow)]
     pub ask: Ask<'a>,
 }
 
@@ -126,7 +127,7 @@ pub enum Ask<'a> {
     Close,
     /// An ARA request: the bytes of a `wire::ara::Ask`, about the object `Request::plugin` numbers. A server built
     /// without ARA answers that it was.
-    Ara(Cow<'a, [u8]>),
+    Ara(#[serde(borrow, with = "serde_bytes")] Cow<'a, [u8]>),
 }
 
 impl Ask<'_> {
@@ -182,7 +183,11 @@ pub enum Message {
     /// The editor of `plugin` opened or closed, sent before what follows from it.
     Editor { plugin: InstanceId, open: bool },
     /// What an ARA document has to say: the bytes of a `wire::ara::Notify`.
-    Ara { target: InstanceId, body: Vec<u8> },
+    Ara {
+        target: InstanceId,
+        #[serde(with = "serde_bytes")]
+        body: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -219,7 +224,7 @@ pub enum Answer {
     EditorSet,
     Closed(Closed),
     /// Of [`Ask::Ara`]: the bytes of a `Result<wire::ara::Answer, tutti_ara::Error>`.
-    Ara(Vec<u8>),
+    Ara(#[serde(with = "serde_bytes")] Vec<u8>),
 }
 
 /// The bytes of `message`, the one place the length of a message is limited.

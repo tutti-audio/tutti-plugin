@@ -1202,6 +1202,7 @@ dependencies = [
  "postcard",
  "raw-window-handle",
  "serde",
+ "serde_bytes",
  "tutti-ara",
  "tutti-buffers",
  "tutti-events",
