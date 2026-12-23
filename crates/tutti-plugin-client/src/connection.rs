@@ -388,9 +388,61 @@ impl Connection {
         self.ask_as(plugin, ask, Vec::new(), reply::taken, take)
     }
 
-    /// [`ask`](Self::ask) with OS handles that travel with the request, for a reply whose error is not [`Error`]. `taken`
-    /// is the error of an answer that
-    /// was taken already.
+    /// [ ` a s k ` ] ( S e l f : : a s k )
+    ///
+    /// w i t h
+    ///
+    /// O S
+    ///
+    /// h a n d l e s
+    ///
+    /// t h a t
+    ///
+    /// t r a v e l
+    ///
+    /// w i t h
+    ///
+    /// t h e
+    ///
+    /// r e q u e s t ,
+    ///
+    /// f o r
+    ///
+    /// a
+    ///
+    /// r e p l y
+    ///
+    /// w h o s e
+    ///
+    /// e r r o r
+    ///
+    /// i s
+    ///
+    /// n o t
+    ///
+    /// [ ` E r r o r ` ] .
+    ///
+    /// ` t a k e n `
+    ///
+    /// i s
+    ///
+    /// t h e
+    ///
+    /// e r r o r
+    ///
+    /// o f
+    ///
+    /// a n
+    ///
+    /// a n s w e r
+    ///
+    /// t h a t
+    ///
+    /// w a s
+    ///
+    /// t a k e n
+    ///
+    /// a l r e a d y .
     pub(crate) fn ask_as<T: Send + 'static, E: Send + 'static>(
         self: &Arc<Connection>,
         plugin: InstanceId,
@@ -650,15 +702,16 @@ fn rank(notice: &Notice) -> u8 {
 }
 
 /// Adds `notice` to those not yet taken, as one take in process gives them: what the plugin's user did stays in order,
-/// and every other notice is there once, with what each time said of it.
+/// and every other notice is there once, with what each time said of it. A refused value is there once per parameter.
 fn add_notice(waiting: &mut Vec<Notice>, notice: Notice) {
     let in_order = matches!(
         notice,
         Notice::Edit { .. } | Notice::EditGroupBegin | Notice::EditGroupEnd
     );
-    let same = waiting
-        .iter_mut()
-        .find(|w| !in_order && mem::discriminant(*w) == mem::discriminant(&notice));
+    let same = waiting.iter_mut().find(|w| match (&**w, &notice) {
+        (Notice::SetRefused { id }, Notice::SetRefused { id: other }) => id == other,
+        (w, notice) => !in_order && mem::discriminant(w) == mem::discriminant(notice),
+    });
     match (same, notice) {
         (None, notice) => waiting.push(notice),
         (Some(Notice::Restart(why)), Notice::Restart(more)) => *why |= more,
@@ -682,3 +735,6 @@ fn raise(wake: Option<Wake>) {
         let _ = catch_unwind(AssertUnwindSafe(|| wake()));
     }
 }
+
+#[cfg(test)]
+mod tests;
