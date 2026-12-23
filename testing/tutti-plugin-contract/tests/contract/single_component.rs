@@ -21,7 +21,7 @@ fn load(rig: &Rig, class: [u8; 16]) -> (Plugin, Library) {
     // SAFETY: the harness has no main thread, and the host takes the marker as proof only.
     let main = unsafe { MainThreadMarker::new_unchecked() };
     // SAFETY: the test plugin, whose initialisers do nothing a caller has to uphold.
-    let library = unsafe { Library::new(&path) }.expect("the library");
+    let library = unsafe { Library::new(rig.single_component_library()) }.expect("the library");
     let host = Host::new("contract", "1");
     let plugin = Plugin::load(source, &host, main).expect("the plugin");
     (plugin, library)
@@ -53,9 +53,8 @@ pub(crate) fn reaches_the_controller() {
 /// The gain, whose component names no controller's class here.
 pub(crate) fn no_edit_controller() {
     let rig = Rig::new();
-    let path = rig.single_component();
     // SAFETY: as above.
-    let library = unsafe { Library::new(&path) }.expect("the library");
+    let library = unsafe { Library::new(rig.single_component_library()) }.expect("the library");
     // SAFETY: the export's signature.
     let set_result = unsafe { library.get::<extern "C" fn(u32, i32)>(b"tutti_test_set_result") }
         .expect("export");

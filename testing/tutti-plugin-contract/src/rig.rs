@@ -93,6 +93,13 @@ impl Rig {
         install(&dir, &library, Format::Vst3)
     }
 
+    /// The library in [`single_component`](Self::single_component): the file itself, or on macOS the binary inside the
+    /// bundle.
+    pub fn single_component_library(&self) -> PathBuf {
+        self.single_component();
+        vst3_path(&self.dir().join("single"))
+    }
+
     /// The path of the test plugin's file in `format`.
     pub fn file(&self, format: Format) -> &Path {
         match format {
