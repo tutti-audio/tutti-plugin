@@ -225,11 +225,11 @@ fn run<F: Width>(
         // What the plugin's Objective-C hands out unowned in a block is released with it.
         let wake = crate::os::pool(|| {
             let realtime = is_realtime.then(RealtimeScope::enter);
-            let (len, frames) = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
+            let answer = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
             // A client that is gone is found by the next receive.
-            let _ = responder.reply(received.seq, &audio.reply[..len]);
+            let _ = responder.reply(received.seq, &audio.reply[..answer.len]);
             let left = audio.processor.take_for_controller();
-            let wake = audio.wakes.block(left, frames);
+            let wake = audio.wakes.block(left, answer.gesture, answer.frames);
             drop(realtime);
             wake
         });
@@ -293,9 +293,19 @@ impl Failed {
     }
 }
 
+/// What [`Audio::answer`] did with a request.
+struct Answered {
+    /// The reply's length.
+    len: usize,
+    /// The frames it ran.
+    frames: usize,
+    /// A gesture began or ended in it.
+    gesture: bool,
+}
+
 impl<F: Float> Audio<F> {
-    /// Runs the request of `len` bytes and writes its reply, returning the reply's length and the frames it ran.
-    fn answer(&mut self, len: usize, restores: u32) -> (usize, usize) {
+    /// Runs the request of `len` bytes and writes its reply.
+    fn answer(&mut self, len: usize, restores: u32) -> Answered {
         let done = self.run(len, restores);
         let (frames, status, failed) = match done {
             Ok((frames, status)) => (frames, status, None),
@@ -312,14 +322,21 @@ impl<F: Float> Audio<F> {
         head.put(&mut put);
         block::put_output(&mut put, &self.out);
         let gestures = &mut self.gestures;
-        self.processor
-            .take_gestures(|id, open| gestures.changed(id, open));
+        let mut gesture = false;
+        self.processor.take_gestures(|id, open| {
+            gesture = true;
+            gestures.changed(id, open);
+        });
         gestures.put(&mut put, self.shape.param_changes);
         let samples = self.shape.outputs.iter().sum::<usize>() * frames;
         // The outputs' planes lie one after the other, each of the block's frames.
         put.bytes(bytemuck::cast_slice(&self.outputs[..samples]));
         // The slots are sized for the activation's largest reply.
-        (put.written().unwrap_or(0), frames)
+        Answered {
+            len: put.written().unwrap_or(0),
+            frames,
+            gesture,
+        }
     }
 
     /// Reads the request and runs it. Returns the frames of audio the reply carries, and what the plugin answered to
