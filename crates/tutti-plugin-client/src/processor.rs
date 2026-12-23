@@ -12,60 +12,16 @@ use tutti_buffers::{Float, PlanesMut};
 use tutti_events::Timed;
 use tutti_ipc_exchange::{RecvReplyTimeoutError, Requester, SendError, Seq, TryRecvReplyError};
 use tutti_plugin_types::{
-    Accepts, Capacity, ErrorKind, Event, InstanceId, MAX_SYSEX_BYTES, Output, ParamChange, ParamId,
-    ParamModulation, Process, ProcessError, ProcessStatus, ProcessorCounts, PushError,
-    PushErrorKind, check_place,
+    Accepts, Capacity, ErrorKind, Event, InstanceId, Output, ParamChange, ParamId, ParamModulation,
+    Process, ProcessError, ProcessStatus, ProcessorCounts, PushError,
 };
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Losses, Samples};
 
 use crate::gestures::Gestures;
 use crate::values::Waiting;
+use input::BlockInput;
 use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
-
-/// One list of pushed items, already as a request has it.
-struct List {
-    bytes: Box<[u8]>,
-    len: usize,
-    count: usize,
-    /// The offset of the last item taken.
-    last: Option<Samples>,
-}
-
-impl List {
-    fn new(room: usize) -> List {
-        List {
-            bytes: vec![0; room].into_boxed_slice(),
-            len: 0,
-            count: 0,
-            last: None,
-        }
-    }
-
-    /// Appends what `write` writes; false when it does not fit or writes nothing a request carries.
-    fn append(&mut self, offset: Samples, write: impl FnOnce(&mut Put<'_>) -> bool) -> bool {
-        let mut put = Put::at(&mut self.bytes, self.len);
-        let known = write(&mut put);
-        match put.written() {
-            Some(len) if known => {
-                self.len = len;
-                self.count += 1;
-                self.last = Some(offset);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    fn put(&self, put: &mut Put<'_>) {
-        put.count(self.count);
-        put.bytes(&self.bytes[..self.len]);
-    }
-
-    fn clear(&mut self) {
-        (self.len, self.count, self.last) = (0, 0, None);
-    }
-}
 
 /// Takes the gestures of an answer.
 fn gestures(get: &mut Get<'_>, into: &Gestures) -> Option<()> {
@@ -93,6 +49,35 @@ struct Late {
     out: Output,
     /// What `out` had lost when it was last passed on.
     lost: Losses,
+}
+
+/// What was lost or refused, on this side and in the server.
+#[derive(Default)]
+struct Counts {
+    /// What this side lost or refused.
+    here: ProcessorCounts,
+    /// The server's counts, as its last answer had them.
+    server: ProcessorCounts,
+    /// The output the server had lost in all, as its last answer had it.
+    server_output_lost: Losses,
+}
+
+impl Counts {
+    /// Takes the counts of an answer; returns the output the server has lost since the one before.
+    fn answered(&mut self, server: ProcessorCounts, output_lost: Losses) -> Losses {
+        self.server = server;
+        let lost = output_lost.saturating_sub(self.server_output_lost);
+        self.server_output_lost = output_lost;
+        lost
+    }
+
+    fn total(&self) -> ProcessorCounts {
+        let mut total = self.server;
+        total.blocks_lost += self.here.blocks_lost;
+        total.input_events_dropped += self.here.input_events_dropped;
+        total.input_params_dropped += self.here.input_params_dropped;
+        total
+    }
 }
 
 /// The audio-thread half of an active plugin in a [`Server`](crate::Server).
@@ -166,27 +151,16 @@ pub struct Processor<F: Float> {
     /// Dropped with the processor: what tells the connection the exchange is no longer used.
     _alive: Arc<()>,
     shape: Shape,
-    accepts: Accepts,
-    /// Which parameters the pushed changes are of, by place in `accepts`, and how many they are.
-    changed: Box<[bool]>,
-    changed_len: usize,
     request: Box<[u8]>,
     reply: Box<[u8]>,
-    events: List,
-    sysex: usize,
-    param_changes: List,
-    modulations: List,
+    /// What was pushed for the next block.
+    input: BlockInput,
     values: Waiting,
     gestures: Arc<Gestures>,
     reset: bool,
     owed: Option<Owed>,
     late: Late,
-    /// The server's counts, as its last answer had them.
-    server: ProcessorCounts,
-    server_lost: Losses,
-    blocks_lost: Losses,
-    input_events_dropped: Losses,
-    input_params_dropped: Losses,
+    counts: Counts,
     width: PhantomData<fn(F) -> F>,
 }
 
@@ -206,9 +180,6 @@ impl<F: Float> Processor<F> {
         ended: Arc<AtomicBool>,
         alive: Arc<()>,
     ) -> Processor<F> {
-        // The exchange was made of these lengths, so they fit memory.
-        let events = shape.events.saturating_mul(24) + MAX_SYSEX_BYTES;
-        let param_changes = shape.param_changes.saturating_mul(16);
         Processor {
             instance,
             exchange,
@@ -216,10 +187,7 @@ impl<F: Float> Processor<F> {
             _alive: alive,
             request: vec![0; shape.request_len()].into_boxed_slice(),
             reply: vec![0; shape.reply_len()].into_boxed_slice(),
-            events: List::new(events),
-            sysex: 0,
-            param_changes: List::new(param_changes),
-            modulations: List::new(param_changes),
+            input: BlockInput::new(&shape, accepts),
             values,
             gestures,
             reset: false,
@@ -228,15 +196,8 @@ impl<F: Float> Processor<F> {
                 out: Output::new(&late_capacity(&shape)),
                 lost: Losses::ZERO,
             },
-            server: ProcessorCounts::default(),
-            server_lost: Losses::ZERO,
-            blocks_lost: Losses::ZERO,
-            input_events_dropped: Losses::ZERO,
-            input_params_dropped: Losses::ZERO,
+            counts: Counts::default(),
             shape,
-            changed: vec![false; accepts.params.len()].into_boxed_slice(),
-            changed_len: 0,
-            accepts,
             width: PhantomData,
         }
     }
@@ -264,7 +225,7 @@ impl<F: Float> Processor<F> {
     /// ```
     #[must_use]
     pub fn accepts(&self) -> &Accepts {
-        &self.accepts
+        self.input.accepts()
     }
 
     /// Sends a note or another event to the plugin with the next block.
@@ -283,31 +244,10 @@ impl<F: Float> Processor<F> {
         &mut self,
         event: Timed<Event<'a>>,
     ) -> Result<(), PushError<Timed<Event<'a>>>> {
-        let bytes = match event.value {
-            Event::SysEx { data, .. } => data.len(),
-            _ => 0,
-        };
-        let room = self.events.count < self.shape.events && bytes <= MAX_SYSEX_BYTES - self.sysex;
-        let taken = self
-            .accepts
-            .check_event(&event.value)
-            .and_then(|()| check_place(event.offset, self.events.last, self.shape.max_block, room))
-            .and_then(|()| {
-                let offset = u32::try_from(event.offset.get()).unwrap_or(u32::MAX);
-                let write = |put: &mut Put<'_>| block::put_event(put, offset, &event.value);
-                let appended = self.events.append(event.offset, write);
-                appended.then_some(()).ok_or(PushErrorKind::Full)
-            });
-        match taken {
-            Ok(()) => {
-                self.sysex += bytes;
-                Ok(())
-            }
-            Err(kind) => {
-                self.input_events_dropped += Losses::refused(1);
-                Err(PushError::new(kind, event))
-            }
-        }
+        self.input.push_event(&self.shape, &event).map_err(|kind| {
+            self.counts.here.input_events_dropped += Losses::refused(1);
+            PushError::new(kind, event)
+        })
     }
 
     /// Changes a parameter at an exact point in the next block. Use it to play automation.
@@ -324,34 +264,8 @@ impl<F: Float> Processor<F> {
         &mut self,
         change: Timed<ParamChange>,
     ) -> Result<(), PushError<Timed<ParamChange>>> {
-        let taken = self
-            .accepts
-            .check_change(change.value.id)
-            .and_then(|param| {
-                let room = self.param_changes.count + self.modulations.count
-                    < self.shape.param_changes
-                    && (self.changed[param] || self.changed_len < self.accepts.most_params_changed);
-                check_place(
-                    change.offset,
-                    self.param_changes.last,
-                    self.shape.max_block,
-                    room,
-                )?;
-                let write = |put: &mut Put<'_>| {
-                    block::put_point(put, change.offset, change.value);
-                    true
-                };
-                if !self.param_changes.append(change.offset, write) {
-                    return Err(PushErrorKind::Full);
-                }
-                if !self.changed[param] {
-                    self.changed[param] = true;
-                    self.changed_len += 1;
-                }
-                Ok(())
-            });
-        taken.map_err(|kind| {
-            self.input_params_dropped += Losses::refused(1);
+        self.input.push_param(&self.shape, &change).map_err(|kind| {
+            self.counts.here.input_params_dropped += Losses::refused(1);
             PushError::new(kind, change)
         })
     }
@@ -376,26 +290,12 @@ impl<F: Float> Processor<F> {
         &mut self,
         modulation: Timed<ParamModulation>,
     ) -> Result<(), PushError<Timed<ParamModulation>>> {
-        let room = self.param_changes.count + self.modulations.count < self.shape.param_changes;
-        let taken = self
-            .accepts
-            .check_modulation(modulation.value.id)
-            .and_then(|_| {
-                let last = self.modulations.last;
-                check_place(modulation.offset, last, self.shape.max_block, room)
+        self.input
+            .push_modulation(&self.shape, &modulation)
+            .map_err(|kind| {
+                self.counts.here.input_params_dropped += Losses::refused(1);
+                PushError::new(kind, modulation)
             })
-            .and_then(|()| {
-                let write = |put: &mut Put<'_>| {
-                    block::put_modulation(put, modulation.offset, modulation.value);
-                    true
-                };
-                let appended = self.modulations.append(modulation.offset, write);
-                appended.then_some(()).ok_or(PushErrorKind::Full)
-            });
-        taken.map_err(|kind| {
-            self.input_params_dropped += Losses::refused(1);
-            PushError::new(kind, modulation)
-        })
     }
 
     /// Asks the plugin to clear the sound it still has, such as reverb tails and delays, before its next block. All
@@ -439,16 +339,11 @@ impl<F: Float> Processor<F> {
             self.request(header, block.audio_in)
         });
         if sent.is_err() {
-            self.blocks_lost += Losses::refused(1);
-            self.input_events_dropped += lost(self.events.count);
-            self.input_params_dropped += lost(self.param_changes.count + self.modulations.count);
+            self.counts.here.blocks_lost += Losses::refused(1);
+            self.counts.here.input_events_dropped += lost(self.input.events());
+            self.counts.here.input_params_dropped += lost(self.input.param_values());
         }
-        self.events.clear();
-        self.param_changes.clear();
-        self.modulations.clear();
-        self.changed.fill(false);
-        self.changed_len = 0;
-        self.sysex = 0;
+        self.input.clear();
         sent
     }
 
@@ -557,7 +452,7 @@ impl<F: Float> Processor<F> {
                     owed.missed = true;
                 }
                 if !flush {
-                    self.blocks_lost += Losses::late(1);
+                    self.counts.here.blocks_lost += Losses::late(1);
                 }
                 return Err(ProcessError::new(ErrorKind::TimedOut, call.timed_out()));
             }
@@ -617,11 +512,7 @@ impl<F: Float> Processor<F> {
     /// Returns how many blocks, events and values were lost or refused so far, here and in the server.
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
-        let mut counts = self.server;
-        counts.blocks_lost += self.blocks_lost;
-        counts.input_events_dropped += self.input_events_dropped;
-        counts.input_params_dropped += self.input_params_dropped;
-        counts
+        self.counts.total()
     }
 
     /// Whether a request can be sent: takes the late answer that is in the way.
@@ -689,13 +580,11 @@ impl<F: Float> Processor<F> {
             }
         }
         gestures(&mut get, &self.gestures)?;
-        self.server = head.counts;
-        let lost = head.lost.saturating_sub(self.server_lost);
+        let lost = self.counts.answered(head.counts, head.lost);
         match out {
             Some(out) => out.add_lost(lost),
             None => late.out.add_lost(lost),
         }
-        self.server_lost = head.lost;
         if let Some(values) = values.filter(|_| head.settled) {
             self.values.applied(values);
         }
@@ -742,9 +631,7 @@ impl<F: Float> Processor<F> {
                 put.count(0);
             }
         } else {
-            self.param_changes.put(&mut put);
-            self.modulations.put(&mut put);
-            self.events.put(&mut put);
+            self.input.put(&mut put);
             let frames = usize::try_from(header.frames).unwrap_or(usize::MAX);
             block::put_audio(&mut put, inputs, frames);
         }
@@ -854,5 +741,6 @@ impl<F: Float> fmt::Debug for Processor<F> {
     }
 }
 
+mod input;
 #[cfg(test)]
 mod tests;
