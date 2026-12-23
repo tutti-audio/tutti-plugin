@@ -1,5 +1,5 @@
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use tutti_ara::{
     AssertCounts, AssertMode, Assertion, DocumentProperties, Error, ErrorKind, FactoryInfo,
@@ -106,13 +106,14 @@ impl AraFactory {
                 let connection = link.upgrade().ok_or_else(|| dropped(CALL))?;
                 Ok(Initialized {
                     inner: Arc::new(Inner {
-                        connection,
+                        connection: Arc::downgrade(&connection),
                         id,
                         generation,
                         info,
                         wake,
                         asserts: Arc::new(Mutex::new(asserts)),
                     }),
+                    connection,
                 })
             },
         )
@@ -138,11 +139,15 @@ impl fmt::Debug for AraFactory {
 /// last clone and the last document are gone.
 #[derive(Clone)]
 pub struct Initialized {
+    /// Before `connection`, so that the release is queued while the server still runs.
     inner: Arc<Inner>,
+    connection: Arc<Connection>,
 }
 
-struct Inner {
-    connection: Arc<Connection>,
+/// What a request waiting for its answer may keep: it does not keep the server running, as the connection keeps what
+/// waits, and would then keep itself.
+pub(super) struct Inner {
+    connection: Weak<Connection>,
     id: InstanceId,
     generation: Generation,
     info: Arc<FactoryInfo>,
@@ -152,12 +157,24 @@ struct Inner {
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        // A server that has ended has nothing to release.
-        let _ = tell(&self.connection, self.id, "release", NUMBER, &Ask::Release);
+        // A server that has ended, or has no handle left and so is ending, has nothing to release.
+        if let Some(connection) = self.connection.upgrade() {
+            let _ = tell(&connection, self.id, "release", NUMBER, &Ask::Release);
+        }
     }
 }
 
 impl Initialized {
+    /// What a pending request keeps of it.
+    pub(super) fn inner(&self) -> &Arc<Inner> {
+        &self.inner
+    }
+
+    /// The handle again, of what a request kept.
+    pub(super) fn of(inner: Arc<Inner>, connection: Arc<Connection>) -> Initialized {
+        Initialized { inner, connection }
+    }
+
     /// The generation `initialize` picked.
     #[must_use]
     pub fn generation(&self) -> Generation {
@@ -207,7 +224,7 @@ impl Initialized {
             facts.playback_requests(),
             Arc::clone(&self.inner.asserts),
         )));
-        let connection = &self.inner.connection;
+        let connection = &self.connection;
         let news = Arc::clone(&mailbox);
         // Before the request, so that what the server says has a place.
         connection.add_sink(
@@ -216,7 +233,7 @@ impl Initialized {
             Arc::new(move |body: &[u8]| lock(&news).arrived(body)),
         );
         let link = Arc::downgrade(connection);
-        let initialized = self.clone();
+        let inner = Arc::clone(&self.inner);
         let ask = Ask::Create {
             document: id,
             services: facts,
@@ -232,9 +249,9 @@ impl Initialized {
                 let connection = link.upgrade().ok_or_else(|| dropped(CALL))?;
                 match answer {
                     Ok(Answer::Done) => Ok(DocumentController::new(
-                        connection,
+                        Arc::clone(&connection),
                         id,
-                        initialized,
+                        Initialized::of(inner, connection),
                         services,
                         mailbox,
                     )),
@@ -257,11 +274,13 @@ impl Initialized {
     /// `Err` gives the initialization back while another clone or a document has it.
     pub fn close(self) -> Reply<Result<Option<Error>, Initialized>, Error> {
         const CALL: &str = "close ARA";
-        let connection = Arc::clone(&self.inner.connection);
+        let connection = Arc::clone(&self.connection);
         if Arc::strong_count(&self.inner) > 1 {
             return Reply::answered(Ok(Err(self)), connection, taken);
         }
         let id = self.inner.id;
+        let link = Arc::downgrade(&connection);
+        let inner = self.inner;
         request_with(
             &connection,
             id,
@@ -272,7 +291,10 @@ impl Initialized {
                 match answer? {
                     Answer::InitializedClosed(panicked) => Ok(Ok(panicked)),
                     // The server has it still, for a document that is not yet released.
-                    Answer::Done => Ok(Err(self)),
+                    Answer::Done => {
+                        let connection = link.upgrade().ok_or_else(|| dropped(CALL))?;
+                        Ok(Err(Initialized::of(inner, connection)))
+                    }
                     _ => Err(another(CALL)),
                 }
             },

@@ -9,7 +9,7 @@ use tutti_ara::{
 use tutti_plugin_types::InstanceId;
 use tutti_units::Normalized;
 
-use super::factory::{Initialized, dropped, lock};
+use super::factory::{Initialized, Inner, dropped, lock};
 use super::mailbox::Mailbox;
 use super::{
     ContentEvent, ContentTarget, Edit, EditOutcome, NUMBER, RANGE, another, done, flag, request,
@@ -416,7 +416,7 @@ impl DocumentController {
 /// A document with no handle on its server, and no drop of its own.
 struct Parts {
     id: InstanceId,
-    initialized: Initialized,
+    initialized: Arc<Inner>,
     services: HostServices,
     mailbox: Arc<Mutex<Mailbox>>,
     cycle: u64,
@@ -425,9 +425,9 @@ struct Parts {
 impl Parts {
     fn join(self, connection: Arc<Connection>) -> DocumentController {
         DocumentController {
+            initialized: Initialized::of(self.initialized, Arc::clone(&connection)),
             connection,
             id: self.id,
-            initialized: self.initialized,
             services: self.services,
             mailbox: self.mailbox,
             cycle: self.cycle,
@@ -442,7 +442,7 @@ impl DocumentController {
         self.open = false;
         Parts {
             id: self.id,
-            initialized: self.initialized.clone(),
+            initialized: Arc::clone(self.initialized.inner()),
             services: self.services.clone(),
             mailbox: Arc::clone(&self.mailbox),
             cycle: self.cycle,

@@ -15,7 +15,7 @@ workspace = true
 # with one format is covered by building and testing `tutti-plugin-host` by itself. The test plugin is a library cargo
 # builds as an rlib for a dependency, so the contract opens its cdylib, which `cargo build -p tutti-shared-plugin` makes
 # first; the ARA tests (`tests/ara`) open the ARA test shell's, which `cargo build -p tutti-ara-test-shell --lib
-# --examples` makes.
+# --examples` makes. A case that needs a plugin that hangs opens the fault plugin's (`cargo build -p tutti-fault-plugin`).
 [dependencies]
 # The server hosting of the cases: the client, and the scope a request is sent and received in. The server itself is
 # the `contract-server` example.

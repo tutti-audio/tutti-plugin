@@ -6,6 +6,7 @@
 //! after the server has answered the calls it looks for, so the plugin is not logging while the lines are read.
 
 use std::ffi::{CStr, c_char};
+use std::fs::File;
 use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
@@ -49,9 +50,13 @@ fn answer(dir: PathBuf) {
 
 fn main() -> std::process::ExitCode {
     let name = std::env::args_os().next().map(PathBuf::from);
-    if let Some(dir) = name.as_deref().and_then(std::path::Path::parent) {
-        let dir = dir.to_owned();
-        thread::spawn(move || answer(dir));
-    }
-    tutti_plugin_server::run()
+    let dir = name.as_deref().and_then(std::path::Path::parent);
+    let dir = dir.expect("a path to be started under").to_owned();
+    // Locked while this process runs: a case waits on the lock for the server's end.
+    let alive = File::create(dir.join("alive")).expect("the file is made");
+    alive.lock().expect("the file is locked");
+    thread::spawn(move || answer(dir));
+    let code = tutti_plugin_server::run();
+    drop(alive);
+    code
 }

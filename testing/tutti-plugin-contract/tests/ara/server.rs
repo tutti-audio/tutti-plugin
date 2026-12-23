@@ -16,7 +16,7 @@ use tutti_plugin_client::tutti_ara::{
     RegionSequenceId, RegionSequenceProperties, Roles, TempoEntry, TimeRange, TransformationFlags,
 };
 use tutti_plugin_contract::{Format, Rig};
-use tutti_plugin_db::PluginId;
+use tutti_plugin_db::{ClapId, PluginId};
 use tutti_units::{Beat, SampleRate, Samples, Seconds};
 
 use crate::hosting::example;
@@ -680,4 +680,59 @@ fn what_a_plugin_tells_runs_the_wake_of_its_host() {
             .events()
             .any(|e| matches!(e, Event::ModelUpdate(_)))
     );
+}
+
+/// Returns once the server of `dir` has ended: it keeps the file there locked while it runs.
+fn ended(dir: tempfile::TempDir, pending: &str) {
+    let alive = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.path().join("alive"))
+        .expect("the server made the file");
+    let (locked, lock) = mpsc::channel();
+    std::thread::spawn(move || {
+        alive.lock().expect("a lock");
+        let _ = locked.send(());
+    });
+    lock.recv_timeout(LIMIT)
+        .unwrap_or_else(|_| panic!("the server still runs, with {pending} waiting"));
+}
+
+/// A request the server never answers is no handle of its own: with every handle dropped the server is killed.
+#[test]
+fn a_request_waiting_for_a_hung_server_does_not_keep_it_running() {
+    let hangs = Rig::fault("hang");
+    let fault = PluginId::Clap(ClapId::new("tutti.fault".to_owned()).expect("an id"));
+    for pending in [
+        "a controller being created",
+        "an initialization being closed",
+        "a document being closed",
+    ] {
+        let rig = Rig::ara_shell();
+        let (logged, plugin) = Logged::new(&rig);
+        let services = services();
+        let init = initialized(&plugin);
+        let document = (pending == "a document being closed").then(|| document(&init, &services));
+        // The server's main thread goes into this load and stays there: nothing sent from here on is answered.
+        let loading = logged.server.load(
+            hangs.file(Format::Clap),
+            &fault,
+            client::Host::new("ara", "1"),
+        );
+        let waiting: Box<dyn std::any::Any> = match (pending, document) {
+            (_, Some(document)) => {
+                drop(init);
+                Box::new(document.close())
+            }
+            ("an initialization being closed", None) => Box::new(init.close()),
+            (_, None) => {
+                let creating = init.create_controller(services.clone(), &DocumentProperties::new());
+                drop(init);
+                Box::new(creating)
+            }
+        };
+        let Logged { server, dir, .. } = logged;
+        drop((waiting, loading, plugin, server));
+        ended(dir, pending);
+    }
 }

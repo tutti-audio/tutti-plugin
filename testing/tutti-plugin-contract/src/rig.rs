@@ -39,6 +39,25 @@ impl Rig {
         ))
     }
 
+    /// The fault plugin (`tutti-fault-plugin`, id `tutti.fault`) scripted with `mode`, in place of the test plugin.
+    ///
+    /// # Panics
+    ///
+    /// When the library is not built (`cargo build -p tutti-fault-plugin`): absence is a failure, never a skip.
+    pub fn fault(mode: &str) -> Rig {
+        let rig = Rig::of(&built_library(
+            "tutti_fault_plugin",
+            "cargo build -p tutti-fault-plugin",
+        ));
+        // The plugin reads the sidecar beside the library file, which in a macOS bundle is inside it.
+        for module in [rig.dir().join("shared.clap"), vst3_path(rig.dir())] {
+            let mut sidecar = module.into_os_string();
+            sidecar.push(".fault");
+            fs::write(sidecar, mode).expect("a sidecar");
+        }
+        rig
+    }
+
     fn of(library: &Path) -> Rig {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let clap = install(dir.path(), library, Format::Clap);
