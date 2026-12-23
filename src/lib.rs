@@ -59,6 +59,8 @@
 //! [`Processor`](in_process::Processor). In a server a call returns a [`Reply`](server::Reply), a block takes two
 //! calls, `send` and `recv_deadline`, instead of `process`, and there are fewer things you can do.
 //!
+//! Scans and servers start another process. That can be your own app, started a second time: see [`ChildProgram`].
+//!
 //! # What only `in_process` can do
 //!
 //! What both formats have, such as parameters, state, audio and MIDI, and the editor, works in both places. What only
@@ -68,8 +70,6 @@
 //!
 //! See [`in_process::limits`] for the list and for what neither can do, and [`server::limits`] for what else a server
 //! leaves out.
-//!
-//! Scans and servers start another process. That can be your own app, started a second time: see [`ChildProgram`].
 //!
 //! # Features
 //!
