@@ -113,7 +113,7 @@ struct Late {
 ///
 /// fn play_block(
 ///     processor: &mut Processor<f32>,
-///     block: &Process<'_, '_, '_, f32>,
+///     block: Process<'_, '_, '_, f32>,
 ///     audio: &mut [PlanesMut<'_, f32>],
 ///     output: &mut Output,
 ///     deadline: Instant,
@@ -148,10 +148,10 @@ struct Late {
 ///     deadline: Instant,
 /// ) -> Result<(), ProcessError> {
 ///     let frames = block.frames;
-///     first.send(&block)?;
+///     first.send(block)?;
 ///     // `between` still holds what the first plugin made last time.
 ///     let previous = [Planes::from(between[0].reborrow())];
-///     second.send(&Process::new(frames).audio_in(&previous))?;
+///     second.send(Process::new(frames).audio_in(&previous))?;
 ///
 ///     first.recv_deadline(deadline, between, output)?;
 ///     second.recv_deadline(deadline, audio, output)?;
@@ -424,9 +424,9 @@ impl<F: Float> Processor<F> {
     /// - [`ErrorKind::InvalidInput`]: the block is empty or too long, its inputs do not match the active ports, or it
     ///   has outputs.
     /// - [`ErrorKind::Gone`]: the server has ended, or the controller was dropped or deactivated.
-    pub fn send(&mut self, block: &Process<'_, '_, '_, F>) -> Result<(), ProcessError> {
+    pub fn send(&mut self, block: Process<'_, '_, '_, F>) -> Result<(), ProcessError> {
         let sent = self.ready(Call::Process).and_then(|()| {
-            self.check(block)?;
+            self.check(&block)?;
             let header = Header {
                 flush: false,
                 reset: self.reset,

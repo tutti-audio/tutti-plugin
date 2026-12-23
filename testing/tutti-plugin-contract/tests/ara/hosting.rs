@@ -290,7 +290,7 @@ impl Processor {
             }),
             Processor::Remote(processor) => {
                 let audio: &mut [PlanesMut<'_, f32>] = std::mem::take(&mut call.audio_out);
-                processor.send(&call).expect("a block is sent");
+                processor.send(call).expect("a block is sent");
                 processor
                     .recv_deadline(Instant::now() + LIMIT, audio, &mut out)
                     .expect("a block runs");

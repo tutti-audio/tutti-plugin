@@ -224,7 +224,7 @@ fn in_server(path: &std::path::Path, frames: usize, plugins: usize) -> Result<Fi
                         };
                         // A refused send is counted by the processor.
                         let _ = processor
-                            .send(&Process::new(Samples::new(frames)).audio_in(&[main, side]));
+                            .send(Process::new(Samples::new(frames)).audio_in(&[main, side]));
                     }
                     for (processor, audio) in active.iter_mut() {
                         let Ok(output) = PlanesMut::new(&mut audio.out, ChannelCount::STEREO)

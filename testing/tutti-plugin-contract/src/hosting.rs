@@ -544,7 +544,7 @@ impl<F: Float> Processor<F> {
                 let _realtime = tutti_rt_scope::RealtimeScope::enter();
                 out.clear();
                 let audio: &mut [PlanesMut<'_, F>] = std::mem::take(&mut block.audio_out);
-                processor.send(&block)?;
+                processor.send(block)?;
                 processor
                     .recv_deadline(Instant::now() + LIMIT, audio, out)
                     .map(|status| status.expect("a block has a status"))

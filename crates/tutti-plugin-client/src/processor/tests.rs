@@ -52,10 +52,10 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
         Arc::new(()),
     );
     let value = Normalized::new(0.5).expect("in range");
-    let block = Process::new(Samples::new(64));
+    let block = || Process::new(Samples::new(64));
 
     values.set().store(id, value).expect("stored");
-    processor.send(&block).expect("sent");
+    processor.send(block()).expect("sent");
     // The restore is asked for while that block is out.
     values.begin_restore();
     assert_eq!(read(&mut server, &mut request), (0, 1));
@@ -65,7 +65,7 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
     values.set().answer_restore(Some(Vec::new()));
     let deadline = Instant::now();
     let _ = processor.recv_deadline(deadline, &mut [], &mut Output::new(&Default::default()));
-    processor.send(&block).expect("sent");
+    processor.send(block()).expect("sent");
     assert_eq!(read(&mut server, &mut request), (1, 1));
 }
 

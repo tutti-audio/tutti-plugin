@@ -150,7 +150,7 @@ fn told_in_a_block(processor: &mut Processor<f32>, trigger: u8) {
         .expect("room");
     let mut out = Output::new(&Capacity::default());
     let block = Process::new(Samples::new(BLOCK));
-    processor.send(&block).expect("sent");
+    processor.send(block).expect("sent");
     processor
         .recv_deadline(Instant::now() + LIMIT, &mut [], &mut out)
         .expect("a reply");

@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         for _ in 0..one_second {
             // Ask for a block, then wait for it. With several plugins, send to all of them before waiting for any, and
             // they work at the same time.
-            processor.send(&Process::new(frames))?;
+            processor.send(Process::new(frames))?;
             let stereo = PlanesMut::new(&mut samples, ChannelCount::STEREO).unwrap();
             // A real app uses the time its audio device needs the block by.
             let deadline = Instant::now() + TIMEOUT;

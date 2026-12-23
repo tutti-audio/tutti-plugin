@@ -61,7 +61,7 @@ fn far() -> Instant {
 
 /// One block of the fault plugin, which has no input and one mono output: into `audio`.
 fn send(processor: &mut Processor<f32>) -> Result<(), ProcessError> {
-    processor.send(&Process::new(Samples::new(FRAMES)))
+    processor.send(Process::new(Samples::new(FRAMES)))
 }
 
 fn receive(
@@ -162,7 +162,7 @@ fn what_was_pushed_for_a_busy_send_is_dropped_and_counted() {
         let input = [0.0_f32; FRAMES * 2];
         let inputs = [Planes::new(&input, ChannelCount::STEREO).expect("planes")];
         processor
-            .send(&Process::new(Samples::new(FRAMES)).audio_in(&inputs))
+            .send(Process::new(Samples::new(FRAMES)).audio_in(&inputs))
             .expect("sent");
         processor
             .push_param(Timed::new(Samples::ZERO, change))
@@ -347,13 +347,13 @@ fn a_value_set_between_a_send_and_its_receive_is_pending_until_a_later_answer() 
         .zip(&ports.audio_outputs)
         .map(|(data, p)| PlanesMut::new(data, p.channels.channels()).expect("planes"))
         .collect();
-    let block = Process::new(Samples::new(FRAMES)).audio_in(&views);
-    audio_thread(|| processor.send(&block)).expect("sent");
+    let block = || Process::new(Samples::new(FRAMES)).audio_in(&views);
+    audio_thread(|| processor.send(block())).expect("sent");
     controller.set(id, half).expect("set");
     audio_thread(|| processor.recv_deadline(far(), &mut writable, &mut out)).expect("a block");
     // The block that is answered was sent before the value was set.
     assert_eq!(controller.pending(), [(id, half)]);
-    audio_thread(|| processor.send(&block)).expect("sent");
+    audio_thread(|| processor.send(block())).expect("sent");
     assert_eq!(controller.pending(), [(id, half)], "sent and not answered");
     audio_thread(|| processor.recv_deadline(far(), &mut writable, &mut out)).expect("a block");
     assert_eq!(controller.pending(), []);
@@ -507,12 +507,12 @@ fn a_block_that_does_not_fit_is_invalid_input() {
     let mut audio = [0.0; FRAMES];
     audio_thread(|| {
         // Refused before anything is sent: longer than the largest block, and an input the plugin does not have.
-        let long = processor.send(&Process::new(Samples::new(FRAMES + 1)));
+        let long = processor.send(Process::new(Samples::new(FRAMES + 1)));
         assert_eq!(long.expect_err("too long").kind(), ErrorKind::InvalidInput);
         let silence = [0.0_f32; FRAMES];
         let extra = [Planes::new(&silence, ChannelCount::MONO).expect("planes")];
         let block = Process::new(Samples::new(FRAMES)).audio_in(&extra);
-        let error = processor.send(&block).expect_err("no such input");
+        let error = processor.send(block).expect_err("no such input");
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
 
         // An output view too few is found at the receive, and the answer stays owed.
@@ -535,7 +535,7 @@ fn run_block(processor: &mut Processor<f32>) {
         let inputs = [Planes::new(&input, ChannelCount::STEREO).expect("planes")];
         let mut outputs = [PlanesMut::new(&mut left, ChannelCount::STEREO).expect("planes")];
         processor
-            .send(&Process::new(Samples::new(FRAMES)).audio_in(&inputs))
+            .send(Process::new(Samples::new(FRAMES)).audio_in(&inputs))
             .expect("a send");
         processor
             .recv_deadline(far(), &mut outputs, &mut out)
