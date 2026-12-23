@@ -308,15 +308,35 @@ fn in_gesture(ctx: &Ctx<'_>) {
     assert!(!processor.in_gesture(gain));
     edit(ctx, &mut controller, &mut processor, trigger::EDIT_OPEN);
     assert_eq!(processor.in_gesture(gain), known_at_once);
+    assert_gestures(ctx, &mut processor, &[(gain, true)]);
     let _ = controller.take_notices();
     assert!(processor.in_gesture(gain));
     assert!(!processor.in_gesture(tone));
     assert!(!processor.in_gesture(ParamId::new(1234)));
     edit(ctx, &mut controller, &mut processor, trigger::EDIT_END);
     assert_eq!(processor.in_gesture(gain), !known_at_once);
+    assert_gestures(ctx, &mut processor, &[(gain, false)]);
     let _ = controller.take_notices();
     assert!(!processor.in_gesture(gain));
     end(controller, processor);
+}
+
+/// Takes the processor's gestures, which allocates nothing: a CLAP plugin's blocks report `changed`, and a VST 3
+/// plugin's none. A server's processor has no such call.
+fn assert_gestures(ctx: &Ctx<'_>, processor: &mut Processor<f32>, changed: &[(ParamId, bool)]) {
+    if matches!(ctx.hosting, Hosting::Server(_)) {
+        return;
+    }
+    let mut taken = [(ParamId::new(0), false); 4];
+    let mut count = 0;
+    assert_no_alloc::assert_no_alloc(|| {
+        processor.take_gestures(|id, open| {
+            taken[count] = (id, open);
+            count += 1;
+        });
+    });
+    let expected: &[_] = if clap(ctx.format) { changed } else { &[] };
+    assert_eq!(&taken[..count], expected);
 }
 
 fn pushed_during_a_gesture(ctx: &Ctx<'_>) {
