@@ -1,12 +1,17 @@
 use std::ptr;
+use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use std::time::Duration;
 
 use tutti_plugin_host::web_time::Instant;
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
-use super::MainLoop;
+use super::{MainLoop, realtime};
 use crate::os::tests::Unserved;
 
 static FIRED: AtomicBool = AtomicBool::new(false);
@@ -30,4 +35,30 @@ fn a_windows_timer_is_dispatched() {
     // SAFETY: the timer made above, of this thread.
     unsafe { KillTimer(ptr::null_mut(), timer) };
     assert!(FIRED.load(Ordering::SeqCst), "the timer never ran");
+}
+
+/// More threads than the 32 of a process that the multimedia scheduler takes, all at once: each has time-critical
+/// priority or more, as a registered thread says on some Windows.
+#[test]
+fn every_audio_thread_has_real_time_priority() {
+    const THREADS: usize = 40;
+    let all = Barrier::new(THREADS);
+    thread::scope(|scope| {
+        let threads: Vec<_> = (0..THREADS)
+            .map(|_| {
+                scope.spawn(|| {
+                    let asked = realtime();
+                    // SAFETY: the pseudo handle of the calling thread is always valid.
+                    let priority = unsafe { GetThreadPriority(GetCurrentThread()) };
+                    // None gives its place up before every one has asked.
+                    all.wait();
+                    asked.map(|_| priority)
+                })
+            })
+            .collect();
+        for thread in threads {
+            let priority = thread.join().expect("a thread").expect("granted");
+            assert!(priority >= THREAD_PRIORITY_TIME_CRITICAL, "{priority}");
+        }
+    });
 }

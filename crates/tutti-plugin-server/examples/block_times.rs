@@ -146,7 +146,7 @@ fn in_process(path: &std::path::Path, frames: usize, plugins: usize) -> Result<F
         let active = &mut active;
         scope
             .spawn(move || {
-                let _ = priority::realtime();
+                let _priority = priority::realtime();
                 let mut out = Output::new(&Default::default());
                 let mut missed = 0;
                 let half = Duration::from_secs_f64(frames as f64 / RATE / 2.0);
@@ -213,7 +213,7 @@ fn in_server(path: &std::path::Path, frames: usize, plugins: usize) -> Result<Fi
         let active = &mut active;
         scope
             .spawn(move || {
-                let _ = priority::realtime();
+                let _priority = priority::realtime();
                 let mut out = Output::new(&Default::default());
                 let half = Duration::from_secs_f64(frames as f64 / RATE / 2.0);
                 let times = paced(frames, |start| {
@@ -268,7 +268,7 @@ fn measure() -> Result<(), Failure> {
     let path = folder.join("shared.clap");
     std::fs::copy(library()?, &path)?;
 
-    match thread::spawn(priority::realtime).join() {
+    match thread::spawn(|| priority::realtime().map(drop)).join() {
         Ok(Ok(())) => println!("real-time priority is granted to this process"),
         Ok(Err(e)) => println!("real-time priority is refused to this process: {e:?}"),
         Err(_) => return Err("the priority check panicked".into()),

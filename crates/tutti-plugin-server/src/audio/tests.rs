@@ -7,8 +7,7 @@ use super::*;
 
 #[test]
 fn a_refused_priority_is_what_the_answer_says() {
-    assert!(refusal(Ok::<(), io::Error>(())).is_none());
-    let refused = refusal(Err(io::Error::other("no rtprio"))).expect("a refusal");
+    let refused = refusal(io::Error::other("no rtprio"));
     assert_eq!(refused.kind(), ErrorKind::Refused);
     let cause = std::error::Error::source(&refused).expect("the OS's answer");
     assert_eq!(cause.to_string(), "no rtprio");

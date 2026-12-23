@@ -10,13 +10,17 @@ use thread_priority::{Error, ThreadPriority, ThreadPriorityValue};
 /// audio systems keep for their drivers.
 const PRIORITY: u8 = 70;
 
+/// The calling thread's real-time priority, which ends with the thread.
+pub(crate) struct Realtime;
+
 /// Gives the calling thread real-time priority. On Linux this takes an `rtprio` limit or `CAP_SYS_NICE`.
-pub(crate) fn realtime() -> Result<(), Error> {
+pub(crate) fn realtime() -> Result<Realtime, Error> {
     let priority = ThreadPriorityValue::try_from(PRIORITY)
         .map_err(|_| Error::Priority("the priority is out of range"))?;
     set_thread_priority_and_policy(
         thread_native_id(),
         ThreadPriority::Crossplatform(priority),
         ThreadSchedulePolicy::Realtime(RealtimeThreadSchedulePolicy::Fifo),
-    )
+    )?;
+    Ok(Realtime)
 }

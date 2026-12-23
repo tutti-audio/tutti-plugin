@@ -198,7 +198,11 @@ fn run<F: Width>(
     signal: &Signal,
     report: &SyncSender<Option<Error>>,
 ) -> Either {
-    let _ = report.send(refusal(crate::os::realtime()));
+    let (_priority, refused) = match crate::os::realtime() {
+        Ok(priority) => (Some(priority), None),
+        Err(e) => (None, Some(refusal(e))),
+    };
+    let _ = report.send(refused);
     loop {
         let received = match responder.recv_timeout(IDLE, &mut audio.request) {
             Ok(received) => received,
@@ -223,14 +227,9 @@ fn run<F: Width>(
     F::either(audio.processor)
 }
 
-/// What the activation's answer says of the ask for real-time priority.
-fn refusal<E>(asked: Result<(), E>) -> Option<Error>
-where
-    E: std::error::Error + Send + Sync + 'static,
-{
-    asked
-        .err()
-        .map(|e| Error::new(ErrorKind::Refused, "activate: no real-time priority").with_source(e))
+/// What the activation's answer says of a refused ask for real-time priority.
+fn refusal(e: impl std::error::Error + Send + Sync + 'static) -> Error {
+    Error::new(ErrorKind::Refused, "activate: no real-time priority").with_source(e)
 }
 
 /// Reads a request's values and gives each to `set`. Ones the client took before a restore that has run since are what

@@ -21,7 +21,7 @@
 //! - `Waker::wake`, from any thread: it allocates, locks and waits for nothing, and a wake before the wait is not lost.
 //! - `Descriptor`, one file descriptor of a plugin's run loop with its events; `watch` lists a run loop's, and `tell`
 //!   tells it of the ready ones. Windows has none.
-//! - `realtime` gives the calling thread real-time priority.
+//! - `realtime` gives the calling thread real-time priority, until the thread drops the `Realtime` it returns.
 
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux;

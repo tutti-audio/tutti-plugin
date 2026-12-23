@@ -43,11 +43,10 @@ tutti-plugin-child = { version = "0.1.0", path = "../tutti-plugin-child" }
 tutti-plugin-host = { version = "0.1.0", path = "../tutti-plugin-host" }
 tutti-ipc-channel.workspace = true
 tutti-rt-main-thread.workspace = true
-# The audio threads: the blocks from the client, their samples as bytes, and real-time priority.
+# The audio threads: the blocks from the client, and their samples as bytes.
 tutti-ipc-exchange.workspace = true
 bytemuck.workspace = true
 arrayvec.workspace = true
-thread-priority.workspace = true
 # The mark of an audio thread's work, for a process that checks it.
 tutti-rt-scope.workspace = true
 # The handle of an editor window, which the host puts the editor in.
@@ -56,6 +55,8 @@ raw-window-handle.workspace = true
 # The main loop, and the other OS calls (`src/os`).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+# The audio threads' real-time priority.
+thread-priority.workspace = true
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 rustix = { workspace = true, features = ["event"] }
