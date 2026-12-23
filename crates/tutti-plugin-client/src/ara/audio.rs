@@ -9,7 +9,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use tutti_ara::{AudioAccess, AudioBuffers, AudioReader, Error, ErrorKind, ReadError, ReaderFormat};
+use tutti_ara::{
+    AudioAccess, AudioBuffers, AudioReader, Error, ErrorKind, ReadError, ReaderFormat,
+};
 use tutti_ipc_channel::OwnedHandle;
 use tutti_ipc_exchange::{DisconnectHandle, Responder};
 
@@ -145,6 +147,10 @@ impl Served {
         format: ReaderFormat,
         reply: &mut [u8],
     ) -> usize {
+        // A reader's channel count is a byte in ARA.
+        if format.channels > u32::from(u8::MAX) {
+            return failed(reply, &ReadError::new("a reader of too many channels"));
+        }
         let opened = catch_unwind(AssertUnwindSafe(|| self.access.open(source, format)));
         match opened {
             Ok(Ok(opened)) => {
@@ -172,7 +178,10 @@ impl Served {
         reply: &mut [u8],
     ) -> usize {
         let Some(found) = lock(&self.readers).get(&reader).cloned() else {
-            return failed(reply, &ReadError::new("a read of a reader that is not open"));
+            return failed(
+                reply,
+                &ReadError::new("a read of a reader that is not open"),
+            );
         };
         let mut found = lock(&found);
         let channels = found.format.channels;

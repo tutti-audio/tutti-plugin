@@ -1,14 +1,27 @@
 //! What the server has said of one document and the app has not taken.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use tutti_ara::{Counts, Error, Event, EventQueue, ModelUpdate, Notices};
 
 use super::factory::{AssertCell, lock};
 use super::head_tail::Regions;
 use crate::wire::{self, ara};
+
+/// Takes one message of the server's into `mailbox`, and runs the app's playback wake for a playback request, with
+/// nothing locked.
+pub(super) fn hear(mailbox: &Mutex<Mailbox>, wake: Option<&(dyn Fn() + Send + Sync)>, body: &[u8]) {
+    let requested = lock(mailbox).arrived(body);
+    if requested
+        && let Some(wake) = wake
+        && catch_unwind(AssertUnwindSafe(wake)).is_err()
+    {
+        lock(mailbox).panicked += 1;
+    }
+}
 
 pub(super) struct Mailbox {
     /// Coalesces and drops as the controller's own queue does in process.
@@ -162,3 +175,6 @@ impl Mailbox {
         counts
     }
 }
+
+#[cfg(test)]
+mod tests;

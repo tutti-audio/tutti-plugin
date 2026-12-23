@@ -124,9 +124,7 @@ impl Exchanges {
         };
         let said = match header.first().copied().and_then(Tag::read) {
             Some(Tag::Done) => Said::Done(data.len()),
-            Some(Tag::Failed) => {
-                Said::Failed(wire::decode(data).unwrap_or_else(|_| unreadable()))
-            }
+            Some(Tag::Failed) => Said::Failed(wire::decode(data).unwrap_or_else(|_| unreadable())),
             Some(Tag::Panicked) => Said::Panicked,
             None => Said::Failed(unreadable()),
         };
@@ -160,7 +158,9 @@ pub(super) fn open(count: u32, handles: Vec<OwnedHandle>, ends: &Ends) -> Result
     let count = count as usize;
     let each = handles.len().checked_div(count).unwrap_or(0);
     if each == 0 || handles.len() != each * count {
-        return Err(refused("the handles are not those of the audio's exchanges"));
+        return Err(refused(
+            "the handles are not those of the audio's exchanges",
+        ));
     }
     let mut handles = handles.into_iter();
     let mut free = Vec::with_capacity(count);

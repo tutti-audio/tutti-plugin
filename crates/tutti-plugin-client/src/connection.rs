@@ -502,10 +502,7 @@ fn wait(shared: &Shared, mut child: Child, stop: &ShutdownHandle, exited: &SyncS
     for heard in state.plugins.values().filter_map(|p| p.heard.as_ref()) {
         heard.gestures.close();
     }
-    let (exchanges, ended) = (
-        mem::take(&mut state.exchanges),
-        mem::take(&mut state.ended),
-    );
+    let (exchanges, ended) = (mem::take(&mut state.exchanges), mem::take(&mut state.ended));
     State::end(exchanges, ended);
     drop(state);
     // The reader may be gone, and then nothing waits for this.

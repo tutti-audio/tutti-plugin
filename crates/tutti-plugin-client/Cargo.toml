@@ -52,3 +52,7 @@ tutti-rt-seqlock.workspace = true
 tutti-rt-metrics.workspace = true
 # The head and tail time handle is dropped on the control side.
 tutti-rt-scope = { workspace = true, optional = true }
+
+[dev-dependencies]
+# A render thread reads a head and tail time without allocating.
+assert_no_alloc.workspace = true

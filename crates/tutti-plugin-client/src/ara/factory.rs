@@ -1,6 +1,5 @@
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -11,8 +10,10 @@ use tutti_ara::{
 use tutti_ipc_channel::MAX_HANDLES;
 use tutti_plugin_types::InstanceId;
 
-use super::mailbox::Mailbox;
-use super::{DocumentController, NUMBER, another, audio, request_carrying, request_with, taken, tell};
+use super::mailbox::{Mailbox, hear};
+use super::{
+    DocumentController, NUMBER, another, audio, request_carrying, request_with, taken, tell,
+};
 use crate::connection::Connection;
 use crate::host::Wake;
 use crate::server::next_id;
@@ -297,15 +298,7 @@ impl Initialized {
         connection.add_sink(
             id,
             self.inner.wake.clone(),
-            Arc::new(move |body: &[u8]| {
-                let requested = lock(&news).arrived(body);
-                if requested
-                    && let Some(wake) = &wake
-                    && catch_unwind(AssertUnwindSafe(|| wake())).is_err()
-                {
-                    lock(&news).panicked += 1;
-                }
-            }),
+            Arc::new(move |body: &[u8]| hear(&news, wake.as_deref(), body)),
         );
         let link = Arc::downgrade(connection);
         let inner = Arc::clone(&self.inner);
