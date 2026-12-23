@@ -16,7 +16,7 @@
 //! ```no_run
 //! use tutti_plugin_host::{MainThreadMarker, Output, Plugin, Process};
 //! use tutti_plugin_host::tutti_buffers::{ChannelCount, MaxBlock, PlanesMut};
-//! use tutti_plugin_host::tutti_plugin_types::{Host, Layout, Setup};
+//! use tutti_plugin_host::{Host, Layout, Setup};
 //! use tutti_plugin_host::tutti_units::{SampleRate, Samples};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -68,8 +68,8 @@
 //!
 //! Calls return an [`Error`] with a [`kind`](Error::kind) to act on. If the format's own error is the cause, it is the
 //! [`source`](std::error::Error::source). A call that takes a value and fails gives the value back in a [`Failed`]. On
-//! the audio thread, a failed block is a [`ProcessError`](tutti_plugin_types::ProcessError), and an event or change
-//! that is refused comes back in a [`PushError`](tutti_plugin_types::PushError). Neither allocates.
+//! the audio thread, a failed block is a [`ProcessError`], and an event or change
+//! that is refused comes back in a [`PushError`]. Neither allocates.
 //!
 //! # Features
 //!
@@ -83,7 +83,7 @@
 //!
 //! - CLAP parameter values and modulation for a single note, key or channel.
 //! - VST 3 note expressions for chords, scales and text.
-//! - Sending MIDI 2.0 to a plugin directly. [`Event::Midi`](tutti_plugin_types::Event::Midi) is MIDI 1.0; the
+//! - Sending MIDI 2.0 to a plugin directly. [`Event::Midi`] is MIDI 1.0; the
 //!   `tutti-plugin-ump` crate converts.
 //! - Processing audio in place, with one buffer for input and output.
 //!
@@ -158,9 +158,14 @@ pub use tutti_param;
 pub use tutti_plugin_db;
 pub use tutti_plugin_types;
 pub use tutti_plugin_types::{
-    Closed, ControllerCounts, EditorSize, Error, ErrorKind, Failed, InstanceId, LogSeverity,
-    Output, PluginLog, Process, ProcessorCounts, State,
+    Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction, EditKind,
+    EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout,
+    LayoutError, LogSeverity, NoteId, Notice, OutEvent, OutNoteId, OutOfRange, Output, ParamChange,
+    ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange, PluginLog,
+    PluginSource, Ports, Process, ProcessError, ProcessMode, ProcessorCounts, PushError,
+    PushErrorKind, RangeError, RestartReasons, Role, Setup, State, Transport, Wake,
 };
+pub use tutti_plugin_types::{bitflags, dpi};
 pub use tutti_rt_main_thread::MainThreadMarker;
 pub use tutti_units;
 #[cfg(feature = "vst3")]

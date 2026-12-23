@@ -230,7 +230,7 @@ impl Controller {
     /// Returns why the server's audio thread could not get real-time priority, or `None` if it has it.
     ///
     /// Without real-time priority the audio is more likely to drop out when the computer is busy. This is also `None`
-    /// for a plugin that renders [offline](tutti_plugin_types::ProcessMode::Offline), which does not need it.
+    /// for a plugin that renders [offline](crate::ProcessMode::Offline), which does not need it.
     #[must_use]
     pub fn realtime_refused(&self) -> Option<&Error> {
         self.realtime.as_ref()

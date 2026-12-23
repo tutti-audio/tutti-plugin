@@ -45,7 +45,7 @@ impl Plugin {
     ///   port or change its channels as asked, or has more than 128 audio inputs or outputs.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin does not accept the channels or does not want to start, or
     ///   a CLAP plugin that only works in real time was asked to render
-    ///   [offline](tutti_plugin_types::ProcessMode::Offline).
+    ///   [offline](crate::ProcessMode::Offline).
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the layout was made for a different plugin, or the plugin
     ///   does not accept the block size.
     /// - [`Malformed`](crate::ErrorKind::Malformed): the plugin's ports cannot be read.
@@ -57,7 +57,7 @@ impl Plugin {
     /// ```no_run
     /// use tutti_plugin_host::Plugin;
     /// use tutti_plugin_host::tutti_buffers::MaxBlock;
-    /// use tutti_plugin_host::tutti_plugin_types::{Layout, Setup};
+    /// use tutti_plugin_host::{Layout, Setup};
     /// use tutti_plugin_host::tutti_units::{SampleRate, Samples};
     ///
     /// # fn example(mut plugin: Plugin) -> Result<(), Box<dyn std::error::Error>> {
@@ -75,7 +75,7 @@ impl Plugin {
     ///
     /// # Format details
     ///
-    /// A [`Layout`](tutti_plugin_types::Layout) lists audio ports only. All event ports are always switched on.
+    /// A [`Layout`](crate::Layout) lists audio ports only. All event ports are always switched on.
     pub fn activate<F: Float>(
         self,
         setup: Setup,

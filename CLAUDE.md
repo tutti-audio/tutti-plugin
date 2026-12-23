@@ -70,7 +70,7 @@ point an app to `tutti-plugin`.
    log, `Failed` and the counts). Values only: no binding, no file system, no process, no thread, no `unsafe`. What to load (`PluginSource`), who hosts (`Host`, `Wake`) and
    the refusals both hostings answer (`PushError`, `ProcessError`, `Deactivated`) are here, once. Depends
    on db, the value crates of the other repositories (`tutti-units`, `tutti-param`, `tutti-music`, `tutti-buffers`,
-   `tutti-midi1`, and `tutti-events`, whose `Timed` times its events), `dpi`, `bitflags`, and `serde` (with `serde_bytes`) behind a feature; never on scan, probe, host, a format binding, IPC, a graph or a UI toolkit.
+   `tutti-midi1`, and `tutti-events`, whose `Timed` times its events), all re-exported, `dpi`, `bitflags`, and `serde` (with `serde_bytes`) behind a feature; never on scan, probe, host, a format binding, IPC, a graph or a UI toolkit.
 3. `tutti-plugin-scan`: finding plugin files (the one walk of the file system) and all policy as pure functions,
    and behind feature `sentinel` the crash sentinel (files and a private `postcard` frame, no process and no
    thread). The format bindings (`tutti-clap`, `tutti-vst3`) come in only behind per-format features, and with
@@ -125,8 +125,8 @@ point an app to `tutti-plugin`.
    module alone.
 10. `tutti-plugin`, the workspace's root package (`src/`, `examples/`, `tests/`): the one crate an app depends on. A
    facade: it re-exports the others under one path per name (the values
-   both hostings share at its root, the hostings in `in_process` and `server`, `scan`, `ump`, and the crates of the
-   quantities under plain names) and holds no logic but `ChildProgram`, which makes the app its own child. A type its
+   both hostings share at its root, the hostings in `in_process` and `server`, `scan`, `ump`, and each crate whose
+   types the API has under its name without the `tutti_` prefix, `tutti_ump`'s items being in `ump`) and holds no logic but `ChildProgram`, which makes the app its own child. A type its
    public API names is nameable from it, and what only this repository's crates call is not exported. A new thing an app
    needs goes to the crate that owns it, and there is one way to do it.
 

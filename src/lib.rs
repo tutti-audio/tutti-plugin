@@ -69,17 +69,24 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use dpi;
-pub use keyboard_types;
-pub use raw_window_handle;
+// The crates whose types the API has, each under its name without the `tutti_` prefix. `tutti_ump` would be `ump`,
+// which is the module of the conversions, so its items are in that module. `ara` is the values both `in_process` and
+// `server::ara` take.
 #[cfg(feature = "ara")]
-pub use tutti_ara;
+pub use tutti_ara as ara;
 pub use tutti_buffers as buffers;
 #[cfg(feature = "clap")]
-pub use tutti_clap;
+pub use tutti_clap as clap;
 pub use tutti_events as events;
-pub use tutti_midi1 as midi;
+pub use tutti_midi1 as midi1;
 pub use tutti_music as music;
+pub use tutti_plugin_host::{keyboard_types, raw_window_handle, web_time};
+pub use tutti_plugin_types::tutti_param as param;
+pub use tutti_plugin_types::{bitflags, dpi};
+pub use tutti_units as units;
+#[cfg(feature = "vst3")]
+pub use tutti_vst3 as vst3;
+
 pub use tutti_plugin_db::{ClapId, ClassUid, Format, ParseIdError, PluginId};
 pub use tutti_plugin_types::{
     Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction, EditKind,
@@ -90,9 +97,6 @@ pub use tutti_plugin_types::{
     PushErrorKind, RangeError, RestartReasons, Role, Setup, State, Transport, Wake,
 };
 pub use tutti_rt_main_thread::MainThreadMarker;
-pub use tutti_units as units;
-#[cfg(feature = "vst3")]
-pub use tutti_vst3;
 
 /// Runs plugins inside your app.
 ///
@@ -186,7 +190,9 @@ pub mod scan {
 /// [`to_ump`](ump::to_ump) turns a plugin's events back into messages.
 pub mod ump {
     pub use tutti_plugin_ump::{Converter, Counts, MAX_EVENTS, ToUmpError, to_ump};
-    pub use tutti_ump;
+    /// The crate of the packets and messages themselves, `tutti_ump`.
+    #[doc(no_inline)]
+    pub use tutti_ump::*;
 }
 
 /// Your own app, used as the program that scans and servers start.

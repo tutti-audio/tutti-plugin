@@ -112,7 +112,7 @@ impl Plugin {
     /// Returns what the plugin told your app since the last call, while it is inactive.
     ///
     /// Call it after you load the plugin, [restore](Self::restore) its state, serve its [`RunLoop`](crate::RunLoop) or
-    /// deactivate it, and when the host's [wake](tutti_plugin_types::Host::with_wake) runs. Notices you do not take are
+    /// deactivate it, and when the host's [wake](crate::Host::with_wake) runs. Notices you do not take are
     /// kept: the first [`Controller::take_notices`] returns the ones that still matter after an activation.
     ///
     /// See [`Controller::take_notices`] for an example.
@@ -120,11 +120,11 @@ impl Plugin {
     /// # Details
     ///
     /// - After [`Notice::Restart`], read the [ports](Self::ports) again. An inactive plugin does not have to be
-    ///   restarted, but if the reasons contain [`RestartReasons::RELOAD`](tutti_plugin_types::RestartReasons::RELOAD),
+    ///   restarted, but if the reasons contain [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD),
     ///   close it and load it again.
     /// - If your user changed a parameter in the plugin's window ([`Notice::Edit`]), keep the value:
     ///   [set](Controller::set) it after the next activation, and add it to
-    ///   [`State::pending`](tutti_plugin_types::State::pending) of a state you save before that.
+    ///   [`State::pending`](crate::State::pending) of a state you save before that.
     /// - [`Notice::TailChanged`] is never returned, since an activation reads the tail anyway.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
@@ -148,14 +148,14 @@ impl Controller {
     /// turned a knob in the plugin's window.
     ///
     /// Call it regularly on the main thread: after blocks, after other calls into the plugin, and when the host's
-    /// [wake](tutti_plugin_types::Host::with_wake) runs. Do not rely on the wake alone, because some changes do not
+    /// [wake](crate::Host::with_wake) runs. Do not rely on the wake alone, because some changes do not
     /// cause one. It never waits.
     ///
     /// # Examples
     ///
     /// ```
     /// use tutti_plugin_host::Controller;
-    /// use tutti_plugin_host::tutti_plugin_types::{EditKind, Notice, RestartReasons};
+    /// use tutti_plugin_host::{EditKind, Notice, RestartReasons};
     ///
     /// fn handle_notices(controller: &mut Controller) {
     ///     for notice in controller.take_notices() {
@@ -179,8 +179,8 @@ impl Controller {
     /// # Recording automation
     ///
     /// When your user moves a knob in the plugin's window, you get [`Notice::Edit`] with
-    /// [`EditKind::Begin`](tutti_plugin_types::EditKind::Begin), then [`Value`](tutti_plugin_types::EditKind::Value),
-    /// then [`End`](tutti_plugin_types::EditKind::End). Start recording at `Begin` and stop at `End`. A `Value` can
+    /// [`EditKind::Begin`](crate::EditKind::Begin), then [`Value`](crate::EditKind::Value),
+    /// then [`End`](crate::EditKind::End). Start recording at `Begin` and stop at `End`. A `Value` can
     /// also come without a `Begin`.
     ///
     /// Changes between [`Notice::EditGroupBegin`] and [`Notice::EditGroupEnd`] belong together: make them one undo
@@ -199,7 +199,7 @@ impl Controller {
     /// - An activation reads the ports, parameters, latency and tail again, so earlier changes of these are not
     ///   reported. Everything else the plugin raised before is in the first call.
     /// - Notices you have not taken when you deactivate the plugin are in
-    ///   [`Deactivated::notices`](tutti_plugin_types::Deactivated::notices).
+    ///   [`Deactivated::notices`](crate::Deactivated::notices).
     ///
     /// # CLAP
     ///

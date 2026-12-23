@@ -1079,6 +1079,7 @@ dependencies = [
  "loom",
  "raw-window-handle",
  "rgb",
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-events",
@@ -1217,10 +1218,7 @@ dependencies = [
 name = "tutti-plugin"
 version = "0.1.0"
 dependencies = [
- "dpi",
- "keyboard-types",
  "libtest-mimic",
- "raw-window-handle",
  "serde_json",
  "tempfile",
  "tutti-ara",
@@ -1613,6 +1611,7 @@ dependencies = [
  "loom",
  "raw-window-handle",
  "rgb",
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-events",

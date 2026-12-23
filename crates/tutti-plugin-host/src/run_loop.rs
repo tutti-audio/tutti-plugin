@@ -124,7 +124,7 @@ pub(crate) trait RunLoopBinding: Descriptors {
 /// # Details
 ///
 /// - If you register the timers and files with another event loop, read them again when you get
-///   [`Notice::RunLoopChanged`](tutti_plugin_types::Notice::RunLoopChanged).
+///   [`Notice::RunLoopChanged`](crate::Notice::RunLoopChanged).
 /// - The files belong to the plugin, which may close them at any time. Only watch them, and read the list again after
 ///   each call into the plugin.
 /// - CLAP plugins can have timers on every platform and files on Unix. VST 3 plugins have both on Linux only; elsewhere

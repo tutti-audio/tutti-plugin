@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use tutti_plugin::buffers::{ChannelCount, MaxBlock, PlanesMut};
 use tutti_plugin::events::Timed;
-use tutti_plugin::midi::channel_voice::NoteNumber;
+use tutti_plugin::midi1::channel_voice::NoteNumber;
 use tutti_plugin::server::Server;
 use tutti_plugin::units::{SampleRate, Samples, Velocity};
 use tutti_plugin::{ChildProgram, Event, Host, Layout, Output, Process, ProcessError, Setup};

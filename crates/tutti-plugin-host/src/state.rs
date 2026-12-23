@@ -11,7 +11,7 @@ impl Plugin {
     /// [Restore](Self::restore) it later, in this plugin or in a new instance of it.
     ///
     /// The state may lack values that never reached the plugin. After a deactivation, copy
-    /// [`Deactivated::pending`](tutti_plugin_types::Deactivated::pending) into [`State::pending`], as shown at
+    /// [`Deactivated::pending`](crate::Deactivated::pending) into [`State::pending`], as shown at
     /// [`Controller::deactivate`]. For VST 3, also [take the notices](Self::take_notices) first, and add any edits your
     /// user made in the plugin's window.
     ///
@@ -61,7 +61,7 @@ impl Plugin {
     ///
     /// ```
     /// use tutti_plugin_host::{Controller, Plugin, Processor, State};
-    /// use tutti_plugin_host::tutti_plugin_types::Setup;
+    /// use tutti_plugin_host::Setup;
     ///
     /// fn restore_and_activate(
     ///     mut plugin: Plugin,
@@ -123,7 +123,7 @@ impl Controller {
     /// - If your user is holding a knob in the plugin's window, that edit goes on. Edits made before this call are
     ///   still returned by the next [`take_notices`](Self::take_notices).
     /// - What the plugin itself reports while it loads the state, such as
-    ///   [`Notice::StateDirty`](tutti_plugin_types::Notice::StateDirty), is in the next `take_notices` too.
+    ///   [`Notice::StateDirty`](crate::Notice::StateDirty), is in the next `take_notices` too.
     pub fn restore(&mut self, state: &State) -> Result<Vec<(ParamId, Error)>, Error> {
         // Edits are read first, so that their values are the state's to replace and their notices are kept.
         if self.binding.carries_edits() {

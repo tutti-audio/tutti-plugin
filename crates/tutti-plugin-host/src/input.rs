@@ -1,7 +1,7 @@
 //! What the app gives a block beside its audio: the events and parameter changes pushed to a processor, checked at the
 //! push and kept until the next block takes them.
 //!
-//! Every list here is sized at activation from [`Capacity`](tutti_plugin_types::Capacity) and never grows: a push past
+//! Every list here is sized at activation from [`Capacity`](crate::Capacity) and never grows: a push past
 //! it is refused. Nothing here allocates, frees, locks or waits.
 
 use std::num::NonZeroU32;

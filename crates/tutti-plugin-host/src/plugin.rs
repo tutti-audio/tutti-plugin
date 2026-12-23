@@ -25,7 +25,7 @@ static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 ///
 /// ```no_run
 /// use tutti_plugin_host::{MainThreadMarker, Plugin};
-/// use tutti_plugin_host::tutti_plugin_types::Host;
+/// use tutti_plugin_host::Host;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
@@ -76,7 +76,7 @@ impl Plugin {
     ///
     /// ```no_run
     /// use tutti_plugin_host::{MainThreadMarker, Plugin};
-    /// use tutti_plugin_host::tutti_plugin_types::Host;
+    /// use tutti_plugin_host::Host;
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
@@ -176,7 +176,7 @@ impl Plugin {
 
     /// Returns the plugin's parameters, in the plugin's own order.
     ///
-    /// Always refer to a parameter by its [`ParamId`](tutti_plugin_types::ParamId), not by its position in this list.
+    /// Always refer to a parameter by its [`ParamId`](crate::ParamId), not by its position in this list.
     ///
     /// If one parameter cannot be read, its place in the list holds the error and the others are still returned.
     ///

@@ -9,7 +9,7 @@ use crate::param_sender::Param;
 impl Controller {
     /// Returns the plugin's parameters as they are now, like [`Plugin::params`](crate::Plugin::params).
     ///
-    /// Call it again when you get [`Notice::ParamsChanged`](tutti_plugin_types::Notice::ParamsChanged). A parameter
+    /// Call it again when you get [`Notice::ParamsChanged`](crate::Notice::ParamsChanged). A parameter
     /// that was added after the activation can be [set](Self::set) only after the next activation.
     ///
     /// # Errors
@@ -43,7 +43,7 @@ impl Controller {
     /// ```no_run
     /// use tutti_plugin_host::Controller;
     /// use tutti_plugin_host::tutti_units::Normalized;
-    /// use tutti_plugin_host::tutti_plugin_types::ParamId;
+    /// use tutti_plugin_host::ParamId;
     ///
     /// # fn example(controller: &mut Controller, volume: ParamId) -> Result<(), Box<dyn std::error::Error>> {
     /// let half = Normalized::new(0.5).unwrap();
@@ -55,10 +55,10 @@ impl Controller {
     ///
     /// # Details
     ///
-    /// - A block carries a limited number of values: [`Capacity::points`](tutti_plugin_types::Capacity::points), and at
+    /// - A block carries a limited number of values: [`Capacity::points`](crate::Capacity::points), and at
     ///   most 128 parameters for VST 3. The rest go with the following blocks.
     /// - Values the plugin has not received when you deactivate it are in
-    ///   [`Deactivated::pending`](tutti_plugin_types::Deactivated::pending). [`close`](Self::close) discards them, and
+    ///   [`Deactivated::pending`](crate::Deactivated::pending). [`close`](Self::close) discards them, and
     ///   [`restore`](Self::restore) replaces them.
     /// - Values are not lost when a block fails. They go with the next one.
     /// - A VST 3 plugin's window is told of the new value right away (`setParamNormalized`). A hidden VST 3 parameter

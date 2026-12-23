@@ -73,7 +73,7 @@ impl Plugin {
 
     /// Asks for the plugin's parameters, in the plugin's own order.
     ///
-    /// Always refer to a parameter by its [`ParamId`](tutti_plugin_types::ParamId), not by its position in this list.
+    /// Always refer to a parameter by its [`ParamId`](crate::ParamId), not by its position in this list.
     /// If one parameter cannot be read, its place in the list holds the error.
     pub fn params(&mut self) -> Reply<Vec<Result<ParamInfo, Error>>> {
         self.ask(Ask::Params, |answer| match answer {

@@ -33,7 +33,7 @@ pub(crate) fn next_id() -> InstanceId {
 /// use std::time::Duration;
 ///
 /// use tutti_plugin_client::Server;
-/// use tutti_plugin_types::Host;
+/// use tutti_plugin_client::Host;
 ///
 /// # fn example(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 /// let timeout = Duration::from_secs(10);

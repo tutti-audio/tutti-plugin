@@ -166,7 +166,7 @@ impl<'a> Editor<'a> {
     /// # Details
     ///
     /// If the plugin asks for another size from a thread other than the main one, you get
-    /// [`Notice::EditorResize`](tutti_plugin_types::Notice::EditorResize) instead of a call to `resize`.
+    /// [`Notice::EditorResize`](crate::Notice::EditorResize) instead of a call to `resize`.
     pub fn open_in(
         &mut self,
         parent: impl HasWindowHandle + 'static,
@@ -299,7 +299,7 @@ impl<'a> Editor<'a> {
     /// the editor. That must not happen while a menu or dialog of the plugin's own is running its event loop on this
     /// thread, because the plugin's code is then still on the stack. Wrap the calls you make from such a loop in this.
     /// An editor the plugin reported gone is then left open, and you [close](Self::close) it when you get
-    /// [`Notice::EditorClosed`](tutti_plugin_types::Notice::EditorClosed).
+    /// [`Notice::EditorClosed`](crate::Notice::EditorClosed).
     ///
     /// # Examples
     ///

@@ -134,7 +134,7 @@ impl<F: Float> Processor<F> {
     /// use tutti_plugin_host::Processor;
     /// use tutti_plugin_host::tutti_events::Timed;
     /// use tutti_plugin_host::tutti_midi1::channel_voice::NoteNumber;
-    /// use tutti_plugin_host::tutti_plugin_types::Event;
+    /// use tutti_plugin_host::Event;
     /// use tutti_plugin_host::tutti_units::{Samples, Velocity};
     ///
     /// fn play_middle_c(processor: &mut Processor<f32>) {
@@ -206,7 +206,7 @@ impl<F: Float> Processor<F> {
     /// use tutti_plugin_host::Processor;
     /// use tutti_plugin_host::tutti_events::Timed;
     /// use tutti_plugin_host::tutti_units::Normalized;
-    /// use tutti_plugin_host::tutti_plugin_types::{ParamChange, ParamId};
+    /// use tutti_plugin_host::{ParamChange, ParamId};
     /// use tutti_plugin_host::tutti_units::Samples;
     ///
     /// fn fade_out(processor: &mut Processor<f32>, volume: ParamId) {
@@ -244,7 +244,7 @@ impl<F: Float> Processor<F> {
     /// parameter's own value does not change, so a modulation is not part of
     /// [`Controller::value`](crate::Controller::value) or of a saved state.
     ///
-    /// Only parameters with [`ParamFlags::MODULATABLE`](tutti_plugin_types::ParamFlags::MODULATABLE) can be modulated.
+    /// Only parameters with [`ParamFlags::MODULATABLE`](crate::ParamFlags::MODULATABLE) can be modulated.
     /// VST 3 parameters never can.
     ///
     /// # Errors
@@ -256,7 +256,7 @@ impl<F: Float> Processor<F> {
     /// # Details
     ///
     /// - Modulations share their room with parameter changes
-    ///   ([`Capacity::points`](tutti_plugin_types::Capacity::points)). At the same offset, the plugin gets the
+    ///   ([`Capacity::points`](crate::Capacity::points)). At the same offset, the plugin gets the
     ///   parameter's value first.
     /// - If a block fails, the modulations pushed for it are lost, including an amount of 0 that would have ended one.
     /// - CLAP does not say whether a modulation survives a [`reset`](Self::reset), a deactivation or a restored state.
@@ -319,7 +319,7 @@ impl<F: Float> Processor<F> {
     /// from [`Controller::set`](crate::Controller::set) go with the next one.
     ///
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the block is empty or longer than the largest block of the
-    ///   [`Setup`](tutti_plugin_types::Setup), its buffers do not match the active ports, an event is past the end of
+    ///   [`Setup`](crate::Setup), its buffers do not match the active ports, an event is past the end of
     ///   the block, or the plugin's format cannot express the [transport](Process::transport). The plugin was not
     ///   called.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin reported a failure.
@@ -374,7 +374,7 @@ impl<F: Float> Processor<F> {
     /// Delivers parameter values to the plugin without processing audio.
     ///
     /// Call it when your app is not playing audio and you have [set](crate::Controller::set) a parameter, or when you
-    /// get [`Notice::FlushRequested`](tutti_plugin_types::Notice::FlushRequested). Afterwards call
+    /// get [`Notice::FlushRequested`](crate::Notice::FlushRequested). Afterwards call
     /// [`Controller::take_notices`](crate::Controller::take_notices), as you do after a block.
     ///
     /// `out` then holds what the plugin wrote, all at offset 0. Events and changes you pushed stay for the next block.
@@ -392,7 +392,7 @@ impl<F: Float> Processor<F> {
     ///
     /// # Details
     ///
-    /// - One flush delivers a limited number of values: [`Capacity::points`](tutti_plugin_types::Capacity::points), and
+    /// - One flush delivers a limited number of values: [`Capacity::points`](crate::Capacity::points), and
     ///   at most 128 parameters for VST 3. The rest go with the next flush or block.
     /// - The plugin is called even if no value is waiting, because it may have changes of its own to report.
     /// - For CLAP this is `clap_plugin_params.flush`. A plugin without parameters is not called. For VST 3 it is a
@@ -453,7 +453,7 @@ impl<F: Float> Processor<F> {
     /// # Format details
     ///
     /// Only CLAP plugins report gestures through their blocks. A VST 3 plugin's gestures are
-    /// [`Notice::Edit`](tutti_plugin_types::Notice::Edit)s from [`Controller::take_notices`](crate::Controller::take_notices),
+    /// [`Notice::Edit`](crate::Notice::Edit)s from [`Controller::take_notices`](crate::Controller::take_notices),
     /// so this never calls `changed` for one.
     pub fn take_gestures(&mut self, mut changed: impl FnMut(ParamId, bool)) {
         self.binding.take_gestures(&mut changed);

@@ -7,12 +7,12 @@
 //! It plays one note, bends the pitch of that note alone, and releases it. No plugin is needed: the example prints the
 //! events a plugin would be sent.
 
-use tutti_plugin::midi::MidiChannel;
-use tutti_plugin::midi::channel_voice::NoteNumber;
+use tutti_plugin::midi1::MidiChannel;
+use tutti_plugin::midi1::channel_voice::NoteNumber;
 use tutti_plugin::ump::Converter;
-use tutti_plugin::ump::tutti_ump::function_block::GroupsSpanned;
-use tutti_plugin::ump::tutti_ump::midi2::{Attribute, BendValue, ChannelVoice, Velocity};
-use tutti_plugin::ump::tutti_ump::{Address, Group, Message, Ump};
+use tutti_plugin::ump::function_block::GroupsSpanned;
+use tutti_plugin::ump::midi2::{Attribute, BendValue, ChannelVoice, Velocity};
+use tutti_plugin::ump::{Address, Group, Message, Ump};
 use tutti_plugin::units::Semitones;
 
 fn main() {

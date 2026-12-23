@@ -21,8 +21,14 @@ clap = ["dep:tutti-clap", "tutti-plugin-host/clap", "tutti-plugin-probe/clap", "
 vst3 = ["dep:tutti-vst3", "tutti-plugin-host/vst3", "tutti-plugin-probe/vst3", "tutti-plugin-server/vst3"]
 # ARA on the plugins of the formats that are on, in process and in a server.
 ara = ["dep:tutti-ara", "tutti-plugin-host/ara", "tutti-plugin-client/ara", "tutti-plugin-server/ara"]
-# `Serialize` and `Deserialize` for the plugin database and a plugin's state.
-serde = ["tutti-plugin-db/serde", "tutti-plugin-types/serde"]
+# `Serialize` and `Deserialize` for the plugin database, a plugin's state and the types of the format crates.
+serde = [
+    "tutti-plugin-db/serde",
+    "tutti-plugin-types/serde",
+    "tutti-clap?/serde",
+    "tutti-vst3?/serde",
+    "tutti-ara?/serde",
+]
 
 [dependencies]
 tutti-plugin-client = { version = "0.1.0", path = "crates/tutti-plugin-client" }
@@ -37,9 +43,6 @@ tutti-buffers.workspace = true
 tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }
 tutti-music.workspace = true
-dpi.workspace = true
-keyboard-types.workspace = true
-raw-window-handle.workspace = true
 tutti-events.workspace = true
 tutti-midi1.workspace = true
 tutti-rt-main-thread.workspace = true

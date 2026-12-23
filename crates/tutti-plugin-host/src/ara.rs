@@ -72,7 +72,7 @@ impl Plugin {
     ///     MusicalContextId, MusicalContextProperties, PersistentId, PlaybackRegionId, PlaybackRegionProperties,
     ///     RegionSequenceId, RegionSequenceProperties, Roles, TimeRange,
     /// };
-    /// use tutti_plugin_host::tutti_plugin_types::{Host, Ports, Setup};
+    /// use tutti_plugin_host::{Host, Ports, Setup};
     /// use tutti_plugin_host::tutti_units::{SampleRate, Samples, Seconds};
     /// use tutti_plugin_host::{MainThreadMarker, Plugin};
     ///

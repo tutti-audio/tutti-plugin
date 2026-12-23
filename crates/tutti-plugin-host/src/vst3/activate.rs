@@ -100,7 +100,7 @@ fn input_events(setup: &Setup) -> usize {
     size(setup.capacity.events).saturating_add(size(setup.capacity.notes))
 }
 
-/// What one block can carry to the plugin, as the app's [`Capacity`](tutti_plugin_types::Capacity) says. A queue
+/// What one block can carry to the plugin, as the app's [`Capacity`](crate::Capacity) says. A queue
 /// has room for the points that keep a value before each change.
 fn input_capacity(setup: &Setup) -> BlockCapacity {
     let points = ParamQueues::most_points(size(setup.capacity.points), setup.max_block);
@@ -110,7 +110,7 @@ fn input_capacity(setup: &Setup) -> BlockCapacity {
     }
 }
 
-/// What one block can carry from the plugin, as the app's [`Capacity`](tutti_plugin_types::Capacity) says.
+/// What one block can carry from the plugin, as the app's [`Capacity`](crate::Capacity) says.
 pub(crate) fn output_capacity(setup: &Setup) -> BlockCapacity {
     block_capacity(setup.capacity.out_events, setup.capacity.out_points)
 }

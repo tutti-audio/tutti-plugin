@@ -19,7 +19,9 @@
 //! - **Problems:** [`Error`] with its [`ErrorKind`], [`ProcessError`] on the audio thread, and [`PushError`] and
 //!   [`Failed`], which give back what you passed in. [`ProcessorCounts`] and [`ControllerCounts`] count what was lost.
 //!
-//! To say when in a block something happens, events are wrapped in a `tutti_events::Timed`.
+//! To say when in a block something happens, events are wrapped in a [`tutti_events::Timed`].
+//!
+//! The crates whose types appear here, such as [`tutti_units`] and [`tutti_midi1`], are re-exported.
 //!
 //! # Features
 //!
@@ -53,6 +55,8 @@ mod state;
 mod transport;
 
 pub use activation::Activation;
+// The crates whose types the public API has, so an app names them without pinning their revisions itself.
+pub use bitflags;
 pub use block::{Output, Process};
 pub use closed::{Closed, LogSeverity, PluginLog};
 pub use counts::{ControllerCounts, ProcessorCounts};
@@ -76,4 +80,11 @@ pub use setup::{Capacity, ProcessMode, Setup};
 pub use source::PluginSource;
 pub use state::State;
 pub use transport::Transport;
+pub use tutti_buffers;
+pub use tutti_events;
+pub use tutti_midi1;
+pub use tutti_music;
+pub use tutti_param;
 pub use tutti_param::{OutOfRange, ParamId, ParamRange, RangeError};
+pub use tutti_plugin_db;
+pub use tutti_units;

@@ -252,7 +252,7 @@ impl Initialized {
     /// `services` is what your app offers to the plugin, such as its audio. It stays in your app. If the call fails,
     /// the services are dropped, so clone them if you want to try again.
     ///
-    /// When there is news about the document, the wake of the [`Host`](tutti_plugin_types::Host) runs with which you
+    /// When there is news about the document, the wake of the [`Host`](crate::Host) runs with which you
     /// loaded the plugin that you got the factory from. The wake of `HostServicesBuilder::with_playback_wake` runs when
     /// the plugin asks your app to change its playback, for example to start it or to move the position. It runs on the
     /// thread that reads the server's messages, so it must not wait for a [`Reply`].

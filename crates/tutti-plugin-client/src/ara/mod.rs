@@ -35,7 +35,7 @@
 //! };
 //! use tutti_plugin_client::tutti_units::{SampleRate, Samples, Seconds};
 //! use tutti_plugin_client::Server;
-//! use tutti_plugin_client::tutti_plugin_types::Host;
+//! use tutti_plugin_client::Host;
 //!
 //! /// Gives the plugin the audio of your app.
 //! struct Audio;
@@ -167,7 +167,7 @@
 //! What the plugin says reaches your app a little later than in your own process. [`DocumentController::events`] and
 //! [`DocumentController::take_notices`] return what has arrived and never wait.
 //!
-//! - The wake of the [`Host`](tutti_plugin_types::Host) runs when something has arrived. It is the host you loaded the
+//! - The wake of the [`Host`](crate::Host) runs when something has arrived. It is the host you loaded the
 //!   plugin with that you got the factory from.
 //! - Failed reads and panics in your reader arrive with the reply to your next request. This is one reason to call
 //!   [`DocumentController::notify_model_updates`] regularly.

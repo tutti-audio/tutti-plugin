@@ -147,7 +147,7 @@ struct Late {
 ///
 /// use tutti_plugin_client::tutti_buffers::{Planes, PlanesMut};
 /// use tutti_plugin_client::{Output, Process, Processor};
-/// use tutti_plugin_types::ProcessError;
+/// use tutti_plugin_client::ProcessError;
 ///
 /// fn play_chain<'a>(
 ///     first: &mut Processor<f32>,
@@ -333,7 +333,7 @@ impl<F: Float> Processor<F> {
     /// again after a block that failed, a [`reset`](Self::reset), a restored state or a new activation, because it may
     /// be gone.
     ///
-    /// Only parameters with [`ParamFlags::MODULATABLE`](tutti_plugin_types::ParamFlags::MODULATABLE) can be modulated.
+    /// Only parameters with [`ParamFlags::MODULATABLE`](crate::ParamFlags::MODULATABLE) can be modulated.
     /// VST 3 parameters never can.
     ///
     /// # Errors

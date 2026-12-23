@@ -192,7 +192,7 @@ impl Controller {
     /// Returns what the plugin reported when it was activated, such as its latency.
     ///
     /// This does not change while the plugin is active. If the plugin wants to change one of these values,
-    /// [`take_notices`](Self::take_notices) returns a [`Notice::Restart`](tutti_plugin_types::Notice::Restart), and you
+    /// [`take_notices`](Self::take_notices) returns a [`Notice::Restart`](crate::Notice::Restart), and you
     /// get the new value from the next activation.
     #[must_use]
     pub fn activation(&self) -> &Activation {
@@ -238,8 +238,8 @@ impl Controller {
     /// Stops the plugin but keeps it loaded.
     ///
     /// You need this to change the sample rate, the block size or the ports: deactivate the plugin, then
-    /// [activate](crate::Plugin::activate) it with a new [`Setup`](tutti_plugin_types::Setup). It is also how you
-    /// restart a plugin that asks for it, unless it asks to be [reloaded](tutti_plugin_types::RestartReasons::RELOAD):
+    /// [activate](crate::Plugin::activate) it with a new [`Setup`](crate::Setup). It is also how you
+    /// restart a plugin that asks for it, unless it asks to be [reloaded](crate::RestartReasons::RELOAD):
     /// then close it and load it again.
     ///
     /// This takes the processor back, so the plugin cannot be deactivated while your audio thread is still using it.

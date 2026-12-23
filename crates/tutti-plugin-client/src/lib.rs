@@ -17,7 +17,7 @@
 //! use std::time::Duration;
 //!
 //! use tutti_plugin_client::Server;
-//! use tutti_plugin_types::Host;
+//! use tutti_plugin_client::Host;
 //!
 //! # fn run(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 //! let timeout = Duration::from_secs(10);
@@ -104,9 +104,14 @@ pub use tutti_param;
 pub use tutti_plugin_db;
 pub use tutti_plugin_types;
 pub use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, EditorSize, Error, ErrorKind, Event, Failed, InstanceId,
-    Notice, OutEvent, Output, ParamInfo, Ports, Process, ProcessorCounts, Setup, State,
+    Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction, EditKind,
+    EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout,
+    LayoutError, LogSeverity, NoteId, Notice, OutEvent, OutNoteId, OutOfRange, Output, ParamChange,
+    ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange, PluginLog,
+    PluginSource, Ports, Process, ProcessError, ProcessMode, ProcessorCounts, PushError,
+    PushErrorKind, RangeError, RestartReasons, Role, Setup, State, Transport, Wake,
 };
+pub use tutti_plugin_types::{bitflags, dpi};
 pub use tutti_units;
 
 // The handles go where the app's threads do.
