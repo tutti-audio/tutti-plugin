@@ -196,6 +196,21 @@ fn a_skipped_file_that_hides_nothing_does_not_keep_a_row() {
 }
 
 #[test]
+fn a_row_below_a_dangling_link_is_kept() {
+    // `~/.vst3/External -> /drive/VST3`, with the drive unplugged.
+    let mut file = vst3("drive/VST3/a.vst3");
+    file.load_path = abs("home/u/.vst3/External/a.vst3");
+    file.root.path = abs("home/u/.vst3");
+    let db = db_of(vec![failed(file, FailureKind::Refused)]);
+    let mut found = search(Vec::new(), &["home/u/.vst3"]);
+    found.skipped.push(Skipped {
+        path: abs("home/u/.vst3/External"),
+        kind: SkippedKind::Dangling,
+    });
+    assert_eq!(kinds(&db.diff(found)), ["under-skipped"]);
+}
+
+#[test]
 fn the_skipped_file_itself_keeps_its_row() {
     let db = db_of(vec![listed(vst3("d/a.vst3"), &[vst3_id(1)])]);
     let mut found = search(Vec::new(), &["d"]);

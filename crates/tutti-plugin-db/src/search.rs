@@ -37,7 +37,7 @@ pub enum SkippedKind {
     RootMissing,
     /// A directory or file that could not be read.
     Unreadable(IoKind),
-    /// A link whose target is missing.
+    /// A link whose target is missing (a folder on a drive that is not plugged in, say).
     Dangling,
     /// A name that is not UTF-8, so it can never be a row.
     NotUtf8,
@@ -48,12 +48,16 @@ pub enum SkippedKind {
 }
 
 impl SkippedKind {
-    /// Whether the files under the path were left unseen, so a row below it may still exist.
-    fn hides_what_is_below(self) -> bool {
-        matches!(
-            self,
-            SkippedKind::RootMissing | SkippedKind::Unreadable(_) | SkippedKind::TooDeep
-        )
+    /// Whether a file at `path` was left unseen because `skipped` was skipped for this reason, so its row may still
+    /// stand. A dangling link hides what was below it, and says that a file at the link itself is gone.
+    fn hides(self, skipped: &Path, path: &Path) -> bool {
+        match self {
+            SkippedKind::RootMissing | SkippedKind::Unreadable(_) | SkippedKind::TooDeep => {
+                path.starts_with(skipped)
+            }
+            SkippedKind::Dangling => path != skipped && path.starts_with(skipped),
+            SkippedKind::NotUtf8 | SkippedKind::NoModuleForArch => false,
+        }
     }
 }
 
@@ -120,7 +124,8 @@ impl Database {
     /// value so its files move into the entries; read what else you need from it first. A path found twice keeps the
     /// later file. A row that was not found is [`Removed`](DiffEntry::Removed) only when its root was searched and no
     /// skipped path is a path-prefix of its `path` or of its `load_path` (a skipped path is the walked route, not a
-    /// canonical path, so it is also compared with the route the search walked to the file); a root nobody searched, or a directory the search could not read, never purges failure history.
+    /// canonical path, so it is also compared with the route the search walked to the file); a root nobody searched, a directory the search could not
+    /// read, or a link to a folder that is not there now, never purges failure history.
     ///
     /// ```
     /// # use std::collections::BTreeMap;
@@ -185,8 +190,7 @@ fn missing(row: FileRecord, roots: &[PathBuf], skipped: &[Skipped]) -> DiffEntry
         // The row's canonical path and the route the search walked to the skipped entry differ below a
         // symlinked root, so the row is compared by its canonical path and by its `load_path`, the route the
         // search walked to the file.
-        s.kind.hides_what_is_below()
-            && (row.file.load_path.starts_with(&s.path) || row.file.path.starts_with(&s.path))
+        s.kind.hides(&s.path, &row.file.load_path) || s.kind.hides(&s.path, &row.file.path)
     }) {
         DiffEntry::InSkippedFolder(row)
     } else {
