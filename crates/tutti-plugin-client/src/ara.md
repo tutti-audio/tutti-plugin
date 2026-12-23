@@ -39,8 +39,11 @@ threads of the document's own: one unless [`Initialized::with_audio_threads`] as
 open at a time, so that many of the plugin's threads are served at once, and no more. A read longer than a mebibyte is
 made in parts, each a call of the app's reader. An error of the app's, a panic in it and a refused open reach the plugin
 as they do in process: silence, a [`ReadFailure`](tutti_ara::ReadFailure) notice or a counted panic. Errors cross as
-their text. A reader is dropped when the plugin destroys it, when the document goes and when the server ends; an answer
-that ends the samples' use (`disable_samples_access`, a cycle that destroys a source) comes after the drop.
+their text. A reader is dropped when the plugin destroys it, when the document goes and when the server ends. The
+ARA header has the plugin's call that ends the samples' use (`disable_samples_access`, the destroy of a source) return
+only once its reads of them have, and the answer comes after that call, and after the drop of every reader the plugin
+destroyed in it. As in process, a plugin that breaks the header's rule, destroying a reader that one of its threads
+still reads with, gets its answer before that read has returned.
 
 **`AudioAccess` and `AudioReader` must not wait for a thread that waits for a [`Reply`] of this server**, and must not
 wait for one themselves: the server waits for them inside the very call such a reply answers. A read the app never
