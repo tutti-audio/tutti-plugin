@@ -5,7 +5,7 @@
 //! the last one is dropped (by a wake, or with an answer nobody takes): the drop then leaves that thread to end by
 //! itself.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -21,7 +21,10 @@ use tutti_ipc_channel::{
     HandleSender, OwnedHandle, Receiver as ChannelReceiver, ShutdownHandle, channel,
 };
 use tutti_ipc_exchange::DisconnectHandle;
-use tutti_plugin_types::{ControllerCounts, Error, ErrorKind, Failed, InstanceId, Notice, Notices};
+use tutti_plugin_types::{
+    ControllerCounts, EditKind, Error, ErrorKind, Failed, InstanceId, Notice, Notices, ParamId,
+};
+use tutti_units::Normalized;
 
 use crate::Reply;
 use crate::answer::FromAnswer;
@@ -84,6 +87,15 @@ struct Call {
     name: &'static str,
     wake: Option<Wake>,
     answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
+    /// The parameter whose value an [`Ask::Tell`] carries.
+    sets: Option<(InstanceId, ParamId)>,
+}
+
+/// The last [`Ask::Tell`] queued for a parameter that has no answer yet.
+struct Sent {
+    call: u64,
+    /// A later value, to follow it.
+    next: Option<Normalized>,
 }
 
 /// Where the messages about an object of the server's that is no plugin go. It runs on the reader thread, with
@@ -101,6 +113,99 @@ struct Plugin {
     tracker: Option<NoticeTracker>,
     /// What the server last said of its editor.
     editor_open: bool,
+    /// The parameters whose value is on its way to the controller.
+    sets: BTreeMap<ParamId, Sent>,
+}
+
+/// The values of an active plugin's controller. At most one request is on its way for each parameter, and the latest
+/// value waits for its answer, so what waits is bounded by the number of parameters however long the server takes.
+/// Any other request about the plugin takes what waits ahead of it, since it may read those values.
+impl State {
+    fn set_value(&mut self, plugin: InstanceId, id: ParamId, value: Normalized) {
+        let sent = self.plugins.get_mut(&plugin);
+        match sent.and_then(|plugin| plugin.sets.get_mut(&id)) {
+            Some(sent) => sent.next = Some(value),
+            None => self.send_value(plugin, id, value),
+        }
+    }
+
+    fn send_value(&mut self, plugin: InstanceId, id: ParamId, value: Normalized) {
+        self.last_call += 1;
+        let call = self.last_call;
+        let request = Request {
+            call,
+            plugin,
+            ask: Ask::Tell { id, value },
+        };
+        // A request of a few bytes is encoded.
+        let Ok(message) = wire::encode(request.ask.name(), &request) else {
+            return;
+        };
+        let (Some(queue), Some(entry)) = (&self.queue, self.plugins.get_mut(&plugin)) else {
+            return;
+        };
+        // A writer that has stopped has ended the channel.
+        let _ = queue.send((message, Vec::new()));
+        entry.sets.insert(id, Sent { call, next: None });
+        let waiting = Call {
+            name: request.ask.name(),
+            wake: entry.wake.clone(),
+            // Nothing waits for the answer: a refusal is a notice.
+            answer: Box::new(|_| {}),
+            sets: Some((plugin, id)),
+        };
+        self.calls.insert(call, waiting);
+    }
+
+    /// Records what `plugin` told its host, and returns its wake.
+    fn notices(&mut self, plugin: InstanceId, notices: Vec<Notice>) -> Option<Wake> {
+        let plugin = self.plugins.get_mut(&plugin)?;
+        for notice in notices {
+            if let Some(tracker) = &plugin.tracker {
+                tracker.notice(&notice);
+            }
+            // An edit of the plugin's user is newer than a value that waits to be sent.
+            if let Notice::Edit {
+                id,
+                kind: EditKind::Value(_),
+            } = notice
+                && let Some(sent) = plugin.sets.get_mut(&id)
+            {
+                sent.next = None;
+            }
+            plugin.notices.push(notice);
+        }
+        plugin.wake.clone()
+    }
+
+    /// Queues every value of `plugin`'s that waits.
+    fn send_waiting(&mut self, plugin: InstanceId) {
+        let Some(entry) = self.plugins.get_mut(&plugin) else {
+            return;
+        };
+        let waiting: Vec<(ParamId, Normalized)> = entry
+            .sets
+            .iter_mut()
+            .filter_map(|(&id, sent)| Some((id, sent.next.take()?)))
+            .collect();
+        for (id, value) in waiting {
+            self.send_value(plugin, id, value);
+        }
+    }
+
+    /// `call`, which set `id`, is answered: the value that waits for it goes.
+    fn value_answered(&mut self, plugin: InstanceId, id: ParamId, call: u64) {
+        let Some(entry) = self.plugins.get_mut(&plugin) else {
+            return;
+        };
+        // An earlier one than the last queued leaves it on its way.
+        if entry.sets.get(&id).is_none_or(|sent| sent.call != call) {
+            return;
+        }
+        if let Some(value) = entry.sets.remove(&id).and_then(|sent| sent.next) {
+            self.send_value(plugin, id, value);
+        }
+    }
 }
 
 impl Shared {
@@ -225,6 +330,7 @@ impl Connection {
             counts: ControllerCounts::default(),
             tracker: None,
             editor_open: false,
+            sets: BTreeMap::new(),
         };
         self.shared.state().plugins.insert(plugin, added);
     }
@@ -269,6 +375,12 @@ impl Connection {
             }
             None => Err(gone(name, self.shared.exit_status())),
         }
+    }
+
+    /// Gives the controller of the active `plugin` a value, without waiting. A value that follows one not yet
+    /// answered replaces the one that waits.
+    pub(crate) fn set_value(&self, plugin: InstanceId, id: ParamId, value: Normalized) {
+        self.shared.state().set_value(plugin, id, value);
     }
 
     pub(crate) fn remove(&self, plugin: InstanceId) {
@@ -443,12 +555,20 @@ impl Connection {
             Err(error) => return Err((answer, error)),
         };
         let mut state = self.shared.state();
+        // Ahead of this request, which may read them.
+        state.send_waiting(plugin);
         let wake = state.plugins.get(&plugin).and_then(|p| p.wake.clone());
         match &state.queue {
             Some(queue) => {
                 // A writer that has stopped has ended the channel, and the reader then answers this call.
                 let _ = queue.send((message, handles));
-                state.calls.insert(call, Call { name, wake, answer });
+                let waiting = Call {
+                    name,
+                    wake,
+                    answer,
+                    sets: None,
+                };
+                state.calls.insert(call, waiting);
                 Ok(())
             }
             None => {
@@ -596,7 +716,14 @@ fn read(
 fn arrived(shared: &Shared, message: Message) {
     match message {
         Message::Answer { call, answer, .. } => {
-            let call = shared.state().calls.remove(&call);
+            let call = {
+                let mut state = shared.state();
+                let answered = state.calls.remove(&call);
+                if let Some((plugin, id)) = answered.as_ref().and_then(|a| a.sets) {
+                    state.value_answered(plugin, id, call);
+                }
+                answered
+            };
             // A call with no entry is one nothing waits for.
             if let Some(call) = call {
                 (call.answer)(answer);
@@ -604,15 +731,7 @@ fn arrived(shared: &Shared, message: Message) {
             }
         }
         Message::Notices { plugin, notices } => {
-            let wake = shared.state().plugins.get_mut(&plugin).and_then(|plugin| {
-                for notice in notices {
-                    if let Some(tracker) = &plugin.tracker {
-                        tracker.notice(&notice);
-                    }
-                    plugin.notices.push(notice);
-                }
-                plugin.wake.clone()
-            });
+            let wake = shared.state().notices(plugin, notices);
             raise(wake);
         }
         Message::Ara { target, news } => {
@@ -647,3 +766,6 @@ fn raise(wake: Option<Wake>) {
         let _ = catch_unwind(AssertUnwindSafe(|| wake()));
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -266,7 +266,7 @@ impl Controller {
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         self.values.set().store(id, value)?;
         if self.format == Format::Vst3 {
-            tell(&self.connection, self.id, id, value);
+            self.connection.set_value(self.id, id, value);
         }
         Ok(())
     }
@@ -535,7 +535,7 @@ impl Controller {
                 && let Some(connection) = link.upgrade()
             {
                 for (id, value) in after.set {
-                    tell(&connection, instance, id, value);
+                    connection.set_value(instance, id, value);
                 }
             }
             // Now what was kept back goes with the next request.
@@ -640,11 +640,6 @@ impl Controller {
         self.ended.store(true, Ordering::Release);
         self.open = false;
     }
-}
-
-fn tell(connection: &Arc<Connection>, plugin: InstanceId, id: ParamId, value: Normalized) {
-    // Nothing waits for the answer: a refusal is a notice.
-    drop(connection.ask(plugin, Ask::Tell { id, value }, |answer| answer.map(drop)));
 }
 
 impl Drop for Controller {
