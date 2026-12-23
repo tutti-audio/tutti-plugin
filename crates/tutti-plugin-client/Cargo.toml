@@ -11,6 +11,9 @@ categories = ["multimedia::audio"]
 readme = "README.md"
 documentation = "https://docs.rs/tutti-plugin-client"
 
+[package.metadata.docs.rs]
+all-features = true
+
 [lints]
 workspace = true
 

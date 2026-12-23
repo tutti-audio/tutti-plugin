@@ -59,8 +59,14 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! # Features
+//!
+//! `ara` (off by default): [ARA](https://github.com/Celemony/ARA_SDK) on the plugins of a server, over `tutti-ara`'s
+//! values; it links no format binding. With it on, the section on ARA follows.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(feature = "ara", doc = include_str!("ara.md"))]
 
 mod activation;
 #[cfg(feature = "ara")]

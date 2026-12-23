@@ -26,7 +26,17 @@
 //!
 //! # Features
 //!
-//! `clap` and `vst3`, forwarded to `tutti-plugin-host`: no default, at least one.
+//! `clap` and `vst3`, forwarded to `tutti-plugin-host`: no default, at least one. `ara`, off by default: ARA (below).
+//!
+//! # ARA
+//!
+//! With the `ara` feature the server answers the client's ARA calls (the client's crate docs are the guide). The factory,
+//! the initializations and the document controllers are objects of the main thread, as the plugins are, and every ARA
+//! request waits until no plugin is on the stack: none of them runs inside a plugin's modal loop. The ARA header's
+//! teardown order is kept whatever order the client releases things in. A request that is out of order (an id that
+//! names nothing, a call outside its edit cycle, an end with no cycle) is answered with an error, and one that cannot
+//! be read ends the server. The plugin's readers of the app's audio are refused. A server built without the feature
+//! answers that it was.
 
 #![deny(unsafe_code)]
 
