@@ -8,14 +8,16 @@ use tutti_ara::{
     Generation, HostServices,
 };
 use tutti_ipc_channel::MAX_HANDLES;
-use tutti_plugin_types::InstanceId;
+use tutti_plugin_types::{Failed, InstanceId};
 
 use super::mailbox::{Mailbox, hear};
 use super::{DocumentController, NUMBER, another, audio, request_carrying, request_with, tell};
 use crate::connection::Connection;
+use crate::reply::lost;
 use crate::server::next_id;
 use crate::{Plugin, Reply};
 use tutti_plugin_types::Wake;
+use tutti_plugin_wire as wire;
 use tutti_plugin_wire::ara::{Answer, Ask, Asserts};
 
 /// The asserts of one initialization, as last heard.
@@ -26,9 +28,9 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Plugin {
-    /// Asks whether the plugin supports ARA. The answer is its [`AraFactory`], or `None` if it does not. Ask while the
+    /// Asks whether the plugin supports ARA. The answer is its [`Factory`], or `None` if it does not. Ask while the
     /// plugin is not active.
-    pub fn ara_factory(&self) -> Reply<Option<AraFactory>, Error> {
+    pub fn ara_factory(&self) -> Reply<Option<Factory>, Error> {
         const CALL: &str = "read the ARA factory";
         let connection = self.connection();
         let id = next_id();
@@ -44,7 +46,7 @@ impl Plugin {
                 return Ok(None);
             };
             let connection = link.upgrade().ok_or_else(|| dropped(CALL))?;
-            Ok(Some(AraFactory {
+            Ok(Some(Factory {
                 connection,
                 id,
                 info: Arc::new(info),
@@ -63,7 +65,7 @@ pub(super) fn dropped(call: &str) -> Error {
 ///
 /// [Initialize](Self::initialize) it to create documents. It works like `tutti_ara::Factory`, and stays valid when the
 /// plugin it came from is closed.
-pub struct AraFactory {
+pub struct Factory {
     connection: Arc<Connection>,
     id: InstanceId,
     info: Arc<FactoryInfo>,
@@ -71,7 +73,7 @@ pub struct AraFactory {
     wake: Option<Wake>,
 }
 
-impl AraFactory {
+impl Factory {
     /// Returns what the plugin says about its ARA support, such as the versions it can use.
     #[must_use]
     pub fn info(&self) -> &FactoryInfo {
@@ -128,22 +130,22 @@ impl AraFactory {
     }
 }
 
-impl Drop for AraFactory {
+impl Drop for Factory {
     fn drop(&mut self) {
         // A server that has ended has nothing to release.
         let _ = tell(&self.connection, self.id, "release", NUMBER, Ask::Release);
     }
 }
 
-impl fmt::Debug for AraFactory {
+impl fmt::Debug for Factory {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AraFactory")
+        f.debug_struct("Factory")
             .field("info", &self.info)
             .finish_non_exhaustive()
     }
 }
 
-/// An initialized [`AraFactory`], used to create documents.
+/// An initialized [`Factory`], used to create documents.
 ///
 /// It works like `tutti_ara::Initialized`. Clones share the initialization, which ends when the last clone and the last
 /// document are gone.
@@ -347,38 +349,67 @@ impl Initialized {
 
     /// Ends the initialization, if this is the last clone and no document is left.
     ///
-    /// The answer is then `Ok`, with an error if the plugin panicked. If another clone or a document still needs it,
-    /// the answer is `Err` and gives this handle back.
-    pub fn close(self) -> Reply<Result<Option<Error>, Initialized>, Error> {
+    /// The answer is then `None`, or the error of a plugin that panicked while it ended.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::Busy`](tutti_plugin_types::ErrorKind::Busy): another clone or a document still needs the
+    ///   initialization. The error holds this handle.
+    /// - Any other kind: the server did not answer as it should, or has ended. The error holds nothing.
+    pub fn close(self) -> Reply<Option<Error>, Failed<Option<Initialized>>> {
         const CALL: &str = "close ARA";
         let connection = Arc::clone(&self.connection);
         let threads = self.audio_threads;
         if Arc::strong_count(&self.inner) > 1 {
-            return Reply::answered(Ok(Err(self)), connection);
+            return connection.refused(self, still_in_use(CALL));
         }
         let id = self.inner.id;
         let link = Arc::downgrade(&connection);
         let inner = self.inner;
-        request_with(
-            &connection,
-            id,
-            CALL,
-            NUMBER,
-            Ask::CloseInitialized,
-            move |answer| {
-                match answer? {
-                    Answer::InitializedClosed(panicked) => Ok(Ok(panicked)),
-                    // The server has it still, for a document that is not yet released.
-                    Answer::Done => {
-                        let connection = link.upgrade().ok_or_else(|| dropped(CALL))?;
-                        let again = Initialized::of(inner, connection);
-                        Ok(Err(again.with_audio_threads(threads)))
-                    }
-                    _ => Err(another(CALL)),
+        let ask = wire::Ask::Ara(Ask::CloseInitialized);
+        connection.ask_as(id, ask, Vec::new(), move |answer| {
+            let answer = match answer.map_err(lost)? {
+                wire::Answer::Ara(answer) => answer.map_err(|error| lost(failure(error)))?,
+                _ => return Err(lost(failure(another(CALL)))),
+            };
+            match answer {
+                Answer::InitializedClosed(panicked) => Ok(panicked),
+                // The server has it still, for a document that is not yet released.
+                Answer::Done => {
+                    let connection = link.upgrade().ok_or_else(|| lost(failure(dropped(CALL))))?;
+                    let again = Initialized::of(inner, connection).with_audio_threads(threads);
+                    Err(Failed::new(Some(again), still_in_use(CALL)))
                 }
-            },
-        )
+                _ => Err(lost(failure(another(CALL)))),
+            }
+        })
     }
+}
+
+/// `tutti-ara`'s error as the one a failed close holds.
+fn failure(error: Error) -> tutti_plugin_types::Error {
+    use tutti_plugin_types::ErrorKind as Kind;
+    let kind = match error.kind() {
+        ErrorKind::Gone => Kind::Gone,
+        ErrorKind::Busy => Kind::Busy,
+        ErrorKind::InvalidInput => Kind::InvalidInput,
+        ErrorKind::Unsupported => Kind::Unsupported,
+        ErrorKind::Malformed => Kind::Malformed,
+        ErrorKind::NotFound => Kind::NotFound,
+        ErrorKind::Incompatible => Kind::Incompatible,
+        ErrorKind::Panicked => Kind::Panicked,
+        ErrorKind::Io => Kind::Io,
+        _ => Kind::Refused,
+    };
+    tutti_plugin_types::Error::new(kind, error.to_string())
+}
+
+/// Why an initialization that something else still holds is not ended.
+fn still_in_use(call: &str) -> tutti_plugin_types::Error {
+    tutti_plugin_types::Error::new(
+        tutti_plugin_types::ErrorKind::Busy,
+        format!("{call}: the initialization is still in use"),
+    )
 }
 
 impl fmt::Debug for Initialized {

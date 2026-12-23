@@ -12,7 +12,7 @@
 //! # Overview
 //!
 //! 1. [`Plugin::ara_factory`](crate::Plugin::ara_factory) tells you whether a plugin supports ARA.
-//! 2. [`AraFactory::initialize`] starts ARA, and [`Initialized::create_controller`] creates a [`DocumentController`].
+//! 2. [`Factory::initialize`] starts ARA, and [`Initialized::create_controller`] creates a [`DocumentController`].
 //! 3. [`DocumentController::edit`] changes the document. Make your changes, then call [`Edit::finish`], which tells you
 //!    which of them failed.
 //! 4. [`Plugin::bind_ara`](crate::Plugin::bind_ara) connects a plugin of the same server to the document. Do this
@@ -126,8 +126,9 @@
 //! edit.destroy_region_sequence(sequence);
 //! edit.destroy_musical_context(context);
 //! edit.finish().recv_timeout(limit)?;
-//! document.close().recv_timeout(limit)??;
-//! assert!(initialized.close().recv_timeout(limit)?.is_ok(), "ARA is still in use");
+//! document.close().recv_timeout(limit)?;
+//! let panic = initialized.close().recv_timeout(limit)?;
+//! assert!(panic.is_none(), "{panic:?}");
 //! # let _ = (info, archive);
 //! # Ok(())
 //! # }
@@ -185,10 +186,10 @@
 //! - **Data has a size limit** of 1 GiB. A larger archive is not sent, and storing one fails.
 
 mod audio;
-mod bound;
 mod content;
 mod document;
 mod edit;
+mod extension_instance;
 mod factory;
 mod head_tail;
 mod mailbox;
@@ -199,11 +200,11 @@ use tutti_ara::{Error, ErrorKind};
 use tutti_ipc_channel::OwnedHandle;
 use tutti_plugin_types::InstanceId;
 
-pub use bound::{Bound, EditorRenderer, EditorView, PlaybackRenderer};
 pub use content::{ContentEvent, ContentTarget};
 pub use document::{CloseError, Content, DocumentController, Events, Notices};
 pub use edit::{Edit, EditOutcome};
-pub use factory::{AraFactory, Initialized};
+pub use extension_instance::{EditorRenderer, EditorView, ExtensionInstance, PlaybackRenderer};
+pub use factory::{Factory, Initialized};
 pub use head_tail::HeadTailTimes;
 
 use crate::Reply;

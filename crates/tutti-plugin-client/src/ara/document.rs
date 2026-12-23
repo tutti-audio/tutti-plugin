@@ -14,11 +14,12 @@ use super::factory::{Initialized, Inner, Lifetime, dropped, lock};
 use super::head_tail::HeadTailTimes;
 use super::mailbox::Mailbox;
 use super::{
-    ContentEvent, ContentTarget, Edit, EditOutcome, NUMBER, RANGE, another, done, flag, request,
-    request_with, tell,
+    ContentEvent, ContentTarget, Edit, EditOutcome, NUMBER, RANGE, another, done, flag,
+    from_server, request, request_with, tell,
 };
-use crate::Reply;
 use crate::connection::Connection;
+use crate::{Reply, reply};
+use tutti_plugin_wire as wire;
 use tutti_plugin_wire::ara::{Answer, Ask};
 
 /// An ARA document in a server: the parts of your song that a plugin works on.
@@ -84,14 +85,56 @@ impl Notices {
     }
 }
 
-/// Why [`DocumentController::close`] failed. It gives the document back.
-#[derive(Debug)]
-#[non_exhaustive]
+/// Why [`DocumentController::close`] failed. It holds the document, which is still open.
+///
+/// With `?`, it turns into its [`Error`] and the document is dropped.
 pub struct CloseError {
-    /// The document, still open.
-    pub document: DocumentController,
-    /// What went wrong.
-    pub error: Error,
+    /// `None` when there is nothing left to give back.
+    document: Option<DocumentController>,
+    error: Error,
+}
+
+impl CloseError {
+    /// Returns the document, or `None` if the server was dropped or you already took the answer.
+    #[must_use]
+    pub fn into_inner(self) -> Option<DocumentController> {
+        self.document
+    }
+
+    /// Returns the document, as [`into_inner`](Self::into_inner) does, and the error.
+    #[must_use]
+    pub fn into_parts(self) -> (Option<DocumentController>, Error) {
+        (self.document, self.error)
+    }
+
+    /// Returns what went wrong.
+    #[must_use]
+    pub fn error(&self) -> &Error {
+        &self.error
+    }
+}
+
+impl From<CloseError> for Error {
+    fn from(failed: CloseError) -> Error {
+        failed.error
+    }
+}
+
+impl reply::Taken for CloseError {
+    fn taken() -> CloseError {
+        CloseError {
+            document: None,
+            error: reply::Taken::taken(),
+        }
+    }
+}
+
+impl fmt::Debug for CloseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CloseError")
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
 }
 
 impl fmt::Display for CloseError {
@@ -412,29 +455,45 @@ impl DocumentController {
     /// Closes the document. The answer is the server's final counts. What went wrong in your own app is only in
     /// [`counts`](Self::counts), so read that first.
     ///
-    /// Close the plugins that are connected to it first. Otherwise the answer is an `Err` that gives the document back,
-    /// with [`Busy`](tutti_ara::ErrorKind::Busy).
-    pub fn close(self) -> Reply<Result<Counts, CloseError>, Error> {
+    /// Close the plugins that are connected to it first.
+    ///
+    /// # Errors
+    ///
+    /// [`CloseError`] gives the document back, with [`Busy`](tutti_ara::ErrorKind::Busy) while a plugin is connected
+    /// to it.
+    #[expect(
+        clippy::result_large_err,
+        reason = "the failure gives the document back"
+    )]
+    pub fn close(self) -> Reply<Counts, CloseError> {
         const CALL: &str = "close the document controller";
         let (connection, id) = (Arc::clone(&self.connection), self.id);
         let link = Arc::downgrade(&connection);
         // The document goes back to the app when the server says no. The closure holds no handle on the server:
         // the wait for an answer must not keep it running.
         let parts = self.into_parts();
-        request_with(&connection, id, CALL, NUMBER, Ask::Close, move |answer| {
-            let connection = link.upgrade().ok_or_else(|| dropped(CALL))?;
+        let ask = wire::Ask::Ara(Ask::Close);
+        connection.ask_as(id, ask, Vec::new(), move |answer| {
+            let Some(connection) = link.upgrade() else {
+                return Err(CloseError {
+                    document: None,
+                    error: dropped(CALL),
+                });
+            };
             let mut document = parts.join(connection);
-            match answer {
-                Ok(Answer::Closed(counts)) => {
+            let error = match answer {
+                Ok(wire::Answer::Ara(Ok(Answer::Closed(counts)))) => {
                     document.released();
-                    Ok(Ok(counts))
+                    return Ok(counts);
                 }
-                Ok(_) => Ok(Err(CloseError {
-                    document,
-                    error: another(CALL),
-                })),
-                Err(error) => Ok(Err(CloseError { document, error })),
-            }
+                Ok(wire::Answer::Ara(Err(error))) => error,
+                Ok(_) => another(CALL),
+                Err(error) => from_server(error),
+            };
+            Err(CloseError {
+                document: Some(document),
+                error,
+            })
         })
     }
 

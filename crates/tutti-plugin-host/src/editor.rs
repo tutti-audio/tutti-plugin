@@ -123,7 +123,7 @@ pub(crate) trait EditorBinding {
 ///
 /// # Details
 ///
-/// - Send keys and focus changes your window receives to the plugin with [`key`](Self::key) and [`focus`](Self::focus).
+/// - Send keys and focus changes your window receives to the plugin with [`key`](Self::key) and [`set_focused`](Self::set_focused).
 /// - Floating windows and the mouse wheel are [format-specific](crate::limits).
 /// - On X11, set an error handler that returns (`XSetErrorHandler`), as GTK and Qt do. Many plugins cause X11 errors
 ///   when they open, and Xlib's own handler ends your app.

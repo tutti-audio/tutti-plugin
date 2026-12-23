@@ -245,7 +245,7 @@ impl Controller {
     /// - [`pending`](Deactivated::pending): parameter values you set that the plugin did not get to see. Set them again
     ///   after the next activation, or add them to the state you save, as below.
     /// - [`notices`](Deactivated::notices): what the plugin told your app since you last asked.
-    /// - [`refused`](Deactivated::refused): the error of a VST 3 plugin that did not want to stop. It is deactivated
+    /// - [`stop_error`](Deactivated::stop_error): the error of a VST 3 plugin that did not want to stop. It is deactivated
     ///   anyway.
     ///
     /// # Errors

@@ -130,13 +130,13 @@ impl Plugin {
         document: &Document,
         known: Roles,
         assigned: Roles,
-    ) -> Result<Bound, Error> {
+    ) -> Result<ExtensionInstance, Error> {
         match (self, document) {
-            (Plugin::Local(plugin), Document::Local(document)) => {
-                plugin.bind_ara(document, known, assigned).map(Bound::Local)
-            }
+            (Plugin::Local(plugin), Document::Local(document)) => plugin
+                .bind_ara(document, known, assigned)
+                .map(ExtensionInstance::Local),
             (Plugin::Remote(plugin), Document::Remote(document)) => {
-                answer(&plugin.bind_ara(document, known, assigned)).map(Bound::Remote)
+                answer(&plugin.bind_ara(document, known, assigned)).map(ExtensionInstance::Remote)
             }
             _ => panic!("a case has one hosting"),
         }
@@ -144,13 +144,13 @@ impl Plugin {
 
     pub(crate) fn ara_playback_renderer<'a>(
         &'a mut self,
-        bound: &'a mut Bound,
+        bound: &'a mut ExtensionInstance,
     ) -> Result<PlaybackRenderer<'a>, Error> {
         match (self, bound) {
-            (Plugin::Local(plugin), Bound::Local(bound)) => plugin
+            (Plugin::Local(plugin), ExtensionInstance::Local(bound)) => plugin
                 .ara_playback_renderer(bound)
                 .map(PlaybackRenderer::Local),
-            (Plugin::Remote(plugin), Bound::Remote(bound)) => plugin
+            (Plugin::Remote(plugin), ExtensionInstance::Remote(bound)) => plugin
                 .ara_playback_renderer(bound)
                 .map(PlaybackRenderer::Remote),
             _ => panic!("a case has one hosting"),
@@ -317,7 +317,7 @@ pub(crate) fn run_a_block(ports: usize, processor: &mut Processor) {
 
 pub(crate) enum Factory {
     Local(tutti_ara::Factory),
-    Remote(client::ara::AraFactory),
+    Remote(client::ara::Factory),
 }
 
 impl Factory {
@@ -389,9 +389,7 @@ impl Initialized {
                 assert!(panicked.is_none(), "{panicked:?}");
             }
             Initialized::Remote(init) => {
-                let panicked = answer(&init.close())
-                    .expect("an answer")
-                    .expect("nothing uses it");
+                let panicked = init.close().recv_timeout(LIMIT).expect("nothing uses it");
                 assert!(panicked.is_none(), "{panicked:?}");
             }
         }
@@ -543,9 +541,15 @@ impl Document {
                 let (document, error) = failed.into_parts();
                 (Document::Local(document), error)
             }),
-            Document::Remote(document) => answer(&document.close())
-                .expect("an answer")
-                .map_err(|failed| (Document::Remote(failed.document), failed.error)),
+            Document::Remote(document) => match document.close().recv_timeout(LIMIT) {
+                Ok(counts) => Ok(counts),
+                Err(client::RecvTimeoutError::Failed(failed)) => {
+                    let (document, error) = failed.into_parts();
+                    let document = document.expect("the document comes back");
+                    Err((Document::Remote(document), error))
+                }
+                Err(client::RecvTimeoutError::Timeout) => panic!("no answer"),
+            },
         }
     }
 }
@@ -653,30 +657,30 @@ impl Edit<'_> {
     }
 }
 
-pub(crate) enum Bound {
+pub(crate) enum ExtensionInstance {
     Local(tutti_ara::ExtensionInstance),
-    Remote(client::ara::Bound),
+    Remote(client::ara::ExtensionInstance),
 }
 
-impl Bound {
+impl ExtensionInstance {
     pub(crate) fn assigned(&self) -> Roles {
         match self {
-            Bound::Local(bound) => bound.assigned(),
-            Bound::Remote(bound) => bound.assigned(),
+            ExtensionInstance::Local(bound) => bound.assigned(),
+            ExtensionInstance::Remote(bound) => bound.assigned(),
         }
     }
 
     pub(crate) fn editor_view(&mut self) -> Option<EditorView<'_>> {
         match self {
-            Bound::Local(bound) => bound.editor_view().map(EditorView::Local),
-            Bound::Remote(bound) => bound.editor_view().map(EditorView::Remote),
+            ExtensionInstance::Local(bound) => bound.editor_view().map(EditorView::Local),
+            ExtensionInstance::Remote(bound) => bound.editor_view().map(EditorView::Remote),
         }
     }
 
     pub(crate) fn editor_renderer(&mut self) -> Option<EditorRenderer<'_>> {
         match self {
-            Bound::Local(bound) => bound.editor_renderer().map(EditorRenderer::Local),
-            Bound::Remote(bound) => bound.editor_renderer().map(EditorRenderer::Remote),
+            ExtensionInstance::Local(bound) => bound.editor_renderer().map(EditorRenderer::Local),
+            ExtensionInstance::Remote(bound) => bound.editor_renderer().map(EditorRenderer::Remote),
         }
     }
 }

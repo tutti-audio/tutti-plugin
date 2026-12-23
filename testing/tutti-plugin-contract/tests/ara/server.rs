@@ -312,14 +312,14 @@ fn two_documents_and_their_plugins_share_a_server() {
     let mut edit = one.edit();
     edit.destroy_playback_region(REGION);
     assert!(get(edit.finish()).is_ok());
-    assert!(get(one.close()).is_ok());
+    get(one.close());
     // The other is as it was: its region is its renderer's still.
     let mut renderer = second
         .ara_playback_renderer(&mut bound_two)
         .expect("assigned");
     get(renderer.remove_region(REGION));
     get(second.close());
-    assert!(get(two.close()).is_ok());
+    get(two.close());
 }
 
 #[test]
@@ -481,7 +481,7 @@ fn drops_in_every_order_leave_the_header_s_order_in_the_server() {
         let plugin = load(&logged.server, &rig, Format::Clap);
         let init = initialized(&plugin);
         let again = self::document(&init, &services);
-        assert!(get(again.close()).is_ok());
+        get(again.close());
     }
 }
 
@@ -513,10 +513,12 @@ fn a_killed_server_answers_gone() {
         )
         .expect_err("a region"),
     );
-    let closed = answer(document.close()).expect("the document comes back");
-    let failed = closed.expect_err("nothing closed it");
-    gone(failed.error);
-    drop((failed.document, bound, plugin, init));
+    let (document, error) = answer(document.close())
+        .expect_err("nothing closed it")
+        .into_parts();
+    gone(error);
+    assert!(document.is_some(), "the document comes back");
+    drop((document, bound, plugin, init));
 }
 
 #[test]
@@ -871,6 +873,20 @@ fn a_document_reads_the_app_s_audio_with_as_many_threads_as_asked_for_up_to_a_li
     watch.dropped.try_recv().expect("dropped by then");
 }
 
+/// The handle that a refused close of an initialization gives back.
+#[track_caller]
+fn still_in_use(
+    failed: client::Failed<Option<client::ara::Initialized>>,
+) -> client::ara::Initialized {
+    assert_eq!(
+        failed.error().kind(),
+        client::ErrorKind::Busy,
+        "{}",
+        failed.error()
+    );
+    failed.into_inner().expect("the initialization comes back")
+}
+
 #[test]
 fn an_initialization_with_a_document_is_not_closed() {
     let (rig, server) = (Rig::ara_shell(), server());
@@ -878,11 +894,9 @@ fn an_initialization_with_a_document_is_not_closed() {
     let services = services();
     let init = initialized(&plugin);
     let document = document(&init, &services);
-    let Err(init) = get(init.close()) else {
-        panic!("closed under its document");
-    };
+    let init = still_in_use(answer(init.close()).expect_err("closed under its document"));
     drop(document);
-    assert!(get(init.close()).is_ok());
+    assert!(get(init.close()).is_none());
 }
 
 /// The app has let go of the document, and the server has it still for the plug-in bound to it.
@@ -895,12 +909,10 @@ fn an_initialization_whose_released_document_a_plugin_is_bound_to_is_not_closed(
     let document = document(&init, &services);
     let bound = get(plugin.bind_ara(&document, RENDERER, RENDERER));
     drop(document);
-    let Err(init) = get(init.close()) else {
-        panic!("closed under a bound plug-in");
-    };
+    let init = still_in_use(answer(init.close()).expect_err("closed under a bound plug-in"));
     get(plugin.close());
     drop(bound);
-    assert!(get(init.close()).is_ok());
+    assert!(get(init.close()).is_none());
 }
 
 #[test]

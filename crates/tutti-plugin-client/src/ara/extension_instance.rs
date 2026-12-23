@@ -18,7 +18,7 @@ impl Plugin {
     /// editor. It can be done only once for each plugin.
     ///
     /// A plugin is bound once in its life. `known` lists the roles you know of, and `assigned` the ones of those that
-    /// this plugin is to play. The [`Bound`] goes on working when you activate and deactivate the plugin. The document
+    /// this plugin is to play. The [`ExtensionInstance`] goes on working when you activate and deactivate the plugin. The document
     /// cannot be closed while the plugin lives, so close the plugin first. An activation reads the plugin's latency,
     /// so add its playback regions before you activate it.
     ///
@@ -36,7 +36,7 @@ impl Plugin {
         document: &DocumentController,
         known: Roles,
         assigned: Roles,
-    ) -> Reply<Bound, Error> {
+    ) -> Reply<ExtensionInstance, Error> {
         const CALL: &str = "bind a plug-in instance";
         let connection = self.connection();
         if !Arc::ptr_eq(connection, &document.connection) {
@@ -59,7 +59,7 @@ impl Plugin {
                 return Err(another(CALL));
             };
             let connection = link.upgrade().ok_or_else(|| dropped(CALL))?;
-            Ok(Bound {
+            Ok(ExtensionInstance {
                 connection,
                 plugin,
                 assigned,
@@ -78,7 +78,7 @@ impl Plugin {
     /// [`Roles::PLAYBACK_RENDERER`].
     pub fn ara_playback_renderer<'a>(
         &'a mut self,
-        bound: &'a mut Bound,
+        bound: &'a mut ExtensionInstance,
     ) -> Result<PlaybackRenderer<'a>, Error> {
         const CALL: &str = "make a playback renderer view";
         let refused = |what| Error::new(ErrorKind::InvalidInput, format!("{CALL}: {what}"));
@@ -101,7 +101,7 @@ impl Plugin {
 ///
 /// It stays connected when the plugin is activated or deactivated. After the plugin was closed, its calls fail with
 /// [`Gone`](ErrorKind::Gone).
-pub struct Bound {
+pub struct ExtensionInstance {
     connection: Arc<Connection>,
     plugin: InstanceId,
     assigned: Roles,
@@ -109,7 +109,7 @@ pub struct Bound {
     _document: Arc<Lifetime>,
 }
 
-impl Bound {
+impl ExtensionInstance {
     /// Returns the roles the plugin was given.
     #[must_use]
     pub fn assigned(&self) -> Roles {
@@ -137,7 +137,7 @@ impl Bound {
     }
 }
 
-impl Drop for Bound {
+impl Drop for ExtensionInstance {
     fn drop(&mut self) {
         // A server that has ended has nothing to release.
         let _ = tell(
@@ -150,9 +150,9 @@ impl Drop for Bound {
     }
 }
 
-impl fmt::Debug for Bound {
+impl fmt::Debug for ExtensionInstance {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Bound")
+        f.debug_struct("ExtensionInstance")
             .field("assigned", &self.assigned)
             .finish_non_exhaustive()
     }
@@ -160,7 +160,7 @@ impl fmt::Debug for Bound {
 
 /// Decides which playback regions a plugin plays.
 pub struct PlaybackRenderer<'a> {
-    bound: &'a mut Bound,
+    bound: &'a mut ExtensionInstance,
     _plugin: PhantomData<&'a mut Plugin>,
 }
 
@@ -188,7 +188,7 @@ impl PlaybackRenderer<'_> {
 
 /// Decides what a plugin plays for its editor, for example when the user clicks a note there.
 pub struct EditorRenderer<'a> {
-    bound: &'a mut Bound,
+    bound: &'a mut ExtensionInstance,
 }
 
 impl EditorRenderer<'_> {
@@ -229,7 +229,7 @@ impl EditorRenderer<'_> {
 
 /// Tells a plugin's editor what is selected and hidden in your app.
 pub struct EditorView<'a> {
-    bound: &'a mut Bound,
+    bound: &'a mut ExtensionInstance,
 }
 
 impl EditorView<'_> {

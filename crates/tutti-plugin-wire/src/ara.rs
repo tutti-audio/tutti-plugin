@@ -127,7 +127,7 @@ pub enum Ask<'a> {
     Close,
     /// The app dropped its handle of a factory, an initialization or a document. No answer.
     Release,
-    /// Of a plugin: the app dropped its `Bound`. No answer.
+    /// Of a plugin: the app dropped its `ExtensionInstance`. No answer.
     Unbind,
 }
 
