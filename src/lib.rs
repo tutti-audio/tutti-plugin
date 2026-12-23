@@ -179,6 +179,9 @@ pub use tutti_rt_main_thread::MainThreadMarker;
 pub mod in_process {
     #[cfg(unix)]
     pub use tutti_plugin_host::FdEvents;
+    /// Here, [`ump`](crate::ump) converts MIDI 2.0, and [`Scanner::presets`](crate::scan::Scanner::presets) lists the
+    /// presets installed for a plugin.
+    ///
     #[doc(inline)]
     pub use tutti_plugin_host::limits;
     pub use tutti_plugin_host::{Controller, Editor, Plugin, Processor, RunLoop};

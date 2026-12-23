@@ -29,7 +29,7 @@
 //!   [`Expression`](crate::Expression)'s.
 //! - SysEx messages have a room of their own, [`Capacity::out_sysex_bytes`](crate::Capacity::out_sysex_bytes) a block.
 //!   One that does not fit whole is dropped and counted.
-//! - You cannot send MIDI 2.0. [`Event::Midi`](crate::Event::Midi) is MIDI 1.0; the `tutti-plugin-ump` crate converts.
+//! - You cannot send MIDI 2.0. [`Event::Midi`](crate::Event::Midi) is MIDI 1.0: convert it first.
 //! - A block's input and output are separate buffers; a plugin cannot process in place.
 //! - No channel is marked silent or constant, in either direction.
 //!
@@ -70,8 +70,7 @@
 //! # Presets
 //!
 //! - [`load_preset`](crate::Plugin::load_preset) is for CLAP alone. A VST 3 plugin loads no preset itself.
-//! - This crate does not list the presets installed for a plugin: the `Scanner` of the
-//!   [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin) crate does, with `presets`.
+//! - This crate does not list the presets installed for a plugin.
 //!
 //! # Note names
 //!
