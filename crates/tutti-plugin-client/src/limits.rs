@@ -21,6 +21,9 @@
 //!   for its items for a menu of yours.
 //! - A context menu a plugin asks for at a position in its window: for an editor in a window of the server's own, your
 //!   app does not know where on the screen that window is.
+//! - When a plugin reports that its values changed, the values you set that it has not received yet are treated
+//!   differently. For CLAP, those set before the report reached your app are dropped, and later ones are kept. For
+//!   VST 3, all of them are still sent.
 //! - The plugin's log arrives only when the plugin is closed.
 //!
 //! ARA works in a server.
