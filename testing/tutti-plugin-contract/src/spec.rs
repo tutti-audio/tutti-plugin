@@ -29,6 +29,8 @@ pub const VST3_UNKNOWN: [u8; 16] = *b"tutti-shared-nop";
 /// The persisted id of the single-component instrument of the VST 3 test plugin (`tutti-vst3-test-plugin`), in the
 /// printed order, which is the same on every OS.
 pub const SINGLE_COMPONENT: [u8; 16] = *b"TUTTIVT3TESTINST";
+/// What the edit controller of that instrument saves as its state, whatever it was given.
+pub const SINGLE_CONTROLLER_STATE: [u8; 4] = 0xC0FF_EE01_u32.to_le_bytes();
 
 /// The persisted id of a class whose `TUID` holds `bytes`: the 32 digits Steinberg prints, which on Windows (where
 /// the first three fields of a `TUID` are little-endian integers) is not the memory order.

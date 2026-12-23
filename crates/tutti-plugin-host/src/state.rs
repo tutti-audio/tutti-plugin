@@ -36,8 +36,8 @@ impl Plugin {
     ///
     /// # Format details
     ///
-    /// A VST 3 plugin can have a second state, that of its edit controller, which is saved too. The purpose reaches the
-    /// plugin like this:
+    /// A VST 3 plugin with an edit controller has a second state, the controller's, which is saved too, also when the
+    /// plugin is one object that is both. The purpose reaches the plugin like this:
     ///
     /// - CLAP: `state-context`, for a project or for a preset. A plugin without it saves one state for both.
     /// - VST 3: the stream's `StateType`, `Project` or `TrackPreset`. A preset needs a state type: the SDK's

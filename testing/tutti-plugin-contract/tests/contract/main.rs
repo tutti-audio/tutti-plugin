@@ -9,6 +9,8 @@
     reason = "the harness has no main thread: a trial makes the marker the host's main-thread calls take"
 )]
 
+mod single_component;
+
 use libtest_mimic::{Arguments, Failed, Trial};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -52,7 +54,22 @@ fn server_path() -> PathBuf {
 const LIMIT: Duration = Duration::from_secs(60);
 
 fn main() {
-    let mut trials = Vec::new();
+    let mut trials = vec![
+        Trial::test(
+            "vst3::a_restored_editors_state_reaches_the_controller",
+            || {
+                single_component::reaches_the_controller();
+                Ok(())
+            },
+        ),
+        Trial::test(
+            "vst3::a_plugin_with_no_edit_controller_has_one_part",
+            || {
+                single_component::no_edit_controller();
+                Ok(())
+            },
+        ),
+    ];
     for &format in Format::ALL {
         for (name, case) in cases(format) {
             trials.push(Trial::test(format!("{format}::{name}"), move || {

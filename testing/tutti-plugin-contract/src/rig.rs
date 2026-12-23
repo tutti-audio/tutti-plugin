@@ -70,6 +70,29 @@ impl Rig {
         self.dir.path()
     }
 
+    /// Copies the single-component VST 3 test plugin's library into the rig and returns its path. It is copied once:
+    /// writing over a library that is loaded ends the process.
+    ///
+    /// # Panics
+    ///
+    /// When the library is not built (`cargo build -p tutti-vst3-test-plugin --all-targets`).
+    pub fn single_component(&self) -> PathBuf {
+        let dir = self.dir().join("single");
+        let path = match dir.join("shared.vst3") {
+            bundle if cfg!(target_os = "macos") => bundle,
+            _ => vst3_path(&dir),
+        };
+        if path.exists() {
+            return path;
+        }
+        fs::create_dir_all(&dir).expect("a directory");
+        let library = built_library(
+            "tutti_vst3_test_plugin",
+            "cargo build -p tutti-vst3-test-plugin --all-targets",
+        );
+        install(&dir, &library, Format::Vst3)
+    }
+
     /// The path of the test plugin's file in `format`.
     pub fn file(&self, format: Format) -> &Path {
         match format {
@@ -91,17 +114,6 @@ impl Default for Rig {
     fn default() -> Rig {
         Rig::new()
     }
-}
-
-/// Copies the single-component VST 3 test plugin's library into `rig` and returns its path.
-pub(crate) fn single_component(rig: &Rig) -> PathBuf {
-    let dir = rig.dir().join("single");
-    fs::create_dir_all(&dir).expect("a directory");
-    let library = built_library(
-        "tutti_vst3_test_plugin",
-        "cargo build -p tutti-vst3-test-plugin --all-targets",
-    );
-    install(&dir, &library, Format::Vst3)
 }
 
 /// The library of the crate `name`: the first one found walking up from the running test binary

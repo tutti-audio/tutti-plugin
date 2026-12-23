@@ -38,8 +38,8 @@ pub struct State {
     /// The plugin's own data. Do not change it.
     #[cfg_attr(feature = "serde", serde(with = "serde_bytes"))]
     pub component: Vec<u8>,
-    /// The data of a VST 3 plugin's edit controller, if it is separate from the rest of the plugin. It is empty if the
-    /// controller has nothing to save.
+    /// The data of a VST 3 plugin's edit controller, the part that goes with its window. It is `None` for a plugin with
+    /// no edit controller, and empty if the controller has nothing to save.
     #[cfg_attr(feature = "serde", serde(with = "serde_bytes"))]
     pub controller: Option<Vec<u8>>,
     /// Parameter values that the plugin may not have received yet when it was saved, so that they may be missing from

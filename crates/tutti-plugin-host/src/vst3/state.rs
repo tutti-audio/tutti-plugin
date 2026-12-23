@@ -1,6 +1,6 @@
 //! VST 3's state: the component's stream, which the edit controller is shown too (`setComponentState`), and the
-//! controller's own, when it is an object of its own. A call the plugin answers `kNotImplemented` is an empty part and
-//! no error.
+//! controller's own. A plugin whose one object is both has the two states all the same
+//! (`vstsinglecomponenteffect.h`). A call the plugin answers `kNotImplemented` is an empty part and no error.
 
 use tutti_plugin_types::{Error, ErrorKind, State, StatePurpose};
 use tutti_vst3::{Main, Plugin, PluginState, StateContext, StateType};
@@ -17,13 +17,13 @@ fn view<S: Main>(plugin: &mut Plugin<S>, purpose: StatePurpose) -> PluginState<'
 }
 
 pub(crate) fn save<S: Main>(plugin: &mut Plugin<S>, purpose: StatePurpose) -> Result<State, Error> {
-    let separate = plugin.has_separate_controller();
+    let has_controller = plugin.has_controller();
     let view = view(plugin, purpose);
     let mut component = Vec::new();
     view.save_component(&mut component)
         .map_err(|e| error_map::vst3("save: the component's state was not saved", e))?;
     let mut state = State::new(component);
-    if separate {
+    if has_controller {
         let mut controller = Vec::new();
         view.save_controller(&mut controller)
             .map_err(|e| error_map::vst3("save: the controller's state was not saved", e))?;
@@ -33,10 +33,10 @@ pub(crate) fn save<S: Main>(plugin: &mut Plugin<S>, purpose: StatePurpose) -> Re
 }
 
 pub(crate) fn check<S: Main>(plugin: &mut Plugin<S>, state: &State) -> Result<(), Error> {
-    if state.controller.is_some() && !plugin.has_separate_controller() {
+    if state.controller.is_some() && !plugin.has_controller() {
         return Err(Error::new(
             ErrorKind::InvalidInput,
-            "restore: the state has a controller's part and the plugin has no separate controller",
+            "restore: the state has a controller's part and the plugin has no edit controller",
         ));
     }
     Ok(())

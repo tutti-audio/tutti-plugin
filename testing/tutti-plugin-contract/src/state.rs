@@ -135,7 +135,7 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
         ],
         Format::Vst3 => vec![
             (
-                "a_single_component_plugin_has_no_controllers_part",
+                "a_single_component_plugin_has_its_editors_state",
                 single_component,
             ),
             ("a_part_not_implemented_is_empty", not_implemented),
@@ -677,34 +677,27 @@ fn no_extension(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// The VST 3 test plugin's instrument is its own edit controller. Its state is its gain's four bytes.
+/// The VST 3 test plugin's instrument is its own edit controller, and has both states all the same
+/// (`vstsinglecomponenteffect.h`). Its component's is its gain's four bytes.
 fn single_component(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load_single_component(ctx);
-    let state = plugin.save(StatePurpose::Project).expect("a save");
-    assert_eq!((state.component.len(), &state.controller), (4, &None));
-    let mut other = State::new(0.25_f32.to_le_bytes().to_vec());
-    other.controller = Some(Vec::new());
-    assert_error(
-        plugin.restore(&other, StatePurpose::Project),
-        ErrorKind::InvalidInput,
-        "controller",
-    );
-    assert_eq!(
-        plugin.save(StatePurpose::Project).expect("a save"),
-        state,
-        "not called"
-    );
-    other.controller = None;
+    // A state saved without the editor's part still restores.
+    let older = State::new(0.25_f32.to_le_bytes().to_vec());
     plugin
-        .restore(&other, StatePurpose::Project)
+        .restore(&older, StatePurpose::Project)
         .expect("a restore");
+    let state = plugin.save(StatePurpose::Project).expect("a save");
+    assert_eq!(state.component, older.component);
     assert_eq!(
-        plugin
-            .save(StatePurpose::Project)
-            .expect("a save")
-            .component,
-        other.component
+        state.controller.as_deref(),
+        Some(&spec::SINGLE_CONTROLLER_STATE[..])
     );
+    let mut second = crate::cases::load_single_component(ctx);
+    second
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
+    assert_eq!(second.save(StatePurpose::Project).expect("a save"), state);
+    close(second);
     close(plugin);
 }
 

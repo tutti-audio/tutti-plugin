@@ -98,7 +98,7 @@ pub(crate) fn load(ctx: &Ctx<'_>) -> Plugin {
 
 /// The VST 3 test plugin's instrument, which is its own edit controller.
 pub(crate) fn load_single_component(ctx: &Ctx<'_>) -> Plugin {
-    let path = crate::rig::single_component(ctx.rig);
+    let path = ctx.rig.single_component();
     let class = PluginId::Vst3(tutti_plugin_db::ClassUid::from(spec::SINGLE_COMPONENT));
     try_load(ctx, &path, &class, None).expect("the instrument")
 }
