@@ -142,8 +142,9 @@ impl Client {
 
     /// Asks for the document, with one exchange for its audio.
     fn create_document(&mut self) -> Result<ara::Answer, tutti_ara::Error> {
-        let audio = Responder::create(wire::audio::layout().expect("a layout")).expect("memory");
-        let handles = audio.try_clone_to_owned().expect("handles");
+        let (audio, peer) =
+            Responder::create(wire::audio::layout().expect("a layout")).expect("memory");
+        let handles = Vec::from(peer);
         self.audio = Some(audio);
         let ask = ara::Ask::Create {
             document: DOCUMENT,

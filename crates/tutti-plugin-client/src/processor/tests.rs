@@ -34,9 +34,8 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
         sample: size_of::<f32>(),
     };
     let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
-    let exchange = Requester::create(slots).expect("an exchange");
-    let handles = exchange.try_clone_to_owned().expect("handles");
-    let mut server = Responder::open_owned(handles, slots).expect("the other end");
+    let (exchange, peer) = Requester::create(slots).expect("an exchange");
+    let mut server = Responder::open_owned(peer.into(), slots).expect("the other end");
     let mut request = vec![0; shape.request_len()];
     let id = ParamId::new(1);
     let (values, waiting) = values::channel(vec![(id, None)]);
@@ -82,9 +81,8 @@ fn a_gesture_of_a_late_answer_is_known() {
         sample: size_of::<f32>(),
     };
     let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
-    let exchange = Requester::create(slots).expect("an exchange");
-    let handles = exchange.try_clone_to_owned().expect("handles");
-    let mut server = Responder::open_owned(handles, slots).expect("the other end");
+    let (exchange, peer) = Requester::create(slots).expect("an exchange");
+    let mut server = Responder::open_owned(peer.into(), slots).expect("the other end");
     let mut request = vec![0; shape.request_len()];
     let mut reply = vec![0; shape.reply_len()];
     let id = ParamId::new(1);

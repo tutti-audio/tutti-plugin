@@ -56,8 +56,8 @@ tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3
 # Universal MIDI Packets and their per-note state, at the revision of `tutti-midi1`.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "20da4af92ddd20cd1d5c2d31f17ae01a05f9adef", version = "0.1.0" }
 # Messages between a host process and the plugin server it spawns, at a pinned revision until it is on crates.io.
-tutti-ipc-channel = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "1f8e516d91a2a97cf03e7d4431d7fef8d273e5fb", version = "0.1.0" }
-tutti-ipc-exchange = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "1f8e516d91a2a97cf03e7d4431d7fef8d273e5fb", version = "0.1.0" }
+tutti-ipc-channel = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "23bdc115a6aea4f2d572e8c26115ffd631d55fb5", version = "0.1.0" }
+tutti-ipc-exchange = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "23bdc115a6aea4f2d572e8c26115ffd631d55fb5", version = "0.1.0" }
 # Samples as the bytes of shared memory.
 bytemuck = "1"
 arrayvec = "0.7"

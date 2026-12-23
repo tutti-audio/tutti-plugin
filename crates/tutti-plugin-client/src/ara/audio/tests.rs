@@ -354,7 +354,7 @@ fn a_panic_in_the_drop_of_a_reader_is_counted() {
 /// A server that answers the request without opening the exchanges ends nothing by itself.
 #[test]
 fn threads_a_server_never_took_are_ended() {
-    let responder = Responder::create(layout().expect("a layout")).expect("an exchange");
+    let (responder, _peer) = Responder::create(layout().expect("a layout")).expect("an exchange");
     let starting = Starting {
         stops: vec![responder.disconnect_handle()],
     };

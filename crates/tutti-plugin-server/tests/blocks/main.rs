@@ -560,12 +560,11 @@ fn a_gesture_ends_with_its_activation_and_with_the_server() {
     }
 }
 
-/// How many instances an app with a large song may have in one server.
-const MANY: usize = 1000;
+/// More instances than the 1024 descriptors a Linux process may have open by default.
+const MANY: usize = 1100;
 
-/// Each active instance has shared memory of its own, with a descriptor open in each process, and an audio thread in
-/// the server: a thousand load, activate, run a block and close. They stay, just, within the 1024 descriptors a Linux
-/// process has by default.
+/// Each active instance has shared memory of its own and an audio thread in the server, and keeps no descriptor open in
+/// either process: more than a thousand load, activate, run a block and close.
 #[test]
 fn a_server_runs_a_thousand_plugins() {
     let (rig, server) = (Rig::new(), server());

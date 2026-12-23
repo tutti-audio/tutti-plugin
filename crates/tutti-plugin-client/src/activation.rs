@@ -149,11 +149,8 @@ fn exchange(shape: &Shape) -> Result<(Requester, Vec<tutti_ipc_channel::OwnedHan
             "activate: no shared memory for the plugin's blocks",
         )
     };
-    let exchange = Requester::create(slots).map_err(|e| failed().with_source(e))?;
-    let handles = exchange
-        .try_clone_to_owned()
-        .map_err(|e| failed().with_source(e))?;
-    Ok((exchange, handles))
+    let (exchange, peer) = Requester::create(slots).map_err(|e| failed().with_source(e))?;
+    Ok((exchange, peer.into()))
 }
 
 /// The last value each parameter was edited to in `notices`.

@@ -21,8 +21,9 @@ type Answer = dyn Fn(Request) -> (u8, Vec<u8>) + Send + Sync;
 fn linked(count: u32, answer: Arc<Answer>) -> (AppAudio, Ends) {
     let mut handles = Vec::new();
     for _ in 0..count {
-        let mut responder = Responder::create(layout().expect("a layout")).expect("an exchange");
-        handles.extend(responder.try_clone_to_owned().expect("handles"));
+        let (mut responder, peer) =
+            Responder::create(layout().expect("a layout")).expect("an exchange");
+        handles.extend(Vec::from(peer));
         let answer = Arc::clone(&answer);
         thread::spawn(move || {
             let mut request = [0; REQUEST];
@@ -307,9 +308,8 @@ fn a_reader_s_drop_waits_for_the_client_to_have_dropped_the_app_s() {
 fn a_document_made_after_the_client_is_gone_waits_for_nothing() {
     let ends = Ends::default();
     ends.end();
-    let responder = Responder::create(layout().expect("a layout")).expect("an exchange");
-    let handles = responder.try_clone_to_owned().expect("handles");
-    let app = open(1, handles, &ends).expect("opened");
+    let (_responder, peer) = Responder::create(layout().expect("a layout")).expect("an exchange");
+    let app = open(1, peer.into(), &ends).expect("opened");
     assert!(app.open(SOURCE, format(2, false)).is_err());
 }
 
@@ -318,7 +318,6 @@ fn handles_that_are_not_the_exchanges_are_refused() {
     let ends = Ends::default();
     assert!(open(0, Vec::new(), &ends).is_err());
     assert!(open(2, Vec::new(), &ends).is_err());
-    let responder = Responder::create(layout().expect("a layout")).expect("an exchange");
-    let handles = responder.try_clone_to_owned().expect("handles");
-    assert!(open(u32::MAX, handles, &ends).is_err());
+    let (_responder, peer) = Responder::create(layout().expect("a layout")).expect("an exchange");
+    assert!(open(u32::MAX, peer.into(), &ends).is_err());
 }

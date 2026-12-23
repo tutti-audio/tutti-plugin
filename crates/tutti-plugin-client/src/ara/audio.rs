@@ -55,10 +55,9 @@ pub(super) fn start(
     let mut starting = Starting { stops: Vec::new() };
     for _ in 0..threads {
         let layout = layout().map_err(|_| failed("no layout for the audio's exchange"))?;
-        let responder =
+        let (responder, peer) =
             Responder::create(layout).map_err(|_| failed("no shared memory for the audio"))?;
-        let theirs = responder.try_clone_to_owned();
-        handles.extend(theirs.map_err(|_| failed("no handles for the audio's exchange"))?);
+        handles.extend(Vec::from(peer));
         let stop = responder.disconnect_handle();
         let alive = Arc::new(());
         connection.watch(responder.disconnect_handle(), Arc::downgrade(&alive));
