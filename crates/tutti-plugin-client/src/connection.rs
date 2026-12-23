@@ -10,6 +10,7 @@ use std::io::Write;
 use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
@@ -55,6 +56,20 @@ struct State {
     /// What ends the waits of each processor, for when the server has ended. An entry whose processor is gone is
     /// dropped with the next one added.
     exchanges: Vec<(DisconnectHandle, Weak<()>)>,
+    /// What is set once the server has ended, for what reads it with no lock.
+    ended: Vec<Weak<AtomicBool>>,
+}
+
+impl State {
+    /// Tells what waits on the server, or reads of it with no lock, that it has ended.
+    fn end(exchanges: Vec<(DisconnectHandle, Weak<()>)>, ended: Vec<Weak<AtomicBool>>) {
+        for flag in ended.iter().filter_map(Weak::upgrade) {
+            flag.store(true, Ordering::Release);
+        }
+        for (exchange, _) in exchanges {
+            exchange.disconnect();
+        }
+    }
 }
 
 /// A request that has no answer yet.
@@ -313,8 +328,23 @@ impl Connection {
         }
     }
 
-    /// Ends the waits of `exchange`'s processor, which holds the other end of `alive`, when the server ends; at once
-    /// if it has.
+    /// Sets `flag` when the server ends; at once if it has.
+    #[cfg(feature = "ara")]
+    pub(crate) fn flag_gone(&self, flag: Weak<AtomicBool>) {
+        let mut state = self.shared.state();
+        // Under the lock the exit watcher takes after it has recorded the exit.
+        if self.shared.exit().is_some() {
+            if let Some(flag) = flag.upgrade() {
+                flag.store(true, Ordering::Release);
+            }
+        } else {
+            state.ended.retain(|flag| flag.strong_count() > 0);
+            state.ended.push(flag);
+        }
+    }
+
+    /// Ends the waits of `exchange`'s end here, whose thread or processor has the other end of `alive`, when the
+    /// server ends; at once if it has.
     pub(crate) fn watch(&self, exchange: DisconnectHandle, alive: Weak<()>) {
         let mut state = self.shared.state();
         // Under the lock the exit watcher takes after it has recorded the exit.
@@ -416,15 +446,20 @@ impl Drop for Connection {
         self.shared.group.kill();
         self.stop.shutdown();
         // Nothing is left to answer: every reply keeps the connection. The wakes are not run.
-        let left = {
+        let (left, exchanges, ended) = {
             let mut state = self.shared.state();
             (
-                state.queue.take(),
-                mem::take(&mut state.calls),
-                mem::take(&mut state.plugins),
+                (
+                    state.queue.take(),
+                    mem::take(&mut state.calls),
+                    mem::take(&mut state.plugins),
+                ),
                 mem::take(&mut state.exchanges),
+                mem::take(&mut state.ended),
             )
         };
+        // The exit watcher may find these gone, so they are told here.
+        State::end(exchanges, ended);
         drop(left);
         let this = thread::current().id();
         for thread in [self.writer.take(), self.reader.take()]
@@ -467,9 +502,11 @@ fn wait(shared: &Shared, mut child: Child, stop: &ShutdownHandle, exited: &SyncS
     for heard in state.plugins.values().filter_map(|p| p.heard.as_ref()) {
         heard.gestures.close();
     }
-    for (exchange, _) in state.exchanges.drain(..) {
-        exchange.disconnect();
-    }
+    let (exchanges, ended) = (
+        mem::take(&mut state.exchanges),
+        mem::take(&mut state.ended),
+    );
+    State::end(exchanges, ended);
     drop(state);
     // The reader may be gone, and then nothing waits for this.
     let _ = exited.send(());

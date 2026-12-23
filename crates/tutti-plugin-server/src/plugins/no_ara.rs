@@ -1,5 +1,6 @@
 //! A server built without ARA: every ARA request with an answer is told so.
 
+use tutti_ipc_channel::OwnedHandle;
 use tutti_plugin_client::{Error, ErrorKind, InstanceId};
 
 use crate::plugins::Plugins;
@@ -10,8 +11,29 @@ pub(crate) type Side = ();
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Ara;
 
+impl Ara {
+    pub(crate) fn ends(self) -> Ends {
+        Ends
+    }
+}
+
+/// What ends the waits for the client's audio: there are none.
+pub(crate) struct Ends;
+
+impl Ends {
+    pub(crate) fn end(&self) {
+        let Ends = self;
+    }
+}
+
 impl Plugins {
-    pub(super) fn ara_request(&mut self, target: InstanceId, call: u64, _: &[u8]) -> bool {
+    pub(super) fn ara_request(
+        &mut self,
+        target: InstanceId,
+        call: u64,
+        _: &[u8],
+        _: Vec<OwnedHandle>,
+    ) -> bool {
         let refused = Error::new(
             ErrorKind::Unsupported,
             "ara: the server was built without ARA",

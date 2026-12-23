@@ -1,16 +1,19 @@
 //! ARA on the plugins of a server: the objects the app has in place of `tutti-ara`'s, and what they send.
 
+mod audio;
 mod bound;
 mod content;
 mod document;
 mod edit;
 mod factory;
+mod head_tail;
 mod mailbox;
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use tutti_ara::{Error, ErrorKind};
+use tutti_ipc_channel::OwnedHandle;
 use tutti_plugin_types::InstanceId;
 
 pub use bound::{Bound, EditorRenderer, EditorView, PlaybackRenderer};
@@ -18,6 +21,7 @@ pub use content::{ContentEvent, ContentTarget};
 pub use document::{CloseError, Content, DocumentController, Events, Notices};
 pub use edit::{Edit, EditOutcome};
 pub use factory::{AraFactory, Initialized};
+pub use head_tail::HeadTailTimes;
 
 use crate::Reply;
 use crate::connection::Connection;
@@ -93,12 +97,25 @@ fn request_with<T: Send + 'static>(
     ask: &ara::Ask<'_>,
     take: impl FnOnce(Result<ara::Answer, Error>) -> Result<T, Error> + Send + 'static,
 ) -> Reply<T, Error> {
+    request_carrying(connection, target, call, rule, ask, Vec::new(), take)
+}
+
+/// [`request_with`], with OS handles that travel with the request.
+fn request_carrying<T: Send + 'static>(
+    connection: &Arc<Connection>,
+    target: InstanceId,
+    call: &'static str,
+    rule: &str,
+    ask: &ara::Ask<'_>,
+    handles: Vec<OwnedHandle>,
+    take: impl FnOnce(Result<ara::Answer, Error>) -> Result<T, Error> + Send + 'static,
+) -> Reply<T, Error> {
     let bytes = match encode(call, rule, ask) {
         Ok(bytes) => bytes,
         Err(error) => return Reply::failed(error, Arc::clone(connection), taken),
     };
     let ask = Ask::Ara(Cow::Borrowed(&bytes));
-    connection.ask_as(target, ask, Vec::new(), taken, move |answer| {
+    connection.ask_as(target, ask, handles, taken, move |answer| {
         take(match answer {
             Ok(Answer::Ara(body)) => wire::decode::<Result<ara::Answer, Error>>(&body)
                 .map_err(from_server)

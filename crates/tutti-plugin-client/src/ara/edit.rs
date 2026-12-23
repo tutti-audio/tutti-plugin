@@ -81,7 +81,8 @@ impl<'c> Edit<'c> {
         }
     }
 
-    fn send(&mut self, name: &str, rule: &str, call: Call<'_>) {
+    /// Sends one call; false when it cannot be sent.
+    fn send(&mut self, name: &str, rule: &str, call: Call<'_>) -> bool {
         let place = self.next;
         self.next += 1;
         let document = &*self.document;
@@ -93,8 +94,12 @@ impl<'c> Edit<'c> {
             place,
             call,
         };
-        if let Err(error) = tell(&document.connection, document.id, name, rule, &ask) {
-            self.unsent.push((place, error));
+        match tell(&document.connection, document.id, name, rule, &ask) {
+            Ok(()) => true,
+            Err(error) => {
+                self.unsent.push((place, error));
+                false
+            }
         }
     }
 
@@ -315,12 +320,16 @@ impl<'c> Edit<'c> {
         modification: AudioModificationId,
         properties: &PlaybackRegionProperties<'_>,
     ) {
+        let cell = lock(&self.document.mailbox).regions.create(id);
         let call = Call::CreatePlaybackRegion {
             id,
             modification,
             properties: properties.clone(),
+            cell,
         };
-        self.send("create a playback region", REGION, call);
+        if !self.send("create a playback region", REGION, call) {
+            lock(&self.document.mailbox).regions.remove(cell);
+        }
     }
 
     /// `updatePlaybackRegionProperties`.

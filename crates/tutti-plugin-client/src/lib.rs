@@ -88,7 +88,8 @@ pub use activation::{Activate, Close, Controller, Deactivate, Deactivated};
 #[cfg(feature = "ara")]
 pub use ara::{
     AraFactory, Bound, CloseError, Content, ContentEvent, ContentTarget, DocumentController, Edit,
-    EditOutcome, EditorRenderer, EditorView, Events, Initialized, Notices, PlaybackRenderer,
+    EditOutcome, EditorRenderer, EditorView, Events, HeadTailTimes, Initialized, Notices,
+    PlaybackRenderer,
 };
 pub use editor::Editor;
 pub use host::Host;

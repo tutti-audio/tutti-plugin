@@ -20,7 +20,7 @@ workspace = true
 [features]
 # ARA (Audio Random Access) for the plugins of a server: the factory, the document and its edits, the bind and the
 # renderers, over `tutti-ara`'s values. It links no format binding.
-ara = ["dep:tutti-ara"]
+ara = ["dep:tutti-ara", "dep:tutti-rt-scope"]
 
 [dependencies]
 tutti-ara = { workspace = true, optional = true, features = ["serde"] }
@@ -50,3 +50,5 @@ tutti-ipc-exchange.workspace = true
 # The values set for an active plugin, to its processor.
 tutti-rt-seqlock.workspace = true
 tutti-rt-metrics.workspace = true
+# The head and tail time handle is dropped on the control side.
+tutti-rt-scope = { workspace = true, optional = true }

@@ -16,10 +16,12 @@ use tutti_units::Normalized;
 
 #[cfg(feature = "ara")]
 pub mod ara;
+#[cfg(feature = "ara")]
+pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -126,7 +128,7 @@ pub enum Ask<'a> {
     },
     Close,
     /// An ARA request: the bytes of a `wire::ara::Ask`, about the object `Request::plugin` numbers. A server built
-    /// without ARA answers that it was.
+    /// without ARA answers that it was. The exchanges of a document's audio travel with the request that makes it.
     Ara(#[serde(borrow, with = "serde_bytes")] Cow<'a, [u8]>),
 }
 

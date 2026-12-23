@@ -12,7 +12,7 @@ use tutti_ara::{
     AlgorithmIndex, AlgorithmProperties, ArchiveInfo, AssertCounts, AssertMode, Assertion,
     AudioModificationId, AudioModificationProperties, AudioSourceId, AudioSourceProperties,
     ChunkInfo, ContentGrade, ContentTypeId, ContentUpdateFlags, Counts, DocumentProperties, Error,
-    Event, FactoryInfo, Generation, HostEvent, HostSubject, ModificationTime, MusicalContextId,
+    Event, FactoryInfo, Generation, HeadTail, HostEvent, HostSubject, ModificationTime, MusicalContextId,
     MusicalContextProperties, Notices, PersistentId, PlaybackRegionId, PlaybackRegionProperties,
     PlaybackTime, RegionSequenceId, RegionSequenceProperties, RestoreFilter, Roles, ServiceFacts,
     StoreFilter, TimeRange, TransformationFlags, ViewSelection,
@@ -36,6 +36,8 @@ pub enum Ask<'a> {
     Create {
         document: InstanceId,
         services: ServiceFacts,
+        /// How many exchanges travel with the request, for the app's audio ([`wire::audio`](super::audio)).
+        audio: u32,
         #[serde(borrow)]
         properties: DocumentProperties<'a>,
     },
@@ -225,6 +227,8 @@ pub enum Call<'a> {
         modification: AudioModificationId,
         #[serde(borrow)]
         properties: PlaybackRegionProperties<'a>,
+        /// The client's number for this region's head and tail time.
+        cell: u64,
     },
     UpdatePlaybackRegion {
         id: PlaybackRegionId,
@@ -316,6 +320,16 @@ pub enum Notify {
     Destroyed {
         object: Object,
         destroyed: bool,
+    },
+    /// The head and tail time of the region numbered `cell`, `None` for one the plugin answers nonsense for. Sent
+    /// ahead of the events of the same turn.
+    HeadTail {
+        cell: u64,
+        value: Option<HeadTail>,
+    },
+    /// The create of the region numbered `cell` failed.
+    Refused {
+        cell: u64,
     },
     /// The calls of a dropped cycle that failed, also when none did.
     Dropped {

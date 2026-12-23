@@ -68,6 +68,11 @@ impl Plugins {
         }
     }
 
+    /// What ends the waits for the client's audio, for the thread that sees the client go.
+    pub(crate) fn audio_ends(&self) -> ara::Ends {
+        self.ara.ends()
+    }
+
     /// Sends the first message, which says what this server speaks; false when it cannot be.
     pub(crate) fn greet(&mut self) -> bool {
         let hello = Hello {
@@ -84,7 +89,7 @@ impl Plugins {
         };
         let name = ask.name();
         if let Ask::Ara(body) = &ask {
-            return self.ara_request(plugin, call, body);
+            return self.ara_request(plugin, call, body, handles);
         }
         // Before a value is read, the controller is told what the blocks gave the plugin, as a take tells it: an
         // answer to a block that the client has seen is then in the value.

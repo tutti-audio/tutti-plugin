@@ -67,6 +67,7 @@ libtest-mimic = "0.8"
 # The server the ARA order cases load into reads the test plugin's log, and a case speaks to a server itself.
 libloading.workspace = true
 tutti-ipc-channel.workspace = true
+tutti-ipc-exchange.workspace = true
 # The plugin the ARA tests load; they open its cdylib.
 tutti-ara-test-shell.workspace = true
 

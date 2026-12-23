@@ -1,14 +1,18 @@
 use std::fmt;
+use std::num::NonZeroUsize;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use tutti_ara::{
     AssertCounts, AssertMode, Assertion, DocumentProperties, Error, ErrorKind, FactoryInfo,
     Generation, HostServices,
 };
+use tutti_ipc_channel::MAX_HANDLES;
 use tutti_plugin_types::InstanceId;
 
 use super::mailbox::Mailbox;
-use super::{DocumentController, NUMBER, another, request_with, taken, tell};
+use super::{DocumentController, NUMBER, another, audio, request_carrying, request_with, taken, tell};
 use crate::connection::Connection;
 use crate::host::Wake;
 use crate::server::next_id;
@@ -114,6 +118,7 @@ impl AraFactory {
                         asserts: Arc::new(Mutex::new(asserts)),
                     }),
                     connection,
+                    audio_threads: NonZeroUsize::MIN,
                 })
             },
         )
@@ -142,6 +147,18 @@ pub struct Initialized {
     /// Before `connection`, so that the release is queued while the server still runs.
     inner: Arc<Inner>,
     connection: Arc<Connection>,
+    /// How many threads the next document reads the app's audio with.
+    audio_threads: NonZeroUsize,
+}
+
+/// What a document's head and tail times live by: they answer `None` once the document controller and every plugin
+/// bound to it are dropped here.
+pub(super) struct Lifetime(Arc<AtomicBool>);
+
+impl Drop for Lifetime {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 /// What a request waiting for its answer may keep: it does not keep the server running, as the connection keeps what
@@ -172,7 +189,26 @@ impl Initialized {
 
     /// The handle again, of what a request kept.
     pub(super) fn of(inner: Arc<Inner>, connection: Arc<Connection>) -> Initialized {
-        Initialized { inner, connection }
+        Initialized {
+            inner,
+            connection,
+            audio_threads: NonZeroUsize::MIN,
+        }
+    }
+
+    /// The most [`with_audio_threads`](Self::with_audio_threads) may ask for: what one message can carry the
+    /// exchanges of on every system.
+    pub const MAX_AUDIO_THREADS: usize = MAX_HANDLES / 3;
+
+    /// The documents made from this handle read the app's audio with `threads` threads of their own, 1 unless this
+    /// says otherwise. Each thread answers one read or open at a time, so with one, a plugin's reads of all its
+    /// sources wait for one another: an app whose reads are slow (a network drive) asks for more. More than
+    /// [`MAX_AUDIO_THREADS`](Self::MAX_AUDIO_THREADS) is the error of
+    /// [`create_controller`](Self::create_controller)'s reply.
+    #[must_use]
+    pub fn with_audio_threads(mut self, threads: NonZeroUsize) -> Initialized {
+        self.audio_threads = threads;
+        self
     }
 
     /// The generation `initialize` picked.
@@ -210,51 +246,96 @@ impl Initialized {
     ///
     /// The services stay in the app: the server is told what they offer, and the plugin's questions are answered from
     /// what the app's [`ContentAccess`](tutti_ara::ContentAccess) said (see [`DocumentController::edit`]). News of the
-    /// document runs the wake of the [`Host`](crate::Host) of the plugin the factory was read from; the wake of
-    /// `HostServicesBuilder::with_playback_wake` is not run. A call that fails drops them: clone them to try again.
+    /// document runs the wake of the [`Host`](crate::Host) of the plugin the factory was read from, and the wake of
+    /// `HostServicesBuilder::with_playback_wake` runs when a playback request has arrived, on the thread that reads
+    /// the server, with nothing locked; it must not wait for a [`Reply`]. A call that fails drops the services: clone
+    /// them to try again.
+    ///
+    /// # The app's audio
+    ///
+    /// The app's [`AudioAccess`](tutti_ara::AudioAccess) and its readers are called in this process, on threads of
+    /// the document's own ([`with_audio_threads`](Self::with_audio_threads)). A read has no deadline: it ends with
+    /// the app's answer or with the server. **They must not wait for a thread that waits for a [`Reply`] of this
+    /// server**, nor wait for a `Reply` of it themselves: the server waits for the read inside the very call the
+    /// reply answers.
     pub fn create_controller(
         &self,
         services: HostServices,
         properties: &DocumentProperties<'_>,
     ) -> Reply<DocumentController, Error> {
         const CALL: &str = "create the document controller";
+        let connection = &self.connection;
+        let threads = self.audio_threads.get();
+        if threads > Initialized::MAX_AUDIO_THREADS {
+            let error = Error::new(
+                ErrorKind::InvalidInput,
+                format!(
+                    "{CALL}: {threads} audio threads are more than {}",
+                    Initialized::MAX_AUDIO_THREADS
+                ),
+            );
+            return Reply::failed(error, Arc::clone(connection), taken);
+        }
         let id = next_id();
         let facts = services.facts();
+        let gone = Arc::new(AtomicBool::new(false));
+        connection.flag_gone(Arc::downgrade(&gone));
+        let lifetime = Arc::new(Lifetime(Arc::clone(&gone)));
         let mailbox = Arc::new(Mutex::new(Mailbox::new(
             facts.playback_requests(),
             Arc::clone(&self.inner.asserts),
+            gone,
         )));
-        let connection = &self.connection;
+        let (handles, starting) =
+            match audio::start(connection, threads, services.audio_access(), &mailbox) {
+                Ok(started) => started,
+                Err(error) => return Reply::failed(error, Arc::clone(connection), taken),
+            };
         let news = Arc::clone(&mailbox);
+        let wake = services.playback_wake().cloned();
         // Before the request, so that what the server says has a place.
         connection.add_sink(
             id,
             self.inner.wake.clone(),
-            Arc::new(move |body: &[u8]| lock(&news).arrived(body)),
+            Arc::new(move |body: &[u8]| {
+                let requested = lock(&news).arrived(body);
+                if requested
+                    && let Some(wake) = &wake
+                    && catch_unwind(AssertUnwindSafe(|| wake())).is_err()
+                {
+                    lock(&news).panicked += 1;
+                }
+            }),
         );
         let link = Arc::downgrade(connection);
         let inner = Arc::clone(&self.inner);
         let ask = Ask::Create {
             document: id,
             services: facts,
+            audio: threads as u32,
             properties: properties.clone(),
         };
-        request_with(
+        request_carrying(
             connection,
             self.inner.id,
             CALL,
             NUMBER,
             &ask,
+            handles,
             move |answer| {
                 let connection = link.upgrade().ok_or_else(|| dropped(CALL))?;
                 match answer {
-                    Ok(Answer::Done) => Ok(DocumentController::new(
-                        Arc::clone(&connection),
-                        id,
-                        Initialized::of(inner, connection),
-                        services,
-                        mailbox,
-                    )),
+                    Ok(Answer::Done) => {
+                        starting.started();
+                        Ok(DocumentController::new(
+                            Arc::clone(&connection),
+                            id,
+                            Initialized::of(inner, connection),
+                            services,
+                            mailbox,
+                            lifetime,
+                        ))
+                    }
                     Ok(_) => {
                         connection.remove(id);
                         Err(another(CALL))
@@ -275,6 +356,7 @@ impl Initialized {
     pub fn close(self) -> Reply<Result<Option<Error>, Initialized>, Error> {
         const CALL: &str = "close ARA";
         let connection = Arc::clone(&self.connection);
+        let threads = self.audio_threads;
         if Arc::strong_count(&self.inner) > 1 {
             return Reply::answered(Ok(Err(self)), connection, taken);
         }
@@ -293,7 +375,8 @@ impl Initialized {
                     // The server has it still, for a document that is not yet released.
                     Answer::Done => {
                         let connection = link.upgrade().ok_or_else(|| dropped(CALL))?;
-                        Ok(Err(Initialized::of(inner, connection)))
+                        let again = Initialized::of(inner, connection);
+                        Ok(Err(again.with_audio_threads(threads)))
                     }
                     _ => Err(another(CALL)),
                 }

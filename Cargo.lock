@@ -1215,6 +1215,7 @@ dependencies = [
  "tutti-plugin-db",
  "tutti-plugin-types",
  "tutti-rt-metrics",
+ "tutti-rt-scope",
  "tutti-rt-seqlock",
  "tutti-units",
 ]
@@ -1232,6 +1233,7 @@ dependencies = [
  "tutti-buffers",
  "tutti-events",
  "tutti-ipc-channel",
+ "tutti-ipc-exchange",
  "tutti-midi1",
  "tutti-music",
  "tutti-plugin-client",

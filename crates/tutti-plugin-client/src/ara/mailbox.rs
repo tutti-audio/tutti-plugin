@@ -1,10 +1,13 @@
 //! What the server has said of one document and the app has not taken.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use tutti_ara::{Counts, Error, Event, EventQueue, ModelUpdate, Notices};
 
 use super::factory::{AssertCell, lock};
+use super::head_tail::Regions;
 use crate::wire::{self, ara};
 
 pub(super) struct Mailbox {
@@ -14,7 +17,8 @@ pub(super) struct Mailbox {
     counts: Counts,
     /// The playback requests the queue had no room for.
     refused_requests: u64,
-    /// The calls of the app's content access that panicked.
+    /// The calls of the app's code that panicked in this process: its content access, its playback wake and the
+    /// drop of an audio reader.
     pub(super) panicked: u64,
     /// The dropped cycles with a call that failed.
     dropped: Vec<Vec<(u32, Error)>>,
@@ -23,6 +27,8 @@ pub(super) struct Mailbox {
     /// The destroys the server has not yet done, with the events of the object that came up meanwhile.
     destroying: Vec<(ara::Object, Vec<Event>)>,
     asserts: AssertCell,
+    /// The head and tail times of the document's regions.
+    pub(super) regions: Regions,
 }
 
 /// The object an event is about.
@@ -39,7 +45,11 @@ fn object(event: &Event) -> Option<ara::Object> {
 }
 
 impl Mailbox {
-    pub(super) fn new(request_capacity: Option<usize>, asserts: AssertCell) -> Mailbox {
+    pub(super) fn new(
+        request_capacity: Option<usize>,
+        asserts: AssertCell,
+        gone: Arc<AtomicBool>,
+    ) -> Mailbox {
         Mailbox {
             queue: EventQueue::with_request_capacity(request_capacity.unwrap_or(0)),
             counts: Counts::default(),
@@ -49,16 +59,23 @@ impl Mailbox {
             unsent: HashMap::new(),
             destroying: Vec::new(),
             asserts,
+            regions: Regions::new(gone),
         }
     }
 
-    pub(super) fn arrived(&mut self, body: &[u8]) {
+    /// Takes one message of the server's; true when it queued a playback request.
+    pub(super) fn arrived(&mut self, body: &[u8]) -> bool {
         // A message of the server's that cannot be read is none: the server and the client are of one build.
         let Ok(news) = wire::decode::<ara::Notify>(body) else {
-            return;
+            return false;
         };
         match news {
-            ara::Notify::Event(event) => self.push(event),
+            ara::Notify::Event(event) => {
+                let request = matches!(event, Event::PlaybackRequest(_));
+                return self.push(event) && request;
+            }
+            ara::Notify::HeadTail { cell, value } => self.regions.said(cell, value),
+            ara::Notify::Refused { cell } => self.regions.remove(cell),
             ara::Notify::Notices(notices) => self.queue.push_notices(notices),
             ara::Notify::Counts(counts) => self.counts = counts,
             ara::Notify::Asserts(asserts) => *lock(&self.asserts) = asserts,
@@ -77,26 +94,38 @@ impl Mailbox {
                 }
             }
         }
+        false
     }
 
-    fn push(&mut self, event: Event) {
-        if self.queue.push(event).is_err() {
+    /// Queues `event`; false for a playback request there was no room for.
+    fn push(&mut self, event: Event) -> bool {
+        let queued = self.queue.push(event).is_ok();
+        if !queued {
             self.refused_requests += 1;
         }
+        queued
     }
 
     /// Records a destroy that is on its way: until the server has done it, the object's events wait.
     pub(super) fn destroying(&mut self, object: ara::Object) {
+        if let ara::Object::Region(id) = object {
+            self.regions.destroying(id);
+        }
         self.destroying.push((object, Vec::new()));
     }
 
     fn destroyed(&mut self, object: ara::Object, destroyed: bool) {
+        if let ara::Object::Region(id) = object {
+            self.regions.destroyed(id, destroyed);
+        }
         let Some(index) = self.destroying.iter().position(|(of, _)| *of == object) else {
             return;
         };
         let (_, waiting) = self.destroying.remove(index);
         if !destroyed {
-            waiting.into_iter().for_each(|event| self.push(event));
+            for event in waiting {
+                self.push(event);
+            }
             return;
         }
         match object {

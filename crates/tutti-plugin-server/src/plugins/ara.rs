@@ -9,12 +9,13 @@ use std::io::Cursor;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tutti_ara::{
-    AudioAccess, AudioReader, AudioSourceId, BarSignature, Bound, Chord, ContentAccess,
-    ContentEvent, ContentGrade, ContentTarget, ContentTypeId, Counts, DocumentController, Edit,
-    Error, ErrorKind, EventSource, Factory, HostEvent, HostRequest, HostServices, HostSubject,
-    Initialized, KeySignature, MusicalContextId, Note, ReadError, ReaderFormat, ServiceFacts,
-    TempoEntry, TimeRange, Tuning,
+    AudioSourceId, BarSignature, Bound, Chord, ContentAccess, ContentEvent, ContentGrade,
+    ContentTarget, ContentTypeId, Counts, DocumentController, Edit, Error, ErrorKind, Event,
+    EventSource, Factory, HeadTail, HeadTailTimes, HostEvent, HostRequest, HostServices,
+    HostSubject, Initialized, KeySignature, ModelUpdate, MusicalContextId, Note, PlaybackRegionId,
+    ServiceFacts, TempoEntry, TimeRange, Tuning,
 };
+use tutti_ipc_channel::OwnedHandle;
 use tutti_plugin_client::InstanceId;
 use tutti_plugin_client::wire::ara::{
     Answer, Ask, Asserts, Call, Notify, Object, Renderer, TypeContent,
@@ -26,6 +27,10 @@ use tutti_units::Seconds;
 use crate::audio::Signal;
 use crate::plugins::{Plugins, State};
 
+mod samples;
+
+pub(crate) use samples::Ends;
+
 /// What of ARA a plugin has: its bind. A field of the instance after the plugin, so that the plugin goes first.
 pub(crate) type Side = Option<Bound>;
 
@@ -35,6 +40,14 @@ pub(crate) struct Ara {
     factories: HashMap<InstanceId, Factory>,
     initialized: HashMap<InstanceId, Initialized>,
     documents: HashMap<InstanceId, Document>,
+    ends: Ends,
+}
+
+impl Ara {
+    /// What ends the waits for the client's audio.
+    pub(crate) fn ends(&self) -> Ends {
+        self.ends.clone()
+    }
 }
 
 struct Document {
@@ -48,9 +61,22 @@ struct Document {
     cycle: Option<Cycle>,
     /// The last cycle that did not open, and why.
     refused: Option<(u64, Error)>,
+    /// The regions whose head and tail time the client keeps.
+    times: HashMap<PlaybackRegionId, Timed>,
+    /// A cycle has ended since every region was last asked.
+    ask_all: bool,
     /// What was last said.
     counts: Counts,
     asserts: Asserts,
+}
+
+/// One region's head and tail time.
+struct Timed {
+    /// The client's number for the region.
+    cell: u64,
+    times: HeadTailTimes,
+    /// What the client was last told.
+    told: Option<Option<HeadTail>>,
 }
 
 struct Cycle {
@@ -126,17 +152,6 @@ impl EventSource for Events {
     }
 }
 
-/// The app's samples, which this server does not read yet: every reader the plugin asks for is refused.
-struct NoAudio;
-
-impl AudioAccess for NoAudio {
-    fn open(&self, _: AudioSourceId, _: ReaderFormat) -> Result<Box<dyn AudioReader>, ReadError> {
-        Err(ReadError::new(
-            "the plugin server does not read the app's audio",
-        ))
-    }
-}
-
 fn gone(what: &str) -> Error {
     Error::new(ErrorKind::Gone, format!("ARA: the {what} is closed"))
 }
@@ -147,11 +162,17 @@ fn invalid(what: &'static str) -> Error {
 
 impl Plugins {
     /// Takes one ARA request about `target`; false for one that cannot be read.
-    pub(super) fn ara_request(&mut self, target: InstanceId, call: u64, body: &[u8]) -> bool {
+    pub(super) fn ara_request(
+        &mut self,
+        target: InstanceId,
+        call: u64,
+        body: &[u8],
+        handles: Vec<OwnedHandle>,
+    ) -> bool {
         let Ok(ask) = wire::decode::<Ask<'_>>(body) else {
             return false;
         };
-        let answer = self.ara_answer(target, ask);
+        let answer = self.ara_answer(target, ask, handles);
         // What the request told, of a plugin and of the documents, before its answer.
         self.notices(target);
         self.ara_report();
@@ -184,7 +205,11 @@ impl Plugins {
     fn ara_report(&mut self) {
         let mut news = Vec::new();
         for (&id, document) in &mut self.ara.documents {
-            news.extend(document.controller.events().map(|e| (id, Notify::Event(e))));
+            // The times first: who hears of a change reads what it came to.
+            let events: Vec<Event> = document.controller.events().collect();
+            let times = document.ask_times(&events);
+            news.extend(times.map(|told| (id, told)));
+            news.extend(events.into_iter().map(|e| (id, Notify::Event(e))));
             let notices = document.controller.take_notices();
             if !notices.is_empty() {
                 news.push((id, Notify::Notices(notices)));
@@ -216,7 +241,12 @@ impl Plugins {
     }
 
     /// The answer of `ask`; `None` for a request that has none.
-    fn ara_answer(&mut self, target: InstanceId, ask: Ask<'_>) -> Option<Result<Answer, Error>> {
+    fn ara_answer(
+        &mut self,
+        target: InstanceId,
+        ask: Ask<'_>,
+        handles: Vec<OwnedHandle>,
+    ) -> Option<Result<Answer, Error>> {
         let answer = match ask {
             Ask::Factory { factory } => self.ara_factory(target, factory),
             Ask::Initialize {
@@ -238,13 +268,15 @@ impl Plugins {
             Ask::Create {
                 document,
                 services,
+                audio,
                 properties,
             } => self.ara.initialized.get(&target).cloned().map_or_else(
                 || Err(gone("initialization")),
                 |initialized| {
                     let songs = Songs::default();
                     let news = Arc::new(Signal::new(self.waker.clone()));
-                    let services = services_of(services, &songs, &news);
+                    let audio = samples::open(audio, handles, &self.ara.ends)?;
+                    let services = services_of(services, audio, &songs, &news);
                     let controller = initialized
                         .create_controller(self.main, services, &properties)
                         .map_err(Error::from)?;
@@ -256,6 +288,8 @@ impl Plugins {
                         news,
                         cycle: None,
                         refused: None,
+                        times: HashMap::new(),
+                        ask_all: false,
                         counts: Counts::default(),
                     };
                     self.ara.documents.insert(document, made);
@@ -355,8 +389,8 @@ impl Plugins {
                 return None;
             }
             Ask::Edit { cycle, place, call } => {
-                if let Some((object, destroyed)) = document.edit(cycle, place, call) {
-                    self.ara_tell(target, &Notify::Destroyed { object, destroyed });
+                if let Some(told) = document.edit(cycle, place, call) {
+                    self.ara_tell(target, &told);
                 }
                 return None;
             }
@@ -454,6 +488,8 @@ impl Plugins {
                         news,
                         cycle,
                         refused,
+                        times,
+                        ask_all,
                         counts,
                         asserts,
                     } = document;
@@ -468,6 +504,8 @@ impl Plugins {
                                 news,
                                 cycle,
                                 refused,
+                                times,
+                                ask_all,
                                 counts,
                                 asserts,
                             };
@@ -556,8 +594,13 @@ fn asserts(initialized: &Initialized) -> Asserts {
 }
 
 /// The services of `facts`, each answered here.
-fn services_of(facts: ServiceFacts, songs: &Songs, news: &Arc<Signal>) -> HostServices {
-    let mut services = HostServices::builder(NoAudio).with_max_regions(facts.max_regions());
+fn services_of(
+    facts: ServiceFacts,
+    audio: samples::AppAudio,
+    songs: &Songs,
+    news: &Arc<Signal>,
+) -> HostServices {
+    let mut services = HostServices::builder(audio).with_max_regions(facts.max_regions());
     if facts.model_updates() {
         services = services.with_model_updates();
     }
@@ -587,9 +630,13 @@ impl Document {
         }
     }
 
-    /// Makes one call of the cycle `number`, if that is the open one; the object it was to destroy, and whether it did.
-    fn edit(&mut self, number: u64, place: u32, call: Call<'_>) -> Option<(Object, bool)> {
+    /// Makes one call of the cycle `number`, if that is the open one; what the client is to hear of it now.
+    fn edit(&mut self, number: u64, place: u32, call: Call<'_>) -> Option<Notify> {
         let destroys = call.destroys();
+        let creates = match &call {
+            Call::CreatePlaybackRegion { id, cell, .. } => Some((*id, *cell)),
+            _ => None,
+        };
         let songs = Arc::clone(&self.songs);
         let made = match self.cycle.as_mut() {
             Some(cycle) if cycle.number == number => {
@@ -608,12 +655,61 @@ impl Document {
             // The cycle did not open, which its end says.
             _ => false,
         };
-        destroys.map(|object| (object, made))
+        if let Some((id, cell)) = creates {
+            if !made {
+                return Some(Notify::Refused { cell });
+            }
+            // A plugin without the call has no handle, and the client's answers nothing.
+            if let Ok(times) = self.controller.head_tail_times(id) {
+                let timed = Timed {
+                    cell,
+                    times,
+                    told: None,
+                };
+                self.times.insert(id, timed);
+            }
+        }
+        if made && let Some(Object::Region(id)) = destroys {
+            self.times.remove(&id);
+        }
+        destroys.map(|object| Notify::Destroyed {
+            object,
+            destroyed: made,
+        })
+    }
+
+    /// Asks the plugin for the head and tail time of every region after a cycle, else of those `events` report
+    /// changed; what differs from what the client has.
+    fn ask_times(&mut self, events: &[Event]) -> impl Iterator<Item = Notify> + use<> {
+        let mut told = Vec::new();
+        let mut ask = |timed: &mut Timed| {
+            let value = timed.times.get();
+            if timed.told != Some(value) {
+                timed.told = Some(value);
+                told.push(Notify::HeadTail {
+                    cell: timed.cell,
+                    value,
+                });
+            }
+        };
+        if std::mem::take(&mut self.ask_all) {
+            self.times.values_mut().for_each(ask);
+        } else {
+            for event in events {
+                if let Event::ModelUpdate(ModelUpdate::PlaybackRegion { id, .. }) = event
+                    && let Some(timed) = self.times.get_mut(id)
+                {
+                    ask(timed);
+                }
+            }
+        }
+        told.into_iter()
     }
 
     /// Ends the cycle `number`, with `notifyModelUpdates` for `finish`; the calls of it that failed.
     fn end(&mut self, number: u64, finish: bool) -> Result<Vec<(u32, Error)>, Error> {
         if let Some(cycle) = self.cycle.take_if(|cycle| cycle.number == number) {
+            self.ask_all = true;
             if let Some(edit) = self.controller.resume_edit() {
                 if finish {
                     edit.finish();
@@ -732,6 +828,7 @@ fn apply(edit: &mut Edit<'_>, songs: &Songs, call: Call<'_>) -> Result<(), Error
             id,
             modification,
             properties,
+            cell: _,
         } => edit.create_playback_region(id, modification, &properties),
         Call::UpdatePlaybackRegion { id, properties } => {
             edit.update_playback_region(id, &properties)

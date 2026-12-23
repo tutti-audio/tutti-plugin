@@ -3,13 +3,15 @@ use std::sync::{Arc, Mutex};
 
 use tutti_ara::{
     AlgorithmIndex, AlgorithmProperties, AnalysisNotice, ArchiveInfo, AudioModificationId,
-    AudioSourceId, ChunkInfo, ContentGrade, ContentTypeId, Counts, Error, Event, FactoryInfo,
-    Generation, HostServices, ReadFailure, StoreFilter, TimeRange, TransformationFlags,
+    AudioSourceId, ChunkInfo, ContentGrade, ContentTypeId, Counts, Error, ErrorKind, Event,
+    FactoryInfo, Generation, HostServices, PlaybackRegionId, ReadFailure, StoreFilter, TimeRange,
+    TransformationFlags,
 };
 use tutti_plugin_types::InstanceId;
 use tutti_units::Normalized;
 
-use super::factory::{Initialized, Inner, dropped, lock};
+use super::factory::{Initialized, Inner, Lifetime, dropped, lock};
+use super::head_tail::HeadTailTimes;
 use super::mailbox::Mailbox;
 use super::{
     ContentEvent, ContentTarget, Edit, EditOutcome, NUMBER, RANGE, another, done, flag, request,
@@ -30,9 +32,11 @@ pub struct DocumentController {
     pub(super) connection: Arc<Connection>,
     pub(super) id: InstanceId,
     initialized: Initialized,
-    /// The app's: its content access is read here, and its audio access stays here.
+    /// The app's: its content access is read here, and its audio access is called here.
     pub(super) services: HostServices,
     pub(super) mailbox: Arc<Mutex<Mailbox>>,
+    /// The head and tail times answer while this, or a plugin bound to the document, is here.
+    pub(super) lifetime: Arc<Lifetime>,
     /// The cycles begun.
     pub(super) cycle: u64,
     /// Whether the server still has to be told to release it.
@@ -126,6 +130,7 @@ impl DocumentController {
         initialized: Initialized,
         services: HostServices,
         mailbox: Arc<Mutex<Mailbox>>,
+        lifetime: Arc<Lifetime>,
     ) -> DocumentController {
         DocumentController {
             connection,
@@ -133,6 +138,7 @@ impl DocumentController {
             initialized,
             services,
             mailbox,
+            lifetime,
             cycle: 0,
             open: true,
         }
@@ -148,6 +154,25 @@ impl DocumentController {
     #[must_use]
     pub fn generation(&self) -> Generation {
         self.initialized.generation()
+    }
+
+    /// The handle a render thread has for the head and tail time of the playback region `id`, as
+    /// `tutti_ara::DocumentController::head_tail_times`: see [`HeadTailTimes`].
+    ///
+    /// # Errors
+    ///
+    /// [`NotFound`](ErrorKind::NotFound) for a region no call here created, or one that was destroyed. For a plugin
+    /// without `getPlaybackRegionHeadAndTailTime` the handle answers `None`.
+    pub fn head_tail_times(&self, id: PlaybackRegionId) -> Result<HeadTailTimes, Error> {
+        lock(&self.mailbox).regions.handle(id).ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                format!(
+                    "get a region's head and tail time: no playback region {}",
+                    id.get()
+                ),
+            )
+        })
     }
 
     /// `beginEditing`: a cycle, whose calls are the guard's.
@@ -360,7 +385,8 @@ impl DocumentController {
     }
 
     /// `enableAudioSourceSamplesAccess(false)`. The samples are the app's again when the reply has arrived, or has
-    /// answered [`ErrorKind::Gone`](tutti_ara::ErrorKind::Gone).
+    /// answered [`ErrorKind::Gone`]: the plugin's call returns once its reads of the source have (the header's
+    /// rule), and a reader it destroys has been dropped here before its `destroyAudioReader` returns.
     pub fn disable_samples_access(&mut self, id: AudioSourceId) -> Reply<(), Error> {
         self.samples_access(id, false)
     }
@@ -419,6 +445,7 @@ struct Parts {
     initialized: Arc<Inner>,
     services: HostServices,
     mailbox: Arc<Mutex<Mailbox>>,
+    lifetime: Arc<Lifetime>,
     cycle: u64,
 }
 
@@ -430,6 +457,7 @@ impl Parts {
             id: self.id,
             services: self.services,
             mailbox: self.mailbox,
+            lifetime: self.lifetime,
             cycle: self.cycle,
             open: true,
         }
@@ -445,6 +473,7 @@ impl DocumentController {
             initialized: Arc::clone(self.initialized.inner()),
             services: self.services.clone(),
             mailbox: Arc::clone(&self.mailbox),
+            lifetime: Arc::clone(&self.lifetime),
             cycle: self.cycle,
         }
     }

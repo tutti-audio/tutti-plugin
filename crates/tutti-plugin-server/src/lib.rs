@@ -90,9 +90,13 @@ pub fn run() -> ExitCode {
     };
     let (queue, events) = mpsc::channel();
     let mut plugins = Plugins::new(main, sender, waker.clone());
+    let audio = plugins.audio_ends();
     let reader = thread::Builder::new()
         .name("tp-server-read".to_owned())
-        .spawn(move || read(receiver, &queue, &waker));
+        .spawn(move || {
+            let ended = move || audio.end();
+            read(receiver, &queue, &waker, ended);
+        });
     if reader.is_err() || !plugins.greet() {
         return ExitCode::FAILURE;
     }
@@ -186,7 +190,8 @@ impl Served for Server {
     }
 }
 
-fn read(mut channel: HandleReceiver, queue: &Sender<Event>, main: &Waker) {
+/// Reads the channel into `queue` until it ends; then runs `ended`, which ends what waits on the client.
+fn read(mut channel: HandleReceiver, queue: &Sender<Event>, main: &Waker, ended: impl FnOnce()) {
     loop {
         let mut message = Vec::new();
         let Ok(handles) = channel.recv(&mut message) else {
@@ -197,6 +202,8 @@ fn read(mut channel: HandleReceiver, queue: &Sender<Event>, main: &Waker) {
         }
         main.wake();
     }
+    // Before the main thread hears of it: it may be waiting on the client itself.
+    ended();
     if queue.send(Event::End).is_ok() {
         main.wake();
         thread::sleep(GRACE);

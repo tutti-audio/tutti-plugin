@@ -5,6 +5,7 @@ use std::io::Write as _;
 use std::process::{Child, Command, Stdio};
 
 use tutti_ipc_channel::{HandleSender, Receiver, channel};
+use tutti_ipc_exchange::Responder;
 use tutti_plugin_client::tutti_ara::{
     self, AssertMode, DocumentProperties, Generation, HostServices,
 };
@@ -26,6 +27,8 @@ struct Client {
     sender: HandleSender,
     receiver: Receiver,
     calls: u64,
+    /// The end this client would answer the document's audio on.
+    audio: Option<Responder>,
 }
 
 impl Drop for Client {
@@ -53,6 +56,7 @@ impl Client {
             sender,
             receiver,
             calls: 0,
+            audio: None,
         }
     }
 
@@ -132,17 +136,36 @@ impl Client {
                 },
             )
             .expect("initialized");
+        client.create_document().expect("a document");
         client
-            .ask(
-                INITIALIZED,
-                &ara::Ask::Create {
-                    document: DOCUMENT,
-                    services: HostServices::builder(NoAudio).build().facts(),
-                    properties: DocumentProperties::new(),
-                },
-            )
-            .expect("a document");
-        client
+    }
+
+    /// Asks for the document, with one exchange for its audio.
+    fn create_document(&mut self) -> Result<ara::Answer, tutti_ara::Error> {
+        let audio = Responder::create(wire::audio::layout().expect("a layout")).expect("memory");
+        let handles = audio.try_clone_to_owned().expect("handles");
+        self.audio = Some(audio);
+        let ask = ara::Ask::Create {
+            document: DOCUMENT,
+            services: HostServices::builder(NoAudio).build().facts(),
+            audio: 1,
+            properties: DocumentProperties::new(),
+        };
+        self.calls += 1;
+        let bytes = wire::encode("test", &ask).expect("encoded");
+        let request = Request {
+            call: self.calls,
+            plugin: INITIALIZED,
+            ask: Ask::Ara(bytes.into()),
+        };
+        let message = wire::encode("test", &request).expect("encoded");
+        self.sender
+            .send_with_handles(&message, &handles)
+            .expect("the server reads");
+        match self.answer(self.calls) {
+            Ok(Answer::Ara(bytes)) => wire::decode(&bytes).expect("an ARA answer"),
+            other => panic!("not an ARA answer: {other:?}"),
+        }
     }
 }
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tutti_ara::{Error, ErrorKind, PlaybackRegionId, RegionSequenceId, Roles, ViewSelection};
 use tutti_plugin_types::InstanceId;
 
-use super::factory::dropped;
+use super::factory::{Lifetime, dropped};
 use super::{DocumentController, NUMBER, RANGE, another, done, request, request_with, taken, tell};
 use crate::connection::Connection;
 use crate::wire::ara::{Answer, Ask, Renderer};
@@ -33,6 +33,7 @@ impl Plugin {
         }
         let plugin = self.id();
         let link = Arc::downgrade(connection);
+        let lifetime = Arc::clone(&document.lifetime);
         let ask = Ask::Bind {
             document: document.id,
             known,
@@ -47,6 +48,7 @@ impl Plugin {
                 connection,
                 plugin,
                 assigned,
+                _document: lifetime,
             })
         })
     }
@@ -85,6 +87,8 @@ pub struct Bound {
     connection: Arc<Connection>,
     plugin: InstanceId,
     assigned: Roles,
+    /// The plugin keeps the document's controller alive, and so its head and tail times.
+    _document: Arc<Lifetime>,
 }
 
 impl Bound {
