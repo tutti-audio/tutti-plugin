@@ -77,3 +77,24 @@ fn a_wake_that_panics_does_not_stop_the_replies() {
     get(plugin.save(StatePurpose::Project));
     get(plugin.save(StatePurpose::Project));
 }
+
+/// An app that reads only when it is woken learns that its server is gone.
+#[test]
+fn the_end_of_the_server_wakes_the_host() {
+    let (rig, server) = (Rig::new(), Arc::new(server()));
+    let (woke, wakes) = mpsc::channel();
+    let host = {
+        let server = Arc::clone(&server);
+        host().with_wake(move || {
+            let _ = woke.send(server.exit_status().is_some());
+        })
+    };
+    let mut plugin = get(server.load(rig.shared(Format::Clap).source(), &host));
+    get(plugin.params());
+    // With no call out, so that no answer wakes.
+    server.kill();
+    while !wakes
+        .recv_timeout(LIMIT)
+        .expect("no wake says the server ended")
+    {}
+}

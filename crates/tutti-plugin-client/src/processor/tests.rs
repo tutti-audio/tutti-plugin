@@ -69,6 +69,43 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
     assert_eq!(read(&mut server, &mut request), (1, 1));
 }
 
+/// A flush is no block: one that is given up loses none.
+#[test]
+fn a_missed_flush_counts_no_block() {
+    let shape = Shape {
+        max_block: 64,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        events: 4,
+        param_changes: 4,
+        out_events: 4,
+        out_sysex_bytes: 8,
+        out_param_changes: 4,
+        sample: size_of::<f32>(),
+    };
+    let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
+    let (exchange, peer) = Requester::create(slots).expect("an exchange");
+    let _server = Responder::open_owned(peer.into(), slots).expect("the other end");
+    let mut processor = Processor::<f32>::new(
+        InstanceId(1),
+        exchange,
+        shape,
+        values::channel(Vec::new()).1,
+        Accepts::default(),
+        Arc::new(Gestures::new(std::iter::empty())),
+        Arc::default(),
+        Arc::new(()),
+    );
+    processor.flush().expect("sent");
+    let out = &mut Output::new(&Default::default());
+    // Nothing answers, so the deadline has passed.
+    let error = processor
+        .recv_deadline(Instant::now(), &mut [], out)
+        .expect_err("no answer");
+    assert_eq!(error.kind(), ErrorKind::TimedOut, "{error}");
+    assert_eq!(processor.counts().blocks_lost, Losses::ZERO);
+}
+
 /// A gesture that a missed flush began is known once the next send has taken the late answer.
 #[test]
 fn a_gesture_of_a_late_answer_is_known() {

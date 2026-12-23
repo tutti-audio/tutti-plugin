@@ -171,11 +171,23 @@ fn what_was_pushed_for_a_busy_send_is_dropped_and_counted() {
         processor
             .push_param(Timed::new(Samples::ZERO, change))
             .expect("room");
+        let event = Event::Midi {
+            port: 0,
+            channel: 0,
+            message: Message::ControlChange {
+                controller: ControllerNumber::new(1).expect("a controller"),
+                value: U7::MAX,
+            },
+        };
+        processor
+            .push_event(Timed::new(Samples::ZERO, event))
+            .expect("room");
         // Its answer is not received, so the next one is refused.
         let error = send(&mut processor).expect_err("not received");
         assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
     });
     assert_eq!(processor.counts().input_params_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
     drop(controller);
 }
 
