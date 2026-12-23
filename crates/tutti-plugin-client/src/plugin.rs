@@ -5,8 +5,8 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Closed, Error, InstanceId, NoteName, Notice, ParamInfo, Ports, PresetLocation, ProgramList,
-    Setup, State, StatePurpose, TrackInfo,
+    Closed, Error, InstanceId, MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, Ports,
+    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 
 use crate::Editor;
@@ -146,6 +146,59 @@ impl Plugin {
             key: key.map(Cow::Borrowed),
         };
         self.connection.ask_for(self.id, ask)
+    }
+
+    /// Asks for the plugin's own entries for a menu your app opens on one of its parameters, or, with `None`, on the
+    /// plugin as a whole, like `menu_items` of a plugin in your own process.
+    ///
+    /// The list is empty for a plugin that has none, and always for a VST 3 plugin. Give the action of the entry your
+    /// user picks to [`run_menu_item`](Self::run_menu_item). A menu the plugin asks for comes in
+    /// [`Notice::MenuRequested`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// let entries = plugin.menu_items(None).recv_timeout(Duration::from_secs(10))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn menu_items(&mut self, param: Option<ParamId>) -> Reply<Vec<MenuItem>> {
+        self.connection.ask_for(self.id, Ask::MenuItems { param })
+    }
+
+    /// Does what an entry of one of the plugin's menus says, like `run_menu_item` of a plugin in your own process: a
+    /// menu it asked for ([`Notice::MenuRequested`]), or the entries of [`menu_items`](Self::menu_items).
+    ///
+    /// The errors are those of a plugin in your own process. Nothing waits in the server while you show a menu, so you
+    /// can make other calls, close the editor or the plugin, or drop the server with it open.
+    ///
+    /// The reply arrives when the plugin is done with the item. One that opens a dialog may not be done until your user
+    /// closes it, and the other calls to the server then wait with it.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use tutti_plugin_client::{MenuItem, Notice};
+    ///
+    /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// for notice in plugin.take_notices() {
+    ///     if let Notice::MenuRequested(menu) = notice {
+    ///         // Show the menu. Here the first entry is picked.
+    ///         if let Some(MenuItem::Entry { action, .. }) = menu.items.first() {
+    ///             plugin.run_menu_item(*action).recv_timeout(Duration::from_secs(10))?;
+    ///         }
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn run_menu_item(&mut self, action: MenuAction) -> Reply<()> {
+        self.connection.ask_for(self.id, Ask::RunMenuItem(action))
     }
 
     /// Tells the plugin the name and colour of the track it is on.

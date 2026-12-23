@@ -9,8 +9,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::hosting::{Controller, Plugin, Processor};
+use crate::menus::{action, ask, menus, ran, refused};
 use tutti_plugin_host::Editor;
-use tutti_plugin_types::{EditorSize, ErrorKind, Host, Notice, PluginSource};
+use tutti_plugin_types::{EditorSize, ErrorKind, Host, MenuPosition, Notice, PluginSource};
 use tutti_shared_plugin::Window;
 use tutti_shared_plugin::transcript::{Kind, Record, Saved};
 
@@ -63,6 +64,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("a_size_that_overflows_is_malformed", overflow),
         ("sizes_and_scales_out_of_range_are_invalid", out_of_range),
         ("no_editor_from_a_plugin_without_one", none),
+        ("closing_the_editor_ends_the_plugins_menu", menu_closed),
     ];
     list.extend(format_cases(format));
     list
@@ -71,6 +73,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
         Format::Clap => vec![
+            (
+                "a_menu_item_that_closes_the_editor_ends_the_menu",
+                menu_closes,
+            ),
             ("a_hide_is_answered_no", hide),
             ("a_destroyed_editor_is_ended", destroyed),
             (
@@ -93,6 +99,49 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
         ],
         Format::Vst3 => vec![("a_negative_rect_is_malformed", negative)],
     }
+}
+
+/// A menu the plugin asks for over its editor is at a position in that window, and goes with it.
+fn menu_closed(ctx: &Ctx<'_>) {
+    let mut plugin = plugin(ctx);
+    open(&mut editor(plugin.editor()));
+    let request = ask(&mut plugin, trigger::MENU);
+    let (x, y) = spec::menu::AT;
+    assert_eq!(request.position, MenuPosition::Window { x, y });
+    editor(plugin.editor()).close();
+    refused(
+        &mut plugin,
+        action(&request.items, "First"),
+        ErrorKind::NotFound,
+    );
+    assert_eq!(ran(&mut plugin), []);
+    // One not taken before the close is not told of after it.
+    open(&mut editor(plugin.editor()));
+    trigger_plugin(&mut plugin, 0, trigger::MENU);
+    editor(plugin.editor()).close();
+    assert_eq!(menus(plugin.take_notices()), []);
+    close(plugin);
+}
+
+/// The plugin says its window closed from inside an item, which ends the menu it asked for.
+fn menu_closes(ctx: &Ctx<'_>) {
+    let mut plugin = plugin(ctx);
+    open(&mut editor(plugin.editor()));
+    let request = ask(&mut plugin, trigger::MENU);
+    let listed = plugin.menu_items(None).expect("listed");
+    plugin.run_menu_item(action(&listed, "Close")).expect("run");
+    let notices = plugin.take_notices();
+    assert!(notices.contains(&Notice::EditorClosed), "{notices:?}");
+    assert!(!editor(plugin.editor()).is_open());
+    refused(
+        &mut plugin,
+        action(&request.items, "First"),
+        ErrorKind::NotFound,
+    );
+    plugin
+        .run_menu_item(action(&listed, "First"))
+        .expect("the listed items are still there");
+    close(plugin);
 }
 
 fn is_clap(format: Format) -> bool {

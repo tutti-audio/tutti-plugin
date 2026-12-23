@@ -16,6 +16,7 @@ mod bus;
 mod component;
 mod controller;
 mod factory;
+mod menu;
 mod notices;
 mod run_loop;
 mod state;

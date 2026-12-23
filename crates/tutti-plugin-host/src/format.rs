@@ -4,8 +4,9 @@
 use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
-    Closed, Error, ErrorKind, Failed, Host, Layout, NoteName, ParamInfo, PluginSource, Ports,
-    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Closed, Error, ErrorKind, Failed, Host, Layout, MenuAction, MenuItem, NoteName, ParamId,
+    ParamInfo, PluginSource, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
+    TrackInfo,
 };
 
 use crate::activate::Activated;
@@ -14,6 +15,7 @@ use tutti_rt_main_thread::MainThreadMarker;
 use crate::editor::Resize;
 use crate::edits::Edits;
 use crate::error_map;
+use crate::menu::Menus;
 use crate::notices::Raised;
 
 /// Runs `$body` with `$inner` bound to what `$value` holds, whichever format's variant of `$of` it is. The body is
@@ -48,6 +50,7 @@ impl Loaded {
         source: &PluginSource,
         host: &Host,
         resize: Resize,
+        menus: Menus,
         main: MainThreadMarker,
     ) -> Result<Loaded, Error> {
         let path = source.path();
@@ -58,7 +61,7 @@ impl Loaded {
                     PluginId::Clap(id) => Some(id),
                     _ => None,
                 });
-                crate::clap::load(main, path, id, host, resize).map(Loaded::Clap)
+                crate::clap::load(main, path, id, host, resize, menus).map(Loaded::Clap)
             }
             #[cfg(feature = "vst3")]
             (Format::Vst3, id) => {
@@ -66,7 +69,7 @@ impl Loaded {
                     PluginId::Vst3(uid) => Some(uid),
                     _ => None,
                 });
-                crate::vst3::load(main, path, id, host, resize).map(Loaded::Vst3)
+                crate::vst3::load(main, path, id, host, resize, menus).map(Loaded::Vst3)
             }
             #[allow(
                 unreachable_patterns,
@@ -123,6 +126,12 @@ pub(crate) trait FormatPlugin: Sized {
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error>;
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error>;
+
+    /// The plugin's items for a menu of `param`, their actions of the menu `number`.
+    fn menu_items(&mut self, param: Option<ParamId>, number: u64) -> Result<Vec<MenuItem>, Error>;
+
+    /// Runs `action`, of a menu `menus` has checked is there.
+    fn run_menu_item(&mut self, action: MenuAction, menus: &Menus) -> Result<(), Error>;
 
     fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error>;
 

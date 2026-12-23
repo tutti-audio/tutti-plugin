@@ -9,6 +9,7 @@ use raw_window_handle::HasWindowHandle;
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
 use crate::format::{Loaded, each_format};
+use crate::menu::Menus;
 use crate::{Controller, Plugin};
 
 thread_local! {
@@ -29,10 +30,11 @@ pub(crate) fn no_answer() -> Box<dyn FnMut(EditorSize) -> bool> {
     Box::new(|_| false)
 }
 
-/// Drops the app's answer of an editor that a take ended, as [`Editor::close`] does.
-fn forget_ended(binding: &mut dyn EditorBinding, resize: &Resize) {
+/// Drops the app's answer and the plugin's menu of an editor that a take ended, as [`Editor::close`] does.
+fn forget_ended(binding: &mut dyn EditorBinding, resize: &Resize, menus: &Menus) {
     if !binding.is_open() {
         *resize.borrow_mut() = no_answer();
+        menus.editor_closed();
     }
 }
 
@@ -130,6 +132,7 @@ pub(crate) trait EditorBinding {
 pub struct Editor<'a> {
     binding: &'a mut dyn EditorBinding,
     resize: &'a Resize,
+    menus: &'a Menus,
 }
 
 impl fmt::Debug for Editor<'_> {
@@ -139,8 +142,16 @@ impl fmt::Debug for Editor<'_> {
 }
 
 impl<'a> Editor<'a> {
-    fn new(binding: &'a mut dyn EditorBinding, resize: &'a Resize) -> Option<Editor<'a>> {
-        binding.available().then_some(Editor { binding, resize })
+    fn new(
+        binding: &'a mut dyn EditorBinding,
+        resize: &'a Resize,
+        menus: &'a Menus,
+    ) -> Option<Editor<'a>> {
+        binding.available().then_some(Editor {
+            binding,
+            resize,
+            menus,
+        })
     }
 
     /// Opens the editor inside `parent`, shows it and returns its size. Make your window that large.
@@ -190,9 +201,12 @@ impl<'a> Editor<'a> {
             return self.binding.open(parent, scale, sized);
         }
         *self.resize.borrow_mut() = resize;
+        // Before the plugin is called: it may ask for a menu from inside.
+        self.menus.set_in_window(true);
         let opened = self.binding.open(parent, scale, sized);
         if opened.is_err() {
             *self.resize.borrow_mut() = no_answer();
+            self.menus.set_in_window(false);
         }
         opened
     }
@@ -327,8 +341,11 @@ impl<'a> Editor<'a> {
 
     /// Closes the editor. You can then destroy your window.
     ///
-    /// This does nothing if the editor is not open.
+    /// The context menu the plugin asked for, if any, is gone with it. This does nothing if the editor is not open.
     pub fn close(&mut self) {
+        if self.binding.is_open() {
+            self.menus.editor_closed();
+        }
         self.binding.close();
         *self.resize.borrow_mut() = no_answer();
     }
@@ -390,26 +407,26 @@ pub(crate) fn not_open(call: &str) -> Error {
 impl Plugin {
     /// Drops the app's answer when no editor is open any more.
     pub(crate) fn forget_ended_editor(&mut self) {
-        each_format!(&mut self.loaded, Loaded(plugin) => forget_ended(plugin, &self.resize));
+        each_format!(&mut self.loaded, Loaded(plugin) => forget_ended(plugin, &self.resize, &self.menus));
     }
 
     /// Returns the plugin's editor, or `None` if the plugin has no window for this platform.
     ///
     /// The editor is not open yet: call [`Editor::open_in`].
     pub fn editor(&mut self) -> Option<Editor<'_>> {
-        each_format!(&mut self.loaded, Loaded(plugin) => Editor::new(plugin, &self.resize))
+        each_format!(&mut self.loaded, Loaded(plugin) => Editor::new(plugin, &self.resize, &self.menus))
     }
 }
 
 impl Controller {
     /// Drops the app's answer when no editor is open any more.
     pub(crate) fn forget_ended_editor(&mut self) {
-        forget_ended(self.binding.editor(), &self.resize);
+        forget_ended(self.binding.editor(), &self.resize, &self.inner.menus);
     }
 
     /// Returns the plugin's editor, like [`Plugin::editor`].
     pub fn editor(&mut self) -> Option<Editor<'_>> {
-        Editor::new(self.binding.editor(), &self.resize)
+        Editor::new(self.binding.editor(), &self.resize, &self.inner.menus)
     }
 }
 

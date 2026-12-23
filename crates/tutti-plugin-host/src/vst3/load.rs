@@ -7,8 +7,10 @@ use tutti_vst3::{Category, ClassId, Host as Binding, HostExtensions, Inactive, M
 
 use crate::editor::Resize;
 use crate::format::only;
+use crate::menu::Menus;
 use crate::vst3::Requests;
 use crate::vst3::error_map;
+use crate::vst3::menu;
 use tutti_plugin_types::Host;
 
 /// Opens the module, makes the binding's host and creates the effect class `uid` of the module's factory.
@@ -21,6 +23,7 @@ pub(crate) fn load(
     uid: Option<&ClassUid>,
     host: &Host,
     resize: Resize,
+    menus: Menus,
 ) -> Result<Plugin<Inactive>, Error> {
     let call = "load";
     let mut binding = Binding::new(main, host.name()).map_err(|e| {
@@ -37,7 +40,13 @@ pub(crate) fn load(
             | HostExtensions::RUN_LOOP
             | HostExtensions::UNIT_HANDLER,
     );
-    binding = binding.with_gui(Requests { resize });
+    binding = binding
+        .with_gui(Requests { resize })
+        // Offers `IComponentHandler3`, whose menus the app shows.
+        .with_context_menu(menu::Requests {
+            menus,
+            wake: host.wake(),
+        });
     if let Some(wake) = host.wake() {
         binding = binding.with_notify(move |_| wake());
     }

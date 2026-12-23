@@ -21,6 +21,7 @@ use clap_sys::ext::ambisonic::CLAP_EXT_AMBISONIC;
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
 use clap_sys::ext::audio_ports_activation::CLAP_EXT_AUDIO_PORTS_ACTIVATION;
 use clap_sys::ext::configurable_audio_ports::CLAP_EXT_CONFIGURABLE_AUDIO_PORTS;
+use clap_sys::ext::context_menu::CLAP_EXT_CONTEXT_MENU;
 use clap_sys::ext::gui::CLAP_EXT_GUI;
 use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_plugin_latency};
 use clap_sys::ext::log::{CLAP_EXT_LOG, CLAP_LOG_WARNING, clap_host_log};
@@ -43,6 +44,7 @@ use clap_sys::process::{
     CLAP_PROCESS_SLEEP, CLAP_PROCESS_TAIL, clap_process, clap_process_status,
 };
 
+use super::menu;
 use super::note_names::NOTE_NAME;
 use super::preset_load::PRESET_LOAD;
 use super::track::{self, TRACK_INFO};
@@ -821,6 +823,9 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
         }
         if is_id(id, CLAP_EXT_POSIX_FD_SUPPORT) {
             return run_loop::fds();
+        }
+        if is_id(id, CLAP_EXT_CONTEXT_MENU) {
+            return (&raw const menu::TABLE).cast();
         }
         if is_id(id, CLAP_EXT_TRACK_INFO)
             && Instance::of(plugin).core.trigger() != trigger::NO_TRACK

@@ -9,8 +9,10 @@ use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::clap::Requests;
 use crate::clap::error_map;
+use crate::clap::menu;
 use crate::editor::Resize;
 use crate::format::only;
+use crate::menu::Menus;
 use tutti_plugin_types::Host;
 
 /// Opens the library, makes the binding's host and creates the plugin `id` of the library's factory.
@@ -22,6 +24,7 @@ pub(crate) fn load(
     id: Option<&ClapId>,
     host: &Host,
     resize: Resize,
+    menus: Menus,
 ) -> Result<Plugin<Inactive>, Error> {
     let call = "load";
     let mut binding = Binding::new(main, host.name(), host.version()).map_err(|e| {
@@ -48,7 +51,13 @@ pub(crate) fn load(
         )
         .with_audio_ports(AudioPortsRescan::all())
         .with_note_ports(NoteDialects::CLAP | NoteDialects::MIDI);
-    binding = binding.with_gui(Requests { resize });
+    binding = binding
+        .with_gui(Requests { resize })
+        // The app shows the menus the plugin asks for, and lists none of its own.
+        .with_context_menu(menu::Requests {
+            menus,
+            wake: host.wake(),
+        });
     if let Some(wake) = host.wake() {
         binding = binding.with_notify(move |_| wake());
     }

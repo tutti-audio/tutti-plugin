@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use super::run_loop::RunLoop;
 use super::state::{purpose, read_all, write_all};
 use super::view::{self, Window};
-use super::{fill_wide, notices};
+use super::{fill_wide, menu, notices};
 use crate::core::spec::{self, PARAMS, Param};
 use crate::core::trigger::{self, Edit};
 use crate::core::{Core, modal, names};
@@ -73,6 +73,8 @@ impl Controller {
             notices::edit(handler, told);
         }
         view::ask(&self.core, &self.window, told);
+        // SAFETY: as above; a state is restored on the host's main thread.
+        unsafe { menu::ask(&self.core, handler, told) };
         if told == trigger::EDITOR_MODAL {
             // SAFETY: the handler stays the host's for as long as the controller, whose end while the loop runs ends
             // the process.

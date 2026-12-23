@@ -11,8 +11,8 @@ use tutti_ipc_exchange::{Layout as Slots, Requester};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, EditKind, Error, ErrorKind, Failed,
-    InstanceId, NoteName, Notice, ParamId, ParamInfo, PresetLocation, ProgramList, Setup, State,
-    StatePurpose, TrackInfo,
+    InstanceId, MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, PresetLocation,
+    ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -345,6 +345,44 @@ impl Controller {
     /// ```
     pub fn programs(&mut self) -> Reply<Vec<ProgramList>> {
         self.connection.ask_for(self.id, Ask::Programs)
+    }
+
+    /// Asks for the plugin's entries for a menu your app opens, like [`Plugin::menu_items`](crate::Plugin::menu_items).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// # fn example(controller: &mut tutti_plugin_client::Controller) -> Result<(), Box<dyn std::error::Error>> {
+    /// let entries = controller.menu_items(None).recv_timeout(Duration::from_secs(10))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn menu_items(&mut self, param: Option<ParamId>) -> Reply<Vec<MenuItem>> {
+        self.connection.ask_for(self.id, Ask::MenuItems { param })
+    }
+
+    /// Does what an entry of one of the plugin's menus says, like
+    /// [`Plugin::run_menu_item`](crate::Plugin::run_menu_item). The plugin can keep playing.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// # use tutti_plugin_client::{Controller, MenuAction};
+    /// # fn example(
+    /// #     controller: &mut Controller,
+    /// #     picked: MenuAction,
+    /// # ) -> Result<(), Box<dyn std::error::Error>> {
+    /// // `picked` is the action of the entry your user picked in your menu.
+    /// controller.run_menu_item(picked).recv_timeout(Duration::from_secs(10))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn run_menu_item(&mut self, action: MenuAction) -> Reply<()> {
+        self.connection.ask_for(self.id, Ask::RunMenuItem(action))
     }
 
     /// Tells the plugin the name and colour of the track it is on, like

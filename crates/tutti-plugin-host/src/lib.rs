@@ -56,6 +56,8 @@
 //! | Name the notes in your piano roll | [`Controller::note_names`] |
 //! | List and choose the plugin's programs | [`Controller::programs`], [`Controller::set`] |
 //! | Show the plugin's window | [`Controller::editor`] |
+//! | Show a context menu the plugin asks for | [`Notice::MenuRequested`], [`Controller::run_menu_item`] |
+//! | Add the plugin's entries to a menu of yours | [`Controller::menu_items`], [`Controller::run_menu_item`] |
 //! | Find out what the plugin wants | [`Controller::take_notices`] |
 //!
 //! # What your app has to do
@@ -113,6 +115,7 @@ mod error_map;
 mod format;
 mod input;
 pub mod limits;
+mod menu;
 mod note_names;
 mod note_table;
 mod notices;
@@ -156,11 +159,12 @@ pub use tutti_plugin_types;
 pub use tutti_plugin_types::{
     Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction, EditKind,
     EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout,
-    LayoutError, LogSeverity, NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange,
-    Output, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
-    ParamRange, PluginLog, PluginSource, PortRole, Ports, PresetLocation, Process, ProcessError,
-    ProcessMode, ProcessStatus, ProcessorCounts, Program, ProgramList, PushError, PushErrorKind,
-    RangeError, RestartReasons, Setup, State, StatePurpose, TrackInfo, Transport, Wake,
+    LayoutError, LogSeverity, MenuAction, MenuItem, MenuPosition, MenuRequest, NoteId, NoteName,
+    Notice, OutEvent, OutEvents, OutNoteId, OutOfRange, Output, ParamChange, ParamFlags, ParamId,
+    ParamInfo, ParamInfoError, ParamModulation, ParamRange, PluginLog, PluginSource, PortRole,
+    Ports, PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts,
+    Program, ProgramList, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State,
+    StatePurpose, TrackInfo, Transport, Wake,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_rt_main_thread::MainThreadMarker;

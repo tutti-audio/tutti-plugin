@@ -3,7 +3,9 @@
 //! A format answers a take as [`Raised`], the same flags for both; the layer merges takes and turns them into
 //! [`Notice`]s. The layer keeps nothing but the flags an activation took and could not satisfy.
 
-use tutti_plugin_types::{ControllerCounts, EditorSize, Notice, Notices, RestartReasons};
+use tutti_plugin_types::{
+    ControllerCounts, EditorSize, MenuRequest, Notice, Notices, RestartReasons,
+};
 use tutti_units::Tail;
 
 use crate::format::{FormatPlugin, Loaded, each_format};
@@ -21,6 +23,8 @@ pub(crate) struct Raised {
     /// The last [`Notice::PresetLoaded`] and [`Notice::PresetFailed`]: one of each, however often the plugin says.
     pub(crate) preset_loaded: Option<Notice>,
     pub(crate) preset_failed: Option<Notice>,
+    /// The last context menu asked for. The layer's own: the bindings' hosts hear it.
+    pub(crate) menu: Option<MenuRequest>,
     pub(crate) values: bool,
     pub(crate) info: bool,
     /// The [`Notice::ParamClearRequested`]s, one per parameter.
@@ -51,6 +55,7 @@ impl Raised {
         self.programs |= other.programs;
         self.preset_loaded = other.preset_loaded.or(self.preset_loaded.take());
         self.preset_failed = other.preset_failed.or(self.preset_failed.take());
+        self.menu = other.menu.or(self.menu.take());
         self.values |= other.values;
         self.info |= other.info;
         self.param_clears.add_lost(other.param_clears.lost());
@@ -75,6 +80,7 @@ impl Raised {
             param_clears: self.param_clears,
             preset_loaded: self.preset_loaded,
             preset_failed: self.preset_failed,
+            menu: self.menu,
             state_dirty: self.state_dirty,
             process: self.process,
             flush: self.flush,
@@ -110,6 +116,7 @@ impl Raised {
             self.programs.then_some(Notice::ProgramsChanged),
             self.preset_loaded,
             self.preset_failed,
+            self.menu.map(Notice::MenuRequested),
             tail.map(Notice::TailChanged),
             self.state_dirty.then_some(Notice::StateDirty),
             self.process.then_some(Notice::ProcessRequested),
@@ -130,7 +137,14 @@ impl Raised {
 impl Plugin {
     /// Takes what the plugin raised so far, as flags.
     pub(crate) fn take_raised(&mut self) -> Raised {
-        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::take_raised(plugin))
+        each_format!(&mut self.loaded, Loaded(plugin) => {
+            let mut raised = FormatPlugin::take_raised(plugin);
+            raised.menu = self.menus.take(|param, number| {
+                // A plugin that fails to list its items still asks for the menu.
+                FormatPlugin::menu_items(plugin, param, number).unwrap_or_default()
+            });
+            raised
+        })
     }
 
     /// Returns what the plugin told your app since the last call, while it is inactive.
@@ -216,8 +230,8 @@ impl Controller {
     /// Notices about the plugin come first, each at most once however often the plugin raised it. The edits follow. The
     /// notices about the plugin are in this order: [`Notice::Restart`], [`Notice::ParamsChanged`],
     /// [`Notice::ParamClearRequested`], [`Notice::PortsRenamed`], [`Notice::NoteNamesChanged`],
-    /// [`Notice::ProgramsChanged`], [`Notice::PresetLoaded`], [`Notice::PresetFailed`], [`Notice::TailChanged`],
-    /// [`Notice::StateDirty`], [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`],
+    /// [`Notice::ProgramsChanged`], [`Notice::PresetLoaded`], [`Notice::PresetFailed`],
+    /// [`Notice::MenuRequested`], [`Notice::TailChanged`], [`Notice::StateDirty`], [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`],
     /// [`Notice::EditorResize`], [`Notice::EditorClosed`], [`Notice::RunLoopChanged`].
     ///
     /// # Activating and deactivating
@@ -274,7 +288,13 @@ impl Controller {
 
     /// Takes what the plugin raised and keeps it for the take. Returns whether it asked for a main-thread call.
     fn collect_notices(&mut self) -> bool {
-        let raised = self.binding.take_raised();
+        let mut raised = self.binding.take_raised();
+        let binding = &mut self.binding;
+        // A plugin that fails to list its items still asks for the menu.
+        raised.menu = self
+            .inner
+            .menus
+            .take(|param, number| binding.menu_items(param, number).unwrap_or_default());
         let callback = raised.callback;
         self.inner.values_to_follow |= raised.values;
         self.inner.notices.merge(raised);

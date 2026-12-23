@@ -377,6 +377,85 @@ pub mod script {
     pub const SECOND_NOTE_INPUT: u32 = 1 << 31;
 }
 
+/// The test plugin's context menu, as `outline` writes one, and where it asks for it.
+pub(crate) mod menu {
+    use tutti_plugin_types::MenuItem;
+
+    use crate::Format;
+
+    pub(crate) const AT: (i32, i32) = (30, 40);
+
+    /// The menu about a parameter, or with `global` about the whole plugin.
+    pub(crate) fn items(format: Format, global: bool) -> Vec<String> {
+        // VST 3 has no titles, marks only what is on, and cannot say a submenu is disabled.
+        let clap = format == Format::Clap;
+        let title = if global {
+            "title Plugin"
+        } else {
+            "title Param"
+        };
+        let off = if clap { "Off [ ]" } else { "Off" };
+        let locked = if clap { "Locked > (off)" } else { "Locked >" };
+        let inside = if clap { "  Inside (off)" } else { "  Inside" };
+        clap.then_some(title)
+            .into_iter()
+            .chain([
+                "First",
+                "On [x]",
+                off,
+                "Disabled (off)",
+                "---",
+                "More >",
+                "  Inner",
+                "  Deeper >",
+                "    Again",
+                locked,
+                inside,
+                "Close",
+                "Open >",
+                "  Last",
+                "  ---",
+            ])
+            .map(String::from)
+            .collect()
+    }
+
+    /// One line for each item, a submenu's indented under it.
+    pub(crate) fn outline(items: &[MenuItem]) -> Vec<String> {
+        let off = |enabled: bool| if enabled { "" } else { " (off)" };
+        let mut lines = Vec::new();
+        for item in items {
+            match item {
+                MenuItem::Entry {
+                    label,
+                    enabled,
+                    checked,
+                    ..
+                } => {
+                    let mark = match checked {
+                        Some(true) => " [x]",
+                        Some(false) => " [ ]",
+                        None => "",
+                    };
+                    lines.push(format!("{label}{mark}{}", off(*enabled)));
+                }
+                MenuItem::Separator => lines.push("---".to_owned()),
+                MenuItem::Title { label, .. } => lines.push(format!("title {label}")),
+                MenuItem::Submenu {
+                    label,
+                    enabled,
+                    items,
+                } => {
+                    lines.push(format!("{label} >{}", off(*enabled)));
+                    lines.extend(outline(items).iter().map(|line| format!("  {line}")));
+                }
+                other => lines.push(format!("{other:?}")),
+            }
+        }
+        lines
+    }
+}
+
 /// The values of the test plugin's `Script` parameter that make it tell its host something, as the test plugin
 /// documents them.
 pub mod trigger {
@@ -575,6 +654,12 @@ pub mod trigger {
     pub const NO_EDITOR: u8 = 61;
     /// From then on the editor is for no window system of this platform.
     pub const EDITOR_OTHER_SYSTEM: u8 = 62;
+    /// A context menu for `Gain`.
+    pub const MENU: u8 = 96;
+    /// A context menu about the whole plugin.
+    pub const MENU_GLOBAL: u8 = 97;
+    /// The menu about the whole plugin, then the one for `Gain`.
+    pub const MENU_TWICE: u8 = 98;
 }
 
 /// The values the state cases restore, normalized and in id order: none but `Meter` and `Script` is its default.

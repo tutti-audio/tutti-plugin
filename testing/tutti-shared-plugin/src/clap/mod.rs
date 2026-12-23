@@ -2,6 +2,7 @@
 
 mod entry;
 mod gui;
+mod menu;
 mod note_names;
 mod notices;
 mod params;

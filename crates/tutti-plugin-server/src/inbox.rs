@@ -66,6 +66,9 @@ fn ends(event: &Event) -> bool {
     match ask {
         // ARA's calls end objects, and none is to run under a plugin's frames, a licensing dialog's loop among them.
         Ask::Ara(_) => true,
+        // A menu's item can do anything the plugin does: open a dialog with a loop of its own, or ask to close its
+        // editor. None of that is to start under the plugin's frames, so it waits for the pass.
+        Ask::RunMenuItem(_) => true,
         // An activation that fails may lose its plugin.
         Ask::Activate { .. } | Ask::Deactivate | Ask::Abandon | Ask::CloseEditor | Ask::Close => {
             true
@@ -79,6 +82,7 @@ fn ends(event: &Event) -> bool {
         | Ask::NoteNames
         | Ask::Programs
         | Ask::LoadPreset { .. }
+        | Ask::MenuItems { .. }
         | Ask::Tell { .. }
         | Ask::Value { .. }
         | Ask::ValueToText { .. }

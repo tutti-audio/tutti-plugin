@@ -6,7 +6,7 @@
 //! [`as_vst3_mut`], on a [`Plugin`] or [`Controller`].
 //!
 //! - CLAP: remote control pages, voice info, a state for duplicating a plugin,
-//!   what kind of track the plugin is on and its channels, the plugin's context menu entries, parameter indication,
+//!   what kind of track the plugin is on and its channels, parameter indication,
 //!   port configurations, note port dialects, the 64-bit and in-place flags of audio ports, a floating editor window,
 //!   and the plugin's log while it runs.
 //! - VST 3: units, program data, note expression types and their physical controls, key
@@ -53,10 +53,19 @@
 //!
 //! `as_clap_mut` and `as_vst3_mut` cannot add to what your app offers the plugin. A plugin does without these:
 //!
-//! - CLAP: context menus, the thread pool (the plugin does that work itself), transport control, undo, triggers,
+//! - CLAP: the thread pool (the plugin does that work itself), transport control, undo, triggers,
 //!   webview, tuning and resource folders.
-//! - VST 3: context menus, data exchange (the plugin falls back to messages), progress, the system time, requests to
+//! - VST 3: data exchange (the plugin falls back to messages), progress, the system time, requests to
 //!   switch a bus on, the host context of the factory, and a choice of I/O mode.
+//!
+//! # Context menus
+//!
+//! - A plugin that draws its own menus gets no items of your app's in them.
+//! - VST 3: a plugin cannot be asked for its items, so [`menu_items`](crate::Plugin::menu_items) is empty. You get
+//!   them only in a menu the plugin asks for.
+//! - VST 3: an item of a menu the plugin asks for cannot be told from one that only marks something on: its
+//!   [`checked`](crate::MenuItem::Entry::checked) is `Some(true)` or `None`. A submenu is always enabled.
+//! - A menu holds at most 1024 items for CLAP and 64 for VST 3; the plugin is refused further ones.
 //!
 //! # Presets
 //!

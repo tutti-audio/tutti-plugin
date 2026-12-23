@@ -36,6 +36,7 @@ fn a_turn_leaves_what_ends_something_and_what_follows_it() {
         || Ask::CloseEditor,
         || Ask::Abandon,
         || Ask::Deactivate,
+        || Ask::RunMenuItem(tutti_plugin_types::MenuAction::new(1, None, 1, true)),
         // Any ARA request, whatever it says.
         || {
             Ask::Ara(tutti_plugin_wire::ara::Ask::Factory {

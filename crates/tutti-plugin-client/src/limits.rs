@@ -10,7 +10,10 @@
 //! - [`editor`](crate::Plugin::editor) is `Some` for every VST 3 plugin: one without a window is found out when you
 //!   open it.
 //! - You cannot send keys or focus changes to an editor inside your window.
-//! - A plugin cannot be given objects of your app, such as a context menu.
+//! - A plugin that draws its own context menus gets no items of your app's in them, and a VST 3 plugin cannot be asked
+//!   for its items for a menu of yours.
+//! - A context menu a plugin asks for at a position in its window: for an editor in a window of the server's own, your
+//!   app does not know where on the screen that window is.
 //! - The plugin's log arrives only when the plugin is closed.
 //!
 //! ARA works in a server.

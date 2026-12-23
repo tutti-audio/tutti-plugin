@@ -1,7 +1,7 @@
 //! The values a reply has that are what the server's answer carries.
 
 use tutti_plugin_types::{
-    Closed, EditorSize, Error, NoteName, ParamInfo, Ports, ProgramList, State,
+    Closed, EditorSize, Error, MenuItem, NoteName, ParamInfo, Ports, ProgramList, State,
 };
 use tutti_plugin_wire::Answer;
 use tutti_units::Normalized;
@@ -49,6 +49,15 @@ impl FromAnswer for Vec<ProgramList> {
     fn from_answer(answer: Answer) -> Option<Self> {
         match answer {
             Answer::Programs(lists) => Some(lists),
+            _ => None,
+        }
+    }
+}
+
+impl FromAnswer for Vec<MenuItem> {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        match answer {
+            Answer::MenuItems(items) => Some(items),
             _ => None,
         }
     }

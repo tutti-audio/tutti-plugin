@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use arrayvec::ArrayVec;
 use tutti_events::Timed;
 use tutti_plugin_types::{
-    Closed, ControllerCounts, EditKind, Error, ErrorKind, EventPort, Failed, NoteName, Notice,
-    ParamAccepts, ParamFlags, ParamId, ParamInfo, PresetLocation, ProgramList, Setup, State,
-    StatePurpose, TrackInfo,
+    Closed, ControllerCounts, EditKind, Error, ErrorKind, EventPort, Failed, MenuAction, MenuItem,
+    NoteName, Notice, ParamAccepts, ParamFlags, ParamId, ParamInfo, PresetLocation, ProgramList,
+    Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, Tail};
@@ -25,6 +25,7 @@ use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::input::{BlockInput, ValueChange};
+use crate::menu::Menus;
 use crate::notices::Raised;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
@@ -32,6 +33,7 @@ use crate::run_loop::RunLoopBinding;
 use crate::vst3::edits;
 use crate::vst3::error_map;
 use crate::vst3::events_in::ParamQueues;
+use crate::vst3::menu;
 use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::note_names;
 use crate::vst3::notices::raised;
@@ -427,6 +429,15 @@ impl ControllerBinding for Main {
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
         track::set(&mut self.plugin, track)
+    }
+
+    /// VST 3 has no way to ask a plugin for its items.
+    fn menu_items(&mut self, _: Option<ParamId>, _: u64) -> Result<Vec<MenuItem>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn run_menu_item(&mut self, action: MenuAction, _: &Menus) -> Result<(), Error> {
+        menu::run(&mut self.plugin, action)
     }
 
     fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error> {

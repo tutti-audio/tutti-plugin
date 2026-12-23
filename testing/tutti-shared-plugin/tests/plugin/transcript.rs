@@ -223,10 +223,13 @@ fn a_kind_is_named_by_its_code() {
         (57, Kind::NoteChoke),
         (58, Kind::EditorFocus),
         (59, Kind::EditorKey),
+        (63, Kind::MenuPopup),
+        (64, Kind::MenuPopulate),
+        (65, Kind::MenuRun),
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(63), None);
+    assert_eq!(Kind::from_code(66), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

@@ -33,6 +33,7 @@ pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
     list.extend(crate::note_names::cases(format));
     list.extend(crate::programs::cases(format));
     list.extend(crate::presets::cases(format));
+    list.extend(crate::menus::cases(format));
     list.extend(crate::run_loop::served_cases(format));
     if format == Format::Vst3 {
         list.extend(crate::midi_mapping::cases());

@@ -20,10 +20,10 @@ use tutti_plugin_client as client;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_host as host;
 use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId, NoteName, Notice,
-    Output, ParamChange, ParamId, ParamInfo, ParamModulation, PluginSource, Ports, PresetLocation,
-    Process, ProcessError, ProcessStatus, ProcessorCounts, ProgramList, PushError, Setup, State,
-    StatePurpose, TrackInfo,
+    Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId, MenuAction,
+    MenuItem, NoteName, Notice, Output, ParamChange, ParamId, ParamInfo, ParamModulation,
+    PluginSource, Ports, PresetLocation, Process, ProcessError, ProcessStatus, ProcessorCounts,
+    ProgramList, PushError, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -169,6 +169,20 @@ impl Plugin {
         match self {
             Plugin::Local(plugin) => plugin.programs(),
             Plugin::Remote(plugin) => answer(&plugin.programs()),
+        }
+    }
+
+    pub(crate) fn menu_items(&mut self, param: Option<ParamId>) -> Result<Vec<MenuItem>, Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.menu_items(param),
+            Plugin::Remote(plugin) => answer(&plugin.menu_items(param)),
+        }
+    }
+
+    pub(crate) fn run_menu_item(&mut self, action: MenuAction) -> Result<(), Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.run_menu_item(action),
+            Plugin::Remote(plugin) => answer(&plugin.run_menu_item(action)),
         }
     }
 
@@ -328,6 +342,20 @@ impl Controller {
         match self {
             Controller::Local(controller) => controller.programs(),
             Controller::Remote(controller) => answer(&controller.programs()),
+        }
+    }
+
+    pub(crate) fn menu_items(&mut self, param: Option<ParamId>) -> Result<Vec<MenuItem>, Error> {
+        match self {
+            Controller::Local(controller) => controller.menu_items(param),
+            Controller::Remote(controller) => answer(&controller.menu_items(param)),
+        }
+    }
+
+    pub(crate) fn run_menu_item(&mut self, action: MenuAction) -> Result<(), Error> {
+        match self {
+            Controller::Local(controller) => controller.run_menu_item(action),
+            Controller::Remote(controller) => answer(&controller.run_menu_item(action)),
         }
     }
 

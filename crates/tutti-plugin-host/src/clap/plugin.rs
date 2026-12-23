@@ -4,16 +4,19 @@ use tutti_buffers::Float;
 use tutti_clap::{Inactive, Plugin as Binding};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Closed, Error, Failed, Layout, NoteName, ParamInfo, Ports, PresetLocation, ProgramList, Setup,
-    State, StatePurpose, TrackInfo,
+    Closed, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo, Ports,
+    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 
 use crate::activate::Activated;
 use crate::clap::notices::take_raised;
-use crate::clap::{activate, error_map, layout, note_names, params, ports, presets, state, track};
+use crate::clap::{
+    activate, error_map, layout, menu, note_names, params, ports, presets, state, track,
+};
 use crate::edits::Edits;
 use crate::format::FormatPlugin;
 use crate::format::Loaded;
+use crate::menu::Menus;
 use crate::notices::Raised;
 
 impl FormatPlugin for Binding<Inactive> {
@@ -62,6 +65,14 @@ impl FormatPlugin for Binding<Inactive> {
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
         track::set(self, track)
+    }
+
+    fn menu_items(&mut self, param: Option<ParamId>, number: u64) -> Result<Vec<MenuItem>, Error> {
+        menu::items(self, param, number)
+    }
+
+    fn run_menu_item(&mut self, action: MenuAction, menus: &Menus) -> Result<(), Error> {
+        menu::run(self, action, menus)
     }
 
     fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error> {

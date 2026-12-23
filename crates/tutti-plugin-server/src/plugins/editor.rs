@@ -14,7 +14,7 @@ use std::io;
 use std::rc::Rc;
 
 use tutti_plugin_host::{Editor, EditorSize};
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId, MenuAction, Notice};
 use tutti_plugin_wire::{Answer, Ask, Message, Parent};
 
 use crate::os::{self, Event, WindowId};
@@ -86,6 +86,28 @@ impl Plugins {
             Some(window) => window.within(|| f(&mut editor)),
             None => f(&mut editor),
         })
+    }
+
+    /// Runs a menu's item with the thread as the editor's window needs it, since the item may make windows.
+    pub(super) fn run_menu_item(
+        &mut self,
+        id: InstanceId,
+        action: MenuAction,
+    ) -> Result<Answer, Error> {
+        let window = self.window(id);
+        let instance = self
+            .plugins
+            .get_mut(&id)
+            .ok_or_else(|| closed("run_menu_item"))?;
+        let mut run = || match &mut instance.state {
+            State::Inactive(plugin) => plugin.run_menu_item(action),
+            State::Active(active) => active.controller()?.run_menu_item(action),
+        };
+        match window {
+            Some(window) => window.within(run),
+            None => run(),
+        }
+        .map(|()| Answer::Done)
     }
 
     fn of(&self, window: WindowId) -> Option<InstanceId> {

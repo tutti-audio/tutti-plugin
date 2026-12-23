@@ -33,6 +33,9 @@
 //! | [`CLEAR_MANY`], [`CLEAR_MORE`] | `params.clear` of 200 parameters it does not have, from 1000 and 1200 on | |
 //! | [`MISUSE`] | `params.clear` from a thread of its own | `setDirty` from a thread of its own |
 //! | [`FLOOD`] | [`FLOOD_COMMANDS`] calls of `params.clear` | as many of `requestOpenEditor` |
+//! | [`MENU`] | a context menu for `Gain`: `can_popup` and `popup` | likewise: `createContextMenu` and `popup` |
+//! | [`MENU_GLOBAL`] | a context menu about the plugin | likewise |
+//! | [`MENU_TWICE`] | the menu about the plugin, then the one for `Gain` | likewise |
 //! | [`AT_ACTIVATION`] | from `activate`: latency, tail, restart, values, dirty; from `apply_configuration`: ports | from `setActive(true)`, the controller: latency, restart, values, dirty |
 //! | [`REMAP`] | | the MIDI mapping becomes `spec::remapped`, then `kMidiCCAssignmentChanged` |
 //! | [`REMAP_AT_ACTIVATION`] | | from `setActive(true)`: as [`REMAP`] |
@@ -244,6 +247,9 @@ pub(crate) const NO_PRESET_LOAD: u8 = 92;
 pub(crate) const CLEAR: u8 = 93;
 pub(crate) const CLEAR_MANY: u8 = 94;
 pub(crate) const CLEAR_MORE: u8 = 95;
+pub(crate) const MENU: u8 = 96;
+pub(crate) const MENU_GLOBAL: u8 = 97;
+pub(crate) const MENU_TWICE: u8 = 98;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

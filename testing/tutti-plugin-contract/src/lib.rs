@@ -35,6 +35,7 @@ mod format;
 mod harness;
 mod hosting;
 mod lifecycle;
+mod menus;
 mod midi_mapping;
 mod modulation;
 mod note_names;

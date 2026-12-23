@@ -3,8 +3,8 @@
 use tutti_buffers::Float;
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Closed, Error, Failed, Layout, NoteName, ParamInfo, Ports, PresetLocation, ProgramList, Setup,
-    State, StatePurpose, TrackInfo,
+    Closed, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo, Ports,
+    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_vst3::{Direction, Inactive, Plugin as Binding};
 
@@ -12,10 +12,11 @@ use crate::activate::Activated;
 use crate::edits::Edits;
 use crate::format::FormatPlugin;
 use crate::format::Loaded;
+use crate::menu::Menus;
 use crate::notices::Raised;
 use crate::vst3::{
-    activate, edits, error_map, layout, note_names, notices, params, ports, presets, programs,
-    state, track,
+    activate, edits, error_map, layout, menu, note_names, notices, params, ports, presets,
+    programs, state, track,
 };
 
 impl FormatPlugin for Binding<Inactive> {
@@ -58,6 +59,15 @@ impl FormatPlugin for Binding<Inactive> {
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
         track::set(self, track)
+    }
+
+    /// VST 3 has no way to ask a plugin for its items.
+    fn menu_items(&mut self, _: Option<ParamId>, _: u64) -> Result<Vec<MenuItem>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn run_menu_item(&mut self, action: MenuAction, _: &Menus) -> Result<(), Error> {
+        menu::run(self, action)
     }
 
     fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error> {

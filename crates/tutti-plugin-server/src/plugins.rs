@@ -370,6 +370,7 @@ impl Plugins {
             | Ask::EditorAdjustSize { .. }
             | Ask::EditorSetSize { .. }
             | Ask::EditorSetScale { .. }) => self.lay_out(id, &ask),
+            Ask::RunMenuItem(action) => self.run_menu_item(id, action),
             Ask::CloseEditor => {
                 if !self.plugins.contains_key(&id) {
                     return Err(closed(name));
@@ -410,6 +411,13 @@ impl Plugins {
                         .controller()?
                         .set_track(&track)
                         .map(|()| Answer::Done),
+                    (State::Inactive(plugin), Ask::MenuItems { param }) => {
+                        plugin.menu_items(param).map(Answer::MenuItems)
+                    }
+                    (State::Active(active), Ask::MenuItems { param }) => active
+                        .controller()?
+                        .menu_items(param)
+                        .map(Answer::MenuItems),
                     (State::Inactive(plugin), Ask::NoteNames) => {
                         plugin.note_names().map(Answer::NoteNames)
                     }

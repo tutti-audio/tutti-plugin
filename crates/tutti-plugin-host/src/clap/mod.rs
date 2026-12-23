@@ -13,6 +13,7 @@ mod expression;
 mod gui;
 mod layout;
 mod load;
+mod menu;
 mod note_names;
 mod notices;
 mod param_io;

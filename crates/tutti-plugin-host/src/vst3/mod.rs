@@ -12,6 +12,7 @@ mod expression;
 mod gui;
 mod layout;
 mod load;
+mod menu;
 mod midi_mapping;
 mod note_names;
 mod notices;

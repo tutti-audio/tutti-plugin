@@ -112,11 +112,12 @@ pub use tutti_plugin_types;
 pub use tutti_plugin_types::{
     Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction, EditKind,
     EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout,
-    LayoutError, LogSeverity, NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange,
-    Output, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
-    ParamRange, PluginLog, PluginSource, PortRole, Ports, PresetLocation, Process, ProcessError,
-    ProcessMode, ProcessStatus, ProcessorCounts, Program, ProgramList, PushError, PushErrorKind,
-    RangeError, RestartReasons, Setup, State, StatePurpose, TrackInfo, Transport, Wake,
+    LayoutError, LogSeverity, MenuAction, MenuItem, MenuPosition, MenuRequest, NoteId, NoteName,
+    Notice, OutEvent, OutEvents, OutNoteId, OutOfRange, Output, ParamChange, ParamFlags, ParamId,
+    ParamInfo, ParamInfoError, ParamModulation, ParamRange, PluginLog, PluginSource, PortRole,
+    Ports, PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts,
+    Program, ProgramList, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State,
+    StatePurpose, TrackInfo, Transport, Wake,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_units;

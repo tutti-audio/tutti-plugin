@@ -157,7 +157,7 @@ pub(super) unsafe fn tell(host: *const clap_host, told: u8) {
 /// # Safety
 ///
 /// `host` is the live host, and `T` is the table CLAP defines for `id`.
-unsafe fn extension<'a, T>(host: *const clap_host, id: &CStr) -> Option<&'a T> {
+pub(super) unsafe fn extension<'a, T>(host: *const clap_host, id: &CStr) -> Option<&'a T> {
     // SAFETY: the caller's contract.
     unsafe {
         let get = host.as_ref()?.get_extension?;

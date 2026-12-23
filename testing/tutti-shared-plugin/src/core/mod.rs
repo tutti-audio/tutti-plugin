@@ -2,6 +2,7 @@
 //! decodes its host's calls into the calls below and encodes the answers back; nothing here names a format.
 
 pub(crate) mod editor;
+pub(crate) mod menu;
 pub(crate) mod modal;
 pub(crate) mod names;
 pub(crate) mod run_loop;

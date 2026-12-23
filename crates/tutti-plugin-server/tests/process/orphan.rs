@@ -56,6 +56,17 @@ fn the_server_ends_when_its_client_dies_also_while_a_plugin_hangs() {
     }
 }
 
+#[test]
+fn the_server_ends_when_its_client_exits_with_a_menu_open() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let plugin = rig.shared(format);
+        let (mut child, stdout) = client("menu", format, &[&plugin]);
+        assert!(child.wait().unwrap().success(), "{format}");
+        all_gone(stdout);
+    }
+}
+
 /// A helper that would last a minute or more, which only the end of its group or job takes with it.
 fn lingering(rig: &Rig, format: Format) -> File {
     let never = rig.path("never");

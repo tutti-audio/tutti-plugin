@@ -190,6 +190,13 @@ pub enum Kind {
     TrackName,
     /// The colour of the track before it: the `id` is `0xAARRGGBB`, the `value` the track's audio channel count.
     TrackColor,
+    /// The host answered the plugin's `popup` of a context menu: the `id` is the parameter the menu is for, `u32::MAX`
+    /// for the whole plugin, and the `value` 1 when it accepted.
+    MenuPopup,
+    /// CLAP's `context_menu.populate`, with the `id` of [`Kind::MenuPopup`].
+    MenuPopulate,
+    /// An entry of a context menu ran: the `id` is its action or tag, the `value` the parameter its menu was for.
+    MenuRun,
 }
 
 /// What a [`Kind::TransportValue`] is of. The host's system time is not recorded: it is a clock's.
@@ -235,7 +242,7 @@ pub fn note_address(port: u16, channel: u16, key: u16) -> u32 {
     u32::from(port) << 24 | u32::from(channel) << 8 | u32::from(key)
 }
 
-const KINDS: [Kind; 63] = [
+const KINDS: [Kind; 66] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -299,6 +306,9 @@ const KINDS: [Kind; 63] = [
     Kind::Track,
     Kind::TrackName,
     Kind::TrackColor,
+    Kind::MenuPopup,
+    Kind::MenuPopulate,
+    Kind::MenuRun,
 ];
 
 impl Kind {

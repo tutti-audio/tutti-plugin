@@ -6,9 +6,10 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tutti_plugin_client::{ErrorKind, Server};
+use tutti_plugin_client::{ErrorKind, Notice, Server, State, StatePurpose};
 use tutti_plugin_db::{ClapId, ClassUid, PluginId};
 use tutti_plugin_types::{Host, PluginSource};
+use tutti_shared_plugin::transcript::{self, Saved};
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -31,6 +32,45 @@ fn main() -> ExitCode {
         server.load(source, &Host::new("orphan", "1.0"))
     };
     match what {
+        // The shared plugin asks for a menu, and the process exits with it open and nothing dropped.
+        "menu" => {
+            let mut bytes = *b"tutti-shared-cmp";
+            if cfg!(windows) {
+                bytes[..4].reverse();
+                bytes[4..6].reverse();
+                bytes[6..8].reverse();
+            }
+            let id = match args[2].to_str() {
+                Some("CLAP") => {
+                    PluginId::Clap(ClapId::new("tutti.shared".to_owned()).expect("an id"))
+                }
+                _ => PluginId::Vst3(ClassUid::from(bytes)),
+            };
+            let source = PluginSource::new(&args[3]).with_id(id);
+            let mut plugin = server
+                .load(source, &Host::new("orphan", "1.0"))
+                .recv()
+                .expect("loaded");
+            // The script value 96 asks for a menu.
+            let mut values = [0.0; 6];
+            values[4] = 96.0 / 255.0;
+            let blob = transcript::encode(&Saved {
+                values,
+                ..Saved::default()
+            });
+            plugin
+                .restore(&State::new(blob), StatePurpose::Project)
+                .recv()
+                .expect("restored");
+            let notices = plugin.take_notices();
+            assert!(
+                notices
+                    .iter()
+                    .any(|n| matches!(n, Notice::MenuRequested(_))),
+                "{notices:?}"
+            );
+            std::process::exit(0);
+        }
         // The first file hangs the server's main thread; the test then kills this process.
         "die" => {
             let _open = load(&args[3]);

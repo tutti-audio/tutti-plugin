@@ -11,6 +11,7 @@ use tutti_units::Losses;
 
 use crate::editor::Resize;
 use crate::format::{FormatPlugin, Loaded, each_format};
+use crate::menu::Menus;
 
 /// The number of the next instance. Each format's crate counts its own plugins, so their ids can be equal.
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
@@ -45,6 +46,8 @@ pub struct Plugin {
     pub(crate) notices_lost: Losses,
     /// The app's answer to the resizes the plugin's editor asks for, which an [open](crate::Editor::open_in) sets.
     pub(crate) resize: Resize,
+    /// The plugin's context menus, which its binding's host hears of.
+    pub(crate) menus: Menus,
 }
 
 impl fmt::Debug for Plugin {
@@ -94,12 +97,14 @@ impl Plugin {
     ) -> Result<Plugin, Error> {
         let source = source.into();
         let resize: Resize = Rc::new(RefCell::new(crate::editor::no_answer()));
-        let loaded = Loaded::load(&source, host, Rc::clone(&resize), main)?;
+        let menus = Menus::default();
+        let loaded = Loaded::load(&source, host, Rc::clone(&resize), menus.clone(), main)?;
         Ok(Plugin {
             loaded,
             instance: InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)),
             notices_lost: Losses::ZERO,
             resize,
+            menus,
         })
     }
 
@@ -127,6 +132,7 @@ impl Plugin {
                 instance: self.instance,
                 notices_lost: self.notices_lost,
                 resize: self.resize,
+                menus: self.menus,
             })
         })
     }

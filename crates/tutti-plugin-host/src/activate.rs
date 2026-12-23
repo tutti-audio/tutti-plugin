@@ -83,6 +83,7 @@ impl Plugin {
         let mut plugin = self;
         let instance = plugin.id();
         let resize = Rc::clone(&plugin.resize);
+        let menus = plugin.menus.clone();
         let notices_lost = plugin.notices_lost;
         // Taken before anything is read, so what is raised from here on is not lost.
         let mut notices = plugin.take_raised().before_activation();
@@ -103,6 +104,7 @@ impl Plugin {
                 instance,
                 notices_lost,
                 resize: Rc::clone(&resize),
+                menus: menus.clone(),
             })
         })?;
         notices.merge(activated.raised);
@@ -115,6 +117,7 @@ impl Plugin {
                 notices,
                 notices_lost,
                 resize,
+                menus,
             ),
             Processor::new(activated.processor, activated.input, instance),
         ))

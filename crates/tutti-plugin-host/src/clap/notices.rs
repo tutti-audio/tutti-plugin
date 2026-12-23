@@ -49,6 +49,7 @@ fn raised(notices: Notices) -> Raised {
         param_clears: Kept::default(),
         preset_loaded: None,
         preset_failed: None,
+        menu: None,
         values: params.contains(ParamRescan::VALUES),
         info: params.intersects(ParamRescan::TEXT | ParamRescan::INFO | ParamRescan::ALL),
         tail: notices.changed.contains(Changed::TAIL),

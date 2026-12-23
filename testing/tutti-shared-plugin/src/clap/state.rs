@@ -10,7 +10,7 @@ use clap_sys::plugin::clap_plugin;
 use clap_sys::stream::{clap_istream, clap_ostream};
 
 use super::plugin::Instance;
-use super::{gui, notices, run_loop};
+use super::{gui, menu, notices, run_loop};
 use crate::core::{modal, trigger};
 use crate::transcript::Saved;
 
@@ -141,6 +141,8 @@ unsafe fn read_state(
         unsafe { notices::tell(Instance::of(plugin).host, told) };
         // SAFETY: as above.
         unsafe { gui::ask(core, Instance::of(plugin).host, told) };
+        // SAFETY: as above.
+        unsafe { menu::ask(core, Instance::of(plugin).host, told) };
         // SAFETY: as above.
         unsafe { run_loop::ask(core, Instance::of(plugin).host, told) };
         if told == trigger::EDITOR_MODAL {

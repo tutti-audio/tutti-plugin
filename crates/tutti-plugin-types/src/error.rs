@@ -28,7 +28,7 @@ pub enum ErrorKind {
     Malformed,
     /// The plugin or the other process cannot work with what it was given.
     Incompatible,
-    /// There is no such file, plugin, parameter or port.
+    /// There is no such file, plugin, parameter or port, or the menu an action is from has gone.
     NotFound,
     /// The plugin does not have the feature, or your build does not include the plugin's format.
     Unsupported,

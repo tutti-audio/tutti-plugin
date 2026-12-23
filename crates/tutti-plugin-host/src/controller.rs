@@ -4,13 +4,15 @@ use std::fmt;
 use tutti_buffers::Float;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, Error, ErrorKind, Failed, InstanceId,
-    NoteName, Notice, ParamInfo, PresetLocation, ProgramList, State, StatePurpose, TrackInfo,
+    MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, PresetLocation, ProgramList, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_units::{Losses, Normalized, Tail};
 
 use crate::editor::{EditorBinding, Resize};
 use crate::edits::Edits;
 use crate::format::Loaded;
+use crate::menu::Menus;
 use crate::notices::Raised;
 use crate::param_sender::{Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
@@ -84,6 +86,12 @@ pub(crate) trait ControllerBinding {
 
     /// Gives the plugin the track it is on.
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error>;
+
+    /// The plugin's items for a menu of `param`, their actions of the menu `number`.
+    fn menu_items(&mut self, param: Option<ParamId>, number: u64) -> Result<Vec<MenuItem>, Error>;
+
+    /// Runs `action`, of a menu `menus` has checked is there.
+    fn run_menu_item(&mut self, action: MenuAction, menus: &Menus) -> Result<(), Error>;
 
     /// The plugin's state, with nothing pending: the layer's own values are not the binding's.
     fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error>;
@@ -159,6 +167,7 @@ pub struct Controller {
 
 /// What the layer keeps of an activation.
 pub(crate) struct Inner {
+    pub(crate) menus: Menus,
     activation: Activation,
     instance: InstanceId,
     pub(crate) sender: ParamSender,
@@ -175,6 +184,10 @@ pub(crate) struct Inner {
 }
 
 impl Controller {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what an activation hands on, at its one call"
+    )]
     pub(crate) fn new(
         binding: Box<dyn ControllerBinding>,
         activation: Activation,
@@ -183,11 +196,13 @@ impl Controller {
         notices: Raised,
         notices_lost: Losses,
         resize: Resize,
+        menus: Menus,
     ) -> Controller {
         Controller {
             binding,
             resize,
             inner: Box::new(Inner {
+                menus,
                 values_to_follow: notices.values,
                 activation,
                 instance,
@@ -352,11 +367,13 @@ impl Controller {
                 let notices_lost = inner.notices_lost + inner.notices.param_clears.lost();
                 deactivated.notices = inner.notices.notices(None);
                 deactivated.notices.extend(inner.edits);
+                let menus = inner.menus;
                 Ok(deactivated.map(|loaded| Plugin {
                     loaded,
                     instance: inner.instance,
                     notices_lost,
                     resize,
+                    menus,
                 }))
             }
             Err(failed) => Err(failed.map(|binding| Controller {

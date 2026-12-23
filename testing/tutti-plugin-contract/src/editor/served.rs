@@ -20,7 +20,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use tutti_plugin_client as client;
-use tutti_plugin_types::{ErrorKind, Notice};
+use tutti_plugin_types::{ErrorKind, MenuPosition, Notice};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 
 use super::{Calls, SCALED, START, SYSTEM, asked_for, ended, is_clap, serial};
@@ -30,6 +30,7 @@ use crate::cases::{
     trigger_plugin, try_load,
 };
 use crate::hosting::{Controller, Plugin, Processor};
+use crate::menus::{action, ask, ran, refused};
 use crate::os::Raw;
 use crate::process::{end, layout, setup};
 use crate::spec::{self, trigger};
@@ -112,6 +113,7 @@ pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
         ("a_plugin_that_asks_for_its_editor_is_heard", requested),
         ("a_size_that_overflows_is_malformed", overflow),
         ("no_editor_from_a_plugin_without_one", none),
+        ("closing_the_editor_ends_the_plugins_menu", menu_closed),
         (
             "a_window_of_the_servers_is_not_the_apps_to_lay_out",
             own_window_layout,
@@ -132,6 +134,10 @@ pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
     match format {
         Format::Clap => list.extend([
             ("a_hide_is_answered_no", hide as EditorCase),
+            (
+                "a_menu_item_that_closes_the_editor_ends_the_menu",
+                menu_closes,
+            ),
             ("a_destroyed_editor_is_ended", destroyed),
             ("a_lost_editor_is_closed", lost),
             (
@@ -183,6 +189,43 @@ fn activate(ctx: &Ctx<'_>, plugin: Plugin) -> (Controller, Processor<f32>) {
     plugin
         .activate::<f32>(setup(layout(ctx, false)))
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
+}
+
+/// The editor closes, and then the plugin, each with a menu of its own open in the app.
+fn menu_closed(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    open(editor(&mut plugin));
+    let request = ask(&mut plugin, trigger::MENU);
+    let (x, y) = spec::menu::AT;
+    assert_eq!(request.position, MenuPosition::Window { x, y });
+    shut(editor(&mut plugin));
+    refused(
+        &mut plugin,
+        action(&request.items, "First"),
+        ErrorKind::NotFound,
+    );
+    assert_eq!(ran(&mut plugin), []);
+    open(editor(&mut plugin));
+    ask(&mut plugin, trigger::MENU);
+    close(plugin);
+}
+
+/// The server closes the editor as soon as the plugin says so from inside an item.
+fn menu_closes(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    open(editor(&mut plugin));
+    let request = ask(&mut plugin, trigger::MENU);
+    let listed = plugin.menu_items(None).expect("listed");
+    plugin.run_menu_item(action(&listed, "Close")).expect("run");
+    let notices = plugin.take_notices();
+    assert!(notices.contains(&Notice::EditorClosed), "{notices:?}");
+    assert!(!editor(&mut plugin).is_open());
+    refused(
+        &mut plugin,
+        action(&request.items, "First"),
+        ErrorKind::NotFound,
+    );
+    close(plugin);
 }
 
 /// A server's plugin, with what its host's wake says.

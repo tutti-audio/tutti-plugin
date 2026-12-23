@@ -17,8 +17,9 @@
 //! - **Parameters:** [`ParamInfo`] describes one, [`ParamChange`] sets it and [`ParamModulation`] modulates it.
 //! - **Talking to the app:** a [`Notice`] is something the plugin tells your app.
 //! - **Talking to the plugin:** [`TrackInfo`] is the name and colour of the track it is on, a [`NoteName`] is what it
-//!   calls a note, a [`ProgramList`] is the programs you can choose among, and a [`PresetLocation`] says where a preset
-//!   is that the plugin loads itself.
+//!   calls a note, a [`ProgramList`] is the programs you can choose among, a [`PresetLocation`] says where a preset is
+//!   that the plugin loads itself, and a [`MenuItem`] is an item of its context menu, which a [`MenuRequest`] asks you
+//!   to show.
 //! - **Saving:** [`State`] is a plugin's saved state.
 //! - **Ending:** [`Deactivated`] and [`Closed`] hold what was left over.
 //! - **Problems:** [`Error`] with its [`ErrorKind`], [`ProcessError`] on the audio thread, and [`PushError`] and
@@ -49,6 +50,7 @@ mod failed;
 mod flags;
 mod host;
 mod instance;
+mod menu;
 mod note;
 mod note_name;
 mod notice;
@@ -81,6 +83,7 @@ pub use failed::Failed;
 pub use flags::ParamFlags;
 pub use host::{Host, Wake};
 pub use instance::InstanceId;
+pub use menu::{MenuAction, MenuItem, MenuPosition, MenuRequest};
 pub use note::{NoteId, OutNoteId};
 pub use note_name::NoteName;
 pub use notice::{EditKind, Notice, Notices, RestartReasons};

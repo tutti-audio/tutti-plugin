@@ -8,15 +8,16 @@ use std::any::Any;
 use tutti_clap::tutti_events::Timed;
 use tutti_clap::{Active, Cookie, Event, Inactive, ParamMod, ParamValue, Plugin, PluginParams};
 use tutti_plugin_types::{
-    Closed, ControllerCounts, Error, ErrorKind, Failed, NoteName, ParamAccepts, ParamChange,
-    ParamFlags, ParamId, ParamInfo, ParamRange, PresetLocation, ProgramList, State, StatePurpose,
-    TrackInfo,
+    Closed, ControllerCounts, Error, ErrorKind, Failed, MenuAction, MenuItem, NoteName,
+    ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamRange, PresetLocation,
+    ProgramList, State, StatePurpose, TrackInfo,
 };
 use tutti_units::{Bipolar, Normalized, Samples, Tail};
 
 use crate::clap::edits::{self, Recorder, Taker};
 use crate::clap::error_map;
 use crate::clap::events_in;
+use crate::clap::menu;
 use crate::clap::note_names;
 use crate::clap::notices::take_raised;
 use crate::clap::params::{flags, listed, steps};
@@ -27,6 +28,7 @@ use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::input::BlockInput;
+use crate::menu::Menus;
 use crate::notices::Raised;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
@@ -364,6 +366,14 @@ impl ControllerBinding for Main {
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
         track::set(&mut self.plugin, track)
+    }
+
+    fn menu_items(&mut self, param: Option<ParamId>, number: u64) -> Result<Vec<MenuItem>, Error> {
+        menu::items(&mut self.plugin, param, number)
+    }
+
+    fn run_menu_item(&mut self, action: MenuAction, menus: &Menus) -> Result<(), Error> {
+        menu::run(&mut self.plugin, action, menus)
     }
 
     fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error> {

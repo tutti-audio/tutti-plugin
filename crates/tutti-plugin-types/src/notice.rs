@@ -4,7 +4,7 @@ use bitflags::bitflags;
 use tutti_param::ParamId;
 use tutti_units::{Losses, Normalized, Tail};
 
-use crate::{EditorSize, PresetLocation};
+use crate::{EditorSize, MenuRequest, PresetLocation};
 
 bitflags! {
     /// Why a plugin asks to be restarted. It can be empty, if the plugin gives no reason.
@@ -122,6 +122,10 @@ pub enum Notice {
         /// What the plugin says went wrong, if it says anything.
         message: Option<String>,
     },
+    /// The plugin asks you to show a context menu. See [`MenuRequest`].
+    ///
+    /// Of several before you take the notices, you get the last one.
+    MenuRequested(MenuRequest),
     /// The plugin's tail is now this long. `Controller::activation` still returns the old one.
     TailChanged(Tail),
     /// The plugin's state changed since it was last saved. Mark the project as modified.
@@ -324,18 +328,19 @@ fn place(notice: &Notice) -> u8 {
         Notice::ProgramsChanged => 5,
         Notice::PresetLoaded { .. } => 6,
         Notice::PresetFailed { .. } => 7,
-        Notice::TailChanged(_) => 8,
-        Notice::StateDirty => 9,
-        Notice::ProcessRequested => 10,
-        Notice::FlushRequested => 11,
-        Notice::EditorRequested => 12,
-        Notice::EditorResize(_) => 13,
-        Notice::EditorClosed => 14,
-        Notice::RunLoopChanged => 15,
+        Notice::MenuRequested(_) => 8,
+        Notice::TailChanged(_) => 9,
+        Notice::StateDirty => 10,
+        Notice::ProcessRequested => 11,
+        Notice::FlushRequested => 12,
+        Notice::EditorRequested => 13,
+        Notice::EditorResize(_) => 14,
+        Notice::EditorClosed => 15,
+        Notice::RunLoopChanged => 16,
         Notice::Edit { .. }
         | Notice::EditGroupBegin
         | Notice::EditGroupEnd
-        | Notice::SetRefused { .. } => 16,
+        | Notice::SetRefused { .. } => 17,
     }
 }
 
