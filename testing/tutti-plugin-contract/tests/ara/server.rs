@@ -790,7 +790,9 @@ fn a_server_waiting_for_the_app_s_audio_does_not_outlive_its_handles() {
     let Logged { server, dir, .. } = logged;
     drop((enabling, document, init, plugin, server));
     ended(dir, "the app's audio being opened");
-    drop(watch);
+    // The thread that was in the app finds its server gone, and drops the reader.
+    watch.go.send(()).expect("waited for");
+    watch.dropped.recv_timeout(LIMIT).expect("dropped");
 }
 
 /// The reader's drop is part of the call that ends it: the app is in it, and the answer has not come.

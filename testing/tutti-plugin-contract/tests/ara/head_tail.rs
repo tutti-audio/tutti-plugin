@@ -3,8 +3,8 @@
 use libloading::Library;
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_host::tutti_ara::{
-    ErrorKind, HostServices, PlaybackRegionProperties, RegionSequenceId, Roles, TimeRange,
-    TransformationFlags,
+    AudioModificationId, ErrorKind, HostServices, PlaybackRegionId, PlaybackRegionProperties,
+    RegionSequenceId, Roles, TimeRange, TransformationFlags,
 };
 use tutti_units::Seconds;
 
@@ -58,6 +58,17 @@ fn head_and_tail_times_follow_the_plugin(hosting: &Hosting, rig: &Rig, tell: &dy
     assert_eq!(times.get(), None, "an answer the header does not allow");
     assert!(document.counts().bad_head_tail_times > 0);
 
+    // A region whose create fails: the cycle is dropped, as its errors are expected.
+    let unmade = PlaybackRegionId::new(2);
+    let mut edit = document.edit();
+    edit.create_playback_region(unmade, AudioModificationId::new(9), &properties(1.0));
+    drop(edit);
+    document.is_licensed(&[], TransformationFlags::empty(), false);
+    assert_eq!(
+        document.head_tail_times(unmade).err(),
+        Some(ErrorKind::NotFound)
+    );
+
     tell(5.0, 6.0);
     let mut edit = document.edit();
     edit.destroy_playback_region(REGION);
@@ -70,11 +81,7 @@ fn head_and_tail_times_follow_the_plugin(hosting: &Hosting, rig: &Rig, tell: &dy
     );
 
     let mut edit = document.edit();
-    edit.create_playback_region(
-        REGION,
-        tutti_plugin_host::tutti_ara::AudioModificationId::new(1),
-        &properties(1.0),
-    );
+    edit.create_playback_region(REGION, AudioModificationId::new(1), &properties(1.0));
     edit.finish();
     let again = document.head_tail_times(REGION).expect("a region");
     assert_eq!(again.get(), Some((5.0, 6.0)));

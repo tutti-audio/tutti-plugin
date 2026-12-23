@@ -4,7 +4,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use tutti_ara::AudioSourceId;
-use tutti_ipc_exchange::{Requester, channel};
+use tutti_ipc_exchange::{Requester, Responder, channel};
 use tutti_units::{FrameOffset, SampleRate, Samples};
 
 use super::*;
@@ -352,6 +352,27 @@ fn a_panic_in_the_drop_of_a_reader_is_counted() {
     assert_eq!(asker.open(1, 7, 2, false), Tag::Done);
     assert_eq!(asker.ask(Request::Close { reader: 1 }).0, Tag::Done);
     assert_eq!(lock(&threads.mailbox).panicked, 1);
+}
+
+/// A server that answers the request without opening the exchanges ends nothing by itself.
+#[test]
+fn threads_a_server_never_took_are_ended() {
+    let responder = Responder::create(layout().expect("a layout")).expect("an exchange");
+    let starting = Starting {
+        stops: vec![responder.disconnect_handle()],
+    };
+    let served = Served {
+        access: Arc::new(App::default()),
+        readers: Readers::default(),
+        mailbox: threads(0).mailbox,
+    };
+    let (ended, serving) = mpsc::channel();
+    thread::spawn(move || {
+        served.serve(responder);
+        ended.send(())
+    });
+    drop(starting);
+    serving.recv_timeout(LIMIT).expect("the thread ends");
 }
 
 #[test]
