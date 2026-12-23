@@ -10,7 +10,8 @@ use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, ProcessStatus, Set
 use tutti_units::{Losses, Normalized};
 use tutti_vst3::tutti_events::{Events, Timed};
 use tutti_vst3::{
-    AudioBufferMut, AudioInput, Event, OutChanges, OutEvents, Process as Block, Processor,
+    AudioBufferMut, AudioInput, Event, OutChanges, OutEvents, ParamQueue, Process as Block,
+    Processor,
 };
 
 use crate::input::{BlockInput, emptied};
@@ -18,7 +19,7 @@ use crate::processor::ProcessorBinding;
 use crate::vst3::activate::output_capacity;
 use crate::vst3::events_in;
 use crate::vst3::events_out;
-use crate::vst3::param_io::ProcessorParams;
+use crate::vst3::param_io::{PARAM_QUEUES, ProcessorParams};
 use crate::vst3::transport;
 use tutti_plugin_types::ProcessError;
 
@@ -32,6 +33,8 @@ pub(crate) struct Audio {
     params: ProcessorParams,
     /// The list the block's events are written to, empty between blocks and with room for the most one carries.
     list: Vec<Timed<Event<'static>>>,
+    /// The list of the block's parameter queues, empty between blocks and with room for [`PARAM_QUEUES`].
+    queues: Vec<ParamQueue<'static>>,
     /// Where the plugin's events and parameter changes go: always passed, since some plugins break on a null list.
     events: OutEvents,
     changes: OutChanges,
@@ -54,6 +57,7 @@ impl Audio {
             max_block: setup.max_block.get(),
             params,
             list: Vec::with_capacity(input_events),
+            queues: Vec::with_capacity(PARAM_QUEUES),
             events: OutEvents::with_capacity(output.events),
             changes: OutChanges::with_capacity(output.changes),
         }
@@ -101,13 +105,14 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         let transport = block.transport.map(|at| transport::transport(&at));
         let mut list: Vec<Timed<Event<'_>>> = mem::take(&mut self.list);
         events_in::events(input, &mut list);
-        let (changes, delivered) = self.params.block(input);
+        let mut queues: Vec<ParamQueue<'_>> = mem::take(&mut self.queues);
+        let delivered = self.params.block(input, &mut queues);
         let mut call = Block::<F>::new(frames)
             .audio_inputs(&ins)
             .audio_outputs(&mut outs)
             .out_events(&mut self.events)
             .out_changes(&mut self.changes)
-            .in_changes(&changes);
+            .in_changes(&queues);
         // Every offset is inside the block, and they are in order (`BlockInput::begin`).
         if let Some(events) = (!list.is_empty())
             .then(|| Events::new(&list, frames).ok())
@@ -130,8 +135,8 @@ impl<F: Float> ProcessorBinding<F> for Audio {
                     .map(drop)
                     .map_err(|e| failed(e, "process: the block was not processed"))
             });
-        drop(changes);
-        // The list is kept whether or not the block ran.
+        // The lists are kept whether or not the block ran.
+        self.queues = emptied(queues);
         self.list = emptied(list);
         result?;
         self.params.delivered(delivered);
@@ -149,16 +154,17 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .enter()
             .map_err(|e| failed(e, "flush: the audio-thread role was not taken"))?;
         let was_processing = audio.is_processing();
-        let (changes, delivered) = self.params.flush(input.most_values());
+        let mut queues: Vec<ParamQueue<'_>> = mem::take(&mut self.queues);
+        let delivered = self.params.flush(input.most_values(), &mut queues);
         let result = audio
             .start_processing()
             .map_err(|e| failed(e, "flush: processing did not start"))
             .and_then(|mut processing| {
                 processing
-                    .flush(&changes, &mut self.changes)
+                    .flush(&queues, &mut self.changes)
                     .map_err(|e| failed(e, "flush: the parameters were not flushed"))
             });
-        drop(changes);
+        self.queues = emptied(queues);
         if result.is_ok() {
             self.params.delivered(delivered);
             self.params.follow(&self.changes);

@@ -10,7 +10,6 @@ use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use arrayvec::ArrayVec;
 use tutti_events::Timed;
 use tutti_plugin_types::{
     Closed, ControllerCounts, EditKind, Error, ErrorKind, EventPort, Failed, MenuAction, MenuItem,
@@ -157,15 +156,18 @@ impl Table {
 }
 
 impl ProcessorParams {
-    /// The queues of one block, and how many waiting values they stand for: give the count to
-    /// [`delivered`](Self::delivered) once the plugin has taken the block.
+    /// Adds the queues of one block to `list`, which is empty, and returns how many waiting values they stand for: give
+    /// that count to [`delivered`](Self::delivered) once the plugin has taken the block. `list` has room for
+    /// [`PARAM_QUEUES`].
     ///
     /// The pushed changes have their queues first; the waiting values take the room they leave.
-    pub(crate) fn block(
-        &mut self,
+    pub(crate) fn block<'a>(
+        &'a mut self,
         input: &BlockInput,
-    ) -> (ArrayVec<ParamQueue<'_>, PARAM_QUEUES>, usize) {
+        list: &mut Vec<ParamQueue<'a>>,
+    ) -> usize {
         self.queued(
+            list,
             input.param_changes(),
             input.value_room(),
             input.changed_len(),
@@ -174,19 +176,20 @@ impl ProcessorParams {
     }
 
     /// The queues of a flush, the first `room` waiting values, as [`block`](Self::block) gives them.
-    pub(crate) fn flush(&mut self, room: usize) -> (ArrayVec<ParamQueue<'_>, PARAM_QUEUES>, usize) {
-        self.queued(&[], room, 0, |_| false)
+    pub(crate) fn flush<'a>(&'a mut self, room: usize, list: &mut Vec<ParamQueue<'a>>) -> usize {
+        self.queued(list, &[], room, 0, |_| false)
     }
 
     /// The queues of the `pushed` changes, which change `changed` parameters, those `changes` names, and of the first
     /// `room` waiting values.
-    fn queued(
-        &mut self,
+    fn queued<'a>(
+        &'a mut self,
+        list: &mut Vec<ParamQueue<'a>>,
         pushed: &[Timed<ValueChange>],
         room: usize,
         changed: usize,
         changes: impl Fn(usize) -> bool,
-    ) -> (ArrayVec<ParamQueue<'_>, PARAM_QUEUES>, usize) {
+    ) -> usize {
         let last = &mut self.last;
         // What the controller says a parameter has, when it changed it: the value the next change starts from.
         self.receiver.sweep(|slot, value| last[slot] = Some(value));
@@ -215,8 +218,9 @@ impl ProcessorParams {
             let offset = u32::try_from(change.offset.get()).unwrap_or(u32::MAX);
             self.queues.step(slot, offset, value, self.last[slot]);
         }
-        // There are no more queues than `PARAM_QUEUES`, so they fit.
-        (self.queues.with_ids(&self.params).collect(), count)
+        // There are no more queues than `PARAM_QUEUES`, so this does not grow the list.
+        list.extend(self.queues.with_ids(&self.params));
+        count
     }
 
     /// Takes a value given on the audio side, over what the carrier has brought by now.
