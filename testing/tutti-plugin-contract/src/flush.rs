@@ -244,7 +244,7 @@ fn nothing_waiting(ctx: &Ctx<'_>) {
 }
 
 /// CLAP: the value of the script the flush delivers makes the test plugin write `Gain` with no gesture. VST 3: the test
-/// plugin writes in any call six events, `Gain` at offsets 0 and 1, `Tone` at 0 and a parameter it did not declare at
+/// plugin writes in any call fifteen events, `Gain` at offsets 0 and 1, `Tone` at 0 and a parameter it did not declare at
 /// 3; a flush takes the two changes at offset 0.
 fn what_the_plugin_writes(ctx: &Ctx<'_>) {
     match ctx.format {
@@ -267,8 +267,8 @@ fn what_the_plugin_writes(ctx: &Ctx<'_>) {
             let expected = [(id::GAIN, 0.25, 0), (id::TONE, 0.5, 0)];
             assert_eq!(written(&out), expected);
             let refused = processor.counts().output_lost;
-            // Its six events, which a flush has no list for, and the two changes at other offsets.
-            assert_eq!(refused, Losses::refused(8));
+            // Its fifteen events, which a flush has no list for, and the two changes at other offsets.
+            assert_eq!(refused, Losses::refused(17));
             assert_eq!(controller.take_notices(), []);
             for (param, value, _) in expected {
                 let found = controller.value(ParamId::new(param)).expect("a value");

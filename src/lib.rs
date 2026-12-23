@@ -103,9 +103,9 @@ pub use tutti_plugin_db::{ClapId, ClassUid, Format, ParseIdError, PluginId};
 pub use tutti_plugin_types::{
     Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction, EditKind,
     EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout,
-    LayoutError, LogSeverity, NoteId, Notice, OutEvent, OutNoteId, OutOfRange, Output, ParamChange,
-    ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange, PluginLog,
-    PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode, ProcessStatus,
+    LayoutError, LogSeverity, NoteId, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange, Output,
+    ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange,
+    PluginLog, PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode, ProcessStatus,
     ProcessorCounts, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, Transport,
     Wake,
 };
@@ -226,9 +226,9 @@ pub mod scan {
 /// Converts between MIDI 2.0 messages and plugin events.
 ///
 /// A [`Converter`](ump::Converter) turns the messages of a MIDI input into events for a plugin, and
-/// [`to_ump`](ump::to_ump) turns a plugin's events back into messages.
+/// [`to_ump`](ump::to_ump) turns a plugin's events back into messages, SysEx messages and note expressions included.
 pub mod ump {
-    pub use tutti_plugin_ump::{Converter, Counts, MAX_EVENTS, ToUmpError, to_ump};
+    pub use tutti_plugin_ump::{Converter, Counts, MAX_EVENTS, Packets, ToUmpError, to_ump};
     /// The crate of the packets and messages themselves, `tutti_ump`.
     #[doc(no_inline)]
     pub use tutti_ump::*;

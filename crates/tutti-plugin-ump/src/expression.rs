@@ -35,6 +35,40 @@ pub(crate) fn registered(
     })
 }
 
+/// The Registered Per-Note Controller and value that [`registered`] and [`tuning`] read as `expression` on a note of
+/// `key`; `None` for a value the controller does not carry, and for pressure, which is no controller.
+pub(crate) fn controller(
+    key: NoteNumber,
+    expression: Expression,
+) -> Option<(RegisteredPerNoteController, ControlValue)> {
+    use RegisteredPerNoteController as C;
+    let centred = |b: f64| {
+        let bend = BendValue::round_from(Bipolar::clamped(b));
+        ControlValue::new(u32::from(bend))
+    };
+    let unit = |x: Normalized| ControlValue::round_from(x);
+    Some(match expression {
+        // An amplitude is the value squared, so none above 1 has a value.
+        Expression::Volume(v) if v.get() <= 1.0 => {
+            (C::Volume, unit(Normalized::clamped(v.get().sqrt())))
+        }
+        Expression::Pan(v) => (C::Pan, centred(v.get())),
+        Expression::Tuning(v) => {
+            let semitones = f64::from(key.get()) + v.get();
+            // The pitch is Q7.25: from 0 up to, and not, 128.
+            if !(0.0..128.0).contains(&semitones) {
+                return None;
+            }
+            let pitch = Pitch::from(key).offset_by(v);
+            (C::Pitch7_25, ControlValue::new(pitch.q7_25()))
+        }
+        Expression::Vibrato(v) => (C::SoundController8, unit(v)),
+        Expression::Expression(v) => (C::Expression, unit(v)),
+        Expression::Brightness(v) => (C::SoundController5, centred(2.0 * v.get() - 1.0)),
+        Expression::Volume(_) | Expression::Pressure(_) => return None,
+    })
+}
+
 /// Each kind of expression at its neutral value.
 fn neutral_values() -> [Expression; 7] {
     [

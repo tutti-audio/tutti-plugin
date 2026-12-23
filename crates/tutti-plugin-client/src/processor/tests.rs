@@ -7,6 +7,7 @@ use tutti_units::Normalized;
 use super::*;
 use crate::gestures::Gestures;
 use crate::values;
+use tutti_plugin_types::OutEvent;
 
 /// The count of restores a request's header has, and how many values follow it.
 fn read(server: &mut Responder, request: &mut [u8]) -> (u32, usize) {
@@ -30,6 +31,7 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
         events: 4,
         param_changes: 4,
         out_events: 4,
+        out_sysex_bytes: 8,
         out_param_changes: 4,
         sample: size_of::<f32>(),
     };
@@ -77,6 +79,7 @@ fn a_gesture_of_a_late_answer_is_known() {
         events: 4,
         param_changes: 4,
         out_events: 4,
+        out_sysex_bytes: 8,
         out_param_changes: 4,
         sample: size_of::<f32>(),
     };
@@ -126,4 +129,94 @@ fn a_gesture_of_a_late_answer_is_known() {
         .flush()
         .expect("the late answer is out of the way");
     assert!(processor.in_gesture(id));
+}
+
+/// What late answers wrote comes with the next answer's output, at offset 0 and before its own; a SysEx message that no
+/// longer fits in one block's room is dropped whole and counted.
+#[test]
+fn late_sysex_messages_come_with_the_next_block_or_are_counted() {
+    let shape = Shape {
+        max_block: 64,
+        inputs: vec![],
+        outputs: vec![],
+        events: 4,
+        param_changes: 4,
+        out_events: 4,
+        out_sysex_bytes: 8,
+        out_param_changes: 4,
+        sample: size_of::<f32>(),
+    };
+    let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
+    let (exchange, mut server) = tutti_ipc_exchange::channel(slots).expect("an exchange");
+    let (mut request, mut reply) = (vec![0; shape.request_len()], vec![0; shape.reply_len()]);
+    let (_values, waiting) = values::channel(Vec::new());
+    let gestures = Arc::new(Gestures::new(waiting.ids()));
+    let mut processor = Processor::<f32>::new(
+        InstanceId(1),
+        exchange,
+        shape,
+        waiting,
+        Accepts::default(),
+        gestures,
+        Arc::default(),
+        Arc::new(()),
+    );
+    let mut out = Output::new(&Default::default());
+    // Answers a flush with one SysEx message of five bytes, numbered `n`, at offset 3.
+    let mut answer = |n: u8| {
+        let received = server
+            .recv_timeout(Duration::from_secs(60), &mut request)
+            .expect("a request");
+        let mut put = Put::new(&mut reply);
+        Head {
+            failure: None,
+            status: None,
+            settled: true,
+            counts: ProcessorCounts::default(),
+            lost: Losses::ZERO,
+        }
+        .put(&mut put);
+        let mut written = Output::new(&Default::default());
+        let data = [0xF0, n, n, n, 0xF7];
+        written.push_event(
+            Samples::new(3),
+            OutEvent::SysEx {
+                port: 0,
+                data: &data,
+            },
+        );
+        block::put_output(&mut put, &written);
+        put.count(0);
+        let len = put.written().expect("it fits");
+        server.reply(received.seq, &reply[..len]).expect("replied");
+    };
+
+    // Two misses, each answered late: the second's message does not fit beside the first's.
+    for n in [1, 2] {
+        processor.flush().expect("sent");
+        let missed = processor.recv_deadline(Instant::now(), &mut [], &mut out);
+        assert_eq!(missed.expect_err("a miss").kind(), ErrorKind::TimedOut);
+        answer(n);
+    }
+    // A third, answered in time.
+    processor.flush().expect("sent");
+    answer(3);
+    processor
+        .recv_deadline(Instant::now() + Duration::from_secs(60), &mut [], &mut out)
+        .expect("an answer");
+    let got: Vec<(usize, Vec<u8>)> = out
+        .events()
+        .map(|e| match e.value {
+            OutEvent::SysEx { data, .. } => (e.offset.get(), data.to_vec()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (0, vec![0xF0, 1, 1, 1, 0xF7]),
+            (3, vec![0xF0, 3, 3, 3, 0xF7])
+        ]
+    );
+    assert_eq!(out.lost(), Losses::lost(1));
 }

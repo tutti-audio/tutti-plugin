@@ -11,7 +11,6 @@ use tutti_clap::{
     Processor,
 };
 use tutti_plugin_types::MAX_AUDIO_PORTS;
-use tutti_plugin_types::MAX_SYSEX_BYTES;
 use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, ProcessStatus, Setup};
 use tutti_units::{Losses, Normalized, SampleRate, Samples};
 
@@ -56,6 +55,7 @@ impl Audio {
             .saturating_add(
                 usize::try_from(capacity.out_param_changes.get()).unwrap_or(usize::MAX),
             );
+        let bytes = usize::try_from(capacity.out_sysex_bytes.get()).unwrap_or(usize::MAX);
         Audio {
             processor,
             active_inputs: active(setup.layout.inputs()),
@@ -64,7 +64,7 @@ impl Audio {
             sample_rate: setup.rate,
             params,
             list: Vec::with_capacity(input_events),
-            out: OutEvents::with_capacity(EventCapacity::new(events, MAX_SYSEX_BYTES)),
+            out: OutEvents::with_capacity(EventCapacity::new(events, bytes)),
         }
     }
 }

@@ -25,7 +25,8 @@ use tutti_vst3_sys::Steinberg::Vst::{
     ProcessSetup, RoutingInfo, SpeakerArrangement, kInfiniteTail,
 };
 use tutti_vst3_sys::Steinberg::Vst::{
-    DataEvent, Event__type0, LegacyMIDICCOutEvent, NoteOffEvent, NoteOnEvent, PolyPressureEvent,
+    DataEvent, Event__type0, LegacyMIDICCOutEvent, NoteExpressionValueEvent, NoteOffEvent,
+    NoteOnEvent, PolyPressureEvent,
 };
 use tutti_vst3_sys::Steinberg::Vst::{IHostApplication, IHostApplicationTrait, String128};
 use tutti_vst3_sys::Steinberg::{
@@ -443,7 +444,7 @@ unsafe fn emit(changes: *mut IParameterChanges) {
 }
 
 /// The events and values of a block of [`Mode::Emit`]: notes, one named with an id of the plugin's range, a legacy
-/// controller output, poly pressure and a SysEx message, and the points of two parameters, one queue after the other,
+/// controller output, poly pressure, note expressions, one of a type of the plugin's own, and three SysEx messages, and the points of two parameters, one queue after the other,
 /// and of one the plugin did not declare.
 ///
 /// # Safety
@@ -508,13 +509,41 @@ unsafe fn emit_events(events: *mut IEventList, changes: *mut IParameterChanges) 
                 polyPressure: pressure,
             },
         );
-        let message = [0xF0_u8, 0x7D, 0xF7];
-        let data = DataEvent {
-            size: 3,
-            r#type: kMidiSysEx as u32,
-            bytes: message.as_ptr(),
+        // Each of the header's shared types once (volume 0, pan 1, tuning 2, vibrato 3, expression 4, brightness 5),
+        // and one of the plugin's own (100000).
+        for (type_id, value) in [
+            (0, 0.25),
+            (1, 0.25),
+            (2, 0.5625),
+            (3, 0.25),
+            (4, 0.75),
+            (5, 0.5),
+            (100_000, 0.5),
+        ] {
+            let expression = NoteExpressionValueEvent {
+                typeId: type_id,
+                noteId: -1000,
+                value,
+            };
+            push(
+                2,
+                kNoteExpressionValueEvent as u32,
+                Event__type0 {
+                    noteExpressionValue: expression,
+                },
+            );
+        }
+        let sysex = |offset: i32, message: &[u8]| {
+            let data = DataEvent {
+                size: message.len() as u32,
+                r#type: kMidiSysEx as u32,
+                bytes: message.as_ptr(),
+            };
+            push(offset, kDataEvent as u32, Event__type0 { data });
         };
-        push(3, kDataEvent as u32, Event__type0 { data });
+        sysex(3, &[0xF0, 0x7D, 0xF7]);
+        sysex(3, &[0xF0, 0x7D, 1, 2, 3, 4, 5, 0xF7]);
+        sysex(3, &[0xF0, 0x7E, 0xF7]);
     }
     // SAFETY: null or live per the caller.
     let Some(changes) = (unsafe { ComRef::from_raw(changes) }) else {

@@ -23,3 +23,17 @@ pub(crate) fn clap(expression: Expression) -> Clap {
         Expression::Pressure(value) => Clap::Pressure(value),
     }
 }
+
+/// The expression CLAP says; `None` for a kind added since.
+pub(crate) fn from_clap(expression: Clap) -> Option<Expression> {
+    Some(match expression {
+        Clap::Volume(value) => Expression::Volume(value),
+        Clap::Pan(value) => Expression::Pan(RoundFrom::round_from(value)),
+        Clap::Tuning(value) => Expression::Tuning(value),
+        Clap::Vibrato(value) => Expression::Vibrato(value),
+        Clap::Expression(value) => Expression::Expression(value),
+        Clap::Brightness(value) => Expression::Brightness(value),
+        Clap::Pressure(value) => Expression::Pressure(value),
+        _ => return None,
+    })
+}

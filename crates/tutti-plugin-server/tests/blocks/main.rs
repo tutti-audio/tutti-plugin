@@ -100,7 +100,6 @@ impl Release {
 
 fn notes(out: &Output) -> Vec<usize> {
     out.events()
-        .iter()
         .filter(|e| matches!(e.value, OutEvent::NoteOn { .. }))
         .map(|e| e.offset.get())
         .collect()

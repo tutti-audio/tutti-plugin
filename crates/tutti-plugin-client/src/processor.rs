@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::marker::PhantomData;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -11,7 +12,7 @@ use tutti_buffers::{Float, PlanesMut};
 use tutti_events::Timed;
 use tutti_ipc_exchange::{RecvReplyTimeoutError, Requester, SendError, Seq, TryRecvReplyError};
 use tutti_plugin_types::{
-    Accepts, ErrorKind, Event, InstanceId, MAX_SYSEX_BYTES, OutEvent, Output, ParamChange, ParamId,
+    Accepts, Capacity, ErrorKind, Event, InstanceId, MAX_SYSEX_BYTES, Output, ParamChange, ParamId,
     ParamModulation, Process, ProcessError, ProcessStatus, ProcessorCounts, PushError,
     PushErrorKind, check_place,
 };
@@ -86,13 +87,12 @@ struct Owed {
     values: Option<Generation>,
 }
 
-/// What a late answer wrote, for the next [`Output`].
+/// What late answers wrote, for the next [`Output`].
 struct Late {
-    events: Vec<OutEvent>,
-    params: Vec<ParamChange>,
+    /// Their events and values, all at offset 0, in the room of one block's.
+    out: Output,
+    /// What `out` had lost when it was last passed on.
     lost: Losses,
-    most_events: usize,
-    most_params: usize,
 }
 
 /// The audio-thread half of an active plugin in a [`Server`](crate::Server).
@@ -225,11 +225,8 @@ impl<F: Float> Processor<F> {
             reset: false,
             owed: None,
             late: Late {
-                events: Vec::with_capacity(shape.out_events),
-                params: Vec::with_capacity(shape.out_param_changes),
+                out: Output::new(&late_capacity(&shape)),
                 lost: Losses::ZERO,
-                most_events: shape.out_events,
-                most_params: shape.out_param_changes,
             },
             server: ProcessorCounts::default(),
             server_lost: Losses::ZERO,
@@ -477,7 +474,10 @@ impl<F: Float> Processor<F> {
     ///
     /// - [`ErrorKind::TimedOut`]: the plugin was not done in time. You cannot wait for this block again: its audio is
     ///   dropped with its [`ProcessStatus`], and it is counted in [`blocks_lost`](ProcessorCounts::blocks_lost). Its
-    ///   events come with a later block, at offset 0. Until the plugin is done, [`send`](Self::send) fails with [`ErrorKind::Busy`].
+    ///   events, SysEx messages included, and parameter values come with a later block, at offset 0 and before that
+    ///   block's own. What late blocks made has the room of one block
+    ///   ([`Capacity::out_events`](crate::Capacity::out_events) and the like); the rest is counted in
+    ///   [`Output::lost`]. Until the plugin is done, [`send`](Self::send) fails with [`ErrorKind::Busy`].
     /// - [`ErrorKind::Gone`]: the server has ended. This does not wait for the deadline.
     /// - [`ErrorKind::InvalidInput`]: you have sent nothing, or `audio` does not match the block. In the second case
     ///   you can call this again.
@@ -534,13 +534,16 @@ impl<F: Float> Processor<F> {
         };
         let values = self.owed.take().and_then(|owed| owed.values);
         // What late answers wrote is older than this one.
-        for event in self.late.events.drain(..) {
-            out.push_event(Samples::ZERO, event);
+        let late = &mut self.late;
+        for event in late.out.events() {
+            out.push_event(event.offset, event.value);
         }
-        for change in self.late.params.drain(..) {
-            out.push_param(Samples::ZERO, change);
+        for change in late.out.params() {
+            out.push_param(change.offset, change.value);
         }
-        out.add_lost(std::mem::replace(&mut self.late.lost, Losses::ZERO));
+        out.add_lost(late.out.lost().saturating_sub(late.lost));
+        late.lost = late.out.lost();
+        late.out.clear();
         let malformed =
             || ProcessError::new(ErrorKind::Malformed, "recv: an answer that cannot be read");
         let (failure, status, rest) = self
@@ -634,16 +637,14 @@ impl<F: Float> Processor<F> {
             let event = block::get_out_event(&mut get)?;
             match &mut out {
                 Some(out) => out.push_event(event.offset, event.value),
-                None if late.events.len() < late.most_events => late.events.push(event.value),
-                None => late.lost += Losses::lost(1),
+                None => late.out.push_event(Samples::ZERO, event.value),
             }
         }
         for _ in 0..get.count()? {
             let change = block::get_point(&mut get)?;
             match &mut out {
                 Some(out) => out.push_param(change.offset, change.value),
-                None if late.params.len() < late.most_params => late.params.push(change.value),
-                None => late.lost += Losses::lost(1),
+                None => late.out.push_param(Samples::ZERO, change.value),
             }
         }
         gestures(&mut get, &self.gestures)?;
@@ -651,7 +652,7 @@ impl<F: Float> Processor<F> {
         let lost = head.lost.saturating_sub(self.server_lost);
         match out {
             Some(out) => out.add_lost(lost),
-            None => late.lost += lost,
+            None => late.out.add_lost(lost),
         }
         self.server_lost = head.lost;
         if let Some(values) = values.filter(|_| head.settled) {
@@ -736,6 +737,22 @@ impl<F: Float> Processor<F> {
             values: self.values.sent(values),
         });
         Ok(())
+    }
+}
+
+/// The room for what late answers wrote: one block's.
+fn late_capacity(shape: &Shape) -> Capacity {
+    let room = |n: usize| {
+        u32::try_from(n)
+            .ok()
+            .and_then(NonZeroU32::new)
+            .unwrap_or(NonZeroU32::MIN)
+    };
+    Capacity {
+        out_events: room(shape.out_events),
+        out_sysex_bytes: room(shape.out_sysex_bytes),
+        out_param_changes: room(shape.out_param_changes),
+        ..Capacity::default()
     }
 }
 

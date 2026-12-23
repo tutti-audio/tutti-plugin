@@ -9,7 +9,9 @@ use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_NOTE_CHOKE,
     CLAP_EVENT_NOTE_END, CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON,
     CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_MOD,
-    CLAP_EVENT_PARAM_VALUE, CLAP_NOTE_EXPRESSION_BRIGHTNESS, CLAP_TRANSPORT_HAS_BEATS_TIMELINE,
+    CLAP_EVENT_PARAM_VALUE, CLAP_NOTE_EXPRESSION_BRIGHTNESS, CLAP_NOTE_EXPRESSION_EXPRESSION,
+    CLAP_NOTE_EXPRESSION_PAN, CLAP_NOTE_EXPRESSION_PRESSURE, CLAP_NOTE_EXPRESSION_TUNING,
+    CLAP_NOTE_EXPRESSION_VIBRATO, CLAP_NOTE_EXPRESSION_VOLUME, CLAP_TRANSPORT_HAS_BEATS_TIMELINE,
     CLAP_TRANSPORT_HAS_SECONDS_TIMELINE, CLAP_TRANSPORT_HAS_TEMPO,
     CLAP_TRANSPORT_HAS_TIME_SIGNATURE, clap_event_header, clap_event_midi, clap_event_midi_sysex,
     clap_event_note, clap_event_note_expression, clap_event_param_gesture, clap_event_param_mod,
@@ -541,8 +543,9 @@ pub(super) unsafe fn emit_edits(events: *const clap_output_events, told: u8) {
 }
 
 /// The events and values of a block of [`Mode::Emit`], in time order: what a host's output holds (notes, a channel
-/// voice message, parameter values) among what it does not (a system message, a SysEx message, a note-off of no one
-/// key, a note expression, a value of no parameter, one out of range), and a gesture with no value.
+/// voice message, note expressions, three SysEx messages, parameter values) among what it does not (a system message,
+/// a note-off of no one key, a note expression on no one port, a value of no parameter, one out of range), and a
+/// gesture with no value.
 ///
 /// # Safety
 ///
@@ -609,20 +612,40 @@ unsafe fn emit_events(events: *const clap_output_events) {
     push(&sysex.header);
     push(&note(2, CLAP_EVENT_NOTE_OFF, 7, 61, 0.25).header);
     push(&note(2, CLAP_EVENT_NOTE_OFF, -1, -1, 0.25).header);
-    let expression = clap_event_note_expression {
-        header: header(
-            size_of::<clap_event_note_expression>(),
-            2,
-            CLAP_EVENT_NOTE_EXPRESSION,
-        ),
-        expression_id: CLAP_NOTE_EXPRESSION_BRIGHTNESS,
-        note_id: -1,
-        port_index: 0,
-        channel: 1,
-        key: 60,
-        value: 0.5,
+    // Each expression of the header once, on the note of key 60; then one for every channel and key of the id 7, and
+    // one on no one port, which is no event of any port.
+    let expression = |expression_id, note_id, port_index, channel, key, value| {
+        let event = clap_event_note_expression {
+            header: header(
+                size_of::<clap_event_note_expression>(),
+                2,
+                CLAP_EVENT_NOTE_EXPRESSION,
+            ),
+            expression_id,
+            note_id,
+            port_index,
+            channel,
+            key,
+            value,
+        };
+        push(&event.header);
     };
-    push(&expression.header);
+    expression(CLAP_NOTE_EXPRESSION_BRIGHTNESS, -1, 0, 1, 60, 0.5);
+    expression(CLAP_NOTE_EXPRESSION_VOLUME, -1, 0, 1, 60, 2.0);
+    expression(CLAP_NOTE_EXPRESSION_PAN, -1, 0, 1, 60, 0.25);
+    expression(CLAP_NOTE_EXPRESSION_VIBRATO, -1, 0, 1, 60, 0.25);
+    expression(CLAP_NOTE_EXPRESSION_EXPRESSION, -1, 0, 1, 60, 0.75);
+    expression(CLAP_NOTE_EXPRESSION_PRESSURE, -1, 0, 1, 60, 0.125);
+    expression(CLAP_NOTE_EXPRESSION_TUNING, 7, 0, -1, -1, 15.0);
+    expression(CLAP_NOTE_EXPRESSION_TUNING, 7, -1, 1, 61, 15.0);
+    let message = [0xF0, 0x7D, 1, 2, 3, 4, 5, 0xF7];
+    let longer = clap_event_midi_sysex {
+        header: header(size_of::<clap_event_midi_sysex>(), 2, CLAP_EVENT_MIDI_SYSEX),
+        port_index: 0,
+        buffer: message.as_ptr(),
+        size: 8,
+    };
+    push(&longer.header);
     push(&value(3, 99, 0.5).header);
     push(&value(3, gain.id, 100.0).header);
     for type_ in [CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END] {
@@ -632,6 +655,14 @@ unsafe fn emit_events(events: *const clap_output_events) {
         };
         push(&gesture.header);
     }
+    let message = [0xF0, 0x7E, 0xF7];
+    let last = clap_event_midi_sysex {
+        header: header(size_of::<clap_event_midi_sysex>(), 3, CLAP_EVENT_MIDI_SYSEX),
+        port_index: 0,
+        buffer: message.as_ptr(),
+        size: 3,
+    };
+    push(&last.header);
 }
 
 /// The host's buffers of one direction.

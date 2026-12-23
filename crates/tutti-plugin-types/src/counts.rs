@@ -10,7 +10,8 @@ pub struct ProcessorCounts {
     /// Blocks that failed.
     pub blocks_lost: Losses,
     /// Events and parameter values from the plugin that did not fit in the [`Capacity`](crate::Capacity), or that the
-    /// plugin's format does not allow.
+    /// plugin's format does not allow. A SysEx message that did not fit whole in
+    /// [`Capacity::out_sysex_bytes`](crate::Capacity::out_sysex_bytes) is one.
     pub output_lost: Losses,
     /// Events you pushed that did not reach the plugin, because they were refused or their block failed.
     pub input_events_dropped: Losses,

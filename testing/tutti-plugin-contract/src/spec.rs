@@ -2,11 +2,14 @@
 //! read from the plugin. A figure that differs by format has one value per format.
 
 use tutti_buffers::{ChannelCount, ChannelMap};
+use tutti_midi1::channel_voice::NoteNumber;
 use tutti_plugin_db::{ClapId, ClassUid, PluginId};
 use tutti_plugin_types::{
-    AudioPort, ErrorKind, EventPort, Layout, ParamFlags, PortRole, Ports, ProcessStatus,
+    AudioPort, ErrorKind, EventPort, Expression, Layout, OutEvent, OutNoteId, ParamFlags, PortRole,
+    Ports, ProcessStatus,
 };
 use tutti_shared_plugin::transcript::Kind;
+use tutti_units::{Amplitude, Normalized, Pan, Semitones};
 
 use crate::Format;
 use crate::harness::Gap;
@@ -120,6 +123,86 @@ pub fn gaps(format: Format) -> &'static [Gap] {
         Format::Clap => &[],
         Format::Vst3 => &[],
     }
+}
+
+/// The three SysEx messages a block of the `Emit` mode writes, in order: 3, 8 and 3 bytes.
+pub const OUT_SYSEX: [&[u8]; 3] = [
+    &[0xF0, 0x7D, 0xF7],
+    &[0xF0, 0x7D, 1, 2, 3, 4, 5, 0xF7],
+    &[0xF0, 0x7E, 0xF7],
+];
+
+/// The offsets [`OUT_SYSEX`] are written at.
+pub fn out_sysex_offsets(format: Format) -> [usize; 3] {
+    match format {
+        Format::Clap => [1, 2, 3],
+        Format::Vst3 => [3, 3, 3],
+    }
+}
+
+/// The note expressions a block of the `Emit` mode writes at offset 2, as the headers' ranges read them: CLAP's seven,
+/// each in its own unit but the pan of 0 to 1, and a tuning for every channel and key of the id 7; VST 3's six shared
+/// types, normalized (`ivstnoteexpression.h`: a volume of 0.25 is 0 dB, a pan of 0.5 the centre, a tuning
+/// `240 * (value - 0.5)` semitones), of the id -1000.
+///
+/// # Panics
+///
+/// Never: every value is in its type's range.
+pub fn out_expressions(format: Format) -> Vec<OutEvent<'static>> {
+    let (brightness, volume, pan, tuning) = (
+        Expression::Brightness(normalized(0.5)),
+        Expression::Volume(Amplitude::new(2.0).expect("an amplitude")),
+        Expression::Pan(Pan::new(-0.5).expect("a pan")),
+        Expression::Tuning(Semitones::new(15.0)),
+    );
+    let (vibrato, expression) = (
+        Expression::Vibrato(normalized(0.25)),
+        Expression::Expression(normalized(0.75)),
+    );
+    let (channel, key, id, list) = match format {
+        Format::Clap => (
+            Some(1),
+            NoteNumber::new(60),
+            None,
+            vec![
+                brightness,
+                volume,
+                pan,
+                vibrato,
+                expression,
+                Expression::Pressure(normalized(0.125)),
+            ],
+        ),
+        Format::Vst3 => (
+            None,
+            None,
+            OutNoteId::new(-1000),
+            vec![
+                Expression::Volume(Amplitude::new(1.0).expect("an amplitude")),
+                pan,
+                tuning,
+                vibrato,
+                expression,
+                brightness,
+            ],
+        ),
+    };
+    let on = |channel, key, id, expression| OutEvent::NoteExpression {
+        port: 0,
+        channel,
+        key,
+        id,
+        expression,
+    };
+    let mut events: Vec<_> = list.into_iter().map(|e| on(channel, key, id, e)).collect();
+    if format == Format::Clap {
+        events.push(on(None, None, OutNoteId::new(7), tuning));
+    }
+    events
+}
+
+fn normalized(value: f64) -> Normalized {
+    Normalized::new(value).expect("a normalized value")
 }
 
 /// What a block answers after each value of the `Script` parameter, 0 for none: CLAP's four answers

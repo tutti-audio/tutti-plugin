@@ -187,13 +187,13 @@ mod ports {
     fn capacity_is_its_numbers() {
         assert_eq!(
             serde_json::to_string(&Capacity::default()).unwrap(),
-            r#"{"events":2048,"param_changes":2048,"out_events":2048,"out_param_changes":2048,"notes":256}"#
+            r#"{"events":2048,"param_changes":2048,"out_events":2048,"out_sysex_bytes":65536,"out_param_changes":2048,"notes":256}"#
         );
     }
 
     #[test]
     fn a_zero_capacity_is_refused() {
-        let json = r#"{"events":0,"param_changes":1,"out_events":1,"out_param_changes":1,"notes":1,"notices":1}"#;
+        let json = r#"{"events":0,"param_changes":1,"out_events":1,"out_sysex_bytes":1,"out_param_changes":1,"notes":1,"notices":1}"#;
         assert!(serde_json::from_str::<Capacity>(json).is_err());
     }
 
@@ -326,25 +326,43 @@ mod event {
             id: ParamId::new(7),
             amount: Bipolar::new(-0.5).unwrap(),
         });
-        through_json(OutEvent::NoteOn {
-            port: 1,
-            channel: 2,
-            key: key(),
-            velocity: half_velocity(),
-            id: OutNoteId::new(-1000),
-        });
-        through_json(OutEvent::NoteOff {
-            port: 0,
-            channel: 0,
-            key: key(),
-            velocity: half_velocity(),
-            id: None,
-        });
-        through_json(OutEvent::Midi {
-            port: 0,
-            channel: 9,
-            message: Message::ProgramChange(U7::new(5).unwrap()),
-        });
+        let out_events = [
+            OutEvent::NoteOn {
+                port: 1,
+                channel: 2,
+                key: key(),
+                velocity: half_velocity(),
+                id: OutNoteId::new(-1000),
+            },
+            OutEvent::NoteOff {
+                port: 0,
+                channel: 0,
+                key: key(),
+                velocity: half_velocity(),
+                id: None,
+            },
+            OutEvent::NoteExpression {
+                port: 0,
+                channel: None,
+                key: Some(key()),
+                id: OutNoteId::new(3),
+                expression: Expression::Vibrato(half()),
+            },
+            OutEvent::Midi {
+                port: 0,
+                channel: 9,
+                message: Message::ProgramChange(U7::new(5).unwrap()),
+            },
+            OutEvent::SysEx {
+                port: 2,
+                data: &[0xf0, 0x7e, 0xf7],
+            },
+        ];
+        // A SysEx message borrows its bytes, so this needs a format that lends them.
+        for event in out_events {
+            let bytes = postcard::to_stdvec(&event).unwrap();
+            assert_eq!(postcard::from_bytes::<OutEvent<'_>>(&bytes).unwrap(), event);
+        }
     }
 
     fn half_velocity() -> Velocity {

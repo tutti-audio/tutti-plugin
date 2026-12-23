@@ -257,6 +257,25 @@ fn no_bytes_panic_a_read() {
     for event in events(&data) {
         put_event(&mut put, 1, &event);
     }
+    let mut out = Output::new(&tutti_plugin_types::Capacity::default());
+    out.push_event(
+        Samples::new(1),
+        OutEvent::SysEx {
+            port: 0,
+            data: &data,
+        },
+    );
+    out.push_event(
+        Samples::new(2),
+        OutEvent::NoteExpression {
+            port: 0,
+            channel: Some(1),
+            key: None,
+            id: None,
+            expression: Expression::Vibrato(Normalized::new(0.5).unwrap()),
+        },
+    );
+    put_output(&mut put, &out);
     let len = put.written().unwrap();
 
     let read = |bytes: &[u8]| {
@@ -333,4 +352,50 @@ fn the_longest_block_fits_its_slots() {
     put.bytes(&vec![0; MAX_SYSEX_BYTES]);
     put.bytes(&vec![0; shape.audio_len(&shape.inputs, 32)]);
     assert!(put.written().is_some());
+}
+
+/// What a plugin writes reads back as written, a note expression with any part of its note left out; a SysEx record
+/// cut short is no event.
+#[test]
+fn out_events_read_back_as_written() {
+    let data = [0xF0, 0x7E, 0x01, 0xF7];
+    let expression = |channel, key, id| OutEvent::NoteExpression {
+        port: 2,
+        channel,
+        key,
+        id,
+        expression: Expression::Tuning(Semitones::new(-1.5)),
+    };
+    let events = [
+        expression(Some(3), Some(key(60)), OutNoteId::new(-1000)),
+        expression(None, Some(key(0)), None),
+        expression(Some(0), None, OutNoteId::new(7)),
+        expression(None, None, None),
+        OutEvent::SysEx {
+            port: 1,
+            data: &data,
+        },
+    ];
+    let mut out = Output::new(&tutti_plugin_types::Capacity::default());
+    for (offset, event) in events.into_iter().enumerate() {
+        out.push_event(Samples::new(offset), event);
+    }
+    let mut buf = [0; 512];
+    let mut put = Put::new(&mut buf);
+    put_output(&mut put, &out);
+    let len = put.written().unwrap();
+    let mut get = Get::new(&buf[..len]);
+    assert_eq!(get.count(), Some(events.len()));
+    for (offset, event) in events.into_iter().enumerate() {
+        let read = get_out_event(&mut get).expect("an event");
+        assert_eq!((read.offset.get(), read.value), (offset, event));
+    }
+
+    // The SysEx record is the last one: without its last byte, and without the param list's count, it is refused.
+    let mut get = Get::new(&buf[..len - 5]);
+    let _ = get.count();
+    for _ in 0..events.len() - 1 {
+        get_out_event(&mut get).expect("an event");
+    }
+    assert_eq!(get_out_event(&mut get), None);
 }

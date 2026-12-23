@@ -5,7 +5,8 @@ use tutti_units::SampleRate;
 
 use crate::Layout;
 
-/// The most bytes of system exclusive data one block takes.
+/// The most bytes of system exclusive data you can give a plugin in one block. What it sends back has its own limit,
+/// [`Capacity::out_sysex_bytes`].
 pub const MAX_SYSEX_BYTES: usize = 64 * 1024;
 
 /// Whether a plugin plays in real time or renders to a file.
@@ -43,6 +44,11 @@ pub struct Capacity {
     pub param_changes: NonZeroU32,
     /// Events the plugin sends back in one block.
     pub out_events: NonZeroU32,
+    /// Bytes of System Exclusive messages the plugin sends back in one block, all messages together. The default is
+    /// 64 KiB. A message that does not fit whole in what is left is dropped, never cut, and counted as lost: see
+    /// [`ProcessorCounts::output_lost`](crate::ProcessorCounts::output_lost) and
+    /// [`Output::lost`](crate::Output::lost).
+    pub out_sysex_bytes: NonZeroU32,
     /// Parameter values the plugin sends back in one block.
     pub out_param_changes: NonZeroU32,
     /// Notes that can sound at the same time with an id. The default is 256.
@@ -56,6 +62,7 @@ impl Default for Capacity {
             events: EVENTS,
             param_changes: EVENTS,
             out_events: EVENTS,
+            out_sysex_bytes: NonZeroU32::new(MAX_SYSEX_BYTES as u32).unwrap(),
             out_param_changes: EVENTS,
             notes: NonZeroU32::new(256).unwrap(),
         }

@@ -51,6 +51,7 @@ pub struct Shape {
     /// The parameter changes and modulations of a block together, and the values beside them.
     pub param_changes: usize,
     pub out_events: usize,
+    pub out_sysex_bytes: usize,
     pub out_param_changes: usize,
     /// The bytes of a sample.
     pub sample: usize,
@@ -76,6 +77,7 @@ impl Shape {
             events: size(setup.capacity.events),
             param_changes: size(setup.capacity.param_changes),
             out_events: size(setup.capacity.out_events),
+            out_sysex_bytes: size(setup.capacity.out_sysex_bytes),
             out_param_changes: size(setup.capacity.out_param_changes),
             sample: size_of::<F>(),
         }
@@ -109,6 +111,7 @@ impl Shape {
         [
             HEAD_ROOM,
             self.out_events.saturating_mul(EVENT),
+            self.out_sysex_bytes,
             self.out_param_changes.saturating_mul(CHANGE),
             self.param_changes.saturating_mul(GESTURE),
             self.audio_len(&self.outputs, self.max_block),
@@ -440,6 +443,31 @@ fn get_id(get: &mut Get<'_>) -> Option<Option<NoteId>> {
     }
 }
 
+fn get_out_id(get: &mut Get<'_>) -> Option<Option<OutNoteId>> {
+    match get.i32()? {
+        NO_ID => Some(None),
+        id => OutNoteId::new(id).map(Some),
+    }
+}
+
+/// Which parts of an outgoing note expression's note are named.
+const CHANNEL: u8 = 1;
+const KEY: u8 = 2;
+
+fn put_expression(put: &mut Put<'_>, expression: Expression) {
+    let (kind, value) = match expression {
+        Expression::Volume(v) => (0, v.get()),
+        Expression::Pan(v) => (1, v.get()),
+        Expression::Tuning(v) => (2, v.get()),
+        Expression::Vibrato(v) => (3, v.get()),
+        Expression::Expression(v) => (4, v.get()),
+        Expression::Brightness(v) => (5, v.get()),
+        Expression::Pressure(v) => (6, v.get()),
+    };
+    put.u8(kind);
+    put.f64(value);
+}
+
 fn put_midi(put: &mut Put<'_>, port: u16, channel: u16, message: Message) {
     put.u8(MIDI);
     put.u16(port);
@@ -504,17 +532,7 @@ pub fn put_event(put: &mut Put<'_>, offset: u32, event: &Event<'_>) -> bool {
         } => {
             put_note(put, EXPRESSION, port, channel, key);
             put.i32(id.map_or(NO_ID, NoteId::get));
-            let (kind, value) = match expression {
-                Expression::Volume(v) => (0, v.get()),
-                Expression::Pan(v) => (1, v.get()),
-                Expression::Tuning(v) => (2, v.get()),
-                Expression::Vibrato(v) => (3, v.get()),
-                Expression::Expression(v) => (4, v.get()),
-                Expression::Brightness(v) => (5, v.get()),
-                Expression::Pressure(v) => (6, v.get()),
-            };
-            put.u8(kind);
-            put.f64(value);
+            put_expression(put, expression);
         }
         Event::Midi {
             port,
@@ -606,7 +624,7 @@ pub fn get_event<'a>(get: &mut Get<'a>) -> Option<Timed<Event<'a>>> {
     Some(Timed::new(offset, event))
 }
 
-fn put_out_event(put: &mut Put<'_>, offset: Samples, event: &OutEvent) {
+fn put_out_event(put: &mut Put<'_>, offset: Samples, event: &OutEvent<'_>) {
     put.count(offset.get());
     match *event {
         OutEvent::NoteOn {
@@ -636,22 +654,40 @@ fn put_out_event(put: &mut Put<'_>, offset: Samples, event: &OutEvent) {
             channel,
             message,
         } => put_midi(put, port, channel, message),
+        OutEvent::NoteExpression {
+            port,
+            channel,
+            key,
+            id,
+            expression,
+        } => {
+            put.u8(EXPRESSION);
+            put.u16(port);
+            put.u8(flag(channel.is_some(), CHANNEL) | flag(key.is_some(), KEY));
+            put.u16(channel.unwrap_or(0));
+            put.u8(key.map_or(0, NoteNumber::get));
+            put.i32(id.map_or(NO_ID, OutNoteId::get));
+            put_expression(put, expression);
+        }
+        OutEvent::SysEx { port, data } => {
+            put.u8(SYSEX);
+            put.u16(port);
+            put.count(data.len());
+            put.bytes(data);
+        }
         // A kind this protocol does not know: the server is built with the types it sends.
         _ => put.u8(u8::MAX),
     }
 }
 
 /// Reads an event a plugin wrote and its offset.
-pub fn get_out_event(get: &mut Get<'_>) -> Option<Timed<OutEvent>> {
+pub fn get_out_event<'a>(get: &mut Get<'a>) -> Option<Timed<OutEvent<'a>>> {
     let offset = Samples::new(get.count()?);
     let event = match get.u8()? {
         tag @ (NOTE_ON | NOTE_OFF) => {
             let (port, channel, key) = (get.u16()?, get.u16()?, get_key(get)?);
             let velocity = Velocity::new(get.f64()?)?;
-            let id = match get.i32()? {
-                NO_ID => None,
-                id => Some(OutNoteId::new(id)?),
-            };
+            let id = get_out_id(get)?;
             if tag == NOTE_ON {
                 OutEvent::NoteOn {
                     port,
@@ -676,6 +712,30 @@ pub fn get_out_event(get: &mut Get<'_>) -> Option<Timed<OutEvent>> {
                 port,
                 channel,
                 message,
+            }
+        }
+        EXPRESSION => {
+            let port = get.u16()?;
+            let named = get.u8()?;
+            let (channel, key) = (get.u16()?, get.u8()?);
+            let key = match named & KEY {
+                0 => None,
+                _ => Some(NoteNumber::new(key)?),
+            };
+            OutEvent::NoteExpression {
+                port,
+                channel: (named & CHANNEL != 0).then_some(channel),
+                key,
+                id: get_out_id(get)?,
+                expression: get_expression(get)?,
+            }
+        }
+        SYSEX => {
+            let port = get.u16()?;
+            let len = get.count()?;
+            OutEvent::SysEx {
+                port,
+                data: get.bytes(len)?,
             }
         }
         _ => return None,

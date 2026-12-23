@@ -149,7 +149,7 @@ pub enum ProcessStatus {
     Sleep,
 }
 
-/// The notes, MIDI messages and parameter values a plugin sends back.
+/// The notes, note expressions, MIDI messages and parameter values a plugin sends back.
 ///
 /// Create one before the audio starts and pass it to every block. Each block replaces what is in it. It never allocates
 /// after it was created, so there is a limit to what fits; the rest is counted in [`lost`](Self::lost).
@@ -164,8 +164,10 @@ pub enum ProcessStatus {
 /// // ... `processor.process(block, &mut output)` ...
 ///
 /// for event in output.events() {
-///     if let OutEvent::NoteOn { key, .. } = event.value {
-///         println!("{key:?} starts at sample {}", event.offset.get());
+///     match event.value {
+///         OutEvent::NoteOn { key, .. } => println!("{key:?} starts at sample {}", event.offset.get()),
+///         OutEvent::SysEx { data, .. } => println!("a SysEx message of {} bytes", data.len()),
+///         _ => {}
 ///     }
 /// }
 /// for change in output.params() {
@@ -177,41 +179,116 @@ pub enum ProcessStatus {
 ///
 /// - When your user moves a knob in the plugin's window, that is not in here. You get it from
 ///   `Controller::take_notices`.
-/// - These are never in the lists, and are counted in [`lost`](Self::lost): note expressions, system messages including
-///   SysEx, a value for a single note, a value or knob movement of a parameter the plugin does not have, a value
-///   outside its range, a knob movement that ends before it begins, and a CLAP note-off that is not for one key.
+/// - These are never in the lists, and are counted in [`lost`](Self::lost): system messages other than SysEx, a value
+///   for a single note, a value or knob movement of a parameter the plugin does not have, a value outside its range, a
+///   knob movement that ends before it begins, a CLAP note-off that is not for one key, a CLAP note expression on no
+///   one port, and a VST 3 note expression of a type that is not one of [`Expression`](crate::Expression)'s.
 /// - VST 3 key pressure and controller events are MIDI messages here.
 pub struct Output {
     /// Never longer than `most_events`.
-    events: Vec<Timed<OutEvent>>,
+    events: Vec<Timed<Stored>>,
     most_events: usize,
+    /// The bytes of the SysEx messages in `events`, one after another. Never longer than `most_sysex`.
+    sysex: Vec<u8>,
+    most_sysex: usize,
     /// Never longer than `most_params`.
     params: Vec<Timed<ParamChange>>,
     most_params: usize,
     lost: Losses,
 }
 
+/// An event as [`Output`] keeps it: a SysEx message's bytes are a range of the output's own.
+#[derive(Clone, Copy)]
+enum Stored {
+    /// Any event but a SysEx message, which borrows nothing.
+    Event(OutEvent<'static>),
+    SysEx {
+        port: u16,
+        start: usize,
+        len: usize,
+    },
+}
+
+/// The events of an [`Output`], in the order they happen: see [`Output::events`].
+///
+/// A SysEx message's bytes are borrowed from the output.
+#[derive(Clone)]
+pub struct OutEvents<'a> {
+    events: std::slice::Iter<'a, Timed<Stored>>,
+    sysex: &'a [u8],
+}
+
+impl<'a> OutEvents<'a> {
+    fn lend(&self, stored: &Timed<Stored>) -> Timed<OutEvent<'a>> {
+        let event = match stored.value {
+            Stored::Event(event) => event,
+            Stored::SysEx { port, start, len } => OutEvent::SysEx {
+                port,
+                data: &self.sysex[start..start + len],
+            },
+        };
+        Timed::new(stored.offset, event)
+    }
+}
+
+impl<'a> Iterator for OutEvents<'a> {
+    type Item = Timed<OutEvent<'a>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let stored = self.events.next()?;
+        Some(self.lend(stored))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.events.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for OutEvents<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let stored = self.events.next_back()?;
+        Some(self.lend(stored))
+    }
+}
+
+impl ExactSizeIterator for OutEvents<'_> {}
+
+impl std::iter::FusedIterator for OutEvents<'_> {}
+
+impl fmt::Debug for OutEvents<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.clone()).finish()
+    }
+}
+
 impl Output {
-    /// Creates an empty output with the room `capacity` asks for: [`Capacity::out_events`] events and
-    /// [`Capacity::out_param_changes`] parameter values for each block.
+    /// Creates an empty output with the room `capacity` asks for: [`Capacity::out_events`] events,
+    /// [`Capacity::out_sysex_bytes`] bytes of SysEx messages and [`Capacity::out_param_changes`] parameter values for
+    /// each block.
     #[must_use]
     pub fn new(capacity: &Capacity) -> Output {
         let size = |n: NonZeroU32| usize::try_from(n.get()).unwrap_or(usize::MAX);
         let (most_events, most_params) =
             (size(capacity.out_events), size(capacity.out_param_changes));
+        let most_sysex = size(capacity.out_sysex_bytes);
         Output {
             events: Vec::with_capacity(most_events),
             most_events,
+            sysex: Vec::with_capacity(most_sysex),
+            most_sysex,
             params: Vec::with_capacity(most_params),
             most_params,
             lost: Losses::ZERO,
         }
     }
 
-    /// Returns the notes and MIDI messages of the last block, in the order they happen.
+    /// Returns the notes, note expressions and MIDI messages of the last block, in the order they happen.
     #[must_use]
-    pub fn events(&self) -> &[Timed<OutEvent>] {
-        &self.events
+    pub fn events(&self) -> OutEvents<'_> {
+        OutEvents {
+            events: self.events.iter(),
+            sysex: &self.sysex,
+        }
     }
 
     /// Returns the parameter values the plugin changed in the last block, in the order they happen.
@@ -233,18 +310,79 @@ impl Output {
     /// block.
     pub fn clear(&mut self) {
         self.events.clear();
+        self.sysex.clear();
         self.params.clear();
     }
 
     /// Adds an event at `offset` samples into the block. A host calls this, in the order the events happen.
     ///
-    /// If the list is full, the event is counted in [`lost`](Self::lost).
-    pub fn push_event(&mut self, offset: Samples, event: OutEvent) {
-        if self.events.len() < self.most_events {
-            self.events.push(Timed::new(offset, event));
-        } else {
-            self.add_lost(Losses::lost(1));
+    /// The bytes of a SysEx message are copied.
+    ///
+    /// If the list is full, or a SysEx message does not fit whole in the room that is left for bytes, the event is
+    /// counted in [`lost`](Self::lost). It does not allocate.
+    pub fn push_event(&mut self, offset: Samples, event: OutEvent<'_>) {
+        if self.events.len() >= self.most_events {
+            return self.add_lost(Losses::lost(1));
         }
+        let stored = match event {
+            OutEvent::NoteOn {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            } => Stored::Event(OutEvent::NoteOn {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            }),
+            OutEvent::NoteOff {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            } => Stored::Event(OutEvent::NoteOff {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            }),
+            OutEvent::NoteExpression {
+                port,
+                channel,
+                key,
+                id,
+                expression,
+            } => Stored::Event(OutEvent::NoteExpression {
+                port,
+                channel,
+                key,
+                id,
+                expression,
+            }),
+            OutEvent::Midi {
+                port,
+                channel,
+                message,
+            } => Stored::Event(OutEvent::Midi {
+                port,
+                channel,
+                message,
+            }),
+            OutEvent::SysEx { port, data } => {
+                let (start, len) = (self.sysex.len(), data.len());
+                if len > self.most_sysex - start {
+                    return self.add_lost(Losses::lost(1));
+                }
+                self.sysex.extend_from_slice(data);
+                Stored::SysEx { port, start, len }
+            }
+        };
+        self.events.push(Timed::new(offset, stored));
     }
 
     /// Adds a parameter value at `offset` samples into the block. A host calls this, in the order the changes happen,

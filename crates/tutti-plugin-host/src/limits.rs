@@ -21,10 +21,13 @@
 //!
 //! In both formats:
 //!
-//! - Of what a plugin sends, you get note ons and offs, MIDI 1.0 channel messages and parameter values. Everything else
-//!   is lost and counted in [`output_lost`](crate::ProcessorCounts::output_lost): note chokes, note expression, System
-//!   Exclusive and other system messages, MIDI 2.0, chords and scales, parameter modulation, and a parameter value for
-//!   one note.
+//! - Of what a plugin sends, you get note ons and offs, note expressions, MIDI 1.0 channel messages, System Exclusive
+//!   messages and parameter values. Everything else is lost and counted in
+//!   [`Output::lost`](crate::Output::lost): note chokes, other system messages, MIDI 2.0, chords and scales, parameter
+//!   modulation, a parameter value for one note, and a note expression of a type that is not one of
+//!   [`Expression`](crate::Expression)'s.
+//! - SysEx messages have a room of their own, [`Capacity::out_sysex_bytes`](crate::Capacity::out_sysex_bytes) a block.
+//!   One that does not fit whole is dropped and counted.
 //! - You cannot send MIDI 2.0. [`Event::Midi`](crate::Event::Midi) is MIDI 1.0; the `tutti-plugin-ump` crate converts.
 //! - A block's input and output are separate buffers; a plugin cannot process in place.
 //! - No channel is marked silent or constant, in either direction.
@@ -39,6 +42,7 @@
 //!
 //! - Only the predefined note expressions can be sent: no custom, text, phoneme or integer ones.
 //! - Chord and scale events cannot be sent, and a note has no tuning or length.
+//! - A note expression a plugin sends names its note by id alone, with no channel or key.
 //! - The transport has no chord, no video frame rate and no MIDI clock.
 //! - No block is a prefetch block.
 //! - A plugin does not say whether it needs more blocks: the [`ProcessStatus`](crate::ProcessStatus) of a block is

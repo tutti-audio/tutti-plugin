@@ -174,10 +174,17 @@ pub struct ParamModulation {
 /// Something a plugin sends back while it plays, such as a note of an arpeggiator.
 ///
 /// `port` is the index of one of the plugin's event output ports. `channel` counts from 0.
+///
+/// The bytes of a [`SysEx`](Self::SysEx) message are borrowed from the [`Output`](crate::Output) it was read from.
+///
+/// # Serde
+///
+/// As [`Event`]: a [`SysEx`](Self::SysEx) event can only be read from data in memory, and only from a format that
+/// stores bytes as they are.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
-pub enum OutEvent {
+pub enum OutEvent<'a> {
     /// A note starts.
     NoteOn {
         /// The event port.
@@ -212,5 +219,30 @@ pub enum OutEvent {
         channel: u16,
         /// The message.
         message: Message,
+    },
+    /// A change to a note that is sounding, such as its pitch or volume.
+    ///
+    /// The plugin names the note by its channel and key, its id, or both. A CLAP plugin may leave any of the three out,
+    /// which means every value of it. A VST 3 plugin names the id alone: take the channel and key from the
+    /// [`NoteOn`](Self::NoteOn) with that id.
+    NoteExpression {
+        /// The event port.
+        port: u16,
+        /// The channel, if the plugin named one.
+        channel: Option<u16>,
+        /// The key, if the plugin named one.
+        key: Option<NoteNumber>,
+        /// The note's id, if the plugin named one.
+        id: Option<OutNoteId>,
+        /// What changes, and to what.
+        expression: Expression,
+    },
+    /// A MIDI System Exclusive message.
+    SysEx {
+        /// The event port.
+        port: u16,
+        /// The message's bytes, as the plugin wrote them.
+        #[cfg_attr(feature = "serde", serde(borrow, with = "serde_bytes"))]
+        data: &'a [u8],
     },
 }

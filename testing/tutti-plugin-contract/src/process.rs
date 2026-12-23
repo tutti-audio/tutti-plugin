@@ -739,7 +739,7 @@ fn every_point_a_plugin_writes_arrives(ctx: &Ctx<'_>) {
         on_audio_thread(|| run_block(&mut processor, &mut out, &inputs, &mut outputs))
             .expect("a block");
         assert_eq!(out.params(), [change_at(0), change_at(1), change_at(2)]);
-        assert!(out.events().is_empty());
+        assert_eq!(out.events().len(), 0);
         assert_eq!(out.lost(), Losses::ZERO);
     }
     assert_eq!(processor.counts().output_lost, Losses::ZERO);

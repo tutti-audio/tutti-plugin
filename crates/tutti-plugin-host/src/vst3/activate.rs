@@ -118,18 +118,15 @@ fn input_capacity(setup: &Setup) -> BlockCapacity {
 
 /// What one block can carry from the plugin, as the app's [`Capacity`](crate::Capacity) says.
 pub(crate) fn output_capacity(setup: &Setup) -> BlockCapacity {
-    block_capacity(setup.capacity.out_events, setup.capacity.out_param_changes)
+    let capacity = setup.capacity;
+    BlockCapacity {
+        events: EventCapacity::new(size(capacity.out_events), size(capacity.out_sysex_bytes)),
+        changes: ChangeCapacity::new(PARAM_QUEUES, size(capacity.out_param_changes)),
+    }
 }
 
 fn size(n: NonZeroU32) -> usize {
     usize::try_from(n.get()).unwrap_or(usize::MAX)
-}
-
-fn block_capacity(events: NonZeroU32, param_changes: NonZeroU32) -> BlockCapacity {
-    BlockCapacity {
-        events: EventCapacity::new(size(events), MAX_SYSEX_BYTES),
-        changes: ChangeCapacity::new(PARAM_QUEUES, size(param_changes)),
-    }
 }
 
 /// A plugin that was set up and not activated, back as the inactive plugin a [`Plugin`] holds.

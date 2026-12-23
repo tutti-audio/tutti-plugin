@@ -36,6 +36,17 @@
 //!
 //! An event does not say when it happens. Wrap it in a `Timed` with the time of the packet, and push it to the plugin.
 //!
+//! # The way out
+//!
+//! [`to_ump`] gives the packets of one event a plugin sent, SysEx messages and note expressions included. These have no
+//! packet, and are a [`ToUmpError`]; count them if your app needs to know:
+//!
+//! - A control change that MIDI 2.0 only knows as part of a larger message.
+//! - A channel above 15.
+//! - SysEx bytes that are no whole message.
+//! - A note expression that names no channel and key, as a VST 3 plugin's: fill them in from the note-on with its id.
+//! - A volume above 1, or a tuning past the pitches MIDI 2.0 has.
+//!
 //! # What you have to handle yourself
 //!
 //! - **SysEx:** put the packets together with `tutti_ump::sysex7::Assembler`, add `0xF0` and `0xF7` with
@@ -104,7 +115,7 @@ mod expression;
 mod to_ump;
 
 pub use converter::{Converter, Counts, MAX_EVENTS};
-pub use to_ump::{ToUmpError, to_ump};
+pub use to_ump::{Packets, ToUmpError, to_ump};
 pub use tutti_midi1;
 pub use tutti_plugin_types;
 pub use tutti_ump;

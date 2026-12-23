@@ -4,8 +4,9 @@ use tutti_midi1::U7;
 use tutti_midi1::channel_voice::Message;
 use tutti_plugin_types::{OutEvent, OutNoteId, Output, ParamChange};
 use tutti_units::{Losses, RoundFrom, Samples};
-use tutti_vst3::{Event, EventBody, OutChanges, OutEvents};
+use tutti_vst3::{DataKind, Event, EventBody, OutChanges, OutEvents};
 
+use crate::vst3::expression;
 use crate::vst3::param_io::ProcessorParams;
 
 /// Gives `output` what the plugin wrote: its events, and every point of the changes, merged into one list by offset.
@@ -44,8 +45,8 @@ pub(crate) fn take_params(changes: &OutChanges, params: &ProcessorParams, output
 }
 
 /// The event as the layer says it; `None` for a kind it does not carry. Key pressure is the MIDI message, which has no
-/// note id and 128 values.
-fn event(event: &Event<'_>) -> Option<OutEvent> {
+/// note id and 128 values. A note expression names its note by id alone.
+fn event<'a>(event: &Event<'a>) -> Option<OutEvent<'a>> {
     let port = u16::try_from(event.bus).ok()?;
     Some(match event.body {
         EventBody::NoteOn(on) => OutEvent::NoteOn {
@@ -74,6 +75,17 @@ fn event(event: &Event<'_>) -> Option<OutEvent> {
             port,
             channel: u16::from(midi.channel.get()),
             message: midi.message()?,
+        },
+        EventBody::Data {
+            kind: DataKind::SysEx,
+            bytes,
+        } => OutEvent::SysEx { port, data: bytes },
+        EventBody::NoteExpression(e) => OutEvent::NoteExpression {
+            port,
+            channel: None,
+            key: None,
+            id: e.note.and_then(|id| OutNoteId::new(id.get())),
+            expression: expression::from_vst3(&e)?,
         },
         _ => return None,
     })

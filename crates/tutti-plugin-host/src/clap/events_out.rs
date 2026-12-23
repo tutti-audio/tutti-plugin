@@ -1,10 +1,11 @@
 //! What a CLAP plugin wrote in a block, read from its one list of events and parameter values.
 
-use tutti_clap::{EventBody, NoteAddress, OutEvents};
+use tutti_clap::{EventBody, NoteAddress, NoteExpression, OutEvents};
 use tutti_midi1::Message;
 use tutti_plugin_types::{NoteId, OutEvent, OutNoteId, Output};
 use tutti_units::Losses;
 
+use crate::clap::expression;
 use crate::clap::param_io::ProcessorParams;
 use crate::note_table::NoteTable;
 
@@ -48,6 +49,17 @@ pub(crate) fn take(
                     output.push_event(timed.offset, event);
                 }
                 _ => output.add_lost(Losses::lost(1)),
+            },
+            EventBody::MidiSysex(sysex) => match u16::try_from(sysex.port_index.get()) {
+                Ok(port) => {
+                    let data = sysex.buffer;
+                    output.push_event(timed.offset, OutEvent::SysEx { port, data });
+                }
+                Err(_) => output.add_lost(Losses::lost(1)),
+            },
+            EventBody::NoteExpression(e) => match note_expression(e) {
+                Some(event) => output.push_event(timed.offset, event),
+                None => output.add_lost(Losses::lost(1)),
             },
             // The layer's own, not the app's: the note is gone.
             EventBody::NoteEnd(address) => table.end(
@@ -109,8 +121,20 @@ fn edit(body: EventBody<'_>, params: &mut ProcessorParams, output: &mut Output) 
     true
 }
 
+/// A note expression on a port; a `-1` for the channel, key or id is kept as none, the wildcard it is.
+fn note_expression(event: NoteExpression) -> Option<OutEvent<'static>> {
+    let address = event.address;
+    Some(OutEvent::NoteExpression {
+        port: u16::try_from(address.port_index?.get()).ok()?,
+        channel: address.channel.map(|channel| u16::from(channel.get())),
+        key: address.key,
+        id: address.note_id.and_then(|id| OutNoteId::new(id.get())),
+        expression: expression::from_clap(event.expression)?,
+    })
+}
+
 /// A note-off that names its port, channel and key; CLAP's `-1` in one of them names no single note.
-fn note_off(address: NoteAddress, velocity: tutti_units::Velocity) -> Option<OutEvent> {
+fn note_off(address: NoteAddress, velocity: tutti_units::Velocity) -> Option<OutEvent<'static>> {
     Some(OutEvent::NoteOff {
         port: u16::try_from(address.port_index?.get()).ok()?,
         channel: u16::from(address.channel?.get()),
