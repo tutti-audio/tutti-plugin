@@ -499,14 +499,13 @@ impl<F: Float> Processor<F> {
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
         let (output_lost, panics) = self.binding.counts();
-        let (input_events_dropped, input_params_dropped, notes_untracked, notes_as_midi) =
-            self.input.counts();
+        let input = self.input.counts();
         let mut counts = *self.counts;
         counts.output_lost = output_lost;
-        counts.input_events_dropped = input_events_dropped;
-        counts.input_params_dropped = input_params_dropped;
-        counts.notes_untracked = notes_untracked;
-        counts.notes_as_midi = notes_as_midi;
+        counts.input_events_dropped = input.events_dropped;
+        counts.input_params_dropped = input.params_dropped;
+        counts.notes_untracked = input.untracked_notes;
+        counts.notes_as_midi = input.notes_as_midi;
         counts.panics = panics;
         counts
     }

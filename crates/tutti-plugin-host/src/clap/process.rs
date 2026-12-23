@@ -166,7 +166,9 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         let Some(mut params) = audio.params() else {
             return Ok(());
         };
-        let delivered = self.params.flush(input.most_values(), &mut self.list);
+        let delivered = self
+            .params
+            .flush(input.params.most_values(), &mut self.list);
         self.out.clear();
         let result = Events::new(&self.list, FLUSH_FRAMES)
             .map_err(|_| ProcessError::new(ErrorKind::Refused, "flush: the values were not listed"))

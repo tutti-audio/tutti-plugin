@@ -155,7 +155,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .map_err(|e| failed(e, "flush: the audio-thread role was not taken"))?;
         let was_processing = audio.is_processing();
         let mut queues: Vec<ParamQueue<'_>> = mem::take(&mut self.queues);
-        let delivered = self.params.flush(input.most_values(), &mut queues);
+        let delivered = self.params.flush(input.params.most_values(), &mut queues);
         let result = audio
             .start_processing()
             .map_err(|e| failed(e, "flush: processing did not start"))

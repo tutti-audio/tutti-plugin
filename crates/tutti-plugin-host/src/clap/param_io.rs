@@ -322,9 +322,9 @@ impl ProcessorParams {
         input: &'a BlockInput,
         list: &mut Vec<Timed<Event<'a>>>,
     ) -> usize {
-        let count = self.waiting(input.value_room(), list);
-        let mut param_changes = input.param_changes().iter().peekable();
-        let mut modulations = input.modulations().iter().peekable();
+        let count = self.waiting(input.params.value_room(), list);
+        let mut param_changes = input.params.changes().iter().peekable();
+        let mut modulations = input.params.modulations().iter().peekable();
         let mut events = input.events().iter().peekable();
         loop {
             let event_at = events.peek().map(|t| t.offset);

@@ -172,10 +172,10 @@ impl ProcessorParams {
     ) -> usize {
         self.queued(
             list,
-            input.param_changes(),
-            input.value_room(),
-            input.changed_len(),
-            |slot| input.changes(slot),
+            input.params.changes(),
+            input.params.value_room(),
+            input.params.changed_len(),
+            |slot| input.params.is_changed(slot),
         )
     }
 
