@@ -3,7 +3,6 @@
 //! plugin is one object, so its host has nothing to tell it.
 
 use std::num::NonZeroU32;
-use tutti_plugin_host::param_values::tell_edit_controller;
 
 use crate::hosting::{Controller, Processor};
 use tutti_midi1::U7;
@@ -166,7 +165,7 @@ fn waiting_for_room(ctx: &Ctx<'_>) {
     set(&mut controller, gain, 0.875);
     push_value(&mut processor, 5, gain, 0.25);
     run(&mut processor);
-    assert_eq!(controller.pending().count(), 1, "the set value waits");
+    assert_eq!(controller.pending().len(), 1, "the set value waits");
     take(&mut controller);
     assert_eq!(told(&mut controller), [(gain, 0.875)]);
     run(&mut processor);
@@ -219,7 +218,7 @@ fn values_change(ctx: &Ctx<'_>) {
 fn point_before(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     change_values(&mut controller, 0.875);
-    assert_eq!(controller.pending().count(), 0);
+    assert_eq!(controller.pending().len(), 0);
     push_value(&mut processor, 5, id::GAIN, 0.25);
     run(&mut processor);
     assert_eq!(
@@ -239,7 +238,7 @@ fn echo(ctx: &Ctx<'_>) {
     take(&mut controller);
     assert_eq!(told(&mut controller), [(id::GAIN, 0.25)]);
     take(&mut controller);
-    assert_eq!(controller.pending().count(), 0);
+    assert_eq!(controller.pending().len(), 0);
     end(controller, processor);
 }
 
@@ -260,7 +259,9 @@ fn told_after_blocks(ctx: &Ctx<'_>) {
     let gain = id::GAIN;
     push_value(&mut processor, 5, gain, 0.25);
     run(&mut processor);
-    tell_edit_controller(&mut controller, ParamId::new(gain), n(0.875)).expect("a value");
+    controller
+        .set_controller_value(ParamId::new(gain), n(0.875))
+        .expect("a value");
     take(&mut controller);
     assert_eq!(told(&mut controller), [(gain, 0.25), (gain, 0.875)]);
     assert_value(&mut controller, gain, 0.875);
@@ -274,11 +275,14 @@ fn told_then_values_change(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     let gain = id::GAIN;
     set(&mut controller, gain, 0.25);
-    tell_edit_controller(&mut controller, ParamId::new(gain), n(0.875)).expect("a value");
+    controller
+        .set_controller_value(ParamId::new(gain), n(0.875))
+        .expect("a value");
     change_values(&mut controller, 0.875);
     assert_eq!(
         controller
             .pending()
+            .into_iter()
             .map(|(id, v)| (id.get(), v.get()))
             .collect::<Vec<_>>(),
         [(gain, 0.25)]
@@ -286,9 +290,11 @@ fn told_then_values_change(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(points(&mut controller), [(gain, 0.25, 0)]);
 
-    tell_edit_controller(&mut controller, ParamId::new(gain), n(0.875)).expect("a value");
+    controller
+        .set_controller_value(ParamId::new(gain), n(0.875))
+        .expect("a value");
     change_values(&mut controller, 0.875);
-    assert_eq!(controller.pending().count(), 0);
+    assert_eq!(controller.pending().len(), 0);
     push_value(&mut processor, 5, gain, 0.625);
     run(&mut processor);
     assert_eq!(

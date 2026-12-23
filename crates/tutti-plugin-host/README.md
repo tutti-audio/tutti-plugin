@@ -49,7 +49,12 @@ An app uses it through [`tutti-plugin`](../tutti-plugin), as its `in_process` mo
 - Re-exported: the crates whose types the API has (`tutti_plugin_db`, `tutti_plugin_types`, `tutti_buffers`,
   `tutti_events`, `tutti_midi1`, `tutti_music`, `tutti_param`, `tutti_units`, the bindings, `raw_window_handle`,
   `web_time`). `Process`, `Output`, `Closed`, `Failed` and the counts are `tutti-plugin-types`', named here too.
-- `Editor::open_in`: puts the plugin's window in one of the app's, with the app's answer to the sizes the plugin asks for.
+- `Editor::open_in`: puts the plugin's window in one of the app's, with the app's answer to the sizes the plugin asks for,
+  and returns its size. `Editor::open_sized` sizes the window first; `Editor::defer_destroy` keeps an editor alive
+  inside a menu's own event loop.
+- `Controller::check_writable`, `Controller::set_controller_value`, `Processor::set_value`,
+  `Processor::has_pending_values` and `Processor::take_gestures`: the parts of `Controller::set`, for an app that
+  carries values to the audio thread itself.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 - ARA, behind the feature `ara` (off by default; it needs a format feature too): `Plugin::ara_factory`, `bind_ara` and
   `ara_playback_renderer` over `tutti-ara`, which is re-exported for the rest. Bind right after the load, before the

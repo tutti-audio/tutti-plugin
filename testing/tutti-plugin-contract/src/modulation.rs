@@ -128,7 +128,7 @@ fn is_no_value(ctx: &Ctx<'_>) {
     assert_eq!(controller.value(gain).expect("a value"), n(0.5));
     let saved = controller_transcripts(&mut controller)[0].values;
     assert_eq!(saved[spec::id::GAIN as usize], 0.5);
-    assert_eq!(controller.pending().count(), 0);
+    assert_eq!(controller.pending().len(), 0);
     assert_eq!(controller.take_notices(), []);
     end(controller, processor);
 }
@@ -152,10 +152,10 @@ fn shares_the_room(ctx: &Ctx<'_>) {
     let ids: Vec<u32> = points(&mut controller).iter().map(|p| p.0).collect();
     assert_eq!(ids, [tone]);
     assert_eq!(modulations(&mut controller), [(gain, 3.0, 0)]);
-    assert_eq!(controller.pending().count(), 1, "the value waits");
+    assert_eq!(controller.pending().len(), 1, "the value waits");
     // The next block has its room again, the value first.
     run(&mut processor);
-    assert_eq!(controller.pending().count(), 0);
+    assert_eq!(controller.pending().len(), 0);
     assert_eq!(processor.counts().params_dropped, Losses::refused(2));
     end(controller, processor);
 }

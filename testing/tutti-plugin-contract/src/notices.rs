@@ -293,7 +293,7 @@ fn waiting_values(ctx: &Ctx<'_>) {
         Format::Clap => 0.875,
         Format::Vst3 => 0.25,
     };
-    assert_eq!(controller.pending().collect::<Vec<_>>(), [(gain, n(value))]);
+    assert_eq!(controller.pending(), [(gain, n(value))]);
     run(&mut processor);
     let given = records(&controller_transcripts(&mut controller)[0], Kind::ParamIn);
     let last = given
@@ -302,7 +302,7 @@ fn waiting_values(ctx: &Ctx<'_>) {
         .find(|(param, _)| *param == id::GAIN)
         .expect("the gain was given");
     assert_eq!(last.1, spec::sent(ctx.format, id::GAIN, value));
-    assert_eq!(controller.pending().count(), 0);
+    assert_eq!(controller.pending().len(), 0);
     end(controller, processor);
 }
 

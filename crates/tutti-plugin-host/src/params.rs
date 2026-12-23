@@ -74,41 +74,40 @@ impl Controller {
         Ok(())
     }
 
-    /// Every parameter listed at activation, with the error [`set`](Self::set) answers for it whatever the value: a
-    /// read-only one, or a CLAP one whose declared range is none. `None` for one `set` takes, which a VST 3 controller
-    /// may still refuse. For a caller that checks a value where the controller is not at hand.
-    pub(crate) fn set_refusals(&mut self) -> Vec<(ParamId, Option<Error>)> {
+    /// Returns, for every parameter listed at activation, whether [`set`](Self::set) takes a value for it.
+    ///
+    /// The error is the one `set` returns whatever the value is: the parameter is read-only, or a CLAP one declares an
+    /// empty range. A VST 3 plugin may still refuse a value of a parameter that is writable here. Use this to check
+    /// values where you do not have the controller, such as before [`Processor::set_value`](crate::Processor::set_value)
+    /// on another thread.
+    pub fn check_writable(&mut self) -> Vec<(ParamId, Result<(), Error>)> {
         (0..self.inner.sender.len())
             .map(|slot| {
                 let id = self.inner.sender.param(slot).id;
-                let refused = self
+                let writable = self
                     .writable("set", id)
-                    .and_then(|(slot, _)| self.binding.refusal(slot))
-                    .err();
-                (id, refused)
+                    .and_then(|(slot, _)| self.binding.refusal(slot));
+                (id, writable)
             })
             .collect()
     }
 
-    /// Tells a VST 3 edit controller that the parameter `id` has `value`, and nothing else: for a caller that gives
-    /// the processor the value itself, with [`Processor::push_param`](crate::Processor::push_param) on another thread.
-    /// The value is not [pending](Self::pending), and the processor is given nothing of it. A CLAP plugin has no
-    /// controller apart from its processor, so for it this does nothing.
+    /// Sets the value a VST 3 plugin's edit controller has for a parameter, without giving it to the processor.
     ///
-    /// The controller is told as [`set`](Self::set) tells it, after what it is still owed of the blocks that ran. A
-    /// value waiting for the processor stays waiting, and a values change does not send the processor the value told
-    /// here. A block that runs after this call and gives the parameter an older value is told to the controller after
-    /// it.
+    /// Use this when you give the processor the value yourself, with
+    /// [`Processor::set_value`](crate::Processor::set_value) or [`Processor::push_param`](crate::Processor::push_param)
+    /// on the audio thread, so that the plugin's window shows it at once. The value is not [pending](Self::pending). A
+    /// value set with [`set`](Self::set) that still waits for the processor stays waiting. A block that runs after this
+    /// call with an older value is told to the controller after it.
+    ///
+    /// A CLAP plugin has no controller apart from its processor, so for it this does nothing.
     ///
     /// # Errors
     ///
-    /// Those of [`set`](Self::set); for CLAP, only the ones for the id and a read-only parameter.
-    pub(crate) fn tell_edit_controller(
-        &mut self,
-        id: ParamId,
-        value: Normalized,
-    ) -> Result<(), Error> {
-        let (slot, param) = self.writable("tell_edit_controller", id)?;
+    /// Those of [`set`](Self::set). For CLAP, only [`NotFound`](crate::ErrorKind::NotFound) and the refusal of a
+    /// read-only parameter.
+    pub fn set_controller_value(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
+        let (slot, param) = self.writable("set_controller_value", id)?;
         if !self.binding.value_follows_set() {
             return Ok(());
         }
@@ -165,8 +164,8 @@ impl Controller {
     }
 
     /// Returns the values you have [set](Self::set) that the plugin has not received yet, sorted by id.
-    pub fn pending(&self) -> impl Iterator<Item = (ParamId, Normalized)> + '_ {
-        self.inner.sender.pending()
+    pub fn pending(&self) -> Vec<(ParamId, Normalized)> {
+        self.inner.sender.pending().collect()
     }
 
     /// Converts a normalized value to the plugin's own scale, such as decibels or hertz.

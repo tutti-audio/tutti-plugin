@@ -14,7 +14,7 @@ use std::io;
 use std::rc::Rc;
 
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
-use tutti_plugin_host::{Editor, EditorSize, editor_window};
+use tutti_plugin_host::{Editor, EditorSize};
 use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice};
 use tutti_plugin_wire::{Answer, Ask, Message, Parent};
 
@@ -144,8 +144,7 @@ impl Plugins {
                 Place::Own(_) => window.scale(),
                 Place::Inside(_, scale) => scale,
             };
-            editor_window::open_sized(
-                &mut editor,
+            editor.open_sized(
                 Kept(Rc::clone(&window)),
                 scale,
                 resize(Rc::clone(&slot)),

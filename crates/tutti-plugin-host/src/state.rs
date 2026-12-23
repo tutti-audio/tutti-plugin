@@ -98,7 +98,7 @@ impl Controller {
         // values.
         self.sync_controller();
         // Read before the plugin saves, so that a value taken meanwhile is not in neither.
-        let pending = self.pending().collect();
+        let pending = self.pending();
         let mut state = self.binding.save_state()?;
         state.pending = pending;
         Ok(state)

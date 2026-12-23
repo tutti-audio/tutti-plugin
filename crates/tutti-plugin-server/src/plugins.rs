@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
-use tutti_plugin_host::{Plugin, param_values};
+use tutti_plugin_host::Plugin;
 use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice};
 use tutti_plugin_types::{Host, PluginSource};
 use tutti_plugin_wire as wire;
@@ -319,12 +319,11 @@ impl Plugins {
                 Ok(Answer::Abandoned)
             }
             Ask::Tell { id: param, value } => {
-                let refused = param_values::tell_edit_controller(
-                    self.active(name, id)?.controller()?,
-                    param,
-                    value,
-                )
-                .is_err();
+                let refused = self
+                    .active(name, id)?
+                    .controller()?
+                    .set_controller_value(param, value)
+                    .is_err();
                 if refused {
                     self.tell_notices(id, vec![Notice::SetRefused { id: param }]);
                 }

@@ -52,9 +52,6 @@
 //! | Show the plugin's window | [`Controller::editor`] |
 //! | Find out what the plugin wants | [`Controller::take_notices`] |
 //!
-//! [`param_values`] and [`editor_window`] split two of these into smaller steps, for a host that runs plugins in a
-//! process of their own.
-//!
 //! # What your app has to do
 //!
 //! - **Use the main thread.** Load a plugin on the main thread, and make every call except the [`Processor`]'s there.
@@ -121,7 +118,6 @@ mod clap;
 mod controller;
 mod convert;
 mod editor;
-pub mod editor_window;
 mod edits;
 mod error_map;
 mod format;
@@ -130,7 +126,6 @@ mod note_table;
 mod notices;
 mod param_receiver;
 mod param_sender;
-pub mod param_values;
 mod params;
 mod plugin;
 mod process;

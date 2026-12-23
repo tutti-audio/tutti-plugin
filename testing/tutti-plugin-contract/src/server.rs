@@ -54,7 +54,7 @@ const RESET: &str = "a server processor's reset is never refused: it goes with t
 const TAKES: &str = "the server takes as its plugin raises, so callbacks, levels and edits do not wait for the app's take";
 const RESCRIPT: &str = "the case rescripts the plugin through its state while a value waits: a server can only restore it, which drops the value";
 const TELL: &str =
-    "`tell_edit_controller` is what the server calls for its client's `set`: the client has none";
+    "`set_controller_value` is what the server calls for its client's `set`: the client has none";
 const WAKE: &str =
     "the app's wake runs when an answer or a notice reaches the client, not when the plugin raises";
 

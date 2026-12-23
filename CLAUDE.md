@@ -94,8 +94,9 @@ point an app to `tutti-plugin`.
    instants and descriptor events), `flush-denormals` and `arrayvec`, and on `tracing`
    (`vst3`) for diagnostics; never on scan or probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.
    `Processor::{process, flush, reset}` never allocate, free, lock, wait or log, and the contract runs them under
-   `assert_no_alloc`. The steps an app has as one call are apart in
-   `param_values` and `editor_window`.
+   `assert_no_alloc`. A step that one call does (a value set, an editor
+   opened) is also offered in its parts, as methods of the same types (`Processor::set_value`,
+   `Controller::set_controller_value`, `Editor::open_sized`).
 
 6. `tutti-plugin-ump`: Universal MIDI Packets to the events a host pushes, one note id per note, and a plugin's
    output events back to packets. Sans-IO: only `Converter::new` allocates. Depends on `tutti-ump` (from

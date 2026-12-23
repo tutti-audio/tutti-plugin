@@ -128,6 +128,7 @@ fn pairs(values: &[(u32, f64)]) -> Vec<(ParamId, tutti_units::Normalized)> {
 fn pending(controller: &Controller) -> Vec<(u32, f64)> {
     controller
         .pending()
+        .into_iter()
         .map(|(id, value)| (id.get(), value.get()))
         .collect()
 }

@@ -15,36 +15,7 @@ thread_local! {
     static KEPT: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Runs `body`, in which no editor is ended on this thread: one the plugin says it has destroyed (CLAP `gui.closed`)
-/// is left for [`Editor::close`], which the caller then owes it on [`Notice::EditorClosed`]. For calls made while a
-/// loop of a plugin's own may be on the stack, from inside a menu or a dialog of its, where nothing of it may end.
-///
-/// Without this the take that gives the notice ends such an editor itself.
-///
-/// [`Notice::EditorClosed`]: tutti_plugin_types::Notice::EditorClosed
-///
-/// ```
-/// use tutti_plugin_host::editor_window::keeping_editors;
-/// # fn with(plugin: &mut tutti_plugin_host::Plugin) {
-/// let notices = keeping_editors(|| plugin.take_notices());
-/// # let _ = notices;
-/// # }
-/// ```
-pub fn keeping_editors<R>(body: impl FnOnce() -> R) -> R {
-    /// Puts back what was there, also past a panic.
-    struct Restore(bool);
-
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            KEPT.set(self.0);
-        }
-    }
-
-    let _restore = Restore(KEPT.replace(true));
-    body()
-}
-
-/// Whether this thread is inside [`keeping_editors`].
+/// Whether this thread is inside [`Editor::defer_destroy`].
 #[cfg(feature = "clap")]
 pub(crate) fn editors_kept() -> bool {
     KEPT.get()
@@ -114,7 +85,7 @@ pub(crate) trait EditorBinding {
 ///
 /// 1. Create a window in your app.
 /// 2. Call [`open_in`](Self::open_in) with that window.
-/// 3. Make your window as large as [`size`](Self::size) says, and show it.
+/// 3. Make your window as large as the size it returns, and show it.
 ///
 /// The editor then needs your app's event loop to run:
 ///
@@ -122,7 +93,6 @@ pub(crate) trait EditorBinding {
 /// - On Linux, also serve the plugin's [`run_loop`](Plugin::run_loop). Most plugin windows stay blank without it.
 ///
 /// The editor stays open when you activate or deactivate the plugin, and closes when the plugin is closed or dropped.
-/// If you would rather not run a window yourself, `tutti-plugin-client` can open one in another process.
 ///
 /// # Resizing
 ///
@@ -145,8 +115,8 @@ pub(crate) trait EditorBinding {
 /// ) -> Result<(), Box<dyn std::error::Error>> {
 ///     let mut editor = plugin.editor().ok_or("this plugin has no window")?;
 ///     // At a scale of 1.0. The closure runs when the plugin asks for another size.
-///     editor.open_in(Rc::clone(window), 1.0, |size| resize_window(size))?;
-///     resize_window(editor.size()?);
+///     let size = editor.open_in(Rc::clone(window), 1.0, |size| resize_window(size))?;
+///     resize_window(size);
 ///     Ok(())
 /// }
 /// ```
@@ -173,7 +143,7 @@ impl<'a> Editor<'a> {
         binding.available().then_some(Editor { binding, resize })
     }
 
-    /// Opens the editor inside `parent` and shows it.
+    /// Opens the editor inside `parent`, shows it and returns its size. Make your window that large.
     ///
     /// `parent` is kept until the plugin no longer uses it. If your app needs the window too, pass an `Rc` of it.
     ///
@@ -189,7 +159,9 @@ impl<'a> Editor<'a> {
     ///
     /// - [`ErrorKind::InvalidInput`]: the editor is already open, `scale` is not a positive number, or `parent` is not
     ///   a window of this platform.
-    /// - [`ErrorKind::Refused`]: the plugin could not open its editor. A plugin can also fail with another kind.
+    /// - [`ErrorKind::Refused`]: the plugin could not open its editor, or does not say how large it is. A plugin can
+    ///   also fail with another kind.
+    /// - [`ErrorKind::Malformed`]: the plugin gives an impossible size.
     ///
     /// # Details
     ///
@@ -200,8 +172,9 @@ impl<'a> Editor<'a> {
         parent: impl HasWindowHandle + 'static,
         scale: f64,
         resize: impl FnMut(EditorSize) -> bool + 'static,
-    ) -> Result<(), Error> {
-        self.open_with(Box::new(parent), scale, Box::new(resize), None)
+    ) -> Result<EditorSize, Error> {
+        self.open_with(Box::new(parent), scale, Box::new(resize), None)?;
+        self.size().inspect_err(|_| self.close())
     }
 
     fn open_with(
@@ -224,16 +197,22 @@ impl<'a> Editor<'a> {
         opened
     }
 
-    /// [`open`](Self::open_in), for an app whose window is not yet the editor's size. `sized` is called with the size the
-    /// plugin would have and whether it [resizes](Self::can_resize), after the scale and before the editor is put in
-    /// the window: the app gives its window that size then, as `gui.h` and the SDK's sample host order it. A VST 3
-    /// plugin is asked before the scale, as that sample does. It is not called for a plugin that gives no size before
-    /// it is in a window; the app then reads [`size`](Self::size) after the open.
+    /// Opens the editor in a window that you size to the editor before it is put inside.
+    ///
+    /// This is [`open_in`](Self::open_in) with one more step: `sized` is called with the size the plugin's editor has and
+    /// whether your user may [resize](Self::can_resize) it, before the editor is put in `parent`. Give your window that
+    /// size then. `sized` is not called for a plugin that has no size before it is in a window; read
+    /// [`size`](Self::size) after the call instead.
     ///
     /// # Errors
     ///
-    /// As [`open`](Self::open_in), and [`ErrorKind::Malformed`] for a size the plugin gives that is no size.
-    pub(crate) fn open_sized(
+    /// The same as [`open_in`](Self::open_in), and [`ErrorKind::Malformed`] if the plugin gives an impossible size.
+    ///
+    /// # Format details
+    ///
+    /// A CLAP plugin is asked for its size after the scale, as `gui.h` orders it. A VST 3 plugin is asked before, as
+    /// the SDK's sample host does.
+    pub fn open_sized(
         &mut self,
         parent: impl HasWindowHandle + 'static,
         scale: f64,
@@ -312,6 +291,38 @@ impl<'a> Editor<'a> {
     pub fn set_scale(&mut self, scale: f64) -> Result<(), Error> {
         check_scale("set_scale", scale)?;
         self.binding.set_scale(scale)
+    }
+
+    /// Runs `body`, during which no editor is destroyed on this thread.
+    ///
+    /// A plugin can report that its window is gone, and [`take_notices`](crate::Controller::take_notices) then destroys
+    /// the editor. That must not happen while a menu or dialog of the plugin's own is running its event loop on this
+    /// thread, because the plugin's code is then still on the stack. Wrap the calls you make from such a loop in this.
+    /// An editor the plugin reported gone is then left open, and you [close](Self::close) it when you get
+    /// [`Notice::EditorClosed`](tutti_plugin_types::Notice::EditorClosed).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::{Editor, Plugin};
+    ///
+    /// # fn from_inside_a_menu(plugin: &mut Plugin) {
+    /// let notices = Editor::defer_destroy(|| plugin.take_notices());
+    /// # let _ = notices;
+    /// # }
+    /// ```
+    pub fn defer_destroy<R>(body: impl FnOnce() -> R) -> R {
+        /// Puts back what was there, also past a panic.
+        struct Restore(bool);
+
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                KEPT.set(self.0);
+            }
+        }
+
+        let _restore = Restore(KEPT.replace(true));
+        body()
     }
 
     /// Closes the editor. You can then destroy your window.

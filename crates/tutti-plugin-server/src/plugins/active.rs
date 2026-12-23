@@ -1,7 +1,6 @@
 //! One activation, from the main thread.
 
 use std::sync::Arc;
-use tutti_plugin_host::param_values;
 
 use tutti_ipc_channel::OwnedHandle;
 use tutti_plugin_host::{Controller, Plugin};
@@ -80,7 +79,11 @@ pub(super) fn activate<F: Width>(
     }
     signal.begin();
     let name = format!("tp-audio-{}", id.0);
-    let params = param_values::set_refusals(&mut controller);
+    let params: Vec<_> = controller
+        .check_writable()
+        .into_iter()
+        .map(|(id, writable)| (id, writable.err()))
+        .collect();
     let signal = Arc::clone(signal);
     let Running { thread, realtime } =
         match audio::start(name, responder, processor, &setup, params.len(), signal) {

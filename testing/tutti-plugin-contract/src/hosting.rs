@@ -250,12 +250,11 @@ impl Controller {
         }
     }
 
-    pub(crate) fn pending(&self) -> std::vec::IntoIter<(ParamId, Normalized)> {
+    pub(crate) fn pending(&self) -> Vec<(ParamId, Normalized)> {
         match self {
-            Controller::Local(controller) => controller.pending().collect::<Vec<_>>(),
+            Controller::Local(controller) => controller.pending(),
             Controller::Remote(controller) => controller.pending(),
         }
-        .into_iter()
     }
 
     /// As [`Plugin::arrived_notices`].

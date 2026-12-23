@@ -269,34 +269,39 @@ impl<F: Float> Processor<F> {
         self.input.push_modulation(modulation)
     }
 
-    /// Gives the processor a value of a parameter, as [`Controller::set`](crate::Controller::set) does, for a caller
-    /// that carries the values to the audio thread itself: it goes at offset 0 of the next block or flush, before the
-    /// pushed changes, so that a change pushed for that block wins, and waits for a later one when the block has no room
-    /// for it or does not run. [`values_waiting`](Self::values_waiting) says whether any still wait.
+    /// Sets a parameter to a value from the audio thread.
     ///
-    /// A VST 3 edit controller is told of the value as of one [pushed](Self::push_param), at the next
-    /// [`take_notices`](crate::Controller::take_notices) after the block;
-    /// [`Controller::tell_edit_controller`](crate::Controller::tell_edit_controller) tells it at once.
+    /// The plugin is given the value at the start of the next block or [`flush`](Self::flush), before the changes you
+    /// [pushed](Self::push_param), so that a change pushed for that block wins. A value the block has no room for, or
+    /// that was set for a block that does not run, waits for a later one.
+    /// [`has_pending_values`](Self::has_pending_values) says whether any still wait.
     ///
-    /// The value is newer than every one [`Controller::set`](crate::Controller::set) or an edit of the plugin's user
-    /// recorded before this call: of two for one parameter the plugin is given this one.
+    /// The value is newer than every one [`Controller::set`](crate::Controller::set) or your user's edit in the
+    /// plugin's window recorded before this call.
     ///
     /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
     ///
     /// # Errors
     ///
     /// A [`PushError`] giving the change back, counted in [`params_dropped`](ProcessorCounts::params_dropped): the
-    /// plugin has no such parameter, it is read-only or its declared range is none.
-    pub(crate) fn set_value(&mut self, change: ParamChange) -> Result<(), PushError<ParamChange>> {
+    /// plugin has no such parameter, it is read-only or its declared range is empty.
+    ///
+    /// # Format details
+    ///
+    /// A VST 3 edit controller learns of the value at the next [`take_notices`](crate::Controller::take_notices) after
+    /// the block. [`Controller::set_controller_value`](crate::Controller::set_controller_value) tells it at once.
+    pub fn set_value(&mut self, change: ParamChange) -> Result<(), PushError<ParamChange>> {
         let slot = self.input.settable_slot(change)?;
         self.binding.set(slot, change.value);
         Ok(())
     }
 
-    /// Whether a value given with [`set_value`](Self::set_value), or set on the controller and read by a block or flush,
+    /// Returns whether a value set with [`set_value`](Self::set_value) or [`Controller::set`](crate::Controller::set)
     /// still waits for the plugin to take it.
+    ///
+    /// A value set on the controller counts from the first block or flush that reads it.
     #[must_use]
-    pub(crate) fn values_waiting(&self) -> bool {
+    pub fn has_pending_values(&self) -> bool {
         self.binding.values_waiting()
     }
 
@@ -439,11 +444,18 @@ impl<F: Float> Processor<F> {
         self.binding.in_gesture(id)
     }
 
-    /// Each parameter a CLAP plugin's blocks and flushes began or ended a gesture on since the last call, with whether
-    /// one is open now ([`in_gesture`](Self::in_gesture)): for a caller that keeps a copy of that elsewhere. A VST 3
-    /// plugin's gestures are its controller's, told as [`Notice::Edit`](tutti_plugin_types::Notice::Edit). Like
-    /// [`process`](Self::process) it never allocates, frees, locks or waits.
-    pub(crate) fn take_gestures(&mut self, mut changed: impl FnMut(ParamId, bool)) {
+    /// Calls `changed` for each parameter whose gesture began or ended in a block or flush since the last call, with
+    /// whether one is open now, as [`in_gesture`](Self::in_gesture) answers.
+    ///
+    /// A gesture is your user holding a knob in the plugin's window. Like [`process`](Self::process) this never
+    /// allocates, frees, locks or waits.
+    ///
+    /// # Format details
+    ///
+    /// Only CLAP plugins report gestures through their blocks. A VST 3 plugin's gestures are
+    /// [`Notice::Edit`](tutti_plugin_types::Notice::Edit)s from [`Controller::take_notices`](crate::Controller::take_notices),
+    /// so this never calls `changed` for one.
+    pub fn take_gestures(&mut self, mut changed: impl FnMut(ParamId, bool)) {
         self.binding.take_gestures(&mut changed);
     }
 

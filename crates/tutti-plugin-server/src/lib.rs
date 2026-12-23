@@ -59,9 +59,8 @@ use std::thread;
 use std::time::Duration;
 
 use tutti_ipc_channel::{HandleReceiver, Handles, open};
-use tutti_plugin_host::EditorSize;
-use tutti_plugin_host::editor_window::keeping_editors;
 use tutti_plugin_host::web_time::Instant;
+use tutti_plugin_host::{Editor, EditorSize};
 use tutti_plugin_wire::MAX_MESSAGE;
 use tutti_rt_main_thread::MainThreadMarker;
 
@@ -184,7 +183,7 @@ impl Server {
 impl Served for Server {
     fn turn(&mut self) {
         if self.ended.is_none() {
-            keeping_editors(|| {
+            Editor::defer_destroy(|| {
                 self.take(Taker::Turn);
                 // The loop may have called any plugin, and what one raises on this thread runs no wake.
                 self.plugins.serve(Woken {
@@ -196,7 +195,7 @@ impl Served for Server {
     }
 
     fn event(&mut self, window: WindowId, event: os::Event) -> bool {
-        keeping_editors(|| self.plugins.event(window, event))
+        Editor::defer_destroy(|| self.plugins.event(window, event))
     }
 
     fn sizing(&mut self, window: WindowId, size: EditorSize) -> EditorSize {

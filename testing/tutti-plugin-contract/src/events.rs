@@ -786,11 +786,11 @@ fn changes_and_values_share_room(ctx: &Ctx<'_>) {
     run(&mut processor);
     let ids: Vec<u32> = points(&mut controller).iter().map(|p| p.0).collect();
     assert_eq!(ids, [gain, tone]);
-    assert_eq!(controller.pending().count(), 1, "the value waits");
+    assert_eq!(controller.pending().len(), 1, "the value waits");
     run(&mut processor);
     let ids: Vec<u32> = points(&mut controller).iter().map(|p| p.0).collect();
     assert_eq!(ids, [gain, tone, mode]);
-    assert_eq!(controller.pending().count(), 0);
+    assert_eq!(controller.pending().len(), 0);
 
     controller
         .set(ParamId::new(gain), n(0.75))

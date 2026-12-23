@@ -135,6 +135,7 @@ fn script(controller: &mut Controller, told: u8) {
 fn pending(controller: &Controller) -> Vec<(u32, f64)> {
     controller
         .pending()
+        .into_iter()
         .map(|(param, value)| (param.get(), value.get()))
         .collect()
 }

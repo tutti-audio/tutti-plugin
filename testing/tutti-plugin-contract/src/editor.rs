@@ -232,6 +232,8 @@ fn opened(format: Format, handle: u32) -> Vec<(Kind, u32, f64)> {
     if is_clap(format) {
         calls.push((Kind::EditorShow, 0, 0.0));
     }
+    // The size `open_in` returns.
+    calls.push((Kind::EditorSize, 0, 0.0));
     calls
 }
 
@@ -261,7 +263,11 @@ fn use_in_order<P>(
     let mut calls = Calls::new();
     records(&mut calls, plugin);
     let mut made = asked_for(ctx.format);
-    let (handle, dropped) = open(&mut editor(of(plugin)));
+    let (window, handle, dropped) = window();
+    let returned = editor(of(plugin))
+        .open_in(window, 2.0, |_| true)
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    assert_eq!(returned, size(START));
     made.extend(opened(ctx.format, handle));
     assert_eq!(records(&mut calls, plugin), made);
 
@@ -382,7 +388,8 @@ fn refused_window(ctx: &Ctx<'_>) {
     assert!(dropped.get());
     let mut made = asked_for(ctx.format);
     made.extend(opened(ctx.format, handle));
-    made.retain(|call| call.0 != Kind::EditorShow);
+    // Neither shown nor asked its size.
+    made.retain(|call| !matches!(call.0, Kind::EditorShow | Kind::EditorSize));
     if is_clap(ctx.format) {
         made.push((Kind::EditorDestroy, 0, 0.0));
     } else {
@@ -633,23 +640,24 @@ fn requested(ctx: &Ctx<'_>) {
     }
 }
 
+/// An editor whose size is no size is not opened.
 fn overflow(ctx: &Ctx<'_>) {
-    let mut plugin = plugin(ctx);
-    trigger_plugin(&mut plugin, 0, trigger::EDITOR_OVERFLOW);
-    let mut shown = editor(plugin.editor());
-    open(&mut shown);
-    let error = shown.size().expect_err("2^31 wide");
-    assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
-    close(plugin);
+    impossible_size(ctx, trigger::EDITOR_OVERFLOW, "2^31 wide");
 }
 
 fn negative(ctx: &Ctx<'_>) {
+    impossible_size(ctx, trigger::EDITOR_NEGATIVE, "a negative side");
+}
+
+fn impossible_size(ctx: &Ctx<'_>, told: u8, what: &str) {
     let mut plugin = plugin(ctx);
-    trigger_plugin(&mut plugin, 0, trigger::EDITOR_NEGATIVE);
+    trigger_plugin(&mut plugin, 0, told);
     let mut shown = editor(plugin.editor());
-    open(&mut shown);
-    let error = shown.size().expect_err("a negative side");
+    let (window, _, dropped) = window();
+    let error = shown.open_in(window, 2.0, |_| true).expect_err(what);
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+    assert!(!shown.is_open(), "{what}: a failed open opens nothing");
+    assert!(dropped.get(), "{what}: the window is let go of");
     close(plugin);
 }
 
@@ -757,7 +765,7 @@ fn destroyed_then_deactivated(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-/// Inside `keeping_editors` the take that gives the notice ends nothing: the app's `close` does.
+/// Inside `Editor::defer_destroy` the take that gives the notice ends nothing: the app's `close` does.
 fn destroyed_kept(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
     let answer = Rc::new(());
@@ -769,7 +777,7 @@ fn destroyed_kept(ctx: &Ctx<'_>) {
     let mut calls = Calls::new();
     calls.active(&mut controller);
     trigger_controller(&mut controller, 0, trigger::EDITOR_CLOSED, None);
-    let notices = tutti_plugin_host::editor_window::keeping_editors(|| controller.take_notices());
+    let notices = Editor::defer_destroy(|| controller.take_notices());
     assert_eq!(notices, [Notice::EditorClosed]);
     assert_eq!(calls.active(&mut controller), []);
     assert!(editor(controller.editor()).is_open());

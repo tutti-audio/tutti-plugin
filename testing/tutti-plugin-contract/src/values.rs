@@ -2,7 +2,6 @@
 //! the test plugin records it was given.
 
 use std::num::NonZeroU32;
-use tutti_plugin_host::param_values::{set_value, tell_edit_controller};
 
 use crate::hosting::{Controller, Hosting, Processor};
 use tutti_plugin_types::{ErrorKind, ParamChange, ParamId, Setup};
@@ -139,6 +138,7 @@ fn value(controller: &mut Controller, param: u32) -> f64 {
 fn pending(controller: &Controller) -> Vec<(u32, f64)> {
     controller
         .pending()
+        .into_iter()
         .map(|(id, value)| (id.get(), value.get()))
         .collect()
 }
@@ -258,7 +258,7 @@ fn the_processors_value_is_newer(ctx: &Ctx<'_>) {
         id: id(gain),
         value: n(0.25),
     };
-    set_value(&mut processor, change).expect("a value");
+    processor.set_value(change).expect("a value");
     run(&mut processor);
     assert_eq!(
         processor_records(&mut controller, Kind::ParamIn),
@@ -272,7 +272,9 @@ fn the_processors_value_is_newer(ctx: &Ctx<'_>) {
 fn telling_the_edit_controller(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     let gain = spec::id::GAIN;
-    tell_edit_controller(&mut controller, id(gain), n(0.875)).expect("a value");
+    controller
+        .set_controller_value(id(gain), n(0.875))
+        .expect("a value");
     let told = match ctx.format {
         Format::Clap => 0.5,
         Format::Vst3 => {
@@ -299,8 +301,9 @@ fn telling_the_edit_controller(ctx: &Ctx<'_>) {
         [(gain, spec::sent(ctx.format, gain, 0.25))]
     );
     assert_near(value(&mut controller, gain), 0.25);
-    let error =
-        tell_edit_controller(&mut controller, id(u32::MAX), n(0.0)).expect_err("no such parameter");
+    let error = controller
+        .set_controller_value(id(u32::MAX), n(0.0))
+        .expect_err("no such parameter");
     assert_eq!(error.kind(), ErrorKind::NotFound);
     end(controller, processor);
 }

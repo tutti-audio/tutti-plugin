@@ -18,7 +18,7 @@ use arrayvec::ArrayVec;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_ipc_channel::OwnedHandle;
 use tutti_ipc_exchange::{Layout as Slots, Responder};
-use tutti_plugin_host::{Processor, param_values};
+use tutti_plugin_host::Processor;
 use tutti_plugin_types::ProcessError;
 use tutti_plugin_types::{Error, ErrorKind, Output, Process, Setup};
 use tutti_plugin_types::{ParamChange, ProcessMode};
@@ -292,7 +292,7 @@ impl<F: Float> Audio<F> {
         };
         let head = Head {
             failure: failed.as_ref().map(Failed::reply),
-            settled: !param_values::values_waiting(&self.processor),
+            settled: !self.processor.has_pending_values(),
             counts: self.processor.counts(),
             lost: self.out.lost(),
         };
@@ -300,7 +300,8 @@ impl<F: Float> Audio<F> {
         head.put(&mut put);
         block::put_output(&mut put, &self.out);
         let gestures = &mut self.gestures;
-        param_values::take_gestures(&mut self.processor, |id, open| gestures.changed(id, open));
+        self.processor
+            .take_gestures(|id, open| gestures.changed(id, open));
         gestures.put(&mut put, self.shape.points);
         let samples = self.shape.outputs.iter().sum::<usize>() * frames;
         // The outputs' planes lie one after the other, each of the block's frames.
@@ -325,7 +326,7 @@ impl<F: Float> Audio<F> {
         let header = Header::get(&mut get).ok_or(Failed::Request)?;
         values(&mut get, &header, restores, |value| {
             // One the plugin does not take is counted by the processor.
-            let _ = param_values::set_value(processor, value);
+            let _ = processor.set_value(value);
         })
         .ok_or(Failed::Request)?;
         let reset = match header.reset {

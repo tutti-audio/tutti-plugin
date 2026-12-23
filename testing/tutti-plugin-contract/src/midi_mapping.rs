@@ -262,12 +262,12 @@ fn the_room_of_a_change(ctx: &Ctx<'_>) {
     assert_refused(processor.push_param(third), PushErrorKind::Full, third);
     run(&mut processor);
     assert_eq!(at(&mut controller, &[0]), [(0, gain, 1.0), (0, tone, 1.0)]);
-    assert_eq!(controller.pending().count(), 1, "the value waits");
+    assert_eq!(controller.pending().len(), 1, "the value waits");
     assert_eq!(processor.counts().events_dropped, Losses::refused(1));
     assert_eq!(processor.counts().params_dropped, Losses::refused(1));
     push(&mut processor, 0, midi(0, 0, pressure(127)));
     run(&mut processor);
-    assert_eq!(controller.pending().count(), 0);
+    assert_eq!(controller.pending().len(), 0);
     let last = *points(&mut controller).last().expect("a point");
     assert_eq!(last, (mode, 1.0, 0));
     end(controller, processor);

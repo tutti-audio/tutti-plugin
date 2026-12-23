@@ -9,7 +9,7 @@ use crate::editor::{editor_size, editors_kept};
 use crate::notices::Levels;
 
 /// Takes the plugin's notices, and destroys a gui it says is destroyed, as `gui.h` asks, but inside
-/// [`keeping_editors`](crate::keeping_editors), which leaves that to the gui's close.
+/// [`Editor::defer_destroy`](crate::Editor::defer_destroy), which leaves that to the gui's close.
 pub(crate) fn take_levels<S: Main>(plugin: &mut Plugin<S>) -> Levels {
     let notices = plugin.take_notices();
     if notices
