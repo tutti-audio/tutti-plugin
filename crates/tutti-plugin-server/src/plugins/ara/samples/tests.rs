@@ -279,6 +279,33 @@ fn a_read_waiting_ends_when_the_client_is_gone() {
 }
 
 #[test]
+fn a_reader_s_drop_waits_for_the_client_to_have_dropped_the_app_s() {
+    let (inside, entered) = mpsc::channel();
+    let (go, gone_on) = mpsc::channel::<()>();
+    let gone_on = Mutex::new(gone_on);
+    let answer: Arc<Answer> = Arc::new(move |request| {
+        if matches!(request, Request::Close { .. }) {
+            inside.send(()).expect("the test listens");
+            let _ = lock(&gone_on).recv_timeout(LIMIT);
+        }
+        done(Vec::new())
+    });
+    let (app, _ends) = linked(1, answer);
+    let reader = app.open(SOURCE, format(2, false)).expect("opened");
+    let (dropped, after) = mpsc::channel();
+    thread::spawn(move || {
+        drop(reader);
+        dropped.send(()).expect("the test listens");
+    });
+    entered
+        .recv_timeout(LIMIT)
+        .expect("the close reaches the client");
+    assert!(after.try_recv().is_err(), "dropped before the client had");
+    go.send(()).expect("waited for");
+    after.recv_timeout(LIMIT).expect("dropped");
+}
+
+#[test]
 fn a_document_made_after_the_client_is_gone_waits_for_nothing() {
     let ends = Ends::default();
     ends.end();

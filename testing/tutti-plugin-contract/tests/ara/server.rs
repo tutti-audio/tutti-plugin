@@ -2,22 +2,24 @@
 //! the plugin is called in, drops and a killed server.
 
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use tutti_plugin_client as client;
 use tutti_plugin_client::tutti_ara::{
-    AnalysisState, AssertMode, AudioModificationId, AudioModificationProperties, AudioSourceId,
-    AudioSourceProperties, ChannelArrangement, ContentAccess, ContentGrade, ContentTypeId,
-    ContentUpdateFlags, DocumentProperties, ErrorKind, Event, EventSource, Generation, HostEvent,
-    HostRequest, HostServices, HostSubject, ModelUpdate, MusicalContextId,
-    MusicalContextProperties, PersistentId, PlaybackRegionId, PlaybackRegionProperties,
+    AnalysisState, AssertMode, AudioAccess, AudioBuffers, AudioModificationId,
+    AudioModificationProperties, AudioReader, AudioSourceId, AudioSourceProperties,
+    ChannelArrangement, ContentAccess, ContentGrade, ContentTypeId, ContentUpdateFlags,
+    DocumentProperties, ErrorKind, Event, EventSource, Generation, HostEvent, HostRequest,
+    HostServices, HostSubject, ModelUpdate, MusicalContextId, MusicalContextProperties,
+    PersistentId, PlaybackRegionId, PlaybackRegionProperties, ReadError, ReaderFormat,
     RegionSequenceId, RegionSequenceProperties, Roles, TempoEntry, TimeRange, TransformationFlags,
 };
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_db::{ClapId, PluginId};
-use tutti_units::{Beat, SampleRate, Samples, Seconds};
+use tutti_units::{Beat, FrameOffset, SampleRate, Samples, Seconds};
 
 use crate::hosting::example;
 use crate::support::{FACTORY_ID, NoAudio, REGION, shell_id};
@@ -479,6 +481,8 @@ fn a_killed_server_answers_gone() {
     let init = initialized(&plugin);
     let mut document = document(&init, &services);
     let mut bound = get(plugin.bind_ara(&document, RENDERER, RENDERER));
+    let times = document.head_tail_times(REGION).expect("a region");
+    assert!(times.get().is_some());
     server.kill();
     let gone = |error: client::tutti_ara::Error| {
         assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
@@ -487,6 +491,7 @@ fn a_killed_server_answers_gone() {
     edit.destroy_playback_region(REGION);
     gone(answer(edit.finish()).expect_err("a finish"));
     gone(answer(document.store(None)).expect_err("a store"));
+    assert_eq!(times.get(), None, "the server is gone");
     gone(
         answer(
             plugin
@@ -634,6 +639,214 @@ fn what_the_plugin_says_is_read_back() {
     assert_eq!(analysis.source, SOURCE);
     assert_eq!(analysis.state, AnalysisState::Updated);
     assert_eq!(analysis.progress.get(), 0.5);
+}
+
+/// Where an app's `open`, or its reader's drop, says it has begun, and waits to be let on.
+#[derive(Clone)]
+struct Gate {
+    entered: mpsc::Sender<()>,
+    go: Arc<Mutex<mpsc::Receiver<()>>>,
+}
+
+impl Gate {
+    fn wait(&self) {
+        let _ = self.entered.send(());
+        // A case that is over has let go of the other end.
+        let _ = self.go.lock().expect("the gate").recv_timeout(LIMIT);
+    }
+}
+
+/// An app's audio that waits in `open` or in a reader's drop, and says which readers it dropped.
+#[derive(Clone)]
+struct Slow {
+    open: Option<Gate>,
+    drop: Option<Gate>,
+    dropped: mpsc::Sender<()>,
+}
+
+/// The test's ends of a [`Slow`].
+struct Watch {
+    entered: mpsc::Receiver<()>,
+    go: mpsc::Sender<()>,
+    dropped: mpsc::Receiver<()>,
+}
+
+/// A [`Slow`] that waits in `open`, or else in a drop.
+fn slow(in_open: bool) -> (Slow, Watch) {
+    let (entered, inside) = mpsc::channel();
+    let (go, gone_on) = mpsc::channel();
+    let (dropped, after) = mpsc::channel();
+    let gate = Gate {
+        entered,
+        go: Arc::new(Mutex::new(gone_on)),
+    };
+    let app = Slow {
+        open: in_open.then(|| gate.clone()),
+        drop: (!in_open).then_some(gate),
+        dropped,
+    };
+    let watch = Watch {
+        entered: inside,
+        go,
+        dropped: after,
+    };
+    (app, watch)
+}
+
+impl AudioAccess for Slow {
+    fn open(&self, _: AudioSourceId, _: ReaderFormat) -> Result<Box<dyn AudioReader>, ReadError> {
+        if let Some(gate) = &self.open {
+            gate.wait();
+        }
+        Ok(Box::new(self.clone()))
+    }
+}
+
+impl AudioReader for Slow {
+    fn read(&mut self, _: FrameOffset, _: &mut AudioBuffers<'_>) -> Result<(), ReadError> {
+        Ok(())
+    }
+}
+
+impl Drop for Slow {
+    fn drop(&mut self) {
+        // The access itself, and not a reader, is dropped with the document.
+        if let Some(gate) = self.drop.take() {
+            gate.wait();
+        }
+        let _ = self.dropped.send(());
+    }
+}
+
+/// A document whose app's audio is `app`, and whose plugin makes a reader of the source when its access is enabled.
+fn reading(initialized: &client::Initialized, app: Slow) -> client::DocumentController {
+    let services = HostServices::builder(app).build();
+    let mut document = document(initialized, &services);
+    configure(&mut document, "hold_readers 1\n");
+    document
+}
+
+#[test]
+fn a_killed_server_drops_the_app_s_readers() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let plugin = load(&server, &rig, Format::Clap);
+    let (app, watch) = slow(true);
+    let mut document = reading(&initialized(&plugin), app);
+    watch.go.send(()).expect("the open goes through");
+    get(document.enable_samples_access(SOURCE));
+    assert!(watch.dropped.try_recv().is_err(), "dropped while in use");
+    server.kill();
+    watch.dropped.recv_timeout(LIMIT).expect("dropped");
+}
+
+#[test]
+fn a_server_killed_inside_the_app_s_open_answers_gone() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let plugin = load(&server, &rig, Format::Clap);
+    let (app, watch) = slow(true);
+    let mut document = reading(&initialized(&plugin), app);
+    let enabling = document.enable_samples_access(SOURCE);
+    watch.entered.recv_timeout(LIMIT).expect("the open begins");
+    server.kill();
+    let error = answer(enabling).expect_err("no server");
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    watch.go.send(()).expect("waited for");
+    // The reader the open made, for no server.
+    watch.dropped.recv_timeout(LIMIT).expect("dropped");
+}
+
+#[test]
+fn a_document_dropped_inside_the_app_s_open_does_not_wait_for_it() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let plugin = load(&server, &rig, Format::Clap);
+    let (app, watch) = slow(true);
+    let init = initialized(&plugin);
+    let mut document = reading(&init, app);
+    let enabling = document.enable_samples_access(SOURCE);
+    watch.entered.recv_timeout(LIMIT).expect("the open begins");
+    // The open waits for this thread.
+    drop(enabling);
+    drop(document);
+    assert!(watch.dropped.try_recv().is_err());
+    watch.go.send(()).expect("waited for");
+    watch.dropped.recv_timeout(LIMIT).expect("dropped");
+    drop(document_of(&init));
+}
+
+/// A document of the usual services.
+fn document_of(initialized: &client::Initialized) -> client::DocumentController {
+    document(initialized, &services())
+}
+
+#[test]
+fn a_server_waiting_for_the_app_s_audio_does_not_outlive_its_handles() {
+    let rig = Rig::ara_shell();
+    let (logged, plugin) = Logged::new(&rig);
+    let (app, watch) = slow(true);
+    let init = initialized(&plugin);
+    let mut document = reading(&init, app);
+    let enabling = document.enable_samples_access(SOURCE);
+    watch.entered.recv_timeout(LIMIT).expect("the open begins");
+    let Logged { server, dir, .. } = logged;
+    drop((enabling, document, init, plugin, server));
+    ended(dir, "the app's audio being opened");
+    drop(watch);
+}
+
+/// The reader's drop is part of the call that ends it: the app is in it, and the answer has not come.
+#[test]
+fn an_answer_that_ends_a_reader_comes_after_the_app_s_is_dropped() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let plugin = load(&server, &rig, Format::Clap);
+    for destroying in [false, true] {
+        let (app, watch) = slow(false);
+        let mut document = reading(&initialized(&plugin), app);
+        get(document.enable_samples_access(SOURCE));
+        let ending: Box<dyn FnOnce()> = if destroying {
+            let mut edit = document.edit();
+            edit.destroy_playback_region(REGION);
+            edit.destroy_audio_modification(MODIFICATION);
+            edit.destroy_audio_source(SOURCE);
+            let finished = edit.finish();
+            watch.entered.recv_timeout(LIMIT).expect("the drop begins");
+            assert!(matches!(
+                finished.try_recv(),
+                Err(client::TryRecvError::Empty)
+            ));
+            Box::new(move || assert!(get(finished).is_ok()))
+        } else {
+            let disabled = document.disable_samples_access(SOURCE);
+            watch.entered.recv_timeout(LIMIT).expect("the drop begins");
+            assert!(matches!(
+                disabled.try_recv(),
+                Err(client::TryRecvError::Empty)
+            ));
+            Box::new(move || get(disabled))
+        };
+        watch.go.send(()).expect("waited for");
+        ending();
+        watch.dropped.try_recv().expect("dropped by then");
+    }
+}
+
+#[test]
+fn a_document_reads_the_app_s_audio_with_as_many_threads_as_asked_for_up_to_a_limit() {
+    let (rig, server) = (Rig::ara_shell(), server());
+    let plugin = load(&server, &rig, Format::Clap);
+    let services = services();
+    let most = NonZeroUsize::new(client::Initialized::MAX_AUDIO_THREADS).expect("some");
+    let init = initialized(&plugin).with_audio_threads(most.saturating_add(1));
+    let refused = answer(init.create_controller(services.clone(), &DocumentProperties::new()));
+    let error = refused.expect_err("too many");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    // The server took no part, and goes on.
+    let init = init.with_audio_threads(most);
+    let (app, watch) = slow(true);
+    let mut document = reading(&init, app);
+    watch.go.send(()).expect("the open goes through");
+    get(document.enable_samples_access(SOURCE));
+    get(document.disable_samples_access(SOURCE));
+    watch.dropped.try_recv().expect("dropped by then");
 }
 
 #[test]

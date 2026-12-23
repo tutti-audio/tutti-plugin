@@ -19,11 +19,19 @@ fn sample(channel: usize, frame: i64) -> f64 {
 }
 
 /// An app's audio: source 2 is refused, source 3 panics on `open`, source 4 on `read`, source 5 fails on `read`,
-/// source 6 waits in `read` for another reader to be in one, source 7 panics on drop.
+/// source 6 waits in `read` for another reader to be in one, source 7 panics on drop, source 8 waits in its drop.
 #[derive(Default)]
 struct App {
     dropped: Arc<AtomicUsize>,
     meet: Arc<Meet>,
+    gate: Option<Gate>,
+}
+
+/// Where a drop says it has begun, and waits to be let on.
+#[derive(Clone)]
+struct Gate {
+    entered: Sender<()>,
+    go: Arc<Mutex<Receiver<()>>>,
 }
 
 /// Two reads that each wait for the other to be inside the app.
@@ -51,10 +59,17 @@ struct Source {
     of: u64,
     dropped: Arc<AtomicUsize>,
     meet: Arc<Meet>,
+    gate: Option<Gate>,
 }
 
 impl Drop for Source {
     fn drop(&mut self) {
+        if self.of == 8
+            && let Some(gate) = &self.gate
+        {
+            gate.entered.send(()).expect("the test listens");
+            lock(&gate.go).recv_timeout(LIMIT).expect("let on");
+        }
         self.dropped.fetch_add(1, Ordering::SeqCst);
         if self.of == 7 {
             panic!("a test's drop");
@@ -75,6 +90,7 @@ impl AudioAccess for App {
                 of,
                 dropped: Arc::clone(&self.dropped),
                 meet: Arc::clone(&self.meet),
+                gate: self.gate.clone(),
             })),
         }
     }
@@ -165,7 +181,10 @@ struct Threads {
 }
 
 fn threads(count: usize) -> Threads {
-    let app = App::default();
+    serving(count, App::default())
+}
+
+fn serving(count: usize, app: App) -> Threads {
     let (dropped, meet) = (Arc::clone(&app.dropped), Arc::clone(&app.meet));
     let access: Arc<dyn AudioAccess> = Arc::new(app);
     let asserts = AssertCell::default();
@@ -292,6 +311,38 @@ fn a_reader_is_dropped_by_its_close_and_the_rest_when_the_server_is_gone() {
         serving.join().expect("the thread ends");
     }
     assert_eq!(threads.dropped.load(Ordering::SeqCst), 2);
+}
+
+/// The server hears a reader is closed when the app's is dropped, not before.
+#[test]
+fn a_close_is_answered_after_the_drop() {
+    let (entered, inside) = mpsc::channel();
+    let (go, gone_on) = mpsc::channel();
+    let gate = Gate {
+        entered,
+        go: Arc::new(Mutex::new(gone_on)),
+    };
+    let mut threads = serving(
+        1,
+        App {
+            gate: Some(gate),
+            ..App::default()
+        },
+    );
+    let asker = &mut threads.askers[0];
+    assert_eq!(asker.open(1, 8, 2, false), Tag::Done);
+    let close = crate::wire::encode("test", &Request::Close { reader: 1 }).expect("encoded");
+    let seq = asker.requester.send(&close).expect("sent");
+    inside.recv_timeout(LIMIT).expect("the drop begins");
+    assert!(
+        asker.requester.try_recv(seq, &mut asker.reply).is_err(),
+        "answered inside the drop"
+    );
+    go.send(()).expect("waited for");
+    asker
+        .requester
+        .recv(seq, &mut asker.reply)
+        .expect("answered");
 }
 
 #[test]
