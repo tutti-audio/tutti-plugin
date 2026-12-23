@@ -487,11 +487,11 @@ fn a_killed_server_answers_gone() {
     let gone = |error: client::tutti_ara::Error| {
         assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
     };
+    gone(answer(document.store(None)).expect_err("a store"));
+    assert_eq!(times.get(), None, "the server is gone");
     let mut edit = document.edit();
     edit.destroy_playback_region(REGION);
     gone(answer(edit.finish()).expect_err("a finish"));
-    gone(answer(document.store(None)).expect_err("a store"));
-    assert_eq!(times.get(), None, "the server is gone");
     gone(
         answer(
             plugin
