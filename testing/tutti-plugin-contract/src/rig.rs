@@ -77,6 +77,14 @@ impl Rig {
             Format::Vst3 => &self.vst3,
         }
     }
+
+    /// The library in `format`'s [`file`](Self::file): the file itself, or on macOS the binary inside a VST 3 bundle.
+    pub fn library(&self, format: Format) -> PathBuf {
+        match format {
+            Format::Clap => self.clap.clone(),
+            Format::Vst3 => vst3_path(self.dir()),
+        }
+    }
 }
 
 impl Default for Rig {

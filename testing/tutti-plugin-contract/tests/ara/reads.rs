@@ -128,10 +128,10 @@ impl Bench {
 
     /// The calls of the plugin in `format`, whose library is an image of its own.
     fn doors(&self, format: Format) -> Doors {
-        let path = self.rig.file(format);
+        let path = self.rig.library(format);
         match &self.doors {
-            Doors::Here(_) => Doors::of(path),
-            Doors::There(address, _) => Doors::There(*address, path.to_owned()),
+            Doors::Here(_) => Doors::of(&path),
+            Doors::There(address, _) => Doors::There(*address, path),
         }
     }
 
