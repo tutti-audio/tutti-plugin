@@ -81,11 +81,11 @@ mod sealed {
     }
 }
 
-/// An event type of a plugin's content: `tutti_ara`'s [`Note`], [`TempoEntry`], [`BarSignature`], [`Tuning`],
-/// [`KeySignature`] and [`Chord`].
+/// A kind of content that a plugin can find in audio: [`Note`], [`TempoEntry`], [`BarSignature`], [`Tuning`],
+/// [`KeySignature`] or [`Chord`].
 pub trait ContentEvent: sealed::Event + Send + 'static {}
 
-/// An object a plugin has content of: an audio source, a modification or a playback region.
+/// Something a plugin can find content in: an audio source, a modification or a playback region.
 pub trait ContentTarget: sealed::Target {
     /// The time a range of its content is in.
     type Domain;

@@ -15,11 +15,11 @@ use super::{DocumentController, NUMBER, RANGE, REGION, another, content, request
 use crate::Reply;
 use tutti_plugin_wire::ara::{Answer, Ask, Call, SongContent};
 
-/// The calls of a cycle that failed: each with its place among the cycle's calls, counted from 0.
+/// Which changes of an [`Edit`] failed.
 #[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct EditOutcome {
-    /// In the order of the calls.
+    /// The errors, each with the number of the call, counted from 0.
     pub errors: Vec<(usize, Error)>,
 }
 
@@ -33,22 +33,22 @@ impl EditOutcome {
         }
     }
 
-    /// Whether every call did what it says.
+    /// Returns whether every change succeeded.
     #[must_use]
     pub fn is_ok(&self) -> bool {
         self.errors.is_empty()
     }
 }
 
-/// An open edit cycle of a document of a server's: `tutti_ara::Edit` over there, with its calls, of the same names.
+/// A set of changes to a document. Call [`finish`](Self::finish) at the end.
 ///
-/// Each call is sent as it is made and waits for nothing, so none returns a `Result`:
-/// [`finish`](Self::finish) answers with the error of each that failed, by its place. The calls after a failed one are
-/// made. Dropping the guard ends the cycle, keeps what was made and leaves the errors in
+/// It works like `tutti_ara::Edit`, but the changes do not return a `Result`, because the server has not answered yet.
+/// You get all errors from `finish`. If a change fails, those after it are still made.
+///
+/// If you drop it instead, the changes are kept and the errors are in
 /// [`take_notices`](DocumentController::take_notices).
 ///
-/// The renderers and the editor view of a bound plugin may be called while the guard lives, and are called in their
-/// place among the cycle's calls.
+/// You can also use the renderers and the editor view of a connected plugin during an edit.
 #[must_use = "dropping the guard ends the cycle at once"]
 pub struct Edit<'c> {
     document: &'c mut DocumentController,
@@ -110,13 +110,13 @@ impl<'c> Edit<'c> {
         content
     }
 
-    /// `updateDocumentProperties`.
+    /// Changes the document's properties (`updateDocumentProperties`).
     pub fn update_document(&mut self, properties: &DocumentProperties<'_>) {
         let call = Call::UpdateDocument(properties.clone());
         self.send("update the document", NUMBER, call);
     }
 
-    /// `createMusicalContext`.
+    /// Creates a musical context (`createMusicalContext`).
     pub fn create_musical_context(
         &mut self,
         id: MusicalContextId,
@@ -130,7 +130,7 @@ impl<'c> Edit<'c> {
         self.send("create a musical context", NUMBER, call);
     }
 
-    /// `updateMusicalContextProperties`.
+    /// Changes a musical context's properties (`updateMusicalContextProperties`).
     pub fn update_musical_context(
         &mut self,
         id: MusicalContextId,
@@ -144,7 +144,9 @@ impl<'c> Edit<'c> {
         self.send("update a musical context", NUMBER, call);
     }
 
-    /// `updateMusicalContextContent`: what the app provides for the context changed in `range` (`None`: everywhere).
+    /// Says that a musical context's content, such as its tempo or chords, changed (`updateMusicalContextContent`).
+    ///
+    /// `range` is where it changed; `None` is everywhere.
     pub fn musical_context_content_changed(
         &mut self,
         id: MusicalContextId,
@@ -160,13 +162,13 @@ impl<'c> Edit<'c> {
         self.send("update a musical context's content", RANGE, call);
     }
 
-    /// `destroyMusicalContext`.
+    /// Removes a musical context (`destroyMusicalContext`).
     pub fn destroy_musical_context(&mut self, id: MusicalContextId) {
         let call = Call::DestroyMusicalContext(id);
         self.send("destroy a musical context", NUMBER, call);
     }
 
-    /// `createRegionSequence`.
+    /// Creates a region sequence, such as a track (`createRegionSequence`).
     pub fn create_region_sequence(
         &mut self,
         id: RegionSequenceId,
@@ -179,7 +181,7 @@ impl<'c> Edit<'c> {
         self.send("create a region sequence", NUMBER, call);
     }
 
-    /// `updateRegionSequenceProperties`.
+    /// Changes a region sequence's properties (`updateRegionSequenceProperties`).
     pub fn update_region_sequence(
         &mut self,
         id: RegionSequenceId,
@@ -192,13 +194,13 @@ impl<'c> Edit<'c> {
         self.send("update a region sequence", NUMBER, call);
     }
 
-    /// `destroyRegionSequence`.
+    /// Removes a region sequence (`destroyRegionSequence`).
     pub fn destroy_region_sequence(&mut self, id: RegionSequenceId) {
         let call = Call::DestroyRegionSequence(id);
         self.send("destroy a region sequence", NUMBER, call);
     }
 
-    /// `createAudioSource`.
+    /// Creates an audio source, such as a recording (`createAudioSource`).
     pub fn create_audio_source(
         &mut self,
         id: AudioSourceId,
@@ -212,7 +214,7 @@ impl<'c> Edit<'c> {
         self.send("create an audio source", NUMBER, call);
     }
 
-    /// `updateAudioSourceProperties`.
+    /// Changes an audio source's properties (`updateAudioSourceProperties`).
     pub fn update_audio_source(
         &mut self,
         id: AudioSourceId,
@@ -226,7 +228,9 @@ impl<'c> Edit<'c> {
         self.send("update an audio source", NUMBER, call);
     }
 
-    /// `updateAudioSourceContent`: what the app provides for the source changed in `range` (`None`: everywhere).
+    /// Says that an audio source's content changed (`updateAudioSourceContent`).
+    ///
+    /// `range` is where it changed; `None` is everywhere.
     pub fn audio_source_content_changed(
         &mut self,
         id: AudioSourceId,
@@ -242,19 +246,20 @@ impl<'c> Edit<'c> {
         self.send("update an audio source's content", RANGE, call);
     }
 
-    /// `deactivateAudioSourceForUndoHistory`.
+    /// Switches off an audio source that only your undo history still needs, or switches it on again
+    /// (`deactivateAudioSourceForUndoHistory`).
     pub fn set_audio_source_deactivated(&mut self, id: AudioSourceId, deactivated: bool) {
         let call = Call::SetAudioSourceDeactivated { id, deactivated };
         self.send("deactivate an audio source", NUMBER, call);
     }
 
-    /// `destroyAudioSource`.
+    /// Removes an audio source (`destroyAudioSource`).
     pub fn destroy_audio_source(&mut self, id: AudioSourceId) {
         let call = Call::DestroyAudioSource(id);
         self.send("destroy an audio source", NUMBER, call);
     }
 
-    /// `createAudioModification` of `source`.
+    /// Creates a modification of `source`: a set of the plugin's edits to it (`createAudioModification`).
     pub fn create_audio_modification(
         &mut self,
         id: AudioModificationId,
@@ -269,7 +274,7 @@ impl<'c> Edit<'c> {
         self.send("create an audio modification", NUMBER, call);
     }
 
-    /// `cloneAudioModification`: a new modification starting from `from`'s state.
+    /// Creates a modification that starts as a copy of `from` (`cloneAudioModification`).
     pub fn clone_modification(
         &mut self,
         from: AudioModificationId,
@@ -284,7 +289,7 @@ impl<'c> Edit<'c> {
         self.send("clone an audio modification", NUMBER, call);
     }
 
-    /// `updateAudioModificationProperties`.
+    /// Changes a modification's properties (`updateAudioModificationProperties`).
     pub fn update_audio_modification(
         &mut self,
         id: AudioModificationId,
@@ -297,7 +302,8 @@ impl<'c> Edit<'c> {
         self.send("update an audio modification", NUMBER, call);
     }
 
-    /// `deactivateAudioModificationForUndoHistory`.
+    /// Switches off a modification that only your undo history still needs, or switches it on again
+    /// (`deactivateAudioModificationForUndoHistory`).
     pub fn set_audio_modification_deactivated(
         &mut self,
         id: AudioModificationId,
@@ -307,13 +313,14 @@ impl<'c> Edit<'c> {
         self.send("deactivate an audio modification", NUMBER, call);
     }
 
-    /// `destroyAudioModification`.
+    /// Removes a modification (`destroyAudioModification`).
     pub fn destroy_audio_modification(&mut self, id: AudioModificationId) {
         let call = Call::DestroyAudioModification(id);
         self.send("destroy an audio modification", NUMBER, call);
     }
 
-    /// `createPlaybackRegion` of `modification`.
+    /// Creates a playback region: a part of `modification` that plays at some place in the song
+    /// (`createPlaybackRegion`).
     pub fn create_playback_region(
         &mut self,
         id: PlaybackRegionId,
@@ -332,7 +339,7 @@ impl<'c> Edit<'c> {
         }
     }
 
-    /// `updatePlaybackRegionProperties`.
+    /// Changes a playback region's properties (`updatePlaybackRegionProperties`).
     pub fn update_playback_region(
         &mut self,
         id: PlaybackRegionId,
@@ -345,14 +352,17 @@ impl<'c> Edit<'c> {
         self.send("update a playback region", REGION, call);
     }
 
-    /// `destroyPlaybackRegion`.
+    /// Removes a playback region (`destroyPlaybackRegion`).
     pub fn destroy_playback_region(&mut self, id: PlaybackRegionId) {
         let call = Call::DestroyPlaybackRegion(id);
         self.send("destroy a playback region", NUMBER, call);
     }
 
-    /// `restoreObjectsFromArchive` of the bytes `archive`, which go with the message. An archive too long for a message
-    /// is refused, by name, before anything is sent: it is the error of this place.
+    /// Restores objects from data that [`DocumentController::store`] or [`DocumentController::store_audio_file_chunk`]
+    /// returned (`restoreObjectsFromArchive`).
+    ///
+    /// If the data is too large to send between the processes, nothing is sent, and the error is in the outcome like
+    /// any other.
     pub fn restore(
         &mut self,
         archive: &[u8],
@@ -367,13 +377,15 @@ impl<'c> Edit<'c> {
         self.send("restore from the archive", NUMBER, call);
     }
 
-    /// `requestProcessingAlgorithmForAudioSource`.
+    /// Asks the plugin to use another algorithm for an audio source (`requestProcessingAlgorithmForAudioSource`).
     pub fn request_algorithm(&mut self, source: AudioSourceId, index: AlgorithmIndex) {
         let call = Call::RequestAlgorithm { source, index };
         self.send("request a processing algorithm", NUMBER, call);
     }
 
-    /// `endEditing`, then `notifyModelUpdates`. The answer comes after what the plugin told in them.
+    /// Ends the edit (`endEditing`) and returns which changes failed.
+    ///
+    /// It also does what [`DocumentController::notify_model_updates`] does, and that news arrives before the reply.
     pub fn finish(mut self) -> Reply<EditOutcome, Error> {
         const CALL: &str = "end editing";
         self.ended = true;

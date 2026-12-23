@@ -5,39 +5,36 @@ use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
 
-/// What a file looked like when it was described, to tell later whether it changed.
+/// What a plugin file looked like when it was scanned. A later scan uses it to tell whether the file has changed.
 ///
-/// `module` is the stamp of the module file the loader opens; `companions` are the other files whose change means a
-/// different listing (a macOS bundle's `Info.plist`), by name. Scan reads it; the db stores and compares it. The
-/// file's path is not part of it: the path is the row's key.
+/// To compare two, use [`matches`](Self::matches) and not `==`.
 ///
-/// [`matches`](Fingerprint::matches) is the comparison a rescan decision uses; `==` is structural, for tests.
-/// Equality is the only operation, so clock skew does not matter. A same-size, mtime-preserving, in-place
-/// replacement (a copy that also restores the times) is undetectable by a fingerprint: an app that cares forces a
-/// rescan. On FAT-family and some network file systems times are 1-2 s coarse, and a daylight-saving shift can move
-/// FAT times by an hour: a spurious rescan, the safe direction.
+/// It does not look at the contents, only at sizes, times and, on Unix, inode numbers. So a change that leaves all of
+/// these the same is not noticed. To scan such a file anyway, [remove](crate::Database::remove) it from the database.
+/// On some file systems, such as FAT and network drives, times are not exact, so a file can be scanned again although
+/// it has not changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Fingerprint {
-    /// The way the fingerprint was computed. A stored fingerprint of another scheme never matches.
+    /// How the fingerprint was made. Those with different numbers never match.
     pub scheme: u8,
-    /// The module file.
+    /// The file that holds the plugin's code.
     pub module: FileStamp,
-    /// The other files that matter, by name.
+    /// Other files that matter, by name, such as the `Info.plist` of a macOS bundle.
     pub companions: BTreeMap<String, FileStamp>,
 }
 
-/// One file's stamp: what the file system said about it. `None` means the platform could not say.
+/// The size and times of a file. A value that the operating system does not give is `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct FileStamp {
-    /// Length in bytes.
+    /// The size in bytes.
     pub size: u64,
-    /// Modification time.
+    /// When the contents last changed.
     pub modified: Option<Timestamp>,
-    /// Status-change time (Unix `ctime`; on Windows the creation time, which a rename-over-replace renews).
+    /// When anything about the file last changed (`ctime`). On Windows, when it was created.
     pub changed: Option<Timestamp>,
-    /// File identity (Unix inode).
+    /// The file's inode number, on Unix.
     pub identity: Option<u64>,
 }
 
@@ -60,13 +57,11 @@ impl FileStamp {
 }
 
 impl Fingerprint {
-    /// Whether the file this describes is the one `earlier` described.
+    /// Returns whether the file has not changed since `earlier`.
     ///
-    /// The schemes are equal, and the module and every companion match, each on its own (so an older-dated binary
-    /// of equal size is seen); a companion present on one side only is a difference. A stamp matches when its size
-    /// is equal, its modification time is known on both sides and equal, and `changed` and `identity` are equal
-    /// where both sides have them. A fingerprint with an unknown modification time therefore does not match
-    /// itself: such a file is always rescanned.
+    /// The scheme, the code file and all companions have to match. Two files match if their size and modification time
+    /// are the same, and also their other values where both are known. If a modification time is not known, the result
+    /// is `false`, even for the same fingerprint, so such a file is scanned every time.
     pub fn matches(&self, earlier: &Fingerprint) -> bool {
         self.scheme == earlier.scheme
             && self.module.matches(&earlier.module)

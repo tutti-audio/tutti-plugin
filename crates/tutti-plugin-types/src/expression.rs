@@ -1,21 +1,21 @@
 use tutti_units::{Amplitude, Normalized, Pan, Semitones};
 
-/// A change to one sounding note, in the unit both formats mean.
+/// A change to a note that is sounding.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Expression {
-    /// The note's gain.
+    /// How loud the note is.
     Volume(Amplitude),
-    /// Where the note sits between left and right.
+    /// Where the note is between left and right.
     Pan(Pan),
-    /// How far the note is detuned from its key.
+    /// How far the note is from the pitch of its key.
     Tuning(Semitones),
-    /// The vibrato amount.
+    /// How much vibrato the note has.
     Vibrato(Normalized),
-    /// The expression amount.
+    /// The note's expression, as in MIDI's expression controller.
     Expression(Normalized),
-    /// The brightness.
+    /// How bright the note is.
     Brightness(Normalized),
-    /// The pressure on the note's key (polyphonic aftertouch).
+    /// How hard the key is pressed down after the note started (polyphonic aftertouch).
     Pressure(Normalized),
 }

@@ -9,27 +9,21 @@ use crate::{Contents, FileRecord, InvalidKind, InvalidRecord, PluginId, PluginRe
 /// What [`Database::copies`] orders by: `(group, index, path)` of the row's `root`.
 type Rank = (u8, u16, PathBuf);
 
-/// The plugin database: one row per plugin file, keyed by the file's canonical path.
+/// The plugins that a scan found, with one record for each plugin file.
 ///
-/// A plain value, as a font database is: `&mut` to write, `&self` to read, `Clone` for a snapshot, no globals and
-/// no interior mutability. It holds data and decides nothing: which plugins to probe, whose fault a crash is and
-/// how many retries a failure earns are a scanner's. It never touches the file system, so `preferred` does no I/O and
-/// is a record of the last scan.
+/// It works like a map from paths to [`FileRecord`]s. It only holds what the last scan found and never looks at the
+/// files themselves, so a plugin in it may have been deleted since.
 ///
-/// The writes are [`insert`](Database::insert) and [`remove`](Database::remove), as a map's are; everything that
-/// produces rows is a function returning values.
+/// # Examples
 ///
 /// ```
-/// use tutti_plugin_db::{Database, FileRecord, PluginId};
+/// use tutti_plugin_db::Database;
 ///
-/// let mut db = Database::new();
-/// # let rows: Vec<FileRecord> = Vec::new();
-/// for row in rows {
-///     db.insert(row)?;
+/// let database = Database::new();
+/// for found in database.plugins() {
+///     println!("{} is in {}", found.plugin.name, found.file.file.path.display());
 /// }
-/// let id: PluginId = "clap:com.example.synth".parse()?;
-/// assert!(db.preferred(&id).is_none());
-/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// # assert!(database.is_empty());
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Database {
@@ -38,17 +32,17 @@ pub struct Database {
     index: BTreeMap<PluginId, BTreeSet<Rank>>,
 }
 
-/// One plugin at one file. The file's path is `file.file.path`.
+/// A plugin, and the file it is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PluginInFile<'a> {
-    /// The file's row.
+    /// The record of the file. Its path is `file.file.path`.
     pub file: &'a FileRecord,
-    /// The plugin within it.
+    /// The plugin.
     pub plugin: &'a PluginRecord,
 }
 
 impl Database {
-    /// An empty database.
+    /// Creates an empty database.
     pub fn new() -> Self {
         Database::default()
     }
@@ -84,7 +78,9 @@ impl Database {
         Ok(replaced)
     }
 
-    /// Removes the row of `path` and returns it, as `BTreeMap::remove` does; `None` for an unknown path.
+    /// Removes the record of a file and returns it, or `None` if there is none.
+    ///
+    /// The next scan then opens the file again.
     pub fn remove(&mut self, path: &Path) -> Option<FileRecord> {
         let row = self.rows.remove(path)?;
         let rank = rank(&row);
@@ -102,30 +98,34 @@ impl Database {
         Some(row)
     }
 
-    /// The row whose [`PluginFile::path`](crate::PluginFile::path) this is: a canonical path, on Windows without its
-    /// `\\?\` prefix.
+    /// Returns the record of a file.
+    ///
+    /// `path` has to be the file's [`path`](crate::PluginFile::path) in the database: the full path without symbolic
+    /// links, and on Windows without `\\?\` at the start.
     pub fn get(&self, path: &Path) -> Option<&FileRecord> {
         self.rows.get(path)
     }
 
-    /// The number of rows.
+    /// Returns how many files are in the database.
     pub fn len(&self) -> usize {
         self.rows.len()
     }
 
-    /// Whether there is no row.
+    /// Returns whether the database is empty.
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
 
-    /// Every row, in path order.
+    /// Returns all files, sorted by path, including those that could not be opened.
     pub fn files(
         &self,
     ) -> impl ExactSizeIterator<Item = &FileRecord> + DoubleEndedIterator + Clone {
         self.rows.values()
     }
 
-    /// Every plugin of every `Listed` row, in path order. Not an exact-size iterator.
+    /// Returns all plugins, sorted by the path of their file.
+    ///
+    /// If a plugin is installed twice, it is in here twice. Use [`preferred`](Self::preferred) to pick one.
     pub fn plugins(&self) -> impl Iterator<Item = PluginInFile<'_>> + Clone {
         self.rows.values().flat_map(|row| {
             contents_of(row).into_iter().flat_map(move |contents| {
@@ -137,8 +137,11 @@ impl Database {
         })
     }
 
-    /// Every `Listed` copy of an id, in resolution order: the portal's rule, `(root.group, root.index, path)`,
-    /// smaller first. A failed or suspected copy is not a copy. The shadowed copies are `copies(id).skip(1)`.
+    /// Returns every installed copy of a plugin, the preferred one first.
+    ///
+    /// A copy in a folder your app added comes first, then those in the plugin format's folders, in the format's order:
+    /// the user's own folder comes before those for the whole computer. Files that could not be opened are not
+    /// included.
     pub fn copies(&self, id: &PluginId) -> impl ExactSizeIterator<Item = PluginInFile<'_>> + Clone {
         let ranks = self
             .index
@@ -148,8 +151,10 @@ impl Database {
         ranks.map(move |(_, _, path)| plugin_in_file(&self.rows[path], id))
     }
 
-    /// The copy of an id that wins: `copies(id).next()`. `None` when no `Listed` row holds the id. It does no
-    /// I/O and guesses no path or name.
+    /// Returns the copy of a plugin to load if it is installed more than once: the first of the
+    /// [`copies`](Self::copies).
+    ///
+    /// Returns `None` if the plugin is not in the database.
     pub fn preferred(&self, id: &PluginId) -> Option<PluginInFile<'_>> {
         self.copies(id).next()
     }

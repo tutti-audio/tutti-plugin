@@ -1,41 +1,39 @@
 use std::fmt;
 
-/// Why a push was refused. The item is in the [`PushError`].
+/// Why an event or a parameter change was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PushErrorKind {
-    /// The block's list is at its capacity: the events at [`Capacity::events`](crate::Capacity::events),
-    /// their system exclusive bytes at 64 KiB a block, the parameter changes and modulations, the MIDI messages
-    /// VST 3 maps to parameters among the changes, at [`Capacity::points`](crate::Capacity::points), and for VST 3 the
-    /// parameters that change in one block at 128.
+    /// There is no room left in this block.
+    ///
+    /// The limits are [`Capacity::events`](crate::Capacity::events) events with at most 64 KiB of SysEx data, and
+    /// [`Capacity::points`](crate::Capacity::points) parameter changes and modulations. VST 3 also allows changes of at
+    /// most 128 different parameters, and MIDI messages that change a parameter count as changes.
     Full,
-    /// The offset is before that of the last one pushed by the same call, `push_event`,
-    /// `push_param` or `push_modulation`.
+    /// It happens before the last one you pushed. Push things in the order they happen.
+    ///
+    /// Events, parameter changes and modulations each have their own order.
     Unsorted,
-    /// The offset is at or past the activation's largest block.
+    /// Its offset is not within the largest block the plugin was activated for.
     PastBlock,
-    /// The plugin has no event input port of this index.
+    /// The plugin has no event input with this index.
     NoSuchPort,
-    /// The port declares no channel of this number.
+    /// The port has no such channel.
     NoSuchChannel,
-    /// The plugin has no parameter of this id.
+    /// The plugin has no parameter with this id.
     NoSuchParam,
     /// The parameter is read-only.
     ReadOnly,
-    /// The parameter is declared with a range that is none (CLAP).
+    /// The CLAP plugin gave the parameter an invalid range.
     NoRange,
-    /// The parameter does not have [`crate::ParamFlags::MODULATABLE`], which no VST 3 parameter has.
+    /// The parameter cannot be modulated. VST 3 parameters never can.
     NotModulatable,
-    /// A MIDI note on or note off: a note is an [`crate::Event::NoteOn`] or an [`crate::Event::NoteOff`], which the layer tracks.
+    /// It is a note, sent as a MIDI message. Use [`Event::NoteOn`](crate::Event::NoteOn) and
+    /// [`Event::NoteOff`](crate::Event::NoteOff).
     NoteAsMidi,
-    /// The port does not take this event. A CLAP port takes note expressions and note chokes when it takes CLAP note
-    /// events, and MIDI and SysEx messages when it takes MIDI. A VST 3 port takes polyphonic key pressure, and a
-    /// control change, channel pressure or pitch bend that the plugin maps to a parameter on that port and channel; no
-    /// program change and no note choke. A port that takes neither CLAP note events nor MIDI takes no note.
+    /// The port does not accept this kind of event. `Processor::push_event` lists what each kind of port accepts.
     NotDelivered,
-    /// A note expression's value is past what the format carries: a volume above an amplitude of 4, or a tuning past
-    /// 120 semitones either way. A volume of 0 silences a note in both formats: CLAP, whose range is open at 0
-    /// (`events.h`), is given the smallest positive value.
+    /// The value of a note expression is too large: a volume above 4, or a tuning of more than 120 semitones.
     OutOfRange,
 }
 
@@ -58,25 +56,25 @@ impl PushErrorKind {
     }
 }
 
-/// A push that was refused, and the item it was given.
+/// An event or a parameter change that was refused. It holds what you pushed, so nothing is lost.
 pub struct PushError<T> {
     kind: PushErrorKind,
     item: T,
 }
 
 impl<T> PushError<T> {
-    /// The refusal of `item`.
+    /// Creates an error that holds `item`.
     pub fn new(kind: PushErrorKind, item: T) -> PushError<T> {
         PushError { kind, item }
     }
 
-    /// Why the push was refused.
+    /// Returns why it was refused.
     #[must_use]
     pub fn kind(&self) -> PushErrorKind {
         self.kind
     }
 
-    /// The item, given back.
+    /// Returns what you pushed.
     pub fn into_inner(self) -> T {
         self.item
     }

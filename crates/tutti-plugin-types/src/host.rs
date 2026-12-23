@@ -1,12 +1,21 @@
 use std::fmt;
 use std::sync::Arc;
 
-/// The wake: called from any thread, never blocks the caller.
+/// A function that tells your app that a plugin has something for it. It can be called from any thread.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
-/// Who is hosting: the name and version a plugin is told, and the wake it may raise.
+/// Your app, as plugins see it: its name and version.
 ///
-/// A host is built once and handed to each load; it is cheap to clone.
+/// Create it once and use it for every plugin you load.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::Host;
+///
+/// let host = Host::new("my app", "1.0");
+/// assert_eq!(host.name(), "my app");
+/// ```
 #[derive(Clone)]
 pub struct Host {
     name: String,
@@ -15,10 +24,10 @@ pub struct Host {
 }
 
 impl Host {
-    /// A host called `name` at `version`, with no wake.
+    /// Creates a host with the name and version of your app.
     ///
-    /// A CLAP plugin is told both as C strings, so a name or version that holds a NUL byte is refused when a CLAP
-    /// plugin is loaded ([`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput)).
+    /// Neither may contain a NUL byte. If one does, loading a CLAP plugin fails with
+    /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput).
     pub fn new(name: impl Into<String>, version: impl Into<String>) -> Host {
         Host {
             name: name.into(),
@@ -27,34 +36,41 @@ impl Host {
         }
     }
 
-    /// Sets the wake a plugin raises when it has something for the main thread: `wake` runs after the plugin raises a
-    /// notice, at most once between two takes
-    /// (`Controller::take_notices`). A CLAP plugin's notice raised on the thread
-    /// that loaded it runs no wake, so the app also takes after its own calls. The exception is a main-thread call it asks
-    /// for from inside one, for which the wake runs in the take that made the first.
+    /// Sets a function that runs when a plugin has something for your app, so that you know when to call
+    /// `Controller::take_notices`.
     ///
-    /// An edit a CLAP plugin's user makes arrives in a block's output and runs no wake, so the app also takes after
-    /// blocks.
+    /// It can be called on any thread, even the audio thread. It must return at once and must not allocate, lock or
+    /// wait: wake up your main thread and do the work there.
     ///
-    /// It may run on the audio thread, so it must not allocate, lock or wait: unpark a thread, write an eventfd. A
-    /// panic in it is caught by the binding.
+    /// For a plugin in your own process, it runs once until you take the notices, however many there are. For a plugin
+    /// in a server, it can run more often, and also when a reply arrives.
+    ///
+    /// # When it does not run
+    ///
+    /// Also take the notices after each call into a CLAP plugin and after blocks, because these cause no wake:
+    ///
+    /// - What a CLAP plugin reports on the thread that loaded it. The exception is a callback on the main thread that
+    ///   it asks for during another such callback.
+    /// - Knobs your user moves in a CLAP plugin's window. They arrive with the audio.
+    ///
+    /// A panic in the function is caught.
     #[must_use]
     pub fn with_wake(mut self, wake: impl Fn() + Send + Sync + 'static) -> Host {
         self.wake = Some(Arc::new(wake));
         self
     }
 
-    /// The name the plugins are told.
+    /// Returns the name of your app.
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// The version the plugins are told. VST 3 has no host version to tell, so only CLAP plugins are told it.
+    /// Returns the version of your app. Only CLAP plugins are told it.
     pub fn version(&self) -> &str {
         &self.version
     }
 
-    /// The wake, if there is one.
+    /// Returns the function set with [`with_wake`](Self::with_wake).
     pub fn wake(&self) -> Option<Wake> {
         self.wake.clone()
     }

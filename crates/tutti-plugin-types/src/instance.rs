@@ -1,6 +1,7 @@
-/// Names one loaded plugin instance, for a log field and for naming the instance across a process boundary.
+/// Names one loaded plugin.
 ///
-/// The host that loads the instance chooses the number; two instances of one host never share it.
+/// If you load the same plugin twice, each has its own id. A plugin in your own process and one in a server can have
+/// the same one, though. The number means nothing outside the program that loaded the plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct InstanceId(pub u64);

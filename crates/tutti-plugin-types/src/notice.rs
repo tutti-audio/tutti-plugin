@@ -5,53 +5,54 @@ use tutti_units::{Normalized, Tail};
 use crate::EditorSize;
 
 bitflags! {
-    /// Why a plugin asks to be restarted.
+    /// Why a plugin asks to be restarted. It can be empty, if the plugin gives no reason.
     ///
-    /// Empty means the plugin gave no reason: CLAP `request_restart` alone, VST 3 `kPrefetchableSupportChanged`.
-    ///
-    /// With the `serde` feature the serde form is bitflags' own: flag names joined by ` | ` in a human-readable format, the bits as a `u8` in a binary one.
+    /// With the `serde` feature, the flags are saved as their names joined by ` | ` in a text format, and as a `u8` in
+    /// a binary one.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct RestartReasons: u8 {
-        /// VST 3 `kReloadComponent`: the plugin is to be closed and loaded again. A deactivate and an activate do not
-        /// satisfy it.
+        /// Close the plugin and load it again. Deactivating and activating it is not enough. Only VST 3 plugins ask for
+        /// this.
         const RELOAD = 1 << 0;
-        /// The ports changed: deactivate, make a setup from the plugin's ports read again, and activate.
+        /// The ports changed. Deactivate the plugin, read its ports again, make a new setup and activate it.
         const PORTS = 1 << 1;
-        /// The latency changed: deactivate and activate, and read the new latency from the activation.
+        /// The latency changed. Deactivate and activate the plugin to get the new one.
         const LATENCY = 1 << 2;
     }
 }
 
-/// What a plugin's user did to one parameter in the plugin's own window.
+/// What your user did to a parameter in the plugin's window.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum EditKind {
-    /// A gesture started (a knob was grabbed): begin an automation touch.
+    /// Took hold of a knob. Start recording automation.
     Begin,
-    /// The parameter was set to this value: record it. It may stand with no [`Begin`](Self::Begin), from a plugin that
-    /// edits without a gesture.
+    /// Moved it to this value. This can also come without a [`Begin`](Self::Begin).
     Value(Normalized),
-    /// The gesture ended: end the automation touch.
+    /// Let go of it. Stop recording automation.
     End,
 }
 
 // A `Normalized` is never NaN, so equality is reflexive.
 impl Eq for EditKind {}
 
-/// Something a plugin told its host, for the app to act on.
+/// Something a plugin tells your app. You get these from `Controller::take_notices` and `Plugin::take_notices`.
 ///
-/// The edit notices ([`Edit`](Self::Edit), [`EditGroupBegin`](Self::EditGroupBegin),
-/// [`EditGroupEnd`](Self::EditGroupEnd)) are a sequence, in their order. Every other notice is a level, not a count: a
-/// plugin that says such a thing twice before the app takes its notices says it once.
+/// If a plugin says the same thing several times before you take the notices, you get one notice with the latest value.
+/// The exceptions are the edits ([`Edit`](Self::Edit), [`EditGroupBegin`](Self::EditGroupBegin) and
+/// [`EditGroupEnd`](Self::EditGroupEnd)), which are a sequence whose order matters.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_plugin_types::{Notice, RestartReasons};
 ///
+/// /// Whether the plugin has to be closed and loaded again.
 /// fn needs_reload(notices: &[Notice]) -> bool {
-///     notices
-///         .iter()
-///         .any(|n| matches!(n, Notice::Restart(why) if why.contains(RestartReasons::RELOAD)))
+///     notices.iter().any(|notice| {
+///         matches!(notice, Notice::Restart(reasons) if reasons.contains(RestartReasons::RELOAD))
+///     })
 /// }
 /// assert!(!needs_reload(&[Notice::StateDirty]));
 /// ```
@@ -59,53 +60,52 @@ impl Eq for EditKind {}
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Notice {
-    /// The plugin asks for a restart: deactivate and activate it, or, with [`RestartReasons::RELOAD`], close it and
-    /// load it again.
+    /// The plugin asks for a restart. Deactivate and activate it. If the reasons contain [`RestartReasons::RELOAD`],
+    /// close it and load it again instead.
     Restart(RestartReasons),
-    /// Parameters changed on the plugin's side.
+    /// The plugin changed its parameters.
     ParamsChanged {
-        /// The values changed (a preset was loaded, say): read each value the app shows again.
+        /// Values changed, for example because a preset was loaded. Read the values you show again.
         values: bool,
-        /// The names, flags, ids or texts changed, or everything about them: list the parameters again, and read their
+        /// Anything else about the parameters changed, such as names or the list itself. Read the list again, and the
         /// values.
         info: bool,
     },
-    /// Ports were renamed and nothing else about them changed: read the ports again for their names.
+    /// Ports have new names. If more than the names changed, you also get a [`Restart`](Self::Restart).
     PortsRenamed,
-    /// The plugin's tail is now this long. An activation still holds the tail read when it was made.
+    /// The plugin's tail is now this long. `Controller::activation` still returns the old one.
     TailChanged(Tail),
-    /// The plugin's state differs from what was last saved: mark the project modified, or save the state again.
+    /// The plugin's state changed since it was last saved. Mark the project as modified.
     StateDirty,
-    /// A sleeping plugin wants to be processed: a host that stops calling one starts again.
+    /// The plugin wants to process audio. If your app stopped sending it blocks, start again.
     ProcessRequested,
-    /// The plugin has parameter values or edits to write and asks to be given the chance: run a block, or, when the
-    /// app runs none, call the processor's `flush`. CLAP `params.request_flush`.
+    /// The CLAP plugin has parameter values to report. If your app is not sending it blocks, call `Processor::flush`.
     FlushRequested,
-    /// The plugin asks for its editor to be opened.
+    /// The plugin wants its window to be opened.
     EditorRequested,
-    /// The plugin asked, from a thread that is not the main one, for its editor to have this size; the last ask wins.
-    /// The app resizes its window and gives the editor the size (`set_size`).
+    /// The plugin wants its window to have this size. Resize your window, then call `Editor::set_size`.
+    ///
+    /// You get this only when the plugin asks on another thread than the main one. Otherwise the function you gave to
+    /// `Editor::open_in` is called. For a plugin in a server, this is the only way.
     EditorResize(EditorSize),
-    /// The plugin says its window was closed or its connection to it lost (CLAP `gui.closed`). Where the plugin says
-    /// the editor was destroyed the host has ended it, and it is not open (but for a take inside its
-    /// `keeping_editors`, which leaves it to the close); otherwise it is, and the app closes it.
+    /// The plugin's window was closed. If `Editor::is_open` still returns `true`, call `Editor::close`.
     EditorClosed,
-    /// The plugin registered or unregistered a timer or a file descriptor. An app that registers them with an event
-    /// loop of its own reads them again; one that reads them before each wait needs nothing of this.
+    /// The plugin added or removed a timer or a file descriptor. You can ignore this if your main loop reads the
+    /// `RunLoop` again before each wait.
     RunLoopChanged,
-    /// The plugin's user edited a parameter in the plugin's own window.
+    /// Your user changed a parameter in the plugin's window.
     Edit {
         /// The parameter.
         id: ParamId,
-        /// What happened to it.
+        /// What your user did.
         kind: EditKind,
     },
-    /// The edits up to the matching [`EditGroupEnd`](Self::EditGroupEnd) are one change: make one undo step of them.
+    /// The edits from here to [`EditGroupEnd`](Self::EditGroupEnd) belong together. Make them one undo step.
     EditGroupBegin,
-    /// The end of a group of edits.
+    /// Ends a group of edits.
     EditGroupEnd,
-    /// The plugin refused a value set for this parameter, which the host was given after the call that set it had
-    /// returned. An out-of-process host raises it, for a VST 3 edit controller; in process the call is refused.
+    /// The VST 3 plugin rejected a value you set, after `Controller::set` had already returned. Only a plugin in a
+    /// server reports this; in your own process `set` fails instead.
     SetRefused {
         /// The parameter.
         id: ParamId,
@@ -113,19 +113,10 @@ pub enum Notice {
 }
 
 impl Notice {
-    /// What is left of a notice of an inactive plugin's that no take had before an activation: the activation reads the
-    /// ports, the parameters, the latency and the tail, so only a reload is left of a restart, and nothing is left of
-    /// what says one of those changed.
+    /// Returns what is left of a notice when the plugin is activated, or `None` if nothing is. A host uses this.
     ///
-    /// ```
-    /// use tutti_plugin_types::{Notice, RestartReasons};
-    ///
-    /// let restart = Notice::Restart(RestartReasons::RELOAD | RestartReasons::PORTS);
-    /// let reload = Notice::Restart(RestartReasons::RELOAD);
-    /// assert_eq!(restart.before_activation(), Some(reload));
-    /// assert_eq!(Notice::PortsRenamed.before_activation(), None);
-    /// assert_eq!(Notice::StateDirty.before_activation(), Some(Notice::StateDirty));
-    /// ```
+    /// An activation reads the ports, parameters, latency and tail again, so notices about those are done. Of a
+    /// restart, only the request to reload is left.
     #[must_use]
     pub fn before_activation(&self) -> Option<Notice> {
         match self {

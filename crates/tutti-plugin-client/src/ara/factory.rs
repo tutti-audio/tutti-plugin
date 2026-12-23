@@ -28,8 +28,8 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Plugin {
-    /// The plugin's own ARA factory, as `tutti_plugin_host::Plugin::ara_factory`: its facts, by value. `None` for a
-    /// plugin without ARA.
+    /// Asks whether the plugin supports ARA. The answer is its [`AraFactory`], or `None` if it does not. Ask while the
+    /// plugin is not active.
     pub fn ara_factory(&self) -> Reply<Option<AraFactory>, Error> {
         const CALL: &str = "read the ARA factory";
         let connection = self.connection();
@@ -61,8 +61,10 @@ pub(super) fn dropped(call: &str) -> Error {
     Error::new(ErrorKind::Gone, format!("{call}: the server was dropped"))
 }
 
-/// The ARA factory of a plugin of a server's: `tutti_ara::Factory` over there. It may outlive the plugin it was read
-/// from.
+/// The starting point for using ARA with a plugin.
+///
+/// [Initialize](Self::initialize) it to create documents. It works like `tutti_ara::Factory`, and stays valid when the
+/// plugin it came from is closed.
 pub struct AraFactory {
     connection: Arc<Connection>,
     id: InstanceId,
@@ -72,14 +74,16 @@ pub struct AraFactory {
 }
 
 impl AraFactory {
-    /// What the factory says of itself.
+    /// Returns what the plugin says about its ARA support, such as the versions it can use.
     #[must_use]
     pub fn info(&self) -> &FactoryInfo {
         &self.info
     }
 
-    /// `initializeARAWithConfiguration`, as `tutti_ara::Factory::initialize`, with its rules and errors. The
-    /// initializations of one factory in one server share it.
+    /// Initializes ARA for this plugin (`initializeARAWithConfiguration`).
+    ///
+    /// The rules and errors are those of `tutti_ara::Factory::initialize`. If you initialize the same factory in one
+    /// server again with the same ARA version, both share one initialization.
     pub fn initialize(
         &self,
         max: Generation,
@@ -141,8 +145,10 @@ impl fmt::Debug for AraFactory {
     }
 }
 
-/// An initialized factory: `tutti_ara::Initialized` over there. Cloning shares the initialization, which ends when the
-/// last clone and the last document are gone.
+/// An initialized [`AraFactory`], used to create documents.
+///
+/// It works like `tutti_ara::Initialized`. Clones share the initialization, which ends when the last clone and the last
+/// document are gone.
 #[derive(Clone)]
 pub struct Initialized {
     /// Before `connection`, so that the release is queued while the server still runs.
@@ -197,68 +203,67 @@ impl Initialized {
         }
     }
 
-    /// The most [`with_audio_threads`](Self::with_audio_threads) may ask for: what one message can carry the
-    /// exchanges of on every system.
+    /// The largest number of threads for [`with_audio_threads`](Self::with_audio_threads).
     pub const MAX_AUDIO_THREADS: usize = MAX_HANDLES / 3;
 
-    /// The documents made from this handle read the app's audio with `threads` threads of their own, 1 unless this
-    /// says otherwise. Each thread answers one read or open at a time, so with one, a plugin's reads of all its
-    /// sources wait for one another: an app whose reads are slow (a network drive) asks for more. More than
-    /// [`MAX_AUDIO_THREADS`](Self::MAX_AUDIO_THREADS) is the error of
-    /// [`create_controller`](Self::create_controller)'s reply.
+    /// Sets how many threads read your app's audio for each document made from this handle. The default is 1.
+    ///
+    /// Each thread reads for the plugin one piece at a time. Use more if your audio is slow to read, for example from a
+    /// network drive. More than [`MAX_AUDIO_THREADS`](Self::MAX_AUDIO_THREADS) makes
+    /// [`create_controller`](Self::create_controller) fail.
     #[must_use]
     pub fn with_audio_threads(mut self, threads: NonZeroUsize) -> Initialized {
         self.audio_threads = threads;
         self
     }
 
-    /// The generation `initialize` picked.
+    /// Returns the ARA version in use.
     #[must_use]
     pub fn generation(&self) -> Generation {
         self.inner.generation
     }
 
-    /// What the factory says of itself.
+    /// Returns what the plugin says about its ARA support.
     #[must_use]
     pub fn factory(&self) -> &FactoryInfo {
         &self.inner.info
     }
 
-    /// How many asserts the plugins of this generation raised, as last heard: the server says it with the answer of
-    /// the request that raised one.
+    /// Returns how often plugins of this version reported a mistake in how ARA is used, as the server last said.
     #[must_use]
     pub fn assertions(&self) -> AssertCounts {
         lock(&self.inner.asserts).counts
     }
 
-    /// Whether any plugin of this generation raised an assert, as last heard.
+    /// Returns whether a plugin of this version reported a mistake, as the server last said.
     #[must_use]
     pub fn failed_assertion(&self) -> bool {
         lock(&self.inner.asserts).failed
     }
 
-    /// The first assert raised, as last heard.
+    /// Returns the first mistake a plugin reported, as the server last said.
     #[must_use]
     pub fn first_assertion(&self) -> Option<Assertion> {
         lock(&self.inner.asserts).first.clone()
     }
 
-    /// `createDocumentControllerWithDocument`, as `tutti_ara::Initialized::create_controller`.
+    /// Creates an ARA document (`createDocumentControllerWithDocument`).
     ///
-    /// The services stay in the app: the server is told what they offer, and the plugin's questions are answered from
-    /// what the app's [`ContentAccess`](tutti_ara::ContentAccess) said (see [`DocumentController::edit`]). News of the
-    /// document runs the wake of the [`Host`](tutti_plugin_types::Host) of the plugin the factory was read from, and the wake of
-    /// `HostServicesBuilder::with_playback_wake` runs when a playback request has arrived, on the thread that reads
-    /// the server, with nothing locked; it must not wait for a [`Reply`]. A call that fails drops the services: clone
-    /// them to try again.
+    /// `services` is what your app offers to the plugin, such as its audio. It stays in your app. If the call fails,
+    /// the services are dropped, so clone them if you want to try again.
     ///
-    /// # The app's audio
+    /// When there is news about the document, the wake of the [`Host`](tutti_plugin_types::Host) runs with which you
+    /// loaded the plugin that you got the factory from. The wake of `HostServicesBuilder::with_playback_wake` runs when
+    /// the plugin asks your app to change its playback, for example to start it or to move the position. It runs on the
+    /// thread that reads the server's messages, so it must not wait for a [`Reply`].
     ///
-    /// The app's [`AudioAccess`](tutti_ara::AudioAccess) and its readers are called in this process, on threads of
-    /// the document's own ([`with_audio_threads`](Self::with_audio_threads)). A read has no deadline: it ends with
-    /// the app's answer or with the server. **They must not wait for a thread that waits for a [`Reply`] of this
-    /// server**, nor wait for a `Reply` of it themselves: the server waits for the read inside the very call the
-    /// reply answers.
+    /// # Your app's audio
+    ///
+    /// The plugin reads your audio through your [`AudioAccess`](tutti_ara::AudioAccess), which is called in your app on
+    /// [threads of its own](Self::with_audio_threads). There is no time limit for a read.
+    ///
+    /// **These calls must never wait for a [`Reply`] of this server, or for a thread that does.** The server may be
+    /// waiting for the audio before it can reply, so both would wait for ever.
     pub fn create_controller(
         &self,
         services: HostServices,
@@ -342,10 +347,10 @@ impl Initialized {
         )
     }
 
-    /// Ends this clone, as `tutti_ara::Initialized::close`: when it is the last and no document lives,
-    /// `uninitializeARA` runs now, and the value in `Ok` is a panic in it.
+    /// Ends the initialization, if this is the last clone and no document is left.
     ///
-    /// `Err` gives the initialization back while another clone or a document has it.
+    /// The answer is then `Ok`, with an error if the plugin panicked. If another clone or a document still needs it,
+    /// the answer is `Err` and gives this handle back.
     pub fn close(self) -> Reply<Result<Option<Error>, Initialized>, Error> {
         const CALL: &str = "close ARA";
         let connection = Arc::clone(&self.connection);

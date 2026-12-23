@@ -137,17 +137,9 @@ pub mod server {
         Reply, Server, TryRecvError,
     };
 
-    /// ARA for plugins in a server.
-    ///
-    /// It works like the `tutti_ara` crate, except that the answers arrive as a [`Reply`].
     #[cfg(feature = "ara")]
-    pub mod ara {
-        pub use tutti_plugin_client::{
-            AraFactory, Bound, CloseError, Content, ContentEvent, ContentTarget,
-            DocumentController, Edit, EditOutcome, EditorRenderer, EditorView, Events,
-            HeadTailTimes, Initialized, Notices, PlaybackRenderer,
-        };
-    }
+    #[doc(inline)]
+    pub use tutti_plugin_client::ara;
 }
 
 /// Finds the plugins installed on the computer.

@@ -1,5 +1,5 @@
-//! What only a server's hosting has to show: the errors of a cycle that waited for nothing, what is sent ahead, the order
-//! the plugin is called in, drops and a killed server.
+//! What only a server's hosting has to show: the errors of a cycle that waited for nothing, what is sent ahead, the
+//! order the plugin is called in, drops and a killed server.
 
 use std::fs;
 use std::num::NonZeroUsize;
@@ -58,13 +58,13 @@ fn load(server: &client::Server, rig: &Rig, format: Format) -> client::Plugin {
     ))
 }
 
-fn initialized(plugin: &client::Plugin) -> client::Initialized {
+fn initialized(plugin: &client::Plugin) -> client::ara::Initialized {
     let factory = get(plugin.ara_factory()).expect("the test plugin has ARA");
     get(factory.initialize(Generation::V2_3Final, AssertMode::Count))
 }
 
 /// The song of `support::document`, in a client's edit.
-fn song(edit: &mut client::Edit<'_>) {
+fn song(edit: &mut client::ara::Edit<'_>) {
     let sequence = RegionSequenceId::new(1);
     edit.create_musical_context(CONTEXT, &MusicalContextProperties::new());
     edit.create_region_sequence(sequence, &RegionSequenceProperties::new(CONTEXT));
@@ -97,9 +97,9 @@ fn song(edit: &mut client::Edit<'_>) {
 
 /// A document with [`song`] in it.
 fn document(
-    initialized: &client::Initialized,
+    initialized: &client::ara::Initialized,
     services: &HostServices,
-) -> client::DocumentController {
+) -> client::ara::DocumentController {
     let mut document = get(initialized.create_controller(
         services.clone(),
         &DocumentProperties::new().with_name("doc"),
@@ -123,7 +123,7 @@ pub(crate) fn script(script: &str) -> Vec<u8> {
     archive
 }
 
-fn configure(document: &mut client::DocumentController, lines: &str) {
+fn configure(document: &mut client::ara::DocumentController, lines: &str) {
     let mut edit = document.edit();
     let id = PersistentId::new("script").expect("an id");
     edit.restore(&script(lines), id, None);
@@ -577,7 +577,7 @@ fn an_open_edit_leaves_the_server_to_other_requests() {
 
 /// The next event of `document` that `wanted` picks, after a `notifyModelUpdates`.
 fn told(
-    document: &mut client::DocumentController,
+    document: &mut client::ara::DocumentController,
     wanted: impl Fn(&Event) -> bool,
 ) -> Option<Event> {
     document.notify_model_updates();
@@ -726,7 +726,7 @@ impl Drop for Slow {
 }
 
 /// A document whose app's audio is `app`, and whose plugin makes a reader of the source when its access is enabled.
-fn reading(initialized: &client::Initialized, app: Slow) -> client::DocumentController {
+fn reading(initialized: &client::ara::Initialized, app: Slow) -> client::ara::DocumentController {
     let services = HostServices::builder(app).build();
     let mut document = document(initialized, &services);
     configure(&mut document, "hold_readers 1\n");
@@ -781,7 +781,7 @@ fn a_document_dropped_inside_the_app_s_open_does_not_wait_for_it() {
 }
 
 /// A document of the usual services.
-fn document_of(initialized: &client::Initialized) -> client::DocumentController {
+fn document_of(initialized: &client::ara::Initialized) -> client::ara::DocumentController {
     document(initialized, &services())
 }
 
@@ -843,7 +843,7 @@ fn a_document_reads_the_app_s_audio_with_as_many_threads_as_asked_for_up_to_a_li
     let (rig, server) = (Rig::ara_shell(), server());
     let plugin = load(&server, &rig, Format::Clap);
     let services = services();
-    let most = NonZeroUsize::new(client::Initialized::MAX_AUDIO_THREADS).expect("some");
+    let most = NonZeroUsize::new(client::ara::Initialized::MAX_AUDIO_THREADS).expect("some");
     let init = initialized(&plugin).with_audio_threads(most.saturating_add(1));
     let refused = answer(init.create_controller(services.clone(), &DocumentProperties::new()));
     let error = refused.expect_err("too many");

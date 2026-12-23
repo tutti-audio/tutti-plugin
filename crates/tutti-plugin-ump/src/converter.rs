@@ -16,8 +16,7 @@ use tutti_units::{Losses, Normalized, RoundFrom, Semitones, Velocity};
 
 use crate::expression;
 
-/// The most events [`Converter::convert`] returns for one packet: a Note Off for each note of each key of a channel,
-/// or a pressure or tuning for each, and the Control Change that caused it.
+/// The most events [`Converter::convert`] can return for one packet.
 pub const MAX_EVENTS: usize = per_note::MAX_EVENTS + 1;
 
 const CHANNELS: usize = 16;
@@ -26,29 +25,28 @@ const KEYS: usize = 128;
 /// The velocity of a `NoteOff` that a Channel Mode message causes: it has none of its own.
 const MODE_RELEASE: f64 = 0.5;
 
-/// What became no event, each cumulative.
+/// How many messages, or parts of them, did not become an event. The numbers only go up.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Counts {
-    /// Packets that are no channel voice message: System, SysEx, Utility, Stream, Flex Data, SysEx8 and Mixed Data,
-    /// and packets that decode to no message.
+    /// Messages that are not for a channel, such as SysEx and clock messages, and packets that are not valid.
     pub not_channel_voice: Losses,
-    /// Channel voice messages of a Group past the converter's.
+    /// Messages of a group that the converter does not cover.
     pub group: Losses,
-    /// Controllers that are no expression and no MIDI 1.0 message: the other per-note controllers, the relative
-    /// controllers but RPN 0/7, and the Control Changes a MIDI 2.0 receiver ignores.
+    /// Controllers that plugins have no event for.
     pub controllers: Losses,
-    /// Attributes that are not Pitch 7.9 on a Note On, and any attribute on a Note Off. The note still goes.
+    /// Attributes of a note-on other than a pitch, and all attributes of a note-off. The note itself is still sent.
     pub attributes: Losses,
     /// Tunings more than 120 semitones from the note's key.
     pub tunings: Losses,
-    /// What the per-note state pushed out, such as a note past what a key keeps
-    /// ([`PerNoteState::losses`]).
+    /// Notes that were forgotten because too many were on the same key.
     pub notes_evicted: Losses,
 }
 
-/// Turns packets into the events a plugin is given. One per plugin instance: it remembers the notes that sound and the
-/// per-note values of each key.
+/// Turns MIDI 2.0 messages into events for a plugin.
+///
+/// Use one for each plugin, because it remembers which notes are sounding. See the [crate's front page](crate) for an
+/// example and for what each message becomes.
 #[derive(Debug)]
 pub struct Converter {
     groups: GroupsSpanned,
@@ -59,9 +57,13 @@ pub struct Converter {
 }
 
 impl Converter {
-    /// A converter for the first `groups` Groups. `bend_range` is each channel's per-note pitch bend sensitivity
-    /// until an RPN 0/7 sets it (M2-104 section 7.4.13 gives no default). Allocates, a few hundred KiB a Group;
-    /// nothing else does.
+    /// Creates a converter for the first `groups` MIDI groups.
+    ///
+    /// `bend_range` is how far a full per-note pitch bend moves a note, until the MIDI device sets it. The
+    /// specification has no default for this.
+    ///
+    /// This allocates a few hundred KiB for each group. Nothing else here allocates, so you can convert on the audio
+    /// thread.
     #[must_use]
     pub fn new(groups: GroupsSpanned, bend_range: Semitones) -> Converter {
         Converter {
@@ -77,8 +79,9 @@ impl Converter {
         }
     }
 
-    /// The events `ump` means for the plugin's event port `port`, in the order the plugin is to be given them, all at
-    /// the packet's time. The slice is valid until the next call.
+    /// Converts one packet into events for the plugin's event port `port`.
+    ///
+    /// Send the events in this order, all at the time of the packet. There can be none, or several.
     pub fn convert(&mut self, port: u16, ump: Ump) -> &[Event<'static>] {
         self.out.events.clear();
         match ump.decode() {
@@ -100,15 +103,17 @@ impl Converter {
         &self.out.events
     }
 
-    /// Forgets every note and per-note value, and each channel's sensitivity is the one [`new`](Self::new) was given.
-    /// The ids and the counts go on. No event is written: the plugin's sounding notes are the host's to stop.
+    /// Forgets all notes, all per-note values and the bend ranges the MIDI device set, for example after you have reset
+    /// the plugin.
+    ///
+    /// It does not return note-offs for notes that are sounding. Note ids and counts go on.
     pub fn clear(&mut self) {
         self.notes.clear();
         self.out.events.clear();
         self.out.sent.fill(0);
     }
 
-    /// What became no event.
+    /// Returns how many messages did not become an event.
     #[must_use]
     pub fn counts(&self) -> Counts {
         Counts {

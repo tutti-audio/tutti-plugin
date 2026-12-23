@@ -1,5 +1,4 @@
-//! The block an app hands a processor, and what the plugin wrote in it. Nothing here allocates after
-//! [`Output::new`].
+//! A block of audio for a plugin, and what the plugin sends back.
 
 use std::fmt;
 use std::num::NonZeroU32;
@@ -10,23 +9,30 @@ use tutti_units::{Frame, Losses, Samples};
 
 use crate::{Capacity, OutEvent, ParamChange, Transport};
 
-/// One block: build it with [`new`](Self::new) and the methods below, and hand it to a host's processor
-/// (`Processor::process`). A host reads the fields.
+/// One block of audio for a plugin to process: how long it is, and the buffers to read and write.
 ///
-/// The audio views are positional and are one per **active** port, in the order the ports are declared: an inactive
-/// port takes no view, and the layer gives the plugin silence for an inactive input and discards what it writes to an
-/// inactive output. Each view holds exactly `frames` frames and the channels the activation's layout gives its port.
+/// Pass one buffer for each **active** port, in the order the plugin lists its ports. Leave out inactive ports. Each
+/// buffer has exactly `frames` samples per channel, and the channels the [`Layout`](crate::Layout) gives its port. For
+/// a plugin in a server, set only the inputs here, and pass the outputs to `Processor::recv_deadline`.
+///
+/// # Examples
+///
+/// A block with one stereo input and one stereo output:
 ///
 /// ```
 /// use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 /// use tutti_plugin_types::Process;
-/// use tutti_units::{Frame, Samples};
+/// use tutti_units::Samples;
 ///
-/// let (left_right, mut out) = ([0.0_f32; 2 * 64], [0.0_f32; 2 * 64]);
-/// let inputs = [Planes::new(&left_right, ChannelCount::STEREO)?];
-/// let mut outputs = [PlanesMut::new(&mut out, ChannelCount::STEREO)?];
-/// let block = Process::<f32>::new(Samples::new(64))
-///     .steady_time(Frame::new(0))
+/// const BLOCK_SIZE: usize = 64;
+///
+/// // All the samples of the left channel, then all those of the right.
+/// let input = [0.0_f32; 2 * BLOCK_SIZE];
+/// let mut output = [0.0_f32; 2 * BLOCK_SIZE];
+///
+/// let inputs = [Planes::new(&input, ChannelCount::STEREO)?];
+/// let mut outputs = [PlanesMut::new(&mut output, ChannelCount::STEREO)?];
+/// let block = Process::new(Samples::new(BLOCK_SIZE))
 ///     .audio_in(&inputs)
 ///     .audio_out(&mut outputs);
 /// # let _ = block;
@@ -34,7 +40,7 @@ use crate::{Capacity, OutEvent, ParamChange, Transport};
 /// ```
 #[non_exhaustive]
 pub struct Process<'a, 'b, 'c, F: Float> {
-    /// How long the block is, as [`new`](Self::new) was given it.
+    /// The length of the block, in samples per channel.
     pub frames: Samples,
     /// The [steady time](Self::steady_time), if told.
     pub steady_time: Option<Frame>,
@@ -47,7 +53,7 @@ pub struct Process<'a, 'b, 'c, F: Float> {
 }
 
 impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
-    /// A block of `frames` frames with no audio views, no steady time and no transport.
+    /// Creates a block of `frames` samples per channel, with no buffers.
     #[must_use]
     pub fn new(frames: Samples) -> Self {
         Process {
@@ -59,45 +65,47 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
         }
     }
 
-    /// The steady sample counter at the block's start: it only goes forward, and it does not stop or loop with the
-    /// transport. CLAP's `steady_time`, VST 3 `continousTimeSamples`. A CLAP plugin refuses a time that goes backward
-    /// until a reset (`Processor::reset`).
+    /// Sets how many samples your app has processed so far.
+    ///
+    /// Unlike the position in the song, this only goes forward: it does not stop or jump back when playback does. A
+    /// CLAP plugin refuses a time that goes backward, unless you reset the processor first.
     #[must_use]
     pub fn steady_time(mut self, time: Frame) -> Self {
         self.steady_time = Some(time);
         self
     }
 
-    /// Where the app's timeline is at the block's first frame. It holds for this block alone: without it a CLAP plugin
-    /// is given no transport, which its header reads as a free running host, and a VST 3 plugin a stopped transport at
-    /// project time 0 with nothing else known.
+    /// Tells the plugin where the playback position is at the start of this block, and the tempo.
     ///
-    /// A `None` is not told: its flag is left unset. VST 3 has no unknown project time, so it is told 0.
+    /// Plugins use it to stay in time with your song. It is only for this block, so pass it with every one.
     ///
-    /// CLAP takes the position in beats and the bar in one, so a plugin is told them when both
-    /// [`beat`](Transport::beat) and [`bar`](Transport::bar) are known, and neither otherwise (nor the loop in beats);
-    /// the time signature goes with the bar alone. It also takes the loop in seconds, beside the project time: it is
-    /// worked out from the position by the block's tempo, which is exact while the tempo is constant, and left out
-    /// without a tempo or a beat.
+    /// # Format details
     ///
-    /// A value the format cannot carry refuses the block with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput), and nothing is clamped: a
-    /// position that is not finite, and for CLAP a position or loop bound outside its fixed point (about 4.29 billion
-    /// beats or seconds) or a bar number outside `i32`.
+    /// - Without a transport, a CLAP plugin assumes that the app has no timeline, and a VST 3 plugin that playback is
+    ///   stopped at 0.
+    /// - A field that is `None` is left out. VST 3 cannot leave out the project time, so it gets 0.
+    /// - A CLAP plugin gets the position in beats, the loop in beats and the bar only if both [`beat`](Transport::beat)
+    ///   and [`bar`](Transport::bar) are set. The time signature needs only the bar.
+    /// - If the project time, the tempo and [`beat`](Transport::beat) are set, a CLAP plugin also gets the loop in
+    ///   seconds, worked out with the tempo of this block. This is exact only if the tempo does not change.
+    /// - The block fails with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if a position is infinite or
+    ///   NaN, or, for CLAP, beyond about 4.29 billion beats or seconds or a bar number that does not fit in an `i32`.
     #[must_use]
     pub fn transport(mut self, transport: Transport) -> Self {
         self.transport = Some(transport);
         self
     }
 
-    /// The input views, one per active input port.
+    /// Sets the audio the plugin reads: one buffer for each active input port.
     #[must_use]
     pub fn audio_in(mut self, inputs: &'a [Planes<'c, F>]) -> Self {
         self.audio_in = inputs;
         self
     }
 
-    /// The output views, one per active output port. The plugin writes them; a block that returns an error leaves them
-    /// meaningless, and the caller writes silence.
+    /// Sets where the plugin writes its audio: one buffer for each active output port.
+    ///
+    /// If the block fails, the contents are meaningless: fill the buffers with silence.
     #[must_use]
     pub fn audio_out(mut self, outputs: &'b mut [PlanesMut<'c, F>]) -> Self {
         self.audio_out = outputs;
@@ -117,36 +125,38 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
     }
 }
 
-/// Where what a plugin writes in a block goes. Build one before the audio starts and hand the same one to every block:
-/// each `process` and `flush` of a processor replaces its lists, and its count is cumulative.
+/// The notes, MIDI messages and parameter values a plugin sends back.
 ///
-/// A host fills it: [`clear`](Self::clear) at the start of a block, then [`push_event`](Self::push_event) and
-/// [`push_param`](Self::push_param) in offset order. Both lists have their capacity from [`new`](Self::new), and nothing
-/// allocates after it: what does not fit is counted in [`lost`](Self::lost).
+/// Create one before the audio starts and pass it to every block. Each block replaces what is in it. It never allocates
+/// after it was created, so there is a limit to what fits; the rest is counted in [`lost`](Self::lost).
 ///
-/// [`events`](Self::events) are the notes and MIDI channel voice messages the plugin wrote (VST 3's key pressure and
-/// legacy controller events are MIDI messages here), and [`params`](Self::params) the parameter values, each list in
-/// offset order. A CLAP plugin's edits (a gesture, and the values it writes inside one) are not here but in
-/// a controller's notices (`Controller::take_notices`). What a plugin writes that neither list holds and that
-/// is no edit is counted in [`lost`](Self::lost): a note expression, a system exclusive or system message, a value for
-/// one note, a value or gesture of a parameter the plugin did not declare, a value outside its range, a gesture event
-/// out of turn, and a CLAP note-off that names no one key.
+/// # Examples
 ///
 /// ```
 /// use tutti_plugin_types::{Capacity, OutEvent, Output};
 ///
-/// let out = Output::new(&Capacity::default());
-/// // After `processor.process(block, &mut out)`:
-/// for event in out.events() {
+/// let output = Output::new(&Capacity::default());
+///
+/// // ... `processor.process(block, &mut output)` ...
+///
+/// for event in output.events() {
 ///     if let OutEvent::NoteOn { key, .. } = event.value {
-///         let _ = (event.offset, key);
+///         println!("{key:?} starts at sample {}", event.offset.get());
 ///     }
 /// }
-/// for change in out.params() {
-///     let _ = (change.offset, change.value.id, change.value.value);
+/// for change in output.params() {
+///     println!("{:?} is now {:?}", change.value.id, change.value.value);
 /// }
-/// assert_eq!(out.events().len(), 0);
 /// ```
+///
+/// # Details
+///
+/// - When your user moves a knob in the plugin's window, that is not in here. You get it from
+///   `Controller::take_notices`.
+/// - These are never in the lists, and are counted in [`lost`](Self::lost): note expressions, system messages including
+///   SysEx, a value for a single note, a value or knob movement of a parameter the plugin does not have, a value
+///   outside its range, a knob movement that ends before it begins, and a CLAP note-off that is not for one key.
+/// - VST 3 key pressure and controller events are MIDI messages here.
 pub struct Output {
     /// Never longer than `most_events`.
     events: Vec<Timed<OutEvent>>,
@@ -158,8 +168,8 @@ pub struct Output {
 }
 
 impl Output {
-    /// An output for blocks of an activation with `capacity`: room for [`Capacity::out_events`] events and
-    /// [`Capacity::out_points`] parameter values a block.
+    /// Creates an empty output with the room `capacity` asks for: [`Capacity::out_events`] events and
+    /// [`Capacity::out_points`] parameter values for each block.
     #[must_use]
     pub fn new(capacity: &Capacity) -> Output {
         let size = |n: NonZeroU32| usize::try_from(n.get()).unwrap_or(usize::MAX);
@@ -173,36 +183,37 @@ impl Output {
         }
     }
 
-    /// The events of the last block, in offset order.
+    /// Returns the notes and MIDI messages of the last block, in the order they happen.
     #[must_use]
     pub fn events(&self) -> &[Timed<OutEvent>] {
         &self.events
     }
 
-    /// The parameter values of the last block, in offset order, every point the plugin wrote outside a gesture: the
-    /// parameter has `value` at `offset`.
+    /// Returns the parameter values the plugin changed in the last block, in the order they happen.
     #[must_use]
     pub fn params(&self) -> &[Timed<ParamChange>] {
         &self.params
     }
 
-    /// The events and parameter points plugins wrote into blocks with this output that it does not hold: cumulative,
-    /// never reset on read. It counts what a list had no room for and what neither list carries. What did not fit the
-    /// activation's own lists is counted by the processor instead
-    /// ([`events_lost`](crate::ProcessorCounts::events_lost)).
+    /// Returns how many events and values did not end up in this output, since it was created.
+    ///
+    /// What the processor itself had no room for is counted in [`events_lost`](crate::ProcessorCounts::events_lost)
+    /// instead.
     #[must_use]
     pub fn lost(&self) -> Losses {
         self.lost
     }
 
-    /// Empties both lists, keeping their room. The count stays.
+    /// Empties both lists. The room and the count of [`lost`](Self::lost) items stay. A host calls this before each
+    /// block.
     pub fn clear(&mut self) {
         self.events.clear();
         self.params.clear();
     }
 
-    /// Appends an event, `offset` frames into the block, no earlier than the last one. With the list full it is counted
-    /// in [`lost`](Self::lost) instead.
+    /// Adds an event at `offset` samples into the block. A host calls this, in the order the events happen.
+    ///
+    /// If the list is full, the event is counted in [`lost`](Self::lost).
     pub fn push_event(&mut self, offset: Samples, event: OutEvent) {
         if self.events.len() < self.most_events {
             self.events.push(Timed::new(offset, event));
@@ -211,8 +222,10 @@ impl Output {
         }
     }
 
-    /// Appends a parameter value, `offset` frames into the block, no earlier than the last one unless
-    /// [`sort_params`](Self::sort_params) follows. With the list full it is counted in [`lost`](Self::lost) instead.
+    /// Adds a parameter value at `offset` samples into the block. A host calls this, in the order the changes happen,
+    /// or calls [`sort_params`](Self::sort_params) at the end.
+    ///
+    /// If the list is full, the value is counted in [`lost`](Self::lost).
     pub fn push_param(&mut self, offset: Samples, change: ParamChange) {
         if self.params.len() < self.most_params {
             self.params.push(Timed::new(offset, change));
@@ -221,14 +234,15 @@ impl Output {
         }
     }
 
-    /// Puts the values in offset order, those at one offset in id order: for a host that is given them a parameter at a
-    /// time, and no two of one parameter at one offset. It does not allocate.
+    /// Sorts the values by when they happen, and those at the same time by id. It does not allocate.
+    ///
+    /// Values of the same parameter at the same offset may end up in any order.
     pub fn sort_params(&mut self) {
         self.params
             .sort_unstable_by_key(|change| (change.offset, change.value.id));
     }
 
-    /// Adds to [`lost`](Self::lost): what a plugin wrote that neither list takes.
+    /// Adds to the count of [`lost`](Self::lost) items. A host calls this.
     pub fn add_lost(&mut self, losses: Losses) {
         self.lost += losses;
     }

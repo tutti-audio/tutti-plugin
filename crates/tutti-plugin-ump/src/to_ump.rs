@@ -9,16 +9,16 @@ use tutti_ump::translation::IgnoredInMidi2Error;
 use tutti_ump::{Address, Group, Message, Ump};
 use tutti_units::RoundFrom;
 
-/// Why a plugin's event is no packet.
+/// Why an event cannot be turned into a MIDI 2.0 message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ToUmpError {
-    /// A Control Change a MIDI 2.0 receiver ignores (M2-104 section 7.4.6): Bank Select, Data Entry and the RPN and
-    /// NRPN selects mean something only as a run, which one event is not.
+    /// It is a control change that MIDI 2.0 only knows as part of a larger message: bank select, data entry, or the
+    /// selection of an RPN or NRPN. A MIDI 2.0 receiver ignores it on its own (M2-104, 7.4.6).
     Controller(IgnoredInMidi2Error),
-    /// The event's channel is past 15, the last a packet names.
+    /// Its channel is above 15.
     Channel(u16),
-    /// A kind of event this crate does not know.
+    /// This crate does not know the event.
     UnknownEvent,
 }
 
@@ -43,13 +43,14 @@ impl std::error::Error for ToUmpError {
     }
 }
 
-/// `event` as a MIDI 2.0 Protocol packet of `group`: a note with its 16-bit velocity, a MIDI 1.0 message as the MIDI
-/// 2.0 one it means (M2-104 Appendix D.3). Every packet is Message Type 4, since a Group that sends it sends no MIDI
-/// 1.0 channel voice packet (section 7.4). The event's port and note id are dropped.
+/// Turns an event from a plugin into a MIDI 2.0 message of `group`.
+///
+/// The event's port and note id are lost, since a message has no place for them. MIDI 1.0 messages are translated to
+/// MIDI 2.0 (M2-104, D.3).
 ///
 /// # Errors
 ///
-/// [`ToUmpError`], for an event that has no packet.
+/// The event has no MIDI 2.0 message: see [`ToUmpError`].
 pub fn to_ump(event: &OutEvent, group: Group) -> Result<Ump, ToUmpError> {
     let (channel, voice) = match *event {
         OutEvent::NoteOn {

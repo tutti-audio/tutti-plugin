@@ -313,7 +313,7 @@ pub(crate) fn run_a_block(ports: usize, processor: &mut Processor) {
 
 pub(crate) enum Factory {
     Local(tutti_ara::Factory),
-    Remote(client::AraFactory),
+    Remote(client::ara::AraFactory),
 }
 
 impl Factory {
@@ -348,7 +348,7 @@ impl Factory {
 
 pub(crate) enum Initialized {
     Local(tutti_ara::Initialized),
-    Remote(client::Initialized),
+    Remote(client::ara::Initialized),
 }
 
 impl Initialized {
@@ -396,7 +396,7 @@ impl Initialized {
 
 pub(crate) enum Document {
     Local(tutti_ara::DocumentController),
-    Remote(client::DocumentController),
+    Remote(client::ara::DocumentController),
 }
 
 impl Document {
@@ -503,8 +503,8 @@ impl Document {
     /// The grade and the events of what the plug-in has of `target`, printed.
     pub(crate) fn content<E, T, D>(&mut self, target: T, range: TimeRange<D>) -> String
     where
-        E: client::ContentEvent + tutti_ara::ContentEvent + std::fmt::Debug,
-        T: client::ContentTarget<Domain = D> + tutti_ara::ContentTarget<Domain = D> + Copy,
+        E: client::ara::ContentEvent + tutti_ara::ContentEvent + std::fmt::Debug,
+        T: client::ara::ContentTarget<Domain = D> + tutti_ara::ContentTarget<Domain = D> + Copy,
         D: Copy,
     {
         match self {
@@ -553,7 +553,7 @@ pub(crate) enum Edit<'a> {
         edit: tutti_ara::Edit<'a>,
         errors: Vec<Result<(), Error>>,
     },
-    Remote(client::Edit<'a>),
+    Remote(client::ara::Edit<'a>),
 }
 
 macro_rules! edit_calls {
@@ -651,7 +651,7 @@ impl Edit<'_> {
 
 pub(crate) enum Bound {
     Local(tutti_ara::Bound),
-    Remote(client::Bound),
+    Remote(client::ara::Bound),
 }
 
 impl Bound {
@@ -679,7 +679,7 @@ impl Bound {
 
 pub(crate) enum EditorView<'a> {
     Local(tutti_ara::EditorView<'a>),
-    Remote(client::EditorView<'a>),
+    Remote(client::ara::EditorView<'a>),
 }
 
 impl EditorView<'_> {
@@ -702,7 +702,7 @@ impl EditorView<'_> {
 
 pub(crate) enum PlaybackRenderer<'a> {
     Local(tutti_ara::PlaybackRenderer<'a>),
-    Remote(client::PlaybackRenderer<'a>),
+    Remote(client::ara::PlaybackRenderer<'a>),
 }
 
 impl PlaybackRenderer<'_> {
@@ -723,7 +723,7 @@ impl PlaybackRenderer<'_> {
 
 pub(crate) enum EditorRenderer<'a> {
     Local(tutti_ara::EditorRenderer<'a>),
-    Remote(client::EditorRenderer<'a>),
+    Remote(client::ara::EditorRenderer<'a>),
 }
 
 impl EditorRenderer<'_> {
@@ -758,7 +758,7 @@ impl EditorRenderer<'_> {
 
 pub(crate) enum HeadTailTimes {
     Local(tutti_ara::HeadTailTimes),
-    Remote(client::HeadTailTimes),
+    Remote(client::ara::HeadTailTimes),
 }
 
 impl HeadTailTimes {

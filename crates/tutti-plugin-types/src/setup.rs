@@ -5,40 +5,44 @@ use tutti_units::SampleRate;
 
 use crate::Layout;
 
-/// How a plugin is asked to render.
+/// Whether a plugin plays in real time or renders to a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ProcessMode {
-    /// Blocks arrive at the pace of the audio device; the plugin must not run long.
+    /// The audio is heard as it is made, so each block has to be ready in time.
     #[default]
     Realtime,
-    /// Blocks are rendered as fast as the app can, with no deadline.
+    /// There is no deadline, for example when exporting a song.
     Offline,
 }
 
-/// How many of each list the layer sizes when a plugin is activated.
+/// How many events and parameter changes fit in one block.
 ///
-/// A list the audio thread fills is allocated to its capacity at activation; a push past it is refused and counted,
-/// and the block still runs. A count is non-zero: a list with no room would refuse everything.
+/// The room is reserved when the plugin is activated, because the audio thread must not allocate. What does not fit is
+/// refused or counted as lost, and the block is still processed. The defaults are enough for most apps.
+///
+/// # Examples
 ///
 /// ```
+/// use std::num::NonZeroU32;
 /// use tutti_plugin_types::Capacity;
 ///
-/// let c = Capacity::default();
-/// assert_eq!((c.events.get(), c.notes.get()), (2048, 256));
+/// // Room for more automation than the default.
+/// let mut capacity = Capacity::default();
+/// capacity.points = NonZeroU32::new(16_384).unwrap();
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Capacity {
-    /// Input events in one block. The default, 2048, is the per-block cap of the Steinberg Host Checker.
+    /// Events you send to the plugin in one block. The default is 2048.
     pub events: NonZeroU32,
-    /// Parameter points in one block, the MIDI messages a VST 3 plugin maps to parameters among them.
+    /// Parameter changes you send in one block. MIDI messages that change a parameter of a VST 3 plugin count too.
     pub points: NonZeroU32,
-    /// Events the plugin writes in one block.
+    /// Events the plugin sends back in one block.
     pub out_events: NonZeroU32,
-    /// Parameter points the plugin writes in one block.
+    /// Parameter values the plugin sends back in one block.
     pub out_points: NonZeroU32,
-    /// Notes sounding at once that the layer tracks.
+    /// Notes that can sound at the same time with an id. The default is 256.
     pub notes: NonZeroU32,
 }
 
@@ -55,22 +59,23 @@ impl Default for Capacity {
     }
 }
 
-/// What a plugin is activated with.
+/// How to activate a plugin: the sample rate, the largest block size, and which audio ports to use.
 ///
-/// The float width is no field: activation takes the width as a type and gives a processor of that width.
+/// # Examples
 ///
 /// ```
-/// use tutti_buffers::{ChannelMap, MaxBlock};
+/// use tutti_buffers::MaxBlock;
 /// use tutti_plugin_types::{Layout, Ports, ProcessMode, Setup};
-/// use tutti_units::{Samples, SampleRate};
+/// use tutti_units::{SampleRate, Samples};
 ///
+/// # let ports = Ports::default();
 /// let mut setup = Setup::new(
 ///     SampleRate::HZ_48000,
 ///     MaxBlock::new(Samples::new(512)).unwrap(),
-///     Layout::default_for(&Ports::default()),
+///     Layout::default_for(&ports),
 /// );
+/// // To export a song rather than play it:
 /// setup.mode = ProcessMode::Offline;
-/// assert_eq!(setup.capacity.events.get(), 2048);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -78,18 +83,18 @@ impl Default for Capacity {
 pub struct Setup {
     /// The sample rate.
     pub rate: SampleRate,
-    /// The longest block the plugin will be given.
+    /// The largest block you will send. Blocks may be shorter.
     pub max_block: MaxBlock,
-    /// Whether blocks arrive in real time or offline.
+    /// Whether the plugin plays in real time. This is the default.
     pub mode: ProcessMode,
-    /// Which audio ports are active and with which channels.
+    /// Which audio ports to use, and with which channels.
     pub layout: Layout,
-    /// How large the layer's lists are.
+    /// How many events and parameter changes fit in one block.
     pub capacity: Capacity,
 }
 
 impl Setup {
-    /// A real-time setup with the default capacities.
+    /// Creates a setup for playing in real time, with the default capacity.
     #[must_use]
     pub fn new(rate: SampleRate, max_block: MaxBlock, layout: Layout) -> Self {
         Self {

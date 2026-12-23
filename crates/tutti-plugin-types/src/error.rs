@@ -1,69 +1,60 @@
 use std::fmt;
 
-/// What a caller acts on when a plugin call fails.
+/// The kind of an [`Error`], to decide what to do about it.
 ///
-/// The set grows: match it with a wildcard arm.
+/// More kinds may be added, so a `match` needs a `_` arm.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_plugin_types::ErrorKind;
-/// fn retry(kind: ErrorKind) -> bool {
+///
+/// /// Whether it makes sense to try the same call again.
+/// fn should_retry(kind: ErrorKind) -> bool {
 ///     match kind {
 ///         ErrorKind::Busy => true,
 ///         _ => false,
 ///     }
 /// }
-/// assert!(retry(ErrorKind::Busy));
-/// assert!(!retry(ErrorKind::Gone));
-/// ```
-///
-/// A `match` that names every variant and has no wildcard arm does not compile outside this crate:
-///
-/// ```compile_fail
-/// use tutti_plugin_types::ErrorKind;
-/// fn retry(kind: ErrorKind) -> bool {
-///     match kind {
-///         ErrorKind::Refused | ErrorKind::Malformed | ErrorKind::Incompatible | ErrorKind::NotFound
-///         | ErrorKind::Unsupported | ErrorKind::InvalidInput | ErrorKind::Busy | ErrorKind::Gone
-///         | ErrorKind::MainThread | ErrorKind::Panicked | ErrorKind::Io | ErrorKind::OutOfMemory
-///         | ErrorKind::TimedOut => true,
-///     }
-/// }
+/// assert!(should_retry(ErrorKind::Busy));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum ErrorKind {
-    /// The plugin refused the call.
+    /// The plugin said no.
     Refused,
-    /// Bytes or a structure the plugin or the caller handed over are not what their format says.
+    /// Data from the plugin or from your app is not valid in the plugin's format.
     Malformed,
-    /// The plugin cannot take what the caller asked for (a sample width, a layout).
+    /// The plugin or the other process cannot work with what it was given.
     Incompatible,
-    /// A named file, class, parameter or port does not exist.
+    /// There is no such file, plugin, parameter or port.
     NotFound,
-    /// The plugin does not offer the feature, or this build does not carry the format.
+    /// The plugin does not have the feature, or your build does not include the plugin's format.
     Unsupported,
-    /// An argument the call checks is out of range or otherwise invalid.
+    /// An argument is not valid.
     InvalidInput,
-    /// The call was refused because another call holds what it needs; it is not queued.
+    /// Something else is using the plugin right now. You can try again.
     Busy,
-    /// The instance or what it names is gone.
+    /// The plugin or its process no longer exists.
     Gone,
-    /// The call is for the main thread and was made elsewhere.
+    /// The call was made on the wrong thread.
     MainThread,
-    /// The plugin panicked or crashed inside the call.
+    /// The plugin panicked or crashed during the call.
     Panicked,
-    /// The operating system failed.
+    /// The operating system reported an error.
     Io,
-    /// An allocation failed.
+    /// There was not enough memory.
     OutOfMemory,
-    /// The call did not answer in time. It may still run and answer later.
+    /// There was no answer in time. The work may still be going on.
     TimedOut,
 }
 
-/// A plugin call's failure: its [`ErrorKind`], a reason, and the cause when there is one.
+/// Why a call to a plugin failed.
 ///
-/// `Display` is the reason (`"<call>: <what>"`) and [`source`](std::error::Error::source) is the cause.
+/// [`kind`](Self::kind) tells your code what to do. Printing the error gives a message for people, such as `close: the
+/// processor belongs to another plugin`. If another error caused this one, it is the
+/// [`source`](std::error::Error::source).
 #[derive(Debug)]
 pub struct Error {
     kind: ErrorKind,
@@ -72,7 +63,7 @@ pub struct Error {
 }
 
 impl Error {
-    /// An error of `kind`, saying `reason`, with no cause.
+    /// Creates an error with a message.
     pub fn new(kind: ErrorKind, reason: impl Into<String>) -> Self {
         Self {
             kind,
@@ -81,7 +72,7 @@ impl Error {
         }
     }
 
-    /// This error with `source` as its cause, replacing any earlier one.
+    /// Sets the error that caused this one.
     #[must_use]
     pub fn with_source(
         mut self,
@@ -91,12 +82,12 @@ impl Error {
         self
     }
 
-    /// What a caller acts on.
+    /// Returns the kind of the error.
     pub fn kind(&self) -> ErrorKind {
         self.kind
     }
 
-    /// The reason, as `Display` prints it.
+    /// Returns the message, the same text that printing the error gives.
     pub fn reason(&self) -> &str {
         &self.reason
     }

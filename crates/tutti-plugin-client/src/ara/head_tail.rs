@@ -20,15 +20,12 @@ struct Shared {
     times: SeqLockReader<[f64; 2]>,
 }
 
-/// The handle a render thread has for one playback region's [`HeadTail`]: `tutti_ara::HeadTailTimes` over a server.
+/// How much earlier and later than a playback region the plugin's sound starts and ends, for use on the audio thread.
 ///
-/// Made by [`DocumentController::head_tail_times`](crate::DocumentController::head_tail_times). [`get`](Self::get)
-/// reads this process's copy: it takes no lock, waits for nothing and allocates nothing. The server asks the plugin
-/// for every region after each edit cycle, and for those the plugin reports changed, and sends what differs ahead of
-/// the answer. It is `Send + Sync`.
+/// You get it from [`DocumentController::head_tail_times`](super::DocumentController::head_tail_times).
+/// [`get`](Self::get) is safe to call in an audio callback: it never allocates, locks or waits.
 ///
-/// **Clone and drop it on the control side** and give the render thread a reference, as in process: the last drop
-/// frees the copy (a drop inside a realtime scope panics in a debug build).
+/// Create, clone and drop it outside the audio thread, and give the audio thread a reference.
 pub struct HeadTailTimes {
     shared: Arc<Shared>,
     _control: ControlDrop<HeadTailTimes>,
@@ -42,16 +39,15 @@ impl HeadTailTimes {
         }
     }
 
-    /// The region's head and tail time as last heard from the plugin.
+    /// Returns the times the plugin last reported.
     ///
-    /// `None` until the server has said it (the reply of the cycle that made the region comes after), from the call
-    /// that destroys the region on, once the document is closed or the server has ended, and for an answer of the
-    /// plugin's that the header does not allow. A render during an edit may see the times of before it.
+    /// They are updated after each edit, and when the plugin reports a change.
     ///
-    /// It can also answer `None` once while new values are being written: it copies them up to 64 times, and gives up
-    /// when every copy ran into the write, as when the writing thread is preempted in the middle of one. A render
-    /// thread keeps the last times it read and goes on with those; whether its region is still there is the app's to
-    /// know, which destroys it.
+    /// Returns `None` if there are no times: before the reply to the edit that created the region, after the region was
+    /// removed, the document was closed or the server ended, and if the plugin's answer was not valid.
+    ///
+    /// It can also return `None` once while the times are being updated. So if you get `None` for a region that still
+    /// exists, keep using the last times you had.
     #[must_use]
     pub fn get(&self) -> Option<HeadTail> {
         let shared = &self.shared;

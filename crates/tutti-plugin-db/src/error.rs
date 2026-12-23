@@ -4,9 +4,8 @@ use std::path::Path;
 
 use crate::FileRecord;
 
-/// A row [`Database::insert`](crate::Database::insert) refused, and the invariant it breaks.
-///
-/// It carries the row, as `TrySendError` carries its item: [`into_row`](InvalidRecord::into_row) gives it back.
+/// Why [`Database::insert`](crate::Database::insert) refused a record. It holds the record, and
+/// [`into_row`](Self::into_row) returns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InvalidRecord {
     row: FileRecord,
@@ -18,40 +17,40 @@ impl InvalidRecord {
         InvalidRecord { row, kind }
     }
 
-    /// The refused row's path.
+    /// Returns the path of the refused record.
     pub fn path(&self) -> &Path {
         &self.row.file.path
     }
 
-    /// The invariant that does not hold.
+    /// Returns what is wrong with the record.
     pub fn kind(&self) -> InvalidKind {
         self.kind
     }
 
-    /// The refused row.
+    /// Returns the refused record.
     pub fn row(&self) -> &FileRecord {
         &self.row
     }
 
-    /// The refused row, given back.
+    /// Returns the refused record by value.
     pub fn into_row(self) -> FileRecord {
         self.row
     }
 }
 
-/// A broken invariant of a row.
+/// What is wrong with a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InvalidKind {
-    /// The row's path is not absolute.
+    /// The path is not absolute.
     RelativePath,
-    /// A listed plugin's id belongs to another format than the file's.
+    /// A plugin's id is of another format than the file.
     FormatMismatch,
-    /// One id appears twice in a listing.
+    /// The same plugin id is in the file twice.
     DuplicateId,
-    /// A listing holds no plugin.
+    /// The file is said to be fine but holds no plugin.
     EmptyListing,
-    /// Two rows of a collection have one path.
+    /// Two records have the same path.
     DuplicatePath,
 }
 

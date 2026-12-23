@@ -4,11 +4,11 @@ use tutti_param::{ParamId, ParamRange};
 
 use crate::ParamFlags;
 
-/// Why a [`ParamInfo`] could not be made.
+/// Why a [`ParamInfo`] could not be created.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum ParamInfoError {
-    /// The default is NaN or outside the range.
+    /// The default value is NaN or outside the range.
     DefaultOutOfRange {
         /// The default given.
         default: f64,
@@ -32,14 +32,13 @@ impl fmt::Display for ParamInfoError {
 
 impl std::error::Error for ParamInfoError {}
 
-/// What a plugin tells about one of its parameters, read once when the plugin is inspected.
+/// What a plugin says about one of its parameters: its name, range and default value.
 ///
-/// The `range` and the `default` are in the plugin's own unit (dB, Hz, an index): a plain value is a bare `f64`
-/// that crosses to and from a [`Normalized`](tutti_param::tutti_units::Normalized) by the format's rule. For CLAP it is
-/// the range's [`normalize`](ParamRange::normalize) and [`unnormalize`](ParamRange::unnormalize). For VST 3 only the
-/// plugin knows it, so a host asks the plugin (the host's `Controller::to_plain` and `to_normalized`): the range gives
-/// bounds and steps and is no conversion. The `default` lies in the `range`, which [`new`](Self::new) checks; with the
-/// `serde` feature a value reads back through it.
+/// The range and the default are on the plugin's own scale, such as decibels or hertz. The values you set and read go
+/// from 0 to 1 instead. To convert between the two, use `Controller::to_plain` and `Controller::to_normalized`. Do not
+/// calculate it from the range: that is right for CLAP plugins but not for VST 3 ones.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_param::{ParamId, ParamRange};
@@ -54,8 +53,8 @@ impl std::error::Error for ParamInfoError {}
 ///     ParamFlags::AUTOMATABLE,
 /// )
 /// .unwrap();
+/// assert_eq!(gain.name(), "Gain");
 /// assert_eq!(gain.default(), -6.0);
-/// assert_eq!(gain.group(), ["Output"]);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -105,12 +104,14 @@ impl<'de> serde::Deserialize<'de> for ParamInfo {
 }
 
 impl ParamInfo {
-    /// Describes a parameter. `group` is the chain of group names from the outermost to the innermost, empty for a
-    /// parameter in none.
+    /// Creates the description of a parameter. A host does this; your app only reads it.
+    ///
+    /// `group` is the names of the groups the parameter is in, starting with the outermost. It is empty if there are
+    /// none.
     ///
     /// # Errors
     ///
-    /// Returns [`ParamInfoError::DefaultOutOfRange`] if `default` is NaN or not in `range`.
+    /// [`ParamInfoError::DefaultOutOfRange`] if `default` is NaN or outside `range`.
     pub fn new(
         id: ParamId,
         name: String,
@@ -132,7 +133,7 @@ impl ParamInfo {
         })
     }
 
-    /// Returns the id the plugin gave the parameter.
+    /// Returns the parameter's id. Use it to refer to the parameter.
     #[must_use]
     pub fn id(&self) -> ParamId {
         self.id
@@ -144,25 +145,25 @@ impl ParamInfo {
         &self.name
     }
 
-    /// Returns the chain of group names the parameter sits in, outermost first; empty for none.
+    /// Returns the names of the groups the parameter is in, starting with the outermost.
     #[must_use]
     pub fn group(&self) -> &[String] {
         &self.group
     }
 
-    /// Returns the range of the plain values.
+    /// Returns the range on the plugin's own scale.
     #[must_use]
     pub fn range(&self) -> ParamRange {
         self.range
     }
 
-    /// Returns the plain value the parameter has when the plugin is new; it lies in [`range`](Self::range).
+    /// Returns the default value on the plugin's own scale.
     #[must_use]
     pub fn default(&self) -> f64 {
         self.default
     }
 
-    /// Returns the flags.
+    /// Returns what kind of parameter this is.
     #[must_use]
     pub fn flags(&self) -> ParamFlags {
         self.flags

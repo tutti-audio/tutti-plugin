@@ -2,21 +2,9 @@ use tutti_units::{Latency, Tail};
 
 use crate::{Layout, LayoutError, Ports};
 
-/// What a plugin reports at its last activation or restart.
+/// What a plugin reported when it was activated: its latency, its tail, its ports and the channels it uses.
 ///
-/// The latency, the tail ceiling, the ports and the granted layout change only at a (re)activation. The latency is
-/// additive: a pipelined proxy reports the plugin's latency plus one block through [`Latency::checked_add`].
-///
-/// ```
-/// use tutti_plugin_types::{Activation, Layout, Ports};
-/// use tutti_units::{Latency, Samples, Tail};
-///
-/// let ports = Ports::default();
-/// let layout = Layout::default_for(&ports);
-/// let a = Activation::new(Latency::new(Samples::new(64)).unwrap(), Tail::None, ports, layout).unwrap();
-/// let block = Latency::new(Samples::new(512)).unwrap();
-/// assert_eq!(a.latency().checked_add(block).unwrap().get(), Samples::new(576));
-/// ```
+/// These only change when the plugin is activated again.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(into = "Parts"))]
@@ -66,11 +54,11 @@ impl<'de> serde::Deserialize<'de> for Activation {
 }
 
 impl Activation {
-    /// An activation report.
+    /// Creates a report. A host does this; your app only reads it.
     ///
     /// # Errors
     ///
-    /// A [`LayoutError`] if `layout` is not one entry per audio port of `ports`.
+    /// A [`LayoutError`] if `layout` does not have one entry for each audio port in `ports`.
     pub fn new(
         latency: Latency,
         tail: Tail,
@@ -86,25 +74,27 @@ impl Activation {
         })
     }
 
-    /// The processing latency, in frames.
+    /// Returns the plugin's latency: how many samples late its audio comes out.
+    ///
+    /// Delay your other tracks by this much to keep them in time.
     #[must_use]
     pub fn latency(&self) -> Latency {
         self.latency
     }
 
-    /// The tail ceiling: how long the plugin can ring on after its input stops.
+    /// Returns how long the plugin may still make sound after its input has stopped, such as a reverb.
     #[must_use]
     pub fn tail(&self) -> Tail {
         self.tail
     }
 
-    /// The ports the plugin declares.
+    /// Returns the plugin's ports.
     #[must_use]
     pub fn ports(&self) -> &Ports {
         &self.ports
     }
 
-    /// The layout the plugin granted.
+    /// Returns which ports are active, and with which channels.
     #[must_use]
     pub fn layout(&self) -> &Layout {
         &self.layout

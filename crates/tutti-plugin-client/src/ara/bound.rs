@@ -12,10 +12,13 @@ use crate::{Plugin, Reply};
 use tutti_plugin_wire::ara::{Answer, Ask, Renderer};
 
 impl Plugin {
-    /// Binds the plugin to `document`, as `tutti_plugin_host::Plugin::bind_ara`, with its rules: **right after the
-    /// load**, before the ports, an activation, a restore or an editor, and once in the plugin's life.
+    /// Connects the plugin to a document, so that it plays the document's audio.
     ///
-    /// A plugin and a document of two servers are [`InvalidInput`](ErrorKind::InvalidInput).
+    /// Do this **right after loading the plugin**, before you read its ports, activate it, restore a state or open its
+    /// editor. It can be done only once for each plugin.
+    ///
+    /// Fails with [`InvalidInput`](ErrorKind::InvalidInput) if the document is in another server. The other rules are
+    /// those of `tutti_plugin_host::Plugin::bind_ara`.
     pub fn bind_ara(
         &mut self,
         document: &DocumentController,
@@ -53,12 +56,13 @@ impl Plugin {
         })
     }
 
-    /// The playback renderer of `bound`: which playback regions the plugin renders. It borrows the plugin, so the
-    /// plugin cannot be activated while it lives.
+    /// Returns the part of the plugin that decides which playback regions it plays.
+    ///
+    /// You can use it only while the plugin is not active.
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) when `bound` was made for another plugin or without
+    /// [`InvalidInput`](ErrorKind::InvalidInput) if `bound` belongs to another plugin, or was made without
     /// [`Roles::PLAYBACK_RENDERER`].
     pub fn ara_playback_renderer<'a>(
         &'a mut self,
@@ -81,8 +85,10 @@ impl Plugin {
     }
 }
 
-/// A plugin bound to a document: `tutti_ara::Bound` over there. It goes on working over an activation and the end of
-/// one, and answers [`Gone`](ErrorKind::Gone) once the plugin is closed.
+/// A plugin that is connected to a document.
+///
+/// It stays connected when the plugin is activated or deactivated. After the plugin was closed, its calls fail with
+/// [`Gone`](ErrorKind::Gone).
 pub struct Bound {
     connection: Arc<Connection>,
     plugin: InstanceId,
@@ -92,20 +98,22 @@ pub struct Bound {
 }
 
 impl Bound {
-    /// The roles this instance was assigned.
+    /// Returns the roles the plugin was given.
     #[must_use]
     pub fn assigned(&self) -> Roles {
         self.assigned
     }
 
-    /// The editor renderer, `None` when the role was not assigned. May be used while the plugin is active.
+    /// Returns the part that decides what the plugin plays for its editor, or `None` if the plugin does not have that
+    /// role. You can use it while the plugin is active.
     pub fn editor_renderer(&mut self) -> Option<EditorRenderer<'_>> {
         self.assigned
             .contains(Roles::EDITOR_RENDERER)
             .then_some(EditorRenderer { bound: self })
     }
 
-    /// The editor view, `None` when the role was not assigned.
+    /// Returns the part that tells the plugin what is selected in your app, or `None` if the plugin does not have that
+    /// role.
     pub fn editor_view(&mut self) -> Option<EditorView<'_>> {
         self.assigned
             .contains(Roles::EDITOR_VIEW)
@@ -138,14 +146,14 @@ impl fmt::Debug for Bound {
     }
 }
 
-/// Which playback regions a plugin renders.
+/// Decides which playback regions a plugin plays.
 pub struct PlaybackRenderer<'a> {
     bound: &'a mut Bound,
     _plugin: PhantomData<&'a mut Plugin>,
 }
 
 impl PlaybackRenderer<'_> {
-    /// `addPlaybackRegion`.
+    /// Makes the plugin play a region (`addPlaybackRegion`).
     pub fn add_region(&mut self, id: PlaybackRegionId) -> Reply<(), Error> {
         let ask = Ask::Playback(Renderer {
             add: true,
@@ -155,7 +163,7 @@ impl PlaybackRenderer<'_> {
             .request("add a playback region to a playback renderer", &ask)
     }
 
-    /// `removePlaybackRegion`.
+    /// Makes the plugin stop playing a region (`removePlaybackRegion`).
     pub fn remove_region(&mut self, id: PlaybackRegionId) -> Reply<(), Error> {
         let ask = Ask::Playback(Renderer {
             add: false,
@@ -166,13 +174,13 @@ impl PlaybackRenderer<'_> {
     }
 }
 
-/// Which regions, or region sequences, a plugin renders for its editor.
+/// Decides what a plugin plays for its editor, for example when the user clicks a note there.
 pub struct EditorRenderer<'a> {
     bound: &'a mut Bound,
 }
 
 impl EditorRenderer<'_> {
-    /// `addPlaybackRegion`.
+    /// Adds a region (`addPlaybackRegion`).
     pub fn add_region(&mut self, id: PlaybackRegionId) -> Reply<(), Error> {
         let ask = Ask::EditorRegion(Renderer {
             add: true,
@@ -182,7 +190,7 @@ impl EditorRenderer<'_> {
             .request("add a playback region to an editor renderer", &ask)
     }
 
-    /// `removePlaybackRegion`.
+    /// Removes a region (`removePlaybackRegion`).
     pub fn remove_region(&mut self, id: PlaybackRegionId) -> Reply<(), Error> {
         let ask = Ask::EditorRegion(Renderer {
             add: false,
@@ -192,14 +200,14 @@ impl EditorRenderer<'_> {
             .request("remove a playback region from an editor renderer", &ask)
     }
 
-    /// `addRegionSequence`.
+    /// Adds all regions of a sequence (`addRegionSequence`).
     pub fn add_sequence(&mut self, id: RegionSequenceId) -> Reply<(), Error> {
         let ask = Ask::EditorSequence { add: true, id };
         self.bound
             .request("add a region sequence to an editor renderer", &ask)
     }
 
-    /// `removeRegionSequence`.
+    /// Removes all regions of a sequence (`removeRegionSequence`).
     pub fn remove_sequence(&mut self, id: RegionSequenceId) -> Reply<(), Error> {
         let ask = Ask::EditorSequence { add: false, id };
         self.bound
@@ -207,13 +215,13 @@ impl EditorRenderer<'_> {
     }
 }
 
-/// The plugin's editor view: told what the app selected and hid.
+/// Tells a plugin's editor what is selected and hidden in your app.
 pub struct EditorView<'a> {
     bound: &'a mut Bound,
 }
 
 impl EditorView<'_> {
-    /// `notifySelection`: replaces the previous selection.
+    /// Tells the plugin what is selected now (`notifySelection`). This replaces the last selection.
     pub fn notify_selection(&mut self, selection: &ViewSelection) -> Reply<(), Error> {
         const CALL: &str = "notify an editor view of the selection";
         let ask = Ask::Selection(selection.clone());
@@ -228,7 +236,7 @@ impl EditorView<'_> {
         )
     }
 
-    /// `notifyHideRegionSequences`.
+    /// Tells the plugin which region sequences are hidden (`notifyHideRegionSequences`).
     pub fn notify_hide_sequences(&mut self, sequences: &[RegionSequenceId]) -> Reply<(), Error> {
         let ask = Ask::HideSequences(sequences.to_vec());
         self.bound

@@ -3,17 +3,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-/// A wall-clock instant as a fact a record holds: whole seconds since the Unix epoch and the nanoseconds past them.
-///
-/// `nanos` is below a billion, also before the epoch (where `secs` is the floor): the derived order is the time
-/// order. A plain pair of integers, so every serde format reads it back.
+/// A point in time, counted from the start of 1970 (UTC).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "RawTimestamp"))]
 pub struct Timestamp {
-    /// Seconds since 1970-01-01T00:00:00Z, rounded toward the past.
+    /// Whole seconds since 1970-01-01T00:00:00Z, negative before that.
     pub secs: i64,
-    /// Nanoseconds past `secs`, below 1_000_000_000.
+    /// Nanoseconds after `secs`, always less than 1,000,000,000.
     pub nanos: u32,
 }
 

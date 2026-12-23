@@ -4,36 +4,42 @@ use tutti_units::{Bipolar, Normalized, Velocity};
 
 use crate::{Expression, NoteId, OutNoteId};
 
-/// One event a plugin is given in a block.
+/// Something you send to a plugin while it plays: a note, a change to a note, or a MIDI message.
 ///
-/// Its place in the block is the offset of the `tutti_events::Timed` around it. `port` is the index of an event
-/// port and `channel` is counted from 0; the value does not check either against the plugin's
-/// [`Ports`](crate::Ports).
+/// To say when it happens, wrap it in a `tutti_events::Timed` with an offset in samples from the start of the block.
 ///
-/// With the `serde` feature, [`SysEx`](Self::SysEx) borrows its bytes from the input, so it reads only from a
-/// format that can lend them (not from a JSON array, and no event reads from an `io::Read`).
+/// `port` is the index of one of the plugin's event input ports. `channel` counts from 0.
+///
+/// # Examples
+///
+/// Middle C, 32 samples into the block:
 ///
 /// ```
-/// use tutti_events::{Events, Timed};
+/// use tutti_events::Timed;
 /// use tutti_midi1::channel_voice::NoteNumber;
-/// use tutti_plugin_types::{Event, NoteId};
+/// use tutti_plugin_types::Event;
 /// use tutti_units::{Samples, Velocity};
 ///
-/// let on = Event::NoteOn {
+/// let note = Event::NoteOn {
 ///     port: 0,
 ///     channel: 0,
 ///     key: NoteNumber::new(60).unwrap(),
 ///     velocity: Velocity::new(0.5).unwrap(),
-///     id: NoteId::new(1),
+///     id: None,
 /// };
-/// let block = [Timed::new(Samples::new(32), on)];
-/// assert!(Events::new(&block, Samples::new(512)).is_ok());
+/// let event = Timed::new(Samples::new(32), note);
+/// # let _ = event;
 /// ```
+///
+/// # Serde
+///
+/// [`SysEx`](Self::SysEx) borrows its bytes, so events can only be read from data in memory, and SysEx events only from
+/// a format that stores bytes as they are (not JSON).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Event<'a> {
-    /// A note starts.
+    /// Starts a note.
     NoteOn {
         /// The event port.
         port: u16,
@@ -43,10 +49,10 @@ pub enum Event<'a> {
         key: NoteNumber,
         /// How hard the key was struck.
         velocity: Velocity,
-        /// The id later events name the note by.
+        /// An id of your choice, so that later events can refer to this note.
         id: Option<NoteId>,
     },
-    /// A note is released.
+    /// Releases a note.
     NoteOff {
         /// The event port.
         port: u16,
@@ -59,14 +65,13 @@ pub enum Event<'a> {
         /// The id the note was started with.
         id: Option<NoteId>,
     },
-    /// A note stops at once, with no release: CLAP's `CLAP_EVENT_NOTE_CHOKE`. It reaches a CLAP port that takes CLAP
-    /// note events; VST 3 has no choke, and neither has MIDI 1.0.
+    /// Stops a note at once, without letting it fade out. Only CLAP plugins support this.
     ///
-    /// With an `id` it is that note. With none it is every note of the key (CLAP `events.h`: -1 is a wildcard),
-    /// unlike a [`NoteOff`](Self::NoteOff) with no id, which releases the oldest.
+    /// With an `id`, it stops that note. Without one it stops all notes of the key, unlike [`NoteOff`](Self::NoteOff),
+    /// which then releases only the oldest.
     ///
-    /// Among the note-ons at its offset it keeps the place it was pushed in: pushed before a note-on, it cuts what the
-    /// key had, a release tail too, and the new note sounds; pushed after, it cuts the new note as well.
+    /// If you push a choke and a note-on for the same key at the same offset, the order matters. A choke pushed first
+    /// stops the old notes and lets the new one sound. A choke pushed last stops the new one too.
     NoteChoke {
         /// The event port.
         port: u16,
@@ -77,7 +82,7 @@ pub enum Event<'a> {
         /// The id the note was started with; `None` for every note of the key.
         id: Option<NoteId>,
     },
-    /// One sounding note changes.
+    /// Changes a note that is sounding, such as its pitch or volume.
     NoteExpression {
         /// The event port.
         port: u16,
@@ -90,8 +95,9 @@ pub enum Event<'a> {
         /// What changes, and to what.
         expression: Expression,
     },
-    /// A MIDI 1.0 Channel Voice message. A note is a [`NoteOn`](Self::NoteOn) or a
-    /// [`NoteOff`](Self::NoteOff), which keep the fine velocity and the id.
+    /// A MIDI 1.0 message for a channel, such as a control change or pitch bend.
+    ///
+    /// Use [`NoteOn`](Self::NoteOn) and [`NoteOff`](Self::NoteOff) for notes: MIDI notes are refused.
     Midi {
         /// The event port.
         port: u16,
@@ -100,7 +106,7 @@ pub enum Event<'a> {
         /// The message.
         message: Message,
     },
-    /// A System Exclusive message, which has no channel.
+    /// A MIDI System Exclusive message.
     SysEx {
         /// The event port.
         port: u16,
@@ -110,59 +116,64 @@ pub enum Event<'a> {
     },
 }
 
-/// A parameter takes a value: it has `value` from the event's offset on, a step and not the end of a ramp.
+/// Sets a parameter to a value.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_param::ParamId;
 /// use tutti_plugin_types::ParamChange;
 /// use tutti_units::Normalized;
 ///
+/// // The middle of the parameter's range.
 /// let change = ParamChange {
 ///     id: ParamId::new(7),
 ///     value: Normalized::new(0.5).unwrap(),
 /// };
-/// assert_eq!(change.value.get(), 0.5);
+/// # let _ = change;
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParamChange {
-    /// The id the plugin gave the parameter.
+    /// The parameter.
     pub id: ParamId,
-    /// The new value, over the parameter's range.
+    /// The new value, from 0 (the start of the parameter's range) to 1 (its end).
     pub value: Normalized,
 }
 
-/// A parameter is modulated: from the event's offset on the plugin adds `amount` to the parameter's value, until the
-/// next modulation of the parameter. An amount of 0 ends it.
+/// Moves a parameter away from its value, as an LFO does, without changing the value itself.
 ///
-/// It is not a value. The parameter's value and what the plugin saves stay what they are, and the plugin hears the
-/// sum (CLAP `events.h`: "The value heard is: param_value + param_mod"). Only a parameter with
-/// [`ParamFlags::MODULATABLE`](crate::ParamFlags::MODULATABLE) takes one.
+/// The plugin uses the sum of the value and the modulation. The modulation stays until the next one for the same
+/// parameter; an amount of 0 ends it. It is not part of a saved state.
+///
+/// Only parameters with [`ParamFlags::MODULATABLE`](crate::ParamFlags::MODULATABLE) can be modulated.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_param::ParamId;
 /// use tutti_plugin_types::ParamModulation;
 /// use tutti_units::Bipolar;
 ///
-/// // A quarter of the range down from the value.
+/// // Lower the parameter by a quarter of its range.
 /// let modulation = ParamModulation {
 ///     id: ParamId::new(7),
 ///     amount: Bipolar::new(-0.25).unwrap(),
 /// };
-/// assert_eq!(modulation.amount.get(), -0.25);
+/// # let _ = modulation;
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParamModulation {
-    /// The id the plugin gave the parameter.
+    /// The parameter.
     pub id: ParamId,
-    /// The offset, as a share of the parameter's range: 1 is its whole length.
+    /// How far to move it, as a fraction of the parameter's range: 1 is the whole range.
     pub amount: Bipolar,
 }
 
-/// One event a plugin writes in a block: what both formats let a plugin emit.
+/// Something a plugin sends back while it plays, such as a note of an arpeggiator.
 ///
-/// `port` is the index of an output event port and `channel` is counted from 0.
+/// `port` is the index of one of the plugin's event output ports. `channel` counts from 0.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]

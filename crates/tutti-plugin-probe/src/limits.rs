@@ -3,16 +3,16 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-/// How long a probe may take, and how long a killed one may take to be given back.
+/// How long a scan waits for a plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// How long an attempt that does not run alone may take before it is killed. Default 15 s.
+    /// How long a plugin file may take before its process is killed. The default is 15 seconds.
     pub timeout: Duration,
-    /// The factor an attempt that runs alone has more room by: a plugin that was too slow among
-    /// others gets this much more to show it is not. At least 1, so no attempt alone gets no time. Default 2.
+    /// How many times longer a file may take when it is opened again by itself. The default is 2.
+    ///
+    /// A plugin that was too slow may only have been slowed down by the others.
     pub alone_factor: NonZeroU32,
-    /// How long the OS has, after a kill, to give the child back before it is handed over as a [`ChildHandle`](crate::ChildHandle).
-    /// Default 2 s.
+    /// How long to wait for a process to end after it was killed. The default is 2 seconds.
     pub kill_timeout: Duration,
 }
 
@@ -27,7 +27,7 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// How long an attempt may run, `alone` or among others: `timeout`, and for an attempt alone `timeout × alone_factor`.
+    /// Returns how long a file may take, opened by itself (`alone`) or together with others.
     #[must_use]
     pub fn limit_for(&self, alone: bool) -> Duration {
         if alone {

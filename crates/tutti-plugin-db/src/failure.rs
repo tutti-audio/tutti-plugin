@@ -6,39 +6,36 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AttemptId, Timestamp};
 
-/// What one attempt showed: the evidence a [`Failure`] or a [`Note::Suspect`] is built from.
+/// What happened in one attempt to open a plugin file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Observation {
-    /// The attempt that saw it.
+    /// The attempt.
     pub attempt: AttemptId,
-    /// When the attempt started.
+    /// When it started.
     pub at: Timestamp,
-    /// What it saw.
+    /// What went wrong.
     pub kind: FailureKind,
-    /// Whether the attempt ran with no other attempt running.
+    /// Whether no other plugin was being opened at the same time.
     pub alone: bool,
 }
 
-/// A file with no listing, and why: what was observed and by which attempts, not whose fault it is.
-///
-/// Everything a scanner's accounting needs is in the row, so folding one attempt's observation twice is the
-/// identity ([`FileRecord::contains_attempt`](crate::FileRecord::contains_attempt)). The fingerprint and times are
-/// those read before the attempt started.
+/// Why a plugin file could not be opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Failure {
-    /// What the failure is.
+    /// What went wrong.
     pub kind: FailureKind,
-    /// When the first attempt at this fingerprint started.
+    /// When it was first tried. This starts again when the file changes, and in most cases when it fails in another
+    /// way.
     pub first: Timestamp,
-    /// When the latest attempt started.
+    /// When it was last tried.
     pub last: Timestamp,
-    /// The attempts at this fingerprint: monotone, never reset by a change of kind.
+    /// How often it was tried since [`first`](Self::first).
     pub attempts: u32,
-    /// The latest observations at this fingerprint, oldest first. Their number is capped by the writer.
+    /// What happened in the latest attempts, oldest first. Only a few are kept.
     pub observations: Vec<Observation>,
-    /// The cause's text, for a human; at most 1 KiB, written once by the describer.
+    /// A message for people, of at most 1 KiB.
     pub message: Option<String>,
 }
 
@@ -47,107 +44,107 @@ pub struct Failure {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum FailureKind {
-    /// The process of an attempt ended abnormally by itself.
+    /// The plugin crashed.
     Crashed(Crash),
-    /// The attempt did not finish within `limit`.
+    /// The plugin took too long.
     TimedOut {
-        /// The limit the attempt ran with.
+        /// How long it was given.
         limit: Duration,
     },
-    /// The process ended from outside, or the observer did.
+    /// The process that had the plugin open was ended from outside.
     Interrupted(Interruption),
-    /// The module's initialisation (`init`, `ModuleEntry`) returned false.
+    /// The plugin said that it cannot start.
     Refused,
-    /// The OS would not load it (macOS: "library load disallowed by system policy", a quarantined or unapproved
-    /// bundle). Never the plugin's fault.
+    /// The operating system does not allow the plugin to be loaded, for example because the user has not approved it on
+    /// macOS. This is not the plugin's fault.
     SystemRefused,
-    /// The plugin side breaks its format's spec.
+    /// The file breaks the rules of its plugin format.
     Malformed(MalformedKind),
-    /// The host cannot use it (a newer CLAP major, say): not a spec violation.
+    /// The plugin is fine but cannot be used here, for example because it needs a newer version of CLAP.
     Incompatible,
-    /// The loader or the file system answered; not the plugin.
+    /// The operating system could not open the file.
     Io(IoKind),
 }
 
-/// How an attempt's process crashed.
+/// How a plugin crashed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum Crash {
-    /// Killed by a signal (the number is the OS's).
+    /// The operating system stopped it with this signal.
     Signal(i32),
-    /// Exited with this status, `0` without a result included.
+    /// Its process ended with this exit code before it was done. The code can be 0.
     Exit(i32),
-    /// Panicked.
+    /// It panicked.
     Panic,
 }
 
-/// How an attempt's process was interrupted.
+/// How a process that had a plugin open was ended from outside.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum Interruption {
-    /// Exit by a signal sent from outside.
+    /// It got this signal, which users, other programs and the operating system send to stop a program.
     Signal(i32),
-    /// Exit, cause unknown (a power cut, a logout, a crash of the observer).
+    /// It is not known, for example after a power failure or when your app crashed.
     Unknown,
 }
 
-/// How a plugin breaks its format's spec.
+/// How a file breaks the rules of its plugin format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum MalformedKind {
-    /// The file has no plugin entry or factory.
+    /// It is not a plugin.
     NotAPlugin,
-    /// A descriptor or class record is invalid.
+    /// The description of a plugin in it is not valid.
     Descriptor,
-    /// One id appears twice in one file.
+    /// Two plugins in it have the same id.
     DuplicateId,
-    /// The file lists no plugin.
+    /// It holds no plugins.
     Empty,
-    /// The bundle holds no module for this OS and architecture.
+    /// It has no version of the plugin for this operating system and processor.
     NoModule,
 }
 
-/// What kind of I/O error the loader or the file system answered with.
+/// Why the operating system could not open a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum IoKind {
-    /// The file or a library it needs is missing.
+    /// The file does not exist.
     NotFound,
-    /// Access was refused.
+    /// Your user is not allowed to open it.
     PermissionDenied,
-    /// Anything else.
+    /// Any other reason, such as a missing library that the plugin needs.
     Other,
 }
 
-/// A fact about a file's current fingerprint that did not undo a listing.
+/// Something that went wrong with a file whose plugins could still be listed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum Note {
-    /// An unconfirmed crash, timeout or interruption streak on a listed file.
+    /// A later attempt to open it crashed, took too long or was interrupted. It is not certain yet that the plugin is
+    /// to blame.
     Suspect(Vec<Observation>),
-    /// The result was written, then the module hung while unloading.
+    /// The plugin did not finish unloading.
     UnloadHung {
-        /// The attempt that saw it.
+        /// The attempt in which this happened.
         attempt: AttemptId,
     },
-    /// The result was written, then the module crashed while unloading.
+    /// The plugin crashed while unloading.
     UnloadCrashed {
-        /// The attempt that saw it.
+        /// The attempt in which this happened.
         attempt: AttemptId,
     },
-    /// An entry of the file's factory that the file failed to describe and the listing leaves out; the file's other
-    /// plugins are listed.
+    /// One of the plugins in the file could not be read and is not in the list.
     Skipped {
-        /// The entry's place in the factory: a CLAP descriptor's index, a VST 3 class's index among all its classes.
+        /// Its position in the file: the index of the CLAP descriptor, or of the VST 3 class among all classes.
         index: u32,
-        /// Why it was left out.
+        /// What went wrong.
         kind: FailureKind,
-        /// What the binding said, for a person.
+        /// A message for people.
         message: String,
     },
 }

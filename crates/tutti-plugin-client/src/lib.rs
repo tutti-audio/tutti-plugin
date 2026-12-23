@@ -68,14 +68,13 @@
 //! # Features
 //!
 //! - `ara` (off by default): [ARA](https://github.com/Celemony/ARA_SDK), for plugins such as pitch editors that read a
-//!   whole recording. The section on ARA below appears with it.
+//!   whole recording. See the `ara` module, which appears with it.
 
 #![forbid(unsafe_code)]
-#![cfg_attr(feature = "ara", doc = include_str!("ara.md"))]
 
 mod activation;
 #[cfg(feature = "ara")]
-mod ara;
+pub mod ara;
 mod connection;
 mod editor;
 mod gestures;
@@ -88,12 +87,6 @@ mod server;
 mod values;
 
 pub use activation::{Activate, Close, Controller, Deactivate};
-#[cfg(feature = "ara")]
-pub use ara::{
-    AraFactory, Bound, CloseError, Content, ContentEvent, ContentTarget, DocumentController, Edit,
-    EditOutcome, EditorRenderer, EditorView, Events, HeadTailTimes, Initialized, Notices,
-    PlaybackRenderer,
-};
 pub use editor::Editor;
 pub use plugin::Plugin;
 pub use processor::Processor;

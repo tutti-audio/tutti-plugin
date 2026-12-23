@@ -6,7 +6,7 @@ use std::str::FromStr;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-/// A plugin format. The text form is `clap` or `vst3`: `Display`, `FromStr` and serde agree.
+/// A plugin format. As text it is `clap` or `vst3`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
@@ -39,23 +39,34 @@ impl FromStr for Format {
     }
 }
 
-/// The persisted identity of a plugin: its format and the id that format gives it.
+/// Names a plugin. It stays the same when the plugin's file is moved or updated, so it is what to store in a project.
 ///
-/// The text form is `clap:<id>` or `vst3:<32 HEX>`; it is what `Display`, `FromStr` and serde use. A path is not
-/// part of an identity: a plugin that moves keeps its id.
+/// As text it is `clap:` or `vst3:` and the id the plugin has in its format.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_db::{Format, PluginId};
+///
+/// let id: PluginId = "clap:com.example.synth".parse()?;
+/// assert_eq!(id.format(), Format::Clap);
+/// assert_eq!(id.to_string(), "clap:com.example.synth");
+/// # Ok::<(), tutti_plugin_db::ParseIdError>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "String", into = "String"))]
 pub enum PluginId {
-    /// A CLAP plugin: the descriptor's `id`.
+    /// A CLAP plugin.
     Clap(ClapId),
-    /// A VST 3 plugin: the class id of its processor class.
+    /// A VST 3 plugin.
     Vst3(ClassUid),
 }
 
 impl Format {
-    /// The format a file's name says: `.clap` or `.vst3`, in any letter case on Windows and exactly elsewhere, as the
-    /// formats' own hosts compare it. It does not look at the file.
+    /// Returns the format that a file name stands for: `.clap` or `.vst3`. It does not open the file.
+    ///
+    /// On Windows upper and lower case are the same. On other systems the extension has to be in lower case.
     pub fn from_path(path: &Path) -> Option<Format> {
         let extension = path.extension()?;
         let is = |text: &str| match cfg!(windows) {
@@ -69,7 +80,7 @@ impl Format {
 }
 
 impl PluginId {
-    /// The format this id belongs to.
+    /// Returns the format of the plugin.
     pub fn format(&self) -> Format {
         match self {
             PluginId::Clap(_) => Format::Clap,
@@ -130,22 +141,21 @@ impl TryFrom<String> for PluginId {
     }
 }
 
-/// A CLAP plugin id: the descriptor's `id` string.
+/// The id of a CLAP plugin, such as `com.example.synth`.
 ///
-/// It is compared bytewise and never trimmed or case-folded: the spec gives no equivalence, so an id with a
-/// trailing space is a different id. It is not blank (empty or only whitespace) and holds no NUL.
+/// Two ids are equal only if they are exactly the same text, including spaces and upper case.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "String", into = "String"))]
 pub struct ClapId(String);
 
 impl ClapId {
-    /// The id, or `None` when `id` is blank or holds a NUL.
+    /// Creates an id, or returns `None` if the text is blank or contains a NUL character.
     pub fn new(id: String) -> Option<Self> {
         usable(&id).then_some(ClapId(id))
     }
 
-    /// The id's text.
+    /// Returns the id as text.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -193,18 +203,17 @@ impl TryFrom<String> for ClapId {
     }
 }
 
-/// A VST 3 class id, as 16 bytes in Steinberg's printed order.
+/// The id of a VST 3 plugin: 16 bytes, written as 32 hexadecimal digits.
 ///
-/// That is the order of the 32 hex digits that `moduleinfo.json`'s `CID` strings and the SDK's `FUID::toString` use:
-/// the same text on every OS, whatever the in-memory layout of a binding's class id is. `Display` is those 32
-/// digits in uppercase; `FromStr` accepts either case. Converting a binding's class id is done through its text.
+/// The digits are in the order that Steinberg's own tools print them, on every operating system. They are printed in
+/// upper case, and read in either.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "String", into = "String"))]
 pub struct ClassUid([u8; 16]);
 
 impl ClassUid {
-    /// The 16 bytes in printed order.
+    /// Returns the bytes, in the order in which they are printed.
     pub fn as_bytes(&self) -> &[u8; 16] {
         &self.0
     }
@@ -246,16 +255,14 @@ impl TryFrom<String> for ClassUid {
     }
 }
 
-/// The id of one attempt to describe a plugin file: 16 bytes a scanner generates.
-///
-/// `Display`, `FromStr` and serde use 32 lowercase hex digits (`FromStr` accepts either case).
+/// Names one attempt to open a plugin file. As text it is 32 hexadecimal digits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "String", into = "String"))]
 pub struct AttemptId([u8; 16]);
 
 impl AttemptId {
-    /// The 16 bytes.
+    /// Returns the bytes.
     pub fn as_bytes(&self) -> &[u8; 16] {
         &self.0
     }
@@ -324,7 +331,7 @@ fn parse_hex(s: &str) -> Option<[u8; 16]> {
     Some(bytes)
 }
 
-/// The error of every `FromStr` and `TryFrom<String>` of an id.
+/// The text is not a valid id or format.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseIdError {
     expected: &'static str,

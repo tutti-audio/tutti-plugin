@@ -184,18 +184,21 @@ pub struct Scan<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Scanned {
-    /// The folders were searched: moved and removed files are up to date, and `files` are to be opened. It is the first
-    /// step of a scan.
+    /// The folders have been searched. This is always the first step.
+    ///
+    /// Files that were moved or removed are up to date in the database now.
     Folders {
-        /// How many files are to be opened.
+        /// How many files are going to be opened.
         files: usize,
     },
-    /// A file was opened. One that crashed while others were open is opened again by itself before it is blamed, and has
-    /// a second step.
+    /// A file was opened.
+    ///
+    /// A file that crashed or took too long may be opened again by itself, because another plugin may have caused it.
+    /// You get a step each time.
     File {
-        /// The file.
+        /// The path of the file.
         path: PathBuf,
-        /// What the file's row says now, or why the scan learned nothing of it.
+        /// What the database says about the file now, or why the scan found out nothing about it.
         result: Result<Status, NotScanned>,
     },
 }

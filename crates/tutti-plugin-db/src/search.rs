@@ -3,47 +3,43 @@ use std::path::{Path, PathBuf};
 
 use crate::{Database, FileRecord, IoKind, PluginFile};
 
-/// One search: the files it found, the paths it could not read, the roots it searched.
+/// What a search of the plugin folders found.
 ///
-/// Plain data: a test builds one from values and needs no file system. The search itself is a scanner's;
-/// [`SearchResult::diff`] compares its result with the rows.
+/// A scanner fills it, and [`diff`](Self::diff) compares it with the database.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchResult {
-    /// Every plugin file the search found, each path once.
+    /// The plugin files, each path once.
     pub files: Vec<PluginFile>,
-    /// What the search could not use, never silently dropped.
+    /// The files and folders that could not be used.
     pub skipped: Vec<Skipped>,
-    /// The roots the search walked, as the `path` of a [`SearchRoot`](crate::SearchRoot) it would have produced. Both
-    /// sides are walk-side paths, compared by equality.
+    /// The folders that were searched.
     pub roots: Vec<PathBuf>,
 }
 
-/// A path a search did not turn into a plugin file, and why.
+/// A file or folder that a search could not use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Skipped {
-    /// The path as the search met it: the walked route, not a canonical path. Below a symlinked root it differs from
-    /// the canonical path of the files under it; [`SearchResult::diff`] compares it with a row's `load_path` as well as
-    /// its `path`.
+    /// Its path, as the search reached it. It may contain symbolic links.
     pub path: PathBuf,
     /// Why it was skipped.
     pub kind: SkippedKind,
 }
 
-/// Why a search skipped a path.
+/// Why a search skipped a file or folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SkippedKind {
-    /// A root that does not exist (an unmounted share, say).
+    /// A folder to search does not exist. It may be on a drive that is not connected.
     RootMissing,
-    /// A directory or file that could not be read.
+    /// It could not be read.
     Unreadable(IoKind),
-    /// A link whose target is missing (a folder on a drive that is not plugged in, say).
+    /// It is a symbolic link to something that does not exist. That may be on a drive that is not connected.
     Dangling,
-    /// A name that is not UTF-8, so it can never be a row.
+    /// Its name is not valid UTF-8.
     NotUtf8,
-    /// A directory below the depth limit.
+    /// It is too many folders deep.
     TooDeep,
-    /// A bundle with no module for this OS and architecture.
+    /// It is a plugin, but not for this operating system and processor.
     NoModuleForArch,
 }
 
@@ -61,49 +57,44 @@ impl SkippedKind {
     }
 }
 
-/// One path's relation between a search and the database, in [`SearchResult::diff`]'s answer. Facts, no policy: what to
-/// probe because of them is a scanner's.
-///
-/// An entry owns its files and rows, so it borrows nothing from the database and an app may write to the database while
-/// it walks the entries.
+/// How a plugin file differs from what the database says about it, from [`SearchResult::diff`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DiffEntry {
-    /// No row has this path.
+    /// The file is not in the database.
     New(PluginFile),
-    /// A row has this path, and the file's fingerprint does not [match](crate::Fingerprint::matches) the row's, or
-    /// its format differs.
+    /// The file has changed.
     Changed {
         /// The file as found.
         file: PluginFile,
         /// The row it has.
         row: FileRecord,
     },
-    /// The fingerprint matches, and `root` and `load_path` are the row's. The row may be listed, failed or suspected.
+    /// The file has not changed. The record may be of a file that could not be opened.
     Unchanged {
         /// The file as found.
         file: PluginFile,
         /// The row it has.
         row: FileRecord,
     },
-    /// The fingerprint matches, and `root` or `load_path` differ.
+    /// The file has not changed, but was found through another folder or link.
     Moved {
         /// The file as found.
         file: PluginFile,
         /// The row it has.
         row: FileRecord,
     },
-    /// The file is gone: not found, its root was searched, and no skipped path of the search is a prefix of its path.
+    /// The search looked where the file was, and found no usable plugin there.
     Removed(FileRecord),
-    /// Not found, and its root was not searched.
+    /// The file was not found, but its folder was not searched.
     NotSearched(FileRecord),
-    /// Not found, and a path the search could not read (or met past its depth limit, or whose root is missing) is a
-    /// prefix of its path.
+    /// The file was not found, but the search could not look where it was, for example because the drive is not
+    /// connected.
     InSkippedFolder(FileRecord),
 }
 
 impl DiffEntry {
-    /// The row key: the file's canonical path.
+    /// Returns the path of the file.
     pub fn path(&self) -> &Path {
         match self {
             DiffEntry::New(file)
@@ -118,14 +109,16 @@ impl DiffEntry {
 }
 
 impl SearchResult {
-    /// Compares what the search found with the rows of `database`, one entry per path, in path order.
+    /// Compares what the search found with the database. Returns one entry for each file, sorted by path.
     ///
-    /// A pure function of the two: it reads no file and applies no policy. The result is taken by
-    /// value so its files move into the entries; read what else you need from it first. A path found twice keeps the
-    /// later file. A row that was not found is [`Removed`](DiffEntry::Removed) only when its root was searched and no
-    /// skipped path is a path-prefix of its `path` or of its `load_path` (a skipped path is the walked route, not a
-    /// canonical path, so it is also compared with the route the search walked to the file); a root nobody searched, a directory the search could not
-    /// read, or a link to a folder that is not there now, never purges failure history.
+    /// It reads no files. A file that was not found is [`Removed`](DiffEntry::Removed) only if the search could look
+    /// where it was. If its folder was not searched, is missing, could not be read or is too deep, you get
+    /// [`NotSearched`](DiffEntry::NotSearched) or [`InSkippedFolder`](DiffEntry::InSkippedFolder) instead. The same
+    /// goes for a folder that is a link to something that does not exist, but not for a file that is such a link.
+    ///
+    /// If `files` holds a path twice, the later one counts.
+    ///
+    /// # Examples
     ///
     /// ```
     /// # use std::collections::BTreeMap;
@@ -145,7 +138,7 @@ impl SearchResult {
     /// #     },
     /// #     path,
     /// # };
-    /// // A search that found one file, over a database that has never seen it: the file is new.
+    /// // The search found one file, and the database is empty: the file is new.
     /// let result = SearchResult { files: vec![file], ..SearchResult::default() };
     /// let entries = result.diff(&Database::new());
     /// assert!(matches!(entries.as_slice(), [DiffEntry::New(_)]));

@@ -5,10 +5,21 @@ use tutti_plugin_db::{Format, PluginId, PluginInFile};
 
 use crate::{Error, ErrorKind};
 
-/// Which plugin to load: a file, and which of the plugins in it.
+/// Which plugin to load.
 ///
-/// A path alone names the one plugin of a file that has one; for a file with several, [`with_id`](Self::with_id) says
-/// which. A row of the plugin database converts into one, with the path the file is to be loaded by.
+/// This is usually the path of a plugin file, and you can pass a path wherever a `PluginSource` is expected. If the
+/// file holds several plugins, add the id of the one you want with [`with_id`](Self::with_id). A plugin found by a scan
+/// can be converted into a source.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::PluginSource;
+///
+/// let source = PluginSource::new("Synths.clap").with_id("clap:com.example.bass".parse()?);
+/// # let _ = source;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginSource {
     path: PathBuf,
@@ -16,7 +27,7 @@ pub struct PluginSource {
 }
 
 impl PluginSource {
-    /// The one plugin of the file at `path`. Its format is the one the file's extension says.
+    /// Creates a source for the only plugin in a file.
     pub fn new(path: impl Into<PathBuf>) -> PluginSource {
         PluginSource {
             path: path.into(),
@@ -24,28 +35,28 @@ impl PluginSource {
         }
     }
 
-    /// The plugin `id` of the file. Its format is the id's, whatever the file is called.
+    /// Says which plugin of the file to load.
     #[must_use]
     pub fn with_id(mut self, id: PluginId) -> PluginSource {
         self.id = Some(id);
         self
     }
 
-    /// The file.
+    /// Returns the path of the file.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Which plugin of the file, if it was said.
+    /// Returns the id set with [`with_id`](Self::with_id).
     pub fn id(&self) -> Option<&PluginId> {
         self.id.as_ref()
     }
 
-    /// The format the file is opened as: the id's, or without one the extension's.
+    /// Returns the format of the plugin: that of the id, or if there is none, the one the file's extension stands for.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for a file without an id whose name says no format.
+    /// [`ErrorKind::InvalidInput`] if there is no id and the extension is not that of a known format.
     pub fn format(&self) -> Result<Format, Error> {
         match &self.id {
             Some(id) => Ok(id.format()),

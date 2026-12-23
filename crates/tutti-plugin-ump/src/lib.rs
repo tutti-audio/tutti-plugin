@@ -1,80 +1,101 @@
-//! Universal MIDI Packets (M2-104) to and from a plugin's events.
+//! Converts between MIDI 2.0 messages and plugin events.
 //!
-//! A [`Converter`] turns each channel voice packet into the [`Event`](tutti_plugin_types::Event)s a host pushes to a
-//! plugin, and [`to_ump`] turns a plugin's [`OutEvent`](tutti_plugin_types::OutEvent) into a packet. Only
-//! [`Converter::new`] allocates. An event has no place in a block: the app puts it in a `Timed` at the packet's
-//! offset.
+//! A [`Converter`] turns the messages of a MIDI input into [`Event`](tutti_plugin_types::Event)s for a plugin, and
+//! [`to_ump`] turns what a plugin sends back into messages. It also accepts MIDI 1.0 messages, if they are in the MIDI
+//! 2.0 packet format (UMP, Universal MIDI Packet).
+//!
+//! # Examples
 //!
 //! ```
 //! use tutti_plugin_ump::Converter;
+//! use tutti_plugin_ump::tutti_midi1::MidiChannel;
+//! use tutti_plugin_ump::tutti_midi1::channel_voice::NoteNumber;
 //! use tutti_plugin_ump::tutti_plugin_types::Event;
-//! use tutti_plugin_ump::tutti_ump::Ump;
 //! use tutti_plugin_ump::tutti_ump::function_block::GroupsSpanned;
+//! use tutti_plugin_ump::tutti_ump::midi2::{Attribute, ChannelVoice, Velocity};
+//! use tutti_plugin_ump::tutti_ump::{Address, Group, Message, Ump};
 //! use tutti_plugin_ump::tutti_units::Semitones;
 //!
+//! // A full pitch bend moves a note by 48 semitones, unless the MIDI device says otherwise.
 //! let mut converter = Converter::new(GroupsSpanned::MIN, Semitones::new(48.0));
-//! // A MIDI 2.0 Note On of key 60 at full velocity, on Group 0 and channel 0.
-//! let packet = Ump::masked([0x4090_3C00, 0xFFFF_0000, 0, 0]);
+//!
+//! let note_on = ChannelVoice::NoteOn {
+//!     note: NoteNumber::new(60).unwrap(),
+//!     velocity: Velocity::MAX,
+//!     attribute: Attribute::NoAttributeData,
+//! };
+//! let address = Address {
+//!     group: Group::new(0).unwrap(),
+//!     channel: MidiChannel::new(0).unwrap(),
+//! };
+//! let packet = Ump::from(Message::midi2(address, note_on));
+//!
 //! let events = converter.convert(0, packet);
-//! assert!(matches!(events, [Event::NoteOn { port: 0, id: Some(_), .. }]));
+//! assert!(matches!(events, [Event::NoteOn { .. }]));
 //! ```
 //!
-//! # What each message becomes
+//! An event does not say when it happens. Wrap it in a `Timed` with the time of the packet, and push it to the plugin.
 //!
-//! A MIDI 1.0 message is read as its MIDI 2.0 form (M2-104 Appendix D.3): a Note On of velocity 0 is a Note Off. The
-//! Control Changes that have no such form (0, 6, 32, 38 and 98 to 101, D.3.3) pass as they are, as
-//! [`Event::Midi`](tutti_plugin_types::Event::Midi). "Down" below is the Default Translation to MIDI 1.0 (D.2), each
-//! message an `Event::Midi`.
+//! # What you have to handle yourself
 //!
-//! | MIDI 2.0 message | What a plugin is given |
-//! |---|---|
-//! | Note On | `NoteOn` with a new id, the key's stored per-note values, a `Tuning` if it is not at its key. Velocity 0 is a Note On (D.3.1) |
-//! | Attribute Pitch 7.9 | `Tuning` = pitch - key, for this note alone (7.4.15.3) |
-//! | Note Off | `NoteOff` with the id of the key's oldest note that has had none, else no id |
-//! | Poly Pressure | `Pressure` to each note of the key |
-//! | Registered Per-Note Controller #3 | `Tuning` = pitch - key (7.4.15.2) |
-//! | #7 Volume | `Volume` = x², the curve of M2-125's drum map profile (40 log10 x dB) |
-//! | #10 Pan | `Pan`, `0x8000_0000` the centre |
-//! | #11 Expression | `Expression` = x (this crate's choice) |
-//! | #74 | `Brightness`, `0x8000_0000` = 0.5 (that 0.5 is neutral in a plugin is this crate's choice) |
-//! | #77 Vibrato Depth | `Vibrato` = x (this crate's choice) |
-//! | Per-Note Pitch Bend | `Tuning` = (told pitch or key) + bend × sensitivity - key |
-//! | Per-Note Management | Reset: each expression sent for the key returns to its neutral. Detach: the key's notes hear no more |
-//! | RPN 0/7, also relative | consumed: the per-note bend sensitivity (7.4.13), which retunes bent notes |
-//! | Other Registered and Assignable Controllers | down: four Control Changes (D.2.3) |
-//! | Program Change | down: with a bank, Bank Select (CC 0, CC 32) first (D.2.4) |
-//! | Channel Pressure, Pitch Bend, Control Change | down |
-//! | CC 121 | down, then `Pressure` 0 to the notes whose key had a pressure (RP-015) |
-//! | CC 120 and 123 to 127 | down, then a `NoteOff` of velocity 0.5 for each note that has had none |
-//!
-//! The neutrals are volume 1, pan centre, tuning 0, pressure 0, and, as this crate's choice, vibrato 0, expression 1
-//! and brightness 0.5. A plugin may declare other defaults for its note expressions.
-//!
-//! The channel's Pitch Bend is not part of a note's `Tuning`: the plugin adds the two (7.4.15). The controllers with no
-//! expression (the other registered ones, every assignable per-note one), the other relative controllers, a Control
-//! Change that a MIDI 2.0 receiver ignores (7.4.6), and attributes but Pitch 7.9 on a Note On are
-//! [counted](Counts).
+//! - **SysEx:** put the packets together with `tutti_ump::sysex7::Assembler`, add `0xF0` and `0xF7` with
+//!   `tutti_midi1::data_format::system_exclusive`, and push the result as `Event::SysEx`. Plugins have no events for
+//!   SysEx8 and Mixed Data Sets.
+//! - **Clock, song position, tempo and time signature:** tell the plugin with the block's
+//!   [`Transport`](tutti_plugin_types::Transport).
+//! - **Utility and Stream messages:** these are between your app and the MIDI device.
 //!
 //! # Notes and ids
 //!
-//! Every `NoteOn` has an id, counted from 0 across ports and Groups. An id comes round again after 2^31 notes. A key
-//! (of one Group and channel) keeps [`LIVE_NOTES`](tutti_ump::per_note::LIVE_NOTES) notes for per-note messages, a
-//! released one still hearing them. When more are down on one key, the dropped note's `NoteOff` has no id, and the host
-//! stops its oldest note on the key; a Channel Mode message (CC 120 and 123 to 127) writes no `NoteOff` for it.
+//! Each note gets an id of its own, so that messages for one note, such as a per-note pitch bend, reach only that note.
+//! Notes are told apart by group, channel and key.
 //!
-//! The port is the app's: it maps a packet's Group itself. Notes are told apart by Group, channel and key, not by
-//! port, so two Groups go to two ports and one Group to one. A port that takes MIDI only refuses a note expression at
-//! the host's push.
+//! A key remembers up to [`LIVE_NOTES`](tutti_ump::per_note::LIVE_NOTES) notes, including released ones that may still
+//! sound. If there are more, the note-off of the forgotten note has no id, and the plugin releases the oldest note of
+//! the key instead. A Channel Mode message then gives no note-off for the forgotten one. Ids start again after 2^31
+//! notes.
 //!
-//! # What an app does itself
+//! You choose the plugin port for each packet. Always use the same port for a group, and another one for each group:
+//! notes are told apart by group and not by port, and an event does not say which group it came from. A port that only
+//! takes MIDI refuses note expressions when you push them.
 //!
-//! - **SysEx.** It assembles SysEx7 packets with `tutti_ump::sysex7::Assembler`, frames the message between `0xF0`
-//!   and `0xF7` with `tutti_midi1::data_format::system_exclusive`, and pushes it as `Event::SysEx`. That a plugin
-//!   expects the two bytes is this crate's choice. SysEx8 and Mixed Data Sets have no plugin event.
-//! - **System messages.** There is no event for them: the clock and the song position are the block's
-//!   [`Transport`](tutti_plugin_types::Transport), and so are Flex Data's tempo and time signature.
-//! - **Utility and Stream messages.** Timestamps are the app's timing, and a Stream message is the endpoint's own
-//!   conversation.
+//! # What each message becomes
+//!
+//! The numbers in brackets are sections of the MIDI 2.0 specification (M2-104). "As MIDI 1.0" means the specification's
+//! own translation (D.2), as [`Event::Midi`](tutti_plugin_types::Event::Midi).
+//!
+//! | MIDI 2.0 message | Events for the plugin |
+//! |---|---|
+//! | Note On | `NoteOn` with a new id, then the values set for the key before, and a `Tuning` if the note is not at the pitch of its key. A velocity of 0 is still a note-on (D.3.1) |
+//! | Attribute Pitch 7.9 of a Note On | `Tuning` for this note (7.4.15.3) |
+//! | Note Off | `NoteOff` for the oldest note of the key that is not released yet, or without an id if there is none |
+//! | Poly Pressure | `Pressure` for each note of the key |
+//! | Registered Per-Note Controller 3 | `Tuning` (7.4.15.2) |
+//! | Registered Per-Note Controller 7, Volume | `Volume`, the square of the value, as in M2-125's drum map profile |
+//! | Registered Per-Note Controller 10, Pan | `Pan` |
+//! | Registered Per-Note Controller 11, Expression | `Expression` |
+//! | Registered Per-Note Controller 74 | `Brightness` |
+//! | Registered Per-Note Controller 77, Vibrato Depth | `Vibrato` |
+//! | Per-Note Pitch Bend | `Tuning`: the bend, added to the pitch the note was given |
+//! | Per-Note Management | Reset: every expression of the key goes back to its neutral value. Detach: later per-note messages no longer reach the key's notes |
+//! | RPN 0/7, also relative | `Tuning` for notes that are bent. It sets how far a per-note pitch bend goes (7.4.13) |
+//! | Other Registered and Assignable Controllers | as MIDI 1.0: four control changes (D.2.3) |
+//! | Program Change | as MIDI 1.0, after two bank select messages if it has a bank (D.2.4) |
+//! | Channel Pressure, Pitch Bend, Control Change | as MIDI 1.0 |
+//! | Control Change 121 | as MIDI 1.0, then `Pressure` 0 for the notes that had a pressure (RP-015) |
+//! | Control Changes 120 and 123 to 127 | as MIDI 1.0, then a `NoteOff` with a velocity of 0.5 for each note that is not released yet |
+//!
+//! MIDI 1.0 messages are first translated to MIDI 2.0 (D.3), so a note-on with a velocity of 0 is a note-off. Control
+//! changes 0, 6, 32, 38 and 98 to 101 have no translation. They are passed on from a MIDI 1.0 message (D.3.3), and
+//! ignored in a MIDI 2.0 one (7.4.6).
+//!
+//! The channel's pitch bend is not added to a note's `Tuning`: the plugin adds the two itself (7.4.15). These have no
+//! event and are [counted](Counts): the other per-note controllers, the other relative controllers, the ignored control
+//! changes, and note attributes other than the pitch of a note-on.
+//!
+//! The specification does not say what a plugin should make of expression, brightness and vibrato. This crate passes
+//! the value on unchanged. The neutral values are 1 for volume and expression, the centre for pan, 0.5 for brightness,
+//! and 0 for the rest. A plugin may have other defaults.
 
 #![forbid(unsafe_code)]
 

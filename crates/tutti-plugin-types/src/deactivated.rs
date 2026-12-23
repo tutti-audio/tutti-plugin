@@ -2,25 +2,26 @@ use tutti_units::Normalized;
 
 use crate::{Error, Notice, ParamId};
 
-/// What the end of an activation gives back: the plugin (`P`), and what it had not been given or had not been asked.
+/// A plugin that was just deactivated, and what was left over.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Deactivated<P> {
-    /// The plugin, inactive again.
+    /// The plugin, no longer active.
     pub plugin: P,
-    /// The plugin's refusal of `setActive(false)` (VST 3; CLAP's `deactivate` answers nothing), which ended the
-    /// activation all the same.
+    /// The error of a VST 3 plugin that did not want to stop. It is deactivated anyway.
     pub refused: Option<Error>,
-    /// The values set that the plugin is not known to have taken, in id order: the app sets them after the next
-    /// activation to keep them.
+    /// Parameter values that were set but may not have reached the plugin, sorted by id.
+    ///
+    /// To keep them, set them again after the next activation.
     pub pending: Vec<(ParamId, Normalized)>,
-    /// What the plugin told the host and no take had returned. The next activation reads the tail, so a tail change is
-    /// not among them.
+    /// What the plugin told your app that you had not taken yet.
+    ///
+    /// A change of the tail is left out, because the next activation reads the tail again.
     pub notices: Vec<Notice>,
 }
 
 impl<P> Deactivated<P> {
-    /// `plugin`, inactive, with nothing left over.
+    /// Creates a value with `plugin` and nothing left over. A host does this.
     pub fn new(plugin: P) -> Deactivated<P> {
         Deactivated {
             plugin,
@@ -29,7 +30,7 @@ impl<P> Deactivated<P> {
             notices: Vec::new(),
         }
     }
-    /// The same with the plugin seen as another type.
+    /// Changes the plugin with a function, and keeps the rest.
     pub fn map<Q>(self, change: impl FnOnce(P) -> Q) -> Deactivated<Q> {
         Deactivated {
             plugin: change(self.plugin),

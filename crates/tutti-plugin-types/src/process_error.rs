@@ -5,12 +5,13 @@ use crate::{Error, ErrorKind};
 /// The bytes of text a [`ProcessError`] carries: its reason, then its cause.
 const TEXT: usize = 124;
 
-/// Why a block did not run, a flush failed or a reset did nothing.
+/// Why a block, a flush or a reset failed.
 ///
-/// It is built and dropped without allocating: the reason and the cause lie inline, cut to 124 bytes together, the
-/// reason first. Off the audio thread, `?` turns it into an [`Error`].
+/// It works like an [`Error`], but creating and dropping it does not allocate, so it is safe on the audio thread. For
+/// that, the message and its cause are cut to 124 bytes together. With `?` it turns into an [`Error`], which does
+/// allocate.
 ///
-/// The caller writes silence to the outputs of a block that returned one.
+/// When a block fails, fill your outputs with silence.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ProcessError {
     kind: ErrorKind,
@@ -21,7 +22,7 @@ pub struct ProcessError {
 const _: () = assert!(size_of::<ProcessError>() < 128);
 
 impl ProcessError {
-    /// The failure of `kind`, with no cause.
+    /// Creates an error with a message.
     pub fn new(kind: ErrorKind, reason: impl fmt::Display) -> ProcessError {
         let mut text = Text {
             bytes: [0; TEXT],
@@ -34,7 +35,7 @@ impl ProcessError {
         ProcessError { kind, text }
     }
 
-    /// The same failure with the text of `cause` as its [`source`](std::error::Error::source), as far as it fits.
+    /// Adds the text of what caused this error, as far as it fits.
     #[must_use]
     pub fn caused_by(mut self, cause: impl fmt::Display) -> ProcessError {
         self.text.len = self.text.cause_at;
@@ -42,17 +43,18 @@ impl ProcessError {
         self
     }
 
-    /// What the caller acts on.
+    /// Returns the kind of the error.
     pub fn kind(&self) -> ErrorKind {
         self.kind
     }
 
-    /// The reason, as `Display` prints it: `"process: <what>"`, `"flush: <what>"` or `"reset: <what>"`.
+    /// Returns the message, the same text that printing the error gives. It starts with `process:`, `flush:` or
+    /// `reset:`, or `send:` or `recv:` for a plugin in a server.
     pub fn reason(&self) -> &str {
         self.text.reason()
     }
 
-    /// The text of the cause, which [`source`](std::error::Error::source) is too, without allocating.
+    /// Returns the text of what caused this error, without allocating.
     pub fn cause(&self) -> Option<&str> {
         self.text.cause()
     }

@@ -1,55 +1,60 @@
 use tutti_units::Losses;
 
-/// The counts of a host's processor, from `Processor::counts`: cumulative, never reset on read.
+/// How often something went wrong on the audio side of a plugin, from `Processor::counts`.
+///
+/// The numbers only go up; reading them does not reset them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct ProcessorCounts {
-    /// Blocks `Processor::process` returned an error for.
+    /// Blocks that failed.
     pub blocks_lost: Losses,
-    /// Events and parameter points the plugin wrote that did not fit the activation's lists
-    /// ([`Capacity`](crate::Capacity)) or that the format does not allow.
+    /// Events and parameter values from the plugin that did not fit in the [`Capacity`](crate::Capacity), or that the
+    /// plugin's format does not allow.
     pub events_lost: Losses,
-    /// Events pushed for the plugin that did not reach it: refused by
-    /// `Processor::push_event`, or pushed for a block that returned an error.
+    /// Events you pushed that did not reach the plugin, because they were refused or their block failed.
     pub events_dropped: Losses,
-    /// Parameter changes and modulations pushed for the plugin that did not reach it: refused by
-    /// `Processor::push_param` or `Processor::push_modulation`, or pushed for a block that returned an error.
+    /// Parameter changes and modulations you pushed that did not reach the plugin, because they were refused or their
+    /// block failed.
     pub params_dropped: Losses,
-    /// Note-ons given to the plugin with the note table full
-    /// ([`Capacity::notes`](crate::Capacity::notes)): each went with no id of the layer's, and
-    /// `Processor::reset` sends no note-off for it.
+    /// Notes that started while [`Capacity::notes`](crate::Capacity::notes) notes were already sounding.
+    ///
+    /// The plugin plays them, but a note without an id is not given one, and `Processor::reset` does not end them.
     pub notes_untracked: u64,
-    /// Note-ons and note-offs given to a CLAP port that takes MIDI and no CLAP note events: each went as a MIDI
-    /// message, which carries no note id.
+    /// Note-ons and note-offs sent to a CLAP plugin as MIDI, because the port takes no CLAP notes. MIDI has no note
+    /// ids.
     pub notes_as_midi: u64,
-    /// Panics caught on the audio side and stopped: of the host's wake, when the plugin raised it from a block or a
-    /// flush.
+    /// Panics that were caught during a block or a flush. In your own process, these are the ones in the
+    /// [wake](crate::Host::with_wake) you set.
     pub panics: u64,
-    /// ARA audio reads the plugin made on the audio thread while it processed in real time, which ARA forbids: each was
-    /// answered as failed, with silence. The plugin has a bug, and is silent where it needs that audio; it may read
-    /// when it renders [offline](crate::ProcessMode::Offline). A read from a thread pool's task is not counted here.
+    /// Times an ARA plugin tried to read audio on the audio thread while playing in real time, which ARA forbids.
+    ///
+    /// The plugin got silence instead. This is a bug in the plugin. It may read there when it renders
+    /// [offline](crate::ProcessMode::Offline). A read from a task on a thread pool is not counted.
     pub ara_reads_refused: u64,
 }
 
-/// The counts of a host's controller, from `Controller::counts`: what happened on the main side, cumulative and never
-/// reset on read. The audio side's are [`ProcessorCounts`]; nothing is counted in both.
+/// How often something went wrong on the main-thread side of a plugin, from `Controller::counts`.
+///
+/// The numbers only go up; reading them does not reset them. What happens on the audio side is in [`ProcessorCounts`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct ControllerCounts {
-    /// Host callbacks refused for the thread the plugin made them on, since it was loaded. The plugin has a bug, and
-    /// what it asked did not happen.
+    /// Requests the plugin made on a thread where they are not allowed, since it was loaded. They were refused. This is
+    /// a bug in the plugin.
     pub wrong_thread_calls: u64,
-    /// Panics caught on the main side and stopped, since the plugin was loaded: of the host's wake, say.
+    /// Panics that were caught on the main-thread side since the plugin was loaded. In your own process, this includes
+    /// those in the [wake](crate::Host::with_wake) you set.
     pub panics: u64,
-    /// Host callbacks refused because they were re-entrant or what they needed was in use, since the plugin was
-    /// loaded. The plugin got a refusal it may not handle.
+    /// Requests of the plugin that were refused because they came in the middle of another one, or because your app was
+    /// using what they would change, such as the run loop's timers. Counted since the plugin was loaded.
     pub busy_calls: u64,
-    /// Commands the plugin made that the binding's queue did not take, since it was loaded: the app does not read
-    /// them often enough, or the plugin floods it.
+    /// Things the plugin told your app that were lost because there was no room, since it was loaded.
+    ///
+    /// Either your app does not take the notices often enough, or the plugin sends too many.
     pub notices_lost: Losses,
-    /// Values the plugin reported outside a parameter's range and that were brought into it, over this activation.
-    /// The plugin has a bug, and `Controller::value` is not what it said.
+    /// Values the plugin gave outside a parameter's range, since it was activated. The nearest value in the range was
+    /// used. This is a bug in the plugin.
     pub values_clamped: u64,
 }

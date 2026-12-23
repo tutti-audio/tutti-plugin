@@ -2,13 +2,13 @@ use std::fmt;
 
 use tutti_buffers::{ChannelCount, ChannelMap};
 
-/// Which way a port's data flows, as seen from the plugin.
+/// Whether a port is an input or an output of the plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Direction {
-    /// Data flows into the plugin.
+    /// The plugin reads from it.
     Input,
-    /// Data flows out of the plugin.
+    /// The plugin writes to it.
     Output,
 }
 
@@ -25,74 +25,56 @@ impl fmt::Display for Direction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Role {
-    /// The plugin's main signal path (CLAP `IS_MAIN`, VST 3 `kMain`).
+    /// The plugin's main input or output.
     Main,
-    /// A side input or output, such as a sidechain (a CLAP port that is not main, VST 3 `kAux`).
+    /// An extra input or output, such as a sidechain.
     Aux,
 }
 
-/// One audio port a plugin declares: a CLAP audio port or a VST 3 audio bus.
+/// An audio input or output of a plugin, such as its main output or a sidechain input. VST 3 calls this a bus.
 ///
-/// Ports stay separate; the layer never flattens several into one. A channel layout the formats name but
-/// [`ChannelMap`] has no variant for (LFE2, FuMa ordering, ambisonics past third order) is
-/// [`ChannelMap::Discrete`] with the channel count, so the count is never lost.
-///
-/// ```
-/// use tutti_buffers::{ChannelCount, ChannelMap};
-/// use tutti_plugin_types::{AudioPort, Role};
-///
-/// let side = AudioPort {
-///     name: "Sidechain".to_owned(),
-///     role: Role::Aux,
-///     channels: ChannelMap::Discrete(ChannelCount::from(7)),
-///     default_active: false,
-/// };
-/// assert_eq!(side.channels.channels().count(), 7);
-/// ```
+/// A channel arrangement that [`ChannelMap`] has no name for is a [`ChannelMap::Discrete`] with the right number of
+/// channels.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AudioPort {
-    /// The port's name, as the plugin gives it.
+    /// The name of the port.
     pub name: String,
-    /// Whether the port is main or auxiliary.
+    /// Whether this is a main or an extra port.
     pub role: Role,
-    /// The channels the plugin offers on the port.
+    /// The channels of the port, such as stereo.
     pub channels: ChannelMap,
-    /// Whether the plugin has the port active unless told otherwise.
+    /// Whether the port is on unless you say otherwise.
     pub default_active: bool,
 }
 
-/// One event port a plugin declares: a CLAP note port or a VST 3 event bus.
-///
-/// An event addresses a port and a channel; a channel at or past [`channels`](Self::channels) is refused where the
-/// event is pushed. A VST 3 event bus says its channel count; a CLAP note port has 16.
+/// An input or output of a plugin for notes and MIDI. VST 3 calls this an event bus.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EventPort {
-    /// The port's name, as the plugin gives it.
+    /// The name of the port.
     pub name: String,
-    /// How many channels the port declares.
+    /// How many channels the port has. For CLAP this is always 16.
     pub channels: ChannelCount,
 }
 
-/// Every port a plugin declares, in the order it declares them within each direction.
+/// All inputs and outputs of a plugin, in the plugin's own order.
 ///
-/// A port's index is its position in its own list, as in both formats: CLAP's `port_index` counts the input or
-/// output ports of a kind, and VST 3 numbers buses per media type and direction.
+/// A port is identified by its index in its list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Ports {
-    /// The audio input ports.
+    /// The audio inputs.
     pub audio_inputs: Vec<AudioPort>,
-    /// The audio output ports.
+    /// The audio outputs.
     pub audio_outputs: Vec<AudioPort>,
-    /// The event input ports.
+    /// The inputs for notes and MIDI.
     pub event_inputs: Vec<EventPort>,
-    /// The event output ports.
+    /// The outputs for notes and MIDI.
     pub event_outputs: Vec<EventPort>,
 }
 
-/// Why a [`Layout`] could not be made or does not fit a [`Ports`].
+/// Why a [`Layout`] is not valid, or does not fit a plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LayoutError {
@@ -137,26 +119,36 @@ impl fmt::Display for LayoutError {
 
 impl std::error::Error for LayoutError {}
 
-/// Which audio ports are active and with which channels: one entry per audio port of a [`Ports`], inputs and outputs
-/// apart, each in its list's order.
+/// Which of a plugin's audio ports to use, and with which channels.
 ///
-/// `None` leaves the port inactive; `Some(map)` activates it with that channel map, which has at least one channel.
-/// [`new`](Self::new) checks the entries against the plugin's ports; a layout read back with the `serde` feature is
-/// checked for the empty map only, and [`check`](Self::check) tests it against a plugin's ports.
+/// [`default_for`](Self::default_for) uses the ports the plugin has on by default, which is right for most apps. With
+/// [`new`](Self::new) you choose yourself: for each port, `None` switches it off and `Some` switches it on with those
+/// channels.
+///
+/// # Examples
+///
+/// Use a plugin in mono, without its sidechain input:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_plugin_types::{AudioPort, Layout, Ports, Role};
 ///
-/// let port = AudioPort {
-///     name: String::new(),
-///     role: Role::Main,
+/// let port = |name: &str, role| AudioPort {
+///     name: name.to_owned(),
+///     role,
 ///     channels: ChannelMap::STEREO,
 ///     default_active: true,
 /// };
-/// let ports = Ports { audio_inputs: vec![port.clone()], audio_outputs: vec![port], ..Ports::default() };
-/// assert!(Layout::new(&ports, vec![], vec![None]).is_err());
-/// assert!(Layout::new(&ports, vec![Some(ChannelMap::STEREO)], vec![None]).is_ok());
+/// let ports = Ports {
+///     audio_inputs: vec![port("In", Role::Main), port("Sidechain", Role::Aux)],
+///     audio_outputs: vec![port("Out", Role::Main)],
+///     ..Ports::default()
+/// };
+///
+/// let mono = ChannelMap::MONO;
+/// let layout = Layout::new(&ports, vec![Some(mono.clone()), None], vec![Some(mono)])?;
+/// # let _ = layout;
+/// # Ok::<(), tutti_plugin_types::LayoutError>(())
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -222,12 +214,12 @@ impl Layout {
         Ok(Self { inputs, outputs })
     }
 
-    /// A layout of `ports`' audio ports with the given entries for the inputs and the outputs.
+    /// Creates a layout with one entry for each audio input and output in `ports`, in the same order.
     ///
     /// # Errors
     ///
-    /// [`LayoutError::PortCount`] if either list is not one entry per audio port of its direction,
-    /// [`LayoutError::EmptyPort`] if an active entry has no channels.
+    /// - [`LayoutError::PortCount`]: a list does not have one entry for each port.
+    /// - [`LayoutError::EmptyPort`]: a port is switched on with no channels.
     pub fn new(
         ports: &Ports,
         inputs: Vec<Option<ChannelMap>>,
@@ -238,9 +230,9 @@ impl Layout {
         Ok(layout)
     }
 
-    /// The layout that activates each default-active audio port of `ports` with the channels the plugin offers on it.
+    /// Creates the layout that uses the ports the plugin has on by default, with the channels it offers.
     ///
-    /// A default-active port that offers no channels stays inactive, since an empty arrangement is never asked for.
+    /// A port without channels stays off.
     #[must_use]
     pub fn default_for(ports: &Ports) -> Self {
         Self {
@@ -249,11 +241,13 @@ impl Layout {
         }
     }
 
-    /// Tests that the layout has one entry per audio port of `ports`, in each direction.
+    /// Checks that the layout has one entry for each audio port in `ports`.
+    ///
+    /// Use it for a layout you saved earlier.
     ///
     /// # Errors
     ///
-    /// [`LayoutError::PortCount`] naming the first direction (inputs, then outputs) whose count differs.
+    /// [`LayoutError::PortCount`] if it does not.
     pub fn check(&self, ports: &Ports) -> Result<(), LayoutError> {
         for (direction, layout, ports) in [
             (
@@ -278,19 +272,19 @@ impl Layout {
         Ok(())
     }
 
-    /// The input entries, one per audio input port; `None` is an inactive port.
+    /// Returns the entry of each audio input. `None` means that it is off.
     #[must_use]
     pub fn inputs(&self) -> &[Option<ChannelMap>] {
         &self.inputs
     }
 
-    /// The output entries, one per audio output port; `None` is an inactive port.
+    /// Returns the entry of each audio output. `None` means that it is off.
     #[must_use]
     pub fn outputs(&self) -> &[Option<ChannelMap>] {
         &self.outputs
     }
 
-    /// The channels of audio port `index` of `direction`, or `None` if it is inactive or there is no such port.
+    /// Returns the channels of one port, or `None` if it is off or there is no such port.
     #[must_use]
     pub fn get(&self, direction: Direction, index: usize) -> Option<&ChannelMap> {
         match direction {

@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use crate::probes::Event;
 
-/// Stops scans from any thread.
+/// Stops a scan from another thread, for example when your user clicks "Cancel".
 ///
-/// Clones stop the same scans. A cancelled handle stays cancelled: a scan that is given one stops at once, so each scan
-/// an app may cancel by itself gets a new handle.
+/// Give a clone to `Scanner::with_cancel`, and call [`cancel`](Self::cancel) on the
+/// other. Once cancelled it stays so: use a new handle for the next scan.
 #[derive(Clone, Debug, Default)]
 pub struct CancelHandle(Arc<Shared>);
 
@@ -19,14 +19,15 @@ struct Shared {
 }
 
 impl CancelHandle {
-    /// A handle that is not cancelled.
+    /// Creates a handle.
     pub fn new() -> CancelHandle {
         CancelHandle::default()
     }
 
-    /// Asks what was given the handle to stop, and returns at once; a `next` that is blocked returns. Every running
-    /// probe is given up (one that had delivered its result first is still described) and no other file is opened.
-    /// Nothing is recorded about the plugins given up, so the next scan opens them.
+    /// Stops the scans that have this handle. It returns at once.
+    ///
+    /// Files that are still being opened are given up. Nothing is recorded about them, so the next scan opens them
+    /// again. A file whose result has already arrived is recorded.
     pub fn cancel(&self) {
         self.0.cancelled.store(true, Ordering::SeqCst);
         for probes in self.lock().drain(..) {
@@ -37,7 +38,7 @@ impl CancelHandle {
         }
     }
 
-    /// Whether [`cancel`](Self::cancel) was called.
+    /// Returns whether [`cancel`](Self::cancel) was called.
     pub fn is_cancelled(&self) -> bool {
         self.0.cancelled.load(Ordering::SeqCst)
     }

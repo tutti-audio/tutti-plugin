@@ -388,61 +388,8 @@ impl Connection {
         self.ask_as(plugin, ask, Vec::new(), reply::taken, take)
     }
 
-    /// [ ` a s k ` ] ( S e l f : : a s k )
-    ///
-    /// w i t h
-    ///
-    /// O S
-    ///
-    /// h a n d l e s
-    ///
-    /// t h a t
-    ///
-    /// t r a v e l
-    ///
-    /// w i t h
-    ///
-    /// t h e
-    ///
-    /// r e q u e s t ,
-    ///
-    /// f o r
-    ///
-    /// a
-    ///
-    /// r e p l y
-    ///
-    /// w h o s e
-    ///
-    /// e r r o r
-    ///
-    /// i s
-    ///
-    /// n o t
-    ///
-    /// [ ` E r r o r ` ] .
-    ///
-    /// ` t a k e n `
-    ///
-    /// i s
-    ///
-    /// t h e
-    ///
-    /// e r r o r
-    ///
-    /// o f
-    ///
-    /// a n
-    ///
-    /// a n s w e r
-    ///
-    /// t h a t
-    ///
-    /// w a s
-    ///
-    /// t a k e n
-    ///
-    /// a l r e a d y .
+    /// [`ask`](Self::ask) with OS handles that travel with the request, for a reply whose error is not [`Error`].
+    /// `taken` is the error of an answer that was taken already.
     pub(crate) fn ask_as<T: Send + 'static, E: Send + 'static>(
         self: &Arc<Connection>,
         plugin: InstanceId,

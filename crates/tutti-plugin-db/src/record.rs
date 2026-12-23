@@ -5,111 +5,109 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AttemptId, Failure, Fingerprint, Format, Note, PluginId, Timestamp};
 
-/// One plugin file as a search found it.
+/// A plugin file that a search found.
 ///
-/// The row's key is [`path`](PluginFile::path); what a loader opens is [`load_path`](PluginFile::load_path).
+/// To open it, use [`load_path`](Self::load_path). To name it, use [`path`](Self::path).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct PluginFile {
-    /// The row key: the file's canonical path (symlinks resolved, absolute). On Windows the verbatim prefix is
-    /// removed: `\\?\C:\x` is `C:\x`, `\\?\UNC\srv\share\x` is `\\srv\share\x`, any other `\\?\` path is kept.
-    /// For identity, display and dedupe, not for opening.
+    /// The full path without symbolic links. The database uses it to tell files apart.
+    ///
+    /// On Windows `\\?\` at the start is removed where that is possible.
     pub path: PathBuf,
-    /// The path the search found it under: the path a loader or a probe opens. A bundle's module is named after
-    /// the found path's stem, so a link `Foo.vst3 -> Foo-1.2.vst3` loads through it and not through `path`.
+    /// The path to load the plugin from: the one the search found, which may contain symbolic links.
+    ///
+    /// This matters because some plugins only load under the name they were installed with.
     pub load_path: PathBuf,
-    /// The file's format, from the name the search found.
+    /// The plugin format, going by the file's name.
     pub format: Format,
-    /// Where the search found it; orders duplicates.
+    /// The folder that was searched to find it.
     pub root: SearchRoot,
-    /// What the module file looked like, read while searching and before any attempt.
+    /// The size and times of the file, to notice changes.
     pub fingerprint: Fingerprint,
 }
 
-/// Where a search found a file, and so where it ranks: smaller is earlier and wins
-/// ([`Database::copies`](crate::Database::copies)).
+/// A folder that was searched for plugins, and how important it is.
 ///
-/// The db knows the numbers and the rule "smaller wins". A scanner fills them from the formats' own folder orders;
-/// the row keeps them, so changing roots later does not reorder old rows.
+/// If a plugin is in several folders, the one with the smaller [`group`](Self::group) wins, and then the one with the
+/// smaller [`index`](Self::index).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct SearchRoot {
-    /// The folder searched.
+    /// The path of the folder.
     pub path: PathBuf,
-    /// The level of the folder (an app's own roots, then the format's user, global and application levels).
+    /// What kind of folder it is. Folders your app added come first, then those of the plugin format, in the format's
+    /// order.
     pub group: u8,
-    /// The folder's number within its level.
+    /// Its position among the folders of the same kind.
     pub index: u16,
 }
 
-/// The db's row: one plugin file and what the latest attempt at it showed.
+/// What the database knows about one plugin file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct FileRecord {
-    /// The file as read before the attempt.
+    /// The file, as it was before it was opened.
     pub file: PluginFile,
-    /// When the attempt started.
+    /// When the attempt that this record is from started.
     pub started: Timestamp,
-    /// The attempt that wrote this row: what makes a replayed fold the identity.
+    /// The attempt this record is from.
     pub attempt: AttemptId,
-    /// The revision of the scanner that wrote the row: a number the scanner defines and the db stores.
+    /// The version number of the scanner that wrote this record.
     pub scanner: u32,
-    /// What the attempt showed.
+    /// The plugins in the file, or why it could not be opened.
     pub status: Status,
 }
 
-/// What an attempt showed of a file.
+/// What happened when a plugin file was opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum Status {
-    /// The file described itself.
+    /// It worked. These are the plugins in the file.
     Listed(Contents),
-    /// A confirmed or deterministic failure.
+    /// The file does not work.
     Failed(Failure),
-    /// An unconfirmed crash, timeout or interruption with no listing yet.
+    /// Something went wrong, but it may have been bad luck. The next scans try it again, a few times.
     Suspected(Failure),
 }
 
-/// What a file holds.
+/// The plugins in a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Contents {
-    /// The plugins, in the file's order. At least one; all of the file's format; no id twice.
+    /// The plugins, in the order the file lists them. There is at least one, and no id is in here twice.
     pub plugins: Vec<PluginRecord>,
-    /// The format's own factory flag word: stored, never read by the db.
+    /// The flags of the file's plugin factory, as the format defines them.
     pub factory_flags: u32,
-    /// Facts about this fingerprint that left the listing intact.
+    /// Problems that did not keep the plugins from being listed.
     pub notes: Vec<Note>,
 }
 
-/// One plugin as its file describes it. Every string is the file's own, stored as given.
-///
-/// An empty `name` is legal: the specs call it "visible to the user" and require nothing more. A display fallback
-/// is the app's.
+/// A plugin: its id, its name and what else its file says about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct PluginRecord {
-    /// The plugin's identity.
+    /// The id. Store this to find the plugin again.
     pub id: PluginId,
-    /// Its name.
+    /// The name. It can be empty; show the id then.
     pub name: String,
-    /// Its vendor.
+    /// Who made it.
     pub vendor: Option<String>,
-    /// Its version, as display text: never compared.
+    /// The version, as text. The form differs from plugin to plugin.
     pub version: Option<String>,
-    /// Its web page.
+    /// The address of its web page.
     pub url: Option<String>,
-    /// Its description.
+    /// A description.
     pub description: Option<String>,
-    /// What the file says about the plugin, raw, in its order: CLAP's features, a VST3 class's sub-categories
-    /// split at `|`. Mono, stereo and the like are claims here, not port layouts.
+    /// What kind of plugin it is, in the words of its format, such as `instrument` for CLAP or `Fx` for VST 3. A tag
+    /// such as `stereo` does not tell you what ports the plugin has.
     pub tags: Vec<String>,
 }
 
 impl FileRecord {
-    /// The row with `file`'s `root` and `load_path`: what a [`Moved`](crate::DiffEntry::Moved) entry's row becomes.
-    /// Everything else, the path included, is the row's own.
+    /// Returns this record with the folder and load path of `file`. A scanner uses it when the same file is now found
+    /// through another folder or link.
     #[must_use]
     pub fn moved_to(&self, file: &PluginFile) -> FileRecord {
         let mut row = self.clone();
@@ -118,8 +116,7 @@ impl FileRecord {
         row
     }
 
-    /// Whether `attempt` is already in the row: it wrote the row, or one of its observations or notes holds it.
-    /// A fold of an attempt the row contains is the identity.
+    /// Returns whether the result of `attempt` is already in this record, so that a scanner does not add it twice.
     pub fn contains_attempt(&self, attempt: AttemptId) -> bool {
         let in_observations =
             |observations: &[crate::Observation]| observations.iter().any(|o| o.attempt == attempt);
