@@ -582,15 +582,15 @@ fn an_open_edit_leaves_the_server_to_other_requests() {
     assert!(outcome.is_ok(), "{:?}", outcome.errors);
 }
 
-/// The next event of `document` that `wanted` picks, after a `notifyModelUpdates`.
+/// The next event of `document` that `pick` accepts, after a `notifyModelUpdates`.
 fn told(
     document: &mut client::ara::DocumentController,
-    wanted: impl Fn(&Event) -> bool,
+    pick: impl Fn(&Event) -> bool,
 ) -> Option<Event> {
     document.notify_model_updates();
     // What the plug-in told arrives before the answer to a call made after it.
     get(document.preserves_source_signal(MODIFICATION));
-    document.events().find(wanted)
+    document.events().find(pick)
 }
 
 #[test]
@@ -677,8 +677,8 @@ struct Slow {
     dropped: mpsc::Sender<()>,
 }
 
-/// A reader of [`Slow`]'s. The waiting drop is a reader's alone: the access is dropped by whichever thread lets go of the
-/// services last, which may be the test's own, with nobody else to let it on.
+/// A reader of [`Slow`]'s. The waiting drop is a reader's alone: the access is dropped by whichever thread lets go of
+/// the services last, which may be the test's own, with nobody else to let it on.
 struct SlowReader {
     drop: Option<Gate>,
     dropped: mpsc::Sender<()>,

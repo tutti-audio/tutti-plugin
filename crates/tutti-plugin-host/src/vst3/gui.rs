@@ -28,8 +28,8 @@ fn attached<'a, S: Main>(plugin: &'a mut Plugin<S>, call: &str) -> Result<Plugin
 }
 
 /// Tells the view the scale, which only platforms of physical sizes do (`iplugviewcontentscalesupport.h`). The view's
-/// answer says whether it handles one: any but `kResultTrue` leaves it as it is, and some views give an error until they
-/// are attached.
+/// answer says whether it handles one: any but `kResultTrue` leaves it as it is, and some views give an error until
+/// they are attached.
 fn take_scale<S: Main>(gui: &mut PluginGui<'_, S>, scale: f64) {
     if !cfg!(target_os = "macos") {
         let _ = gui.set_scale(scale as f32);

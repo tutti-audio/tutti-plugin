@@ -36,7 +36,7 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
     fn set(&mut self, slot: usize, value: Normalized);
 
     /// Whether a recorded value has not been taken by the plugin yet.
-    fn values_waiting(&self) -> bool;
+    fn has_pending_values(&self) -> bool;
 
     /// The events the binding lost and the panics it caught, on the audio side.
     fn counts(&self) -> (Losses, u64);
@@ -260,7 +260,8 @@ impl<F: Float> Processor<F> {
     ///
     /// The error holds the modulation, and its [`kind`](PushError::kind) says what was wrong: the plugin has no such
     /// parameter, it cannot be modulated, the offset is past the largest block, the modulation is out of order, or
-    /// there is no room left. A refused modulation is counted in [`input_params_dropped`](ProcessorCounts::input_params_dropped).
+    /// there is no room left. A refused modulation is counted in
+    /// [`input_params_dropped`](ProcessorCounts::input_params_dropped).
     ///
     /// # Details
     ///
@@ -292,8 +293,9 @@ impl<F: Float> Processor<F> {
     ///
     /// # Errors
     ///
-    /// A [`PushError`] giving the change back, counted in [`input_params_dropped`](ProcessorCounts::input_params_dropped): the
-    /// plugin has no such parameter, it is read-only or its declared range is empty.
+    /// A [`PushError`] giving the change back, counted in
+    /// [`input_params_dropped`](ProcessorCounts::input_params_dropped): the plugin has no such parameter, it is
+    /// read-only or its declared range is empty.
     ///
     /// # Format details
     ///
@@ -311,7 +313,7 @@ impl<F: Float> Processor<F> {
     /// A value set on the controller counts from the first block or flush that reads it.
     #[must_use]
     pub fn has_pending_values(&self) -> bool {
-        self.binding.values_waiting()
+        self.binding.has_pending_values()
     }
 
     /// Processes one block of audio.
@@ -493,8 +495,8 @@ impl<F: Float> Processor<F> {
     }
 }
 
-/// Runs `call`, which enters the plugin, with denormals flushed to zero, and adds the ARA reads refused in it to `reads`:
-/// it is all this thread does meanwhile, so they are the plugin's.
+/// Runs `call`, which enters the plugin, with denormals flushed to zero, and adds the ARA reads refused in it to
+/// `reads`: it is all this thread does meanwhile, so they are the plugin's.
 fn in_plugin<R>(reads: &mut u64, call: impl FnOnce() -> R) -> R {
     let before = ara::thread_realtime_reads();
     let answer = with_no_denormals(call);

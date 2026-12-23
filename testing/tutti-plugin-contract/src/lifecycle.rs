@@ -276,8 +276,8 @@ fn a_plugin_that_switches_no_port_keeps_them_on(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// A layout made for other ports than the plugin's is `InvalidInput` at the call, the plugin comes back as it was, and it
-/// was told nothing.
+/// A layout made for other ports than the plugin's is `InvalidInput` at the call, the plugin comes back as it was, and
+/// it was told nothing.
 fn a_layout_that_does_not_fit_is_invalid_input(ctx: &Ctx<'_>) {
     let plugin = load(ctx);
     let mut one = spec::ports(ctx.format);
@@ -339,8 +339,8 @@ fn reported(ctx: &Ctx<'_>, word: u32) -> (Latency, Tail) {
     found
 }
 
-/// A plugin that refuses to activate is handed back, inactive, with a `Refused` that says what the layer was doing; once
-/// it takes the activation, the same plugin activates.
+/// A plugin that refuses to activate is handed back, inactive, with a `Refused` that says what the layer was doing;
+/// once it takes the activation, the same plugin activates.
 fn a_refused_activation_returns_the_plugin(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::REFUSE_ACTIVATE);

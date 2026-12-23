@@ -598,7 +598,8 @@ mod tests {
         )
     }
 
-    /// A port that takes nothing of a kind refuses it: a note, a note expression, a channel message and a SysEx message.
+    /// A port that takes nothing of a kind refuses it: a note, a note expression, a channel message and a SysEx
+    /// message.
     #[test]
     fn a_port_refuses_what_it_does_not_take() {
         let port = NotePort {

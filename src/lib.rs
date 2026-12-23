@@ -55,8 +55,8 @@
 //! | The plugin's window | inside your window | in a window of its own, or inside yours on Windows and X11 |
 //!
 //! Both have a `Plugin`, `Controller`, `Processor` and `Editor`. A [`Plugin`](in_process::Plugin) is loaded but not
-//! playing, and [`activate`](in_process::Plugin::activate) splits it into a [`Controller`](in_process::Controller) and a
-//! [`Processor`](in_process::Processor). In a server a call returns a [`Reply`](server::Reply), a block takes two
+//! playing, and [`activate`](in_process::Plugin::activate) splits it into a [`Controller`](in_process::Controller) and
+//! a [`Processor`](in_process::Processor). In a server a call returns a [`Reply`](server::Reply), a block takes two
 //! calls, `send` and `recv_deadline`, instead of `process`, and there are fewer things you can do.
 //!
 //! Scans and servers start another process. That can be your own app, started a second time: see [`ChildProgram`].
@@ -64,9 +64,9 @@
 //! # What only `in_process` can do
 //!
 //! What both formats have, such as parameters, state, audio and MIDI, and the editor, works in both places. What only
-//! CLAP or only VST 3 has is reached with `as_clap_mut` and `as_vst3_mut` on an [`in_process`] plugin, which a server does not
-//! have. Loading presets, note names, remote controls, VST 3 units and programs, and the name of the plugin's track are
-//! among them. If your app needs one of these, run that plugin in your process.
+//! CLAP or only VST 3 has is reached with `as_clap_mut` and `as_vst3_mut` on an [`in_process`] plugin, which a server
+//! does not have. Loading presets, note names, remote controls, VST 3 units and programs, and the name of the plugin's
+//! track are among them. If your app needs one of these, run that plugin in your process.
 //!
 //! See [`in_process::limits`] for the list and for what neither can do, and [`server::limits`] for what else a server
 //! leaves out.

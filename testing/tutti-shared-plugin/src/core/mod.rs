@@ -565,8 +565,8 @@ impl Core {
         }
     }
 
-    /// The state: the script word, the values and this object's transcript, and apart from it what the objects that ended
-    /// recorded.
+    /// The state: the script word, the values and this object's transcript, and apart from it what the objects that
+    /// ended recorded.
     pub(crate) fn save(&self) -> Vec<u8> {
         let inner = self.lock();
         let farewells = ENDED.lock().unwrap_or_else(PoisonError::into_inner).clone();

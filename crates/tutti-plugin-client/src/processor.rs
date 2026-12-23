@@ -79,7 +79,7 @@ struct Owed {
     seq: Seq,
     flush: bool,
     frames: usize,
-    /// A wait for it ran out: its audio is no longer wanted.
+    /// A wait for it ran out: nothing takes its audio any more.
     missed: bool,
     /// What is applied if the server says the plugin has taken every value.
     values: Option<Generation>,
@@ -584,8 +584,8 @@ impl<F: Float> Processor<F> {
         }
     }
 
-    /// Takes the answer of a request that was given up, if it has arrived: its audio is dropped, its events and parameter values
-    /// are kept for the next [`Output`].
+    /// Takes the answer of a request that was given up, if it has arrived: its audio is dropped, its events and
+    /// parameter values are kept for the next [`Output`].
     fn take_late(&mut self, call: Call) -> Result<(), ProcessError> {
         let Some(owed) = &self.owed else {
             return Ok(());
@@ -605,7 +605,8 @@ impl<F: Float> Processor<F> {
         Ok(())
     }
 
-    /// Reads the answer of `len` bytes, whose request carried `values`: its events and parameter values go into `out`, or, with
+    /// Reads the answer of `len` bytes, whose request carried `values`: its events and parameter values go into `out`,
+    /// or, with
     /// `None`, are kept for the next one. Returns what failed and the bytes of the audio; `None` for an answer that
     /// cannot be read.
     fn read_reply(

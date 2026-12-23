@@ -218,13 +218,13 @@ impl MainLoop {
                 .iter()
                 .filter(|e| e.ident == d.fd as usize && e.ident != own)
             {
-                let wanted = match event.filter {
+                let interest = match event.filter {
                     libc::EVFILT_READ => FdEvents::READ,
                     libc::EVFILT_WRITE => FdEvents::WRITE,
                     _ => continue,
                 };
-                if d.events.contains(wanted) {
-                    happened |= wanted;
+                if d.events.contains(interest) {
+                    happened |= interest;
                     if event.flags & (libc::EV_EOF | libc::EV_ERROR) != 0 {
                         happened |= FdEvents::ERROR;
                     }

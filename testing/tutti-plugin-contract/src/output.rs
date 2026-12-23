@@ -139,8 +139,8 @@ fn the_events_arrive(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// Every parameter change, with its offset, in offset order: the two parameters of a format that writes a queue for each are
-/// merged.
+/// Every parameter change, with its offset, in offset order: the two parameters of a format that writes a queue for
+/// each are merged.
 fn the_values_arrive(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::EMIT);
     let mut out = Output::new(&Capacity::default());

@@ -22,8 +22,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             a_value_reaches_the_plugin,
         ),
         (
-            "a_value_is_wanted_until_the_plugin_has_it",
-            a_value_is_wanted_until_delivered,
+            "a_value_is_pending_until_the_plugin_has_it",
+            a_value_is_pending_until_delivered,
         ),
         (
             "a_stepped_value_is_sent_as_the_format_has_it",
@@ -203,7 +203,7 @@ fn a_value_reaches_the_plugin(ctx: &Ctx<'_>) {
 
 /// `value` is the value set while the plugin has not taken it, and the plugin's own after: a stepped parameter set
 /// to 0.4 reads 0.4, then the step the plugin took, 1 of 3.
-fn a_value_is_wanted_until_delivered(ctx: &Ctx<'_>) {
+fn a_value_is_pending_until_delivered(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     set(&mut controller, spec::id::MODE, 0.4);
     assert_near(value(&mut controller, spec::id::MODE), 0.4);

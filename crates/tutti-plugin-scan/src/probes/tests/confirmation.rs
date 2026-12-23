@@ -6,7 +6,7 @@ use std::time::Duration;
 use tutti_plugin_db::{Crash, FailureKind, Status};
 
 use crate::probes::tests::support::{
-    Tree, attempts, commit, fixture, formats, lock_is_held, recorded, until,
+    Tree, attempts, commit, fixture, formats, is_locked, recorded, until,
 };
 
 #[test]
@@ -161,7 +161,7 @@ fn a_file_alone_starts_only_when_nothing_else_runs_and_holds_the_rest_back() {
                 until("the first file's child", || {
                     attempts(&dir)
                         .iter()
-                        .any(|a| a.file.path == first && lock_is_held(&dir, a.id))
+                        .any(|a| a.file.path == first && is_locked(&dir, a.id))
                 });
                 assert_eq!(attempts(&dir).len(), 1);
                 fs::write(&first_gate, b"").unwrap();
@@ -169,12 +169,12 @@ fn a_file_alone_starts_only_when_nothing_else_runs_and_holds_the_rest_back() {
                 until("the child of the file alone", || {
                     attempts(&dir)
                         .iter()
-                        .any(|a| a.file.path == alone && lock_is_held(&dir, a.id))
+                        .any(|a| a.file.path == alone && is_locked(&dir, a.id))
                 });
                 for attempt in attempts(&dir) {
                     assert_ne!(attempt.file.path, later);
                     assert_eq!(
-                        lock_is_held(&dir, attempt.id),
+                        is_locked(&dir, attempt.id),
                         attempt.file.path == alone,
                         "{:?}",
                         attempt.file.path

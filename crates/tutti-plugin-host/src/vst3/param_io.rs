@@ -1,6 +1,6 @@
 //! VST 3 parameter values. VST 3 speaks normalized values and keeps the plain domain and the text to itself, so every
-//! conversion is the edit controller's. A value set is told to the controller at the call, and the processor gives it to
-//! the plugin as a point at offset 0, with the pushed changes in the same queues.
+//! conversion is the edit controller's. A value set is told to the controller at the call, and the processor gives it
+//! to the plugin as a point at offset 0, with the pushed changes in the same queues.
 //!
 //! The controller does not hear from the processor, so the host tells it what each block gave the plugin and what the
 //! plugin wrote: the processor writes the latest value of each parameter that changed to a slot, and the main thread
@@ -54,7 +54,7 @@ pub(crate) struct Main {
     changed: SeqSlotsReader<Change>,
 }
 
-/// One slot of what the blocks did to a parameter: the bits of its value, how far the processor had swept the wanted
+/// One slot of what the blocks did to a parameter: the bits of its value, how far the processor had taken the pending
 /// values ([`Generation`]), and 1 when the plugin wrote the value rather than being given it.
 type Change = [u64; 3];
 
@@ -170,8 +170,8 @@ impl ProcessorParams {
         self.queued(&[], room, 0, |_| false)
     }
 
-    /// The queues of the `pushed` changes, which change `changed` parameters, those `changes` names, and of the first `room`
-    /// waiting values.
+    /// The queues of the `pushed` changes, which change `changed` parameters, those `changes` names, and of the first
+    /// `room` waiting values.
     fn queued(
         &mut self,
         pushed: &[Timed<ValueChange>],
@@ -218,7 +218,7 @@ impl ProcessorParams {
         self.receiver.put(slot, value);
     }
 
-    pub(crate) fn values_waiting(&self) -> bool {
+    pub(crate) fn has_pending_values(&self) -> bool {
         self.receiver.any_waiting()
     }
 

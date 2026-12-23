@@ -240,7 +240,7 @@ fn points(size: EditorSize) -> NSSize {
 /// Tells the server of a key; true when the plugin took it.
 fn deliver_key(window: WindowId, event: &NSEvent, down: bool) -> bool {
     let flags = event.modifierFlags();
-    let held = [
+    let modifiers = [
         NSEventModifierFlags::Shift,
         NSEventModifierFlags::Control,
         NSEventModifierFlags::Option,
@@ -256,7 +256,7 @@ fn deliver_key(window: WindowId, event: &NSEvent, down: bool) -> bool {
     };
     // The arrows say they are on the number pad.
     let numpad = numpad && matches!(key, Key::Character(_));
-    served::deliver(window, Event::Key(key_event(key, down, held, numpad)))
+    served::deliver(window, Event::Key(key_event(key, down, modifiers, numpad)))
 }
 
 /// The name of the key with the virtual code `code`, which types `typed`.

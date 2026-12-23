@@ -224,7 +224,7 @@ fn regular_files(dir: &Path) -> io::Result<Vec<(PathBuf, Option<Timestamp>)>> {
 /// Whether a refused open of a lock means its holder lives or is deleting it, and so is nothing to report: the file is
 /// gone, or, on Windows, it is delete-pending (its holder deleted it and still has it open: access denied) or held
 /// through a sharing or lock violation. On another OS a refusal is a lock that cannot be read.
-fn is_held_or_going(error: &io::Error, windows: bool) -> bool {
+fn is_locked_or_going(error: &io::Error, windows: bool) -> bool {
     error.kind() == io::ErrorKind::NotFound
         || windows
             && (error.kind() == io::ErrorKind::PermissionDenied || files::is_transient(error))
@@ -296,7 +296,7 @@ fn lock_of(dir: &SentinelDir, id: AttemptId) -> Result<Option<File>, UnreadableK
             .open(dir.part(id, Part::Lock))
     }) {
         Ok(lock) => lock,
-        Err(error) if is_held_or_going(&error, cfg!(windows)) => return Ok(None),
+        Err(error) if is_locked_or_going(&error, cfg!(windows)) => return Ok(None),
         Err(error) => return Err(UnreadableKind::Lock(error.to_string())),
     };
     match lock.try_lock() {
@@ -338,12 +338,12 @@ fn read_files(dir: &SentinelDir, attempt: Attempt, exit: Exit) -> Result<Evidenc
 mod tests {
     use std::io;
 
-    use super::is_held_or_going;
+    use super::is_locked_or_going;
 
     #[test]
     fn a_lock_that_is_gone_is_skipped_on_every_os() {
         for windows in [false, true] {
-            assert!(is_held_or_going(
+            assert!(is_locked_or_going(
                 &io::Error::from(io::ErrorKind::NotFound),
                 windows
             ));
@@ -353,24 +353,24 @@ mod tests {
     #[test]
     fn a_delete_pending_lock_is_skipped_on_windows_and_unreadable_elsewhere() {
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
-        assert!(is_held_or_going(&denied, true));
-        assert!(!is_held_or_going(&denied, false));
+        assert!(is_locked_or_going(&denied, true));
+        assert!(!is_locked_or_going(&denied, false));
         // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
         for code in [5, 32, 33] {
             let error = io::Error::from_raw_os_error(code);
-            assert!(is_held_or_going(&error, true), "{code}");
-            assert!(!is_held_or_going(&error, false), "{code}");
+            assert!(is_locked_or_going(&error, true), "{code}");
+            assert!(!is_locked_or_going(&error, false), "{code}");
         }
     }
 
     #[test]
     fn any_other_refusal_is_an_unreadable_lock() {
         for windows in [false, true] {
-            assert!(!is_held_or_going(
+            assert!(!is_locked_or_going(
                 &io::Error::other("disk on fire"),
                 windows
             ));
-            assert!(!is_held_or_going(
+            assert!(!is_locked_or_going(
                 &io::Error::from_raw_os_error(87),
                 windows
             ));

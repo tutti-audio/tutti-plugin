@@ -261,7 +261,7 @@ mod vst3 {
     }
 
     #[test]
-    fn a_module_is_described_again_while_it_is_held_and_after_it_was_unloaded() {
+    fn a_module_is_described_again_while_it_is_loaded_and_after_it_was_unloaded() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = plugins::vst3(&tmp.path().join("Test.vst3"));
         let file = read_at(&bundle, Format::Vst3).unwrap();

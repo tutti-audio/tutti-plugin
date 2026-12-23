@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use crate::{Exit, NotRecorded, Policy, now, recover};
 use tutti_plugin_db::Database;
 
-use crate::probes::tests::support::{Tree, attempts, child, fixture, formats, lock_is_held, until};
+use crate::probes::tests::support::{Tree, attempts, child, fixture, formats, is_locked, until};
 
 /// A file the test never makes: a child that waits for it waits until it is killed.
 fn never(fx: &crate::probes::tests::support::Fixture) -> String {
@@ -35,7 +35,7 @@ fn cancel_from_another_thread_gives_up_on_every_probe_and_blames_nobody() {
                 until("two children", || {
                     attempts(&dir)
                         .iter()
-                        .filter(|a| lock_is_held(&dir, a.id))
+                        .filter(|a| is_locked(&dir, a.id))
                         .count()
                         == 2
                 });
@@ -134,7 +134,7 @@ fn dropping_the_iterator_mid_run_writes_the_same_evidence_and_frees_every_lock()
         assert_eq!(running.len(), 1);
         // Recovery leaves an attempt with no lock yet alone, so the child is let as far as its lock.
         until("the child in the plugin", || {
-            lock_is_held(&fx.dir, running[0].id)
+            is_locked(&fx.dir, running[0].id)
         });
 
         drop(probes);
@@ -171,9 +171,7 @@ fn a_parent_that_vanishes_leaves_an_abandoned_attempt_that_blames_nobody() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        until("the child in the plugin", || {
-            lock_is_held(&fx.dir, attempt.id)
-        });
+        until("the child in the plugin", || is_locked(&fx.dir, attempt.id));
         // The parent vanishes: its end of the pipe closes.
         drop(child.stdin.take());
         let status = reaped(&mut child).unwrap();
@@ -222,7 +220,7 @@ fn a_probe_whose_lock_a_forked_copy_keeps_is_read_without_a_sentinel_to_delete()
         // The child delivered and exited, but its forked copy holds the lock: the parent could not take it, so
         // there is no sentinel for the commit to delete.
         output.pending.commit().unwrap();
-        assert!(lock_is_held(&fx.dir, id));
+        assert!(is_locked(&fx.dir, id));
         assert_eq!(fx.extensions(), ["input", "lock", "result", "state"]);
 
         fs::write(&release.0, b"").unwrap();

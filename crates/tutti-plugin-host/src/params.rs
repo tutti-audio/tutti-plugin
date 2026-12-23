@@ -78,8 +78,8 @@ impl Controller {
     ///
     /// The error is the one `set` returns whatever the value is: the parameter is read-only, or a CLAP one declares an
     /// empty range. A VST 3 plugin may still refuse a value of a parameter that is writable here. Use this to check
-    /// values where you do not have the controller, such as before [`Processor::set_value`](crate::Processor::set_value)
-    /// on another thread.
+    /// values where you do not have the controller, such as before
+    /// [`Processor::set_value`](crate::Processor::set_value) on another thread.
     pub fn check_writable(&mut self) -> Vec<(ParamId, Result<(), Error>)> {
         (0..self.inner.sender.len())
             .map(|slot| {

@@ -81,11 +81,11 @@ impl Evidence {
     /// What one attempt came to, given the record the file had before it.
     ///
     /// A pure function of its arguments: no clock, no file, no state. Step one reads what happened off the result,
-    /// the phase and the way the process ended, and blames only on evidence: a description in the result file wins over the exit
-    /// status and the clock; a child that never recorded that it started, was cancelled or lost its parent blames
-    /// nobody. Step two folds that into `previous`: a deterministic failure counts its attempts per kind; a crash,
-    /// a timeout or an interruption is a suspect until [`Policy::confirmations`] attempts that ran alone have seen
-    /// the same, and an interruption is never confirmed.
+    /// the phase and the way the process ended, and blames only on evidence: a description in the result file wins over
+    /// the exit status and the clock; a child that never recorded that it started, was cancelled or lost its parent
+    /// blames nobody. Step two folds that into `previous`: a deterministic failure counts its attempts per kind; a
+    /// crash, a timeout or an interruption is a suspect until [`Policy::confirmations`] attempts that ran alone have
+    /// seen the same, and an interruption is never confirmed.
     ///
     /// The attempt's own fingerprint is compared with the record's by equality. Folding an attempt the record already
     /// holds ([`FileRecord::contains_attempt`]) gives that record back, so a replayed recovery changes nothing.
@@ -224,8 +224,8 @@ fn fold(
     }
 }
 
-/// The start of the latest attempt a record records: the record's own, or an observation's (a kept listing keeps the start
-/// of the attempt that listed it).
+/// The start of the latest attempt a record records: the record's own, or an observation's (a kept listing keeps the
+/// start of the attempt that listed it).
 fn newest(record: &FileRecord) -> Timestamp {
     let observations: &[Observation] = match &record.status {
         Status::Listed(contents) => contents
@@ -267,8 +267,8 @@ fn observation(attempt: &Attempt, kind: &FailureKind) -> Observation {
 /// How many observations a record keeps: enough for every confirmation and every attempt the policy asks for.
 fn observations_cap(policy: &Policy) -> usize {
     const AT_LEAST: usize = 8;
-    let wanted = policy.confirmations.max(policy.max_suspect_attempts);
-    AT_LEAST.max(usize::try_from(wanted).unwrap_or(usize::MAX))
+    let needed = policy.confirmations.max(policy.max_suspect_attempts);
+    AT_LEAST.max(usize::try_from(needed).unwrap_or(usize::MAX))
 }
 
 /// `observations` and `latest`, keeping the last `cap`.

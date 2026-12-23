@@ -114,7 +114,7 @@ fn an_input_of_another_attempt_is_not_this_ones() {
 }
 
 /// Whether the lock file of `attempt` is held: a fresh handle is refused.
-fn held(fx: &super::Fixture, attempt: &crate::Attempt) -> bool {
+fn is_locked(fx: &super::Fixture, attempt: &crate::Attempt) -> bool {
     let handle = OpenOptions::new()
         .read(true)
         .write(true)
@@ -128,10 +128,10 @@ fn held(fx: &super::Fixture, attempt: &crate::Attempt) -> bool {
 }
 
 #[test]
-fn a_published_lock_is_held_and_nothing_is_left_in_tmp() {
+fn a_published_attempt_is_locked_and_nothing_is_left_in_tmp() {
     let fx = fixture();
     let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
-    assert!(held(&fx, &attempt));
+    assert!(is_locked(&fx, &attempt));
     assert_eq!(fs::read_dir(fx.path.join("tmp")).unwrap().count(), 0);
     assert_eq!(fx.extensions(), ["input", "lock"]);
     drop(sentinel);
@@ -143,7 +143,7 @@ fn dropping_the_sentinel_frees_the_lock_and_leaves_the_files() {
     let (attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
-    assert!(!held(&fx, &attempt));
+    assert!(!is_locked(&fx, &attempt));
     assert_eq!(fx.extensions(), ["input", "lock", "state"]);
 }
 
@@ -204,13 +204,13 @@ fn no_unlocked_lock_is_ever_visible_while_attempts_are_armed() {
                 }
             }
         });
-        let held: Vec<_> = (0..200).map(|n| fx.lock_attempt(&f, n, false)).collect();
+        let attempts: Vec<_> = (0..200).map(|n| fx.lock_attempt(&f, n, false)).collect();
         done.store(true, Ordering::SeqCst);
         assert!(
             watcher.join().unwrap() >= 200,
             "the last pass saw every lock"
         );
-        drop(held);
+        drop(attempts);
     });
 }
 
@@ -220,7 +220,7 @@ fn a_lock_is_the_attempts_own() {
     let f = file("a.clap");
     let (first, _a) = fx.lock_attempt(&f, 1, false);
     let (second, _b) = fx.lock_attempt(&f, 2, false);
-    assert!(held(&fx, &first) && held(&fx, &second));
+    assert!(is_locked(&fx, &first) && is_locked(&fx, &second));
 }
 
 #[test]

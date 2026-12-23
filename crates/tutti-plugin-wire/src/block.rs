@@ -5,8 +5,8 @@
 //! values: what the other process wrote is refused, never trusted, and no read panics.
 //!
 //! A request is a [`Header`], then the values, the parameter changes, the modulations and the events, each list behind
-//! its count, then the active inputs' planes. A reply is a [`Head`], then the events and the parameter changes the plugin
-//! wrote and the gestures that changed, each list behind its count, then the active outputs' planes.
+//! its count, then the active inputs' planes. A reply is a [`Head`], then the events and the parameter changes the
+//! plugin wrote and the gestures that changed, each list behind its count, then the active outputs' planes.
 
 use std::fmt;
 use std::mem::size_of;

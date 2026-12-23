@@ -127,7 +127,7 @@ fn a_cancelled_child_the_os_has_not_given_back_leaves_its_sentinel_too() {
             until("the child's lock", || {
                 crate::probes::tests::support::attempts(&dir)
                     .iter()
-                    .any(|a| crate::probes::tests::support::lock_is_held(&dir, a.id))
+                    .any(|a| crate::probes::tests::support::is_locked(&dir, a.id))
             });
             cancel_handle.cancel();
         });

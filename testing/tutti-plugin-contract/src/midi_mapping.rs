@@ -1,7 +1,8 @@
 //! The cases of VST 3's MIDI controller mapping (`IMidiMapping`): a control change, channel pressure or pitch bend
-//! pushed to a plugin is a change of the parameter the plugin mapped it to, checked against the parameter changes the test plugin
-//! records it was given. VST 3 scales a controller by `v / 127` and a pitch bend by `v / 16383`
-//! (the SDK's own wrapper: `kMidiScaler` in `basewrapper.h`, `kPitchWheelScaler` in `basewrapper.cpp`). CLAP takes MIDI as it is, which
+//! pushed to a plugin is a change of the parameter the plugin mapped it to, checked against the parameter changes the
+//! test plugin records it was given. VST 3 scales a controller by `v / 127` and a pitch bend by `v / 16383` (the SDK's
+//! own wrapper: `kMidiScaler` in `basewrapper.h`, `kPitchWheelScaler` in `basewrapper.cpp`). CLAP takes MIDI as it is,
+//! which
 //! `midi_messages_arrive` shows.
 
 use crate::hosting::{Controller, Processor};
@@ -233,8 +234,8 @@ fn hidden_and_read_only(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// With room for two parameter changes a block and one event, a note and two controllers fit; a third change, of either call, is
-/// refused `Full`, a set value waits, and the next block has its room again.
+/// With room for two parameter changes a block and one event, a note and two controllers fit; a third change, of either
+/// call, is refused `Full`, a set value waits, and the next block has its room again.
 fn the_room_of_a_change(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
         setup.capacity = Capacity {

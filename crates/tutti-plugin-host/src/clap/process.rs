@@ -206,8 +206,8 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         self.params.put(slot, value);
     }
 
-    fn values_waiting(&self) -> bool {
-        self.params.values_waiting()
+    fn has_pending_values(&self) -> bool {
+        self.params.has_pending_values()
     }
 
     /// CLAP's `reset`.

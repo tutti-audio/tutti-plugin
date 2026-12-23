@@ -67,8 +67,9 @@ pub(crate) fn activate<F: Float>(
     })
 }
 
-/// The most events one block's input list carries: every pushed event, every parameter change, modulation and value (which share
-/// [`Capacity::param_changes`](crate::Capacity::param_changes)), and a note-off for every note a reset stopped.
+/// The most events one block's input list carries: every pushed event, every parameter change, modulation and value
+/// (which share [`Capacity::param_changes`](crate::Capacity::param_changes)), and a note-off for every note a reset
+/// stopped.
 fn input_events(setup: &Setup) -> usize {
     let capacity = setup.capacity;
     [capacity.events, capacity.param_changes, capacity.notes]

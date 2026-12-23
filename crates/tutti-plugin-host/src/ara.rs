@@ -41,8 +41,8 @@ impl Plugin {
     }
 
     /// Binds the plugin to an ARA document controller with the roles `assigned` among the `known` ones. A VST 3 plugin
-    /// with ARA's deprecated entry point alone gets every role, whatever is asked ([`ExtensionInstance::assigned`] says what it
-    /// got).
+    /// with ARA's deprecated entry point alone gets every role, whatever is asked ([`ExtensionInstance::assigned`] says
+    /// what it got).
     ///
     /// **Bind right after [`Plugin::load`]**, before the first [`ports`](Self::ports),
     /// [`activate`](Self::activate), [`restore`](Self::restore) or [`editor`](Self::editor): ARA's header allows a

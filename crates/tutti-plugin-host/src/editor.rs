@@ -12,13 +12,13 @@ use crate::format::{Loaded, each_format};
 use crate::{Controller, Plugin};
 
 thread_local! {
-    static KEPT: Cell<bool> = const { Cell::new(false) };
+    static DEFER_DESTROY: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether this thread is inside [`Editor::defer_destroy`].
 #[cfg(feature = "clap")]
-pub(crate) fn editors_kept() -> bool {
-    KEPT.get()
+pub(crate) fn destroy_is_deferred() -> bool {
+    DEFER_DESTROY.get()
 }
 
 /// The app's answer to a resize the plugin asks for, shared with the binding's host.
@@ -199,9 +199,9 @@ impl<'a> Editor<'a> {
 
     /// Opens the editor in a window that you size to the editor before it is put inside.
     ///
-    /// This is [`open_in`](Self::open_in) with one more step: `sized` is called with the size the plugin's editor has and
-    /// whether your user may [resize](Self::can_resize) it, before the editor is put in `parent`. Give your window that
-    /// size then. `sized` is not called for a plugin that has no size before it is in a window; read
+    /// This is [`open_in`](Self::open_in) with one more step: `sized` is called with the size the plugin's editor has
+    /// and whether your user may [resize](Self::can_resize) it, before the editor is put in `parent`. Give your window
+    /// that size then. `sized` is not called for a plugin that has no size before it is in a window; read
     /// [`size`](Self::size) after the call instead.
     ///
     /// # Errors
@@ -317,11 +317,11 @@ impl<'a> Editor<'a> {
 
         impl Drop for Restore {
             fn drop(&mut self) {
-                KEPT.set(self.0);
+                DEFER_DESTROY.set(self.0);
             }
         }
 
-        let _restore = Restore(KEPT.replace(true));
+        let _restore = Restore(DEFER_DESTROY.replace(true));
         body()
     }
 

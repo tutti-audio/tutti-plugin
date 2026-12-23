@@ -11,8 +11,8 @@
 //! Inside the app's window, the focus and the position are kept as yabridge keeps them. The window manager knows
 //! nothing of the server's window, so it takes the keyboard focus when the pointer enters it, while the app is the
 //! active window, and gives it back when the pointer leaves. A plugin's window learns where it is on the screen only
-//! from the events of its own parent, which does not move when the app's window does: it is sent a `ConfigureNotify` with
-//! its place on the root window, as ICCCM 4.1.5 has a window manager send one.
+//! from the events of its own parent, which does not move when the app's window does: it is sent a `ConfigureNotify`
+//! with its place on the root window, as ICCCM 4.1.5 has a window manager send one.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -369,8 +369,8 @@ impl Windows {
                     return;
                 };
                 let mask = u16::from(key.state);
-                let held = [mask & 1, mask & 4, mask & 8, mask & 64].map(|bit| bit != 0);
-                (state, Event::Key(key_event(name, down, held, numpad)))
+                let modifiers = [mask & 1, mask & 4, mask & 8, mask & 64].map(|bit| bit != 0);
+                (state, Event::Key(key_event(name, down, modifiers, numpad)))
             }
             _ => return,
         };

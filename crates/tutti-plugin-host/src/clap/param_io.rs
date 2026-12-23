@@ -222,7 +222,7 @@ impl ProcessorParams {
             .take_changed(|slot, open| changed(params[slot].id, open));
     }
 
-    pub(crate) fn values_waiting(&self) -> bool {
+    pub(crate) fn has_pending_values(&self) -> bool {
         self.receiver.any_waiting()
     }
 

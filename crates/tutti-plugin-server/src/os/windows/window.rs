@@ -3,8 +3,8 @@
 //!
 //! What the VST 3 SDK's sample host does is followed (`editorhost`, `win32/window.cpp`): the size a user drags to is
 //! asked of the plugin in `WM_SIZING`, a change of DPI is told as a new scale, and the window gives the focus on to the
-//! plugin's window inside it. Windows moves, sizes and tracks menus in loops of its own, inside the window procedure, so
-//! each window has a timer whose `WM_TIMER` gives the server a turn there.
+//! plugin's window inside it. Windows moves, sizes and tracks menus in loops of its own, inside the window procedure,
+//! so each window has a timer whose `WM_TIMER` gives the server a turn there.
 //!
 //! A child of another process's window shares its input with it: the system attaches the two threads' queues, and what
 //! is sent between them is waited for. So the child is made with `WS_EX_NOPARENTNOTIFY`, passes no notice of the
@@ -324,8 +324,13 @@ fn name(key: u32, shift: bool, extended: bool) -> Option<(Key, bool)> {
 /// A key message of the window's own; true when the plugin took it.
 fn key(state: &State, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
     // SAFETY: a look at this thread's keyboard state.
-    let held = |key: i32| unsafe { GetKeyState(key) } < 0;
-    let modifiers = [held(0x10), held(0x11), held(0x12), held(0x5b) || held(0x5c)];
+    let is_down = |key: i32| unsafe { GetKeyState(key) } < 0;
+    let modifiers = [
+        is_down(0x10),
+        is_down(0x11),
+        is_down(0x12),
+        is_down(0x5b) || is_down(0x5c),
+    ];
     let extended = lparam & (1 << 24) != 0;
     let Some((key, numpad)) = name(wparam as u32, modifiers[0], extended) else {
         return false;

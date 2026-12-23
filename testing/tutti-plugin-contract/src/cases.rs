@@ -1,5 +1,5 @@
-//! The cases: load and close here, ports, parameters, lifecycle and processing in their own modules. A case panics with its text when the
-//! host breaks the contract.
+//! The cases: load and close here, ports, parameters, lifecycle and processing in their own modules. A case panics with
+//! its text when the host breaks the contract.
 
 use std::path::Path;
 use std::sync::Arc;

@@ -79,7 +79,8 @@
 //!
 //! # Limits
 //!
-//! Some things work only through [`Plugin::as_clap_mut`] and [`Plugin::as_vst3_mut`], and some not at all: see [`limits`].
+//! Some things work only through [`Plugin::as_clap_mut`] and [`Plugin::as_vst3_mut`], and some not at all: see
+//! [`limits`].
 
 #![forbid(unsafe_code)]
 // A build with one format leaves unused what only the other needs; the build with both finds what nothing uses.

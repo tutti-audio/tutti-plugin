@@ -75,7 +75,8 @@ fn take(controller: &mut Controller) {
     assert_eq!(controller.take_notices(), []);
 }
 
-/// Three changes of `Gain` in a block are one call, with the last, at the take and not before it. Nothing is told twice.
+/// Three changes of `Gain` in a block are one call, with the last, at the take and not before it. Nothing is told
+/// twice.
 fn pushed(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     for (at, value) in [(5, 0.25), (10, 0.375), (20, 0.625)] {

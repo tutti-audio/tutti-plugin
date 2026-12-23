@@ -5,9 +5,9 @@
 //! that size, the editor is put in it, and then the window is shown. It goes the other way round at the end: the editor
 //! first, then the window.
 //!
-//! A window of the server's own is the server's to size. One inside the app's has the app's size: the plugin's resize is
-//! answered no and told to the app, which gives the new size with `set_size`, as a host that cannot answer at once does
-//! in process.
+//! A window of the server's own is the server's to size. One inside the app's has the app's size: the plugin's resize
+//! is answered no and told to the app, which gives the new size with `set_size`, as a host that cannot answer at once
+//! does in process.
 
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -42,8 +42,8 @@ pub(super) enum Place<'a> {
 /// The most events of the windows taken in one pass.
 const EVENTS: usize = 100;
 
-/// What a plugin's resize of its editor does. A window of the server's own takes the size at once, and the plugin is told
-/// whether it did; for one inside the app's the answer is no, and the size is kept for the app.
+/// What a plugin's resize of its editor does. A window of the server's own takes the size at once, and the plugin is
+/// told whether it did; for one inside the app's the answer is no, and the size is kept for the app.
 pub(super) fn resize(slot: Slot) -> impl FnMut(EditorSize) -> bool + 'static {
     move |size| match slot.window.borrow().as_ref() {
         Some(window) if window.inside() => {

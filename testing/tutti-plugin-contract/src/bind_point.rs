@@ -1,5 +1,6 @@
 //! The cases of the bind point: which of the layer's calls still let a plugin be given the value it must have before
-//! it is used (`Plugin::keep_until_destroyed` of the binding, which ARA's bind goes through). The figures are the headers'.
+//! it is used (`Plugin::keep_until_destroyed` of the binding, which ARA's bind goes through). The figures are the
+//! headers'.
 //!
 //! The test plugin and not the ARA test shell: the shell's CLAP side has no audio ports, so reading its ports passes
 //! nothing.

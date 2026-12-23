@@ -18,9 +18,9 @@ impl Plugin {
     /// editor. It can be done only once for each plugin.
     ///
     /// A plugin is bound once in its life. `known` lists the roles you know of, and `assigned` the ones of those that
-    /// this plugin is to play. The [`ExtensionInstance`] goes on working when you activate and deactivate the plugin. The document
-    /// cannot be closed while the plugin lives, so close the plugin first. An activation reads the plugin's latency,
-    /// so add its playback regions before you activate it.
+    /// this plugin is to play. The [`ExtensionInstance`] goes on working when you activate and deactivate the plugin.
+    /// The document cannot be closed while the plugin lives, so close the plugin first. An activation reads the
+    /// plugin's latency, so add its playback regions before you activate it.
     ///
     /// If the call fails, the plugin may no longer be able to be bound: close it and load it again.
     ///

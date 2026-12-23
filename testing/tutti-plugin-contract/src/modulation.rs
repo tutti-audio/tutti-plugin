@@ -133,7 +133,8 @@ fn is_no_value(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// With room for two parameter changes a block, two modulations and changes are all there is room for, and a set value waits.
+/// With room for two parameter changes a block, two modulations and changes are all there is room for, and a set value
+/// waits.
 fn shares_the_room(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
         setup.capacity.param_changes = count(2);

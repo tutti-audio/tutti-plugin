@@ -341,8 +341,8 @@ fn notes_arrive(ctx: &Ctx<'_>) {
 }
 
 /// A change at an offset comes before the notes there, and a note-off of a sounding note before a note-on, however they
-/// were pushed: the layer's stated order. VST 3 gives values and events in separate lists, so only CLAP's one list shows
-/// where a value falls among the notes.
+/// were pushed: the layer's stated order. VST 3 gives values and events in separate lists, so only CLAP's one list
+/// shows where a value falls among the notes.
 fn the_order_at_one_offset(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     push(&mut processor, 0, on(60, Some(1)));
@@ -774,8 +774,8 @@ fn changes_as_the_format_reads_them(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// With room for two parameter changes a block and two changes pushed, a set value waits for the next block. A change pushed at
-/// offset 0 for the parameter a set value is of wins.
+/// With room for two parameter changes a block and two changes pushed, a set value waits for the next block. A change
+/// pushed at offset 0 for the parameter a set value is of wins.
 fn changes_and_values_share_room(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
         setup.capacity.param_changes = count(2);

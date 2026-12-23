@@ -30,8 +30,8 @@ pub(crate) struct Raised {
     pub(crate) editor_closed: bool,
     /// Timers or descriptors were registered or unregistered.
     pub(crate) run_loop: bool,
-    /// CLAP `request_callback`: a main-thread call is owed. It is no notice, and the binding says it at every take until
-    /// the call is made, so it is not kept.
+    /// CLAP `request_callback`: a main-thread call is owed. It is no notice, and the binding says it at every take
+    /// until the call is made, so it is not kept.
     pub(crate) callback: bool,
 }
 

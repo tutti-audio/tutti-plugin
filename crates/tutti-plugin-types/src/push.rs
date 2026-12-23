@@ -2,8 +2,8 @@ use std::fmt;
 
 use tutti_units::Samples;
 
-/// Checks that an item at `offset` can follow one at `last` in the list of a block of `max_block` frames that has `room`
-/// for it or not.
+/// Checks that an item at `offset` can follow one at `last` in the list of a block of `max_block` frames that has
+/// `room` for it or not.
 ///
 /// # Errors
 ///
@@ -33,8 +33,8 @@ pub enum PushErrorKind {
     /// There is no room left in this block.
     ///
     /// The limits are [`Capacity::events`](crate::Capacity::events) events with at most 64 KiB of SysEx data, and
-    /// [`Capacity::param_changes`](crate::Capacity::param_changes) parameter changes and modulations. VST 3 also allows changes of at
-    /// most 128 different parameters, and MIDI messages that change a parameter count as changes.
+    /// [`Capacity::param_changes`](crate::Capacity::param_changes) parameter changes and modulations. VST 3 also allows
+    /// changes of at most 128 different parameters, and MIDI messages that change a parameter count as changes.
     Full,
     /// It happens before the last one you pushed. Push things in the order they happen.
     ///

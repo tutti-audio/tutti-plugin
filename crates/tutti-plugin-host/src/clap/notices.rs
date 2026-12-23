@@ -5,7 +5,7 @@ use tutti_clap::{
 };
 use tutti_plugin_types::RestartReasons;
 
-use crate::editor::{editor_size, editors_kept};
+use crate::editor::{destroy_is_deferred, editor_size};
 use crate::notices::Raised;
 
 /// Takes the plugin's notices, and destroys a gui it says is destroyed, as `gui.h` asks, but inside
@@ -16,7 +16,7 @@ pub(crate) fn take_raised<S: Main>(plugin: &mut Plugin<S>) -> Raised {
         .gui
         .closed
         .is_some_and(|closed| closed.was_destroyed)
-        && !editors_kept()
+        && !destroy_is_deferred()
         && let Some(mut gui) = plugin.gui()
     {
         gui.destroy();

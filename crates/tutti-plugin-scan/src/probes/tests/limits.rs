@@ -8,7 +8,7 @@ use crate::{Exit, Policy, now, recover};
 use tutti_plugin_db::{Database, FailureKind, Status};
 
 use crate::probes::tests::support::{
-    Tree, child, commit, fixture, formats, lock_is_held, recorded, until,
+    Tree, child, commit, fixture, formats, is_locked, recorded, until,
 };
 
 #[test]
@@ -32,7 +32,7 @@ fn a_child_that_exited_while_the_app_was_away_is_a_result_and_never_killed_at_a_
                 until("both children in their plugins", || {
                     crate::probes::tests::support::attempts(&dir)
                         .iter()
-                        .filter(|attempt| lock_is_held(&dir, attempt.id))
+                        .filter(|attempt| is_locked(&dir, attempt.id))
                         .count()
                         == 2
                 });

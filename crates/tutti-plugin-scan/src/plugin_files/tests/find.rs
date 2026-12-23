@@ -325,7 +325,7 @@ mod vst3 {
     }
 
     #[test]
-    fn a_folder_named_like_a_bundle_is_held_to_the_depth_limit() {
+    fn a_folder_named_like_a_bundle_keeps_to_the_depth_limit() {
         let tmp = tempfile::tempdir().unwrap();
         let base = absolute(tmp.path());
         let vendor = base.join("Vendor.vst3");

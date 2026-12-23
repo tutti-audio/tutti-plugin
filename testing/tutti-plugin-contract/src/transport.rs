@@ -1,8 +1,8 @@
 //! The cases of a block's transport: what `Process::transport` tells the plugin, as the test plugin received it.
 //!
 //! Each figure is worked out here from the two headers: CLAP's `clap_event_transport` carries a position as a count of
-//! `1 / 2^31` beat or second and a bar number counted from 0, VST 3's `ProcessContext` carries quarter notes as they are
-//! and the project time in frames.
+//! `1 / 2^31` beat or second and a bar number counted from 0, VST 3's `ProcessContext` carries quarter notes as they
+//! are and the project time in frames.
 
 use crate::hosting::{Controller, Processor};
 use assert_no_alloc::assert_no_alloc;
@@ -522,7 +522,8 @@ fn the_steady_time_is_apart(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// Runs a block with `transport` that must be refused before the plugin is called, with the event pushed for it dropped.
+/// Runs a block with `transport` that must be refused before the plugin is called, with the event pushed for it
+/// dropped.
 fn refused(
     controller: &mut Controller,
     processor: &mut Processor<f32>,

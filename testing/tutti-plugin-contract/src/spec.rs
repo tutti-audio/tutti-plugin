@@ -45,7 +45,8 @@ pub fn host_version(format: Format, version: &str) -> &str {
     }
 }
 
-/// `Gain` at `normalized` as the processor is given it: CLAP the plain value in dB of -12..=0, VST 3 the normalized one.
+/// `Gain` at `normalized` as the processor is given it: CLAP the plain value in dB of -12..=0, VST 3 the normalized
+/// one.
 pub fn gain_as_given(format: Format, normalized: f64) -> f64 {
     match format {
         Format::Clap => -12.0 + 12.0 * normalized,
@@ -466,7 +467,8 @@ pub fn setup_records(format: Format, max_block: u32, rate: f64) -> Vec<(Kind, u3
     }
 }
 
-/// What the plugin recorded of the host switching the audio ports of the default layout, in the order the calls arrived:
+/// What the plugin recorded of the host switching the audio ports of the default layout, in the order the calls
+/// arrived:
 /// `(id, value)` with an output's id 65536 above its index and the value 1 for on. CLAP tells every port; VST 3 tells
 /// every bus too.
 pub fn default_port_records(format: Format) -> Vec<(u32, f64)> {
@@ -691,9 +693,9 @@ pub fn reset_records(format: Format) -> Vec<Kind> {
 }
 
 /// What a block that writes three changes of one parameter loses when the activation and the output each take one
-/// output event and one output parameter change: `(lost by the output, refused by the activation's lists)`. CLAP has one list for
-/// events and parameter changes, so the activation's holds two, of which the output keeps one; VST 3 holds one point of a
-/// parameter.
+/// output event and one output parameter change: `(lost by the output, refused by the activation's lists)`. CLAP has
+/// one list for events and parameter changes, so the activation's holds two, of which the output keeps one; VST 3 holds
+/// one point of a parameter.
 pub fn narrow_output(format: Format) -> (u64, u64) {
     match format {
         Format::Clap => (1, 1),

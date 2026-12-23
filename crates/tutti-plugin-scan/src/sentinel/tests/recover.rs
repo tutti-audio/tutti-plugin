@@ -322,7 +322,7 @@ fn a_file_that_is_not_an_attempts_is_never_touched() {
 // ---- a holder that lives -------------------------------------------------------------------------------------
 
 #[test]
-fn a_lock_still_held_is_skipped_even_after_the_state_was_replaced() {
+fn a_file_still_locked_is_skipped_even_after_the_state_was_replaced() {
     let fx = fixture();
     let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     let before = fx.extensions();

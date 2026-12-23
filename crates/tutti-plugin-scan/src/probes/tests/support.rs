@@ -86,7 +86,7 @@ impl Fixture {
 
     /// Whether the lock of `id` is free: nobody holds it, or it is gone.
     pub(crate) fn lock_is_free(&self, id: AttemptId) -> bool {
-        !lock_is_held(&self.dir, id)
+        !is_locked(&self.dir, id)
     }
 }
 
@@ -113,7 +113,7 @@ pub(crate) fn attempts(dir: &SentinelDir) -> Vec<Attempt> {
 }
 
 /// Whether some process holds the lock of `id`.
-pub(crate) fn lock_is_held(dir: &SentinelDir, id: AttemptId) -> bool {
+pub(crate) fn is_locked(dir: &SentinelDir, id: AttemptId) -> bool {
     match File::options()
         .read(true)
         .write(true)

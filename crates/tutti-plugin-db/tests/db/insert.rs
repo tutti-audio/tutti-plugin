@@ -199,11 +199,11 @@ fn the_index_agrees_with_a_linear_scan_through_puts_replacements_and_removals() 
         ("p/b.vst3", 1, 1, &[2]),
         ("q/e.vst3", 2, 2, &[3, 0]),
     ];
-    for (name, group, index, wanted) in script {
-        let wanted: Vec<PluginId> = wanted.iter().map(|&i| ids[i].clone()).collect();
+    for (name, group, index, expected) in script {
+        let expected: Vec<PluginId> = expected.iter().map(|&i| ids[i].clone()).collect();
         put(
             &mut db,
-            listed(file(name, Format::Vst3, group, index), &wanted),
+            listed(file(name, Format::Vst3, group, index), &expected),
         );
     }
     put(

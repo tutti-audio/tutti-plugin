@@ -2,8 +2,8 @@
 //! plugin and replies. It ends when the client drops its end of the exchange, and gives the processor back.
 //!
 //! After the setup, what this thread does itself allocates nothing, locks nothing and waits only for the next request.
-//! What it does between a request and its reply is in a `RealtimeScope`, by which the allocator of the contract's server
-//! knows an allocation there.
+//! What it does between a request and its reply is in a `RealtimeScope`, by which the allocator of the contract's
+//! server knows an allocation there.
 //!
 //! The audio thread of a plugin that renders offline has no real-time priority and no scope: the plugin runs without a
 //! pause, and may block.

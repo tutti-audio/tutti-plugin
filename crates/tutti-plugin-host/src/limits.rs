@@ -2,8 +2,8 @@
 //!
 //! # Through `as_clap_mut` or `as_vst3_mut` only
 //!
-//! These have no method that works for both formats. Get the format's own plugin with [`as_clap_mut`] or [`as_vst3_mut`], on a
-//! [`Plugin`] or [`Controller`].
+//! These have no method that works for both formats. Get the format's own plugin with [`as_clap_mut`] or
+//! [`as_vst3_mut`], on a [`Plugin`] or [`Controller`].
 //!
 //! - CLAP: loading a preset, note names, remote control pages, voice info, the context of a state (project or preset),
 //!   the track the plugin is on, the plugin's context menu entries, parameter indication, port configurations, note
