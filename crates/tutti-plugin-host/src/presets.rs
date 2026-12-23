@@ -29,9 +29,8 @@ impl Plugin {
     ///
     /// ```no_run
     /// # fn example(plugin: &mut tutti_plugin_host::Plugin) -> Result<(), Box<dyn std::error::Error>> {
-    /// use tutti_plugin_host::PresetLocation;
-    ///
-    /// plugin.load_preset(&PresetLocation::File("/presets/pad.fxp".into()), None)?;
+    /// // A file of the plugin's; `PresetLocation::Plugin` is for a preset built into it.
+    /// plugin.load_preset("/presets/pad.fxp", None)?;
     /// # Ok(())
     /// # }
     /// ```
@@ -41,11 +40,12 @@ impl Plugin {
     /// CLAP: `preset-load`.
     pub fn load_preset(
         &mut self,
-        location: &PresetLocation,
+        location: impl Into<PresetLocation>,
         key: Option<&str>,
     ) -> Result<(), Error> {
+        let location = location.into();
         each_format!(&mut self.loaded, Loaded(plugin) => {
-            FormatPlugin::load_preset(plugin, location, key)
+            FormatPlugin::load_preset(plugin, &location, key)
         })
     }
 }
@@ -68,18 +68,19 @@ impl Controller {
     /// use tutti_plugin_host::PresetLocation;
     ///
     /// // A preset built into the plugin.
-    /// controller.load_preset(&PresetLocation::Plugin, Some("warm-pad"))?;
+    /// controller.load_preset(PresetLocation::Plugin, Some("warm-pad"))?;
     /// # Ok(())
     /// # }
     /// ```
     pub fn load_preset(
         &mut self,
-        location: &PresetLocation,
+        location: impl Into<PresetLocation>,
         key: Option<&str>,
     ) -> Result<(), Error> {
+        let location = location.into();
         // Ended before the load, so that no block that starts during it gives an earlier value over the preset's.
         let waiting = self.inner.sender.new_epoch();
-        let loaded = self.binding.load_preset(location, key);
+        let loaded = self.binding.load_preset(&location, key);
         if loaded.is_err() {
             for (slot, value) in waiting {
                 self.inner.sender.store(slot, value);

@@ -132,17 +132,18 @@ impl Plugin {
     /// ```no_run
     /// use std::time::Duration;
     ///
-    /// use tutti_plugin_client::PresetLocation;
-    ///
     /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
-    /// let preset = PresetLocation::File("/presets/pad.fxp".into());
-    /// plugin.load_preset(&preset, None).recv_timeout(Duration::from_secs(10))?;
+    /// plugin.load_preset("/presets/pad.fxp", None).recv_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
     /// ```
-    pub fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Reply<()> {
+    pub fn load_preset(
+        &mut self,
+        location: impl Into<PresetLocation>,
+        key: Option<&str>,
+    ) -> Reply<()> {
         let ask = Ask::LoadPreset {
-            location: Cow::Borrowed(location),
+            location: Cow::Owned(location.into()),
             key: key.map(Cow::Borrowed),
         };
         self.connection.ask_for(self.id, ask)

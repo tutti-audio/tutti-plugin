@@ -473,14 +473,18 @@ impl Controller {
     ///
     /// # fn example(controller: &mut tutti_plugin_client::Controller) -> Result<(), Box<dyn std::error::Error>> {
     /// // A preset built into the plugin.
-    /// let reply = controller.load_preset(&PresetLocation::Plugin, Some("warm-pad"));
+    /// let reply = controller.load_preset(PresetLocation::Plugin, Some("warm-pad"));
     /// reply.recv_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
     /// ```
-    pub fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Reply<()> {
+    pub fn load_preset(
+        &mut self,
+        location: impl Into<PresetLocation>,
+        key: Option<&str>,
+    ) -> Reply<()> {
         let ask = Ask::LoadPreset {
-            location: Cow::Borrowed(location),
+            location: Cow::Owned(location.into()),
             key: key.map(Cow::Borrowed),
         };
         self.replace_values(ask, Vec::new(), |_| ())

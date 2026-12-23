@@ -188,7 +188,7 @@ impl Plugin {
 
     pub(crate) fn load_preset(
         &mut self,
-        location: &PresetLocation,
+        location: PresetLocation,
         key: Option<&str>,
     ) -> Result<(), Error> {
         match self {
@@ -368,7 +368,7 @@ impl Controller {
 
     pub(crate) fn load_preset(
         &mut self,
-        location: &PresetLocation,
+        location: PresetLocation,
         key: Option<&str>,
     ) -> Result<(), Error> {
         match self {

@@ -51,8 +51,8 @@ pub struct Presets {
 /// use tutti_plugin_scan::Preset;
 /// use tutti_plugin_scan::tutti_plugin_types::PresetLocation;
 ///
-/// fn load(preset: &Preset, load_preset: impl FnOnce(&PresetLocation, Option<&str>)) {
-///     load_preset(&preset.location, preset.key.as_deref());
+/// fn load(preset: &Preset, load_preset: impl FnOnce(PresetLocation, Option<&str>)) {
+///     load_preset(preset.location.clone(), preset.key.as_deref());
 /// }
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -48,7 +48,7 @@ fn loaded_notice(location: PresetLocation, key: Option<&str>) -> Notice {
 fn loaded(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     plugin.take_notices();
-    plugin.load_preset(&file(), None).expect("loaded");
+    plugin.load_preset(file(), None).expect("loaded");
     let notices = plugin.take_notices();
     assert!(
         notices.contains(&Notice::ParamsChanged {
@@ -65,7 +65,7 @@ fn loaded(ctx: &Ctx<'_>) {
     let gain = tutti_plugin_types::ParamId::new(id::GAIN);
     assert_eq!(controller.value(gain).expect("a value"), n(preset::GAIN));
     controller
-        .load_preset(&PresetLocation::Plugin, Some("pad"))
+        .load_preset(PresetLocation::Plugin, Some("pad"))
         .expect("loaded");
     assert_eq!(
         about_presets(controller.take_notices()),
@@ -79,7 +79,7 @@ fn replaces(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     let gain = tutti_plugin_types::ParamId::new(id::GAIN);
     controller.set(gain, n(0.25)).expect("a value");
-    controller.load_preset(&file(), None).expect("loaded");
+    controller.load_preset(file(), None).expect("loaded");
     assert_eq!(controller.pending(), []);
     assert_eq!(controller.value(gain).expect("a value"), n(preset::GAIN));
     run(&mut processor);
@@ -92,7 +92,7 @@ fn failed(ctx: &Ctx<'_>) {
     let gain = tutti_plugin_types::ParamId::new(id::GAIN);
     controller.set(gain, n(0.25)).expect("a value");
     let error = controller
-        .load_preset(&file(), Some(preset::REFUSED))
+        .load_preset(file(), Some(preset::REFUSED))
         .expect_err("refused");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     assert_eq!(controller.pending(), [(gain, n(0.25))]);
@@ -114,7 +114,7 @@ fn many(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     plugin.take_notices();
     plugin
-        .load_preset(&file(), Some(preset::MANY))
+        .load_preset(file(), Some(preset::MANY))
         .expect("loaded");
     assert_eq!(
         about_presets(plugin.take_notices()),
@@ -134,14 +134,14 @@ fn many(ctx: &Ctx<'_>) {
 fn no_extension(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     trigger_plugin(&mut plugin, 0, trigger::NO_PRESET_LOAD);
-    let error = plugin.load_preset(&file(), None).expect_err("no extension");
+    let error = plugin.load_preset(file(), None).expect_err("no extension");
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     close(plugin);
 }
 
 fn unsupported(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
-    let error = plugin.load_preset(&file(), None).expect_err("VST 3");
+    let error = plugin.load_preset(file(), None).expect_err("VST 3");
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     let layout = layout(ctx, false);
     let (mut controller, processor) = plugin
@@ -149,7 +149,7 @@ fn unsupported(ctx: &Ctx<'_>) {
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
     let gain = tutti_plugin_types::ParamId::new(id::GAIN);
     controller.set(gain, n(0.25)).expect("a value");
-    let error = controller.load_preset(&file(), None).expect_err("VST 3");
+    let error = controller.load_preset(file(), None).expect_err("VST 3");
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     assert_eq!(controller.pending(), [(gain, n(0.25))]);
     close(deactivate(controller, processor));

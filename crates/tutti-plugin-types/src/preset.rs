@@ -1,14 +1,19 @@
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 
 /// Where a preset is that a plugin loads itself, as `load_preset` takes it and a
 /// [`Notice`](crate::Notice) says it.
+///
+/// You can pass a path wherever a `load_preset` takes a location, as text or as a path, owned or borrowed: it is a
+/// [`File`](Self::File).
 ///
 /// # Examples
 ///
 /// ```
 /// use tutti_plugin_types::PresetLocation;
 ///
-/// let file = PresetLocation::File("/presets/pad.fxp".into());
+/// let file = PresetLocation::from("/presets/pad.fxp");
+/// assert_eq!(file, PresetLocation::File("/presets/pad.fxp".into()));
 /// assert_ne!(file, PresetLocation::Plugin);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -21,6 +26,30 @@ pub enum PresetLocation {
     File(#[cfg_attr(feature = "serde", serde(with = "path"))] PathBuf),
     /// A preset inside the plugin itself.
     Plugin,
+}
+
+impl<P: AsRef<OsStr> + ?Sized> From<&P> for PresetLocation {
+    fn from(path: &P) -> PresetLocation {
+        PresetLocation::File(Path::new(path).to_path_buf())
+    }
+}
+
+impl From<PathBuf> for PresetLocation {
+    fn from(path: PathBuf) -> PresetLocation {
+        PresetLocation::File(path)
+    }
+}
+
+impl From<String> for PresetLocation {
+    fn from(path: String) -> PresetLocation {
+        PresetLocation::File(path.into())
+    }
+}
+
+impl From<OsString> for PresetLocation {
+    fn from(path: OsString) -> PresetLocation {
+        PresetLocation::File(path.into())
+    }
 }
 
 /// A path as a string for people, and as the system's own bytes otherwise, which keeps every path.
