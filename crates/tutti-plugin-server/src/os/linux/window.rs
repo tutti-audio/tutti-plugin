@@ -23,37 +23,24 @@ use std::rc::{Rc, Weak};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
 };
-use tutti_plugin_host::keyboard_types::{Key, NamedKey};
 use tutti_plugin_host::{EditorSize, FdEvents};
 use tutti_plugin_wire::Parent;
 use x11rb::COPY_DEPTH_FROM_PARENT;
 use x11rb::connection::Connection as _;
 use x11rb::properties::WmSizeHints;
-use x11rb::protocol::Event as XEvent;
 use x11rb::protocol::xproto::{
     AtomEnum, CONFIGURE_NOTIFY_EVENT, ChangeWindowAttributesAux, ClientMessageEvent,
-    ConfigureNotifyEvent, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
-    DestroyNotifyEvent, EventMask, FocusInEvent, InputFocus, KeyPressEvent, NotifyDetail,
-    NotifyMode, PropMode, PropertyNotifyEvent, StackMode, WindowClass,
+    ConfigureNotifyEvent, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask,
+    InputFocus, KeyPressEvent, PropMode, StackMode, WindowClass,
 };
-use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use crate::os::unix::Descriptor;
-use crate::os::{Event, WindowId, key_event};
+mod display;
+mod events;
 
-x11rb::atom_manager! {
-    Atoms: AtomsCookie {
-        WM_PROTOCOLS,
-        WM_DELETE_WINDOW,
-        UTF8_STRING,
-        _NET_WM_NAME,
-        _NET_WM_PID,
-        _NET_ACTIVE_WINDOW,
-        _XEMBED,
-        _XEMBED_INFO,
-    }
-}
+use self::display::Display;
+use crate::os::unix::Descriptor;
+use crate::os::{Event, WindowId};
 
 /// The XEmbed messages the server sends and takes.
 const EMBEDDED_NOTIFY: u32 = 0;
@@ -67,15 +54,6 @@ const XEMBED_VERSION: u32 = 0;
 
 /// The largest side of an X window.
 const SIDE: u32 = 32767;
-
-struct Display {
-    connection: RustConnection,
-    root: u32,
-    atoms: Atoms,
-    scale: Cell<f64>,
-    /// The keyboard's symbols: the first key code, the symbols of each and the symbols themselves.
-    keys: (u8, usize, Vec<u32>),
-}
 
 struct State {
     display: Rc<Display>,
@@ -232,307 +210,6 @@ impl Windows {
             }
         }
     }
-
-    fn take(&mut self, display: &Display, event: XEvent, sequence: u64) {
-        let heard = match event {
-            XEvent::ClientMessage(message) => self.client_message(display, message),
-            XEvent::ConfigureNotify(notify) => self.configured(notify, sequence),
-            XEvent::CreateNotify(notify) => {
-                if let Some(state) = self.state_of(notify.parent) {
-                    state.adopt(notify.window);
-                }
-                None
-            }
-            XEvent::ReparentNotify(notify) => {
-                if let Some(state) = self.state_of(notify.parent) {
-                    state.adopt(notify.window);
-                }
-                self.moved(notify.window, true);
-                None
-            }
-            XEvent::DestroyNotify(notify) => self.destroyed(notify),
-            XEvent::EnterNotify(crossing) => {
-                if let Some(state) = self.state_of(crossing.event)
-                    && crossing.mode == NotifyMode::NORMAL
-                    && crossing.detail != NotifyDetail::INFERIOR
-                {
-                    state.take_focus();
-                }
-                None
-            }
-            XEvent::LeaveNotify(crossing) => {
-                if let Some(state) = self.state_of(crossing.event)
-                    && crossing.mode == NotifyMode::NORMAL
-                    && crossing.detail != NotifyDetail::INFERIOR
-                {
-                    state.give_focus_back();
-                }
-                None
-            }
-            XEvent::PropertyNotify(notify) => {
-                self.property_changed(display, notify);
-                None
-            }
-            XEvent::FocusIn(focus) | XEvent::FocusOut(focus) => self.focus_changed(focus),
-            XEvent::KeyPress(key) | XEvent::KeyRelease(key) => self.key_typed(display, key),
-            _ => None,
-        };
-        if let Some((state, event)) = heard {
-            self.events.push_back((u64::from(state.id), event));
-        }
-    }
-
-    /// The window of the server's that X knows as `id`.
-    fn state_of(&self, id: u32) -> Option<Rc<State>> {
-        self.state(u64::from(id))
-    }
-
-    fn client_message(
-        &self,
-        display: &Display,
-        message: ClientMessageEvent,
-    ) -> Option<(Rc<State>, Event)> {
-        let atoms = &display.atoms;
-        let state = self.state_of(message.window)?;
-        let data = message.data.as_data32();
-        if message.type_ == atoms.WM_PROTOCOLS && data[0] == atoms.WM_DELETE_WINDOW {
-            return Some((state, Event::Close));
-        }
-        if message.type_ == atoms._XEMBED && data[1] == REQUEST_FOCUS {
-            let _ = display.connection.set_input_focus(
-                InputFocus::PARENT,
-                state.id,
-                x11rb::CURRENT_TIME,
-            );
-            state.tell_child(FOCUS_IN, 0, 0);
-        }
-        None
-    }
-
-    fn configured(
-        &self,
-        notify: ConfigureNotifyEvent,
-        sequence: u64,
-    ) -> Option<(Rc<State>, Event)> {
-        self.moved(notify.window, false);
-        let state = self.state_of(notify.window)?;
-        let size = (u32::from(notify.width), u32::from(notify.height));
-        if sequence < state.asked.get() {
-            return None;
-        }
-        let corrected = state.corrected.get();
-        if size == state.size.get() {
-            if corrected != Some(size) {
-                state.corrected.set(None);
-            }
-            return None;
-        }
-        state.size.set(size);
-        // It has been answered, and another answer would only bring it again.
-        if corrected == Some(size) {
-            return None;
-        }
-        state.corrected.set(None);
-        Some((state, Event::Resized(EditorSize::new(size.0, size.1))))
-    }
-
-    fn destroyed(&self, notify: DestroyNotifyEvent) -> Option<(Rc<State>, Event)> {
-        // With the app's window, to which it then answers no longer.
-        if let Some(state) = self.state_of(notify.window)
-            && state.inside.is_some()
-        {
-            state.gone.set(true);
-            state.child.set(0);
-            state.embedded.set(false);
-            return Some((state, Event::Close));
-        }
-        if let Some(state) = self.state_of(notify.event)
-            && state.child.get() == notify.window
-        {
-            state.child.set(0);
-            state.embedded.set(false);
-        }
-        None
-    }
-
-    fn property_changed(&mut self, display: &Display, notify: PropertyNotifyEvent) {
-        if notify.window == display.root {
-            if notify.atom == u32::from(AtomEnum::RESOURCE_MANAGER) {
-                let scale = display.read_scale();
-                if scale.to_bits() != display.scale.replace(scale).to_bits() {
-                    let windows = self.windows.iter().filter_map(Weak::upgrade);
-                    self.events
-                        .extend(windows.map(|w| (u64::from(w.id), Event::Scale(scale))));
-                }
-            }
-        } else if notify.atom == display.atoms._XEMBED_INFO {
-            let windows = self.windows.iter().filter_map(Weak::upgrade);
-            for state in windows.filter(|w| w.child.get() == notify.window) {
-                state.embed();
-            }
-        }
-    }
-
-    fn focus_changed(&self, focus: FocusInEvent) -> Option<(Rc<State>, Event)> {
-        let state = self.state_of(focus.event)?;
-        // A grab's focus events and those of the focus moving inside the window change nothing.
-        if focus.mode == NotifyMode::GRAB
-            || focus.mode == NotifyMode::UNGRAB
-            || focus.detail == NotifyDetail::INFERIOR
-            || focus.detail == NotifyDetail::POINTER
-        {
-            return None;
-        }
-        let focused = focus.response_type & 0x7f == x11rb::protocol::xproto::FOCUS_IN_EVENT;
-        if state.focused.replace(focused) == focused {
-            return None;
-        }
-        if focused {
-            state.tell_child(WINDOW_ACTIVATE, 0, 0);
-            state.tell_child(FOCUS_IN, 0, 0);
-        } else {
-            state.tell_child(FOCUS_OUT, 0, 0);
-            state.tell_child(WINDOW_DEACTIVATE, 0, 0);
-        }
-        Some((state, Event::Focus(focused)))
-    }
-
-    fn key_typed(&mut self, display: &Display, key: KeyPressEvent) -> Option<(Rc<State>, Event)> {
-        let state = self.state_of(key.event)?;
-        let down = key.response_type & 0x7f == x11rb::protocol::xproto::KEY_PRESS_EVENT;
-        state.key.set(Some((down, key)));
-        let Some((name, numpad)) = display.key(&key) else {
-            // A key with no name here is the plugin window's alone.
-            self.unhandled(u64::from(state.id));
-            return None;
-        };
-        let mask = u16::from(key.state);
-        let modifiers = [mask & 1, mask & 4, mask & 8, mask & 64].map(|bit| bit != 0);
-        Some((state, Event::Key(key_event(name, down, modifiers, numpad))))
-    }
-}
-
-impl Display {
-    fn connect() -> io::Result<Display> {
-        let failed = |e: &dyn std::fmt::Display| io::Error::other(format!("no display: {e}"));
-        let (connection, screen) = x11rb::connect(None).map_err(|e| failed(&e))?;
-        let setup = connection.setup();
-        let root = setup.roots[screen].root;
-        let (first, last) = (setup.min_keycode, setup.max_keycode);
-        let keys = connection
-            .get_keyboard_mapping(first, last - first + 1)
-            .map_err(|e| failed(&e))?
-            .reply()
-            .map_err(|e| failed(&e))?;
-        let atoms = Atoms::new(&connection)
-            .map_err(|e| failed(&e))?
-            .reply()
-            .map_err(|e| failed(&e))?;
-        // For the resources, where the scale is.
-        connection
-            .change_window_attributes(
-                root,
-                &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
-            )
-            .map_err(|e| failed(&e))?;
-        let display = Display {
-            connection,
-            root,
-            atoms,
-            scale: Cell::new(1.0),
-            keys: (first, usize::from(keys.keysyms_per_keycode), keys.keysyms),
-        };
-        display.scale.set(display.read_scale());
-        Ok(display)
-    }
-
-    /// `Xft.dpi` over 96, 1 without it.
-    fn read_scale(&self) -> f64 {
-        let resources = self
-            .connection
-            .get_property(
-                false,
-                self.root,
-                AtomEnum::RESOURCE_MANAGER,
-                AtomEnum::STRING,
-                0,
-                1 << 20,
-            )
-            .ok()
-            .and_then(|cookie| cookie.reply().ok());
-        resources
-            .and_then(|resources| {
-                String::from_utf8_lossy(&resources.value)
-                    .lines()
-                    .find_map(|line| line.strip_prefix("Xft.dpi:")?.trim().parse::<f64>().ok())
-            })
-            .map(|dpi| dpi / 96.0)
-            .filter(|scale| scale.is_normal() && *scale > 0.0)
-            .unwrap_or(1.0)
-    }
-
-    /// The name of a key, and whether it is on the number pad.
-    fn key(&self, event: &KeyPressEvent) -> Option<(Key, bool)> {
-        let (first, per, symbols) = &self.keys;
-        let at = usize::from(event.detail.checked_sub(*first)?) * per;
-        let shift = usize::from(u16::from(event.state) & 1 != 0);
-        let symbol = [shift, 0]
-            .into_iter()
-            .filter(|&column| column < *per)
-            .filter_map(|column| symbols.get(at + column).copied())
-            .find(|&symbol| symbol != 0)?;
-        let named = |key| Some((Key::Named(key), false));
-        match symbol {
-            0x20..=0x7e | 0xa0..=0xff => char_key(symbol, false),
-            0x0100_0100..=0x0110_ffff => char_key(symbol - 0x0100_0000, false),
-            0xffb0..=0xffb9 => char_key(symbol - 0xffb0 + u32::from('0'), true),
-            0xff8d => Some((Key::Named(NamedKey::Enter), true)),
-            0xff08 => named(NamedKey::Backspace),
-            0xff09 => named(NamedKey::Tab),
-            0xff0d => named(NamedKey::Enter),
-            0xff1b => named(NamedKey::Escape),
-            0xff50 => named(NamedKey::Home),
-            0xff51 => named(NamedKey::ArrowLeft),
-            0xff52 => named(NamedKey::ArrowUp),
-            0xff53 => named(NamedKey::ArrowRight),
-            0xff54 => named(NamedKey::ArrowDown),
-            0xff55 => named(NamedKey::PageUp),
-            0xff56 => named(NamedKey::PageDown),
-            0xff57 => named(NamedKey::End),
-            0xff63 => named(NamedKey::Insert),
-            0xffbe..=0xffc9 => named(function_key(symbol - 0xffbe)?),
-            0xffe1 | 0xffe2 => named(NamedKey::Shift),
-            0xffe3 | 0xffe4 => named(NamedKey::Control),
-            0xffe9 | 0xffea => named(NamedKey::Alt),
-            0xffeb | 0xffec => named(NamedKey::Meta),
-            0xffff => named(NamedKey::Delete),
-            _ => None,
-        }
-    }
-}
-
-fn char_key(code: u32, numpad: bool) -> Option<(Key, bool)> {
-    char::from_u32(code).map(|c| (Key::Character(c.to_string()), numpad))
-}
-
-/// F1 for 0 to F12 for 11.
-fn function_key(n: u32) -> Option<NamedKey> {
-    use NamedKey as N;
-    let keys = [
-        N::F1,
-        N::F2,
-        N::F3,
-        N::F4,
-        N::F5,
-        N::F6,
-        N::F7,
-        N::F8,
-        N::F9,
-        N::F10,
-        N::F11,
-        N::F12,
-    ];
-    keys.get(usize::try_from(n).ok()?).copied()
 }
 
 fn failed(why: impl std::fmt::Display) -> io::Error {
