@@ -1235,6 +1235,7 @@ dependencies = [
  "tutti-rt-scope",
  "tutti-shared-plugin",
  "tutti-units",
+ "x11rb",
 ]
 
 [[package]]

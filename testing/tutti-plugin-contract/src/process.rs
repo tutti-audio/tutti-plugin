@@ -228,6 +228,20 @@ pub(crate) fn on_audio_thread<T: Send>(run: impl FnOnce() -> T + Send) -> T {
     })
 }
 
+/// One stereo block of the test signal on an audio thread, which must not fail.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn run_a_block(ctx: &Ctx<'_>, processor: &mut Processor<f32>) {
+    let inputs: Vec<Audio<f32>> = layout(ctx, false)
+        .inputs()
+        .iter()
+        .flatten()
+        .map(|_| main_signal(2, 64))
+        .collect();
+    let mut outputs = [Audio::unwritten(2, 64)];
+    block(processor, 64, None, &inputs, &mut outputs)
+        .unwrap_or_else(|e| panic!("the block fails: {e}"));
+}
+
 pub(crate) fn setup(layout: Layout) -> Setup {
     let block = MaxBlock::new(Samples::new(MAX_BLOCK)).expect("a block");
     Setup::new(SampleRate::HZ_44100, block, layout)

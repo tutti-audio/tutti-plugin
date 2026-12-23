@@ -14,7 +14,8 @@ use std::path::PathBuf;
 
 use tutti_plugin_client::{Server, ServerOptions};
 use tutti_plugin_contract::{
-    Ctx, Format, Hosting, Rig, cases, check_case, ratchet, server_cases, spec,
+    Ctx, Format, Hosting, Rig, Screen, cases, check_case, ratchet, server_cases,
+    server_editor_cases, spec,
 };
 use tutti_rt_main_thread::MainThreadMarker;
 
@@ -80,6 +81,27 @@ fn main() {
                         hosting: Hosting::Server(&server),
                     };
                     check_case(spec::gaps(format), name, || case(&ctx)).map_err(Failed::from)
+                },
+            ));
+        }
+        for (name, case) in server_editor_cases(format) {
+            trials.push(Trial::test(
+                format!("{format}::server::{name}"),
+                move || {
+                    let rig = Rig::new();
+                    // SAFETY: as above.
+                    let main = unsafe { MainThreadMarker::new_unchecked() };
+                    let screen = Screen::new(&server_path());
+                    let server = Server::spawn(ServerOptions::new(screen.server()))
+                        .unwrap_or_else(|e| panic!("the server does not start: {e}"));
+                    let ctx = Ctx {
+                        rig: &rig,
+                        format,
+                        main,
+                        hosting: Hosting::Server(&server),
+                    };
+                    check_case(spec::gaps(format), name, || case(&ctx, &screen))
+                        .map_err(Failed::from)
                 },
             ));
         }

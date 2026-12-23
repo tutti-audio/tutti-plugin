@@ -5,7 +5,8 @@ use crate::cases::Case;
 
 /// The cases of `format` that a server takes: those of the lifecycle, audio and reset, transport, event input (notes,
 /// expression, modulation, chokes, UMP and MIDI mappings), event output, flush, parameters, values, notices, edits and
-/// state, and those of the run loop the server serves, less [`server_skips`].
+/// state, and those of the run loop the server serves, less [`server_skips`]. The editor's cases in a server are
+/// [`server_editor_cases`](crate::server_editor_cases).
 ///
 /// # Panics
 ///
@@ -33,9 +34,10 @@ pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
         list.extend(crate::follow::cases());
     }
     let skips = server_skips(format);
+    let editor = crate::editor::cases(format);
     for (name, _) in &skips {
         assert!(
-            list.iter().any(|(case, _)| case == name),
+            list.iter().chain(&editor).any(|(case, _)| case == name),
             "{format}: `{name}` is skipped and is no case"
         );
     }
@@ -43,6 +45,8 @@ pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
     list
 }
 
+const ANSWER: &str =
+    "the server answers a plugin's resize with its own window, not with a closure of the app's";
 const MAIN_THREAD: &str =
     "a server runs blocks on a thread of its own: no thread of the app's is the plugin's main one";
 const PUSH: &str = "what the plugin does not take is refused in the server and counted: a push refuses what does not fit";
@@ -57,6 +61,13 @@ const WAKE: &str =
 /// The cases of those modules that do not run against a server, by name, with why.
 pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
     let mut skips = vec![
+        ("a_resize_during_the_answer_is_refused", ANSWER),
+        ("an_answer_that_panics_is_counted", ANSWER),
+        ("a_resize_the_app_does_not_answer_is_refused", ANSWER),
+        (
+            "sizes_and_scales_out_of_range_are_invalid",
+            "a client gives no size and no scale",
+        ),
         ("a_block_on_the_plugins_main_thread_is_refused", MAIN_THREAD),
         ("a_flush_on_the_plugins_main_thread_is_refused", MAIN_THREAD),
         ("a_reset_on_the_plugins_main_thread_is_refused", MAIN_THREAD),
@@ -80,6 +91,10 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
     ];
     match format {
         Format::Clap => skips.extend([
+            (
+                "a_closed_of_an_ended_editor_does_not_end_the_next",
+                "the server closes as soon as the plugin says so: there is no take of the app's to be late",
+            ),
             ("a_midi_only_port_is_given_notes_as_midi", PUSH),
             ("a_midi_only_port_is_given_no_choke", PUSH),
             ("a_refused_modulation_is_given_back", PUSH),

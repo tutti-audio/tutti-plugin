@@ -1,0 +1,593 @@
+//! The editor of a plugin in a server, in a window the server makes: the cases of the in-process editor that a client's
+//! `Editor` (`open`, `close`, `is_open`) can run, under their names, and the server's own, of its window. Each runs on a
+//! [`Screen`] of its own.
+//!
+//! The order of an open is `gui.h`'s: `create`, `set_scale`, `can_resize`, `get_size`, `set_parent`, `show`; VST 3's is
+//! the SDK sample host's: `createView`, `setFrame`, `getSize`, `canResize`, the scale, `attached`. The window then takes
+//! the size the attached editor has.
+
+#[cfg(all(unix, not(target_os = "macos")))]
+mod x11;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
+
+use tutti_plugin_client as client;
+use tutti_plugin_types::{ErrorKind, Notice};
+use tutti_shared_plugin::transcript::{Kind, Saved};
+
+use super::{Calls, SCALED, START, SYSTEM, asked_for, ended, is_clap, serial};
+use crate::Format;
+use crate::cases::{
+    Ctx, close, controller_transcripts, deactivate, load, transcripts, trigger_controller,
+    trigger_plugin, try_load,
+};
+use crate::hosting::{Controller, Plugin, Processor};
+use crate::process::{end, layout, setup};
+use crate::spec::{self, trigger};
+
+/// Only a hang runs this out.
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// A case of the editor in a server, on a display of its own.
+pub type EditorCase = fn(&Ctx<'_>, &Screen);
+
+/// Where a case's server shows its windows. On X11 it is an `Xvfb` of the case's own, which has to be on `PATH`; on
+/// Windows and macOS the session's screen.
+#[derive(Debug)]
+pub struct Screen {
+    server: PathBuf,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    x: x11::Display,
+}
+
+impl Screen {
+    /// A screen for the server at `server`, the contract's example.
+    ///
+    /// # Panics
+    ///
+    /// On X11 when no `Xvfb` can be started.
+    #[must_use]
+    pub fn new(server: &Path) -> Screen {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let x = x11::Display::start();
+            let server = x.link(server, &format!("display-{}", x.number()));
+            Screen { server, x }
+        }
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        Screen {
+            server: server.to_owned(),
+        }
+    }
+
+    /// Waits until the window `handle` has `size`. Only X11's windows can be looked at from another process here.
+    fn sized(&self, handle: u64, size: (u32, u32)) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        self.x.sized(handle, size);
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let _ = (handle, size);
+    }
+
+    /// Waits until the window `handle` is no window, as [`Screen::sized`].
+    fn gone(&self, handle: u64) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        self.x.gone(handle);
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let _ = handle;
+    }
+
+    /// The executable to spawn, whose windows are on this screen.
+    #[must_use]
+    pub fn server(&self) -> &Path {
+        &self.server
+    }
+}
+
+/// The cases of the editor of `format` in a server.
+#[must_use]
+pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
+    let mut list: Vec<(&'static str, EditorCase)> = vec![
+        ("an_editor_is_called_in_the_headers_order", order_inactive),
+        ("an_active_plugins_editor_is_called_in_order", order_active),
+        ("opening_an_open_editor_is_invalid", open_twice),
+        ("without_an_open_editor_nothing_is_called", not_open),
+        ("a_refused_window_leaves_nothing", refused_window),
+        ("a_scale_a_plugin_refuses_is_no_error", refused_scale),
+        (
+            "closing_the_plugin_ends_the_editor_first",
+            closed_with_plugin,
+        ),
+        ("an_editor_stays_open_across_activation", across_activation),
+        ("a_resize_the_plugin_asks_is_answered", resize_asked),
+        ("a_resize_from_another_thread_is_applied", resize_elsewhere),
+        ("a_plugin_that_asks_for_its_editor_is_heard", requested),
+        ("a_size_that_overflows_is_malformed", overflow),
+        ("no_editor_from_a_plugin_without_one", none),
+    ];
+    // A plugin has no run loop to have a timer on where VST 3's has none.
+    if crate::run_loop::has_run_loop(format) {
+        list.push(("a_timer_is_served_with_the_editor_open", timer));
+    }
+    match format {
+        Format::Clap => list.extend([
+            ("a_hide_is_answered_no", hide as EditorCase),
+            ("a_destroyed_editor_is_ended", destroyed),
+            ("a_lost_editor_is_closed", lost),
+            ("an_editor_that_is_not_shown_is_ended", refused_show),
+        ]),
+        Format::Vst3 => list.push(("a_negative_rect_is_malformed", negative)),
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    list.extend(x11::cases(format));
+    list
+}
+
+fn editor(plugin: &mut Plugin) -> client::Editor<'_> {
+    match plugin {
+        Plugin::Remote(plugin) => plugin.editor().expect("a server's plugin"),
+        Plugin::Local(_) => panic!("a case of the server's"),
+    }
+}
+
+fn active_editor(controller: &mut Controller) -> client::Editor<'_> {
+    match controller {
+        Controller::Remote(controller) => controller.editor().expect("a server's plugin"),
+        Controller::Local(_) => panic!("a case of the server's"),
+    }
+}
+
+fn answer(reply: client::Reply<()>) -> Result<(), tutti_plugin_types::Error> {
+    reply.recv_timeout(LIMIT).map_err(Into::into)
+}
+
+fn open(mut editor: client::Editor<'_>) {
+    answer(editor.open("contract")).unwrap_or_else(|e| panic!("open: {e}"));
+    assert!(editor.is_open());
+}
+
+fn shut(mut editor: client::Editor<'_>) {
+    answer(editor.close()).unwrap_or_else(|e| panic!("close: {e}"));
+    assert!(!editor.is_open());
+}
+
+fn activate(ctx: &Ctx<'_>, plugin: Plugin) -> (Controller, Processor<f32>) {
+    plugin
+        .activate::<f32>(setup(layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
+}
+
+/// A server's plugin, with what its host's wake says.
+struct Woken {
+    plugin: Plugin,
+    wake: Receiver<()>,
+}
+
+fn woken(ctx: &Ctx<'_>) -> Woken {
+    let (wake, woken) = mpsc::channel();
+    let wake = Arc::new(move || {
+        let _ = wake.send(());
+    });
+    let id = spec::plugin_id(ctx.format);
+    let plugin = try_load(ctx, ctx.rig.file(ctx.format), &id, Some(wake))
+        .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
+    Woken {
+        plugin,
+        wake: woken,
+    }
+}
+
+impl Woken {
+    /// Waits until `notice` has arrived, with no call to the server.
+    fn hear(&mut self, notice: &Notice) {
+        while !self.plugin.arrived_notices().contains(notice) {
+            self.wake
+                .recv_timeout(LIMIT)
+                .unwrap_or_else(|e| panic!("the server never told {notice:?}: {e}"));
+        }
+    }
+}
+
+/// Whether the display has a scale to tell, and the scale of a screen nobody has set one for.
+fn scaled() -> Vec<(Kind, u32, f64)> {
+    if SCALED {
+        vec![(Kind::EditorScale, 0, 1.0)]
+    } else {
+        vec![]
+    }
+}
+
+/// The calls of an open: the parent, a window of the server's, is left out of the figure.
+fn opened(format: Format) -> Vec<(Kind, u32, f64)> {
+    let sized = [(Kind::EditorCanResize, 0, 0.0), (Kind::EditorSize, 0, 0.0)];
+    let parent = (Kind::EditorParent, SYSTEM, 0.0);
+    let mut calls = Vec::new();
+    if is_clap(format) {
+        calls.push((Kind::EditorCreate, SYSTEM, 0.0));
+        calls.extend(scaled());
+        calls.extend(sized);
+        calls.push(parent);
+        calls.push((Kind::EditorShow, 0, 0.0));
+    } else {
+        calls.extend([sized[1], sized[0]]);
+        calls.extend(scaled());
+        calls.push(parent);
+    }
+    // Attached: whether it resizes and how large it is, for the window.
+    calls.extend(sized);
+    calls
+}
+
+/// The calls with the parent's handle, which the server chose, taken out.
+fn unparented(mut calls: Vec<(Kind, u32, f64)>) -> Vec<(Kind, u32, f64)> {
+    for call in &mut calls {
+        if call.0 == Kind::EditorParent {
+            assert!(call.2 != 0.0, "the parent is a window");
+            call.2 = 0.0;
+        }
+    }
+    calls
+}
+
+/// The handle of the window the editor was last put in.
+fn parent(all: Vec<Saved>) -> u64 {
+    let calls = super::editor_records(all);
+    let found = calls.iter().rev().find(|call| call.0 == Kind::EditorParent);
+    found.expect("a parent").2 as u64
+}
+
+/// Whether any editor of the library, in this server, holds the window `handle`.
+fn in_use(ctx: &Ctx<'_>, handle: u64) -> bool {
+    let mut probe = load(ctx);
+    let in_use = transcripts(&mut probe)
+        .last()
+        .expect("a transcript")
+        .parents
+        .contains(&handle);
+    close(probe);
+    in_use
+}
+
+/// Reads the editor calls a `P` recorded since the last read.
+type Records<P> = fn(&mut Calls, &mut P) -> Vec<(Kind, u32, f64)>;
+
+/// Open, close and open again, each with the calls of the headers.
+fn use_in_order<P>(
+    ctx: &Ctx<'_>,
+    plugin: &mut P,
+    of: fn(&mut P) -> client::Editor<'_>,
+    records: Records<P>,
+) {
+    let mut calls = Calls::new();
+    records(&mut calls, plugin);
+    let mut made = asked_for(ctx.format);
+    made.extend(opened(ctx.format));
+    open(of(plugin));
+    assert_eq!(unparented(records(&mut calls, plugin)), made);
+
+    shut(of(plugin));
+    assert_eq!(records(&mut calls, plugin), ended(ctx.format));
+    shut(of(plugin));
+    assert_eq!(records(&mut calls, plugin), []);
+
+    let mut again = asked_for(ctx.format);
+    again.extend(opened(ctx.format));
+    open(of(plugin));
+    assert_eq!(unparented(records(&mut calls, plugin)), again);
+}
+
+fn order_inactive(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    use_in_order(ctx, &mut plugin, editor, Calls::of);
+    close(plugin);
+}
+
+fn order_active(ctx: &Ctx<'_>, _: &Screen) {
+    let (mut controller, processor) = activate(ctx, load(ctx));
+    use_in_order(ctx, &mut controller, active_editor, Calls::active);
+    end(controller, processor);
+}
+
+fn open_twice(ctx: &Ctx<'_>, screen: &Screen) {
+    let mut plugin = load(ctx);
+    open(editor(&mut plugin));
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    let error = answer(editor(&mut plugin).open("contract")).expect_err("open already");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert_eq!(calls.of(&mut plugin), []);
+    assert!(editor(&mut plugin).is_open());
+    // The window is the one the editor was opened in, still the server's to take down.
+    let handle = parent(transcripts(&mut plugin));
+    screen.sized(handle, START);
+    shut(editor(&mut plugin));
+    screen.gone(handle);
+    close(plugin);
+}
+
+fn not_open(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    assert!(!editor(&mut plugin).is_open());
+    shut(editor(&mut plugin));
+    assert_eq!(calls.of(&mut plugin), []);
+    close(plugin);
+}
+
+fn refused_window(ctx: &Ctx<'_>, screen: &Screen) {
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_REFUSE_PARENT);
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    let error = answer(editor(&mut plugin).open("contract")).expect_err("refused");
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert!(error.reason().starts_with("open: "), "{error}");
+    let made = calls.of(&mut plugin);
+    assert_eq!(
+        made.last(),
+        Some(&(Kind::EditorDestroy, 0, 0.0)),
+        "{made:?}"
+    );
+    assert!(!editor(&mut plugin).is_open());
+    screen.gone(parent(transcripts(&mut plugin)));
+
+    trigger_plugin(&mut plugin, 0, 0);
+    open(editor(&mut plugin));
+    close(plugin);
+}
+
+fn refused_scale(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_REFUSE_SCALE);
+    open(editor(&mut plugin));
+    close(plugin);
+}
+
+/// Closing or dropping a plugin with an open editor, inactive or active, ends the editor before the plugin, and its
+/// window goes.
+fn closed_with_plugin(ctx: &Ctx<'_>, screen: &Screen) {
+    type End = fn(&Ctx<'_>, Plugin);
+    let ends: [(&str, End); 4] = [
+        ("Plugin::close", |_, plugin| close(plugin)),
+        ("drop of a plugin", |_, plugin| drop(plugin)),
+        ("Controller::close", |ctx, plugin| {
+            let (controller, processor) = activate(ctx, plugin);
+            end(controller, processor);
+        }),
+        ("drop of a controller", |ctx, plugin| {
+            let (controller, processor) = activate(ctx, plugin);
+            drop(processor);
+            drop(controller);
+        }),
+    ];
+    for (name, finish) in ends {
+        let mut plugin = load(ctx);
+        open(editor(&mut plugin));
+        let saved = transcripts(&mut plugin);
+        let serial = serial(saved.clone());
+        let handle = parent(saved);
+        assert!(in_use(ctx, handle), "{name}: the editor holds its window");
+        // Loaded before the end, so that the library, and what it remembers of the ended object, stays.
+        let mut probe = load(ctx);
+        finish(ctx, plugin);
+        // A drop is told to the server and not waited for; the probe's save is answered after it.
+        let kinds = loop_until(name, || {
+            transcripts(&mut probe)
+                .last()
+                .and_then(|t| t.farewell(serial).map(<[Kind]>::to_vec))
+        });
+        let at = |kind| kinds.iter().position(|&k| k == kind);
+        assert!(
+            at(Kind::EditorDestroy) < at(Kind::Terminate) && at(Kind::EditorDestroy).is_some(),
+            "{name}: {kinds:?}"
+        );
+        assert!(!in_use(ctx, handle), "{name}");
+        screen.gone(handle);
+        close(probe);
+    }
+}
+
+/// What `find` finds, once it does.
+fn loop_until<T>(what: &str, mut find: impl FnMut() -> Option<T>) -> T {
+    let limit = std::time::Instant::now() + LIMIT;
+    loop {
+        if let Some(found) = find() {
+            return found;
+        }
+        assert!(std::time::Instant::now() < limit, "{what}: never");
+        std::thread::yield_now();
+    }
+}
+
+fn across_activation(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    open(editor(&mut plugin));
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    let (mut controller, processor) = activate(ctx, plugin);
+    assert_eq!(calls.active(&mut controller), []);
+    assert!(active_editor(&mut controller).is_open());
+    let mut plugin = deactivate(controller, processor);
+    assert!(editor(&mut plugin).is_open());
+    assert_eq!(calls.of(&mut plugin), []);
+    shut(editor(&mut plugin));
+    close(plugin);
+}
+
+fn answers(all: Vec<Saved>) -> Vec<(u32, bool)> {
+    super::editor_records(all)
+        .into_iter()
+        .filter(|call| call.0 == Kind::EditorAnswer)
+        .map(|(_, id, value)| (id, value == 1.0))
+        .collect()
+}
+
+/// The server's window takes the size and the plugin is told yes. VST 3 then gives the view the size (`onSize`).
+fn resize_asked(ctx: &Ctx<'_>, screen: &Screen) {
+    let mut plugin = load(ctx);
+    open(editor(&mut plugin));
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    screen.sized(parent(transcripts(&mut plugin)), START);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_RESIZE);
+    assert_eq!(answers(transcripts(&mut plugin)), [(0, true)]);
+    screen.sized(parent(transcripts(&mut plugin)), super::ASKED);
+    let made = calls.of(&mut plugin);
+    let resized = (
+        Kind::EditorSetSize,
+        super::ASKED.0,
+        f64::from(super::ASKED.1),
+    );
+    assert_eq!(made.contains(&resized), !is_clap(ctx.format), "{made:?}");
+    close(plugin);
+}
+
+/// Asked off the main thread, the server resizes its window and gives the editor the size; the app is told nothing.
+fn resize_elsewhere(ctx: &Ctx<'_>, screen: &Screen) {
+    let mut plugin = load(ctx);
+    open(editor(&mut plugin));
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_RESIZE_THREAD);
+    assert_eq!(plugin.take_notices(), []);
+    let resized = (
+        Kind::EditorSetSize,
+        super::ASKED.0,
+        f64::from(super::ASKED.1),
+    );
+    let made = super::editor_records(transcripts(&mut plugin));
+    assert!(made.contains(&resized), "{made:?}");
+    screen.sized(parent(transcripts(&mut plugin)), super::ASKED);
+    close(plugin);
+}
+
+fn requested(ctx: &Ctx<'_>, _: &Screen) {
+    let ways: &[u8] = match ctx.format {
+        Format::Clap => &[trigger::OPEN_EDITOR, trigger::EDITOR_SHOW_THREAD],
+        Format::Vst3 => &[trigger::OPEN_EDITOR],
+    };
+    for &way in ways {
+        let (mut controller, processor) = activate(ctx, load(ctx));
+        trigger_controller(&mut controller, 0, way, None);
+        assert_eq!(
+            controller.take_notices(),
+            [Notice::EditorRequested],
+            "trigger {way}"
+        );
+        assert!(!active_editor(&mut controller).is_open());
+        end(controller, processor);
+    }
+}
+
+/// A plugin whose size is none fails the open, which leaves nothing.
+fn unsized_open(ctx: &Ctx<'_>, told: u8) {
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, 0, told);
+    let error = answer(editor(&mut plugin).open("contract")).expect_err("no size");
+    assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+    assert!(!editor(&mut plugin).is_open());
+    trigger_plugin(&mut plugin, 0, 0);
+    open(editor(&mut plugin));
+    close(plugin);
+}
+
+fn overflow(ctx: &Ctx<'_>, _: &Screen) {
+    unsized_open(ctx, trigger::EDITOR_OVERFLOW);
+}
+
+fn negative(ctx: &Ctx<'_>, _: &Screen) {
+    unsized_open(ctx, trigger::EDITOR_NEGATIVE);
+}
+
+fn none(ctx: &Ctx<'_>, _: &Screen) {
+    for missing in [trigger::NO_EDITOR, trigger::EDITOR_OTHER_SYSTEM] {
+        let mut plugin = load(ctx);
+        trigger_plugin(&mut plugin, 0, missing);
+        let error = answer(editor(&mut plugin).open("contract")).expect_err("no editor");
+        assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+        assert!(!editor(&mut plugin).is_open());
+        close(plugin);
+    }
+}
+
+/// Three calls of a plugin's timer with its editor open and the client silent, inactive and then active.
+fn timer(ctx: &Ctx<'_>, _: &Screen) {
+    let timers = |saved: Vec<Saved>| {
+        let records = &saved.last().expect("a transcript").records;
+        records
+            .iter()
+            .filter(|r| r.kind == Kind::TimerCalled)
+            .count()
+    };
+    let mut loaded = woken(ctx);
+    open(editor(&mut loaded.plugin));
+    trigger_plugin(&mut loaded.plugin, 0, trigger::TIMER_DIRTY);
+    loaded.hear(&Notice::StateDirty);
+    assert_eq!(timers(transcripts(&mut loaded.plugin)), 3);
+    let (mut controller, processor) = activate(ctx, loaded.plugin);
+    trigger_controller(&mut controller, 0, trigger::TIMER_DIRTY, None);
+    while !controller.arrived_notices().contains(&Notice::StateDirty) {
+        loaded
+            .wake
+            .recv_timeout(LIMIT)
+            .expect("the server does not serve the plugin's timer");
+    }
+    assert!(active_editor(&mut controller).is_open());
+    assert_eq!(timers(controller_transcripts(&mut controller)), 6);
+    end(controller, processor);
+}
+
+fn hide(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    open(editor(&mut plugin));
+    let (mut controller, processor) = activate(ctx, plugin);
+    trigger_controller(&mut controller, 0, trigger::EDITOR_HIDE, None);
+    assert_eq!(
+        answers(controller_transcripts(&mut controller)),
+        [(2, false)]
+    );
+    assert_eq!(controller.take_notices(), []);
+    assert!(active_editor(&mut controller).is_open());
+    end(controller, processor);
+}
+
+/// `gui.closed`: the server closes, as `gui.h` asks (`destroy` after `closed(true)`), and tells the app.
+fn closed_by_plugin(ctx: &Ctx<'_>, told: u8) {
+    let mut plugin = load(ctx);
+    open(editor(&mut plugin));
+    let (mut controller, processor) = activate(ctx, plugin);
+    let mut calls = Calls::new();
+    calls.active(&mut controller);
+    trigger_controller(&mut controller, 0, told, None);
+    assert_eq!(controller.take_notices(), [Notice::EditorClosed]);
+    assert!(!active_editor(&mut controller).is_open());
+    assert_eq!(calls.active(&mut controller), ended(ctx.format));
+    open(active_editor(&mut controller));
+    end(controller, processor);
+}
+
+fn destroyed(ctx: &Ctx<'_>, _: &Screen) {
+    closed_by_plugin(ctx, trigger::EDITOR_CLOSED);
+}
+
+fn lost(ctx: &Ctx<'_>, _: &Screen) {
+    closed_by_plugin(ctx, trigger::EDITOR_LOST);
+}
+
+fn refused_show(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_REFUSE_SHOW);
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    let error = answer(editor(&mut plugin).open("contract")).expect_err("not shown");
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    let made = calls.of(&mut plugin);
+    assert_eq!(
+        made.last(),
+        Some(&(Kind::EditorDestroy, 0, 0.0)),
+        "{made:?}"
+    );
+    assert!(!editor(&mut plugin).is_open());
+    close(plugin);
+}

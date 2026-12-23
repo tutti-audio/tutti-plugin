@@ -216,10 +216,12 @@ fn a_kind_is_named_by_its_code() {
         (55, Kind::Modulation),
         (56, Kind::ModulationAt),
         (57, Kind::NoteChoke),
+        (58, Kind::EditorFocus),
+        (59, Kind::EditorKey),
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(58), None);
+    assert_eq!(Kind::from_code(60), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

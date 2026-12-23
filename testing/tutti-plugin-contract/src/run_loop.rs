@@ -66,7 +66,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 }
 
 /// CLAP's extensions are the host's on every platform; the SDK has `IRunLoop` on Linux alone.
-fn has_run_loop(format: Format) -> bool {
+pub(crate) fn has_run_loop(format: Format) -> bool {
     match format {
         Format::Clap => true,
         Format::Vst3 => cfg!(target_os = "linux"),

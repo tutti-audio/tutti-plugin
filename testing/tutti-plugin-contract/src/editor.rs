@@ -2,6 +2,8 @@
 //! the test plugin's fake editor records. The order of the calls is the headers' (`clap/ext/gui.h`, `iplugview.h`,
 //! `iplugviewcontentscalesupport.h`), and the windows are made-up handles, so no display is needed.
 
+pub(crate) mod served;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};

@@ -176,6 +176,10 @@ pub enum Kind {
     /// CLAP only: a note choke (`CLAP_EVENT_NOTE_CHOKE`): the `id` is [`note_address`], the `value` the note id, -1
     /// for none. [`Kind::NoteAt`] follows.
     NoteChoke,
+    /// VST 3 `IPlugView::onFocus`: the `id` is 1 for focus gained, 0 for lost.
+    EditorFocus,
+    /// VST 3 `IPlugView::onKeyDown` and `onKeyUp`: the `id` is the character, the `value` 1 for down and 0 for up.
+    EditorKey,
 }
 
 /// What a [`Kind::TransportValue`] is of. The host's system time is not recorded: it is a clock's.
@@ -221,7 +225,7 @@ pub fn note_address(port: u16, channel: u16, key: u16) -> u32 {
     u32::from(port) << 24 | u32::from(channel) << 8 | u32::from(key)
 }
 
-const KINDS: [Kind; 58] = [
+const KINDS: [Kind; 60] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -280,6 +284,8 @@ const KINDS: [Kind; 58] = [
     Kind::Modulation,
     Kind::ModulationAt,
     Kind::NoteChoke,
+    Kind::EditorFocus,
+    Kind::EditorKey,
 ];
 
 impl Kind {

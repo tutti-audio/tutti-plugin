@@ -106,6 +106,17 @@ fn yes(ok: bool) -> tresult {
     if ok { kResultOk } else { kResultFalse }
 }
 
+/// The key the view takes for itself; every other is left to the host.
+const TAKEN: char16 = b'h' as char16;
+
+impl View {
+    fn key(&self, key: char16, down: bool) -> tresult {
+        self.core
+            .note(Kind::EditorKey, key.into(), f64::from(u8::from(down)));
+        yes(key == TAKEN)
+    }
+}
+
 impl IPlugViewTrait for View {
     unsafe fn isPlatformTypeSupported(&self, platform: FIDString) -> tresult {
         // SAFETY: the host passes a NUL-terminated string.
@@ -135,12 +146,12 @@ impl IPlugViewTrait for View {
         kResultFalse
     }
 
-    unsafe fn onKeyDown(&self, _key: char16, _code: int16, _modifiers: int16) -> tresult {
-        kResultFalse
+    unsafe fn onKeyDown(&self, key: char16, _code: int16, _modifiers: int16) -> tresult {
+        self.key(key, true)
     }
 
-    unsafe fn onKeyUp(&self, _key: char16, _code: int16, _modifiers: int16) -> tresult {
-        kResultFalse
+    unsafe fn onKeyUp(&self, key: char16, _code: int16, _modifiers: int16) -> tresult {
+        self.key(key, false)
     }
 
     unsafe fn getSize(&self, out: *mut ViewRect) -> tresult {
@@ -170,8 +181,10 @@ impl IPlugViewTrait for View {
         kResultOk
     }
 
-    unsafe fn onFocus(&self, _state: TBool) -> tresult {
-        kResultFalse
+    unsafe fn onFocus(&self, state: TBool) -> tresult {
+        self.core
+            .note(Kind::EditorFocus, u32::from(state != 0), 0.0);
+        kResultOk
     }
 
     unsafe fn setFrame(&self, frame: *mut IPlugFrame) -> tresult {

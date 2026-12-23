@@ -14,6 +14,9 @@
 //!   differ. A figure is written here from the specs, never read from the plugin.
 //! - A case a format cannot pass is a `Gap`: it must fail with the stated text. `ratchet` holds a format's gap list to its count, so a gap cannot be added, or closed, unnoticed (`gaps = N` only shrinks).
 //!
+//! The editor in a server has cases of its own (`server_editor_cases`), each with a `Screen`: on X11 a display no
+//! other case sees, an `Xvfb` that has to be on `PATH`.
+//!
 //! ARA has its own test binary, `tests/ara`: it opens the ARA test plugin's shells in place of the test plugin.
 //!
 //! The crate has no features: it builds the host with every format and ARA.
@@ -49,6 +52,7 @@ mod ump;
 mod values;
 
 pub use cases::{Case, Ctx, cases};
+pub use editor::served::{EditorCase, Screen, server_editor_cases};
 pub use format::Format;
 pub use harness::{Gap, check_case, ratchet};
 pub use hosting::Hosting;
