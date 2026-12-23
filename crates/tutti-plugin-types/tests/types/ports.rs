@@ -138,3 +138,41 @@ fn the_error_names_the_direction() {
         "the layout has 3 output entries but the plugin declares 1 audio output ports"
     );
 }
+
+#[test]
+fn one_port_of_a_layout_is_changed_and_the_others_are_kept() {
+    let layout = Layout::default_for(&stereo_in_out());
+    let changed = layout
+        .clone()
+        .with(Direction::Input, 0, None)
+        .expect("there is an input");
+    assert_eq!(changed.inputs()[0], None);
+    assert_eq!(changed.inputs()[1..], layout.inputs()[1..]);
+    assert_eq!(changed.outputs(), layout.outputs());
+
+    let changed = layout
+        .clone()
+        .with(Direction::Output, 0, Some(ChannelMap::MONO))
+        .expect("there is an output");
+    assert_eq!(changed.outputs()[0], Some(ChannelMap::MONO));
+    assert_eq!(changed.inputs(), layout.inputs());
+}
+
+#[test]
+fn a_layout_refuses_a_port_it_has_not_and_a_port_with_no_channels() {
+    let layout = Layout::default_for(&stereo_in_out());
+    let direction = Direction::Input;
+    let index = layout.inputs().len();
+    assert_eq!(
+        layout.clone().with(direction, index, None),
+        Err(LayoutError::NoSuchPort { direction, index })
+    );
+    let empty = ChannelMap::Discrete(ChannelCount::EMPTY);
+    assert_eq!(
+        layout.with(direction, 0, Some(empty)),
+        Err(LayoutError::EmptyPort {
+            direction,
+            index: 0
+        })
+    );
+}

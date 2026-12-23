@@ -12,7 +12,8 @@
 //!   sample rate and block size. [`Activation`] is what the plugin reports back, and [`Accepts`] what it takes of what
 //!   is pushed to it.
 //! - **Playing:** [`Process`] is one block of audio, [`Event`] a note or MIDI message for the plugin, and [`Output`]
-//!   what the plugin sends back. [`ProcessStatus`] says whether it needs more blocks. [`Transport`] tells the plugin
+//!   what the plugin sends back, which [`Event::try_from`] turns into events for another one, unless it says a
+//!   [`TryFromOutEventError`]. [`ProcessStatus`] says whether it needs more blocks. [`Transport`] tells the plugin
 //!   where the playback position is.
 //! - **Parameters:** [`ParamInfo`] describes one, [`ParamChange`] sets it and [`ParamModulation`] modulates it.
 //! - **Talking to the app:** a [`Notice`] is something the plugin tells your app.
@@ -77,7 +78,7 @@ pub use deactivated::Deactivated;
 pub use dpi;
 pub use editor::EditorSize;
 pub use error::{Error, ErrorKind};
-pub use event::{Event, OutEvent, ParamChange, ParamModulation};
+pub use event::{Event, OutEvent, ParamChange, ParamModulation, TryFromOutEventError};
 pub use expression::Expression;
 pub use failed::Failed;
 pub use flags::ParamFlags;

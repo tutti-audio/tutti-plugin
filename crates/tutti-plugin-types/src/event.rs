@@ -1,6 +1,8 @@
+use std::fmt;
+
 use tutti_midi1::channel_voice::{Message, NoteNumber};
 use tutti_param::ParamId;
-use tutti_units::{Bipolar, Normalized, Velocity};
+use tutti_units::{Bipolar, Normalized, RoundFrom, Velocity};
 
 use crate::{Expression, NoteId, OutNoteId};
 
@@ -186,6 +188,10 @@ pub struct ParamModulation {
 ///
 /// The bytes of a [`SysEx`](Self::SysEx) message are borrowed from the [`Output`](crate::Output) it was read from.
 ///
+/// # Feeding another plugin
+///
+/// [`Event::try_from`] turns what one plugin sends into what you can push to the next one.
+///
 /// # Serde
 ///
 /// As [`Event`]: a [`SysEx`](Self::SysEx) event can only be read from data in memory, and only from a format that
@@ -255,3 +261,169 @@ pub enum OutEvent<'a> {
         data: &'a [u8],
     },
 }
+
+/// The same event, as something to push to a plugin. The port, the channel and a SysEx message's bytes are the same,
+/// and a note's id is kept.
+///
+/// A plugin may send its notes as MIDI messages, which a processor does not take as MIDI. So they become notes, with no
+/// id, and their velocity of 0 to 127 as a [`Velocity`]:
+///
+/// - a MIDI Note On is a [`NoteOn`](Event::NoteOn);
+/// - a MIDI Note Off is a [`NoteOff`](Event::NoteOff);
+/// - a MIDI Note On with velocity 0 is a [`NoteOff`](Event::NoteOff), as MIDI 1.0 says. Its release velocity is
+///   [`Velocity::CENTER`], which MIDI 2.0 gives a note released this way.
+///
+/// Every other MIDI message stays a [`Midi`](Event::Midi) message.
+///
+/// # Errors
+///
+/// A [`TryFromOutEventError`] if the event names something an [`Event`] cannot leave out or hold: a note expression
+/// with no channel or no key, or a negative note id.
+///
+/// # Examples
+///
+/// What an arpeggiator sends, ready for a synth:
+///
+/// ```
+/// use tutti_events::Timed;
+/// use tutti_plugin_types::{Event, Output};
+///
+/// fn for_the_next_plugin(output: &Output) -> impl Iterator<Item = Timed<Event<'_>>> {
+///     output.events().filter_map(|sent| {
+///         let event = Event::try_from(sent.value).ok()?;
+///         Some(Timed::new(sent.offset, event))
+///     })
+/// }
+/// # let _ = for_the_next_plugin;
+/// ```
+impl<'a> TryFrom<OutEvent<'a>> for Event<'a> {
+    type Error = TryFromOutEventError;
+
+    fn try_from(sent: OutEvent<'a>) -> Result<Self, TryFromOutEventError> {
+        let note_id = |id: Option<OutNoteId>| {
+            id.map(|id| NoteId::new(id.get()).ok_or(TryFromOutEventError::NegativeNoteId(id)))
+                .transpose()
+        };
+        Ok(match sent {
+            OutEvent::NoteOn {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            } => Event::NoteOn {
+                port,
+                channel,
+                key,
+                velocity,
+                id: note_id(id)?,
+            },
+            OutEvent::NoteOff {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            } => Event::NoteOff {
+                port,
+                channel,
+                key,
+                velocity,
+                id: note_id(id)?,
+            },
+            OutEvent::Midi {
+                port,
+                channel,
+                message,
+            } => match message {
+                Message::NoteOn { note, velocity } if velocity.get() != 0 => Event::NoteOn {
+                    port,
+                    channel,
+                    key: note,
+                    velocity: Velocity::round_from(velocity),
+                    id: None,
+                },
+                Message::NoteOn { note, .. } => Event::NoteOff {
+                    port,
+                    channel,
+                    key: note,
+                    velocity: Velocity::CENTER,
+                    id: None,
+                },
+                Message::NoteOff { note, velocity } => Event::NoteOff {
+                    port,
+                    channel,
+                    key: note,
+                    velocity: Velocity::round_from(velocity),
+                    id: None,
+                },
+                message => Event::Midi {
+                    port,
+                    channel,
+                    message,
+                },
+            },
+            OutEvent::NoteExpression {
+                port,
+                channel,
+                key,
+                id,
+                expression,
+            } => Event::NoteExpression {
+                port,
+                channel: channel.ok_or(TryFromOutEventError::NoChannel)?,
+                key: key.ok_or(TryFromOutEventError::NoKey)?,
+                id: note_id(id)?,
+                expression,
+            },
+            OutEvent::SysEx { port, data } => Event::SysEx { port, data },
+        })
+    }
+}
+
+/// Why an [`OutEvent`] has no [`Event`] that says the same.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::{Event, Expression, OutEvent, TryFromOutEventError};
+/// use tutti_units::Normalized;
+///
+/// // A note expression that names no channel, as a VST 3 plugin's do.
+/// let sent = OutEvent::NoteExpression {
+///     port: 0,
+///     channel: None,
+///     key: None,
+///     id: None,
+///     expression: Expression::Brightness(Normalized::new(0.5).unwrap()),
+/// };
+/// assert_eq!(Event::try_from(sent), Err(TryFromOutEventError::NoChannel));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TryFromOutEventError {
+    /// A note expression names no channel.
+    NoChannel,
+    /// A note expression names no key.
+    NoKey,
+    /// The plugin named a note by an id it made up, which is no [`NoteId`].
+    NegativeNoteId(OutNoteId),
+}
+
+impl fmt::Display for TryFromOutEventError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoChannel => f.write_str("the note expression names no channel"),
+            Self::NoKey => f.write_str("the note expression names no key"),
+            Self::NegativeNoteId(id) => {
+                write!(
+                    f,
+                    "the note id {} is negative, which no note of yours has",
+                    id.get()
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for TryFromOutEventError {}

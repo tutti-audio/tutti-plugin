@@ -90,6 +90,13 @@ pub enum LayoutError {
         /// How many audio ports of that direction the plugin declares.
         ports: usize,
     },
+    /// The layout has no entry at this index.
+    NoSuchPort {
+        /// The direction asked about.
+        direction: Direction,
+        /// The index asked for.
+        index: usize,
+    },
     /// An active port was given no channels; a plugin is never asked for an empty arrangement.
     EmptyPort {
         /// The direction of the port.
@@ -110,6 +117,9 @@ impl fmt::Display for LayoutError {
                 f,
                 "the layout has {layout} {direction} entries but the plugin declares {ports} audio {direction} ports"
             ),
+            Self::NoSuchPort { direction, index } => {
+                write!(f, "the layout has no audio {direction} port {index}")
+            }
             Self::EmptyPort { direction, index } => {
                 write!(
                     f,
@@ -126,7 +136,7 @@ impl std::error::Error for LayoutError {}
 ///
 /// [`default_for`](Self::default_for) uses the ports the plugin has on by default, which is right for most apps. With
 /// [`new`](Self::new) you choose yourself: for each port, `None` switches it off and `Some` switches it on with those
-/// channels.
+/// channels. [`with`](Self::with) changes one port of a layout you have.
 ///
 /// # Examples
 ///
@@ -149,7 +159,7 @@ impl std::error::Error for LayoutError {}
 /// };
 ///
 /// let mono = ChannelMap::MONO;
-/// let layout = Layout::new(&ports, vec![Some(mono.clone()), None], vec![Some(mono)])?;
+/// let layout = Layout::new(&ports, vec![Some(mono), None], vec![Some(mono)])?;
 /// # let _ = layout;
 /// # Ok::<(), tutti_plugin_types::LayoutError>(())
 /// ```
@@ -273,6 +283,55 @@ impl Layout {
             }
         }
         Ok(())
+    }
+
+    /// Returns the layout with one port changed: `Some` switches it on with those channels, `None` switches it off.
+    ///
+    /// # Errors
+    ///
+    /// - [`LayoutError::NoSuchPort`]: the layout has no port at `index`.
+    /// - [`LayoutError::EmptyPort`]: the port is switched on with no channels.
+    ///
+    /// # Examples
+    ///
+    /// Switch on a sidechain input that is off by default:
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_plugin_types::{AudioPort, Direction, Layout, PortRole, Ports};
+    ///
+    /// let port = |role, default_active| AudioPort {
+    ///     name: String::new(),
+    ///     role,
+    ///     channels: ChannelMap::STEREO,
+    ///     default_active,
+    /// };
+    /// let ports = Ports {
+    ///     audio_inputs: vec![port(PortRole::Main, true), port(PortRole::Aux, false)],
+    ///     ..Ports::default()
+    /// };
+    /// const SIDECHAIN: usize = 1;
+    ///
+    /// let layout = Layout::default_for(&ports)
+    ///     .with(Direction::Input, SIDECHAIN, Some(ChannelMap::STEREO))?;
+    /// assert_eq!(layout.get(Direction::Input, SIDECHAIN), Some(&ChannelMap::STEREO));
+    /// # Ok::<(), tutti_plugin_types::LayoutError>(())
+    /// ```
+    pub fn with(
+        mut self,
+        direction: Direction,
+        index: usize,
+        map: Option<ChannelMap>,
+    ) -> Result<Self, LayoutError> {
+        let entries = match direction {
+            Direction::Input => &mut self.inputs,
+            Direction::Output => &mut self.outputs,
+        };
+        let entry = entries
+            .get_mut(index)
+            .ok_or(LayoutError::NoSuchPort { direction, index })?;
+        *entry = map;
+        Self::unchecked(self.inputs, self.outputs)
     }
 
     /// Returns the entry of each audio input. `None` means that it is off.

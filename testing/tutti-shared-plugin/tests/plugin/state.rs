@@ -63,8 +63,8 @@ fn a_script_that_refuses_activation_makes_activate_fail() {
 fn an_unknown_script_word_is_refused_and_changes_nothing() {
     let plugin = Plugin::new();
     assert!(plugin.restore(&blob(0x01, [0.25; 6])));
-    // Mode 7 and tail 3 are each unknown.
-    for word in [0x07, 0x30, u32::MAX] {
+    // Mode 8 and tail 3 are each unknown.
+    for word in [0x08, 0x30, u32::MAX] {
         assert!(!plugin.restore(&blob(word, [0.75; 6])), "word {word:#x}");
     }
     let saved = plugin.saved();

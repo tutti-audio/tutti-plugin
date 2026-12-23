@@ -1,6 +1,6 @@
 //! The script word: the configuration a state carries.
 //!
-//! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent, 5 Halve, 6 Emit), bits
+//! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent, 5 Halve, 6 Emit, 7 MidiNotes), bits
 //! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap), bit 6 refuses `activate`, bits `7..=11` change
 //! what the plugin declares of itself and bits `12..=28` what it takes and answers (see [`Script`]); bits `29..=30` are CLAP notes (see [`Script`]) and bit 31 is VST 3's second note input (see [`Script`]). A word with an unknown mode or tail is
 //! refused, so a test that scripts the plugin with a word this version does not know fails instead of running
@@ -25,6 +25,9 @@ pub(crate) enum Mode {
     Halve,
     /// Writes no audio, and each block writes the output events and parameter values of the format's `emit_events`.
     Emit,
+    /// Writes no audio, and each block of a CLAP plugin writes notes as MIDI messages (`emit_midi_notes`). VST 3 has
+    /// no such message: its block writes no event.
+    MidiNotes,
 }
 
 impl Mode {
@@ -159,6 +162,7 @@ impl Script {
             4 => Mode::Silent,
             5 => Mode::Halve,
             6 => Mode::Emit,
+            7 => Mode::MidiNotes,
             _ => return None,
         };
         let tail = match (word >> 4) & 0x3 {

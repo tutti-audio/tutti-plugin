@@ -113,7 +113,7 @@ pub use tutti_plugin_types::{
     ParamInfo, ParamInfoError, ParamModulation, ParamRange, PluginLog, PluginSource, PortRole,
     Ports, PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts,
     Program, ProgramList, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State,
-    StatePurpose, TrackInfo, Transport, Wake,
+    StatePurpose, TrackInfo, Transport, TryFromOutEventError, Wake,
 };
 pub use tutti_rt_main_thread::MainThreadMarker;
 

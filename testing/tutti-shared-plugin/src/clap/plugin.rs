@@ -419,6 +419,10 @@ unsafe extern "C" fn process(
         // SAFETY: the host's list, valid for this call.
         unsafe { emit_events(process.out_events) };
     }
+    if core.script().mode == Mode::MidiNotes {
+        // SAFETY: the host's list, valid for this call.
+        unsafe { emit_midi_notes(process.out_events) };
+    }
     if core.script().emit_output {
         // SAFETY: the event list is the host's, valid for this call.
         unsafe { emit(process.out_events) };
@@ -675,6 +679,40 @@ unsafe fn emit_events(events: *const clap_output_events) {
         size: 3,
     };
     push(&last.header);
+}
+
+/// The notes of a block of [`Mode::MidiNotes`], on port 0 and channel 1: a Note On of key 60 and one of key 61, then
+/// key 60 released by a Note On of velocity 0 and key 61 by a Note Off.
+///
+/// # Safety
+///
+/// `events` is null or the block's output list.
+unsafe fn emit_midi_notes(events: *const clap_output_events) {
+    // SAFETY: valid per the caller.
+    let Some(try_push) = (unsafe { events.as_ref() }).and_then(|list| list.try_push) else {
+        return;
+    };
+    let notes = [
+        [0x91, 60, 100],
+        [0x91, 61, 1],
+        [0x91, 60, 0],
+        [0x81, 61, 32],
+    ];
+    for (time, data) in (0..).zip(notes) {
+        let event = clap_event_midi {
+            header: clap_event_header {
+                size: size_of::<clap_event_midi>() as u32,
+                time,
+                space_id: CLAP_CORE_EVENT_SPACE_ID,
+                type_: CLAP_EVENT_MIDI,
+                flags: 0,
+            },
+            port_index: 0,
+            data,
+        };
+        // SAFETY: a whole event, valid for the call, which copies it.
+        unsafe { try_push(events, &event.header) };
+    }
 }
 
 /// The host's buffers of one direction.

@@ -8,11 +8,14 @@ use tutti_midi1::U7;
 use tutti_midi1::channel_voice::Message;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_plugin_host::Output;
-use tutti_plugin_types::{Capacity, EditKind, Notice, OutEvent, OutNoteId, ParamChange, ParamId};
+use tutti_plugin_types::{
+    Capacity, EditKind, Event, Notice, OutEvent, OutNoteId, ParamChange, ParamId,
+};
+use tutti_shared_plugin::transcript::note_address;
 use tutti_units::{Losses, Normalized, Samples, Velocity};
 
 use crate::cases::{Case, Ctx, configure_controller, trigger_controller};
-use crate::events::{count, key, start, start_with};
+use crate::events::{Seen, count, heard, key, start, start_with};
 use crate::process::{Audio, end, main_signal, on_audio_thread, run_block};
 use crate::{Format, spec};
 
@@ -29,8 +32,8 @@ fn not_carried(format: Format) -> u64 {
 }
 
 /// The cases of the output.
-pub(crate) fn cases() -> Vec<(&'static str, Case)> {
-    vec![
+pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
+    let mut list: Vec<(&'static str, Case)> = vec![
         (
             "the_events_a_plugin_writes_arrive_at_their_offsets",
             the_events_arrive,
@@ -46,7 +49,15 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
             a_sysex_message_that_does_not_fit,
         ),
         ("a_block_says_whether_more_are_needed", a_status),
-    ]
+    ];
+    // Only CLAP has a MIDI message for a note.
+    if format == Format::Clap {
+        list.push((
+            "notes_sent_as_midi_reach_the_next_plugin",
+            midi_notes_reach_the_next_plugin,
+        ));
+    }
+    list
 }
 
 fn written(processor: &mut Processor<f32>, out: &mut Output) {
@@ -280,4 +291,45 @@ fn a_status(ctx: &Ctx<'_>) {
         assert_eq!(answered.expect("a block"), status, "trigger {told}");
     }
     end(controller, processor);
+}
+
+/// One plugin sends its notes as MIDI messages; converted to events and pushed to a second one, they are heard as
+/// notes, the Note On of velocity 0 as the end of its note.
+fn midi_notes_reach_the_next_plugin(ctx: &Ctx<'_>) {
+    let (sender_controller, mut sender) = start(ctx, spec::script::MIDI_NOTES);
+    let mut sent = Output::new(&Capacity::default());
+    written(&mut sender, &mut sent);
+
+    let (mut controller, mut receiver) = start(ctx, 0);
+    for event in sent.events() {
+        let next = Event::try_from(event.value).expect("an event");
+        receiver
+            .push_event(Timed::new(event.offset, next))
+            .unwrap_or_else(|e| panic!("push {next:?}: {e}"));
+    }
+    written(&mut receiver, &mut Output::new(&Capacity::default()));
+
+    let notes: Vec<_> = heard(&mut controller)
+        .into_iter()
+        .map(|seen| match seen {
+            Seen::Note(on, address, id, at, velocity) => (on, address, id, at, velocity),
+            other => panic!("not a note: {other:?}"),
+        })
+        .collect();
+    let [(.., first, _, _), (.., second, _, _), ..] = notes[..] else {
+        panic!("two notes start: {notes:?}");
+    };
+    assert_ne!(first, second, "each note has an id of its own");
+    let (low, high) = (note_address(0, 1, 60), note_address(0, 1, 61));
+    assert_eq!(
+        notes,
+        [
+            (true, low, first, 0, 100.0 / 127.0),
+            (true, high, second, 1, 1.0 / 127.0),
+            (false, low, first, 2, 0.5),
+            (false, high, second, 3, 32.0 / 127.0),
+        ]
+    );
+    end(sender_controller, sender);
+    end(controller, receiver);
 }
