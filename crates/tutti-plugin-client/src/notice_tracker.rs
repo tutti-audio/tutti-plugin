@@ -10,13 +10,13 @@ use tutti_plugin_types::{EditKind, Notice};
 use crate::gestures::Gestures;
 use crate::values::Values;
 
-pub(crate) struct Heard {
+pub(crate) struct NoticeTracker {
     pub(crate) format: Format,
     pub(crate) gestures: Arc<Gestures>,
     pub(crate) values: Arc<Values>,
 }
 
-impl Heard {
+impl NoticeTracker {
     pub(crate) fn notice(&self, notice: &Notice) {
         let (Format::Vst3, Notice::Edit { id, kind }) = (self.format, notice) else {
             return;

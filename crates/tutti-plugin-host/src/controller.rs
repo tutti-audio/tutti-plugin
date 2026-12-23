@@ -11,7 +11,7 @@ use tutti_units::{Normalized, Tail};
 use crate::editor::{EditorBinding, Resize};
 use crate::edits::Edits;
 use crate::format::Loaded;
-use crate::notices::Levels;
+use crate::notices::Raised;
 use crate::param_sender::{Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
 use crate::{Plugin, Processor};
@@ -56,9 +56,9 @@ pub(crate) trait ControllerBinding {
 
     fn text_to_value(&mut self, slot: usize, text: &str) -> Result<Normalized, Error>;
 
-    /// Takes what the plugin raised since the last take, as levels. The VST 3 tail is read here, and a change of it
+    /// Takes what the plugin raised since the last take, as flags. The VST 3 tail is read here, and a change of it
     /// is one of them.
-    fn take_levels(&mut self) -> Levels;
+    fn take_raised(&mut self) -> Raised;
 
     /// Takes the edits the plugin's user made since the last call.
     fn take_edits(&mut self) -> Edits {
@@ -151,8 +151,8 @@ pub(crate) struct Inner {
     instance: InstanceId,
     pub(crate) sender: ParamSender,
     pub(crate) values_clamped: u64,
-    /// The levels taken and not yet returned.
-    pub(crate) notices: Levels,
+    /// The flags taken and not yet returned.
+    pub(crate) notices: Raised,
     /// The edit notices read and not yet returned.
     pub(crate) edits: Vec<Notice>,
     /// Whether a values change was raised that the controller's values have not been followed for.
@@ -165,7 +165,7 @@ impl Controller {
         activation: Activation,
         instance: InstanceId,
         sender: ParamSender,
-        notices: Levels,
+        notices: Raised,
         resize: Resize,
     ) -> Controller {
         Controller {

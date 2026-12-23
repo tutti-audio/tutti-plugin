@@ -16,14 +16,14 @@ use tutti_units::{Bipolar, Normalized, Samples, Tail};
 use crate::clap::edits::{self, Recorder, Taker};
 use crate::clap::error_map;
 use crate::clap::events_in;
-use crate::clap::notices::take_levels;
+use crate::clap::notices::take_raised;
 use crate::clap::params::{flags, listed, steps};
 use crate::clap::state;
 use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::input::BlockInput;
-use crate::notices::Levels;
+use crate::notices::Raised;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
@@ -358,8 +358,8 @@ impl ControllerBinding for Main {
         state::load(&mut self.plugin, state)
     }
 
-    fn take_levels(&mut self) -> Levels {
-        take_levels(&mut self.plugin)
+    fn take_raised(&mut self) -> Raised {
+        take_raised(&mut self.plugin)
     }
 
     fn take_edits(&mut self) -> Edits {

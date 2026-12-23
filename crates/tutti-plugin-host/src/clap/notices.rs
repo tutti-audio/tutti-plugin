@@ -1,4 +1,4 @@
-//! CLAP's notices as the layer's levels.
+//! CLAP's notices as the layer's flags.
 
 use tutti_clap::{
     AudioPortsRescan, Changed, Main, NotePortsRescan, Notices, ParamRescan, Plugin, Requests,
@@ -6,11 +6,11 @@ use tutti_clap::{
 use tutti_plugin_types::RestartReasons;
 
 use crate::editor::{editor_size, editors_kept};
-use crate::notices::Levels;
+use crate::notices::Raised;
 
 /// Takes the plugin's notices, and destroys a gui it says is destroyed, as `gui.h` asks, but inside
 /// [`Editor::defer_destroy`](crate::Editor::defer_destroy), which leaves that to the gui's close.
-pub(crate) fn take_levels<S: Main>(plugin: &mut Plugin<S>) -> Levels {
+pub(crate) fn take_raised<S: Main>(plugin: &mut Plugin<S>) -> Raised {
     let notices = plugin.take_notices();
     if notices
         .gui
@@ -21,10 +21,10 @@ pub(crate) fn take_levels<S: Main>(plugin: &mut Plugin<S>) -> Levels {
     {
         gui.destroy();
     }
-    levels(notices)
+    raised(notices)
 }
 
-fn levels(notices: Notices) -> Levels {
+fn raised(notices: Notices) -> Raised {
     let mut reasons = RestartReasons::empty();
     reasons.set(
         RestartReasons::LATENCY,
@@ -36,7 +36,7 @@ fn levels(notices: Notices) -> Levels {
             || !(notices.note_ports - NotePortsRescan::NAMES).is_empty(),
     );
     let params = notices.params;
-    Levels {
+    Raised {
         restart: notices.requests.contains(Requests::RESTART),
         reasons,
         ports_renamed: notices.audio_ports.contains(AudioPortsRescan::NAMES)

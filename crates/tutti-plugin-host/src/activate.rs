@@ -9,7 +9,7 @@ use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Failed, Layout
 use crate::controller::ControllerBinding;
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::input::BlockInput;
-use crate::notices::Levels;
+use crate::notices::Raised;
 use crate::param_sender::ParamSender;
 use crate::processor::ProcessorBinding;
 use crate::{Controller, Plugin, Processor};
@@ -22,7 +22,7 @@ pub(crate) struct Activated<F: Float> {
     pub(crate) input: BlockInput,
     pub(crate) activation: Activation,
     /// What the plugin raised while it was activated that the activation does not satisfy.
-    pub(crate) raised: Levels,
+    pub(crate) raised: Raised,
 }
 
 impl Plugin {
@@ -84,7 +84,7 @@ impl Plugin {
         let instance = plugin.id();
         let resize = Rc::clone(&plugin.resize);
         // Taken before anything is read, so what is raised from here on is not lost.
-        let mut notices = plugin.take_levels().before_activation();
+        let mut notices = plugin.take_raised().before_activation();
         let ports = match plugin
             .fit(&setup)
             .and_then(|ports| plugin.negotiate(ports, &setup, &mut notices))
@@ -148,7 +148,7 @@ impl Plugin {
         &mut self,
         ports: Ports,
         setup: &Setup,
-        notices: &mut Levels,
+        notices: &mut Raised,
     ) -> Result<Ports, Error> {
         if differing(&ports, &setup.layout).next().is_none() {
             return Ok(ports);
@@ -158,7 +158,7 @@ impl Plugin {
             Loaded(plugin) => FormatPlugin::request_layout(plugin, &ports, &setup.layout)
         )?;
         // A plugin may say its ports changed because it was asked to change them: they are read next.
-        notices.merge(self.take_levels().before_activation());
+        notices.merge(self.take_raised().before_activation());
         let granted = self.fit(setup)?;
         let refused = differing(&granted, &setup.layout).next();
         match refused {

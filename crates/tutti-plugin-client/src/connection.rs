@@ -26,7 +26,7 @@ use tutti_plugin_types::{ControllerCounts, Error, ErrorKind, Failed, InstanceId,
 use crate::Reply;
 use crate::answer::FromAnswer;
 use crate::group::{Group, Leader};
-use crate::heard::Heard;
+use crate::notice_tracker::NoticeTracker;
 use crate::reply::{self, Taken};
 use tutti_plugin_types::Wake;
 use tutti_plugin_wire as wire;
@@ -98,7 +98,7 @@ struct Plugin {
     /// What the server last said of the active plugin.
     counts: ControllerCounts,
     /// What the notices keep up of its last activation.
-    heard: Option<Heard>,
+    tracker: Option<NoticeTracker>,
     /// What the server last said of its editor.
     editor_open: bool,
 }
@@ -223,7 +223,7 @@ impl Connection {
             sink: None,
             notices: Notices::default(),
             counts: ControllerCounts::default(),
-            heard: None,
+            tracker: None,
             editor_open: false,
         };
         self.shared.state().plugins.insert(plugin, added);
@@ -316,20 +316,20 @@ impl Connection {
             .unwrap_or_default()
     }
 
-    /// Keeps `heard` up with what the server says of `plugin` from here on, ending its gestures with the server. The
-    /// notices not yet taken, from before the plugin was activated and while it was, are heard now.
-    pub(crate) fn hear(&self, plugin: InstanceId, heard: Heard) {
+    /// Keeps `tracker` up with what the server says of `plugin` from here on, ending its gestures with the server. The
+    /// notices not yet taken, from before the plugin was activated and while it was, are given to it now.
+    pub(crate) fn track(&self, plugin: InstanceId, tracker: NoticeTracker) {
         let mut state = self.shared.state();
         // Under the lock the exit watcher takes after it has recorded the exit.
         if self.shared.exit_status().is_some() {
-            heard.gestures.close();
+            tracker.gestures.close();
         }
         if let Some(plugin) = state.plugins.get_mut(&plugin) {
             plugin
                 .notices
                 .iter()
-                .for_each(|notice| heard.notice(notice));
-            plugin.heard = Some(heard);
+                .for_each(|notice| tracker.notice(notice));
+            plugin.tracker = Some(tracker);
         }
     }
 
@@ -508,8 +508,8 @@ fn wait(shared: &Shared, mut leader: Leader, stop: &ShutdownHandle, exited: &Syn
     // Every processor that waits, however long its deadline, is told at once.
     let mut state = shared.state();
     // First: a caller whose wait ends finds no gesture open.
-    for heard in state.plugins.values().filter_map(|p| p.heard.as_ref()) {
-        heard.gestures.close();
+    for tracker in state.plugins.values().filter_map(|p| p.tracker.as_ref()) {
+        tracker.gestures.close();
     }
     let (exchanges, ended) = (mem::take(&mut state.exchanges), mem::take(&mut state.ended));
     State::end(exchanges, ended);
@@ -597,8 +597,8 @@ fn arrived(shared: &Shared, message: Message) {
         Message::Notices { plugin, notices } => {
             let wake = shared.state().plugins.get_mut(&plugin).and_then(|plugin| {
                 for notice in notices {
-                    if let Some(heard) = &plugin.heard {
-                        heard.notice(&notice);
+                    if let Some(tracker) = &plugin.tracker {
+                        tracker.notice(&notice);
                     }
                     plugin.notices.push(notice);
                 }

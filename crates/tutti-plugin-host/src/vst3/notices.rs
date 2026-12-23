@@ -1,12 +1,12 @@
-//! VST 3's notices as the layer's levels. The tail has no notice: it is read at each take.
+//! VST 3's notices as the layer's flags. The tail has no notice: it is read at each take.
 
 use tutti_plugin_types::RestartReasons;
 use tutti_vst3::{Changed, Notices, RestartFlags};
 
 use crate::editor::editor_size;
-use crate::notices::Levels;
+use crate::notices::Raised;
 
-pub(crate) fn levels(notices: Notices) -> Levels {
+pub(crate) fn raised(notices: Notices) -> Raised {
     let flags = notices.restart;
     let mut reasons = RestartReasons::empty();
     for (flag, reason) in [
@@ -16,7 +16,7 @@ pub(crate) fn levels(notices: Notices) -> Levels {
     ] {
         reasons.set(reason, flags.contains(flag));
     }
-    Levels {
+    Raised {
         restart: flags.contains(RestartFlags::PREFETCHABLE_SUPPORT_CHANGED),
         reasons,
         ports_renamed: flags.contains(RestartFlags::IO_TITLES_CHANGED),
@@ -32,6 +32,6 @@ pub(crate) fn levels(notices: Notices) -> Levels {
             .view_resize
             .and_then(|rect| editor_size(rect.width(), rect.height())),
         run_loop: notices.changed.intersects(Changed::TIMERS | Changed::FDS),
-        ..Levels::default()
+        ..Raised::default()
     }
 }

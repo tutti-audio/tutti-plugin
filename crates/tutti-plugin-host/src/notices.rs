@@ -1,7 +1,7 @@
 //! What a plugin told its host: the take of an active plugin, and the counts of its main side.
 //!
-//! A format answers a take as [`Levels`], the same flags for both; the layer merges takes and turns them into
-//! [`Notice`]s. The layer keeps nothing but the levels an activation took and could not satisfy.
+//! A format answers a take as [`Raised`], the same flags for both; the layer merges takes and turns them into
+//! [`Notice`]s. The layer keeps nothing but the flags an activation took and could not satisfy.
 
 use tutti_plugin_types::{ControllerCounts, EditorSize, Notice, Notices, RestartReasons};
 use tutti_units::Tail;
@@ -9,9 +9,9 @@ use tutti_units::Tail;
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::{Controller, Plugin};
 
-/// The notices raised and not yet returned, as levels.
+/// The notices raised and not yet returned, as flags.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Levels {
+pub(crate) struct Raised {
     /// A restart was asked for, whether or not [`reasons`](Self::reasons) says why.
     pub(crate) restart: bool,
     pub(crate) reasons: RestartReasons,
@@ -35,8 +35,8 @@ pub(crate) struct Levels {
     pub(crate) callback: bool,
 }
 
-impl Levels {
-    pub(crate) fn merge(&mut self, other: Levels) {
+impl Raised {
+    pub(crate) fn merge(&mut self, other: Raised) {
         self.restart |= other.restart;
         self.reasons |= other.reasons;
         self.ports_renamed |= other.ports_renamed;
@@ -54,8 +54,8 @@ impl Levels {
 
     /// What is left of notices raised before an activation read the plugin: a reload, which no activation does, and
     /// what an activation reads nothing of.
-    pub(crate) fn before_activation(self) -> Levels {
-        Levels {
+    pub(crate) fn before_activation(self) -> Raised {
+        Raised {
             reasons: self.reasons & RestartReasons::RELOAD,
             state_dirty: self.state_dirty,
             process: self.process,
@@ -64,14 +64,14 @@ impl Levels {
             editor_resize: self.editor_resize,
             editor_closed: self.editor_closed,
             run_loop: self.run_loop,
-            ..Levels::default()
+            ..Raised::default()
         }
     }
 
     /// What is left of notices raised while the plugin was activated, before its latency and tail were read. The
     /// ports and parameters were read earlier, so what was said of them stays.
-    pub(crate) fn during_activation(self) -> Levels {
-        Levels {
+    pub(crate) fn during_activation(self) -> Raised {
+        Raised {
             reasons: self.reasons - RestartReasons::LATENCY,
             tail: false,
             ..self
@@ -105,9 +105,9 @@ impl Levels {
 }
 
 impl Plugin {
-    /// Takes what the plugin raised so far, as levels.
-    pub(crate) fn take_levels(&mut self) -> Levels {
-        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::take_levels(plugin))
+    /// Takes what the plugin raised so far, as flags.
+    pub(crate) fn take_raised(&mut self) -> Raised {
+        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::take_raised(plugin))
     }
 
     /// Returns what the plugin told your app since the last call, while it is inactive.
@@ -129,13 +129,13 @@ impl Plugin {
     /// - [`Notice::TailChanged`] is never returned, since an activation reads the tail anyway.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
-        let mut levels = self.take_levels();
-        let edits = each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut levels));
-        levels.editor |= edits.editor;
-        if levels.editor_closed {
+        let mut raised = self.take_raised();
+        let edits = each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut raised));
+        raised.editor |= edits.editor;
+        if raised.editor_closed {
             self.forget_ended_editor();
         }
-        let mut notices = levels.notices(None);
+        let mut notices = raised.notices(None);
         notices.extend(edits.notices);
         notices
     }
@@ -236,19 +236,19 @@ impl Controller {
             self.binding.on_main_thread();
         }
         self.sync_controller();
-        let levels = std::mem::take(&mut self.inner.notices);
-        if levels.editor_closed {
+        let raised = std::mem::take(&mut self.inner.notices);
+        if raised.editor_closed {
             self.forget_ended_editor();
         }
-        let tail = levels.tail.then(|| self.binding.tail());
-        let mut notices = levels.notices(tail);
+        let tail = raised.tail.then(|| self.binding.tail());
+        let mut notices = raised.notices(tail);
         notices.append(&mut self.inner.edits);
         notices
     }
 
     /// Takes what the plugin raised and keeps it for the take. Returns what was raised.
-    fn collect_notices(&mut self) -> Levels {
-        let raised = self.binding.take_levels();
+    fn collect_notices(&mut self) -> Raised {
+        let raised = self.binding.take_raised();
         self.inner.values_to_follow |= raised.values;
         self.inner.notices.merge(raised);
         raised

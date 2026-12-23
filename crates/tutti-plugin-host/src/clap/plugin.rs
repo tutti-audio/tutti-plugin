@@ -6,12 +6,12 @@ use tutti_plugin_db::Format;
 use tutti_plugin_types::{Closed, Error, Failed, Layout, ParamInfo, Ports, Setup, State};
 
 use crate::activate::Activated;
-use crate::clap::notices::take_levels;
+use crate::clap::notices::take_raised;
 use crate::clap::{activate, error_map, layout, params, ports, state};
 use crate::edits::Edits;
 use crate::format::FormatPlugin;
 use crate::format::Loaded;
-use crate::notices::Levels;
+use crate::notices::Raised;
 
 impl FormatPlugin for Binding<Inactive> {
     fn format(&self) -> Format {
@@ -30,16 +30,16 @@ impl FormatPlugin for Binding<Inactive> {
         layout::request_layout(self, ports, layout)
     }
 
-    fn take_levels(&mut self) -> Levels {
-        take_levels(self)
+    fn take_raised(&mut self) -> Raised {
+        take_raised(self)
     }
 
     /// A `request_callback` is answered here. CLAP's edits are in a block's output, which an inactive plugin has none
     /// of.
-    fn finish_take(&mut self, levels: &mut Levels) -> Edits {
-        if levels.callback {
+    fn finish_take(&mut self, raised: &mut Raised) -> Edits {
+        if raised.callback {
             self.on_main_thread();
-            levels.merge(take_levels(self));
+            raised.merge(take_raised(self));
         }
         Edits::default()
     }

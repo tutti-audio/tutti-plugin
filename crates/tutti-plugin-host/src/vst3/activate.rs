@@ -17,7 +17,7 @@ use crate::input::{BlockInput, NotePort};
 use crate::vst3::error_map;
 use crate::vst3::events_in::ParamQueues;
 use crate::vst3::midi_mapping::Mapping;
-use crate::vst3::notices::levels;
+use crate::vst3::notices::raised;
 use crate::vst3::param_io::{self, PARAM_QUEUES};
 use crate::vst3::process::Audio;
 
@@ -75,7 +75,7 @@ pub(crate) fn activate<F: Float>(
     let notices = active.take_notices();
     // The mapping was read before the plugin was activated.
     mapping.follow(&mut active, notices.restart);
-    let raised = levels(notices).during_activation();
+    let raised = raised(notices).during_activation();
     let latency = match active.latency() {
         Ok(latency) => latency,
         Err(error) => {

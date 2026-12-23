@@ -9,7 +9,7 @@ use crate::activate::Activated;
 use crate::edits::Edits;
 use crate::format::FormatPlugin;
 use crate::format::Loaded;
-use crate::notices::Levels;
+use crate::notices::Raised;
 use crate::vst3::{activate, edits, error_map, layout, notices, params, ports, state};
 
 impl FormatPlugin for Binding<Inactive> {
@@ -29,11 +29,11 @@ impl FormatPlugin for Binding<Inactive> {
         layout::request_layout(self, ports, layout)
     }
 
-    fn take_levels(&mut self) -> Levels {
-        notices::levels(self.take_notices())
+    fn take_raised(&mut self) -> Raised {
+        notices::raised(self.take_notices())
     }
 
-    fn finish_take(&mut self, _: &mut Levels) -> Edits {
+    fn finish_take(&mut self, _: &mut Raised) -> Edits {
         edits::take(self)
     }
 

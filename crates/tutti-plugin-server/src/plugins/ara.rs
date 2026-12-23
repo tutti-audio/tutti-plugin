@@ -31,7 +31,7 @@ mod samples;
 pub(crate) use samples::Ends;
 
 /// What of ARA a plugin has: its bind. A field of the instance after the plugin, so that the plugin goes first.
-pub(crate) type Side = Option<ExtensionInstance>;
+pub(crate) type Extension = Option<ExtensionInstance>;
 
 /// The objects that are no plugin's, by the client's numbers.
 #[derive(Default)]
@@ -511,7 +511,7 @@ impl Plugins {
     }
 
     /// The inactive plugin `id` and what it has of ARA.
-    fn ara_inactive(&mut self, id: InstanceId) -> Result<(&mut Plugin, &mut Side), Error> {
+    fn ara_inactive(&mut self, id: InstanceId) -> Result<(&mut Plugin, &mut Extension), Error> {
         let instance = self.plugins.get_mut(&id).ok_or_else(|| gone("plugin"))?;
         match &mut instance.state {
             State::Inactive(plugin) => Ok((plugin, &mut instance.ara)),

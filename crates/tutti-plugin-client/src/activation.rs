@@ -17,7 +17,7 @@ use tutti_units::Normalized;
 
 use crate::connection::Connection;
 use crate::gestures::Gestures;
-use crate::heard::Heard;
+use crate::notice_tracker::NoticeTracker;
 use crate::reply::{another, lost};
 use crate::values::{self, Values};
 use crate::{Editor, Plugin, Processor, Reply};
@@ -88,13 +88,13 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                 connection.give_back(instance, left.collect());
                 let (values, waiting) = values::channel(params);
                 let gestures = Arc::new(Gestures::new(waiting.ids()));
-                let heard = Heard {
+                let tracker = NoticeTracker {
                     format,
                     gestures: Arc::clone(&gestures),
                     values: Arc::clone(&values),
                 };
                 // After the notices not taken are back: their edits are pending, as are those of the activation.
-                connection.hear(instance, heard);
+                connection.track(instance, tracker);
                 let ended = Arc::new(AtomicBool::new(false));
                 let processor = Processor::new(
                     instance,

@@ -13,7 +13,7 @@ use tutti_rt_main_thread::MainThreadMarker;
 use crate::editor::Resize;
 use crate::edits::Edits;
 use crate::error_map;
-use crate::notices::Levels;
+use crate::notices::Raised;
 
 /// Runs `$body` with `$inner` bound to what `$value` holds, whichever format's variant of `$of` it is. The body is
 /// compiled once per format that is on, each with that format's type.
@@ -108,12 +108,12 @@ pub(crate) trait FormatPlugin: Sized {
     /// Asks the plugin for the channels `layout` gives ports that declare others.
     fn request_layout(&mut self, ports: &Ports, layout: &Layout) -> Result<(), Error>;
 
-    /// Takes what the plugin raised since the last take, as levels.
-    fn take_levels(&mut self) -> Levels;
+    /// Takes what the plugin raised since the last take, as flags.
+    fn take_raised(&mut self) -> Raised;
 
-    /// What a take of an inactive plugin does besides reading `levels`: makes the calls the plugin asked for, adding
+    /// What a take of an inactive plugin does besides reading `raised`: makes the calls the plugin asked for, adding
     /// what they raise, and reads the edits of the plugin's user.
-    fn finish_take(&mut self, levels: &mut Levels) -> Edits;
+    fn finish_take(&mut self, raised: &mut Raised) -> Edits;
 
     fn save_state(&mut self) -> Result<State, Error>;
 

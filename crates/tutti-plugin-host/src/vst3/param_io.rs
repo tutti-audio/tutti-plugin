@@ -24,7 +24,7 @@ use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::input::{BlockInput, ValueChange};
-use crate::notices::Levels;
+use crate::notices::Raised;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
@@ -32,7 +32,7 @@ use crate::vst3::edits;
 use crate::vst3::error_map;
 use crate::vst3::events_in::ParamQueues;
 use crate::vst3::midi_mapping::Mapping;
-use crate::vst3::notices::levels;
+use crate::vst3::notices::raised;
 use crate::vst3::params::{flags, listed, units};
 use crate::vst3::state;
 use tutti_plugin_types::Deactivated;
@@ -412,14 +412,14 @@ impl ControllerBinding for Main {
         state::load(&mut self.plugin, state)
     }
 
-    fn take_levels(&mut self) -> Levels {
+    fn take_raised(&mut self) -> Raised {
         let notices = self.plugin.take_notices();
         self.mapping.follow(&mut self.plugin, notices.restart);
-        let mut levels = levels(notices);
+        let mut raised = raised(notices);
         let tail = self.plugin.tail();
-        levels.tail = tail != self.tail;
+        raised.tail = tail != self.tail;
         self.tail = tail;
-        levels
+        raised
     }
 
     fn take_edits(&mut self) -> Edits {

@@ -34,7 +34,7 @@ struct Instance {
     /// Its editor's window, while open.
     window: editor::Slot,
     /// Its bind, if it has one. After `state`: the plugin is dropped first.
-    ara: ara::Side,
+    ara: ara::Extension,
 }
 
 enum State {
@@ -310,7 +310,7 @@ impl Plugins {
                     signal,
                     state,
                     window,
-                    ara: ara::Side::default(),
+                    ara: ara::Extension::default(),
                 };
                 self.plugins.insert(id, instance);
                 Ok(Answer::Loaded { editor })

@@ -7,7 +7,7 @@ use tutti_plugin_wire::ara;
 use crate::plugins::Plugins;
 
 /// What of ARA a plugin has: nothing.
-pub(crate) type Side = ();
+pub(crate) type Extension = ();
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Ara;
