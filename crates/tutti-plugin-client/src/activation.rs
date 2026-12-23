@@ -377,7 +377,7 @@ impl Controller {
                         tell(&connection, instance, id, value);
                     }
                 }
-                // Now what was held back goes with the next request.
+                // Now what was kept back goes with the next request.
                 drop(after.restoring);
                 restored.map(|()| after.refused)
             })

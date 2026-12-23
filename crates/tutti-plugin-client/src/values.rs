@@ -74,7 +74,7 @@ pub(crate) fn channel(mut refusals: Vec<(ParamId, Option<Error>)>) -> (Arc<Value
         waiting: vec![None; slots].into_boxed_slice(),
         order: Vec::with_capacity(slots),
         epoch,
-        held: false,
+        restoring: false,
     };
     (values, waiting)
 }
@@ -88,7 +88,7 @@ impl Values {
     /// A restore is asked for: every value set so far is dropped, and none is sent until the
     /// [`AfterRestore`] of its answer is dropped.
     pub(crate) fn begin_restore(&self) {
-        // Before the writes it holds back: a value set from here on is sent by no sweep that finds no guard.
+        // Before the writes it keeps back: a value set from here on is sent by no sweep that finds no guard.
         let guard = self.restoring.begin();
         let mut set = self.set();
         let before = set.pending();
@@ -198,7 +198,7 @@ pub(crate) struct AfterRestore {
     pub(crate) set: Vec<(ParamId, Normalized)>,
     /// Those the plugin takes no value for, each with why.
     pub(crate) refused: Vec<(ParamId, Error)>,
-    /// The answered restore's guard: values are held back until it is dropped, so what the plugin's side is to be told
+    /// The answered restore's guard: no value is sent until it is dropped, so what the plugin's side is to be told
     /// of them is told first.
     pub(crate) restoring: Option<WriteGuard>,
 }
@@ -215,7 +215,7 @@ pub(crate) struct Waiting {
     order: Vec<usize>,
     epoch: Epoch,
     /// A restore was unanswered at the last [`sweep`](Self::sweep): what waits is kept, not sent.
-    held: bool,
+    restoring: bool,
 }
 
 impl Waiting {
@@ -236,10 +236,10 @@ impl Waiting {
             waiting,
             order,
             epoch,
-            held,
+            restoring,
             ..
         } = self;
-        *held = carrier.drain_guarded(&values.restoring, |slot, bits, of| {
+        *restoring = carrier.drain_guarded(&values.restoring, |slot, bits, of| {
             if of != *epoch {
                 for slot in order.drain(..) {
                     waiting[slot] = None;
@@ -275,7 +275,7 @@ impl Waiting {
 
     /// How many values the next request carries, `most` at most; none while a restore waits.
     pub(crate) fn sendable(&self, most: usize) -> usize {
-        if self.held {
+        if self.restoring {
             0
         } else {
             self.order.len().min(most)
