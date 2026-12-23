@@ -181,6 +181,9 @@ mod plugins {
             };
             let sidecar = self.sidecar.to_str().unwrap();
             let module = sidecar.strip_suffix(".fault").unwrap();
+            // A new file, as an installer makes: macOS kills a process that loads a signed library whose file was
+            // written over after another had loaded it.
+            fs::remove_file(module).unwrap();
             fs::copy(library, module).unwrap();
         }
 

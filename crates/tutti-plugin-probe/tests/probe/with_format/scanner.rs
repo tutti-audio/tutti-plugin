@@ -67,10 +67,8 @@ fn a_scan_records_every_plugin_and_opens_none_again() {
         let (files, _) = scan(&scanner(&fx), &mut database);
         assert_eq!(files, 1, "the file that changed");
         assert!(database.get(&good.file.path).is_none(), "a removed file");
-        assert!(matches!(
-            row(&database, &crasher.file.path),
-            Status::Listed(_)
-        ));
+        let changed = row(&database, &crasher.file.path);
+        assert!(matches!(changed, Status::Listed(_)), "{changed:?}");
     }
 }
 
