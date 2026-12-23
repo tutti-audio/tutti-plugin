@@ -1,21 +1,31 @@
 //! A server does not trust its client to be in order: a client of this file's own sends it what `tutti-plugin-client`
 //! never would.
 
+use std::borrow::Cow;
 use std::io::Write as _;
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use tutti_buffers::ChannelCount;
 
 use tutti_ipc_channel::{HandleSender, Receiver, channel};
 use tutti_ipc_exchange::Responder;
 use tutti_plugin_client::tutti_ara::{
-    self, AssertMode, DocumentProperties, Generation, HostServices,
+    self, AssertMode, AudioSourceId, AudioSourceProperties, DocumentProperties, Generation,
+    HostServices, PersistentId,
 };
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_types::InstanceId;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{Answer, Ask, Hello, MAX_MESSAGE, Message, Request, ara};
+use tutti_units::{SampleRate, Samples};
 
 use crate::hosting::example;
+use crate::server::script;
 use crate::support::{NoAudio, shell_id};
+
+/// Only a hang runs this out.
+const LIMIT: Duration = Duration::from_secs(60);
 
 const PLUGIN: InstanceId = InstanceId(1);
 const FACTORY: InstanceId = InstanceId(2);
@@ -239,4 +249,60 @@ fn an_ara_request_that_cannot_be_read_ends_the_server() {
         }
     }
     client.child.wait().expect("the server has ended");
+}
+
+/// The plugin reads the app's audio on the server's main thread, which waits there for its client. A client that goes
+/// ends the wait, so that the server closes its plugins and ends by itself; one still in the wait after a grace is ended
+/// with none closed.
+#[test]
+fn a_client_that_goes_ends_the_server_s_wait_for_its_audio() {
+    let rig = Rig::ara_shell();
+    let mut client = Client::with_a_document(&rig);
+    let source = AudioSourceId::new(1);
+    let properties = AudioSourceProperties::new(
+        PersistentId::new("source").expect("an id"),
+        Samples::new(48_000),
+        SampleRate::HZ_48000,
+        ChannelCount::STEREO,
+    );
+    let create = ara::Call::CreateAudioSource {
+        id: source,
+        properties,
+        content: None,
+    };
+    let readers = script("hold_readers 1\n");
+    let configure = ara::Call::Restore {
+        archive: Cow::Borrowed(&readers),
+        archive_id: PersistentId::new("script").expect("an id"),
+        filter: None,
+    };
+    client.ara(DOCUMENT, ara::Ask::Begin { cycle: 1 });
+    for (place, call) in (0..).zip([create, configure]) {
+        let edit = ara::Ask::Edit {
+            cycle: 1,
+            place,
+            call,
+        };
+        client.ara(DOCUMENT, edit);
+    }
+    client.ask(DOCUMENT, end(1)).expect("the song");
+    client.ara(
+        DOCUMENT,
+        ara::Ask::SamplesAccess {
+            source,
+            enable: true,
+        },
+    );
+    // The plugin's reader being opened: from here the main thread waits for an answer, which does not come.
+    let mut audio = client.audio.take().expect("the document's audio");
+    let mut request = vec![0; wire::audio::layout().expect("a layout").request_len()];
+    audio
+        .recv_timeout(LIMIT, &mut request)
+        .expect("the server asks");
+    // The client's ends of the channel are closed, as when its process ends; its end of the audio stays.
+    let (sender, receiver, _) = channel(MAX_MESSAGE).expect("a channel");
+    client.sender = sender;
+    client.receiver = receiver;
+    let status = client.child.wait().expect("the server has ended");
+    assert!(status.success(), "ended in the wait: {status}");
 }
