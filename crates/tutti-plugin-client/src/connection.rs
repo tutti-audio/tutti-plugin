@@ -282,7 +282,11 @@ impl Connection {
             .state()
             .plugins
             .get_mut(&plugin)
-            .map(|plugin| mem::take(&mut plugin.notices).into_vec())
+            .map(|plugin| {
+                let taken = mem::take(&mut plugin.notices);
+                plugin.notices.add_lost(taken.lost());
+                taken.into_vec()
+            })
             .unwrap_or_default()
     }
 
@@ -290,6 +294,7 @@ impl Connection {
     pub(crate) fn give_back(&self, plugin: InstanceId, older: Vec<Notice>) {
         if let Some(plugin) = self.shared.state().plugins.get_mut(&plugin) {
             let newer = mem::replace(&mut plugin.notices, older.into_iter().collect());
+            plugin.notices.add_lost(newer.lost());
             plugin.notices.extend(newer);
         }
     }
@@ -306,13 +311,17 @@ impl Connection {
             && state.plugins.get(&plugin).is_some_and(|p| p.editor_open)
     }
 
-    /// The counts of `plugin`'s controller, as last told.
+    /// The counts of `plugin`'s controller, as last told, with the notices that did not fit here.
     pub(crate) fn counts(&self, plugin: InstanceId) -> ControllerCounts {
         self.shared
             .state()
             .plugins
             .get(&plugin)
-            .map(|plugin| plugin.counts)
+            .map(|plugin| {
+                let mut counts = plugin.counts;
+                counts.notices_lost += plugin.notices.lost();
+                counts
+            })
             .unwrap_or_default()
     }
 

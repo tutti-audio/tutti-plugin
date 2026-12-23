@@ -19,6 +19,7 @@ mod param_io;
 mod params;
 mod plugin;
 mod ports;
+mod presets;
 mod process;
 mod programs;
 mod run_loop;

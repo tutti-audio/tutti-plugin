@@ -14,8 +14,8 @@ use arrayvec::ArrayVec;
 use tutti_events::Timed;
 use tutti_plugin_types::{
     Closed, ControllerCounts, EditKind, Error, ErrorKind, EventPort, Failed, NoteName, Notice,
-    ParamAccepts, ParamFlags, ParamId, ParamInfo, ProgramList, Setup, State, StatePurpose,
-    TrackInfo,
+    ParamAccepts, ParamFlags, ParamId, ParamInfo, PresetLocation, ProgramList, Setup, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, Tail};
@@ -36,6 +36,7 @@ use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::note_names;
 use crate::vst3::notices::raised;
 use crate::vst3::params::{flags, listed, units};
+use crate::vst3::presets;
 use crate::vst3::programs;
 use crate::vst3::state;
 use crate::vst3::track;
@@ -418,6 +419,10 @@ impl ControllerBinding for Main {
 
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
         programs::programs(&mut self.plugin)
+    }
+
+    fn load_preset(&mut self, _: &PresetLocation, _: Option<&str>) -> Result<(), Error> {
+        Err(presets::unsupported())
     }
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {

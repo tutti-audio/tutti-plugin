@@ -3,8 +3,9 @@
 use tutti_clap::{
     AudioPortsRescan, Changed, Main, NotePortsRescan, Notices, ParamRescan, Plugin, Requests,
 };
-use tutti_plugin_types::RestartReasons;
+use tutti_plugin_types::{Notices as Kept, RestartReasons};
 
+use crate::clap::events;
 use crate::editor::{destroy_is_deferred, editor_size};
 use crate::notices::Raised;
 
@@ -21,7 +22,9 @@ pub(crate) fn take_raised<S: Main>(plugin: &mut Plugin<S>) -> Raised {
     {
         gui.destroy();
     }
-    raised(notices)
+    let mut raised = raised(notices);
+    events::read(plugin, &mut raised);
+    raised
 }
 
 fn raised(notices: Notices) -> Raised {
@@ -43,6 +46,9 @@ fn raised(notices: Notices) -> Raised {
             || notices.note_ports.contains(NotePortsRescan::NAMES),
         note_names: notices.changed.contains(Changed::NOTE_NAME),
         programs: false,
+        param_clears: Kept::default(),
+        preset_loaded: None,
+        preset_failed: None,
         values: params.contains(ParamRescan::VALUES),
         info: params.intersects(ParamRescan::TEXT | ParamRescan::INFO | ParamRescan::ALL),
         tail: notices.changed.contains(Changed::TAIL),

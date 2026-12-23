@@ -50,6 +50,7 @@
 //! | Automate a parameter | [`Processor::push_param`] |
 //! | Change a parameter from your app | [`Controller::set`] |
 //! | Save and restore the state | [`Controller::save`], [`Controller::restore`] |
+//! | Load a preset a CLAP plugin finds itself | [`Controller::load_preset`] |
 //! | Tell the plugin its track's name and colour | [`Controller::set_track`] |
 //! | Name the notes in your piano roll | [`Controller::note_names`] |
 //! | List and choose the plugin's programs | [`Controller::programs`], [`Controller::set`] |
@@ -118,6 +119,7 @@ mod param_receiver;
 mod param_sender;
 mod params;
 mod plugin;
+mod presets;
 mod processor;
 mod programs;
 mod run_loop;
@@ -153,9 +155,9 @@ pub use tutti_plugin_types::{
     EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout,
     LayoutError, LogSeverity, NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange,
     Output, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
-    ParamRange, PluginLog, PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode,
-    ProcessStatus, ProcessorCounts, Program, ProgramList, PushError, PushErrorKind, RangeError,
-    RestartReasons, Setup, State, StatePurpose, TrackInfo, Transport, Wake,
+    ParamRange, PluginLog, PluginSource, PortRole, Ports, PresetLocation, Process, ProcessError,
+    ProcessMode, ProcessStatus, ProcessorCounts, Program, ProgramList, PushError, PushErrorKind,
+    RangeError, RestartReasons, Setup, State, StatePurpose, TrackInfo, Transport, Wake,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_rt_main_thread::MainThreadMarker;

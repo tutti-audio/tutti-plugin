@@ -69,6 +69,8 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 "a_layout_request_satisfies_its_port_notice",
                 a_layout_request,
             ),
+            ("requests_to_clear_parameters_are_told", clears),
+            ("requests_to_clear_past_the_bound_are_counted", many_clears),
         ],
         Format::Vst3 => vec![],
     }
@@ -366,6 +368,59 @@ fn own_thread(ctx: &Ctx<'_>) {
     };
     assert_eq!(controller.take_notices(), raised);
     assert_eq!(controller.counts().wrong_thread_calls, refused);
+    end(controller, processor);
+}
+
+/// One notice per parameter, with all that was asked for it. The flags are `params.h`'s.
+fn clears(ctx: &Ctx<'_>) {
+    let clear = |id, automation, modulation| Notice::ParamClearRequested {
+        id: ParamId::new(id),
+        automation,
+        modulation,
+    };
+    let expected = [
+        clear(id::GAIN, true, false),
+        clear(id::MODE, false, true),
+        clear(id::TONE, true, true),
+        clear(id::METER, true, true),
+        // Not a parameter of the plugin: one it removed.
+        clear(4000, true, true),
+    ];
+    let (mut controller, processor) = start(ctx);
+    tell(&mut controller, trigger::CLEAR);
+    tell(&mut controller, trigger::CLEAR);
+    assert_eq!(controller.take_notices(), expected);
+    assert_eq!(controller.take_notices(), []);
+    end(controller, processor);
+    // Asked while inactive, it is still owed after an activation.
+    let mut plugin = crate::cases::load(ctx);
+    let _ = plugin.take_notices();
+    trigger_plugin(&mut plugin, 0, trigger::CLEAR);
+    assert_eq!(plugin.take_notices(), expected);
+    trigger_plugin(&mut plugin, 0, trigger::CLEAR);
+    let layout = crate::process::layout(ctx, false);
+    let (mut controller, processor) = plugin
+        .activate::<f32>(crate::process::setup(layout))
+        .unwrap_or_else(|e| panic!("activate: {e:?}"));
+    assert_eq!(controller.take_notices(), expected);
+    end(controller, processor);
+}
+
+/// Two calls of the plugin name 400 parameters before a take: 256 requests are kept and the rest counted.
+fn many_clears(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = start(ctx);
+    tell(&mut controller, trigger::CLEAR_MANY);
+    tell(&mut controller, trigger::CLEAR_MORE);
+    let expected: Vec<Notice> = (1000..1256)
+        .map(|id| Notice::ParamClearRequested {
+            id: ParamId::new(id),
+            automation: true,
+            modulation: true,
+        })
+        .collect();
+    assert_eq!(controller.take_notices(), expected);
+    let lost = Losses::lost(u64::from(2 * spec::CLEARED) - 256);
+    assert_eq!(controller.counts().notices_lost, lost);
     end(controller, processor);
 }
 

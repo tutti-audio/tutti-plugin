@@ -21,8 +21,8 @@ use tutti_plugin_db::PluginId;
 use tutti_plugin_host as host;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId, NoteName, Notice,
-    Output, ParamChange, ParamId, ParamInfo, ParamModulation, PluginSource, Ports, Process,
-    ProcessError, ProcessStatus, ProcessorCounts, ProgramList, PushError, Setup, State,
+    Output, ParamChange, ParamId, ParamInfo, ParamModulation, PluginSource, Ports, PresetLocation,
+    Process, ProcessError, ProcessStatus, ProcessorCounts, ProgramList, PushError, Setup, State,
     StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
@@ -172,6 +172,17 @@ impl Plugin {
         }
     }
 
+    pub(crate) fn load_preset(
+        &mut self,
+        location: &PresetLocation,
+        key: Option<&str>,
+    ) -> Result<(), Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.load_preset(location, key),
+            Plugin::Remote(plugin) => answer(&plugin.load_preset(location, key)),
+        }
+    }
+
     pub(crate) fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
         match self {
             Plugin::Local(plugin) => plugin.set_track(track),
@@ -317,6 +328,17 @@ impl Controller {
         match self {
             Controller::Local(controller) => controller.programs(),
             Controller::Remote(controller) => answer(&controller.programs()),
+        }
+    }
+
+    pub(crate) fn load_preset(
+        &mut self,
+        location: &PresetLocation,
+        key: Option<&str>,
+    ) -> Result<(), Error> {
+        match self {
+            Controller::Local(controller) => controller.load_preset(location, key),
+            Controller::Remote(controller) => answer(&controller.load_preset(location, key)),
         }
     }
 

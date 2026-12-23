@@ -2,9 +2,9 @@ use std::mem;
 
 use bitflags::bitflags;
 use tutti_param::ParamId;
-use tutti_units::{Normalized, Tail};
+use tutti_units::{Losses, Normalized, Tail};
 
-use crate::EditorSize;
+use crate::{EditorSize, PresetLocation};
 
 bitflags! {
     /// Why a plugin asks to be restarted. It can be empty, if the plugin gives no reason.
@@ -73,12 +73,55 @@ pub enum Notice {
         /// values.
         info: bool,
     },
+    /// The CLAP plugin asks you to remove what you keep for one of its parameters: its automation, its modulation, or
+    /// both. A plugin asks this when a parameter no longer means what it did.
+    ///
+    /// The parameter can be one the plugin no longer has: a plugin asks this about a parameter it has removed, so look
+    /// the id up in what you keep and not in the plugin's parameters.
+    ///
+    /// Of several about one parameter before you take the notices, you get one, with everything they asked for. Before
+    /// you take them, requests are kept for [`Notices::MAX_PARAM_CLEARS`] parameters; one about a further parameter
+    /// is lost, and counted in [`ControllerCounts::notices_lost`](crate::ControllerCounts::notices_lost).
+    ///
+    /// VST 3 has no such request. CLAP: `params.clear`.
+    ParamClearRequested {
+        /// The parameter.
+        id: ParamId,
+        /// Remove the parameter's automation.
+        automation: bool,
+        /// Remove the parameter's modulation.
+        modulation: bool,
+    },
     /// Ports have new names. If more than the names changed, you also get a [`Restart`](Self::Restart).
     PortsRenamed,
     /// The plugin's names for its notes changed. Read them again with `note_names`.
     NoteNamesChanged,
     /// The plugin's programs changed. Read them again with `programs`.
     ProgramsChanged,
+    /// The CLAP plugin loaded a preset: one you asked for with `load_preset`, or one your user chose in the plugin's
+    /// window. Show it as the current one, and read the values you show again.
+    ///
+    /// Of several before you take the notices, you get the last one.
+    PresetLoaded {
+        /// Where the preset is.
+        location: PresetLocation,
+        /// Which preset of the location it is, for one that holds several.
+        key: Option<String>,
+    },
+    /// The CLAP plugin could not load a preset. Some values may have changed all the same, so read the values you show
+    /// again.
+    ///
+    /// Of several before you take the notices, you get the last one.
+    PresetFailed {
+        /// Where the preset is.
+        location: PresetLocation,
+        /// Which preset of the location it is, for one that holds several.
+        key: Option<String>,
+        /// The operating system's error code, if there is one.
+        os_error: Option<i32>,
+        /// What the plugin says went wrong, if it says anything.
+        message: Option<String>,
+    },
     /// The plugin's tail is now this long. `Controller::activation` still returns the old one.
     TailChanged(Tail),
     /// The plugin's state changed since it was last saved. Mark the project as modified.
@@ -138,7 +181,8 @@ impl Notice {
 /// Notices not yet taken, merged as one take gives them.
 ///
 /// A notice said several times is there once, with what each time said of it. The edits are kept in the order they
-/// happened, and a refused value is there once per parameter.
+/// happened, a refused value is there once per parameter, and so is a request to clear one, for at most
+/// [`MAX_PARAM_CLEARS`](Self::MAX_PARAM_CLEARS) parameters.
 ///
 /// # Examples
 ///
@@ -152,21 +196,52 @@ impl Notice {
 /// assert_eq!(notices.into_vec(), [Notice::PortsRenamed, Notice::StateDirty]);
 /// ```
 #[derive(Debug, Clone, Default)]
-pub struct Notices(Vec<Notice>);
+pub struct Notices {
+    notices: Vec<Notice>,
+    /// How many of them are [`Notice::ParamClearRequested`].
+    param_clears: usize,
+    lost: Losses,
+}
 
 impl Notices {
+    /// The most parameters a [`Notice::ParamClearRequested`] is kept for, since a plugin can name any number.
+    pub const MAX_PARAM_CLEARS: usize = 256;
+
+    /// Returns how many notices did not fit and were dropped.
+    #[must_use]
+    pub fn lost(&self) -> Losses {
+        self.lost
+    }
+
+    /// Counts notices that were lost before they reached these.
+    pub fn add_lost(&mut self, losses: Losses) {
+        self.lost += losses;
+    }
+
     /// Adds `notice`, merged with what is there.
     pub fn push(&mut self, notice: Notice) {
         let in_order = matches!(
             notice,
             Notice::Edit { .. } | Notice::EditGroupBegin | Notice::EditGroupEnd
         );
-        let same = self.0.iter_mut().find(|w| match (&**w, &notice) {
+        let same = self.notices.iter_mut().find(|w| match (&**w, &notice) {
             (Notice::SetRefused { id }, Notice::SetRefused { id: other }) => id == other,
+            (
+                Notice::ParamClearRequested { id, .. },
+                Notice::ParamClearRequested { id: other, .. },
+            ) => id == other,
             (w, notice) => !in_order && mem::discriminant(w) == mem::discriminant(notice),
         });
         match (same, notice) {
-            (None, notice) => self.0.push(notice),
+            (None, notice @ Notice::ParamClearRequested { .. }) => {
+                if self.param_clears == Self::MAX_PARAM_CLEARS {
+                    self.lost += Losses::lost(1);
+                } else {
+                    self.param_clears += 1;
+                    self.notices.push(notice);
+                }
+            }
+            (None, notice) => self.notices.push(notice),
             (Some(Notice::Restart(why)), Notice::Restart(more)) => *why |= more,
             (
                 Some(Notice::ParamsChanged { values, info }),
@@ -178,13 +253,28 @@ impl Notices {
                 *values |= more_values;
                 *info |= more_info;
             }
+            (
+                Some(Notice::ParamClearRequested {
+                    automation,
+                    modulation,
+                    ..
+                }),
+                Notice::ParamClearRequested {
+                    automation: more_automation,
+                    modulation: more_modulation,
+                    ..
+                },
+            ) => {
+                *automation |= more_automation;
+                *modulation |= more_modulation;
+            }
             (Some(old), notice) => *old = notice,
         }
     }
 
     /// Returns the notices in the order they were first said.
     pub fn iter(&self) -> std::slice::Iter<'_, Notice> {
-        self.0.iter()
+        self.notices.iter()
     }
 
     /// Returns the notices as a take gives them: those about the plugin in the order of [`Notice`]'s variants, then
@@ -192,8 +282,8 @@ impl Notices {
     #[must_use]
     pub fn into_vec(mut self) -> Vec<Notice> {
         // Stable.
-        self.0.sort_by_key(place);
-        self.0
+        self.notices.sort_by_key(place);
+        self.notices
     }
 }
 
@@ -219,7 +309,7 @@ impl IntoIterator for Notices {
     type IntoIter = std::vec::IntoIter<Notice>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
+        self.notices.into_iter()
     }
 }
 
@@ -228,21 +318,24 @@ fn place(notice: &Notice) -> u8 {
     match notice {
         Notice::Restart(_) => 0,
         Notice::ParamsChanged { .. } => 1,
-        Notice::PortsRenamed => 2,
-        Notice::NoteNamesChanged => 3,
-        Notice::ProgramsChanged => 4,
-        Notice::TailChanged(_) => 5,
-        Notice::StateDirty => 6,
-        Notice::ProcessRequested => 7,
-        Notice::FlushRequested => 8,
-        Notice::EditorRequested => 9,
-        Notice::EditorResize(_) => 10,
-        Notice::EditorClosed => 11,
-        Notice::RunLoopChanged => 12,
+        Notice::ParamClearRequested { .. } => 2,
+        Notice::PortsRenamed => 3,
+        Notice::NoteNamesChanged => 4,
+        Notice::ProgramsChanged => 5,
+        Notice::PresetLoaded { .. } => 6,
+        Notice::PresetFailed { .. } => 7,
+        Notice::TailChanged(_) => 8,
+        Notice::StateDirty => 9,
+        Notice::ProcessRequested => 10,
+        Notice::FlushRequested => 11,
+        Notice::EditorRequested => 12,
+        Notice::EditorResize(_) => 13,
+        Notice::EditorClosed => 14,
+        Notice::RunLoopChanged => 15,
         Notice::Edit { .. }
         | Notice::EditGroupBegin
         | Notice::EditGroupEnd
-        | Notice::SetRefused { .. } => 13,
+        | Notice::SetRefused { .. } => 16,
     }
 }
 
@@ -257,6 +350,56 @@ mod tests {
         };
         let notices: Notices = [1, 2, 1].map(refused).into_iter().collect();
         assert_eq!(notices.into_vec(), [refused(1), refused(2)]);
+    }
+
+    #[test]
+    fn requests_to_clear_a_parameter_add_up_per_parameter() {
+        let clear = |id, automation, modulation| Notice::ParamClearRequested {
+            id: ParamId::new(id),
+            automation,
+            modulation,
+        };
+        let notices: Notices = [
+            clear(1, true, false),
+            clear(2, false, true),
+            clear(1, false, true),
+            clear(1, true, false),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            notices.into_vec(),
+            [clear(1, true, true), clear(2, false, true)]
+        );
+    }
+
+    #[test]
+    fn requests_to_clear_are_kept_for_so_many_parameters_and_the_rest_counted() {
+        let clear = |id| Notice::ParamClearRequested {
+            id: ParamId::new(id),
+            automation: true,
+            modulation: false,
+        };
+        let kept = u32::try_from(Notices::MAX_PARAM_CLEARS).expect("a count");
+        let mut notices: Notices = (0..kept + 3).map(clear).collect();
+        // One already kept is merged, and is no loss; other notices still fit.
+        notices.push(clear(0));
+        notices.push(Notice::StateDirty);
+        assert_eq!(notices.lost(), Losses::lost(3));
+        let taken = notices.into_vec();
+        assert_eq!(taken.len(), Notices::MAX_PARAM_CLEARS + 1);
+        assert!(!taken.contains(&clear(kept)));
+    }
+
+    /// A plugin that reports without end leaves one notice of each.
+    #[test]
+    fn of_several_presets_loaded_the_last_is_kept() {
+        let loaded = |key: u32| Notice::PresetLoaded {
+            location: PresetLocation::Plugin,
+            key: Some(key.to_string()),
+        };
+        let notices: Notices = (0..1000).map(loaded).collect();
+        assert_eq!(notices.into_vec(), [loaded(999)]);
     }
 
     #[test]

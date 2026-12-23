@@ -5,8 +5,8 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Closed, Error, InstanceId, NoteName, Notice, ParamInfo, Ports, ProgramList, Setup, State,
-    StatePurpose, TrackInfo,
+    Closed, Error, InstanceId, NoteName, Notice, ParamInfo, Ports, PresetLocation, ProgramList,
+    Setup, State, StatePurpose, TrackInfo,
 };
 
 use crate::Editor;
@@ -116,6 +116,36 @@ impl Plugin {
     /// ```
     pub fn programs(&mut self) -> Reply<Vec<ProgramList>> {
         self.connection.ask_for(self.id, Ask::Programs)
+    }
+
+    /// Has a CLAP plugin load a preset from its own files, or one built into it, like `load_preset` of a plugin in
+    /// your own process.
+    ///
+    /// The plugin also reports how it went, in [`Notice::PresetLoaded`] or [`Notice::PresetFailed`]. Read every value
+    /// you show again after the reply.
+    ///
+    /// Fails with [`ErrorKind::Unsupported`](tutti_plugin_types::ErrorKind::Unsupported) for a VST 3 plugin, and a
+    /// CLAP plugin that loads no preset itself. The other errors are those of a plugin in your own process.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use tutti_plugin_client::PresetLocation;
+    ///
+    /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// let preset = PresetLocation::File("/presets/pad.fxp".into());
+    /// plugin.load_preset(&preset, None).recv_timeout(Duration::from_secs(10))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Reply<()> {
+        let ask = Ask::LoadPreset {
+            location: Cow::Borrowed(location),
+            key: key.map(Cow::Borrowed),
+        };
+        self.connection.ask_for(self.id, ask)
     }
 
     /// Tells the plugin the name and colour of the track it is on.

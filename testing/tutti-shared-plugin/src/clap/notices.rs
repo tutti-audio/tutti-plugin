@@ -13,14 +13,15 @@ use clap_sys::ext::note_ports::{
     clap_host_note_ports,
 };
 use clap_sys::ext::params::{
-    CLAP_EXT_PARAMS, CLAP_PARAM_CLEAR_ALL, CLAP_PARAM_RESCAN_ALL, CLAP_PARAM_RESCAN_INFO,
+    CLAP_EXT_PARAMS, CLAP_PARAM_CLEAR_ALL, CLAP_PARAM_CLEAR_AUTOMATIONS,
+    CLAP_PARAM_CLEAR_MODULATIONS, CLAP_PARAM_RESCAN_ALL, CLAP_PARAM_RESCAN_INFO,
     CLAP_PARAM_RESCAN_TEXT, CLAP_PARAM_RESCAN_VALUES, clap_host_params,
 };
 use clap_sys::ext::state::{CLAP_EXT_STATE, clap_host_state};
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_host_tail};
 use clap_sys::host::clap_host;
 
-use crate::core::trigger;
+use crate::core::{spec, trigger};
 
 /// Makes the calls `told` names. A call of an extension the host does not offer is not made.
 ///
@@ -95,13 +96,44 @@ pub(super) unsafe fn tell(host: *const clap_host, told: u8) {
                     tell(host, each);
                 }
             }
+            trigger::CLEAR => {
+                for (id, flags) in [
+                    (spec::GAIN, CLAP_PARAM_CLEAR_AUTOMATIONS),
+                    (spec::MODE, CLAP_PARAM_CLEAR_MODULATIONS),
+                    (spec::TONE, CLAP_PARAM_CLEAR_AUTOMATIONS),
+                    (spec::TONE, CLAP_PARAM_CLEAR_MODULATIONS),
+                    (spec::METER, CLAP_PARAM_CLEAR_ALL),
+                    (spec::HIDDEN, 1 << 5),
+                    (4000, CLAP_PARAM_CLEAR_ALL),
+                    (spec::GAIN, CLAP_PARAM_CLEAR_AUTOMATIONS),
+                ] {
+                    clear(host, id, flags);
+                }
+            }
+            trigger::CLEAR_MANY | trigger::CLEAR_MORE => {
+                let first = if told == trigger::CLEAR_MANY {
+                    1000
+                } else {
+                    1200
+                };
+                for id in first..first + 200 {
+                    clear(host, id, CLAP_PARAM_CLEAR_ALL);
+                }
+            }
             trigger::MISUSE => {
                 let address = host as usize;
-                let _ = std::thread::spawn(move || clear(address as *const clap_host)).join();
+                let _ = std::thread::spawn(move || {
+                    clear(
+                        address as *const clap_host,
+                        spec::GAIN,
+                        CLAP_PARAM_CLEAR_ALL,
+                    )
+                })
+                .join();
             }
             trigger::FLOOD => {
                 for _ in 0..trigger::FLOOD_COMMANDS {
-                    clear(host);
+                    clear(host, spec::GAIN, CLAP_PARAM_CLEAR_ALL);
                 }
             }
             trigger::AT_ACTIVATION => {
@@ -175,18 +207,18 @@ unsafe fn rescan(host: *const clap_host, flags: u32) {
     }
 }
 
-/// `params.clear` of the first parameter.
+/// `params.clear`.
 ///
 /// # Safety
 ///
 /// `host` is the live host.
-unsafe fn clear(host: *const clap_host) {
+unsafe fn clear(host: *const clap_host, id: u32, flags: u32) {
     // SAFETY: the caller's contract.
     unsafe {
         if let Some(call) =
             extension::<clap_host_params>(host, CLAP_EXT_PARAMS).and_then(|table| table.clear)
         {
-            call(host, 0, CLAP_PARAM_CLEAR_ALL);
+            call(host, id, flags);
         }
     }
 }

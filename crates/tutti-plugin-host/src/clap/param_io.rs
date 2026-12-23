@@ -9,7 +9,8 @@ use tutti_clap::tutti_events::Timed;
 use tutti_clap::{Active, Cookie, Event, Inactive, ParamMod, ParamValue, Plugin, PluginParams};
 use tutti_plugin_types::{
     Closed, ControllerCounts, Error, ErrorKind, Failed, NoteName, ParamAccepts, ParamChange,
-    ParamFlags, ParamId, ParamInfo, ParamRange, ProgramList, State, StatePurpose, TrackInfo,
+    ParamFlags, ParamId, ParamInfo, ParamRange, PresetLocation, ProgramList, State, StatePurpose,
+    TrackInfo,
 };
 use tutti_units::{Bipolar, Normalized, Samples, Tail};
 
@@ -19,6 +20,7 @@ use crate::clap::events_in;
 use crate::clap::note_names;
 use crate::clap::notices::take_raised;
 use crate::clap::params::{flags, listed, steps};
+use crate::clap::presets;
 use crate::clap::state;
 use crate::clap::track;
 use crate::controller::{ControllerBinding, Reading};
@@ -354,6 +356,10 @@ impl ControllerBinding for Main {
 
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
         Ok(Vec::new())
+    }
+
+    fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {
+        presets::load(&mut self.plugin, location, key)
     }
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {

@@ -4,13 +4,13 @@ use tutti_buffers::Float;
 use tutti_clap::{Inactive, Plugin as Binding};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Closed, Error, Failed, Layout, NoteName, ParamInfo, Ports, ProgramList, Setup, State,
-    StatePurpose, TrackInfo,
+    Closed, Error, Failed, Layout, NoteName, ParamInfo, Ports, PresetLocation, ProgramList, Setup,
+    State, StatePurpose, TrackInfo,
 };
 
 use crate::activate::Activated;
 use crate::clap::notices::take_raised;
-use crate::clap::{activate, error_map, layout, note_names, params, ports, state, track};
+use crate::clap::{activate, error_map, layout, note_names, params, ports, presets, state, track};
 use crate::edits::Edits;
 use crate::format::FormatPlugin;
 use crate::format::Loaded;
@@ -54,6 +54,10 @@ impl FormatPlugin for Binding<Inactive> {
     /// CLAP has no programs: a plugin's sounds are its presets.
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
         Ok(Vec::new())
+    }
+
+    fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {
+        presets::load(self, location, key)
     }
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {

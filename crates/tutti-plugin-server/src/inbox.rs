@@ -78,6 +78,7 @@ fn ends(event: &Event) -> bool {
         | Ask::SetTrack(_)
         | Ask::NoteNames
         | Ask::Programs
+        | Ask::LoadPreset { .. }
         | Ask::Tell { .. }
         | Ask::Value { .. }
         | Ask::ValueToText { .. }

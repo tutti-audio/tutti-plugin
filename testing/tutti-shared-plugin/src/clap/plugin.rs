@@ -27,6 +27,7 @@ use clap_sys::ext::log::{CLAP_EXT_LOG, CLAP_LOG_WARNING, clap_host_log};
 use clap_sys::ext::note_ports::CLAP_EXT_NOTE_PORTS;
 use clap_sys::ext::params::CLAP_EXT_PARAMS;
 use clap_sys::ext::posix_fd_support::CLAP_EXT_POSIX_FD_SUPPORT;
+use clap_sys::ext::preset_load::CLAP_EXT_PRESET_LOAD;
 use clap_sys::ext::render::{
     CLAP_EXT_RENDER, CLAP_RENDER_OFFLINE, clap_plugin_render, clap_plugin_render_mode,
 };
@@ -43,6 +44,7 @@ use clap_sys::process::{
 };
 
 use super::note_names::NOTE_NAME;
+use super::preset_load::PRESET_LOAD;
 use super::track::{self, TRACK_INFO};
 use super::{gui, is_id, notices, params, ports, run_loop, state};
 use crate::core::modal;
@@ -824,6 +826,11 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
             && Instance::of(plugin).core.trigger() != trigger::NO_TRACK
         {
             return (&raw const TRACK_INFO).cast();
+        }
+        if is_id(id, CLAP_EXT_PRESET_LOAD)
+            && Instance::of(plugin).core.trigger() != trigger::NO_PRESET_LOAD
+        {
+            return (&raw const PRESET_LOAD).cast();
         }
         if is_id(id, CLAP_EXT_NOTE_NAME)
             && Instance::of(plugin).core.trigger() != trigger::NO_PITCH_NAMES

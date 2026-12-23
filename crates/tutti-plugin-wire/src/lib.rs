@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Accepts, Activation, Closed, ControllerCounts, EditorSize, Error, ErrorKind, InstanceId,
-    NoteName, Notice, ParamId, ParamInfo, Ports, ProgramList, Setup, State, StatePurpose,
-    TrackInfo,
+    NoteName, Notice, ParamId, ParamInfo, Ports, PresetLocation, ProgramList, Setup, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -120,6 +120,10 @@ pub enum Ask<'a> {
     Restore(Cow<'a, State>, StatePurpose),
     NoteNames,
     Programs,
+    LoadPreset {
+        location: Cow<'a, PresetLocation>,
+        key: Option<Cow<'a, str>>,
+    },
     /// The track the plugin is on.
     SetTrack(Cow<'a, TrackInfo>),
     /// Activates the plugin and runs its blocks on a thread of its own. The exchange's handles travel with this
@@ -200,6 +204,7 @@ impl Ask<'_> {
             Ask::SetTrack(_) => "set_track",
             Ask::NoteNames => "note_names",
             Ask::Programs => "programs",
+            Ask::LoadPreset { .. } => "load_preset",
             Ask::Activate { .. } => "activate",
             Ask::Deactivate => "deactivate",
             Ask::Abandon => "abandon",
@@ -285,6 +290,29 @@ pub enum Answer {
     Closed(Closed),
     /// Of [`Ask::Ara`].
     Ara(ara::Reply),
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::borrow::Cow;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    use tutti_plugin_types::{Notice, PresetLocation};
+
+    use super::{decode, encode};
+
+    /// A path need not be UTF-8, and a notice that names one must not be lost on the way.
+    #[test]
+    fn a_path_that_is_not_utf8_crosses() {
+        let path = OsString::from_vec(b"/presets/\xff.fxp".to_vec());
+        let notice = Notice::PresetLoaded {
+            location: PresetLocation::File(path.into()),
+            key: None,
+        };
+        let bytes = encode("notices", &Cow::Borrowed(&notice)).expect("encoded");
+        assert_eq!(decode::<Notice>(&bytes).expect("decoded"), notice);
+    }
 }
 
 /// The bytes of `message`, the one place the length of a message is limited.

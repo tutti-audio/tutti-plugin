@@ -11,8 +11,8 @@ use tutti_ipc_exchange::{Layout as Slots, Requester};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, EditKind, Error, ErrorKind, Failed,
-    InstanceId, NoteName, Notice, ParamId, ParamInfo, ProgramList, Setup, State, StatePurpose,
-    TrackInfo,
+    InstanceId, NoteName, Notice, ParamId, ParamInfo, PresetLocation, ProgramList, Setup, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -395,32 +395,72 @@ impl Controller {
             stripped.pending.clear();
             Cow::Owned(stripped)
         };
+        self.replace_values(Ask::Restore(state, purpose), pending, |refused| refused)
+    }
+
+    /// Has a CLAP plugin load a preset while it is active, like [`Plugin::load_preset`](crate::Plugin::load_preset).
+    ///
+    /// The preset replaces everything set before: values that were still [pending](Self::pending) are discarded. A
+    /// value you set in the meantime wins over the preset's, and is sent after the answer.
+    ///
+    /// If this fails, the values that were pending before still are.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use tutti_plugin_client::PresetLocation;
+    ///
+    /// # fn example(controller: &mut tutti_plugin_client::Controller) -> Result<(), Box<dyn std::error::Error>> {
+    /// // A preset built into the plugin.
+    /// let reply = controller.load_preset(&PresetLocation::Plugin, Some("warm-pad"));
+    /// reply.recv_timeout(Duration::from_secs(10))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Reply<()> {
+        let ask = Ask::LoadPreset {
+            location: Cow::Borrowed(location),
+            key: key.map(Cow::Borrowed),
+        };
+        self.replace_values(ask, Vec::new(), |_| ())
+    }
+
+    /// Asks for a call that replaces the plugin's values: those set before it are dropped, and `pending` are set when
+    /// it has succeeded. `done` is given those of them the plugin takes no value for. If the call fails, the values
+    /// from before it stand again.
+    fn replace_values<T: Send + 'static>(
+        &mut self,
+        ask: Ask<'_>,
+        pending: Vec<(ParamId, Normalized)>,
+        done: impl FnOnce(Vec<(ParamId, Error)>) -> T + Send + 'static,
+    ) -> Reply<T> {
         self.values.begin_restore();
         let values = Arc::clone(&self.values);
         let link = Arc::downgrade(&self.connection);
-        let (instance, format) = (self.id, self.format);
-        self.connection
-            .ask(self.id, Ask::Restore(state, purpose), move |answer| {
-                let restored = match answer {
-                    Ok(Answer::Done) => Ok(()),
-                    Ok(_) => Err(another("restore")),
-                    Err(error) => Err(error),
-                };
-                let after = values
-                    .set()
-                    .answer_restore(restored.is_ok().then_some(pending));
-                if restored.is_ok()
-                    && format == Format::Vst3
-                    && let Some(connection) = link.upgrade()
-                {
-                    for (id, value) in after.set {
-                        tell(&connection, instance, id, value);
-                    }
+        let (instance, format, name) = (self.id, self.format, ask.name());
+        self.connection.ask(self.id, ask, move |answer| {
+            let replaced = match answer {
+                Ok(Answer::Done) => Ok(()),
+                Ok(_) => Err(another(name)),
+                Err(error) => Err(error),
+            };
+            let after = values
+                .set()
+                .answer_restore(replaced.is_ok().then_some(pending));
+            if replaced.is_ok()
+                && format == Format::Vst3
+                && let Some(connection) = link.upgrade()
+            {
+                for (id, value) in after.set {
+                    tell(&connection, instance, id, value);
                 }
-                // Now what was kept back goes with the next request.
-                drop(after.restoring);
-                restored.map(|()| after.refused)
-            })
+            }
+            // Now what was kept back goes with the next request.
+            drop(after.restoring);
+            replaced.map(|()| done(after.refused))
+        })
     }
 
     /// Stops the plugin but keeps it loaded, for example to activate it again with another sample rate.

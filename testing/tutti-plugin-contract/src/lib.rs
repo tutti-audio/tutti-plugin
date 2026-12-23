@@ -44,6 +44,7 @@ mod os;
 mod output;
 mod params;
 mod ports;
+mod presets;
 mod process;
 mod programs;
 mod rig;

@@ -4,9 +4,9 @@ use std::fmt;
 use tutti_buffers::Float;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, Error, ErrorKind, Failed, InstanceId,
-    NoteName, Notice, ParamInfo, ProgramList, State, StatePurpose, TrackInfo,
+    NoteName, Notice, ParamInfo, PresetLocation, ProgramList, State, StatePurpose, TrackInfo,
 };
-use tutti_units::{Normalized, Tail};
+use tutti_units::{Losses, Normalized, Tail};
 
 use crate::editor::{EditorBinding, Resize};
 use crate::edits::Edits;
@@ -78,6 +78,9 @@ pub(crate) trait ControllerBinding {
 
     /// The programs the plugin's parameters choose among.
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error>;
+
+    /// Has the plugin load the preset `key` of `location` itself.
+    fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error>;
 
     /// Gives the plugin the track it is on.
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error>;
@@ -160,6 +163,9 @@ pub(crate) struct Inner {
     instance: InstanceId,
     pub(crate) sender: ParamSender,
     pub(crate) values_clamped: u64,
+    /// The notices dropped for want of room since the plugin was loaded, but for those still counted in
+    /// [`notices`](Self::notices).
+    pub(crate) notices_lost: Losses,
     /// The flags taken and not yet returned.
     pub(crate) notices: Raised,
     /// The edit notices read and not yet returned.
@@ -175,6 +181,7 @@ impl Controller {
         instance: InstanceId,
         sender: ParamSender,
         notices: Raised,
+        notices_lost: Losses,
         resize: Resize,
     ) -> Controller {
         Controller {
@@ -186,6 +193,7 @@ impl Controller {
                 instance,
                 sender,
                 values_clamped: 0,
+                notices_lost,
                 notices,
                 edits: Vec::new(),
             }),
@@ -341,11 +349,13 @@ impl Controller {
             Ok(mut deactivated) => {
                 deactivated.pending = inner.sender.pending().collect();
                 // The next activation reads the tail.
+                let notices_lost = inner.notices_lost + inner.notices.param_clears.lost();
                 deactivated.notices = inner.notices.notices(None);
                 deactivated.notices.extend(inner.edits);
                 Ok(deactivated.map(|loaded| Plugin {
                     loaded,
                     instance: inner.instance,
+                    notices_lost,
                     resize,
                 }))
             }

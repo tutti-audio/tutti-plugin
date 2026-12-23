@@ -1,0 +1,90 @@
+//! Loading a preset the plugin finds itself, inactive and active.
+
+use tutti_plugin_types::{Error, PresetLocation};
+
+use crate::format::{FormatPlugin, Loaded, each_format};
+use crate::{Controller, Plugin};
+
+impl Plugin {
+    /// Has a CLAP plugin load a preset from its own files, or one built into it.
+    ///
+    /// `location` says where the preset is, and `key` which one it is in a location that holds several. A scan of the
+    /// plugin's presets gives both. The plugin reads the file: you do not open it.
+    ///
+    /// The plugin also reports how it went, in [`Notice::PresetLoaded`](crate::Notice::PresetLoaded) or
+    /// [`Notice::PresetFailed`](crate::Notice::PresetFailed). Read every value you show again after this call.
+    ///
+    /// For a `.vstpreset` file of a VST 3 plugin, [restore](Self::restore) the state it holds instead.
+    ///
+    /// # Errors
+    ///
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): a VST 3 plugin, or a CLAP plugin that loads no preset itself.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the path or the key holds a NUL byte, or, on Windows, the
+    ///   path is not valid Unicode.
+    /// - [`Refused`](crate::ErrorKind::Refused): the plugin could not load it.
+    ///
+    /// A plugin can also fail with another kind.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(plugin: &mut tutti_plugin_host::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// use tutti_plugin_host::PresetLocation;
+    ///
+    /// plugin.load_preset(&PresetLocation::File("/presets/pad.fxp".into()), None)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Format details
+    ///
+    /// CLAP: `preset-load`.
+    pub fn load_preset(
+        &mut self,
+        location: &PresetLocation,
+        key: Option<&str>,
+    ) -> Result<(), Error> {
+        each_format!(&mut self.loaded, Loaded(plugin) => {
+            FormatPlugin::load_preset(plugin, location, key)
+        })
+    }
+}
+
+impl Controller {
+    /// Has a CLAP plugin load a preset while it is active, like [`Plugin::load_preset`](crate::Plugin::load_preset).
+    ///
+    /// The preset replaces everything set before: values you set that were still [pending](Self::pending) are
+    /// discarded. [`value`](Self::value) returns the preset's values right away.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Plugin::load_preset`](crate::Plugin::load_preset). Values that were pending before are then still
+    /// pending.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(controller: &mut tutti_plugin_host::Controller) -> Result<(), Box<dyn std::error::Error>> {
+    /// use tutti_plugin_host::PresetLocation;
+    ///
+    /// // A preset built into the plugin.
+    /// controller.load_preset(&PresetLocation::Plugin, Some("warm-pad"))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn load_preset(
+        &mut self,
+        location: &PresetLocation,
+        key: Option<&str>,
+    ) -> Result<(), Error> {
+        // Ended before the load, so that no block that starts during it gives an earlier value over the preset's.
+        let waiting = self.inner.sender.new_epoch();
+        let loaded = self.binding.load_preset(location, key);
+        if loaded.is_err() {
+            for (slot, value) in waiting {
+                self.inner.sender.store(slot, value);
+            }
+        }
+        loaded
+    }
+}

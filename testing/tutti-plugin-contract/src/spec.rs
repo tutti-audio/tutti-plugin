@@ -125,6 +125,20 @@ pub const PROGRAMS: [Named<'static>; 2] = [
     ("Conga", Some(0), Some(10), Some(40)),
 ];
 
+/// What the CLAP test plugin's preset loading does: every preset it loads puts `Gain` at [`preset::GAIN`].
+pub mod preset {
+    /// `Gain` in the preset.
+    pub const GAIN: f64 = 0.625;
+    /// The key the plugin refuses, with [`OS_ERROR`] and [`MESSAGE`].
+    pub const REFUSED: &str = "refuse";
+    /// The `os_error` of the refusal.
+    pub const OS_ERROR: i32 = 2;
+    /// The message of the refusal.
+    pub const MESSAGE: &str = "no such preset";
+    /// The key at which the plugin first says it loaded and failed other presets, of the keys `first` and `second`.
+    pub const MANY: &str = "many";
+}
+
 /// A program list's name, its parameter, and each program's name and value.
 pub type Listed<'a> = (&'a str, u32, Vec<(&'a str, f64)>);
 
@@ -508,6 +522,16 @@ pub mod trigger {
     pub const NO_TRACK: u8 = 85;
     /// VST 3: as [`PROGRAM_PARAM`], with a list one longer than a host lists.
     pub const HUGE_PROGRAM_LIST: u8 = 91;
+    /// CLAP: the plugin has no `clap.preset-load`.
+    pub const NO_PRESET_LOAD: u8 = 92;
+    /// CLAP: `params.clear` of `Gain`'s automation, twice, of `Mode`'s modulation, of `Tone`'s automation and then
+    /// its modulation, of all of `Meter`, of `Hidden` with a flag CLAP 1.2 has not, and of a parameter the plugin
+    /// does not declare, as of one it has removed.
+    pub const CLEAR: u8 = 93;
+    /// CLAP: `params.clear` of all of each of the [`CLEARED`](super::CLEARED) undeclared parameters from 1000 on.
+    pub const CLEAR_MANY: u8 = 94;
+    /// CLAP: as [`CLEAR_MANY`], of as many parameters after those.
+    pub const CLEAR_MORE: u8 = 95;
     /// The plugin renames its kick and says its note names changed.
     pub const PITCH_NAMES: u8 = 86;
     /// VST 3: the drums move to channel 11 of the event input, and the plugin says so.
@@ -565,6 +589,9 @@ pub fn read_tone(format: Format, n: f64) -> f64 {
         Format::Vst3 => n,
     }
 }
+
+/// The parameters each of [`trigger::CLEAR_MANY`] and [`trigger::CLEAR_MORE`] names.
+pub const CLEARED: u32 = 200;
 
 /// The commands of a flood that find the binding's queue of 256 full: it makes 300.
 pub const FLOOD_LOST: u64 = 44;

@@ -5,7 +5,7 @@ use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
     Closed, Error, ErrorKind, Failed, Host, Layout, NoteName, ParamInfo, PluginSource, Ports,
-    ProgramList, Setup, State, StatePurpose, TrackInfo,
+    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 
 use crate::activate::Activated;
@@ -119,6 +119,8 @@ pub(crate) trait FormatPlugin: Sized {
     fn note_names(&mut self) -> Result<Vec<NoteName>, Error>;
 
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error>;
+
+    fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error>;
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error>;
 

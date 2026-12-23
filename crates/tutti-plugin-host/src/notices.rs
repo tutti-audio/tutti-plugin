@@ -10,7 +10,7 @@ use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::{Controller, Plugin};
 
 /// The notices raised and not yet returned, as flags.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Raised {
     /// A restart was asked for, whether or not [`reasons`](Self::reasons) says why.
     pub(crate) restart: bool,
@@ -18,8 +18,13 @@ pub(crate) struct Raised {
     pub(crate) ports_renamed: bool,
     pub(crate) note_names: bool,
     pub(crate) programs: bool,
+    /// The last [`Notice::PresetLoaded`] and [`Notice::PresetFailed`]: one of each, however often the plugin says.
+    pub(crate) preset_loaded: Option<Notice>,
+    pub(crate) preset_failed: Option<Notice>,
     pub(crate) values: bool,
     pub(crate) info: bool,
+    /// The [`Notice::ParamClearRequested`]s, one per parameter.
+    pub(crate) param_clears: Notices,
     pub(crate) tail: bool,
     pub(crate) state_dirty: bool,
     pub(crate) process: bool,
@@ -44,8 +49,12 @@ impl Raised {
         self.ports_renamed |= other.ports_renamed;
         self.note_names |= other.note_names;
         self.programs |= other.programs;
+        self.preset_loaded = other.preset_loaded.or(self.preset_loaded.take());
+        self.preset_failed = other.preset_failed.or(self.preset_failed.take());
         self.values |= other.values;
         self.info |= other.info;
+        self.param_clears.add_lost(other.param_clears.lost());
+        self.param_clears.extend(other.param_clears);
         self.tail |= other.tail;
         self.state_dirty |= other.state_dirty;
         self.process |= other.process;
@@ -63,6 +72,9 @@ impl Raised {
             reasons: self.reasons & RestartReasons::RELOAD,
             note_names: self.note_names,
             programs: self.programs,
+            param_clears: self.param_clears,
+            preset_loaded: self.preset_loaded,
+            preset_failed: self.preset_failed,
             state_dirty: self.state_dirty,
             process: self.process,
             flush: self.flush,
@@ -96,6 +108,8 @@ impl Raised {
             self.ports_renamed.then_some(Notice::PortsRenamed),
             self.note_names.then_some(Notice::NoteNamesChanged),
             self.programs.then_some(Notice::ProgramsChanged),
+            self.preset_loaded,
+            self.preset_failed,
             tail.map(Notice::TailChanged),
             self.state_dirty.then_some(Notice::StateDirty),
             self.process.then_some(Notice::ProcessRequested),
@@ -107,6 +121,7 @@ impl Raised {
         ]
         .into_iter()
         .flatten()
+        .chain(self.param_clears)
         .collect::<Notices>()
         .into_vec()
     }
@@ -140,6 +155,7 @@ impl Plugin {
         let mut raised = self.take_raised();
         let edits = each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut raised));
         raised.editor |= edits.editor;
+        self.notices_lost += raised.param_clears.lost();
         if raised.editor_closed {
             self.forget_ended_editor();
         }
@@ -199,7 +215,8 @@ impl Controller {
     ///
     /// Notices about the plugin come first, each at most once however often the plugin raised it. The edits follow. The
     /// notices about the plugin are in this order: [`Notice::Restart`], [`Notice::ParamsChanged`],
-    /// [`Notice::PortsRenamed`], [`Notice::NoteNamesChanged`], [`Notice::ProgramsChanged`], [`Notice::TailChanged`],
+    /// [`Notice::ParamClearRequested`], [`Notice::PortsRenamed`], [`Notice::NoteNamesChanged`],
+    /// [`Notice::ProgramsChanged`], [`Notice::PresetLoaded`], [`Notice::PresetFailed`], [`Notice::TailChanged`],
     /// [`Notice::StateDirty`], [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`],
     /// [`Notice::EditorResize`], [`Notice::EditorClosed`], [`Notice::RunLoopChanged`].
     ///
@@ -240,11 +257,12 @@ impl Controller {
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         // Asked again from inside the call: owed to the next take, so this one ends.
-        if self.collect_notices().callback {
+        if self.collect_notices() {
             self.binding.on_main_thread();
         }
         self.sync_controller();
         let raised = std::mem::take(&mut self.inner.notices);
+        self.inner.notices_lost += raised.param_clears.lost();
         if raised.editor_closed {
             self.forget_ended_editor();
         }
@@ -254,12 +272,13 @@ impl Controller {
         notices
     }
 
-    /// Takes what the plugin raised and keeps it for the take. Returns what was raised.
-    fn collect_notices(&mut self) -> Raised {
+    /// Takes what the plugin raised and keeps it for the take. Returns whether it asked for a main-thread call.
+    fn collect_notices(&mut self) -> bool {
         let raised = self.binding.take_raised();
+        let callback = raised.callback;
         self.inner.values_to_follow |= raised.values;
         self.inner.notices.merge(raised);
-        raised
+        callback
     }
 
     /// Reads what the plugin told so far, and keeps its notices for the take. A VST 3 edit controller that is an object
@@ -315,6 +334,8 @@ impl Controller {
     pub fn counts(&self) -> ControllerCounts {
         let mut counts = self.binding.counts();
         counts.values_clamped = self.inner.values_clamped;
+        // Beside what the binding lost, what did not fit in the notices kept here.
+        counts.notices_lost += self.inner.notices_lost + self.inner.notices.param_clears.lost();
         counts
     }
 }

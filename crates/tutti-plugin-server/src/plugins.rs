@@ -422,6 +422,17 @@ impl Plugins {
                     (State::Active(active), Ask::Programs) => {
                         active.controller()?.programs().map(Answer::Programs)
                     }
+                    (State::Inactive(plugin), Ask::LoadPreset { location, key }) => plugin
+                        .load_preset(&location, key.as_deref())
+                        .map(|()| Answer::Done),
+                    (State::Active(active), Ask::LoadPreset { location, key }) => {
+                        // As a restore: a block sent before the load gives the plugin no value after it.
+                        instance.signal.restoring();
+                        active
+                            .controller()?
+                            .load_preset(&location, key.as_deref())
+                            .map(|()| Answer::Done)
+                    }
                     (State::Active(active), Ask::Params) => {
                         active.controller()?.params().map(Answer::Params)
                     }

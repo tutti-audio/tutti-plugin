@@ -29,6 +29,8 @@
 //! | [`CALLBACK_AGAIN`] | `request_callback`, and again from each `on_main_thread` | |
 //! | [`EVERYTHING`] | all of the above but the callbacks and `ALL_PARAMS`, last first | likewise |
 //! | [`TWICE`] | `mark_dirty` and `params.rescan(VALUES)`, each twice | likewise |
+//! | [`CLEAR`] | `params.clear` of several parameters and flags | |
+//! | [`CLEAR_MANY`], [`CLEAR_MORE`] | `params.clear` of 200 parameters it does not have, from 1000 and 1200 on | |
 //! | [`MISUSE`] | `params.clear` from a thread of its own | `setDirty` from a thread of its own |
 //! | [`FLOOD`] | [`FLOOD_COMMANDS`] calls of `params.clear` | as many of `requestOpenEditor` |
 //! | [`AT_ACTIVATION`] | from `activate`: latency, tail, restart, values, dirty; from `apply_configuration`: ports | from `setActive(true)`, the controller: latency, restart, values, dirty |
@@ -73,6 +75,7 @@
 //! | [`NO_STATE_CONTEXT`] | the plugin has no `clap.state-context` | |
 //! | [`PROGRAM_PARAM`] | | `Mode` is the program change parameter of unit `Bank`, with a program per step |
 //! | [`NO_TRACK`] | the plugin has no `clap.track-info` | |
+//! | [`NO_PRESET_LOAD`] | the plugin has no `clap.preset-load` | |
 //! | [`HUGE_PROGRAM_LIST`] | | as [`PROGRAM_PARAM`], but `Bank`'s list counts 2^20 + 1 programs |
 //!
 //! The next are the fake editor's. Those that tell ask the host, on the main thread unless they say otherwise, and
@@ -237,6 +240,10 @@ pub(crate) const NO_PITCH_NAMES: u8 = 88;
 pub(crate) const PROGRAM_PARAM: u8 = 89;
 pub(crate) const NO_STATE_CONTEXT: u8 = 90;
 pub(crate) const HUGE_PROGRAM_LIST: u8 = 91;
+pub(crate) const NO_PRESET_LOAD: u8 = 92;
+pub(crate) const CLEAR: u8 = 93;
+pub(crate) const CLEAR_MANY: u8 = 94;
+pub(crate) const CLEAR_MORE: u8 = 95;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

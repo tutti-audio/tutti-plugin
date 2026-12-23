@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{Closed, Error, Failed, Host, InstanceId, ParamInfo, PluginSource, Ports};
 use tutti_rt_main_thread::MainThreadMarker;
+use tutti_units::Losses;
 
 use crate::editor::Resize;
 use crate::format::{FormatPlugin, Loaded, each_format};
@@ -40,6 +41,8 @@ static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 pub struct Plugin {
     pub(crate) loaded: Loaded,
     pub(crate) instance: InstanceId,
+    /// The notices dropped for want of room since the plugin was loaded, which an activation's counts go on from.
+    pub(crate) notices_lost: Losses,
     /// The app's answer to the resizes the plugin's editor asks for, which an [open](crate::Editor::open_in) sets.
     pub(crate) resize: Resize,
 }
@@ -95,6 +98,7 @@ impl Plugin {
         Ok(Plugin {
             loaded,
             instance: InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)),
+            notices_lost: Losses::ZERO,
             resize,
         })
     }
@@ -121,6 +125,7 @@ impl Plugin {
             failed.map(|loaded| Plugin {
                 loaded,
                 instance: self.instance,
+                notices_lost: self.notices_lost,
                 resize: self.resize,
             })
         })
