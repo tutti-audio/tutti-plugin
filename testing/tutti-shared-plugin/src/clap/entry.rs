@@ -41,6 +41,12 @@ static DESCRIPTOR: Descriptor = Descriptor(clap_plugin_descriptor {
     features: FEATURES.0.as_ptr(),
 });
 
+/// What the plugin says of itself in a file named `blank-id`, whose factory lists it as any other does.
+static BLANK_ID: Descriptor = Descriptor(clap_plugin_descriptor {
+    id: c" ".as_ptr(),
+    ..DESCRIPTOR.0
+});
+
 static FACTORY: clap_plugin_factory = clap_plugin_factory {
     get_plugin_count: Some(count),
     get_plugin_descriptor: Some(descriptor),
@@ -100,5 +106,10 @@ unsafe extern "C" fn create(
     if host.is_null() || !unsafe { is_id(id, c"tutti.shared") } {
         return ptr::null();
     }
-    Instance::create(&DESCRIPTOR.0, host)
+    let descriptor = if super::presets::is_file("blank-id") {
+        &BLANK_ID
+    } else {
+        &DESCRIPTOR
+    };
+    Instance::create(&descriptor.0, host)
 }

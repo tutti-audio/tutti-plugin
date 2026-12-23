@@ -22,9 +22,9 @@ use crate::format::Loaded;
 use crate::menu::Menus;
 use crate::notices::Raised;
 
-/// The id the plugin was created by.
+/// The id the plugin gives itself, which a load checks.
 pub(super) fn plugin_id(descriptor: &Descriptor) -> PluginId {
-    let id = ClapId::new(descriptor.id.clone()).expect("a plugin is created only by a usable id");
+    let id = ClapId::new(descriptor.id.clone()).expect("a load refuses a plugin with no usable id");
     PluginId::Clap(id)
 }
 

@@ -81,10 +81,18 @@ pub(crate) fn load(
             |id| ClapId::new(id).map(PluginId::Clap),
         )?,
     };
-    factory.create_plugin(&binding, &id).map_err(|e| {
+    let plugin = factory.create_plugin(&binding, &id).map_err(|e| {
         error_map::clap(
             format!("{call}: the CLAP plugin `{id}` could not be created"),
             e,
         )
-    })
+    })?;
+    // The plugin describes itself again once it is made, and may do that badly.
+    if ClapId::new(plugin.descriptor().id.as_str()).is_none() {
+        return Err(Error::new(
+            ErrorKind::Malformed,
+            format!("{call}: the CLAP plugin `{id}` gives itself no usable id"),
+        ));
+    }
+    Ok(plugin)
 }

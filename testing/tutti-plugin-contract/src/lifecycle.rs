@@ -9,7 +9,7 @@ use tutti_units::{Latency, SampleRate, Samples, Tail};
 
 use crate::cases::{
     Case, Ctx, chain, close, configure, configure_controller, controller_transcripts, deactivate,
-    load, transcripts, trigger_plugin,
+    load, transcripts, trigger_plugin, try_load,
 };
 use crate::{Format, spec};
 
@@ -106,6 +106,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     let only: Vec<(&'static str, Case)> = match format {
         // CLAP's layout extension is optional; VST 3's call is not.
         Format::Clap => vec![
+            ("a_plugin_with_a_blank_id_is_refused", refuses_a_blank_id),
             (
                 "a_fixed_layout_is_unsupported",
                 a_fixed_layout_is_unsupported,
@@ -171,6 +172,15 @@ fn says_which_plugin_it_is(ctx: &Ctx<'_>) {
     let plugin = deactivate(controller, processor);
     assert_eq!((plugin.plugin_id(), plugin.name()), (id, name));
     close(plugin);
+}
+
+/// A plugin that gives itself a blank id once it is made is refused when it is loaded.
+fn refuses_a_blank_id(ctx: &Ctx<'_>) {
+    let path = ctx.rig.dir().join("blank-id.clap");
+    std::fs::copy(ctx.rig.file(ctx.format), &path).expect("a copy of the test plugin");
+    let error = try_load(ctx, &path, &spec::plugin_id(ctx.format), None)
+        .expect_err("the plugin has no usable id");
+    assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
 }
 
 fn setup_with(layout: Layout, rate: SampleRate, block: u32) -> Setup {
