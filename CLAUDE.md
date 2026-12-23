@@ -80,7 +80,7 @@ point an app to `tutti-plugin`.
    and the processes are beside it. Presets are found beside them too: a CLAP plugin's by the crawl of its preset
    discovery factory, in the child; VST 3's by reading the headers of the files in the preset folders, with no child.
    Depends on child, db (with `serde`), types (with `serde`, for `PresetLocation`, the value `load_preset` takes), the
-   format bindings (`tutti-clap`, `tutti-vst3`, optional), `tutti-rt-main-thread`, on `tracing` for diagnostics, and on `shared_child` to wait for a
+   format bindings (`tutti-clap`, `tutti-vst3`, optional), `tutti-rt-main-thread`, `tutti-rt-lock`, on `tracing` for diagnostics, and on `shared_child` to wait for a
    child and kill it from two threads. It follows the I/O-crate rule: a call blocks only on a child's exit, up to the
    limit the caller sets; it owns and names the thread that waits for each child, and joins it on drop. It has no future
    and no poll form.
@@ -113,7 +113,8 @@ point an app to `tutti-plugin`.
 7. `tutti-plugin-client`: the app's side of plugins hosted in a server process. Depends on wire, child,
    db and types, the value crates its API names, `tutti-ipc-channel` (with `serde` and `postcard`),
    `tutti-ipc-exchange` (an activation's blocks), `tutti-rt-seqlock` and `tutti-rt-metrics` (the values set for an
-   active plugin, to its processor), `bytemuck` and `raw-window-handle` (an editor's parent window), and behind `ara`
+   active plugin, to its processor), `tutti-rt-lock`, `bytemuck` and `raw-window-handle` (an editor's parent window), on
+   macOS on `tutti-ipc-workgroup` (the workgroup of the app's audio device), and behind `ara`
    on `tutti-ara` (its values) and `tutti-rt-scope`; never on the host or a format binding. Each server has three
    named threads: one reads, one writes, one waits for the exit; each ARA document has threads of its own that read
    the app's audio. No call waits for the server but `spawn`, a
@@ -121,8 +122,9 @@ point an app to `tutti-plugin`.
    allocate, free, lock or touch the channel. `#![forbid(unsafe_code)]`.
 8. `tutti-plugin-server`: the server, a library and its one-line executable. Depends on wire, types, child, host (the
    features `clap` and `vst3` forward to it, and `ara` to it and wire, with `tutti-ara` and `tutti-units`),
-   `tutti-ipc-channel`, `tutti-ipc-exchange`, `tutti-rt-main-thread`, `tutti-rt-scope`, `thread-priority`, `bytemuck`,
-   `arrayvec` and `raw-window-handle`, and for its main loop and editor windows on the OS bindings: `libc` and `rustix`
+   `tutti-ipc-channel`, `tutti-ipc-exchange`, `tutti-rt-main-thread`, `tutti-rt-scope`, `tutti-rt-lock`, `bytemuck`,
+   `arrayvec` and `raw-window-handle`; for its audio threads on `thread-priority` on unix but macOS, and on macOS on
+   `mach2` (their time constraint) and `tutti-ipc-workgroup` (the workgroup they join); and for its main loop and editor windows on the OS bindings: `libc` and `rustix`
    on unix, `x11rb` on Linux, `objc2`, `objc2-app-kit`, `objc2-foundation` and `core-foundation-sys` on macOS,
    `windows-sys` on Windows. Behind `rtkit` (on by default), on Linux alone, it depends on `zbus` and `zruntime`, to ask
    RealtimeKit for the real-time priority that the system refuses. Its main thread is the plugins' main thread; each active plugin has an
