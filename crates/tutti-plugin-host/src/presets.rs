@@ -83,6 +83,8 @@ impl Controller {
         self.binding.load_preset(&location, key)?;
         self.inner.sender.new_epoch();
         drop(loading);
+        // A values change the load reported is taken now, not at a take after the values set next.
+        self.sync_controller();
         Ok(())
     }
 }

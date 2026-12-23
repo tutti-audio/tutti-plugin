@@ -68,6 +68,7 @@ impl Raised {
         self.editor_resize = other.editor_resize.or(self.editor_resize);
         self.editor_closed |= other.editor_closed;
         self.run_loop |= other.run_loop;
+        self.callback |= other.callback;
     }
 
     /// What is left of notices raised before an activation read the plugin: a reload, which no activation does, and
@@ -262,6 +263,9 @@ impl Controller {
     /// - This call runs the plugin's main-thread callback (`on_main_thread`) if the plugin asked for it.
     /// - If the plugin says that its editor was destroyed, the editor is closed here. A plugin that asks to hide its
     ///   editor is refused, because the window is yours.
+    /// - When the plugin reports that its values changed, for example after loading a preset, its values take effect
+    ///   at once: values you set, on either half, that it has not taken are dropped. CLAP does not say when the change
+    ///   happened, so a value set after it and before this call is dropped too. Set it again after this call.
     ///
     /// # VST 3
     ///
@@ -279,13 +283,15 @@ impl Controller {
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         // Asked again from inside the call: owed to the next take, so this one ends.
-        if self.collect_notices() {
+        self.collect_notices();
+        if std::mem::take(&mut self.inner.notices.callback) {
             self.binding.on_main_thread();
             // What the call raised.
             self.collect_notices();
         }
         self.apply_notices();
         let raised = std::mem::take(&mut self.inner.notices);
+        self.inner.notices.callback = raised.callback;
         self.inner.notices_lost += raised.param_clears.lost();
         if raised.editor_closed {
             self.forget_ended_editor();
@@ -296,8 +302,8 @@ impl Controller {
         notices
     }
 
-    /// Takes what the plugin raised and keeps it for the take. Returns whether it asked for a main-thread call.
-    fn collect_notices(&mut self) -> bool {
+    /// Takes what the plugin raised and keeps it for the take, a request for a main-thread call among it.
+    fn collect_notices(&mut self) {
         let mut raised = self.binding.take_raised();
         let binding = &mut self.binding;
         // A plugin that fails to list its items still asks for the menu.
@@ -305,10 +311,8 @@ impl Controller {
             .inner
             .menus
             .take(|param, number| binding.menu_items(param, number).unwrap_or_default());
-        let callback = raised.callback;
         self.inner.values_to_follow |= raised.values;
         self.inner.notices.merge(raised);
-        callback
     }
 
     /// Reads what the plugin told so far, and keeps its notices for the take. A VST 3 edit controller that is an object
@@ -323,8 +327,13 @@ impl Controller {
     fn apply_notices(&mut self) {
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
-        if std::mem::take(&mut self.inner.values_to_follow) && self.binding.separate_controller() {
-            self.follow_controller();
+        if std::mem::take(&mut self.inner.values_to_follow) {
+            if self.binding.separate_controller() {
+                self.follow_controller();
+            } else {
+                // CLAP's new values take effect at once (`params.h`): a value set before and not yet taken is older.
+                self.inner.sender.new_epoch();
+            }
         }
         // After the edits and a values change, so that what they brought is not overwritten.
         self.binding.tell_values(&self.inner.sender);

@@ -1,6 +1,9 @@
 //! `clap.track-info`: when the host says the track changed, and when the plugin is activated, the plugin reads it and
 //! records what it read.
 
+use super::notices;
+use crate::core::spec::GAIN;
+use crate::core::trigger;
 use std::ffi::CStr;
 
 use clap_sys::ext::track_info::{
@@ -17,7 +20,13 @@ pub(super) static TRACK_INFO: clap_plugin_track_info = clap_plugin_track_info {
 
 unsafe extern "C" fn changed(plugin: *const clap_plugin) {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    read(unsafe { Instance::of(plugin) }, true);
+    let instance = unsafe { Instance::of(plugin) };
+    read(instance, true);
+    if instance.core.trigger() == trigger::VALUES_AT_TRACK {
+        instance.core.set_normalized(GAIN, 0.25);
+        // SAFETY: the host passed at creation is live, and this is its main thread.
+        unsafe { notices::tell(instance.host, trigger::VALUES) };
+    }
 }
 
 /// Asks the host for the track and records what it answers. With `every_answer`, that there is none is recorded too.

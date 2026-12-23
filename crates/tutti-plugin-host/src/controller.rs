@@ -309,12 +309,14 @@ impl Controller {
     /// # let _ = deactivate_and_save;
     /// ```
     pub fn deactivate<F: Float>(
-        self,
+        mut self,
         mut old: Processor<F>,
     ) -> Result<Deactivated<Plugin>, Failed<(Controller, Processor<F>)>> {
         if let Err(error) = self.owns(&old, "deactivate") {
             return Err(Failed::new((self, old), error));
         }
+        // What the plugin did to its values first, which may replace some of the processor's.
+        self.sync_controller();
         // Read before the processor is dropped: what was set on it is newer than what was set here.
         let untaken = old.untaken_values();
         match self.end(untaken) {

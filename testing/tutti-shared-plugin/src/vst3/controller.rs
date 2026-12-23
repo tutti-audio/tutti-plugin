@@ -535,6 +535,11 @@ impl IInfoListenerTrait for Controller {
             color = 0;
         }
         self.core.track(flags, name.as_bytes(), color as u32, 0.0);
+        if self.core.trigger() == trigger::VALUES_AT_TRACK {
+            self.core.set_normalized(spec::GAIN, 0.25);
+            // SAFETY: the handler is null or the live one the host set, and this is its main thread.
+            unsafe { notices::tell(self.handler.load(Ordering::Acquire), trigger::VALUES) };
+        }
         kResultOk
     }
 }

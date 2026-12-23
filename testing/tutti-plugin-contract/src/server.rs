@@ -52,6 +52,7 @@ pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
     list
 }
 
+const UNSENT: &str = "a server's client keeps a value it has not sent over the plugin's values change: a VST 3 value can be what caused the change";
 const SET_VALUE: &str = "`set_value` on the processor is in process only";
 const ANSWER: &str =
     "the server answers a plugin's resize with its own window, not with a closure of the app's";
@@ -84,7 +85,6 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
         ("a_reset_without_a_controller_is_gone", RESET),
         ("the_wake_runs_once_between_takes", WAKE),
         ("a_block_the_plugin_fails_keeps_its_values", RESCRIPT),
-        ("a_values_change_and_a_waiting_value", RESCRIPT),
         (
             "telling_the_edit_controller_gives_the_processor_nothing",
             TELL,
@@ -123,6 +123,7 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
             ),
         ]),
         Format::Vst3 => skips.extend([
+            ("a_values_change_and_a_waiting_value", UNSENT),
             ("a_refused_push_gives_the_item_back", MAPPED),
             ("a_message_that_is_not_mapped_is_refused", MAPPED),
             ("a_mapping_changed_during_activation_is_the_one_used", MAPPED),

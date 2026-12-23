@@ -4,10 +4,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::hosting::{Controller, Plugin, Processor};
+use crate::hosting::{Controller, Hosting, Plugin, Processor};
 use tutti_buffers::Float;
 use tutti_plugin_host::ControllerCounts;
-use tutti_plugin_types::{Notice, ParamId, RestartReasons};
+use tutti_plugin_types::{Notice, ParamId, RestartReasons, TrackInfo};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Latency, Losses, Normalized, Samples, Tail};
 
@@ -282,30 +282,69 @@ fn during_activation(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// A value waits for a block while the plugin changes its values: CLAP keeps the app's, VST 3 takes the controller's,
-/// which heard the app's and then changed.
+/// A value waits for a block while the plugin changes its values: the plugin's newer value stands, and the one set
+/// before is not given. A value set after the change and before the take stays in VST 3, whose controller heard it;
+/// CLAP does not say which came first, and in process drops it too. From a server it is dropped only when it was set
+/// before the server's notice arrived.
 fn waiting_values(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx);
     let gain = ParamId::new(id::GAIN);
     let n = |v| Normalized::new(v).expect("a normalized value");
-    controller.set(gain, n(0.875)).expect("a value");
-    trigger_controller(&mut controller, 0, trigger::VALUES, Some(0.25));
-    assert_eq!(controller.take_notices(), [params(true, false)]);
-    let value = match ctx.format {
-        Format::Clap => 0.875,
-        Format::Vst3 => 0.25,
+    let changed = || {
+        let (mut controller, processor) = start(ctx);
+        trigger_controller(&mut controller, 0, trigger::VALUES_AT_TRACK, None);
+        controller.set(gain, n(0.875)).expect("a value");
+        controller
+            .set_track(&TrackInfo::default())
+            .expect("a track");
+        (controller, processor)
     };
-    assert_eq!(controller.pending(), [(gain, n(value))]);
+    let gains = |controller: &mut Controller| -> Vec<f64> {
+        records(&controller_transcripts(controller)[0], Kind::ParamIn)
+            .iter()
+            .filter(|(param, _)| *param == id::GAIN)
+            .map(|&(_, value)| value)
+            .collect()
+    };
+
+    let (mut controller, mut processor) = changed();
+    assert_eq!(controller.take_notices(), [params(true, false)]);
+    // A VST 3 value that waited becomes the controller's.
+    let waiting = match ctx.format {
+        Format::Clap => vec![],
+        Format::Vst3 => vec![(gain, n(0.25))],
+    };
+    assert_eq!(controller.pending(), waiting);
+    assert_eq!(controller.value(gain).expect("a value"), n(0.25));
+    let before = gains(&mut controller).len();
     run(&mut processor);
-    let given = records(&controller_transcripts(&mut controller)[0], Kind::ParamIn);
-    let last = given
-        .iter()
-        .rev()
-        .find(|(param, _)| *param == id::GAIN)
-        .expect("the gain was given");
-    assert_eq!(last.1, spec::sent(ctx.format, id::GAIN, value));
-    assert_eq!(controller.pending().len(), 0);
+    let given = match ctx.format {
+        Format::Clap => vec![],
+        Format::Vst3 => vec![spec::sent(ctx.format, id::GAIN, 0.25)],
+    };
+    assert_eq!(gains(&mut controller)[before..], given);
     end(controller, processor);
+
+    let (mut controller, processor) = changed();
+    controller.set(gain, n(0.5)).expect("a value");
+    let _ = controller.take_notices();
+    // The notice of a server arrived before the answer of `set_track`, so this value is known to be after it.
+    let waiting = match (ctx.format, ctx.hosting) {
+        (Format::Clap, Hosting::InProcess) => vec![],
+        _ => vec![(gain, n(0.5))],
+    };
+    assert_eq!(controller.pending(), waiting);
+    end(controller, processor);
+
+    // What waits at a deactivation is what the change left.
+    let (controller, processor) = changed();
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let waiting = match ctx.format {
+        Format::Clap => vec![],
+        Format::Vst3 => vec![(gain, n(0.25))],
+    };
+    assert_eq!(deactivated.pending, waiting);
 }
 
 /// The test plugin, loaded by a host that counts its wakes.

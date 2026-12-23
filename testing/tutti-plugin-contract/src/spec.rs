@@ -556,6 +556,8 @@ pub mod trigger {
     pub const EDIT_GESTURE: u8 = 24;
     /// [`EDIT_GESTURE`] from a flush the plugin asks for (CLAP); at once, as it, for VST 3.
     pub const EDIT_AT_FLUSH: u8 = 100;
+    /// From the next track the plugin is given, `Gain` is 0.25 and the values changed.
+    pub const VALUES_AT_TRACK: u8 = 101;
     /// A gesture on `Gain` begins and performs 0.75.
     pub const EDIT_OPEN: u8 = 25;
     /// The gesture on `Gain` ends.

@@ -150,6 +150,7 @@
 //! | [`OPEN_EDITOR`] | `requestOpenEditor`, twice |
 //! | [`EDIT_ECHO`] | nothing now; from then on VST 3's `setParamNormalized` performs the value it is given |
 //! | [`EDIT_AT_ACTIVATION`] | from `setActive(true)`: as [`EDIT_GESTURE`] (VST 3) |
+//! | [`VALUES_AT_TRACK`] | from `track_info.changed`: `Gain` becomes 0.25, then as [`VALUES`] | from `setChannelContextInfos`: likewise |
 //! | [`EDIT_AT_FLUSH`] | CLAP asks for a flush, and each flush of no events gives [`EDIT_GESTURE`]; VST 3 as [`EDIT_GESTURE`] |
 
 use super::spec::{GAIN, HIDDEN, METER, TONE};
@@ -331,6 +332,7 @@ pub(crate) fn at_activation(told: u8) -> bool {
 }
 
 pub(crate) const EDIT_AT_FLUSH: u8 = 100;
+pub(crate) const VALUES_AT_TRACK: u8 = 101;
 
 /// More commands than either binding's queue holds.
 pub(crate) const FLOOD_COMMANDS: u32 = 300;
