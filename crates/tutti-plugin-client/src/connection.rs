@@ -227,6 +227,11 @@ impl Connection {
         }
     }
 
+    /// Lets the server's process take the foreground ([`Group::allow_foreground`]).
+    pub(crate) fn allow_foreground(&self) {
+        self.shared.group.allow_foreground();
+    }
+
     /// Whether the editor of `plugin` is open, as last heard; false once the server has ended.
     pub(crate) fn editor_open(&self, plugin: InstanceId) -> bool {
         let state = self.shared.state();

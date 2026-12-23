@@ -2,7 +2,7 @@
 
 #![expect(
     unsafe_code,
-    reason = "job objects and error modes are Win32 calls with no safe form"
+    reason = "job objects, error modes and the foreground are Win32 calls with no safe form"
 )]
 
 use std::io;
@@ -23,15 +23,18 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, GetCurrentProcess, TerminateProcess,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 #[derive(Debug)]
 pub(crate) struct Group {
     job: OwnedHandle,
+    /// The child's process id.
+    child: u32,
 }
 
 impl Group {
     pub(crate) fn spawn(command: &mut Command) -> io::Result<(Child, Group)> {
-        let group = Group::new()?;
+        let mut group = Group::new()?;
         let mut child = command.creation_flags(CREATE_NO_WINDOW).spawn()?;
         // SAFETY: both handles are open and owned here.
         let assigned = unsafe {
@@ -46,6 +49,7 @@ impl Group {
             let _ = child.wait();
             return Err(error);
         }
+        group.child = child.id();
         Ok((child, group))
     }
 
@@ -72,12 +76,17 @@ impl Group {
         if set == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(Group { job })
+        Ok(Group { job, child: 0 })
     }
 
     pub(crate) fn kill(&self) {
         // SAFETY: an open job handle.
         unsafe { TerminateJobObject(self.job.as_raw_handle().cast(), 1) };
+    }
+
+    pub(crate) fn allow_foreground(&self) {
+        // SAFETY: takes a process id and no pointer; the call is refused for a process that may not give it.
+        unsafe { AllowSetForegroundWindow(self.child) };
     }
 
     pub(crate) fn wait(&self, child: &mut Child) -> io::Result<ExitStatus> {

@@ -34,6 +34,8 @@ impl Group {
         }
     }
 
+    pub(crate) fn allow_foreground(&self) {}
+
     pub(crate) fn wait(&self, child: &mut Child) -> io::Result<ExitStatus> {
         // Waits for the exit and leaves the child unreaped, so that its id still names its group below.
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;

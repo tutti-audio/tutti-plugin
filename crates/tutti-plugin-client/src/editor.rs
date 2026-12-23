@@ -25,8 +25,10 @@ use crate::wire::{Answer, Ask};
 /// - Activating and deactivating keep the editor open. Closing or dropping the plugin, and the server ending, close it.
 /// - [`Notice::EditorResize`](crate::Notice::EditorResize) never comes: the window is the server's.
 ///
-/// The window is a window of the server's process: it is not kept above the app's, and Windows and macOS may keep a
-/// process that is not the active one from putting it in front or giving it the keyboard until its user clicks it.
+/// The window is a window of the server's process, and is not kept above the app's. On Windows, [`open`](Self::open)
+/// lets the server put it in front, which works when the app is the foreground process at the call, as it is when its
+/// user asks for the editor; otherwise the window's taskbar button flashes. On macOS a process that is not the active
+/// one may be kept from putting the window in front or giving it the keyboard until its user clicks it.
 pub struct Editor<'a> {
     connection: &'a Arc<Connection>,
     plugin: InstanceId,
@@ -49,6 +51,8 @@ impl<'a> Editor<'a> {
     /// - [`ErrorKind::Refused`] or the binding's kind: the plugin did not make, attach or show its editor.
     pub fn open(&mut self, title: &str) -> Reply<()> {
         let title = Cow::Borrowed(title);
+        // Before the server is asked, so that it has the foreground to take when it shows the window.
+        self.connection.allow_foreground();
         self.connection.ask(
             self.plugin,
             Ask::OpenEditor { title },
@@ -74,9 +78,9 @@ impl<'a> Editor<'a> {
 
     /// Whether the editor is open, as far as the server has said. It never waits.
     ///
-    /// It is true once an [`open`](Self::open) has been answered, and false once a [`close`](Self::close) has been, once
-    /// the server has told that the window's user or the plugin closed it (no take of the notices is needed for that)
-    /// and once the server has ended.
+    /// It is true once an [`open`](Self::open) has been answered, and false once a [`close`](Self::close) has been,
+    /// once the server has told that the window's user or the plugin closed it (no take of the notices is needed for
+    /// that) and once the server has ended.
     #[must_use]
     pub fn is_open(&mut self) -> bool {
         self.connection.editor_open(self.plugin)

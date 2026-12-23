@@ -3,8 +3,8 @@
 //! A plugin can crash, hang and start processes of its own, so its host runs it in a child and keeps the means to end
 //! all of it.
 //!
-//! - For the parent: [`Group`], a child in a process group (unix) or a job object (Windows) of its own, and
-//!   [`executable_beside`], which finds the child's executable.
+//! - For the parent: [`Group`], a child in a process group (unix) or a job object (Windows) of its own, which may be
+//!   given the foreground (Windows), and [`executable_beside`], which finds the child's executable.
 //! - For the child: [`suppress_error_ui`], so that a crash ends the process instead of waiting for a click, and
 //!   [`exit_now`], which ends it whatever its threads are doing.
 //!
@@ -45,6 +45,14 @@ impl Group {
     /// there is nothing left, and this does nothing.
     pub fn kill(&self) {
         self.0.kill();
+    }
+
+    /// Lets the child put a window of its own in front, when this process may: on Windows the foreground process, as
+    /// it is while its user acts on it, hands that to one other process until the user's next input
+    /// (`AllowSetForegroundWindow`). A refusal is not reported. Other systems have no such permission to give, and this
+    /// does nothing there.
+    pub fn allow_foreground(&self) {
+        self.0.allow_foreground();
     }
 
     /// Blocks until `child`, the one [`spawn`](Group::spawn) returned, has exited, kills what it left behind and gives
