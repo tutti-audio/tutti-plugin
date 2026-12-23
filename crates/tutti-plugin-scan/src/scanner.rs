@@ -360,8 +360,11 @@ impl Scan<'_> {
         &self.skipped
     }
 
-    /// Searches the folders and takes up what an earlier scan left.
-    fn search(&mut self) -> Scanned {
+    /// Searches the folders and takes up what an earlier scan left. `None` when the scan was cancelled during the
+    /// search, which then leaves the database as it was.
+    fn search(&mut self) -> Option<Scanned> {
+        let cancel = &self.scanner.prober.cancel;
+        let result = find_plugin_files(&self.scanner.folders, &mut || cancel.is_cancelled())?;
         let prober = &self.scanner.prober;
         let recovered = recover(&prober.dir, now(), self.database, &prober.policy);
         for pending in recovered.pending {
@@ -376,7 +379,6 @@ impl Scan<'_> {
                 let _ = self.scanner.prober.dir.remove_unreadable(&unreadable);
             }
         }
-        let result = find_plugin_files(&self.scanner.folders);
         self.skipped.clone_from(&result.skipped);
         let entries = result.diff(self.database);
         for entry in &entries {
@@ -395,9 +397,9 @@ impl Scan<'_> {
         let jobs: Vec<ScanJob> = scan_jobs(&entries, &prober.policy).collect();
         self.remaining = jobs.len();
         self.probes = Some(prober.probe_all(jobs));
-        Scanned::Folders {
+        Some(Scanned::Folders {
             files: self.remaining,
-        }
+        })
     }
 
     /// Puts what `pending` says in the database.
@@ -420,7 +422,7 @@ impl Iterator for Scan<'_> {
         }
         let Some(probes) = &mut self.probes else {
             let cancelled = self.scanner.prober.cancel.is_cancelled();
-            return (!cancelled).then(|| self.search());
+            return if cancelled { None } else { self.search() };
         };
         let output = loop {
             let output = probes.next()?;

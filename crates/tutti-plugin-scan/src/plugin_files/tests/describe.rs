@@ -367,10 +367,14 @@ mod vst3 {
         plugins::vst3_holding_named(&real, "Foo", &plugins::vst3_library());
         std::fs::create_dir(base.join("plugins")).unwrap();
         std::os::unix::fs::symlink(&real, base.join("plugins").join("Foo.vst3")).unwrap();
-        let result = crate::find_plugin_files(&[crate::Folder {
-            path: base.join("plugins"),
-            ..crate::Folder::default()
-        }]);
+        let result = crate::find_plugin_files(
+            &[crate::Folder {
+                path: base.join("plugins"),
+                ..crate::Folder::default()
+            }],
+            &mut || false,
+        )
+        .unwrap();
         assert_eq!(result.files.len(), 1, "{result:?}");
 
         let loaded = describe(&result.files[0], main_thread());

@@ -50,13 +50,19 @@ use crate::Folder;
 ///
 /// This reads the file system and blocks as long as the OS takes: a dead network mount blocks it and std has no
 /// timeout for that, so the caller runs it on a thread of its own, never a UI thread.
+///
+/// `cancelled` is asked before each entry. When it says true the search stops with `None`: a part of a search is no
+/// [`SearchResult`], since comparing it with a database would remove the records of what was not reached.
 #[must_use]
-pub(crate) fn find_plugin_files(folders: &[Folder]) -> SearchResult {
+pub(crate) fn find_plugin_files(
+    folders: &[Folder],
+    cancelled: &mut dyn FnMut() -> bool,
+) -> Option<SearchResult> {
     let mut search = Search::default();
     for folder in folders {
-        search.folder(folder);
+        search.folder(folder, cancelled)?;
     }
-    search.result
+    Some(search.result)
 }
 
 /// What a search has so far.
@@ -107,14 +113,16 @@ impl Search {
 
     /// Walks `folder`: links followed, folders in the order of their names' bytes. The folder is at depth 0, so the
     /// folders at `max_depth + 1` are the ones the limit leaves unentered.
-    fn folder(&mut self, folder: &Folder) {
+    ///
+    /// `None` when `cancelled` said true, before the folder was walked to its end.
+    fn folder(&mut self, folder: &Folder, cancelled: &mut dyn FnMut() -> bool) -> Option<()> {
         let base = std::path::absolute(&folder.path).unwrap_or_else(|_| folder.path.clone());
         let absolute = Folder {
             path: base.clone(),
             ..folder.clone()
         };
         if self.walked.contains(&absolute) {
-            return;
+            return Some(());
         }
         self.walked.push(absolute);
         if !self.result.folders.contains(&base) {
@@ -127,6 +135,9 @@ impl Search {
             .sort_by_file_name()
             .into_iter();
         while let Some(item) = walk.next() {
+            if cancelled() {
+                return None;
+            }
             let entry = match item {
                 Ok(entry) => entry,
                 Err(error) => {
@@ -156,6 +167,7 @@ impl Search {
                 walk.skip_current_dir();
             }
         }
+        Some(())
     }
 
     /// Records what a walk could not read. A loop is not an error: the link is not entered again.

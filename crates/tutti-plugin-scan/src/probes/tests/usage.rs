@@ -96,7 +96,7 @@ impl App {
             pending.commit().unwrap();
         }
 
-        let found = find_plugin_files(&self.folders);
+        let found = find_plugin_files(&self.folders, &mut || false).unwrap();
         assert!(found.skipped.is_empty(), "{:?}", found.skipped);
         let entries = found.diff(&db);
         for entry in &entries {
@@ -140,7 +140,9 @@ impl App {
     fn start_and_die(&self) -> (PathBuf, AttemptId) {
         let mut prober = self.prober.clone();
         prober.parallel = std::num::NonZeroUsize::MIN;
-        let entries = find_plugin_files(&self.folders).diff(&Database::new());
+        let entries = find_plugin_files(&self.folders, &mut || false)
+            .unwrap()
+            .diff(&Database::new());
         let mut probes = prober.probe_all(scan_jobs(&entries, &prober.policy));
         let first = probes.next().expect("a file to probe");
         let died = (

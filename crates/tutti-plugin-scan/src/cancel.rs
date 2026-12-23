@@ -26,6 +26,8 @@ impl CancelHandle {
 
     /// Stops the scans that have this handle. It returns at once.
     ///
+    /// A search of the folders stops at the next entry it meets, and leaves the database as it was.
+    ///
     /// Files that are still being opened are given up. Nothing is recorded about them, so the next scan opens them
     /// again. A file whose result has already arrived is recorded.
     pub fn cancel(&self) {

@@ -21,6 +21,11 @@ pub(crate) fn folder(path: &Path) -> Folder {
     }
 }
 
+/// What a search of `folders` that nothing cancels finds.
+pub(crate) fn search(folders: &[Folder]) -> SearchResult {
+    crate::find_plugin_files(folders, &mut || false).unwrap()
+}
+
 /// `path` as the search makes it: absolute, with no link resolved.
 pub(crate) fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap()

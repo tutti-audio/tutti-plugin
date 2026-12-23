@@ -6,7 +6,7 @@ use crate::{Folder, find_plugin_files};
 use tutti_plugin_db::{Format, SearchFolder, Skipped, SkippedKind};
 
 use crate::plugin_files::tests::tree::{
-    EXT, absolute, folder, make_plugin, only_format, paths_of, write,
+    EXT, absolute, folder, make_plugin, only_format, paths_of, search, write,
 };
 
 fn rel(parts: &[&str]) -> PathBuf {
@@ -23,7 +23,7 @@ fn files_are_found_in_the_byte_order_of_their_names() {
     make_plugin(&base.join("sub").join(format!("c.{EXT}")));
     make_plugin(&base.join("a-folder").join(format!("d.{EXT}")));
 
-    let result = find_plugin_files(&[folder(tmp.path())]);
+    let result = search(&[folder(tmp.path())]);
 
     assert_eq!(
         paths_of(&result, &base),
@@ -51,7 +51,7 @@ fn a_file_records_where_it_was_found_and_a_non_plugin_is_ignored() {
         ..folder(tmp.path())
     };
 
-    let result = find_plugin_files(&[at]);
+    let result = search(&[at]);
 
     assert_eq!(result.files.len(), 1);
     assert_eq!(
@@ -70,7 +70,7 @@ fn a_folder_that_does_not_exist_is_searched_and_skipped_as_missing() {
     let tmp = tempfile::tempdir().unwrap();
     let gone = absolute(&tmp.path().join("unmounted"));
 
-    let result = find_plugin_files(&[folder(&gone)]);
+    let result = search(&[folder(&gone)]);
 
     assert!(result.files.is_empty());
     assert_eq!(result.folders, std::slice::from_ref(&gone));
@@ -87,7 +87,7 @@ fn a_folder_that_does_not_exist_is_searched_and_skipped_as_missing() {
 fn a_relative_folder_is_made_absolute() {
     let relative = rel(&["no", "such", "folder"]);
 
-    let result = find_plugin_files(&[folder(&relative)]);
+    let result = search(&[folder(&relative)]);
 
     assert_eq!(result.folders, [absolute(&relative)]);
     assert!(result.folders[0].is_absolute());
@@ -99,7 +99,7 @@ fn a_folder_named_twice_is_searched_once_and_its_files_found_once() {
     let base = absolute(tmp.path());
     make_plugin(&base.join(format!("x.{EXT}")));
 
-    let result = find_plugin_files(&[folder(tmp.path()), folder(tmp.path())]);
+    let result = search(&[folder(tmp.path()), folder(tmp.path())]);
 
     assert_eq!(result.folders, [base]);
     assert_eq!(result.files.len(), 1);
@@ -110,7 +110,7 @@ fn a_missing_folder_named_twice_is_skipped_once() {
     let tmp = tempfile::tempdir().unwrap();
     let gone = absolute(&tmp.path().join("unmounted"));
 
-    let result = find_plugin_files(&[folder(&gone), folder(&gone)]);
+    let result = search(&[folder(&gone), folder(&gone)]);
 
     assert_eq!(result.folders, std::slice::from_ref(&gone));
     assert_eq!(result.skipped.len(), 1, "{:?}", result.skipped);
@@ -126,7 +126,7 @@ fn a_folder_named_twice_at_other_ranks_is_searched_for_each_rank() {
         ..folder(tmp.path())
     };
 
-    let result = find_plugin_files(&[ranked(2), ranked(1)]);
+    let result = search(&[ranked(2), ranked(1)]);
 
     // The same file by two routes is one file, under the better rank.
     assert_eq!(result.files.len(), 1);
@@ -148,7 +148,7 @@ fn an_extension_in_another_case_is_a_plugin_only_where_the_os_folds_case() {
         crate::plugin_files::tests::tree::make_vst3(&upper);
     }
 
-    let result = find_plugin_files(&[folder(tmp.path())]);
+    let result = search(&[folder(tmp.path())]);
 
     let mut expected = vec![rel(&[&format!("Loud.{EXT}")])];
     if cfg!(windows) {
@@ -168,7 +168,7 @@ fn the_depth_limit_stops_at_the_named_folder_and_says_so() {
         ..folder(tmp.path())
     };
 
-    let result = find_plugin_files(&[limited(2)]);
+    let result = search(&[limited(2)]);
     assert!(result.files.is_empty());
     assert_eq!(
         result.skipped,
@@ -178,11 +178,11 @@ fn the_depth_limit_stops_at_the_named_folder_and_says_so() {
         }]
     );
 
-    let result = find_plugin_files(&[limited(3)]);
+    let result = search(&[limited(3)]);
     assert_eq!(result.files.len(), 1);
     assert!(result.skipped.is_empty());
 
-    let result = find_plugin_files(&[limited(0)]);
+    let result = search(&[limited(0)]);
     assert_eq!(
         result.skipped,
         [Skipped {
@@ -213,7 +213,7 @@ fn the_better_ranked_route_decides_where_a_file_was_found_whatever_the_order() {
         [outer.clone(), inner.clone()],
         [inner.clone(), outer.clone()],
     ] {
-        let result = find_plugin_files(&folders);
+        let result = search(&folders);
         assert_eq!(result.files.len(), 1, "{result:?}");
         let at = &result.files[0].folder;
         assert_eq!((at.group, at.index), (1, 3));
@@ -229,7 +229,7 @@ fn of_two_routes_of_one_rank_the_first_walked_stays() {
     let first = folder(tmp.path());
     let second = folder(&tmp.path().join("inner"));
 
-    let result = find_plugin_files(&[first, second]);
+    let result = search(&[first, second]);
 
     assert_eq!(result.files.len(), 1);
     assert_eq!(result.files[0].folder.path, base);
@@ -245,8 +245,8 @@ fn a_folder_looks_only_for_its_formats() {
         ..folder(tmp.path())
     };
 
-    assert!(find_plugin_files(&[none]).files.is_empty());
-    let all = find_plugin_files(&[folder(tmp.path())]);
+    assert!(search(&[none]).files.is_empty());
+    let all = search(&[folder(tmp.path())]);
     assert_eq!(
         only_format(&all),
         if EXT == "clap" {
@@ -270,7 +270,7 @@ mod vst3 {
         make_vst3(&bundle);
         make_vst3(&bundle.join("Contents").join("Resources").join("Inner.vst3"));
 
-        let result = find_plugin_files(&[folder(tmp.path())]);
+        let result = search(&[folder(tmp.path())]);
 
         assert_eq!(paths_of(&result, &base), [rel(&["Synth.vst3"])]);
         assert_eq!(result.files[0].format, Format::Vst3);
@@ -285,7 +285,7 @@ mod vst3 {
         make_vst3(&vendor.join("Synth.vst3"));
         write(&vendor.join("readme.txt"), b"text");
 
-        let result = find_plugin_files(&[folder(tmp.path())]);
+        let result = search(&[folder(tmp.path())]);
 
         assert_eq!(
             paths_of(&result, &base),
@@ -306,7 +306,7 @@ mod vst3 {
         let tmp = tempfile::tempdir().unwrap();
         write(&tmp.path().join("old.vst3"), b"module");
 
-        let result = find_plugin_files(&[folder(tmp.path())]);
+        let result = search(&[folder(tmp.path())]);
 
         assert!(result.files.is_empty());
         assert!(result.skipped.is_empty());
@@ -319,7 +319,7 @@ mod vst3 {
         let base = absolute(tmp.path());
         write(&base.join("old.vst3"), b"module");
 
-        let result = find_plugin_files(&[folder(tmp.path())]);
+        let result = search(&[folder(tmp.path())]);
 
         assert_eq!(paths_of(&result, &base), [rel(&["old.vst3"])]);
     }
@@ -335,7 +335,7 @@ mod vst3 {
             ..folder(tmp.path())
         };
 
-        let result = find_plugin_files(&[shallow]);
+        let result = search(&[shallow]);
 
         assert!(result.files.is_empty());
         assert!(result.skipped.contains(&Skipped {
@@ -357,7 +357,7 @@ mod vst3 {
         std::fs::create_dir(base.join("plugins")).unwrap();
         std::os::unix::fs::symlink(&real, base.join("plugins").join("Foo.vst3")).unwrap();
 
-        let result = find_plugin_files(&[folder(&base.join("plugins"))]);
+        let result = search(&[folder(&base.join("plugins"))]);
 
         assert_eq!(result.files.len(), 1, "{result:?}");
         assert_eq!(
@@ -379,7 +379,7 @@ mod clap_files {
         let base = absolute(tmp.path());
         write(&base.join("Vendor.clap").join("Synth.clap"), b"module");
 
-        let result = find_plugin_files(&[folder(tmp.path())]);
+        let result = search(&[folder(tmp.path())]);
 
         assert_eq!(
             paths_of(&result, &base),
@@ -404,7 +404,7 @@ mod clap_bundles {
         );
         write(&base.join("flat.clap"), b"module");
 
-        let result = find_plugin_files(&[folder(tmp.path())]);
+        let result = search(&[folder(tmp.path())]);
 
         assert_eq!(paths_of(&result, &base), [rel(&["Synth.clap"])]);
         assert!(result.skipped.is_empty(), "{:?}", result.skipped);
@@ -428,7 +428,7 @@ mod links {
         let link = base.join("plugins").join(format!("Foo.{EXT}"));
         symlink(&target, &link).unwrap();
 
-        let result = find_plugin_files(&[folder(&base.join("plugins"))]);
+        let result = search(&[folder(&base.join("plugins"))]);
 
         assert_eq!(result.files.len(), 1, "{result:?}");
         assert_eq!(result.files[0].load_path, link);
@@ -445,7 +445,7 @@ mod links {
         make_plugin(&base.join(format!("x.{EXT}")));
         symlink(&base, base.join("again")).unwrap();
 
-        let result = find_plugin_files(&[folder(tmp.path())]);
+        let result = search(&[folder(tmp.path())]);
 
         assert_eq!(paths_of(&result, &base), [rel(&[&format!("x.{EXT}")])]);
         assert!(result.skipped.is_empty(), "{:?}", result.skipped);
@@ -458,7 +458,7 @@ mod links {
         make_plugin(&base.join("store").join(format!("x.{EXT}")));
         symlink(base.join("store"), base.join("also-store")).unwrap();
 
-        let result = find_plugin_files(&[folder(tmp.path())]);
+        let result = search(&[folder(tmp.path())]);
 
         // `also-store` is met first, in name order: its route is the one kept.
         assert_eq!(
@@ -474,7 +474,7 @@ mod links {
         let link = base.join(format!("gone.{EXT}"));
         symlink(base.join("nowhere"), &link).unwrap();
 
-        let result = find_plugin_files(&[folder(tmp.path())]);
+        let result = search(&[folder(tmp.path())]);
 
         assert!(result.files.is_empty());
         assert_eq!(
@@ -493,7 +493,7 @@ mod links {
         make_plugin(&base.join("data").join(format!("x.{EXT}")));
         symlink(base.join("data"), base.join("home")).unwrap();
 
-        let result = find_plugin_files(&[folder(&base.join("home"))]);
+        let result = search(&[folder(&base.join("home"))]);
 
         assert_eq!(result.files.len(), 1);
         let file = &result.files[0];
@@ -528,7 +528,7 @@ mod links {
         let _restore = Restore(locked.clone());
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-        let result = find_plugin_files(&[folder(tmp.path())]);
+        let result = search(&[folder(tmp.path())]);
 
         assert_eq!(result.files.len(), 1);
         assert_eq!(
@@ -553,7 +553,7 @@ fn a_name_that_is_not_text_is_skipped_as_such() {
     write(&bad, b"module");
     write(&base.join("good.clap"), b"module");
 
-    let result = find_plugin_files(&[folder(tmp.path())]);
+    let result = search(&[folder(tmp.path())]);
 
     assert_eq!(paths_of(&result, &base), [rel(&["good.clap"])]);
     assert_eq!(
@@ -563,4 +563,21 @@ fn a_name_that_is_not_text_is_skipped_as_such() {
             kind: SkippedKind::NotUtf8
         }]
     );
+}
+
+#[test]
+fn a_cancelled_search_stops_at_the_next_entry_and_yields_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["a", "b", "c", "d"] {
+        make_plugin(&tmp.path().join(format!("{name}.{EXT}")));
+    }
+    let mut asked = 0;
+
+    let found = find_plugin_files(&[folder(tmp.path())], &mut || {
+        asked += 1;
+        asked == 2
+    });
+
+    assert_eq!(found, None, "a part of a search is no result");
+    assert_eq!(asked, 2, "nothing after the cancellation is walked");
 }
