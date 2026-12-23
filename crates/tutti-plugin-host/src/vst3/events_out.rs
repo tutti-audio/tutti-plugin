@@ -4,7 +4,7 @@ use tutti_events::Timed;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::Message;
 use tutti_plugin_types::{OutEvent, OutNoteId, Output, ParamChange};
-use tutti_units::{Losses, RoundFrom, Samples};
+use tutti_units::{Losses, RoundFrom};
 use tutti_vst3::{DataKind, Event, EventBody, OutChanges, OutEvents};
 
 use crate::vst3::expression;
@@ -36,7 +36,7 @@ pub(crate) fn take_params(changes: &OutChanges, params: &ProcessorParams, output
                     id,
                     value: point.value,
                 };
-                output.push_param(Timed::new(Samples::from(point.offset), change));
+                output.push_param(Timed::new(point.offset, change));
             } else {
                 output.add_lost(Losses::lost(1));
             }

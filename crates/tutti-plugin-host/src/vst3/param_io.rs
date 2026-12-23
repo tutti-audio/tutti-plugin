@@ -18,7 +18,7 @@ use tutti_plugin_types::{
     Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
-use tutti_units::{Normalized, OutOfRange, Tail};
+use tutti_units::{Normalized, OutOfRange, Samples, Tail};
 use tutti_vst3::{
     Active, Inactive, Main as MainState, OutChanges, ParamQueue, Plugin, PluginParams,
 };
@@ -214,13 +214,13 @@ impl ProcessorParams {
         }
         self.queues.place();
         for (slot, value) in self.receiver.waiting(count) {
-            self.queues.step(slot, 0, value, self.last[slot]);
+            self.queues
+                .step(slot, Samples::ZERO, value, self.last[slot]);
         }
         for change in pushed {
             let (slot, value) = (change.value.slot, change.value.value);
-            // An offset is inside the block, and the binding refuses a block whose frames do not fit a `u32`.
-            let offset = u32::try_from(change.offset.get()).unwrap_or(u32::MAX);
-            self.queues.step(slot, offset, value, self.last[slot]);
+            self.queues
+                .step(slot, change.offset, value, self.last[slot]);
         }
         // There are no more queues than `PARAM_QUEUES`, so this does not grow the list.
         list.extend(self.queues.with_ids(&self.params));

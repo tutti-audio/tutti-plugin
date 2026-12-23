@@ -9,7 +9,7 @@ use tutti_buffers::MaxBlock;
 use tutti_midi1::channel_voice::Message;
 use tutti_param::ParamId;
 use tutti_plugin_types::Expression;
-use tutti_units::{Normalized, RoundFrom};
+use tutti_units::{Normalized, RoundFrom, Samples};
 use tutti_vst3::tutti_events::Timed;
 use tutti_vst3::{
     BusChannel, DataKind, Event, EventBody, NoteId, NoteOff, NoteOn, ParamPoint, ParamQueue,
@@ -122,8 +122,11 @@ impl ParamQueues {
             queues: vec![Queue::default(); queues].into_boxed_slice(),
             used: 0,
             // Each item is at most its point and the one that keeps the value before it.
-            points: vec![ParamPoint::new(0, Normalized::clamped(0.0)); items.saturating_mul(2)]
-                .into_boxed_slice(),
+            points: vec![
+                ParamPoint::new(Samples::ZERO, Normalized::clamped(0.0));
+                items.saturating_mul(2)
+            ]
+            .into_boxed_slice(),
         }
     }
 
@@ -166,7 +169,7 @@ impl ParamQueues {
     pub(crate) fn step(
         &mut self,
         slot: usize,
-        offset: u32,
+        offset: Samples,
         value: Normalized,
         before: Option<Normalized>,
     ) {
@@ -180,7 +183,7 @@ impl ParamQueues {
             written[queue.len - 1].value = value;
             return;
         }
-        if let Some(earlier) = offset.checked_sub(1)
+        if let Some(earlier) = offset.get().checked_sub(1).map(Samples::new)
             && last.is_none_or(|last| last.offset < earlier)
             && let Some(kept) = last.map(|last| last.value).or(before)
         {
@@ -216,10 +219,15 @@ mod tests {
         Normalized::new(value).unwrap()
     }
 
-    fn written(queues: &ParamQueues) -> Vec<(usize, Vec<(u32, f64)>)> {
+    fn written(queues: &ParamQueues) -> Vec<(usize, Vec<(usize, f64)>)> {
         queues
             .iter()
-            .map(|(slot, p)| (slot, p.iter().map(|p| (p.offset, p.value.get())).collect()))
+            .map(|(slot, p)| {
+                (
+                    slot,
+                    p.iter().map(|p| (p.offset.get(), p.value.get())).collect(),
+                )
+            })
             .collect()
     }
 
@@ -232,9 +240,9 @@ mod tests {
         queues.count(0);
         queues.count(2);
         queues.place();
-        queues.step(2, 5, n(0.25), Some(n(0.5)));
-        queues.step(0, 0, n(1.0), Some(n(0.0)));
-        queues.step(2, 9, n(0.75), Some(n(0.5)));
+        queues.step(2, Samples::new(5), n(0.25), Some(n(0.5)));
+        queues.step(0, Samples::new(0), n(1.0), Some(n(0.0)));
+        queues.step(2, Samples::new(9), n(0.75), Some(n(0.5)));
         assert_eq!(
             written(&queues),
             [
@@ -253,11 +261,11 @@ mod tests {
             queues.count(slot);
         }
         queues.place();
-        queues.step(0, 1, n(0.1), Some(n(0.5)));
-        queues.step(0, 1, n(0.2), Some(n(0.5)));
-        queues.step(0, 2, n(0.3), Some(n(0.5)));
-        queues.step(0, 2, n(0.4), Some(n(0.5)));
-        queues.step(1, 7, n(0.6), None);
+        queues.step(0, Samples::new(1), n(0.1), Some(n(0.5)));
+        queues.step(0, Samples::new(1), n(0.2), Some(n(0.5)));
+        queues.step(0, Samples::new(2), n(0.3), Some(n(0.5)));
+        queues.step(0, Samples::new(2), n(0.4), Some(n(0.5)));
+        queues.step(1, Samples::new(7), n(0.6), None);
         assert_eq!(
             written(&queues),
             [(0, vec![(0, 0.5), (1, 0.2), (2, 0.4)]), (1, vec![(7, 0.6)])]
