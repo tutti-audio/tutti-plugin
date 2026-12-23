@@ -59,15 +59,18 @@ impl AudioAccess for NoAudio {
 
 /// The initialization and a document with one playback region, made from `plugin`'s own factory.
 pub(crate) fn document(plugin: &Plugin) -> (Initialized, Document) {
+    document_with(plugin, HostServices::builder(NoAudio).build())
+}
+
+/// As [`document`], with `services`.
+pub(crate) fn document_with(plugin: &Plugin, services: HostServices) -> (Initialized, Document) {
     let init = plugin
         .ara_factory()
         .expect("a factory that can be read")
         .expect("the test plugin has ARA")
         .initialize();
-    let mut document = init.create_controller(
-        HostServices::builder(NoAudio).build(),
-        &DocumentProperties::new().with_name("doc"),
-    );
+    let mut document =
+        init.create_controller(services, &DocumentProperties::new().with_name("doc"));
     let (context, sequence) = (MusicalContextId::new(1), RegionSequenceId::new(1));
     let (source, modification) = (AudioSourceId::new(1), AudioModificationId::new(1));
     let mut edit = document.edit();

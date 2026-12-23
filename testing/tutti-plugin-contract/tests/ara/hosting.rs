@@ -61,6 +61,30 @@ fn answered<T>(reply: &client::Reply<T>) -> T {
         .unwrap_or_else(|e| panic!("the server did not answer: {e}"))
 }
 
+/// Each case as two tests, one per hosting.
+macro_rules! both_hostings {
+    ($($case:ident),* $(,)?) => {
+        mod in_process {
+            $(
+                #[test]
+                fn $case() {
+                    super::$case(&crate::hosting::Hosting::InProcess);
+                }
+            )*
+        }
+
+        mod server {
+            $(
+                #[test]
+                fn $case() {
+                    super::$case(&crate::hosting::Hosting::server());
+                }
+            )*
+        }
+    };
+}
+pub(crate) use both_hostings;
+
 /// Where a case's plugins run.
 pub(crate) enum Hosting {
     InProcess,
@@ -408,6 +432,41 @@ impl Document {
         .expect("the access is set");
     }
 
+    pub(crate) fn head_tail_times(
+        &self,
+        id: PlaybackRegionId,
+    ) -> Result<HeadTailTimes, tutti_ara::ErrorKind> {
+        match self {
+            Document::Local(document) => document.head_tail_times(id).map(HeadTailTimes::Local),
+            Document::Remote(document) => document.head_tail_times(id).map(HeadTailTimes::Remote),
+        }
+        .map_err(|error| error.kind())
+    }
+
+    /// `notifyModelUpdates`; a server's plugin has been asked once the next request is answered.
+    pub(crate) fn notify_model_updates(&mut self) {
+        match self {
+            Document::Local(document) => {
+                document.notify_model_updates().expect("outside a cycle");
+            }
+            Document::Remote(document) => document.notify_model_updates(),
+        }
+    }
+
+    pub(crate) fn counts(&self) -> Counts {
+        match self {
+            Document::Local(document) => document.counts(),
+            Document::Remote(document) => document.counts(),
+        }
+    }
+
+    pub(crate) fn read_failures(&mut self) -> Vec<tutti_ara::ReadFailure> {
+        match self {
+            Document::Local(document) => document.take_notices().read_failures,
+            Document::Remote(document) => document.take_notices().read_failures,
+        }
+    }
+
     pub(crate) fn algorithm_for(&self, source: AudioSourceId) -> AlgorithmIndex {
         match self {
             Document::Local(document) => document.algorithm_for(source),
@@ -669,5 +728,21 @@ impl EditorRenderer<'_> {
             EditorRenderer::Local(renderer) => renderer.remove_sequence(id),
             EditorRenderer::Remote(renderer) => answer(&renderer.remove_sequence(id)),
         }
+    }
+}
+
+pub(crate) enum HeadTailTimes {
+    Local(tutti_ara::HeadTailTimes),
+    Remote(client::HeadTailTimes),
+}
+
+impl HeadTailTimes {
+    /// The head and the tail, in seconds.
+    pub(crate) fn get(&self) -> Option<(f64, f64)> {
+        let times = match self {
+            HeadTailTimes::Local(times) => times.get(),
+            HeadTailTimes::Remote(times) => times.get(),
+        };
+        times.map(|times| (times.head().get(), times.tail().get()))
     }
 }

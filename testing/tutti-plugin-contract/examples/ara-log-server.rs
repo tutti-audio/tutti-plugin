@@ -3,7 +3,8 @@
 //!
 //! The log is asked for by a file `ask` beside the executable's name (the test starts it through a link in a folder of
 //! its own), holding the path of the plugin's library; the lines are answered in a file `log` there. A case asks only
-//! after the server has answered the calls it looks for, so the plugin is not logging while the lines are read.
+//! after the server has answered the calls it looks for, so the plugin is not logging while the lines are read. A
+//! second line, `<head> <tail>`, is first told to the plugin as what it answers for a region's head and tail time.
 
 use std::fs::File;
 use std::path::PathBuf;
@@ -19,7 +20,10 @@ fn answer(dir: PathBuf) {
     let mut open: Vec<(String, Library)> = Vec::new();
     loop {
         let ask = dir.join("ask");
-        if let Ok(path) = std::fs::read_to_string(&ask) {
+        if let Ok(asked) = std::fs::read_to_string(&ask) {
+            let mut lines = asked.lines();
+            let path = lines.next().unwrap_or_default().to_owned();
+            let times = lines.next().map(str::to_owned);
             std::fs::remove_file(&ask).expect("the ask is taken");
             if !open.iter().any(|(known, _)| *known == path) {
                 // SAFETY: the ARA test shell, whose loading runs no code that asks anything of its loader.
@@ -27,6 +31,11 @@ fn answer(dir: PathBuf) {
                 open.push((path.clone(), library));
             }
             let (_, library) = open.iter().find(|(known, _)| *known == path).expect("open");
+            if let Some(times) = times {
+                let (head, tail) = times.split_once(' ').expect("a head and a tail");
+                let number = |text: &str| text.parse().expect("a number");
+                log_lines::set_head_tail(library, number(head), number(tail));
+            }
             let new = dir.join("log.new");
             let text: String = log_lines::lines(library)
                 .iter()

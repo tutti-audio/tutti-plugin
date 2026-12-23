@@ -168,19 +168,40 @@ pub(crate) fn logging_server() -> (client::Server, tempfile::TempDir) {
     (server, dir)
 }
 
+/// Tells the test plugin in `library`, in the [`logging_server`] of `dir`, what to answer for a region's head and
+/// tail time, once it has done what was sent before.
+pub(crate) fn set_head_tail(
+    server: &client::Server,
+    dir: &std::path::Path,
+    library: &std::path::Path,
+    head: f64,
+    tail: f64,
+) {
+    ask_the_server(
+        server,
+        dir,
+        &format!("{}\n{head} {tail}", library.display()),
+    );
+}
+
 /// The log of the test plugin in `library`, up to what the [`logging_server`] of `dir` has answered.
 pub(crate) fn log_of(
     server: &client::Server,
     dir: &std::path::Path,
     library: &std::path::Path,
 ) -> Vec<String> {
+    ask_the_server(server, dir, library.to_str().expect("a UTF-8 path"))
+}
+
+/// Gives `asked` to the sidecar of an `ara-log-server`; the log's lines.
+fn ask_the_server(server: &client::Server, dir: &std::path::Path, asked: &str) -> Vec<String> {
     // Asked behind everything sent so far: the server takes its requests in turn.
     let other = Rig::new();
     let id = tutti_plugin_contract::spec::plugin_id(Format::Clap);
     get(server.load(other.file(Format::Clap), &id, client::Host::new("ara", "1")));
     let (ask, log) = (dir.join("ask"), dir.join("log"));
     let new = dir.join("ask.new");
-    fs::write(&new, library.to_str().expect("a UTF-8 path")).expect("the ask is written");
+    fs::write(&new, asked).expect("the ask is written");
     fs::rename(new, ask).expect("the ask is in place");
     let asked = Instant::now();
     while !log.exists() {
@@ -613,21 +634,6 @@ fn what_the_plugin_says_is_read_back() {
     assert_eq!(analysis.source, SOURCE);
     assert_eq!(analysis.state, AnalysisState::Updated);
     assert_eq!(analysis.progress.get(), 0.5);
-}
-
-#[test]
-fn the_plugin_s_readers_of_the_app_s_audio_are_refused_by_name() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let plugin = load(&server, &rig, Format::Clap);
-    let services = services();
-    let mut document = document(&initialized(&plugin), &services);
-    configure(&mut document, "hold_readers 1\n");
-    get(document.enable_samples_access(SOURCE));
-    let failures = document.take_notices().read_failures;
-    assert!(!failures.is_empty());
-    let said = format!("{failures:?}");
-    assert!(said.contains("does not read the app's audio"), "{said}");
-    get(document.disable_samples_access(SOURCE));
 }
 
 #[test]

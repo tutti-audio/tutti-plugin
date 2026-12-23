@@ -10,8 +10,10 @@
     reason = "the harness has no main thread: a test makes the marker a load takes"
 )]
 
+mod audio;
 mod bind;
 mod calls;
+mod head_tail;
 mod hosting;
 #[path = "../../examples/log_lines/mod.rs"]
 mod log_lines;

@@ -4,33 +4,10 @@ use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_host::State;
 use tutti_plugin_host::tutti_ara::{self, Companion, ErrorKind, Roles};
 
-use crate::hosting::{Hosting, Plugin, run_a_block};
+use crate::hosting::{Hosting, Plugin, both_hostings, run_a_block};
 use crate::support::{FACTORY_ID, REGION, document, shell, test_plugin};
 
 const RENDERER: Roles = Roles::PLAYBACK_RENDERER;
-
-/// Each case as two tests, one per hosting.
-macro_rules! both_hostings {
-    ($($case:ident),* $(,)?) => {
-        mod in_process {
-            $(
-                #[test]
-                fn $case() {
-                    super::$case(&crate::hosting::Hosting::InProcess);
-                }
-            )*
-        }
-
-        mod server {
-            $(
-                #[test]
-                fn $case() {
-                    super::$case(&crate::hosting::Hosting::server());
-                }
-            )*
-        }
-    };
-}
 
 both_hostings!(
     a_plugin_gives_its_own_factory,
