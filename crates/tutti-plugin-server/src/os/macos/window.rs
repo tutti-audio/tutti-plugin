@@ -305,6 +305,8 @@ pub(crate) struct Window {
     _delegate: Retained<Delegate>,
     state: Rc<State>,
     resizable: Cell<bool>,
+    /// It has been shown, and so is where its user may have left it.
+    shown: Cell<bool>,
 }
 
 const STYLE: NSWindowStyleMask = NSWindowStyleMask::Titled
@@ -355,12 +357,12 @@ impl Windows {
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(&NSString::from_str(title));
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        window.center();
         Ok(Window {
             window,
             _delegate: delegate,
             state,
             resizable: Cell::new(false),
+            shown: Cell::new(false),
         })
     }
 
@@ -438,11 +440,15 @@ impl Window {
         self.resize(EditorSize::new(width, height));
     }
 
-    /// Orders the window in front and asks to be the active application. From macOS 14 the OS decides whether a helper
-    /// process is activated; the window is in front either way, and takes the keyboard once its user clicks it.
+    /// Orders the window in front and asks to be the active application. The first time, it centres the window, which
+    /// has its size by then. From macOS 14 the OS decides whether a helper process is activated; the window is in front
+    /// either way, and takes the keyboard once its user clicks it.
     pub(crate) fn show(&self) {
         let Ok((app, _)) = application() else { return };
         served::without(|| {
+            if !self.shown.replace(true) {
+                self.window.center();
+            }
             // `activate` is macOS 14's; this works there and before it.
             #[allow(deprecated)]
             app.activateIgnoringOtherApps(true);
