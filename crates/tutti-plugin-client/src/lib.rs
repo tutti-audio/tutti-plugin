@@ -46,6 +46,10 @@
 //!
 //! A server protects your app from crashes, not from malicious plugins: it has all the rights of your user.
 //!
+//! # Limits
+//!
+//! A plugin in a server is reached only through the methods here, which are the ones both formats have. See [`limits`].
+//!
 //! # What can wait
 //!
 //! Only [`Server::spawn`], the `recv` methods of a [`Reply`] and [`Processor::recv_deadline`] wait for the server.
@@ -80,6 +84,7 @@ mod editor;
 mod gestures;
 mod group;
 mod heard;
+pub mod limits;
 mod plugin;
 mod processor;
 mod reply;

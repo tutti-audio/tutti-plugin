@@ -1,8 +1,8 @@
 # tutti-plugin-host
 
-Hosts CLAP and VST 3 plugins in process. One vocabulary (`tutti-plugin-types`) over both bindings, one module per
-format behind the features `clap` and `vst3` (none on by default, and at least one is required: with neither, the crate
-does not compile). `serde` forwards to the value crates.
+Runs CLAP and VST 3 plugins inside your app's process, with the same types for both formats. Turn on the features
+`clap`, `vst3` or both (at least one is needed). The feature `serde` saves and loads a plugin's state and the types of
+`tutti-plugin-types`.
 
 An app uses it through [`tutti-plugin`](../tutti-plugin), as its `in_process` module.
 
@@ -67,11 +67,10 @@ blank; take notices after calls and blocks and on the wake; run blocks from the 
 denormals around the plugin's calls); stop the callback before `Controller::close` (a drop waits for a block in
 flight). The layer never changes the working directory.
 
-## What it does not do
+## Limits
 
-`as_clap` and `as_vst3` reach the main thread only, so a running processor cannot be given CLAP per-note, per-key or
-per-channel parameter modulation and values, chord, scale or text expressions, MIDI 2.0 or in-place
-buffers. A load offers a fixed set of host extensions. The crate docs list them and say where to go.
+Some things work only through `as_clap` and `as_vst3`, and some not at all. The `limits` module of the crate's docs
+lists them.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on
 its own: it assumes no graph, session or executor. The contract that runs every case against every format is

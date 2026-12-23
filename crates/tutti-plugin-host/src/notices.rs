@@ -226,8 +226,8 @@ impl Controller {
     ///   still [pending](Self::pending) are replaced by the plugin's own.
     /// - When the plugin's MIDI mapping changes, the new one applies from the next message you push, and you also get
     ///   [`Notice::ParamsChanged`].
-    /// - Do not also read edits and commands through `as_vst3`: this call takes them. Changes of note expressions, key
-    ///   switches, routing and units are not reported.
+    /// - Do not also read edits and commands through `as_vst3`: this call takes them.
+    /// - Some changes are [not reported](crate::limits).
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         // Asked again from inside the call: owed to the next take, so this one ends.

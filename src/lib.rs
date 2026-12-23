@@ -6,6 +6,8 @@
 //! - **run** a plugin inside your app, with [`in_process`]
 //! - **run** plugins in a separate process, so that a crash does not take your app with it, with [`server`]
 //! - **send** MIDI 2.0 to a plugin, with [`ump`]
+//! - **use** ARA plugins, such as pitch editors, with the feature `ara`: `in_process::Plugin::ara_factory` in your
+//!   process or `server::ara` in a server, both with the values of the `ara` crate
 //!
 //! # Getting started
 //!
@@ -52,10 +54,20 @@
 //! | Calls to the plugin | return the answer | return a [`Reply`](server::Reply) to wait for |
 //! | The plugin's window | inside your window | in a window of its own, or inside yours on Windows and X11 |
 //!
-//! Both have types with the same names that work the same way, except that in a server a block takes two calls, `send`
-//! and `recv_deadline`, instead of `process`. A [`Plugin`](in_process::Plugin) is loaded but not playing, and
-//! [`activate`](in_process::Plugin::activate) splits it into a [`Controller`](in_process::Controller) and a
-//! [`Processor`](in_process::Processor).
+//! Both have a `Plugin`, `Controller`, `Processor` and `Editor`. A [`Plugin`](in_process::Plugin) is loaded but not
+//! playing, and [`activate`](in_process::Plugin::activate) splits it into a [`Controller`](in_process::Controller) and a
+//! [`Processor`](in_process::Processor). In a server a call returns a [`Reply`](server::Reply), a block takes two
+//! calls, `send` and `recv_deadline`, instead of `process`, and there are fewer things you can do.
+//!
+//! # What only `in_process` can do
+//!
+//! What both formats have, such as parameters, state, audio and MIDI, and the editor, works in both places. What only
+//! CLAP or only VST 3 has is reached with `as_clap` and `as_vst3` on an [`in_process`] plugin, which a server does not
+//! have. Loading presets, note names, remote controls, VST 3 units and programs, and the name of the plugin's track are
+//! among them. If your app needs one of these, run that plugin in your process.
+//!
+//! See [`in_process::limits`] for the list and for what neither can do, and [`server::limits`] for what else a server
+//! leaves out.
 //!
 //! Scans and servers start another process. That can be your own app, started a second time: see [`ChildProgram`].
 //!
@@ -103,16 +115,20 @@ pub use tutti_rt_main_thread::MainThreadMarker;
 /// This is the simplest way to use a plugin. If the plugin crashes, your app crashes too; to avoid that, use
 /// [`server`].
 ///
-/// Start with [`Plugin::load`](in_process::Plugin::load).
+/// Start with [`Plugin::load`](in_process::Plugin::load). For ARA, start with `Plugin::ara_factory` (feature `ara`).
+/// What it cannot do is in [`limits`](in_process::limits).
 pub mod in_process {
     #[cfg(unix)]
     pub use tutti_plugin_host::FdEvents;
+    #[doc(inline)]
+    pub use tutti_plugin_host::limits;
     pub use tutti_plugin_host::{Controller, Editor, Plugin, Processor, RunLoop};
 }
 
 /// Runs plugins in a separate process, so that a crash does not take your app with it.
 ///
-/// Start with [`Server::spawn`](server::Server::spawn).
+/// Start with [`Server::spawn`](server::Server::spawn). For ARA, see `ara` below (feature `ara`). What a server cannot
+/// do is in [`limits`](server::limits), and what cannot be done in any host in [`in_process::limits`].
 ///
 /// # Examples
 ///
@@ -141,6 +157,12 @@ pub mod server {
         Reply, Server, TryRecvError,
     };
 
+    #[doc(inline)]
+    pub use tutti_plugin_client::limits;
+
+    /// The guide below imports from `tutti_plugin_client`. From this crate, `Server` is in [`server`](crate::server),
+    /// `tutti_ara` is [`ara`](mod@crate::ara) and `tutti_units` is [`units`](crate::units).
+    ///
     #[cfg(feature = "ara")]
     #[doc(inline)]
     pub use tutti_plugin_client::ara;

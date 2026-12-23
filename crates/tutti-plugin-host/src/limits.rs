@@ -1,0 +1,74 @@
+//! What a plugin hosted here cannot do, or can do only through [`as_clap`] and [`as_vst3`].
+//!
+//! # Through `as_clap` or `as_vst3` only
+//!
+//! These have no method that works for both formats. Get the format's own plugin with [`as_clap`] or [`as_vst3`], on a
+//! [`Plugin`] or [`Controller`].
+//!
+//! - CLAP: loading a preset, note names, remote control pages, voice info, the context of a state (project or preset),
+//!   the track the plugin is on, the plugin's context menu entries, parameter indication, port configurations, note
+//!   port dialects, the 64-bit and in-place flags of audio ports, a floating editor window, the plugin's log while it
+//!   runs, and its requests to clear a parameter's automation (`host_events`).
+//! - VST 3: units and programs, program data and pitch names, note expression types and their physical controls, key
+//!   switches, parameter function names and ids of replaced parameters, the track the plugin is on, automation state,
+//!   the context of a state, the XML of remote controls, MIDI learn, MIDI 2.0 controller mappings, routing
+//!   information, knob mode, help and about boxes, presentation latency, the parameter under the mouse, whether a
+//!   sample type can be processed, and the mouse wheel in the editor.
+//!
+//! A CLAP plugin that has only a floating editor window has no [`editor`](crate::Plugin::editor) here.
+//!
+//! # Events and audio
+//!
+//! In both formats:
+//!
+//! - Of what a plugin sends, you get note ons and offs, MIDI 1.0 channel messages and parameter values. Everything else
+//!   is lost and counted in [`events_lost`](crate::ProcessorCounts::events_lost): note chokes, note expression, System
+//!   Exclusive and other system messages, MIDI 2.0, chords and scales, parameter modulation, and a parameter value for
+//!   one note.
+//! - You cannot send MIDI 2.0. [`Event::Midi`](crate::Event::Midi) is MIDI 1.0; the `tutti-plugin-ump` crate converts.
+//! - A block's input and output are separate buffers; a plugin cannot process in place.
+//! - No channel is marked silent or constant, in either direction.
+//! - A plugin does not say that it can stop being processed (CLAP's process status).
+//!
+//! CLAP:
+//!
+//! - A parameter value or modulation cannot be for one note, key or channel.
+//! - Events are not marked as played live or not to be recorded.
+//! - The transport has no pre-roll and no tempo ramp.
+//!
+//! VST 3:
+//!
+//! - Only the predefined note expressions can be sent: no custom, text, phoneme or integer ones.
+//! - Chord and scale events cannot be sent, and a note has no tuning or length.
+//! - The transport has no chord, no video frame rate and no MIDI clock.
+//! - No block is a prefetch block.
+//!
+//! # What the plugin is not offered
+//!
+//! `as_clap` and `as_vst3` cannot add to what your app offers the plugin. A plugin does without these:
+//!
+//! - CLAP: context menus, the thread pool (the plugin does that work itself), transport control, undo, triggers,
+//!   webview, tuning and resource folders.
+//! - VST 3: context menus, data exchange (the plugin falls back to messages), progress, the system time, requests to
+//!   switch a bus on, the host context of the factory, and a choice of I/O mode.
+//!
+//! # Changes that are not reported
+//!
+//! [`take_notices`](crate::Controller::take_notices) does not tell you about these, so read them again when you need
+//! them:
+//!
+//! - CLAP: note names, voice info, remote controls, port configurations, surround and ambisonic layouts, and whether a
+//!   preset loaded.
+//! - VST 3: note expression types, key switches, routing, units and program lists, and the program the plugin selected.
+//!
+//! # Formats
+//!
+//! A `.vstpreset` file is not read or written.
+//!
+//! If none of this is enough, the `tutti_clap` and `tutti_vst3` crates, re-exported here, host a plugin with everything
+//! the format has.
+//!
+//! [`as_clap`]: crate::Plugin::as_clap
+//! [`as_vst3`]: crate::Plugin::as_vst3
+//! [`Plugin`]: crate::Plugin
+//! [`Controller`]: crate::Controller

@@ -79,24 +79,7 @@
 //!
 //! # Limits
 //!
-//! While a plugin is active, these are not possible:
-//!
-//! - CLAP parameter values and modulation for a single note, key or channel.
-//! - VST 3 note expressions for chords, scales and text.
-//! - Sending MIDI 2.0 to a plugin directly. [`Event::Midi`] is MIDI 1.0; the
-//!   `tutti-plugin-ump` crate converts.
-//! - Processing audio in place, with one buffer for input and output.
-//!
-//! These host features are not offered to plugins:
-//!
-//! - CLAP: transport control, thread pool, context menu, undo, triggers, webview, tuning and resource
-//!   folders.
-//! - CLAP: changes of note names, voice info, remote controls, presets and surround or ambisonic layouts are not
-//!   reported.
-//! - VST 3: data exchange, progress and requests to switch a bus on.
-//!
-//! For other features of one format, use `as_clap` and `as_vst3` on a [`Plugin`] or [`Controller`]. If that is not
-//! enough, use the `tutti_clap` and `tutti_vst3` crates directly. Both are re-exported here.
+//! Some things work only through [`Plugin::as_clap`] and [`Plugin::as_vst3`], and some not at all: see [`limits`].
 
 #![forbid(unsafe_code)]
 // A build with one format leaves unused what only the other needs; the build with both finds what nothing uses.
@@ -122,6 +105,7 @@ mod edits;
 mod error_map;
 mod format;
 mod input;
+pub mod limits;
 mod note_table;
 mod notices;
 mod param_receiver;

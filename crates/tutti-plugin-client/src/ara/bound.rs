@@ -17,8 +17,20 @@ impl Plugin {
     /// Do this **right after loading the plugin**, before you read its ports, activate it, restore a state or open its
     /// editor. It can be done only once for each plugin.
     ///
-    /// Fails with [`InvalidInput`](ErrorKind::InvalidInput) if the document is in another server. The other rules are
-    /// those of `tutti_plugin_host::Plugin::bind_ara`.
+    /// A plugin is bound once in its life. `known` lists the roles you know of, and `assigned` the ones of those that
+    /// this plugin is to play. The [`Bound`] goes on working when you activate and deactivate the plugin. The document
+    /// cannot be closed while the plugin lives, so close the plugin first. An activation reads the plugin's latency,
+    /// so add its playback regions before you activate it.
+    ///
+    /// If the call fails, the plugin may no longer be able to be bound: close it and load it again.
+    ///
+    /// # Errors
+    ///
+    /// - [`InvalidInput`](ErrorKind::InvalidInput): the document is in another server or of the other format,
+    ///   `assigned` is not inside `known`, or the plugin is bound already or was used before the bind.
+    /// - [`Unsupported`](ErrorKind::Unsupported): the plugin has no ARA.
+    /// - [`Malformed`](ErrorKind::Malformed) or [`Refused`](ErrorKind::Refused): the plugin breaks ARA's rules or says
+    ///   no.
     pub fn bind_ara(
         &mut self,
         document: &DocumentController,

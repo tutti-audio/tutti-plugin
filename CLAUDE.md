@@ -220,3 +220,5 @@ Write for an app developer who has never seen this repository, as std's docs do.
 - No words that only make sense inside this repository: "the layer", "binding", "the twin", "main side". Do not describe
   an item only by comparing it with another one.
 - Do not promise what no test checks.
+- What a hosting cannot do is stated once, in the `limits` module of `tutti-plugin-host` or `tutti-plugin-client`;
+  other docs link to it. A change that adds or removes a limit edits that list.

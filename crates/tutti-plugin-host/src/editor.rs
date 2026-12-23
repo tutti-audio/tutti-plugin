@@ -124,7 +124,7 @@ pub(crate) trait EditorBinding {
 /// # Details
 ///
 /// - Send keys and focus changes your window receives to the plugin with [`key`](Self::key) and [`focus`](Self::focus).
-/// - Floating windows (CLAP) and the mouse wheel (VST 3) are available through `as_clap` and `as_vst3`.
+/// - Floating windows and the mouse wheel are [format-specific](crate::limits).
 /// - On X11, set an error handler that returns (`XSetErrorHandler`), as GTK and Qt do. Many plugins cause X11 errors
 ///   when they open, and Xlib's own handler ends your app.
 pub struct Editor<'a> {

@@ -1,7 +1,7 @@
 # tutti-plugin-types
 
-The values a plugin host and its out-of-process twin exchange. Values only: no format binding, no file system, no
-process, no thread, no unsafe code. `serde` behind a feature.
+Events, parameters, ports, settings, state and errors for hosting CLAP and VST 3 plugins. It only describes them: it
+loads no plugin, touches no file and starts no thread or process. The feature `serde` saves and loads them.
 
 - `Error { kind, reason, source }` and `ErrorKind`: what a plugin call refused and why.
 - `InstanceId`: names one loaded plugin instance.
