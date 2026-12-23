@@ -45,7 +45,7 @@ struct Meet {
 
 impl Meet {
     fn meet(&self) {
-        let mut inside = lock(&self.inside);
+        let mut inside = self.inside.lock();
         *inside += 1;
         self.came.notify_all();
         let (_inside, waited) = self
@@ -69,7 +69,7 @@ impl Drop for Source {
             && let Some(gate) = &self.gate
         {
             gate.entered.send(()).expect("the test listens");
-            lock(&gate.go).recv_timeout(LIMIT).expect("let on");
+            gate.go.lock().recv_timeout(LIMIT).expect("let on");
         }
         self.dropped.fetch_add(1, Ordering::SeqCst);
         if self.of == 7 {
@@ -350,7 +350,7 @@ fn a_panic_in_the_drop_of_a_reader_is_counted() {
     let asker = &mut threads.askers[0];
     assert_eq!(asker.open(1, 7, 2, false), Tag::Done);
     assert_eq!(asker.ask(Request::Close { reader: 1 }).0, Tag::Done);
-    assert_eq!(lock(&threads.mailbox).panics, 1);
+    assert_eq!(threads.mailbox.lock().panics, 1);
 }
 
 /// A server that answers the request without opening the exchanges ends nothing by itself.

@@ -1,6 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Weak};
+
+use tutti_rt_lock::Mutex;
 
 use crate::probes::Event;
 
@@ -54,6 +56,6 @@ impl CancelHandle {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Weak<Sender<Event>>>> {
-        self.0.probes.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.probes.lock()
     }
 }

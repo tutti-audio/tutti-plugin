@@ -1,7 +1,7 @@
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Weak};
 
 use tutti_ara::{
     AssertCounts, AssertMode, Assertion, DocumentProperties, Error, ErrorKind, FactoryInfo,
@@ -9,6 +9,7 @@ use tutti_ara::{
 };
 use tutti_ipc_channel::MAX_HANDLES;
 use tutti_plugin_types::InstanceId;
+use tutti_rt_lock::Mutex;
 
 use super::mailbox::{Mailbox, hear};
 use super::{
@@ -24,10 +25,6 @@ use tutti_plugin_wire::ara::{Answer, Ask, Asserts};
 
 /// The asserts of one initialization, as last heard.
 pub(super) type AssertCell = Arc<Mutex<Asserts>>;
-
-pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 impl Plugin {
     /// Asks whether the plugin supports ARA. The answer is its [`Factory`], or `None` if it does not. Ask while the
@@ -234,19 +231,19 @@ impl Initialized {
     /// Returns how often plugins of this version reported a mistake in how ARA is used, as the server last said.
     #[must_use]
     pub fn assertions(&self) -> AssertCounts {
-        lock(&self.inner.asserts).counts
+        self.inner.asserts.lock().counts
     }
 
     /// Returns whether a plugin of this version reported a mistake, as the server last said.
     #[must_use]
     pub fn failed_assertion(&self) -> bool {
-        lock(&self.inner.asserts).failed
+        self.inner.asserts.lock().failed
     }
 
     /// Returns the first mistake a plugin reported, as the server last said.
     #[must_use]
     pub fn first_assertion(&self) -> Option<Assertion> {
-        lock(&self.inner.asserts).first.clone()
+        self.inner.asserts.lock().first.clone()
     }
 
     /// Creates an ARA document (`createDocumentControllerWithDocument`).

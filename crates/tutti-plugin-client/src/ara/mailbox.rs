@@ -2,12 +2,13 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 
 use tutti_ara::{Counts, Error, Event, EventQueue, ModelUpdate, Notices};
+use tutti_rt_lock::Mutex;
 
-use super::factory::{AssertCell, lock};
+use super::factory::AssertCell;
 use super::head_tail::Regions;
 use tutti_plugin_wire::ara;
 
@@ -18,12 +19,12 @@ pub(super) fn hear(
     wake: Option<&(dyn Fn() + Send + Sync)>,
     news: ara::Notify,
 ) {
-    let requested = lock(mailbox).arrived(news);
+    let requested = mailbox.lock().arrived(news);
     if requested
         && let Some(wake) = wake
         && catch_unwind(AssertUnwindSafe(wake)).is_err()
     {
-        lock(mailbox).panics += 1;
+        mailbox.lock().panics += 1;
     }
 }
 
@@ -91,7 +92,7 @@ impl Mailbox {
             ara::Notify::Refused { cell } => self.regions.remove(cell),
             ara::Notify::Notices(notices) => self.queue.push_notices(notices),
             ara::Notify::Counts(counts) => self.counts = counts,
-            ara::Notify::Asserts(asserts) => *lock(&self.asserts) = asserts,
+            ara::Notify::Asserts(asserts) => *self.asserts.lock() = asserts,
             ara::Notify::Destroyed { object, destroyed } => self.destroyed(object, destroyed),
             ara::Notify::Dropped { cycle, errors } => {
                 let mut errors: Vec<_> = self

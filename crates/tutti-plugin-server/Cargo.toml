@@ -49,6 +49,7 @@ tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types" }
 tutti-plugin-child = { version = "0.1.0", path = "../tutti-plugin-child" }
 tutti-plugin-host = { version = "0.1.0", path = "../tutti-plugin-host" }
 tutti-ipc-channel.workspace = true
+tutti-rt-lock.workspace = true
 tutti-rt-main-thread.workspace = true
 # The audio threads: the blocks from the client, and their samples as bytes.
 tutti-ipc-exchange.workspace = true

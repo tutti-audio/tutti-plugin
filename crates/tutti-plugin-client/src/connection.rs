@@ -13,7 +13,7 @@ use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, MutexGuard, OnceLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -24,6 +24,7 @@ use tutti_ipc_exchange::DisconnectHandle;
 use tutti_plugin_types::{
     ControllerCounts, EditKind, Error, ErrorKind, Failed, InstanceId, Notice, Notices, ParamId,
 };
+use tutti_rt_lock::Mutex;
 use tutti_units::Normalized;
 
 use crate::Reply;
@@ -210,7 +211,7 @@ impl State {
 
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock()
     }
 
     fn exit_status(&self) -> Option<ExitStatus> {

@@ -1,5 +1,5 @@
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use tutti_ara::{
     AlgorithmIndex, AlgorithmProperties, AnalysisNotice, ArchiveInfo, AudioModificationId,
@@ -8,9 +8,10 @@ use tutti_ara::{
     TransformationFlags,
 };
 use tutti_plugin_types::InstanceId;
+use tutti_rt_lock::Mutex;
 use tutti_units::Normalized;
 
-use super::factory::{Initialized, Inner, Lifetime, dropped, lock};
+use super::factory::{Initialized, Inner, Lifetime, dropped};
 use super::head_tail::HeadTailTimes;
 use super::mailbox::Mailbox;
 use super::{
@@ -160,7 +161,7 @@ impl Iterator for Events<'_> {
     type Item = Event;
 
     fn next(&mut self) -> Option<Event> {
-        lock(self.mailbox).pop()
+        self.mailbox.lock().pop()
     }
 }
 
@@ -211,7 +212,7 @@ impl DocumentController {
     /// [`NotFound`](ErrorKind::NotFound) if there is no such region. If the plugin does not support this, the handle
     /// always returns `None`.
     pub fn head_tail_times(&self, id: PlaybackRegionId) -> Result<HeadTailTimes, Error> {
-        lock(&self.mailbox).regions.handle(id).ok_or_else(|| {
+        self.mailbox.lock().regions.handle(id).ok_or_else(|| {
             Error::new(
                 ErrorKind::NotFound,
                 format!(
@@ -260,7 +261,7 @@ impl DocumentController {
     /// Returns the progress and errors that have arrived since the last call. It never waits.
     #[must_use = "a take consumes what it returns"]
     pub fn take_notices(&mut self) -> Notices {
-        let (notices, dropped) = lock(&self.mailbox).take_notices();
+        let (notices, dropped) = self.mailbox.lock().take_notices();
         Notices {
             analysis: notices.analysis,
             archiving: notices.archiving,
@@ -274,7 +275,7 @@ impl DocumentController {
     /// went wrong in your app: playback requests that did not fit, and panics in the code you gave to the document.
     #[must_use]
     pub fn counts(&self) -> Counts {
-        lock(&self.mailbox).counts()
+        self.mailbox.lock().counts()
     }
 
     /// Saves the document (`storeObjectsToArchive`). The answer is the data to store in your project, and facts about

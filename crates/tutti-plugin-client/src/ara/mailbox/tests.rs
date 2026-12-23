@@ -22,7 +22,7 @@ fn the_wake_runs_for_a_queued_playback_request_with_nothing_locked() {
     let runs = Arc::new(AtomicUsize::new(0));
     let (seen, within) = (Arc::clone(&runs), Arc::clone(&mailbox));
     let wake = move || {
-        assert!(within.try_lock().is_ok(), "the mailbox is locked");
+        assert!(within.try_lock().is_some(), "the mailbox is locked");
         seen.fetch_add(1, Ordering::Relaxed);
     };
     hear(&mailbox, Some(&wake), request());
@@ -33,12 +33,12 @@ fn the_wake_runs_for_a_queued_playback_request_with_nothing_locked() {
     let other = ara::Notify::Event(Event::DocumentDataChanged);
     hear(&mailbox, Some(&wake), other);
     assert_eq!(runs.load(Ordering::Relaxed), 1);
-    assert_eq!(lock(&mailbox).panics, 0);
+    assert_eq!(mailbox.lock().panics, 0);
 }
 
 #[test]
 fn a_wake_that_panics_is_counted() {
     let mailbox = mailbox(4);
     hear(&mailbox, Some(&|| panic!("a test's wake")), request());
-    assert_eq!(lock(&mailbox).panics, 1);
+    assert_eq!(mailbox.lock().panics, 1);
 }

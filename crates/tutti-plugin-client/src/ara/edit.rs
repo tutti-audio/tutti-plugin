@@ -10,7 +10,7 @@ use tutti_ara::{
     RestoreFilter, TimeRange,
 };
 
-use super::factory::{dropped, lock};
+use super::factory::dropped;
 use super::{DocumentController, NUMBER, RANGE, REGION, another, content, request_with, tell};
 use crate::Reply;
 use tutti_plugin_wire::ara::{Answer, Ask, Call, SongContent};
@@ -87,7 +87,7 @@ impl<'c> Edit<'c> {
         self.next += 1;
         let document = &*self.document;
         if let Some(object) = call.destroys() {
-            lock(&document.mailbox).destroying(object);
+            document.mailbox.lock().destroying(object);
         }
         let ask = Ask::Edit {
             cycle: self.cycle,
@@ -106,7 +106,7 @@ impl<'c> Edit<'c> {
     /// What the app knows of `subject` now.
     fn content(&self, subject: HostContentSubject) -> Option<SongContent> {
         let (content, panicked) = content::read(&self.document.services, subject);
-        lock(&self.document.mailbox).panics += panicked;
+        self.document.mailbox.lock().panics += panicked;
         content
     }
 
@@ -327,7 +327,7 @@ impl<'c> Edit<'c> {
         modification: AudioModificationId,
         properties: &PlaybackRegionProperties<'_>,
     ) {
-        let cell = lock(&self.document.mailbox).regions.create(id);
+        let cell = self.document.mailbox.lock().regions.create(id);
         let call = Call::CreatePlaybackRegion {
             id,
             modification,
@@ -335,7 +335,7 @@ impl<'c> Edit<'c> {
             cell,
         };
         if !self.send("create a playback region", REGION, call) {
-            lock(&self.document.mailbox).regions.remove(cell);
+            self.document.mailbox.lock().regions.remove(cell);
         }
     }
 
@@ -421,7 +421,7 @@ impl Drop for Edit<'_> {
             return;
         }
         let unsent = std::mem::take(&mut self.unsent);
-        lock(&self.document.mailbox).unsent(self.cycle, unsent);
+        self.document.mailbox.lock().unsent(self.cycle, unsent);
         // A server that has ended has no cycle to end.
         let _ = tell(
             &self.document.connection,

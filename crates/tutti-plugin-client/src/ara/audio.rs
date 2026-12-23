@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 
 use tutti_ara::tutti_units::Samples;
@@ -15,8 +15,8 @@ use tutti_ara::{
 };
 use tutti_ipc_channel::OwnedHandle;
 use tutti_ipc_exchange::{DisconnectHandle, Responder};
+use tutti_rt_lock::Mutex;
 
-use super::factory::lock;
 use super::mailbox::Mailbox;
 use crate::connection::Connection;
 use tutti_plugin_wire::audio::{DATA, HEADER, REQUEST, Request, Tag, frame_bytes, layout};
@@ -110,7 +110,7 @@ impl Served {
             let _ = responder.reply(received.seq, reply.get(..len).unwrap_or_default());
         }
         // No plugin reads these any more. They are dropped with no lock taken.
-        let left = std::mem::take(&mut *lock(&self.readers));
+        let left = std::mem::take(&mut *self.readers.lock());
         left.into_values().for_each(|reader| self.close(reader));
     }
 
@@ -131,7 +131,7 @@ impl Served {
                 frames,
             } => self.read(reader, position, frames as usize, samples, reply),
             Request::Close { reader } => {
-                let closed = lock(&self.readers).remove(&reader);
+                let closed = self.readers.lock().remove(&reader);
                 if let Some(closed) = closed {
                     self.close(closed);
                 }
@@ -158,7 +158,10 @@ impl Served {
                     reader: opened,
                     format,
                 };
-                let replaced = lock(&self.readers).insert(reader, Arc::new(Mutex::new(opened)));
+                let replaced = self
+                    .readers
+                    .lock()
+                    .insert(reader, Arc::new(Mutex::new(opened)));
                 if let Some(replaced) = replaced {
                     self.close(replaced);
                 }
@@ -177,13 +180,13 @@ impl Served {
         samples: &mut [f64],
         reply: &mut [u8],
     ) -> usize {
-        let Some(found) = lock(&self.readers).get(&reader).cloned() else {
+        let Some(found) = self.readers.lock().get(&reader).cloned() else {
             return failed(
                 reply,
                 &ReadError::new("a read of a reader that is not open"),
             );
         };
-        let mut found = lock(&found);
+        let mut found = found.lock();
         let channels = found.format.channels;
         let is_64_bit = found.format.is_64_bit;
         let bytes = frame_bytes(channels, is_64_bit).checked_mul(frames);
@@ -222,7 +225,7 @@ impl Served {
     /// Drops a reader; a panic of the app's in it is counted.
     fn close(&self, reader: Arc<Mutex<Reader>>) {
         if catch_unwind(AssertUnwindSafe(|| drop(reader))).is_err() {
-            lock(&self.mailbox).panics += 1;
+            self.mailbox.lock().panics += 1;
         }
     }
 }

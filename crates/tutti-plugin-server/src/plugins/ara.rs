@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::io::Cursor;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use tutti_ara::{
     AudioSourceId, BarSignature, Chord, ContentAccess, ContentEvent, ContentGrade, ContentTarget,
@@ -21,6 +21,7 @@ use tutti_plugin_types::InstanceId;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::Message;
 use tutti_plugin_wire::ara::{Answer, Ask, Asserts, Call, Notify, Object, Renderer, TypeContent};
+use tutti_rt_lock::Mutex;
 use tutti_units::Seconds;
 
 use crate::audio::Signal;
@@ -104,10 +105,6 @@ impl Subject {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// The plugin's content access.
 struct SongAccess(Songs);
 
@@ -117,7 +114,7 @@ impl ContentAccess for SongAccess {
         subject: HostContentSubject,
         content: ContentTypeId,
     ) -> Option<ContentGrade> {
-        let songs = lock(&self.0);
+        let songs = self.0.lock();
         let of = songs.get(&Subject::of(subject)?)?;
         of.iter().find(|of| of.content == content)?.grade
     }
@@ -133,7 +130,7 @@ impl ContentAccess for SongAccess {
             HostContentRequest::AudioSource { id, .. } => Subject::Source(id),
             _ => return None,
         };
-        let songs = lock(&self.0);
+        let songs = self.0.lock();
         let of = songs
             .get(&subject)?
             .iter()
@@ -722,7 +719,7 @@ fn apply(edit: &mut Edit<'_>, songs: &Songs, call: Call<'_>) -> Result<(), Error
         if let Some(content) = content
             && let Some(subject) = Subject::of(content.subject)
         {
-            lock(songs).insert(subject, content.types);
+            songs.lock().insert(subject, content.types);
         }
     };
     match call {
@@ -754,7 +751,7 @@ fn apply(edit: &mut Edit<'_>, songs: &Songs, call: Call<'_>) -> Result<(), Error
         }
         Call::DestroyMusicalContext(id) => {
             edit.destroy_musical_context(id)?;
-            lock(songs).remove(&Subject::Context(id));
+            songs.lock().remove(&Subject::Context(id));
             Ok(())
         }
         Call::CreateRegionSequence { id, properties } => {
@@ -794,7 +791,7 @@ fn apply(edit: &mut Edit<'_>, songs: &Songs, call: Call<'_>) -> Result<(), Error
         }
         Call::DestroyAudioSource(id) => {
             edit.destroy_audio_source(id)?;
-            lock(songs).remove(&Subject::Source(id));
+            songs.lock().remove(&Subject::Source(id));
             Ok(())
         }
         Call::CreateAudioModification {

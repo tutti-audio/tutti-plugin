@@ -45,6 +45,7 @@ tutti-music.workspace = true
 bytemuck.workspace = true
 # A plugin's blocks, between the processes' audio threads.
 tutti-ipc-exchange.workspace = true
+tutti-rt-lock.workspace = true
 # The values set for an active plugin, to its processor.
 tutti-rt-seqlock.workspace = true
 tutti-rt-metrics.workspace = true

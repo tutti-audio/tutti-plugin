@@ -3,10 +3,11 @@
 //! generation up to which the server said the plugin has taken everything.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, MutexGuard};
 
 use tutti_param::ParamId;
 use tutti_plugin_types::{Error, ErrorKind};
+use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::{
     Epoch, Generation, SeqSlotsReader, SeqSlotsWriter, WriteGuard, WriteGuards, seq_slots,
@@ -82,7 +83,7 @@ pub(crate) fn channel(mut refusals: Vec<(ParamId, Option<Error>)>) -> (Arc<Value
 impl Values {
     /// The main side. The audio thread never takes this lock.
     pub(crate) fn set(&self) -> MutexGuard<'_, Set> {
-        self.set.lock().unwrap_or_else(PoisonError::into_inner)
+        self.set.lock()
     }
 
     /// A restore is asked for: every value set so far is dropped, and none is sent until the

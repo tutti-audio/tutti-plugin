@@ -172,6 +172,7 @@ postcard = { version = "1", default-features = false, features = ["use-std"] }
 flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev = "b438703814f8e762ef4a953408e132473f42f267", version = "0.1.0" }
 tutti-rt-seqlock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "0bde3432ed50c4e8a1c642869ee8d70e06d29d00", version = "0.1.0" }
 tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "0bde3432ed50c4e8a1c642869ee8d70e06d29d00", version = "0.1.0" }
+tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "0bde3432ed50c4e8a1c642869ee8d70e06d29d00", version = "0.1.0" }
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "0bde3432ed50c4e8a1c642869ee8d70e06d29d00", version = "0.1.0" }
 # Debug events off the audio thread, for diagnostics no app acts on.
 tracing = { version = "0.1", default-features = false }

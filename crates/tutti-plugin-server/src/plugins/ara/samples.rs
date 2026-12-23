@@ -6,7 +6,7 @@
 
 use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use tutti_ara::{
     AudioAccess, AudioBuffers, AudioReader, AudioSourceId, Error, ErrorKind, ReadError,
@@ -16,9 +16,8 @@ use tutti_ipc_channel::OwnedHandle;
 use tutti_ipc_exchange::{DisconnectHandle, Requester};
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::audio::{HEADER, Request, Tag, frame_bytes, layout, most_frames};
+use tutti_rt_lock::{Condvar, Mutex};
 use tutti_units::FrameOffset;
-
-use super::lock;
 
 /// The exchanges of every document, for the thread that sees the client go.
 #[derive(Clone, Default)]
@@ -33,7 +32,7 @@ struct Watched {
 impl Ends {
     /// Ends every wait for an answer of the client's, now and from here on.
     pub(crate) fn end(&self) {
-        let mut watched = lock(&self.0);
+        let mut watched = self.0.lock();
         watched.gone = true;
         for (end, _) in watched.ends.drain(..) {
             end.disconnect();
@@ -41,7 +40,7 @@ impl Ends {
     }
 
     fn watch(&self, end: DisconnectHandle, exchanges: Weak<Exchanges>) {
-        let mut watched = lock(&self.0);
+        let mut watched = self.0.lock();
         watched.ends.retain(|(_, of)| of.strong_count() > 0);
         if watched.gone {
             end.disconnect();
@@ -73,7 +72,7 @@ struct Taken<'a> {
 impl Drop for Taken<'_> {
     fn drop(&mut self) {
         if let Some(exchange) = self.exchange.take() {
-            lock(&self.of.free).push(exchange);
+            self.of.free.lock().push(exchange);
             self.of.returned.notify_one();
         }
     }
@@ -89,7 +88,7 @@ enum Said {
 
 impl Exchanges {
     fn take(&self) -> Taken<'_> {
-        let mut free = lock(&self.free);
+        let mut free = self.free.lock();
         loop {
             if let Some(exchange) = free.pop() {
                 return Taken {
@@ -97,10 +96,7 @@ impl Exchanges {
                     exchange: Some(exchange),
                 };
             }
-            free = self
-                .returned
-                .wait(free)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            free = self.returned.wait(free);
         }
     }
 

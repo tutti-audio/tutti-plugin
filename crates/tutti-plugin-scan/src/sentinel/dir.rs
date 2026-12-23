@@ -5,11 +5,12 @@ use std::fs::{self, OpenOptions, TryLockError};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use tutti_plugin_db::{AttemptId, PluginFile, Timestamp};
+use tutti_rt_lock::Mutex;
 
 use super::files::{self, Part};
 use super::frame;

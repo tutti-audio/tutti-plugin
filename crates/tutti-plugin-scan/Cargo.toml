@@ -46,6 +46,7 @@ web-time = "1"
 # Waiting for a child on one thread and killing it from another.
 shared_child = { version = "1", default-features = false }
 tracing.workspace = true
+tutti-rt-lock.workspace = true
 tutti-rt-main-thread.workspace = true
 tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }

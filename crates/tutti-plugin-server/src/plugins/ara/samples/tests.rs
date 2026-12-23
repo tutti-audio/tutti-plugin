@@ -208,7 +208,7 @@ fn waiting(inside: Sender<()>, go: Receiver<()>) -> Arc<Answer> {
             if reads.fetch_add(1, Ordering::SeqCst) < 2 {
                 inside.send(()).expect("the test listens");
                 // A case that has ended the client drops the sender.
-                let _ = lock(&go).recv_timeout(LIMIT);
+                let _ = go.lock().recv_timeout(LIMIT);
             }
             done(vec![0; frames as usize * 8])
         }
@@ -293,7 +293,7 @@ fn a_reader_s_drop_waits_for_the_client_to_have_dropped_the_app_s() {
     let answer: Arc<Answer> = Arc::new(move |request| {
         if matches!(request, Request::Close { .. }) {
             inside.send(()).expect("the test listens");
-            let _ = lock(&gone_on).recv_timeout(LIMIT);
+            let _ = gone_on.lock().recv_timeout(LIMIT);
         }
         done(Vec::new())
     });

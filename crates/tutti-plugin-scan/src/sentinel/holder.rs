@@ -1,9 +1,10 @@
 use std::fs::File;
 use std::io;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use serde::Serialize;
 use tutti_plugin_db::AttemptId;
+use tutti_rt_lock::Mutex;
 
 use super::dir::SentinelDir;
 use super::files::{self, Part};
@@ -23,7 +24,7 @@ pub(super) struct SharedState {
 impl SharedState {
     /// Writes `phase` unless the file holds one that outranks it or equals it.
     fn mark(&self, phase: Phase) -> io::Result<()> {
-        let mut current = self.phase.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut current = self.phase.lock();
         if current.is_some_and(|current| current >= phase) {
             return Ok(());
         }

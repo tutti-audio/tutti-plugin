@@ -3,10 +3,10 @@
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, Command, ExitStatus};
-use std::sync::{Mutex, PoisonError};
 
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+use tutti_rt_lock::Mutex;
 
 pub(crate) struct Leader(Child);
 
@@ -42,7 +42,7 @@ impl Group {
     }
 
     pub(crate) fn kill(&self) {
-        let reaped = self.reaped.lock().unwrap_or_else(PoisonError::into_inner);
+        let reaped = self.reaped.lock();
         if !*reaped {
             // Fails only when nothing of the group is left to signal.
             let _ = kill_process_group(self.id, Signal::KILL);
@@ -62,7 +62,7 @@ impl Group {
             self.kill();
         }
         let status = leader.0.wait();
-        *self.reaped.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        *self.reaped.lock() = true;
         status
     }
 }
