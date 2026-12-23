@@ -69,7 +69,7 @@
 //! | [`STATUS_TAIL`] | `CLAP_PROCESS_TAIL` |
 //! | [`STATUS_SLEEP`] | `CLAP_PROCESS_SLEEP` |
 //!
-//! The next name an extension the plugin then lacks, or what the plugin names its notes by:
+//! The next name an extension the plugin then has or lacks, or what the plugin names its notes by:
 //!
 //! | trigger | CLAP | VST 3 |
 //! |---|---|---|
@@ -78,6 +78,8 @@
 //! | [`PROGRAM_PARAM`] | | `Mode` is the program change parameter of unit `Bank`, with a program per step |
 //! | [`NO_TRACK`] | the plugin has no `clap.track-info` | |
 //! | [`NO_PRESET_LOAD`] | the plugin has no `clap.preset-load` | |
+//! | [`PORT_CONFIGS`] | the plugin has `clap.audio-ports-config` and `clap.audio-ports-config-info` | |
+//! | [`PORT_CONFIGS_WITHOUT_INFO`] | the plugin has `clap.audio-ports-config` alone | |
 //! | [`HUGE_PROGRAM_LIST`] | | as [`PROGRAM_PARAM`], but `Bank`'s list counts 2^20 + 1 programs |
 //! | [`PROGRAM_UNREADABLE`] | | as [`PROGRAM_PARAM`], but `Mode`'s value reads NaN |
 //!
@@ -254,6 +256,8 @@ pub(crate) const MENU_GLOBAL: u8 = 97;
 pub(crate) const MENU_TWICE: u8 = 98;
 pub(crate) const PROGRAM_UNREADABLE: u8 = 99;
 pub(crate) const EDITOR_GROWS: u8 = 102;
+pub(crate) const PORT_CONFIGS: u8 = 103;
+pub(crate) const PORT_CONFIGS_WITHOUT_INFO: u8 = 104;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

@@ -20,6 +20,10 @@ use clap_sys::events::{
 use clap_sys::ext::ambisonic::CLAP_EXT_AMBISONIC;
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
 use clap_sys::ext::audio_ports_activation::CLAP_EXT_AUDIO_PORTS_ACTIVATION;
+use clap_sys::ext::audio_ports_config::{
+    CLAP_EXT_AUDIO_PORTS_CONFIG, CLAP_EXT_AUDIO_PORTS_CONFIG_INFO,
+    CLAP_EXT_AUDIO_PORTS_CONFIG_INFO_COMPAT,
+};
 use clap_sys::ext::configurable_audio_ports::CLAP_EXT_CONFIGURABLE_AUDIO_PORTS;
 use clap_sys::ext::context_menu::CLAP_EXT_CONTEXT_MENU;
 use clap_sys::ext::gui::CLAP_EXT_GUI;
@@ -44,6 +48,7 @@ use clap_sys::process::{
     CLAP_PROCESS_SLEEP, CLAP_PROCESS_TAIL, clap_process, clap_process_status,
 };
 
+use super::configs;
 use super::menu;
 use super::note_names::NOTE_NAME;
 use super::preset_load::PRESET_LOAD;
@@ -852,6 +857,20 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
             } else {
                 ports::configurable()
             };
+        }
+        if is_id(id, CLAP_EXT_AUDIO_PORTS_CONFIG)
+            && matches!(
+                Instance::of(plugin).core.trigger(),
+                trigger::PORT_CONFIGS | trigger::PORT_CONFIGS_WITHOUT_INFO
+            )
+        {
+            return configs::table();
+        }
+        if (is_id(id, CLAP_EXT_AUDIO_PORTS_CONFIG_INFO)
+            || is_id(id, CLAP_EXT_AUDIO_PORTS_CONFIG_INFO_COMPAT))
+            && Instance::of(plugin).core.trigger() == trigger::PORT_CONFIGS
+        {
+            return configs::info_table();
         }
         if is_id(id, CLAP_EXT_GUI) && Instance::of(plugin).core.trigger() != trigger::NO_EDITOR {
             return gui::table();

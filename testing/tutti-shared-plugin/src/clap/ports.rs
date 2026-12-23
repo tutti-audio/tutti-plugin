@@ -153,6 +153,23 @@ unsafe extern "C" fn audio_get(
     is_input: bool,
     info: *mut clap_audio_port_info,
 ) -> bool {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let instance = unsafe { Instance::of(plugin) };
+    // SAFETY: the host passes a valid `clap_audio_port_info` to fill.
+    let info = unsafe { &mut *info };
+    let main_channels = instance.core.main_channels(is_input);
+    fill_port(instance, index, is_input, main_channels, info)
+}
+
+/// Fills `info` with the port at `index`, the main port having `main_channels`; false for a port the plugin does not
+/// have.
+pub(super) fn fill_port(
+    instance: &Instance,
+    index: u32,
+    is_input: bool,
+    main_channels: u32,
+    info: &mut clap_audio_port_info,
+) -> bool {
     // (name, flags, channels): main stereo in and out, then the aux mono input.
     let (name, main) = match (is_input, index) {
         (true, 0) => ("Main in", true),
@@ -160,20 +177,12 @@ unsafe extern "C" fn audio_get(
         (false, 0) => ("Main out", true),
         _ => return false,
     };
-    // SAFETY: the host calls with the pointer `create_plugin` returned.
-    let core = &unsafe { Instance::of(plugin) }.core;
-    let channels = if main {
-        core.main_channels(is_input)
-    } else {
-        1
-    };
-    // SAFETY: the host passes a valid `clap_audio_port_info` to fill.
-    let info = unsafe { &mut *info };
+    let core = &instance.core;
+    let channels = if main { main_channels } else { 1 };
     info.id = index + if is_input { 0 } else { 100 };
     fill(&mut info.name, name);
     info.flags = if main { CLAP_AUDIO_PORT_IS_MAIN } else { 0 };
-    // SAFETY: the host calls with the pointer `create_plugin` returned.
-    let script = unsafe { Instance::of(plugin) }.core.script();
+    let script = core.script();
     if !(script.no_f64 || script.aux_no_f64 && !main) {
         info.flags |= CLAP_AUDIO_PORT_SUPPORTS_64BITS;
     }
@@ -186,8 +195,6 @@ unsafe extern "C" fn audio_get(
     .as_ptr();
     info.in_place_pair = u32::MAX;
     if !main {
-        // SAFETY: the host calls with the pointer `create_plugin` returned.
-        let script = unsafe { Instance::of(plugin) }.core.script();
         if script.odd_aux {
             info.channel_count = 3;
             info.port_type = ODD_TYPE.as_ptr();
@@ -198,8 +205,7 @@ unsafe extern "C" fn audio_get(
         if script.bad_aux {
             info.id = CLAP_INVALID_ID;
         }
-        // SAFETY: the host calls with the pointer `create_plugin` returned.
-        match unsafe { Instance::of(plugin) }.core.trigger() {
+        match core.trigger() {
             trigger::SURROUND_AUX => {
                 info.channel_count = SURROUND.len() as u32;
                 info.port_type = CLAP_PORT_SURROUND.as_ptr();

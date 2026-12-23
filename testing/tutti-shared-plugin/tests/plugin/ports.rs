@@ -5,6 +5,11 @@ use clap_sys::ext::audio_ports::{
 use clap_sys::ext::audio_ports_activation::{
     CLAP_EXT_AUDIO_PORTS_ACTIVATION, clap_plugin_audio_ports_activation,
 };
+use clap_sys::ext::audio_ports_config::{
+    CLAP_EXT_AUDIO_PORTS_CONFIG, CLAP_EXT_AUDIO_PORTS_CONFIG_INFO,
+    CLAP_EXT_AUDIO_PORTS_CONFIG_INFO_COMPAT, clap_audio_ports_config,
+    clap_plugin_audio_ports_config, clap_plugin_audio_ports_config_info,
+};
 use clap_sys::ext::configurable_audio_ports::{
     CLAP_EXT_CONFIGURABLE_AUDIO_PORTS, clap_audio_port_configuration_request,
     clap_plugin_configurable_audio_ports,
@@ -269,5 +274,155 @@ fn request(is_input: bool, port: u32, channels: u32) -> clap_audio_port_configur
         channel_count: channels,
         port_type: std::ptr::null(),
         port_details: std::ptr::null(),
+    }
+}
+
+/// A new plugin whose `Script` parameter is `trigger`, with the script word `word`.
+fn triggered(word: u32, trigger: u8) -> Plugin {
+    let plugin = Plugin::new();
+    let mut values = [0.5; 6];
+    // `Script`'s value, the fifth, times 255 is the trigger.
+    values[4] = f64::from(trigger) / 255.0;
+    assert!(plugin.restore(&blob(word, values)));
+    plugin
+}
+
+/// The channels and port types of a configuration's main input and output.
+fn main_ports(plugin: &Plugin, index: u32) -> (u32, [(u32, String); 2]) {
+    let ext: &clap_plugin_audio_ports_config =
+        plugin.ext(CLAP_EXT_AUDIO_PORTS_CONFIG).expect("configs");
+    // SAFETY: a zeroed config is valid to fill; the instance is live.
+    let mut config: clap_audio_ports_config = unsafe { std::mem::zeroed() };
+    // SAFETY: the instance is live and `config` is writable.
+    assert!(unsafe { ext.get.expect("get")(plugin.raw(), index, &mut config) });
+    assert_eq!((config.input_port_count, config.output_port_count), (2, 1));
+    assert!(config.has_main_input && config.has_main_output);
+    let port = |channels, kind| {
+        // SAFETY: the plugin sets a NUL-terminated static port type.
+        let kind = unsafe { CStr::from_ptr(kind) };
+        (channels, kind.to_str().unwrap().to_owned())
+    };
+    (
+        config.id,
+        [
+            port(config.main_input_channel_count, config.main_input_port_type),
+            port(
+                config.main_output_channel_count,
+                config.main_output_port_type,
+            ),
+        ],
+    )
+}
+
+/// The channels of the port a configuration gives at `index`, or `None` for no such port.
+fn config_port(plugin: &Plugin, config: u32, is_input: bool, index: u32) -> Option<u32> {
+    let ext: &clap_plugin_audio_ports_config_info = plugin
+        .ext(CLAP_EXT_AUDIO_PORTS_CONFIG_INFO)
+        .expect("config info");
+    // SAFETY: a zeroed info is valid to fill.
+    let mut info: clap_audio_port_info = unsafe { std::mem::zeroed() };
+    // SAFETY: the instance is live and `info` is writable.
+    unsafe { ext.get.expect("get")(plugin.raw(), config, index, is_input, &mut info) }
+        .then_some(info.channel_count)
+}
+
+fn current_config(plugin: &Plugin) -> u32 {
+    let ext: &clap_plugin_audio_ports_config_info = plugin
+        .ext(CLAP_EXT_AUDIO_PORTS_CONFIG_INFO)
+        .expect("config info");
+    // SAFETY: the instance is live.
+    unsafe { ext.current_config.expect("current")(plugin.raw()) }
+}
+
+fn select(plugin: &Plugin, id: u32) -> bool {
+    let ext: &clap_plugin_audio_ports_config =
+        plugin.ext(CLAP_EXT_AUDIO_PORTS_CONFIG).expect("configs");
+    // SAFETY: the instance is live.
+    unsafe { ext.select.expect("select")(plugin.raw(), id) }
+}
+
+fn layouts_asked(plugin: &Plugin) -> Vec<(u32, f64)> {
+    plugin
+        .saved()
+        .of(tutti_shared_plugin::transcript::Kind::Layout)
+        .map(|r| (r.id, r.value))
+        .collect()
+}
+
+#[test]
+fn the_configurations_are_stereo_and_mono_main_ports() {
+    let plugin = triggered(0, 103);
+    let ext: &clap_plugin_audio_ports_config =
+        plugin.ext(CLAP_EXT_AUDIO_PORTS_CONFIG).expect("configs");
+    // SAFETY: the instance is live.
+    assert_eq!(unsafe { ext.count.expect("count")(plugin.raw()) }, 2);
+    let pair = |channels, kind: &CStr| {
+        let port = (channels, kind.to_str().unwrap().to_owned());
+        [port.clone(), port]
+    };
+    assert_eq!(main_ports(&plugin, 0), (10, pair(2, CLAP_PORT_STEREO)));
+    assert_eq!(main_ports(&plugin, 1), (11, pair(1, CLAP_PORT_MONO)));
+    for (config, main) in [(10, 2), (11, 1)] {
+        assert_eq!(config_port(&plugin, config, true, 0), Some(main));
+        assert_eq!(config_port(&plugin, config, false, 0), Some(main));
+        // The aux input stays as it is, and there is no other port.
+        assert_eq!(config_port(&plugin, config, true, 1), Some(1));
+        assert_eq!(config_port(&plugin, config, false, 1), None);
+    }
+    assert_eq!(config_port(&plugin, 12, true, 0), None);
+}
+
+#[test]
+fn selecting_a_configuration_changes_the_main_ports_and_is_recorded() {
+    let plugin = triggered(0, 103);
+    assert_eq!(current_config(&plugin), 10);
+    assert!(!select(&plugin, 12));
+    assert_eq!(layouts_asked(&plugin), []);
+    assert!(select(&plugin, 11));
+    assert_eq!(current_config(&plugin), 11);
+    let ports: &clap_plugin_audio_ports = plugin.ext(CLAP_EXT_AUDIO_PORTS).expect("audio ports");
+    for is_input in [true, false] {
+        // SAFETY: a zeroed info is valid to fill.
+        let mut info: clap_audio_port_info = unsafe { std::mem::zeroed() };
+        // SAFETY: the instance is live and `info` is writable.
+        assert!(unsafe { ports.get.expect("get")(plugin.raw(), 0, is_input, &mut info) });
+        assert_eq!(info.channel_count, 1);
+    }
+    assert_eq!(layouts_asked(&plugin), [(0, 1.0), (65536, 1.0)]);
+}
+
+#[test]
+fn the_script_refuses_or_ignores_a_selection() {
+    // Bit 14 refuses, bit 15 says yes and keeps what it has.
+    for (word, answer) in [(0x4000, false), (0x8000, true)] {
+        let plugin = triggered(word, 103);
+        assert_eq!(select(&plugin, 11), answer, "{word:#x}");
+        assert_eq!(current_config(&plugin), 10, "{word:#x}");
+    }
+}
+
+#[test]
+fn the_configuration_extensions_are_offered_only_when_asked() {
+    for (trigger, configs, info) in [(0, false, false), (103, true, true), (104, true, false)] {
+        let plugin = triggered(0, trigger);
+        assert_eq!(
+            plugin
+                .ext::<clap_plugin_audio_ports_config>(CLAP_EXT_AUDIO_PORTS_CONFIG)
+                .is_some(),
+            configs,
+            "{trigger}"
+        );
+        for id in [
+            CLAP_EXT_AUDIO_PORTS_CONFIG_INFO,
+            CLAP_EXT_AUDIO_PORTS_CONFIG_INFO_COMPAT,
+        ] {
+            assert_eq!(
+                plugin
+                    .ext::<clap_plugin_audio_ports_config_info>(id)
+                    .is_some(),
+                info,
+                "{trigger}"
+            );
+        }
     }
 }
