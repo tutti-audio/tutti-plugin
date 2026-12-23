@@ -157,9 +157,10 @@ impl Served for Server {
         if self.ended.is_none() {
             keeping_editors(|| {
                 self.take(Taker::Turn);
+                // The loop may have called any plugin, and what one raises on this thread runs no wake.
                 self.plugins.serve(Woken {
                     ready: Vec::new(),
-                    called: false,
+                    called: true,
                 });
             });
         }
