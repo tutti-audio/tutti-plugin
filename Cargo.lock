@@ -1130,7 +1130,7 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-channel"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=23bdc115a6aea4f2d572e8c26115ffd631d55fb5#23bdc115a6aea4f2d572e8c26115ffd631d55fb5"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=a3dabaa99d35a87e0b756a3827c6f36d056d8d26#a3dabaa99d35a87e0b756a3827c6f36d056d8d26"
 dependencies = [
  "rustix",
  "thiserror",
@@ -1141,7 +1141,7 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-exchange"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=23bdc115a6aea4f2d572e8c26115ffd631d55fb5#23bdc115a6aea4f2d572e8c26115ffd631d55fb5"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=a3dabaa99d35a87e0b756a3827c6f36d056d8d26#a3dabaa99d35a87e0b756a3827c6f36d056d8d26"
 dependencies = [
  "loom",
  "thiserror",
@@ -1152,7 +1152,7 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-notify"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=23bdc115a6aea4f2d572e8c26115ffd631d55fb5#23bdc115a6aea4f2d572e8c26115ffd631d55fb5"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=a3dabaa99d35a87e0b756a3827c6f36d056d8d26#a3dabaa99d35a87e0b756a3827c6f36d056d8d26"
 dependencies = [
  "libc",
  "loom",
@@ -1165,7 +1165,7 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-shm"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=23bdc115a6aea4f2d572e8c26115ffd631d55fb5#23bdc115a6aea4f2d572e8c26115ffd631d55fb5"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=a3dabaa99d35a87e0b756a3827c6f36d056d8d26#a3dabaa99d35a87e0b756a3827c6f36d056d8d26"
 dependencies = [
  "rustix",
  "thiserror",

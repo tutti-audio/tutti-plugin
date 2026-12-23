@@ -6,6 +6,9 @@
 //! cargo run --release -p tutti-plugin-server --features clap --example block_times -- measure
 //! ```
 //!
+//! A number after `measure` is the microseconds a wait for the server spins before it sleeps
+//! (`Processor::set_spin`).
+//!
 //! Each callback runs the host's test plugin (stereo and a mono side chain, next to no work of its own, so the figures
 //! are the cost of getting there and back) once per loaded instance: in process one after another, in the server all
 //! sent and then all received. Callbacks come at the block's period at 48 kHz, so the server's threads are woken from
@@ -191,16 +194,22 @@ fn in_process(path: &std::path::Path, frames: usize, plugins: usize) -> Result<F
     figures.map_err(|_| "the callback panicked".into())
 }
 
-fn in_server(path: &std::path::Path, frames: usize, plugins: usize) -> Result<Figures, Failure> {
+fn in_server(
+    path: &std::path::Path,
+    frames: usize,
+    plugins: usize,
+    spin: Duration,
+) -> Result<Figures, Failure> {
     let server = Server::spawn(std::env::current_exe()?, LIMIT)?;
     let mut controllers = Vec::new();
     let mut active = Vec::new();
     for _ in 0..plugins {
         let mut plugin = server.load(path, &host()).recv_timeout(LIMIT)?;
         let layout = Layout::default_for(&plugin.ports().recv_timeout(LIMIT)?);
-        let (controller, processor) = plugin
+        let (controller, mut processor) = plugin
             .activate::<f32>(setup(layout, frames)?)
             .recv_timeout(LIMIT)?;
+        processor.set_spin(spin);
         if let (0, Some(refused)) = (active.len(), controller.realtime_error()) {
             println!("the server's audio threads have no real-time priority: {refused:?}");
         }
@@ -255,6 +264,10 @@ fn in_server(path: &std::path::Path, frames: usize, plugins: usize) -> Result<Fi
 }
 
 fn measure() -> Result<(), Failure> {
+    let spin = match std::env::args().nth(2) {
+        Some(micros) => Duration::from_micros(micros.parse()?),
+        None => Duration::ZERO,
+    };
     let folder = std::env::current_exe()?
         .parent()
         .ok_or("no folder")?
@@ -271,7 +284,7 @@ fn measure() -> Result<(), Failure> {
     for frames in [64, 128, 512] {
         for plugins in [1, 16] {
             in_process(&path, frames, plugins)?.print("in process", frames, plugins);
-            in_server(&path, frames, plugins)?.print("server", frames, plugins);
+            in_server(&path, frames, plugins, spin)?.print("server", frames, plugins);
         }
     }
     Ok(())

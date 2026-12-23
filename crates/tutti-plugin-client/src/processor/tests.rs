@@ -220,3 +220,72 @@ fn late_sysex_messages_come_with_the_next_block_or_are_counted() {
     );
     assert_eq!(out.lost(), Losses::lost(1));
 }
+
+/// With a spin longer than the wait, a wait still ends at its deadline, and an answer that is there is taken.
+#[test]
+fn a_spinning_wait_takes_an_answer_and_ends_at_its_deadline() {
+    let shape = Shape {
+        max_block: 64,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        events: 4,
+        param_changes: 4,
+        out_events: 4,
+        out_sysex_bytes: 8,
+        out_param_changes: 4,
+        sample: size_of::<f32>(),
+    };
+    let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
+    let (exchange, peer) = Requester::create(slots).expect("an exchange");
+    let mut server = Responder::open_owned(peer.into(), slots).expect("the other end");
+    let mut request = vec![0; shape.request_len()];
+    let mut reply = vec![0; shape.reply_len()];
+    let (_values, waiting) = values::channel(Vec::new());
+    let mut processor = Processor::<f32>::new(
+        InstanceId(1),
+        exchange,
+        shape,
+        waiting,
+        Accepts::default(),
+        Arc::new(Gestures::new(std::iter::empty())),
+        Arc::default(),
+        Arc::new(()),
+    );
+    processor.set_spin(Duration::MAX);
+    let mut out = Output::new(&Default::default());
+
+    processor.flush().expect("sent");
+    let soon = Instant::now() + Duration::from_millis(1);
+    let missed = processor.recv_deadline(soon, &mut [], &mut out);
+    assert_eq!(missed.expect_err("a miss").kind(), ErrorKind::TimedOut);
+
+    let mut answer = |server: &mut Responder| {
+        let received = server
+            .recv_timeout(Duration::from_secs(60), &mut request)
+            .expect("a request");
+        let mut put = Put::new(&mut reply);
+        let head = Head {
+            failure: None,
+            status: None,
+            settled: true,
+            counts: ProcessorCounts::default(),
+            lost: Losses::ZERO,
+        };
+        head.put(&mut put);
+        block::put_output(&mut put, &Output::new(&Default::default()));
+        put.count(0);
+        let len = put.written().expect("it fits");
+        server.reply(received.seq, &reply[..len]).expect("replied");
+    };
+    answer(&mut server);
+    processor
+        .flush()
+        .expect("the late answer is out of the way");
+    std::thread::scope(|scope| {
+        scope.spawn(|| answer(&mut server));
+        let far = Instant::now() + Duration::from_secs(60);
+        processor
+            .recv_deadline(far, &mut [], &mut out)
+            .expect("the answer");
+    });
+}

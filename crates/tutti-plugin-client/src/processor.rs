@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tutti_buffers::{Float, PlanesMut};
 use tutti_events::Timed;
@@ -473,6 +473,31 @@ impl<F: Float> Processor<F> {
             transport: None,
         };
         self.request(header, &[])
+    }
+
+    /// Sets how long [`recv_deadline`](Self::recv_deadline) keeps checking for the block before it sleeps. The default
+    /// is zero: it sleeps at once, and the system wakes it when the block is there.
+    ///
+    /// Waking a sleeping thread takes a few microseconds. A plugin that is done within `dur` saves you that time, and
+    /// the price is a busy core while you wait: up to `dur` for each call. It never goes on past the deadline.
+    ///
+    /// Use it when your blocks are very short and your plugins are quick, with a `dur` of 5 to 20 microseconds. Leave
+    /// it at zero on a machine with few cores: while your thread checks, the server may need the core it runs on.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_plugin_client::Processor;
+    ///
+    /// fn wait_awake(processors: &mut [Processor<f32>]) {
+    ///     for processor in processors {
+    ///         processor.set_spin(Duration::from_micros(10));
+    ///     }
+    /// }
+    /// ```
+    pub fn set_spin(&mut self, dur: Duration) {
+        self.exchange.set_spin(dur);
     }
 
     /// Waits for the block or flush you sent last, until `deadline` at most.
