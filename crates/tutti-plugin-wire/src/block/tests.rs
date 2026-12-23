@@ -4,6 +4,17 @@ use tutti_events::Timed;
 use tutti_buffers::ChannelCount;
 use tutti_midi1::{U7, U14};
 
+use tutti_midi1::channel_voice::{Message, NoteNumber};
+use tutti_music::{BarNumber, BarPosition, BeatsPerBar, TimeSignature};
+use tutti_plugin_types::{
+    Event, Expression, NoteId, OutEvent, OutNoteId, Output, ProcessError, ProcessStatus,
+    ProcessorCounts, Transport,
+};
+use tutti_units::{
+    Beat, BeatDuration, Bpm, Frame, FrameOffset, LoopRange, Losses, Semitones, Velocity,
+};
+
+use super::head::KINDS;
 use super::*;
 
 fn key(n: u8) -> NoteNumber {
