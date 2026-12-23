@@ -529,10 +529,13 @@ fn pointer_focus(ctx: &Ctx<'_>, screen: &Screen) {
     let window = u32::try_from(app.id()).expect("an X window");
     x.focus(window);
 
-    // Another app's window is the active one.
+    // Another app's window is the active one. The key comes after the visit, so the visit has been seen when it does.
     x.set_active(x.root);
     x.warp(60, 70);
     x.warp(1900, 1000);
+    x.press(inside, b'b');
+    assert_eq!(x.told_until_a_key(child), [], "the focus stays away");
+    assert_eq!(x.focused(), window);
     // The app's is: what the plugin is told from here to the key is of this visit alone.
     x.set_active(window);
     x.warp(60, 70);
@@ -545,6 +548,17 @@ fn pointer_focus(ctx: &Ctx<'_>, screen: &Screen) {
     });
     assert_eq!(x.told(child), 5, "XEMBED_FOCUS_OUT");
     assert_eq!(x.told(child), 2, "XEMBED_WINDOW_DEACTIVATE");
+
+    // A visit that is over before the server hears of it: the grab lets nothing of the server's in between.
+    x.connection.grab_server().expect("a grab");
+    x.warp(60, 70);
+    x.warp(1900, 1000);
+    x.connection.ungrab_server().expect("the grab ends");
+    x.press(inside, b'c');
+    x.told_until_a_key(child);
+    until("the focus goes back after a short visit", || {
+        (x.focused() == window).then_some(())
+    });
     close(plugin);
 }
 

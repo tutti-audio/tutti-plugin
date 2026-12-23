@@ -686,20 +686,28 @@ impl State {
         if self.inside.is_none() || self.focused.get() || !self.app_is_active() {
             return;
         }
+        let now = self.focus_now();
+        if now == Some(self.id) {
+            return;
+        }
+        self.before.set(now);
         let connection = &self.display.connection;
-        let now = connection
-            .get_input_focus()
-            .ok()
-            .and_then(|c| c.reply().ok());
-        self.before.set(now.map(|now| now.focus));
         let _ = connection.set_input_focus(InputFocus::PARENT, self.id, x11rb::CURRENT_TIME);
         let _ = connection.flush();
     }
 
+    /// The window with the keyboard focus. The display is asked: after a short visit of the pointer's, the event that
+    /// says the focus came is still to be read when the one that says the pointer left is.
+    fn focus_now(&self) -> Option<u32> {
+        let asked = self.display.connection.get_input_focus().ok()?;
+        asked.reply().ok().map(|now| now.focus)
+    }
+
     /// The pointer left: the keyboard goes back to where it was, unless something else has taken it since.
     fn give_focus_back(&self) {
+        // `focused` is also true while a window inside this one has it.
         if let Some(before) = self.before.take()
-            && self.focused.get()
+            && (self.focused.get() || self.focus_now() == Some(self.id))
         {
             let connection = &self.display.connection;
             let _ = connection.set_input_focus(InputFocus::PARENT, before, x11rb::CURRENT_TIME);
