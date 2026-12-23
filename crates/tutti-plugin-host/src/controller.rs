@@ -15,7 +15,7 @@ use crate::editor::{EditorBinding, Resize};
 use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::menu::Menus;
-use crate::notices::Raised;
+use crate::notices::PendingNotices;
 use crate::param_sender::{Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
 use crate::{Plugin, Processor};
@@ -62,7 +62,7 @@ pub(crate) trait ControllerBinding {
 
     /// Takes what the plugin raised since the last take, as flags. The VST 3 tail is read here, and a change of it
     /// is one of them.
-    fn take_raised(&mut self) -> Raised;
+    fn take_raised(&mut self) -> PendingNotices;
 
     /// Takes the edits the plugin's user made since the last call.
     fn take_edits(&mut self) -> Edits {
@@ -182,7 +182,7 @@ pub(crate) struct Inner {
     /// [`notices`](Self::notices).
     pub(crate) notices_lost: Losses,
     /// The flags taken and not yet returned.
-    pub(crate) notices: Raised,
+    pub(crate) notices: PendingNotices,
     /// The edit notices read and not yet returned.
     pub(crate) edits: Vec<Notice>,
     /// Whether a values change was raised that the controller's values have not been followed for.
@@ -199,7 +199,7 @@ impl Controller {
         activation: Activation,
         instance: InstanceId,
         sender: ParamSender,
-        notices: Raised,
+        notices: PendingNotices,
         notices_lost: Losses,
         resize: Resize,
         menus: Menus,
@@ -406,9 +406,9 @@ impl Controller {
                     menus,
                 });
                 if flush {
-                    let mut raised = Raised {
+                    let mut raised = PendingNotices {
                         flush,
-                        ..Raised::default()
+                        ..PendingNotices::default()
                     };
                     let edits = each_format!(&mut deactivated.plugin.loaded, Loaded(plugin) => {
                         FormatPlugin::finish_take(plugin, &mut raised)

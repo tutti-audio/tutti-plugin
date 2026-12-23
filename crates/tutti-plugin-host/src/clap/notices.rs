@@ -7,11 +7,11 @@ use tutti_plugin_types::{Notices as Kept, RestartReasons};
 
 use crate::clap::events;
 use crate::editor::{destroy_is_deferred, editor_size};
-use crate::notices::Raised;
+use crate::notices::PendingNotices;
 
 /// Takes the plugin's notices, and destroys a gui it says is destroyed, as `gui.h` asks, but inside
 /// [`Editor::defer_destroy`](crate::Editor::defer_destroy), which leaves that to the gui's close.
-pub(crate) fn take_raised<S: Main>(plugin: &mut Plugin<S>) -> Raised {
+pub(crate) fn take_raised<S: Main>(plugin: &mut Plugin<S>) -> PendingNotices {
     let notices = plugin.take_notices();
     if notices
         .gui
@@ -27,7 +27,7 @@ pub(crate) fn take_raised<S: Main>(plugin: &mut Plugin<S>) -> Raised {
     raised
 }
 
-fn raised(notices: Notices) -> Raised {
+fn raised(notices: Notices) -> PendingNotices {
     let mut reasons = RestartReasons::empty();
     reasons.set(
         RestartReasons::LATENCY,
@@ -39,7 +39,7 @@ fn raised(notices: Notices) -> Raised {
             || !(notices.note_ports - NotePortsRescan::NAMES).is_empty(),
     );
     let params = notices.params;
-    Raised {
+    PendingNotices {
         restart: notices.requests.contains(Requests::RESTART),
         reasons,
         ports_renamed: notices.audio_ports.contains(AudioPortsRescan::NAMES)

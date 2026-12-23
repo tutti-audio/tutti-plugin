@@ -4,9 +4,9 @@ use tutti_plugin_types::RestartReasons;
 use tutti_vst3::{Changed, Notices, RestartFlags};
 
 use crate::editor::editor_size;
-use crate::notices::Raised;
+use crate::notices::PendingNotices;
 
-pub(crate) fn raised(notices: Notices) -> Raised {
+pub(crate) fn raised(notices: Notices) -> PendingNotices {
     let flags = notices.restart;
     let mut reasons = RestartReasons::empty();
     for (flag, reason) in [
@@ -16,7 +16,7 @@ pub(crate) fn raised(notices: Notices) -> Raised {
     ] {
         reasons.set(reason, flags.contains(flag));
     }
-    Raised {
+    PendingNotices {
         restart: flags.contains(RestartFlags::PREFETCHABLE_SUPPORT_CHANGED),
         reasons,
         ports_renamed: flags.contains(RestartFlags::IO_TITLES_CHANGED),
@@ -37,6 +37,6 @@ pub(crate) fn raised(notices: Notices) -> Raised {
             .view_resize
             .and_then(|rect| editor_size(rect.width(), rect.height())),
         run_loop: notices.changed.intersects(Changed::TIMERS | Changed::FDS),
-        ..Raised::default()
+        ..PendingNotices::default()
     }
 }

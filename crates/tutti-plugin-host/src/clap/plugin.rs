@@ -20,7 +20,7 @@ use crate::edits::Edits;
 use crate::format::FormatPlugin;
 use crate::format::Loaded;
 use crate::menu::Menus;
-use crate::notices::Raised;
+use crate::notices::PendingNotices;
 
 /// The id the plugin gives itself, which a load checks.
 pub(super) fn plugin_id(descriptor: &Descriptor) -> PluginId {
@@ -76,14 +76,14 @@ impl FormatPlugin for Binding<Inactive> {
         layout::request_layout(self, ports, layout)
     }
 
-    fn take_raised(&mut self) -> Raised {
+    fn take_raised(&mut self) -> PendingNotices {
         take_raised(self)
     }
 
     /// A `request_callback` is answered here, and so is a `request_flush`: `clap.params` puts an inactive plugin's
     /// flush on the main thread, and its output is where CLAP's edits are. What the plugin raises during that flush,
     /// another request for one among it, is left for the next take.
-    fn finish_take(&mut self, raised: &mut Raised) -> Edits {
+    fn finish_take(&mut self, raised: &mut PendingNotices) -> Edits {
         if raised.callback {
             self.on_main_thread();
             raised.merge(take_raised(self));

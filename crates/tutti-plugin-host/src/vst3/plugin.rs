@@ -14,7 +14,7 @@ use crate::edits::Edits;
 use crate::format::FormatPlugin;
 use crate::format::Loaded;
 use crate::menu::Menus;
-use crate::notices::Raised;
+use crate::notices::PendingNotices;
 use crate::vst3::param_io;
 use crate::vst3::{
     activate, edits, error_map, layout, menu, note_names, notices, params, ports, presets,
@@ -80,11 +80,11 @@ impl FormatPlugin for Binding<Inactive> {
         layout::request_layout(self, ports, layout)
     }
 
-    fn take_raised(&mut self) -> Raised {
+    fn take_raised(&mut self) -> PendingNotices {
         notices::raised(self.take_notices())
     }
 
-    fn finish_take(&mut self, _: &mut Raised) -> Edits {
+    fn finish_take(&mut self, _: &mut PendingNotices) -> Edits {
         edits::take(self)
     }
 

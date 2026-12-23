@@ -1,6 +1,6 @@
 //! What a plugin told its host: the take of an active plugin, and the counts of its main side.
 //!
-//! A format answers a take as [`Raised`], the same flags for both; the layer merges takes and turns them into
+//! A format answers a take as [`PendingNotices`], the same flags for both; the layer merges takes and turns them into
 //! [`Notice`]s. The layer keeps nothing but the flags an activation took and could not satisfy.
 
 use tutti_plugin_types::{
@@ -13,7 +13,7 @@ use crate::{Controller, Plugin};
 
 /// The notices raised and not yet returned, as flags.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Raised {
+pub(crate) struct PendingNotices {
     /// A restart was asked for, whether or not [`reasons`](Self::reasons) says why.
     pub(crate) restart: bool,
     pub(crate) reasons: RestartReasons,
@@ -46,8 +46,8 @@ pub(crate) struct Raised {
     pub(crate) callback: bool,
 }
 
-impl Raised {
-    pub(crate) fn merge(&mut self, other: Raised) {
+impl PendingNotices {
+    pub(crate) fn merge(&mut self, other: PendingNotices) {
         self.restart |= other.restart;
         self.reasons |= other.reasons;
         self.ports_renamed |= other.ports_renamed;
@@ -73,8 +73,8 @@ impl Raised {
 
     /// What is left of notices raised before an activation read the plugin: a reload, which no activation does, and
     /// what an activation reads nothing of.
-    pub(crate) fn before_activation(self) -> Raised {
-        Raised {
+    pub(crate) fn before_activation(self) -> PendingNotices {
+        PendingNotices {
             reasons: self.reasons & RestartReasons::RELOAD,
             note_names: self.note_names,
             programs: self.programs,
@@ -89,14 +89,14 @@ impl Raised {
             editor_resize: self.editor_resize,
             editor_closed: self.editor_closed,
             run_loop: self.run_loop,
-            ..Raised::default()
+            ..PendingNotices::default()
         }
     }
 
     /// What is left of notices raised while the plugin was activated, before its latency and tail were read. The
     /// ports and parameters were read earlier, so what was said of them stays.
-    pub(crate) fn during_activation(self) -> Raised {
-        Raised {
+    pub(crate) fn during_activation(self) -> PendingNotices {
+        PendingNotices {
             reasons: self.reasons - RestartReasons::LATENCY,
             tail: false,
             ..self
@@ -137,7 +137,7 @@ impl Raised {
 
 impl Plugin {
     /// Takes what the plugin raised so far, as flags.
-    pub(crate) fn take_raised(&mut self) -> Raised {
+    pub(crate) fn take_raised(&mut self) -> PendingNotices {
         each_format!(&mut self.loaded, Loaded(plugin) => {
             let mut raised = FormatPlugin::take_raised(plugin);
             raised.menu = self.menus.take(|param, number| {

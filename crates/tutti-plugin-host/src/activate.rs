@@ -9,7 +9,7 @@ use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Failed, Layout
 use crate::controller::ControllerBinding;
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::input::BlockInput;
-use crate::notices::Raised;
+use crate::notices::PendingNotices;
 use crate::param_sender::ParamSender;
 use crate::processor::ProcessorBinding;
 use crate::{Controller, Plugin, Processor};
@@ -22,7 +22,7 @@ pub(crate) struct Activated<F: Float> {
     pub(crate) input: BlockInput,
     pub(crate) activation: Activation,
     /// What the plugin raised while it was activated that the activation does not satisfy.
-    pub(crate) raised: Raised,
+    pub(crate) raised: PendingNotices,
 }
 
 impl Plugin {
@@ -154,7 +154,7 @@ impl Plugin {
         &mut self,
         ports: Ports,
         setup: &Setup,
-        notices: &mut Raised,
+        notices: &mut PendingNotices,
     ) -> Result<Ports, Error> {
         if differing(&ports, &setup.layout).next().is_none() {
             return Ok(ports);

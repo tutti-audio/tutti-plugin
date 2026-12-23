@@ -35,7 +35,7 @@ use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::input::BlockInput;
 use crate::menu::Menus;
-use crate::notices::Raised;
+use crate::notices::PendingNotices;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
@@ -555,7 +555,7 @@ impl ControllerBinding for Main {
         state::load(&mut self.plugin, state, purpose)
     }
 
-    fn take_raised(&mut self) -> Raised {
+    fn take_raised(&mut self) -> PendingNotices {
         take_raised(&mut self.plugin)
     }
 

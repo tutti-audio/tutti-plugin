@@ -4,10 +4,10 @@
 use tutti_clap::{HostEvent, Main, ParamClear, Plugin, PresetLocationOwned};
 use tutti_plugin_types::{Notice, ParamId, PresetLocation};
 
-use crate::notices::Raised;
+use crate::notices::PendingNotices;
 
 /// Takes the queued events as notices: the last of each about presets, and one request to clear per parameter.
-pub(crate) fn read<S: Main>(plugin: &mut Plugin<S>, raised: &mut Raised) {
+pub(crate) fn read<S: Main>(plugin: &mut Plugin<S>, raised: &mut PendingNotices) {
     for event in plugin.host_events() {
         match event {
             // Whatever the id: a plugin asks this of a parameter it has just removed.

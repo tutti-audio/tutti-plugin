@@ -17,7 +17,7 @@ use crate::editor::Resize;
 use crate::edits::Edits;
 use crate::error_map;
 use crate::menu::Menus;
-use crate::notices::Raised;
+use crate::notices::PendingNotices;
 
 /// Runs `$body` with `$inner` bound to what `$value` holds, whichever format's variant of `$of` it is. The body is
 /// compiled once per format that is on, each with that format's type.
@@ -131,11 +131,11 @@ pub(crate) trait FormatPlugin: Sized {
     fn request_layout(&mut self, ports: &Ports, layout: &Layout) -> Result<(), Error>;
 
     /// Takes what the plugin raised since the last take, as flags.
-    fn take_raised(&mut self) -> Raised;
+    fn take_raised(&mut self) -> PendingNotices;
 
     /// What a take of an inactive plugin does besides reading `raised`: makes the calls the plugin asked for, adding
     /// what they raise, and reads the edits of the plugin's user.
-    fn finish_take(&mut self, raised: &mut Raised) -> Edits;
+    fn finish_take(&mut self, raised: &mut PendingNotices) -> Edits;
 
     fn note_names(&mut self) -> Result<Vec<NoteName>, Error>;
 
