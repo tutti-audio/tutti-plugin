@@ -60,7 +60,6 @@ pub(super) fn activate<F: Width>(
     setup: Setup,
     handles: Vec<OwnedHandle>,
     edits: &[(ParamId, Normalized)],
-    editor: bool,
     signal: &Arc<Signal>,
 ) -> (Option<State>, Result<Answer, Error>) {
     let responder = match audio::open::<F>(handles, &setup) {
@@ -101,7 +100,6 @@ pub(super) fn activate<F: Width>(
         activation: controller.activation().clone(),
         params,
         realtime,
-        editor,
         accepts,
     };
     let active = Active {

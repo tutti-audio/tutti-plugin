@@ -244,7 +244,7 @@ pub enum Message {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Answer {
     Loaded {
-        /// Whether the plugin has an editor, as far as it was asked: true when it was not.
+        /// Whether the plugin has an editor, as far as that is known without making one: true for VST 3.
         editor: bool,
     },
     Ports(Ports),
@@ -258,8 +258,6 @@ pub enum Answer {
         params: Vec<(ParamId, Option<Error>)>,
         /// Why the audio thread does not have real-time priority.
         realtime: Option<Error>,
-        /// As [`Loaded`](Answer::Loaded)'s, asked by now.
-        editor: bool,
         /// What the processor accepts, for the client's pushes.
         accepts: Box<Accepts>,
     },

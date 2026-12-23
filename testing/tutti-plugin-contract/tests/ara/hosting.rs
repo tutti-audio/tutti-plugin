@@ -175,11 +175,11 @@ impl Plugin {
     pub(crate) fn ask_for_an_editor(&mut self) {
         match self {
             Plugin::Local(plugin) => assert!(plugin.editor().is_none()),
-            // CLAP is asked at the load; VST 3, with ARA, not before its activation.
+            // A server asks CLAP at the load and never asks VST 3.
             Plugin::Remote(plugin) => match plugin.format() {
                 Format::Clap => assert!(plugin.editor().is_none()),
                 _ => {
-                    let mut editor = plugin.editor().expect("a plugin not yet asked");
+                    let mut editor = plugin.editor().expect("a VST 3 plugin's handle");
                     editor
                         .open_window("no editor")
                         .recv_timeout(LIMIT)
@@ -252,13 +252,6 @@ pub(crate) enum Processor {
 }
 
 impl Controller {
-    pub(crate) fn has_editor(&mut self) -> bool {
-        match self {
-            Controller::Local(controller) => controller.editor().is_some(),
-            Controller::Remote(controller) => controller.editor().is_some(),
-        }
-    }
-
     pub(crate) fn deactivate(self, processor: Processor) -> Plugin {
         match (self, processor) {
             (Controller::Local(controller), Processor::Local(processor)) => Plugin::Local(

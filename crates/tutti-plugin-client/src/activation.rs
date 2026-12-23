@@ -82,7 +82,6 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                 activation,
                 params,
                 realtime,
-                editor,
                 accepts,
             }) => {
                 let left = untaken.iter().filter_map(Notice::before_activation);

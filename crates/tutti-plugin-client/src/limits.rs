@@ -7,6 +7,8 @@
 //!   a preset or choosing a program, note names, remote controls, key switches, units, the track the plugin is on, the
 //!   context of a state (project or preset), MIDI learn, port configurations and so on.
 //! - A CLAP plugin that has only a floating editor window has no editor.
+//! - [`editor`](crate::Plugin::editor) is `Some` for every VST 3 plugin: one without a window is found out when you
+//!   open it.
 //! - You cannot send keys or focus changes to an editor inside your window.
 //! - A plugin cannot be given objects of your app, such as a context menu.
 //! - The plugin's log arrives only when the plugin is closed.

@@ -103,14 +103,12 @@ impl Plugin {
             .ask_for(self.id, Ask::Restore(Cow::Borrowed(state)))
     }
 
-    /// Returns the plugin's editor, or `None` if the plugin has no window for this platform.
+    /// Returns the plugin's editor, or `None` for a CLAP plugin that has no window for this platform.
+    ///
+    /// For a VST 3 plugin this is always `Some`, and opening the editor of one that has none fails with
+    /// [`ErrorKind::Unsupported`](tutti_plugin_types::ErrorKind::Unsupported), because asking would build its window.
     ///
     /// The editor is not open yet: call [`Editor::open_window`] or [`Editor::open_in`].
-    ///
-    /// # Details
-    ///
-    /// A VST 3 plugin with ARA is not asked before its first activation, because asking would keep it from being bound
-    /// to a document. Until then this is `Some`, and opening the editor of a plugin without one fails.
     pub fn editor(&mut self) -> Option<Editor<'_>> {
         self.editor.then(|| Editor::new(&self.connection, self.id))
     }

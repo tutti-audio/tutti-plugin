@@ -1,6 +1,6 @@
 //! The cases of the lifecycle: `Plugin::activate`, and `Controller::{deactivate, close}`.
 
-use crate::hosting::{Controller, Hosting, Plugin, Processor};
+use crate::hosting::{Controller, Plugin, Processor};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
 use tutti_plugin_host::Failed;
 use tutti_plugin_types::{ErrorKind, Layout, ProcessMode, Setup};
@@ -15,7 +15,7 @@ use crate::{Format, spec};
 
 /// The lifecycle cases that apply to `format`: a case only a format can fail is listed for that format alone.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
-    let common: [(&'static str, Case); 21] = [
+    let common: [(&'static str, Case); 22] = [
         (
             "the_plugin_is_told_the_render_mode",
             the_plugin_is_told_the_render_mode,
@@ -72,6 +72,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         (
             "a_processor_of_the_other_format_is_handed_back",
             a_processor_of_the_other_format_is_handed_back,
+        ),
+        (
+            "loading_and_activating_makes_no_view",
+            loading_and_activating_makes_no_view,
         ),
         (
             "close_ends_deactivated_then_terminated",
@@ -574,6 +578,19 @@ fn a_processor_of_the_other_format_is_handed_back(ctx: &Ctx<'_>) {
     }
 }
 
+/// A VST 3 view is for many plugins their whole interface: neither a load nor an activation makes one.
+fn loading_and_activating_makes_no_view(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = activated(ctx);
+    for saved in controller_transcripts(&mut controller) {
+        let views = saved
+            .records
+            .iter()
+            .filter(|r| r.kind == Kind::EditorCreate);
+        assert_eq!(views.count(), 0, "object {}", saved.serial);
+    }
+    end(controller, processor);
+}
+
 /// A plugin that ends is deactivated and then terminated, as another plugin of the same library sees: processing never
 /// started, so nothing stops it.
 fn close_ends_deactivated_then_terminated(ctx: &Ctx<'_>) {
@@ -585,12 +602,7 @@ fn close_ends_deactivated_then_terminated(ctx: &Ctx<'_>) {
         .collect();
     end(controller, processor);
     let saved = transcripts(&mut test_plugin).swap_remove(0);
-    let mut expected = spec::closing_records(ctx.format);
-    // A server asks a plugin for its editor when it loads it, which a VST 3 controller answers by making its view.
-    if let (Hosting::Server(_), Format::Vst3) = (ctx.hosting, ctx.format) {
-        let end = expected[1].len() - 1;
-        expected[1].splice(end..end, spec::VIEW_MADE_AND_LET_GO);
-    }
+    let expected = spec::closing_records(ctx.format);
     for (serial, ended) in serials.iter().zip(expected) {
         assert_eq!(saved.farewell(*serial), Some(&ended[..]), "object {serial}");
     }

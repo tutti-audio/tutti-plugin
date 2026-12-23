@@ -16,8 +16,7 @@ use tutti_ara::{
     ServiceFacts, TempoEntry, TimeRange, Tuning,
 };
 use tutti_ipc_channel::OwnedHandle;
-use tutti_plugin_db::Format;
-use tutti_plugin_host::{MainThreadMarker, Plugin};
+use tutti_plugin_host::Plugin;
 use tutti_plugin_types::InstanceId;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::Message;
@@ -158,12 +157,6 @@ fn gone(what: &str) -> Error {
 
 fn invalid(what: &'static str) -> Error {
     Error::new(ErrorKind::InvalidInput, what)
-}
-
-/// Whether asking `plugin` for its editor would cost it its ARA bind: a VST 3 plugin can be asked only by making its
-/// view, and ARA binds before that.
-pub(crate) fn editor_ends_binding(plugin: &Plugin, main: MainThreadMarker) -> bool {
-    plugin.format() == Format::Vst3 && matches!(plugin.ara_factory(main), Ok(Some(_)))
 }
 
 impl Plugins {

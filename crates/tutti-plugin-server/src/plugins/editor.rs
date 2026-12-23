@@ -13,7 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::io;
 use std::rc::Rc;
 
-use tutti_plugin_host::{Editor, EditorSize, Plugin};
+use tutti_plugin_host::{Editor, EditorSize};
 use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice};
 use tutti_plugin_wire::{Answer, Ask, Message, Parent};
 
@@ -27,24 +27,6 @@ pub(super) struct Shared {
     window: RefCell<Option<Rc<os::Window>>>,
     /// The size the plugin last asked of an editor inside the app's window, until the app is told.
     asked: Cell<Option<EditorSize>>,
-    /// Whether the plugin has an editor, once asked.
-    there: Cell<Option<bool>>,
-}
-
-impl Shared {
-    /// Asks `plugin`, once, whether it has an editor. A VST 3 plugin makes its view to answer, which is let go again.
-    pub(super) fn ask(&self, plugin: &mut Plugin) {
-        if self.there.get().is_none() {
-            self.there.set(Some(
-                plugin.editor().map(|mut editor| editor.close()).is_some(),
-            ));
-        }
-    }
-
-    /// What the client is told: true for a plugin not yet asked.
-    pub(super) fn there(&self) -> bool {
-        self.there.get().unwrap_or(true)
-    }
 }
 
 pub(super) type Slot = Rc<Shared>;

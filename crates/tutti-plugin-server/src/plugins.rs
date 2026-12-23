@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
 use tutti_plugin_host::Plugin;
+use tutti_plugin_host::tutti_plugin_db::Format;
 use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice};
 use tutti_plugin_types::{Host, PluginSource};
 use tutti_plugin_wire as wire;
@@ -301,11 +302,9 @@ impl Plugins {
                     source = source.with_id(plugin);
                 }
                 let mut loaded = Plugin::load(source, &host, self.main)?;
-                // Asked now, unless that would cost the plugin its ARA bind: then at its activation.
-                if !ara::editor_ends_binding(&loaded, self.main) {
-                    window.ask(&mut loaded);
-                }
-                let editor = window.there();
+                // A CLAP plugin is asked, which is cheap. A VST 3 plugin answers only by making its view, which for
+                // many is their whole interface: it is taken to have one, and an open finds out.
+                let editor = loaded.format() == Format::Vst3 || loaded.editor().is_some();
                 let state = State::Inactive(loaded);
                 let instance = Instance {
                     signal,
@@ -333,7 +332,7 @@ impl Plugins {
             }
             Ask::Activate { setup, wide, edits } => {
                 let instance = self.plugins.remove(&id).ok_or_else(|| closed(name))?;
-                let State::Inactive(mut plugin) = instance.state else {
+                let State::Inactive(plugin) = instance.state else {
                     self.plugins.insert(id, instance);
                     return Err(Error::new(
                         ErrorKind::InvalidInput,
@@ -346,13 +345,10 @@ impl Plugins {
                     ara,
                     ..
                 } = instance;
-                // An activation ends the chance of a bind.
-                window.ask(&mut plugin);
-                let editor = window.there();
                 let (state, answer) = if wide {
-                    active::activate::<f64>(id, plugin, setup, handles, &edits, editor, &signal)
+                    active::activate::<f64>(id, plugin, setup, handles, &edits, &signal)
                 } else {
-                    active::activate::<f32>(id, plugin, setup, handles, &edits, editor, &signal)
+                    active::activate::<f32>(id, plugin, setup, handles, &edits, &signal)
                 };
                 if let Some(state) = state {
                     let instance = Instance {

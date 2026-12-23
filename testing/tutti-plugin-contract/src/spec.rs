@@ -499,15 +499,6 @@ pub fn discrete_error(format: Format) -> ErrorKind {
     }
 }
 
-/// What a VST 3 controller records of a view made to see that there is one, and released: `createView`, `setFrame`
-/// with the host's frame and with none, and the view's end.
-pub const VIEW_MADE_AND_LET_GO: [Kind; 4] = [
-    Kind::EditorCreate,
-    Kind::EditorFrame,
-    Kind::EditorFrame,
-    Kind::EditorDestroy,
-];
-
 /// What the plugin recorded of the host ending an activated plugin: processing never started, so the component is
 /// deactivated and then ended, and CLAP's one object is all there is; VST 3's controller ends after it. Each list is
 /// one object's records, after what the activation recorded before them.
