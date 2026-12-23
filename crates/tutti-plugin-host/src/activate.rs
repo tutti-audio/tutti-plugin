@@ -26,30 +26,56 @@ pub(crate) struct Activated<F: Float> {
 }
 
 impl Plugin {
-    /// Activates the plugin for samples of type `F`: the layout in `setup` is applied (a port it gives channels the
-    /// plugin does not declare is asked for them, and the answer read back; the ports it names are switched on, the
-    /// others off), the plugin is told the rate, the largest block and the mode, and it is activated.
+    /// Gets the plugin ready to play, and splits it into two halves.
     ///
-    /// The width is the type: the plugin is activated for `F` alone, and the [`Processor`] takes only `F` buffers. There is no
-    /// conversion between widths.
+    /// - The [`Controller`] stays on the main thread. It changes parameters, saves the state and opens the plugin's
+    ///   window.
+    /// - The [`Processor`] goes to your audio thread. It takes notes and makes audio.
     ///
-    /// A VST 3 plugin has every event bus switched on, as a CLAP plugin has every note port: the layer routes events by
-    /// port and channel, and a [`Layout`](tutti_plugin_types::Layout) holds audio ports only.
+    /// `setup` holds the sample rate, the largest block size, and which audio ports to use. `F` is the sample type,
+    /// `f32` or `f64`. Samples are never converted: if the plugin does not support `F`, this fails.
+    ///
+    /// To stop, give both halves to [`Controller::deactivate`] or [`Controller::close`].
     ///
     /// # Errors
     ///
-    /// A [`Failed`] giving the plugin back, still inactive, with the reason saying `activate: ` and what the layer was
-    /// doing:
+    /// The error holds the plugin, still inactive, so you can try another setup.
     ///
-    /// - [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput): the layout has other ports than the plugin declares (a [`Setup`] made for
-    ///   another plugin), or the plugin refuses a block of the setup's size.
-    /// - [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported): the plugin cannot take `F` on an active port, cannot
-    ///   switch a port off or cannot change its layout, declares more than 128 audio ports one way, or the format cannot
-    ///   express the channels asked.
-    /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): the plugin declines the channels asked of a port (it says
-    ///   no, or says yes and grants others), or declines the activation itself; or the mode is
-    ///   [`Offline`](tutti_plugin_types::ProcessMode::Offline) and a CLAP plugin says it has to process in real time.
-    /// - Otherwise the binding's own kind: [`Malformed`](crate::ErrorKind::Malformed) for ports or buses it cannot read.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin cannot use the sample type `F`, cannot switch off a
+    ///   port or change its channels as asked, or has more than 128 audio inputs or outputs.
+    /// - [`Refused`](crate::ErrorKind::Refused): the plugin does not accept the channels or does not want to start, or
+    ///   a CLAP plugin that only works in real time was asked to render
+    ///   [offline](tutti_plugin_types::ProcessMode::Offline).
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the layout was made for a different plugin, or the plugin
+    ///   does not accept the block size.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the plugin's ports cannot be read.
+    ///
+    /// A plugin can also fail with another kind.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::Plugin;
+    /// use tutti_plugin_host::tutti_buffers::MaxBlock;
+    /// use tutti_plugin_host::tutti_plugin_types::{Layout, Setup};
+    /// use tutti_plugin_host::tutti_units::{SampleRate, Samples};
+    ///
+    /// # fn example(mut plugin: Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// let setup = Setup::new(
+    ///     SampleRate::HZ_48000,
+    ///     MaxBlock::new(Samples::new(512)).unwrap(),
+    ///     Layout::default_for(&plugin.ports()?),
+    /// );
+    /// let (controller, processor) = plugin.activate::<f32>(setup)?;
+    /// // ... play audio ...
+    /// controller.close(processor)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Format details
+    ///
+    /// A [`Layout`](tutti_plugin_types::Layout) lists audio ports only. All event ports are always switched on.
     pub fn activate<F: Float>(
         self,
         setup: Setup,

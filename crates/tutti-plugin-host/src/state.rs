@@ -6,39 +6,62 @@ use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::{Controller, Plugin};
 
 impl Plugin {
-    /// Saves the plugin's state: CLAP's `clap.state` stream; VST 3's component state and, when the edit controller is
-    /// an object of its own, the controller's.
+    /// Saves the plugin's state, so that you can store it in a project or a preset.
     ///
-    /// [`State::pending`] is empty, and the bytes need not hold every value: one set on an activation that the plugin
-    /// had not taken when it was deactivated is in [`Deactivated::pending`](tutti_plugin_types::Deactivated::pending), which the
-    /// app puts in the state it saves ([`Controller::deactivate`] shows it). So is, for VST 3, a value the user edited
-    /// while the plugin was inactive: [take the notices](Self::take_notices) before a save.
+    /// [Restore](Self::restore) it later, in this plugin or in a new instance of it.
     ///
-    /// A VST 3 part the plugin does not implement is empty.
-    ///
-    /// The contexts a state is saved for (a project, a preset, a duplicate) are not the layer's: `as_clap` (the
-    /// binding's `state_context`) and `as_vst3` (its `state().in_context`) reach them.
+    /// The state may lack values that never reached the plugin. After a deactivation, copy
+    /// [`Deactivated::pending`](tutti_plugin_types::Deactivated::pending) into [`State::pending`], as shown at
+    /// [`Controller::deactivate`]. For VST 3, also [take the notices](Self::take_notices) first, and add any edits your
+    /// user made in the plugin's window.
     ///
     /// # Errors
     ///
-    /// The reason says `save: ` and, for VST 3, which part was not saved.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the CLAP plugin cannot save its state.
+    /// - [`Refused`](crate::ErrorKind::Refused): the plugin failed to save. A plugin can also fail with another kind.
     ///
-    /// - [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported): a CLAP plugin without `clap.state`.
-    /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused), or the binding's kind: the plugin did not save.
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(plugin: &mut tutti_plugin_host::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// let state = plugin.save()?;
+    /// // ... the user changes some settings ...
+    /// plugin.restore(&state)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Format details
+    ///
+    /// A VST 3 plugin can have a second state, that of its edit controller, which is saved too. To tell the plugin
+    /// whether you are saving a project or a preset, use `as_clap` or `as_vst3`.
     pub fn save(&mut self) -> Result<State, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::save_state(plugin))
     }
 
-    /// Gives the plugin the bytes of `state`, which its activation then reads: CLAP's `load`; VST 3's component
-    /// `setState`, the controller's `setComponentState` with the same bytes and then its `setState`. An empty part is
-    /// nothing to restore and calls nothing.
+    /// Restores a state that was saved earlier.
     ///
-    /// There is no processor to give [`State::pending`] to: the app [sets](Controller::set) those values once the
-    /// plugin is active.
+    /// Use it only with a state of the same plugin. A state from another one is usually not noticed here, and is given
+    /// to the plugin.
+    ///
+    /// An inactive plugin cannot take the values in [`State::pending`]. If there are any, set them after you activate
+    /// the plugin, as in the example. [`Controller::restore`] does this for you on an active plugin.
+    ///
+    /// # Errors
+    ///
+    /// The plugin may have restored a part of the state before it failed.
+    ///
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the state has a part for an edit controller, and this plugin
+    ///   has none. Nothing was restored.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the CLAP plugin cannot restore a state.
+    /// - [`Refused`](crate::ErrorKind::Refused): the plugin did not accept the state. A plugin can also fail with
+    ///   another kind.
+    ///
+    /// # Examples
     ///
     /// ```
-    /// use tutti_plugin_host::{Controller, Plugin, Processor};
-    /// use tutti_plugin_types::{Setup, State};
+    /// use tutti_plugin_host::{Controller, Plugin, Processor, State};
+    /// use tutti_plugin_host::tutti_plugin_types::Setup;
     ///
     /// fn restore_and_activate(
     ///     mut plugin: Plugin,
@@ -46,9 +69,7 @@ impl Plugin {
     ///     setup: Setup,
     /// ) -> Result<(Controller, Processor<f32>), Box<dyn std::error::Error>> {
     ///     plugin.restore(state)?;
-    ///     let (mut controller, processor) = plugin
-    ///         .activate::<f32>(setup)
-    ///         .map_err(|failed| failed.into_parts().1)?;
+    ///     let (mut controller, processor) = plugin.activate::<f32>(setup)?;
     ///     for &(id, value) in &state.pending {
     ///         controller.set(id, value)?;
     ///     }
@@ -56,17 +77,6 @@ impl Plugin {
     /// }
     /// # let _ = restore_and_activate;
     /// ```
-    ///
-    /// # Errors
-    ///
-    /// The reason says `restore: ` and, for VST 3, which part.
-    ///
-    /// - [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput), and the plugin is not called: `state` has a
-    ///   controller's part and the plugin is CLAP, or a VST 3 plugin without a separate controller.
-    /// - [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported): a CLAP plugin without `clap.state`, given a
-    ///   component that is not empty.
-    /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused), or the binding's kind: the plugin did not take a part. The
-    ///   first call to fail ends the load, so the plugin may have taken what came before it.
     pub fn restore(&mut self, state: &State) -> Result<(), Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => {
             FormatPlugin::check_state(plugin, state)
@@ -76,14 +86,13 @@ impl Plugin {
 }
 
 impl Controller {
-    /// Saves the state of the active plugin, as [`Plugin::save`] does, while blocks may run. A VST 3 edit controller is
-    /// first told the values of the last blocks. [`State::pending`] holds
-    /// the values [`pending`](Self::pending) listed before the plugin saved: one a block or flush takes during the
-    /// save may be in both.
+    /// Saves the plugin's state. The plugin can keep playing.
+    ///
+    /// The result is complete: values the plugin has not received yet are in [`State::pending`].
     ///
     /// # Errors
     ///
-    /// As [`Plugin::save`].
+    /// The same as [`Plugin::save`].
     pub fn save(&mut self) -> Result<State, Error> {
         // An edit of the user's not read yet is a value the plugin has not taken, and a VST 3 controller saves its own
         // values.
@@ -95,30 +104,26 @@ impl Controller {
         Ok(state)
     }
 
-    /// Restores `state` into the active plugin, as [`Plugin::restore`] does, while blocks may run; then
-    /// [`State::pending`] is [set](Self::set) again.
+    /// Restores a state that was saved earlier. The plugin can keep playing.
     ///
-    /// The state replaces what came before it:
+    /// The state replaces everything set before: values you set that were still [pending](Self::pending) are discarded,
+    /// and the ones in [`State::pending`] are set instead. [`value`](Self::value) returns the restored values right
+    /// away.
     ///
-    /// - A value set, or edited by the plugin's user, before this call is no longer pending and no block or flush
-    ///   that starts after the call began gives it to the plugin, one that was waiting for room included. One already
-    ///   running may still give it. The edits' notices are still returned by the next
-    ///   [`take_notices`](Self::take_notices).
-    /// - [`value`](Self::value) answers the restored value at once.
-    /// - VST 3: what earlier blocks gave the plugin or the plugin wrote is not told to the edit controller, and the
-    ///   processor is told the controller's values, so that the point before the next change carries the restored one.
-    /// - A CLAP gesture that is open stays open: it is the user's, and its end still comes.
-    ///
-    /// Returns the values of [`State::pending`] that [`set`](Self::set) refused (an id the plugin does not have, a
-    /// read-only parameter), each with the refusal. The rest of the state is restored all the same.
-    ///
-    /// Restoring raises no notice of the layer's. What the plugin raises while it loads, a changed state among it, is
-    /// in the next take.
+    /// Returns the values of [`State::pending`] that could not be set, each with the reason, for example because the
+    /// plugin no longer has that parameter. The rest of the state is restored anyway.
     ///
     /// # Errors
     ///
-    /// As [`Plugin::restore`]. The values pending before the call then still are, and nothing of
-    /// [`State::pending`] is set. The plugin may have taken the parts before the one it refused.
+    /// The same as [`Plugin::restore`]. Values that were pending before are then still pending.
+    ///
+    /// # Details
+    ///
+    /// - A block that is being processed during this call may still use an old value.
+    /// - If your user is holding a knob in the plugin's window, that edit goes on. Edits made before this call are
+    ///   still returned by the next [`take_notices`](Self::take_notices).
+    /// - What the plugin itself reports while it loads the state, such as
+    ///   [`Notice::StateDirty`](tutti_plugin_types::Notice::StateDirty), is in the next `take_notices` too.
     pub fn restore(&mut self, state: &State) -> Result<Vec<(ParamId, Error)>, Error> {
         // Edits are read first, so that their values are the state's to replace and their notices are kept.
         if self.binding.carries_edits() {

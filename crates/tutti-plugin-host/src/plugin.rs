@@ -10,9 +10,29 @@ use tutti_rt_main_thread::MainThreadMarker;
 use crate::editor::Resize;
 use crate::format::{FormatPlugin, Loaded, each_format};
 
-/// A loaded, inactive plugin of either format.
+/// A loaded CLAP or VST 3 plugin that is not playing yet.
 ///
-/// It is `!Send`: a plugin is used on the thread that loaded it, as both formats require.
+/// [Load](Self::load) a plugin, look at its [ports](Self::ports) and [parameters](Self::params), then
+/// [activate](Self::activate) it to play audio.
+///
+/// A plugin must stay on the thread that loaded it, so this type is not `Send`.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_plugin_host::{MainThreadMarker, Plugin};
+/// use tutti_plugin_host::tutti_plugin_types::Host;
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// let host = Host::new("my app", "1.0");
+/// let mut plugin = Plugin::load("Synth.clap", &host, main_thread)?;
+///
+/// let ports = plugin.ports()?;
+/// println!("{} audio outputs", ports.audio_outputs.len());
+/// # Ok(())
+/// # }
+/// ```
 pub struct Plugin {
     pub(crate) loaded: Loaded,
     /// The app's answer to the resizes the plugin's editor asks for, which an [open](crate::Editor::open_in) sets.
@@ -26,22 +46,39 @@ impl fmt::Debug for Plugin {
 }
 
 impl Plugin {
-    /// Loads a plugin for `host`: opens the library, creates the plugin and returns it inactive.
+    /// Loads a plugin from a file.
     ///
-    /// `source` is a path, a row of the plugin database, or a [`PluginSource`] that says which plugin of a file with
-    /// several. The library stays loaded while the plugin is.
+    /// `source` is usually the path of a `.clap` or `.vst3` file. Some files hold several plugins: use
+    /// [`PluginSource::with_id`] to say which one you want. A plugin found by a scan can be passed directly.
+    ///
+    /// `host` tells the plugin the name and version of your app.
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput): no id was given and the file has several plugins, whose ids the reason lists, or
-    ///   an extension that says no format; or the host's name or version holds a NUL byte.
-    /// - [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported): the format is one this build does not host (its feature is off).
-    /// - [`ErrorKind::NotFound`](crate::ErrorKind::NotFound): the library has no plugin of that id (VST 3: the id is not a class of its factory),
-    ///   none at all, or is not a plugin library of the format.
-    /// - Otherwise the binding's own kind: [`Io`](crate::ErrorKind::Io) for a library that cannot be opened,
-    ///   [`Refused`](crate::ErrorKind::Refused) for a plugin that declined, [`Malformed`](crate::ErrorKind::Malformed) for one that
-    ///   broke its format's rules. The reason says `load: ` and what the layer was doing, and the binding's error is the
-    ///   cause, not repeated in the reason.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the file holds several plugins and `source` does not say
+    ///   which (the message lists their ids), the file name is not one of a known format, or the host's name or version
+    ///   contains a NUL byte.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the file is not a plugin, or has no plugin with that id.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): this build does not include the plugin's format.
+    /// - [`Io`](crate::ErrorKind::Io): the file could not be opened.
+    /// - [`Refused`](crate::ErrorKind::Refused): the plugin did not want to load.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the plugin broke the rules of its format.
+    ///
+    /// A plugin can also fail with another kind. If the format's own error is the cause, it is the
+    /// [source](std::error::Error::source) of this one.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::{MainThreadMarker, Plugin};
+    /// use tutti_plugin_host::tutti_plugin_types::Host;
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// let plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread)?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn load(
         source: impl Into<PluginSource>,
         host: &Host,
@@ -53,20 +90,23 @@ impl Plugin {
         Ok(Plugin { loaded, resize })
     }
 
-    /// The name of this instance: unique in the process, and the same one the binding gives it.
+    /// Returns the id of this instance.
+    ///
+    /// Two plugins loaded in this process never have the same id, even if they come from the same file.
     #[must_use]
     pub fn id(&self) -> InstanceId {
         each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::instance(plugin))
     }
 
-    /// Ends the plugin: it is destroyed and, when it was the last of its library, the library is unloaded.
+    /// Closes the plugin and frees its resources.
     ///
-    /// It never waits. [`Closed`] holds what the end of the plugin answered.
+    /// This never waits. Dropping the plugin closes it too, but `close` also returns the last messages the plugin
+    /// logged.
     ///
     /// # Errors
     ///
-    /// A [`Failed`] giving the plugin back: [`ErrorKind::Busy`](crate::ErrorKind::Busy) while another thread holds the
-    /// plugin's audio-thread role. Retry later.
+    /// [`Busy`](crate::ErrorKind::Busy) if another thread is using the plugin at this moment. The error holds the
+    /// plugin, so you can try again.
     pub fn close(self) -> Result<Closed, Failed<Plugin>> {
         each_format!(self.loaded, Loaded(plugin) => FormatPlugin::close(plugin)).map_err(|failed| {
             failed.map(|loaded| Plugin {
@@ -76,63 +116,93 @@ impl Plugin {
         })
     }
 
-    /// The CLAP plugin, for what only CLAP has; `None` for a plugin of another format.
+    /// Returns the underlying CLAP plugin, or `None` if this is not a CLAP plugin.
+    ///
+    /// Use it for features that only CLAP has.
     #[cfg(feature = "clap")]
     pub fn as_clap(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Inactive>> {
         each_format!(&mut self.loaded, Loaded(plugin) => (plugin as &mut dyn Any).downcast_mut())
     }
 
-    /// The VST 3 plugin, for what only VST 3 has; `None` for a plugin of another format.
+    /// Returns the underlying VST 3 plugin, or `None` if this is not a VST 3 plugin.
+    ///
+    /// Use it for features that only VST 3 has.
     #[cfg(feature = "vst3")]
     pub fn as_vst3(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Inactive>> {
         each_format!(&mut self.loaded, Loaded(plugin) => (plugin as &mut dyn Any).downcast_mut())
     }
 
-    /// The ports the plugin declares: audio and event, inputs and outputs apart, each in the order the plugin lists them.
+    /// Returns the plugin's audio and event ports.
     ///
-    /// An index is a position in its own list, as both formats number ports. A port the layer cannot read fails the
-    /// call: skipping one would move the index of every port after it. A CLAP audio port is default-active (CLAP has no
-    /// flag for it); a VST 3 bus is as the plugin flags it. A channel layout [`ChannelMap`](tutti_buffers::ChannelMap)
-    /// has no variant for is `Discrete` with the channel count the plugin declared, and so is a VST 3 bus that gives no
-    /// arrangement or one of another count.
-    ///
-    /// On CLAP, reading the audio ports passes the binding's bind point: what a plugin must be given before it is used
-    /// (`set_bound_value` of the binding, which ARA's bind goes through) is given before this call.
-    /// [`activate`](Self::activate) reads the ports too.
+    /// Inputs and outputs are separate lists, in the plugin's own order. A port is identified by its index in its list.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) (or the binding's kind) when a port or bus cannot be read
-    /// or contradicts itself: a count past what a port holds, a CLAP port with `CLAP_INVALID_ID`. The reason says
-    /// `ports: ` and which port.
+    /// [`Malformed`](crate::ErrorKind::Malformed) if the plugin describes a port in a way that makes no sense. The
+    /// message says which port. The whole call fails, because leaving out one port would change the index of the ones
+    /// after it.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(plugin: &mut tutti_plugin_host::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// for port in &plugin.ports()?.audio_outputs {
+    ///     println!("{}: {:?}", port.name, port.channels);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Format details
+    ///
+    /// - CLAP does not say which audio ports are on by default, so all of them are. VST 3 does, and its answer is used.
+    /// - A channel arrangement with no variant in [`ChannelMap`](tutti_buffers::ChannelMap) is reported as `Discrete`
+    ///   with the number of channels the plugin gave.
+    /// - If you set values on the CLAP plugin that must come before anything else (`set_bound_value`), do so before
+    ///   this call. [`activate`](Self::activate) reads the ports too.
     pub fn ports(&mut self) -> Result<Ports, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::ports(plugin))
     }
 
-    /// The parameters the plugin declares: one item per declared parameter, in the order the plugin lists them, so an
-    /// item's index is the parameter's position.
+    /// Returns the plugin's parameters, in the plugin's own order.
     ///
-    /// A parameter is named by its [`ParamId`](tutti_plugin_types::ParamId), never by its position. One the layer cannot
-    /// read is an `Err` in its place, saying why, and the others are still read: a CLAP stepped parameter whose ends
-    /// are not integers, a range that is no range, a default outside it, an id an earlier parameter has, a VST 3
-    /// parameter with a negative step count or in a unit that has no path to the root (not listed, or its parents do
-    /// not lead there).
+    /// Always refer to a parameter by its [`ParamId`](tutti_plugin_types::ParamId), not by its position in this list.
     ///
-    /// CLAP gives the range and the default in plain values and the module path as the group. VST 3 gives the range as
-    /// what the controller answers for the normalized values 0 and 1 (the lesser first), the
-    /// default as its plain value at the declared normalized default (the start of the range when none), and the group as
-    /// the names of the unit chain from the root's child to the parameter's unit. A stepped range's steps are CLAP's
-    /// `max - min` (between integer ends) and VST 3's `stepCount`, never derived from a conversion.
+    /// If one parameter cannot be read, its place in the list holds the error and the others are still returned.
     ///
     /// # Errors
     ///
-    /// The outer `Err` says the parameters could not be listed at all. None in process: a plugin with no parameters
-    /// has an empty list. The out-of-process twin's call can fail, with the same type.
+    /// The outer error is for a list that could not be read at all. That does not happen with a plugin in this process;
+    /// it can with a plugin in a server, and the return type is the same there.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(plugin: &mut tutti_plugin_host::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// for param in plugin.params()? {
+    ///     match param {
+    ///         Ok(param) => println!("{:?}: {}", param.id(), param.name()),
+    ///         Err(error) => println!("skipped a parameter: {error}"),
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Format details
+    ///
+    /// - A parameter is an error if its range is invalid, its default is outside the range, or its id was already used.
+    ///   So is a stepped CLAP parameter whose range does not start and end on whole numbers, and a VST 3 parameter with
+    ///   a negative step count or in a group that does not exist.
+    /// - The range of a VST 3 parameter is what the plugin answers for the normalized values 0 and 1, the smaller
+    ///   first.
+    /// - The number of steps is `max - min` for CLAP and `stepCount` for VST 3.
+    /// - The group is the module path for CLAP, and the names of the units the parameter is in for VST 3.
     pub fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
         Ok(each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::params(plugin)))
     }
 
-    /// The format of this plugin.
+    /// Returns whether this is a CLAP or a VST 3 plugin.
     #[must_use]
     pub fn format(&self) -> Format {
         each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::format(plugin))

@@ -106,37 +106,66 @@ struct Late {
     most_params: usize,
 }
 
-/// The audio-thread half of an activated plugin in a server, for samples of type `F`: the in-process host's
-/// `Processor`, with its `process` in two calls, [`send`](Self::send) and [`recv_deadline`](Self::recv_deadline).
+/// The audio-thread half of an active plugin in a [`Server`](crate::Server).
 ///
-/// None of its methods allocates, locks or touches the channel to the server, and only `recv_deadline` waits.
+/// A block takes two calls: [`send`](Self::send) gives the plugin its input, and [`recv_deadline`](Self::recv_deadline)
+/// waits for the audio. If you run several plugins, send to all of them first and then wait for each, and they work at
+/// the same time.
 ///
-/// One request is out at a time. A caller that drives several plugins sends to each and then receives from each, and
-/// they run at the same time.
+/// Its methods are safe to call in an audio callback: they never allocate or lock, and only `recv_deadline` waits.
+///
+/// # Examples
 ///
 /// ```
 /// use std::time::Instant;
+///
+/// use tutti_plugin_client::tutti_buffers::PlanesMut;
+/// use tutti_plugin_client::{Output, Process, Processor};
+///
+/// fn play_block(
+///     processor: &mut Processor<f32>,
+///     block: &Process<'_, '_, '_, f32>,
+///     audio: &mut [PlanesMut<'_, f32>],
+///     output: &mut Output,
+///     deadline: Instant,
+/// ) {
+///     let result = processor
+///         .send(block)
+///         .and_then(|()| processor.recv_deadline(deadline, audio, output));
+///     if let Err(error) = result {
+///         // Fill `audio` with silence.
+///         let _ = error;
+///     }
+/// }
+/// ```
+///
+/// Run one plugin into another. To let both work at the same time, the second one gets the audio the first made one
+/// block earlier:
+///
+/// ```
+/// use std::time::Instant;
+///
 /// use tutti_plugin_client::tutti_buffers::{Planes, PlanesMut};
 /// use tutti_plugin_client::{Output, Process, Processor};
 /// use tutti_plugin_types::ProcessError;
 ///
-/// /// Two plugins in a row, the second a block behind the first, so that they run side by side.
-/// fn callback<'a>(
+/// fn play_chain<'a>(
 ///     first: &mut Processor<f32>,
 ///     second: &mut Processor<f32>,
 ///     block: Process<'_, '_, '_, f32>,
 ///     between: &'a mut [PlanesMut<'a, f32>],
 ///     audio: &mut [PlanesMut<'_, f32>],
-///     out: &mut Output,
+///     output: &mut Output,
 ///     deadline: Instant,
 /// ) -> Result<(), ProcessError> {
 ///     let frames = block.frames;
 ///     first.send(&block)?;
-///     // `between` still has the first plugin's last block.
-///     let before = [Planes::from(between[0].reborrow())];
-///     second.send(&Process::new(frames).audio_in(&before))?;
-///     first.recv_deadline(deadline, between, out)?;
-///     second.recv_deadline(deadline, audio, out)
+///     // `between` still holds what the first plugin made last time.
+///     let previous = [Planes::from(between[0].reborrow())];
+///     second.send(&Process::new(frames).audio_in(&previous))?;
+///
+///     first.recv_deadline(deadline, between, output)?;
+///     second.recv_deadline(deadline, audio, output)
 /// }
 /// ```
 pub struct Processor<F: Float> {
@@ -223,12 +252,16 @@ impl<F: Float> Processor<F> {
         let _ = self.take_late(Call::Process);
     }
 
-    /// Gives the next block an event, as the in-process host's `push_event`. What the plugin's port does not take is
-    /// refused by the server, which counts it in [`ProcessorCounts::events_dropped`].
+    /// Sends a note or another event to the plugin with the next block.
+    ///
+    /// `event.offset` says when it happens, counted in samples from the start of the block. Push events in the order
+    /// they happen.
     ///
     /// # Errors
     ///
-    /// A [`PushError`] giving the event back, counted: it does not fit or is out of order.
+    /// The error holds the event. There was no room for it, it is out of order, or its offset is past the largest
+    /// block. An event the plugin does not accept is not an error here: the server finds out later, and counts it in
+    /// [`ProcessorCounts::events_dropped`].
     pub fn push_event<'a>(
         &mut self,
         event: Timed<Event<'a>>,
@@ -259,12 +292,16 @@ impl<F: Float> Processor<F> {
         }
     }
 
-    /// Gives the next block a parameter change, as the in-process host's `push_param`. A parameter the plugin does not
-    /// have or does not take is refused by the server, which counts it in [`ProcessorCounts::params_dropped`].
+    /// Changes a parameter at an exact point in the next block. Use it to play automation.
+    ///
+    /// `change.offset` says when, counted in samples from the start of the block. Push changes in the order they
+    /// happen.
     ///
     /// # Errors
     ///
-    /// A [`PushError`] giving the change back, counted: it does not fit or is out of order.
+    /// The error holds the change. There was no room for it, it is out of order, or its offset is past the largest
+    /// block. A change the plugin does not accept is not an error here: the server finds out later, and counts it in
+    /// [`ProcessorCounts::params_dropped`].
     pub fn push_param(
         &mut self,
         change: Timed<ParamChange>,
@@ -287,12 +324,22 @@ impl<F: Float> Processor<F> {
         })
     }
 
-    /// Gives the next block a parameter modulation, as the in-process host's `push_modulation`, with the server's
-    /// refusals counted as [`push_param`](Self::push_param)'s are.
+    /// Modulates a parameter from an exact point in the next block. The plugin adds the amount to the parameter's
+    /// value, as an LFO does.
+    ///
+    /// The amount is a fraction of the parameter's range: 0.5 adds half of the range.
+    ///
+    /// A modulation lasts until you push another one for the same parameter. Push an amount of 0 to end it. Push it
+    /// again after a block that failed, a [`reset`](Self::reset), a restored state or a new activation, because it may
+    /// be gone.
+    ///
+    /// Only parameters with [`ParamFlags::MODULATABLE`](tutti_plugin_types::ParamFlags::MODULATABLE) can be modulated.
+    /// VST 3 parameters never can.
     ///
     /// # Errors
     ///
-    /// A [`PushError`] giving the modulation back, counted: it does not fit or is out of order.
+    /// The error holds the modulation. There was no room for it, it is out of order, or its offset is past the largest
+    /// block. One the plugin does not accept is counted later, as for [`push_param`](Self::push_param).
     pub fn push_modulation(
         &mut self,
         modulation: Timed<ParamModulation>,
@@ -315,28 +362,32 @@ impl<F: Float> Processor<F> {
         })
     }
 
-    /// Has the plugin reset, as the in-process host's `reset`, before the next block or flush that is sent. It is never
-    /// refused: it is the repair for the note-offs a refused [`send`](Self::send) dropped. A plugin that refuses the
-    /// reset fails that block with a reason that starts with `reset: `.
+    /// Asks the plugin to clear the sound it still has, such as reverb tails and delays, before its next block. All
+    /// notes get a note-off.
+    ///
+    /// Use it when playback jumps to another place, or after a failed [`send`](Self::send), which may have lost
+    /// note-offs. If the plugin refuses, the next block or flush fails with a message that starts with `reset: `.
     pub fn reset(&mut self) {
         self.reset = true;
     }
 
-    /// Hands a block to the server, with what was pushed since the last send and the values set on the controller.
-    /// It never waits. [`Process::audio_in`] holds the inputs, one view per active input port;
-    /// [`Process::audio_out`] stays empty, as the outputs are given to [`recv_deadline`](Self::recv_deadline).
+    /// Sends a block to the plugin. It does not wait for the audio: call [`recv_deadline`](Self::recv_deadline) for
+    /// that.
+    ///
+    /// The plugin also gets what you pushed since the last block and the values you set on the controller. Put the
+    /// input audio in [`Process::audio_in`]. Leave [`Process::audio_out`] empty, because the outputs go to
+    /// `recv_deadline`.
     ///
     /// # Errors
     ///
-    /// Nothing was sent. What was pushed is dropped and counted, as in process for a block that does not run, the block
-    /// is counted in [`blocks_lost`](ProcessorCounts::blocks_lost), and the values set stay for the next send.
+    /// Nothing was sent. Everything you pushed for the block is lost, and the block is counted in
+    /// [`blocks_lost`](ProcessorCounts::blocks_lost). Values you set go with the next block instead.
     ///
-    /// - [`ErrorKind::Busy`]: an answer is owed. Either [`recv_deadline`](Self::recv_deadline) has not been called for
-    ///   the last send, or it timed out and the plugin still runs.
+    /// - [`ErrorKind::Busy`]: the plugin has not finished the last block, or you have not called `recv_deadline` for
+    ///   it.
+    /// - [`ErrorKind::InvalidInput`]: the block is empty or too long, its inputs do not match the active ports, or it
+    ///   has outputs.
     /// - [`ErrorKind::Gone`]: the server has ended, or the controller was dropped or deactivated.
-    /// - [`ErrorKind::InvalidInput`]: the block has no frames or is longer than the largest block, has another number
-    ///   of views than the active ports or a view that does not hold its port's channels and the block's frames, or has
-    ///   output views.
     pub fn send(&mut self, block: &Process<'_, '_, '_, F>) -> Result<(), ProcessError> {
         let sent = self.ready(Call::Process).and_then(|()| {
             self.check(block)?;
@@ -363,13 +414,16 @@ impl<F: Float> Processor<F> {
         sent
     }
 
-    /// Hands the server a flush, as the in-process host's `flush`: the values set, with no audio, for an app that runs
-    /// no blocks. What was pushed stays for the next block. Its answer is taken with
-    /// [`recv_deadline`](Self::recv_deadline), which needs no output views.
+    /// Sends parameter values to the plugin without processing audio.
+    ///
+    /// Use it when your app is not playing audio and you have set a parameter. Then call
+    /// [`recv_deadline`](Self::recv_deadline) with no outputs. Events and changes you pushed stay for the next block.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Busy`] and [`ErrorKind::Gone`] as [`send`](Self::send). A flush is no block, and counts none.
+    /// - [`ErrorKind::Busy`]: the plugin has not finished the last block, or you have not called `recv_deadline` for
+    ///   it.
+    /// - [`ErrorKind::Gone`]: the server has ended, or the controller was dropped or deactivated.
     pub fn flush(&mut self) -> Result<(), ProcessError> {
         self.ready(Call::Flush)?;
         let header = Header {
@@ -383,20 +437,23 @@ impl<F: Float> Processor<F> {
         self.request(header, &[])
     }
 
-    /// Takes the answer to the last [`send`](Self::send) or [`flush`](Self::flush), waiting until `deadline` at most.
-    /// `audio` takes the outputs of a block, one view per active output port, each of the block's frames, and `out` the
-    /// events and parameter points the plugin wrote, those of a late answer first, at offset 0. A deadline that has
-    /// passed takes what has arrived.
+    /// Waits for the block or flush you sent last, until `deadline` at most.
+    ///
+    /// `audio` is filled with the plugin's audio, one buffer per active output port. The notes and parameter values the
+    /// plugin itself makes are in `out` afterwards. If `deadline` has passed already, this takes a block that has
+    /// arrived.
     ///
     /// # Errors
     ///
-    /// The caller writes silence to the outputs.
+    /// When this fails, fill your outputs with silence.
     ///
-    /// - [`ErrorKind::TimedOut`]: no answer by the deadline. The plugin still runs the block: its audio is dropped and
-    ///   counted ([`Losses::late`]), and what it writes comes with a later block.
-    /// - [`ErrorKind::Gone`]: the server has ended. It ends a wait at once, however far the deadline.
-    /// - [`ErrorKind::InvalidInput`]: nothing is owed, or the views are not the block's (the answer is still owed).
-    /// - Otherwise the plugin's failure, with the in-process host's kind and reason.
+    /// - [`ErrorKind::TimedOut`]: the plugin was not done in time. You cannot wait for this block again: its audio is
+    ///   dropped, and it is counted in [`blocks_lost`](ProcessorCounts::blocks_lost). Its events come with a later
+    ///   block, at offset 0. Until the plugin is done, [`send`](Self::send) fails with [`ErrorKind::Busy`].
+    /// - [`ErrorKind::Gone`]: the server has ended. This does not wait for the deadline.
+    /// - [`ErrorKind::InvalidInput`]: you have sent nothing, or `audio` does not match the block. In the second case
+    ///   you can call this again.
+    /// - Any other kind: the plugin failed, as it would in your own process.
     pub fn recv_deadline(
         &mut self,
         deadline: Instant,
@@ -484,16 +541,19 @@ impl<F: Float> Processor<F> {
         block::get_audio(get.rest(), audio, frames).ok_or_else(malformed)
     }
 
-    /// Whether the plugin's user has a gesture open on the parameter `id`, as the in-process host's `in_gesture`: for a
-    /// CLAP plugin as of the last answer taken, for a VST 3 plugin as of the last edit the server told of, with or
-    /// without blocks. None is open once the controller was dropped or deactivated or the server has ended.
+    /// Returns whether your user is moving this parameter in the plugin's own window right now.
+    ///
+    /// Use it to pause automation while the user holds a knob. It is `false` after the plugin was deactivated or its
+    /// server ended.
+    ///
+    /// For a CLAP plugin the answer is as of the last block or flush you received. For a VST 3 plugin it is as of the
+    /// last message from the server.
     #[must_use]
     pub fn in_gesture(&self, id: ParamId) -> bool {
         !self.ended.load(Ordering::Acquire) && self.gestures.get(id)
     }
 
-    /// The counts of this processor, as the in-process host's: what was refused and lost here, and what the server had
-    /// counted at its last answer.
+    /// Returns how many blocks, events and values were lost or refused so far, here and in the server.
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
         let mut counts = self.server;

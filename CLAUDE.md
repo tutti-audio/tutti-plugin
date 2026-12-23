@@ -205,3 +205,17 @@ root. A comment states what the code does and the invariant it holds, in the pre
   no app acts on (a best-effort cleanup the next run retries, a fallback it took); it never
   installs a subscriber. A failure inside `Drop` is returned by the explicit call (`close`) and
   the drop itself stays silent.
+
+## Writing docs
+
+Write for an app developer who has never seen this repository, as std's docs do.
+
+- The first sentence says what the item does, in plain words: "Closes the plugin and frees its resources."
+- Then what the caller has to know to use it, one fact per sentence. Say "you" and "your app".
+- An item people start with has an `# Examples` section with code that compiles. An example does one thing, names its
+  values (`BLOCK_SIZE`, not `512` in three places) and says why where the code does not.
+- `# Errors` lists each kind and what caused it. Details most readers do not need, and what differs between CLAP and
+  VST 3, come last, under `# Details` or `# Format details`.
+- No words that only make sense inside this repository: "the layer", "binding", "the twin", "main side". Do not describe
+  an item only by comparing it with another one.
+- Do not promise what no test checks.

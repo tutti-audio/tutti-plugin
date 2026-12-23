@@ -24,19 +24,19 @@ use crate::{Editor, Plugin, Processor, Reply};
 use tutti_plugin_wire::block::Shape;
 use tutti_plugin_wire::{Answer, Ask};
 
-/// What an activation answers.
+/// The reply to [`Plugin::activate`](crate::Plugin::activate).
 ///
-/// The [`Failed`] has the plugin back, inactive, or `None` when it is gone with its server.
+/// If it fails, the error holds the plugin, or `None` if the server has ended.
 pub type Activate<F> = Reply<(Controller, Processor<F>), Failed<Option<Plugin>>>;
 
-/// What [`Controller::deactivate`] answers.
+/// The reply to [`Controller::deactivate`].
 ///
-/// The [`Failed`] has both halves back when the processor was another plugin's, and `None` when the plugin is gone.
+/// If it fails, the error holds the controller and the processor, or `None` if the plugin is gone.
 pub type Deactivate<F> = Reply<Deactivated<Plugin>, Failed<Option<(Controller, Processor<F>)>>>;
 
-/// What [`Controller::close`] answers.
+/// The reply to [`Controller::close`].
 ///
-/// The [`Failed`] is that of [`Deactivate`].
+/// If it fails, the error holds the controller and the processor, or `None` if the plugin is gone.
 pub type Close<F> = Reply<Closed, Failed<Option<(Controller, Processor<F>)>>>;
 
 /// The slots of an activation's exchange. Two: the request that is out and the one after a miss.
@@ -194,9 +194,13 @@ fn merge(values: &mut Vec<(ParamId, Normalized)>, over: Vec<(ParamId, Normalized
     values.sort_by_key(|(id, _)| *id);
 }
 
-/// The main thread's half of an activated plugin in a server: `tutti_plugin_host::Controller` over there.
+/// The main-thread half of an active plugin in a [`Server`](crate::Server).
 ///
-/// Dropping it ends the plugin, without waiting; the processor then answers [`ErrorKind::Gone`].
+/// It works like the `Controller` of `tutti-plugin-host`, which runs in your own process, except that calls that need
+/// an answer from the plugin return a [`Reply`].
+///
+/// When you are done, stop your audio callback and call [`close`](Self::close) with the processor. Dropping the
+/// controller also ends the plugin, without waiting.
 pub struct Controller {
     connection: Arc<Connection>,
     id: InstanceId,
@@ -210,39 +214,46 @@ pub struct Controller {
 }
 
 impl Controller {
-    /// The activation's report: latency, tail, ports and layout, as of the last [`take_notices`](Self::take_notices).
+    /// Returns what the plugin reported about itself, such as its latency, as of the last
+    /// [`take_notices`](Self::take_notices).
     #[must_use]
     pub fn activation(&self) -> &Activation {
         &self.activation
     }
 
-    /// The name of this instance.
+    /// Returns the id of this instance, the same as before it was activated.
     #[must_use]
     pub fn id(&self) -> InstanceId {
         self.id
     }
 
-    /// Why the server's audio thread for this plugin does not have real-time priority; `None` when it has, and for an
-    /// offline setup, which asks for none.
+    /// Returns why the server's audio thread could not get real-time priority, or `None` if it has it.
+    ///
+    /// Without real-time priority the audio is more likely to drop out when the computer is busy. This is also `None`
+    /// for a plugin that renders [offline](tutti_plugin_types::ProcessMode::Offline), which does not need it.
     #[must_use]
     pub fn realtime_refused(&self) -> Option<&Error> {
         self.realtime.as_ref()
     }
 
-    /// The editor of the active plugin, as [`Plugin::editor`](crate::Plugin::editor).
+    /// Returns the plugin's editor, like [`Plugin::editor`](crate::Plugin::editor).
     pub fn editor(&mut self) -> Option<Editor<'_>> {
         Some(Editor::new(&self.connection, self.id))
     }
 
-    /// Sets a parameter, as `tutti_plugin_host::Controller::set`. It never waits: the value is recorded here, goes to
-    /// the plugin with the next block or flush, where a change pushed for that block wins over it, and is
-    /// [pending](Self::pending) until an answer says the plugin took it. A VST 3 edit controller is told at once; a
-    /// value it refuses comes back as [`Notice::SetRefused`].
+    /// Sets a parameter. It never waits.
+    ///
+    /// The plugin gets the new value with the next block or [`Processor::flush`](crate::Processor::flush) you send.
+    /// Until then the value is [pending](Self::pending), and [`value`](Self::value) already returns it. If you also
+    /// [push](crate::Processor::push_param) a change of the same parameter for that block, the pushed one wins.
     ///
     /// # Errors
     ///
-    /// As the in-process host's: [`ErrorKind::NotFound`] for a parameter the plugin did not list at activation,
-    /// [`ErrorKind::Refused`] for a read-only one and [`ErrorKind::Malformed`] for one without a range.
+    /// - [`ErrorKind::NotFound`]: the plugin had no parameter with this id when it was activated.
+    /// - [`ErrorKind::Refused`]: the parameter is read-only.
+    /// - [`ErrorKind::Malformed`]: the parameter has an invalid range.
+    ///
+    /// A VST 3 plugin can also reject the value later. You then get [`Notice::SetRefused`].
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         self.values.set().store(id, value)?;
         if self.format == Format::Vst3 {
@@ -251,20 +262,20 @@ impl Controller {
         Ok(())
     }
 
-    /// The values set, and for a VST 3 plugin those its user edited in the plugin's own window, that the plugin is not
-    /// known to have taken, in id order, as `tutti_plugin_host::Controller::pending`. An edit is here as soon as the
-    /// server has told of it.
+    /// Returns the values you have [set](Self::set) that the plugin has not received yet, sorted by id.
+    ///
+    /// A value leaves this list when you receive the block or flush that delivered it.
+    ///
+    /// For a VST 3 plugin this includes values your user changed in the plugin's window.
     #[must_use]
     pub fn pending(&self) -> Vec<(ParamId, Normalized)> {
         self.values.set().pending()
     }
 
-    /// The parameter's value, as `tutti_plugin_host::Controller::value`: the [pending](Self::pending) one, ready at
-    /// once, else what the server's plugin answers.
+    /// Asks for the current value of a parameter.
     ///
-    /// # Errors
-    ///
-    /// The in-process host's.
+    /// If you have [set](Self::set) a value that the plugin has not received yet, the reply holds that value right
+    /// away.
     pub fn value(&mut self, id: ParamId) -> Reply<Normalized> {
         let pending = self.values.set().pending_of(id);
         match pending {
@@ -275,7 +286,7 @@ impl Controller {
         }
     }
 
-    /// The parameters with what the plugin says of each, as `tutti_plugin_host::Controller::params`.
+    /// Asks for the plugin's parameters as they are now, like [`Plugin::params`](crate::Plugin::params).
     pub fn params(&mut self) -> Reply<Vec<Result<ParamInfo, Error>>> {
         self.connection
             .ask(self.id, Ask::Params, |answer| match answer? {
@@ -284,7 +295,7 @@ impl Controller {
             })
     }
 
-    /// The plugin's text for `value`, as `tutti_plugin_host::Controller::value_to_text`.
+    /// Asks for the text the plugin shows for a value, such as `-6.0 dB`.
     pub fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Reply<String> {
         let ask = Ask::ValueToText { id, value };
         self.connection.ask(self.id, ask, |answer| match answer? {
@@ -293,7 +304,7 @@ impl Controller {
         })
     }
 
-    /// The value the plugin reads `text` as, as `tutti_plugin_host::Controller::text_to_value`.
+    /// Asks the plugin what value a text such as `-6.0 dB` stands for.
     pub fn text_to_value(&mut self, id: ParamId, text: &str) -> Reply<Normalized> {
         let text = Cow::Borrowed(text);
         let ask = Ask::TextToValue { id, text };
@@ -301,7 +312,7 @@ impl Controller {
             .ask(self.id, ask, normalized("text_to_value"))
     }
 
-    /// `value` on the plugin's plain scale, as `tutti_plugin_host::Controller::to_plain`.
+    /// Converts a normalized value to the plugin's own scale, such as decibels or hertz.
     pub fn to_plain(&mut self, id: ParamId, value: Normalized) -> Reply<f64> {
         let ask = Ask::ToPlain { id, value };
         self.connection.ask(self.id, ask, |answer| match answer? {
@@ -310,16 +321,17 @@ impl Controller {
         })
     }
 
-    /// The value of `plain`, a number on the plugin's plain scale, as
-    /// `tutti_plugin_host::Controller::to_normalized`.
+    /// Converts a value on the plugin's own scale to a normalized one, between 0 and 1.
     pub fn to_normalized(&mut self, id: ParamId, plain: f64) -> Reply<Normalized> {
         let ask = Ask::ToNormalized { id, plain };
         self.connection
             .ask(self.id, ask, normalized("to_normalized"))
     }
 
-    /// What the plugin told the host since the last take, of what has arrived, in the order one take in process gives.
-    /// It never waits.
+    /// Returns what the plugin told your app since the last call, such as that it needs a restart or that your user
+    /// turned a knob. It never waits.
+    ///
+    /// Call it regularly, and when the host's wake runs.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         let notices = self.connection.take_notices(self.id);
@@ -329,7 +341,7 @@ impl Controller {
         notices
     }
 
-    /// The controller's counts, as the server last sent them.
+    /// Returns how often something went wrong on the plugin's main thread, as the server last reported.
     #[must_use]
     pub fn counts(&self) -> ControllerCounts {
         self.connection
@@ -338,8 +350,9 @@ impl Controller {
             .unwrap_or_default()
     }
 
-    /// The plugin's state, as `tutti_plugin_host::Controller::save`, with the values that are
-    /// [pending](Self::pending) at this call among [`State::pending`].
+    /// Asks for the plugin's state. The plugin can keep playing.
+    ///
+    /// Values that are [pending](Self::pending) at this moment are in [`State::pending`].
     pub fn save(&mut self) -> Reply<State> {
         let pending = self.pending();
         self.connection.ask(self.id, Ask::Save, move |answer| {
@@ -354,15 +367,15 @@ impl Controller {
         })
     }
 
-    /// Restores `state` into the active plugin while blocks may run, as `tutti_plugin_host::Controller::restore`: a
-    /// value set before this call is no longer pending and no block sent after it gives it to the plugin, and
-    /// [`State::pending`] is [set](Self::set) when the answer arrives. Values set meanwhile wait for the answer.
+    /// Restores a state that was saved earlier. The plugin can keep playing.
     ///
-    /// The answer has the values of [`State::pending`] that `set` refused.
+    /// The state replaces everything set before: values that were still [pending](Self::pending) are discarded, and the
+    /// ones in [`State::pending`] are set when the answer arrives. Values you set in the meantime wait for the answer
+    /// too.
     ///
-    /// # Errors
+    /// The reply holds the values of [`State::pending`] that could not be set, each with the reason.
     ///
-    /// The in-process host's. The values pending before the call then still are.
+    /// If this fails, the values that were pending before still are.
     pub fn restore(&mut self, state: &State) -> Reply<Vec<(ParamId, Error)>> {
         // The values go to the processor from here, after the state: the server gets none.
         let pending = state.pending.clone();
@@ -415,14 +428,17 @@ impl Controller {
             })
     }
 
-    /// Ends the activation, as `tutti_plugin_host::Controller::deactivate`: the server stops the plugin's audio thread,
-    /// after the block it runs, and deactivates on its main thread.
+    /// Stops the plugin but keeps it loaded, for example to activate it again with another sample rate.
+    ///
+    /// This takes the processor back, so the plugin cannot be deactivated while your audio thread is still using it.
+    /// The reply holds the inactive plugin, and any parameter values and notices that were still waiting.
     ///
     /// # Errors
     ///
-    /// A [`Failed`] giving both back, at once, when the processor is another plugin's. It gives nothing back when the
-    /// plugin is gone: its server has ended ([`Server::exit`](crate::Server::exit) says so), or the server ended the
-    /// plugin alone.
+    /// - [`ErrorKind::InvalidInput`]: the processor belongs to another plugin. The error holds both halves, and is
+    ///   there at once.
+    /// - [`ErrorKind::Gone`]: the server or the plugin has ended, so there is nothing to give back.
+    ///   [`Server::exit`](crate::Server::exit) says whether it was the server.
     #[expect(
         clippy::result_large_err,
         reason = "the failure gives both halves back"
@@ -474,11 +490,14 @@ impl Controller {
         )
     }
 
-    /// Ends the plugin, as `tutti_plugin_host::Controller::close`. It is closed whether or not the reply is taken.
+    /// Stops the plugin, closes it and frees its resources.
+    ///
+    /// This takes the processor back, so the plugin cannot be closed while your audio thread is still using it. You do
+    /// not have to wait for the reply: the plugin is closed anyway.
     ///
     /// # Errors
     ///
-    /// As [`deactivate`](Self::deactivate).
+    /// The same as [`deactivate`](Self::deactivate).
     #[expect(
         clippy::result_large_err,
         reason = "the failure gives both halves back"

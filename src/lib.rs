@@ -1,27 +1,69 @@
-//! Hosts CLAP and VST 3 plugins.
+//! Runs audio plugins in your app. It supports [CLAP](https://cleveraudio.org) and VST 3.
 //!
-//! - [`scan`] finds the plugins of the machine and keeps a database of them.
-//! - [`in_process`] runs a plugin in the app's own process.
-//! - [`server`] runs plugins in another process, so that one that crashes does not take the app with it.
-//! - [`ump`] turns MIDI 2.0 messages into plugin events and back.
+//! With this crate you can:
 //!
-//! The two ways to run a plugin have the same types under the same names: a `Plugin` is loaded and inactive, and its
-//! `activate` splits it into a `Controller` for the main thread and a `Processor` for the audio thread. They differ
-//! where a process boundary makes them: what asks a plugin in a server answers with a [`Reply`](server::Reply). The
-//! values both take and give are at the root of this crate. The crates of the quantities, buffers and messages among them
-//! are here too, as [`units`], [`buffers`], [`events`], [`midi`] and [`music`].
+//! - **find** the plugins installed on the computer, with [`scan`]
+//! - **run** a plugin inside your app, with [`in_process`]
+//! - **run** plugins in a separate process, so that a crash does not take your app with it, with [`server`]
+//! - **send** MIDI 2.0 to a plugin, with [`ump`]
+//!
+//! # Getting started
+//!
+//! Load an instrument with one stereo output, activate it, and ask it for one block of audio:
 //!
 //! ```no_run
+//! use tutti_plugin::buffers::{ChannelCount, MaxBlock, PlanesMut};
 //! use tutti_plugin::in_process::Plugin;
-//! use tutti_plugin::{Host, MainThreadMarker};
+//! use tutti_plugin::units::{SampleRate, Samples};
+//! use tutti_plugin::{Host, Layout, MainThreadMarker, Output, Process, Setup};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let main = MainThreadMarker::new().ok_or("not the main thread")?;
-//! let mut plugin = Plugin::load("Dexed.clap", &Host::new("my app", "1.0"), main)?;
-//! println!("{:?}", plugin.ports()?);
+//! // Plugins must be loaded on the main thread. The marker proves that this is it.
+//! let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
+//! let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread)?;
+//!
+//! // Prepare it for 48 kHz and blocks of 512 samples.
+//! let block_size = Samples::new(512);
+//! let layout = Layout::default_for(&plugin.ports()?);
+//! let setup = Setup::new(SampleRate::HZ_48000, MaxBlock::new(block_size).unwrap(), layout);
+//! let mut output = Output::new(&setup.capacity);
+//!
+//! // The controller is for the main thread, the processor for the audio thread.
+//! let (controller, mut processor) = plugin.activate::<f32>(setup)?;
+//!
+//! let mut samples = [0.0; 2 * 512];
+//! let stereo = PlanesMut::new(&mut samples, ChannelCount::STEREO)?;
+//! processor.process(Process::new(block_size).audio_out(&mut [stereo]), &mut output)?;
+//!
+//! controller.close(processor)?;
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! The repository has complete programs in
+//! [`examples`](https://github.com/tutti-audio/tutti-plugin/tree/main/examples).
+//!
+//! # In your process or in a server?
+//!
+//! | | [`in_process`] | [`server`] |
+//! |---|---|---|
+//! | A plugin crashes | your app crashes | you get an error |
+//! | Delay | none | none, if the plugin is done before your deadline |
+//! | Calls to the plugin | return the answer | return a [`Reply`](server::Reply) to wait for |
+//! | The plugin's window | inside your window | in a window of its own, or inside yours on Windows and X11 |
+//!
+//! Both have types with the same names that work the same way, except that in a server a block takes two calls, `send`
+//! and `recv_deadline`, instead of `process`. A [`Plugin`](in_process::Plugin) is loaded but not playing, and
+//! [`activate`](in_process::Plugin::activate) splits it into a [`Controller`](in_process::Controller) and a
+//! [`Processor`](in_process::Processor).
+//!
+//! Scans and servers start another process. That can be your own app, started a second time: see [`ChildProgram`].
+//!
+//! # Features
+//!
+//! - `clap` and `vst3` (both on by default): the plugin formats. You need at least one.
+//! - `ara`: Audio Random Access, for plugins such as pitch editors that read a whole recording.
+//! - `serde`: lets you save the plugin database and a plugin's state.
 #![forbid(unsafe_code)]
 
 use std::io;
@@ -52,21 +94,52 @@ pub use tutti_units as units;
 #[cfg(feature = "vst3")]
 pub use tutti_vst3;
 
-/// Running plugins in the app's own process.
+/// Runs plugins inside your app.
+///
+/// This is the simplest way to use a plugin. If the plugin crashes, your app crashes too; to avoid that, use
+/// [`server`].
+///
+/// Start with [`Plugin::load`](in_process::Plugin::load).
 pub mod in_process {
     #[cfg(unix)]
     pub use tutti_plugin_host::FdEvents;
     pub use tutti_plugin_host::{Controller, Editor, Plugin, Processor, RunLoop};
 }
 
-/// Running plugins in a server process.
+/// Runs plugins in a separate process, so that a crash does not take your app with it.
+///
+/// Start with [`Server::spawn`](server::Server::spawn).
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::time::Duration;
+///
+/// use tutti_plugin::server::Server;
+/// use tutti_plugin::{ChildProgram, Host};
+///
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     // Must come first in `main`.
+///     let program = ChildProgram::init()?;
+///
+///     let timeout = Duration::from_secs(10);
+///     let server = Server::spawn(&program, timeout)?;
+///     let plugin = server
+///         .load("Synth.clap", &Host::new("my app", "1.0"))
+///         .recv_timeout(timeout)?;
+///     plugin.close().recv_timeout(timeout)?;
+///     Ok(())
+/// }
+/// ```
 pub mod server {
     pub use tutti_plugin_client::{
         Activate, Close, Controller, Deactivate, Editor, Plugin, Processor, RecvTimeoutError,
         Reply, Server, TryRecvError,
     };
 
-    /// ARA on the plugins of a server: `tutti_ara`'s document, whose answers arrive as replies.
+    /// ARA for plugins in a server.
+    ///
+    /// It works like the `tutti_ara` crate, except that the answers arrive as a [`Reply`].
     #[cfg(feature = "ara")]
     pub mod ara {
         pub use tutti_plugin_client::{
@@ -77,7 +150,34 @@ pub mod server {
     }
 }
 
-/// Finding the machine's plugins.
+/// Finds the plugins installed on the computer.
+///
+/// A [`Scanner`](scan::Scanner) searches the plugin folders and records what it finds in a
+/// [`Database`](scan::Database).
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_plugin::ChildProgram;
+/// use tutti_plugin::scan::{Database, Scanner};
+///
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     // Must come first in `main`.
+///     let program = ChildProgram::init()?;
+///
+///     let mut database = Database::new();
+///     let scanner = Scanner::new(program, "/home/me/.cache/my-app/scan")?.with_standard_folders();
+///     for step in scanner.scan(&mut database) {
+///         println!("{step:?}");
+///     }
+///     for found in database.plugins() {
+///         println!("{}", found.plugin.name);
+///     }
+///     Ok(())
+/// }
+/// ```
+///
+/// A real app also saves the database, so that the next scan is faster. The `scan` example shows how.
 pub mod scan {
     pub use tutti_plugin_db::{
         AttemptId, Contents, Crash, Database, Failure, FailureKind, FileRecord, FileStamp,
@@ -88,29 +188,49 @@ pub mod scan {
     pub use tutti_plugin_probe::{CancelHandle, Limits, NotScanned, Scan, Scanned, Scanner};
 }
 
-/// MIDI 2.0 messages as plugin events.
+/// Converts between MIDI 2.0 messages and plugin events.
+///
+/// A [`Converter`](ump::Converter) turns the messages of a MIDI input into events for a plugin, and
+/// [`to_ump`](ump::to_ump) turns a plugin's events back into messages.
 pub mod ump {
     pub use tutti_plugin_ump::{Converter, Counts, MAX_EVENTS, ToUmpError, to_ump};
     pub use tutti_ump;
 }
 
-/// The running program, as the one that [scans](scan::Scanner::new) and [servers](server::Server::spawn) start as their
-/// child.
+/// Your own app, used as the program that scans and servers start.
+///
+/// Scans and servers run plugins in another process, and that process needs a program. Instead of shipping a second
+/// one, your app can start itself again: [`init`](Self::init) notices when that has happened and does the work of the
+/// child process.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_plugin::ChildProgram;
+///
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let program = ChildProgram::init()?;
+///
+///     // Only your app gets here. Pass `program` to `Server::spawn` or `Scanner::new`.
+///     # let _ = program;
+///     Ok(())
+/// }
+/// ```
 #[derive(Clone, Debug)]
 pub struct ChildProgram(PathBuf);
 
 impl ChildProgram {
-    /// Lets this program be its own child. Call it first in `main`.
+    /// Does the work of a child process if this is one, and otherwise returns your app's program.
     ///
-    /// Scans and servers start this program again as their child, and in such a child this call does the child's work
-    /// and ends the process: it does not return.
+    /// Call this first in `main`. In a child process it never returns, so anything before it also runs in every child.
     ///
-    /// An app whose own start is slow, or whose plugins are built for another processor, ships a small program whose
-    /// `main` calls this and nothing else, and gives scans and servers that program's path.
+    /// If your app starts slowly, you can use a small program of your own instead, whose `main` only calls this
+    /// function. Give its path to scans and servers. You also need one to run plugins built for another processor than
+    /// your app.
     ///
     /// # Errors
     ///
-    /// The OS does not say where the running program is.
+    /// The system does not say where your app's program is.
     pub fn init() -> io::Result<ChildProgram> {
         if tutti_plugin_server::started_as_server() {
             std::process::exit(tutti_plugin_server::run().into());

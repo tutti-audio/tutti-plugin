@@ -108,23 +108,55 @@ pub(crate) trait EditorBinding {
     fn close(&mut self);
 }
 
-/// A plugin's editor: the window the plugin draws, inside a window of the app's.
+/// A plugin's own window, shown inside a window of your app.
 ///
-/// The app makes its window, [opens](Self::open_in) the editor in it, sizes the window to [`size`](Self::size) and then
-/// shows it. It resizes through [`adjust_size`](Self::adjust_size) and [`set_size`](Self::set_size) as its user drags,
-/// and answers the plugin's own requests in the closure it opened the editor with. Closing or
-/// dropping the plugin ends an open editor first; activating and deactivating keep it.
+/// To show it:
 ///
-/// Keys and focus are forwarded with [`key`](Self::key) and [`focus`](Self::focus). What only one format has is reached
-/// through `as_clap` (floating windows: `gui().create(None, Embedding::Floating)`) and `as_vst3` (the wheel:
-/// `gui().wheel`).
+/// 1. Create a window in your app.
+/// 2. Call [`open_in`](Self::open_in) with that window.
+/// 3. Make your window as large as [`size`](Self::size) says, and show it.
 ///
-/// A plugin draws and reads its window from its timers and file descriptors, above all on Linux: while the editor is
-/// open the app serves them through [`run_loop`](Plugin::run_loop) from its main loop, or most plugins' windows stay
-/// blank. [`RunLoop`](crate::RunLoop) shows the loop. On Windows and macOS the app also runs the platform's own event
-/// loop on the main thread (Win32 messages, the Cocoa run loop), which the window is drawn and clicked through.
-/// On X11 the process needs an `XSetErrorHandler` that returns, as GTK and Qt set one: Xlib's own ends the
-/// process at an error, and many plugins make some as they open.
+/// The editor then needs your app's event loop to run:
+///
+/// - On Windows and macOS, run the platform's normal event loop on the main thread.
+/// - On Linux, also serve the plugin's [`run_loop`](Plugin::run_loop). Most plugin windows stay blank without it.
+///
+/// The editor stays open when you activate or deactivate the plugin, and closes when the plugin is closed or dropped.
+/// If you would rather not run a window yourself, `tutti-plugin-client` can open one in another process.
+///
+/// # Resizing
+///
+/// When your user drags the window, ask the plugin which size it would use with [`adjust_size`](Self::adjust_size),
+/// then apply that with [`set_size`](Self::set_size). When the plugin itself wants another size, it calls the closure
+/// you gave to `open_in`.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::rc::Rc;
+///
+/// use tutti_plugin_host::{EditorSize, Plugin};
+/// use tutti_plugin_host::raw_window_handle::HasWindowHandle;
+///
+/// # fn resize_window(_: EditorSize) -> bool { true }
+/// fn show<W: HasWindowHandle + 'static>(
+///     plugin: &mut Plugin,
+///     window: &Rc<W>,
+/// ) -> Result<(), Box<dyn std::error::Error>> {
+///     let mut editor = plugin.editor().ok_or("this plugin has no window")?;
+///     // At a scale of 1.0. The closure runs when the plugin asks for another size.
+///     editor.open_in(Rc::clone(window), 1.0, |size| resize_window(size))?;
+///     resize_window(editor.size()?);
+///     Ok(())
+/// }
+/// ```
+///
+/// # Details
+///
+/// - Send keys and focus changes your window receives to the plugin with [`key`](Self::key) and [`focus`](Self::focus).
+/// - Floating windows (CLAP) and the mouse wheel (VST 3) are available through `as_clap` and `as_vst3`.
+/// - On X11, set an error handler that returns (`XSetErrorHandler`), as GTK and Qt do. Many plugins cause X11 errors
+///   when they open, and Xlib's own handler ends your app.
 pub struct Editor<'a> {
     binding: &'a mut dyn EditorBinding,
     resize: &'a Resize,
@@ -141,24 +173,28 @@ impl<'a> Editor<'a> {
         binding.available().then_some(Editor { binding, resize })
     }
 
-    /// Makes the editor in `parent`, at `scale` (`2.0` being 200%), and shows it. The window object is kept until the
-    /// plugin no longer has its handle.
+    /// Opens the editor inside `parent` and shows it.
     ///
-    /// `resize` answers the sizes the plugin asks for while the editor is open: it runs on the main thread, inside the
-    /// plugin's call, and answers true when the app's window took the size. It must not call the plugin; a request made
-    /// while it runs is answered false. One asked for from another thread does not reach it and is
-    /// [`Notice::EditorResize`](tutti_plugin_types::Notice::EditorResize).
+    /// `parent` is kept until the plugin no longer uses it. If your app needs the window too, pass an `Rc` of it.
     ///
-    /// The scale is told where the format wants it: not on macOS, whose sizes are logical. A plugin that does not take a
-    /// scale is not an error.
+    /// `scale` is the scale of the display, where `2.0` means 200%. It is ignored on macOS, which does its own scaling,
+    /// and by plugins that do not support it.
+    ///
+    /// `resize` is called on the main thread when the plugin wants another size. Resize your window and return `true`,
+    /// or return `false` to refuse. Do not call the plugin from inside it.
     ///
     /// # Errors
     ///
-    /// Nothing of the editor is left after an error, and the reason says `open: `.
+    /// A failed call opens nothing. An editor that was already open stays open.
     ///
-    /// - [`ErrorKind::InvalidInput`], and the plugin is not called: the editor is open already, or `scale` is not a
-    ///   positive normal number. Also a window that gives no handle or one of another window system.
-    /// - [`ErrorKind::Refused`], or the binding's kind: the plugin did not make or attach its editor.
+    /// - [`ErrorKind::InvalidInput`]: the editor is already open, `scale` is not a positive number, or `parent` is not
+    ///   a window of this platform.
+    /// - [`ErrorKind::Refused`]: the plugin could not open its editor. A plugin can also fail with another kind.
+    ///
+    /// # Details
+    ///
+    /// If the plugin asks for another size from a thread other than the main one, you get
+    /// [`Notice::EditorResize`](tutti_plugin_types::Notice::EditorResize) instead of a call to `resize`.
     pub fn open_in(
         &mut self,
         parent: impl HasWindowHandle + 'static,
@@ -207,75 +243,80 @@ impl<'a> Editor<'a> {
         self.open_with(Box::new(parent), scale, Box::new(resize), Some(&mut sized))
     }
 
-    /// Tells the editor its window has the keyboard focus, or has lost it (VST 3 `IPlugView::onFocus`). CLAP has no
-    /// such call, and nothing happens without an open editor.
+    /// Tells the editor that its window gained or lost the keyboard focus.
+    ///
+    /// Only VST 3 plugins are told. This does nothing if the editor is not open.
     pub fn focus(&mut self, focused: bool) {
         self.binding.focus(focused);
     }
 
-    /// Gives the editor a key the app's window received, pressed or released as `event.state` says (VST 3
-    /// `onKeyDown` and `onKeyUp`, `iplugview.h`: the view receives keyboard events from the host). True when the plugin
-    /// handled it, and the app then does nothing with it. False for CLAP, which has no such call, without an open
-    /// editor, and for a key the format cannot carry.
+    /// Sends the editor a key that was pressed or released in your window.
+    ///
+    /// Returns `true` if the plugin used the key; your app should then ignore it. Only VST 3 plugins receive keys this
+    /// way, so this returns `false` for a CLAP plugin, for a key VST 3 does not know, and if the editor is not open.
     pub fn key(&mut self, event: &KeyboardEvent) -> bool {
         self.binding.key(event, event.state == KeyState::Down)
     }
 
-    /// Whether the editor is open.
+    /// Returns whether the editor is open.
     pub fn is_open(&mut self) -> bool {
         self.binding.is_open()
     }
 
-    /// The size of the editor.
+    /// Returns the size of the editor. Make your window this large.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] without an open editor, [`ErrorKind::Malformed`] for a side the plugin gives that is
-    /// negative or past `i32::MAX`, and [`ErrorKind::Refused`] when it gives none.
+    /// - [`ErrorKind::InvalidInput`]: the editor is not open.
+    /// - [`ErrorKind::Refused`]: the plugin does not say how large it is.
+    /// - [`ErrorKind::Malformed`]: the plugin gives an impossible size.
     pub fn size(&mut self) -> Result<EditorSize, Error> {
         self.binding.size()
     }
 
-    /// Tells the editor its new size: the app has resized its window.
+    /// Changes the size of the editor, after your window was resized.
+    ///
+    /// Use [`adjust_size`](Self::adjust_size) first to find a size the plugin supports.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] without an open editor or for a side past `i32::MAX`; [`ErrorKind::Refused`] when
-    /// the plugin does not take the size.
+    /// - [`ErrorKind::InvalidInput`]: the editor is not open, or `size` is larger than `i32::MAX`.
+    /// - [`ErrorKind::Refused`]: the plugin does not accept the size.
     pub fn set_size(&mut self, size: EditorSize) -> Result<(), Error> {
         check_size("set_size", size)?;
         self.binding.set_size(size)
     }
 
-    /// Whether the app's user may resize the window; false without an open editor.
+    /// Returns whether your user may resize the window. This is `false` if the editor is not open.
     pub fn can_resize(&mut self) -> bool {
         self.binding.can_resize()
     }
 
-    /// The size the plugin would have for `size`; the editor's size does not change.
+    /// Returns the size the plugin would use if you asked for `size`, without changing anything.
     ///
     /// # Errors
     ///
-    /// As [`size`](Self::size) and [`set_size`](Self::set_size).
+    /// The same as [`size`](Self::size) and [`set_size`](Self::set_size).
     pub fn adjust_size(&mut self, size: EditorSize) -> Result<EditorSize, Error> {
         check_size("adjust_size", size)?;
         self.binding.adjust_size(size)
     }
 
-    /// Tells the editor a new scale, as [`open`](Self::open_in) does: the app's window moved to a display of another one.
+    /// Tells the editor that the display's scale changed, for example because your window moved to another display.
+    ///
     /// The plugin may then ask for another size.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] without an open editor or for a `scale` that is not a positive normal number.
+    /// [`ErrorKind::InvalidInput`] if the editor is not open or `scale` is not a positive number.
     pub fn set_scale(&mut self, scale: f64) -> Result<(), Error> {
         check_scale("set_scale", scale)?;
         self.binding.set_scale(scale)
     }
 
-    /// Ends the editor, after which the app may destroy its window. Nothing happens when it is not open.
+    /// Closes the editor. You can then destroy your window.
     ///
-    /// A size or a close the plugin told of this editor and the app has not taken is in no later take.
+    /// This does nothing if the editor is not open.
     pub fn close(&mut self) {
         self.binding.close();
         *self.resize.borrow_mut() = no_answer();
@@ -341,14 +382,9 @@ impl Plugin {
         each_format!(&mut self.loaded, Loaded(plugin) => forget_ended(plugin, &self.resize));
     }
 
-    /// The plugin's editor: `None` for a plugin with no editor for this window system (CLAP: none embedded in this platform's window; VST 3: no view, or none of
-    /// this platform type).
+    /// Returns the plugin's editor, or `None` if the plugin has no window for this platform.
     ///
-    /// A VST 3 plugin says whether it has an editor only by making its view, so the first call makes it and
-    /// [`Editor::open_in`] attaches that one.
-    ///
-    /// What the plugin tells an inactive plugin's host of its editor is in the first
-    /// [`take_notices`](Controller::take_notices) after it is activated.
+    /// The editor is not open yet: call [`Editor::open_in`].
     pub fn editor(&mut self) -> Option<Editor<'_>> {
         each_format!(&mut self.loaded, Loaded(plugin) => Editor::new(plugin, &self.resize))
     }
@@ -360,7 +396,7 @@ impl Controller {
         forget_ended(self.binding.editor(), &self.resize);
     }
 
-    /// The editor of the active plugin, as [`Plugin::editor`].
+    /// Returns the plugin's editor, like [`Plugin::editor`].
     pub fn editor(&mut self) -> Option<Editor<'_>> {
         Editor::new(self.binding.editor(), &self.resize)
     }

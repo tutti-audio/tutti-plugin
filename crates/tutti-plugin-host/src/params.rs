@@ -7,38 +7,62 @@ use crate::Controller;
 use crate::param_sender::Param;
 
 impl Controller {
-    /// The parameters the plugin declares now, as [`Plugin::params`](crate::Plugin::params) lists them.
+    /// Returns the plugin's parameters as they are now, like [`Plugin::params`](crate::Plugin::params).
     ///
-    /// [`set`](Self::set) and the conversions know the parameters the plugin listed when it was activated.
+    /// Call it again when you get [`Notice::ParamsChanged`](tutti_plugin_types::Notice::ParamsChanged). A parameter
+    /// that was added after the activation can be [set](Self::set) only after the next activation.
     ///
     /// # Errors
     ///
-    /// The outer `Err` says the parameters could not be listed at all. None in process.
+    /// The outer error is for a list that could not be read at all, which does not happen with a plugin in this
+    /// process.
     pub fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
         Ok(self.binding.params())
     }
 
-    /// Wants the parameter `id` at `value`. The processor gives it to the plugin at the start of its next block, or in
-    /// a [`Processor::flush`](crate::Processor::flush) when the app runs none, and until the plugin has taken it
-    /// [`value`](Self::value) answers `value` and [`pending`](Self::pending) lists it.
+    /// Sets a parameter.
     ///
-    /// Only the latest value of a parameter is carried: one set again before it was sent is never sent. A block or a
-    /// flush carries a bounded number of values (the setup's [`Capacity`](tutti_plugin_types::Capacity), and 128 parameters for
-    /// VST 3); the rest follow in the blocks and flushes after, and all are pending until the last has gone. A block
-    /// or flush the plugin does not take keeps its values for the next.
+    /// The plugin gets the new value at the start of the next block. If your app is not playing audio, call
+    /// [`Processor::flush`](crate::Processor::flush) to deliver it. Until then the value is [pending](Self::pending),
+    /// and [`value`](Self::value) already returns it.
     ///
-    /// A VST 3 controller is told at this call (`setParamNormalized`), between `beginEditFromHost` and
-    /// `endEditFromHost` for a parameter that is not automatable, when it has that interface.
-    ///
-    /// A value the plugin has not taken when it is deactivated comes back in
-    /// [`Deactivated::pending`](tutti_plugin_types::Deactivated::pending); one not taken at a close goes with the plugin, and one
-    /// not taken at a [`restore`](Self::restore) is replaced by the state.
+    /// If you set the same parameter several times before the next block, the plugin gets only the last value. To
+    /// change a parameter at an exact point in the audio, use [`Processor::push_param`](crate::Processor::push_param).
     ///
     /// # Errors
     ///
-    /// The value is then not pending and nothing is sent. [`ErrorKind::NotFound`] for an id the plugin did not list at
-    /// activation; [`ErrorKind::Refused`] for a read-only parameter (in VST 3 a hidden one is); [`ErrorKind::Malformed`] for a CLAP parameter whose
-    /// declared range is none; for VST 3, the controller's refusal. The reason says `set: ` and the id.
+    /// Nothing changes if this fails.
+    ///
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
+    /// - [`Refused`](crate::ErrorKind::Refused): the parameter is read-only.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the CLAP parameter has an invalid range.
+    /// - For VST 3, any other error with which the plugin rejects the value.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::Controller;
+    /// use tutti_plugin_host::tutti_units::Normalized;
+    /// use tutti_plugin_host::tutti_plugin_types::ParamId;
+    ///
+    /// # fn example(controller: &mut Controller, volume: ParamId) -> Result<(), Box<dyn std::error::Error>> {
+    /// let half = Normalized::new(0.5).unwrap();
+    /// controller.set(volume, half)?;
+    /// assert_eq!(controller.value(volume)?, half);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Details
+    ///
+    /// - A block carries a limited number of values: [`Capacity::points`](tutti_plugin_types::Capacity::points), and at
+    ///   most 128 parameters for VST 3. The rest go with the following blocks.
+    /// - Values the plugin has not received when you deactivate it are in
+    ///   [`Deactivated::pending`](tutti_plugin_types::Deactivated::pending). [`close`](Self::close) discards them, and
+    ///   [`restore`](Self::restore) replaces them.
+    /// - Values are not lost when a block fails. They go with the next one.
+    /// - A VST 3 plugin's window is told of the new value right away (`setParamNormalized`). A hidden VST 3 parameter
+    ///   counts as read-only.
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         let (slot, param) = self.writable("set", id)?;
         // An edit the user made before this call is stored before this value, which is the newer.
@@ -111,20 +135,23 @@ impl Controller {
         Ok((slot, param))
     }
 
-    /// The parameter's value: the one [`set`](Self::set) wants while the plugin has not taken it, else the one the
-    /// plugin reports.
+    /// Returns the current value of a parameter.
     ///
-    /// What a VST 3 plugin reports is its edit controller's value. The controller hears of a `set` at the call; of a
-    /// pushed change, a mapped MIDI message and a value the plugin wrote in a block it hears at the next
-    /// [`take_notices`](Self::take_notices). A CLAP plugin is one object and reports what its processing made of them.
-    ///
-    /// A value the plugin reports outside the parameter's range is brought to the nearer end (NaN to 0) and counted in
-    /// [`ControllerCounts::values_clamped`](crate::ControllerCounts::values_clamped).
+    /// If you have [set](Self::set) a value that the plugin has not received yet, this returns that value. Otherwise it
+    /// asks the plugin.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] for an id the plugin did not list at activation; [`ErrorKind::Refused`] when a CLAP
-    /// plugin gives no value; [`ErrorKind::Malformed`] for a CLAP parameter whose declared range is none.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
+    /// - [`Refused`](crate::ErrorKind::Refused): the CLAP plugin does not give a value.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the CLAP parameter has an invalid range.
+    ///
+    /// # Details
+    ///
+    /// - A VST 3 plugin learns of values that changed during a block when you call
+    ///   [`take_notices`](Self::take_notices), so call that first to get the latest value.
+    /// - A value outside the parameter's range is moved to the nearest end of it, and counted in
+    ///   [`ControllerCounts::values_clamped`](crate::ControllerCounts::values_clamped).
     pub fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
         let (slot, _) = self.inner.sender.find("value", id)?;
         if let Some(value) = self.inner.sender.pending_in(slot) {
@@ -137,54 +164,65 @@ impl Controller {
         Ok(reading.value)
     }
 
-    /// The values [`set`](Self::set) wants that the plugin has not yet taken, in id order.
+    /// Returns the values you have [set](Self::set) that the plugin has not received yet, sorted by id.
     pub fn pending(&self) -> impl Iterator<Item = (ParamId, Normalized)> + '_ {
         self.inner.sender.pending()
     }
 
-    /// The plain value of the parameter `id` at `value`: for CLAP, by the range declared at activation; for VST 3, what
-    /// the controller answers (`normalizedParamToPlain`).
+    /// Converts a normalized value to the plugin's own scale, such as decibels or hertz.
+    ///
+    /// The opposite is [`to_normalized`](Self::to_normalized). To get the value as text, use
+    /// [`value_to_text`](Self::value_to_text).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] for an id the plugin did not list at activation; [`ErrorKind::Malformed`] for a range
-    /// that is none, and for a VST 3 answer outside the controller's own plain range.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter has an invalid range, or a VST 3 plugin gives a
+    ///   value outside its own range.
     pub fn to_plain(&mut self, id: ParamId, value: Normalized) -> Result<f64, Error> {
         let (slot, _) = self.inner.sender.find("to_plain", id)?;
         self.binding.to_plain(slot, value)
     }
 
-    /// The normalized value of the plain value `plain`: for CLAP, by the range declared at activation (a stepped one
-    /// gives the nearest step); for VST 3, what the controller answers (`plainParamToNormalized`).
+    /// Converts a value on the plugin's own scale to a normalized one, between 0 and 1.
+    ///
+    /// For a stepped CLAP parameter this gives the nearest step.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] for an id the plugin did not list at activation; [`ErrorKind::InvalidInput`] for a CLAP
-    /// value outside the range and for a VST 3 value that is not finite; [`ErrorKind::Malformed`] for a range that is
-    /// none and for a VST 3 answer outside `0..=1`.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): `plain` is outside the range of a CLAP parameter, or is
+    ///   infinite or NaN for a VST 3 one.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter has an invalid range, or a VST 3 plugin gives a
+    ///   value outside 0 to 1.
     pub fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
         let (slot, _) = self.inner.sender.find("to_normalized", id)?;
         self.binding.to_normalized(slot, plain)
     }
 
-    /// The text the plugin shows for the parameter `id` at `value`.
+    /// Returns the text the plugin shows for a value, such as `-6.0 dB`.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] for an id the plugin did not list at activation; [`ErrorKind::Refused`] when the plugin
-    /// has no text for the value; [`ErrorKind::Malformed`] for text that is none, and for a CLAP range that is none.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
+    /// - [`Refused`](crate::ErrorKind::Refused): the plugin has no text for this value.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): what the plugin gave is not valid text, or the CLAP parameter has
+    ///   an invalid range.
     pub fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Result<String, Error> {
         let (slot, _) = self.inner.sender.find("value_to_text", id)?;
         self.binding.value_to_text(slot, value)
     }
 
-    /// The value the plugin reads in `text` for the parameter `id`.
+    /// Asks the plugin what value a text such as `-6.0 dB` stands for.
+    ///
+    /// Use it to let your user type a value.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] for an id the plugin did not list at activation; [`ErrorKind::Refused`] when the plugin
-    /// cannot read the text; [`ErrorKind::InvalidInput`] for text with a NUL; [`ErrorKind::Malformed`] for an answer
-    /// outside the parameter's range.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
+    /// - [`Refused`](crate::ErrorKind::Refused): the plugin does not understand the text.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the text contains a NUL character.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the plugin's answer is outside the parameter's range.
     pub fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
         let (slot, _) = self.inner.sender.find("text_to_value", id)?;
         self.binding.text_to_value(slot, text)

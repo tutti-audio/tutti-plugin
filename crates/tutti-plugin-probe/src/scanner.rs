@@ -10,30 +10,61 @@ use tutti_plugin_scan::{
 
 use crate::{CancelHandle, Limits, Prober, Probes};
 
-/// Keeps a [`Database`] of the machine's plugins up to date.
+/// Finds the plugins installed on the computer, and keeps a [`Database`] of them up to date.
 ///
-/// Every plugin file that is new or changed is opened in a child process, so a plugin that crashes or hangs costs its
-/// child and is recorded as failed, not the app. A plugin whose file did not change is not opened again.
+/// To know what is in a plugin file, it has to be opened, and a broken plugin can crash or hang. A scanner therefore
+/// opens each file in a separate process. A plugin that crashes is recorded as failed, and your app keeps running.
+///
+/// Scanning everything can take minutes. Save the database and pass it in again: the next scan then opens the files
+/// that are new or have changed, and leaves out nearly all others. It does open some again, such as one that crashed
+/// and may have been unlucky.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_plugin_db::Database;
+/// use tutti_plugin_probe::Scanner;
+///
+/// # fn save(_: &Database) {}
+/// # fn example(program: &std::path::Path, mut database: Database) -> Result<(), Box<dyn std::error::Error>> {
+/// let scanner = Scanner::new(program, "/home/me/.cache/my-app/scan")?.with_standard_folders();
+/// let mut scan = scanner.scan(&mut database);
+/// while let Some(_step) = scan.next() {
+///     save(scan.database());
+/// }
+///
+/// for found in database.plugins() {
+///     println!("{}", found.plugin.name);
+/// }
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Scan on another thread, and let your user cancel:
 ///
 /// ```no_run
 /// use tutti_plugin_db::Database;
 /// use tutti_plugin_probe::{CancelHandle, Scanner};
 ///
-/// # fn run(program: &std::path::Path, mut database: Database) -> Result<(), Box<dyn std::error::Error>> {
+/// # fn example(program: &std::path::Path, mut database: Database) -> Result<(), Box<dyn std::error::Error>> {
 /// let cancel = CancelHandle::new();
-/// let scanner = Scanner::new(program, "/var/tmp/my-app/scan")?
+/// let scanner = Scanner::new(program, "/home/me/.cache/my-app/scan")?
 ///     .with_standard_folders()
-///     .with_cancel(cancel.clone()); // the UI keeps `cancel`
+///     .with_cancel(cancel.clone());
+///
 /// let worker = std::thread::spawn(move || {
-///     let mut scan = scanner.scan(&mut database);
-///     while let Some(_step) = scan.next() {
-///         let _save_this = scan.database();
+///     for step in scanner.scan(&mut database) {
+///         println!("{step:?}");
 ///     }
-///     drop(scan);
 ///     database
 /// });
-/// # drop((cancel, worker));
-/// # Ok(()) }
+///
+/// // When the user clicks "Cancel":
+/// cancel.cancel();
+/// let database = worker.join().unwrap();
+/// # let _ = database;
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Clone, Debug)]
 pub struct Scanner {
@@ -42,14 +73,19 @@ pub struct Scanner {
 }
 
 impl Scanner {
-    /// A scanner of no folder yet, that runs `program` for each file.
+    /// Creates a scanner that searches no folders yet. Add some with
+    /// [`with_standard_folders`](Self::with_standard_folders) or [`with_folder`](Self::with_folder).
     ///
-    /// `state_dir` is a folder of the app's own, made if there is none, where a scan notes what it is doing. A scan
-    /// that is cut short is taken up from there by the next one.
+    /// `program` is the program that opens the plugins. With the `tutti-plugin` crate, pass its `ChildProgram`, which
+    /// uses your own app.
+    ///
+    /// `state_dir` is a folder in which the scanner remembers what it was doing, so that it can continue a scan that
+    /// was interrupted. It is created if it does not exist. Use a folder that only your scanner uses, and the same one
+    /// each time.
     ///
     /// # Errors
     ///
-    /// The folder could not be made or opened.
+    /// The folder cannot be created or opened.
     pub fn new(program: impl AsRef<Path>, state_dir: impl AsRef<Path>) -> io::Result<Scanner> {
         std::fs::create_dir_all(&state_dir)?;
         let dir = SentinelDir::open(state_dir.as_ref()).map_err(io::Error::other)?;
@@ -63,15 +99,17 @@ impl Scanner {
         })
     }
 
-    /// Searches the folders the formats install plugins in.
+    /// Searches the folders in which plugins are normally installed.
     #[must_use]
     pub fn with_standard_folders(mut self) -> Scanner {
         self.folders.extend(standard_roots());
         self
     }
 
-    /// Searches `folder` too, whatever is in it: a plugin found here is preferred to the same one in a standard folder,
-    /// and one in an earlier folder to one in a later.
+    /// Also searches `folder`.
+    ///
+    /// If the same plugin is in several places, the one in a folder you added wins over the one in a standard folder,
+    /// and a folder you added earlier wins over a later one.
     #[must_use]
     pub fn with_folder(mut self, folder: impl Into<PathBuf>) -> Scanner {
         let index = u16::try_from(self.folders.len()).unwrap_or(u16::MAX);
@@ -83,31 +121,33 @@ impl Scanner {
         self
     }
 
-    /// Gives each plugin file at most these times.
+    /// Sets how long a plugin file may take before the scanner gives up on it.
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Scanner {
         self.prober.limits = limits;
         self
     }
 
-    /// Opens at most `files` files at once. The default is half the processors.
+    /// Sets how many files are opened at the same time. The default is half the number of processors.
     #[must_use]
     pub fn with_parallel(mut self, files: NonZeroUsize) -> Scanner {
         self.prober.parallel = files;
         self
     }
 
-    /// Lets `cancel` stop the scanner's scans.
+    /// Lets `cancel` stop the scans of this scanner.
     #[must_use]
     pub fn with_cancel(mut self, cancel: CancelHandle) -> Scanner {
         self.prober.cancel = cancel;
         self
     }
 
-    /// Brings `database` up to date, a step at a time. Nothing runs before the first [`next`](Iterator::next), and
-    /// each blocks until its step is done: scan on a thread of its own.
+    /// Starts a scan that brings `database` up to date.
     ///
-    /// To scan a file again that has not changed, [remove](Database::remove) its row first.
+    /// The scan is an iterator. Nothing happens until you call [`next`](Iterator::next), which waits until a file has
+    /// been scanned. Use another thread than the one that draws your user interface.
+    ///
+    /// To scan a file again although it has not changed, [remove](Database::remove) it from the database first.
     pub fn scan<'a>(&self, database: &'a mut Database) -> Scan<'a> {
         Scan {
             scanner: self.clone(),
@@ -120,12 +160,13 @@ impl Scanner {
     }
 }
 
-/// A running scan: an iterator of its steps.
+/// A scan in progress, made by [`Scanner::scan`]. It is an iterator over the steps of the scan.
 ///
-/// After each step the database has changed: save [`database`](Self::database), then ask for the next. Asking for the
-/// next step is what says the last one is saved, so an app that stops in between loses nothing: the next scan has the
-/// step again. A cancelled scan ends with no step for the files it did not come to, which [`left`](Self::left) counts.
-/// Dropping a scan ends the children it started.
+/// Save the [`database`](Self::database) after each step, before you ask for the next one. Asking for the next step
+/// tells the scan that the last one is saved. If your app stops before that, the next scan puts the result into the
+/// database again in its first step.
+///
+/// A cancelled scan ends early, and [`left`](Self::left) says how many files it did not open. Dropping a scan stops it.
 #[derive(Debug)]
 #[must_use = "a scan does nothing until it is iterated"]
 pub struct Scan<'a> {
@@ -159,8 +200,9 @@ pub enum Scanned {
     },
 }
 
-/// Why a scan learned nothing of a file: its child did not start, or left nothing that could be read or used. The next
-/// scan opens the file again.
+/// Why a file could not be scanned, although the plugin is not to blame.
+///
+/// The process that was to open the file did not start, for example. The next scan tries the file again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotScanned(NotRecorded);
 
@@ -177,17 +219,19 @@ impl std::error::Error for NotScanned {
 }
 
 impl Scan<'_> {
-    /// The database as of the last step.
+    /// Returns the database as it is after the last step.
     pub fn database(&self) -> &Database {
         self.database
     }
 
-    /// How many files are left to open.
+    /// Returns how many files still have to be opened.
     pub fn left(&self) -> usize {
         self.left
     }
 
-    /// The folders and files the search could not read, known from the first step on.
+    /// Returns the folders and files that could not be searched, for example because your user may not read them.
+    ///
+    /// The list is complete after the first step.
     pub fn skipped(&self) -> &[Skipped] {
         &self.skipped
     }

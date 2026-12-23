@@ -109,15 +109,38 @@ pub(crate) trait ControllerBinding {
     fn plugin(&mut self) -> &mut dyn Any;
 }
 
-/// The main-thread half of an activated plugin.
+/// The main-thread half of an active plugin.
 ///
-/// Close it with its processor ([`close`](Self::close)), after the audio callback has stopped using that. Dropping it
-/// instead ends the plugin too, but waits for a block in flight and discards what [`Closed`] answers.
+/// Use it to change parameters, save and restore the state, open the plugin's window, and find out what the plugin
+/// wants from your app. The other half, the [`Processor`](crate::Processor), makes the audio. You get both from
+/// [`Plugin::activate`](crate::Plugin::activate).
 ///
-/// [`Plugin::activate`](crate::Plugin::activate) makes it with its [`Processor`](crate::Processor). It is `!Send`: a
-/// plugin's main-thread calls are made on the thread that loaded it, as both formats require. What the plugin reports
-/// at activation (its latency, its tail ceiling, the ports and the layout it granted) is [`activation`](Self::activation),
-/// which holds what was read then.
+/// When you are done, stop your audio callback and call [`close`](Self::close) with the processor. Dropping the
+/// controller also ends the plugin, but first waits for a block that is still being processed.
+///
+/// A controller must stay on the thread that loaded the plugin, so this type is not `Send`.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_plugin_host::{Controller, Processor};
+/// use tutti_plugin_host::tutti_units::Normalized;
+///
+/// # fn example(
+/// #     mut controller: Controller,
+/// #     processor: Processor<f32>,
+/// # ) -> Result<(), Box<dyn std::error::Error>> {
+/// // Turn the first parameter all the way up.
+/// if let Some(Ok(param)) = controller.params()?.first() {
+///     controller.set(param.id(), Normalized::new(1.0).unwrap())?;
+/// }
+///
+/// let state = controller.save()?;
+/// controller.close(processor)?;
+/// # let _ = state;
+/// # Ok(())
+/// # }
+/// ```
 pub struct Controller {
     /// The trait object has no `Send` or `Sync` bound, so a [`Controller`] is neither, whatever format is on.
     pub(crate) binding: Box<dyn ControllerBinding>,
@@ -166,29 +189,33 @@ impl Controller {
 }
 
 impl Controller {
-    /// What the plugin reported when it was activated.
+    /// Returns what the plugin reported when it was activated, such as its latency.
     ///
-    /// The latency, the tail ceiling, the ports and the layout are what the plugin said then: a plugin that changes one
-    /// of them later is still reported as it was, until the app deactivates and activates it again.
-    /// [`take_notices`](Self::take_notices) says that it did.
+    /// This does not change while the plugin is active. If the plugin wants to change one of these values,
+    /// [`take_notices`](Self::take_notices) returns a [`Notice::Restart`](tutti_plugin_types::Notice::Restart), and you
+    /// get the new value from the next activation.
     #[must_use]
     pub fn activation(&self) -> &Activation {
         &self.inner.activation
     }
 
-    /// The name of this instance: the one [`Plugin::id`](crate::Plugin::id) gave before the activation.
+    /// Returns the id of this instance, the same as [`Plugin::id`](crate::Plugin::id) before it was activated.
     #[must_use]
     pub fn id(&self) -> InstanceId {
         self.inner.instance
     }
 
-    /// The CLAP plugin, for what only CLAP has; `None` for a plugin of another format.
+    /// Returns the underlying CLAP plugin, or `None` if this is not a CLAP plugin.
+    ///
+    /// Use it for features that only CLAP has.
     #[cfg(feature = "clap")]
     pub fn as_clap(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Active>> {
         self.binding.plugin().downcast_mut()
     }
 
-    /// The VST 3 plugin, for what only VST 3 has; `None` for a plugin of another format.
+    /// Returns the underlying VST 3 plugin, or `None` if this is not a VST 3 plugin.
+    ///
+    /// Use it for features that only VST 3 has.
     #[cfg(feature = "vst3")]
     pub fn as_vst3(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Active>> {
         self.binding.plugin().downcast_mut()
@@ -208,47 +235,49 @@ impl Controller {
         }
     }
 
-    /// Deactivates the plugin: it stops processing if it was, `setActive(false)` runs, and the plugin is inactive again,
-    /// to be activated with another setup or width or closed. A restart is this and then
-    /// [`Plugin::activate`](crate::Plugin::activate): neither format has a restart call, and the latency, the tail
-    /// ceiling, the ports and the layout are read again by the activation.
+    /// Stops the plugin but keeps it loaded.
     ///
-    /// The old processor is taken by value, so no block can be running: it is dropped here, on the calling thread.
-    /// A VST 3 edit controller is first told the values of the last blocks, as
-    /// [`take_notices`](Self::take_notices) tells it, so it needs no take for that. The values the plugin has not taken
-    /// come back in [`Deactivated::pending`]. A save of the inactive plugin does not hold them: put them in its
-    /// state, which a restore hands on to the app.
+    /// You need this to change the sample rate, the block size or the ports: deactivate the plugin, then
+    /// [activate](crate::Plugin::activate) it with a new [`Setup`](tutti_plugin_types::Setup). It is also how you
+    /// restart a plugin that asks for it, unless it asks to be [reloaded](tutti_plugin_types::RestartReasons::RELOAD):
+    /// then close it and load it again.
+    ///
+    /// This takes the processor back, so the plugin cannot be deactivated while your audio thread is still using it.
+    ///
+    /// The result holds the inactive plugin, and:
+    ///
+    /// - [`pending`](Deactivated::pending): parameter values you set that the plugin did not get to see. Set them again
+    ///   after the next activation, or add them to the state you save, as below.
+    /// - [`notices`](Deactivated::notices): what the plugin told your app since you last asked.
+    /// - [`refused`](Deactivated::refused): the error of a VST 3 plugin that did not want to stop. It is deactivated
+    ///   anyway.
+    ///
+    /// # Errors
+    ///
+    /// The error holds the controller and the processor, unchanged.
+    ///
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the processor belongs to another plugin.
+    /// - [`Busy`](crate::ErrorKind::Busy): another thread is using the plugin at this moment. This can only happen if
+    ///   you also use the plugin through `as_clap` or `as_vst3`.
+    ///
+    /// # Examples
+    ///
+    /// Stop the plugin and save its state, including the values it has not seen yet:
     ///
     /// ```
-    /// use tutti_plugin_host::{Controller, Failed, Plugin, Processor};
-    /// use tutti_plugin_host::tutti_plugin_types::{Error, State};
+    /// use tutti_plugin_host::{Controller, Plugin, Processor, State};
     ///
     /// fn deactivate_and_save(
     ///     controller: Controller,
     ///     processor: Processor<f32>,
     /// ) -> Result<(Plugin, State), Box<dyn std::error::Error>> {
-    ///     let mut deactivated = controller
-    ///         .deactivate(processor)
-    ///         .map_err(|failed| failed.into_parts().1)?;
+    ///     let mut deactivated = controller.deactivate(processor)?;
     ///     let mut state = deactivated.plugin.save()?;
     ///     state.pending = deactivated.pending;
     ///     Ok((deactivated.plugin, state))
     /// }
     /// # let _ = deactivate_and_save;
     /// ```
-    ///
-    /// The notices not taken yet come back in [`Deactivated::notices`]; what the plugin tells while it is deactivated is
-    /// the inactive plugin's ([`Plugin::take_notices`](crate::Plugin::take_notices)).
-    ///
-    /// A plugin that refuses `setActive(false)` (VST 3) is deactivated all the same, and the refusal is in
-    /// [`Deactivated::refused`].
-    ///
-    /// # Errors
-    ///
-    /// A [`Failed`] giving the controller and the processor back, as they were:
-    /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when the processor is another plugin's,
-    /// [`ErrorKind::Busy`](crate::ErrorKind::Busy) when the binding's audio-thread role is taken, which the layer
-    /// itself never holds. The reason says `deactivate: `.
     pub fn deactivate<F: Float>(
         self,
         old: Processor<F>,
@@ -265,16 +294,17 @@ impl Controller {
         }
     }
 
-    /// Ends the plugin: it is deactivated, destroyed and, when it was the last of its library, the library is unloaded.
+    /// Stops the plugin, closes it and frees its resources.
     ///
-    /// It never waits, and takes the old processor by value as [`deactivate`](Self::deactivate) does.
+    /// This takes the processor back, so the plugin cannot be closed while your audio thread is still using it. It
+    /// never waits.
     ///
     /// # Errors
     ///
-    /// A [`Failed`] giving the controller and the processor back:
-    /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when the processor is another plugin's,
-    /// [`ErrorKind::Busy`](crate::ErrorKind::Busy) while another thread holds the plugin's audio-thread role. Retry
-    /// later.
+    /// The error holds the controller and the processor, unchanged.
+    ///
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the processor belongs to another plugin.
+    /// - [`Busy`](crate::ErrorKind::Busy): another thread is using the plugin at this moment. Try again later.
     pub fn close<F: Float>(
         self,
         old: Processor<F>,

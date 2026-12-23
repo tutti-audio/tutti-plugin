@@ -19,36 +19,66 @@ pub(crate) fn next_id() -> InstanceId {
     InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed))
 }
 
-/// One server process. See the [crate's documentation](crate) for its threads and what keeps it running.
+/// A process that runs plugins for your app.
+///
+/// If a plugin crashes or hangs, only its server is lost and your app keeps running. One server can run many plugins,
+/// but they are lost together. To keep plugins apart, start a server for each.
+///
+/// The server keeps running while you have the `Server`, one of its plugins (a [`Plugin`](crate::Plugin) or a
+/// [`Controller`](crate::Controller)) or a [`Reply`]. When the last of these is dropped, the process is killed.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::time::Duration;
+///
+/// use tutti_plugin_client::Server;
+/// use tutti_plugin_types::Host;
+///
+/// # fn example(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+/// let timeout = Duration::from_secs(10);
+/// let server = Server::spawn(program, timeout)?;
+///
+/// let host = Host::new("my app", "1.0");
+/// let plugin = server.load("Synth.clap", &host).recv_timeout(timeout)?;
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug)]
 pub struct Server {
     connection: Arc<Connection>,
 }
 
 impl Server {
-    /// Starts `program` as a server and waits, for `timeout` at most, for its first message, which says what it speaks.
+    /// Starts a server process, and waits until it is ready.
     ///
-    /// The server's standard output and error are the app's, so a plugin that prints is seen; its standard input ends
-    /// at once.
+    /// `program` is the program to run as the server. With the `tutti-plugin` crate, pass its `ChildProgram`, which
+    /// uses your own app. `timeout` is how long to wait at most.
+    ///
+    /// What a plugin prints appears in your app's output.
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::NotFound`]: there is no executable at the path.
-    /// - [`ErrorKind::TimedOut`]: no first message within `timeout`. The process is killed.
-    /// - [`ErrorKind::Incompatible`]: the server speaks another protocol or is of another version, or what it sent is
-    ///   no first message.
-    /// - [`ErrorKind::Gone`]: the process ended first.
-    /// - [`ErrorKind::Io`]: the OS refused the process, the channel or a thread.
+    /// - [`ErrorKind::NotFound`]: `program` does not exist.
+    /// - [`ErrorKind::TimedOut`]: the server was not ready in time. It is killed.
+    /// - [`ErrorKind::Incompatible`]: the server was built from another version of this crate.
+    /// - [`ErrorKind::Gone`]: the process ended before it was ready, for example because `program` is not a server.
+    /// - [`ErrorKind::Io`]: the system could not start the process.
     pub fn spawn(program: impl AsRef<Path>, timeout: Duration) -> Result<Server, Error> {
         Ok(Server {
             connection: Connection::spawn(program.as_ref(), timeout)?,
         })
     }
 
-    /// Loads a plugin for `host` into the server, inactive, as `tutti_plugin_host::Plugin::load` does in process and
-    /// with its rules and errors. A relative path is read from the working directory the server was started in.
+    /// Loads a plugin in the server.
     ///
-    /// The id of the [`Plugin`] is this process's: no two plugins it loads share one, in one server or in two.
+    /// `source` is usually the path of a `.clap` or `.vst3` file. Some files hold several plugins: use
+    /// [`PluginSource::with_id`] to say which one you want. A plugin found by a scan can be passed directly.
+    ///
+    /// The errors are those of `Plugin::load` for a plugin in your own process, and [`ErrorKind::Gone`] if the server
+    /// has ended.
+    ///
+    /// A relative path starts from the folder your app was in when it started the server.
     pub fn load(&self, source: impl Into<PluginSource>, host: &Host) -> Reply<Plugin> {
         let source = source.into();
         let format = match source.format() {
@@ -87,14 +117,17 @@ impl Server {
         })
     }
 
-    /// Kills the server process and what it started, without waiting. Every open [`Reply`] then answers
-    /// [`ErrorKind::Gone`], and so does everything asked of the server or its plugins afterwards.
+    /// Kills the server and everything it started. It does not wait.
+    ///
+    /// Use it when a plugin hangs. Every unanswered [`Reply`] then fails with [`ErrorKind::Gone`], and so does
+    /// everything new you ask of the server.
     pub fn kill(&self) {
         self.connection.kill();
     }
 
-    /// How the server process ended (its status, or on unix the signal that ended it); `None` while it runs. A
-    /// [`Reply`] that answered [`ErrorKind::Gone`] because the server ended did so after this became `Some`.
+    /// Returns how the server process ended, or `None` while it is running.
+    ///
+    /// Use it after an [`ErrorKind::Gone`] to find out whether the server crashed.
     pub fn exit(&self) -> Option<ExitStatus> {
         self.connection.exit()
     }

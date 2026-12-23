@@ -1,75 +1,118 @@
 # tutti-plugin
 
-Hosts CLAP and VST 3 plugins: finds the machine's plugins, runs them in the app's process or in a server process, plays
-them and shows their windows.
+Runs audio plugins in your app. It supports CLAP and VST 3.
+
+With this crate you can:
+
+- find the plugins installed on the computer
+- load a plugin, send it notes and get audio back
+- show the plugin's own window
+- run plugins in a separate process, so that a crash does not take your app with it
+
+## Example
+
+Ask an instrument with one stereo output for one block of audio:
 
 ```rust,no_run
+use tutti_plugin::buffers::{ChannelCount, MaxBlock, PlanesMut};
 use tutti_plugin::in_process::Plugin;
-use tutti_plugin::{Host, Layout, MainThreadMarker};
+use tutti_plugin::units::{SampleRate, Samples};
+use tutti_plugin::{Host, Layout, MainThreadMarker, Output, Process, Setup};
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-let main = MainThreadMarker::new().ok_or("not the main thread")?;
-let mut plugin = Plugin::load("Dexed.clap", &Host::new("my app", "1.0"), main)?;
-let layout = Layout::default_for(&plugin.ports()?);
-# let _ = layout;
-# Ok(()) }
-```
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Plugins must be loaded on the main thread. The marker proves that this is it.
+    let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
+    let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread)?;
 
-| Module | What it does | Example |
-|---|---|---|
-| `in_process` | runs a plugin in the app's own process | `play`, `window` |
-| `server` | runs plugins in another process, so that a crash does not take the app with it | `play_in_server` |
-| `scan` | finds the machine's plugins and keeps a database of them | `scan` |
-| `ump` | MIDI 2.0 messages to plugin events and back | `midi2` |
+    // Prepare it for 48 kHz and blocks of 512 samples.
+    let block_size = Samples::new(512);
+    let layout = Layout::default_for(&plugin.ports()?);
+    let setup = Setup::new(SampleRate::HZ_48000, MaxBlock::new(block_size).unwrap(), layout);
+    let mut output = Output::new(&setup.capacity);
 
-```bash
-cargo run --example play -- Dexed.clap
-cargo run --example scan --features serde -- /tmp/scan-state
-```
+    // The controller is for the main thread, the processor for the audio thread.
+    let (controller, mut processor) = plugin.activate::<f32>(setup)?;
 
-A server and a scan run plugins in child processes. The app is its own child program: `ChildProgram::init()`, called
-first in `main`, does the child's work in a child and returns in the app.
+    let mut samples = [0.0; 2 * 512];
+    let stereo = PlanesMut::new(&mut samples, ChannelCount::STEREO)?;
+    processor.process(Process::new(block_size).audio_out(&mut [stereo]), &mut output)?;
 
-Features: `clap` and `vst3` (both on by default, at least one is required), `ara` (Audio Random Access) and `serde` (for
-the database and a plugin's state).
-
-A server is not a sandbox: it has the user's rights.
-
-## Scanning
-
-Loading a plugin runs its code, which may crash or hang, so a scan opens each file in a child process, under a time
-limit. A crash seen once is a suspect and is opened again alone before a plugin is blamed, and a file that did not
-change is not opened again. The app owns the database and the thread, and saves after each step:
-
-```rust,ignore
-let program = ChildProgram::init()?; // first in `main`
-let mut scan = Scanner::new(program, state_folder)?.with_standard_folders().scan(&mut database);
-while let Some(step) = scan.next() {
-    save(scan.database())?;
+    controller.close(processor)?;
+    Ok(())
 }
 ```
 
-The `scan` example is the whole program. The crates save no file and pick no format: the app does, with the `serde`
-feature. The minimum Rust version is in `Cargo.toml` (`rust-version`).
+The [`examples`](examples) folder has complete programs:
+
+| Example | What it does | Run it |
+|---|---|---|
+| [`play`](examples/play.rs) | plays a note on an instrument | `cargo run --example play -- Synth.clap` |
+| [`play_in_server`](examples/play_in_server.rs) | the same, with the plugin in another process | `cargo run --example play_in_server -- Synth.clap` |
+| [`window`](examples/window.rs) | shows a plugin's window | `cargo run --example window -- Synth.clap` |
+| [`scan`](examples/scan.rs) | lists the installed plugins | `cargo run --example scan --features serde -- scan-state` |
+| [`midi2`](examples/midi2.rs) | turns MIDI 2.0 messages into plugin events | `cargo run --example midi2` |
+
+## Finding plugins
+
+```rust,no_run
+use tutti_plugin::ChildProgram;
+use tutti_plugin::scan::{Database, Scanner};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Must come first in `main`.
+    let program = ChildProgram::init()?;
+
+    let mut database = Database::new();
+    let scanner = Scanner::new(program, "scan-state")?.with_standard_folders();
+    for step in scanner.scan(&mut database) {
+        println!("{step:?}");
+    }
+    for found in database.plugins() {
+        println!("{}", found.plugin.name);
+    }
+    Ok(())
+}
+```
+
+To find out what is in a plugin file, it has to be opened, and a broken plugin can crash or hang. The scanner therefore
+opens each file in a separate process, with a time limit. If you save the database, the next scan is much
+faster, because it leaves out nearly all files that have not changed.
+
+## Running plugins in another process
+
+Scans and servers start another process. You do not have to ship a second program for it: `ChildProgram::init()` lets
+your app start itself again. Call it first in `main`. In the second process it does the work and never returns.
+
+If a plugin crashes there, your app gets an error and keeps running. This does not protect you from malicious plugins:
+the other process has all the rights of your user.
+
+## Features
+
+- `clap` and `vst3` (both on by default): the plugin formats. You need at least one.
+- `ara`: Audio Random Access, for plugins such as pitch editors that read a whole recording.
+- `serde`: lets you save the plugin database and a plugin's state, in any format you like.
+
+The minimum Rust version is in `Cargo.toml` (`rust-version`).
 
 ## The crates
 
-`tutti-plugin` is the root of this repository, and the one crate an app depends on. It is made of the crates below, over
-the format bindings in [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats) (`tutti-clap`, `tutti-vst3`):
-[CLAP](https://github.com/free-audio/clap) and VST® 3.
+Your app needs only `tutti-plugin`. It is made of smaller crates, which are in this repository too:
 
-| Crate | What it is |
+| Crate | What it does |
 |---|---|
-| [`tutti-plugin-db`](crates/tutti-plugin-db) | The plugin database: plain records of plugin files, what each holds, and what failed. Pure data, `serde` behind a feature. |
-| [`tutti-plugin-types`](crates/tutti-plugin-types) | The values a plugin host takes and gives: events, expressions, parameters, ports, layouts, errors. `serde` behind a feature. |
-| [`tutti-plugin-host`](crates/tutti-plugin-host) | Hosting a CLAP or VST 3 plugin in process: audio, events, parameters, state, the editor, and ARA behind a feature. |
-| [`tutti-plugin-ump`](crates/tutti-plugin-ump) | Universal MIDI Packets (MIDI 2.0 and 1.0) to a plugin's events, one note id per note, and a plugin's events back. |
-| [`tutti-plugin-scan`](crates/tutti-plugin-scan) | Finding plugin files, deciding what to scan, judging a scan's result, and the crash sentinel. |
-| [`tutti-plugin-probe`](crates/tutti-plugin-probe) | Describing plugins out of process, with time limits, so a crashing plugin cannot take the host down. |
-| [`tutti-plugin-client`](crates/tutti-plugin-client) | Loading plugins in a server process, from the app's side: a plugin that crashes or hangs takes the server, not the app. |
-| [`tutti-plugin-server`](crates/tutti-plugin-server) | The server process: what hosts the plugins for one client. |
-| [`tutti-plugin-wire`](crates/tutti-plugin-wire) | The messages the client and the server speak. |
-| [`tutti-plugin-child`](crates/tutti-plugin-child) | The Windows calls around a child process: no crash dialogs, and permission to put a window in front. |
+| [`tutti-plugin-host`](crates/tutti-plugin-host) | runs plugins in your app's process |
+| [`tutti-plugin-client`](crates/tutti-plugin-client) | runs plugins in a server process: the app's side |
+| [`tutti-plugin-server`](crates/tutti-plugin-server) | runs plugins in a server process: the server's side |
+| [`tutti-plugin-wire`](crates/tutti-plugin-wire) | the messages between the client and the server |
+| [`tutti-plugin-probe`](crates/tutti-plugin-probe) | scans plugins, each in a separate process |
+| [`tutti-plugin-scan`](crates/tutti-plugin-scan) | finds plugin files and decides which to open |
+| [`tutti-plugin-db`](crates/tutti-plugin-db) | the plugin database |
+| [`tutti-plugin-ump`](crates/tutti-plugin-ump) | converts between MIDI 2.0 messages and plugin events |
+| [`tutti-plugin-types`](crates/tutti-plugin-types) | events, parameters, ports and other types the crates share |
+| [`tutti-plugin-child`](crates/tutti-plugin-child) | a few Windows calls for child processes |
+
+The bindings to [CLAP](https://github.com/free-audio/clap) and VST® 3 are in
+[tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats).
 
 ## Testing
 

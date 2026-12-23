@@ -1,67 +1,74 @@
-//! Using plugins that run in a server process, so that a crash or a hang in a plugin ends that process and not the app.
+//! Runs plugins in a separate process, so that a plugin that crashes or hangs does not take your app with it.
 //!
-//! It is not a security sandbox: the server has the user's rights. The server is a program that runs `tutti_plugin_server::run`, built from the same revision as
-//! this crate; it runs `tutti-plugin-host`, and this crate offers the host's calls over a channel to it. No format binding is linked here, so the app's process never loads plugin code.
+//! Most apps should use the [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin) crate, which includes this
+//! one. It also turns your own app into the server program, so you do not have to ship a second one.
 //!
-//! - [`Server`]: one server process. [`Server::spawn`] starts it, [`Server::load`] loads a plugin in it, as often as
-//!   the app likes: the plugins of one server end together. [`Server::kill`] and [`Server::exit`].
-//! - [`Plugin`]: a loaded, inactive plugin. [`Plugin::activate`] gives the in-process host's two halves of an active
-//!   one: a [`Controller`] for the main thread and a [`Processor`] for the audio thread.
-//! - [`Editor`]: a plugin's own window, which the server makes and runs, or puts inside a window of the app's (X11 and
-//!   Windows).
-//! - [`Reply`]: what asks the server returns one at once, the receiving end of one answer.
-//! - [`Host`](tutti_plugin_types::Host): who is hosting, and the wake that runs when an answer or a notice has arrived.
+//! # Overview
 //!
-//! Every error is an [`Error`]. A server that has ended answers [`ErrorKind::Gone`] to everything, the [`Reply`]s that
-//! were open at once. Nothing restarts by itself: the app spawns a server, loads, and restores the last [`State`] it
-//! saved.
+//! 1. [`Server::spawn`] starts the other process.
+//! 2. [`Server::load`] loads a [`Plugin`] in it.
+//! 3. [`Plugin::activate`] prepares the plugin to play, and gives you a [`Controller`] for the main thread and a
+//!    [`Processor`] for the audio thread.
+//! 4. [`Processor::send`] and [`Processor::recv_deadline`] make audio, one block at a time.
 //!
-//! # What blocks
-//!
-//! [`Server::spawn`] and the waits of a [`Reply`], each up to a limit the caller gives ([`Reply::recv`] has none), and
-//! [`Processor::recv_deadline`], up to the caller's deadline. No other call waits for the server, and no drop waits for
-//! a hung one. An editor [inside a window of the app's](Editor::open_in) adds one thing: on Windows the server's calls
-//! can wait for the thread that runs that window, and can hold it up.
-//!
-//! # The audio thread
-//!
-//! An activation's blocks go through shared memory of their own, made when the plugin is activated, to a thread of
-//! their own in the server. [`Processor`]'s methods allocate nothing, lock nothing and never touch the channel.
-//!
-//! # Threads
-//!
-//! Each [`Server`] has three threads of its own: `tp-server-read` completes replies, stores notices and runs the wake,
-//! `tp-server-write` does the writes that can block, and `tp-server-wait` waits for the process to exit.
-//!
-//! # Handles
-//!
-//! A [`Server`], its [`Plugin`]s, their [`Controller`]s and the [`Reply`]s each keep the server running. When the last
-//! of them is dropped the server process is killed, with what it started. A [`Processor`] does not keep it: once the
-//! server ends it answers [`ErrorKind::Gone`].
+//! Whatever has to be answered by the other process returns a [`Reply`], which you can wait for or check later.
 //!
 //! ```no_run
 //! use std::time::Duration;
+//!
 //! use tutti_plugin_client::Server;
 //! use tutti_plugin_types::Host;
 //!
 //! # fn run(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
-//! let limit = Duration::from_secs(10);
-//! let server = Server::spawn(program, limit)?;
-//! let mut plugin = server
-//!     .load("/usr/lib/clap/example.clap", &Host::new("my host", "1.0"))
-//!     .recv_timeout(limit)?;
-//! let ports = plugin.ports().recv_timeout(limit)?;
-//! let state = plugin.save().recv_timeout(limit)?;
-//! let closed = plugin.close().recv_timeout(limit)?;
-//! # let _ = (ports, state, closed);
+//! let timeout = Duration::from_secs(10);
+//! let server = Server::spawn(program, timeout)?;
+//!
+//! let host = Host::new("my app", "1.0");
+//! let mut plugin = server.load("Synth.clap", &host).recv_timeout(timeout)?;
+//! let ports = plugin.ports().recv_timeout(timeout)?;
+//! println!("{} audio outputs", ports.audio_outputs.len());
+//!
+//! plugin.close().recv_timeout(timeout)?;
 //! # Ok(())
 //! # }
 //! ```
 //!
+//! # When a server ends
+//!
+//! After a crash, every unanswered [`Reply`] fails with [`ErrorKind::Gone`], and so does everything new you ask of the
+//! server, including [`Processor::send`]. Calls that your app's side answers by itself, such as [`Controller::set`],
+//! still work but have no effect. Nothing restarts by itself. To recover, start a new server, load the plugin again and
+//! restore the last [`State`] you saved.
+//!
+//! A server also ends when you have dropped the [`Server`], its [`Plugin`]s, their [`Controller`]s and every [`Reply`].
+//! The process is then killed, together with anything a plugin started. A [`Processor`] does not keep the server
+//! running.
+//!
+//! A server protects your app from crashes, not from malicious plugins: it has all the rights of your user.
+//!
+//! # What can wait
+//!
+//! Only [`Server::spawn`], the `recv` methods of a [`Reply`] and [`Processor::recv_deadline`] wait for the server.
+//! Everything else returns at once, with two exceptions:
+//!
+//! - Dropping the last handle of a server waits for the host's wake, if that is running. The wake must not wait for the
+//!   thread that drops it.
+//! - On Windows, an editor [inside your own window](Editor::open_in) ties your window's thread to the plugin's.
+//!
+//! # The server program
+//!
+//! The program has to call `tutti_plugin_server::run`, and must be built from the same source revision as this crate.
+//! Only the version number is checked.
+//!
+//! # Threads
+//!
+//! Each server uses three threads in your app: `tp-server-read` receives answers and runs the wake, `tp-server-write`
+//! sends requests, and `tp-server-wait` waits for the process to end.
+//!
 //! # Features
 //!
-//! `ara` (off by default): [ARA](https://github.com/Celemony/ARA_SDK) on the plugins of a server, over `tutti-ara`'s
-//! values; it links no format binding. With it on, the section on ARA follows.
+//! - `ara` (off by default): [ARA](https://github.com/Celemony/ARA_SDK), for plugins such as pitch editors that read a
+//!   whole recording. The section on ARA below appears with it.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(feature = "ara", doc = include_str!("ara.md"))]

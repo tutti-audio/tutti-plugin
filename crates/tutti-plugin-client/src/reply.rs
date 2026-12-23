@@ -8,20 +8,44 @@ use tutti_plugin_types::{Error, ErrorKind, Failed};
 
 use crate::connection::Connection;
 
-/// The receiving end of one answer of the server's.
+/// An answer that has not arrived from the server yet.
 ///
-/// Requests are answered in the order they were made, but for [`Controller::deactivate`](crate::Controller::deactivate)
-/// and [`Controller::close`](crate::Controller::close), which are answered when the plugin's audio thread has stopped.
-/// A wait that times out leaves the reply as it was, to be waited
-/// on again. A reply that is dropped, or an answer that comes after that, drops the value as any value drops: a
-/// [`Plugin`](crate::Plugin) nobody takes is closed in the server.
+/// Wait for it with [`recv_timeout`](Self::recv_timeout), or check for it now and then with
+/// [`try_recv`](Self::try_recv). It works like the receiving end of a [channel](std::sync::mpsc) that carries one
+/// value.
 ///
-/// A call that could not be sent, or that failed before it was, has its answer when it returns, and no wake runs for it:
-/// look at a reply once before waiting for the wake.
+/// # Examples
 ///
-/// A reply keeps its server running.
+/// ```no_run
+/// use std::time::Duration;
 ///
-/// `E` is the error of the call: [`Error`], or `tutti_ara::Error` for a call of ARA's (the `ara` feature).
+/// use tutti_plugin_client::{Plugin, TryRecvError};
+///
+/// # fn example(plugin: &mut Plugin) -> Result<(), Box<dyn std::error::Error>> {
+/// // Wait for the answer, for ten seconds at most.
+/// let ports = plugin.ports().recv_timeout(Duration::from_secs(10))?;
+///
+/// // Or check whether it is there, for example once per frame of your user interface.
+/// let reply = plugin.params();
+/// match reply.try_recv() {
+///     Ok(params) => println!("{} parameters", params.len()),
+///     Err(TryRecvError::Empty) => println!("not yet"),
+///     Err(TryRecvError::Failed(error)) => println!("failed: {error}"),
+/// }
+/// # let _ = ports;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Details
+///
+/// - After a timeout you can wait again. The answer is not lost.
+/// - If you drop a reply, its answer is dropped too. A plugin nobody takes is closed.
+/// - The host's wake runs when an answer arrives. A call that fails at once already has its answer and runs no wake, so
+///   check a new reply once before you wait for the wake.
+/// - Answers arrive in the order you asked, except for [`Controller::deactivate`](crate::Controller::deactivate) and
+///   [`Controller::close`](crate::Controller::close), which first wait for the audio to stop.
+/// - A reply keeps its server running.
 #[must_use = "what the server answers is only seen through the reply"]
 pub struct Reply<T, E = Error> {
     answer: Receiver<Result<T, E>>,
@@ -60,12 +84,13 @@ impl<T, E> Reply<T, E> {
         Reply::new(answer, connection, taken)
     }
 
-    /// Takes the answer if it has arrived. It never waits.
+    /// Returns the answer if it has arrived. It never waits.
     ///
     /// # Errors
     ///
-    /// [`TryRecvError::Empty`] while there is none, and [`TryRecvError::Failed`] when the call failed, the server has
-    /// ended ([`ErrorKind::Gone`]) or the answer was taken already (also `Gone`).
+    /// - [`TryRecvError::Empty`]: there is no answer yet.
+    /// - [`TryRecvError::Failed`]: the call failed. The error is [`ErrorKind::Gone`] if the server has ended or you
+    ///   already took the answer.
     pub fn try_recv(&self) -> Result<T, TryRecvError<E>> {
         match self.answer.try_recv() {
             Ok(answer) => answer.map_err(TryRecvError::Failed),
@@ -78,7 +103,8 @@ impl<T, E> Reply<T, E> {
     ///
     /// # Errors
     ///
-    /// [`RecvTimeoutError::Timeout`], and [`RecvTimeoutError::Failed`] as [`try_recv`](Self::try_recv).
+    /// - [`RecvTimeoutError::Timeout`]: there was no answer in time. You can wait again.
+    /// - [`RecvTimeoutError::Failed`]: the call failed, as for [`try_recv`](Self::try_recv).
     pub fn recv_timeout(&self, timeout: Duration) -> Result<T, RecvTimeoutError<E>> {
         match self.answer.recv_timeout(timeout) {
             Ok(answer) => answer.map_err(RecvTimeoutError::Failed),
@@ -89,20 +115,25 @@ impl<T, E> Reply<T, E> {
         }
     }
 
-    /// Waits for the answer until `deadline` at most. One that has passed takes what has arrived.
+    /// Waits for the answer until `deadline` at most.
+    ///
+    /// If `deadline` has passed already, this returns an answer that has arrived.
     ///
     /// # Errors
     ///
-    /// As [`recv_timeout`](Self::recv_timeout).
+    /// The same as [`recv_timeout`](Self::recv_timeout).
     pub fn recv_deadline(&self, deadline: Instant) -> Result<T, RecvTimeoutError<E>> {
         self.recv_timeout(deadline.saturating_duration_since(Instant::now()))
     }
 
-    /// Waits for the answer, however long it takes: for a plugin that hangs, until the server is killed.
+    /// Waits for the answer, however long it takes.
+    ///
+    /// If the plugin hangs, this waits until the server is [killed](crate::Server::kill). Use
+    /// [`recv_timeout`](Self::recv_timeout) unless you can do that from another thread.
     ///
     /// # Errors
     ///
-    /// The call failed, the server has ended or the answer was taken already.
+    /// The call failed, the server has ended, or you already took the answer.
     pub fn recv(&self) -> Result<T, E> {
         self.answer.recv().unwrap_or_else(|_| Err((self.taken)()))
     }

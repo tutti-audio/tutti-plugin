@@ -109,18 +109,23 @@ impl Plugin {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::take_levels(plugin))
     }
 
-    /// What the inactive plugin told the host since the last take, as [`Controller::take_notices`] returns it of an
-    /// active one and in the same order. A CLAP plugin's `request_callback` is answered here too.
+    /// Returns what the plugin told your app since the last call, while it is inactive.
     ///
-    /// Take after a load, a [`restore`](Self::restore), a [`RunLoop`](crate::RunLoop)'s calls and a deactivation, and
-    /// when the host's wake runs. What is not taken is not lost: an activation satisfies it, or the first take of the
-    /// [`Controller`] returns it.
+    /// Call it after you load the plugin, [restore](Self::restore) its state, serve its [`RunLoop`](crate::RunLoop) or
+    /// deactivate it, and when the host's [wake](tutti_plugin_types::Host::with_wake) runs. Notices you do not take are
+    /// kept: the first [`Controller::take_notices`] returns the ones that still matter after an activation.
     ///
-    /// - [`Notice::Restart`] says what to read again ([`ports`](Self::ports)); the next activation is the restart.
-    /// - [`Notice::TailChanged`] is not returned: an activation reads the tail.
-    /// - The value of a [`Notice::Edit`] is the app's to keep, as [`Deactivated::pending`](tutti_plugin_types::Deactivated::pending)
-    ///   is: there is no processor to give it to. The app [sets](Controller::set) it after the activation, and puts it in
-    ///   [`State::pending`](tutti_plugin_types::State::pending) of a state it saves before.
+    /// See [`Controller::take_notices`] for an example.
+    ///
+    /// # Details
+    ///
+    /// - After [`Notice::Restart`], read the [ports](Self::ports) again. An inactive plugin does not have to be
+    ///   restarted, but if the reasons contain [`RestartReasons::RELOAD`](tutti_plugin_types::RestartReasons::RELOAD),
+    ///   close it and load it again.
+    /// - If your user changed a parameter in the plugin's window ([`Notice::Edit`]), keep the value:
+    ///   [set](Controller::set) it after the next activation, and add it to
+    ///   [`State::pending`](tutti_plugin_types::State::pending) of a state you save before that.
+    /// - [`Notice::TailChanged`] is never returned, since an activation reads the tail anyway.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         let mut levels = self.take_levels();
@@ -136,77 +141,93 @@ impl Plugin {
 }
 
 impl Controller {
-    /// What the plugin told the host since the last take, and does what the layer owes for it.
+    /// Returns what the plugin told your app since the last call.
     ///
-    /// Take after every call into the plugin on the main thread (a [`RunLoop`](crate::RunLoop)'s among them), after
-    /// blocks and flushes, and when the host's wake
-    /// runs ([`Host::with_wake`](tutti_plugin_types::Host::with_wake)), and once after
-    /// [`Plugin::activate`](crate::Plugin::activate). A CLAP plugin's notice raised on the main thread runs no wake,
-    /// and a VST 3 plugin raises nothing when its tail changes, so taking only on a wake misses both. The take never
-    /// waits.
+    /// A plugin cannot call your app directly when something changes. It leaves a [`Notice`], and your app picks it up
+    /// here. This is how you learn that the plugin needs a restart, that its parameters changed, or that your user
+    /// turned a knob in the plugin's window.
     ///
-    /// First the levels, each there once however often it was raised, in this order: [`Notice::Restart`],
-    /// [`Notice::ParamsChanged`], [`Notice::PortsRenamed`], [`Notice::TailChanged`], [`Notice::StateDirty`],
-    /// [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`], [`Notice::EditorResize`],
-    /// [`Notice::EditorClosed`], [`Notice::RunLoopChanged`]. Then what the plugin's
-    /// user did in the plugin's own window: [`Notice::Edit`], [`Notice::EditGroupBegin`] and [`Notice::EditGroupEnd`].
-    /// Nothing is in an empty list.
+    /// Call it regularly on the main thread: after blocks, after other calls into the plugin, and when the host's
+    /// [wake](tutti_plugin_types::Host::with_wake) runs. Do not rely on the wake alone, because some changes do not
+    /// cause one. It never waits.
     ///
-    /// The app begins an automation touch at [`EditKind::Begin`](tutti_plugin_types::EditKind::Begin), records each
-    /// [`Value`](tutti_plugin_types::EditKind::Value) and ends the touch at
-    /// [`End`](tutti_plugin_types::EditKind::End); it makes one undo step of what stands between a group's ends. A
-    /// `Value` may stand with no `Begin`. The layer drops and arbitrates nothing: a value set or pushed during a gesture
-    /// is delivered ([`Processor::in_gesture`](crate::Processor::in_gesture) says one is open).
+    /// # Examples
     ///
-    /// - CLAP: an edit is a gesture event a block's output holds, and a value the plugin writes between a parameter's
-    ///   two; it is not in [`Output::params`](crate::Output::params), where a value outside a gesture stays. An edit
-    ///   arrives in the output of a block or a flush and runs no wake, so the app also takes after those. The edits
-    ///   of one parameter between two takes are one record: several gestures are one `Begin`, the latest `Value` and
-    ///   `End`, and one that ended while another is open, when the app has the `Begin` of the first, is `End`,
-    ///   `Begin`. The parameters are in id order, not in the order they were edited. An edit of a parameter the plugin
-    ///   did not declare at activation is counted in [`Output::lost`](crate::Output::lost). A gesture still open at a
-    ///   [`reset`](crate::Processor::reset) stays open, as CLAP's reset clears the processing state and says nothing of
-    ///   gestures; one still open at [`deactivate`](Self::deactivate) ends with the activation and no `End` is raised.
-    /// - VST 3: an edit is `beginEdit`, `performEdit` or `endEdit`, in the order the plugin called them, the latest value
-    ///   of a gesture standing before its `End`; a value with no place among them stands at the end, inside a group that
-    ///   ends the list. Each edited value of a parameter declared at activation, a hidden or read-only one among them,
-    ///   is also given to the plugin's processor as [`set`](Self::set) values are, and is
-    ///   [`pending`](Self::pending) until it has been. An edit of another id is returned and goes no further.
+    /// ```
+    /// use tutti_plugin_host::Controller;
+    /// use tutti_plugin_host::tutti_plugin_types::{EditKind, Notice, RestartReasons};
     ///
-    /// What the layer does of its own in this call:
+    /// fn handle_notices(controller: &mut Controller) {
+    ///     for notice in controller.take_notices() {
+    ///         match notice {
+    ///             Notice::Restart(reasons) if reasons.contains(RestartReasons::RELOAD) => {
+    ///                 println!("close the plugin and load it again");
+    ///             }
+    ///             Notice::Restart(_) => println!("deactivate and activate the plugin"),
+    ///             Notice::ParamsChanged { .. } => println!("read the parameters again"),
+    ///             Notice::StateDirty => println!("mark the project as modified"),
+    ///             Notice::Edit { id, kind: EditKind::Value(value) } => {
+    ///                 println!("the user moved {id:?} to {value:?}");
+    ///             }
+    ///             _ => {}
+    ///         }
+    ///     }
+    /// }
+    /// # let _ = handle_notices;
+    /// ```
     ///
-    /// - CLAP `request_show`, from any thread, is [`Notice::EditorRequested`]; `request_hide` on the main thread is
-    ///   answered no, as the app's window is the app's to hide. A resize asked off the main thread is
-    ///   [`Notice::EditorResize`], in both formats.
-    /// - CLAP `closed` saying the editor was destroyed: the editor is destroyed as `gui.h` asks, so it is not open.
-    /// - CLAP `request_callback`: `on_main_thread` runs, once, and what it raises is in this take. A plugin that asks
-    ///   for another call from inside it gets it at the next take, for which the wake runs.
-    /// - A VST 3 values change: each value [`set`](Self::set) and still [`pending`](Self::pending) becomes
-    ///   the edit controller's current value, which may be another than the one set, since the controller heard every
-    ///   `set` at the call. The processor is told the others too, without giving them to the plugin, so that the point
-    ///   before the next change carries the controller's value. A CLAP plugin's waiting values stay as they are.
-    /// - VST 3 values of the blocks and flushes since the last take: the last value of each parameter one gave the
-    ///   plugin (a set or pushed one, or a mapped MIDI message) or the plugin wrote is told to the edit controller
-    ///   (`setParamNormalized`), one call per parameter, which raises no [`Notice::Edit`]. A value of the host's for a
-    ///   parameter that is neither automatable, read-only nor hidden is between `beginEditFromHost` and
-    ///   `endEditFromHost`. One older than what the app or the plugin's user set since is not told, nor one of a block
-    ///   before a values change or a [`restore`](Self::restore). A [`set`](Self::set) value is told again when its
-    ///   block has run.
-    /// - A VST 3 MIDI mapping that changed (`kMidiCCAssignmentChanged`): it is read again, and the next message pushed
-    ///   goes by it. The parameters are to be listed again too, so [`Notice::ParamsChanged`] says so.
-    /// - A VST 3 tail: it has no notice, so it is read at each take and compared with the last.
+    /// # Recording automation
     ///
-    /// An activation reads the ports, parameters, latency and tail, so what was raised of them before it is not in the
-    /// first take, and neither is what was raised of the latency and tail while it ran. A reload, a changed state,
-    /// a request to be processed, for a flush or for the editor, what is said of the editor, a changed run loop, and
-    /// every edit are. The notices not yet taken when the plugin is deactivated are in
-    /// [`Deactivated::notices`](tutti_plugin_types::Deactivated::notices), and an inactive plugin's are
-    /// [`Plugin::take_notices`]'s.
+    /// When your user moves a knob in the plugin's window, you get [`Notice::Edit`] with
+    /// [`EditKind::Begin`](tutti_plugin_types::EditKind::Begin), then [`Value`](tutti_plugin_types::EditKind::Value),
+    /// then [`End`](tutti_plugin_types::EditKind::End). Start recording at `Begin` and stop at `End`. A `Value` can
+    /// also come without a `Begin`.
     ///
-    /// The take reads every notice the binding holds, and drops the ones the layer does not return: VST 3's note
-    /// expression, key switch, routing and unit changes. It reads the VST 3 binding's
-    /// commands and edits too, so an app that takes notices does not read them through `as_vst3`; CLAP's commands are
-    /// not taken and stay readable through `as_clap`.
+    /// Changes between [`Notice::EditGroupBegin`] and [`Notice::EditGroupEnd`] belong together: make them one undo
+    /// step.
+    ///
+    /// # Order
+    ///
+    /// Notices about the plugin come first, each at most once however often the plugin raised it. The edits follow. The
+    /// notices about the plugin are in this order: [`Notice::Restart`], [`Notice::ParamsChanged`],
+    /// [`Notice::PortsRenamed`], [`Notice::TailChanged`], [`Notice::StateDirty`], [`Notice::ProcessRequested`],
+    /// [`Notice::FlushRequested`], [`Notice::EditorRequested`], [`Notice::EditorResize`], [`Notice::EditorClosed`],
+    /// [`Notice::RunLoopChanged`].
+    ///
+    /// # Activating and deactivating
+    ///
+    /// - An activation reads the ports, parameters, latency and tail again, so earlier changes of these are not
+    ///   reported. Everything else the plugin raised before is in the first call.
+    /// - Notices you have not taken when you deactivate the plugin are in
+    ///   [`Deactivated::notices`](tutti_plugin_types::Deactivated::notices).
+    ///
+    /// # CLAP
+    ///
+    /// - Edits arrive with the audio, so call this after blocks and flushes. Several moves of a parameter since the
+    ///   last call are reported as one, with only the latest `Value`, and without an `End` while the last move is still
+    ///   going on. If you already had the `Begin` of a move that has ended and a new one is going on, you get its `End`
+    ///   and then a `Begin`. Parameters are sorted by id. A move that is still going on when the plugin is deactivated
+    ///   gets no `End`.
+    /// - An edit of a parameter that did not exist at activation is dropped, and counted in
+    ///   [`Output::lost`](crate::Output::lost). Values the plugin writes outside a move are in
+    ///   [`Output::params`](crate::Output::params) and not here.
+    /// - This call runs the plugin's main-thread callback (`on_main_thread`) if the plugin asked for it.
+    /// - If the plugin says that its editor was destroyed, the editor is closed here. A plugin that asks to hide its
+    ///   editor is refused, because the window is yours.
+    ///
+    /// # VST 3
+    ///
+    /// - `Begin` and `End` are in the order the plugin made them. Of the values, you get the latest one of each
+    ///   parameter, and the one at each `End`. Each new value is also sent to the plugin's audio side, like one you
+    ///   [set](Self::set), and is [pending](Self::pending) until it arrives there.
+    /// - This call tells the plugin's window about values that changed in the last blocks, so knobs follow your
+    ///   automation. A value you or your user set since then is not overwritten.
+    /// - When the plugin reports that its values changed, for example after loading a preset, values you set that were
+    ///   still [pending](Self::pending) are replaced by the plugin's own.
+    /// - When the plugin's MIDI mapping changes, the new one applies from the next message you push, and you also get
+    ///   [`Notice::ParamsChanged`].
+    /// - Do not also read edits and commands through `as_vst3`: this call takes them. Changes of note expressions, key
+    ///   switches, routing and units are not reported.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         // Asked again from inside the call: owed to the next take, so this one ends.
@@ -280,7 +301,7 @@ impl Controller {
         }
     }
 
-    /// The counts of the plugin's main side.
+    /// Returns how often something went wrong on the main thread so far.
     #[must_use]
     pub fn counts(&self) -> ControllerCounts {
         let mut counts = self.binding.counts();

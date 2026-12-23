@@ -14,12 +14,13 @@ use crate::activation::{self, Activate};
 use crate::connection::Connection;
 use tutti_plugin_wire::{Answer, Ask};
 
-/// A loaded, inactive plugin in a server: `tutti_plugin_host::Plugin` over there, with its calls and their rules.
+/// A loaded plugin in a [`Server`](crate::Server) that is not playing yet.
 ///
-/// What asks the plugin returns a [`Reply`]. A call of the in-process host that fails, fails here with an error of the
-/// same kind and reason, its causes as text.
+/// It works like the `Plugin` of `tutti-plugin-host`, which runs in your own process. The difference is that the
+/// answers come from another process, so most methods return a [`Reply`] to wait for. The errors have the same kinds,
+/// plus [`ErrorKind::Gone`] when the server has ended.
 ///
-/// Dropping it tells the server to close the plugin, without waiting.
+/// Dropping the plugin closes it, without waiting.
 pub struct Plugin {
     connection: Arc<Connection>,
     id: InstanceId,
@@ -41,7 +42,9 @@ impl Plugin {
         }
     }
 
-    /// The name of this instance, unique in this process.
+    /// Returns the id of this instance.
+    ///
+    /// Two plugins your app loads never have the same id, even if they are in different servers.
     #[must_use]
     pub fn id(&self) -> InstanceId {
         self.id
@@ -52,13 +55,15 @@ impl Plugin {
         &self.connection
     }
 
-    /// The format of this plugin.
+    /// Returns whether this is a CLAP or a VST 3 plugin.
     #[must_use]
     pub fn format(&self) -> Format {
         self.format
     }
 
-    /// The ports the plugin declares, as `tutti_plugin_host::Plugin::ports`.
+    /// Asks for the plugin's audio and event ports.
+    ///
+    /// Inputs and outputs are separate lists, in the plugin's own order. A port is identified by its index in its list.
     pub fn ports(&mut self) -> Reply<Ports> {
         self.ask(Ask::Ports, |answer| match answer {
             Answer::Ports(ports) => Some(ports),
@@ -66,8 +71,10 @@ impl Plugin {
         })
     }
 
-    /// The parameters the plugin declares, as `tutti_plugin_host::Plugin::params`: one item per declared parameter, in
-    /// the plugin's order, an `Err` in its place for one that cannot be read.
+    /// Asks for the plugin's parameters, in the plugin's own order.
+    ///
+    /// Always refer to a parameter by its [`ParamId`](tutti_plugin_types::ParamId), not by its position in this list.
+    /// If one parameter cannot be read, its place in the list holds the error.
     pub fn params(&mut self) -> Reply<Vec<Result<ParamInfo, Error>>> {
         self.ask(Ask::Params, |answer| match answer {
             Answer::Params(params) => Some(params),
@@ -75,9 +82,9 @@ impl Plugin {
         })
     }
 
-    /// The plugin's state, as `tutti_plugin_host::Plugin::save`.
+    /// Asks for the plugin's state, so that you can store it in a project or a preset.
     ///
-    /// A state too long for a message is refused with [`ErrorKind::InvalidInput`].
+    /// Fails with [`ErrorKind::InvalidInput`] if the state is too large to send between the processes.
     pub fn save(&mut self) -> Reply<State> {
         self.ask(Ask::Save, |answer| match answer {
             Answer::Saved(state) => Some(state),
@@ -85,9 +92,15 @@ impl Plugin {
         })
     }
 
-    /// Gives the plugin `state`, as `tutti_plugin_host::Plugin::restore`.
+    /// Restores a state that was saved earlier.
     ///
-    /// A state too long for a message is refused with [`ErrorKind::InvalidInput`] and not sent.
+    /// Use it only with a state of the same plugin.
+    ///
+    /// An inactive plugin cannot take the values in [`State::pending`]: [set](crate::Controller::set) those after you
+    /// activate it.
+    ///
+    /// Fails with [`ErrorKind::InvalidInput`] if the state is too large to send between the processes. Nothing is
+    /// restored then.
     pub fn restore(&mut self, state: &State) -> Reply<()> {
         self.ask(Ask::Restore(Cow::Borrowed(state)), |answer| match answer {
             Answer::Restored => Some(()),
@@ -95,25 +108,28 @@ impl Plugin {
         })
     }
 
-    /// The plugin's editor, in a window of the server's. It is always `Some`: whether the plugin has an editor is
-    /// known only to the server, and [`Editor::open_window`] says it.
+    /// Returns the plugin's editor, for showing its window.
+    ///
+    /// This is always `Some`. If the plugin has no window, opening it fails.
     pub fn editor(&mut self) -> Option<Editor<'_>> {
         Some(Editor::new(&self.connection, self.id))
     }
 
-    /// What the plugin told the host since the last take, of what has arrived. It never waits.
+    /// Returns what the plugin told your app since the last call, such as that it needs a restart. It never waits.
     ///
-    /// The server takes after each call into the plugin, those of its run loop among them, and when the plugin raises
-    /// its wake, so what a call raised is
-    /// here when its reply is. Each [`Notice`] means what it does in `tutti_plugin_host::Plugin::take_notices`.
-    /// [`Notice::EditorResize`] comes for every ask of an editor inside a window of the app's, which the server answers no.
-    /// [`Notice::RunLoopChanged`] never comes: the server serves the plugin's timers and descriptors itself.
+    /// Call it regularly, and when the host's wake runs. When a [`Reply`] arrives, the notices that the call caused
+    /// have arrived too.
+    ///
+    /// You get [`Notice::EditorResize`] only for an editor [inside your own window](crate::Editor::open_in). The server
+    /// serves the plugin's timers and files itself, so [`Notice::RunLoopChanged`] never comes.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         self.connection.take_notices(self.id)
     }
 
-    /// Ends the plugin, as `tutti_plugin_host::Plugin::close`. The plugin is closed whether or not the reply is taken.
+    /// Closes the plugin and frees its resources.
+    ///
+    /// You do not have to wait for the reply: the plugin is closed anyway.
     pub fn close(mut self) -> Reply<Closed> {
         self.open = false;
         self.ask(Ask::Close, |answer| match answer {
@@ -122,17 +138,21 @@ impl Plugin {
         })
     }
 
-    /// Activates the plugin in its server, as `tutti_plugin_host::Plugin::activate`, on an audio thread of its own
-    /// there: the [`Controller`](crate::Controller) stays with the app's main thread and the
-    /// [`Processor`](crate::Processor) goes to its audio thread.
+    /// Gets the plugin ready to play, and splits it into two halves.
     ///
-    /// `F` is the width of the blocks' samples.
+    /// The [`Controller`](crate::Controller) stays on your main thread, and the [`Processor`](crate::Processor) goes to
+    /// your audio thread. The plugin itself plays on a thread in the server.
+    ///
+    /// `setup` holds the sample rate, the largest block size, and which audio ports to use. `F` is the sample type,
+    /// `f32` or `f64`.
     ///
     /// # Errors
     ///
-    /// A [`Failed`](crate::Failed) giving the plugin back, inactive, with the in-process host's kind and reason, or
-    /// [`ErrorKind::Unsupported`] for an activation too large to carry between the processes. It gives nothing back
-    /// with [`ErrorKind::Gone`]: the server has ended.
+    /// The error holds the plugin, still inactive, so you can try another setup. The kinds are those of a plugin in
+    /// your own process, and:
+    ///
+    /// - [`ErrorKind::Unsupported`]: also if the blocks would be too large to send between the processes.
+    /// - [`ErrorKind::Gone`]: the server has ended. There is no plugin to give back then.
     pub fn activate<F: Float>(self, setup: Setup) -> Activate<F> {
         activation::activate(self, setup)
     }
