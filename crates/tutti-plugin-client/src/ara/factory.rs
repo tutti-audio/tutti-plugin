@@ -15,10 +15,10 @@ use super::{
     DocumentController, NUMBER, another, audio, request_carrying, request_with, taken, tell,
 };
 use crate::connection::Connection;
-use crate::host::Wake;
 use crate::server::next_id;
-use crate::wire::ara::{Answer, Ask, Asserts};
 use crate::{Plugin, Reply};
+use tutti_plugin_types::Wake;
+use tutti_plugin_wire::ara::{Answer, Ask, Asserts};
 
 /// The asserts of one initialization, as last heard.
 pub(super) type AssertCell = Arc<Mutex<Asserts>>;
@@ -247,7 +247,7 @@ impl Initialized {
     ///
     /// The services stay in the app: the server is told what they offer, and the plugin's questions are answered from
     /// what the app's [`ContentAccess`](tutti_ara::ContentAccess) said (see [`DocumentController::edit`]). News of the
-    /// document runs the wake of the [`Host`](crate::Host) of the plugin the factory was read from, and the wake of
+    /// document runs the wake of the [`Host`](tutti_plugin_types::Host) of the plugin the factory was read from, and the wake of
     /// `HostServicesBuilder::with_playback_wake` runs when a playback request has arrived, on the thread that reads
     /// the server, with nothing locked; it must not wait for a [`Reply`]. A call that fails drops the services: clone
     /// them to try again.

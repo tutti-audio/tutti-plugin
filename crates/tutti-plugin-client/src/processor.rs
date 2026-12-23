@@ -11,127 +11,15 @@ use tutti_buffers::{Float, PlanesMut};
 use tutti_events::Timed;
 use tutti_ipc_exchange::{RecvReplyTimeoutError, Requester, SendError, Seq, TryRecvReplyError};
 use tutti_plugin_types::{
-    Error, ErrorKind, Event, InstanceId, OutEvent, Output, ParamChange, ParamId, ParamModulation,
-    Process, ProcessorCounts,
+    ErrorKind, Event, InstanceId, OutEvent, Output, ParamChange, ParamId, ParamModulation, Process,
+    ProcessError, ProcessorCounts, PushError, PushErrorKind,
 };
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Losses, Samples};
 
 use crate::gestures::Gestures;
 use crate::values::Waiting;
-use crate::wire::block::{self, Get, Head, Header, Put, SYSEX_BYTES, Shape, Text};
-
-/// Why a push was refused. What the plugin itself does not take is refused in the server and counted
-/// ([`ProcessorCounts`]), so this is only what does not fit or is out of order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum PushErrorKind {
-    /// The block's list is at its capacity: the events at [`Capacity::events`](tutti_plugin_types::Capacity::events),
-    /// their system exclusive bytes at 64 KiB a block, the parameter changes and modulations together at
-    /// [`Capacity::points`](tutti_plugin_types::Capacity::points).
-    Full,
-    /// The offset is before that of the last one pushed by the same call.
-    Unsorted,
-    /// The offset is at or past the activation's largest block.
-    PastBlock,
-}
-
-/// A push that was refused, and the item it was given.
-pub struct PushError<T> {
-    kind: PushErrorKind,
-    item: T,
-}
-
-impl<T> PushError<T> {
-    /// Why the push was refused.
-    #[must_use]
-    pub fn kind(&self) -> PushErrorKind {
-        self.kind
-    }
-
-    /// The item, given back.
-    pub fn into_inner(self) -> T {
-        self.item
-    }
-}
-
-impl<T: fmt::Debug> fmt::Debug for PushError<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PushError")
-            .field("kind", &self.kind)
-            .field("item", &self.item)
-            .finish()
-    }
-}
-
-impl<T> fmt::Display for PushError<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self.kind {
-            PushErrorKind::Full => "push: the block's list is full",
-            PushErrorKind::Unsorted => "push: the offset is before the last one pushed",
-            PushErrorKind::PastBlock => "push: the offset is past the largest block",
-        })
-    }
-}
-
-impl<T: fmt::Debug> std::error::Error for PushError<T> {}
-
-/// Why a block or a flush was not sent or gave no result. It is built without allocating; off the audio thread `?`
-/// turns it into an [`Error`].
-///
-/// The caller writes silence to the outputs of a block that returned one. Its reason and its cause lie inline, cut to
-/// 124 bytes together, the reason first.
-#[derive(Debug)]
-pub struct ProcessError {
-    kind: ErrorKind,
-    text: Text,
-}
-
-// Small enough to return in a `Result`: `clippy::result_large_err` refuses 128 bytes and more.
-const _: () = assert!(size_of::<ProcessError>() < 128);
-
-impl ProcessError {
-    fn new(kind: ErrorKind, reason: &str) -> ProcessError {
-        ProcessError {
-            kind,
-            text: Text::new(reason, None::<&str>),
-        }
-    }
-
-    /// What the caller acts on.
-    pub fn kind(&self) -> ErrorKind {
-        self.kind
-    }
-
-    /// The reason, as `Display` prints it. A failure of the plugin's has the in-process host's words.
-    pub fn reason(&self) -> &str {
-        self.text.reason()
-    }
-}
-
-impl fmt::Display for ProcessError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.reason())
-    }
-}
-
-impl std::error::Error for ProcessError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.text
-            .cause()
-            .map(|_| &self.text as &(dyn std::error::Error + 'static))
-    }
-}
-
-impl From<ProcessError> for Error {
-    fn from(failed: ProcessError) -> Error {
-        let error = Error::new(failed.kind, failed.reason());
-        match failed.text.cause() {
-            None => error,
-            Some(_) => error.with_source(failed.text),
-        }
-    }
-}
+use tutti_plugin_wire::block::{self, Get, Head, Header, Put, SYSEX_BYTES, Shape};
 
 /// One list of pushed items, already as a request has it.
 struct List {
@@ -229,7 +117,8 @@ struct Late {
 /// ```
 /// use std::time::Instant;
 /// use tutti_plugin_client::tutti_buffers::{Planes, PlanesMut};
-/// use tutti_plugin_client::{Output, Process, ProcessError, Processor};
+/// use tutti_plugin_client::{Output, Process, Processor};
+/// use tutti_plugin_types::ProcessError;
 ///
 /// /// Two plugins in a row, the second a block behind the first, so that they run side by side.
 /// fn callback<'a>(
@@ -365,7 +254,7 @@ impl<F: Float> Processor<F> {
             }
             Err(kind) => {
                 self.events_dropped += Losses::refused(1);
-                Err(PushError { kind, item: event })
+                Err(PushError::new(kind, event))
             }
         }
     }
@@ -394,7 +283,7 @@ impl<F: Float> Processor<F> {
             });
         taken.map_err(|kind| {
             self.params_dropped += Losses::refused(1);
-            PushError { kind, item: change }
+            PushError::new(kind, change)
         })
     }
 
@@ -422,10 +311,7 @@ impl<F: Float> Processor<F> {
             });
         taken.map_err(|kind| {
             self.params_dropped += Losses::refused(1);
-            PushError {
-                kind,
-                item: modulation,
-            }
+            PushError::new(kind, modulation)
         })
     }
 
@@ -590,11 +476,7 @@ impl<F: Float> Processor<F> {
             self.values.applied(values);
         }
         if let Some(failure) = head.failure {
-            let error = ProcessError {
-                kind: failure.kind,
-                text: failure.text,
-            };
-            return Err(error);
+            return Err(failure);
         }
         if flush {
             return Ok(());

@@ -58,6 +58,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+tutti-plugin-wire = { version = "0.1.0", path = "../../crates/tutti-plugin-wire", features = ["ara"] }
 tutti-plugin-server = { path = "../../crates/tutti-plugin-server", features = [
     "clap",
     "vst3",

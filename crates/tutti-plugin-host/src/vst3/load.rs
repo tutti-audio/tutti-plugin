@@ -1,14 +1,15 @@
 use std::path::Path;
 
-use tutti_plugin_db::ClassUid;
+use tutti_plugin_db::{ClassUid, PluginId};
 use tutti_plugin_types::Error;
 use tutti_rt_main_thread::MainThreadMarker;
-use tutti_vst3::{ClassId, Host as Binding, HostExtensions, Inactive, Module, Plugin};
+use tutti_vst3::{Category, ClassId, Host as Binding, HostExtensions, Inactive, Module, Plugin};
 
-use crate::Host;
 use crate::editor::Resize;
+use crate::format::only;
 use crate::vst3::Requests;
 use crate::vst3::error_map;
+use tutti_plugin_types::Host;
 
 /// Opens the module, makes the binding's host and creates the effect class `uid` of the module's factory.
 ///
@@ -17,13 +18,11 @@ use crate::vst3::error_map;
 pub(crate) fn load(
     main: MainThreadMarker,
     path: &Path,
-    uid: &ClassUid,
+    uid: Option<&ClassUid>,
     host: &Host,
     resize: Resize,
 ) -> Result<Plugin<Inactive>, Error> {
     let call = "load";
-    // The db holds the id as it is printed, in Steinberg's order, on every OS.
-    let class = ClassId::from_be_bytes(*uid.as_bytes());
     let mut binding = Binding::new(main, host.name()).map_err(|e| {
         error_map::vst3(
             format!("{call}: the host could not be described to the plugin"),
@@ -40,13 +39,28 @@ pub(crate) fn load(
     }
     let module = Module::open(main, path)
         .map_err(|e| error_map::vst3(format!("{call}: the module could not be opened"), e))?;
-    module
-        .factory(main)
-        .create_plugin(&class, &binding, None)
-        .map_err(|e| {
-            error_map::vst3(
-                format!("{call}: the VST 3 plugin {uid} could not be created"),
-                e,
-            )
-        })
+    let factory = module.factory(main);
+    let class = match uid {
+        // The db holds the id as it is printed, in Steinberg's order, on every OS.
+        Some(uid) => ClassId::from_be_bytes(*uid.as_bytes()),
+        None => {
+            let classes = factory
+                .class_infos()
+                .map_err(|e| error_map::vst3("load: the module's classes were not listed", e))?;
+            only(
+                classes
+                    .flatten()
+                    .filter(|class| class.category == Category::AudioEffect)
+                    .map(|class| class.id)
+                    .collect(),
+                |id| id.to_string().parse::<ClassUid>().ok().map(PluginId::Vst3),
+            )?
+        }
+    };
+    factory.create_plugin(&class, &binding, None).map_err(|e| {
+        error_map::vst3(
+            format!("{call}: the VST 3 plugin {class} could not be created"),
+            e,
+        )
+    })
 }

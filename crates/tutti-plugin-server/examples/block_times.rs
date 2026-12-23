@@ -21,19 +21,22 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tutti_plugin_client::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
-use tutti_plugin_client::tutti_plugin_types::Layout;
+use tutti_plugin_client::tutti_plugin_types::{Host, Layout};
 use tutti_plugin_client::tutti_units::{SampleRate, Samples};
-use tutti_plugin_client::{Output, Process, Server, ServerOptions, Setup};
-use tutti_plugin_db::{ClapId, PluginId};
+use tutti_plugin_client::{Output, Process, Server, Setup};
 use tutti_rt_main_thread::MainThreadMarker;
 
 const RATE: f64 = 48_000.0;
 const RUN: Duration = Duration::from_millis(4500);
 const LIMIT: Duration = Duration::from_secs(10);
 
+fn host() -> Host {
+    Host::new("block_times", "1")
+}
+
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() != Some("measure") {
-        return tutti_plugin_server::run();
+        return tutti_plugin_server::run().into();
     }
     match measure() {
         Ok(()) => ExitCode::SUCCESS,
@@ -129,12 +132,10 @@ fn library() -> Result<std::path::PathBuf, Failure> {
 
 fn in_process(path: &std::path::Path, frames: usize, plugins: usize) -> Result<Figures, Failure> {
     let main = MainThreadMarker::new().ok_or("not the main thread")?;
-    let id = PluginId::Clap(ClapId::new("tutti.shared".to_owned()).ok_or("an id")?);
     let mut controllers = Vec::new();
     let mut active = Vec::new();
     for _ in 0..plugins {
-        let host = tutti_plugin_host::Host::new("block_times", "1");
-        let mut plugin = tutti_plugin_host::Load::new(path, &id, host).run(main)?;
+        let mut plugin = tutti_plugin_host::Plugin::load(path, &host(), main)?;
         let layout = Layout::default_for(&plugin.ports()?);
         let (controller, processor) = plugin
             .activate::<f32>(setup(layout, frames)?)
@@ -191,18 +192,15 @@ fn in_process(path: &std::path::Path, frames: usize, plugins: usize) -> Result<F
 }
 
 fn in_server(path: &std::path::Path, frames: usize, plugins: usize) -> Result<Figures, Failure> {
-    let server = Server::spawn(ServerOptions::new(std::env::current_exe()?))?;
-    let id = PluginId::Clap(ClapId::new("tutti.shared".to_owned()).ok_or("an id")?);
+    let server = Server::spawn(std::env::current_exe()?, LIMIT)?;
     let mut controllers = Vec::new();
     let mut active = Vec::new();
     for _ in 0..plugins {
-        let host = tutti_plugin_client::Host::new("block_times", "1");
-        let mut plugin = server.load(path, &id, host).recv_timeout(LIMIT)?;
+        let mut plugin = server.load(path, &host()).recv_timeout(LIMIT)?;
         let layout = Layout::default_for(&plugin.ports().recv_timeout(LIMIT)?);
         let (controller, processor) = plugin
             .activate::<f32>(setup(layout, frames)?)
-            .recv_timeout(LIMIT)?
-            .map_err(|failed| failed.into_parts().1)?;
+            .recv_timeout(LIMIT)?;
         if let (0, Some(refused)) = (active.len(), controller.realtime_refused()) {
             println!("the server's audio threads have no real-time priority: {refused:?}");
         }
@@ -251,10 +249,7 @@ fn in_server(path: &std::path::Path, frames: usize, plugins: usize) -> Result<Fi
             .join()
     });
     for (controller, (processor, _)) in controllers.into_iter().zip(active) {
-        controller
-            .close(processor)
-            .recv_timeout(LIMIT)?
-            .map_err(|failed| failed.into_parts().1)?;
+        controller.close(processor).recv_timeout(LIMIT)?;
     }
     figures.map_err(|_| "the callback panicked".into())
 }

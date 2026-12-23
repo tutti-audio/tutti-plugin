@@ -9,7 +9,8 @@ use tutti_ara::{Counts, Error, Event, EventQueue, ModelUpdate, Notices};
 
 use super::factory::{AssertCell, lock};
 use super::head_tail::Regions;
-use crate::wire::{self, ara};
+use tutti_plugin_wire as wire;
+use tutti_plugin_wire::ara;
 
 /// Takes one message of the server's into `mailbox`, and runs the app's playback wake for a playback request, with
 /// nothing locked.

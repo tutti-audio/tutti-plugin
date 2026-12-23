@@ -1,8 +1,8 @@
 //! The plugins' run loops, which the main loop serves: every plugin's, inactive or active.
 
-use tutti_plugin_client::InstanceId;
 use tutti_plugin_host::RunLoop;
 use tutti_plugin_host::web_time::Instant;
+use tutti_plugin_types::InstanceId;
 
 use crate::os::{self, Descriptor, Woken};
 use crate::plugins::{Instance, Plugins, State};

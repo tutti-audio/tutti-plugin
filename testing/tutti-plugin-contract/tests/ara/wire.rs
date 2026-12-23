@@ -9,9 +9,10 @@ use tutti_ipc_exchange::Responder;
 use tutti_plugin_client::tutti_ara::{
     self, AssertMode, DocumentProperties, Generation, HostServices,
 };
-use tutti_plugin_client::wire::{self, Answer, Ask, Hello, MAX_MESSAGE, Message, Request, ara};
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_types::InstanceId;
+use tutti_plugin_wire as wire;
+use tutti_plugin_wire::{Answer, Ask, Hello, MAX_MESSAGE, Message, Request, ara};
 
 use crate::hosting::example;
 use crate::support::{NoAudio, shell_id};
@@ -117,7 +118,7 @@ impl Client {
             PLUGIN,
             Ask::Load {
                 file: rig.file(Format::Clap).into(),
-                id: shell_id(Format::Clap),
+                id: Some(shell_id(Format::Clap)),
                 host_name: "raw".to_owned(),
                 host_version: "1".to_owned(),
             },

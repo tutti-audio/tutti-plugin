@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use tutti_plugin_types::{Error, ErrorKind};
+use tutti_plugin_types::{Error, ErrorKind, Failed};
 
 use crate::connection::Connection;
 
@@ -15,6 +15,9 @@ use crate::connection::Connection;
 /// A wait that times out leaves the reply as it was, to be waited
 /// on again. A reply that is dropped, or an answer that comes after that, drops the value as any value drops: a
 /// [`Plugin`](crate::Plugin) nobody takes is closed in the server.
+///
+/// A call that could not be sent, or that failed before it was, has its answer when it returns, and no wake runs for it:
+/// look at a reply once before waiting for the wake.
 ///
 /// A reply keeps its server running.
 ///
@@ -115,6 +118,16 @@ pub(crate) fn taken() -> Error {
     Error::new(ErrorKind::Gone, "reply: the answer was taken already")
 }
 
+/// [`taken`], for a call that consumed a value.
+pub(crate) fn taken_failed<T>() -> Failed<Option<T>> {
+    lost(taken())
+}
+
+/// The failure of a call that consumed a value which is gone.
+pub(crate) fn lost<T>(error: Error) -> Failed<Option<T>> {
+    Failed::new(None, error)
+}
+
 /// Why [`Reply::try_recv`] gave no value.
 #[derive(Debug)]
 pub enum TryRecvError<E = Error> {
@@ -174,10 +187,22 @@ impl<E: error::Error> error::Error for RecvTimeoutError<E> {
 impl From<RecvTimeoutError> for Error {
     fn from(error: RecvTimeoutError) -> Error {
         match error {
-            RecvTimeoutError::Timeout => {
-                Error::new(ErrorKind::TimedOut, "reply: no answer in time")
-            }
+            RecvTimeoutError::Timeout => timed_out(),
             RecvTimeoutError::Failed(error) => error,
         }
     }
+}
+
+/// Drops the value the call gave back, as `From<Failed<T>>` does.
+impl<T> From<RecvTimeoutError<Failed<T>>> for Error {
+    fn from(error: RecvTimeoutError<Failed<T>>) -> Error {
+        match error {
+            RecvTimeoutError::Timeout => timed_out(),
+            RecvTimeoutError::Failed(failed) => failed.into(),
+        }
+    }
+}
+
+fn timed_out() -> Error {
+    Error::new(ErrorKind::TimedOut, "reply: no answer in time")
 }

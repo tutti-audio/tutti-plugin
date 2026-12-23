@@ -10,12 +10,12 @@ use tutti_plugin_types::{EditorSize, Error, ErrorKind, InstanceId};
 use crate::Reply;
 use crate::connection::Connection;
 use crate::reply;
-use crate::wire::{Answer, Ask, Parent};
+use tutti_plugin_wire::{Answer, Ask, Parent};
 
 /// A plugin's editor, shown in a window the server makes, from [`Plugin::editor`](crate::Plugin::editor) or
 /// [`Controller::editor`](crate::Controller::editor). It is opened one of two ways.
 ///
-/// - [`open`](Self::open): in a window of the server's own, on every system. The server sizes it to the editor, shows
+/// - [`open`](Self::open_window): in a window of the server's own, on every system. The server sizes it to the editor, shows
 ///   it, applies the sizes the plugin asks for and tells the plugin the display's scale (Windows and Linux; macOS sizes
 ///   are logical). The app has no window to run and no event loop to serve.
 /// - [`open_in`](Self::open_in): inside a window of the app's, on X11 and Windows. The server puts a window of its own
@@ -29,14 +29,14 @@ use crate::wire::{Answer, Ask, Parent};
 ///   [`Notice::EditorClosed`](crate::Notice::EditorClosed); so is a CLAP plugin that says its editor is gone, and an
 ///   app's window destroyed with the editor in it.
 /// - A plugin that asks to be shown is told as [`Notice::EditorRequested`](crate::Notice::EditorRequested), for the
-///   app to [`open`](Self::open); an open one in a window of the server's is raised.
+///   app to [`open`](Self::open_window); an open one in a window of the server's is raised.
 /// - A plugin that asks for another size: in the server's window it gets it at once, and the app is told nothing. In a
 ///   window of the app's the plugin is answered no and the app is told
 ///   [`Notice::EditorResize`](crate::Notice::EditorResize): it resizes its window and calls
 ///   [`set_size`](Self::set_size), or ignores it.
 /// - Activating and deactivating keep the editor open. Closing or dropping the plugin, and the server ending, close it.
 ///
-/// A window of the server's own is not kept above the app's. On Windows, [`open`](Self::open) lets the server put it in
+/// A window of the server's own is not kept above the app's. On Windows, [`open`](Self::open_window) lets the server put it in
 /// front, which works when the app is the foreground process at the call, as it is when its user asks for the editor;
 /// otherwise the window's taskbar button flashes. On macOS a process that is not the active one may be kept from
 /// putting the window in front or giving it the keyboard until its user clicks it.
@@ -69,13 +69,13 @@ impl<'a> Editor<'a> {
     ///
     /// # Errors
     ///
-    /// The reply fails as the in-process `Editor::open` does, and nothing of the editor or its window is left:
+    /// The reply fails as the in-process `Editor::open_in` does, and nothing of the editor or its window is left:
     ///
     /// - [`ErrorKind::InvalidInput`]: the editor is open already.
     /// - [`ErrorKind::Unsupported`]: the plugin has no editor for this window system, or the server has no display (no
     ///   `DISPLAY` on Linux, a session without a window server). Loading and audio work without one.
     /// - [`ErrorKind::Refused`] or the binding's kind: the plugin did not make, attach or show its editor.
-    pub fn open(&mut self, title: &str) -> Reply<()> {
+    pub fn open_window(&mut self, title: &str) -> Reply<()> {
         let title = Cow::Borrowed(title);
         // Before the server is asked, so that it has the foreground to take when it shows the window.
         self.connection.allow_foreground();
@@ -99,11 +99,11 @@ impl<'a> Editor<'a> {
     ///
     /// The reply fails at once, and the server is not asked:
     ///
-    /// - [`ErrorKind::Unsupported`]: a window of a system without embedding (AppKit, Wayland). [`open`](Self::open)
+    /// - [`ErrorKind::Unsupported`]: a window of a system without embedding (AppKit, Wayland). [`open`](Self::open_window)
     ///   opens the editor in a window of the server's there.
     /// - [`ErrorKind::InvalidInput`]: `parent` gives no handle.
     ///
-    /// It fails as [`open`](Self::open) does otherwise, and nothing of the editor or its window is left:
+    /// It fails as [`open`](Self::open_window) does otherwise, and nothing of the editor or its window is left:
     ///
     /// - [`ErrorKind::InvalidInput`]: no window has `parent`'s id, it is a window of the other window system, or
     ///   `scale` is not a positive normal number.
@@ -212,7 +212,7 @@ impl<'a> Editor<'a> {
 
     /// Whether the editor is open, as far as the server has said. It never waits.
     ///
-    /// It is true once an [`open`](Self::open) has been answered, and false once a [`close`](Self::close) has been,
+    /// It is true once an [`open`](Self::open_window) has been answered, and false once a [`close`](Self::close) has been,
     /// once the server has told that the window's user or the plugin closed it (no take of the notices is needed for
     /// that) and once the server has ended.
     #[must_use]

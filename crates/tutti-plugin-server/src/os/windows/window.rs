@@ -27,9 +27,9 @@ use std::sync::OnceLock;
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
-use tutti_plugin_client::wire::Parent;
 use tutti_plugin_host::EditorSize;
 use tutti_plugin_host::keyboard_types::{Key, NamedKey};
+use tutti_plugin_wire::Parent;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{

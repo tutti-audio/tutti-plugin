@@ -63,5 +63,5 @@ fn main() -> std::process::ExitCode {
     thread::spawn(move || answer(dir));
     let code = tutti_plugin_server::run();
     drop(alive);
-    code
+    code.into()
 }

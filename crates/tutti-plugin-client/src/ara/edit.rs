@@ -13,7 +13,7 @@ use tutti_ara::{
 use super::factory::{dropped, lock};
 use super::{DocumentController, NUMBER, RANGE, REGION, another, content, request_with, tell};
 use crate::Reply;
-use crate::wire::ara::{Answer, Ask, Call, SongContent};
+use tutti_plugin_wire::ara::{Answer, Ask, Call, SongContent};
 
 /// The calls of a cycle that failed: each with its place among the cycle's calls, counted from 0.
 #[derive(Debug, Default)]

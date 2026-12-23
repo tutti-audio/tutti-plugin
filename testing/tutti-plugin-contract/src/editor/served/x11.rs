@@ -654,9 +654,8 @@ fn scale(ctx: &Ctx<'_>, screen: &Screen) {
 /// A server with no `DISPLAY`: a plugin loads and runs as with one, and `open` says there is none.
 fn no_display(ctx: &Ctx<'_>, screen: &Screen) {
     let server = screen.x.link(&screen.server, "no-display");
-    let server =
-        tutti_plugin_client::Server::spawn(tutti_plugin_client::ServerOptions::new(server))
-            .unwrap_or_else(|e| panic!("the server does not start: {e}"));
+    let server = tutti_plugin_client::Server::spawn(server, LIMIT)
+        .unwrap_or_else(|e| panic!("the server does not start: {e}"));
     let ctx = &Ctx {
         rig: ctx.rig,
         format: ctx.format,
@@ -664,14 +663,15 @@ fn no_display(ctx: &Ctx<'_>, screen: &Screen) {
         hosting: crate::Hosting::Server(&server),
     };
     let mut plugin = load(ctx);
-    let error = answer(editor(&mut plugin).open("contract")).expect_err("no display");
+    let error = answer(editor(&mut plugin).open_window("contract")).expect_err("no display");
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     assert!(error.reason().contains("no display"), "{error}");
     assert!(!editor(&mut plugin).is_open());
     shut(editor(&mut plugin));
     let (mut controller, mut processor) = activate(ctx, plugin);
     run_a_block(ctx, &mut processor);
-    let error = answer(active_editor(&mut controller).open("contract")).expect_err("no display");
+    let error =
+        answer(active_editor(&mut controller).open_window("contract")).expect_err("no display");
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     run_a_block(ctx, &mut processor);
     end(controller, processor);

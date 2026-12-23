@@ -25,7 +25,8 @@ pub use head_tail::HeadTailTimes;
 
 use crate::Reply;
 use crate::connection::Connection;
-use crate::wire::{self, Answer, Ask, ara};
+use tutti_plugin_wire as wire;
+use tutti_plugin_wire::{Answer, Ask, ara};
 
 /// The rule of the header's that a time range breaks, in `tutti-ara`'s words.
 const RANGE: &str = "a range's start is finite and its duration is finite and not negative";

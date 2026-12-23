@@ -14,6 +14,10 @@ process, no thread, no unsafe code. `serde` behind a feature.
   fixed capacity, allocates nothing after `new`, and counts what does not fit.
 - `Transport`: where the app's timeline is at a block.
 - `Closed`, `PluginLog`, `LogSeverity`: what closing a plugin answers.
+- `PluginSource`: which plugin to load: a path, a path with an id, or a row of the database.
+- `Host`: who is hosting, and the wake a plugin or a server's answer raises.
+- `PushError`, `ProcessError`: a refused event or parameter change with the item given back, and why a block did not run.
+- `Deactivated`: what the end of an activation gave back.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 - `ProcessorCounts`, `ControllerCounts`: what a host counted on each side.
 - `Notice`, `RestartReasons`: what a plugin tells its host.

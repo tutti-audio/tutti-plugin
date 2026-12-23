@@ -10,42 +10,34 @@ use tutti_buffers::Float;
 use tutti_ipc_exchange::{Layout as Slots, Requester};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, EditKind, Error, ErrorKind, Failed, InstanceId, Notice,
-    ParamId, ParamInfo, Setup, State,
+    Activation, Closed, ControllerCounts, Deactivated, EditKind, Error, ErrorKind, Failed,
+    InstanceId, Notice, ParamId, ParamInfo, Setup, State,
 };
 use tutti_units::Normalized;
 
 use crate::connection::Connection;
 use crate::gestures::Gestures;
 use crate::heard::Heard;
+use crate::reply::{self, lost};
 use crate::values::{self, Values};
-use crate::wire::block::Shape;
-use crate::wire::{Answer, Ask};
 use crate::{Editor, Plugin, Processor, Reply};
+use tutti_plugin_wire::block::Shape;
+use tutti_plugin_wire::{Answer, Ask};
 
 /// What an activation answers.
-pub type Activate<F> = Reply<Result<(Controller, Processor<F>), Failed<Plugin>>>;
+///
+/// The [`Failed`] has the plugin back, inactive, or `None` when it is gone with its server.
+pub type Activate<F> = Reply<(Controller, Processor<F>), Failed<Option<Plugin>>>;
 
 /// What [`Controller::deactivate`] answers.
-pub type Deactivate<F> = Reply<Result<Deactivated, Failed<(Controller, Processor<F>)>>>;
+///
+/// The [`Failed`] has both halves back when the processor was another plugin's, and `None` when the plugin is gone.
+pub type Deactivate<F> = Reply<Deactivated<Plugin>, Failed<Option<(Controller, Processor<F>)>>>;
 
 /// What [`Controller::close`] answers.
-pub type Close<F> = Reply<Result<Closed, Failed<(Controller, Processor<F>)>>>;
-
-/// What [`Controller::deactivate`] gives back, as `tutti_plugin_host::Deactivated`.
-#[derive(Debug)]
-#[non_exhaustive]
-pub struct Deactivated {
-    /// The plugin, inactive again.
-    pub plugin: Plugin,
-    /// The plugin's refusal of `setActive(false)` (VST 3), which ended the activation all the same.
-    pub refused: Option<Error>,
-    /// The values set that the plugin is not known to have taken, in id order, as [`Controller::pending`] lists them:
-    /// the app sets them after the next activation to keep them.
-    pub pending: Vec<(ParamId, Normalized)>,
-    /// What the plugin told the host and no [`Controller::take_notices`] had returned.
-    pub notices: Vec<Notice>,
-}
+///
+/// The [`Failed`] is that of [`Deactivate`].
+pub type Close<F> = Reply<Closed, Failed<Option<(Controller, Processor<F>)>>>;
 
 /// The slots of an activation's exchange. Two: the request that is out and the one after a miss.
 const DEPTH: usize = 2;
@@ -54,7 +46,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
     let (connection, instance, format) = plugin.pass_on();
     let back = move |connection, error: Error| {
         Err(Failed::new(
-            Plugin::new(connection, instance, format),
+            Some(Plugin::new(connection, instance, format)),
             error,
         ))
     };
@@ -62,8 +54,10 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
     let (exchange, handles) = match exchange(&shape) {
         Ok(made) => made,
         Err(error) => {
-            let value = back(Arc::clone(&connection), error);
-            return connection.ready(value);
+            return connection.refused(
+                Plugin::new(Arc::clone(&connection), instance, format),
+                error,
+            );
         }
     };
     let alive = Arc::new(());
@@ -76,11 +70,14 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
         wide: F::WIDTH == <f64 as Float>::WIDTH,
         edits: edited(&untaken),
     };
-    connection.ask_with(instance, ask, handles, move |answer| {
-        let connection = link
-            .upgrade()
-            .ok_or_else(|| Error::new(ErrorKind::Gone, "activate: the server was dropped"))?;
-        Ok(match answer {
+    connection.ask_as(instance, ask, handles, reply::taken_failed, move |answer| {
+        let connection = link.upgrade().ok_or_else(|| {
+            lost(Error::new(
+                ErrorKind::Gone,
+                "activate: the server was dropped",
+            ))
+        })?;
+        match answer {
             Ok(Answer::Activated {
                 activation,
                 params,
@@ -126,11 +123,15 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                     Error::new(ErrorKind::Malformed, "activate: another call's answer"),
                 )
             }
+            Err(error) if error.kind() == ErrorKind::Gone => {
+                connection.remove(instance);
+                Err(lost(error))
+            }
             Err(error) => {
                 connection.give_back(instance, untaken);
                 back(connection, error)
             }
-        })
+        }
     })
 }
 
@@ -267,7 +268,7 @@ impl Controller {
     pub fn value(&mut self, id: ParamId) -> Reply<Normalized> {
         let pending = self.values.set().pending_of(id);
         match pending {
-            Some(value) => self.connection.ready(value),
+            Some(value) => Reply::answered(Ok(value), Arc::clone(&self.connection), reply::taken),
             None => self
                 .connection
                 .ask(self.id, Ask::Value { id }, normalized("value")),
@@ -419,8 +420,13 @@ impl Controller {
     ///
     /// # Errors
     ///
-    /// A [`Failed`] giving both back, at once, when the processor is another plugin's. The reply itself fails, and the
-    /// plugin is gone, when the server has ended.
+    /// A [`Failed`] giving both back, at once, when the processor is another plugin's. It gives nothing back when the
+    /// plugin is gone: its server has ended ([`Server::exit`](crate::Server::exit) says so), or the server ended the
+    /// plugin alone.
+    #[expect(
+        clippy::result_large_err,
+        reason = "the failure gives both halves back"
+    )]
     pub fn deactivate<F: Float>(mut self, processor: Processor<F>) -> Deactivate<F> {
         let connection = Arc::clone(&self.connection);
         if processor.instance() != self.id {
@@ -428,7 +434,7 @@ impl Controller {
                 ErrorKind::InvalidInput,
                 "deactivate: the processor belongs to another plugin",
             );
-            return connection.ready(Err(Failed::new((self, processor), error)));
+            return connection.refused((self, processor), error);
         }
         // A late answer that has arrived may say a value was taken.
         processor.end();
@@ -436,31 +442,36 @@ impl Controller {
         let (id, format) = (self.id, self.format);
         self.end();
         let link = Arc::downgrade(&connection);
-        connection.ask(id, Ask::Deactivate, move |answer| {
-            let Answer::Deactivated {
-                refused,
-                pending: mut theirs,
-            } = answer?
-            else {
-                return Err(Error::new(
-                    ErrorKind::Malformed,
-                    "deactivate: another call's answer",
-                ));
-            };
-            let connection = link
-                .upgrade()
-                .ok_or_else(|| Error::new(ErrorKind::Gone, "deactivate: the server was dropped"))?;
-            merge(&mut theirs, pending);
-            let mut notices = connection.take_notices(id);
-            // The next activation reads the tail, as the in-process host's deactivate says nothing of it.
-            notices.retain(|notice| !matches!(notice, Notice::TailChanged(_)));
-            Ok(Ok(Deactivated {
-                plugin: Plugin::new(connection, id, format),
-                refused,
-                pending: theirs,
-                notices,
-            }))
-        })
+        connection.ask_as(
+            id,
+            Ask::Deactivate,
+            Vec::new(),
+            reply::taken_failed,
+            move |answer| {
+                let Answer::Deactivated {
+                    refused,
+                    pending: mut theirs,
+                } = answer.map_err(lost)?
+                else {
+                    return Err(lost(another("deactivate")));
+                };
+                let connection = link.upgrade().ok_or_else(|| {
+                    lost(Error::new(
+                        ErrorKind::Gone,
+                        "deactivate: the server was dropped",
+                    ))
+                })?;
+                merge(&mut theirs, pending);
+                let mut notices = connection.take_notices(id);
+                // The next activation reads the tail, as the in-process host's deactivate says nothing of it.
+                notices.retain(|notice| !matches!(notice, Notice::TailChanged(_)));
+                let mut deactivated = Deactivated::new(Plugin::new(connection, id, format));
+                deactivated.refused = refused;
+                deactivated.pending = theirs;
+                deactivated.notices = notices;
+                Ok(deactivated)
+            },
+        )
     }
 
     /// Ends the plugin, as `tutti_plugin_host::Controller::close`. It is closed whether or not the reply is taken.
@@ -468,6 +479,10 @@ impl Controller {
     /// # Errors
     ///
     /// As [`deactivate`](Self::deactivate).
+    #[expect(
+        clippy::result_large_err,
+        reason = "the failure gives both halves back"
+    )]
     pub fn close<F: Float>(mut self, processor: Processor<F>) -> Close<F> {
         let connection = Arc::clone(&self.connection);
         if processor.instance() != self.id {
@@ -475,18 +490,22 @@ impl Controller {
                 ErrorKind::InvalidInput,
                 "close: the processor belongs to another plugin",
             );
-            return connection.ready(Err(Failed::new((self, processor), error)));
+            return connection.refused((self, processor), error);
         }
         drop(processor);
         let id = self.id;
         self.end();
-        let reply = connection.ask(id, Ask::Close, |answer| match answer? {
-            Answer::Closed(closed) => Ok(Ok(closed)),
-            _ => Err(Error::new(
-                ErrorKind::Malformed,
-                "close: another call's answer",
-            )),
-        });
+        let reply =
+            connection.ask_as(
+                id,
+                Ask::Close,
+                Vec::new(),
+                reply::taken_failed,
+                |answer| match answer.map_err(lost)? {
+                    Answer::Closed(closed) => Ok(closed),
+                    _ => Err(lost(another("close"))),
+                },
+            );
         connection.remove(id);
         reply
     }

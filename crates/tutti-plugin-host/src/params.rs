@@ -31,7 +31,7 @@ impl Controller {
     /// `endEditFromHost` for a parameter that is not automatable, when it has that interface.
     ///
     /// A value the plugin has not taken when it is deactivated comes back in
-    /// [`Deactivated::pending`](crate::Deactivated::pending); one not taken at a close goes with the plugin, and one
+    /// [`Deactivated::pending`](tutti_plugin_types::Deactivated::pending); one not taken at a close goes with the plugin, and one
     /// not taken at a [`restore`](Self::restore) is replaced by the state.
     ///
     /// # Errors
@@ -53,7 +53,7 @@ impl Controller {
     /// Every parameter listed at activation, with the error [`set`](Self::set) answers for it whatever the value: a
     /// read-only one, or a CLAP one whose declared range is none. `None` for one `set` takes, which a VST 3 controller
     /// may still refuse. For a caller that checks a value where the controller is not at hand.
-    pub fn set_refusals(&mut self) -> Vec<(ParamId, Option<Error>)> {
+    pub(crate) fn set_refusals(&mut self) -> Vec<(ParamId, Option<Error>)> {
         (0..self.inner.sender.len())
             .map(|slot| {
                 let id = self.inner.sender.param(slot).id;
@@ -79,7 +79,11 @@ impl Controller {
     /// # Errors
     ///
     /// Those of [`set`](Self::set); for CLAP, only the ones for the id and a read-only parameter.
-    pub fn tell_edit_controller(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
+    pub(crate) fn tell_edit_controller(
+        &mut self,
+        id: ParamId,
+        value: Normalized,
+    ) -> Result<(), Error> {
         let (slot, param) = self.writable("tell_edit_controller", id)?;
         if !self.binding.value_follows_set() {
             return Ok(());

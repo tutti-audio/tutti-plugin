@@ -15,7 +15,7 @@ use std::io;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
 
-use tutti_plugin_client::wire::Parent;
+use tutti_plugin_wire::Parent;
 
 use core_foundation_sys::base::{CFRelease, kCFAllocatorDefault};
 use core_foundation_sys::dictionary::CFDictionaryRef;

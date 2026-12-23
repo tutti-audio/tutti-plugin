@@ -5,10 +5,8 @@
 //! binding. None is on by default and at least one is required: with neither, the crate does not compile. The feature
 //! `ara` (off by default, no format of its own) adds ARA to the formats that are on.
 //!
-//! - [`Host`]: who is hosting, and the wake a plugin may raise from any thread.
-//! - [`Load`]: an inert value naming a plugin file, an id and a host. The app runs it on the main thread
-//!   ([`Load::run`]) and gets a [`Plugin`].
-//! - [`Plugin`]: a loaded, inactive plugin. [`Plugin::id`] names it, [`Plugin::close`] ends it, and
+//! - [`Plugin`]: a loaded, inactive plugin. [`Plugin::load`] loads one on the main thread for a [`Host`](tutti_plugin_types::Host) (who is
+//!   hosting, and the wake a plugin may raise from any thread). [`Plugin::id`] names it, [`Plugin::close`] ends it, and
 //!   `Plugin::as_clap` and `Plugin::as_vst3` (with the format's feature) reach what only one format has.
 //! - [`Plugin::ports`] and [`Plugin::params`]: what a plugin declares, read before it is activated.
 //! - With the `ara` feature, `Plugin::ara_factory`, `Plugin::bind_ara` and `Plugin::ara_playback_renderer`: ARA on a
@@ -19,9 +17,9 @@
 //!   [`Controller::close`] take the processor back, so a processor never outlives its activation; a call that did not
 //!   happen hands both back ([`Failed`]). A restart is a deactivate and then an activate.
 //! - [`Processor::process`]: one [`Process`] block and an [`Output`], with no allocation, lock or wait; a block
-//!   that did not run is a [`ProcessError`].
+//!   that did not run is a [`ProcessError`](tutti_plugin_types::ProcessError).
 //! - [`Processor::push_event`] and [`Processor::push_param`]: the events (notes, note expressions, MIDI and SysEx) and
-//!   parameter changes of the next block, each at its offset. A refused push gives the item back ([`PushError`]). A
+//!   parameter changes of the next block, each at its offset. A refused push gives the item back ([`PushError`](tutti_plugin_types::PushError)). A
 //!   control change, channel pressure or pitch bend for a VST 3 plugin is a change of the parameter the plugin mapped it
 //!   to when it was activated.
 //! - [`Output`]: the events and parameter values the plugin wrote in the last block, in offset order.
@@ -30,10 +28,11 @@
 //! - [`Controller::set`] and [`Controller::value`]: a parameter value is pending until the plugin has taken it, at the
 //!   start of a block or in a flush ([`Controller::pending`]). [`Controller::to_plain`],
 //!   [`Controller::to_normalized`], [`Controller::value_to_text`] and [`Controller::text_to_value`] convert, and
-//!   [`Controller::params`] lists. [`Controller::tell_edit_controller`] is for a caller that gives the processor the
-//!   value itself: it tells a VST 3 edit controller alone.
+//!   [`Controller::params`] lists.
 //! - [`Plugin::editor`] or [`Controller::editor`]: the plugin's own window, an [`Editor`] in a window of the app's,
-//!   sized in [`EditorSize`]. [`Load::with_editor_resize`] answers the sizes the plugin asks for.
+//!   sized in [`EditorSize`]. [`Editor::open_in`] takes the answer to the sizes the plugin asks for.
+//! - [`param_values`] and [`editor_window`]: the steps of a set and of an open one by one, for a caller whose controller
+//!   and processor are apart, or whose window waits for the editor's size.
 //! - [`Plugin::run_loop`] or [`Controller::run_loop`]: the plugin's timers and, on unix, file descriptors, a
 //!   [`RunLoop`] the app drives from its main loop. On Linux most plugins' windows draw from it.
 //! - [`Plugin::take_notices`] and [`Controller::take_notices`]: what the plugin told the host, as [`Notice`](tutti_plugin_types::Notice)s, such as a
@@ -42,15 +41,16 @@
 //! - [`Plugin::save`], [`Plugin::restore`], [`Controller::save`] and [`Controller::restore`]: the plugin's [`State`],
 //!   its own bytes and the values it had not taken, inactive or while blocks run.
 //! - [`Processor::in_gesture`]: whether the plugin's user has a gesture open on a parameter.
-//! - [`Deactivated`] and [`Closed`]: what the end of a plugin answered (a refusal, CLAP's last log messages).
+//! - [`Deactivated`](tutti_plugin_types::Deactivated) and [`Closed`]: what the end of a plugin answered (a refusal, CLAP's last log messages).
 //! - [`Failed`]: a call that consumed a value and did not happen: the value, and the [`Error`] saying why.
 //!
 //! Every failure is a [`tutti_plugin_types::Error`] whose [`source`](std::error::Error::source) is the binding's own
-//! error, so no cause is lost. The crates whose types the API has are re-exported.
+//! error, so no cause is lost. A block is the exception: a
+//! [`ProcessError`](tutti_plugin_types::ProcessError) is made on the audio thread and carries the cause as text. The crates whose types the API has are re-exported.
 //!
 //! # What an app does
 //!
-//! - **Loads on the main thread.** [`Load::run`] takes a [`MainThreadMarker`], and every call of a [`Plugin`], a
+//! - **Loads on the main thread.** [`Plugin::load`] takes a [`MainThreadMarker`], and every call of a [`Plugin`], a
 //!   [`Controller`], an [`Editor`] and a [`RunLoop`] stays on that thread.
 //! - **Drives the run loop.** It serves [`Plugin::run_loop`] or [`Controller::run_loop`] from its main loop: it waits
 //!   until the deadline or a descriptor, then calls [`RunLoop::poll`] or `RunLoop::fd_ready`.
@@ -78,7 +78,7 @@
 //! - MIDI 2.0 into a plugin (a [`push_event`](Processor::push_event) message is MIDI 1.0);
 //! - in-place buffers.
 //!
-//! A [`Load`] offers a plugin a fixed set of the host's extensions, so a plugin that wants one of these finds none:
+//! [`Plugin::load`] offers a plugin a fixed set of the host's extensions, so a plugin that wants one of these finds none:
 //! CLAP transport control, thread pool, track info, context menu, undo, triggers, webview, tuning and resource
 //! directories; the CLAP notices that note names, voice info, remote controls, presets or a port's surround or ambisonic
 //! layout changed; VST 3 data exchange, progress and bus activation requests. What the plugin itself answers on the
@@ -87,8 +87,8 @@
 //! `tutti_vst3`), which the crate re-exports.
 //!
 //! ```
-//! use tutti_plugin_host::{Controller, Host};
-//! use tutti_plugin_types::{EditKind, Notice, RestartReasons};
+//! use tutti_plugin_host::Controller;
+//! use tutti_plugin_types::{EditKind, Host, Notice, RestartReasons};
 //!
 //! let host = Host::new("my host", "1.0").with_wake(|| { /* unpark the thread that takes notices */ });
 //! assert_eq!(host.name(), "my host");
@@ -140,19 +140,19 @@ mod ara;
 mod ara;
 #[cfg(feature = "clap")]
 mod clap;
-mod closed;
 mod controller;
 mod convert;
 mod editor;
+pub mod editor_window;
 mod edits;
 mod error_map;
 mod format;
-mod host;
 mod input;
 mod note_table;
 mod notices;
 mod param_receiver;
 mod param_sender;
+pub mod param_values;
 mod params;
 mod plugin;
 mod process;
@@ -162,14 +162,10 @@ mod state;
 #[cfg(feature = "vst3")]
 mod vst3;
 
-pub use closed::Deactivated;
 pub use controller::Controller;
-pub use editor::{Editor, keeping_editors};
-pub use host::Host;
-pub use input::{PushError, PushErrorKind};
+pub use editor::Editor;
 pub use keyboard_types;
-pub use plugin::{Load, Plugin};
-pub use process::ProcessError;
+pub use plugin::Plugin;
 pub use processor::Processor;
 pub use raw_window_handle;
 #[cfg(unix)]

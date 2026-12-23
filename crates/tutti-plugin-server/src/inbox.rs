@@ -3,7 +3,8 @@
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use tutti_ipc_channel::OwnedHandle;
-use tutti_plugin_client::wire::{self, Ask, Request};
+use tutti_plugin_wire as wire;
+use tutti_plugin_wire::{Ask, Request};
 
 /// What the main thread waits for.
 pub(crate) enum Event {

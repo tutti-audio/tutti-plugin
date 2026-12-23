@@ -6,7 +6,7 @@
 use tutti_plugin_types::{ControllerCounts, EditorSize, Notice, RestartReasons};
 use tutti_units::Tail;
 
-use crate::format::{FormatPlugin, each_format};
+use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::{Controller, Plugin};
 
 /// The notices raised and not yet returned, as levels.
@@ -106,7 +106,7 @@ impl Levels {
 impl Plugin {
     /// Takes what the plugin raised so far, as levels.
     pub(crate) fn take_levels(&mut self) -> Levels {
-        each_format!(self, Plugin(plugin) => FormatPlugin::take_levels(plugin))
+        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::take_levels(plugin))
     }
 
     /// What the inactive plugin told the host since the last take, as [`Controller::take_notices`] returns it of an
@@ -118,15 +118,17 @@ impl Plugin {
     ///
     /// - [`Notice::Restart`] says what to read again ([`ports`](Self::ports)); the next activation is the restart.
     /// - [`Notice::TailChanged`] is not returned: an activation reads the tail.
-    /// - The value of a [`Notice::Edit`] is the app's to keep, as [`Deactivated::pending`](crate::Deactivated::pending)
+    /// - The value of a [`Notice::Edit`] is the app's to keep, as [`Deactivated::pending`](tutti_plugin_types::Deactivated::pending)
     ///   is: there is no processor to give it to. The app [sets](Controller::set) it after the activation, and puts it in
     ///   [`State::pending`](tutti_plugin_types::State::pending) of a state it saves before.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         let mut levels = self.take_levels();
-        let edits =
-            each_format!(self, Plugin(plugin) => FormatPlugin::finish_take(plugin, &mut levels));
+        let edits = each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut levels));
         levels.editor |= edits.editor;
+        if levels.editor_closed {
+            self.forget_ended_editor();
+        }
         let mut notices = levels.notices(None);
         notices.extend(edits.notices);
         notices
@@ -138,7 +140,7 @@ impl Controller {
     ///
     /// Take after every call into the plugin on the main thread (a [`RunLoop`](crate::RunLoop)'s among them), after
     /// blocks and flushes, and when the host's wake
-    /// runs ([`Host::with_wake`](crate::Host::with_wake)), and once after
+    /// runs ([`Host::with_wake`](tutti_plugin_types::Host::with_wake)), and once after
     /// [`Plugin::activate`](crate::Plugin::activate). A CLAP plugin's notice raised on the main thread runs no wake,
     /// and a VST 3 plugin raises nothing when its tail changes, so taking only on a wake misses both. The take never
     /// waits.
@@ -198,7 +200,7 @@ impl Controller {
     /// first take, and neither is what was raised of the latency and tail while it ran. A reload, a changed state,
     /// a request to be processed, for a flush or for the editor, what is said of the editor, a changed run loop, and
     /// every edit are. The notices not yet taken when the plugin is deactivated are in
-    /// [`Deactivated::notices`](crate::Deactivated::notices), and an inactive plugin's are
+    /// [`Deactivated::notices`](tutti_plugin_types::Deactivated::notices), and an inactive plugin's are
     /// [`Plugin::take_notices`]'s.
     ///
     /// The take reads every notice the binding holds, and drops the ones the layer does not return: VST 3's note
@@ -213,6 +215,9 @@ impl Controller {
         }
         self.sync_controller();
         let levels = std::mem::take(&mut self.inner.notices);
+        if levels.editor_closed {
+            self.forget_ended_editor();
+        }
         let tail = levels.tail.then(|| self.binding.tail());
         let mut notices = levels.notices(tail);
         notices.append(&mut self.inner.edits);

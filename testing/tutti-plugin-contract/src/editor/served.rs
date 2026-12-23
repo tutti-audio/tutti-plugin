@@ -170,7 +170,7 @@ fn answer(reply: client::Reply<()>) -> Result<(), tutti_plugin_types::Error> {
 }
 
 fn open(mut editor: client::Editor<'_>) {
-    answer(editor.open("contract")).unwrap_or_else(|e| panic!("open: {e}"));
+    answer(editor.open_window("contract")).unwrap_or_else(|e| panic!("open: {e}"));
     assert!(editor.is_open());
 }
 
@@ -321,7 +321,7 @@ fn open_twice(ctx: &Ctx<'_>, screen: &Screen) {
     open(editor(&mut plugin));
     let mut calls = Calls::new();
     calls.of(&mut plugin);
-    let error = answer(editor(&mut plugin).open("contract")).expect_err("open already");
+    let error = answer(editor(&mut plugin).open_window("contract")).expect_err("open already");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
     assert_eq!(calls.of(&mut plugin), []);
     assert!(editor(&mut plugin).is_open());
@@ -348,7 +348,7 @@ fn refused_window(ctx: &Ctx<'_>, screen: &Screen) {
     trigger_plugin(&mut plugin, 0, trigger::EDITOR_REFUSE_PARENT);
     let mut calls = Calls::new();
     calls.of(&mut plugin);
-    let error = answer(editor(&mut plugin).open("contract")).expect_err("refused");
+    let error = answer(editor(&mut plugin).open_window("contract")).expect_err("refused");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     assert!(error.reason().starts_with("open: "), "{error}");
     let made = calls.of(&mut plugin);
@@ -515,7 +515,7 @@ fn requested(ctx: &Ctx<'_>, _: &Screen) {
 fn unsized_open(ctx: &Ctx<'_>, told: u8) {
     let mut plugin = load(ctx);
     trigger_plugin(&mut plugin, 0, told);
-    let error = answer(editor(&mut plugin).open("contract")).expect_err("no size");
+    let error = answer(editor(&mut plugin).open_window("contract")).expect_err("no size");
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
     assert!(!editor(&mut plugin).is_open());
     trigger_plugin(&mut plugin, 0, 0);
@@ -535,7 +535,7 @@ fn none(ctx: &Ctx<'_>, _: &Screen) {
     for missing in [trigger::NO_EDITOR, trigger::EDITOR_OTHER_SYSTEM] {
         let mut plugin = load(ctx);
         trigger_plugin(&mut plugin, 0, missing);
-        let error = answer(editor(&mut plugin).open("contract")).expect_err("no editor");
+        let error = answer(editor(&mut plugin).open_window("contract")).expect_err("no editor");
         assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
         assert!(!editor(&mut plugin).is_open());
         close(plugin);

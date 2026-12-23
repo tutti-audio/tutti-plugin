@@ -19,7 +19,7 @@ workspace = true
 
 [features]
 # ARA on the plugins of this server, through `tutti-ara`: the client's `ara` calls.
-ara = ["dep:tutti-ara", "dep:tutti-units", "tutti-plugin-client/ara", "tutti-plugin-host/ara"]
+ara = ["dep:tutti-ara", "tutti-plugin-wire/ara", "tutti-plugin-host/ara"]
 # No default; at least one format is required.
 # Hosting CLAP plugins.
 clap = ["tutti-plugin-host/clap"]
@@ -36,9 +36,12 @@ path = "src/main.rs"
 
 [dependencies]
 tutti-ara = { workspace = true, optional = true }
-tutti-units = { workspace = true, optional = true }
+tutti-units.workspace = true
+tutti-param.workspace = true
+tutti-buffers.workspace = true
 # The messages, and the client's values.
-tutti-plugin-client = { version = "0.1.0", path = "../tutti-plugin-client" }
+tutti-plugin-wire = { version = "0.1.0", path = "../tutti-plugin-wire" }
+tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types" }
 tutti-plugin-child = { version = "0.1.0", path = "../tutti-plugin-child" }
 tutti-plugin-host = { version = "0.1.0", path = "../tutti-plugin-host" }
 tutti-ipc-channel.workspace = true

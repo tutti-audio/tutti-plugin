@@ -18,7 +18,7 @@ use tutti_ipc_exchange::{DisconnectHandle, Responder};
 use super::factory::lock;
 use super::mailbox::Mailbox;
 use crate::connection::Connection;
-use crate::wire::audio::{DATA, HEADER, REQUEST, Request, Tag, frame_bytes, layout};
+use tutti_plugin_wire::audio::{DATA, HEADER, REQUEST, Request, Tag, frame_bytes, layout};
 
 /// The threads of a document that the server has not yet said it made: dropped, it ends them.
 pub(super) struct Starting {
@@ -115,7 +115,7 @@ impl Served {
 
     /// Does what `request` asks, writes the reply into `reply` and gives its length.
     fn answer(&self, request: &[u8], samples: &mut [f64], reply: &mut [u8]) -> usize {
-        let Ok(request) = crate::wire::decode::<Request>(request) else {
+        let Ok(request) = tutti_plugin_wire::decode::<Request>(request) else {
             return failed(reply, &ReadError::new("a request that cannot be read"));
         };
         match request {

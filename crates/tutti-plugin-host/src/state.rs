@@ -2,7 +2,7 @@
 
 use tutti_plugin_types::{Error, ParamId, State};
 
-use crate::format::{FormatPlugin, each_format};
+use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::{Controller, Plugin};
 
 impl Plugin {
@@ -10,7 +10,7 @@ impl Plugin {
     /// an object of its own, the controller's.
     ///
     /// [`State::pending`] is empty, and the bytes need not hold every value: one set on an activation that the plugin
-    /// had not taken when it was deactivated is in [`Deactivated::pending`](crate::Deactivated::pending), which the
+    /// had not taken when it was deactivated is in [`Deactivated::pending`](tutti_plugin_types::Deactivated::pending), which the
     /// app puts in the state it saves ([`Controller::deactivate`] shows it). So is, for VST 3, a value the user edited
     /// while the plugin was inactive: [take the notices](Self::take_notices) before a save.
     ///
@@ -26,7 +26,7 @@ impl Plugin {
     /// - [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported): a CLAP plugin without `clap.state`.
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused), or the binding's kind: the plugin did not save.
     pub fn save(&mut self) -> Result<State, Error> {
-        each_format!(self, Plugin(plugin) => FormatPlugin::save_state(plugin))
+        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::save_state(plugin))
     }
 
     /// Gives the plugin the bytes of `state`, which its activation then reads: CLAP's `load`; VST 3's component
@@ -68,7 +68,7 @@ impl Plugin {
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused), or the binding's kind: the plugin did not take a part. The
     ///   first call to fail ends the load, so the plugin may have taken what came before it.
     pub fn restore(&mut self, state: &State) -> Result<(), Error> {
-        each_format!(self, Plugin(plugin) => {
+        each_format!(&mut self.loaded, Loaded(plugin) => {
             FormatPlugin::check_state(plugin, state)
                 .and_then(|()| FormatPlugin::load_state(plugin, state))
         })

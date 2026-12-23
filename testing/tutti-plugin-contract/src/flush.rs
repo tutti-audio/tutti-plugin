@@ -4,9 +4,10 @@
 //! What the test plugin records of a flush is the format's: CLAP's `params.flush` is one `Flush` record, and VST 3's is
 //! a `Block` of no frames, with `setProcessing` around it when it was not processing.
 
-use crate::hosting::{Controller, ProcessError, Processor};
+use crate::hosting::{Controller, Processor};
 use assert_no_alloc::assert_no_alloc;
 use tutti_plugin_host::Output;
+use tutti_plugin_types::ProcessError;
 use tutti_plugin_types::{Capacity, ErrorKind, ParamId};
 use tutti_shared_plugin::transcript::{Kind, Record};
 use tutti_units::Losses;

@@ -4,10 +4,11 @@ Hosts CLAP and VST 3 plugins in process. One vocabulary (`tutti-plugin-types`) o
 format behind the features `clap` and `vst3` (none on by default, and at least one is required: with neither, the crate
 does not compile). `serde` forwards to the value crates.
 
-- `Host`: who is hosting (a name, a version, and a wake the plugin may raise from any thread).
-- `Load`: an inert value naming a plugin file's path, an id and a host; `run(main)` loads it on the main thread. A
-  database row gives its `load_path`, not `path`: a bundle's module is named after it.
-- `Plugin`: a loaded plugin, one arm per format; `id`, `close`, and `as_clap` / `as_vst3` for what only one format has.
+An app uses it through [`tutti-plugin`](../tutti-plugin), as its `in_process` module.
+
+- `Plugin::load(source, &host, main)`: loads a plugin on the main thread. The source is a path, a path with an id (for
+  a file with several plugins) or a row of the database.
+- `Plugin`: a loaded plugin; `id`, `close`, and `as_clap` / `as_vst3` for what only one format has.
 - `Plugin::ports` and `Plugin::params`: what a plugin declares before it is activated. A port that cannot be read fails
   the call (an index is a position in its own list); `params` answers one `Result`
   per declared parameter, in the plugin's order, so one that cannot be read is an `Err` at its position.
@@ -31,8 +32,6 @@ does not compile). `serde` forwards to the value crates.
   it. A VST 3 controller is told at the call; of pushed changes, mapped MIDI messages and the values the plugin wrote,
   at the next `take_notices` after their block. `to_plain`, `to_normalized`, `value_to_text` and `text_to_value` are
   the range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's.
-  `tell_edit_controller` is for a caller that gives the processor a value itself: it tells a VST 3 edit controller
-  alone, and does nothing for CLAP.
 - `Output`: the events and parameter values the plugin wrote in the last block, a CLAP plugin's gestured values not
   among them.
 - `Plugin::take_notices` and `Controller::take_notices`: what the plugin told the host (a restart, changed parameters or ports' names, its tail, a
@@ -50,9 +49,10 @@ does not compile). `serde` forwards to the value crates.
 - Re-exported: the crates whose types the API has (`tutti_plugin_db`, `tutti_plugin_types`, `tutti_buffers`,
   `tutti_events`, `tutti_midi1`, `tutti_music`, `tutti_param`, `tutti_units`, the bindings, `raw_window_handle`,
   `web_time`). `Process`, `Output`, `Closed`, `Failed` and the counts are `tutti-plugin-types`', named here too.
+- `Editor::open_in`: puts the plugin's window in one of the app's, with the app's answer to the sizes the plugin asks for.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
 - ARA, behind the feature `ara` (off by default; it needs a format feature too): `Plugin::ara_factory`, `bind_ara` and
-  `ara_playback_renderer` over `tutti-ara`, which is re-exported for the rest. Bind right after `Load::run`, before the
+  `ara_playback_renderer` over `tutti-ara`, which is re-exported for the rest. Bind right after the load, before the
   first `ports`, `activate`, `restore` or `editor`.
 
 ## What an app does

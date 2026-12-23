@@ -66,7 +66,7 @@ const LIMIT: Duration = Duration::from_secs(60);
 const LENGTH: i64 = 400_000;
 
 /// The most bytes of samples one call of the app's reader is for in a server (`wire::audio::DATA`).
-const PART: i64 = tutti_plugin_client::wire::audio::DATA as i64;
+const PART: i64 = tutti_plugin_wire::audio::DATA as i64;
 
 /// What a sample of the app's is: it says its channel and its frame, and is exact at 32 bits.
 fn sample(channel: u32, frame: i64) -> f64 {

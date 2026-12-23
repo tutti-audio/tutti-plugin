@@ -1,0 +1,30 @@
+[package]
+name = "tutti-plugin-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The messages between tutti-plugin's client and its server. Internal: use tutti-plugin"
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+ara = ["dep:tutti-ipc-exchange", "dep:tutti-ara"]
+
+[dependencies]
+tutti-ara = { workspace = true, optional = true, features = ["serde"] }
+tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db", features = ["serde"] }
+tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types", features = ["serde"] }
+tutti-buffers.workspace = true
+tutti-events.workspace = true
+tutti-ipc-exchange = { workspace = true, optional = true }
+tutti-midi1.workspace = true
+tutti-music.workspace = true
+tutti-param.workspace = true
+tutti-units.workspace = true
+bytemuck.workspace = true
+postcard.workspace = true
+serde.workspace = true
+serde_bytes = { workspace = true, features = ["alloc"] }

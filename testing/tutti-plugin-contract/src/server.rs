@@ -61,9 +61,7 @@ const WAKE: &str =
 /// The cases of those modules that do not run against a server, by name, with why.
 pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
     let mut skips = vec![
-        ("a_resize_during_the_answer_is_refused", ANSWER),
         ("an_answer_that_panics_is_counted", ANSWER),
-        ("a_resize_the_app_does_not_answer_is_refused", ANSWER),
         (
             "sizes_and_scales_out_of_range_are_invalid",
             "a client gives no size and no scale",

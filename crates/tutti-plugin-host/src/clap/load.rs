@@ -3,14 +3,15 @@ use std::path::Path;
 use tutti_clap::{
     AudioPortsRescan, Entry, Host as Binding, HostExtensions, Inactive, NoteDialects, Plugin,
 };
-use tutti_plugin_db::ClapId;
+use tutti_plugin_db::{ClapId, PluginId};
 use tutti_plugin_types::{Error, ErrorKind};
 use tutti_rt_main_thread::MainThreadMarker;
 
-use crate::Host;
 use crate::clap::Requests;
 use crate::clap::error_map;
 use crate::editor::Resize;
+use crate::format::only;
+use tutti_plugin_types::Host;
 
 /// Opens the library, makes the binding's host and creates the plugin `id` of the library's factory.
 ///
@@ -18,7 +19,7 @@ use crate::editor::Resize;
 pub(crate) fn load(
     main: MainThreadMarker,
     path: &Path,
-    id: &ClapId,
+    id: Option<&ClapId>,
     host: &Host,
     resize: Resize,
 ) -> Result<Plugin<Inactive>, Error> {
@@ -54,12 +55,22 @@ pub(crate) fn load(
             format!("{call}: the library has no plugin factory"),
         )
     })?;
-    factory
-        .create_plugin(&binding, id.as_str(), None)
-        .map_err(|e| {
-            error_map::clap(
-                format!("{call}: the CLAP plugin `{id}` could not be created"),
-                e,
-            )
-        })
+    let id = match id {
+        Some(id) => id.as_str().to_owned(),
+        // One the plugin describes badly cannot be created either.
+        None => only(
+            factory
+                .descriptors()
+                .flatten()
+                .map(|plugin| plugin.id)
+                .collect(),
+            |id| ClapId::new(id).map(PluginId::Clap),
+        )?,
+    };
+    factory.create_plugin(&binding, &id, None).map_err(|e| {
+        error_map::clap(
+            format!("{call}: the CLAP plugin `{id}` could not be created"),
+            e,
+        )
+    })
 }

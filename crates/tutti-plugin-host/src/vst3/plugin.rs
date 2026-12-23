@@ -7,10 +7,10 @@ use tutti_plugin_types::{
 };
 use tutti_vst3::{Inactive, Plugin as Binding};
 
-use crate::Plugin;
 use crate::activate::Activated;
 use crate::edits::Edits;
 use crate::format::FormatPlugin;
+use crate::format::Loaded;
 use crate::notices::Levels;
 use crate::vst3::{activate, edits, error_map, layout, notices, params, ports, state};
 
@@ -55,13 +55,13 @@ impl FormatPlugin for Binding<Inactive> {
         state::load(self, state)
     }
 
-    fn close(self) -> Result<Closed, Failed<Plugin>> {
+    fn close(self) -> Result<Closed, Failed<Loaded>> {
         Binding::close(self)
             .map(crate::vst3::closed_answer)
             .map_err(|failed| {
                 let (plugin, error) = failed.into_parts();
                 Failed::new(
-                    Plugin::Vst3(plugin),
+                    Loaded::Vst3(plugin),
                     error_map::vst3("close: the plugin was not closed", error),
                 )
             })
@@ -71,7 +71,7 @@ impl FormatPlugin for Binding<Inactive> {
         self,
         ports: &Ports,
         setup: &Setup,
-    ) -> Result<Activated<F>, Failed<Plugin>> {
+    ) -> Result<Activated<F>, Failed<Loaded>> {
         activate::activate::<F>(self, ports, setup)
     }
 }

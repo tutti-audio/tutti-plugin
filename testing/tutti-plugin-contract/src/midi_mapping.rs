@@ -11,7 +11,8 @@ use tutti_events::Timed;
 use tutti_midi1::channel_voice::Message;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{U7, U14};
-use tutti_plugin_host::{Output, Process, PushErrorKind};
+use tutti_plugin_host::{Output, Process};
+use tutti_plugin_types::PushErrorKind;
 use tutti_plugin_types::{Capacity, ErrorKind, Event, Notice, ParamChange, ParamId};
 use tutti_units::{Losses, Samples};
 

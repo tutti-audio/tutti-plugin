@@ -14,13 +14,14 @@ use tutti_vst3::{
 };
 
 use crate::input::{BlockInput, emptied};
-use crate::process::{Cause, MAX_AUDIO_PORTS, ProcessError};
+use crate::process::MAX_AUDIO_PORTS;
 use crate::processor::ProcessorBinding;
 use crate::vst3::activate::output_capacity;
 use crate::vst3::events_in;
 use crate::vst3::events_out;
 use crate::vst3::param_io::ProcessorParams;
 use crate::vst3::transport;
+use tutti_plugin_types::ProcessError;
 
 /// The audio-thread half of a VST 3 activation.
 pub(crate) struct Audio {
@@ -205,11 +206,12 @@ impl<F: Float> ProcessorBinding<F> for Audio {
 }
 
 fn failed(error: tutti_vst3::Error, reason: &'static str) -> ProcessError {
-    ProcessError::caused(
-        crate::vst3::error_map::vst3_kind(error.kind()),
-        reason,
-        Cause::Vst3(error),
-    )
+    let kind = crate::vst3::error_map::vst3_kind(error.kind());
+    if kind == ErrorKind::MainThread {
+        return ProcessError::new(kind, reason)
+            .caused_by("the plugin was loaded on this thread: use its processor on another");
+    }
+    ProcessError::new(kind, reason).caused_by(error)
 }
 
 fn invalid(reason: &'static str) -> ProcessError {

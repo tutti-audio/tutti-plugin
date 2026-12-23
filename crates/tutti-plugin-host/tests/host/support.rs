@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 
 use tutti_plugin_db::{ClapId, ClassUid, PluginId};
+use tutti_plugin_host::Plugin;
+use tutti_plugin_types::{Error, Host, PluginSource};
 use tutti_rt_main_thread::MainThreadMarker;
 
 /// The marker a load takes.
@@ -12,8 +14,14 @@ pub(crate) fn main_thread() -> MainThreadMarker {
     unsafe { MainThreadMarker::new_unchecked() }
 }
 
+/// The error of loading `id` from a file that is not there.
+pub(crate) fn load_absent(id: PluginId, host: &str) -> Error {
+    let source = PluginSource::new(absent()).with_id(id);
+    Plugin::load(source, &Host::new(host, "1"), main_thread()).unwrap_err()
+}
+
 /// A path that is not there.
-pub(crate) fn absent() -> PathBuf {
+fn absent() -> PathBuf {
     PathBuf::from(if cfg!(windows) {
         "C:\\absent\\x"
     } else {

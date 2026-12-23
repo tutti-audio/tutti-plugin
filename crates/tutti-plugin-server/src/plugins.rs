@@ -10,13 +10,14 @@ mod editor;
 mod run_loop;
 
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
-use tutti_plugin_client::wire::{self, Answer, Ask, Hello, Message, PROTOCOL, Request, VERSION};
-use tutti_plugin_client::{Error, ErrorKind, InstanceId, Notice};
-use tutti_plugin_host::{Host, Load, Plugin};
+use tutti_plugin_host::{Plugin, param_values};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice};
+use tutti_plugin_types::{Host, PluginSource};
+use tutti_plugin_wire as wire;
+use tutti_plugin_wire::{Answer, Ask, Hello, Message, PROTOCOL, Request, VERSION};
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::audio::Signal;
@@ -298,9 +299,11 @@ impl Plugins {
                 let raise = Arc::clone(&signal);
                 let host = Host::new(host_name, host_version).with_wake(move || raise.raise());
                 let window = editor::Slot::default();
-                let loaded = Load::new(file, &plugin, host)
-                    .with_editor_resize(editor::resize(Rc::clone(&window)))
-                    .run(self.main)?;
+                let mut source = PluginSource::new(file);
+                if let Some(plugin) = plugin {
+                    source = source.with_id(plugin);
+                }
+                let loaded = Plugin::load(source, &host, self.main)?;
                 let state = State::Inactive(loaded);
                 let instance = Instance {
                     signal,
@@ -316,11 +319,12 @@ impl Plugins {
                 Ok(Answer::Abandoned)
             }
             Ask::Tell { id: param, value } => {
-                let refused = self
-                    .active(name, id)?
-                    .controller()?
-                    .tell_edit_controller(param, value)
-                    .is_err();
+                let refused = param_values::tell_edit_controller(
+                    self.active(name, id)?.controller()?,
+                    param,
+                    value,
+                )
+                .is_err();
                 if refused {
                     self.tell_notices(id, vec![Notice::SetRefused { id: param }]);
                 }

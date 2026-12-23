@@ -16,12 +16,11 @@ use tutti_ara::{
     ServiceFacts, TempoEntry, TimeRange, Tuning,
 };
 use tutti_ipc_channel::OwnedHandle;
-use tutti_plugin_client::InstanceId;
-use tutti_plugin_client::wire::ara::{
-    Answer, Ask, Asserts, Call, Notify, Object, Renderer, TypeContent,
-};
-use tutti_plugin_client::wire::{self, Message};
 use tutti_plugin_host::Plugin;
+use tutti_plugin_types::InstanceId;
+use tutti_plugin_wire as wire;
+use tutti_plugin_wire::Message;
+use tutti_plugin_wire::ara::{Answer, Ask, Asserts, Call, Notify, Object, Renderer, TypeContent};
 use tutti_units::Seconds;
 
 use crate::audio::Signal;
@@ -728,7 +727,7 @@ impl Document {
 
 fn apply(edit: &mut Edit<'_>, songs: &Songs, call: Call<'_>) -> Result<(), Error> {
     // Before the call, inside which the plugin may ask.
-    let keep = |content: Option<tutti_plugin_client::wire::ara::SongContent>| {
+    let keep = |content: Option<tutti_plugin_wire::ara::SongContent>| {
         if let Some(content) = content
             && let Some(subject) = Subject::of(content.subject)
         {

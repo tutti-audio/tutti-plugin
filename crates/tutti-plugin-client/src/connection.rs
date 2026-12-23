@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
@@ -21,13 +22,18 @@ use tutti_ipc_channel::{
 };
 use tutti_ipc_exchange::DisconnectHandle;
 use tutti_plugin_child::Group;
-use tutti_plugin_types::{Activation, ControllerCounts, Error, ErrorKind, InstanceId, Notice};
+use tutti_plugin_types::{
+    Activation, ControllerCounts, Error, ErrorKind, Failed, InstanceId, Notice,
+};
 
+use crate::Reply;
 use crate::heard::Heard;
-use crate::host::Wake;
 use crate::reply;
-use crate::wire::{self, Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, Request, VERSION};
-use crate::{Reply, ServerOptions};
+use tutti_plugin_types::Wake;
+use tutti_plugin_wire as wire;
+use tutti_plugin_wire::{
+    Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, Request, SERVER_FLAG, VERSION,
+};
 
 /// How long a server whose channel has ended has to exit before it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(1);
@@ -107,7 +113,7 @@ impl Shared {
 }
 
 impl Connection {
-    pub(crate) fn spawn(options: &ServerOptions) -> Result<Arc<Connection>, Error> {
+    pub(crate) fn spawn(program: &Path, timeout: Duration) -> Result<Arc<Connection>, Error> {
         let failed = |what: &str, e: std::io::Error| {
             let kind = match e.kind() {
                 std::io::ErrorKind::NotFound => ErrorKind::NotFound,
@@ -118,11 +124,11 @@ impl Connection {
         let (sender, receiver, child_end) =
             channel(MAX_MESSAGE).map_err(|e| failed("no channel", e))?;
         let stop = receiver.shutdown_handle();
-        let mut command = Command::new(&options.path);
-        command.stdin(Stdio::piped());
+        let mut command = Command::new(program);
+        command.arg(SERVER_FLAG).stdin(Stdio::piped());
         let share = child_end.share_with(&mut command);
         let (mut child, group) = Group::spawn(&mut command)
-            .map_err(|e| failed(&format!("{} did not start", options.path.display()), e))?;
+            .map_err(|e| failed(&format!("{} did not start", program.display()), e))?;
         let stdin = child.stdin.take();
         let handles = share.handles(&child);
 
@@ -175,7 +181,7 @@ impl Connection {
             // plugin that reads its standard input finds its end.
             let _ = writeln!(stdin, "{handles}");
         }
-        let hello = match greeted.recv_timeout(options.spawn_limit) {
+        let hello = match greeted.recv_timeout(timeout) {
             Ok(hello) => hello?,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 return Err(Error::new(
@@ -358,9 +364,14 @@ impl Connection {
         }
     }
 
-    /// A reply that has its answer already.
-    pub(crate) fn ready<T>(self: &Arc<Connection>, value: T) -> Reply<T> {
-        Reply::answered(Ok(value), Arc::clone(self), reply::taken)
+    /// The failed answer of a call that consumed `value`, given back here.
+    pub(crate) fn refused<T, V>(
+        self: &Arc<Connection>,
+        value: V,
+        error: Error,
+    ) -> Reply<T, Failed<Option<V>>> {
+        let failed = Failed::new(Some(value), error);
+        Reply::failed(failed, Arc::clone(self), reply::taken_failed)
     }
 
     /// Queues `ask` about `plugin`. `take` makes the reply's value of the answer, on the reader thread, or here when
@@ -371,21 +382,11 @@ impl Connection {
         ask: Ask<'_>,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, Error> + Send + 'static,
     ) -> Reply<T> {
-        self.ask_with(plugin, ask, Vec::new(), take)
+        self.ask_as(plugin, ask, Vec::new(), reply::taken, take)
     }
 
-    /// [`ask`](Self::ask), with OS handles that travel with the request.
-    pub(crate) fn ask_with<T: Send + 'static>(
-        self: &Arc<Connection>,
-        plugin: InstanceId,
-        ask: Ask<'_>,
-        handles: Vec<OwnedHandle>,
-        take: impl FnOnce(Result<Answer, Error>) -> Result<T, Error> + Send + 'static,
-    ) -> Reply<T> {
-        self.ask_as(plugin, ask, handles, reply::taken, take)
-    }
-
-    /// [`ask_with`](Self::ask_with), for a reply whose error is not [`Error`]. `taken` is the error of an answer that
+    /// [`ask`](Self::ask) with OS handles that travel with the request, for a reply whose error is not [`Error`]. `taken`
+    /// is the error of an answer that
     /// was taken already.
     pub(crate) fn ask_as<T: Send + 'static, E: Send + 'static>(
         self: &Arc<Connection>,

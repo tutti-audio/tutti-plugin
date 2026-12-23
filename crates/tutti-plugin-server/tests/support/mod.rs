@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use tempfile::TempDir;
-use tutti_plugin_client::{Error, Host, Plugin, Reply, Server, ServerOptions};
+use tutti_plugin_client::{Plugin, RecvTimeoutError, Reply, Server};
 use tutti_plugin_db::{ClapId, ClassUid, Format, PluginId};
+use tutti_plugin_types::{Host, PluginSource};
 
 /// The server executable cargo built for these tests.
 pub(crate) const SERVER: &str = env!("CARGO_BIN_EXE_tutti-plugin-server");
@@ -17,17 +18,22 @@ pub(crate) const LIMIT: Duration = Duration::from_secs(60);
 pub(crate) const FORMATS: [Format; 2] = [Format::Clap, Format::Vst3];
 
 /// The answer of a reply that must answer.
-pub(crate) fn get<T>(reply: Reply<T>) -> T {
-    answer(reply).unwrap_or_else(|e| panic!("{e}: {:?}", std::error::Error::source(&e)))
+#[track_caller]
+pub(crate) fn get<T, E: std::error::Error>(reply: Reply<T, E>) -> T {
+    answer(reply).unwrap_or_else(|e| panic!("{e}: {:?}", e.source()))
 }
 
 /// What a reply answered, a value or an error.
-pub(crate) fn answer<T>(reply: Reply<T>) -> Result<T, Error> {
-    Ok(reply.recv_timeout(LIMIT)?)
+#[track_caller]
+pub(crate) fn answer<T, E: std::error::Error>(reply: Reply<T, E>) -> Result<T, E> {
+    reply.recv_timeout(LIMIT).map_err(|e| match e {
+        RecvTimeoutError::Failed(error) => error,
+        RecvTimeoutError::Timeout => panic!("the server did not answer"),
+    })
 }
 
 pub(crate) fn server() -> Server {
-    Server::spawn(ServerOptions::new(SERVER)).expect("the server starts")
+    Server::spawn(SERVER, LIMIT).expect("the server starts")
 }
 
 pub(crate) fn host() -> Host {
@@ -43,6 +49,12 @@ pub(crate) struct Rig {
 pub(crate) struct File {
     pub(crate) path: PathBuf,
     pub(crate) id: PluginId,
+}
+
+impl File {
+    pub(crate) fn source(&self) -> PluginSource {
+        PluginSource::new(&self.path).with_id(self.id.clone())
+    }
 }
 
 impl Rig {
@@ -117,5 +129,5 @@ fn built(name: &str) -> PathBuf {
 }
 
 pub(crate) fn load(server: &Server, file: &File) -> Plugin {
-    get(server.load(&file.path, &file.id, host()))
+    get(server.load(file.source(), &host()))
 }

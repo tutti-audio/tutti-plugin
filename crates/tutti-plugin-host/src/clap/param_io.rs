@@ -13,7 +13,6 @@ use tutti_plugin_types::{
 };
 use tutti_units::{Bipolar, Normalized, Samples, Tail};
 
-use crate::Deactivated;
 use crate::clap::edits::{self, Recorder, Taker};
 use crate::clap::error_map;
 use crate::clap::events_in;
@@ -23,11 +22,13 @@ use crate::clap::state;
 use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
-use crate::input::{BlockInput, ParamSlot, PushErrorKind};
+use crate::input::{BlockInput, ParamSlot};
 use crate::notices::Levels;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
+use tutti_plugin_types::Deactivated;
+use tutti_plugin_types::PushErrorKind;
 
 /// Longer than any text a parameter value has.
 const TEXT_BYTES: usize = 256;
@@ -290,19 +291,16 @@ impl Main {
 
 impl ControllerBinding for Main {
     /// The layer's own typestate keeps the plugin from being busy.
-    fn deactivate(self: Box<Self>) -> Result<Deactivated, Failed<Box<dyn ControllerBinding>>> {
+    fn deactivate(
+        self: Box<Self>,
+    ) -> Result<Deactivated<crate::format::Loaded>, Failed<Box<dyn ControllerBinding>>> {
         let Main {
             plugin,
             params,
             edits,
         } = *self;
         match plugin.deactivate() {
-            Ok(plugin) => Ok(Deactivated {
-                plugin: crate::Plugin::Clap(plugin),
-                refused: None,
-                pending: Vec::new(),
-                notices: Vec::new(),
-            }),
+            Ok(plugin) => Ok(Deactivated::new(crate::format::Loaded::Clap(plugin))),
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(

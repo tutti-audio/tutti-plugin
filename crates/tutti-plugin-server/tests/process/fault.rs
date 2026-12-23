@@ -37,3 +37,13 @@ pub(crate) fn example(name: &str) -> PathBuf {
     assert!(path.is_file(), "{} was not built", path.display());
     path
 }
+
+/// A setup of 64-frame blocks, with the plugin's default layout.
+pub(crate) fn setup_of(plugin: &mut tutti_plugin_client::Plugin) -> tutti_plugin_types::Setup {
+    let ports = crate::support::get(plugin.ports());
+    tutti_plugin_types::Setup::new(
+        tutti_units::SampleRate::HZ_44100,
+        tutti_buffers::MaxBlock::new(tutti_units::Samples::new(64)).expect("a block"),
+        tutti_plugin_types::Layout::default_for(&ports),
+    )
+}

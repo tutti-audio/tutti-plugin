@@ -4,7 +4,7 @@
 //! all of it.
 //!
 //! - For the parent: [`Group`], a child in a process group (unix) or a job object (Windows) of its own, which may be
-//!   given the foreground (Windows), and [`executable_beside`], which finds the child's executable.
+//!   given the foreground (Windows).
 //! - For the child: [`suppress_error_ui`], so that a crash ends the process instead of waiting for a click, and
 //!   [`exit_now`], which ends it whatever its threads are doing.
 //!
@@ -17,7 +17,6 @@
 mod os;
 
 use std::io;
-use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 
 /// A child and what it starts.
@@ -66,26 +65,6 @@ impl Group {
     }
 }
 
-/// The executable called `name` (with the OS's executable suffix) in the folder of `exe`.
-///
-/// It looks nowhere else, never on `PATH` and never in an environment variable: running a binary a stranger put on
-/// `PATH` to open plugins is the one search a host should not make.
-///
-/// # Errors
-///
-/// There is no file by that name beside `exe` ([`io::ErrorKind::NotFound`]).
-pub fn executable_beside(exe: &Path, name: &str) -> io::Result<PathBuf> {
-    let path = exe.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    if path.is_file() {
-        Ok(path)
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("no {} beside {}", path.display(), exe.display()),
-        ))
-    }
-}
-
 /// Switches off, for this process, the dialogs a crash or a failed load opens, so that a process that dies does not
 /// wait for a click: no critical-error box, no fault box, no open-file box, and no Windows Error Reporting window.
 ///
@@ -100,24 +79,4 @@ pub fn suppress_error_ui() {
 /// them cannot keep the process alive.
 pub fn exit_now(code: i32) -> ! {
     os::exit_now(code)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_executable_is_found_beside_the_given_one_and_nowhere_else() {
-        let folder = tempfile::tempdir().unwrap();
-        let exe = folder.path().join("app");
-        assert_eq!(
-            executable_beside(&exe, "helper").unwrap_err().kind(),
-            io::ErrorKind::NotFound
-        );
-        let helper = folder
-            .path()
-            .join(format!("helper{}", std::env::consts::EXE_SUFFIX));
-        std::fs::write(&helper, b"").unwrap();
-        assert_eq!(executable_beside(&exe, "helper").unwrap(), helper);
-    }
 }

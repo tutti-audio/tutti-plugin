@@ -3,17 +3,18 @@ use std::fmt;
 
 use tutti_buffers::Float;
 use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, Error, ErrorKind, Failed, InstanceId, Notice, ParamInfo,
-    State,
+    Activation, Closed, ControllerCounts, Deactivated, Error, ErrorKind, Failed, InstanceId,
+    Notice, ParamInfo, State,
 };
 use tutti_units::{Normalized, Tail};
 
-use crate::editor::EditorBinding;
+use crate::editor::{EditorBinding, Resize};
 use crate::edits::Edits;
+use crate::format::Loaded;
 use crate::notices::Levels;
 use crate::param_sender::{Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
-use crate::{Deactivated, Processor};
+use crate::{Plugin, Processor};
 
 /// What the plugin answered for a parameter's value.
 pub(crate) struct Reading {
@@ -25,7 +26,9 @@ pub(crate) struct Reading {
 /// What a format does on the main thread for one activation: its half of [`Controller`].
 pub(crate) trait ControllerBinding {
     /// Deactivates the plugin, or hands the binding back.
-    fn deactivate(self: Box<Self>) -> Result<Deactivated, Failed<Box<dyn ControllerBinding>>>;
+    fn deactivate(
+        self: Box<Self>,
+    ) -> Result<Deactivated<Loaded>, Failed<Box<dyn ControllerBinding>>>;
 
     /// Ends the plugin without waiting, or hands the binding back.
     fn close(self: Box<Self>) -> Result<Closed, Failed<Box<dyn ControllerBinding>>>;
@@ -120,6 +123,7 @@ pub struct Controller {
     pub(crate) binding: Box<dyn ControllerBinding>,
     /// Boxed so that a [`Controller`] moves and is handed back at a small size.
     pub(crate) inner: Box<Inner>,
+    pub(crate) resize: Resize,
 }
 
 /// What the layer keeps of an activation.
@@ -143,9 +147,11 @@ impl Controller {
         instance: InstanceId,
         sender: ParamSender,
         notices: Levels,
+        resize: Resize,
     ) -> Controller {
         Controller {
             binding,
+            resize,
             inner: Box::new(Inner {
                 values_to_follow: notices.values,
                 activation,
@@ -246,7 +252,7 @@ impl Controller {
     pub fn deactivate<F: Float>(
         self,
         old: Processor<F>,
-    ) -> Result<Deactivated, Failed<(Controller, Processor<F>)>> {
+    ) -> Result<Deactivated<Plugin>, Failed<(Controller, Processor<F>)>> {
         if let Err(error) = self.owns(&old, "deactivate") {
             return Err(Failed::new((self, old), error));
         }
@@ -286,27 +292,46 @@ impl Controller {
     }
 
     /// Deactivates the binding's plugin.
-    fn end(mut self) -> Result<Deactivated, Failed<Controller>> {
+    fn end(mut self) -> Result<Deactivated<Plugin>, Failed<Controller>> {
         self.sync_controller();
-        let Controller { binding, inner } = self;
+        if self.inner.notices.editor_closed {
+            self.forget_ended_editor();
+        }
+        let Controller {
+            binding,
+            resize,
+            inner,
+        } = self;
         match binding.deactivate() {
             Ok(mut deactivated) => {
                 deactivated.pending = inner.sender.pending().collect();
                 // The next activation reads the tail.
                 deactivated.notices = inner.notices.notices(None);
                 deactivated.notices.extend(inner.edits);
-                Ok(deactivated)
+                Ok(deactivated.map(|loaded| Plugin { loaded, resize }))
             }
-            Err(failed) => Err(failed.map(|binding| Controller { binding, inner })),
+            Err(failed) => Err(failed.map(|binding| Controller {
+                binding,
+                resize,
+                inner,
+            })),
         }
     }
 
     /// Closes the binding's plugin.
     fn shut(self) -> Result<Closed, Failed<Controller>> {
-        let Controller { binding, inner } = self;
-        binding
-            .close()
-            .map_err(|failed| failed.map(|binding| Controller { binding, inner }))
+        let Controller {
+            binding,
+            resize,
+            inner,
+        } = self;
+        binding.close().map_err(|failed| {
+            failed.map(|binding| Controller {
+                binding,
+                resize,
+                inner,
+            })
+        })
     }
 }
 

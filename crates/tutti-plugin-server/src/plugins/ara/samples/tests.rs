@@ -5,9 +5,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
+use tutti_plugin_wire as wire;
 
 use tutti_ipc_exchange::Responder;
-use tutti_plugin_client::wire::audio::{DATA, REQUEST};
+use tutti_plugin_wire::audio::{DATA, REQUEST};
 
 use super::*;
 

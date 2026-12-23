@@ -19,11 +19,10 @@ use tutti_events::Timed;
 use tutti_plugin_client as client;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_host as host;
-use tutti_plugin_host::PushErrorKind;
 use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, Error, ErrorKind, Event, Failed, InstanceId, Notice,
-    Output, ParamChange, ParamId, ParamInfo, ParamModulation, Ports, Process, ProcessorCounts,
-    Setup, State,
+    Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId, Notice, Output,
+    ParamChange, ParamId, ParamInfo, ParamModulation, PluginSource, Ports, Process, ProcessError,
+    ProcessorCounts, PushError, Setup, State,
 };
 use tutti_units::Normalized;
 
@@ -40,8 +39,20 @@ pub enum Hosting<'a> {
 }
 
 /// Waits for a server's answer.
-fn answer<T>(reply: &client::Reply<T>) -> Result<T, Error> {
-    reply.recv_timeout(LIMIT).map_err(Error::from)
+fn answer<T, E>(reply: &client::Reply<T, E>) -> Result<T, E> {
+    reply.recv_timeout(LIMIT).map_err(|e| match e {
+        client::RecvTimeoutError::Failed(error) => error,
+        client::RecvTimeoutError::Timeout => panic!("the server did not answer"),
+    })
+}
+
+/// What the server refused, with what it gave back: a server that is gone gives nothing, and fails the case.
+fn refused<T, U>(failed: Failed<Option<T>>, remote: impl FnOnce(T) -> U) -> Failed<U> {
+    let (given_back, error) = failed.into_parts();
+    match given_back {
+        Some(given_back) => Failed::new(remote(given_back), error),
+        None => panic!("the server is gone: {error}"),
+    }
 }
 
 /// Waits for an answer a case has no use for the failure of.
@@ -68,21 +79,14 @@ impl Plugin {
         (name, version): (&str, &str),
         wake: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<Plugin, Error> {
+        let source = PluginSource::new(path).with_id(id.clone());
+        let mut host = Host::new(name, version);
+        if let Some(wake) = wake {
+            host = host.with_wake(move || wake());
+        }
         match hosting {
-            Hosting::InProcess => {
-                let mut host = host::Host::new(name, version);
-                if let Some(wake) = wake {
-                    host = host.with_wake(move || wake());
-                }
-                host::Load::new(path, id, host).run(main).map(Plugin::Local)
-            }
-            Hosting::Server(server) => {
-                let mut host = client::Host::new(name, version);
-                if let Some(wake) = wake {
-                    host = host.with_wake(move || wake());
-                }
-                answer(&server.load(path, id, host)).map(Plugin::Remote)
-            }
+            Hosting::InProcess => host::Plugin::load(source, &host, main).map(Plugin::Local),
+            Hosting::Server(server) => answer(&server.load(source, &host)).map(Plugin::Remote),
         }
     }
 
@@ -137,11 +141,11 @@ impl Plugin {
                 }
                 Err(failed) => Err(failed.map(Plugin::Local)),
             },
-            Plugin::Remote(plugin) => match answered(&plugin.activate::<F>(setup)) {
+            Plugin::Remote(plugin) => match answer(&plugin.activate::<F>(setup)) {
                 Ok((controller, processor)) => {
                     Ok((Controller::Remote(controller), Processor::Remote(processor)))
                 }
-                Err(failed) => Err(failed.map(Plugin::Remote)),
+                Err(failed) => Err(refused(failed, Plugin::Remote)),
             },
         }
     }
@@ -316,16 +320,16 @@ impl Controller {
                 }
             }
             (Controller::Remote(controller), Processor::Remote(processor)) => {
-                match answered(&controller.deactivate(processor)) {
+                match answer(&controller.deactivate(processor)) {
                     Ok(deactivated) => Ok(Deactivated {
                         plugin: Plugin::Remote(deactivated.plugin),
                         refused: deactivated.refused,
                         pending: deactivated.pending,
                         notices: deactivated.notices,
                     }),
-                    Err(failed) => {
-                        Err(failed.map(|(c, p)| (Controller::Remote(c), Processor::Remote(p))))
-                    }
+                    Err(failed) => Err(refused(failed, |(c, p)| {
+                        (Controller::Remote(c), Processor::Remote(p))
+                    })),
                 }
             }
             _ => panic!("a case has one hosting"),
@@ -343,8 +347,10 @@ impl Controller {
                 .close(processor)
                 .map_err(|failed| failed.map(|(c, p)| (Controller::Local(c), Processor::Local(p)))),
             (Controller::Remote(controller), Processor::Remote(processor)) => {
-                answered(&controller.close(processor)).map_err(|failed| {
-                    failed.map(|(c, p)| (Controller::Remote(c), Processor::Remote(p)))
+                answer(&controller.close(processor)).map_err(|failed| {
+                    refused(failed, |(c, p)| {
+                        (Controller::Remote(c), Processor::Remote(p))
+                    })
                 })
             }
             _ => panic!("a case has one hosting"),
@@ -385,105 +391,14 @@ impl<F: Float> fmt::Debug for Processor<F> {
     }
 }
 
-/// A refused push of either hosting.
-#[derive(Debug)]
-pub(crate) struct PushError<T> {
-    kind: PushErrorKind,
-    item: T,
-}
-
-impl<T> PushError<T> {
-    pub(crate) fn kind(&self) -> PushErrorKind {
-        self.kind
-    }
-
-    pub(crate) fn into_inner(self) -> T {
-        self.item
-    }
-}
-
-impl<T> fmt::Display for PushError<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "push refused: {:?}", self.kind)
-    }
-}
-
-fn local_push<T>(error: host::PushError<T>) -> PushError<T> {
-    PushError {
-        kind: error.kind(),
-        item: error.into_inner(),
-    }
-}
-
-fn remote_push<T>(error: client::PushError<T>) -> PushError<T> {
-    let kind = match error.kind() {
-        client::PushErrorKind::Full => PushErrorKind::Full,
-        client::PushErrorKind::Unsorted => PushErrorKind::Unsorted,
-        client::PushErrorKind::PastBlock => PushErrorKind::PastBlock,
-        other => panic!("a refusal the contract does not know: {other:?}"),
-    };
-    PushError {
-        kind,
-        item: error.into_inner(),
-    }
-}
-
-/// Why a block or a flush failed, in either hosting. Built without allocating, as the cases run `process` under the
-/// allocation check.
-#[derive(Debug)]
-pub(crate) enum ProcessError {
-    Local(host::ProcessError),
-    Remote(client::ProcessError),
-}
-
-impl ProcessError {
-    pub(crate) fn kind(&self) -> ErrorKind {
-        match self {
-            ProcessError::Local(error) => error.kind(),
-            ProcessError::Remote(error) => error.kind(),
-        }
-    }
-
-    pub(crate) fn reason(&self) -> &str {
-        match self {
-            ProcessError::Local(error) => error.reason(),
-            ProcessError::Remote(error) => error.reason(),
-        }
-    }
-}
-
-impl fmt::Display for ProcessError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.reason())
-    }
-}
-
-impl std::error::Error for ProcessError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            ProcessError::Local(error) => error.source(),
-            ProcessError::Remote(error) => error.source(),
-        }
-    }
-}
-
-impl From<ProcessError> for Error {
-    fn from(error: ProcessError) -> Error {
-        match error {
-            ProcessError::Local(error) => error.into(),
-            ProcessError::Remote(error) => error.into(),
-        }
-    }
-}
-
 impl<F: Float> Processor<F> {
     pub(crate) fn push_event<'a>(
         &mut self,
         event: Timed<Event<'a>>,
     ) -> Result<(), PushError<Timed<Event<'a>>>> {
         match self {
-            Processor::Local(processor) => processor.push_event(event).map_err(local_push),
-            Processor::Remote(processor) => processor.push_event(event).map_err(remote_push),
+            Processor::Local(processor) => processor.push_event(event),
+            Processor::Remote(processor) => processor.push_event(event),
         }
     }
 
@@ -492,8 +407,8 @@ impl<F: Float> Processor<F> {
         change: Timed<ParamChange>,
     ) -> Result<(), PushError<Timed<ParamChange>>> {
         match self {
-            Processor::Local(processor) => processor.push_param(change).map_err(local_push),
-            Processor::Remote(processor) => processor.push_param(change).map_err(remote_push),
+            Processor::Local(processor) => processor.push_param(change),
+            Processor::Remote(processor) => processor.push_param(change),
         }
     }
 
@@ -502,12 +417,8 @@ impl<F: Float> Processor<F> {
         modulation: Timed<ParamModulation>,
     ) -> Result<(), PushError<Timed<ParamModulation>>> {
         match self {
-            Processor::Local(processor) => {
-                processor.push_modulation(modulation).map_err(local_push)
-            }
-            Processor::Remote(processor) => {
-                processor.push_modulation(modulation).map_err(remote_push)
-            }
+            Processor::Local(processor) => processor.push_modulation(modulation),
+            Processor::Remote(processor) => processor.push_modulation(modulation),
         }
     }
 
@@ -518,31 +429,25 @@ impl<F: Float> Processor<F> {
         out: &mut Output,
     ) -> Result<(), ProcessError> {
         match self {
-            Processor::Local(processor) => {
-                processor.process(block, out).map_err(ProcessError::Local)
-            }
+            Processor::Local(processor) => processor.process(block, out),
             Processor::Remote(processor) => {
                 let _realtime = tutti_rt_scope::RealtimeScope::enter();
                 out.clear();
                 let audio: &mut [PlanesMut<'_, F>] = std::mem::take(&mut block.audio_out);
-                processor.send(&block).map_err(ProcessError::Remote)?;
-                processor
-                    .recv_deadline(Instant::now() + LIMIT, audio, out)
-                    .map_err(ProcessError::Remote)
+                processor.send(&block)?;
+                processor.recv_deadline(Instant::now() + LIMIT, audio, out)
             }
         }
     }
 
     pub(crate) fn flush(&mut self, out: &mut Output) -> Result<(), ProcessError> {
         match self {
-            Processor::Local(processor) => processor.flush(out).map_err(ProcessError::Local),
+            Processor::Local(processor) => processor.flush(out),
             Processor::Remote(processor) => {
                 let _realtime = tutti_rt_scope::RealtimeScope::enter();
                 out.clear();
-                processor.flush().map_err(ProcessError::Remote)?;
-                processor
-                    .recv_deadline(Instant::now() + LIMIT, &mut [], out)
-                    .map_err(ProcessError::Remote)
+                processor.flush()?;
+                processor.recv_deadline(Instant::now() + LIMIT, &mut [], out)
             }
         }
     }
@@ -550,7 +455,7 @@ impl<F: Float> Processor<F> {
     /// From a server a reset is never refused here: it goes with the next request.
     pub(crate) fn reset(&mut self) -> Result<(), ProcessError> {
         match self {
-            Processor::Local(processor) => processor.reset().map_err(ProcessError::Local),
+            Processor::Local(processor) => processor.reset(),
             Processor::Remote(processor) => {
                 processor.reset();
                 Ok(())

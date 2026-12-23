@@ -7,6 +7,7 @@ members = [
     "crates/tutti-plugin-probe",
     "crates/tutti-plugin-types",
     "crates/tutti-plugin-host",
+    "crates/tutti-plugin-wire",
     "crates/tutti-plugin-client",
     "crates/tutti-plugin-server",
     "crates/tutti-plugin-ump",

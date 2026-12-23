@@ -8,7 +8,7 @@ use keyboard_types::{KeyState, KeyboardEvent};
 use raw_window_handle::HasWindowHandle;
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
-use crate::format::each_format;
+use crate::format::{Loaded, each_format};
 use crate::{Controller, Plugin};
 
 thread_local! {
@@ -24,7 +24,7 @@ thread_local! {
 /// [`Notice::EditorClosed`]: tutti_plugin_types::Notice::EditorClosed
 ///
 /// ```
-/// use tutti_plugin_host::keeping_editors;
+/// use tutti_plugin_host::editor_window::keeping_editors;
 /// # fn with(plugin: &mut tutti_plugin_host::Plugin) {
 /// let notices = keeping_editors(|| plugin.take_notices());
 /// # let _ = notices;
@@ -51,7 +51,19 @@ pub(crate) fn editors_kept() -> bool {
 }
 
 /// The app's answer to a resize the plugin asks for, shared with the binding's host.
-pub(crate) type Resize = Rc<RefCell<dyn FnMut(EditorSize) -> bool>>;
+pub(crate) type Resize = Rc<RefCell<Box<dyn FnMut(EditorSize) -> bool>>>;
+
+/// The answer while no editor is open.
+pub(crate) fn no_answer() -> Box<dyn FnMut(EditorSize) -> bool> {
+    Box::new(|_| false)
+}
+
+/// Drops the app's answer of an editor that a take ended, as [`Editor::close`] does.
+fn forget_ended(binding: &mut dyn EditorBinding, resize: &Resize) {
+    if !binding.is_open() {
+        *resize.borrow_mut() = no_answer();
+    }
+}
 
 /// What an open tells the app before the editor is put in its window.
 pub(crate) type BeforeAttach<'a> = &'a mut dyn FnMut(EditorSize, bool);
@@ -98,9 +110,9 @@ pub(crate) trait EditorBinding {
 
 /// A plugin's editor: the window the plugin draws, inside a window of the app's.
 ///
-/// The app makes its window, [opens](Self::open) the editor in it, sizes the window to [`size`](Self::size) and then
+/// The app makes its window, [opens](Self::open_in) the editor in it, sizes the window to [`size`](Self::size) and then
 /// shows it. It resizes through [`adjust_size`](Self::adjust_size) and [`set_size`](Self::set_size) as its user drags,
-/// and answers the plugin's own requests in the closure of [`Load::with_editor_resize`](crate::Load::with_editor_resize). Closing or
+/// and answers the plugin's own requests in the closure it opened the editor with. Closing or
 /// dropping the plugin ends an open editor first; activating and deactivating keep it.
 ///
 /// Keys and focus are forwarded with [`key`](Self::key) and [`focus`](Self::focus). What only one format has is reached
@@ -112,9 +124,10 @@ pub(crate) trait EditorBinding {
 /// blank. [`RunLoop`](crate::RunLoop) shows the loop. On Windows and macOS the app also runs the platform's own event
 /// loop on the main thread (Win32 messages, the Cocoa run loop), which the window is drawn and clicked through.
 /// On X11 the process needs an `XSetErrorHandler` that returns, as GTK and Qt set one: Xlib's own ends the
-/// process at an error, and many plugins make some as they open. A plugin server has one.
+/// process at an error, and many plugins make some as they open.
 pub struct Editor<'a> {
     binding: &'a mut dyn EditorBinding,
+    resize: &'a Resize,
 }
 
 impl fmt::Debug for Editor<'_> {
@@ -124,12 +137,17 @@ impl fmt::Debug for Editor<'_> {
 }
 
 impl<'a> Editor<'a> {
-    fn new(binding: &'a mut dyn EditorBinding) -> Option<Editor<'a>> {
-        binding.available().then_some(Editor { binding })
+    fn new(binding: &'a mut dyn EditorBinding, resize: &'a Resize) -> Option<Editor<'a>> {
+        binding.available().then_some(Editor { binding, resize })
     }
 
     /// Makes the editor in `parent`, at `scale` (`2.0` being 200%), and shows it. The window object is kept until the
     /// plugin no longer has its handle.
+    ///
+    /// `resize` answers the sizes the plugin asks for while the editor is open: it runs on the main thread, inside the
+    /// plugin's call, and answers true when the app's window took the size. It must not call the plugin; a request made
+    /// while it runs is answered false. One asked for from another thread does not reach it and is
+    /// [`Notice::EditorResize`](tutti_plugin_types::Notice::EditorResize).
     ///
     /// The scale is told where the format wants it: not on macOS, whose sizes are logical. A plugin that does not take a
     /// scale is not an error.
@@ -141,16 +159,36 @@ impl<'a> Editor<'a> {
     /// - [`ErrorKind::InvalidInput`], and the plugin is not called: the editor is open already, or `scale` is not a
     ///   positive normal number. Also a window that gives no handle or one of another window system.
     /// - [`ErrorKind::Refused`], or the binding's kind: the plugin did not make or attach its editor.
-    pub fn open(
+    pub fn open_in(
         &mut self,
         parent: impl HasWindowHandle + 'static,
         scale: f64,
+        resize: impl FnMut(EditorSize) -> bool + 'static,
     ) -> Result<(), Error> {
-        check_scale("open", scale)?;
-        self.binding.open(Box::new(parent), scale, None)
+        self.open_with(Box::new(parent), scale, Box::new(resize), None)
     }
 
-    /// [`open`](Self::open), for an app whose window is not yet the editor's size. `sized` is called with the size the
+    fn open_with(
+        &mut self,
+        parent: Box<dyn HasWindowHandle>,
+        scale: f64,
+        resize: Box<dyn FnMut(EditorSize) -> bool>,
+        sized: Option<BeforeAttach<'_>>,
+    ) -> Result<(), Error> {
+        check_scale("open", scale)?;
+        if self.binding.is_open() {
+            // The binding refuses it; the open editor keeps its answer.
+            return self.binding.open(parent, scale, sized);
+        }
+        *self.resize.borrow_mut() = resize;
+        let opened = self.binding.open(parent, scale, sized);
+        if opened.is_err() {
+            *self.resize.borrow_mut() = no_answer();
+        }
+        opened
+    }
+
+    /// [`open`](Self::open_in), for an app whose window is not yet the editor's size. `sized` is called with the size the
     /// plugin would have and whether it [resizes](Self::can_resize), after the scale and before the editor is put in
     /// the window: the app gives its window that size then, as `gui.h` and the SDK's sample host order it. A VST 3
     /// plugin is asked before the scale, as that sample does. It is not called for a plugin that gives no size before
@@ -158,15 +196,15 @@ impl<'a> Editor<'a> {
     ///
     /// # Errors
     ///
-    /// As [`open`](Self::open), and [`ErrorKind::Malformed`] for a size the plugin gives that is no size.
-    pub fn open_sized(
+    /// As [`open`](Self::open_in), and [`ErrorKind::Malformed`] for a size the plugin gives that is no size.
+    pub(crate) fn open_sized(
         &mut self,
         parent: impl HasWindowHandle + 'static,
         scale: f64,
+        resize: impl FnMut(EditorSize) -> bool + 'static,
         mut sized: impl FnMut(EditorSize, bool),
     ) -> Result<(), Error> {
-        check_scale("open", scale)?;
-        self.binding.open(Box::new(parent), scale, Some(&mut sized))
+        self.open_with(Box::new(parent), scale, Box::new(resize), Some(&mut sized))
     }
 
     /// Tells the editor its window has the keyboard focus, or has lost it (VST 3 `IPlugView::onFocus`). CLAP has no
@@ -224,7 +262,7 @@ impl<'a> Editor<'a> {
         self.binding.adjust_size(size)
     }
 
-    /// Tells the editor a new scale, as [`open`](Self::open) does: the app's window moved to a display of another one.
+    /// Tells the editor a new scale, as [`open`](Self::open_in) does: the app's window moved to a display of another one.
     /// The plugin may then ask for another size.
     ///
     /// # Errors
@@ -240,6 +278,7 @@ impl<'a> Editor<'a> {
     /// A size or a close the plugin told of this editor and the app has not taken is in no later take.
     pub fn close(&mut self) {
         self.binding.close();
+        *self.resize.borrow_mut() = no_answer();
     }
 }
 
@@ -297,23 +336,33 @@ pub(crate) fn not_open(call: &str) -> Error {
 }
 
 impl Plugin {
+    /// Drops the app's answer when no editor is open any more.
+    pub(crate) fn forget_ended_editor(&mut self) {
+        each_format!(&mut self.loaded, Loaded(plugin) => forget_ended(plugin, &self.resize));
+    }
+
     /// The plugin's editor: `None` for a plugin with no editor for this window system (CLAP: none embedded in this platform's window; VST 3: no view, or none of
     /// this platform type).
     ///
     /// A VST 3 plugin says whether it has an editor only by making its view, so the first call makes it and
-    /// [`Editor::open`] attaches that one.
+    /// [`Editor::open_in`] attaches that one.
     ///
     /// What the plugin tells an inactive plugin's host of its editor is in the first
     /// [`take_notices`](Controller::take_notices) after it is activated.
     pub fn editor(&mut self) -> Option<Editor<'_>> {
-        each_format!(self, Plugin(plugin) => Editor::new(plugin))
+        each_format!(&mut self.loaded, Loaded(plugin) => Editor::new(plugin, &self.resize))
     }
 }
 
 impl Controller {
+    /// Drops the app's answer when no editor is open any more.
+    pub(crate) fn forget_ended_editor(&mut self) {
+        forget_ended(self.binding.editor(), &self.resize);
+    }
+
     /// The editor of the active plugin, as [`Plugin::editor`].
     pub fn editor(&mut self) -> Option<Editor<'_>> {
-        Editor::new(self.binding.editor())
+        Editor::new(self.binding.editor(), &self.resize)
     }
 }
 
@@ -327,10 +376,10 @@ mod tests {
     fn a_resize_to_no_size_is_refused_without_asking_the_app() {
         let asked = Rc::new(Cell::new(0));
         let count = Rc::clone(&asked);
-        let resize: Resize = Rc::new(RefCell::new(move |_| {
+        let resize: Resize = Rc::new(RefCell::new(Box::new(move |_| {
             count.set(count.get() + 1);
             true
-        }));
+        })));
         let largest = i64::from(i32::MAX);
         for (width, height) in [(largest + 1, 1), (1, largest + 1), (-1, 1), (1, -1)] {
             assert!(!answer(&resize, width, height), "{width} by {height}");
@@ -338,5 +387,20 @@ mod tests {
         assert_eq!(asked.get(), 0);
         assert!(answer(&resize, largest, 0));
         assert_eq!(asked.get(), 1);
+    }
+
+    #[test]
+    fn a_resize_during_the_answer_is_refused_without_asking_the_app_again() {
+        let resize: Resize = Rc::new(RefCell::new(no_answer()));
+        let asked = Rc::new(Cell::new(0));
+        let (again, count) = (Rc::clone(&resize), Rc::clone(&asked));
+        *resize.borrow_mut() = Box::new(move |_| {
+            count.set(count.get() + 1);
+            assert!(!answer(&again, 2, 2));
+            true
+        });
+        assert!(answer(&resize, 1, 1));
+        assert_eq!(asked.get(), 1);
+        *resize.borrow_mut() = no_answer();
     }
 }

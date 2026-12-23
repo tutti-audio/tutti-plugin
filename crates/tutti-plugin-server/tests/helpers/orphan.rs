@@ -4,14 +4,16 @@
 //! `plugin-server-orphan <what> <server> <format> <file> [<file>]`
 
 use std::process::ExitCode;
+use std::time::Duration;
 
-use tutti_plugin_client::{ErrorKind, Host, Server, ServerOptions};
+use tutti_plugin_client::{ErrorKind, Server};
 use tutti_plugin_db::{ClapId, ClassUid, PluginId};
+use tutti_plugin_types::{Host, PluginSource};
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let what = args[0].to_str().expect("a word");
-    let server = Server::spawn(ServerOptions::new(&args[1])).expect("the server starts");
+    let server = Server::spawn(&args[1], Duration::from_secs(60)).expect("the server starts");
     let id = match args[2].to_str() {
         Some("CLAP") => PluginId::Clap(ClapId::new("tutti.fault".to_owned()).expect("an id")),
         _ => {
@@ -24,7 +26,10 @@ fn main() -> ExitCode {
             PluginId::Vst3(ClassUid::from(bytes))
         }
     };
-    let load = |file: &std::ffi::OsString| server.load(file, &id, Host::new("orphan", "1.0"));
+    let load = |file: &std::ffi::OsString| {
+        let source = PluginSource::new(file).with_id(id.clone());
+        server.load(source, &Host::new("orphan", "1.0"))
+    };
     match what {
         // The first file hangs the server's main thread; the test then kills this process.
         "die" => {

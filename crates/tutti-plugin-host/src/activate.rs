@@ -1,10 +1,12 @@
 //! `Plugin::activate`: an inactive [`Plugin`] becomes a [`Controller`] and a [`Processor`].
 
+use std::rc::Rc;
+
 use tutti_buffers::{ChannelMap, Float};
 use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Failed, Layout, Ports, Setup};
 
 use crate::controller::ControllerBinding;
-use crate::format::{FormatPlugin, each_format};
+use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::input::BlockInput;
 use crate::notices::Levels;
 use crate::param_sender::ParamSender;
@@ -54,6 +56,7 @@ impl Plugin {
     ) -> Result<(Controller, Processor<F>), Failed<Plugin>> {
         let mut plugin = self;
         let instance = plugin.id();
+        let resize = Rc::clone(&plugin.resize);
         // Taken before anything is read, so what is raised from here on is not lost.
         let mut notices = plugin.take_levels().before_activation();
         let ports = match plugin
@@ -64,9 +67,15 @@ impl Plugin {
             Err(error) => return Err(Failed::new(plugin, error)),
         };
         let activated = each_format!(
-            plugin,
-            Plugin(plugin) => FormatPlugin::activate::<F>(plugin, &ports, &setup)
-        )?;
+            plugin.loaded,
+            Loaded(plugin) => FormatPlugin::activate::<F>(plugin, &ports, &setup)
+        )
+        .map_err(|failed| {
+            failed.map(|loaded| Plugin {
+                loaded,
+                resize: Rc::clone(&resize),
+            })
+        })?;
         notices.merge(activated.raised);
         Ok((
             Controller::new(
@@ -75,6 +84,7 @@ impl Plugin {
                 instance,
                 activated.sender,
                 notices,
+                resize,
             ),
             Processor::new(activated.processor, activated.input, instance),
         ))
@@ -117,8 +127,8 @@ impl Plugin {
             return Ok(ports);
         }
         each_format!(
-            self,
-            Plugin(plugin) => FormatPlugin::request_layout(plugin, &ports, &setup.layout)
+            &mut self.loaded,
+            Loaded(plugin) => FormatPlugin::request_layout(plugin, &ports, &setup.layout)
         )?;
         // A plugin may say its ports changed because it was asked to change them: they are read next.
         notices.merge(self.take_levels().before_activation());

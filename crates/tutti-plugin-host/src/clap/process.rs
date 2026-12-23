@@ -17,8 +17,9 @@ use crate::clap::events_out;
 use crate::clap::param_io::ProcessorParams;
 use crate::clap::transport;
 use crate::input::{BlockInput, emptied};
-use crate::process::{Cause, MAX_AUDIO_PORTS, ProcessError};
+use crate::process::MAX_AUDIO_PORTS;
 use crate::processor::ProcessorBinding;
+use tutti_plugin_types::ProcessError;
 
 /// The frames a flush's lists are made for. A flush has none, and the binding takes an event before its list's last
 /// frame: one frame is room for offset 0 alone.
@@ -214,11 +215,12 @@ impl<F: Float> ProcessorBinding<F> for Audio {
 }
 
 fn failed(error: tutti_clap::Error, reason: &'static str) -> ProcessError {
-    ProcessError::caused(
-        crate::clap::error_map::clap_kind(error.kind()),
-        reason,
-        Cause::Clap(error),
-    )
+    let kind = crate::clap::error_map::clap_kind(error.kind());
+    if kind == ErrorKind::MainThread {
+        return ProcessError::new(kind, reason)
+            .caused_by("the plugin was loaded on this thread: use its processor on another");
+    }
+    ProcessError::new(kind, reason).caused_by(error)
 }
 
 fn invalid(reason: &'static str) -> ProcessError {

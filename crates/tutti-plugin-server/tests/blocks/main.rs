@@ -20,11 +20,10 @@ use tutti_plugin_client::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesM
 use tutti_plugin_client::tutti_events::Timed;
 use tutti_plugin_client::tutti_param::ParamId;
 use tutti_plugin_client::tutti_plugin_types::{Layout, Notice, OutEvent, State};
-use tutti_plugin_client::tutti_units::{Losses, Normalized, SampleRate, Samples};
-use tutti_plugin_client::{
-    Controller, ErrorKind, Output, Process, ProcessError, Processor, Server, Setup,
-};
+use tutti_plugin_client::tutti_units::{Losses, Normalized, Samples};
+use tutti_plugin_client::{Controller, ErrorKind, Output, Process, Processor, Server};
 use tutti_plugin_db::Format;
+use tutti_plugin_types::ProcessError;
 use tutti_shared_plugin::transcript::{self, Saved};
 
 use crate::support::*;
@@ -70,21 +69,12 @@ fn receive(
     processor.recv_deadline(deadline, &mut outputs, out)
 }
 
-fn setup_of(plugin: &mut tutti_plugin_client::Plugin) -> Setup {
-    let ports = get(plugin.ports());
-    Setup::new(
-        SampleRate::HZ_44100,
-        MaxBlock::new(Samples::new(FRAMES)).expect("a block"),
-        Layout::default_for(&ports),
-    )
-}
-
 /// The fault plugin in `mode`, active.
 fn faulty(server: &Server, rig: &Rig, name: &str, mode: &str) -> (Controller, Processor<f32>) {
     let file = rig.fault(Format::Clap, name, mode);
     let mut plugin = load(server, &file);
-    let setup = setup_of(&mut plugin);
-    get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()))
+    let setup = crate::fault::setup_of(&mut plugin);
+    get(plugin.activate::<f32>(setup))
 }
 
 /// A plugin whose blocks wait until the returned file is made.
@@ -267,9 +257,8 @@ fn a_dropped_controller_leaves_the_processor_gone_and_a_dropped_processor_does_n
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
 
     let mut plugin = load(&server, &rig.shared(Format::Clap));
-    let setup = setup_of(&mut plugin);
-    let (mut controller, processor) =
-        get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()));
+    let setup = crate::fault::setup_of(&mut plugin);
+    let (mut controller, processor) = get(plugin.activate::<f32>(setup));
     drop(processor);
     // The plugin stays active and answers.
     get(controller.save());
@@ -286,28 +275,27 @@ fn deactivation_waits_for_the_block_that_runs() {
     drop(load(&server, &other));
     assert!(deactivated.try_recv().is_err(), "the block still runs");
     release.now();
-    let deactivated = get(deactivated).unwrap_or_else(|e| panic!("{}", e.error()));
+    let deactivated = get(deactivated);
     let mut plugin = deactivated.plugin;
-    let setup = setup_of(&mut plugin);
-    let (again, processor) =
-        get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()));
-    get(again.close(processor)).unwrap_or_else(|e| panic!("{}", e.error()));
+    let setup = crate::fault::setup_of(&mut plugin);
+    let (again, processor) = get(plugin.activate::<f32>(setup));
+    get(again.close(processor));
 }
 
 #[test]
 fn an_activation_too_large_for_the_exchange_is_unsupported() {
     let (rig, server) = (Rig::new(), server());
     let mut plugin = load(&server, &rig.shared(Format::Clap));
-    let mut setup = setup_of(&mut plugin);
+    let mut setup = crate::fault::setup_of(&mut plugin);
     setup.max_block = MaxBlock::new(Samples::new(1 << 22)).expect("a block");
-    let failed = get(plugin.activate::<f32>(setup.clone())).expect_err("too large");
+    let failed = answer(plugin.activate::<f32>(setup.clone())).expect_err("too large");
     let (plugin, error) = failed.into_parts();
+    let plugin = plugin.expect("the server is there");
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     // The plugin came back as it was.
     setup.max_block = MaxBlock::new(Samples::new(FRAMES)).expect("a block");
-    let (controller, processor) =
-        get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()));
-    get(controller.close(processor)).unwrap_or_else(|e| panic!("{}", e.error()));
+    let (controller, processor) = get(plugin.activate::<f32>(setup));
+    get(controller.close(processor));
 }
 
 #[test]
@@ -315,7 +303,7 @@ fn a_value_set_between_a_send_and_its_receive_is_pending_until_a_later_answer() 
     let (rig, server) = (Rig::new(), server());
     let file = rig.shared(Format::Clap);
     let mut plugin = load(&server, &file);
-    let setup = setup_of(&mut plugin);
+    let setup = crate::fault::setup_of(&mut plugin);
     let ports = get(plugin.ports());
     let id = get(plugin.params())
         .into_iter()
@@ -326,8 +314,7 @@ fn a_value_set_between_a_send_and_its_receive_is_pending_until_a_later_answer() 
         })
         .expect("a writable parameter")
         .id();
-    let (mut controller, mut processor) =
-        get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()));
+    let (mut controller, mut processor) = get(plugin.activate::<f32>(setup));
     let half = Normalized::new(0.5).expect("in range");
     let mut out = Output::new(&Default::default());
     let inputs: Vec<Vec<f32>> = ports
@@ -384,8 +371,8 @@ fn refusing(trigger: u8) -> State {
 /// The shared plugin, active.
 fn shared(server: &Server, rig: &Rig, format: Format) -> (Controller, Processor<f32>) {
     let mut plugin = load(server, &rig.shared(format));
-    let setup = setup_of(&mut plugin);
-    get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()))
+    let setup = crate::fault::setup_of(&mut plugin);
+    get(plugin.activate::<f32>(setup))
 }
 
 #[test]
@@ -402,7 +389,7 @@ fn a_value_the_edit_controller_refuses_is_a_notice() {
     get(controller.save());
     let notices = controller.take_notices();
     assert!(notices.contains(&Notice::SetRefused { id }), "{notices:?}");
-    get(controller.close(processor)).unwrap_or_else(|e| panic!("{}", e.error()));
+    get(controller.close(processor));
 }
 
 /// The activation the server refuses has satisfied nothing: what the app had not taken is still there.
@@ -412,10 +399,11 @@ fn an_activation_that_fails_gives_the_notices_back() {
     let mut plugin = load(&server, &rig.shared(Format::Clap));
     drop(plugin.take_notices());
     get(plugin.restore(&refusing(VALUES_CHANGED)));
-    let mut setup = setup_of(&mut plugin);
+    let mut setup = crate::fault::setup_of(&mut plugin);
     setup.layout = Layout::default();
-    let failed = get(plugin.activate::<f32>(setup)).expect_err("no ports in the layout");
-    let (mut plugin, _) = failed.into_parts();
+    let failed = answer(plugin.activate::<f32>(setup)).expect_err("no ports in the layout");
+    let (plugin, _) = failed.into_parts();
+    let mut plugin = plugin.expect("the server is there");
     assert_eq!(
         plugin.take_notices(),
         [Notice::ParamsChanged {
@@ -435,7 +423,7 @@ fn a_restore_that_fails_leaves_the_values_pending() {
     let error = answer(controller.restore(&refusing(0))).expect_err("refused");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     assert_eq!(controller.pending(), set);
-    get(controller.close(processor)).unwrap_or_else(|e| panic!("{}", e.error()));
+    get(controller.close(processor));
 }
 
 #[test]
@@ -572,14 +560,14 @@ fn a_server_runs_a_thousand_plugins() {
     let mut plugins: Vec<_> = (0..MANY)
         .map(|_| {
             let mut plugin = load(&server, &file);
-            let setup = setup_of(&mut plugin);
-            get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()))
+            let setup = crate::fault::setup_of(&mut plugin);
+            get(plugin.activate::<f32>(setup))
         })
         .collect();
     for (_, processor) in &mut plugins {
         run_block(processor);
     }
     for (controller, processor) in plugins {
-        get(controller.close(processor)).unwrap_or_else(|e| panic!("{}", e.error()));
+        get(controller.close(processor));
     }
 }

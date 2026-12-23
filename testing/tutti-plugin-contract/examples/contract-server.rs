@@ -68,5 +68,5 @@ fn redisplay() {
 fn main() -> std::process::ExitCode {
     #[cfg(all(unix, not(target_os = "macos")))]
     redisplay();
-    tutti_plugin_server::run()
+    tutti_plugin_server::run().into()
 }

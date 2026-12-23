@@ -12,7 +12,7 @@ use crate::Editor;
 use crate::Reply;
 use crate::activation::{self, Activate};
 use crate::connection::Connection;
-use crate::wire::{Answer, Ask};
+use tutti_plugin_wire::{Answer, Ask};
 
 /// A loaded, inactive plugin in a server: `tutti_plugin_host::Plugin` over there, with its calls and their rules.
 ///
@@ -96,7 +96,7 @@ impl Plugin {
     }
 
     /// The plugin's editor, in a window of the server's. It is always `Some`: whether the plugin has an editor is
-    /// known only to the server, and [`Editor::open`] says it.
+    /// known only to the server, and [`Editor::open_window`] says it.
     pub fn editor(&mut self) -> Option<Editor<'_>> {
         Some(Editor::new(&self.connection, self.id))
     }
@@ -106,6 +106,7 @@ impl Plugin {
     /// The server takes after each call into the plugin, those of its run loop among them, and when the plugin raises
     /// its wake, so what a call raised is
     /// here when its reply is. Each [`Notice`] means what it does in `tutti_plugin_host::Plugin::take_notices`.
+    /// [`Notice::EditorResize`] comes for every ask of an editor inside a window of the app's, which the server answers no.
     /// [`Notice::RunLoopChanged`] never comes: the server serves the plugin's timers and descriptors itself.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
@@ -129,9 +130,9 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// A [`Failed`](crate::Failed) giving the plugin back, inactive, with the in-process host's kind and reason;
-    /// [`ErrorKind::Unsupported`] for an activation too large to carry between the processes, and
-    /// [`ErrorKind::Gone`] when the server has ended.
+    /// A [`Failed`](crate::Failed) giving the plugin back, inactive, with the in-process host's kind and reason, or
+    /// [`ErrorKind::Unsupported`] for an activation too large to carry between the processes. It gives nothing back
+    /// with [`ErrorKind::Gone`]: the server has ended.
     pub fn activate<F: Float>(self, setup: Setup) -> Activate<F> {
         activation::activate(self, setup)
     }

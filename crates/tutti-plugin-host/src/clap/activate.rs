@@ -7,7 +7,6 @@ use tutti_plugin_types::{
 };
 use tutti_units::{Latency, Samples, Tail};
 
-use crate::Plugin;
 use crate::activate::Activated;
 use crate::clap::error_map;
 use crate::clap::notices::take_levels;
@@ -15,6 +14,7 @@ use crate::clap::param_io;
 use crate::clap::ports::note_ports;
 use crate::clap::process::Audio;
 use crate::convert::EVENT_BYTES;
+use crate::format::Loaded;
 use crate::input::BlockInput;
 
 /// Activates the plugin for `F`: the plugin is told the render mode, the layout is applied, the plugin is activated
@@ -23,11 +23,11 @@ pub(crate) fn activate<F: Float>(
     mut plugin: Binding<Inactive>,
     ports: &Ports,
     setup: &Setup,
-) -> Result<Activated<F>, Failed<Plugin>> {
+) -> Result<Activated<F>, Failed<Loaded>> {
     if let Err(error) =
         render(&mut plugin, setup.mode).and_then(|()| switch::<F>(&mut plugin, &setup.layout))
     {
-        return Err(Failed::new(Plugin::Clap(plugin), error));
+        return Err(Failed::new(Loaded::Clap(plugin), error));
     }
     let events = input_events(setup);
     let note_ports = note_ports(&mut plugin, &ports.event_inputs);
@@ -43,7 +43,7 @@ pub(crate) fn activate<F: Float>(
         Err(failed) => {
             let (plugin, error) = failed.into_parts();
             return Err(Failed::new(
-                Plugin::Clap(plugin),
+                Loaded::Clap(plugin),
                 error_map::clap("activate: the plugin was not activated", error),
             ));
         }

@@ -1,13 +1,14 @@
 //! One activation, from the main thread.
 
 use std::sync::Arc;
+use tutti_plugin_host::param_values;
 
 use tutti_ipc_channel::OwnedHandle;
-use tutti_plugin_client::tutti_plugin_types::{Activation, ParamId};
-use tutti_plugin_client::tutti_units::Normalized;
-use tutti_plugin_client::wire::Answer;
-use tutti_plugin_client::{ControllerCounts, Error, ErrorKind, InstanceId, Notice, Setup};
 use tutti_plugin_host::{Controller, Plugin};
+use tutti_plugin_types::{Activation, ParamId};
+use tutti_plugin_types::{ControllerCounts, Error, ErrorKind, InstanceId, Notice, Setup};
+use tutti_plugin_wire::Answer;
+use tutti_units::Normalized;
 
 use crate::audio::{self, Either, Running, Signal, Width};
 use crate::plugins::{State, closed};
@@ -79,7 +80,7 @@ pub(super) fn activate<F: Width>(
     }
     signal.begin();
     let name = format!("tp-audio-{}", id.0);
-    let params = controller.set_refusals();
+    let params = param_values::set_refusals(&mut controller);
     let signal = Arc::clone(signal);
     let Running { thread, realtime } =
         match audio::start(name, responder, processor, &setup, params.len(), signal) {

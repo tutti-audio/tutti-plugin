@@ -2,14 +2,18 @@
 //! implements, and [`each_format`], the one place a value with a variant per format is taken apart.
 
 use tutti_buffers::Float;
-use tutti_plugin_db::Format;
+use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
-    Closed, Error, Failed, InstanceId, Layout, ParamInfo, Ports, Setup, State,
+    Closed, Error, ErrorKind, Failed, Host, InstanceId, Layout, ParamInfo, PluginSource, Ports,
+    Setup, State,
 };
 
-use crate::Plugin;
 use crate::activate::Activated;
+use tutti_rt_main_thread::MainThreadMarker;
+
+use crate::editor::Resize;
 use crate::edits::Edits;
+use crate::error_map;
 use crate::notices::Levels;
 
 /// Runs `$body` with `$inner` bound to what `$value` holds, whichever format's variant of `$of` it is. The body is
@@ -28,6 +32,71 @@ macro_rules! each_format {
     };
 }
 pub(crate) use each_format;
+
+/// A loaded, inactive plugin of either format.
+#[derive(Debug)]
+pub(crate) enum Loaded {
+    #[cfg(feature = "clap")]
+    Clap(tutti_clap::Plugin<tutti_clap::Inactive>),
+    #[cfg(feature = "vst3")]
+    Vst3(tutti_vst3::Plugin<tutti_vst3::Inactive>),
+}
+
+impl Loaded {
+    /// Loads the plugin `source` names. Without an id the file's extension says the format.
+    pub(crate) fn load(
+        source: &PluginSource,
+        host: &Host,
+        resize: Resize,
+        main: MainThreadMarker,
+    ) -> Result<Loaded, Error> {
+        let path = source.path();
+        match (source.format()?, source.id()) {
+            #[cfg(feature = "clap")]
+            (Format::Clap, id) => {
+                let id = id.and_then(|id| match id {
+                    PluginId::Clap(id) => Some(id),
+                    _ => None,
+                });
+                crate::clap::load(main, path, id, host, resize).map(Loaded::Clap)
+            }
+            #[cfg(feature = "vst3")]
+            (Format::Vst3, id) => {
+                let id = id.and_then(|id| match id {
+                    PluginId::Vst3(uid) => Some(uid),
+                    _ => None,
+                });
+                crate::vst3::load(main, path, id, host, resize).map(Loaded::Vst3)
+            }
+            #[allow(
+                unreachable_patterns,
+                reason = "an arm is unreachable only when its format's feature is on"
+            )]
+            (other, _) => Err(error_map::unsupported("load", other)),
+        }
+    }
+}
+
+/// The one of `ids`, the plugins of the file a source without an id names. `show` is the id as an app writes it.
+pub(crate) fn only<T>(ids: Vec<T>, show: impl Fn(T) -> Option<PluginId>) -> Result<T, Error> {
+    if ids.len() > 1 {
+        let ids: Vec<_> = ids
+            .into_iter()
+            .filter_map(show)
+            .map(|id| id.to_string())
+            .collect();
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!(
+                "load: the file has several plugins, name one: {}",
+                ids.join(", ")
+            ),
+        ));
+    }
+    ids.into_iter()
+        .next()
+        .ok_or_else(|| Error::new(ErrorKind::NotFound, "load: the file has no plugin"))
+}
 
 /// A format's loaded, inactive plugin.
 pub(crate) trait FormatPlugin: Sized {
@@ -57,11 +126,11 @@ pub(crate) trait FormatPlugin: Sized {
     /// Gives the plugin the bytes of `state`, which [`check_state`](Self::check_state) passed.
     fn load_state(&mut self, state: &State) -> Result<(), Error>;
 
-    fn close(self) -> Result<Closed, Failed<Plugin>>;
+    fn close(self) -> Result<Closed, Failed<Loaded>>;
 
     fn activate<F: Float>(
         self,
         ports: &Ports,
         setup: &Setup,
-    ) -> Result<Activated<F>, Failed<Plugin>>;
+    ) -> Result<Activated<F>, Failed<Loaded>>;
 }

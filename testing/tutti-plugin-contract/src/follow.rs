@@ -3,6 +3,7 @@
 //! plugin is one object, so its host has nothing to tell it.
 
 use std::num::NonZeroU32;
+use tutti_plugin_host::param_values::tell_edit_controller;
 
 use crate::hosting::{Controller, Processor};
 use tutti_midi1::U7;
@@ -259,9 +260,7 @@ fn told_after_blocks(ctx: &Ctx<'_>) {
     let gain = id::GAIN;
     push_value(&mut processor, 5, gain, 0.25);
     run(&mut processor);
-    controller
-        .tell_edit_controller(ParamId::new(gain), n(0.875))
-        .expect("a value");
+    tell_edit_controller(&mut controller, ParamId::new(gain), n(0.875)).expect("a value");
     take(&mut controller);
     assert_eq!(told(&mut controller), [(gain, 0.25), (gain, 0.875)]);
     assert_value(&mut controller, gain, 0.875);
@@ -275,9 +274,7 @@ fn told_then_values_change(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     let gain = id::GAIN;
     set(&mut controller, gain, 0.25);
-    controller
-        .tell_edit_controller(ParamId::new(gain), n(0.875))
-        .expect("a value");
+    tell_edit_controller(&mut controller, ParamId::new(gain), n(0.875)).expect("a value");
     change_values(&mut controller, 0.875);
     assert_eq!(
         controller
@@ -289,9 +286,7 @@ fn told_then_values_change(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(points(&mut controller), [(gain, 0.25, 0)]);
 
-    controller
-        .tell_edit_controller(ParamId::new(gain), n(0.875))
-        .expect("a value");
+    tell_edit_controller(&mut controller, ParamId::new(gain), n(0.875)).expect("a value");
     change_values(&mut controller, 0.875);
     assert_eq!(controller.pending().count(), 0);
     push_value(&mut processor, 5, gain, 0.625);

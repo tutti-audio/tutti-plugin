@@ -8,8 +8,8 @@ use tutti_plugin_types::InstanceId;
 use super::factory::{Lifetime, dropped};
 use super::{DocumentController, NUMBER, RANGE, another, done, request, request_with, taken, tell};
 use crate::connection::Connection;
-use crate::wire::ara::{Answer, Ask, Renderer};
 use crate::{Plugin, Reply};
+use tutti_plugin_wire::ara::{Answer, Ask, Renderer};
 
 impl Plugin {
     /// Binds the plugin to `document`, as `tutti_plugin_host::Plugin::bind_ara`, with its rules: **right after the

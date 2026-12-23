@@ -54,15 +54,15 @@ mod os;
 mod plugins;
 
 use std::io;
-use std::process::ExitCode;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
 
 use tutti_ipc_channel::{HandleReceiver, Handles, open};
-use tutti_plugin_client::wire::MAX_MESSAGE;
+use tutti_plugin_host::EditorSize;
+use tutti_plugin_host::editor_window::keeping_editors;
 use tutti_plugin_host::web_time::Instant;
-use tutti_plugin_host::{EditorSize, keeping_editors};
+use tutti_plugin_wire::MAX_MESSAGE;
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::inbox::{Event, Inbox, Taker};
@@ -72,28 +72,35 @@ use crate::plugins::Plugins;
 /// How long the main thread has to finish once the client is gone.
 const GRACE: Duration = Duration::from_secs(2);
 
+/// Whether a client started this process, whose work is then [`run`].
+pub fn started_as_server() -> bool {
+    std::env::args_os()
+        .nth(1)
+        .is_some_and(|first| first == tutti_plugin_wire::SERVER_FLAG)
+}
+
 /// Serves the client that started this process, until the client is gone. Call it on the process's main thread, first:
 /// it takes the channel's handles from the standard input before anything else runs.
 ///
-/// It returns a failure for a process that no client started, or when called off the main thread.
-pub fn run() -> ExitCode {
+/// It returns the code the process is to end with: 1 for a process that no client started, or when called off the main thread.
+pub fn run() -> u8 {
     let mut line = String::new();
     if io::stdin().read_line(&mut line).is_err() {
-        return ExitCode::FAILURE;
+        return 1;
     }
     let Ok(handles) = line.trim().parse::<Handles>() else {
-        return ExitCode::FAILURE;
+        return 1;
     };
     let Ok((sender, receiver)) = open(handles, MAX_MESSAGE) else {
-        return ExitCode::FAILURE;
+        return 1;
     };
     let Some(main) = MainThreadMarker::new() else {
-        return ExitCode::FAILURE;
+        return 1;
     };
     tutti_plugin_child::suppress_error_ui();
 
     let Ok((mut main_loop, waker)) = MainLoop::new() else {
-        return ExitCode::FAILURE;
+        return 1;
     };
     let (queue, events) = mpsc::channel();
     let mut plugins = Plugins::new(main, sender, waker.clone());
@@ -105,7 +112,7 @@ pub fn run() -> ExitCode {
             read(receiver, &queue, &waker, ended);
         });
     if reader.is_err() || !plugins.greet() {
-        return ExitCode::FAILURE;
+        return 1;
     }
     let mut server = Server {
         inbox: Inbox::new(events),
@@ -123,7 +130,7 @@ struct Server {
     inbox: Inbox,
     plugins: Plugins,
     /// How the process is to end, once a turn has found that it is.
-    ended: Option<ExitCode>,
+    ended: Option<u8>,
 }
 
 impl Server {
@@ -133,12 +140,12 @@ impl Server {
         let asked = match self.inbox.next(taker) {
             Some(Event::Message(message, handles)) => {
                 if !self.plugins.request(&message, handles) {
-                    self.ended = Some(ExitCode::FAILURE);
+                    self.ended = Some(1);
                 }
                 true
             }
             Some(Event::End) => {
-                self.ended = Some(ExitCode::SUCCESS);
+                self.ended = Some(0);
                 true
             }
             None => false,
@@ -152,7 +159,7 @@ impl Server {
     }
 
     /// One pass of the main loop; how the process ends, when it is to.
-    fn pass(&mut self, main_loop: &mut MainLoop) -> Option<ExitCode> {
+    fn pass(&mut self, main_loop: &mut MainLoop) -> Option<u8> {
         // One request and one look at what was raised a pass, then every plugin's run loop: neither starves the other.
         // With more that may be waiting, the wait only looks. No plugin is on the stack here: what waited to end is
         // done first, and again after the take, for what that brought.

@@ -14,8 +14,8 @@ use tutti_ara::{
 };
 use tutti_ipc_channel::OwnedHandle;
 use tutti_ipc_exchange::{DisconnectHandle, Requester};
-use tutti_plugin_client::wire;
-use tutti_plugin_client::wire::audio::{HEADER, Request, Tag, frame_bytes, layout, most_frames};
+use tutti_plugin_wire as wire;
+use tutti_plugin_wire::audio::{HEADER, Request, Tag, frame_bytes, layout, most_frames};
 use tutti_units::FrameOffset;
 
 use super::lock;

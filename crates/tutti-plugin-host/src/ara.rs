@@ -6,7 +6,7 @@ use tutti_ara::{Bound, DocumentController, Error, Factory, PlaybackRenderer, Rol
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::Plugin;
-use crate::format::each_format;
+use crate::format::{Loaded, each_format};
 
 /// What a format's inactive plugin does for ARA: the calls of `tutti-ara`'s glue for that format.
 pub(crate) trait AraPlugin {
@@ -37,14 +37,14 @@ impl Plugin {
     /// cannot be read; [`Unsupported`](tutti_ara::ErrorKind::Unsupported) for a VST 3 ARA class that gives no factory
     /// object.
     pub fn ara_factory(&self, main: MainThreadMarker) -> Result<Option<Factory>, Error> {
-        each_format!(self, Plugin(plugin) => AraPlugin::ara_factory(plugin, main))
+        each_format!(&self.loaded, Loaded(plugin) => AraPlugin::ara_factory(plugin, main))
     }
 
     /// Binds the plugin to an ARA document controller with the roles `assigned` among the `known` ones. A VST 3 plugin
     /// with ARA's deprecated entry point alone gets every role, whatever is asked ([`Bound::assigned`] says what it
     /// got).
     ///
-    /// **Bind right after [`Load::run`](crate::Load::run)**, before the first [`ports`](Self::ports),
+    /// **Bind right after [`Plugin::load`]**, before the first [`ports`](Self::ports),
     /// [`activate`](Self::activate), [`restore`](Self::restore) or [`editor`](Self::editor): ARA's header allows a
     /// CLAP bind only before any processing related extension is used, and the binding refuses a plugin past that
     /// point. Reading a VST 3 plugin's ports leaves it open, but an app that serves both formats binds first.
@@ -72,17 +72,17 @@ impl Plugin {
     ///     MusicalContextId, MusicalContextProperties, PersistentId, PlaybackRegionId, PlaybackRegionProperties,
     ///     RegionSequenceId, RegionSequenceProperties, Roles, TimeRange,
     /// };
-    /// use tutti_plugin_host::tutti_plugin_types::{Ports, Setup};
+    /// use tutti_plugin_host::tutti_plugin_types::{Host, Ports, Setup};
     /// use tutti_plugin_host::tutti_units::{SampleRate, Samples, Seconds};
-    /// use tutti_plugin_host::{Load, MainThreadMarker};
+    /// use tutti_plugin_host::{MainThreadMarker, Plugin};
     ///
     /// fn open(
-    ///     load: Load,
+    ///     host: &Host,
     ///     main: MainThreadMarker,
     ///     audio: impl AudioAccess,
     ///     setup: impl FnOnce(&Ports) -> Setup,
     /// ) -> Result<(), Box<dyn std::error::Error>> {
-    ///     let mut plugin = load.run(main)?;
+    ///     let mut plugin = Plugin::load("example.clap", host, main)?;
     ///     let Some(factory) = plugin.ara_factory(main)? else {
     ///         return Ok(()); // no ARA
     ///     };
@@ -146,9 +146,7 @@ impl Plugin {
         known: Roles,
         assigned: Roles,
     ) -> Result<Bound, Error> {
-        each_format!(
-            self,
-            Plugin(plugin) => AraPlugin::bind_ara(plugin, document, known, assigned)
+        each_format!(&mut self.loaded, Loaded(plugin) => AraPlugin::bind_ara(plugin, document, known, assigned)
         )
     }
 
@@ -165,6 +163,6 @@ impl Plugin {
         &'a mut self,
         bound: &'a mut Bound,
     ) -> Result<PlaybackRenderer<'a>, Error> {
-        each_format!(self, Plugin(plugin) => AraPlugin::ara_playback_renderer(plugin, bound))
+        each_format!(&mut self.loaded, Loaded(plugin) => AraPlugin::ara_playback_renderer(plugin, bound))
     }
 }

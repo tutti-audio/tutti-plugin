@@ -1,7 +1,12 @@
 //! The messages between a client and its server: `postcard` over `tutti-ipc-channel`, one value per message.
 //!
-//! It is public for `tutti-plugin-server` alone and is no part of this crate's API: the two are built from one
-//! revision, the server's first message says which, and no other is spoken with.
+//! It is `tutti-plugin-client`'s and `tutti-plugin-server`'s alone: the two are built from one revision, the server's
+//! first message says which, and no other is spoken with.
+#![forbid(unsafe_code)]
+#![allow(
+    missing_docs,
+    reason = "the fields are named by what the two crates do with them"
+)]
 
 use std::borrow::Cow;
 use std::ffi::OsString;
@@ -21,10 +26,13 @@ pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The first argument of a program the client starts as its server.
+pub const SERVER_FLAG: &str = "--tutti-plugin-server";
 
 /// The longest message either side sends or takes, in bytes. A plugin's state is the one thing that comes near it.
 pub const MAX_MESSAGE: usize = 1 << 30;
@@ -58,7 +66,7 @@ pub enum Parent {
 pub enum Ask<'a> {
     Load {
         file: OsString,
-        id: PluginId,
+        id: Option<PluginId>,
         host_name: String,
         host_version: String,
     },

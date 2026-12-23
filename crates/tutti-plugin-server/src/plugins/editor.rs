@@ -14,9 +14,9 @@ use std::io;
 use std::rc::Rc;
 
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
-use tutti_plugin_client::wire::{Answer, Ask, Message, Parent};
-use tutti_plugin_client::{Error, ErrorKind, InstanceId, Notice};
-use tutti_plugin_host::{Editor, EditorSize};
+use tutti_plugin_host::{Editor, EditorSize, editor_window};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice};
+use tutti_plugin_wire::{Answer, Ask, Message, Parent};
 
 use crate::os::{self, Event, WindowId};
 use crate::plugins::{Instance, Plugins, State, closed};
@@ -144,10 +144,16 @@ impl Plugins {
                 Place::Own(_) => window.scale(),
                 Place::Inside(_, scale) => scale,
             };
-            editor.open_sized(Kept(Rc::clone(&window)), scale, |size, resizable| {
-                window.set_resizable(resizable);
-                window.resize(size);
-            })?;
+            editor_window::open_sized(
+                &mut editor,
+                Kept(Rc::clone(&window)),
+                scale,
+                resize(Rc::clone(&slot)),
+                |size, resizable| {
+                    window.set_resizable(resizable);
+                    window.resize(size);
+                },
+            )?;
             window.set_resizable(editor.can_resize());
             // What it is now, attached: a plugin without a size before has one, and one may have changed it.
             let size = editor.size();

@@ -20,7 +20,6 @@ use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, Tail};
 use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams};
 
-use crate::Deactivated;
 use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
@@ -36,6 +35,7 @@ use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::levels;
 use crate::vst3::params::{flags, listed, units};
 use crate::vst3::state;
+use tutti_plugin_types::Deactivated;
 
 /// The parameters whose changes one block carries, which `Capacity` has no field for.
 pub(crate) const PARAM_QUEUES: usize = 128;
@@ -312,7 +312,9 @@ fn refused(call: &str, id: ParamId, error: tutti_vst3::Error) -> Error {
 
 impl ControllerBinding for Main {
     /// A plugin that refuses `setActive(false)` is deactivated all the same, and its refusal is beside the plugin.
-    fn deactivate(self: Box<Self>) -> Result<Deactivated, Failed<Box<dyn ControllerBinding>>> {
+    fn deactivate(
+        self: Box<Self>,
+    ) -> Result<Deactivated<crate::format::Loaded>, Failed<Box<dyn ControllerBinding>>> {
         let Main {
             plugin,
             ids,
@@ -322,14 +324,15 @@ impl ControllerBinding for Main {
             changed,
         } = *self;
         match plugin.deactivate() {
-            Ok(deactivated) => Ok(Deactivated {
-                plugin: crate::Plugin::Vst3(deactivated.plugin.into_inactive()),
-                refused: deactivated
+            Ok(deactivated) => {
+                let mut answer = Deactivated::new(crate::format::Loaded::Vst3(
+                    deactivated.plugin.into_inactive(),
+                ));
+                answer.refused = deactivated
                     .refused
-                    .map(|e| error_map::vst3("deactivate: the plugin refused setActive(false)", e)),
-                pending: Vec::new(),
-                notices: Vec::new(),
-            }),
+                    .map(|e| error_map::vst3("deactivate: the plugin refused setActive(false)", e));
+                Ok(answer)
+            }
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(

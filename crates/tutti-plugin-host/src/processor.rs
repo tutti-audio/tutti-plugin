@@ -10,8 +10,8 @@ use tutti_plugin_types::{
 use tutti_units::{Losses, Normalized, Samples};
 
 use crate::ara;
-use crate::input::{BlockInput, PushError};
-use crate::process::ProcessError;
+use crate::input::BlockInput;
+use tutti_plugin_types::{ProcessError, PushError};
 
 /// What a format does on the audio thread for one activation: its half of [`Processor`], which keeps the rules on it
 /// (no allocation, free, lock, wait or log).
@@ -101,7 +101,7 @@ impl<F: Float> Processor<F> {
     ///   CLAP port that takes MIDI alone is given them as MIDI messages, with no id
     ///   ([`notes_as_midi`](ProcessorCounts::notes_as_midi)).
     /// - [`Event::NoteChoke`]: a CLAP port that takes CLAP note events. A CLAP port that takes MIDI alone and a VST 3
-    ///   port refuse it ([`NotDelivered`](crate::PushErrorKind::NotDelivered)): no note-off stands in for it. The
+    ///   port refuse it ([`NotDelivered`](tutti_plugin_types::PushErrorKind::NotDelivered)): no note-off stands in for it. The
     ///   layer forgets the notes it chokes, and a reset sends them no note-off.
     /// - [`Event::NoteExpression`]: any port of VST 3, and a CLAP port that takes CLAP note events. VST 3 is given
     ///   [`Expression::Pressure`](tutti_plugin_types::Expression::Pressure) as polyphonic key pressure.
@@ -130,7 +130,8 @@ impl<F: Float> Processor<F> {
     /// ```
     /// # use tutti_events::Timed;
     /// # use tutti_midi1::channel_voice::NoteNumber;
-    /// # use tutti_plugin_host::{Processor, PushErrorKind};
+    /// # use tutti_plugin_host::Processor;
+    /// use tutti_plugin_types::PushErrorKind;
     /// # use tutti_plugin_types::Event;
     /// # use tutti_units::{Samples, Velocity};
     /// fn strike(processor: &mut Processor<f32>, at: usize) {
@@ -244,7 +245,7 @@ impl<F: Float> Processor<F> {
     ///
     /// A [`PushError`] giving the change back, counted in [`params_dropped`](ProcessorCounts::params_dropped): the
     /// plugin has no such parameter, it is read-only or its declared range is none.
-    pub fn set_value(&mut self, change: ParamChange) -> Result<(), PushError<ParamChange>> {
+    pub(crate) fn set_value(&mut self, change: ParamChange) -> Result<(), PushError<ParamChange>> {
         let slot = self.input.settable_slot(change)?;
         self.binding.set(slot, change.value);
         Ok(())
@@ -253,7 +254,7 @@ impl<F: Float> Processor<F> {
     /// Whether a value given with [`set_value`](Self::set_value), or set on the controller and read by a block or flush,
     /// still waits for the plugin to take it.
     #[must_use]
-    pub fn values_waiting(&self) -> bool {
+    pub(crate) fn values_waiting(&self) -> bool {
         self.binding.values_waiting()
     }
 
@@ -384,7 +385,7 @@ impl<F: Float> Processor<F> {
     /// one is open now ([`in_gesture`](Self::in_gesture)): for a caller that keeps a copy of that elsewhere. A VST 3
     /// plugin's gestures are its controller's, told as [`Notice::Edit`](tutti_plugin_types::Notice::Edit). Like
     /// [`process`](Self::process) it never allocates, frees, locks or waits.
-    pub fn take_gestures(&mut self, mut changed: impl FnMut(ParamId, bool)) {
+    pub(crate) fn take_gestures(&mut self, mut changed: impl FnMut(ParamId, bool)) {
         self.binding.take_gestures(&mut changed);
     }
 

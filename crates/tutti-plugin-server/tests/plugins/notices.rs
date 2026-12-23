@@ -113,7 +113,7 @@ fn each_plugin_of_a_server_has_its_own_notices_and_wake() {
         let host = host().with_wake(move || {
             let _ = woke.send(());
         });
-        let plugin = get(server.load(&file.path, &file.id, host));
+        let plugin = get(server.load(file.source(), &host));
         // The load's answer woke.
         wakes.recv_timeout(LIMIT).expect("the wake of the load");
         assert!(wakes.try_recv().is_err());

@@ -8,7 +8,6 @@
 //! The audio thread of a plugin that renders offline has no real-time priority and no scope: the plugin runs without a
 //! pause, and may block.
 
-use std::error::Error as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender};
@@ -16,13 +15,14 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use arrayvec::ArrayVec;
+use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_ipc_channel::OwnedHandle;
 use tutti_ipc_exchange::{Layout as Slots, Responder};
-use tutti_plugin_client::tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
-use tutti_plugin_client::tutti_plugin_types::{ParamChange, ProcessMode};
-use tutti_plugin_client::wire::block::{self, Failure, Get, Head, Header, Put, Shape, Text};
-use tutti_plugin_client::{Error, ErrorKind, Output, Process, Setup};
-use tutti_plugin_host::{ProcessError, Processor};
+use tutti_plugin_host::{Processor, param_values};
+use tutti_plugin_types::ProcessError;
+use tutti_plugin_types::{Error, ErrorKind, Output, Process, Setup};
+use tutti_plugin_types::{ParamChange, ProcessMode};
+use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
 use tutti_rt_scope::RealtimeScope;
 
 use crate::audio::gestures::Gestures;
@@ -268,19 +268,17 @@ enum Failed {
 
 impl Failed {
     /// What the reply says of it.
-    fn reply(&self) -> Failure {
-        let (kind, text) = match self {
-            Failed::Request => (
-                ErrorKind::Malformed,
-                Text::new("process: the request cannot be read", None::<&str>),
-            ),
-            Failed::Plugin(error) => (error.kind(), Text::new(error.reason(), error.source())),
-            Failed::Reset(error) => (
-                error.kind(),
-                Text::new(format_args!("reset: {}", error.reason()), error.source()),
-            ),
-        };
-        Failure { kind, text }
+    fn reply(&self) -> ProcessError {
+        match self {
+            Failed::Request => {
+                ProcessError::new(ErrorKind::Malformed, "process: the request cannot be read")
+            }
+            Failed::Plugin(error) => *error,
+            Failed::Reset(error) => {
+                ProcessError::new(error.kind(), format_args!("reset: {}", error.reason()))
+                    .caused_by(error.cause().unwrap_or_default())
+            }
+        }
     }
 }
 
@@ -294,7 +292,7 @@ impl<F: Float> Audio<F> {
         };
         let head = Head {
             failure: failed.as_ref().map(Failed::reply),
-            settled: !self.processor.values_waiting(),
+            settled: !param_values::values_waiting(&self.processor),
             counts: self.processor.counts(),
             lost: self.out.lost(),
         };
@@ -302,8 +300,7 @@ impl<F: Float> Audio<F> {
         head.put(&mut put);
         block::put_output(&mut put, &self.out);
         let gestures = &mut self.gestures;
-        self.processor
-            .take_gestures(|id, open| gestures.changed(id, open));
+        param_values::take_gestures(&mut self.processor, |id, open| gestures.changed(id, open));
         gestures.put(&mut put, self.shape.points);
         let samples = self.shape.outputs.iter().sum::<usize>() * frames;
         // The outputs' planes lie one after the other, each of the block's frames.
@@ -328,7 +325,7 @@ impl<F: Float> Audio<F> {
         let header = Header::get(&mut get).ok_or(Failed::Request)?;
         values(&mut get, &header, restores, |value| {
             // One the plugin does not take is counted by the processor.
-            let _ = processor.set_value(value);
+            let _ = param_values::set_value(processor, value);
         })
         .ok_or(Failed::Request)?;
         let reset = match header.reset {
@@ -378,7 +375,7 @@ impl<F: Float> Audio<F> {
             outs.try_push(PlanesMut::new(port, count(channels)?).map_err(|_| Failed::Request)?)
                 .map_err(|_| Failed::Request)?;
         }
-        let mut block = Process::new(tutti_plugin_client::tutti_units::Samples::new(frames))
+        let mut block = Process::new(tutti_units::Samples::new(frames))
             .audio_in(&ins)
             .audio_out(&mut outs);
         if let Some(time) = header.steady_time {

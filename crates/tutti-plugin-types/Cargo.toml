@@ -22,6 +22,7 @@ workspace = true
 serde = [
     "dep:serde",
     "dep:serde_bytes",
+    "tutti-plugin-db/serde",
     "tutti-param/serde",
     "tutti-units/serde",
     "tutti-buffers/serde",
@@ -36,6 +37,8 @@ serde = [
 serde = { workspace = true, optional = true }
 bitflags.workspace = true
 dpi.workspace = true
+# The ids a plugin is named by, and the rows a source is made from.
+tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
 tutti-param.workspace = true
 tutti-units.workspace = true
 tutti-buffers.workspace = true

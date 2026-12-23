@@ -1,0 +1,183 @@
+use std::fmt::{self, Write as _};
+
+use crate::{Error, ErrorKind};
+
+/// The bytes of text a [`ProcessError`] carries: its reason, then its cause.
+const TEXT: usize = 124;
+
+/// Why a block did not run, a flush failed or a reset did nothing.
+///
+/// It is built and dropped without allocating: the reason and the cause lie inline, cut to 124 bytes together, the
+/// reason first. Off the audio thread, `?` turns it into an [`Error`].
+///
+/// The caller writes silence to the outputs of a block that returned one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ProcessError {
+    kind: ErrorKind,
+    text: Text,
+}
+
+// Small enough to return in a `Result`: `clippy::result_large_err` refuses 128 bytes and more.
+const _: () = assert!(size_of::<ProcessError>() < 128);
+
+impl ProcessError {
+    /// The failure of `kind`, with no cause.
+    pub fn new(kind: ErrorKind, reason: impl fmt::Display) -> ProcessError {
+        let mut text = Text {
+            bytes: [0; TEXT],
+            len: 0,
+            cause_at: 0,
+        };
+        // A write that fails is one that was cut.
+        let _ = write!(text, "{reason}");
+        text.cause_at = text.len;
+        ProcessError { kind, text }
+    }
+
+    /// The same failure with the text of `cause` as its [`source`](std::error::Error::source), as far as it fits.
+    #[must_use]
+    pub fn caused_by(mut self, cause: impl fmt::Display) -> ProcessError {
+        self.text.len = self.text.cause_at;
+        let _ = write!(self.text, "{cause}");
+        self
+    }
+
+    /// What the caller acts on.
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+
+    /// The reason, as `Display` prints it: `"process: <what>"`, `"flush: <what>"` or `"reset: <what>"`.
+    pub fn reason(&self) -> &str {
+        self.text.reason()
+    }
+
+    /// The text of the cause, which [`source`](std::error::Error::source) is too, without allocating.
+    pub fn cause(&self) -> Option<&str> {
+        self.text.cause()
+    }
+}
+
+impl fmt::Display for ProcessError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.reason())
+    }
+}
+
+impl fmt::Debug for ProcessError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProcessError")
+            .field("kind", &self.kind)
+            .field("reason", &self.reason())
+            .field("cause", &self.text.cause())
+            .finish()
+    }
+}
+
+impl std::error::Error for ProcessError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.text
+            .cause()
+            .map(|_| &self.text as &(dyn std::error::Error + 'static))
+    }
+}
+
+impl From<ProcessError> for Error {
+    fn from(failed: ProcessError) -> Error {
+        let error = Error::new(failed.kind, failed.reason().to_owned());
+        match failed.text.cause() {
+            None => error,
+            Some(_) => error.with_source(failed.text),
+        }
+    }
+}
+
+/// A reason and then its cause. As an error it is the cause.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Text {
+    bytes: [u8; TEXT],
+    len: u8,
+    /// Where the cause starts; `len` when there is none.
+    cause_at: u8,
+}
+
+impl Text {
+    fn all(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+
+    fn reason(&self) -> &str {
+        self.all()
+            .get(..usize::from(self.cause_at))
+            .unwrap_or_default()
+    }
+
+    fn cause(&self) -> Option<&str> {
+        self.all()
+            .get(usize::from(self.cause_at)..)
+            .filter(|cause| !cause.is_empty())
+    }
+}
+
+impl fmt::Write for Text {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let at = usize::from(self.len);
+        let mut end = text.len().min(TEXT - at);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.bytes[at..at + end].copy_from_slice(&text.as_bytes()[..end]);
+        // No longer than `TEXT`, which a byte holds.
+        self.len = u8::try_from(at + end).unwrap_or(0);
+        // An error stops what is being formatted, so nothing is written after a cut.
+        if end == text.len() {
+            Ok(())
+        } else {
+            Err(fmt::Error)
+        }
+    }
+}
+
+impl fmt::Display for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.cause().unwrap_or_default())
+    }
+}
+
+impl fmt::Debug for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.cause().unwrap_or_default(), f)
+    }
+}
+
+impl std::error::Error for Text {}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn a_reason_has_the_room_before_its_cause() {
+        let long = "é".repeat(TEXT);
+        let error = ProcessError::new(ErrorKind::Refused, "process: it failed").caused_by(&long);
+        assert_eq!(error.reason(), "process: it failed");
+        let cause = error.source().unwrap().to_string();
+        assert_eq!(cause, long[..(TEXT - error.reason().len()) / 2 * 2]);
+        let full = ProcessError::new(ErrorKind::Refused, "r".repeat(TEXT + 1)).caused_by("a cause");
+        assert_eq!(full.reason(), "r".repeat(TEXT));
+        assert!(full.source().is_none());
+    }
+
+    #[test]
+    fn a_process_error_becomes_an_error_with_its_cause() {
+        let failed = ProcessError::new(ErrorKind::Gone, "process: gone");
+        let error = Error::from(failed);
+        assert_eq!(error.kind(), ErrorKind::Gone);
+        assert_eq!(error.reason(), "process: gone");
+        assert!(error.source().is_none());
+        let error = Error::from(failed.caused_by("it crashed"));
+        assert_eq!(error.source().unwrap().to_string(), "it crashed");
+    }
+}

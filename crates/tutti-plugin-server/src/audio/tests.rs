@@ -1,7 +1,7 @@
 use std::io;
 
-use tutti_plugin_client::tutti_param::ParamId;
-use tutti_plugin_client::tutti_units::Normalized;
+use tutti_param::ParamId;
+use tutti_units::Normalized;
 
 use super::*;
 

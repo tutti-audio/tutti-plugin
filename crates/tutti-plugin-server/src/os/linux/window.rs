@@ -23,9 +23,9 @@ use std::rc::{Rc, Weak};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
 };
-use tutti_plugin_client::wire::Parent;
 use tutti_plugin_host::keyboard_types::{Key, NamedKey};
 use tutti_plugin_host::{EditorSize, FdEvents};
+use tutti_plugin_wire::Parent;
 use x11rb::COPY_DEPTH_FROM_PARENT;
 use x11rb::connection::Connection as _;
 use x11rb::properties::WmSizeHints;

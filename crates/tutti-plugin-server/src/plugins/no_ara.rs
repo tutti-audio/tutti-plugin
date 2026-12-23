@@ -1,7 +1,7 @@
 //! A server built without ARA: every ARA request with an answer is told so.
 
 use tutti_ipc_channel::OwnedHandle;
-use tutti_plugin_client::{Error, ErrorKind, InstanceId};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId};
 
 use crate::plugins::Plugins;
 

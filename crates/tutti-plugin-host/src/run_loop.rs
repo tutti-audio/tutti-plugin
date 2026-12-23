@@ -4,7 +4,7 @@ use std::fmt;
 
 use web_time::Instant;
 
-use crate::format::each_format;
+use crate::format::{Loaded, each_format};
 use crate::{Controller, Plugin};
 
 /// The descriptors of a run loop, which only unix has.
@@ -157,7 +157,7 @@ impl RunLoop<'_> {
 impl Plugin {
     /// The plugin's timers and file descriptors, for the app to serve.
     pub fn run_loop(&mut self) -> RunLoop<'_> {
-        each_format!(self, Plugin(plugin) => RunLoop { binding: plugin })
+        each_format!(&mut self.loaded, Loaded(plugin) => RunLoop { binding: plugin })
     }
 }
 

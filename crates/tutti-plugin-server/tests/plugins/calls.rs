@@ -4,8 +4,9 @@ use std::error::Error as _;
 
 use tutti_plugin_client::tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_plugin_client::tutti_plugin_types::{AudioPort, EventPort, ParamFlags, Role};
-use tutti_plugin_client::{ErrorKind, Ports, Server, ServerOptions, State, wire};
+use tutti_plugin_client::{ErrorKind, Ports, Server, State};
 use tutti_plugin_db::{ClapId, Format, PluginId};
+use tutti_plugin_types::PluginSource;
 use tutti_shared_plugin::transcript::Kind;
 
 use crate::script::{VALUES, saved, state};
@@ -118,7 +119,9 @@ fn an_error_crosses_with_its_kind_reason_and_cause() {
         let file = rig.shared(format);
         let unknown = PluginId::Clap(ClapId::new("tutti.shared.nope".to_owned()).unwrap());
         if format == Format::Clap {
-            let error = answer(server.load(&file.path, &unknown, host())).expect_err("no such id");
+            let error =
+                answer(server.load(PluginSource::new(&file.path).with_id(unknown), &host()))
+                    .expect_err("no such id");
             assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
             assert!(error.reason().starts_with("load: "), "{error}");
         }
@@ -138,7 +141,7 @@ fn an_error_crosses_with_its_kind_reason_and_cause() {
 fn a_state_longer_than_a_message_is_refused() {
     let (rig, server) = (Rig::new(), server());
     let mut plugin = load(&server, &rig.shared(Format::Clap));
-    let long = State::new(vec![0; wire::MAX_MESSAGE]);
+    let long = State::new(vec![0; tutti_plugin_wire::MAX_MESSAGE]);
     let error = answer(plugin.restore(&long)).expect_err("too long");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
     assert!(error.reason().starts_with("restore: "), "{error}");
@@ -149,7 +152,7 @@ fn a_state_longer_than_a_message_is_refused() {
 fn two_servers_never_give_two_plugins_one_id() {
     let rig = Rig::new();
     let first = server();
-    let second = Server::spawn(ServerOptions::new(SERVER)).unwrap();
+    let second = Server::spawn(SERVER, LIMIT).unwrap();
     let file = rig.shared(Format::Clap);
     let ids = [
         load(&first, &file).id(),
@@ -160,4 +163,35 @@ fn two_servers_never_give_two_plugins_one_id() {
         ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2],
         "{ids:?}"
     );
+}
+
+/// Without an id a file's only plugin is loaded; of several the error names each, and nothing is picked for the app.
+#[test]
+fn a_file_with_several_plugins_needs_an_id() {
+    let (rig, server) = (Rig::new(), server());
+    for (format, library) in [
+        (Format::Clap, "tutti_clap_test_plugin"),
+        (Format::Vst3, "tutti_vst3_test_plugin"),
+    ] {
+        let alone = rig.shared(format);
+        get(server.load(&alone.path, &host()));
+
+        let several = rig.install("several", library, format);
+        let error = answer(server.load(&several, &host())).expect_err("which one?");
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+        let ids: Vec<PluginId> = error
+            .reason()
+            .split([' ', ',', ';'])
+            .filter_map(|word| word.parse().ok())
+            .collect();
+        assert!(ids.len() > 1, "{error}");
+        for id in ids {
+            let source = PluginSource::new(&several).with_id(id.clone());
+            // A plugin made to fail its own load is still the one that was asked for.
+            if let Err(error) = answer(server.load(source, &host())) {
+                assert_ne!(error.kind(), ErrorKind::InvalidInput, "{id}: {error}");
+                assert_ne!(error.kind(), ErrorKind::NotFound, "{id}: {error}");
+            }
+        }
+    }
 }

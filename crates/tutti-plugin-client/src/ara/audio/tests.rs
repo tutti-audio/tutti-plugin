@@ -140,7 +140,7 @@ impl Asker {
     }
 
     fn ask(&mut self, request: Request) -> (Tag, Vec<u8>) {
-        self.ask_bytes(&crate::wire::encode("test", &request).expect("encoded"))
+        self.ask_bytes(&tutti_plugin_wire::encode("test", &request).expect("encoded"))
     }
 
     fn open(&mut self, reader: u64, source: u64, channels: u32, is_64_bit: bool) -> Tag {
@@ -212,7 +212,7 @@ fn serving(count: usize, app: App) -> Threads {
 }
 
 fn error(data: &[u8]) -> String {
-    let error: ReadError = crate::wire::decode(data).expect("an error");
+    let error: ReadError = tutti_plugin_wire::decode(data).expect("an error");
     error.to_string()
 }
 
@@ -280,7 +280,7 @@ fn a_bad_request_of_the_server_s_is_an_error_and_the_thread_goes_on() {
     assert_eq!(tag, Tag::Failed);
     assert!(error(&data).contains("not open"));
     assert_eq!(asker.open(1, 1, 2, false), Tag::Done);
-    let most = crate::wire::audio::most_frames(2, false) as u32;
+    let most = tutti_plugin_wire::audio::most_frames(2, false) as u32;
     let (tag, data) = asker.read(1, 0, most + 1);
     assert_eq!(tag, Tag::Failed);
     assert!(error(&data).contains("longer than a reply"));
@@ -328,7 +328,7 @@ fn a_close_is_answered_after_the_drop() {
     );
     let asker = &mut threads.askers[0];
     assert_eq!(asker.open(1, 8, 2, false), Tag::Done);
-    let close = crate::wire::encode("test", &Request::Close { reader: 1 }).expect("encoded");
+    let close = tutti_plugin_wire::encode("test", &Request::Close { reader: 1 }).expect("encoded");
     let seq = asker.requester.send(&close).expect("sent");
     inside.recv_timeout(LIMIT).expect("the drop begins");
     assert!(

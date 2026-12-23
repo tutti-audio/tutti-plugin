@@ -7,9 +7,9 @@ use tutti_vst3::{
     Plugin as Binding, ProcessMode as Mode, ProcessSetup, SetUp,
 };
 
-use crate::Plugin;
 use crate::activate::Activated;
 use crate::convert::EVENT_BYTES;
+use crate::format::Loaded;
 use crate::input::{BlockInput, MidiSupport, NoteForm, NotePort};
 use crate::vst3::error_map;
 use crate::vst3::events_in::ParamQueues;
@@ -24,7 +24,7 @@ pub(crate) fn activate<F: Float>(
     mut plugin: Binding<Inactive>,
     ports: &Ports,
     setup: &Setup,
-) -> Result<Activated<F>, Failed<Plugin>> {
+) -> Result<Activated<F>, Failed<Loaded>> {
     let process = ProcessSetup::new(setup.max_block, setup.rate).with_mode(match setup.mode {
         ProcessMode::Realtime => Mode::Realtime,
         ProcessMode::Offline => Mode::Offline,
@@ -48,7 +48,7 @@ pub(crate) fn activate<F: Float>(
     let mut set_up = plugin.configure::<F>(process).map_err(|failed| {
         let (plugin, error) = failed.into_parts();
         Failed::new(
-            Plugin::Vst3(plugin),
+            Loaded::Vst3(plugin),
             error_map::vst3("activate: the plugin was not set up", error),
         )
     })?;
@@ -127,12 +127,12 @@ fn block_capacity(events: NonZeroU32, points: NonZeroU32) -> BlockCapacity {
 }
 
 /// A plugin that was set up and not activated, back as the inactive plugin a [`Plugin`] holds.
-fn inactive(plugin: Binding<SetUp>) -> Plugin {
-    Plugin::Vst3(plugin.into_inactive())
+fn inactive(plugin: Binding<SetUp>) -> Loaded {
+    Loaded::Vst3(plugin.into_inactive())
 }
 
 /// The plugin deactivated again after an activation the layer did not finish.
-fn undo(active: Binding<Active>) -> Plugin {
+fn undo(active: Binding<Active>) -> Loaded {
     match active.deactivate() {
         Ok(deactivated) => {
             // The activation's own error is what the caller gets.

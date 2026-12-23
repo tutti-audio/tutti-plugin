@@ -1,5 +1,6 @@
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
+use tutti_plugin_wire as wire;
 
 use tutti_ara::PlaybackRequest;
 

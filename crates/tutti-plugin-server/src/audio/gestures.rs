@@ -1,7 +1,7 @@
 //! The gestures that blocks and flushes changed and no reply has said yet.
 
-use tutti_plugin_client::tutti_param::ParamId;
-use tutti_plugin_client::wire::block::{self, Put};
+use tutti_param::ParamId;
+use tutti_plugin_wire::block::{self, Put};
 
 /// Each parameter once, with whether a gesture is open on it now, so never longer than the number of parameters, which
 /// is the room it was allocated with.

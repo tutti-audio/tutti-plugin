@@ -2,11 +2,11 @@ use std::fmt;
 use std::sync::Arc;
 
 /// The wake: called from any thread, never blocks the caller.
-pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Who is hosting: the name and version a plugin is told, and the wake it may raise.
 ///
-/// A host is built once and handed to each [`Load`](crate::Load); it is cheap to clone.
+/// A host is built once and handed to each load; it is cheap to clone.
 #[derive(Clone)]
 pub struct Host {
     name: String,
@@ -29,7 +29,7 @@ impl Host {
 
     /// Sets the wake a plugin raises when it has something for the main thread: `wake` runs after the plugin raises a
     /// notice, at most once between two takes
-    /// ([`Controller::take_notices`](crate::Controller::take_notices)). A CLAP plugin's notice raised on the thread
+    /// (`Controller::take_notices`). A CLAP plugin's notice raised on the thread
     /// that loaded it runs no wake, so the app also takes after its own calls. The exception is a main-thread call it asks
     /// for from inside one, for which the wake runs in the take that made the first.
     ///
@@ -54,7 +54,8 @@ impl Host {
         &self.version
     }
 
-    pub(crate) fn wake(&self) -> Option<Wake> {
+    /// The wake, if there is one.
+    pub fn wake(&self) -> Option<Wake> {
         self.wake.clone()
     }
 }

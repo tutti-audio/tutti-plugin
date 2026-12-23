@@ -4,7 +4,7 @@
 use std::process::ExitCode;
 
 use tutti_ipc_channel::{Handles, open};
-use tutti_plugin_client::wire::{self, Hello, MAX_MESSAGE, PROTOCOL, VERSION};
+use tutti_plugin_wire::{Hello, MAX_MESSAGE, PROTOCOL, VERSION};
 
 fn main() -> ExitCode {
     let mut line = String::new();
@@ -31,7 +31,7 @@ fn main() -> ExitCode {
         other => panic!("no such fake: {other}"),
     }
     sender
-        .send(&wire::encode("hello", &hello).expect("a short message"))
+        .send(&tutti_plugin_wire::encode("hello", &hello).expect("a short message"))
         .expect("the client listens");
     park()
 }

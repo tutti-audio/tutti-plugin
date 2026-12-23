@@ -7,12 +7,13 @@ use std::hint::black_box;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use crate::hosting::{Controller, ProcessError, Processor};
+use crate::hosting::{Controller, Processor};
 use assert_no_alloc::assert_no_alloc;
 use flush_denormals::with_no_denormals;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_plugin_host::{Output, Process};
+use tutti_plugin_types::ProcessError;
 use tutti_plugin_types::{Capacity, ErrorKind, Layout, ParamChange, ParamId, Setup};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 use tutti_units::{Frame, Losses, Normalized, SampleRate, Samples};
@@ -495,6 +496,8 @@ fn a_reset_on_the_plugins_main_thread_is_refused(ctx: &Ctx<'_>) {
     let error = assert_no_alloc(|| processor.reset()).expect_err("not the audio thread");
     assert_eq!(error.kind(), ErrorKind::MainThread, "{error}");
     assert!(error.reason().starts_with("reset: "), "{error}");
+    let cause = error.cause().expect("what to do");
+    assert!(cause.contains("on another"), "{cause}");
     let after = controller_transcripts(&mut controller).swap_remove(0);
     let told = after.records[before..]
         .iter()

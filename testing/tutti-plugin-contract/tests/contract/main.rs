@@ -11,8 +11,9 @@
 
 use libtest_mimic::{Arguments, Failed, Trial};
 use std::path::PathBuf;
+use std::time::Duration;
 
-use tutti_plugin_client::{Server, ServerOptions};
+use tutti_plugin_client::Server;
 use tutti_plugin_contract::{
     Ctx, Format, Hosting, Rig, Screen, cases, check_case, ratchet, server_cases,
     server_editor_cases, spec,
@@ -47,6 +48,9 @@ fn server_path() -> PathBuf {
         })
 }
 
+/// Only a server that hangs as it starts runs this out.
+const LIMIT: Duration = Duration::from_secs(60);
+
 fn main() {
     let mut trials = Vec::new();
     for &format in Format::ALL {
@@ -72,7 +76,7 @@ fn main() {
                     let rig = Rig::new();
                     // SAFETY: as above. The plugins are the server's, whose main thread is its own.
                     let main = unsafe { MainThreadMarker::new_unchecked() };
-                    let server = Server::spawn(ServerOptions::new(server_path()))
+                    let server = Server::spawn(server_path(), LIMIT)
                         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
                     let ctx = Ctx {
                         rig: &rig,
@@ -92,7 +96,7 @@ fn main() {
                     // SAFETY: as above.
                     let main = unsafe { MainThreadMarker::new_unchecked() };
                     let screen = Screen::new(&server_path());
-                    let server = Server::spawn(ServerOptions::new(screen.server()))
+                    let server = Server::spawn(screen.server(), LIMIT)
                         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
                     let ctx = Ctx {
                         rig: &rig,

@@ -61,7 +61,7 @@ fn a_dropped_plugin_is_closed_and_so_is_one_nobody_takes() {
         assert!(first.contains(&serial), "{format}");
 
         // The reply is dropped before the plugin it would give exists.
-        drop(server.load(&file.path, &file.id, host()));
+        drop(server.load(file.source(), &host()));
         let both = 2 * first.len();
         assert_eq!(ended(&mut witness, both).len(), both, "{format}");
     }

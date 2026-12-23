@@ -19,7 +19,7 @@ use super::{
 };
 use crate::Reply;
 use crate::connection::Connection;
-use crate::wire::ara::{Answer, Ask};
+use tutti_plugin_wire::ara::{Answer, Ask};
 
 /// A document controller of a server's: `tutti_ara::DocumentController` over there.
 ///

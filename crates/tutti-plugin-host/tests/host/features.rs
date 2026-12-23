@@ -3,13 +3,11 @@
 #[cfg(not(feature = "clap"))]
 #[test]
 fn a_clap_load_without_the_clap_feature_is_unsupported() {
-    use tutti_plugin_host::{ErrorKind, Host, Load};
+    use tutti_plugin_host::ErrorKind;
 
-    use crate::support::{absent, clap_id, main_thread};
+    use crate::support::{clap_id, load_absent};
 
-    let error = Load::new(absent(), &clap_id(), Host::new("host", "1"))
-        .run(main_thread())
-        .unwrap_err();
+    let error = load_absent(clap_id(), "host");
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     assert!(error.reason().starts_with("load: "), "{error}");
 }
@@ -17,13 +15,11 @@ fn a_clap_load_without_the_clap_feature_is_unsupported() {
 #[cfg(not(feature = "vst3"))]
 #[test]
 fn a_vst3_load_without_the_vst3_feature_is_unsupported() {
-    use tutti_plugin_host::{ErrorKind, Host, Load};
+    use tutti_plugin_host::ErrorKind;
 
-    use crate::support::{absent, main_thread, vst3_id};
+    use crate::support::{load_absent, vst3_id};
 
-    let error = Load::new(absent(), &vst3_id(), Host::new("host", "1"))
-        .run(main_thread())
-        .unwrap_err();
+    let error = load_absent(vst3_id(), "host");
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     assert!(error.reason().starts_with("load: "), "{error}");
 }

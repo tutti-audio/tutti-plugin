@@ -6,7 +6,7 @@ use tutti_clap::{
 use tutti_plugin_types::{ErrorKind, Transport};
 use tutti_units::{Beat, SampleRate};
 
-use crate::process::ProcessError;
+use tutti_plugin_types::ProcessError;
 
 /// `at` for the binding, which refuses a time CLAP's fixed point cannot carry. No pre-roll is told and the tempo has no
 /// increment: the app says neither.

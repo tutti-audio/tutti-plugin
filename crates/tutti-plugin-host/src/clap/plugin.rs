@@ -7,12 +7,12 @@ use tutti_plugin_types::{
     Closed, Error, Failed, InstanceId, Layout, ParamInfo, Ports, Setup, State,
 };
 
-use crate::Plugin;
 use crate::activate::Activated;
 use crate::clap::notices::take_levels;
 use crate::clap::{activate, error_map, layout, params, ports, state};
 use crate::edits::Edits;
 use crate::format::FormatPlugin;
+use crate::format::Loaded;
 use crate::notices::Levels;
 
 impl FormatPlugin for Binding<Inactive> {
@@ -62,13 +62,13 @@ impl FormatPlugin for Binding<Inactive> {
         state::load(self, state)
     }
 
-    fn close(self) -> Result<Closed, Failed<Plugin>> {
+    fn close(self) -> Result<Closed, Failed<Loaded>> {
         Binding::close(self)
             .map(crate::clap::closed_answer)
             .map_err(|failed| {
                 let (plugin, error) = failed.into_parts();
                 Failed::new(
-                    Plugin::Clap(plugin),
+                    Loaded::Clap(plugin),
                     error_map::clap("close: the plugin was not closed", error),
                 )
             })
@@ -78,7 +78,7 @@ impl FormatPlugin for Binding<Inactive> {
         self,
         ports: &Ports,
         setup: &Setup,
-    ) -> Result<Activated<F>, Failed<Plugin>> {
+    ) -> Result<Activated<F>, Failed<Loaded>> {
         activate::activate::<F>(self, ports, setup)
     }
 }

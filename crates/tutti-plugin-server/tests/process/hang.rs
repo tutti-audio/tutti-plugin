@@ -4,10 +4,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use tutti_plugin_client::{
-    ErrorKind, RecvTimeoutError, Server, ServerOptions, State, TryRecvError,
-};
+use tutti_plugin_client::{ErrorKind, RecvTimeoutError, Server, State, TryRecvError};
 use tutti_plugin_db::Format;
+use tutti_plugin_types::PluginSource;
 
 use crate::fault::example;
 use crate::support::*;
@@ -36,7 +35,7 @@ fn a_timeout_leaves_the_reply_usable() {
             "waits",
             &format!("wait-for-file({})", release.display()),
         );
-        let loading = server.load(&fault.path, &fault.id, host());
+        let loading = server.load(fault.source(), &host());
         let ports = other.ports();
         // The server's main thread waits for a file that is not there.
         assert!(matches!(
@@ -57,7 +56,7 @@ fn a_kill_answers_what_a_hung_plugin_keeps_waiting() {
         let (rig, server) = (Rig::new(), server());
         let mut other = load(&server, &rig.shared(format));
         let fault = rig.fault(format, "hangs", "hang");
-        let loading = server.load(&fault.path, &fault.id, host());
+        let loading = server.load(fault.source(), &host());
         let ports = other.ports();
         server.kill();
         for error in [
@@ -78,7 +77,7 @@ fn no_call_and_no_drop_waits_for_a_hung_plugin() {
     let mut plugin = load(&server, &rig.shared(Format::Clap));
     let fault = rig.fault(Format::Clap, "hangs", "hang");
     ends("a call or a drop", move || {
-        let loading = server.load(&fault.path, &fault.id, host());
+        let loading = server.load(fault.source(), &host());
         let long = State::new(vec![1; 1 << 20]);
         let replies: Vec<_> = (0..32).map(|_| plugin.restore(&long)).collect();
         let closing = load_nothing(&server);
@@ -93,7 +92,7 @@ fn no_call_and_no_drop_waits_for_a_hung_plugin() {
 fn load_nothing(server: &Server) -> impl Sized {
     let rig = Rig::new();
     let file = rig.shared(Format::Clap);
-    server.load(&file.path, &file.id, host())
+    server.load(file.source(), &host())
 }
 
 /// A server that reads nothing: only the client's own writer keeps a call from waiting.
@@ -102,13 +101,13 @@ fn no_call_waits_for_a_server_that_reads_nothing() {
     let rig = Rig::new();
     let deaf = rig.path(&format!("fake-deaf{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(example("plugin-server-fake"), &deaf).unwrap();
-    let server = Server::spawn(ServerOptions::new(deaf)).expect("it says hello");
+    let server = Server::spawn(deaf, LIMIT).expect("it says hello");
     let file = rig.shared(Format::Clap);
     ends("a call or a drop", move || {
         // Each load's message is a megabyte of path.
         let long = "a".repeat(1 << 20);
         let replies: Vec<_> = (0..32)
-            .map(|_| server.load(&long, &file.id, host()))
+            .map(|_| server.load(PluginSource::new(&long).with_id(file.id.clone()), &host()))
             .collect();
         drop(server);
         drop(replies);

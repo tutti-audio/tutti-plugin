@@ -1190,7 +1190,6 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "rustix",
- "tempfile",
  "windows-sys",
 ]
 
@@ -1215,6 +1214,7 @@ dependencies = [
  "tutti-plugin-child",
  "tutti-plugin-db",
  "tutti-plugin-types",
+ "tutti-plugin-wire",
  "tutti-rt-metrics",
  "tutti-rt-scope",
  "tutti-rt-seqlock",
@@ -1243,6 +1243,7 @@ dependencies = [
  "tutti-plugin-server",
  "tutti-plugin-types",
  "tutti-plugin-ump",
+ "tutti-plugin-wire",
  "tutti-rt-main-thread",
  "tutti-rt-scope",
  "tutti-shared-plugin",
@@ -1340,13 +1341,17 @@ dependencies = [
  "tempfile",
  "thread-priority",
  "tutti-ara",
+ "tutti-buffers",
  "tutti-fault-plugin",
  "tutti-ipc-channel",
  "tutti-ipc-exchange",
+ "tutti-param",
  "tutti-plugin-child",
  "tutti-plugin-client",
  "tutti-plugin-db",
  "tutti-plugin-host",
+ "tutti-plugin-types",
+ "tutti-plugin-wire",
  "tutti-rt-main-thread",
  "tutti-rt-scope",
  "tutti-shared-plugin",
@@ -1370,6 +1375,7 @@ dependencies = [
  "tutti-midi1",
  "tutti-music",
  "tutti-param",
+ "tutti-plugin-db",
  "tutti-test-support",
  "tutti-units",
 ]
@@ -1382,6 +1388,26 @@ dependencies = [
  "tutti-midi1",
  "tutti-plugin-types",
  "tutti-ump",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-plugin-wire"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "postcard",
+ "serde",
+ "serde_bytes",
+ "tutti-ara",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-ipc-exchange",
+ "tutti-midi1",
+ "tutti-music",
+ "tutti-param",
+ "tutti-plugin-db",
+ "tutti-plugin-types",
  "tutti-units",
 ]
 

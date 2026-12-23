@@ -16,12 +16,12 @@ fn a_crash_answers_every_open_reply_and_every_later_call_with_gone() {
         let host = host().with_wake(move || {
             let _ = woke.send(());
         });
-        let mut other = get(server.load(&file.path, &file.id, host));
+        let mut other = get(server.load(file.source(), &host));
         assert!(server.exit().is_none());
         wakes.recv_timeout(LIMIT).expect("the wake of the load");
 
         let fault = rig.fault(format, "crashes", "segfault");
-        let crashing = server.load(&fault.path, &fault.id, crate::support::host());
+        let crashing = server.load(fault.source(), &crate::support::host());
         let behind_it = other.ports();
 
         let error = answer(crashing).expect_err("the load crashed the server");
@@ -39,9 +39,43 @@ fn a_crash_answers_every_open_reply_and_every_later_call_with_gone() {
                 server.exit().unwrap()
             ))
         );
-        let error = answer(server.load(&file.path, &file.id, crate::support::host()))
+        let error = answer(server.load(file.source(), &crate::support::host()))
             .expect_err("no server to load into");
         assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    }
+}
+
+/// The calls that consume a value have none to give back once the server has ended.
+#[test]
+fn a_crash_gives_back_no_plugin() {
+    for format in FORMATS {
+        let (rig, server) = (Rig::new(), server());
+        let file = rig.shared(format);
+        let mut inactive = load(&server, &file);
+        let setup = crate::fault::setup_of(&mut inactive);
+        let active = || {
+            let plugin = load(&server, &file);
+            get(plugin.activate::<f32>(setup.clone()))
+        };
+        let (deactivated, closed) = (active(), active());
+
+        let fault = rig.fault(format, "crashes", "segfault");
+        let crashing = server.load(fault.source(), &host());
+        let activate = inactive.activate::<f32>(setup.clone());
+        let deactivate = deactivated.0.deactivate(deactivated.1);
+        let close = closed.0.close(closed.1);
+
+        let error = answer(crashing).expect_err("the load crashed the server");
+        assert_eq!(error.kind(), ErrorKind::Gone, "{format}: {error}");
+        let failed = answer(activate).expect_err("gone");
+        assert_eq!(failed.error().kind(), ErrorKind::Gone, "{format}");
+        assert!(failed.into_inner().is_none(), "{format}: activate");
+        let failed = answer(deactivate).expect_err("gone");
+        assert_eq!(failed.error().kind(), ErrorKind::Gone, "{format}");
+        assert!(failed.into_inner().is_none(), "{format}: deactivate");
+        let failed = answer(close).expect_err("gone");
+        assert_eq!(failed.error().kind(), ErrorKind::Gone, "{format}");
+        assert!(failed.into_inner().is_none(), "{format}: close");
     }
 }
 
@@ -64,9 +98,9 @@ fn a_crash_is_seen_while_another_process_keeps_the_channel_open() {
         "escapes",
         &format!("fork-and-escape({})", release.0.display()),
     );
-    let _ = answer(server.load(&escaped.path, &escaped.id, host()));
+    let _ = answer(server.load(escaped.source(), &host()));
     let fault = rig.fault(Format::Clap, "crashes", "segfault");
-    let error = answer(server.load(&fault.path, &fault.id, host())).expect_err("crashed");
+    let error = answer(server.load(fault.source(), &host())).expect_err("crashed");
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
 }
 
@@ -78,7 +112,7 @@ fn a_plugin_that_prints_or_reads_standard_input_does_not_touch_the_channel() {
         for mode in ["print", "read-stdin"] {
             let fault = rig.fault(format, mode, mode);
             // The fault plugin makes no instance, so the load fails, with the server still there.
-            let error = answer(server.load(&fault.path, &fault.id, host())).expect_err(mode);
+            let error = answer(server.load(fault.source(), &host())).expect_err(mode);
             assert_ne!(error.kind(), ErrorKind::Gone, "{format} {mode}: {error}");
             get(shared.save());
         }

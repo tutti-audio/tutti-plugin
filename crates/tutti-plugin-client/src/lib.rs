@@ -1,8 +1,7 @@
 //! Using plugins that run in a server process, so that a crash or a hang in a plugin ends that process and not the app.
 //!
-//! It is not a security sandbox: the server has the user's rights. The server is `tutti-plugin-server`, built from the
-//! same revision as this crate; it runs `tutti-plugin-host`, and this crate offers the host's calls over a channel to
-//! it. No format binding is linked here, so the app's process never loads plugin code.
+//! It is not a security sandbox: the server has the user's rights. The server is a program that runs `tutti_plugin_server::run`, built from the same revision as
+//! this crate; it runs `tutti-plugin-host`, and this crate offers the host's calls over a channel to it. No format binding is linked here, so the app's process never loads plugin code.
 //!
 //! - [`Server`]: one server process. [`Server::spawn`] starts it, [`Server::load`] loads a plugin in it, as often as
 //!   the app likes: the plugins of one server end together. [`Server::kill`] and [`Server::exit`].
@@ -11,7 +10,7 @@
 //! - [`Editor`]: a plugin's own window, which the server makes and runs, or puts inside a window of the app's (X11 and
 //!   Windows).
 //! - [`Reply`]: what asks the server returns one at once, the receiving end of one answer.
-//! - [`Host`]: who is hosting, and the wake that runs when an answer or a notice has arrived.
+//! - [`Host`](tutti_plugin_types::Host): who is hosting, and the wake that runs when an answer or a notice has arrived.
 //!
 //! Every error is an [`Error`]. A server that has ended answers [`ErrorKind::Gone`] to everything, the [`Reply`]s that
 //! were open at once. Nothing restarts by itself: the app spawns a server, loads, and restores the last [`State`] it
@@ -42,15 +41,14 @@
 //!
 //! ```no_run
 //! use std::time::Duration;
-//! use tutti_plugin_client::tutti_plugin_db::{ClapId, PluginId};
-//! use tutti_plugin_client::{Error, Host, Server, ServerOptions, default_server_path};
+//! use tutti_plugin_client::Server;
+//! use tutti_plugin_types::Host;
 //!
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # fn run(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 //! let limit = Duration::from_secs(10);
-//! let server = Server::spawn(ServerOptions::new(default_server_path()?))?;
-//! let id = PluginId::Clap(ClapId::new("com.example.plugin".to_owned()).unwrap());
+//! let server = Server::spawn(program, limit)?;
 //! let mut plugin = server
-//!     .load("/usr/lib/clap/example.clap", &id, Host::new("my host", "1.0"))
+//!     .load("/usr/lib/clap/example.clap", &Host::new("my host", "1.0"))
 //!     .recv_timeout(limit)?;
 //! let ports = plugin.ports().recv_timeout(limit)?;
 //! let state = plugin.save().recv_timeout(limit)?;
@@ -75,16 +73,13 @@ mod connection;
 mod editor;
 mod gestures;
 mod heard;
-mod host;
 mod plugin;
 mod processor;
 mod reply;
 mod server;
 mod values;
-#[doc(hidden)]
-pub mod wire;
 
-pub use activation::{Activate, Close, Controller, Deactivate, Deactivated};
+pub use activation::{Activate, Close, Controller, Deactivate};
 #[cfg(feature = "ara")]
 pub use ara::{
     AraFactory, Bound, CloseError, Content, ContentEvent, ContentTarget, DocumentController, Edit,
@@ -92,11 +87,10 @@ pub use ara::{
     PlaybackRenderer,
 };
 pub use editor::Editor;
-pub use host::Host;
 pub use plugin::Plugin;
-pub use processor::{ProcessError, Processor, PushError, PushErrorKind};
+pub use processor::Processor;
 pub use reply::{RecvTimeoutError, Reply, TryRecvError};
-pub use server::{Server, ServerOptions, default_server_path};
+pub use server::Server;
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
 pub use raw_window_handle;
 #[cfg(feature = "ara")]

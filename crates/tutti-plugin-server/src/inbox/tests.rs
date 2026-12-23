@@ -1,6 +1,7 @@
 use std::sync::mpsc;
 
-use tutti_plugin_client::InstanceId;
+use tutti_plugin_types::InstanceId;
+use tutti_plugin_wire as wire;
 
 use super::*;
 

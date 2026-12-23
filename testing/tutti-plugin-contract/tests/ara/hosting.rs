@@ -23,7 +23,7 @@ use tutti_plugin_host::tutti_ara::{
     PlaybackTime, RegionSequenceId, RegionSequenceProperties, Roles, TimeRange,
     TransformationFlags, ViewSelection,
 };
-use tutti_plugin_types::{Output, Ports, Process, ProcessMode, Setup, State};
+use tutti_plugin_types::{Host, Output, PluginSource, Ports, Process, ProcessMode, Setup, State};
 use tutti_units::Samples;
 
 use crate::support::main_thread;
@@ -56,7 +56,7 @@ fn answer<T>(reply: &client::Reply<T, Error>) -> Result<T, Error> {
 }
 
 /// Waits for a server's answer to a plugin call.
-fn answered<T>(reply: &client::Reply<T>) -> T {
+fn answered<T, E: std::fmt::Display>(reply: &client::Reply<T, E>) -> T {
     reply
         .recv_timeout(LIMIT)
         .unwrap_or_else(|e| panic!("the server did not answer: {e}"))
@@ -94,23 +94,20 @@ pub(crate) enum Hosting {
 
 impl Hosting {
     pub(crate) fn server() -> Hosting {
-        let server = client::Server::spawn(client::ServerOptions::new(example("contract-server")))
+        let server = client::Server::spawn(example("contract-server"), LIMIT)
             .unwrap_or_else(|e| panic!("the server does not start: {e}"));
         Hosting::Server(server)
     }
 
     pub(crate) fn load(&self, path: &Path, id: &PluginId) -> Plugin {
+        let source = PluginSource::new(path).with_id(id.clone());
+        let host = Host::new("ara", "1");
         match self {
             Hosting::InProcess => Plugin::Local(
-                host::Load::new(path, id, host::Host::new("ara", "1"))
-                    .run(main_thread())
+                host::Plugin::load(source, &host, main_thread())
                     .unwrap_or_else(|e| panic!("the plugin does not load: {e}")),
             ),
-            Hosting::Server(server) => Plugin::Remote(answered(&server.load(
-                path,
-                id,
-                client::Host::new("ara", "1"),
-            ))),
+            Hosting::Server(server) => Plugin::Remote(answered(&server.load(source, &host))),
         }
     }
 }
@@ -181,7 +178,7 @@ impl Plugin {
             Plugin::Remote(plugin) => {
                 let mut editor = plugin.editor().expect("a server's plugin has a handle");
                 editor
-                    .open("no editor")
+                    .open_window("no editor")
                     .recv_timeout(LIMIT)
                     .expect_err("the shell makes no view");
             }
@@ -206,8 +203,7 @@ impl Plugin {
                 (Controller::Local(controller), Processor::Local(processor))
             }
             Plugin::Remote(plugin) => {
-                let (controller, processor) = answered(&plugin.activate::<f32>(setup))
-                    .unwrap_or_else(|e| panic!("the plugin does not activate: {e:?}"));
+                let (controller, processor) = answered(&plugin.activate::<f32>(setup));
                 (Controller::Remote(controller), Processor::Remote(processor))
             }
         }
@@ -260,11 +256,9 @@ impl Controller {
                     .unwrap_or_else(|e| panic!("deactivate: {e:?}"))
                     .plugin,
             ),
-            (Controller::Remote(controller), Processor::Remote(processor)) => Plugin::Remote(
-                answered(&controller.deactivate(processor))
-                    .unwrap_or_else(|e| panic!("deactivate: {e:?}"))
-                    .plugin,
-            ),
+            (Controller::Remote(controller), Processor::Remote(processor)) => {
+                Plugin::Remote(answered(&controller.deactivate(processor)).plugin)
+            }
             _ => panic!("a case has one hosting"),
         }
     }

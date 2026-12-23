@@ -31,7 +31,7 @@ calls are [`tutti_ara::Error`].
   factory came from runs when something has. What the plugin tells on a thread of its own (a failed
   read, a panic in the app's reader) is sent with the server's answer to the next request about its documents:
   [`DocumentController::notify_model_updates`], which an ARA host calls regularly, is one.
-- **A message has a limit** ([`wire::MAX_MESSAGE`](crate::wire::MAX_MESSAGE)): an archive longer than it is refused,
+- **A message has a limit** (1 GiB): an archive longer than it is refused,
   by name, before anything is sent, and a store that would be longer is the error of its reply.
 
 # The app's audio
@@ -80,9 +80,9 @@ use tutti_plugin_client::tutti_ara::{
     PlaybackRegionProperties, ReadError, ReaderFormat, RegionSequenceId,
     RegionSequenceProperties, Roles, TimeRange,
 };
-use tutti_plugin_client::tutti_plugin_db::{ClapId, PluginId};
 use tutti_plugin_client::tutti_units::{SampleRate, Samples, Seconds};
-use tutti_plugin_client::{Host, Server, ServerOptions, default_server_path};
+use tutti_plugin_client::Server;
+use tutti_plugin_client::tutti_plugin_types::Host;
 
 /// The app's samples.
 struct Audio;
@@ -93,12 +93,11 @@ impl AudioAccess for Audio {
     }
 }
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# fn run(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 let limit = Duration::from_secs(10);
-let server = Server::spawn(ServerOptions::new(default_server_path()?))?;
-let id = PluginId::Clap(ClapId::new("com.example.plugin".to_owned()).unwrap());
+let server = Server::spawn(program, limit)?;
 let mut plugin = server
-    .load("/usr/lib/clap/example.clap", &id, Host::new("my host", "1.0"))
+    .load("/usr/lib/clap/example.clap", &Host::new("my host", "1.0"))
     .recv_timeout(limit)?;
 
 let Some(factory) = plugin.ara_factory().recv_timeout(limit)? else {

@@ -23,6 +23,7 @@ use tutti_plugin_client::tutti_ara::{
 };
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_db::{ClapId, PluginId};
+use tutti_plugin_types::{Host, PluginSource};
 use tutti_units::{FrameOffset, SampleRate, Samples};
 
 mod doors;
@@ -116,16 +117,21 @@ fn micros(answer: &[u8], reads: i64) -> (f64, f64) {
     (median as f64 / 1000.0, late as f64 / 1000.0)
 }
 
+fn source(plugin: &Path) -> PluginSource {
+    PluginSource::new(plugin).with_id(shell_id())
+}
+
+fn host() -> Host {
+    Host::new("read times", "1")
+}
+
 /// The times of each of [`SHAPES`] with the plugin in this process.
 fn in_process(plugin: &Path) -> Vec<(f64, f64)> {
     // SAFETY: the ARA test shell, whose loading runs no code that asks anything of its loader.
     let library = unsafe { Library::new(plugin) }.expect("the library opens");
     // SAFETY: this thread is the one that loads and uses the plugin.
     let main = unsafe { tutti_plugin_host::MainThreadMarker::new_unchecked() };
-    let host = tutti_plugin_host::Host::new("read times", "1");
-    let loaded = tutti_plugin_host::Load::new(plugin, &shell_id(), host)
-        .run(main)
-        .expect("loads");
+    let loaded = tutti_plugin_host::Plugin::load(source(plugin), &host(), main).expect("loads");
     let factory = loaded.ara_factory(main).expect("readable").expect("ARA");
     let initialized = factory
         .initialize(main, Generation::V2_3Final, AssertMode::Count)
@@ -158,9 +164,8 @@ fn through_a_server(dir: &Path, plugin: &Path) -> Vec<(f64, f64)> {
         .with_file_name(name("ara-log-server"));
     let exe = dir.join(name("ara-log-server"));
     std::fs::copy(built, &exe).expect("`cargo build -p tutti-plugin-contract --examples` first");
-    let server = client::Server::spawn(client::ServerOptions::new(exe)).expect("starts");
-    let host = client::Host::new("read times", "1");
-    let loaded = get(server.load(plugin.to_owned(), &shell_id(), host));
+    let server = client::Server::spawn(exe, LIMIT).expect("starts");
+    let loaded = get(server.load(source(plugin), &host()));
     let factory = get(loaded.ara_factory()).expect("ARA");
     let initialized = get(factory.initialize(Generation::V2_3Final, AssertMode::Count))
         .with_audio_threads(NonZeroUsize::MIN);

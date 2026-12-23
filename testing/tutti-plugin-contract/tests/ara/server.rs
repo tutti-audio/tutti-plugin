@@ -19,6 +19,7 @@ use tutti_plugin_client::tutti_ara::{
 };
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_db::{ClapId, PluginId};
+use tutti_plugin_types::{Host, PluginSource};
 use tutti_units::{Beat, FrameOffset, SampleRate, Samples, Seconds};
 
 use crate::hosting::example;
@@ -45,13 +46,16 @@ fn get<T, E: std::fmt::Display>(reply: client::Reply<T, E>) -> T {
 }
 
 fn server() -> client::Server {
-    client::Server::spawn(client::ServerOptions::new(example("contract-server")))
+    client::Server::spawn(example("contract-server"), LIMIT)
         .unwrap_or_else(|e| panic!("the server does not start: {e}"))
 }
 
 fn load(server: &client::Server, rig: &Rig, format: Format) -> client::Plugin {
     let id: PluginId = shell_id(format);
-    get(server.load(rig.file(format), &id, client::Host::new("ara", "1")))
+    get(server.load(
+        PluginSource::new(rig.file(format)).with_id(id),
+        &Host::new("ara", "1"),
+    ))
 }
 
 fn initialized(plugin: &client::Plugin) -> client::Initialized {
@@ -165,7 +169,7 @@ pub(crate) fn logging_server() -> (client::Server, tempfile::TempDir) {
     std::os::unix::fs::symlink(example("ara-log-server"), &link).expect("a link");
     #[cfg(windows)]
     fs::copy(example("ara-log-server"), &link).expect("a copy");
-    let server = client::Server::spawn(client::ServerOptions::new(link))
+    let server = client::Server::spawn(link, LIMIT)
         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
     (server, dir)
 }
@@ -200,7 +204,10 @@ fn ask_the_server(server: &client::Server, dir: &std::path::Path, asked: &str) -
     // Asked behind everything sent so far: the server takes its requests in turn.
     let other = Rig::new();
     let id = tutti_plugin_contract::spec::plugin_id(Format::Clap);
-    get(server.load(other.file(Format::Clap), &id, client::Host::new("ara", "1")));
+    get(server.load(
+        PluginSource::new(other.file(Format::Clap)).with_id(id),
+        &Host::new("ara", "1"),
+    ));
     let (ask, log) = (dir.join("ask"), dir.join("log"));
     let new = dir.join("ask.new");
     fs::write(&new, asked).expect("the ask is written");
@@ -515,7 +522,7 @@ fn an_archive_past_the_limit_is_refused_by_name() {
     let mut document = document(&initialized(&plugin), &services);
     let before = logged.log().len();
     let mut edit = document.edit();
-    let archive = vec![0; client::wire::MAX_MESSAGE];
+    let archive = vec![0; tutti_plugin_wire::MAX_MESSAGE];
     edit.restore(&archive, PersistentId::new("long").expect("an id"), None);
     edit.destroy_playback_region(REGION);
     let outcome = get(edit.finish());
@@ -526,7 +533,7 @@ fn an_archive_past_the_limit_is_refused_by_name() {
     assert!(
         error
             .to_string()
-            .contains(&client::wire::MAX_MESSAGE.to_string()),
+            .contains(&tutti_plugin_wire::MAX_MESSAGE.to_string()),
         "{error}"
     );
     let log = logged.log();
@@ -887,10 +894,13 @@ fn an_initialization_whose_released_document_a_plugin_is_bound_to_is_not_closed(
 fn what_a_plugin_tells_runs_the_wake_of_its_host() {
     let (rig, server) = (Rig::ara_shell(), server());
     let (woken, wakes) = mpsc::channel();
-    let host = client::Host::new("ara", "1").with_wake(move || {
+    let host = Host::new("ara", "1").with_wake(move || {
         let _ = woken.send(());
     });
-    let plugin = get(server.load(rig.file(Format::Clap), &shell_id(Format::Clap), host));
+    let plugin = get(server.load(
+        PluginSource::new(rig.file(Format::Clap)).with_id(shell_id(Format::Clap)),
+        &host,
+    ));
     let services = services();
     let mut document = document(&initialized(&plugin), &services);
     // Restored by a cycle that is dropped, which ends it and tells nothing: the plug-in has the notification queued for
@@ -949,9 +959,8 @@ fn a_request_waiting_for_a_hung_server_does_not_keep_it_running() {
         let document = (pending == "a document being closed").then(|| document(&init, &services));
         // The server's main thread goes into this load and stays there: nothing sent from here on is answered.
         let loading = logged.server.load(
-            hangs.file(Format::Clap),
-            &fault,
-            client::Host::new("ara", "1"),
+            PluginSource::new(hangs.file(Format::Clap)).with_id(fault.clone()),
+            &Host::new("ara", "1"),
         );
         let waiting: Box<dyn std::any::Any> = match (pending, document) {
             (_, Some(document)) => {

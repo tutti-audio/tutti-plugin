@@ -8,7 +8,7 @@ use tutti_ara::{
     PlaybackRegionId, PlaybackTime, TempoEntry, Tuning,
 };
 
-use crate::wire::ara::{SongContent, TypeContent};
+use tutti_plugin_wire::ara::{SongContent, TypeContent};
 
 const TYPES: [ContentTypeId; 6] = [
     ContentTypeId::Notes,
@@ -68,7 +68,7 @@ fn of_type(
 mod sealed {
     use tutti_ara::{ContentTypeId, HostEvent};
 
-    use crate::wire::ara::Object;
+    use tutti_plugin_wire::ara::Object;
 
     pub trait Event: Sized {
         const TYPE: ContentTypeId;
@@ -120,8 +120,8 @@ events! {
 macro_rules! targets {
     ($($target:ident = $object:ident, $domain:ident;)*) => {$(
         impl sealed::Target for $target {
-            fn object(self) -> crate::wire::ara::Object {
-                crate::wire::ara::Object::$object(self)
+            fn object(self) -> tutti_plugin_wire::ara::Object {
+                tutti_plugin_wire::ara::Object::$object(self)
             }
         }
 

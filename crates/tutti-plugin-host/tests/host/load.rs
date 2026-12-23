@@ -1,27 +1,16 @@
-use tutti_plugin_host::{ErrorKind, Host, Load};
+use tutti_plugin_host::{ErrorKind, Plugin};
+use tutti_plugin_types::Host;
 
+#[cfg(feature = "clap")]
+use crate::support::clap_id;
 #[cfg(feature = "vst3")]
 use crate::support::vst3_id;
-use crate::support::{absent, clap_id, main_thread};
-
-/// The load owns copies: the path and the id it was made from are free to go.
-#[test]
-fn a_load_is_a_value_that_outlives_what_it_was_made_from() {
-    let load = {
-        let path = absent();
-        let id = clap_id();
-        Load::new(path.as_path(), &id, Host::new("host", "1"))
-    };
-    let error = load.run(main_thread()).unwrap_err();
-    assert_ne!(error.kind(), ErrorKind::InvalidInput, "{error}");
-}
+use crate::support::{load_absent, main_thread};
 
 #[cfg(feature = "clap")]
 #[test]
 fn a_missing_clap_file_is_an_io_error() {
-    let error = Load::new(absent(), &clap_id(), Host::new("host", "1"))
-        .run(main_thread())
-        .unwrap_err();
+    let error = load_absent(clap_id(), "host");
     assert_eq!(error.kind(), ErrorKind::Io, "{error}");
     assert!(std::error::Error::source(&error).is_some(), "{error}");
 }
@@ -29,9 +18,7 @@ fn a_missing_clap_file_is_an_io_error() {
 #[cfg(feature = "vst3")]
 #[test]
 fn a_missing_vst3_file_is_an_io_error() {
-    let error = Load::new(absent(), &vst3_id(), Host::new("host", "1"))
-        .run(main_thread())
-        .unwrap_err();
+    let error = load_absent(vst3_id(), "host");
     assert_eq!(error.kind(), ErrorKind::Io, "{error}");
     assert!(std::error::Error::source(&error).is_some(), "{error}");
 }
@@ -39,9 +26,7 @@ fn a_missing_vst3_file_is_an_io_error() {
 #[cfg(feature = "clap")]
 #[test]
 fn a_host_name_with_a_nul_is_invalid_input() {
-    let error = Load::new(absent(), &clap_id(), Host::new("ho\0st", "1"))
-        .run(main_thread())
-        .unwrap_err();
+    let error = load_absent(clap_id(), "ho\0st");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
 }
 
@@ -61,17 +46,20 @@ fn reason_does_not_repeat_the_cause(error: &tutti_plugin_host::Error) {
 #[cfg(feature = "clap")]
 #[test]
 fn a_clap_error_does_not_repeat_its_cause_in_its_reason() {
-    let error = Load::new(absent(), &clap_id(), Host::new("host", "1"))
-        .run(main_thread())
-        .unwrap_err();
+    let error = load_absent(clap_id(), "host");
     reason_does_not_repeat_the_cause(&error);
 }
 
 #[cfg(feature = "vst3")]
 #[test]
 fn a_vst3_error_does_not_repeat_its_cause_in_its_reason() {
-    let error = Load::new(absent(), &vst3_id(), Host::new("host", "1"))
-        .run(main_thread())
-        .unwrap_err();
+    let error = load_absent(vst3_id(), "host");
     reason_does_not_repeat_the_cause(&error);
+}
+
+#[test]
+fn a_file_whose_name_says_no_format_needs_an_id() {
+    let host = Host::new("host", "1");
+    let error = Plugin::load("nothing.txt", &host, main_thread()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
 }

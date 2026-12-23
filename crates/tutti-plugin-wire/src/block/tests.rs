@@ -155,15 +155,12 @@ fn a_reply_s_head_reads_back_as_written() {
     counts.notes_as_midi = 6;
     counts.panics = 7;
     counts.ara_reads_refused = 9;
-    let long = "é".repeat(TEXT);
+    let long = "é".repeat(100);
     let reason = "process: it failed";
     for kind in KINDS {
-        let text = Text::new(reason, Some(&long));
-        // The reason is whole; the cause has what is left, cut at a character.
-        assert_eq!(text.reason(), reason);
-        assert_eq!(text.cause(), Some(&long[..(TEXT - reason.len()) / 2 * 2]));
+        let failure = ProcessError::new(kind, reason).caused_by(&long);
         let head = Head {
-            failure: Some(Failure { kind, text }),
+            failure: Some(failure),
             settled: true,
             counts,
             lost: Losses::evicted(8),
@@ -174,24 +171,6 @@ fn a_reply_s_head_reads_back_as_written() {
         let len = put.written().unwrap();
         assert_eq!(Head::get(&mut Get::new(&buf[..len])), Some(head));
     }
-}
-
-#[test]
-fn a_reason_has_the_room_before_its_cause() {
-    let long = "r".repeat(TEXT + 1);
-    let text = Text::new(&long, Some("the cause"));
-    assert_eq!(text.reason(), &long[..TEXT]);
-    assert_eq!(text.cause(), None);
-    let text = Text::new("reason", None::<&str>);
-    assert_eq!((text.reason(), text.cause()), ("reason", None));
-    // What follows a piece that was cut is left out, though it would fit. The last one is not a literal, which would
-    // be written in one piece with the one before it.
-    let after = String::from("x");
-    let cut = Text::new(
-        format_args!("{}é{after}", "r".repeat(TEXT - 1)),
-        None::<&str>,
-    );
-    assert_eq!(cut.reason(), &long[..TEXT - 1]);
 }
 
 #[test]
