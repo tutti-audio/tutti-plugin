@@ -559,3 +559,28 @@ fn a_gesture_ends_with_its_activation_and_with_the_server() {
         );
     }
 }
+
+/// How many instances an app with a large song may have in one server.
+const MANY: usize = 1000;
+
+/// Each active instance has shared memory of its own, with a descriptor open in each process, and an audio thread in
+/// the server: a thousand load, activate, run a block and close. They stay, just, within the 1024 descriptors a Linux
+/// process has by default.
+#[test]
+fn a_server_runs_a_thousand_plugins() {
+    let (rig, server) = (Rig::new(), server());
+    let file = rig.shared(Format::Vst3);
+    let mut plugins: Vec<_> = (0..MANY)
+        .map(|_| {
+            let mut plugin = load(&server, &file);
+            let setup = setup_of(&mut plugin);
+            get(plugin.activate::<f32>(setup)).unwrap_or_else(|e| panic!("{}", e.error()))
+        })
+        .collect();
+    for (_, processor) in &mut plugins {
+        run_block(processor);
+    }
+    for (controller, processor) in plugins {
+        get(controller.close(processor)).unwrap_or_else(|e| panic!("{}", e.error()));
+    }
+}
