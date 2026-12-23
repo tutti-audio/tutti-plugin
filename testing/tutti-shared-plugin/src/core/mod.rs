@@ -8,6 +8,7 @@ pub(crate) mod script;
 pub(crate) mod spec;
 mod transcript_rec;
 pub(crate) mod trigger;
+mod x_error;
 
 use std::hint::black_box;
 use std::ops::{Add, Mul};
@@ -222,6 +223,14 @@ impl Core {
     pub(crate) fn take_window(&self, handle: u64) {
         self.lock().window = Some(handle);
         editor::take_parent(handle);
+        if self.trigger() == trigger::EDITOR_X_ERROR {
+            x_error::make();
+        }
+    }
+
+    /// Whether the editor holds a window.
+    pub(crate) fn has_window(&self) -> bool {
+        self.lock().window.is_some()
     }
 
     /// The editor no longer holds its window.

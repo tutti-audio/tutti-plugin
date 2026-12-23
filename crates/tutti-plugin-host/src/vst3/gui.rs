@@ -27,25 +27,12 @@ fn attached<'a, S: Main>(plugin: &'a mut Plugin<S>, call: &str) -> Result<Plugin
         .ok_or_else(|| not_open(call))
 }
 
-/// Tells the view the scale, which only platforms of physical sizes do (`iplugviewcontentscalesupport.h`); a view that
-/// does not take one is left as it is.
-fn take_scale<S: Main>(gui: &mut PluginGui<'_, S>, call: &str, scale: f64) -> Result<(), Error> {
-    if cfg!(target_os = "macos") {
-        return Ok(());
-    }
-    match gui.set_scale(scale as f32) {
-        Err(e)
-            if !matches!(
-                e.kind(),
-                tutti_vst3::ErrorKind::Refused | tutti_vst3::ErrorKind::Unsupported
-            ) =>
-        {
-            Err(error_map::vst3(
-                format!("{call}: the editor was not given the scale"),
-                e,
-            ))
-        }
-        _ => Ok(()),
+/// Tells the view the scale, which only platforms of physical sizes do (`iplugviewcontentscalesupport.h`). The view's
+/// answer says whether it handles one: any but `kResultTrue` leaves it as it is, and some views give an error until they
+/// are attached.
+fn take_scale<S: Main>(gui: &mut PluginGui<'_, S>, scale: f64) {
+    if !cfg!(target_os = "macos") {
+        let _ = gui.set_scale(scale as f32);
     }
 }
 
@@ -114,8 +101,8 @@ impl<S: Main> EditorBinding for Plugin<S> {
         }
         let attached = sized
             .map_or(Ok(()), |sized| before_attach(&gui, sized))
-            .and_then(|()| take_scale(&mut gui, "open", scale))
             .and_then(|()| {
+                take_scale(&mut gui, scale);
                 gui.set_parent(parent)
                     .map_err(|e| error_map::vst3("open: the editor was not put in the window", e))
             });
@@ -150,7 +137,8 @@ impl<S: Main> EditorBinding for Plugin<S> {
     }
 
     fn set_scale(&mut self, scale: f64) -> Result<(), Error> {
-        take_scale(&mut attached(self, "set_scale")?, "set_scale", scale)
+        take_scale(&mut attached(self, "set_scale")?, scale);
+        Ok(())
     }
 
     fn focus(&mut self, focused: bool) {

@@ -47,6 +47,7 @@
 //! | [`REFUSE_SET`] | | the controller's `setParamNormalized` answers `kResultFalse`, but for `Script` |
 //! | [`REFUSE_FLUSH`] | | a `process` of no frames answers `kResultFalse` |
 //! | [`REFUSE_STOP`] | | `setProcessing(false)` answers `kResultFalse` |
+//! | [`REFUSE_PORTS`] | from then on `audio_ports_activation.set_active` answers false | |
 //! | [`NO_PARAMS_EXTENSION`] | the plugin has no `clap.params` | |
 //! | [`EXTRA_FLAGS`] | `Mode` is also flagged bypass, enum and periodic | likewise (bypass, list, wrap-around) |
 //! | [`SURROUND_AUX`] | the aux input is a 5.1 surround port | the aux input's arrangement is `k51` |
@@ -70,6 +71,8 @@
 //! | [`EDITOR_REFUSE_PARENT`] | `set_parent` answers false | `attached` answers `kResultFalse` |
 //! | [`EDITOR_REFUSE_SHOW`] | `show` answers false | |
 //! | [`EDITOR_REFUSE_SCALE`] | `set_scale` answers false | `setContentScaleFactor` answers `kResultFalse` |
+//! | [`EDITOR_SCALE_LATE`] | | `setContentScaleFactor` answers `kNotInitialized` until the view is attached |
+//! | [`EDITOR_X_ERROR`] | given its window, it makes an X11 error and waits for the server's answer (Linux) | likewise |
 //! | [`NO_EDITOR`] | the plugin has no `clap.gui` | `createView` answers null |
 //! | [`EDITOR_OTHER_SYSTEM`] | only another window api | only another platform type |
 //! | [`EDITOR_MODAL`] | a loop of the plugin's own on the main thread, then `state.mark_dirty` from it (Windows, macOS) | likewise, `setDirty(true)` |
@@ -200,6 +203,9 @@ pub(crate) const TIMER_DIRTY: u8 = 75;
 pub(crate) const FD_LATER: u8 = 76;
 pub(crate) const FD_STUCK: u8 = 77;
 pub(crate) const EDITOR_MODAL: u8 = 78;
+pub(crate) const REFUSE_PORTS: u8 = 79;
+pub(crate) const EDITOR_SCALE_LATE: u8 = 80;
+pub(crate) const EDITOR_X_ERROR: u8 = 81;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

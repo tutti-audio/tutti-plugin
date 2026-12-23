@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use tutti_vst3_sys::Steinberg::{
     FIDString, IPlugFrame, IPlugFrameTrait, IPlugView, IPlugViewContentScaleSupport,
     IPlugViewContentScaleSupportTrait, IPlugViewTrait, TBool, ViewRect, char16, int16,
-    kPlatformTypeHWND, kPlatformTypeNSView, kPlatformTypeX11EmbedWindowID, kResultFalse, kResultOk,
-    tresult,
+    kNotInitialized, kPlatformTypeHWND, kPlatformTypeNSView, kPlatformTypeX11EmbedWindowID,
+    kResultFalse, kResultOk, tresult,
 };
 use tutti_vst3_sys::{Class, ComRef, ComWrapper};
 
@@ -214,7 +214,11 @@ impl IPlugViewTrait for View {
 impl IPlugViewContentScaleSupportTrait for View {
     unsafe fn setContentScaleFactor(&self, factor: f32) -> tresult {
         self.core.note(Kind::EditorScale, 0, f64::from(factor));
-        yes(self.core.trigger() != trigger::EDITOR_REFUSE_SCALE)
+        match self.core.trigger() {
+            trigger::EDITOR_REFUSE_SCALE => kResultFalse,
+            trigger::EDITOR_SCALE_LATE if !self.core.has_window() => kNotInitialized,
+            _ => kResultOk,
+        }
     }
 }
 

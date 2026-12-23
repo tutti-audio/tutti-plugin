@@ -299,9 +299,8 @@ unsafe extern "C" fn set_active(
     _sample_size: u32,
 ) -> bool {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    unsafe { Instance::of(plugin) }
-        .core
-        .set_port_active(is_input, index, active)
+    let core = &unsafe { Instance::of(plugin) }.core;
+    core.set_port_active(is_input, index, active) && core.trigger() != trigger::REFUSE_PORTS
 }
 
 unsafe extern "C" fn note_count(_plugin: *const clap_plugin, _is_input: bool) -> u32 {

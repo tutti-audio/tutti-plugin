@@ -1,6 +1,6 @@
 //! The main loop over `poll`: the wake's eventfd and every descriptor the plugins registered.
 
-use std::ffi::c_int;
+use std::ffi::{c_int, c_void};
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsRawFd as _, RawFd};
@@ -26,7 +26,10 @@ pub(crate) struct MainLoop {
 }
 
 impl MainLoop {
+    /// Also keeps the process alive when a plugin makes an X11 error, as the toolkit of a host's own windows does:
+    /// see [`ignore_x_errors`].
     pub(crate) fn new() -> io::Result<(MainLoop, Waker)> {
+        ignore_x_errors();
         let event = File::from(eventfd(0, EventfdFlags::NONBLOCK | EventfdFlags::CLOEXEC)?);
         let (wakes, waker) = Wakes::new(event.try_clone()?, event);
         Ok((MainLoop { wakes }, waker))
@@ -69,6 +72,38 @@ impl MainLoop {
             called: false,
         }
     }
+}
+
+/// Has Xlib ignore the errors the X server answers with. Its own handler ends the process, and JUCE's plugins, which make
+/// some for every window, leave the handler to the host: GTK and Qt each set one.
+///
+/// Xlib has one handler for the process, whose plugins load the same `libX11.so.6` later. Without that library no
+/// plugin uses it.
+fn ignore_x_errors() {
+    type Handler = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
+    unsafe extern "C" fn ignore(_display: *mut c_void, _error: *mut c_void) -> c_int {
+        0
+    }
+    // SAFETY: the name is a C string. The library runs no code of a plugin's, and is never unloaded, so that the
+    // handler stays.
+    let xlib = unsafe { libc::dlopen(c"libX11.so.6".as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+    if xlib.is_null() {
+        return;
+    }
+    // SAFETY: a loaded library and a C string.
+    let set = unsafe { libc::dlsym(xlib, c"XSetErrorHandler".as_ptr()) };
+    if set.is_null() {
+        return;
+    }
+    // SAFETY: `Xlib.h` declares `XErrorHandler XSetErrorHandler(XErrorHandler)`, an `XErrorHandler` being
+    // `int (*)(Display *, XErrorEvent *)`, and a nullable function pointer is an `Option`.
+    let set = unsafe {
+        std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Option<Handler>) -> Option<Handler>>(
+            set,
+        )
+    };
+    // SAFETY: the handler reads nothing it is given, so any thread may call it.
+    unsafe { set(Some(ignore)) };
 }
 
 fn entry(fd: RawFd, events: libc::c_short) -> libc::pollfd {

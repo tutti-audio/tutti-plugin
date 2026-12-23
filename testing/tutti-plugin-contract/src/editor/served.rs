@@ -134,7 +134,10 @@ pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
             ("a_hide_is_answered_no", hide as EditorCase),
             ("a_destroyed_editor_is_ended", destroyed),
             ("a_lost_editor_is_closed", lost),
-            ("an_editor_that_is_not_shown_is_ended", refused_show),
+            (
+                "an_editor_that_says_it_is_not_shown_stays_open",
+                refused_show,
+            ),
         ]),
         Format::Vst3 => list.push(("a_negative_rect_is_malformed", negative)),
     }
@@ -691,16 +694,7 @@ fn lost(ctx: &Ctx<'_>, _: &Screen) {
 fn refused_show(ctx: &Ctx<'_>, _: &Screen) {
     let mut plugin = load(ctx);
     trigger_plugin(&mut plugin, 0, trigger::EDITOR_REFUSE_SHOW);
-    let mut calls = Calls::new();
-    calls.of(&mut plugin);
-    let error = answer(editor(&mut plugin).open("contract")).expect_err("not shown");
-    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
-    let made = calls.of(&mut plugin);
-    assert_eq!(
-        made.last(),
-        Some(&(Kind::EditorDestroy, 0, 0.0)),
-        "{made:?}"
-    );
-    assert!(!editor(&mut plugin).is_open());
+    open(editor(&mut plugin));
+    assert!(editor(&mut plugin).is_open());
     close(plugin);
 }

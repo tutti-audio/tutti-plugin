@@ -48,11 +48,21 @@ pub(super) fn cases(format: Format) -> Vec<(&'static str, EditorCase)> {
             pointer_focus,
         ),
         ("a_plugins_window_inside_is_told_its_place", place),
+        ("an_x11_error_of_a_plugins_does_not_end_the_server", x_error),
     ];
     if format == Format::Vst3 {
         list.push(("the_view_is_told_of_focus_and_keys", focus_and_keys));
     }
     list
+}
+
+/// Xlib ends a process at an error, unless its host has set a handler.
+fn x_error(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_X_ERROR);
+    open(editor(&mut plugin));
+    assert!(editor(&mut plugin).is_open());
+    close(plugin);
 }
 
 impl Screen {

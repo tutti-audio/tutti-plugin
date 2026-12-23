@@ -36,7 +36,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("deactivation_returns_the_notices_not_taken", not_taken),
         ("a_values_change_and_a_waiting_value", waiting_values),
         ("the_wake_runs_once_between_takes", the_wake),
-        ("a_call_from_the_wrong_thread_is_counted", wrong_thread),
+        ("a_call_from_a_thread_of_the_plugins_own", own_thread),
         ("commands_the_queue_cannot_take_are_counted", flood),
     ];
     list.extend(format_cases(format));
@@ -355,11 +355,17 @@ fn the_wake(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn wrong_thread(ctx: &Ctx<'_>) {
+/// A `[main-thread]` call from another thread is refused in CLAP and counted. VST 3's component handler is taken from it,
+/// as plugins made with JUCE call it.
+fn own_thread(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
     tell(&mut controller, trigger::MISUSE);
-    assert_eq!(controller.take_notices(), []);
-    assert_eq!(controller.counts().wrong_thread_calls, 1);
+    let (raised, refused) = match ctx.format {
+        Format::Clap => (vec![], 1),
+        Format::Vst3 => (vec![Notice::StateDirty], 0),
+    };
+    assert_eq!(controller.take_notices(), raised);
+    assert_eq!(controller.counts().wrong_thread_calls, refused);
     end(controller, processor);
 }
 

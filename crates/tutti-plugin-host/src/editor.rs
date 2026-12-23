@@ -111,6 +111,8 @@ pub(crate) trait EditorBinding {
 /// open the app serves them through [`run_loop`](Plugin::run_loop) from its main loop, or most plugins' windows stay
 /// blank. [`RunLoop`](crate::RunLoop) shows the loop. On Windows and macOS the app also runs the platform's own event
 /// loop on the main thread (Win32 messages, the Cocoa run loop), which the window is drawn and clicked through.
+/// On X11 the process needs an `XSetErrorHandler` that returns, as GTK and Qt set one: Xlib's own ends the
+/// process at an error, and many plugins make some as they open. A plugin server has one.
 pub struct Editor<'a> {
     binding: &'a mut dyn EditorBinding,
 }
@@ -138,7 +140,7 @@ impl<'a> Editor<'a> {
     ///
     /// - [`ErrorKind::InvalidInput`], and the plugin is not called: the editor is open already, or `scale` is not a
     ///   positive normal number. Also a window that gives no handle or one of another window system.
-    /// - [`ErrorKind::Refused`], or the binding's kind: the plugin did not make, attach or show its editor.
+    /// - [`ErrorKind::Refused`], or the binding's kind: the plugin did not make or attach its editor.
     pub fn open(
         &mut self,
         parent: impl HasWindowHandle + 'static,

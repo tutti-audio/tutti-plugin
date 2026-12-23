@@ -200,6 +200,8 @@ pub mod trigger {
     pub const AMBISONIC_AUX: u8 = 72;
     /// CLAP: the plugin must be processed in real time.
     pub const HARD_REALTIME: u8 = 73;
+    /// From then on every call to switch an audio port is refused (CLAP).
+    pub const REFUSE_PORTS: u8 = 79;
     /// Registers a timer of the first period.
     pub const TIMER: u8 = 63;
     /// Registers a timer of the first period, whose third call marks the state dirty and unregisters it.
@@ -343,6 +345,10 @@ pub mod trigger {
     pub const EDITOR_REFUSE_SHOW: u8 = 59;
     /// From then on the editor takes no scale.
     pub const EDITOR_REFUSE_SCALE: u8 = 60;
+    /// From then on the editor takes no scale until it is in its window (VST 3).
+    pub const EDITOR_SCALE_LATE: u8 = 80;
+    /// From then on the editor makes an X11 error when it is given its window (Linux).
+    pub const EDITOR_X_ERROR: u8 = 81;
     /// A loop of the editor's own on the main thread, which marks the state dirty once it runs and ends by itself
     /// (Windows, macOS).
     pub const EDITOR_MODAL: u8 = 78;

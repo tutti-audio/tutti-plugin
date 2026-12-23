@@ -101,6 +101,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
                 "a_fixed_layout_is_unsupported",
                 a_fixed_layout_is_unsupported,
             ),
+            (
+                "a_plugin_that_switches_no_port_keeps_them_on",
+                a_plugin_that_switches_no_port_keeps_them_on,
+            ),
             // Only CLAP has a render mode a plugin may refuse, and says per port which takes 64-bit audio.
             (
                 "a_hard_realtime_plugin_is_not_activated_offline",
@@ -239,6 +243,28 @@ fn a_layout_can_leave_ports_off(ctx: &Ctx<'_>) {
     assert_eq!(controller.activation().layout(), &layout);
     let saved = controller_transcripts(&mut controller).swap_remove(0);
     assert_eq!(port_records(&saved), [(0, 0.0), (1, 1.0), (65536, 0.0)]);
+    end(controller, processor);
+}
+
+/// CLAP: a plugin that refuses every switch of a port is activated with its ports on, as they were made, and a layout
+/// that leaves one off is refused by name.
+fn a_plugin_that_switches_no_port_keeps_them_on(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, 0, spec::trigger::REFUSE_PORTS);
+    let ports = plugin.ports().expect("ports");
+    let off =
+        Layout::new(&ports, vec![None, Some(ChannelMap::MONO)], vec![None]).expect("a layout");
+    let failed = plugin
+        .activate::<f32>(setup_with(off, SampleRate::HZ_48000, BLOCK))
+        .expect_err("a port that cannot be switched off");
+    let (plugin, error) = failed.into_parts();
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert!(error.to_string().contains("input port 0"), "{error}");
+    let (controller, processor) = activate(plugin, setup(ctx));
+    assert_eq!(
+        controller.activation().layout(),
+        &spec::default_layout(ctx.format)
+    );
     end(controller, processor);
 }
 

@@ -60,8 +60,10 @@ fn attach<S: Main>(
     }
     gui.set_parent(parent)
         .map_err(|e| error_map::clap("open: the editor was not put in the window", e))?;
-    gui.show()
-        .map_err(|e| error_map::clap("open: the editor was not shown", e))
+    // `clap-helpers` answers false for a plugin that does nothing here, whose editor is in the window all the same. The
+    // reference host does not look at the answer either.
+    let _ = gui.show();
+    Ok(())
 }
 
 /// `set_scale`, which a plugin may ignore and the binding does not send where sizes are logical.

@@ -86,7 +86,10 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 "a_kept_destroyed_editor_waits_for_the_close",
                 destroyed_kept,
             ),
-            ("an_editor_that_is_not_shown_is_ended", refused_show),
+            (
+                "an_editor_that_says_it_is_not_shown_stays_open",
+                refused_show,
+            ),
         ],
         Format::Vst3 => vec![("a_negative_rect_is_malformed", negative)],
     }
@@ -418,13 +421,15 @@ fn refused_window(ctx: &Ctx<'_>) {
 }
 
 fn refused_scale(ctx: &Ctx<'_>) {
-    let (mut plugin, _) = plugin(ctx, true);
-    trigger_plugin(&mut plugin, 0, trigger::EDITOR_REFUSE_SCALE);
-    let mut shown = editor(plugin.editor());
-    open(&mut shown);
-    assert!(shown.is_open());
-    shown.set_scale(1.5).expect("a refused scale is no error");
-    close(plugin);
+    for refusal in [trigger::EDITOR_REFUSE_SCALE, trigger::EDITOR_SCALE_LATE] {
+        let (mut plugin, _) = plugin(ctx, true);
+        trigger_plugin(&mut plugin, 0, refusal);
+        let mut shown = editor(plugin.editor());
+        open(&mut shown);
+        assert!(shown.is_open());
+        shown.set_scale(1.5).expect("a refused scale is no error");
+        close(plugin);
+    }
 }
 
 /// Loads the test plugin again and answers whether any of its editors holds `handle`.
@@ -796,15 +801,10 @@ fn refused_show(ctx: &Ctx<'_>) {
     trigger_plugin(&mut plugin, 0, trigger::EDITOR_REFUSE_SHOW);
     let mut calls = Calls::new();
     let (window, handle, dropped) = window();
-    let error = editor(plugin.editor())
-        .open(window, 2.0)
-        .expect_err("not shown");
-    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
-    assert!(dropped.get());
-    let mut made = opened(ctx.format, handle);
-    made.push((Kind::EditorDestroy, 0, 0.0));
-    assert_eq!(calls.of(&mut plugin), made);
-    assert!(!in_use(ctx, handle));
+    editor(plugin.editor()).open(window, 2.0).expect("open");
+    assert_eq!(calls.of(&mut plugin), opened(ctx.format, handle));
+    assert!(editor(plugin.editor()).is_open());
+    assert!(!dropped.get());
     close(plugin);
 }
 
