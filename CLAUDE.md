@@ -124,7 +124,8 @@ point an app to `tutti-plugin`.
    `tutti-ipc-channel`, `tutti-ipc-exchange`, `tutti-rt-main-thread`, `tutti-rt-scope`, `thread-priority`, `bytemuck`,
    `arrayvec` and `raw-window-handle`, and for its main loop and editor windows on the OS bindings: `libc` and `rustix`
    on unix, `x11rb` on Linux, `objc2`, `objc2-app-kit`, `objc2-foundation` and `core-foundation-sys` on macOS,
-   `windows-sys` on Windows. Its main thread is the plugins' main thread; each active plugin has an
+   `windows-sys` on Windows. Behind `rtkit` (on by default), on Linux alone, it depends on `zbus` and `zruntime`, to ask
+   RealtimeKit for the real-time priority that the system refuses. Its main thread is the plugins' main thread; each active plugin has an
    audio thread of its own, which the main thread never waits for while it is in the plugin. `unsafe` is in its private `os`
    module alone.
 9. `tutti-plugin`, the workspace's root package (`src/`, `examples/`, `tests/`): the one crate an app depends on. A
