@@ -7,9 +7,9 @@ use tutti_plugin_types::{
     ErrorKind, Event, InstanceId, Output, ParamChange, ParamId, ParamModulation, Process,
     ProcessorCounts,
 };
-use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_units::{Losses, Normalized, Samples};
 
+use crate::ara;
 use crate::input::{BlockInput, PushError};
 use crate::process::ProcessError;
 
@@ -70,8 +70,8 @@ pub struct Processor<F: Float> {
     /// Boxed so that a [`Processor`] moves and is handed back at a small size.
     input: Box<BlockInput>,
     instance: InstanceId,
-    blocks_lost: CounterWriter<Losses>,
-    blocks_lost_read: Counter<Losses>,
+    /// The counts kept here; the others are the binding's and the input's. Boxed for the size, as `input`.
+    counts: Box<ProcessorCounts>,
 }
 
 impl<F: Float> Processor<F> {
@@ -80,13 +80,11 @@ impl<F: Float> Processor<F> {
         input: BlockInput,
         instance: InstanceId,
     ) -> Processor<F> {
-        let (blocks_lost, blocks_lost_read) = tutti_rt_metrics::counter::<Losses>();
         Processor {
             binding,
             input: Box::new(input),
             instance,
-            blocks_lost,
-            blocks_lost_read,
+            counts: Box::default(),
         }
     }
 
@@ -285,7 +283,8 @@ impl<F: Float> Processor<F> {
         out.clear();
         let binding = &mut *self.binding;
         let input = &mut self.input;
-        let result = with_no_denormals(move || {
+        let reads = &mut self.counts.ara_reads_refused;
+        let result = in_plugin(reads, move || {
             if block.frames == Samples::ZERO {
                 // Neither format is to be given an empty block: CLAP activates for one frame or more, and VST 3's
                 // flush is a call of its own, with no channels.
@@ -301,7 +300,7 @@ impl<F: Float> Processor<F> {
         });
         self.input.end(result.is_ok());
         if result.is_err() {
-            self.blocks_lost.add(Losses::refused(1));
+            self.counts.blocks_lost += Losses::refused(1);
         }
         result
     }
@@ -345,7 +344,9 @@ impl<F: Float> Processor<F> {
         out.clear();
         let binding = &mut *self.binding;
         let input = &mut *self.input;
-        with_no_denormals(move || binding.flush(input, out))
+        in_plugin(&mut self.counts.ara_reads_refused, move || {
+            binding.flush(input, out)
+        })
     }
 
     /// Clears the plugin's audio state (its tails and delay lines): CLAP's `reset`; VST 3 stops processing and starts
@@ -361,7 +362,7 @@ impl<F: Float> Processor<F> {
     /// - [`ErrorKind::Refused`](crate::ErrorKind::Refused): a VST 3 plugin would not stop or start processing.
     pub fn reset(&mut self) -> Result<(), ProcessError> {
         let binding = &mut *self.binding;
-        with_no_denormals(move || binding.reset())?;
+        in_plugin(&mut self.counts.ara_reads_refused, move || binding.reset())?;
         self.input.reset();
         Ok(())
     }
@@ -392,8 +393,7 @@ impl<F: Float> Processor<F> {
     pub fn counts(&self) -> ProcessorCounts {
         let (events_lost, panics) = self.binding.counts();
         let (events_dropped, params_dropped, notes_untracked, notes_as_midi) = self.input.counts();
-        let mut counts = ProcessorCounts::default();
-        counts.blocks_lost = self.blocks_lost_read.get();
+        let mut counts = *self.counts;
         counts.events_lost = events_lost;
         counts.events_dropped = events_dropped;
         counts.params_dropped = params_dropped;
@@ -402,6 +402,15 @@ impl<F: Float> Processor<F> {
         counts.panics = panics;
         counts
     }
+}
+
+/// Runs `call`, which enters the plugin, with denormals flushed to zero, and adds the ARA reads refused in it to `reads`:
+/// it is all this thread does meanwhile, so they are the plugin's.
+fn in_plugin<R>(reads: &mut u64, call: impl FnOnce() -> R) -> R {
+    let before = ara::thread_rt_reads();
+    let answer = with_no_denormals(call);
+    *reads += ara::thread_rt_reads() - before;
+    answer
 }
 
 impl<F: Float> fmt::Debug for Processor<F> {

@@ -271,6 +271,13 @@ impl Controller {
 }
 
 impl Processor {
+    pub(crate) fn counts(&self) -> tutti_plugin_types::ProcessorCounts {
+        match self {
+            Processor::Local(processor) => processor.counts(),
+            Processor::Remote(processor) => processor.counts(),
+        }
+    }
+
     pub(crate) fn process(&mut self, mut call: Process<'_, '_, '_, f32>) {
         let mut out = Output::new(&Default::default());
         match self {

@@ -922,7 +922,12 @@ impl Head {
         ] {
             put.losses(losses);
         }
-        for n in [counts.notes_untracked, counts.notes_as_midi, counts.panics] {
+        for n in [
+            counts.notes_untracked,
+            counts.notes_as_midi,
+            counts.panics,
+            counts.ara_reads_refused,
+        ] {
             put.u64(n);
         }
     }
@@ -946,6 +951,7 @@ impl Head {
         counts.notes_untracked = get.u64()?;
         counts.notes_as_midi = get.u64()?;
         counts.panics = get.u64()?;
+        counts.ara_reads_refused = get.u64()?;
         Some(Head {
             failure,
             settled,

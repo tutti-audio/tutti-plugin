@@ -135,6 +135,9 @@ compile_error!(
 mod activate;
 #[cfg(feature = "ara")]
 mod ara;
+#[cfg(not(feature = "ara"))]
+#[path = "no_ara.rs"]
+mod ara;
 #[cfg(feature = "clap")]
 mod clap;
 mod closed;

@@ -154,6 +154,7 @@ fn a_reply_s_head_reads_back_as_written() {
     counts.notes_untracked = 5;
     counts.notes_as_midi = 6;
     counts.panics = 7;
+    counts.ara_reads_refused = 9;
     let long = "é".repeat(TEXT);
     let reason = "process: it failed";
     for kind in KINDS {

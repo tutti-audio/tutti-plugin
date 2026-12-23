@@ -1,6 +1,7 @@
 //! ARA on a loaded plugin: its factory, the bind and the playback renderer, each the call of `tutti-ara`'s glue for
 //! the plugin's format.
 
+pub(crate) use tutti_ara::thread_rt_reads;
 use tutti_ara::{Bound, DocumentController, Error, Factory, PlaybackRenderer, Roles};
 use tutti_rt_main_thread::MainThreadMarker;
 

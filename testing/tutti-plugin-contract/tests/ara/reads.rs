@@ -56,6 +56,7 @@ both!(
     samples_access_is_off_once_the_reader_that_has_read_is_dropped,
     a_playback_request_runs_the_wake_and_is_in_the_events,
     a_block_rendered_offline_reads_the_app_s_audio_and_a_realtime_one_does_not,
+    a_read_refused_in_a_block_is_counted_for_the_plugin_that_made_it,
 );
 
 /// Only a hang runs this out.
@@ -529,9 +530,27 @@ fn a_block_rendered_offline_reads_the_app_s_audio_and_a_realtime_one_does_not(be
                 vec![(id.get(), 0, 1); reads],
                 "{format:?} {mode:?}"
             );
+            assert_eq!(processor.counts().ara_reads_refused, 1 - reads as u64);
             let _plugin = controller.deactivate(processor);
         }
     }
+}
+
+/// Two plugins of one process, one after the other on the same thread.
+fn a_read_refused_in_a_block_is_counted_for_the_plugin_that_made_it(bench: &Bench) {
+    let mut case = Case::new(bench, 1, answers());
+    case.source(1, false);
+    let other = shell(&bench.hosting, &bench.rig, Format::Vst3);
+    bench.doors.run("read-in-process").expect("armed");
+    let (controller, mut reading) = case.plugin.activate();
+    let (other, mut quiet) = other.activate();
+    for _ in 0..3 {
+        crate::hosting::run_a_block(crate::bind::ports(Format::Clap), &mut reading);
+        crate::hosting::run_a_block(crate::bind::ports(Format::Vst3), &mut quiet);
+    }
+    assert_eq!(reading.counts().ara_reads_refused, 3);
+    assert_eq!(quiet.counts().ara_reads_refused, 0);
+    let _plugins = (controller.deactivate(reading), other.deactivate(quiet));
 }
 
 #[test]

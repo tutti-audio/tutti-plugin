@@ -26,6 +26,10 @@ pub struct ProcessorCounts {
     /// Panics caught on the audio side and stopped: of the host's wake, when the plugin raised it from a block or a
     /// flush.
     pub panics: u64,
+    /// ARA audio reads the plugin made on the audio thread while it processed in real time, which ARA forbids: each was
+    /// answered as failed, with silence. The plugin has a bug, and is silent where it needs that audio; it may read
+    /// when it renders [offline](crate::ProcessMode::Offline). A read from a thread pool's task is not counted here.
+    pub ara_reads_refused: u64,
 }
 
 /// The counts of a host's controller, from `Controller::counts`: what happened on the main side, cumulative and never
