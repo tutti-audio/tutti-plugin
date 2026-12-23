@@ -99,14 +99,20 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    (the `#[doc(hidden)]` `wire` module, whose `wire::block` is a block as it lies in shared memory). Depends on child,
    db and types, the value crates its API names, `tutti-ipc-channel` (with `serde` and `postcard`),
    `tutti-ipc-exchange` (an activation's blocks), `tutti-rt-seqlock` and `tutti-rt-metrics` (the values set for an
-   active plugin, to its processor) and `bytemuck`; never on the host or a format binding. Each server has three
-   named threads: one reads, one writes, one waits for the exit; no call waits for the server but `spawn`, a
+   active plugin, to its processor), `bytemuck` and `raw-window-handle` (an editor's parent window), and behind `ara`
+   on `tutti-ara` (its values) and `tutti-rt-scope`; never on the host or a format binding. Each server has three
+   named threads: one reads, one writes, one waits for the exit; each ARA document has threads of its own that read
+   the app's audio. No call waits for the server but `spawn`, a
    `Reply`'s waits and `Processor::recv_deadline`, and no drop waits for a hung one. A `Processor`'s methods never
    allocate, free, lock or touch the channel. `#![forbid(unsafe_code)]`.
 8. `tutti-plugin-server`: the server, a library and its one-line executable. Depends on client, child, host (the
-   features `clap` and `vst3` forward to it), `tutti-ipc-channel`, `tutti-ipc-exchange`, `tutti-rt-main-thread`,
-   `thread-priority`, `bytemuck` and `arrayvec`. Its main thread is the plugins' main thread; each active plugin has an
-   audio thread of its own, which the main thread never waits for while it is in the plugin. `#![forbid(unsafe_code)]`.
+   features `clap` and `vst3` forward to it, and `ara` to it and the client, with `tutti-ara` and `tutti-units`),
+   `tutti-ipc-channel`, `tutti-ipc-exchange`, `tutti-rt-main-thread`, `tutti-rt-scope`, `thread-priority`, `bytemuck`,
+   `arrayvec` and `raw-window-handle`, and for its main loop and editor windows on the OS bindings: `libc` and `rustix`
+   on unix, `x11rb` on Linux, `objc2`, `objc2-app-kit`, `objc2-foundation` and `core-foundation-sys` on macOS,
+   `windows-sys` on Windows. Its main thread is the plugins' main thread; each active plugin has an
+   audio thread of its own, which the main thread never waits for while it is in the plugin. `unsafe` is in its private `os`
+   module alone.
 
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's and the server's tests load: a CLAP and VST 3
 library that crashes, hangs, exits, prints, reads its input or refuses as its sidecar file says.
@@ -120,7 +126,7 @@ for its gap ratchet. A case calls the host through the wrappers of its `hosting`
 `server_cases` run a second time against a plugin in a server (the crate's `contract-server` example), less those
 `server_skips` names with why. It has
 no features: it builds the host with `clap`, `vst3` and `ara`. `tests/ara` is a test binary of its own, over the ARA test
-plugin's CLAP and VST 3 shells (`tutti-ara-test-shell`, from `tutti-plugin-formats`).
+plugin's CLAP and VST 3 shells (`tutti-ara-test-shell`, from `tutti-plugin-formats`), in process and in a server.
 
 Scan and probe do not depend on types, and types does not depend on them; the host depends on neither scan nor probe. A tutti crate from another repository
 is named in `[workspace.dependencies]` at the revision the format bindings pin, and CI fails when a tutti crate appears
@@ -136,8 +142,10 @@ format `cfg`.
 
 ## Unsafe
 
-Every crate is `#![forbid(unsafe_code)]`, except `tutti-plugin-child`'s private `os` module (process groups, job
-objects, the crash-dialog switches and the immediate exit), and the test plugins `testing/tutti-fault-plugin` and
+Every crate is `#![forbid(unsafe_code)]`, except three that are `#![deny(unsafe_code)]` and allow it in their OS calls
+alone: `tutti-plugin-child` (process groups, job objects, the crash-dialog switches and the immediate exit),
+`tutti-plugin-server`'s private `os` module (the main loop, thread priority and the editor windows) and
+`testing/tutti-plugin-contract`'s (the editor cases' look at a server's windows); and the test plugins `testing/tutti-fault-plugin` and
 `testing/tutti-shared-plugin` (never shipped), whose C ABI is `unsafe`. Each `unsafe` block states its contract in a
 `// SAFETY:` comment.
 
