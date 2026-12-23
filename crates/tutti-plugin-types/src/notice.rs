@@ -77,6 +77,8 @@ pub enum Notice {
     PortsRenamed,
     /// The plugin's names for its notes changed. Read them again with `note_names`.
     NoteNamesChanged,
+    /// The plugin's programs changed. Read them again with `programs`.
+    ProgramsChanged,
     /// The plugin's tail is now this long. `Controller::activation` still returns the old one.
     TailChanged(Tail),
     /// The plugin's state changed since it was last saved. Mark the project as modified.
@@ -228,18 +230,19 @@ fn place(notice: &Notice) -> u8 {
         Notice::ParamsChanged { .. } => 1,
         Notice::PortsRenamed => 2,
         Notice::NoteNamesChanged => 3,
-        Notice::TailChanged(_) => 4,
-        Notice::StateDirty => 5,
-        Notice::ProcessRequested => 6,
-        Notice::FlushRequested => 7,
-        Notice::EditorRequested => 8,
-        Notice::EditorResize(_) => 9,
-        Notice::EditorClosed => 10,
-        Notice::RunLoopChanged => 11,
+        Notice::ProgramsChanged => 4,
+        Notice::TailChanged(_) => 5,
+        Notice::StateDirty => 6,
+        Notice::ProcessRequested => 7,
+        Notice::FlushRequested => 8,
+        Notice::EditorRequested => 9,
+        Notice::EditorResize(_) => 10,
+        Notice::EditorClosed => 11,
+        Notice::RunLoopChanged => 12,
         Notice::Edit { .. }
         | Notice::EditGroupBegin
         | Notice::EditGroupEnd
-        | Notice::SetRefused { .. } => 12,
+        | Notice::SetRefused { .. } => 13,
     }
 }
 

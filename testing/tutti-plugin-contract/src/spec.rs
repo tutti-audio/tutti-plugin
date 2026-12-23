@@ -125,6 +125,21 @@ pub const PROGRAMS: [Named<'static>; 2] = [
     ("Conga", Some(0), Some(10), Some(40)),
 ];
 
+/// A program list's name, its parameter, and each program's name and value.
+pub type Listed<'a> = (&'a str, u32, Vec<(&'a str, f64)>);
+
+/// The one list VST 3's test plugin can be chosen from, once `Mode` is its unit's program change parameter: `Mode` has
+/// three steps, so four programs, the value of step `i` being `i / 3` (`ToNormalized`).
+pub fn program_list() -> Listed<'static> {
+    let programs = vec![
+        ("Toms", 0.0),
+        ("Congas", 1.0 / 3.0),
+        ("Bongos", 2.0 / 3.0),
+        ("Timbales", 1.0),
+    ];
+    ("Programs", id::MODE, programs)
+}
+
 /// The parts of the test plugin's state: CLAP's one stream, VST 3's component and controller.
 pub fn state_parts(format: Format) -> usize {
     match format {
@@ -491,6 +506,8 @@ pub mod trigger {
     pub const NO_STATE_EXTENSION: u8 = 45;
     /// From now on the plugin has no `clap.track-info`.
     pub const NO_TRACK: u8 = 85;
+    /// VST 3: as [`PROGRAM_PARAM`], with a list one longer than a host lists.
+    pub const HUGE_PROGRAM_LIST: u8 = 91;
     /// The plugin renames its kick and says its note names changed.
     pub const PITCH_NAMES: u8 = 86;
     /// VST 3: the drums move to channel 11 of the event input, and the plugin says so.

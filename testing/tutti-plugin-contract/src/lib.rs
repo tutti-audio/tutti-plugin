@@ -45,6 +45,7 @@ mod output;
 mod params;
 mod ports;
 mod process;
+mod programs;
 mod rig;
 mod run_loop;
 mod server;

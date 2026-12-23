@@ -416,6 +416,12 @@ impl Plugins {
                     (State::Active(active), Ask::NoteNames) => {
                         active.controller()?.note_names().map(Answer::NoteNames)
                     }
+                    (State::Inactive(plugin), Ask::Programs) => {
+                        plugin.programs().map(Answer::Programs)
+                    }
+                    (State::Active(active), Ask::Programs) => {
+                        active.controller()?.programs().map(Answer::Programs)
+                    }
                     (State::Active(active), Ask::Params) => {
                         active.controller()?.params().map(Answer::Params)
                     }

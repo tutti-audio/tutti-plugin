@@ -5,8 +5,8 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Closed, Error, InstanceId, NoteName, Notice, ParamInfo, Ports, Setup, State, StatePurpose,
-    TrackInfo,
+    Closed, Error, InstanceId, NoteName, Notice, ParamInfo, Ports, ProgramList, Setup, State,
+    StatePurpose, TrackInfo,
 };
 
 use crate::Editor;
@@ -93,6 +93,29 @@ impl Plugin {
     /// after you do.
     pub fn note_names(&mut self) -> Reply<Vec<NoteName>> {
         self.connection.ask_for(self.id, Ask::NoteNames)
+    }
+
+    /// Asks for the programs you can choose among, one list for each parameter that chooses one.
+    ///
+    /// The list is empty for a plugin with none, and always for a CLAP plugin. Ask again after
+    /// [`Notice::ProgramsChanged`](tutti_plugin_types::Notice::ProgramsChanged). To choose a program, activate the
+    /// plugin and [set](crate::Controller::set) the list's parameter to the program's value. What is listed is as for
+    /// `programs` of a plugin in your own process.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// for list in plugin.programs().recv_timeout(Duration::from_secs(10))? {
+    ///     println!("{}: {} programs", list.name, list.programs.len());
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn programs(&mut self) -> Reply<Vec<ProgramList>> {
+        self.connection.ask_for(self.id, Ask::Programs)
     }
 
     /// Tells the plugin the name and colour of the track it is on.

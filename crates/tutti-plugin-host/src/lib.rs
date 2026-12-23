@@ -52,6 +52,7 @@
 //! | Save and restore the state | [`Controller::save`], [`Controller::restore`] |
 //! | Tell the plugin its track's name and colour | [`Controller::set_track`] |
 //! | Name the notes in your piano roll | [`Controller::note_names`] |
+//! | List and choose the plugin's programs | [`Controller::programs`], [`Controller::set`] |
 //! | Show the plugin's window | [`Controller::editor`] |
 //! | Find out what the plugin wants | [`Controller::take_notices`] |
 //!
@@ -118,6 +119,7 @@ mod param_sender;
 mod params;
 mod plugin;
 mod processor;
+mod programs;
 mod run_loop;
 mod state;
 mod track;
@@ -152,8 +154,8 @@ pub use tutti_plugin_types::{
     LayoutError, LogSeverity, NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange,
     Output, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
     ParamRange, PluginLog, PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode,
-    ProcessStatus, ProcessorCounts, PushError, PushErrorKind, RangeError, RestartReasons, Setup,
-    State, StatePurpose, TrackInfo, Transport, Wake,
+    ProcessStatus, ProcessorCounts, Program, ProgramList, PushError, PushErrorKind, RangeError,
+    RestartReasons, Setup, State, StatePurpose, TrackInfo, Transport, Wake,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_rt_main_thread::MainThreadMarker;

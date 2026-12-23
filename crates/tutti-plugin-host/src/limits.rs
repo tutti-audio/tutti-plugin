@@ -9,7 +9,7 @@
 //!   what kind of track the plugin is on and its channels, the plugin's context menu entries, parameter indication,
 //!   port configurations, note port dialects, the 64-bit and in-place flags of audio ports, a floating editor window,
 //!   the plugin's log while it runs, and its requests to clear a parameter's automation (`host_events`).
-//! - VST 3: units and programs, program data, note expression types and their physical controls, key
+//! - VST 3: units, program data, note expression types and their physical controls, key
 //!   switches, parameter function names and ids of replaced parameters, the rest of the channel context (beside the
 //!   track's name and colour), automation state,
 //!   a `Default` state, a preset's name and file path in a state's stream, the XML of remote controls, MIDI learn, MIDI
@@ -71,7 +71,8 @@
 //!
 //! - CLAP: voice info, remote controls, port configurations, surround and ambisonic layouts, and whether a
 //!   preset loaded.
-//! - VST 3: note expression types, key switches, routing, units and program lists, and the program the plugin selected.
+//! - VST 3: note expression types, key switches, routing, units, and the program the plugin selected, of which you
+//!   hear only as a change of its parameter.
 //!
 //! # Formats
 //!

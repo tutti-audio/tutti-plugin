@@ -3,8 +3,8 @@
 use tutti_buffers::Float;
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Closed, Error, Failed, Layout, NoteName, ParamInfo, Ports, Setup, State, StatePurpose,
-    TrackInfo,
+    Closed, Error, Failed, Layout, NoteName, ParamInfo, Ports, ProgramList, Setup, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_vst3::{Direction, Inactive, Plugin as Binding};
 
@@ -14,7 +14,7 @@ use crate::format::FormatPlugin;
 use crate::format::Loaded;
 use crate::notices::Raised;
 use crate::vst3::{
-    activate, edits, error_map, layout, note_names, notices, params, ports, state, track,
+    activate, edits, error_map, layout, note_names, notices, params, ports, programs, state, track,
 };
 
 impl FormatPlugin for Binding<Inactive> {
@@ -45,6 +45,10 @@ impl FormatPlugin for Binding<Inactive> {
     fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
         let inputs = ports::events(self, Direction::Input)?;
         note_names::note_names(self, &inputs)
+    }
+
+    fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
+        programs::programs(self)
     }
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {

@@ -24,6 +24,7 @@ pub(crate) fn raised(notices: Notices) -> Raised {
         note_names: notices
             .changed
             .intersects(Changed::PROGRAM_LIST | Changed::UNIT_BY_BUS),
+        programs: notices.changed.contains(Changed::PROGRAM_LIST),
         values: flags.contains(RestartFlags::PARAM_VALUES_CHANGED),
         // A changed MIDI mapping also says that a program change parameter's steps or unit may have changed.
         info: flags.intersects(

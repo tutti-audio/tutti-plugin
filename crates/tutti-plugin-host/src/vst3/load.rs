@@ -31,7 +31,7 @@ pub(crate) fn load(
     })?;
     // `IComponentHandler2` is where a plugin says its state changed (`setDirty`); `IRunLoop`, which the SDK has on
     // Linux alone, is where it registers its timers and descriptors.
-    // `IUnitHandler` is where a plugin says its program lists, and so its pitch names, changed.
+    // `IUnitHandler` is where a plugin says its program lists, and so their pitch names, changed.
     binding = binding.with_extensions(
         HostExtensions::COMPONENT_HANDLER_2
             | HostExtensions::RUN_LOOP

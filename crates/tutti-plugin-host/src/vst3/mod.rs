@@ -20,6 +20,7 @@ mod params;
 mod plugin;
 mod ports;
 mod process;
+mod programs;
 mod run_loop;
 mod state;
 mod track;

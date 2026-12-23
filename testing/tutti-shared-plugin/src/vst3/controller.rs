@@ -118,6 +118,11 @@ pub(super) const DRUMS: i32 = 100;
 /// the list's id.
 const BANK: i32 = 101;
 
+/// Whether `told` makes `Mode` the program change parameter of unit `Bank`.
+fn has_program_param(told: u8) -> bool {
+    matches!(told, trigger::PROGRAM_PARAM | trigger::HUGE_PROGRAM_LIST)
+}
+
 /// The root, `Voices` and `Voices/Filter`, which group paths name, and two units with pitch names, as
 /// `(id, parent, name)`.
 const UNITS: [(i32, i32, &str); 5] = [
@@ -232,7 +237,7 @@ impl IEditControllerTrait for Controller {
         if p.id == spec::MODE && self.core.trigger() == trigger::EXTRA_FLAGS {
             info.flags |= (kIsBypass | kIsList | kIsWrapAround) as i32;
         }
-        if p.id == spec::MODE && self.core.trigger() == trigger::PROGRAM_PARAM {
+        if p.id == spec::MODE && has_program_param(self.core.trigger()) {
             info.flags |= kIsProgramChange as i32;
             info.unitId = BANK;
         }
@@ -390,17 +395,24 @@ impl IUnitInfoTrait for Controller {
         };
         info.id = id;
         fill_wide(&mut info.name, "Programs");
+        let told = self.core.trigger();
         info.programCount = match PARAMS.iter().find(|p| p.id == spec::MODE) {
-            Some(mode) if id == BANK && self.core.trigger() == trigger::PROGRAM_PARAM => {
-                step_count(mode) + 1
-            }
+            Some(_) if id == BANK && told == trigger::HUGE_PROGRAM_LIST => (1 << 20) + 1,
+            Some(mode) if id == BANK && has_program_param(told) => step_count(mode) + 1,
             _ => programs,
         };
         kResultOk
     }
 
-    unsafe fn getProgramName(&self, _list: i32, _index: i32, _name: *mut String128) -> tresult {
-        kResultFalse
+    unsafe fn getProgramName(&self, list: i32, index: i32, name: *mut String128) -> tresult {
+        let index = usize::try_from(index).ok();
+        let found = index.and_then(|index| names::PROGRAM_NAMES.get(index));
+        // SAFETY: the host passes a writable string or null.
+        let (BANK, Some(&found), Some(name)) = (list, found, unsafe { name.as_mut() }) else {
+            return kResultFalse;
+        };
+        fill_wide(name, found);
+        kResultOk
     }
 
     unsafe fn getProgramInfo(

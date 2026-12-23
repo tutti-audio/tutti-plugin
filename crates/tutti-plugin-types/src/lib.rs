@@ -16,8 +16,8 @@
 //!   where the playback position is.
 //! - **Parameters:** [`ParamInfo`] describes one, [`ParamChange`] sets it and [`ParamModulation`] modulates it.
 //! - **Talking to the app:** a [`Notice`] is something the plugin tells your app.
-//! - **Talking to the plugin:** [`TrackInfo`] is the name and colour of the track it is on, and a [`NoteName`] is what
-//!   it calls a note.
+//! - **Talking to the plugin:** [`TrackInfo`] is the name and colour of the track it is on, a [`NoteName`] is what it
+//!   calls a note, and a [`ProgramList`] is the programs you can choose among.
 //! - **Saving:** [`State`] is a plugin's saved state.
 //! - **Ending:** [`Deactivated`] and [`Closed`] hold what was left over.
 //! - **Problems:** [`Error`] with its [`ErrorKind`], [`ProcessError`] on the audio thread, and [`PushError`] and
@@ -54,6 +54,7 @@ mod notice;
 mod param;
 mod ports;
 mod process_error;
+mod program;
 mod push;
 mod setup;
 mod source;
@@ -86,6 +87,7 @@ pub use ports::{
     AudioPort, Direction, EventPort, Layout, LayoutError, MAX_AUDIO_PORTS, PortRole, Ports,
 };
 pub use process_error::ProcessError;
+pub use program::{Program, ProgramList};
 pub use push::{PushError, PushErrorKind, check_place};
 pub use rgb;
 pub use setup::{Capacity, MAX_SYSEX_BYTES, ProcessMode, Setup};

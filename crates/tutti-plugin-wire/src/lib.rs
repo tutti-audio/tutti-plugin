@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Accepts, Activation, Closed, ControllerCounts, EditorSize, Error, ErrorKind, InstanceId,
-    NoteName, Notice, ParamId, ParamInfo, Ports, Setup, State, StatePurpose, TrackInfo,
+    NoteName, Notice, ParamId, ParamInfo, Ports, ProgramList, Setup, State, StatePurpose,
+    TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -69,7 +70,7 @@ pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 11;
+pub const PROTOCOL: u32 = 12;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -118,6 +119,7 @@ pub enum Ask<'a> {
     Save(StatePurpose),
     Restore(Cow<'a, State>, StatePurpose),
     NoteNames,
+    Programs,
     /// The track the plugin is on.
     SetTrack(Cow<'a, TrackInfo>),
     /// Activates the plugin and runs its blocks on a thread of its own. The exchange's handles travel with this
@@ -197,6 +199,7 @@ impl Ask<'_> {
             Ask::Restore(..) => "restore",
             Ask::SetTrack(_) => "set_track",
             Ask::NoteNames => "note_names",
+            Ask::Programs => "programs",
             Ask::Activate { .. } => "activate",
             Ask::Deactivate => "deactivate",
             Ask::Abandon => "abandon",
@@ -256,6 +259,7 @@ pub enum Answer {
     Params(Vec<Result<ParamInfo, Error>>),
     Saved(State),
     NoteNames(Vec<NoteName>),
+    Programs(Vec<ProgramList>),
     /// Of a request that answers nothing else.
     Done,
     Activated {

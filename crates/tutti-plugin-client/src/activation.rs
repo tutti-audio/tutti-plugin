@@ -11,7 +11,8 @@ use tutti_ipc_exchange::{Layout as Slots, Requester};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, EditKind, Error, ErrorKind, Failed,
-    InstanceId, NoteName, Notice, ParamId, ParamInfo, Setup, State, StatePurpose, TrackInfo,
+    InstanceId, NoteName, Notice, ParamId, ParamInfo, ProgramList, Setup, State, StatePurpose,
+    TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -325,6 +326,25 @@ impl Controller {
     /// [set](Self::set) counts at once, one you push to a block after the block has run.
     pub fn note_names(&mut self) -> Reply<Vec<NoteName>> {
         self.connection.ask_for(self.id, Ask::NoteNames)
+    }
+
+    /// Asks for the programs you can choose among, like [`Plugin::programs`](crate::Plugin::programs).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// # fn example(controller: &mut tutti_plugin_client::Controller) -> Result<(), Box<dyn std::error::Error>> {
+    /// let lists = controller.programs().recv_timeout(Duration::from_secs(10))?;
+    /// if let Some((list, program)) = lists.first().and_then(|list| Some((list, list.programs.get(1)?))) {
+    ///     controller.set(list.param, program.value)?;
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn programs(&mut self) -> Reply<Vec<ProgramList>> {
+        self.connection.ask_for(self.id, Ask::Programs)
     }
 
     /// Tells the plugin the name and colour of the track it is on, like

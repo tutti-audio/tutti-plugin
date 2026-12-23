@@ -77,6 +77,7 @@ fn ends(event: &Event) -> bool {
         | Ask::Restore(..)
         | Ask::SetTrack(_)
         | Ask::NoteNames
+        | Ask::Programs
         | Ask::Tell { .. }
         | Ask::Value { .. }
         | Ask::ValueToText { .. }

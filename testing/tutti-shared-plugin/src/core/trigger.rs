@@ -73,6 +73,7 @@
 //! | [`NO_STATE_CONTEXT`] | the plugin has no `clap.state-context` | |
 //! | [`PROGRAM_PARAM`] | | `Mode` is the program change parameter of unit `Bank`, with a program per step |
 //! | [`NO_TRACK`] | the plugin has no `clap.track-info` | |
+//! | [`HUGE_PROGRAM_LIST`] | | as [`PROGRAM_PARAM`], but `Bank`'s list counts 2^20 + 1 programs |
 //!
 //! The next are the fake editor's. Those that tell ask the host, on the main thread unless they say otherwise, and
 //! record its answer; the others change what the editor answers from then on.
@@ -235,6 +236,7 @@ pub(crate) const BUS_UNITS: u8 = 87;
 pub(crate) const NO_PITCH_NAMES: u8 = 88;
 pub(crate) const PROGRAM_PARAM: u8 = 89;
 pub(crate) const NO_STATE_CONTEXT: u8 = 90;
+pub(crate) const HUGE_PROGRAM_LIST: u8 = 91;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

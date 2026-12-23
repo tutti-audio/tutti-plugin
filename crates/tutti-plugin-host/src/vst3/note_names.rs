@@ -6,11 +6,9 @@
 use tutti_plugin_types::{Error, EventPort, NoteName};
 use tutti_vst3::tutti_midi1::channel_voice::NoteNumber;
 use tutti_vst3::tutti_units::Normalized;
-use tutti_vst3::{
-    BusChannel, Direction, ErrorKind, Main, MediaType, ParamFlags, Plugin, PluginUnits, UnitId,
-};
+use tutti_vst3::{BusChannel, Direction, ErrorKind, Main, MediaType, Plugin, PluginUnits, UnitId};
 
-use crate::vst3::error_map;
+use crate::vst3::programs::{self, program_params, unit_lists};
 
 /// The pitch names of one unit.
 struct Unit {
@@ -77,14 +75,11 @@ pub(crate) fn note_names<S: Main>(
 /// The program each program change parameter has selected, by its unit, as the controller has it.
 fn selected<S: Main>(plugin: &mut Plugin<S>) -> Result<Vec<(UnitId, u32)>, Error> {
     let mut all = Vec::new();
+    let found = program_params(plugin);
     let Some(params) = plugin.params() else {
         return Ok(all);
     };
-    // A parameter the controller cannot describe is one it cannot be asked about.
-    for info in params.iter().filter_map(Result::ok) {
-        if !info.flags.contains(ParamFlags::IS_PROGRAM_CHANGE) {
-            continue;
-        }
+    for info in found {
         let Some(unit) = info.unit else {
             continue;
         };
@@ -104,33 +99,26 @@ fn named<S: Main>(
     selected: &[(UnitId, u32)],
 ) -> Result<Vec<Unit>, Error> {
     let mut all = Vec::new();
-    for unit in view.units() {
-        let unit = unit.map_err(|e| failed("a unit", e))?;
-        let Some(list) = unit.program_list else {
-            continue;
-        };
-        let info = view
-            .program_list(list)
-            .map_err(|e| failed("a unit's program list", e))?;
+    for (unit, info) in unit_lists(view, "note_names")? {
         let program = match info.program_count {
             1 => Some(0),
             count => selected
                 .iter()
-                .find(|&&(id, program)| id == unit.id && program < count)
+                .find(|&&(id, program)| id == unit && program < count)
                 .map(|&(_, program)| program),
         };
         let Some(program) = program else {
             continue;
         };
         if !view
-            .has_pitch_names(list, program)
+            .has_pitch_names(info.id, program)
             .map_err(|e| failed("a program's pitch names", e))?
         {
             continue;
         }
         let mut names = Vec::new();
         for key in (0..128).filter_map(NoteNumber::new) {
-            match view.pitch_name(list, program, key) {
+            match view.pitch_name(info.id, program, key) {
                 Ok(name) => names.push((key, name)),
                 // The pitch has no name.
                 Err(e) if e.kind() == ErrorKind::Refused => {}
@@ -138,7 +126,7 @@ fn named<S: Main>(
             }
         }
         all.push(Unit {
-            id: unit.id,
+            id: unit,
             names,
             reached: false,
         });
@@ -147,5 +135,5 @@ fn named<S: Main>(
 }
 
 fn failed(what: &str, error: tutti_vst3::Error) -> Error {
-    error_map::vst3(format!("note_names: {what} could not be read"), error)
+    programs::failed("note_names", what, error)
 }

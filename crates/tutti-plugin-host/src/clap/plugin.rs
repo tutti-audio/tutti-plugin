@@ -4,8 +4,8 @@ use tutti_buffers::Float;
 use tutti_clap::{Inactive, Plugin as Binding};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Closed, Error, Failed, Layout, NoteName, ParamInfo, Ports, Setup, State, StatePurpose,
-    TrackInfo,
+    Closed, Error, Failed, Layout, NoteName, ParamInfo, Ports, ProgramList, Setup, State,
+    StatePurpose, TrackInfo,
 };
 
 use crate::activate::Activated;
@@ -49,6 +49,11 @@ impl FormatPlugin for Binding<Inactive> {
 
     fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
         note_names::note_names(self)
+    }
+
+    /// CLAP has no programs: a plugin's sounds are its presets.
+    fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
+        Ok(Vec::new())
     }
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {

@@ -9,7 +9,7 @@ use tutti_clap::tutti_events::Timed;
 use tutti_clap::{Active, Cookie, Event, Inactive, ParamMod, ParamValue, Plugin, PluginParams};
 use tutti_plugin_types::{
     Closed, ControllerCounts, Error, ErrorKind, Failed, NoteName, ParamAccepts, ParamChange,
-    ParamFlags, ParamId, ParamInfo, ParamRange, State, StatePurpose, TrackInfo,
+    ParamFlags, ParamId, ParamInfo, ParamRange, ProgramList, State, StatePurpose, TrackInfo,
 };
 use tutti_units::{Bipolar, Normalized, Samples, Tail};
 
@@ -350,6 +350,10 @@ impl ControllerBinding for Main {
 
     fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
         note_names::note_names(&mut self.plugin)
+    }
+
+    fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
+        Ok(Vec::new())
     }
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {

@@ -42,6 +42,7 @@ fn raised(notices: Notices) -> Raised {
         ports_renamed: notices.audio_ports.contains(AudioPortsRescan::NAMES)
             || notices.note_ports.contains(NotePortsRescan::NAMES),
         note_names: notices.changed.contains(Changed::NOTE_NAME),
+        programs: false,
         values: params.contains(ParamRescan::VALUES),
         info: params.intersects(ParamRescan::TEXT | ParamRescan::INFO | ParamRescan::ALL),
         tail: notices.changed.contains(Changed::TAIL),
