@@ -51,7 +51,7 @@ pub(crate) fn activate<F: Float>(
             map: Some(map.clone()),
         })
         .collect();
-    let mut set_up = plugin.configure::<F>(process).map_err(|failed| {
+    let mut set_up = plugin.setup_processing::<F>(process).map_err(|failed| {
         let (plugin, error) = failed.into_parts();
         Failed::new(
             Loaded::Vst3(plugin),

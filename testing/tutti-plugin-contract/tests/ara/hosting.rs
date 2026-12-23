@@ -323,14 +323,14 @@ pub(crate) enum Factory {
 impl Factory {
     pub(crate) fn factory_id(&self) -> String {
         match self {
-            Factory::Local(factory) => factory.factory_id().to_string(),
+            Factory::Local(factory) => factory.info().factory_id().to_string(),
             Factory::Remote(factory) => factory.info().factory_id().to_string(),
         }
     }
 
     pub(crate) fn companion(&self) -> Companion {
         match self {
-            Factory::Local(factory) => factory.companion(),
+            Factory::Local(factory) => factory.info().companion(),
             Factory::Remote(factory) => factory.info().companion(),
         }
     }
@@ -629,7 +629,7 @@ impl Edit<'_> {
         let id = PersistentId::new("script").expect("an id");
         match self {
             Edit::Local { edit, errors } => {
-                errors.push(edit.restore(&mut Cursor::new(archive.to_vec()), id, None));
+                errors.push(edit.restore(Cursor::new(archive), id, None));
             }
             Edit::Remote(edit) => edit.restore(archive, id, None),
         }
@@ -654,7 +654,7 @@ impl Edit<'_> {
 }
 
 pub(crate) enum Bound {
-    Local(tutti_ara::Bound),
+    Local(tutti_ara::ExtensionInstance),
     Remote(client::ara::Bound),
 }
 

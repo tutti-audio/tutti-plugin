@@ -215,17 +215,17 @@ fn vst3_transcripts<S: tutti_plugin_host::tutti_vst3::Main>(
     plugin: &mut tutti_plugin_host::tutti_vst3::Plugin<S>,
 ) -> Vec<Saved> {
     let state = plugin.state();
-    let mut component = std::io::Cursor::new(Vec::new());
+    let mut component = Vec::new();
     state
         .save_component(&mut component)
         .expect("the test plugin saves its component");
-    let mut controller = std::io::Cursor::new(Vec::new());
+    let mut controller = Vec::new();
     state
         .save_controller(&mut controller)
         .expect("the test plugin saves its controller");
     vec![
-        transcript::parse(&component.into_inner()).expect("the component saves a transcript"),
-        transcript::parse(&controller.into_inner()).expect("the controller saves a transcript"),
+        transcript::parse(&component).expect("the component saves a transcript"),
+        transcript::parse(&controller).expect("the controller saves a transcript"),
     ]
 }
 
@@ -306,7 +306,7 @@ fn clap_configure<S: tutti_plugin_host::tutti_clap::Main>(
     plugin
         .state()
         .expect("the test plugin has the state extension")
-        .load(&mut &*blob)
+        .load(blob)
         .expect("the test plugin takes its script");
 }
 
@@ -316,7 +316,7 @@ fn vst3_configure<S: tutti_plugin_host::tutti_vst3::Main>(
 ) {
     plugin
         .state()
-        .load(&mut &*blob, None)
+        .load_component(blob)
         .expect("the test plugin takes its script");
 }
 

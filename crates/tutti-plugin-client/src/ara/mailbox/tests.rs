@@ -33,12 +33,12 @@ fn the_wake_runs_for_a_queued_playback_request_with_nothing_locked() {
     let other = ara::Notify::Event(Event::DocumentDataChanged);
     hear(&mailbox, Some(&wake), other);
     assert_eq!(runs.load(Ordering::Relaxed), 1);
-    assert_eq!(lock(&mailbox).panicked, 0);
+    assert_eq!(lock(&mailbox).panics, 0);
 }
 
 #[test]
 fn a_wake_that_panics_is_counted() {
     let mailbox = mailbox(4);
     hear(&mailbox, Some(&|| panic!("a test's wake")), request());
-    assert_eq!(lock(&mailbox).panicked, 1);
+    assert_eq!(lock(&mailbox).panics, 1);
 }

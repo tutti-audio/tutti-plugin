@@ -221,7 +221,7 @@ impl Served {
     /// Drops a reader; a panic of the app's in it is counted.
     fn close(&self, reader: Arc<Mutex<Reader>>) {
         if catch_unwind(AssertUnwindSafe(|| drop(reader))).is_err() {
-            lock(&self.mailbox).panicked += 1;
+            lock(&self.mailbox).panics += 1;
         }
     }
 }

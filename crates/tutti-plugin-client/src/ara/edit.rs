@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use tutti_ara::{
     AlgorithmIndex, AudioModificationId, AudioModificationProperties, AudioSourceId,
-    AudioSourceProperties, ContentUpdateFlags, DocumentProperties, Error, HostSubject,
+    AudioSourceProperties, ContentUpdateFlags, DocumentProperties, Error, HostContentSubject,
     ModificationTime, MusicalContextId, MusicalContextProperties, PersistentId, PlaybackRegionId,
     PlaybackRegionProperties, PlaybackTime, RegionSequenceId, RegionSequenceProperties,
     RestoreFilter, TimeRange,
@@ -104,9 +104,9 @@ impl<'c> Edit<'c> {
     }
 
     /// What the app knows of `subject` now.
-    fn content(&self, subject: HostSubject) -> Option<SongContent> {
+    fn content(&self, subject: HostContentSubject) -> Option<SongContent> {
         let (content, panicked) = content::read(&self.document.services, subject);
-        lock(&self.document.mailbox).panicked += panicked;
+        lock(&self.document.mailbox).panics += panicked;
         content
     }
 
@@ -125,7 +125,7 @@ impl<'c> Edit<'c> {
         let call = Call::CreateMusicalContext {
             id,
             properties: properties.clone(),
-            content: self.content(HostSubject::MusicalContext(id)),
+            content: self.content(HostContentSubject::MusicalContext(id)),
         };
         self.send("create a musical context", NUMBER, call);
     }
@@ -139,7 +139,7 @@ impl<'c> Edit<'c> {
         let call = Call::UpdateMusicalContext {
             id,
             properties: properties.clone(),
-            content: self.content(HostSubject::MusicalContext(id)),
+            content: self.content(HostContentSubject::MusicalContext(id)),
         };
         self.send("update a musical context", NUMBER, call);
     }
@@ -157,7 +157,7 @@ impl<'c> Edit<'c> {
             id,
             range,
             remains_unchanged,
-            content: self.content(HostSubject::MusicalContext(id)),
+            content: self.content(HostContentSubject::MusicalContext(id)),
         };
         self.send("update a musical context's content", RANGE, call);
     }
@@ -209,7 +209,7 @@ impl<'c> Edit<'c> {
         let call = Call::CreateAudioSource {
             id,
             properties: properties.clone(),
-            content: self.content(HostSubject::AudioSource(id)),
+            content: self.content(HostContentSubject::AudioSource(id)),
         };
         self.send("create an audio source", NUMBER, call);
     }
@@ -223,7 +223,7 @@ impl<'c> Edit<'c> {
         let call = Call::UpdateAudioSource {
             id,
             properties: properties.clone(),
-            content: self.content(HostSubject::AudioSource(id)),
+            content: self.content(HostContentSubject::AudioSource(id)),
         };
         self.send("update an audio source", NUMBER, call);
     }
@@ -241,7 +241,7 @@ impl<'c> Edit<'c> {
             id,
             range,
             remains_unchanged,
-            content: self.content(HostSubject::AudioSource(id)),
+            content: self.content(HostContentSubject::AudioSource(id)),
         };
         self.send("update an audio source's content", RANGE, call);
     }

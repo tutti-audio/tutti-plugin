@@ -4,8 +4,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use tutti_ara::{
     AudioModificationId, AudioSourceId, BarSignature, Chord, ContentAccess, ContentTypeId,
-    HostEvent, HostRequest, HostServices, HostSubject, KeySignature, ModificationTime, Note,
-    PlaybackRegionId, PlaybackTime, TempoEntry, Tuning,
+    HostContentEvent, HostContentRequest, HostContentSubject, HostServices, KeySignature,
+    ModificationTime, Note, PlaybackRegionId, PlaybackTime, TempoEntry, Tuning,
 };
 
 use tutti_plugin_wire::ara::{SongContent, TypeContent};
@@ -20,7 +20,10 @@ const TYPES: [ContentTypeId; 6] = [
 ];
 
 /// Everything the app has of `subject`, when its services offer content, and how many of its calls panicked.
-pub(super) fn read(services: &HostServices, subject: HostSubject) -> (Option<SongContent>, u64) {
+pub(super) fn read(
+    services: &HostServices,
+    subject: HostContentSubject,
+) -> (Option<SongContent>, u64) {
     let mut panicked = 0;
     let types = services.with_content(|access| {
         TYPES
@@ -43,19 +46,23 @@ pub(super) fn read(services: &HostServices, subject: HostSubject) -> (Option<Son
 
 fn of_type(
     access: &mut dyn ContentAccess,
-    subject: HostSubject,
+    subject: HostContentSubject,
     content: ContentTypeId,
 ) -> TypeContent {
     let grade = access.grade(subject, content);
     let request = match subject {
-        HostSubject::MusicalContext(id) => Some(HostRequest::MusicalContext { id, range: None }),
-        HostSubject::AudioSource(id) => Some(HostRequest::AudioSource { id, range: None }),
+        HostContentSubject::MusicalContext(id) => {
+            Some(HostContentRequest::MusicalContext { id, range: None })
+        }
+        HostContentSubject::AudioSource(id) => {
+            Some(HostContentRequest::AudioSource { id, range: None })
+        }
         _ => None,
     };
     let reader = request.and_then(|request| access.reader(request, content));
     let events = reader.map(|mut reader| {
         (0..reader.len())
-            .map(|index| reader.event(index).filter(HostEvent::is_valid))
+            .map(|index| reader.event(index).filter(HostContentEvent::is_valid))
             .collect()
     });
     TypeContent {
@@ -66,14 +73,14 @@ fn of_type(
 }
 
 mod sealed {
-    use tutti_ara::{ContentTypeId, HostEvent};
+    use tutti_ara::{ContentTypeId, HostContentEvent};
 
     use tutti_plugin_wire::ara::Object;
 
     pub trait Event: Sized {
         const TYPE: ContentTypeId;
 
-        fn of(event: HostEvent) -> Option<Self>;
+        fn of(event: HostContentEvent) -> Option<Self>;
     }
 
     pub trait Target: Copy {
@@ -96,9 +103,9 @@ macro_rules! events {
         impl sealed::Event for $event {
             const TYPE: ContentTypeId = ContentTypeId::$content;
 
-            fn of(event: HostEvent) -> Option<Self> {
+            fn of(event: HostContentEvent) -> Option<Self> {
                 match event {
-                    HostEvent::$of(event) => Some(event),
+                    HostContentEvent::$of(event) => Some(event),
                     _ => None,
                 }
             }

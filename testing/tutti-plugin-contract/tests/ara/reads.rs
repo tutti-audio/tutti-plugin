@@ -404,13 +404,13 @@ fn a_read_the_app_panics_in_is_counted_and_ends_its_reader(bench: &Bench) {
     let mut case = Case::new(bench, 1, Box::new(|_| panic!("a test's read")));
     let (_, shape) = case.source(2, false);
     case.hear();
-    assert_eq!(case.document.counts().panicked, 0);
+    assert_eq!(case.document.counts().panics, 0);
     let read = bench.doors.read(shape).expect("answered");
     assert!(!read.done);
     assert_eq!(read.samples, [0.0; 128]);
     assert_eq!(case.calls().len(), 1);
     case.hear();
-    assert_eq!(case.document.counts().panicked, 1);
+    assert_eq!(case.document.counts().panics, 1);
     assert!(!bench.doors.read(shape).expect("answered").done);
     assert_eq!(case.calls(), [], "the reader reads no more");
 }

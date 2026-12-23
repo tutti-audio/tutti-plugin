@@ -1,6 +1,6 @@
 //! ARA on a VST 3 plugin, through `tutti-ara`'s glue.
 
-use tutti_ara::{Bound, DocumentController, Error, Factory, PlaybackRenderer, Roles};
+use tutti_ara::{DocumentController, Error, ExtensionInstance, Factory, PlaybackRenderer, Roles};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3::{Inactive, Plugin};
 
@@ -16,13 +16,13 @@ impl AraPlugin for Plugin<Inactive> {
         document: &DocumentController,
         known: Roles,
         assigned: Roles,
-    ) -> Result<Bound, Error> {
+    ) -> Result<ExtensionInstance, Error> {
         tutti_ara::vst3::bind(self, document, known, assigned)
     }
 
     fn ara_playback_renderer<'a>(
         &'a mut self,
-        bound: &'a mut Bound,
+        bound: &'a mut ExtensionInstance,
     ) -> Result<PlaybackRenderer<'a>, Error> {
         tutti_ara::vst3::playback_renderer(bound, self)
     }

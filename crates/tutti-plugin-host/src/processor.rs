@@ -495,9 +495,9 @@ impl<F: Float> Processor<F> {
 /// Runs `call`, which enters the plugin, with denormals flushed to zero, and adds the ARA reads refused in it to `reads`:
 /// it is all this thread does meanwhile, so they are the plugin's.
 fn in_plugin<R>(reads: &mut u64, call: impl FnOnce() -> R) -> R {
-    let before = ara::thread_rt_reads();
+    let before = ara::thread_realtime_reads();
     let answer = with_no_denormals(call);
-    *reads += ara::thread_rt_reads() - before;
+    *reads += ara::thread_realtime_reads() - before;
     answer
 }
 

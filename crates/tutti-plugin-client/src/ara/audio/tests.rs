@@ -348,7 +348,7 @@ fn a_panic_in_the_drop_of_a_reader_is_counted() {
     let asker = &mut threads.askers[0];
     assert_eq!(asker.open(1, 7, 2, false), Tag::Done);
     assert_eq!(asker.ask(Request::Close { reader: 1 }).0, Tag::Done);
-    assert_eq!(lock(&threads.mailbox).panicked, 1);
+    assert_eq!(lock(&threads.mailbox).panics, 1);
 }
 
 /// A server that answers the request without opening the exchanges ends nothing by itself.

@@ -127,7 +127,7 @@ fn a_plugin_is_bound_once(hosting: &Hosting) {
         refused(
             plugin.bind_ara(&document, RENDERER, RENDERER),
             ErrorKind::InvalidInput,
-            "past its bind point",
+            "already been used",
         );
         plugin.close();
     }
@@ -143,7 +143,7 @@ fn a_bind_after_an_activation_is_refused(hosting: &Hosting) {
         refused(
             plugin.bind_ara(&document, RENDERER, RENDERER),
             ErrorKind::InvalidInput,
-            "past its bind point",
+            "already been used",
         );
         plugin.close();
     }
@@ -160,7 +160,7 @@ fn a_bind_after_a_restore_or_an_editor_is_refused(hosting: &Hosting) {
         refused(
             plugin.bind_ara(&document, RENDERER, RENDERER),
             ErrorKind::InvalidInput,
-            "past its bind point",
+            "already been used",
         );
         plugin.close();
     };

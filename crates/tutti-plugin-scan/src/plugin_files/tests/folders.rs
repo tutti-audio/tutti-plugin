@@ -22,13 +22,10 @@ mod clap {
 
     #[test]
     fn clap_path_ranks_before_the_users_folder_and_the_machines() {
-        let env = SearchEnv {
-            os: Os::Linux,
-            home: Some("/home/ada".into()),
-            // The relative entry is dropped by the binding.
-            clap_path: Some("/opt/a:/opt/b:relative".into()),
-            ..SearchEnv::default()
-        };
+        let env = SearchEnv::default()
+            .with_os(Os::Linux)
+            .with_home("/home/ada")
+            .with_clap_path("/opt/a:/opt/b:relative");
 
         assert_eq!(
             listed(clap_folders(&env)),
@@ -43,12 +40,10 @@ mod clap {
 
     #[test]
     fn windows_has_a_users_folder_and_a_machines() {
-        let env = SearchEnv {
-            os: Os::Windows,
-            local_app_data: Some(r"C:\Users\ada\AppData\Local".into()),
-            common_program_files: Some(r"C:\Program Files\Common Files".into()),
-            ..SearchEnv::default()
-        };
+        let env = SearchEnv::default()
+            .with_os(Os::Windows)
+            .with_local_app_data(r"C:\Users\ada\AppData\Local")
+            .with_common_program_files(r"C:\Program Files\Common Files");
 
         assert_eq!(
             listed(clap_folders(&env)),
@@ -65,10 +60,7 @@ mod clap {
 
     #[test]
     fn a_clap_folder_is_searched_for_clap_alone() {
-        let env = SearchEnv {
-            os: Os::Linux,
-            ..SearchEnv::default()
-        };
+        let env = SearchEnv::default().with_os(Os::Linux);
 
         let folders = clap_folders(&env);
 

@@ -1,7 +1,7 @@
 error[E0505]: cannot move out of `plugin` because it is borrowed
   --> tests/ui/ara/activate_under_a_playback_renderer.rs:10:19
    |
- 8 | fn add_while_active(mut plugin: Plugin, bound: &mut Bound, setup: Setup) {
+ 8 | fn add_while_active(mut plugin: Plugin, bound: &mut ExtensionInstance, setup: Setup) {
    |                     ---------- binding `plugin` declared here
  9 |     let mut renderer = plugin.ara_playback_renderer(bound).unwrap();
    |                        ------ borrow of `plugin` occurs here

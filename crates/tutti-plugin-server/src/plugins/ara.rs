@@ -9,11 +9,11 @@ use std::io::Cursor;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tutti_ara::{
-    AudioSourceId, BarSignature, Bound, Chord, ContentAccess, ContentEvent, ContentGrade,
-    ContentTarget, ContentTypeId, Counts, DocumentController, Edit, Error, ErrorKind, Event,
-    EventSource, Factory, HeadTail, HeadTailTimes, HostEvent, HostRequest, HostServices,
-    HostSubject, Initialized, KeySignature, ModelUpdate, MusicalContextId, Note, PlaybackRegionId,
-    ServiceFacts, TempoEntry, TimeRange, Tuning,
+    AudioSourceId, BarSignature, Chord, ContentAccess, ContentEvent, ContentGrade, ContentTarget,
+    ContentTypeId, Counts, DocumentController, Edit, Error, ErrorKind, Event, ExtensionInstance,
+    Factory, HeadTail, HeadTailTimes, HostContentEvent, HostContentRequest, HostContentSource,
+    HostContentSubject, HostServices, Initialized, KeySignature, ModelUpdate, MusicalContextId,
+    Note, PlaybackRegionId, ServiceFacts, TempoEntry, TimeRange, Tuning,
 };
 use tutti_ipc_channel::OwnedHandle;
 use tutti_plugin_host::Plugin;
@@ -31,7 +31,7 @@ mod samples;
 pub(crate) use samples::Ends;
 
 /// What of ARA a plugin has: its bind. A field of the instance after the plugin, so that the plugin goes first.
-pub(crate) type Side = Option<Bound>;
+pub(crate) type Side = Option<ExtensionInstance>;
 
 /// The objects that are no plugin's, by the client's numbers.
 #[derive(Default)]
@@ -87,7 +87,7 @@ struct Cycle {
 /// What the client last sent of each subject.
 type Songs = Arc<Mutex<HashMap<Subject, Vec<TypeContent>>>>;
 
-/// A [`HostSubject`] as a key.
+/// A [`HostContentSubject`] as a key.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Subject {
     Context(MusicalContextId),
@@ -95,10 +95,10 @@ enum Subject {
 }
 
 impl Subject {
-    fn of(subject: HostSubject) -> Option<Subject> {
+    fn of(subject: HostContentSubject) -> Option<Subject> {
         match subject {
-            HostSubject::MusicalContext(id) => Some(Subject::Context(id)),
-            HostSubject::AudioSource(id) => Some(Subject::Source(id)),
+            HostContentSubject::MusicalContext(id) => Some(Subject::Context(id)),
+            HostContentSubject::AudioSource(id) => Some(Subject::Source(id)),
             _ => None,
         }
     }
@@ -112,7 +112,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct SongAccess(Songs);
 
 impl ContentAccess for SongAccess {
-    fn grade(&mut self, subject: HostSubject, content: ContentTypeId) -> Option<ContentGrade> {
+    fn grade(
+        &mut self,
+        subject: HostContentSubject,
+        content: ContentTypeId,
+    ) -> Option<ContentGrade> {
         let songs = lock(&self.0);
         let of = songs.get(&Subject::of(subject)?)?;
         of.iter().find(|of| of.content == content)?.grade
@@ -121,12 +125,12 @@ impl ContentAccess for SongAccess {
     /// All of the events, whatever the range: the header allows more than was asked.
     fn reader(
         &mut self,
-        request: HostRequest,
+        request: HostContentRequest,
         content: ContentTypeId,
-    ) -> Option<Box<dyn EventSource>> {
+    ) -> Option<Box<dyn HostContentSource>> {
         let subject = match request {
-            HostRequest::MusicalContext { id, .. } => Subject::Context(id),
-            HostRequest::AudioSource { id, .. } => Subject::Source(id),
+            HostContentRequest::MusicalContext { id, .. } => Subject::Context(id),
+            HostContentRequest::AudioSource { id, .. } => Subject::Source(id),
             _ => return None,
         };
         let songs = lock(&self.0);
@@ -139,14 +143,14 @@ impl ContentAccess for SongAccess {
     }
 }
 
-struct Events(Vec<Option<HostEvent>>);
+struct Events(Vec<Option<HostContentEvent>>);
 
-impl EventSource for Events {
+impl HostContentSource for Events {
     fn len(&self) -> usize {
         self.0.len()
     }
 
-    fn event(&mut self, index: usize) -> Option<HostEvent> {
+    fn event(&mut self, index: usize) -> Option<HostContentEvent> {
         self.0.get(index).cloned().flatten()
     }
 }
@@ -515,7 +519,7 @@ impl Plugins {
         }
     }
 
-    fn ara_bound(&mut self, id: InstanceId) -> Result<&mut Bound, Error> {
+    fn ara_bound(&mut self, id: InstanceId) -> Result<&mut ExtensionInstance, Error> {
         self.plugins
             .get_mut(&id)
             .and_then(|instance| instance.ara.as_mut())
@@ -824,12 +828,12 @@ fn apply(edit: &mut Edit<'_>, songs: &Songs, call: Call<'_>) -> Result<(), Error
             archive,
             archive_id,
             filter,
-        } => edit.restore(&mut Cursor::new(&archive[..]), archive_id, filter.as_ref()),
+        } => edit.restore(Cursor::new(&archive[..]), archive_id, filter.as_ref()),
         Call::RequestAlgorithm { source, index } => edit.request_algorithm(source, index),
     }
 }
 
-type Found = Option<(ContentGrade, Vec<Result<HostEvent, Error>>)>;
+type Found = Option<(ContentGrade, Vec<Result<HostContentEvent, Error>>)>;
 
 fn content_of(
     controller: &mut DocumentController,
@@ -853,12 +857,12 @@ fn content_for<T: ContentTarget>(
     let range = range.map(|(start, duration)| TimeRange::new(start, duration));
     let c = controller;
     match content {
-        ContentTypeId::Notes => events(c, target, range, HostEvent::Note),
-        ContentTypeId::TempoEntries => events(c, target, range, HostEvent::Tempo),
-        ContentTypeId::BarSignatures => events(c, target, range, HostEvent::Bar),
-        ContentTypeId::StaticTuning => events(c, target, range, HostEvent::Tuning),
-        ContentTypeId::KeySignatures => events(c, target, range, HostEvent::Key),
-        ContentTypeId::SheetChords => events(c, target, range, HostEvent::Chord),
+        ContentTypeId::Notes => events(c, target, range, HostContentEvent::Note),
+        ContentTypeId::TempoEntries => events(c, target, range, HostContentEvent::Tempo),
+        ContentTypeId::BarSignatures => events(c, target, range, HostContentEvent::Bar),
+        ContentTypeId::StaticTuning => events(c, target, range, HostContentEvent::Tuning),
+        ContentTypeId::KeySignatures => events(c, target, range, HostContentEvent::Key),
+        ContentTypeId::SheetChords => events(c, target, range, HostContentEvent::Chord),
         _ => Err(invalid("a content type this server does not know")),
     }
 }
@@ -867,7 +871,7 @@ fn events<E: ContentEvent, T: ContentTarget>(
     controller: &mut DocumentController,
     target: T,
     range: Option<TimeRange<T::Domain>>,
-    wrap: fn(E) -> HostEvent,
+    wrap: fn(E) -> HostContentEvent,
 ) -> Result<Found, Error> {
     let Some(available) = controller.content::<E, T>(target)? else {
         return Ok(None);

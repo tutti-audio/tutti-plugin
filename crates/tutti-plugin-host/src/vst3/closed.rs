@@ -5,7 +5,7 @@ use tutti_plugin_types::Closed;
 use crate::vst3::error_map;
 
 /// The binding's answer as the layer's.
-pub(crate) fn closed_answer(closed: tutti_vst3::Closed) -> Closed {
+pub(crate) fn closed_answer(closed: tutti_vst3::PluginClosed) -> Closed {
     let mut answer = Closed::default();
     answer.refused = closed
         .refused

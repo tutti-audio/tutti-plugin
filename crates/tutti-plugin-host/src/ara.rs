@@ -1,8 +1,8 @@
 //! ARA on a loaded plugin: its factory, the bind and the playback renderer, each the call of `tutti-ara`'s glue for
 //! the plugin's format.
 
-pub(crate) use tutti_ara::thread_rt_reads;
-use tutti_ara::{Bound, DocumentController, Error, Factory, PlaybackRenderer, Roles};
+pub(crate) use tutti_ara::thread_realtime_reads;
+use tutti_ara::{DocumentController, Error, ExtensionInstance, Factory, PlaybackRenderer, Roles};
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::Plugin;
@@ -17,11 +17,11 @@ pub(crate) trait AraPlugin {
         document: &DocumentController,
         known: Roles,
         assigned: Roles,
-    ) -> Result<Bound, Error>;
+    ) -> Result<ExtensionInstance, Error>;
 
     fn ara_playback_renderer<'a>(
         &'a mut self,
-        bound: &'a mut Bound,
+        bound: &'a mut ExtensionInstance,
     ) -> Result<PlaybackRenderer<'a>, Error>;
 }
 
@@ -41,7 +41,7 @@ impl Plugin {
     }
 
     /// Binds the plugin to an ARA document controller with the roles `assigned` among the `known` ones. A VST 3 plugin
-    /// with ARA's deprecated entry point alone gets every role, whatever is asked ([`Bound::assigned`] says what it
+    /// with ARA's deprecated entry point alone gets every role, whatever is asked ([`ExtensionInstance::assigned`] says what it
     /// got).
     ///
     /// **Bind right after [`Plugin::load`]**, before the first [`ports`](Self::ports),
@@ -55,7 +55,7 @@ impl Plugin {
     /// after it (a factory that is not the controller's, a null or malformed answer) leaves the plugin keeping a value
     /// that never bound: it cannot be bound again, so close it and load another.
     ///
-    /// The [`Bound`] goes on working over [`activate`](Self::activate) and
+    /// The [`ExtensionInstance`] goes on working over [`activate`](Self::activate) and
     /// [`Controller::deactivate`](crate::Controller::deactivate), and its editor renderer and editor view are usable
     /// while the plugin is active. The document controller cannot be closed while the plugin lives, so close the
     /// plugin first.
@@ -145,7 +145,7 @@ impl Plugin {
         document: &DocumentController,
         known: Roles,
         assigned: Roles,
-    ) -> Result<Bound, Error> {
+    ) -> Result<ExtensionInstance, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => AraPlugin::bind_ara(plugin, document, known, assigned)
         )
     }
@@ -161,7 +161,7 @@ impl Plugin {
     /// among them) or without [`Roles::PLAYBACK_RENDERER`].
     pub fn ara_playback_renderer<'a>(
         &'a mut self,
-        bound: &'a mut Bound,
+        bound: &'a mut ExtensionInstance,
     ) -> Result<PlaybackRenderer<'a>, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => AraPlugin::ara_playback_renderer(plugin, bound))
     }

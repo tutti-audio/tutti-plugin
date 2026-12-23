@@ -23,7 +23,7 @@ pub(super) fn hear(
         && let Some(wake) = wake
         && catch_unwind(AssertUnwindSafe(wake)).is_err()
     {
-        lock(mailbox).panicked += 1;
+        lock(mailbox).panics += 1;
     }
 }
 
@@ -36,7 +36,7 @@ pub(super) struct Mailbox {
     refused_requests: u64,
     /// The calls of the app's code that panicked in this process: its content access, its playback wake and the
     /// drop of an audio reader.
-    pub(super) panicked: u64,
+    pub(super) panics: u64,
     /// The dropped cycles with a call that failed.
     dropped: Vec<Vec<(u32, Error)>>,
     /// The calls of each dropped cycle that failed before they were sent, until the server's say for it arrives.
@@ -71,7 +71,7 @@ impl Mailbox {
             queue: EventQueue::with_request_capacity(request_capacity.unwrap_or(0)),
             counts: Counts::default(),
             refused_requests: 0,
-            panicked: 0,
+            panics: 0,
             dropped: Vec::new(),
             unsent: HashMap::new(),
             destroying: Vec::new(),
@@ -171,7 +171,7 @@ impl Mailbox {
     pub(super) fn counts(&self) -> Counts {
         let mut counts = self.counts;
         counts.playback_requests_lost.lost += self.refused_requests;
-        counts.panicked += self.panicked;
+        counts.panics += self.panics;
         counts
     }
 }

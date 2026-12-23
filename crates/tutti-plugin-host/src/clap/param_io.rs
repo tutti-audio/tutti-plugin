@@ -30,9 +30,6 @@ use crate::run_loop::RunLoopBinding;
 use tutti_plugin_types::Deactivated;
 use tutti_plugin_types::PushErrorKind;
 
-/// Longer than any text a parameter value has.
-const TEXT_BYTES: usize = 256;
-
 /// One parameter as it was declared at activation.
 #[derive(Clone, Copy)]
 struct ClapParam {
@@ -404,13 +401,11 @@ impl ControllerBinding for Main {
     fn reading(&mut self, slot: usize) -> Result<Reading, Error> {
         let range = self.range("value", slot)?;
         let id = self.params[slot].id;
-        let plain = self.view("value")?.value(id).ok_or_else(|| {
-            Error::new(
-                ErrorKind::Refused,
-                format!(
-                    "value: the plugin gives no value for parameter {}",
-                    id.get()
-                ),
+        let plain = self.view("value")?.value(id).map_err(|e| {
+            let id = id.get();
+            error_map::clap(
+                format!("value: the plugin gives no value for parameter {id}"),
+                e,
             )
         })?;
         // A value outside the range is brought to the nearer end, NaN to 0.
@@ -445,18 +440,14 @@ impl ControllerBinding for Main {
     fn value_to_text(&mut self, slot: usize, value: Normalized) -> Result<String, Error> {
         let plain = self.range("value_to_text", slot)?.unnormalize(value);
         let id = self.params[slot].id;
-        let mut text = [0; TEXT_BYTES];
         self.view("value_to_text")?
-            .value_to_text(id, plain, &mut text)
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                Error::new(
-                    ErrorKind::Refused,
-                    format!(
-                        "value_to_text: the plugin has no text for parameter {} at {plain}",
-                        id.get()
-                    ),
-                )
+            .value_to_text(id, plain)
+            .map_err(|e| {
+                let reason = format!(
+                    "value_to_text: the plugin has no text for parameter {} at {plain}",
+                    id.get()
+                );
+                error_map::clap(reason, e)
             })
     }
 

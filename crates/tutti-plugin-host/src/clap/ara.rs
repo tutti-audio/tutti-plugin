@@ -1,6 +1,6 @@
 //! ARA on a CLAP plugin, through `tutti-ara`'s glue.
 
-use tutti_ara::{Bound, DocumentController, Error, Factory, PlaybackRenderer, Roles};
+use tutti_ara::{DocumentController, Error, ExtensionInstance, Factory, PlaybackRenderer, Roles};
 use tutti_clap::{Inactive, Plugin};
 use tutti_rt_main_thread::MainThreadMarker;
 
@@ -17,13 +17,13 @@ impl AraPlugin for Plugin<Inactive> {
         document: &DocumentController,
         known: Roles,
         assigned: Roles,
-    ) -> Result<Bound, Error> {
+    ) -> Result<ExtensionInstance, Error> {
         tutti_ara::clap::bind(self, document, known, assigned)
     }
 
     fn ara_playback_renderer<'a>(
         &'a mut self,
-        bound: &'a mut Bound,
+        bound: &'a mut ExtensionInstance,
     ) -> Result<PlaybackRenderer<'a>, Error> {
         tutti_ara::clap::playback_renderer(bound, self)
     }

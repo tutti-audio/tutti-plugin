@@ -1,5 +1,5 @@
 //! The cases of the bind point: which of the layer's calls still let a plugin be given the value it must have before
-//! it is used (`Plugin::set_bound_value` of the binding, which ARA's bind goes through). The figures are the headers'.
+//! it is used (`Plugin::keep_until_destroyed` of the binding, which ARA's bind goes through). The figures are the headers'.
 //!
 //! The test plugin and not the ARA test shell: the shell's CLAP side has no audio ports, so reading its ports passes
 //! nothing.
@@ -27,22 +27,25 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
 fn is_open(plugin: &mut Plugin) -> bool {
     let value = Box::new(());
     let taken = match plugin.as_clap() {
-        Some(clap) => clap.set_bound_value(value).map_err(|e| e.to_string()),
+        Some(clap) => clap.keep_until_destroyed(value).map_err(|e| e.to_string()),
         None => plugin
             .as_vst3()
             .expect("a plugin is CLAP or VST 3")
-            .set_bound_value(value)
+            .keep_until_destroyed(value)
             .map_err(|e| e.to_string()),
     };
     answer(taken)
 }
 
-/// Open when the value was taken; closed only when the refusal says the point is passed.
+/// Open when the value was taken; closed only when the refusal says the plugin has been used.
 fn answer(taken: Result<(), String>) -> bool {
     match taken {
         Ok(()) => true,
         Err(refusal) => {
-            assert!(refusal.contains("past its bind point"), "{refusal}");
+            assert!(
+                refusal.contains("the plugin has already been used"),
+                "{refusal}"
+            );
             false
         }
     }

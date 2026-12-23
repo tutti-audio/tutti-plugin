@@ -174,19 +174,19 @@ libloading = "0.8"
 assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The format bindings and their test plugins, pinned by revision of their repository until they are on crates.io.
-tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "24918e83b6875782d8223e31343ff9274ea00015", version = "0.1.0" }
-tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "24918e83b6875782d8223e31343ff9274ea00015", version = "0.1.0" }
-tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "24918e83b6875782d8223e31343ff9274ea00015", version = "0.1.0" }
-tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "24918e83b6875782d8223e31343ff9274ea00015" }
-tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "24918e83b6875782d8223e31343ff9274ea00015" }
+tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "4609aa415a4761510c0c6cba123fefdbc9dc0566", version = "0.1.0" }
+tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "4609aa415a4761510c0c6cba123fefdbc9dc0566", version = "0.1.0" }
+tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "4609aa415a4761510c0c6cba123fefdbc9dc0566", version = "0.1.0" }
+tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "4609aa415a4761510c0c6cba123fefdbc9dc0566" }
+tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "4609aa415a4761510c0c6cba123fefdbc9dc0566" }
 # The ARA test plugin in its CLAP and VST 3 shells, which the host's ARA tests open.
-tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "24918e83b6875782d8223e31343ff9274ea00015" }
+tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "4609aa415a4761510c0c6cba123fefdbc9dc0566" }
 # The main-thread marker `describe` takes: the bindings' own, at the revision they pin.
 dpi = "0.1"
 raw-window-handle = { version = "0.6", features = ["std"] }
 # A key press, as VST 3's binding takes it.
 keyboard-types = "0.8"
-tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
+tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "3c56a0f6c14f24c85d304d51b9ba73596e79f465", version = "0.1.0" }
 # CLAP's C ABI and VST 3's COM ABI, which the fault plugin implements.
 clap-sys = "0.6"
 libc = "0.2"

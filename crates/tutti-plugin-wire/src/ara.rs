@@ -12,10 +12,11 @@ use tutti_ara::{
     AlgorithmIndex, AlgorithmProperties, ArchiveInfo, AssertCounts, AssertMode, Assertion,
     AudioModificationId, AudioModificationProperties, AudioSourceId, AudioSourceProperties,
     ChunkInfo, ContentGrade, ContentTypeId, ContentUpdateFlags, Counts, DocumentProperties, Error,
-    Event, FactoryInfo, Generation, HeadTail, HostEvent, HostSubject, ModificationTime,
-    MusicalContextId, MusicalContextProperties, Notices, PersistentId, PlaybackRegionId,
-    PlaybackRegionProperties, PlaybackTime, RegionSequenceId, RegionSequenceProperties,
-    RestoreFilter, Roles, ServiceFacts, StoreFilter, TimeRange, TransformationFlags, ViewSelection,
+    Event, FactoryInfo, Generation, HeadTail, HostContentEvent, HostContentSubject,
+    ModificationTime, MusicalContextId, MusicalContextProperties, Notices, PersistentId,
+    PlaybackRegionId, PlaybackRegionProperties, PlaybackTime, RegionSequenceId,
+    RegionSequenceProperties, RestoreFilter, Roles, ServiceFacts, StoreFilter, TimeRange,
+    TransformationFlags, ViewSelection,
 };
 use tutti_plugin_types::InstanceId;
 
@@ -267,7 +268,7 @@ impl Call<'_> {
 /// What the app knows of one subject, all types.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SongContent {
-    pub subject: HostSubject,
+    pub subject: HostContentSubject,
     pub types: Vec<TypeContent>,
 }
 
@@ -277,7 +278,7 @@ pub struct TypeContent {
     /// `None` when the app has none.
     pub grade: Option<ContentGrade>,
     /// `None` when the app gives no reader. An event that is `None` is one the plugin is not to be given.
-    pub events: Option<Vec<Option<HostEvent>>>,
+    pub events: Option<Vec<Option<HostContentEvent>>>,
 }
 
 /// What a request answers with, in `Ok`.
@@ -298,7 +299,7 @@ pub enum Answer {
     Outcome(Vec<(u32, Error)>),
     Stored(ArchiveInfo, #[serde(with = "serde_bytes")] Vec<u8>),
     Chunk(ChunkInfo, #[serde(with = "serde_bytes")] Vec<u8>),
-    Content(Option<(ContentGrade, Vec<Result<HostEvent, Error>>)>),
+    Content(Option<(ContentGrade, Vec<Result<HostContentEvent, Error>>)>),
     Flag(bool),
     Algorithms(Vec<Result<(AlgorithmIndex, AlgorithmProperties), Error>>),
     Algorithm(AlgorithmIndex),

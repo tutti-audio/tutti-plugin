@@ -7,10 +7,11 @@ use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_host::tutti_ara::{
     AudioModificationId, AudioModificationProperties, AudioSourceId, AudioSourceProperties,
     BarSignature, ChannelArrangement, Chord, ContentAccess, ContentGrade, ContentTypeId,
-    ContentUpdateFlags, DocumentProperties, EventSource, HostEvent, HostRequest, HostServices,
-    HostSubject, KeySignature, MusicalContextId, MusicalContextProperties, Note, PersistentId,
-    PlaybackRegionProperties, RegionSequenceId, RegionSequenceProperties, Roles, TempoEntry,
-    TimeRange, TransformationFlags, Tuning, ViewSelection, rgb::Rgb,
+    ContentUpdateFlags, DocumentProperties, HostContentEvent, HostContentRequest,
+    HostContentSource, HostContentSubject, HostServices, KeySignature, MusicalContextId,
+    MusicalContextProperties, Note, PersistentId, PlaybackRegionProperties, RegionSequenceId,
+    RegionSequenceProperties, Roles, TempoEntry, TimeRange, TransformationFlags, Tuning,
+    ViewSelection, rgb::Rgb,
 };
 use tutti_units::{Beat, Cents, Hz, Normalized, SampleRate, Samples, Seconds};
 
@@ -42,25 +43,25 @@ fn range<D>(start: f64, duration: f64) -> TimeRange<D> {
 /// the header has it, so that the context's bars, keys and chords are read.
 struct Song;
 
-struct Events(Vec<HostEvent>);
+struct Events(Vec<HostContentEvent>);
 
-impl EventSource for Events {
+impl HostContentSource for Events {
     fn len(&self) -> usize {
         self.0.len()
     }
 
-    fn event(&mut self, index: usize) -> Option<HostEvent> {
+    fn event(&mut self, index: usize) -> Option<HostContentEvent> {
         self.0.get(index).cloned()
     }
 }
 
-fn event(content: ContentTypeId, n: u8, i: u8) -> HostEvent {
+fn event(content: ContentTypeId, n: u8, i: u8) -> HostContentEvent {
     let k = 10 * i32::from(n) + i32::from(i);
     let x = Seconds::new(f64::from(n) * f64::from(i));
     let at = Beat::new(2.0 * f64::from(n) * f64::from(i));
     let used: [bool; 12] = std::array::from_fn(|semitone| semitone < usize::from(n));
     match content {
-        ContentTypeId::Notes => HostEvent::Note(
+        ContentTypeId::Notes => HostContentEvent::Note(
             Note::new(x, Seconds::new(0.5))
                 .with_pitch(
                     Hz::new(100.0 * f64::from(k)),
@@ -68,12 +69,12 @@ fn event(content: ContentTypeId, n: u8, i: u8) -> HostEvent {
                 )
                 .with_volume(Normalized::clamped(0.25 * f64::from(n))),
         ),
-        ContentTypeId::TempoEntries => HostEvent::Tempo(TempoEntry::new(x, at)),
-        ContentTypeId::BarSignatures => HostEvent::Bar(BarSignature::new(
+        ContentTypeId::TempoEntries => HostContentEvent::Tempo(TempoEntry::new(x, at)),
+        ContentTypeId::BarSignatures => HostContentEvent::Bar(BarSignature::new(
             TimeSignature::from_numbers(u32::from(n + i) + 4, 8).expect("a meter"),
             at,
         )),
-        ContentTypeId::StaticTuning => HostEvent::Tuning(
+        ContentTypeId::StaticTuning => HostContentEvent::Tuning(
             Tuning::new(
                 Hz::new(430.0 + f64::from(k)),
                 k,
@@ -82,9 +83,9 @@ fn event(content: ContentTypeId, n: u8, i: u8) -> HostEvent {
             .with_name(format!("tuning{k}")),
         ),
         ContentTypeId::KeySignatures => {
-            HostEvent::Key(KeySignature::new(k, used, at).with_name(format!("key{k}")))
+            HostContentEvent::Key(KeySignature::new(k, used, at).with_name(format!("key{k}")))
         }
-        _ => HostEvent::Chord(
+        _ => HostContentEvent::Chord(
             Chord::new(k, k + 1, [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], at)
                 .with_name(format!("chord{k}")),
         ),
@@ -92,20 +93,20 @@ fn event(content: ContentTypeId, n: u8, i: u8) -> HostEvent {
 }
 
 impl ContentAccess for Song {
-    fn grade(&mut self, subject: HostSubject, _: ContentTypeId) -> Option<ContentGrade> {
+    fn grade(&mut self, subject: HostContentSubject, _: ContentTypeId) -> Option<ContentGrade> {
         Some(match subject {
-            HostSubject::MusicalContext(_) => ContentGrade::Adjusted,
+            HostContentSubject::MusicalContext(_) => ContentGrade::Adjusted,
             _ => ContentGrade::Approved,
         })
     }
 
     fn reader(
         &mut self,
-        request: HostRequest,
+        request: HostContentRequest,
         content: ContentTypeId,
-    ) -> Option<Box<dyn EventSource>> {
+    ) -> Option<Box<dyn HostContentSource>> {
         let n = match request {
-            HostRequest::MusicalContext { .. } => 1,
+            HostContentRequest::MusicalContext { .. } => 1,
             _ => 2,
         };
         Some(Box::new(Events(

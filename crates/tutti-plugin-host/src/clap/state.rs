@@ -38,7 +38,7 @@ pub(crate) fn load<S: Main>(plugin: &mut Plugin<S>, state: &State) -> Result<(),
     plugin
         .state()
         .ok_or_else(|| no_extension("restore"))?
-        .load(&mut state.component.as_slice())
+        .load(state.component.as_slice())
         .map_err(|e| error_map::clap("restore: the plugin's state was not loaded", e))
 }
 

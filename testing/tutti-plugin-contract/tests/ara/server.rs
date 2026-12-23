@@ -12,10 +12,11 @@ use tutti_plugin_client::tutti_ara::{
     AnalysisState, AssertMode, AudioAccess, AudioBuffers, AudioModificationId,
     AudioModificationProperties, AudioReader, AudioSourceId, AudioSourceProperties,
     ChannelArrangement, ContentAccess, ContentGrade, ContentTypeId, ContentUpdateFlags,
-    DocumentProperties, ErrorKind, Event, EventSource, Generation, HostEvent, HostRequest,
-    HostServices, HostSubject, ModelUpdate, MusicalContextId, MusicalContextProperties,
-    PersistentId, PlaybackRegionId, PlaybackRegionProperties, ReadError, ReaderFormat,
-    RegionSequenceId, RegionSequenceProperties, Roles, TempoEntry, TimeRange, TransformationFlags,
+    DocumentProperties, ErrorKind, Event, Generation, HostContentEvent, HostContentRequest,
+    HostContentSource, HostContentSubject, HostServices, ModelUpdate, MusicalContextId,
+    MusicalContextProperties, PersistentId, PlaybackRegionId, PlaybackRegionProperties, ReadError,
+    ReaderFormat, RegionSequenceId, RegionSequenceProperties, Roles, TempoEntry, TimeRange,
+    TransformationFlags,
 };
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_db::{ClapId, PluginId};
@@ -376,14 +377,14 @@ struct Song(Arc<Mutex<f64>>);
 
 struct Tempo(f64);
 
-impl EventSource for Tempo {
+impl HostContentSource for Tempo {
     fn len(&self) -> usize {
         2
     }
 
-    fn event(&mut self, index: usize) -> Option<HostEvent> {
+    fn event(&mut self, index: usize) -> Option<HostContentEvent> {
         let time = index as f64;
-        Some(HostEvent::Tempo(TempoEntry::new(
+        Some(HostContentEvent::Tempo(TempoEntry::new(
             Seconds::new(time),
             Beat::new(self.0 * time),
         )))
@@ -391,11 +392,15 @@ impl EventSource for Tempo {
 }
 
 impl ContentAccess for Song {
-    fn grade(&mut self, _: HostSubject, content: ContentTypeId) -> Option<ContentGrade> {
+    fn grade(&mut self, _: HostContentSubject, content: ContentTypeId) -> Option<ContentGrade> {
         (content == ContentTypeId::TempoEntries).then_some(ContentGrade::Adjusted)
     }
 
-    fn reader(&mut self, _: HostRequest, content: ContentTypeId) -> Option<Box<dyn EventSource>> {
+    fn reader(
+        &mut self,
+        _: HostContentRequest,
+        content: ContentTypeId,
+    ) -> Option<Box<dyn HostContentSource>> {
         let quarters = *self.0.lock().expect("the quarters");
         (content == ContentTypeId::TempoEntries).then(|| Box::new(Tempo(quarters)) as _)
     }

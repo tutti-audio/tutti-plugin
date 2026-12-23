@@ -224,9 +224,9 @@ fn a_panic_of_the_app_s_open_is_counted(hosting: &Hosting) {
     let rig = Rig::ara_shell();
     let mut case = Case::new(hosting, &rig, Format::Clap);
     case.source(BROKEN, 2, false);
-    assert_eq!(case.document.counts().panicked, 0);
+    assert_eq!(case.document.counts().panics, 0);
     case.document.samples_access(BROKEN, true);
-    assert_eq!(case.document.counts().panicked, 1);
+    assert_eq!(case.document.counts().panics, 1);
     assert_eq!(case.document.read_failures(), []);
     case.document.samples_access(BROKEN, false);
 }

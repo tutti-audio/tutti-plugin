@@ -63,7 +63,8 @@
 //!
 //! # Formats
 //!
-//! A `.vstpreset` file is not read or written.
+//! A `.vstpreset` file is not read or written here. [`tutti_vst3::PresetFile`](crate::tutti_vst3::PresetFile) does
+//! both, for what you then give the plugin.
 //!
 //! If none of this is enough, the `tutti_clap` and `tutti_vst3` crates, re-exported here, host a plugin with everything
 //! the format has.

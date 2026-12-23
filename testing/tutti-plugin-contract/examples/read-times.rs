@@ -145,7 +145,7 @@ fn in_process(plugin: &Path) -> Vec<(f64, f64)> {
     edit.create_audio_source(id, &source_properties("source"))
         .expect("a source");
     let script_id = PersistentId::new("script").expect("an id");
-    edit.restore(&mut std::io::Cursor::new(hold_readers()), script_id, None)
+    edit.restore(std::io::Cursor::new(hold_readers()), script_id, None)
         .expect("restored");
     edit.finish();
     document.enable_samples_access(id).expect("enabled");
