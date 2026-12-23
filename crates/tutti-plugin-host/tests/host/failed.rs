@@ -31,9 +31,6 @@ fn a_failed_call_converts_to_its_error() {
 #[test]
 fn failed_displays_its_error_and_source() {
     let failed = Failed::new((), busy());
-    assert_eq!(failed.to_string(), "the call did not happen");
-    assert_eq!(
-        failed.source().unwrap().to_string(),
-        "close: the audio-thread role is taken"
-    );
+    assert_eq!(failed.to_string(), "close: the audio-thread role is taken");
+    assert_eq!(failed.source().unwrap().to_string(), "taken");
 }

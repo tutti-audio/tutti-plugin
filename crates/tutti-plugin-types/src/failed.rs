@@ -5,8 +5,33 @@ use crate::Error;
 /// An error that gives back the value you passed in.
 ///
 /// Calls such as `Controller::close` take a plugin by value. If one fails, you would lose the plugin, so the error
-/// holds it. [`into_inner`](Self::into_inner) returns it, and [`error`](Self::error) says what went wrong. With `?`, it
-/// turns into an [`Error`] and the value is dropped.
+/// holds it. [`into_inner`](Self::into_inner) returns it, and [`error`](Self::error) says what went wrong. Printing it,
+/// and its [`source`](std::error::Error::source), are the error's.
+///
+/// In a function that returns [`Error`], `?` drops the value and keeps the error. In one that returns a boxed error,
+/// `?` would box the value with it, which needs a value that can live in the box; write `.map_err(Error::from)?` to
+/// drop it first.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::{Error, ErrorKind, Failed};
+///
+/// fn close(plugin: String) -> Result<(), Failed<String>> {
+///     let busy = Error::new(ErrorKind::Busy, "close: the plugin is in use");
+///     Err(Failed::new(plugin, busy))
+/// }
+///
+/// fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+///     close("synth".into()).map_err(Error::from)?;
+///     Ok(())
+/// }
+///
+/// let failed = close("synth".into()).unwrap_err();
+/// assert_eq!(failed.to_string(), "close: the plugin is in use");
+/// assert_eq!(failed.into_inner(), "synth");
+/// assert!(run().is_err());
+/// ```
 pub struct Failed<T> {
     value: T,
     error: Error,
@@ -62,12 +87,12 @@ impl<T: fmt::Debug> fmt::Debug for Failed<T> {
 
 impl<T> fmt::Display for Failed<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the call did not happen")
+        self.error.fmt(f)
     }
 }
 
 impl<T: fmt::Debug> std::error::Error for Failed<T> {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.error)
+        self.error.source()
     }
 }

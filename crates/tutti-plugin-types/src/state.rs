@@ -31,6 +31,16 @@ pub enum StatePurpose {
 ///
 /// Store all of it in a project or a preset. It does not say which plugin it is for, so store the plugin's id beside
 /// it. With the `serde` feature you can save it in any format you like.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::State;
+///
+/// // What your project file held, given back to a plugin with `restore`.
+/// let state = State::new(vec![1, 2, 3]);
+/// assert!(state.pending.is_empty());
+/// ```
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]

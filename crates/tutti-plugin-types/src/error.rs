@@ -78,6 +78,16 @@ impl fmt::Display for ErrorKind {
 /// [`kind`](Self::kind) tells your code what to do. Printing the error gives a message for people, such as `close: the
 /// processor belongs to another plugin`. If another error caused this one, it is the
 /// [`source`](std::error::Error::source).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::{Error, ErrorKind};
+///
+/// let error = Error::new(ErrorKind::Refused, "restore: the plugin refused the state");
+/// assert_eq!(error.kind(), ErrorKind::Refused);
+/// assert_eq!(error.to_string(), "restore: the plugin refused the state");
+/// ```
 #[derive(Debug)]
 pub struct Error {
     kind: ErrorKind,
