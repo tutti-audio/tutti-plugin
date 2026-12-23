@@ -13,8 +13,8 @@ use tutti_units::{Bipolar, Losses, Samples};
 
 use crate::cases::{Case, Ctx, configure_controller, controller_transcripts};
 use crate::events::{
-    Seen, address, assert_refused, change, count, heard, n, on, points, push, push_value, reset,
-    run, start, start_with,
+    Seen, address, assert_refused, change, count, heard, n, on, param_changes, push, push_value,
+    reset, run, start, start_with,
 };
 use crate::process::{Audio, block, end, main_signal, on_audio_thread};
 use crate::{Format, spec};
@@ -61,7 +61,7 @@ fn not_modulatable(ctx: &Ctx<'_>) {
             item,
         );
     }
-    assert_eq!(processor.counts().params_dropped, Losses::refused(2));
+    assert_eq!(processor.counts().input_params_dropped, Losses::refused(2));
     run(&mut processor);
     assert_eq!(heard(&mut controller), []);
     end(controller, processor);
@@ -113,7 +113,7 @@ fn arrives(ctx: &Ctx<'_>) {
         .map(|r| r.value)
         .collect();
     assert_eq!(cookies, [1.0; 6]);
-    assert_eq!(processor.counts().params_dropped, Losses::ZERO);
+    assert_eq!(processor.counts().input_params_dropped, Losses::ZERO);
     end(controller, processor);
 }
 
@@ -133,10 +133,10 @@ fn is_no_value(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// With room for two points a block, two modulations and changes are all there is room for, and a set value waits.
+/// With room for two parameter changes a block, two modulations and changes are all there is room for, and a set value waits.
 fn shares_the_room(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
-        setup.capacity.points = count(2);
+        setup.capacity.param_changes = count(2);
     });
     let (gain, mode, tone) = (spec::id::GAIN, spec::id::MODE, spec::id::TONE);
     controller
@@ -149,14 +149,14 @@ fn shares_the_room(ctx: &Ctx<'_>) {
     let third = change(0, gain, 0.5);
     assert_refused(processor.push_param(third), PushErrorKind::Full, third);
     run(&mut processor);
-    let ids: Vec<u32> = points(&mut controller).iter().map(|p| p.0).collect();
+    let ids: Vec<u32> = param_changes(&mut controller).iter().map(|p| p.0).collect();
     assert_eq!(ids, [tone]);
     assert_eq!(modulations(&mut controller), [(gain, 3.0, 0)]);
     assert_eq!(controller.pending().len(), 1, "the value waits");
     // The next block has its room again, the value first.
     run(&mut processor);
     assert_eq!(controller.pending().len(), 0);
-    assert_eq!(processor.counts().params_dropped, Losses::refused(2));
+    assert_eq!(processor.counts().input_params_dropped, Losses::refused(2));
     end(controller, processor);
 }
 
@@ -181,7 +181,7 @@ fn refused(ctx: &Ctx<'_>) {
     for (kind, item) in refusals {
         assert_refused(processor.push_modulation(item), kind, item);
     }
-    assert_eq!(processor.counts().params_dropped, Losses::refused(5));
+    assert_eq!(processor.counts().input_params_dropped, Losses::refused(5));
     // The changes are in an order of their own.
     push_value(&mut processor, 9, gain, 0.25);
     run(&mut processor);
@@ -199,13 +199,13 @@ fn dropped(ctx: &Ctx<'_>) {
     let error = block(&mut processor, FRAMES, None, &inputs, &mut outputs)
         .expect_err("a modulation past the block");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
-    assert_eq!(processor.counts().params_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_params_dropped, Losses::refused(1));
     run(&mut processor);
     assert_eq!(modulations(&mut controller), []);
     configure_controller(&mut controller, spec::script::REFUSE_PROCESS);
     push_modulation(&mut processor, 0, gain, 0.25);
     block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect_err("a failing block");
-    assert_eq!(processor.counts().params_dropped, Losses::refused(2));
+    assert_eq!(processor.counts().input_params_dropped, Losses::refused(2));
     configure_controller(&mut controller, 0);
     let before = heard(&mut controller).len();
     run(&mut processor);
@@ -237,7 +237,7 @@ fn given_once(ctx: &Ctx<'_>) {
 /// Pushes, to a full list and past it, and the blocks that deliver them allocate and free nothing.
 fn nothing_allocates(ctx: &Ctx<'_>) {
     let (controller, mut processor) = start_with(ctx, 0, |setup| {
-        setup.capacity.points = count(4);
+        setup.capacity.param_changes = count(4);
     });
     let inputs = main_signal::<f32>(2, FRAMES);
     let mut outputs = Audio::<f32>::unwritten(2, FRAMES);
@@ -259,6 +259,6 @@ fn nothing_allocates(ctx: &Ctx<'_>) {
             }
         });
     });
-    assert_eq!(processor.counts().params_dropped, Losses::refused(3));
+    assert_eq!(processor.counts().input_params_dropped, Losses::refused(3));
     end(controller, processor);
 }

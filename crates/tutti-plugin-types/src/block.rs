@@ -169,11 +169,12 @@ pub struct Output {
 
 impl Output {
     /// Creates an empty output with the room `capacity` asks for: [`Capacity::out_events`] events and
-    /// [`Capacity::out_points`] parameter values for each block.
+    /// [`Capacity::out_param_changes`] parameter values for each block.
     #[must_use]
     pub fn new(capacity: &Capacity) -> Output {
         let size = |n: NonZeroU32| usize::try_from(n.get()).unwrap_or(usize::MAX);
-        let (most_events, most_params) = (size(capacity.out_events), size(capacity.out_points));
+        let (most_events, most_params) =
+            (size(capacity.out_events), size(capacity.out_param_changes));
         Output {
             events: Vec::with_capacity(most_events),
             most_events,
@@ -197,7 +198,7 @@ impl Output {
 
     /// Returns how many events and values did not end up in this output, since it was created.
     ///
-    /// What the processor itself had no room for is counted in [`events_lost`](crate::ProcessorCounts::events_lost)
+    /// What the processor itself had no room for is counted in [`output_lost`](crate::ProcessorCounts::output_lost)
     /// instead.
     #[must_use]
     pub fn lost(&self) -> Losses {

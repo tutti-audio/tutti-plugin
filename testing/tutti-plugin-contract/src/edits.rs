@@ -10,7 +10,7 @@ use tutti_plugin_types::{Capacity, EditKind, Notice, ParamId};
 use tutti_units::Losses;
 
 use crate::cases::{Case, Ctx, load, trigger_controller, trigger_plugin};
-use crate::events::{n, points, push_value, reset, start};
+use crate::events::{n, param_changes, push_value, reset, start};
 use crate::process::{Audio, end, layout, main_signal, on_audio_thread, run_block, setup};
 use crate::spec::{id, trigger};
 use crate::{Format, spec};
@@ -327,7 +327,7 @@ fn pushed_during_a_gesture(ctx: &Ctx<'_>) {
     assert!(processor.in_gesture(ParamId::new(id::GAIN)));
     push_value(&mut processor, 5, id::GAIN, 0.375);
     run(&mut processor);
-    let at_five: Vec<(u32, f64)> = points(&mut controller)
+    let at_five: Vec<(u32, f64)> = param_changes(&mut controller)
         .into_iter()
         .filter(|p| p.2 == 5)
         .map(|p| (p.0, p.1))
@@ -492,7 +492,7 @@ fn reaches_the_processor(ctx: &Ctx<'_>) {
     assert_eq!(controller.take_notices(), [value(id::GAIN, 0.125)]);
     assert_eq!(pending(&controller), [(id::GAIN, 0.125)]);
     run(&mut processor);
-    assert_eq!(points(&mut controller), [(id::GAIN, 0.125, 0)]);
+    assert_eq!(param_changes(&mut controller), [(id::GAIN, 0.125, 0)]);
     assert_eq!(pending(&controller), []);
     end(controller, processor);
 }
@@ -507,7 +507,7 @@ fn hidden_and_read_only(ctx: &Ctx<'_>) {
     );
     assert_eq!(pending(&controller), [(meter, 0.5), (hidden, 1.0)]);
     run(&mut processor);
-    let mut given = points(&mut controller);
+    let mut given = param_changes(&mut controller);
     given.sort_by_key(|p| p.0);
     assert_eq!(given, [(meter, 0.5, 0), (hidden, 1.0, 0)]);
     end(controller, processor);
@@ -523,7 +523,7 @@ fn set_after_an_edit(ctx: &Ctx<'_>) {
     assert_eq!(controller.take_notices(), [value(id::GAIN, 0.125)]);
     assert_eq!(pending(&controller), [(id::GAIN, 0.875)]);
     run(&mut processor);
-    assert_eq!(points(&mut controller), [(id::GAIN, 0.875, 0)]);
+    assert_eq!(param_changes(&mut controller), [(id::GAIN, 0.875, 0)]);
     end(controller, processor);
 }
 
@@ -550,7 +550,7 @@ fn activated_with_trigger(ctx: &Ctx<'_>, told: u8) {
     );
     assert_eq!(pending(&controller), [(gain, 0.5)]);
     run(&mut processor);
-    assert_eq!(points(&mut controller), [(gain, 0.5, 0)]);
+    assert_eq!(param_changes(&mut controller), [(gain, 0.5, 0)]);
     end(controller, processor);
 }
 

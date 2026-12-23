@@ -12,7 +12,7 @@ use tutti_plugin_types::{Event, Notice, ParamId};
 use tutti_shared_plugin::transcript::Kind;
 
 use crate::cases::{Case, Ctx, controller_transcripts, trigger_controller};
-use crate::events::{n, points, push, push_value, run, start, start_with};
+use crate::events::{n, param_changes, push, push_value, run, start, start_with};
 use crate::process::{Audio, block, end, main_signal};
 use crate::spec::{id, script, trigger};
 
@@ -75,7 +75,7 @@ fn take(controller: &mut Controller) {
     assert_eq!(controller.take_notices(), []);
 }
 
-/// Three points of `Gain` in a block are one call, with the last, at the take and not before it. Nothing is told twice.
+/// Three changes of `Gain` in a block are one call, with the last, at the take and not before it. Nothing is told twice.
 fn pushed(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     for (at, value) in [(5, 0.25), (10, 0.375), (20, 0.625)] {
@@ -156,10 +156,10 @@ fn waiting_set(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// With room for one point a block, the set value waits while the block gives the parameter a pushed change.
+/// With room for one parameter change a block, the set value waits while the block gives the parameter a pushed change.
 fn waiting_for_room(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
-        setup.capacity.points = NonZeroU32::new(1).expect("one");
+        setup.capacity.param_changes = NonZeroU32::new(1).expect("one");
     });
     let gain = id::GAIN;
     set(&mut controller, gain, 0.875);
@@ -213,7 +213,7 @@ fn values_change(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// The processor is told the controller's values and gives the plugin none of them: the block has the two points of
+/// The processor is told the controller's values and gives the plugin none of them: the block has the two changes of
 /// its change alone, and its value reaches the controller as any other.
 fn point_before(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
@@ -222,7 +222,7 @@ fn point_before(ctx: &Ctx<'_>) {
     push_value(&mut processor, 5, id::GAIN, 0.25);
     run(&mut processor);
     assert_eq!(
-        points(&mut controller),
+        param_changes(&mut controller),
         [(id::GAIN, 0.875, 4), (id::GAIN, 0.25, 5)]
     );
     take(&mut controller);
@@ -288,7 +288,7 @@ fn told_then_values_change(ctx: &Ctx<'_>) {
         [(gain, 0.25)]
     );
     run(&mut processor);
-    assert_eq!(points(&mut controller), [(gain, 0.25, 0)]);
+    assert_eq!(param_changes(&mut controller), [(gain, 0.25, 0)]);
 
     controller
         .set_controller_value(ParamId::new(gain), n(0.875))
@@ -298,7 +298,7 @@ fn told_then_values_change(ctx: &Ctx<'_>) {
     push_value(&mut processor, 5, gain, 0.625);
     run(&mut processor);
     assert_eq!(
-        points(&mut controller)[1..],
+        param_changes(&mut controller)[1..],
         [(gain, 0.25, 4), (gain, 0.625, 5)]
     );
     end(controller, processor);

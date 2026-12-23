@@ -494,7 +494,7 @@ fn a_reset_on_the_plugins_main_thread_is_refused(ctx: &Ctx<'_>) {
     .expect("a block");
     let before = controller_transcripts(&mut controller)[0].records.len();
     let error = assert_no_alloc(|| processor.reset()).expect_err("not the audio thread");
-    assert_eq!(error.kind(), ErrorKind::MainThread, "{error}");
+    assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
     assert!(error.reason().starts_with("reset: "), "{error}");
     let cause = error.cause().expect("what to do");
     assert!(cause.contains("on another"), "{cause}");
@@ -643,7 +643,7 @@ fn a_processor_whose_controller_was_dropped_is_gone(ctx: &Ctx<'_>) {
     assert_eq!(processor.counts().blocks_lost, Losses::refused(1));
 }
 
-/// A block on the thread that loaded the plugin is refused as `MainThread`.
+/// A block on the thread that loaded the plugin is refused as `WrongThread`.
 fn a_block_on_the_plugins_main_thread_is_refused(ctx: &Ctx<'_>) {
     let (controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
     let mut outputs = [Audio::unwritten(2, FRAMES)];
@@ -655,7 +655,7 @@ fn a_block_on_the_plugins_main_thread_is_refused(ctx: &Ctx<'_>) {
         &mut outputs,
     )
     .expect_err("the main thread is not the audio thread");
-    assert_eq!(error.kind(), ErrorKind::MainThread, "{error}");
+    assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
     end(controller, processor);
 }
 
@@ -719,7 +719,7 @@ fn denormals<F: Float + PartialEq + std::fmt::Debug>(ctx: &Ctx<'_>, tiny: F) {
     end(controller, processor);
 }
 
-/// The test plugin writes `Gain`'s default at offsets 0, 1 and 2 of a block: each point arrives with its offset, the
+/// The test plugin writes `Gain`'s default at offsets 0, 1 and 2 of a block: each change arrives with its offset, the
 /// lists are the last block's alone, and nothing is lost.
 fn every_point_a_plugin_writes_arrives(ctx: &Ctx<'_>) {
     let (controller, mut processor) =
@@ -727,7 +727,7 @@ fn every_point_a_plugin_writes_arrives(ctx: &Ctx<'_>) {
     let mut out = Output::new(&Capacity::default());
     let inputs = [main_signal(2, FRAMES)];
     // `-6` dB of `-12..=0`.
-    let point = |at| {
+    let change_at = |at| {
         let change = ParamChange {
             id: ParamId::new(spec::id::GAIN),
             value: Normalized::clamped(0.5),
@@ -738,11 +738,11 @@ fn every_point_a_plugin_writes_arrives(ctx: &Ctx<'_>) {
         let mut outputs = [Audio::unwritten(2, FRAMES)];
         on_audio_thread(|| run_block(&mut processor, &mut out, &inputs, &mut outputs))
             .expect("a block");
-        assert_eq!(out.params(), [point(0), point(1), point(2)]);
+        assert_eq!(out.params(), [change_at(0), change_at(1), change_at(2)]);
         assert!(out.events().is_empty());
         assert_eq!(out.lost(), Losses::ZERO);
     }
-    assert_eq!(processor.counts().events_lost, Losses::ZERO);
+    assert_eq!(processor.counts().output_lost, Losses::ZERO);
     end(controller, processor);
 }
 
@@ -752,9 +752,9 @@ fn what_does_not_fit_the_output_lists_is_counted(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     configure(&mut plugin, spec::script::EMIT_OUTPUT);
     let mut narrow = setup(layout(ctx, false));
-    narrow.capacity.points = NonZeroU32::MIN;
+    narrow.capacity.param_changes = NonZeroU32::MIN;
     narrow.capacity.out_events = NonZeroU32::MIN;
-    narrow.capacity.out_points = NonZeroU32::MIN;
+    narrow.capacity.out_param_changes = NonZeroU32::MIN;
     let capacity = narrow.capacity;
     let (controller, mut processor) = plugin
         .activate::<f32>(narrow)
@@ -767,7 +767,7 @@ fn what_does_not_fit_the_output_lists_is_counted(ctx: &Ctx<'_>) {
     let (lost, refused) = spec::narrow_output(ctx.format);
     assert_eq!(out.params().len(), 1);
     assert_eq!(out.lost(), Losses::lost(lost));
-    assert_eq!(processor.counts().events_lost, Losses::refused(refused));
+    assert_eq!(processor.counts().output_lost, Losses::refused(refused));
     end(controller, processor);
 }
 

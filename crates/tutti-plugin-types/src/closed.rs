@@ -8,7 +8,7 @@ use crate::Error;
 #[non_exhaustive]
 pub struct Closed {
     /// The error of a VST 3 plugin that did not want to stop. It is closed anyway.
-    pub refused: Option<Error>,
+    pub stop_error: Option<Error>,
     /// The messages the plugin logged that your app had not taken yet, oldest first. Only CLAP plugins log.
     pub plugin_logs: Vec<PluginLog>,
     /// How many messages of the plugin's log were lost, from when it was loaded until it was closed.

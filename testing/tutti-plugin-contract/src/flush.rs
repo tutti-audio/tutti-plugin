@@ -14,7 +14,9 @@ use tutti_units::Losses;
 
 use crate::Format;
 use crate::cases::{Case, Ctx, chain, controller_transcripts, load, trigger_controller};
-use crate::events::{count, n, notes, on, points, push, push_value, reset, start, start_with};
+use crate::events::{
+    count, n, notes, on, param_changes, push, push_value, reset, start, start_with,
+};
 use crate::process::{Audio, block, end, layout, main_signal, on_audio_thread, setup};
 use crate::spec::{id, script, sent, trigger};
 
@@ -163,7 +165,7 @@ fn reaches_the_plugin(ctx: &Ctx<'_>) {
     assert_eq!(written(&out), []);
     assert_eq!(pending(&controller), []);
     let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.25), 0);
-    assert_eq!(points(&mut controller), [gain]);
+    assert_eq!(param_changes(&mut controller), [gain]);
     assert_eq!(
         calls(&mut controller, before),
         first_flush_calls(ctx.format)
@@ -182,7 +184,7 @@ fn reaches_the_plugin(ctx: &Ctx<'_>) {
     }
     assert_eq!(processor.counts().blocks_lost, Losses::ZERO);
     run(&mut processor);
-    assert_eq!(points(&mut controller), [gain]);
+    assert_eq!(param_changes(&mut controller), [gain]);
     end(controller, processor);
 }
 
@@ -209,11 +211,11 @@ fn leaves_what_was_pushed(ctx: &Ctx<'_>) {
     set(&mut controller, id::MODE, 1.0);
     flush(&mut processor);
     let mode = (id::MODE, sent(ctx.format, id::MODE, 1.0), 0);
-    assert_eq!(points(&mut controller), [mode]);
+    assert_eq!(param_changes(&mut controller), [mode]);
     assert_eq!(notes(&mut controller), []);
     run(&mut processor);
     let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.75), 10);
-    let given = points(&mut controller);
+    let given = param_changes(&mut controller);
     assert_eq!(given.last(), Some(&gain), "{given:?}");
     assert_eq!(
         given.iter().filter(|p| p.0 == id::MODE).count(),
@@ -224,8 +226,8 @@ fn leaves_what_was_pushed(ctx: &Ctx<'_>) {
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert_eq!((notes[0].0, notes[0].3), (true, 5));
     let counts = processor.counts();
-    assert_eq!(counts.events_dropped, Losses::ZERO);
-    assert_eq!(counts.params_dropped, Losses::ZERO);
+    assert_eq!(counts.input_events_dropped, Losses::ZERO);
+    assert_eq!(counts.input_params_dropped, Losses::ZERO);
     end(controller, processor);
 }
 
@@ -237,13 +239,13 @@ fn nothing_waiting(ctx: &Ctx<'_>) {
         calls(&mut controller, before),
         first_flush_calls(ctx.format)
     );
-    assert_eq!(points(&mut controller), []);
+    assert_eq!(param_changes(&mut controller), []);
     end(controller, processor);
 }
 
 /// CLAP: the value of the script the flush delivers makes the test plugin write `Gain` with no gesture. VST 3: the test
 /// plugin writes in any call six events, `Gain` at offsets 0 and 1, `Tone` at 0 and a parameter it did not declare at
-/// 3; a flush takes the two points at offset 0.
+/// 3; a flush takes the two changes at offset 0.
 fn what_the_plugin_writes(ctx: &Ctx<'_>) {
     match ctx.format {
         Format::Clap => {
@@ -264,8 +266,8 @@ fn what_the_plugin_writes(ctx: &Ctx<'_>) {
             let mut out = flush(&mut processor);
             let expected = [(id::GAIN, 0.25, 0), (id::TONE, 0.5, 0)];
             assert_eq!(written(&out), expected);
-            let refused = processor.counts().events_lost;
-            // Its six events, which a flush has no list for, and the two points at other offsets.
+            let refused = processor.counts().output_lost;
+            // Its six events, which a flush has no list for, and the two changes at other offsets.
             assert_eq!(refused, Losses::refused(8));
             assert_eq!(controller.take_notices(), []);
             for (param, value, _) in expected {
@@ -324,7 +326,7 @@ fn main_thread(ctx: &Ctx<'_>) {
     let before = records(&mut controller).len();
     let mut out = Output::new(&Capacity::default());
     let error = assert_no_alloc(|| processor.flush(&mut out)).expect_err("not the audio thread");
-    assert_eq!(error.kind(), ErrorKind::MainThread, "{error}");
+    assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
     assert_eq!(calls(&mut controller, before), []);
     assert_eq!(pending(&controller), [(id::GAIN, 0.25)]);
     end(controller, processor);
@@ -333,18 +335,18 @@ fn main_thread(ctx: &Ctx<'_>) {
 /// With room for two values a call, three go in two flushes, each once, and all are pending until the last has gone.
 fn past_the_room(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
-        setup.capacity.points = count(2);
+        setup.capacity.param_changes = count(2);
     });
     let set_values = [(id::GAIN, 0.25), (id::MODE, 1.0), (id::TONE, 0.5)];
     for (param, value) in set_values {
         set(&mut controller, param, value);
     }
     flush(&mut processor);
-    assert_eq!(points(&mut controller).len(), 2);
+    assert_eq!(param_changes(&mut controller).len(), 2);
     assert_eq!(pending(&controller).len(), 3);
     flush(&mut processor);
     assert_eq!(pending(&controller), []);
-    let given: Vec<u32> = points(&mut controller).iter().map(|p| p.0).collect();
+    let given: Vec<u32> = param_changes(&mut controller).iter().map(|p| p.0).collect();
     assert_eq!(given, [id::GAIN, id::MODE, id::TONE]);
     end(controller, processor);
 }
@@ -377,7 +379,7 @@ fn in_f64(ctx: &Ctx<'_>) {
     }
     assert_eq!(pending(&controller), []);
     let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.25), 0);
-    assert_eq!(points(&mut controller), [gain]);
+    assert_eq!(param_changes(&mut controller), [gain]);
     end(controller, processor);
 }
 
@@ -474,7 +476,7 @@ fn a_refused_stop(ctx: &Ctx<'_>) {
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     assert_eq!(error.reason(), "flush: processing did not stop");
     assert_eq!(pending(&controller), []);
-    assert_eq!(points(&mut controller), [(id::MODE, 1.0, 0)]);
+    assert_eq!(param_changes(&mut controller), [(id::MODE, 1.0, 0)]);
     assert_eq!(written(&out), [(id::GAIN, 0.25, 0), (id::TONE, 0.5, 0)]);
     let before = records(&mut controller).len();
     flush(&mut processor);

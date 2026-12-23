@@ -176,7 +176,7 @@ impl Plugin {
 #[derive(Debug)]
 pub(crate) struct Deactivated {
     pub(crate) plugin: Plugin,
-    pub(crate) refused: Option<Error>,
+    pub(crate) stop_error: Option<Error>,
     pub(crate) pending: Vec<(ParamId, Normalized)>,
     pub(crate) notices: Vec<Notice>,
 }
@@ -309,7 +309,7 @@ impl Controller {
                 match controller.deactivate(processor) {
                     Ok(deactivated) => Ok(Deactivated {
                         plugin: Plugin::Local(deactivated.plugin),
-                        refused: deactivated.refused,
+                        stop_error: deactivated.stop_error,
                         pending: deactivated.pending,
                         notices: deactivated.notices,
                     }),
@@ -322,7 +322,7 @@ impl Controller {
                 match answer(&controller.deactivate(processor)) {
                     Ok(deactivated) => Ok(Deactivated {
                         plugin: Plugin::Remote(deactivated.plugin),
-                        refused: deactivated.refused,
+                        stop_error: deactivated.stop_error,
                         pending: deactivated.pending,
                         notices: deactivated.notices,
                     }),

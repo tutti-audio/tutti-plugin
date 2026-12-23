@@ -39,7 +39,7 @@ pub enum ErrorKind {
     /// The plugin or its process no longer exists.
     Gone,
     /// The call was made on the wrong thread.
-    MainThread,
+    WrongThread,
     /// The plugin panicked or crashed during the call.
     Panicked,
     /// The operating system reported an error.

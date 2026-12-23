@@ -56,7 +56,7 @@ pub(crate) trait EditorBinding {
     ) -> Result<(), Error>;
 
     /// Tells an attached editor it has the keyboard focus, or has lost it.
-    fn focus(&mut self, _focused: bool) {}
+    fn set_focused(&mut self, _focused: bool) {}
 
     /// Gives an attached editor a key press or release; true when the plugin handled it.
     fn key(&mut self, _event: &KeyboardEvent, _down: bool) -> bool {
@@ -225,8 +225,8 @@ impl<'a> Editor<'a> {
     /// Tells the editor that its window gained or lost the keyboard focus.
     ///
     /// Only VST 3 plugins are told. This does nothing if the editor is not open.
-    pub fn focus(&mut self, focused: bool) {
-        self.binding.focus(focused);
+    pub fn set_focused(&mut self, focused: bool) {
+        self.binding.set_focused(focused);
     }
 
     /// Sends the editor a key that was pressed or released in your window.

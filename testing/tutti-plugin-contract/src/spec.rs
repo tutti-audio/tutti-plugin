@@ -3,7 +3,7 @@
 
 use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_plugin_db::{ClapId, ClassUid, PluginId};
-use tutti_plugin_types::{AudioPort, ErrorKind, EventPort, Layout, ParamFlags, Ports, Role};
+use tutti_plugin_types::{AudioPort, ErrorKind, EventPort, Layout, ParamFlags, PortRole, Ports};
 use tutti_shared_plugin::transcript::Kind;
 
 use crate::Format;
@@ -155,7 +155,7 @@ pub mod script {
     pub const REFUSE_PROCESS: u32 = 1 << 18;
     /// CLAP: each block asks the host for a main-thread call.
     pub const CALL_HOST: u32 = 1 << 19;
-    /// Each block writes three points of one parameter.
+    /// Each block writes three changes of one parameter.
     pub const EMIT_OUTPUT: u32 = 1 << 20;
     /// CLAP: the aux input does not take 64-bit audio.
     pub const AUX_NO_F64: u32 = 1 << 21;
@@ -398,7 +398,7 @@ pub const DEFAULT_TAIL: usize = 8191;
 /// The finite tail of [`script::PAST_CAP_TAIL`], in frames: 61 seconds at 48 kHz.
 pub const PAST_CAP_TAIL: usize = 61 * 48_000;
 
-fn audio_port(name: &str, role: Role, channels: ChannelMap, default_active: bool) -> AudioPort {
+fn audio_port(name: &str, role: PortRole, channels: ChannelMap, default_active: bool) -> AudioPort {
     AudioPort {
         name: name.to_owned(),
         role,
@@ -423,10 +423,15 @@ pub fn ports(format: Format) -> Ports {
     };
     Ports {
         audio_inputs: vec![
-            audio_port("Main in", Role::Main, ChannelMap::STEREO, true),
-            audio_port("Aux in", Role::Aux, ChannelMap::MONO, aux_active),
+            audio_port("Main in", PortRole::Main, ChannelMap::STEREO, true),
+            audio_port("Aux in", PortRole::Aux, ChannelMap::MONO, aux_active),
         ],
-        audio_outputs: vec![audio_port("Main out", Role::Main, ChannelMap::STEREO, true)],
+        audio_outputs: vec![audio_port(
+            "Main out",
+            PortRole::Main,
+            ChannelMap::STEREO,
+            true,
+        )],
         event_inputs: note_port("Notes in"),
         event_outputs: note_port("Notes out"),
     }
@@ -685,9 +690,9 @@ pub fn reset_records(format: Format) -> Vec<Kind> {
     }
 }
 
-/// What a block that writes three points of one parameter loses when the activation and the output each take one
-/// output event and one output point: `(lost by the output, refused by the activation's lists)`. CLAP has one list for
-/// events and points, so the activation's holds two, of which the output keeps one; VST 3 holds one point of a
+/// What a block that writes three changes of one parameter loses when the activation and the output each take one
+/// output event and one output parameter change: `(lost by the output, refused by the activation's lists)`. CLAP has one list for
+/// events and parameter changes, so the activation's holds two, of which the output keeps one; VST 3 holds one point of a
 /// parameter.
 pub fn narrow_output(format: Format) -> (u64, u64) {
     match format {

@@ -9,7 +9,7 @@ pub struct Deactivated<P> {
     /// The plugin, no longer active.
     pub plugin: P,
     /// The error of a VST 3 plugin that did not want to stop. It is deactivated anyway.
-    pub refused: Option<Error>,
+    pub stop_error: Option<Error>,
     /// Parameter values that were set but may not have reached the plugin, sorted by id.
     ///
     /// To keep them, set them again after the next activation.
@@ -25,7 +25,7 @@ impl<P> Deactivated<P> {
     pub fn new(plugin: P) -> Deactivated<P> {
         Deactivated {
             plugin,
-            refused: None,
+            stop_error: None,
             pending: Vec::new(),
             notices: Vec::new(),
         }
@@ -34,7 +34,7 @@ impl<P> Deactivated<P> {
     pub fn map<Q>(self, change: impl FnOnce(P) -> Q) -> Deactivated<Q> {
         Deactivated {
             plugin: change(self.plugin),
-            refused: self.refused,
+            stop_error: self.stop_error,
             pending: self.pending,
             notices: self.notices,
         }

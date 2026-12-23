@@ -32,7 +32,11 @@ fn a_closed_plugin_is_gone_from_the_server_and_answers_what_its_end_said() {
         let serial = saved(&mut plugin).serial;
 
         let closed = get(plugin.close());
-        assert!(closed.refused.is_none(), "{format}: {:?}", closed.refused);
+        assert!(
+            closed.stop_error.is_none(),
+            "{format}: {:?}",
+            closed.stop_error
+        );
         let logs: Vec<_> = closed
             .plugin_logs
             .iter()

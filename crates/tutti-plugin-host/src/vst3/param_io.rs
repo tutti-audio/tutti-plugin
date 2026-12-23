@@ -23,7 +23,7 @@ use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams}
 use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
-use crate::input::{BlockInput, Point};
+use crate::input::{BlockInput, ValueChange};
 use crate::notices::Levels;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
@@ -123,7 +123,7 @@ impl Table {
                 .collect(),
             None => vec![None; ids.len()].into_boxed_slice(),
         };
-        let items = usize::try_from(setup.capacity.points.get()).unwrap_or(usize::MAX);
+        let items = usize::try_from(setup.capacity.param_changes.get()).unwrap_or(usize::MAX);
         let (sender, receiver) = param_sender::channel(self.0);
         let gestures: Arc<[AtomicBool]> = ids.iter().map(|_| AtomicBool::new(false)).collect();
         let (changed_writer, changed) = seq_slots(ids.len());
@@ -158,7 +158,7 @@ impl ProcessorParams {
         input: &BlockInput,
     ) -> (ArrayVec<ParamQueue<'_>, PARAM_QUEUES>, usize) {
         self.queued(
-            input.points(),
+            input.param_changes(),
             input.value_room(),
             input.changed_len(),
             |slot| input.changes(slot),
@@ -170,11 +170,11 @@ impl ProcessorParams {
         self.queued(&[], room, 0, |_| false)
     }
 
-    /// The queues of `points`, which change `changed` parameters, those `changes` names, and of the first `room`
+    /// The queues of the `pushed` changes, which change `changed` parameters, those `changes` names, and of the first `room`
     /// waiting values.
     fn queued(
         &mut self,
-        points: &[Timed<Point>],
+        pushed: &[Timed<ValueChange>],
         room: usize,
         changed: usize,
         changes: impl Fn(usize) -> bool,
@@ -194,17 +194,17 @@ impl ProcessorParams {
             self.queues.count(slot);
             count += 1;
         }
-        for point in points {
-            self.queues.count(point.value.slot);
+        for change in pushed {
+            self.queues.count(change.value.slot);
         }
         self.queues.place();
         for (slot, value) in self.receiver.waiting(count) {
             self.queues.step(slot, 0, value, self.last[slot]);
         }
-        for point in points {
-            let (slot, value) = (point.value.slot, point.value.value);
+        for change in pushed {
+            let (slot, value) = (change.value.slot, change.value.value);
             // An offset is inside the block, and the binding refuses a block whose frames do not fit a `u32`.
-            let offset = u32::try_from(point.offset.get()).unwrap_or(u32::MAX);
+            let offset = u32::try_from(change.offset.get()).unwrap_or(u32::MAX);
             self.queues.step(slot, offset, value, self.last[slot]);
         }
         // There are no more queues than `PARAM_QUEUES`, so they fit.
@@ -338,7 +338,7 @@ impl ControllerBinding for Main {
                 let mut answer = Deactivated::new(crate::format::Loaded::Vst3(
                     deactivated.plugin.into_inactive(),
                 ));
-                answer.refused = deactivated
+                answer.stop_error = deactivated
                     .refused
                     .map(|e| error_map::vst3("deactivate: the plugin refused setActive(false)", e));
                 Ok(answer)

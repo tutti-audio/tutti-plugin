@@ -222,7 +222,7 @@ impl Controller {
     /// Without real-time priority the audio is more likely to drop out when the computer is busy. This is also `None`
     /// for a plugin that renders [offline](crate::ProcessMode::Offline), which does not need it.
     #[must_use]
-    pub fn realtime_refused(&self) -> Option<&Error> {
+    pub fn realtime_error(&self) -> Option<&Error> {
         self.realtime.as_ref()
     }
 
@@ -393,7 +393,7 @@ impl Controller {
     /// - [`ErrorKind::InvalidInput`]: the processor belongs to another plugin. The error holds both halves, and is
     ///   there at once.
     /// - [`ErrorKind::Gone`]: the server or the plugin has ended, so there is nothing to give back.
-    ///   [`Server::exit`](crate::Server::exit) says whether it was the server.
+    ///   [`Server::exit_status`](crate::Server::exit_status) says whether it was the server.
     #[expect(
         clippy::result_large_err,
         reason = "the failure gives both halves back"
@@ -415,7 +415,7 @@ impl Controller {
         let link = Arc::downgrade(&connection);
         connection.ask_as(id, Ask::Deactivate, Vec::new(), move |answer| {
             let Answer::Deactivated {
-                refused,
+                stop_error,
                 pending: mut theirs,
             } = answer.map_err(lost)?
             else {
@@ -433,7 +433,7 @@ impl Controller {
             // The next activation reads the tail, as the in-process host's deactivate says nothing of it.
             notices.retain(|notice| !matches!(notice, Notice::TailChanged(_)));
             let mut deactivated = Deactivated::new(Plugin::new(connection, id, format, editor));
-            deactivated.refused = refused;
+            deactivated.stop_error = stop_error;
             deactivated.pending = theirs;
             deactivated.notices = notices;
             Ok(deactivated)

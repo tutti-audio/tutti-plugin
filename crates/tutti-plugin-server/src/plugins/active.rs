@@ -164,7 +164,7 @@ impl Active {
                         call,
                         how,
                         answer: Ok(Answer::Deactivated {
-                            refused: deactivated.refused,
+                            stop_error: deactivated.stop_error,
                             pending: deactivated.pending,
                         }),
                         plugin: Some((deactivated.plugin, deactivated.notices)),

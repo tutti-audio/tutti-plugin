@@ -1,8 +1,8 @@
-//! What a plugin hosted here cannot do, or can do only through [`as_clap`] and [`as_vst3`].
+//! What a plugin hosted here cannot do, or can do only through [`as_clap_mut`] and [`as_vst3_mut`].
 //!
-//! # Through `as_clap` or `as_vst3` only
+//! # Through `as_clap_mut` or `as_vst3_mut` only
 //!
-//! These have no method that works for both formats. Get the format's own plugin with [`as_clap`] or [`as_vst3`], on a
+//! These have no method that works for both formats. Get the format's own plugin with [`as_clap_mut`] or [`as_vst3_mut`], on a
 //! [`Plugin`] or [`Controller`].
 //!
 //! - CLAP: loading a preset, note names, remote control pages, voice info, the context of a state (project or preset),
@@ -22,7 +22,7 @@
 //! In both formats:
 //!
 //! - Of what a plugin sends, you get note ons and offs, MIDI 1.0 channel messages and parameter values. Everything else
-//!   is lost and counted in [`events_lost`](crate::ProcessorCounts::events_lost): note chokes, note expression, System
+//!   is lost and counted in [`output_lost`](crate::ProcessorCounts::output_lost): note chokes, note expression, System
 //!   Exclusive and other system messages, MIDI 2.0, chords and scales, parameter modulation, and a parameter value for
 //!   one note.
 //! - You cannot send MIDI 2.0. [`Event::Midi`](crate::Event::Midi) is MIDI 1.0; the `tutti-plugin-ump` crate converts.
@@ -45,7 +45,7 @@
 //!
 //! # What the plugin is not offered
 //!
-//! `as_clap` and `as_vst3` cannot add to what your app offers the plugin. A plugin does without these:
+//! `as_clap_mut` and `as_vst3_mut` cannot add to what your app offers the plugin. A plugin does without these:
 //!
 //! - CLAP: context menus, the thread pool (the plugin does that work itself), transport control, undo, triggers,
 //!   webview, tuning and resource folders.
@@ -69,7 +69,7 @@
 //! If none of this is enough, the `tutti_clap` and `tutti_vst3` crates, re-exported here, host a plugin with everything
 //! the format has.
 //!
-//! [`as_clap`]: crate::Plugin::as_clap
-//! [`as_vst3`]: crate::Plugin::as_vst3
+//! [`as_clap_mut`]: crate::Plugin::as_clap_mut
+//! [`as_vst3_mut`]: crate::Plugin::as_vst3_mut
 //! [`Plugin`]: crate::Plugin
 //! [`Controller`]: crate::Controller

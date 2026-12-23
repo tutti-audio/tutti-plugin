@@ -133,7 +133,7 @@ impl<F: Float> Processor<F> {
     ///
     /// The error holds the event, and its [`kind`](PushError::kind) says what was wrong: the port, the channel, the
     /// order, or an event the plugin does not accept, for example. A refused event is counted in
-    /// [`events_dropped`](ProcessorCounts::events_dropped).
+    /// [`input_events_dropped`](ProcessorCounts::input_events_dropped).
     ///
     /// # Examples
     ///
@@ -205,7 +205,7 @@ impl<F: Float> Processor<F> {
     ///
     /// The error holds the change, and its [`kind`](PushError::kind) says what was wrong: the plugin has no such
     /// parameter, it is read-only, the offset is past the largest block, the change is out of order, or there is no
-    /// room left. A refused change is counted in [`params_dropped`](ProcessorCounts::params_dropped).
+    /// room left. A refused change is counted in [`input_params_dropped`](ProcessorCounts::input_params_dropped).
     ///
     /// # Examples
     ///
@@ -260,12 +260,12 @@ impl<F: Float> Processor<F> {
     ///
     /// The error holds the modulation, and its [`kind`](PushError::kind) says what was wrong: the plugin has no such
     /// parameter, it cannot be modulated, the offset is past the largest block, the modulation is out of order, or
-    /// there is no room left. A refused modulation is counted in [`params_dropped`](ProcessorCounts::params_dropped).
+    /// there is no room left. A refused modulation is counted in [`input_params_dropped`](ProcessorCounts::input_params_dropped).
     ///
     /// # Details
     ///
     /// - Modulations share their room with parameter changes
-    ///   ([`Capacity::points`](crate::Capacity::points)). At the same offset, the plugin gets the
+    ///   ([`Capacity::param_changes`](crate::Capacity::param_changes)). At the same offset, the plugin gets the
     ///   parameter's value first.
     /// - If a block fails, the modulations pushed for it are lost, including an amount of 0 that would have ended one.
     /// - CLAP does not say whether a modulation survives a [`reset`](Self::reset), a deactivation or a restored state.
@@ -292,7 +292,7 @@ impl<F: Float> Processor<F> {
     ///
     /// # Errors
     ///
-    /// A [`PushError`] giving the change back, counted in [`params_dropped`](ProcessorCounts::params_dropped): the
+    /// A [`PushError`] giving the change back, counted in [`input_params_dropped`](ProcessorCounts::input_params_dropped): the
     /// plugin has no such parameter, it is read-only or its declared range is empty.
     ///
     /// # Format details
@@ -333,7 +333,7 @@ impl<F: Float> Processor<F> {
     ///   called.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin reported a failure.
     /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped.
-    /// - [`MainThread`](crate::ErrorKind::MainThread): this is the thread that loaded the plugin.
+    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the plugin.
     ///
     /// # Examples
     ///
@@ -393,7 +393,7 @@ impl<F: Float> Processor<F> {
     /// The values are still waiting and `out` is empty, except in the last case.
     ///
     /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped.
-    /// - [`MainThread`](crate::ErrorKind::MainThread): this is the thread that loaded the plugin.
+    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the plugin.
     /// - [`Malformed`](crate::ErrorKind::Malformed): the CLAP plugin has parameters but no way to flush them.
     /// - [`Refused`](crate::ErrorKind::Refused): the VST 3 plugin reported a failure.
     /// - [`Refused`](crate::ErrorKind::Refused) with the message "flush: processing did not stop": the values were
@@ -401,13 +401,13 @@ impl<F: Float> Processor<F> {
     ///
     /// # Details
     ///
-    /// - One flush delivers a limited number of values: [`Capacity::points`](crate::Capacity::points), and
+    /// - One flush delivers a limited number of values: [`Capacity::param_changes`](crate::Capacity::param_changes), and
     ///   at most 128 parameters for VST 3. The rest go with the next flush or block.
     /// - The plugin is called even if no value is waiting, because it may have changes of its own to report.
     /// - For CLAP this is `clap_plugin_params.flush`. A plugin without parameters is not called. For VST 3 it is a
     ///   `process` call with no samples.
     /// - A failed flush is not counted in [`blocks_lost`](ProcessorCounts::blocks_lost). What the plugin writes at an
-    ///   offset other than 0 is dropped and counted in [`events_lost`](ProcessorCounts::events_lost).
+    ///   offset other than 0 is dropped and counted in [`output_lost`](ProcessorCounts::output_lost).
     /// - Note-offs that a [`reset`](Self::reset) still has to send wait for the next block.
     pub fn flush(&mut self, out: &mut Output) -> Result<(), ProcessError> {
         out.clear();
@@ -428,7 +428,7 @@ impl<F: Float> Processor<F> {
     /// Nothing was cleared.
     ///
     /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped.
-    /// - [`MainThread`](crate::ErrorKind::MainThread): this is the thread that loaded the plugin.
+    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the plugin.
     /// - [`Refused`](crate::ErrorKind::Refused): the VST 3 plugin would not stop or start processing.
     pub fn reset(&mut self) -> Result<(), ProcessError> {
         let binding = &mut *self.binding;
@@ -479,12 +479,13 @@ impl<F: Float> Processor<F> {
     /// Returns how many blocks, events and values were lost or refused so far.
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
-        let (events_lost, panics) = self.binding.counts();
-        let (events_dropped, params_dropped, notes_untracked, notes_as_midi) = self.input.counts();
+        let (output_lost, panics) = self.binding.counts();
+        let (input_events_dropped, input_params_dropped, notes_untracked, notes_as_midi) =
+            self.input.counts();
         let mut counts = *self.counts;
-        counts.events_lost = events_lost;
-        counts.events_dropped = events_dropped;
-        counts.params_dropped = params_dropped;
+        counts.output_lost = output_lost;
+        counts.input_events_dropped = input_events_dropped;
+        counts.input_params_dropped = input_params_dropped;
         counts.notes_untracked = notes_untracked;
         counts.notes_as_midi = notes_as_midi;
         counts.panics = panics;

@@ -33,7 +33,7 @@ pub(crate) struct Audio {
     params: ProcessorParams,
     /// The list the block's events are written to, empty between blocks and with room for the most one carries.
     list: Vec<Timed<Event<'static>>>,
-    /// Where the plugin's events and parameter points go: always passed, since some plugins break on a null list.
+    /// Where the plugin's events and parameter changes go: always passed, since some plugins break on a null list.
     events: OutEvents,
     changes: OutChanges,
 }
@@ -175,7 +175,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         result.and(stopped)
     }
 
-    /// The events and points the binding's lists refused, and the panics it caught on the audio side.
+    /// The events and parameter changes the binding's lists refused, and the panics it caught on the audio side.
     fn counts(&self) -> (Losses, u64) {
         let counts = self.processor.counts();
         (counts.events_lost + counts.changes_lost, counts.panics)
@@ -211,7 +211,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
 
 fn failed(error: tutti_vst3::Error, reason: &'static str) -> ProcessError {
     let kind = crate::vst3::error_map::vst3_kind(error.kind());
-    if kind == ErrorKind::MainThread {
+    if kind == ErrorKind::WrongThread {
         return ProcessError::new(kind, reason)
             .caused_by("the plugin was loaded on this thread: use its processor on another");
     }

@@ -17,7 +17,7 @@ fn a_crash_answers_every_open_reply_and_every_later_call_with_gone() {
             let _ = woke.send(());
         });
         let mut other = get(server.load(file.source(), &host));
-        assert!(server.exit().is_none());
+        assert!(server.exit_status().is_none());
         wakes.recv_timeout(LIMIT).expect("the wake of the load");
 
         let fault = rig.fault(format, "crashes", "segfault");
@@ -26,7 +26,7 @@ fn a_crash_answers_every_open_reply_and_every_later_call_with_gone() {
 
         let error = answer(crashing).expect_err("the load crashed the server");
         assert_eq!(error.kind(), ErrorKind::Gone, "{format}: {error}");
-        assert!(server.exit().is_some_and(|status| !status.success()));
+        assert!(server.exit_status().is_some_and(|status| !status.success()));
         let error = answer(behind_it).expect_err("the other plugin's call");
         assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
         // The plugin that was there is told by its wake, and its calls answer at once.
@@ -36,7 +36,7 @@ fn a_crash_answers_every_open_reply_and_every_later_call_with_gone() {
             later.try_recv().map(drop).map_err(|e| e.to_string()),
             Err(format!(
                 "save: the server has ended ({})",
-                server.exit().unwrap()
+                server.exit_status().unwrap()
             ))
         );
         let error = answer(server.load(file.source(), &crate::support::host()))

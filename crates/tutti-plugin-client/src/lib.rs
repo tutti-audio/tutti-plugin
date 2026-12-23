@@ -114,8 +114,8 @@ pub use tutti_plugin_types::{
     EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout,
     LayoutError, LogSeverity, NoteId, Notice, OutEvent, OutNoteId, OutOfRange, Output, ParamChange,
     ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange, PluginLog,
-    PluginSource, Ports, Process, ProcessError, ProcessMode, ProcessorCounts, PushError,
-    PushErrorKind, RangeError, RestartReasons, Role, Setup, State, Transport, Wake,
+    PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode, ProcessorCounts, PushError,
+    PushErrorKind, RangeError, RestartReasons, Setup, State, Transport, Wake,
 };
 pub use tutti_plugin_types::{bitflags, dpi};
 pub use tutti_units;

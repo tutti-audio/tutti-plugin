@@ -34,7 +34,7 @@ impl Plugin {
     /// # Format details
     ///
     /// A VST 3 plugin can have a second state, that of its edit controller, which is saved too. To tell the plugin
-    /// whether you are saving a project or a preset, use `as_clap` or `as_vst3`.
+    /// whether you are saving a project or a preset, use `as_clap_mut` or `as_vst3_mut`.
     pub fn save(&mut self) -> Result<State, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::save_state(plugin))
     }

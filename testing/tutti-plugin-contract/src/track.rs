@@ -1,4 +1,4 @@
-//! The track a CLAP plugin is on (`track-info.h`): what the app gives through `as_clap` is what the plugin reads.
+//! The track a CLAP plugin is on (`track-info.h`): what the app gives through `as_clap_mut` is what the plugin reads.
 
 use tutti_plugin_host::tutti_clap::TrackInfo;
 use tutti_plugin_host::tutti_clap::rgb::RGBA8;
@@ -38,7 +38,7 @@ fn the_plugin_reads_the_track_it_is_given(ctx: &Ctx<'_>) {
 
     let mut plugin = load(ctx);
     plugin
-        .as_clap()
+        .as_clap_mut()
         .expect("a CLAP plugin")
         .update_track_info(Some(drums.clone()))
         .expect("the track is one CLAP can say");
@@ -49,7 +49,7 @@ fn the_plugin_reads_the_track_it_is_given(ctx: &Ctx<'_>) {
         .activate::<f32>(setup(layout))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
     controller
-        .as_clap()
+        .as_clap_mut()
         .expect("a CLAP plugin")
         .update_track_info(None)
         .expect("no track");

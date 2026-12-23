@@ -54,7 +54,7 @@ impl std::error::Error for ParamInfoError {}
 /// )
 /// .unwrap();
 /// assert_eq!(gain.name(), "Gain");
-/// assert_eq!(gain.default(), -6.0);
+/// assert_eq!(gain.default_value(), -6.0);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -64,7 +64,7 @@ pub struct ParamInfo {
     name: String,
     group: Vec<String>,
     range: ParamRange,
-    default: f64,
+    default_value: f64,
     flags: ParamFlags,
 }
 
@@ -76,7 +76,7 @@ struct Parts {
     name: String,
     group: Vec<String>,
     range: ParamRange,
-    default: f64,
+    default_value: f64,
     flags: ParamFlags,
 }
 
@@ -88,7 +88,7 @@ impl From<ParamInfo> for Parts {
             name: p.name,
             group: p.group,
             range: p.range,
-            default: p.default,
+            default_value: p.default_value,
             flags: p.flags,
         }
     }
@@ -98,7 +98,7 @@ impl From<ParamInfo> for Parts {
 impl<'de> serde::Deserialize<'de> for ParamInfo {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let p = <Parts as serde::Deserialize>::deserialize(deserializer)?;
-        Self::new(p.id, p.name, p.group, p.range, p.default, p.flags)
+        Self::new(p.id, p.name, p.group, p.range, p.default_value, p.flags)
             .map_err(serde::de::Error::custom)
     }
 }
@@ -111,24 +111,27 @@ impl ParamInfo {
     ///
     /// # Errors
     ///
-    /// [`ParamInfoError::DefaultOutOfRange`] if `default` is NaN or outside `range`.
+    /// [`ParamInfoError::DefaultOutOfRange`] if `default_value` is NaN or outside `range`.
     pub fn new(
         id: ParamId,
         name: String,
         group: Vec<String>,
         range: ParamRange,
-        default: f64,
+        default_value: f64,
         flags: ParamFlags,
     ) -> Result<Self, ParamInfoError> {
-        if !range.contains(default) {
-            return Err(ParamInfoError::DefaultOutOfRange { default, range });
+        if !range.contains(default_value) {
+            return Err(ParamInfoError::DefaultOutOfRange {
+                default: default_value,
+                range,
+            });
         }
         Ok(Self {
             id,
             name,
             group,
             range,
-            default,
+            default_value,
             flags,
         })
     }
@@ -159,8 +162,8 @@ impl ParamInfo {
 
     /// Returns the default value on the plugin's own scale.
     #[must_use]
-    pub fn default(&self) -> f64 {
-        self.default
+    pub fn default_value(&self) -> f64 {
+        self.default_value
     }
 
     /// Returns what kind of parameter this is.

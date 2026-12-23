@@ -14,8 +14,8 @@ fn info(range: ParamRange, default: f64) -> Result<ParamInfo, ParamInfoError> {
 #[test]
 fn the_default_must_lie_in_the_range() {
     let range = ParamRange::new(-12.0..=0.0).unwrap();
-    assert_eq!(info(range, -12.0).unwrap().default(), -12.0);
-    assert_eq!(info(range, 0.0).unwrap().default(), 0.0);
+    assert_eq!(info(range, -12.0).unwrap().default_value(), -12.0);
+    assert_eq!(info(range, 0.0).unwrap().default_value(), 0.0);
     assert!(
         matches!(info(range, 0.1), Err(ParamInfoError::DefaultOutOfRange { default, .. }) if default == 0.1)
     );

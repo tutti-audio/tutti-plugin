@@ -112,9 +112,9 @@ pub(crate) fn deactivate<F: tutti_buffers::Float>(
         .deactivate(processor)
         .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
     assert!(
-        deactivated.refused.is_none(),
+        deactivated.stop_error.is_none(),
         "nothing was refused: {:?}",
-        deactivated.refused
+        deactivated.stop_error
     );
     deactivated.plugin
 }
@@ -137,9 +137,9 @@ pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
     if matches!(plugin, Plugin::Remote(_)) {
         return saved_transcripts(plugin.save());
     }
-    match plugin.as_clap() {
+    match plugin.as_clap_mut() {
         Some(clap) => clap_transcripts(clap),
-        None => vst3_transcripts(plugin.as_vst3().expect("a plugin is CLAP or VST 3")),
+        None => vst3_transcripts(plugin.as_vst3_mut().expect("a plugin is CLAP or VST 3")),
     }
 }
 
@@ -148,9 +148,9 @@ pub(crate) fn controller_transcripts(controller: &mut Controller) -> Vec<Saved> 
     if matches!(controller, Controller::Remote(_)) {
         return saved_transcripts(controller.save());
     }
-    match controller.as_clap() {
+    match controller.as_clap_mut() {
         Some(clap) => clap_transcripts(clap),
-        None => vst3_transcripts(controller.as_vst3().expect("a plugin is CLAP or VST 3")),
+        None => vst3_transcripts(controller.as_vst3_mut().expect("a plugin is CLAP or VST 3")),
     }
 }
 
@@ -177,9 +177,12 @@ fn configure_blob(plugin: &mut Plugin, blob: Vec<u8>) {
             .restore(&scripted(blob))
             .expect("the test plugin takes its script");
     }
-    match plugin.as_clap() {
+    match plugin.as_clap_mut() {
         Some(clap) => clap_configure(clap, &blob),
-        None => vst3_configure(plugin.as_vst3().expect("a plugin is CLAP or VST 3"), &blob),
+        None => vst3_configure(
+            plugin.as_vst3_mut().expect("a plugin is CLAP or VST 3"),
+            &blob,
+        ),
     }
 }
 
@@ -190,10 +193,10 @@ fn configure_controller_blob(controller: &mut Controller, blob: Vec<u8>) {
             .expect("the test plugin takes its script");
         return;
     }
-    match controller.as_clap() {
+    match controller.as_clap_mut() {
         Some(clap) => clap_configure(clap, &blob),
         None => vst3_configure(
-            controller.as_vst3().expect("a plugin is CLAP or VST 3"),
+            controller.as_vst3_mut().expect("a plugin is CLAP or VST 3"),
             &blob,
         ),
     }

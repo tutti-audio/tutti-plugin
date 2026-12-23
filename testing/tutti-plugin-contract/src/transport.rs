@@ -549,7 +549,11 @@ fn refused(
     let after = processor.counts();
     let lost = |count: Losses| count + Losses::refused(1);
     assert_eq!(after.blocks_lost, lost(counts.blocks_lost), "{why}");
-    assert_eq!(after.events_dropped, lost(counts.events_dropped), "{why}");
+    assert_eq!(
+        after.input_events_dropped,
+        lost(counts.input_events_dropped),
+        "{why}"
+    );
     // The next block runs, without the refused block's event.
     run(processor, None, Some(everything())).expect("the next block");
     assert_eq!(calls(controller), before + 1, "{why}");

@@ -108,7 +108,7 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn exit(&self) -> Option<ExitStatus> {
+    fn exit_status(&self) -> Option<ExitStatus> {
         self.exit.get().copied()
     }
 }
@@ -191,7 +191,9 @@ impl Connection {
                     "spawn: the server sent no first message in time",
                 ));
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(gone("spawn", shared.exit())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(gone("spawn", shared.exit_status()));
+            }
         };
         if hello.protocol != PROTOCOL || hello.version != VERSION {
             return Err(Error::new(
@@ -210,8 +212,8 @@ impl Connection {
         self.shared.group.kill();
     }
 
-    pub(crate) fn exit(&self) -> Option<ExitStatus> {
-        self.shared.exit()
+    pub(crate) fn exit_status(&self) -> Option<ExitStatus> {
+        self.shared.exit_status()
     }
 
     /// Records a plugin that is to be loaded, so that what arrives for it has a place.
@@ -265,7 +267,7 @@ impl Connection {
                 let _ = queue.send((message, Vec::new()));
                 Ok(())
             }
-            None => Err(gone(name, self.shared.exit())),
+            None => Err(gone(name, self.shared.exit_status())),
         }
     }
 
@@ -300,7 +302,8 @@ impl Connection {
     /// Whether the editor of `plugin` is open, as last heard; false once the server has ended.
     pub(crate) fn editor_open(&self, plugin: InstanceId) -> bool {
         let state = self.shared.state();
-        self.shared.exit().is_none() && state.plugins.get(&plugin).is_some_and(|p| p.editor_open)
+        self.shared.exit_status().is_none()
+            && state.plugins.get(&plugin).is_some_and(|p| p.editor_open)
     }
 
     /// The counts of `plugin`'s controller, as last told.
@@ -318,7 +321,7 @@ impl Connection {
     pub(crate) fn hear(&self, plugin: InstanceId, heard: Heard) {
         let mut state = self.shared.state();
         // Under the lock the exit watcher takes after it has recorded the exit.
-        if self.shared.exit().is_some() {
+        if self.shared.exit_status().is_some() {
             heard.gestures.close();
         }
         if let Some(plugin) = state.plugins.get_mut(&plugin) {
@@ -335,7 +338,7 @@ impl Connection {
     pub(crate) fn flag_gone(&self, flag: Weak<AtomicBool>) {
         let mut state = self.shared.state();
         // Under the lock the exit watcher takes after it has recorded the exit.
-        if self.shared.exit().is_some() {
+        if self.shared.exit_status().is_some() {
             if let Some(flag) = flag.upgrade() {
                 flag.store(true, Ordering::Release);
             }
@@ -350,7 +353,7 @@ impl Connection {
     pub(crate) fn watch(&self, exchange: DisconnectHandle, alive: Weak<()>) {
         let mut state = self.shared.state();
         // Under the lock the exit watcher takes after it has recorded the exit.
-        if self.shared.exit().is_some() {
+        if self.shared.exit_status().is_some() {
             exchange.disconnect();
         } else {
             state
@@ -441,7 +444,7 @@ impl Connection {
             }
             None => {
                 drop(state);
-                Err((answer, gone(name, self.shared.exit())))
+                Err((answer, gone(name, self.shared.exit_status())))
             }
         }
     }
@@ -483,7 +486,7 @@ impl Drop for Connection {
 impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connection")
-            .field("exit", &self.shared.exit())
+            .field("exit_status", &self.shared.exit_status())
             .finish_non_exhaustive()
     }
 }
@@ -575,7 +578,7 @@ fn read(
         (mem::take(&mut state.calls), wakes)
     };
     for call in calls.into_values() {
-        (call.answer)(Err(gone(call.name, shared.exit())));
+        (call.answer)(Err(gone(call.name, shared.exit_status())));
         raise(call.wake);
     }
     wakes.into_iter().for_each(|wake| raise(Some(wake)));

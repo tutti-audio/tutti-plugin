@@ -205,7 +205,7 @@ impl Controller {
     ///
     /// Use it for features that only CLAP has.
     #[cfg(feature = "clap")]
-    pub fn as_clap(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Active>> {
+    pub fn as_clap_mut(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Active>> {
         self.binding.plugin().downcast_mut()
     }
 
@@ -213,7 +213,7 @@ impl Controller {
     ///
     /// Use it for features that only VST 3 has.
     #[cfg(feature = "vst3")]
-    pub fn as_vst3(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Active>> {
+    pub fn as_vst3_mut(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Active>> {
         self.binding.plugin().downcast_mut()
     }
 }
@@ -254,7 +254,7 @@ impl Controller {
     ///
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the processor belongs to another plugin.
     /// - [`Busy`](crate::ErrorKind::Busy): another thread is using the plugin at this moment. This can only happen if
-    ///   you also use the plugin through `as_clap` or `as_vst3`.
+    ///   you also use the plugin through `as_clap_mut` or `as_vst3_mut`.
     ///
     /// # Examples
     ///

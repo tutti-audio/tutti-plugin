@@ -117,11 +117,11 @@ pub(crate) enum Source {
 
 /// One parameter change of a block.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Point {
+pub(crate) struct ValueChange {
     pub(crate) slot: usize,
     pub(crate) value: Normalized,
     source: Source,
-    /// Its place among the block's points as they were pushed.
+    /// Its place among the block's parameter changes as they were pushed.
     pushed: usize,
 }
 
@@ -129,7 +129,7 @@ pub(crate) struct Point {
 enum Input {
     Event(BlockEvent),
     /// A change of the parameter in `slot`.
-    Point {
+    Change {
         slot: usize,
         value: Normalized,
     },
@@ -145,22 +145,22 @@ pub(crate) struct BlockInput {
     /// The pushed events, in offset order. Never longer than `most_events`.
     pushed: Vec<Timed<BlockEvent>>,
     most_events: usize,
-    /// The offset of the last event taken, whether it is in `pushed` or in `points`.
+    /// The offset of the last event taken, whether it is in `pushed` or in `param_changes`.
     last_event: Option<Samples>,
     /// The pushed parameter changes and those of the pushed controllers, in the order pushed until
-    /// [`begin`](Self::begin) puts them in offset order. Never longer than `most_points`.
-    points: Vec<Timed<Point>>,
-    /// The most points and modulations together.
-    most_points: usize,
+    /// [`begin`](Self::begin) puts them in offset order. Never longer than `most_param_changes`.
+    param_changes: Vec<Timed<ValueChange>>,
+    /// The most parameter changes and modulations together.
+    most_param_changes: usize,
     /// The pushed modulations, each a slot and an amount, in offset order.
     modulations: Vec<Timed<(usize, Bipolar)>>,
     /// The offset of the last modulation pushed.
     last_modulation: Option<Samples>,
     /// The offset of the last change pushed by name.
     last_change: Option<Samples>,
-    /// How many of `points` are of pushed controllers.
+    /// How many of `param_changes` are of pushed controllers.
     controllers: usize,
-    /// Which slots `points` changes, and how many they are.
+    /// Which slots `param_changes` changes, and how many they are.
     changed: Box<[bool]>,
     changed_len: usize,
     table: NoteTable,
@@ -169,8 +169,8 @@ pub(crate) struct BlockInput {
     /// The block's events as the plugin is to hear them.
     events: Vec<Timed<BlockEvent>>,
     notes_as_midi: u64,
-    events_dropped: Losses,
-    params_dropped: Losses,
+    input_events_dropped: Losses,
+    input_params_dropped: Losses,
 }
 
 fn count(n: NonZeroU32) -> usize {
@@ -190,7 +190,7 @@ impl BlockInput {
         most_changed: usize,
     ) -> BlockInput {
         let events = count(setup.capacity.events);
-        let points = count(setup.capacity.points);
+        let param_changes = count(setup.capacity.param_changes);
         let notes = count(setup.capacity.notes);
         BlockInput {
             max_block: setup.max_block.get(),
@@ -205,9 +205,9 @@ impl BlockInput {
             pushed: Vec::with_capacity(events),
             most_events: events,
             last_event: None,
-            points: Vec::with_capacity(points),
-            most_points: points,
-            modulations: Vec::with_capacity(points),
+            param_changes: Vec::with_capacity(param_changes),
+            most_param_changes: param_changes,
+            modulations: Vec::with_capacity(param_changes),
             last_modulation: None,
             last_change: None,
             controllers: 0,
@@ -216,8 +216,8 @@ impl BlockInput {
             bytes: Vec::with_capacity(MAX_SYSEX_BYTES),
             events: Vec::with_capacity(events.saturating_add(notes)),
             notes_as_midi: 0,
-            events_dropped: Losses::default(),
-            params_dropped: Losses::default(),
+            input_events_dropped: Losses::default(),
+            input_params_dropped: Losses::default(),
         }
     }
 
@@ -237,8 +237,8 @@ impl BlockInput {
                 }
                 match taken {
                     Input::Event(taken) => self.pushed.push(Timed::new(event.offset, taken)),
-                    Input::Point { slot, value } => {
-                        self.add_point(event.offset, slot, value, Source::Controller);
+                    Input::Change { slot, value } => {
+                        self.add_change(event.offset, slot, value, Source::Controller);
                         self.controllers += 1;
                     }
                 }
@@ -246,7 +246,7 @@ impl BlockInput {
                 Ok(())
             }
             Err(kind) => {
-                self.events_dropped += lost(1);
+                self.input_events_dropped += lost(1);
                 Err(PushError::new(kind, event))
             }
         }
@@ -255,7 +255,7 @@ impl BlockInput {
     /// What `event` is to the block, when the next one can take it. A system exclusive message's bytes are appended
     /// once it is taken.
     fn check_event(&self, event: &Timed<Event<'_>>) -> Result<Input, PushErrorKind> {
-        self.accepts.event(&event.value)?;
+        self.accepts.check_event(&event.value)?;
         let mut room = self.pushed.len() < self.most_events;
         let note = |on, port, channel, key, velocity, id| {
             BlockEvent::Note(Note {
@@ -320,14 +320,14 @@ impl BlockInput {
                         .and_then(|(controller, value)| {
                             Some((map.slot(usize::from(channel), controller)?, value))
                         })
-                        .ok_or(PushErrorKind::NotDelivered)?;
+                        .ok_or(PushErrorKind::UnsupportedEvent)?;
                     check_place(
                         event.offset,
                         self.last_event,
                         self.max_block,
-                        self.point_room(slot),
+                        self.change_room(slot),
                     )?;
-                    return Ok(Input::Point { slot, value });
+                    return Ok(Input::Change { slot, value });
                 }
                 BlockEvent::Midi {
                     port,
@@ -343,31 +343,31 @@ impl BlockInput {
                     len: data.len(),
                 }
             }
-            _ => return Err(PushErrorKind::NotDelivered),
+            _ => return Err(PushErrorKind::UnsupportedEvent),
         };
         check_place(event.offset, self.last_event, self.max_block, room)?;
         Ok(Input::Event(taken))
     }
 
-    /// Whether the block has room for a point of the parameter in `slot`.
-    fn point_room(&self, slot: usize) -> bool {
+    /// Whether the block has room for a change of the parameter in `slot`.
+    fn change_room(&self, slot: usize) -> bool {
         self.value_room() > 0
             && (self.changed[slot] || self.changed_len < self.accepts.most_params_changed)
     }
 
-    /// Appends a point the block has room for.
-    fn add_point(&mut self, offset: Samples, slot: usize, value: Normalized, source: Source) {
+    /// Appends a parameter change the block has room for.
+    fn add_change(&mut self, offset: Samples, slot: usize, value: Normalized, source: Source) {
         if !self.changed[slot] {
             self.changed[slot] = true;
             self.changed_len += 1;
         }
-        let point = Point {
+        let change = ValueChange {
             slot,
             value,
             source,
-            pushed: self.points.len(),
+            pushed: self.param_changes.len(),
         };
-        self.points.push(Timed::new(offset, point));
+        self.param_changes.push(Timed::new(offset, change));
     }
 
     pub(crate) fn push_param(
@@ -376,12 +376,12 @@ impl BlockInput {
     ) -> Result<(), PushError<Timed<ParamChange>>> {
         match self.check_change(&change) {
             Ok(slot) => {
-                self.add_point(change.offset, slot, change.value.value, Source::Change);
+                self.add_change(change.offset, slot, change.value.value, Source::Change);
                 self.last_change = Some(change.offset);
                 Ok(())
             }
             Err(kind) => {
-                self.params_dropped += lost(1);
+                self.input_params_dropped += lost(1);
                 Err(PushError::new(kind, change))
             }
         }
@@ -389,12 +389,12 @@ impl BlockInput {
 
     /// The slot of the parameter `change` is of, when the next block can take it.
     fn check_change(&self, change: &Timed<ParamChange>) -> Result<usize, PushErrorKind> {
-        let slot = self.accepts.change(change.value.id)?;
+        let slot = self.accepts.check_change(change.value.id)?;
         check_place(
             change.offset,
             self.last_change,
             self.max_block,
-            self.point_room(slot),
+            self.change_room(slot),
         )?;
         Ok(slot)
     }
@@ -412,7 +412,7 @@ impl BlockInput {
                 Ok(())
             }
             Err(kind) => {
-                self.params_dropped += lost(1);
+                self.input_params_dropped += lost(1);
                 Err(PushError::new(kind, modulation))
             }
         }
@@ -423,7 +423,7 @@ impl BlockInput {
         &self,
         modulation: &Timed<ParamModulation>,
     ) -> Result<usize, PushErrorKind> {
-        let slot = self.accepts.modulation(modulation.value.id)?;
+        let slot = self.accepts.check_modulation(modulation.value.id)?;
         let room = self.value_room() > 0;
         check_place(
             modulation.offset,
@@ -439,8 +439,8 @@ impl BlockInput {
         &mut self,
         change: ParamChange,
     ) -> Result<usize, PushError<ParamChange>> {
-        self.accepts.change(change.id).map_err(|kind| {
-            self.params_dropped += lost(1);
+        self.accepts.check_change(change.id).map_err(|kind| {
+            self.input_params_dropped += lost(1);
             PushError::new(kind, change)
         })
     }
@@ -453,10 +453,10 @@ impl BlockInput {
         if past(self.last_event) || past(self.last_change) || past(self.last_modulation) {
             return Err("process: a pushed event is at or past the block's frames");
         }
-        // The two calls' points are each in order and not with one another. The key is unique, and an unstable sort
+        // The two calls' parameter changes are each in order and not with one another. The key is unique, and an unstable sort
         // allocates nothing.
         if self.controllers > 0 {
-            self.points
+            self.param_changes
                 .sort_unstable_by_key(|t| (t.offset, t.value.source, t.value.pushed));
         }
         self.table.resolve(&mut self.pushed, &mut self.events);
@@ -475,12 +475,12 @@ impl BlockInput {
                 .saturating_add(u64::try_from(as_midi.count()).unwrap_or(u64::MAX));
         } else {
             self.table.roll_back();
-            self.events_dropped += lost(self.pushed.len() + self.controllers);
-            self.params_dropped +=
-                lost(self.points.len() - self.controllers + self.modulations().len());
+            self.input_events_dropped += lost(self.pushed.len() + self.controllers);
+            self.input_params_dropped +=
+                lost(self.param_changes.len() - self.controllers + self.modulations().len());
         }
-        for point in &self.points {
-            self.changed[point.value.slot] = false;
+        for change in &self.param_changes {
+            self.changed[change.value.slot] = false;
         }
         self.changed_len = 0;
         self.controllers = 0;
@@ -488,7 +488,7 @@ impl BlockInput {
         self.last_change = None;
         self.last_modulation = None;
         self.pushed.clear();
-        self.points.clear();
+        self.param_changes.clear();
         self.modulations.clear();
         self.bytes.clear();
         self.events.clear();
@@ -516,8 +516,8 @@ impl BlockInput {
 
     /// The block's parameter changes, those of its controllers among them, in offset order after
     /// [`begin`](Self::begin).
-    pub(crate) fn points(&self) -> &[Timed<Point>] {
-        &self.points
+    pub(crate) fn param_changes(&self) -> &[Timed<ValueChange>] {
+        &self.param_changes
     }
 
     /// The block's parameter modulations, each a slot and an amount, in offset order.
@@ -525,14 +525,14 @@ impl BlockInput {
         &self.modulations
     }
 
-    /// How many parameter values the block has room for beside the points and modulations it has.
+    /// How many parameter values the block has room for beside the parameter changes and modulations it has.
     pub(crate) fn value_room(&self) -> usize {
-        self.most_points - self.points.len() - self.modulations().len()
+        self.most_param_changes - self.param_changes.len() - self.modulations().len()
     }
 
     /// How many parameter values a call with none of the pushed changes has room for: a flush's.
     pub(crate) fn most_values(&self) -> usize {
-        self.most_points
+        self.most_param_changes
     }
 
     /// Whether a pushed change is of the parameter in `slot`.
@@ -553,8 +553,8 @@ impl BlockInput {
     /// table full, and the note events it was given as MIDI.
     pub(crate) fn counts(&self) -> (Losses, Losses, u64, u64) {
         (
-            self.events_dropped,
-            self.params_dropped,
+            self.input_events_dropped,
+            self.input_params_dropped,
             self.table.untracked(),
             self.notes_as_midi,
         )
@@ -656,7 +656,7 @@ mod tests {
             let refused = input
                 .push_event(Timed::new(Samples::ZERO, event))
                 .unwrap_err();
-            assert_eq!(refused.kind(), PushErrorKind::NotDelivered, "{event:?}");
+            assert_eq!(refused.kind(), PushErrorKind::UnsupportedEvent, "{event:?}");
         }
     }
 

@@ -158,7 +158,7 @@ fn of_a_failed_block(ctx: &Ctx<'_>) {
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect_err("a failing block");
-    assert_eq!(processor.counts().events_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
     configure_controller(&mut controller, 0);
     let before = heard(&mut controller).len();
     reset(&mut processor);
@@ -174,10 +174,10 @@ fn not_delivered(ctx: &Ctx<'_>) {
     let item = event(0, choke(60, Some(1)));
     assert_refused(
         processor.push_event(item),
-        PushErrorKind::NotDelivered,
+        PushErrorKind::UnsupportedEvent,
         item,
     );
-    assert_eq!(processor.counts().events_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
     run(&mut processor);
     assert_eq!(given(&mut controller, 0), [("on", address(60), 1, 0)]);
     reset(&mut processor);
@@ -192,7 +192,7 @@ fn not_delivered_as_midi(ctx: &Ctx<'_>) {
     let item = event(0, choke(60, None));
     assert_refused(
         processor.push_event(item),
-        PushErrorKind::NotDelivered,
+        PushErrorKind::UnsupportedEvent,
         item,
     );
     run(&mut processor);

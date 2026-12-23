@@ -37,7 +37,7 @@ fn is_a_server(program: &ChildProgram) -> Result<(), Failed> {
         .recv_timeout(LIMIT)?;
     let ports = plugin.ports().recv_timeout(LIMIT)?;
     assert!(!ports.audio_outputs.is_empty());
-    assert!(server.exit().is_none());
+    assert!(server.exit_status().is_none());
     Ok(())
 }
 

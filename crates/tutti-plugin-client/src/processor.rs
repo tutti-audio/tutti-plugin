@@ -172,7 +172,7 @@ pub struct Processor<F: Float> {
     reply: Box<[u8]>,
     events: List,
     sysex: usize,
-    points: List,
+    param_changes: List,
     modulations: List,
     values: Waiting,
     gestures: Arc<Gestures>,
@@ -183,8 +183,8 @@ pub struct Processor<F: Float> {
     server: ProcessorCounts,
     server_lost: Losses,
     blocks_lost: Losses,
-    events_dropped: Losses,
-    params_dropped: Losses,
+    input_events_dropped: Losses,
+    input_params_dropped: Losses,
     width: PhantomData<fn(F) -> F>,
 }
 
@@ -206,7 +206,7 @@ impl<F: Float> Processor<F> {
     ) -> Processor<F> {
         // The exchange was made of these lengths, so they fit memory.
         let events = shape.events.saturating_mul(24) + MAX_SYSEX_BYTES;
-        let points = shape.points.saturating_mul(16);
+        let param_changes = shape.param_changes.saturating_mul(16);
         Processor {
             instance,
             exchange,
@@ -216,24 +216,24 @@ impl<F: Float> Processor<F> {
             reply: vec![0; shape.reply_len()].into_boxed_slice(),
             events: List::new(events),
             sysex: 0,
-            points: List::new(points),
-            modulations: List::new(points),
+            param_changes: List::new(param_changes),
+            modulations: List::new(param_changes),
             values,
             gestures,
             reset: false,
             owed: None,
             late: Late {
                 events: Vec::with_capacity(shape.out_events),
-                params: Vec::with_capacity(shape.out_points),
+                params: Vec::with_capacity(shape.out_param_changes),
                 lost: Losses::ZERO,
                 most_events: shape.out_events,
-                most_params: shape.out_points,
+                most_params: shape.out_param_changes,
             },
             server: ProcessorCounts::default(),
             server_lost: Losses::ZERO,
             blocks_lost: Losses::ZERO,
-            events_dropped: Losses::ZERO,
-            params_dropped: Losses::ZERO,
+            input_events_dropped: Losses::ZERO,
+            input_params_dropped: Losses::ZERO,
             shape,
             changed: vec![false; accepts.params.len()].into_boxed_slice(),
             changed_len: 0,
@@ -263,7 +263,7 @@ impl<F: Float> Processor<F> {
     /// is out of order, its offset is past the largest block, or the plugin does not accept it.
     ///
     /// A MIDI message to a VST 3 plugin can also be refused later, if it changes no parameter: the server finds that
-    /// out, and counts it in [`ProcessorCounts::events_dropped`].
+    /// out, and counts it in [`ProcessorCounts::input_events_dropped`].
     pub fn push_event<'a>(
         &mut self,
         event: Timed<Event<'a>>,
@@ -275,7 +275,7 @@ impl<F: Float> Processor<F> {
         let room = self.events.count < self.shape.events && bytes <= MAX_SYSEX_BYTES - self.sysex;
         let taken = self
             .accepts
-            .event(&event.value)
+            .check_event(&event.value)
             .and_then(|()| check_place(event.offset, self.events.last, self.shape.max_block, room))
             .and_then(|()| {
                 let offset = u32::try_from(event.offset.get()).unwrap_or(u32::MAX);
@@ -289,7 +289,7 @@ impl<F: Float> Processor<F> {
                 Ok(())
             }
             Err(kind) => {
-                self.events_dropped += Losses::refused(1);
+                self.input_events_dropped += Losses::refused(1);
                 Err(PushError::new(kind, event))
             }
         }
@@ -309,25 +309,34 @@ impl<F: Float> Processor<F> {
         &mut self,
         change: Timed<ParamChange>,
     ) -> Result<(), PushError<Timed<ParamChange>>> {
-        let taken = self.accepts.change(change.value.id).and_then(|param| {
-            let room = self.points.count + self.modulations.count < self.shape.points
-                && (self.changed[param] || self.changed_len < self.accepts.most_params_changed);
-            check_place(change.offset, self.points.last, self.shape.max_block, room)?;
-            let write = |put: &mut Put<'_>| {
-                block::put_point(put, change.offset, change.value);
-                true
-            };
-            if !self.points.append(change.offset, write) {
-                return Err(PushErrorKind::Full);
-            }
-            if !self.changed[param] {
-                self.changed[param] = true;
-                self.changed_len += 1;
-            }
-            Ok(())
-        });
+        let taken = self
+            .accepts
+            .check_change(change.value.id)
+            .and_then(|param| {
+                let room = self.param_changes.count + self.modulations.count
+                    < self.shape.param_changes
+                    && (self.changed[param] || self.changed_len < self.accepts.most_params_changed);
+                check_place(
+                    change.offset,
+                    self.param_changes.last,
+                    self.shape.max_block,
+                    room,
+                )?;
+                let write = |put: &mut Put<'_>| {
+                    block::put_point(put, change.offset, change.value);
+                    true
+                };
+                if !self.param_changes.append(change.offset, write) {
+                    return Err(PushErrorKind::Full);
+                }
+                if !self.changed[param] {
+                    self.changed[param] = true;
+                    self.changed_len += 1;
+                }
+                Ok(())
+            });
         taken.map_err(|kind| {
-            self.params_dropped += Losses::refused(1);
+            self.input_params_dropped += Losses::refused(1);
             PushError::new(kind, change)
         })
     }
@@ -352,10 +361,10 @@ impl<F: Float> Processor<F> {
         &mut self,
         modulation: Timed<ParamModulation>,
     ) -> Result<(), PushError<Timed<ParamModulation>>> {
-        let room = self.points.count + self.modulations.count < self.shape.points;
+        let room = self.param_changes.count + self.modulations.count < self.shape.param_changes;
         let taken = self
             .accepts
-            .modulation(modulation.value.id)
+            .check_modulation(modulation.value.id)
             .and_then(|_| {
                 let last = self.modulations.last;
                 check_place(modulation.offset, last, self.shape.max_block, room)
@@ -369,7 +378,7 @@ impl<F: Float> Processor<F> {
                 appended.then_some(()).ok_or(PushErrorKind::Full)
             });
         taken.map_err(|kind| {
-            self.params_dropped += Losses::refused(1);
+            self.input_params_dropped += Losses::refused(1);
             PushError::new(kind, modulation)
         })
     }
@@ -416,11 +425,11 @@ impl<F: Float> Processor<F> {
         });
         if sent.is_err() {
             self.blocks_lost += Losses::refused(1);
-            self.events_dropped += lost(self.events.count);
-            self.params_dropped += lost(self.points.count + self.modulations.count);
+            self.input_events_dropped += lost(self.events.count);
+            self.input_params_dropped += lost(self.param_changes.count + self.modulations.count);
         }
         self.events.clear();
-        self.points.clear();
+        self.param_changes.clear();
         self.modulations.clear();
         self.changed.fill(false);
         self.changed_len = 0;
@@ -558,8 +567,8 @@ impl<F: Float> Processor<F> {
     pub fn counts(&self) -> ProcessorCounts {
         let mut counts = self.server;
         counts.blocks_lost += self.blocks_lost;
-        counts.events_dropped += self.events_dropped;
-        counts.params_dropped += self.params_dropped;
+        counts.input_events_dropped += self.input_events_dropped;
+        counts.input_params_dropped += self.input_params_dropped;
         counts
     }
 
@@ -575,7 +584,7 @@ impl<F: Float> Processor<F> {
         }
     }
 
-    /// Takes the answer of a request that was given up, if it has arrived: its audio is dropped, its events and points
+    /// Takes the answer of a request that was given up, if it has arrived: its audio is dropped, its events and parameter values
     /// are kept for the next [`Output`].
     fn take_late(&mut self, call: Call) -> Result<(), ProcessError> {
         let Some(owed) = &self.owed else {
@@ -596,7 +605,7 @@ impl<F: Float> Processor<F> {
         Ok(())
     }
 
-    /// Reads the answer of `len` bytes, whose request carried `values`: its events and points go into `out`, or, with
+    /// Reads the answer of `len` bytes, whose request carried `values`: its events and parameter values go into `out`, or, with
     /// `None`, are kept for the next one. Returns what failed and the bytes of the audio; `None` for an answer that
     /// cannot be read.
     fn read_reply(
@@ -668,7 +677,7 @@ impl<F: Float> Processor<F> {
         header.restores = self.values.restores();
         let mut put = Put::new(&mut self.request);
         header.put(&mut put);
-        let values = self.values.sendable(self.shape.points);
+        let values = self.values.sendable(self.shape.param_changes);
         put.count(values);
         for (id, value) in self.values.first(values) {
             block::put_value(&mut put, id, value);
@@ -678,7 +687,7 @@ impl<F: Float> Processor<F> {
                 put.count(0);
             }
         } else {
-            self.points.put(&mut put);
+            self.param_changes.put(&mut put);
             self.modulations.put(&mut put);
             self.events.put(&mut put);
             let frames = usize::try_from(header.frames).unwrap_or(usize::MAX);

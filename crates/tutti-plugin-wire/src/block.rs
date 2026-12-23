@@ -4,8 +4,8 @@
 //! The client writes a request and reads a reply, the server the other way round. Every read checks its length and its
 //! values: what the other process wrote is refused, never trusted, and no read panics.
 //!
-//! A request is a [`Header`], then the values, the parameter points, the modulations and the events, each list behind
-//! its count, then the active inputs' planes. A reply is a [`Head`], then the events and the parameter points the plugin
+//! A request is a [`Header`], then the values, the parameter changes, the modulations and the events, each list behind
+//! its count, then the active inputs' planes. A reply is a [`Head`], then the events and the parameter changes the plugin
 //! wrote and the gestures that changed, each list behind its count, then the active outputs' planes.
 
 use std::fmt;
@@ -33,8 +33,8 @@ const HEAD_ROOM: usize = 512;
 const EVENT: usize = 24;
 /// The record of a value: id and value.
 const VALUE: usize = 12;
-/// The record of a point or a modulation: offset, id and value.
-const POINT: usize = 16;
+/// The record of a parameter change or a modulation: offset, id and value.
+const CHANGE: usize = 16;
 
 /// The record of a gesture: id and whether one is open.
 const GESTURE: usize = 5;
@@ -48,10 +48,10 @@ pub struct Shape {
     /// The channels of each active output port.
     pub outputs: Vec<usize>,
     pub events: usize,
-    /// The points and modulations of a block together, and the values beside them.
-    pub points: usize,
+    /// The parameter changes and modulations of a block together, and the values beside them.
+    pub param_changes: usize,
     pub out_events: usize,
-    pub out_points: usize,
+    pub out_param_changes: usize,
     /// The bytes of a sample.
     pub sample: usize,
 }
@@ -74,9 +74,9 @@ impl Shape {
             inputs: active(setup.layout.inputs()),
             outputs: active(setup.layout.outputs()),
             events: size(setup.capacity.events),
-            points: size(setup.capacity.points),
+            param_changes: size(setup.capacity.param_changes),
             out_events: size(setup.capacity.out_events),
-            out_points: size(setup.capacity.out_points),
+            out_param_changes: size(setup.capacity.out_param_changes),
             sample: size_of::<F>(),
         }
     }
@@ -94,8 +94,8 @@ impl Shape {
     pub fn request_len(&self) -> usize {
         [
             HEAD_ROOM,
-            self.points.saturating_mul(VALUE),
-            self.points.saturating_mul(POINT),
+            self.param_changes.saturating_mul(VALUE),
+            self.param_changes.saturating_mul(CHANGE),
             self.events.saturating_mul(EVENT),
             MAX_SYSEX_BYTES,
             self.audio_len(&self.inputs, self.max_block),
@@ -109,8 +109,8 @@ impl Shape {
         [
             HEAD_ROOM,
             self.out_events.saturating_mul(EVENT),
-            self.out_points.saturating_mul(POINT),
-            self.points.saturating_mul(GESTURE),
+            self.out_param_changes.saturating_mul(CHANGE),
+            self.param_changes.saturating_mul(GESTURE),
             self.audio_len(&self.outputs, self.max_block),
         ]
         .into_iter()
@@ -780,7 +780,7 @@ const KINDS: [ErrorKind; 13] = [
     ErrorKind::InvalidInput,
     ErrorKind::Busy,
     ErrorKind::Gone,
-    ErrorKind::MainThread,
+    ErrorKind::WrongThread,
     ErrorKind::Panicked,
     ErrorKind::Io,
     ErrorKind::OutOfMemory,
@@ -803,9 +803,9 @@ impl Head {
         let counts = &self.counts;
         for losses in [
             counts.blocks_lost,
-            counts.events_lost,
-            counts.events_dropped,
-            counts.params_dropped,
+            counts.output_lost,
+            counts.input_events_dropped,
+            counts.input_params_dropped,
             self.lost,
         ] {
             put.losses(losses);
@@ -831,9 +831,9 @@ impl Head {
         let settled = get.u8()? != 0;
         let mut counts = ProcessorCounts::default();
         counts.blocks_lost = get.losses()?;
-        counts.events_lost = get.losses()?;
-        counts.events_dropped = get.losses()?;
-        counts.params_dropped = get.losses()?;
+        counts.output_lost = get.losses()?;
+        counts.input_events_dropped = get.losses()?;
+        counts.input_params_dropped = get.losses()?;
         let lost = get.losses()?;
         counts.notes_untracked = get.u64()?;
         counts.notes_as_midi = get.u64()?;

@@ -109,7 +109,7 @@ fn input_events(setup: &Setup) -> usize {
 /// What one block can carry to the plugin, as the app's [`Capacity`](crate::Capacity) says. A queue
 /// has room for the points that keep a value before each change.
 fn input_capacity(setup: &Setup) -> BlockCapacity {
-    let points = ParamQueues::most_points(size(setup.capacity.points), setup.max_block);
+    let points = ParamQueues::most_points(size(setup.capacity.param_changes), setup.max_block);
     BlockCapacity {
         events: EventCapacity::new(input_events(setup), MAX_SYSEX_BYTES),
         changes: ChangeCapacity::new(PARAM_QUEUES, points),
@@ -118,17 +118,17 @@ fn input_capacity(setup: &Setup) -> BlockCapacity {
 
 /// What one block can carry from the plugin, as the app's [`Capacity`](crate::Capacity) says.
 pub(crate) fn output_capacity(setup: &Setup) -> BlockCapacity {
-    block_capacity(setup.capacity.out_events, setup.capacity.out_points)
+    block_capacity(setup.capacity.out_events, setup.capacity.out_param_changes)
 }
 
 fn size(n: NonZeroU32) -> usize {
     usize::try_from(n.get()).unwrap_or(usize::MAX)
 }
 
-fn block_capacity(events: NonZeroU32, points: NonZeroU32) -> BlockCapacity {
+fn block_capacity(events: NonZeroU32, param_changes: NonZeroU32) -> BlockCapacity {
     BlockCapacity {
         events: EventCapacity::new(size(events), MAX_SYSEX_BYTES),
-        changes: ChangeCapacity::new(PARAM_QUEUES, size(points)),
+        changes: ChangeCapacity::new(PARAM_QUEUES, size(param_changes)),
     }
 }
 

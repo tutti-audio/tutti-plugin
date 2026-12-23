@@ -141,7 +141,7 @@ impl<S: Main> EditorBinding for Plugin<S> {
         Ok(())
     }
 
-    fn focus(&mut self, focused: bool) {
+    fn set_focused(&mut self, focused: bool) {
         if let Some(mut gui) = self.gui() {
             gui.focus(focused);
         }

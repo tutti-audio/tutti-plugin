@@ -142,16 +142,16 @@ pub(crate) struct NoteIn {
     pub(crate) offset: u32,
 }
 
-/// The `Gain` through one block: what it was at the block's start and what each point made it.
+/// The `Gain` through one block: what it was at the block's start and what each change made it.
 #[derive(Clone, Copy, Debug)]
 struct Level {
     start: f64,
-    points: [(u32, f64); POINTS],
+    changes: [(u32, f64); CHANGES],
     len: usize,
 }
 
-/// The `Gain` points of one block that [`Mode::Level`] follows.
-const POINTS: usize = 8;
+/// The `Gain` changes of one block that [`Mode::Level`] follows.
+const CHANGES: usize = 8;
 
 impl Core {
     pub(crate) fn new() -> Core {
@@ -165,7 +165,7 @@ impl Core {
                 delay: [([0.0; Mode::LATENCY as usize], 0); CHANNELS],
                 level: Level {
                     start: 0.0,
-                    points: [(0, 0.0); POINTS],
+                    changes: [(0, 0.0); CHANGES],
                     len: 0,
                 },
                 keys: Keys::default(),
@@ -282,7 +282,7 @@ impl Core {
         })
     }
 
-    /// A block starts: what [`Mode::Level`] renders until the block's first point.
+    /// A block starts: what [`Mode::Level`] renders until the block's first change.
     pub(crate) fn begin_block(&self) {
         let mut inner = self.lock();
         let gain = spec::find(spec::GAIN).expect("the spec lists Gain");
@@ -378,11 +378,11 @@ impl Core {
         self.set_plain(id, plain);
         let mut inner = self.lock();
         inner.triggered |= id == spec::SCRIPT;
-        if id == spec::GAIN && inner.level.len < POINTS {
+        if id == spec::GAIN && inner.level.len < CHANGES {
             let gain = spec::find(id).expect("the spec lists Gain");
             let now = gain.plain(inner.values[index(id)]);
             let at = inner.level.len;
-            inner.level.points[at] = (offset, now);
+            inner.level.changes[at] = (offset, now);
             inner.level.len += 1;
         }
     }
@@ -517,8 +517,8 @@ impl Core {
                 let level = inner.level;
                 let (mut value, mut next) = (level.start, 0);
                 for (i, out) in out.iter_mut().enumerate() {
-                    while next < level.len && level.points[next].0 as usize <= i {
-                        value = level.points[next].1;
+                    while next < level.len && level.changes[next].0 as usize <= i {
+                        value = level.changes[next].1;
                         next += 1;
                     }
                     *out = S::from_f64(value);

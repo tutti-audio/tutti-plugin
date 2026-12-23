@@ -94,7 +94,7 @@ impl Table {
             .map(|p| {
                 let mut slot = ParamAccepts::new(p.id, p.flags);
                 if p.range.is_none() {
-                    slot.refused.get_or_insert(PushErrorKind::NoRange);
+                    slot.refused.get_or_insert(PushErrorKind::InvalidRange);
                 }
                 slot
             })
@@ -143,20 +143,20 @@ impl ProcessorParams {
         list: &mut Vec<Timed<Event<'a>>>,
     ) -> usize {
         let count = self.waiting(input.value_room(), list);
-        let mut points = input.points().iter().peekable();
+        let mut param_changes = input.param_changes().iter().peekable();
         let mut modulations = input.modulations().iter().peekable();
         let mut events = input.events().iter().peekable();
         loop {
             let event_at = events.peek().map(|t| t.offset);
             let modulation_at = modulations.peek().map(|t| t.offset);
-            if let Some(point) = points.next_if(|p| {
+            if let Some(change) = param_changes.next_if(|p| {
                 [modulation_at, event_at]
                     .into_iter()
                     .flatten()
                     .all(|at| p.offset <= at)
             }) {
-                let param = &self.params[point.value.slot];
-                push_value(list, param, point.value.value, point.offset);
+                let param = &self.params[change.value.slot];
+                push_value(list, param, change.value.value, change.offset);
             } else if let Some(modulation) =
                 modulations.next_if(|m| event_at.is_none_or(|at| m.offset <= at))
             {
@@ -278,7 +278,7 @@ impl Main {
             Error::new(
                 ErrorKind::Malformed,
                 format!(
-                    "{call}: parameter {} is declared with a range that is none",
+                    "{call}: parameter {} is declared with an invalid range",
                     param.id.get()
                 ),
             )

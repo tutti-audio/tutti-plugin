@@ -13,7 +13,7 @@ use crate::cases::{
     Case, Ctx, close, controller_transcripts, load, loads, transcripts, trigger_controller,
     trigger_plugin,
 };
-use crate::events::{n, points, run, start, start_with};
+use crate::events::{n, param_changes, run, start, start_with};
 use crate::process::{Audio, block_here, end, layout, main_signal, setup};
 use crate::spec::{STATE_VALUES, id, script, trigger};
 use crate::{Format, spec};
@@ -166,7 +166,7 @@ fn activate(ctx: &Ctx<'_>, plugin: Plugin) -> (Controller, Processor<f32>) {
 
 /// The parameters the processor was given, with their values.
 fn given(controller: &mut Controller) -> Vec<(u32, f64)> {
-    points(controller)
+    param_changes(controller)
         .into_iter()
         .map(|(id, value, _)| (id, value))
         .collect()
@@ -319,7 +319,7 @@ fn set_before(ctx: &Ctx<'_>) {
 /// the first after the restore among them, run inside `assert_no_alloc`.
 fn waiting_before(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
-        setup.capacity.points = NonZeroU32::new(1).expect("one");
+        setup.capacity.param_changes = NonZeroU32::new(1).expect("one");
     });
     set(&mut controller, id::GAIN, 0.875);
     set(&mut controller, id::MODE, 1.0);
@@ -354,7 +354,7 @@ fn returned(ctx: &Ctx<'_>) {
 /// and restores. Every block runs, and once it has stopped a restore still ends at its own values.
 fn while_blocks_run(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
-        setup.capacity.points = NonZeroU32::new(1).expect("one");
+        setup.capacity.param_changes = NonZeroU32::new(1).expect("one");
     });
     let mut state = saved(0);
     state.pending = pairs(&[(id::TONE, 0.125)]);
@@ -511,7 +511,7 @@ fn deactivated(ctx: &Ctx<'_>) {
 
     // Swept by a block that had room for one.
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
-        setup.capacity.points = NonZeroU32::new(1).expect("one");
+        setup.capacity.param_changes = NonZeroU32::new(1).expect("one");
     });
     set(&mut controller, id::GAIN, 0.25);
     set(&mut controller, id::MODE, 1.0);
@@ -713,7 +713,7 @@ fn point_before(ctx: &Ctx<'_>) {
     crate::events::push_value(&mut processor, 5, id::GAIN, 0.25);
     run(&mut processor);
     assert_eq!(
-        points(&mut controller),
+        param_changes(&mut controller),
         [(id::GAIN, 0.875, 4), (id::GAIN, 0.25, 5)]
     );
     end(controller, processor);

@@ -93,7 +93,7 @@ mod param {
     fn the_wire_form_is_pinned() {
         let json = serde_json::to_value(sample()).unwrap();
         assert_eq!(json["id"], 9);
-        assert_eq!(json["default"], 2.0);
+        assert_eq!(json["default_value"], 2.0);
         assert_eq!(json["flags"], "AUTOMATABLE | ENUM");
         assert_eq!(json["range"]["steps"], 3);
     }
@@ -101,7 +101,7 @@ mod param {
     #[test]
     fn a_default_outside_the_range_is_refused_on_read() {
         let mut json = serde_json::to_value(sample()).unwrap();
-        json["default"] = serde_json::json!(3.5);
+        json["default_value"] = serde_json::json!(3.5);
         let e = serde_json::from_value::<ParamInfo>(json).unwrap_err();
         assert!(e.to_string().contains("not in the range 0..=3"), "{e}");
     }
@@ -126,7 +126,7 @@ mod param {
 mod ports {
     use tutti_buffers::{ChannelCount, ChannelMap};
     use tutti_plugin_types::{
-        Activation, AudioPort, Capacity, EventPort, Layout, Ports, ProcessMode, Role, Setup,
+        Activation, AudioPort, Capacity, EventPort, Layout, PortRole, Ports, ProcessMode, Setup,
     };
     use tutti_units::{Latency, SampleRate, Samples, Tail};
 
@@ -135,13 +135,13 @@ mod ports {
             audio_inputs: vec![
                 AudioPort {
                     name: "Main".to_owned(),
-                    role: Role::Main,
+                    role: PortRole::Main,
                     channels: ChannelMap::STEREO,
                     default_active: true,
                 },
                 AudioPort {
                     name: "Side".to_owned(),
-                    role: Role::Aux,
+                    role: PortRole::Aux,
                     channels: ChannelMap::Discrete(ChannelCount::from(7)),
                     default_active: false,
                 },
@@ -187,13 +187,13 @@ mod ports {
     fn capacity_is_its_numbers() {
         assert_eq!(
             serde_json::to_string(&Capacity::default()).unwrap(),
-            r#"{"events":2048,"points":2048,"out_events":2048,"out_points":2048,"notes":256}"#
+            r#"{"events":2048,"param_changes":2048,"out_events":2048,"out_param_changes":2048,"notes":256}"#
         );
     }
 
     #[test]
     fn a_zero_capacity_is_refused() {
-        let json = r#"{"events":0,"points":1,"out_events":1,"out_points":1,"notes":1,"notices":1}"#;
+        let json = r#"{"events":0,"param_changes":1,"out_events":1,"out_param_changes":1,"notes":1,"notices":1}"#;
         assert!(serde_json::from_str::<Capacity>(json).is_err());
     }
 
@@ -437,14 +437,14 @@ mod notice {
 #[test]
 fn what_closing_answers_crosses() {
     let mut closed = Closed::default();
-    closed.refused = Some(Error::new(ErrorKind::TimedOut, "close: no answer"));
+    closed.stop_error = Some(Error::new(ErrorKind::TimedOut, "close: no answer"));
     closed.plugin_logs = vec![PluginLog {
         severity: LogSeverity::Other(9),
         text: "bye".to_owned(),
     }];
     closed.plugin_logs_lost = Losses::lost(2);
     let back: Closed = serde_json::from_str(&serde_json::to_string(&closed).unwrap()).unwrap();
-    assert_eq!(back.refused.unwrap().kind(), ErrorKind::TimedOut);
+    assert_eq!(back.stop_error.unwrap().kind(), ErrorKind::TimedOut);
     assert_eq!(back.plugin_logs, closed.plugin_logs);
     assert_eq!(back.plugin_logs_lost, Losses::lost(2));
 }
@@ -452,7 +452,7 @@ fn what_closing_answers_crosses() {
 #[test]
 fn counts_and_a_failed_call_cross() {
     let mut processor = ProcessorCounts::default();
-    processor.events_dropped = Losses::refused(3);
+    processor.input_events_dropped = Losses::refused(3);
     processor.panics = 4;
     let json = serde_json::to_string(&processor).unwrap();
     assert_eq!(

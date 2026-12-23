@@ -66,7 +66,7 @@ fn a_kill_answers_what_a_hung_plugin_keeps_waiting() {
         ] {
             assert_eq!(error.kind(), ErrorKind::Gone, "{format}: {error}");
         }
-        assert!(server.exit().is_some());
+        assert!(server.exit_status().is_some());
     }
 }
 

@@ -37,7 +37,7 @@ pub(crate) struct Audio {
     params: ProcessorParams,
     /// The list a block's input is merged into, empty between blocks and with room for the most one carries.
     list: Vec<Timed<Event<'static>>>,
-    /// Where the plugin's events go, sized at activation. CLAP puts events and parameter points in one list.
+    /// Where the plugin's events go, sized at activation. CLAP puts events and parameter values in one list.
     out: OutEvents,
 }
 
@@ -53,7 +53,9 @@ impl Audio {
         let capacity = setup.capacity;
         let events = usize::try_from(capacity.out_events.get())
             .unwrap_or(usize::MAX)
-            .saturating_add(usize::try_from(capacity.out_points.get()).unwrap_or(usize::MAX));
+            .saturating_add(
+                usize::try_from(capacity.out_param_changes.get()).unwrap_or(usize::MAX),
+            );
         Audio {
             processor,
             active_inputs: active(setup.layout.inputs()),
@@ -221,7 +223,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
 
 fn failed(error: tutti_clap::Error, reason: &'static str) -> ProcessError {
     let kind = crate::clap::error_map::clap_kind(error.kind());
-    if kind == ErrorKind::MainThread {
+    if kind == ErrorKind::WrongThread {
         return ProcessError::new(kind, reason)
             .caused_by("the plugin was loaded on this thread: use its processor on another");
     }

@@ -341,11 +341,11 @@ fn refused_at_the_call(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// With room for two parameter points a block, the third value waits for the next, and everything is pending until
+/// With room for two parameter changes a block, the third value waits for the next, and everything is pending until
 /// it has gone.
 fn values_past_capacity_follow(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
-        setup.capacity.points = NonZeroU32::new(2).expect("two");
+        setup.capacity.param_changes = NonZeroU32::new(2).expect("two");
     });
     let values = [
         (spec::id::GAIN, 0.25),

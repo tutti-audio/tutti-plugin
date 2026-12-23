@@ -22,7 +22,7 @@ fn a_wake_may_call_back_into_the_client() {
         );
         host().with_wake(move || {
             // Every kind of call, from the thread that completes the replies; none of them is waited on.
-            assert!(server.exit().is_none());
+            assert!(server.exit_status().is_none());
             drop(server.load(file.source(), &host()));
             if let Some(plugin) = plugin.lock().unwrap().as_mut() {
                 let _ = plugin.take_notices();

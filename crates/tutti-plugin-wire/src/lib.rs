@@ -262,7 +262,7 @@ pub enum Answer {
         accepts: Box<Accepts>,
     },
     Deactivated {
-        refused: Option<Error>,
+        stop_error: Option<Error>,
         pending: Vec<(ParamId, Normalized)>,
     },
     /// Of [`Ask::Value`], [`Ask::TextToValue`] and [`Ask::ToNormalized`].

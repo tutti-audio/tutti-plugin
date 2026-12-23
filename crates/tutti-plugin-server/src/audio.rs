@@ -313,7 +313,7 @@ impl<F: Float> Audio<F> {
         let gestures = &mut self.gestures;
         self.processor
             .take_gestures(|id, open| gestures.changed(id, open));
-        gestures.put(&mut put, self.shape.points);
+        gestures.put(&mut put, self.shape.param_changes);
         let samples = self.shape.outputs.iter().sum::<usize>() * frames;
         // The outputs' planes lie one after the other, each of the block's frames.
         put.bytes(bytemuck::cast_slice(&self.outputs[..samples]));

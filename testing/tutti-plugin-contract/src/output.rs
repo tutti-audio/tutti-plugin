@@ -139,7 +139,7 @@ fn the_events_arrive(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// Every point, with its offset, in offset order: the two parameters of a format that writes a queue for each are
+/// Every parameter change, with its offset, in offset order: the two parameters of a format that writes a queue for each are
 /// merged.
 fn the_values_arrive(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::EMIT);
@@ -147,7 +147,7 @@ fn the_values_arrive(ctx: &Ctx<'_>) {
     written(&mut processor, &mut out);
     assert_eq!(out.params(), values());
     assert_eq!(out.lost(), Losses::lost(not_carried(ctx.format)));
-    assert_eq!(processor.counts().events_lost, Losses::ZERO);
+    assert_eq!(processor.counts().output_lost, Losses::ZERO);
     let gesture: Vec<Notice> = match ctx.format {
         Format::Clap => [EditKind::Begin, EditKind::End]
             .map(|kind| Notice::Edit {
@@ -166,7 +166,7 @@ fn a_full_output(ctx: &Ctx<'_>) {
     let (controller, mut processor) = start(ctx, spec::script::EMIT);
     let mut out = Output::new(&Capacity {
         out_events: count(2),
-        out_points: count(1),
+        out_param_changes: count(1),
         ..Capacity::default()
     });
     written(&mut processor, &mut out);

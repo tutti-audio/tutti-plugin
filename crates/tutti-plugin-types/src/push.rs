@@ -33,7 +33,7 @@ pub enum PushErrorKind {
     /// There is no room left in this block.
     ///
     /// The limits are [`Capacity::events`](crate::Capacity::events) events with at most 64 KiB of SysEx data, and
-    /// [`Capacity::points`](crate::Capacity::points) parameter changes and modulations. VST 3 also allows changes of at
+    /// [`Capacity::param_changes`](crate::Capacity::param_changes) parameter changes and modulations. VST 3 also allows changes of at
     /// most 128 different parameters, and MIDI messages that change a parameter count as changes.
     Full,
     /// It happens before the last one you pushed. Push things in the order they happen.
@@ -51,14 +51,14 @@ pub enum PushErrorKind {
     /// The parameter is read-only.
     ReadOnly,
     /// The CLAP plugin gave the parameter an invalid range.
-    NoRange,
+    InvalidRange,
     /// The parameter cannot be modulated. VST 3 parameters never can.
     NotModulatable,
     /// It is a note, sent as a MIDI message. Use [`Event::NoteOn`](crate::Event::NoteOn) and
     /// [`Event::NoteOff`](crate::Event::NoteOff).
     NoteAsMidi,
     /// The port does not accept this kind of event. `Processor::push_event` lists what each kind of port accepts.
-    NotDelivered,
+    UnsupportedEvent,
     /// The value of a note expression is too large: a volume above 4, or a tuning of more than 120 semitones.
     OutOfRange,
 }
@@ -73,10 +73,10 @@ impl PushErrorKind {
             PushErrorKind::NoSuchChannel => "push: the port has no such channel",
             PushErrorKind::NoSuchParam => "push: the plugin has no such parameter",
             PushErrorKind::ReadOnly => "push: the parameter is read-only",
-            PushErrorKind::NoRange => "push: the parameter is declared with a range that is none",
+            PushErrorKind::InvalidRange => "push: the parameter is declared with an invalid range",
             PushErrorKind::NotModulatable => "push: the parameter is not modulatable",
             PushErrorKind::NoteAsMidi => "push: a note is pushed as a note, not as a MIDI message",
-            PushErrorKind::NotDelivered => "push: this event is not delivered to this port",
+            PushErrorKind::UnsupportedEvent => "push: this event is not delivered to this port",
             PushErrorKind::OutOfRange => "push: the expression's value is out of range",
         }
     }

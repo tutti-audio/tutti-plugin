@@ -1,7 +1,7 @@
 use tutti_buffers::{ChannelCount, ChannelMap};
-use tutti_plugin_types::{AudioPort, Direction, EventPort, Layout, LayoutError, Ports, Role};
+use tutti_plugin_types::{AudioPort, Direction, EventPort, Layout, LayoutError, PortRole, Ports};
 
-pub(crate) fn port(role: Role, channels: ChannelMap, default_active: bool) -> AudioPort {
+pub(crate) fn port(role: PortRole, channels: ChannelMap, default_active: bool) -> AudioPort {
     AudioPort {
         name: "p".to_owned(),
         role,
@@ -12,8 +12,8 @@ pub(crate) fn port(role: Role, channels: ChannelMap, default_active: bool) -> Au
 
 pub(crate) fn stereo_in_out() -> Ports {
     Ports {
-        audio_inputs: vec![port(Role::Main, ChannelMap::STEREO, true)],
-        audio_outputs: vec![port(Role::Main, ChannelMap::STEREO, true)],
+        audio_inputs: vec![port(PortRole::Main, ChannelMap::STEREO, true)],
+        audio_outputs: vec![port(PortRole::Main, ChannelMap::STEREO, true)],
         ..Ports::default()
     }
 }
@@ -22,9 +22,9 @@ pub(crate) fn stereo_in_out() -> Ports {
 fn a_channel_layout_without_a_map_keeps_its_count() {
     // LFE2, FuMa and ambisonics past third order have no `ChannelMap` variant: the formats' count survives.
     let seven = ChannelMap::Discrete(ChannelCount::from(7));
-    let p = port(Role::Aux, seven, false);
+    let p = port(PortRole::Aux, seven, false);
     assert_eq!(p.channels.channels().count(), 7);
-    assert_eq!(p.role, Role::Aux);
+    assert_eq!(p.role, PortRole::Aux);
 }
 
 #[test]
@@ -73,10 +73,10 @@ fn a_layout_has_one_entry_per_audio_port_of_each_direction() {
 #[test]
 fn an_active_port_with_no_channels_is_refused() {
     let ports = Ports {
-        audio_inputs: vec![port(Role::Main, ChannelMap::STEREO, true)],
+        audio_inputs: vec![port(PortRole::Main, ChannelMap::STEREO, true)],
         audio_outputs: vec![
-            port(Role::Main, ChannelMap::STEREO, true),
-            port(Role::Aux, ChannelMap::STEREO, false),
+            port(PortRole::Main, ChannelMap::STEREO, true),
+            port(PortRole::Aux, ChannelMap::STEREO, false),
         ],
         ..Ports::default()
     };
@@ -111,12 +111,12 @@ fn check_tests_a_layout_against_other_ports() {
 fn the_default_layout_follows_default_active() {
     let ports = Ports {
         audio_inputs: vec![
-            port(Role::Main, ChannelMap::STEREO, true),
-            port(Role::Aux, ChannelMap::MONO, false),
+            port(PortRole::Main, ChannelMap::STEREO, true),
+            port(PortRole::Aux, ChannelMap::MONO, false),
         ],
         audio_outputs: vec![
-            port(Role::Main, ChannelMap::EMPTY, true),
-            port(Role::Aux, ChannelMap::MONO, true),
+            port(PortRole::Main, ChannelMap::EMPTY, true),
+            port(PortRole::Aux, ChannelMap::MONO, true),
         ],
         ..Ports::default()
     };

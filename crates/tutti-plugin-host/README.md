@@ -8,7 +8,7 @@ An app uses it through [`tutti-plugin`](../tutti-plugin), as its `in_process` mo
 
 - `Plugin::load(source, &host, main)`: loads a plugin on the main thread. The source is a path, a path with an id (for
   a file with several plugins) or a row of the database.
-- `Plugin`: a loaded plugin; `id`, `close`, and `as_clap` / `as_vst3` for what only one format has.
+- `Plugin`: a loaded plugin; `id`, `close`, and `as_clap_mut` / `as_vst3_mut` for what only one format has.
 - `Plugin::ports` and `Plugin::params`: what a plugin declares before it is activated. A port that cannot be read fails
   the call (an index is a position in its own list); `params` answers one `Result`
   per declared parameter, in the plugin's order, so one that cannot be read is an `Err` at its position.
@@ -69,7 +69,7 @@ flight). The layer never changes the working directory.
 
 ## Limits
 
-Some things work only through `as_clap` and `as_vst3`, and some not at all. The `limits` module of the crate's docs
+Some things work only through `as_clap_mut` and `as_vst3_mut`, and some not at all. The `limits` module of the crate's docs
 lists them.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on

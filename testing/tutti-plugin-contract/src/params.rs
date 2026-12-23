@@ -46,9 +46,9 @@ fn assert_param(format: Format, info: &ParamInfo, expected: &Param) {
     );
     assert_eq!(info.flags(), spec::flags(format, expected), "{name}: flags");
     assert!(
-        (info.default() - expected.default).abs() <= 1e-9 * expected.default.abs().max(1.0),
+        (info.default_value() - expected.default).abs() <= 1e-9 * expected.default.abs().max(1.0),
         "{name}: default {} is not {}",
-        info.default(),
+        info.default_value(),
         expected.default
     );
 }

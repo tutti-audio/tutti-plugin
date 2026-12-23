@@ -168,7 +168,7 @@ fn what_was_pushed_for_a_busy_send_is_dropped_and_counted() {
         let error = send(&mut processor).expect_err("not received");
         assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
     });
-    assert_eq!(processor.counts().params_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_params_dropped, Losses::refused(1));
     drop(controller);
 }
 
@@ -185,7 +185,7 @@ fn a_crash_in_process_is_gone() {
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
     let error = audio_thread(|| send(&mut processor)).expect_err("gone");
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
-    assert!(server.exit().is_some());
+    assert!(server.exit_status().is_some());
     let error = answer(controller.save()).expect_err("gone");
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
 }
@@ -490,7 +490,7 @@ fn what_the_plugin_does_not_take_is_counted_by_the_server() {
             .expect("the client takes it");
     });
     run_block(&mut processor);
-    assert_eq!(processor.counts().events_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
     drop(controller);
 }
 

@@ -27,7 +27,7 @@ impl fmt::Display for Direction {
 /// What an audio port is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Role {
+pub enum PortRole {
     /// The plugin's main input or output.
     Main,
     /// An extra input or output, such as a sidechain.
@@ -44,7 +44,7 @@ pub struct AudioPort {
     /// The name of the port.
     pub name: String,
     /// Whether this is a main or an extra port.
-    pub role: Role,
+    pub role: PortRole,
     /// The channels of the port, such as stereo.
     pub channels: ChannelMap,
     /// Whether the port is on unless you say otherwise.
@@ -134,7 +134,7 @@ impl std::error::Error for LayoutError {}
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_plugin_types::{AudioPort, Layout, Ports, Role};
+/// use tutti_plugin_types::{AudioPort, Layout, Ports, PortRole};
 ///
 /// let port = |name: &str, role| AudioPort {
 ///     name: name.to_owned(),
@@ -143,8 +143,8 @@ impl std::error::Error for LayoutError {}
 ///     default_active: true,
 /// };
 /// let ports = Ports {
-///     audio_inputs: vec![port("In", Role::Main), port("Sidechain", Role::Aux)],
-///     audio_outputs: vec![port("Out", Role::Main)],
+///     audio_inputs: vec![port("In", PortRole::Main), port("Sidechain", PortRole::Aux)],
+///     audio_outputs: vec![port("Out", PortRole::Main)],
 ///     ..Ports::default()
 /// };
 ///

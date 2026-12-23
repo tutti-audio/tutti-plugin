@@ -13,9 +13,9 @@ fn the_default_capacity_is_the_designed_figures() {
         "the per-block event cap of the Steinberg Host Checker"
     );
     assert_eq!(c.notes.get(), 256);
-    assert_eq!(c.points.get(), 2048);
+    assert_eq!(c.param_changes.get(), 2048);
     assert_eq!(c.out_events.get(), 2048);
-    assert_eq!(c.out_points.get(), 2048);
+    assert_eq!(c.out_param_changes.get(), 2048);
 }
 
 #[test]

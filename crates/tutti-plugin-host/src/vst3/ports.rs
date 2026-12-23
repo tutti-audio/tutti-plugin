@@ -1,5 +1,5 @@
 use tutti_buffers::{ChannelCount, ChannelMap};
-use tutti_plugin_types::{AudioPort, Error, EventPort, Ports, Role};
+use tutti_plugin_types::{AudioPort, Error, EventPort, PortRole, Ports};
 use tutti_vst3::{BusFlags, BusInfo, BusType, Direction, Inactive, MediaType, Plugin, SpeakerMask};
 
 use crate::vst3::error_map;
@@ -45,9 +45,9 @@ fn audio(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<Audi
         .map(|info| AudioPort {
             channels: channel_map(info.arrangement, info.channels),
             role: if info.kind == BusType::Main {
-                Role::Main
+                PortRole::Main
             } else {
-                Role::Aux
+                PortRole::Aux
             },
             default_active: info.flags.contains(BusFlags::DEFAULT_ACTIVE),
             name: info.name,

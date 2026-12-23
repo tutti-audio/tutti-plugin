@@ -5,7 +5,7 @@ use std::fs;
 
 use tutti_plugin_client::tutti_buffers::{ChannelCount, ChannelMap, MaxBlock};
 use tutti_plugin_client::tutti_plugin_types::{
-    AudioPort, EventPort, Layout, ParamFlags, Role, Setup,
+    AudioPort, EventPort, Layout, ParamFlags, PortRole, Setup,
 };
 use tutti_plugin_client::tutti_units::{SampleRate, Samples};
 use tutti_plugin_client::{ErrorKind, Ports, Server, State};
@@ -16,7 +16,7 @@ use tutti_shared_plugin::transcript::Kind;
 use crate::script::{VALUES, saved, state};
 use crate::support::*;
 
-fn audio(name: &str, role: Role, channels: ChannelMap, default_active: bool) -> AudioPort {
+fn audio(name: &str, role: PortRole, channels: ChannelMap, default_active: bool) -> AudioPort {
     AudioPort {
         name: name.to_owned(),
         role,
@@ -42,10 +42,10 @@ fn a_loaded_plugin_declares_the_test_plugins_ports() {
         let aux_active = format == Format::Clap;
         let expected = Ports {
             audio_inputs: vec![
-                audio("Main in", Role::Main, ChannelMap::STEREO, true),
-                audio("Aux in", Role::Aux, ChannelMap::MONO, aux_active),
+                audio("Main in", PortRole::Main, ChannelMap::STEREO, true),
+                audio("Aux in", PortRole::Aux, ChannelMap::MONO, aux_active),
             ],
-            audio_outputs: vec![audio("Main out", Role::Main, ChannelMap::STEREO, true)],
+            audio_outputs: vec![audio("Main out", PortRole::Main, ChannelMap::STEREO, true)],
             event_inputs: notes("Notes in"),
             event_outputs: notes("Notes out"),
         };
@@ -77,7 +77,7 @@ fn the_parameters_are_listed_as_the_plugin_declares_them() {
         );
         let gain = &params[0];
         assert_eq!((gain.range().start(), gain.range().end()), (-12.0, 0.0));
-        assert_eq!(gain.default(), -6.0);
+        assert_eq!(gain.default_value(), -6.0);
         assert_eq!(
             params[1].range().steps().map(std::num::NonZeroU32::get),
             Some(3)

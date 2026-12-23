@@ -127,7 +127,7 @@ impl Server {
     /// Returns how the server process ended, or `None` while it is running.
     ///
     /// Use it after an [`ErrorKind::Gone`] to find out whether the server crashed.
-    pub fn exit(&self) -> Option<ExitStatus> {
-        self.connection.exit()
+    pub fn exit_status(&self) -> Option<ExitStatus> {
+        self.connection.exit_status()
     }
 }

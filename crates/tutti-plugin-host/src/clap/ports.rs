@@ -1,7 +1,7 @@
 use tutti_clap::{
     AudioPortFlags, AudioPortInfo, Direction, Inactive, NoteDialects, NotePortInfo, Plugin,
 };
-use tutti_plugin_types::{AudioPort, Error, EventPort, MidiAccepts, PortAccepts, Ports, Role};
+use tutti_plugin_types::{AudioPort, Error, EventPort, MidiAccepts, PortAccepts, PortRole, Ports};
 
 use crate::clap::error_map;
 use crate::input::NotePort;
@@ -82,9 +82,9 @@ fn audio(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<Audi
             Ok(AudioPort {
                 name: info.name.clone(),
                 role: if info.flags.contains(AudioPortFlags::IS_MAIN) {
-                    Role::Main
+                    PortRole::Main
                 } else {
-                    Role::Aux
+                    PortRole::Aux
                 },
                 channels: plugin
                     .port_channel_map(direction, u32::try_from(index).unwrap_or(u32::MAX))

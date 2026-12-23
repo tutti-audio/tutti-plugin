@@ -64,7 +64,7 @@
 //! # What only `in_process` can do
 //!
 //! What both formats have, such as parameters, state, audio and MIDI, and the editor, works in both places. What only
-//! CLAP or only VST 3 has is reached with `as_clap` and `as_vst3` on an [`in_process`] plugin, which a server does not
+//! CLAP or only VST 3 has is reached with `as_clap_mut` and `as_vst3_mut` on an [`in_process`] plugin, which a server does not
 //! have. Loading presets, note names, remote controls, VST 3 units and programs, and the name of the plugin's track are
 //! among them. If your app needs one of these, run that plugin in your process.
 //!
@@ -105,8 +105,8 @@ pub use tutti_plugin_types::{
     EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout,
     LayoutError, LogSeverity, NoteId, Notice, OutEvent, OutNoteId, OutOfRange, Output, ParamChange,
     ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange, PluginLog,
-    PluginSource, Ports, Process, ProcessError, ProcessMode, ProcessorCounts, PushError,
-    PushErrorKind, RangeError, RestartReasons, Role, Setup, State, Transport, Wake,
+    PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode, ProcessorCounts, PushError,
+    PushErrorKind, RangeError, RestartReasons, Setup, State, Transport, Wake,
 };
 pub use tutti_rt_main_thread::MainThreadMarker;
 

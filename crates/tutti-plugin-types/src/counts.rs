@@ -11,12 +11,12 @@ pub struct ProcessorCounts {
     pub blocks_lost: Losses,
     /// Events and parameter values from the plugin that did not fit in the [`Capacity`](crate::Capacity), or that the
     /// plugin's format does not allow.
-    pub events_lost: Losses,
+    pub output_lost: Losses,
     /// Events you pushed that did not reach the plugin, because they were refused or their block failed.
-    pub events_dropped: Losses,
+    pub input_events_dropped: Losses,
     /// Parameter changes and modulations you pushed that did not reach the plugin, because they were refused or their
     /// block failed.
-    pub params_dropped: Losses,
+    pub input_params_dropped: Losses,
     /// Notes that started while [`Capacity::notes`](crate::Capacity::notes) notes were already sounding.
     ///
     /// The plugin plays them, but a note without an id is not given one, and `Processor::reset` does not end them.

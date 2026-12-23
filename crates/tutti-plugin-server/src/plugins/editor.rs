@@ -359,7 +359,7 @@ impl Plugins {
                 false
             }
             Event::Focus(focused) => {
-                self.with_editor(id, |editor| editor.focus(focused));
+                self.with_editor(id, |editor| editor.set_focused(focused));
                 false
             }
             Event::Key(event) => self

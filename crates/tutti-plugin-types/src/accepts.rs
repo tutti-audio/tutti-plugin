@@ -88,9 +88,9 @@ impl Accepts {
     /// # Errors
     ///
     /// [`NoSuchPort`](PushErrorKind::NoSuchPort), [`NoSuchChannel`](PushErrorKind::NoSuchChannel),
-    /// [`NotDelivered`](PushErrorKind::NotDelivered), [`NoteAsMidi`](PushErrorKind::NoteAsMidi) or
+    /// [`UnsupportedEvent`](PushErrorKind::UnsupportedEvent), [`NoteAsMidi`](PushErrorKind::NoteAsMidi) or
     /// [`OutOfRange`](PushErrorKind::OutOfRange).
-    pub fn event(&self, event: &Event<'_>) -> Result<(), PushErrorKind> {
+    pub fn check_event(&self, event: &Event<'_>) -> Result<(), PushErrorKind> {
         let port = |port: u16, channel: Option<u16>| {
             let takes = self
                 .event_inputs
@@ -151,7 +151,9 @@ impl Accepts {
             #[allow(unreachable_patterns, reason = "an event of a later version")]
             _ => false,
         };
-        delivered.then_some(()).ok_or(PushErrorKind::NotDelivered)
+        delivered
+            .then_some(())
+            .ok_or(PushErrorKind::UnsupportedEvent)
     }
 
     /// Checks that the parameter `id` can be changed, and returns its place in [`params`](Self::params).
@@ -159,7 +161,7 @@ impl Accepts {
     /// # Errors
     ///
     /// [`NoSuchParam`](PushErrorKind::NoSuchParam), or why the parameter is [refused](ParamAccepts::refused).
-    pub fn change(&self, id: ParamId) -> Result<usize, PushErrorKind> {
+    pub fn check_change(&self, id: ParamId) -> Result<usize, PushErrorKind> {
         let at = self.param(id)?;
         match self.params[at].refused {
             Some(kind) => Err(kind),
@@ -171,13 +173,13 @@ impl Accepts {
     ///
     /// # Errors
     ///
-    /// As [`change`](Self::change), and [`NotModulatable`](PushErrorKind::NotModulatable).
-    pub fn modulation(&self, id: ParamId) -> Result<usize, PushErrorKind> {
+    /// As [`check_change`](Self::check_change), and [`NotModulatable`](PushErrorKind::NotModulatable).
+    pub fn check_modulation(&self, id: ParamId) -> Result<usize, PushErrorKind> {
         let at = self.param(id)?;
         if !self.params[at].modulatable {
             return Err(PushErrorKind::NotModulatable);
         }
-        self.change(id)
+        self.check_change(id)
     }
 
     fn param(&self, id: ParamId) -> Result<usize, PushErrorKind> {

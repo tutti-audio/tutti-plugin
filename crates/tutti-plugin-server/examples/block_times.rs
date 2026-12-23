@@ -201,7 +201,7 @@ fn in_server(path: &std::path::Path, frames: usize, plugins: usize) -> Result<Fi
         let (controller, processor) = plugin
             .activate::<f32>(setup(layout, frames)?)
             .recv_timeout(LIMIT)?;
-        if let (0, Some(refused)) = (active.len(), controller.realtime_refused()) {
+        if let (0, Some(refused)) = (active.len(), controller.realtime_error()) {
             println!("the server's audio threads have no real-time priority: {refused:?}");
         }
         controllers.push(controller);

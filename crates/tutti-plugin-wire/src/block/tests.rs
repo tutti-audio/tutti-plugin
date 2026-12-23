@@ -148,9 +148,9 @@ fn a_header_reads_back_as_written() {
 fn a_reply_s_head_reads_back_as_written() {
     let mut counts = ProcessorCounts::default();
     counts.blocks_lost = Losses::refused(1);
-    counts.events_lost = Losses::lost(2);
-    counts.events_dropped = Losses::refused(3);
-    counts.params_dropped = Losses::refused(4);
+    counts.output_lost = Losses::lost(2);
+    counts.input_events_dropped = Losses::refused(3);
+    counts.input_params_dropped = Losses::refused(4);
     counts.notes_untracked = 5;
     counts.notes_as_midi = 6;
     counts.panics = 7;
@@ -262,8 +262,8 @@ fn the_longest_block_fits_its_slots() {
         tutti_plugin_types::Layout::default_for(&tutti_plugin_types::Ports::default()),
     );
     let four = NonZeroU32::new(4).unwrap();
-    (setup.capacity.events, setup.capacity.points) = (four, four);
-    (setup.capacity.out_events, setup.capacity.out_points) = (four, four);
+    (setup.capacity.events, setup.capacity.param_changes) = (four, four);
+    (setup.capacity.out_events, setup.capacity.out_param_changes) = (four, four);
     let shape = Shape::of::<f64>(&setup);
 
     let longest = Event::NoteExpression {

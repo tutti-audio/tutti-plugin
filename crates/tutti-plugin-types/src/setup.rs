@@ -32,7 +32,7 @@ pub enum ProcessMode {
 ///
 /// // Room for more automation than the default.
 /// let mut capacity = Capacity::default();
-/// capacity.points = NonZeroU32::new(16_384).unwrap();
+/// capacity.param_changes = NonZeroU32::new(16_384).unwrap();
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -40,11 +40,11 @@ pub struct Capacity {
     /// Events you send to the plugin in one block. The default is 2048.
     pub events: NonZeroU32,
     /// Parameter changes you send in one block. MIDI messages that change a parameter of a VST 3 plugin count too.
-    pub points: NonZeroU32,
+    pub param_changes: NonZeroU32,
     /// Events the plugin sends back in one block.
     pub out_events: NonZeroU32,
     /// Parameter values the plugin sends back in one block.
-    pub out_points: NonZeroU32,
+    pub out_param_changes: NonZeroU32,
     /// Notes that can sound at the same time with an id. The default is 256.
     pub notes: NonZeroU32,
 }
@@ -54,9 +54,9 @@ impl Default for Capacity {
         const EVENTS: NonZeroU32 = NonZeroU32::new(2048).unwrap();
         Self {
             events: EVENTS,
-            points: EVENTS,
+            param_changes: EVENTS,
             out_events: EVENTS,
-            out_points: EVENTS,
+            out_param_changes: EVENTS,
             notes: NonZeroU32::new(256).unwrap(),
         }
     }

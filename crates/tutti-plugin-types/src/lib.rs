@@ -77,7 +77,7 @@ pub use note::{NoteId, OutNoteId};
 pub use notice::{EditKind, Notice, Notices, RestartReasons};
 pub use param::{ParamInfo, ParamInfoError};
 pub use ports::{
-    AudioPort, Direction, EventPort, Layout, LayoutError, MAX_AUDIO_PORTS, Ports, Role,
+    AudioPort, Direction, EventPort, Layout, LayoutError, MAX_AUDIO_PORTS, PortRole, Ports,
 };
 pub use process_error::ProcessError;
 pub use push::{PushError, PushErrorKind, check_place};

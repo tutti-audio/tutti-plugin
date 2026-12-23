@@ -55,7 +55,7 @@ impl Controller {
     ///
     /// # Details
     ///
-    /// - A block carries a limited number of values: [`Capacity::points`](crate::Capacity::points), and at
+    /// - A block carries a limited number of values: [`Capacity::param_changes`](crate::Capacity::param_changes), and at
     ///   most 128 parameters for VST 3. The rest go with the following blocks.
     /// - Values the plugin has not received when you deactivate it are in
     ///   [`Deactivated::pending`](crate::Deactivated::pending). [`close`](Self::close) discards them, and

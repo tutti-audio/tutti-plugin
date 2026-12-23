@@ -7,7 +7,7 @@ fn capacity() -> Capacity {
     let two = NonZeroU32::new(2).unwrap();
     Capacity {
         out_events: two,
-        out_points: two,
+        out_param_changes: two,
         ..Capacity::default()
     }
 }

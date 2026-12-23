@@ -125,7 +125,7 @@ fn each_expression(ctx: &Ctx<'_>) {
         })
         .collect();
     assert_eq!(others(&mut controller), expected);
-    assert_eq!(processor.counts().events_dropped, Losses::ZERO);
+    assert_eq!(processor.counts().input_events_dropped, Losses::ZERO);
     end(controller, processor);
 }
 
@@ -142,7 +142,7 @@ fn a_volume_of_zero(ctx: &Ctx<'_>) {
         Format::Vst3 => 0.0,
     };
     assert_eq!(others(&mut controller), [given(ctx, 0, value, 1, 1)]);
-    assert_eq!(processor.counts().events_dropped, Losses::ZERO);
+    assert_eq!(processor.counts().input_events_dropped, Losses::ZERO);
     end(controller, processor);
 }
 
@@ -377,7 +377,7 @@ fn sysex_capacity(ctx: &Ctx<'_>) {
             .collect()
     };
     assert_eq!(lengths(&mut controller), [65535, 1]);
-    assert_eq!(processor.counts().events_lost, Losses::ZERO);
+    assert_eq!(processor.counts().output_lost, Losses::ZERO);
     processor.push_event(sysex(&all)).expect("a full block's");
     run(&mut processor);
     assert_eq!(lengths(&mut controller), [65535, 1, 65536]);
@@ -400,7 +400,7 @@ fn events_in_and_out_allocate_nothing(ctx: &Ctx<'_>) {
     let mut outs = [PlanesMut::new(outputs.data_mut(), channels).expect("planes")];
     let mut out = Output::new(&Capacity {
         out_events: count(1),
-        out_points: count(1),
+        out_param_changes: count(1),
         ..Capacity::default()
     });
     let pressure = Event::Midi {

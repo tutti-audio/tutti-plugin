@@ -130,7 +130,7 @@ impl Plugin {
     ///
     /// Use it for features that only CLAP has.
     #[cfg(feature = "clap")]
-    pub fn as_clap(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Inactive>> {
+    pub fn as_clap_mut(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Inactive>> {
         each_format!(&mut self.loaded, Loaded(plugin) => (plugin as &mut dyn Any).downcast_mut())
     }
 
@@ -138,7 +138,7 @@ impl Plugin {
     ///
     /// Use it for features that only VST 3 has.
     #[cfg(feature = "vst3")]
-    pub fn as_vst3(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Inactive>> {
+    pub fn as_vst3_mut(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Inactive>> {
         each_format!(&mut self.loaded, Loaded(plugin) => (plugin as &mut dyn Any).downcast_mut())
     }
 

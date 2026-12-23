@@ -28,9 +28,9 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
         inputs: Vec::new(),
         outputs: Vec::new(),
         events: 4,
-        points: 4,
+        param_changes: 4,
         out_events: 4,
-        out_points: 4,
+        out_param_changes: 4,
         sample: size_of::<f32>(),
     };
     let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
@@ -75,9 +75,9 @@ fn a_gesture_of_a_late_answer_is_known() {
         inputs: Vec::new(),
         outputs: Vec::new(),
         events: 4,
-        points: 4,
+        param_changes: 4,
         out_events: 4,
-        out_points: 4,
+        out_param_changes: 4,
         sample: size_of::<f32>(),
     };
     let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");

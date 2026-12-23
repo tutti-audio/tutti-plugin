@@ -1,5 +1,5 @@
 //! The cases of VST 3's MIDI controller mapping (`IMidiMapping`): a control change, channel pressure or pitch bend
-//! pushed to a plugin is a change of the parameter the plugin mapped it to, checked against the points the test plugin
+//! pushed to a plugin is a change of the parameter the plugin mapped it to, checked against the parameter changes the test plugin
 //! records it was given. VST 3 scales a controller by `v / 127` and a pitch bend by `v / 16383`
 //! (the SDK's own wrapper: `kMidiScaler` in `basewrapper.h`, `kPitchWheelScaler` in `basewrapper.cpp`). CLAP takes MIDI as it is, which
 //! `midi_messages_arrive` shows.
@@ -18,8 +18,8 @@ use tutti_units::{Losses, Samples};
 
 use crate::cases::{Case, Ctx, configure_controller, load, trigger_controller, trigger_plugin};
 use crate::events::{
-    Seen, assert_refused, count, event, heard, n, on, points, push, push_value, reset, run, start,
-    start_with,
+    Seen, assert_refused, count, event, heard, n, on, param_changes, push, push_value, reset, run,
+    start, start_with,
 };
 use crate::process::{Audio, block, end, layout, main_signal, on_audio_thread, setup};
 use crate::spec;
@@ -98,7 +98,7 @@ fn of_127(value: u8) -> f64 {
 /// The points at each of `offsets`, as `(offset, parameter, value)` in that order: the points that keep a value before
 /// a change are at other offsets.
 fn at(controller: &mut Controller, offsets: &[u32]) -> Vec<(u32, u32, f64)> {
-    let mut found: Vec<(u32, u32, f64)> = points(controller)
+    let mut found: Vec<(u32, u32, f64)> = param_changes(controller)
         .into_iter()
         .filter(|p| offsets.contains(&p.2))
         .map(|(id, value, offset)| (offset, id, value))
@@ -107,7 +107,7 @@ fn at(controller: &mut Controller, offsets: &[u32]) -> Vec<(u32, u32, f64)> {
     found
 }
 
-/// CC 74 at 64, a centred pitch bend and a channel pressure of 100 are points of `Gain`, `Tone` and `Mode` at their
+/// CC 74 at 64, a centred pitch bend and a channel pressure of 100 are changes of `Gain`, `Tone` and `Mode` at their
 /// offsets, and the plugin is given no event for any of them.
 fn a_point_at_its_offset(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
@@ -130,13 +130,13 @@ fn a_point_at_its_offset(ctx: &Ctx<'_>) {
     assert!(all.iter().all(|s| matches!(s, Seen::Param(..))), "{all:?}");
     run(&mut processor);
     assert_eq!(heard(&mut controller), all, "sent once");
-    assert_eq!(processor.counts().events_dropped, Losses::ZERO);
-    assert_eq!(processor.counts().params_dropped, Losses::ZERO);
+    assert_eq!(processor.counts().input_events_dropped, Losses::ZERO);
+    assert_eq!(processor.counts().input_params_dropped, Losses::ZERO);
     end(controller, processor);
 }
 
 /// Every entry of the test plugin's table, with the second note input on: the message of its controller on its port and
-/// channel is a point of its parameter, and one mapped to an id the plugin did not declare is refused.
+/// channel is a change of its parameter, and one mapped to an id the plugin did not declare is refused.
 fn every_assignment(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::SECOND_NOTE_INPUT);
     let mut expected = Vec::new();
@@ -159,7 +159,7 @@ fn every_assignment(ctx: &Ctx<'_>) {
         if id == spec::UNDECLARED {
             assert_refused(
                 processor.push_event(what),
-                PushErrorKind::NotDelivered,
+                PushErrorKind::UnsupportedEvent,
                 what,
             );
         } else {
@@ -179,13 +179,13 @@ fn every_assignment(ctx: &Ctx<'_>) {
 fn not_mapped(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     let refused = [
-        (PushErrorKind::NotDelivered, midi(0, 0, control(75, 1))),
-        (PushErrorKind::NotDelivered, midi(0, 2, control(74, 1))),
-        (PushErrorKind::NotDelivered, midi(0, 1, bend(1))),
-        (PushErrorKind::NotDelivered, midi(0, 1, pressure(1))),
-        (PushErrorKind::NotDelivered, midi(0, 0, control(3, 1))),
+        (PushErrorKind::UnsupportedEvent, midi(0, 0, control(75, 1))),
+        (PushErrorKind::UnsupportedEvent, midi(0, 2, control(74, 1))),
+        (PushErrorKind::UnsupportedEvent, midi(0, 1, bend(1))),
+        (PushErrorKind::UnsupportedEvent, midi(0, 1, pressure(1))),
+        (PushErrorKind::UnsupportedEvent, midi(0, 0, control(3, 1))),
         (
-            PushErrorKind::NotDelivered,
+            PushErrorKind::UnsupportedEvent,
             midi(0, 0, Message::ProgramChange(seven(1))),
         ),
         // The test plugin names a parameter for bus 1, which this activation does not have.
@@ -197,7 +197,7 @@ fn not_mapped(ctx: &Ctx<'_>) {
         assert_refused(processor.push_event(what), kind, what);
     }
     assert_eq!(
-        processor.counts().events_dropped,
+        processor.counts().input_events_dropped,
         Losses::refused(refused.len() as u64)
     );
     run(&mut processor);
@@ -233,13 +233,13 @@ fn hidden_and_read_only(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// With room for two points a block and one event, a note and two controllers fit; a third point, of either call, is
+/// With room for two parameter changes a block and one event, a note and two controllers fit; a third change, of either call, is
 /// refused `Full`, a set value waits, and the next block has its room again.
 fn the_room_of_a_change(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
         setup.capacity = Capacity {
             events: count(1),
-            points: count(2),
+            param_changes: count(2),
             ..Capacity::default()
         };
     });
@@ -263,12 +263,12 @@ fn the_room_of_a_change(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(at(&mut controller, &[0]), [(0, gain, 1.0), (0, tone, 1.0)]);
     assert_eq!(controller.pending().len(), 1, "the value waits");
-    assert_eq!(processor.counts().events_dropped, Losses::refused(1));
-    assert_eq!(processor.counts().params_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_params_dropped, Losses::refused(1));
     push(&mut processor, 0, midi(0, 0, pressure(127)));
     run(&mut processor);
     assert_eq!(controller.pending().len(), 0);
-    let last = *points(&mut controller).last().expect("a point");
+    let last = *param_changes(&mut controller).last().expect("a change");
     assert_eq!(last, (mode, 1.0, 0));
     end(controller, processor);
 }
@@ -281,23 +281,26 @@ fn the_change_wins(ctx: &Ctx<'_>) {
     push_value(&mut processor, 10, gain, 0.25);
     push(&mut processor, 10, midi(0, 0, control(74, 64)));
     run(&mut processor);
-    assert_eq!(points(&mut controller), [(gain, 0.5, 9), (gain, 0.25, 10)]);
+    assert_eq!(
+        param_changes(&mut controller),
+        [(gain, 0.5, 9), (gain, 0.25, 10)]
+    );
 
     push(&mut processor, 0, midi(0, 0, control(74, 64)));
     push_value(&mut processor, 0, gain, 0.75);
     run(&mut processor);
-    assert_eq!(points(&mut controller)[2..], [(gain, 0.75, 0)]);
+    assert_eq!(param_changes(&mut controller)[2..], [(gain, 0.75, 0)]);
 
     controller
         .set(ParamId::new(gain), n(0.5))
         .expect("a set value");
     push(&mut processor, 0, midi(0, 0, control(74, 127)));
     run(&mut processor);
-    assert_eq!(points(&mut controller)[3..], [(gain, 1.0, 0)]);
+    assert_eq!(param_changes(&mut controller)[3..], [(gain, 1.0, 0)]);
     end(controller, processor);
 }
 
-/// Each call's offsets are in order on their own, the mapped messages among the events: the plugin is given the points
+/// Each call's offsets are in order on their own, the mapped messages among the events: the plugin is given the changes
 /// of both in one order.
 fn pushed_in_turn(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
@@ -318,7 +321,10 @@ fn pushed_in_turn(ctx: &Ctx<'_>) {
     let past = event(256, cc(1));
     assert_refused(processor.push_event(past), PushErrorKind::PastBlock, past);
     run(&mut processor);
-    let given: Vec<(u32, f64)> = points(&mut controller).iter().map(|p| (p.2, p.1)).collect();
+    let given: Vec<(u32, f64)> = param_changes(&mut controller)
+        .iter()
+        .map(|p| (p.2, p.1))
+        .collect();
     assert_eq!(
         given,
         [
@@ -349,16 +355,16 @@ fn a_block_that_does_not_run(ctx: &Ctx<'_>) {
     let error = block(&mut processor, FRAMES, None, &inputs, &mut outputs)
         .expect_err("a controller past the block");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
-    assert_eq!(processor.counts().events_dropped, Losses::refused(1));
-    assert_eq!(processor.counts().params_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_params_dropped, Losses::refused(1));
 
     configure_controller(&mut controller, spec::script::REFUSE_PROCESS);
     push_value(&mut processor, 1, spec::id::GAIN, 0.25);
     push(&mut processor, 0, cc);
     push(&mut processor, 2, cc);
     block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect_err("a failing block");
-    assert_eq!(processor.counts().events_dropped, Losses::refused(3));
-    assert_eq!(processor.counts().params_dropped, Losses::refused(2));
+    assert_eq!(processor.counts().input_events_dropped, Losses::refused(3));
+    assert_eq!(processor.counts().input_params_dropped, Losses::refused(2));
     configure_controller(&mut controller, 0);
     let before = heard(&mut controller).len();
     run(&mut processor);
@@ -367,11 +373,11 @@ fn a_block_that_does_not_run(ctx: &Ctx<'_>) {
 }
 
 /// A burst of mapped controllers beside pushed changes, more than the block holds, then blocks and a reset: nothing
-/// is allocated or freed, the sort of the two calls' points included. There are points enough that a sort which needs
+/// is allocated or freed, the sort of the two calls' changes included. There are changes enough that a sort which needs
 /// scratch room could not keep it on the stack.
 fn nothing_allocates(ctx: &Ctx<'_>) {
     let (controller, mut processor) = start_with(ctx, 0, |setup| {
-        setup.capacity.points = count(512);
+        setup.capacity.param_changes = count(512);
     });
     let inputs = main_signal::<f32>(2, FRAMES);
     let mut outputs = Audio::<f32>::unwritten(2, FRAMES);
@@ -409,7 +415,7 @@ fn nothing_allocates(ctx: &Ctx<'_>) {
             }
         });
     });
-    assert_eq!(processor.counts().events_dropped, Losses::refused(3));
+    assert_eq!(processor.counts().input_events_dropped, Losses::refused(3));
     reset(&mut processor);
     end(controller, processor);
 }
@@ -419,7 +425,7 @@ fn assert_remapped(controller: &mut Controller, processor: &mut Processor<f32>, 
     let gone = event(offset, midi(0, 0, bend(1)));
     assert_refused(
         processor.push_event(gone),
-        PushErrorKind::NotDelivered,
+        PushErrorKind::UnsupportedEvent,
         gone,
     );
     push(processor, offset, midi(0, 0, control(74, 127)));

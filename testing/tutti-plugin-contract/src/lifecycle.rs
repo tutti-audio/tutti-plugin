@@ -183,7 +183,7 @@ fn end<F: Float>(controller: Controller, processor: Processor<F>) {
     let closed = controller
         .close(processor)
         .unwrap_or_else(|e| panic!("the test plugin does not close: {e:?}"));
-    assert!(closed.refused.is_none(), "{:?}", closed.refused);
+    assert!(closed.stop_error.is_none(), "{:?}", closed.stop_error);
 }
 
 /// The plugin an activation that did not happen gave back, with the error.
@@ -622,7 +622,7 @@ fn a_refused_deactivation_is_reported(ctx: &Ctx<'_>) {
     let deactivated = controller
         .deactivate(processor)
         .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
-    assert_refused_deactivation(deactivated.refused.as_ref());
+    assert_refused_deactivation(deactivated.stop_error.as_ref());
     let mut plugin = deactivated.plugin;
     let saved = transcripts(&mut plugin).swap_remove(0);
     assert_eq!(saved.of(Kind::Deactivate).count(), 1, "the plugin was told");
@@ -636,7 +636,7 @@ fn a_refused_deactivation_is_reported_by_close(ctx: &Ctx<'_>) {
     let closed = controller
         .close(processor)
         .unwrap_or_else(|e| panic!("close: {e:?}"));
-    assert_refused_deactivation(closed.refused.as_ref());
+    assert_refused_deactivation(closed.stop_error.as_ref());
 }
 
 fn assert_refused_deactivation(refused: Option<&tutti_plugin_types::Error>) {
