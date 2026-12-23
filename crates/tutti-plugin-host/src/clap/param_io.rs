@@ -53,7 +53,7 @@ pub(super) struct ClapParam {
 }
 
 /// The main thread's half of a CLAP activation.
-pub(crate) struct Main {
+pub(crate) struct ClapControllerBinding {
     pub(crate) plugin: Plugin<Active>,
     /// In slot order.
     params: Box<[ClapParam]>,
@@ -282,7 +282,10 @@ impl Table {
     }
 
     /// The two halves of the activated plugin's values.
-    pub(crate) fn split(self, plugin: Plugin<Active>) -> (Main, ParamSender, ProcessorParams) {
+    pub(crate) fn split(
+        self,
+        plugin: Plugin<Active>,
+    ) -> (ClapControllerBinding, ParamSender, ProcessorParams) {
         let listed = self
             .0
             .iter()
@@ -299,7 +302,7 @@ impl Table {
             edits: recorder,
         };
         (
-            Main {
+            ClapControllerBinding {
                 plugin,
                 params: self.0,
                 edits: taker,
@@ -451,12 +454,12 @@ fn push_modulation(
     events_in::push(list, offset, events_in::modulation(event));
 }
 
-impl ControllerBinding for Main {
+impl ControllerBinding for ClapControllerBinding {
     /// The layer's own typestate keeps the plugin from being busy.
     fn deactivate(
         self: Box<Self>,
     ) -> Result<Deactivated<crate::format::Loaded>, Failed<Box<dyn ControllerBinding>>> {
-        let Main {
+        let ClapControllerBinding {
             plugin,
             params,
             edits,
@@ -466,7 +469,7 @@ impl ControllerBinding for Main {
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(
-                    Box::new(Main {
+                    Box::new(ClapControllerBinding {
                         plugin,
                         params,
                         edits,
@@ -478,7 +481,7 @@ impl ControllerBinding for Main {
     }
 
     fn close(self: Box<Self>) -> Result<Closed, Failed<Box<dyn ControllerBinding>>> {
-        let Main {
+        let ClapControllerBinding {
             plugin,
             params,
             edits,
@@ -488,7 +491,7 @@ impl ControllerBinding for Main {
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(
-                    Box::new(Main {
+                    Box::new(ClapControllerBinding {
                         plugin,
                         params,
                         edits,

@@ -13,7 +13,7 @@ use crate::clap::error_map;
 use crate::clap::notices::take_raised;
 use crate::clap::param_io;
 use crate::clap::ports::note_ports;
-use crate::clap::process::Audio;
+use crate::clap::process::ClapProcessorBinding;
 use crate::format::Loaded;
 use crate::input::BlockInput;
 
@@ -55,7 +55,7 @@ pub(crate) fn activate<F: Float>(
         "the layout was checked against these ports before activation, so it has one entry per audio port",
     );
     let (main, sender, params) = params.split(active);
-    let audio = Audio::new(processor, params, events, setup);
+    let audio = ClapProcessorBinding::new(processor, params, events, setup);
     Ok(Activated {
         controller: Box::new(main),
         sender,

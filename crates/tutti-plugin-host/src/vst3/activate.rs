@@ -19,7 +19,7 @@ use crate::vst3::events_in::ParamQueues;
 use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::raised;
 use crate::vst3::param_io::{self, PARAM_QUEUES};
-use crate::vst3::process::Audio;
+use crate::vst3::process::Vst3ProcessorBinding;
 
 /// Activates the plugin for `F`: the plugin is set up for `F`, the buses are switched on or off, and it is activated.
 pub(crate) fn activate<F: Float>(
@@ -94,7 +94,12 @@ pub(crate) fn activate<F: Float>(
     Ok(Activated {
         controller: Box::new(main),
         sender,
-        processor: Box::new(Audio::new(processor, params, input_events(setup), setup)),
+        processor: Box::new(Vst3ProcessorBinding::new(
+            processor,
+            params,
+            input_events(setup),
+            setup,
+        )),
         input: BlockInput::new(setup, &note_ports, slots, PARAM_QUEUES),
         activation,
         raised,

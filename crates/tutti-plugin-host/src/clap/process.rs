@@ -25,7 +25,7 @@ use tutti_plugin_types::ProcessError;
 pub(super) const FLUSH_FRAMES: Samples = Samples::new(1);
 
 /// The audio-thread half of a CLAP activation.
-pub(crate) struct Audio {
+pub(crate) struct ClapProcessorBinding {
     processor: Processor,
     active_inputs: usize,
     active_outputs: usize,
@@ -39,14 +39,14 @@ pub(crate) struct Audio {
     out: OutEvents,
 }
 
-impl Audio {
+impl ClapProcessorBinding {
     /// `input_events` is the most events one block's input list carries.
     pub(crate) fn new(
         processor: Processor,
         params: ProcessorParams,
         input_events: usize,
         setup: &Setup,
-    ) -> Audio {
+    ) -> ClapProcessorBinding {
         let active = |entries: &[Option<_>]| entries.iter().filter(|e| e.is_some()).count();
         let capacity = setup.capacity;
         let events = usize::try_from(capacity.out_events.get())
@@ -55,7 +55,7 @@ impl Audio {
                 usize::try_from(capacity.out_param_changes.get()).unwrap_or(usize::MAX),
             );
         let bytes = usize::try_from(capacity.out_sysex_bytes.get()).unwrap_or(usize::MAX);
-        Audio {
+        ClapProcessorBinding {
             processor,
             active_inputs: active(setup.layout.inputs()),
             active_outputs: active(setup.layout.outputs()),
@@ -68,7 +68,7 @@ impl Audio {
     }
 }
 
-impl<F: Float> ProcessorBinding<F> for Audio {
+impl<F: Float> ProcessorBinding<F> for ClapProcessorBinding {
     /// One block: see [`Processor::process`](crate::Processor::process). Nothing here allocates.
     fn process(
         &mut self,

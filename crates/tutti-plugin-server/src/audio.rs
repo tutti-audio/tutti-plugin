@@ -142,30 +142,30 @@ pub(crate) fn start<F: Width>(
     params: usize,
     signal: Arc<Signal>,
 ) -> Result<Running, (Error, Option<Processor<F>>)> {
-    let audio = Audio::new(processor, setup, params);
+    let runner = BlockRunner::new(processor, setup, params);
     let mode = setup.mode;
-    let (give, taken) = mpsc::sync_channel::<Audio<F>>(1);
+    let (give, taken) = mpsc::sync_channel::<BlockRunner<F>>(1);
     let (report, priority) = mpsc::sync_channel(1);
     let spawned = thread::Builder::new().name(name).spawn(move || {
         // Sent before the thread has anything to wait for.
-        let audio = taken.recv().expect("the processor is sent to the thread");
-        run(audio, mode, responder, &signal, &report)
+        let runner = taken.recv().expect("the processor is sent to the thread");
+        run(runner, mode, responder, &signal, &report)
     });
     let thread = match spawned {
         Ok(thread) => thread,
         Err(e) => {
             let error = Error::new(ErrorKind::Io, "activate: no audio thread").with_source(e);
-            return Err((error, Some(audio.processor)));
+            return Err((error, Some(runner.processor)));
         }
     };
     // The thread waits for it.
-    let _ = give.send(audio);
+    let _ = give.send(runner);
     let realtime = priority.recv().unwrap_or(None);
     Ok(Running { thread, realtime })
 }
 
 /// A processor and the room its blocks need.
-struct Audio<F: Float> {
+struct BlockRunner<F: Float> {
     processor: Processor<F>,
     shape: Shape,
     request: Box<[u8]>,
@@ -177,13 +177,13 @@ struct Audio<F: Float> {
     wakes: Wakes,
 }
 
-impl<F: Float> Audio<F> {
-    fn new(processor: Processor<F>, setup: &Setup, params: usize) -> Audio<F> {
+impl<F: Float> BlockRunner<F> {
+    fn new(processor: Processor<F>, setup: &Setup, params: usize) -> BlockRunner<F> {
         let shape = Shape::of::<F>(setup);
         let samples = |ports: &[usize]| {
             vec![F::SILENCE; ports.iter().sum::<usize>() * shape.max_block].into_boxed_slice()
         };
-        Audio {
+        BlockRunner {
             processor,
             request: vec![0; shape.request_len()].into_boxed_slice(),
             reply: vec![0; shape.reply_len()].into_boxed_slice(),
@@ -209,7 +209,7 @@ impl<F: Fn()> Drop for OnPanic<F> {
 }
 
 fn run<F: Width>(
-    mut audio: Audio<F>,
+    mut runner: BlockRunner<F>,
     mode: ProcessMode,
     mut responder: Responder,
     signal: &Signal,
@@ -225,10 +225,10 @@ fn run<F: Width>(
     };
     let _ = report.send(refused);
     loop {
-        let received = match responder.recv_timeout(audio.wakes.wait(), &mut audio.request) {
+        let received = match responder.recv_timeout(runner.wakes.wait(), &mut runner.request) {
             Ok(received) => received,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                if audio.wakes.quiet() {
+                if runner.wakes.quiet() {
                     signal.raise();
                 }
                 continue;
@@ -239,11 +239,11 @@ fn run<F: Width>(
         // What the plugin's Objective-C hands out unowned in a block is released with it.
         let wake = crate::os::pool(|| {
             let realtime = is_realtime.then(RealtimeScope::enter);
-            let answer = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
+            let answer = runner.answer(received.len, signal.restores.load(Ordering::Acquire));
             // A client that is gone is found by the next receive.
-            let _ = responder.reply(received.seq, &audio.reply[..answer.len]);
-            let left = audio.processor.take_for_controller();
-            let wake = audio.wakes.block(left, answer.gesture, answer.frames);
+            let _ = responder.reply(received.seq, &runner.reply[..answer.len]);
+            let left = runner.processor.take_for_controller();
+            let wake = runner.wakes.block(left, answer.gesture, answer.frames);
             drop(realtime);
             wake
         });
@@ -255,7 +255,7 @@ fn run<F: Width>(
     }
     signal.stopped.store(true, Ordering::Release);
     signal.raise();
-    F::either(audio.processor)
+    F::either(runner.processor)
 }
 
 /// What the activation's answer says of a refused ask for real-time priority.
@@ -307,7 +307,7 @@ impl Failed {
     }
 }
 
-/// What [`Audio::answer`] did with a request.
+/// What [`BlockRunner::answer`] did with a request.
 struct Answered {
     /// The reply's length.
     len: usize,
@@ -317,7 +317,7 @@ struct Answered {
     gesture: bool,
 }
 
-impl<F: Float> Audio<F> {
+impl<F: Float> BlockRunner<F> {
     /// Runs the request of `len` bytes and writes its reply.
     fn answer(&mut self, len: usize, restores: u32) -> Answered {
         let done = self.run(len, restores);
@@ -356,7 +356,7 @@ impl<F: Float> Audio<F> {
     /// Reads the request and runs it. Returns the frames of audio the reply carries, and what the plugin answered to
     /// a block.
     fn run(&mut self, len: usize, restores: u32) -> Result<(usize, Option<ProcessStatus>), Failed> {
-        let Audio {
+        let BlockRunner {
             processor,
             shape,
             request,

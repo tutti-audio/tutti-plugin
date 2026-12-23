@@ -51,7 +51,7 @@ use tutti_plugin_types::Deactivated;
 pub(crate) const PARAM_QUEUES: usize = 128;
 
 /// The main thread's half of a VST 3 activation.
-pub(crate) struct Main {
+pub(crate) struct Vst3ControllerBinding {
     pub(crate) plugin: Plugin<Active>,
     /// In slot order.
     ids: Box<[ParamId]>,
@@ -126,7 +126,7 @@ impl Table {
         tail: Tail,
         mapping: Mapping,
         event_inputs: &[EventPort],
-    ) -> (Main, ParamSender, ProcessorParams) {
+    ) -> (Vst3ControllerBinding, ParamSender, ProcessorParams) {
         let ids = self.ids();
         // A value the controller does not give, or one that is none, is not known.
         let last = match plugin.params() {
@@ -146,7 +146,7 @@ impl Table {
             last,
             queues: ParamQueues::new(ids.len(), PARAM_QUEUES.min(ids.len()), items),
         };
-        let main = Main {
+        let main = Vst3ControllerBinding {
             plugin,
             ids,
             tail,
@@ -437,12 +437,12 @@ fn refused(call: &str, id: ParamId, error: tutti_vst3::Error) -> Error {
     error_map::vst3(format!("{call}: parameter {}", id.get()), error)
 }
 
-impl ControllerBinding for Main {
+impl ControllerBinding for Vst3ControllerBinding {
     /// A plugin that refuses `setActive(false)` is deactivated all the same, and its refusal is beside the plugin.
     fn deactivate(
         self: Box<Self>,
     ) -> Result<Deactivated<crate::format::Loaded>, Failed<Box<dyn ControllerBinding>>> {
-        let Main {
+        let Vst3ControllerBinding {
             plugin,
             ids,
             tail,
@@ -464,7 +464,7 @@ impl ControllerBinding for Main {
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(
-                    Box::new(Main {
+                    Box::new(Vst3ControllerBinding {
                         plugin,
                         ids,
                         tail,
@@ -480,7 +480,7 @@ impl ControllerBinding for Main {
     }
 
     fn close(self: Box<Self>) -> Result<Closed, Failed<Box<dyn ControllerBinding>>> {
-        let Main {
+        let Vst3ControllerBinding {
             plugin,
             ids,
             tail,
@@ -494,7 +494,7 @@ impl ControllerBinding for Main {
             Err(failed) => {
                 let (plugin, error) = failed.into_parts();
                 Err(Failed::new(
-                    Box::new(Main {
+                    Box::new(Vst3ControllerBinding {
                         plugin,
                         ids,
                         tail,

@@ -24,7 +24,7 @@ use crate::vst3::transport;
 use tutti_plugin_types::ProcessError;
 
 /// The audio-thread half of a VST 3 activation.
-pub(crate) struct Audio {
+pub(crate) struct Vst3ProcessorBinding {
     processor: Processor,
     active_inputs: usize,
     active_outputs: usize,
@@ -40,17 +40,17 @@ pub(crate) struct Audio {
     changes: OutChanges,
 }
 
-impl Audio {
+impl Vst3ProcessorBinding {
     /// `input_events` is the most events one block gives the plugin.
     pub(crate) fn new(
         processor: Processor,
         params: ProcessorParams,
         input_events: usize,
         setup: &Setup,
-    ) -> Audio {
+    ) -> Vst3ProcessorBinding {
         let active = |entries: &[Option<_>]| entries.iter().filter(|e| e.is_some()).count();
         let output = output_capacity(setup);
-        Audio {
+        Vst3ProcessorBinding {
             processor,
             active_inputs: active(setup.layout.inputs()),
             active_outputs: active(setup.layout.outputs()),
@@ -64,7 +64,7 @@ impl Audio {
     }
 }
 
-impl<F: Float> ProcessorBinding<F> for Audio {
+impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
     /// One block: see [`Processor::process`](crate::Processor::process). Nothing here allocates.
     fn process(
         &mut self,
