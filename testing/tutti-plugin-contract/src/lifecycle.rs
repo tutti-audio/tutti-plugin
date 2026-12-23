@@ -15,7 +15,7 @@ use crate::{Format, spec};
 
 /// The lifecycle cases that apply to `format`: a case only a format can fail is listed for that format alone.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
-    let common: [(&'static str, Case); 20] = [
+    let common: [(&'static str, Case); 21] = [
         (
             "the_plugin_is_told_the_render_mode",
             the_plugin_is_told_the_render_mode,
@@ -68,6 +68,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         (
             "a_processor_of_another_plugin_is_handed_back",
             a_processor_of_another_plugin_is_handed_back,
+        ),
+        (
+            "a_processor_of_the_other_format_is_handed_back",
+            a_processor_of_the_other_format_is_handed_back,
         ),
         (
             "close_ends_deactivated_then_terminated",
@@ -555,6 +559,19 @@ fn a_processor_of_another_plugin_is_handed_back(ctx: &Ctx<'_>) {
     let (a, pb) = failed.into_inner();
     end(a, pa);
     end(b, pb);
+}
+
+/// The plugins of the two formats have ids of their own, so a processor of the other format is handed back too.
+fn a_processor_of_the_other_format_is_handed_back(ctx: &Ctx<'_>) {
+    for &format in Format::ALL.iter().filter(|&&format| format != ctx.format) {
+        let (a, pa) = activated(ctx);
+        let (b, pb) = activated(&Ctx { format, ..*ctx });
+        let failed = a.close(pb).expect_err("another plugin's processor");
+        assert_eq!(failed.error().kind(), ErrorKind::InvalidInput);
+        let (a, pb) = failed.into_inner();
+        end(a, pa);
+        end(b, pb);
+    }
 }
 
 /// A plugin that ends is deactivated and then terminated, as another plugin of the same library sees: processing never

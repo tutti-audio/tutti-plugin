@@ -4,8 +4,7 @@
 use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
-    Closed, Error, ErrorKind, Failed, Host, InstanceId, Layout, ParamInfo, PluginSource, Ports,
-    Setup, State,
+    Closed, Error, ErrorKind, Failed, Host, Layout, ParamInfo, PluginSource, Ports, Setup, State,
 };
 
 use crate::activate::Activated;
@@ -101,8 +100,6 @@ pub(crate) fn only<T>(ids: Vec<T>, show: impl Fn(T) -> Option<PluginId>) -> Resu
 /// A format's loaded, inactive plugin.
 pub(crate) trait FormatPlugin: Sized {
     fn format(&self) -> Format;
-
-    fn instance(&self) -> InstanceId;
 
     fn ports(&mut self) -> Result<Ports, Error>;
 

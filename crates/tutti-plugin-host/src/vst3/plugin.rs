@@ -2,9 +2,7 @@
 
 use tutti_buffers::Float;
 use tutti_plugin_db::Format;
-use tutti_plugin_types::{
-    Closed, Error, Failed, InstanceId, Layout, ParamInfo, Ports, Setup, State,
-};
+use tutti_plugin_types::{Closed, Error, Failed, Layout, ParamInfo, Ports, Setup, State};
 use tutti_vst3::{Inactive, Plugin as Binding};
 
 use crate::activate::Activated;
@@ -17,10 +15,6 @@ use crate::vst3::{activate, edits, error_map, layout, notices, params, ports, st
 impl FormatPlugin for Binding<Inactive> {
     fn format(&self) -> Format {
         Format::Vst3
-    }
-
-    fn instance(&self) -> InstanceId {
-        InstanceId(self.id().get())
     }
 
     fn ports(&mut self) -> Result<Ports, Error> {

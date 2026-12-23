@@ -338,7 +338,11 @@ impl Controller {
                 // The next activation reads the tail.
                 deactivated.notices = inner.notices.notices(None);
                 deactivated.notices.extend(inner.edits);
-                Ok(deactivated.map(|loaded| Plugin { loaded, resize }))
+                Ok(deactivated.map(|loaded| Plugin {
+                    loaded,
+                    instance: inner.instance,
+                    resize,
+                }))
             }
             Err(failed) => Err(failed.map(|binding| Controller {
                 binding,

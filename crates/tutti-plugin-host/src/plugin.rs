@@ -2,6 +2,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{Closed, Error, Failed, Host, InstanceId, ParamInfo, PluginSource, Ports};
@@ -9,6 +10,9 @@ use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::editor::Resize;
 use crate::format::{FormatPlugin, Loaded, each_format};
+
+/// The number of the next instance. Each format's crate counts its own plugins, so their ids can be equal.
+static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
 /// A loaded CLAP or VST 3 plugin that is not playing yet.
 ///
@@ -35,6 +39,7 @@ use crate::format::{FormatPlugin, Loaded, each_format};
 /// ```
 pub struct Plugin {
     pub(crate) loaded: Loaded,
+    pub(crate) instance: InstanceId,
     /// The app's answer to the resizes the plugin's editor asks for, which an [open](crate::Editor::open_in) sets.
     pub(crate) resize: Resize,
 }
@@ -87,7 +92,11 @@ impl Plugin {
         let source = source.into();
         let resize: Resize = Rc::new(RefCell::new(crate::editor::no_answer()));
         let loaded = Loaded::load(&source, host, Rc::clone(&resize), main)?;
-        Ok(Plugin { loaded, resize })
+        Ok(Plugin {
+            loaded,
+            instance: InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)),
+            resize,
+        })
     }
 
     /// Returns the id of this instance.
@@ -95,7 +104,7 @@ impl Plugin {
     /// Two plugins loaded in this process never have the same id, even if they come from the same file.
     #[must_use]
     pub fn id(&self) -> InstanceId {
-        each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::instance(plugin))
+        self.instance
     }
 
     /// Closes the plugin and frees its resources.
@@ -111,6 +120,7 @@ impl Plugin {
         each_format!(self.loaded, Loaded(plugin) => FormatPlugin::close(plugin)).map_err(|failed| {
             failed.map(|loaded| Plugin {
                 loaded,
+                instance: self.instance,
                 resize: self.resize,
             })
         })

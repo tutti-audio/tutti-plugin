@@ -99,6 +99,7 @@ impl Plugin {
         .map_err(|failed| {
             failed.map(|loaded| Plugin {
                 loaded,
+                instance,
                 resize: Rc::clone(&resize),
             })
         })?;
