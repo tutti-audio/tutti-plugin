@@ -1185,6 +1185,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-plugin"
+version = "0.1.0"
+dependencies = [
+ "dpi",
+ "keyboard-types",
+ "libtest-mimic",
+ "raw-window-handle",
+ "serde_json",
+ "tempfile",
+ "tutti-ara",
+ "tutti-buffers",
+ "tutti-clap",
+ "tutti-events",
+ "tutti-midi1",
+ "tutti-music",
+ "tutti-plugin-client",
+ "tutti-plugin-db",
+ "tutti-plugin-host",
+ "tutti-plugin-probe",
+ "tutti-plugin-server",
+ "tutti-plugin-types",
+ "tutti-plugin-ump",
+ "tutti-rt-main-thread",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-vst3",
+]
+
+[[package]]
 name = "tutti-plugin-child"
 version = "0.1.0"
 dependencies = [

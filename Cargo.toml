@@ -11,6 +11,7 @@ members = [
     "crates/tutti-plugin-client",
     "crates/tutti-plugin-server",
     "crates/tutti-plugin-ump",
+    "crates/tutti-plugin",
     "testing/tutti-plugin-contract",
     "testing/tutti-fault-plugin",
     "testing/tutti-shared-plugin",

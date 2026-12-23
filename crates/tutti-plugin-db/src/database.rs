@@ -102,7 +102,8 @@ impl Database {
         Some(row)
     }
 
-    /// The row of this path.
+    /// The row whose [`PluginFile::path`](crate::PluginFile::path) this is: a canonical path, on Windows without its
+    /// `\\?\` prefix.
     pub fn get(&self, path: &Path) -> Option<&FileRecord> {
         self.rows.get(path)
     }

@@ -18,32 +18,33 @@ rustdoc is the truth.
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo clippy --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --all-targets -- -D warnings   # no feature
+cargo clippy --workspace --exclude tutti-plugin --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --all-targets -- -D warnings   # no feature
 cargo clippy -p tutti-plugin-scan -p tutti-plugin-probe --all-targets --features clap -- -D warnings   # and vst3
 cargo clippy -p tutti-plugin-host --all-targets --features clap -- -D warnings   # and vst3, clap,ara, vst3,ara
 cargo clippy -p tutti-plugin-server --all-targets --features clap -- -D warnings   # and vst3; its tests need both
+cargo clippy -p tutti-plugin --all-targets --no-default-features --features clap -- -D warnings   # and vst3
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                         # the library the probe's and server's tests open
 cargo build -p tutti-shared-plugin                        # the test plugin the host's contract and the server's tests open
 cargo build -p tutti-ara-test-shell --lib --examples         # the ARA plugin the contract's ARA tests open (not --all-targets)
 cargo nextest run --workspace --all-features              # not `cargo test`
-cargo nextest run --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server
+cargo nextest run --workspace --exclude tutti-plugin --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server
 cargo nextest run -p tutti-plugin-scan -p tutti-plugin-probe --features clap   # and vst3
 cargo nextest run -p tutti-plugin-host --features clap     # and vst3, clap,ara, vst3,ara
 cargo test --workspace --all-features --doc               # nextest does not run doctests
-cargo test --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --doc
+cargo test --workspace --exclude tutti-plugin --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --doc
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --no-deps
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --exclude tutti-plugin --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --no-deps
 cargo tree -d --workspace --target all -e normal,build,dev --depth 0 --prefix none   # no `tutti-` line; also with --all-features, --features clap, vst3
 cargo deny check
 cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc --all-features
-cargo clippy --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --all-targets --target x86_64-pc-windows-msvc
+cargo clippy --workspace --exclude tutti-plugin --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --all-targets --target x86_64-pc-windows-msvc
 cargo clippy --workspace --all-targets --target aarch64-apple-darwin --all-features
-cargo clippy --workspace --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --all-targets --target aarch64-apple-darwin
+cargo clippy --workspace --exclude tutti-plugin --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --all-targets --target aarch64-apple-darwin
 ```
 
-`tutti-plugin-host` needs a format feature, and so does the server, which forwards its own to it; the contract builds
-the host with all of them. So a workspace run with no feature leaves the three out, and the host and the server with one
+`tutti-plugin-host` needs a format feature, and so do the server and `tutti-plugin`, which forward their own to it; the contract builds
+the host with all of them. So a workspace run with no feature leaves the four out, and the host and the server with one
 format are linted by package (`-p`; the host is tested the same way).
 
 `rust-toolchain.toml` pins the toolchain and `Cargo.lock` is committed (`--locked`). Never set
@@ -55,21 +56,26 @@ The plugin layer stands on its own: nothing in it assumes tutti's graph, session
 marking, denormal mode, scheduling); a call does what it needs or tells the app to. Dependencies point strictly down; the
 numbers are an order, lowest first, and not a chain: a crate depends only on the lower crates it names.
 
-0. `tutti-plugin-child`: a child process and everything it starts (a process group, a job object), how it ended, an
-   executable beside the app's, and switching off the system's crash dialogs. Depends on std and the OS bindings
+A crate knows nothing of the ones above it: no name, flag, enum or module of its own is about its callers, and its rustdoc
+names none of them. What a caller needs of a lower crate is added there as what it is, not as what it is for. What two
+crates of one level share is a lower crate (`tutti-plugin-wire` is the client's and the server's contract). A README may
+point an app to `tutti-plugin`.
+
+0. `tutti-plugin-child`: a child process and everything it starts (a process group, a job object), how it ended, and switching off the system's crash dialogs. Depends on std and the OS bindings
    (`libc`, `rustix`, `windows-sys`); used by the probe, the client and the server.
 1. `tutti-plugin-db`: plain records and facts. No binding, no file system, no process, no thread,
    no decision (blame, retry, cacheability are scan's). Depends on std, and `serde` behind a feature.
 2. `tutti-plugin-types`: the values a host and its out-of-process twin exchange (`Error`, `ErrorKind`, `InstanceId`,
    the parameter, port, event, transport and state values, a block's `Process` and `Output`, `Closed` with the plugin's
-   log, `Failed` and the counts). Values only: no binding, no file system, no process, no thread, no `unsafe`. Depends
+   log, `Failed` and the counts). Values only: no binding, no file system, no process, no thread, no `unsafe`. What to load (`PluginSource`), who hosts (`Host`, `Wake`) and
+   the refusals both hostings answer (`PushError`, `ProcessError`, `Deactivated`) are here, once. Depends
    on db, the value crates of the other repositories (`tutti-units`, `tutti-param`, `tutti-music`, `tutti-buffers`,
    `tutti-midi1`, and `tutti-events`, whose `Timed` times its events), `dpi`, `bitflags`, and `serde` (with `serde_bytes`) behind a feature; never on scan, probe, host, a format binding, IPC, a graph or a UI toolkit.
 3. `tutti-plugin-scan`: finding plugin files (the one walk of the file system) and all policy as pure functions,
    and behind feature `sentinel` the crash sentinel (files and a private `postcard` frame, no process and no
    thread). The format bindings (`tutti-clap`, `tutti-vst3`) come in only behind per-format features, and with
    them `describe`, which loads a plugin's module.
-4. `tutti-plugin-probe`: describes plugins out of process with time limits: the child binary, `Prober`, `Probes`.
+4. `tutti-plugin-probe`: describes plugins out of process with time limits: the child's `run`, `Prober`, `Probes`, and `Scanner`, the whole scan an app runs.
    Depends on child, db and scan (with its `sentinel` feature), on `tracing` for diagnostics, and on `shared_child` to wait
    for a child and kill it from two threads. It follows the I/O-crate rule: a call blocks only on a child's exit, up
    to the limit the caller sets; it owns and names the thread that waits for each child, and joins it on drop. It has
@@ -88,15 +94,18 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    instants and descriptor events), `flush-denormals` and `arrayvec`, and on `tracing`
    (`vst3`) for diagnostics; never on scan or probe. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.
    `Processor::{process, flush, reset}` never allocate, free, lock, wait or log, and the contract runs them under
-   `assert_no_alloc`.
+   `assert_no_alloc`. The steps an app has as one call are apart in
+   `param_values` and `editor_window`.
 
 6. `tutti-plugin-ump`: Universal MIDI Packets to the events a host pushes, one note id per note, and a plugin's
    output events back to packets. Sans-IO: only `Converter::new` allocates. Depends on `tutti-ump` (from
    `tutti-midi-spec`, its per-note state) and types, and their value crates (`tutti-midi1`, `tutti-units`); never on the
-   host, a format binding, scan or probe. Nothing depends on it but the contract. `#![forbid(unsafe_code)]`.
+   host, a format binding, scan or probe. Only `tutti-plugin` and the contract depend on it. `#![forbid(unsafe_code)]`.
 
-7. `tutti-plugin-client`: the app's side of plugins hosted in a server process, and the messages both sides speak
-   (the `#[doc(hidden)]` `wire` module, whose `wire::block` is a block as it lies in shared memory). Depends on child,
+7. `tutti-plugin-wire`: the messages the client and the server speak, and a block as it lies in shared memory
+   (`block`). Values and their encoding only. Depends on db, types, `tutti-ipc-exchange` and the value crates, and behind `ara` on
+   `tutti-ara`; used by the client and the server alone. `#![forbid(unsafe_code)]`.
+8. `tutti-plugin-client`: the app's side of plugins hosted in a server process. Depends on wire, child,
    db and types, the value crates its API names, `tutti-ipc-channel` (with `serde` and `postcard`),
    `tutti-ipc-exchange` (an activation's blocks), `tutti-rt-seqlock` and `tutti-rt-metrics` (the values set for an
    active plugin, to its processor), `bytemuck` and `raw-window-handle` (an editor's parent window), and behind `ara`
@@ -105,14 +114,19 @@ numbers are an order, lowest first, and not a chain: a crate depends only on the
    the app's audio. No call waits for the server but `spawn`, a
    `Reply`'s waits and `Processor::recv_deadline`, and no drop waits for a hung one. A `Processor`'s methods never
    allocate, free, lock or touch the channel. `#![forbid(unsafe_code)]`.
-8. `tutti-plugin-server`: the server, a library and its one-line executable. Depends on client, child, host (the
-   features `clap` and `vst3` forward to it, and `ara` to it and the client, with `tutti-ara` and `tutti-units`),
+9. `tutti-plugin-server`: the server, a library and its one-line executable. Depends on wire, types, child, host (the
+   features `clap` and `vst3` forward to it, and `ara` to it and wire, with `tutti-ara` and `tutti-units`),
    `tutti-ipc-channel`, `tutti-ipc-exchange`, `tutti-rt-main-thread`, `tutti-rt-scope`, `thread-priority`, `bytemuck`,
    `arrayvec` and `raw-window-handle`, and for its main loop and editor windows on the OS bindings: `libc` and `rustix`
    on unix, `x11rb` on Linux, `objc2`, `objc2-app-kit`, `objc2-foundation` and `core-foundation-sys` on macOS,
    `windows-sys` on Windows. Its main thread is the plugins' main thread; each active plugin has an
    audio thread of its own, which the main thread never waits for while it is in the plugin. `unsafe` is in its private `os`
    module alone.
+10. `tutti-plugin`: the one crate an app depends on. A facade: it re-exports the others under one path per name (the values
+   both hostings share at its root, the hostings in `in_process` and `server`, `scan`, `ump`, and the crates of the
+   quantities under plain names) and holds no logic but `ChildProgram`, which makes the app its own child. A type its
+   public API names is nameable from it, and what only this repository's crates call is not exported. A new thing an app
+   needs goes to the crate that owns it, and there is one way to do it.
 
 `testing/tutti-fault-plugin` (never shipped) is the plugin the probe's and the server's tests load: a CLAP and VST 3
 library that crashes, hangs, exits, prints, reads its input or refuses as its sidecar file says.
