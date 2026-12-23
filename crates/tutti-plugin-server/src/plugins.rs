@@ -14,12 +14,13 @@ use std::sync::Arc;
 
 use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
 use tutti_plugin_host::Plugin;
-use tutti_plugin_host::tutti_plugin_db::Format;
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice};
+use tutti_plugin_host::tutti_plugin_db::{Format, PluginId};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice, ParamId, Setup};
 use tutti_plugin_types::{Host, PluginSource};
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{Answer, Ask, Hello, Message, PROTOCOL, Request, VERSION};
 use tutti_rt_main_thread::MainThreadMarker;
+use tutti_units::Normalized;
 
 use crate::audio::Signal;
 use crate::os::{self, Waker};
@@ -293,78 +294,16 @@ impl Plugins {
                 host_name,
                 host_version,
             } => {
-                let signal = Arc::new(Signal::new(self.waker.clone()));
-                let raise = Arc::clone(&signal);
-                let host = Host::new(host_name, host_version).with_wake(move || raise.raise());
-                let window = editor::Slot::default();
-                let mut source = PluginSource::new(file);
-                if let Some(plugin) = plugin {
-                    source = source.with_id(plugin);
-                }
-                let mut loaded = Plugin::load(source, &host, self.main)?;
-                // A CLAP plugin is asked, which is cheap. A VST 3 plugin answers only by making its view, which for
-                // many is their whole interface: it is taken to have one, and an open finds out.
-                let editor = loaded.format() == Format::Vst3 || loaded.editor().is_some();
-                let (plugin_id, name) = (loaded.plugin_id(), loaded.name().to_owned());
-                let state = State::Inactive(loaded);
-                let instance = Instance {
-                    signal,
-                    state,
-                    window,
-                    ara: ara::Extension::default(),
-                };
-                self.plugins.insert(id, instance);
-                Ok(Answer::Loaded {
-                    editor,
-                    plugin_id,
-                    name,
-                })
+                let host = (host_name, host_version);
+                self.load(id, PluginSource::new(file), plugin, host)
             }
             Ask::Abandon => {
                 self.active(name, id)?.abandoned = true;
                 Ok(Answer::Done)
             }
-            Ask::Tell { id: param, value } => {
-                let refused = self
-                    .active(name, id)?
-                    .controller()?
-                    .set_controller_value(param, value)
-                    .is_err();
-                if refused {
-                    self.tell_notices(id, vec![Notice::SetRefused { id: param }]);
-                }
-                Ok(Answer::Done)
-            }
+            Ask::Tell { id: param, value } => self.tell_value(name, id, param, value),
             Ask::Activate { setup, wide, edits } => {
-                let instance = self.plugins.remove(&id).ok_or_else(|| closed(name))?;
-                let State::Inactive(plugin) = instance.state else {
-                    self.plugins.insert(id, instance);
-                    return Err(Error::new(
-                        ErrorKind::InvalidInput,
-                        "activate: the plugin is active",
-                    ));
-                };
-                let Instance {
-                    signal,
-                    window,
-                    ara,
-                    ..
-                } = instance;
-                let (state, answer) = if wide {
-                    active::activate::<f64>(id, plugin, setup, handles, &edits, &signal)
-                } else {
-                    active::activate::<f32>(id, plugin, setup, handles, &edits, &signal)
-                };
-                if let Some(state) = state {
-                    let instance = Instance {
-                        signal,
-                        state,
-                        window,
-                        ara,
-                    };
-                    self.plugins.insert(id, instance);
-                }
-                answer
+                self.activate(name, id, setup, wide, &edits, handles)
             }
             Ask::OpenEditor { title } => self.open_editor(id, Place::Own(&title)),
             Ask::OpenEditorIn { parent, scale } => {
@@ -383,122 +322,214 @@ impl Plugins {
                 self.close_editor(id);
                 Ok(Answer::Done)
             }
-            ask => {
-                let instance = self.plugins.get_mut(&id).ok_or_else(|| closed(name))?;
-                match (&mut instance.state, ask) {
-                    // An inactive plugin has no audio thread to be busy on; one that says so is dropped.
-                    (State::Inactive(_), Ask::Close) => {
-                        match self.plugins.remove(&id) {
-                            // The bind goes after the plugin, as ARA has a host end them.
-                            Some(Instance {
-                                state: State::Inactive(plugin),
-                                ara: _bind,
-                                ..
-                            }) => plugin
-                                .close()
-                                .map(Answer::Closed)
-                                .map_err(|failed| failed.into_parts().1),
-                            _ => Err(closed(name)),
-                        }
-                    }
-                    (State::Inactive(plugin), Ask::Ports) => plugin.ports().map(Answer::Ports),
-                    (State::Inactive(plugin), Ask::Params) => plugin.params().map(Answer::Params),
-                    (State::Inactive(plugin), Ask::Value { id }) => {
-                        plugin.value(id).map(Answer::Value)
-                    }
-                    (State::Inactive(plugin), Ask::ValueToText { id, value }) => {
-                        plugin.value_to_text(id, value).map(Answer::Text)
-                    }
-                    (State::Inactive(plugin), Ask::TextToValue { id, text }) => {
-                        plugin.text_to_value(id, &text).map(Answer::Value)
-                    }
-                    (State::Inactive(plugin), Ask::ToPlain { id, value }) => {
-                        plugin.to_plain(id, value).map(Answer::Plain)
-                    }
-                    (State::Inactive(plugin), Ask::ToNormalized { id, plain }) => {
-                        plugin.to_normalized(id, plain).map(Answer::Value)
-                    }
-                    (State::Inactive(plugin), Ask::Save(purpose)) => {
-                        plugin.save(purpose).map(Answer::Saved)
-                    }
-                    (State::Inactive(plugin), Ask::Restore(state, purpose)) => {
-                        plugin.restore(&state, purpose).map(|()| Answer::Done)
-                    }
-                    (State::Inactive(plugin), Ask::SetTrack(track)) => {
-                        plugin.set_track(&track).map(|()| Answer::Done)
-                    }
-                    (State::Active(active), Ask::SetTrack(track)) => active
-                        .controller()?
-                        .set_track(&track)
-                        .map(|()| Answer::Done),
-                    (State::Inactive(plugin), Ask::MenuItems { param }) => {
-                        plugin.menu_items(param).map(Answer::MenuItems)
-                    }
-                    (State::Active(active), Ask::MenuItems { param }) => active
-                        .controller()?
-                        .menu_items(param)
-                        .map(Answer::MenuItems),
-                    (State::Inactive(plugin), Ask::NoteNames) => {
-                        plugin.note_names().map(Answer::NoteNames)
-                    }
-                    (State::Active(active), Ask::NoteNames) => {
-                        active.controller()?.note_names().map(Answer::NoteNames)
-                    }
-                    (State::Inactive(plugin), Ask::Programs) => {
-                        plugin.programs().map(Answer::Programs)
-                    }
-                    (State::Active(active), Ask::Programs) => {
-                        active.controller()?.programs().map(Answer::Programs)
-                    }
-                    (State::Inactive(plugin), Ask::LoadPreset { location, key }) => plugin
-                        .load_preset(location.into_owned(), key.as_deref())
-                        .map(|()| Answer::Done),
-                    (State::Active(active), Ask::LoadPreset { location, key }) => {
-                        // As a restore: a block sent before the load gives the plugin no value after it.
-                        instance.signal.restoring();
-                        active
-                            .controller()?
-                            .load_preset(location.into_owned(), key.as_deref())
-                            .map(|()| Answer::Done)
-                    }
-                    (State::Active(active), Ask::Params) => {
-                        active.controller()?.params().map(Answer::Params)
-                    }
-                    (State::Active(active), Ask::Value { id }) => {
-                        active.controller()?.value(id).map(Answer::Value)
-                    }
-                    (State::Active(active), Ask::ValueToText { id, value }) => active
-                        .controller()?
-                        .value_to_text(id, value)
-                        .map(Answer::Text),
-                    (State::Active(active), Ask::TextToValue { id, text }) => active
-                        .controller()?
-                        .text_to_value(id, &text)
-                        .map(Answer::Value),
-                    (State::Active(active), Ask::ToPlain { id, value }) => {
-                        active.controller()?.to_plain(id, value).map(Answer::Plain)
-                    }
-                    (State::Active(active), Ask::ToNormalized { id, plain }) => active
-                        .controller()?
-                        .to_normalized(id, plain)
-                        .map(Answer::Value),
-                    (State::Active(active), Ask::Save(purpose)) => {
-                        active.controller()?.save(purpose).map(Answer::Saved)
-                    }
-                    (State::Active(active), Ask::Restore(state, purpose)) => {
-                        // Before the plugin is called: a block sent before the restore gives it no value after it.
-                        instance.signal.restoring();
-                        active
-                            .controller()?
-                            .restore(&state, purpose)
-                            .map(|_| Answer::Done)
-                    }
-                    _ => Err(Error::new(
-                        ErrorKind::InvalidInput,
-                        format!("{name}: not a call of the plugin's state"),
-                    )),
-                }
+            ask => self.call_plugin(name, id, ask),
+        }
+    }
+
+    fn load(
+        &mut self,
+        id: InstanceId,
+        mut source: PluginSource,
+        plugin: Option<PluginId>,
+        (host_name, host_version): (String, String),
+    ) -> Result<Answer, Error> {
+        let signal = Arc::new(Signal::new(self.waker.clone()));
+        let raise = Arc::clone(&signal);
+        let host = Host::new(host_name, host_version).with_wake(move || raise.raise());
+        let window = editor::Slot::default();
+        if let Some(plugin) = plugin {
+            source = source.with_id(plugin);
+        }
+        let mut loaded = Plugin::load(source, &host, self.main)?;
+        // A CLAP plugin is asked, which is cheap. A VST 3 plugin answers only by making its view, which for many is
+        // their whole interface: it is taken to have one, and an open finds out.
+        let editor = loaded.format() == Format::Vst3 || loaded.editor().is_some();
+        let (plugin_id, name) = (loaded.plugin_id(), loaded.name().to_owned());
+        let state = State::Inactive(loaded);
+        let instance = Instance {
+            signal,
+            state,
+            window,
+            ara: ara::Extension::default(),
+        };
+        self.plugins.insert(id, instance);
+        Ok(Answer::Loaded {
+            editor,
+            plugin_id,
+            name,
+        })
+    }
+
+    /// Gives the plugin's controller a value its processor was told.
+    fn tell_value(
+        &mut self,
+        name: &str,
+        id: InstanceId,
+        param: ParamId,
+        value: Normalized,
+    ) -> Result<Answer, Error> {
+        let refused = self
+            .active(name, id)?
+            .controller()?
+            .set_controller_value(param, value)
+            .is_err();
+        if refused {
+            self.tell_notices(id, vec![Notice::SetRefused { id: param }]);
+        }
+        Ok(Answer::Done)
+    }
+
+    fn activate(
+        &mut self,
+        name: &str,
+        id: InstanceId,
+        setup: Setup,
+        wide: bool,
+        edits: &[(ParamId, Normalized)],
+        handles: Vec<OwnedHandle>,
+    ) -> Result<Answer, Error> {
+        let instance = self.plugins.remove(&id).ok_or_else(|| closed(name))?;
+        let State::Inactive(plugin) = instance.state else {
+            self.plugins.insert(id, instance);
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "activate: the plugin is active",
+            ));
+        };
+        let Instance {
+            signal,
+            window,
+            ara,
+            ..
+        } = instance;
+        let (state, answer) = if wide {
+            active::activate::<f64>(id, plugin, setup, handles, edits, &signal)
+        } else {
+            active::activate::<f32>(id, plugin, setup, handles, edits, &signal)
+        };
+        if let Some(state) = state {
+            let instance = Instance {
+                signal,
+                state,
+                window,
+                ara,
+            };
+            self.plugins.insert(id, instance);
+        }
+        answer
+    }
+
+    /// Makes a request of a loaded plugin that is one call of it, or of its controller while it is active.
+    fn call_plugin(&mut self, name: &str, id: InstanceId, ask: Ask<'_>) -> Result<Answer, Error> {
+        let instance = self.plugins.get_mut(&id).ok_or_else(|| closed(name))?;
+        match (&mut instance.state, ask) {
+            // An inactive plugin has no audio thread to be busy on; one that says so is dropped.
+            (State::Inactive(_), Ask::Close) => self.close_inactive(name, id),
+            (State::Inactive(plugin), Ask::Ports) => plugin.ports().map(Answer::Ports),
+            (State::Inactive(plugin), Ask::Params) => plugin.params().map(Answer::Params),
+            (State::Inactive(plugin), Ask::Value { id }) => plugin.value(id).map(Answer::Value),
+            (State::Inactive(plugin), Ask::ValueToText { id, value }) => {
+                plugin.value_to_text(id, value).map(Answer::Text)
             }
+            (State::Inactive(plugin), Ask::TextToValue { id, text }) => {
+                plugin.text_to_value(id, &text).map(Answer::Value)
+            }
+            (State::Inactive(plugin), Ask::ToPlain { id, value }) => {
+                plugin.to_plain(id, value).map(Answer::Plain)
+            }
+            (State::Inactive(plugin), Ask::ToNormalized { id, plain }) => {
+                plugin.to_normalized(id, plain).map(Answer::Value)
+            }
+            (State::Inactive(plugin), Ask::Save(purpose)) => {
+                plugin.save(purpose).map(Answer::Saved)
+            }
+            (State::Inactive(plugin), Ask::Restore(state, purpose)) => {
+                plugin.restore(&state, purpose).map(|()| Answer::Done)
+            }
+            (State::Inactive(plugin), Ask::SetTrack(track)) => {
+                plugin.set_track(&track).map(|()| Answer::Done)
+            }
+            (State::Active(active), Ask::SetTrack(track)) => active
+                .controller()?
+                .set_track(&track)
+                .map(|()| Answer::Done),
+            (State::Inactive(plugin), Ask::MenuItems { param }) => {
+                plugin.menu_items(param).map(Answer::MenuItems)
+            }
+            (State::Active(active), Ask::MenuItems { param }) => active
+                .controller()?
+                .menu_items(param)
+                .map(Answer::MenuItems),
+            (State::Inactive(plugin), Ask::NoteNames) => plugin.note_names().map(Answer::NoteNames),
+            (State::Active(active), Ask::NoteNames) => {
+                active.controller()?.note_names().map(Answer::NoteNames)
+            }
+            (State::Inactive(plugin), Ask::Programs) => plugin.programs().map(Answer::Programs),
+            (State::Active(active), Ask::Programs) => {
+                active.controller()?.programs().map(Answer::Programs)
+            }
+            (State::Inactive(plugin), Ask::LoadPreset { location, key }) => plugin
+                .load_preset(location.into_owned(), key.as_deref())
+                .map(|()| Answer::Done),
+            (State::Active(active), Ask::LoadPreset { location, key }) => {
+                // As a restore: a block sent before the load gives the plugin no value after it.
+                instance.signal.restoring();
+                active
+                    .controller()?
+                    .load_preset(location.into_owned(), key.as_deref())
+                    .map(|()| Answer::Done)
+            }
+            (State::Active(active), Ask::Params) => {
+                active.controller()?.params().map(Answer::Params)
+            }
+            (State::Active(active), Ask::Value { id }) => {
+                active.controller()?.value(id).map(Answer::Value)
+            }
+            (State::Active(active), Ask::ValueToText { id, value }) => active
+                .controller()?
+                .value_to_text(id, value)
+                .map(Answer::Text),
+            (State::Active(active), Ask::TextToValue { id, text }) => active
+                .controller()?
+                .text_to_value(id, &text)
+                .map(Answer::Value),
+            (State::Active(active), Ask::ToPlain { id, value }) => {
+                active.controller()?.to_plain(id, value).map(Answer::Plain)
+            }
+            (State::Active(active), Ask::ToNormalized { id, plain }) => active
+                .controller()?
+                .to_normalized(id, plain)
+                .map(Answer::Value),
+            (State::Active(active), Ask::Save(purpose)) => {
+                active.controller()?.save(purpose).map(Answer::Saved)
+            }
+            (State::Active(active), Ask::Restore(state, purpose)) => {
+                // Before the plugin is called: a block sent before the restore gives it no value after it.
+                instance.signal.restoring();
+                active
+                    .controller()?
+                    .restore(&state, purpose)
+                    .map(|_| Answer::Done)
+            }
+            _ => Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!("{name}: not a call of the plugin's state"),
+            )),
+        }
+    }
+
+    fn close_inactive(&mut self, name: &str, id: InstanceId) -> Result<Answer, Error> {
+        match self.plugins.remove(&id) {
+            // The bind goes after the plugin, as ARA has a host end them.
+            Some(Instance {
+                state: State::Inactive(plugin),
+                ara: _bind,
+                ..
+            }) => plugin
+                .close()
+                .map(Answer::Closed)
+                .map_err(|failed| failed.into_parts().1),
+            _ => Err(closed(name)),
         }
     }
 }
