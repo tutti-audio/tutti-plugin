@@ -65,7 +65,7 @@ fn a_layout_has_one_entry_per_audio_port_of_each_direction() {
         })
     );
     let layout = Layout::new(&ports, vec![Some(ChannelMap::MONO)], vec![None]).unwrap();
-    assert_eq!(layout.get(Direction::Input, 0), Some(&ChannelMap::MONO));
+    assert_eq!(layout.get(Direction::Input, 0), Some(ChannelMap::MONO));
     assert_eq!(layout.get(Direction::Output, 0), None, "an inactive port");
     assert_eq!(layout.get(Direction::Input, 1), None, "no such port");
 }

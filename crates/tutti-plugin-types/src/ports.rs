@@ -314,7 +314,7 @@ impl Layout {
     ///
     /// let layout = Layout::default_for(&ports)
     ///     .with(Direction::Input, SIDECHAIN, Some(ChannelMap::STEREO))?;
-    /// assert_eq!(layout.get(Direction::Input, SIDECHAIN), Some(&ChannelMap::STEREO));
+    /// assert_eq!(layout.get(Direction::Input, SIDECHAIN), Some(ChannelMap::STEREO));
     /// # Ok::<(), tutti_plugin_types::LayoutError>(())
     /// ```
     pub fn with(
@@ -348,12 +348,11 @@ impl Layout {
 
     /// Returns the channels of one port, or `None` if it is off or there is no such port.
     #[must_use]
-    pub fn get(&self, direction: Direction, index: usize) -> Option<&ChannelMap> {
-        match direction {
+    pub fn get(&self, direction: Direction, index: usize) -> Option<ChannelMap> {
+        *match direction {
             Direction::Input => &self.inputs,
             Direction::Output => &self.outputs,
         }
         .get(index)?
-        .as_ref()
     }
 }

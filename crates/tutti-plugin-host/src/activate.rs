@@ -209,7 +209,7 @@ pub(crate) fn differing<'a>(
             .enumerate()
             .filter_map(move |(index, port)| {
                 let asked = layout.get(direction, index)?;
-                (*asked != port.channels).then_some((direction, index, *asked, port.channels))
+                (asked != port.channels).then_some((direction, index, asked, port.channels))
             })
     })
 }
