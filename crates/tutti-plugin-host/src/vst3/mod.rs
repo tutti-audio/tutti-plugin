@@ -5,7 +5,7 @@ mod activate;
 mod ara;
 mod closed;
 mod edits;
-mod error_map;
+pub(crate) mod error_map;
 mod events_in;
 mod events_out;
 mod expression;

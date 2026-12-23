@@ -78,10 +78,13 @@
 //! - VST 3: note expression types, key switches, routing, units, and the program the plugin selected, of which you
 //!   hear only as a change of its parameter.
 //!
-//! # Formats
+//! # `.vstpreset` files
 //!
-//! A `.vstpreset` file is not read or written here. [`PresetFile`](crate::tutti_vst3::PresetFile) does
-//! both, for what you then give the plugin.
+//! VST 3 alone, with the `vstpreset` module:
+//!
+//! - A file that holds the data of one program or unit, and no state of the whole plugin, is not read.
+//! - Program data beside a state, and what a file says about the preset (its category and such), is not read, and none
+//!   is written.
 //!
 //! If none of this is enough, the `tutti_clap` and `tutti_vst3` crates, re-exported here, host a plugin with everything
 //! the format has.

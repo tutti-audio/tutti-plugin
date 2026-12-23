@@ -6,6 +6,7 @@
 //! - **run** a plugin inside your app, with [`in_process`]
 //! - **run** plugins in a separate process, so that a crash does not take your app with it, with [`server`]
 //! - **send** MIDI 2.0 to a plugin, with [`ump`]
+//! - **read and write** VST 3's `.vstpreset` files, with `vstpreset` (feature `vst3`)
 //! - **use** ARA plugins, such as pitch editors, with the feature `ara`: `in_process::Plugin::ara_factory` in your
 //!   process or `server::ara` in a server, both with the values of the `ara` crate
 //!
@@ -98,6 +99,9 @@ pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_units as units;
 #[cfg(feature = "vst3")]
 pub use tutti_vst3 as vst3;
+
+#[cfg(feature = "vst3")]
+pub use tutti_plugin_host::vstpreset;
 
 pub use tutti_plugin_db::{ClapId, ClassUid, Format, ParseIdError, PluginId};
 pub use tutti_plugin_types::{

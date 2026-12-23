@@ -51,6 +51,7 @@
 //! | Change a parameter from your app | [`Controller::set`] |
 //! | Save and restore the state | [`Controller::save`], [`Controller::restore`] |
 //! | Load a preset a CLAP plugin finds itself | [`Controller::load_preset`] |
+//! | Read and write VST 3's `.vstpreset` files (feature `vst3`) | the `vstpreset` module |
 //! | Tell the plugin its track's name and colour | [`Controller::set_track`] |
 //! | Name the notes in your piano roll | [`Controller::note_names`] |
 //! | List and choose the plugin's programs | [`Controller::programs`], [`Controller::set`] |
@@ -127,6 +128,8 @@ mod state;
 mod track;
 #[cfg(feature = "vst3")]
 mod vst3;
+#[cfg(feature = "vst3")]
+pub mod vstpreset;
 
 pub use controller::Controller;
 pub use editor::Editor;

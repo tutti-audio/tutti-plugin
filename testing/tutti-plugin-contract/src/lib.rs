@@ -56,6 +56,7 @@ mod track;
 mod transport;
 mod ump;
 mod values;
+mod vstpreset;
 
 pub use cases::{Case, Ctx, cases};
 pub use editor::served::{EditorCase, Screen, server_editor_cases};
