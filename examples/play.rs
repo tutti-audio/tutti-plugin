@@ -4,12 +4,15 @@
 //! cargo run --example play -- path/to/plugin.clap
 //! ```
 //!
+//! It works with whatever audio inputs and outputs the plugin has: the buffers are made from the layout, before any
+//! audio runs.
+//!
 //! The plugin runs inside this program. To run it in a separate process, see `play_in_server`.
 
 use std::error::Error;
 use std::thread;
 
-use tutti_plugin::buffers::{ChannelCount, MaxBlock, PlanesMut};
+use tutti_plugin::buffers::{ChannelMap, MaxBlock, Planes, PlanesMut};
 use tutti_plugin::in_process::Plugin;
 use tutti_plugin::midi1::channel_voice::NoteNumber;
 use tutti_plugin::units::{SampleRate, Samples, Velocity};
@@ -30,6 +33,15 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // Use the audio inputs and outputs the plugin has switched on by default.
     let layout = Layout::default_for(&plugin.ports()?);
+    // Memory for each port that is switched on, silent for now: all the samples of its first channel, then all those of
+    // its second, and so on. A port that is off gets no buffer.
+    let buffers = |ports: &[Option<ChannelMap>]| -> Vec<(ChannelMap, Vec<f32>)> {
+        let on = ports.iter().flatten();
+        on.map(|&map| (map, vec![0.0; map.channels().count() * BLOCK_SIZE]))
+            .collect()
+    };
+    let inputs = buffers(layout.inputs());
+    let mut outputs = buffers(layout.outputs());
     let frames = Samples::new(BLOCK_SIZE);
     let setup = Setup::new(SampleRate::HZ_48000, MaxBlock::new(frames).unwrap(), layout);
     // The plugin writes its own events here, such as the notes of an arpeggiator.
@@ -49,20 +61,32 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     processor.push_event(Timed::new(Samples::ZERO, note))?;
 
-    // A real app does this in its audio callback. This example expects no audio inputs and one
-    // stereo output, as most instruments have.
+    // A real app does this in its audio callback.
     let audio_thread = thread::spawn(move || -> Result<_, ProcessError> {
-        // All the samples of the left channel, then all those of the right.
-        let mut samples = [0.0_f32; 2 * BLOCK_SIZE];
+        // The views the plugin reads and writes the buffers through. They are made once: nothing below allocates.
+        let inputs: Vec<Planes<'_, f32>> = inputs
+            .iter()
+            .map(|(map, samples)| Planes::new(samples, map.channels()).expect("whole channels"))
+            .collect();
+        let mut outputs: Vec<PlanesMut<'_, f32>> = outputs
+            .iter_mut()
+            .map(|(map, samples)| PlanesMut::new(samples, map.channels()).expect("whole channels"))
+            .collect();
         let mut peak = 0.0_f32;
 
         let one_second = 48_000 / BLOCK_SIZE;
         for _ in 0..one_second {
-            let stereo = PlanesMut::new(&mut samples, ChannelCount::STEREO).unwrap();
-            processor.process(Process::new(frames).audio_out(&mut [stereo]), &mut output)?;
+            let block = Process::new(frames)
+                .audio_in(&inputs)
+                .audio_out(&mut outputs);
+            processor.process(block, &mut output)?;
 
-            for sample in samples {
-                peak = peak.max(sample.abs());
+            for port in &outputs {
+                for channel in port.iter() {
+                    for sample in channel {
+                        peak = peak.max(sample.abs());
+                    }
+                }
             }
         }
         Ok((processor, peak))
