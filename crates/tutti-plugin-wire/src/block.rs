@@ -796,7 +796,7 @@ impl Head {
                 // A kind added since is told as the plugin's refusal.
                 put.u8(u8::try_from(code.map_or(1, |code| code + 1)).unwrap_or(1));
                 put.text(failure.reason());
-                put.text(failure.cause().unwrap_or_default());
+                put.text(failure.source_text().unwrap_or_default());
             }
         }
         put.u8(u8::from(self.settled));
@@ -825,7 +825,7 @@ impl Head {
             0 => None,
             code => {
                 let kind = *KINDS.get(usize::from(code) - 1)?;
-                Some(ProcessError::new(kind, get.text()?).caused_by(get.text()?))
+                Some(ProcessError::new(kind, get.text()?).with_source(get.text()?))
             }
         };
         let settled = get.u8()? != 0;

@@ -496,7 +496,7 @@ fn a_reset_on_the_plugins_main_thread_is_refused(ctx: &Ctx<'_>) {
     let error = assert_no_alloc(|| processor.reset()).expect_err("not the audio thread");
     assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
     assert!(error.reason().starts_with("reset: "), "{error}");
-    let cause = error.cause().expect("what to do");
+    let cause = error.source_text().expect("what to do");
     assert!(cause.contains("on another"), "{cause}");
     let after = controller_transcripts(&mut controller).swap_remove(0);
     let told = after.records[before..]

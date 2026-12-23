@@ -287,7 +287,7 @@ impl Failed {
             Failed::Plugin(error) => *error,
             Failed::Reset(error) => {
                 ProcessError::new(error.kind(), format_args!("reset: {}", error.reason()))
-                    .caused_by(error.cause().unwrap_or_default())
+                    .with_source(error.source_text().unwrap_or_default())
             }
         }
     }

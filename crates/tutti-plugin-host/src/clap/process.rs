@@ -225,9 +225,9 @@ fn failed(error: tutti_clap::Error, reason: &'static str) -> ProcessError {
     let kind = crate::clap::error_map::clap_kind(error.kind());
     if kind == ErrorKind::WrongThread {
         return ProcessError::new(kind, reason)
-            .caused_by("the plugin was loaded on this thread: use its processor on another");
+            .with_source("the plugin was loaded on this thread: use its processor on another");
     }
-    ProcessError::new(kind, reason).caused_by(error)
+    ProcessError::new(kind, reason).with_source(error)
 }
 
 fn invalid(reason: &'static str) -> ProcessError {

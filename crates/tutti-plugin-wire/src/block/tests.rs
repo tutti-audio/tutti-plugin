@@ -158,7 +158,7 @@ fn a_reply_s_head_reads_back_as_written() {
     let long = "é".repeat(100);
     let reason = "process: it failed";
     for kind in KINDS {
-        let failure = ProcessError::new(kind, reason).caused_by(&long);
+        let failure = ProcessError::new(kind, reason).with_source(&long);
         let head = Head {
             failure: Some(failure),
             settled: true,

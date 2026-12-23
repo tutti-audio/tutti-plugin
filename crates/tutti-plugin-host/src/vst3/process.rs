@@ -213,9 +213,9 @@ fn failed(error: tutti_vst3::Error, reason: &'static str) -> ProcessError {
     let kind = crate::vst3::error_map::vst3_kind(error.kind());
     if kind == ErrorKind::WrongThread {
         return ProcessError::new(kind, reason)
-            .caused_by("the plugin was loaded on this thread: use its processor on another");
+            .with_source("the plugin was loaded on this thread: use its processor on another");
     }
-    ProcessError::new(kind, reason).caused_by(error)
+    ProcessError::new(kind, reason).with_source(error)
 }
 
 fn invalid(reason: &'static str) -> ProcessError {

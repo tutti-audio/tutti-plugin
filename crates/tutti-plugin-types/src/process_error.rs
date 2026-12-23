@@ -27,19 +27,19 @@ impl ProcessError {
         let mut text = Text {
             bytes: [0; TEXT],
             len: 0,
-            cause_at: 0,
+            source_at: 0,
         };
         // A write that fails is one that was cut.
         let _ = write!(text, "{reason}");
-        text.cause_at = text.len;
+        text.source_at = text.len;
         ProcessError { kind, text }
     }
 
     /// Adds the text of what caused this error, as far as it fits.
     #[must_use]
-    pub fn caused_by(mut self, cause: impl fmt::Display) -> ProcessError {
-        self.text.len = self.text.cause_at;
-        let _ = write!(self.text, "{cause}");
+    pub fn with_source(mut self, source: impl fmt::Display) -> ProcessError {
+        self.text.len = self.text.source_at;
+        let _ = write!(self.text, "{source}");
         self
     }
 
@@ -55,8 +55,8 @@ impl ProcessError {
     }
 
     /// Returns the text of what caused this error, without allocating.
-    pub fn cause(&self) -> Option<&str> {
-        self.text.cause()
+    pub fn source_text(&self) -> Option<&str> {
+        self.text.source_text()
     }
 }
 
@@ -71,7 +71,7 @@ impl fmt::Debug for ProcessError {
         f.debug_struct("ProcessError")
             .field("kind", &self.kind)
             .field("reason", &self.reason())
-            .field("cause", &self.text.cause())
+            .field("source", &self.text.source_text())
             .finish()
     }
 }
@@ -79,7 +79,7 @@ impl fmt::Debug for ProcessError {
 impl std::error::Error for ProcessError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         self.text
-            .cause()
+            .source_text()
             .map(|_| &self.text as &(dyn std::error::Error + 'static))
     }
 }
@@ -87,7 +87,7 @@ impl std::error::Error for ProcessError {
 impl From<ProcessError> for Error {
     fn from(failed: ProcessError) -> Error {
         let error = Error::new(failed.kind, failed.reason().to_owned());
-        match failed.text.cause() {
+        match failed.text.source_text() {
             None => error,
             Some(_) => error.with_source(failed.text),
         }
@@ -100,7 +100,7 @@ struct Text {
     bytes: [u8; TEXT],
     len: u8,
     /// Where the cause starts; `len` when there is none.
-    cause_at: u8,
+    source_at: u8,
 }
 
 impl Text {
@@ -110,14 +110,14 @@ impl Text {
 
     fn reason(&self) -> &str {
         self.all()
-            .get(..usize::from(self.cause_at))
+            .get(..usize::from(self.source_at))
             .unwrap_or_default()
     }
 
-    fn cause(&self) -> Option<&str> {
+    fn source_text(&self) -> Option<&str> {
         self.all()
-            .get(usize::from(self.cause_at)..)
-            .filter(|cause| !cause.is_empty())
+            .get(usize::from(self.source_at)..)
+            .filter(|source| !source.is_empty())
     }
 }
 
@@ -142,13 +142,13 @@ impl fmt::Write for Text {
 
 impl fmt::Display for Text {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.cause().unwrap_or_default())
+        f.write_str(self.source_text().unwrap_or_default())
     }
 }
 
 impl fmt::Debug for Text {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self.cause().unwrap_or_default(), f)
+        fmt::Debug::fmt(self.source_text().unwrap_or_default(), f)
     }
 }
 
@@ -163,11 +163,12 @@ mod tests {
     #[test]
     fn a_reason_has_the_room_before_its_cause() {
         let long = "é".repeat(TEXT);
-        let error = ProcessError::new(ErrorKind::Refused, "process: it failed").caused_by(&long);
+        let error = ProcessError::new(ErrorKind::Refused, "process: it failed").with_source(&long);
         assert_eq!(error.reason(), "process: it failed");
         let cause = error.source().unwrap().to_string();
         assert_eq!(cause, long[..(TEXT - error.reason().len()) / 2 * 2]);
-        let full = ProcessError::new(ErrorKind::Refused, "r".repeat(TEXT + 1)).caused_by("a cause");
+        let full =
+            ProcessError::new(ErrorKind::Refused, "r".repeat(TEXT + 1)).with_source("a cause");
         assert_eq!(full.reason(), "r".repeat(TEXT));
         assert!(full.source().is_none());
     }
@@ -179,7 +180,7 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::Gone);
         assert_eq!(error.reason(), "process: gone");
         assert!(error.source().is_none());
-        let error = Error::from(failed.caused_by("it crashed"));
+        let error = Error::from(failed.with_source("it crashed"));
         assert_eq!(error.source().unwrap().to_string(), "it crashed");
     }
 }
