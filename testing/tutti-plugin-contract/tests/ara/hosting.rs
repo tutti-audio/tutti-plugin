@@ -6,6 +6,7 @@
     reason = "a case holds one of each, and boxing would move what it tests"
 )]
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -14,10 +15,12 @@ use tutti_plugin_client as client;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_host as host;
 use tutti_plugin_host::tutti_ara::{
-    self, AssertMode, AudioModificationId, AudioModificationProperties, AudioSourceId,
-    AudioSourceProperties, Companion, Counts, DocumentProperties, Error, Generation, HostServices,
-    MusicalContextId, MusicalContextProperties, PlaybackRegionId, PlaybackRegionProperties,
-    RegionSequenceId, RegionSequenceProperties, Roles,
+    self, AlgorithmIndex, AssertMode, AudioModificationId, AudioModificationProperties,
+    AudioSourceId, AudioSourceProperties, Companion, ContentTypeId, ContentUpdateFlags, Counts,
+    DocumentProperties, Error, Generation, HostServices, ModificationTime, MusicalContextId,
+    MusicalContextProperties, PersistentId, PlaybackRegionId, PlaybackRegionProperties,
+    PlaybackTime, RegionSequenceId, RegionSequenceProperties, Roles, TimeRange,
+    TransformationFlags, ViewSelection,
 };
 use tutti_plugin_types::{Output, Ports, Process, Setup, State};
 use tutti_units::Samples;
@@ -366,6 +369,82 @@ impl Document {
         }
     }
 
+    pub(crate) fn request_analysis(&mut self, source: AudioSourceId, types: &[ContentTypeId]) {
+        match self {
+            Document::Local(document) => document.request_analysis(source, types),
+            Document::Remote(document) => answer(&document.request_analysis(source, types)),
+        }
+        .expect("an analysis is requested");
+    }
+
+    pub(crate) fn is_licensed(
+        &mut self,
+        analysis: &[ContentTypeId],
+        transformations: TransformationFlags,
+        activate: bool,
+    ) -> bool {
+        match (self, activate) {
+            (Document::Local(document), false) => document.is_licensed(analysis, transformations),
+            (Document::Local(document), true) => {
+                document.is_licensed_with_activation(analysis, transformations)
+            }
+            (Document::Remote(document), false) => {
+                answer(&document.is_licensed(analysis, transformations))
+            }
+            (Document::Remote(document), true) => {
+                answer(&document.is_licensed_with_activation(analysis, transformations))
+            }
+        }
+        .expect("the licence is checked")
+    }
+
+    pub(crate) fn samples_access(&mut self, source: AudioSourceId, enable: bool) {
+        match (self, enable) {
+            (Document::Local(document), true) => document.enable_samples_access(source),
+            (Document::Local(document), false) => document.disable_samples_access(source),
+            (Document::Remote(document), true) => answer(&document.enable_samples_access(source)),
+            (Document::Remote(document), false) => answer(&document.disable_samples_access(source)),
+        }
+        .expect("the access is set");
+    }
+
+    pub(crate) fn algorithm_for(&self, source: AudioSourceId) -> AlgorithmIndex {
+        match self {
+            Document::Local(document) => document.algorithm_for(source),
+            Document::Remote(document) => answer(&document.algorithm_for(source)),
+        }
+        .expect("an algorithm")
+    }
+
+    /// The grade and the events of what the plug-in has of `target`, printed.
+    pub(crate) fn content<E, T, D>(&mut self, target: T, range: TimeRange<D>) -> String
+    where
+        E: client::ContentEvent + tutti_ara::ContentEvent + std::fmt::Debug,
+        T: client::ContentTarget<Domain = D> + tutti_ara::ContentTarget<Domain = D> + Copy,
+        D: Copy,
+    {
+        match self {
+            Document::Local(document) => {
+                let available = document
+                    .content::<E, T>(target)
+                    .expect("content")
+                    .expect("available");
+                let grade = available.grade();
+                let events: Vec<Result<E, Error>> = document
+                    .content_reader(available, Some(range))
+                    .expect("a reader")
+                    .collect();
+                format!("{grade:?} {events:?}")
+            }
+            Document::Remote(document) => {
+                let content = answer(&document.content::<E, T>(target, Some(range)))
+                    .expect("content")
+                    .expect("available");
+                format!("{:?} {:?}", content.grade, content.events)
+            }
+        }
+    }
+
     #[expect(
         clippy::result_large_err,
         reason = "the failure gives the document back, as the hosting's own does"
@@ -423,9 +502,51 @@ edit_calls! {
         properties: &PlaybackRegionProperties<'_>
     );
     destroy_playback_region(id: PlaybackRegionId);
+    update_document(properties: &DocumentProperties<'_>);
+    update_musical_context(id: MusicalContextId, properties: &MusicalContextProperties<'_>);
+    musical_context_content_changed(
+        id: MusicalContextId,
+        range: Option<TimeRange<PlaybackTime>>,
+        remains_unchanged: ContentUpdateFlags
+    );
+    destroy_musical_context(id: MusicalContextId);
+    update_region_sequence(id: RegionSequenceId, properties: &RegionSequenceProperties<'_>);
+    destroy_region_sequence(id: RegionSequenceId);
+    update_audio_source(id: AudioSourceId, properties: &AudioSourceProperties<'_>);
+    audio_source_content_changed(
+        id: AudioSourceId,
+        range: Option<TimeRange<ModificationTime>>,
+        remains_unchanged: ContentUpdateFlags
+    );
+    set_audio_source_deactivated(id: AudioSourceId, deactivated: bool);
+    destroy_audio_source(id: AudioSourceId);
+    clone_modification(
+        from: AudioModificationId,
+        id: AudioModificationId,
+        properties: &AudioModificationProperties<'_>
+    );
+    update_audio_modification(
+        id: AudioModificationId,
+        properties: &AudioModificationProperties<'_>
+    );
+    set_audio_modification_deactivated(id: AudioModificationId, deactivated: bool);
+    destroy_audio_modification(id: AudioModificationId);
+    update_playback_region(id: PlaybackRegionId, properties: &PlaybackRegionProperties<'_>);
+    request_algorithm(source: AudioSourceId, index: AlgorithmIndex);
 }
 
 impl Edit<'_> {
+    /// Restores `archive`, with no filter.
+    pub(crate) fn restore(&mut self, archive: &[u8]) {
+        let id = PersistentId::new("script").expect("an id");
+        match self {
+            Edit::Local { edit, errors } => {
+                errors.push(edit.restore(&mut Cursor::new(archive.to_vec()), id, None));
+            }
+            Edit::Remote(edit) => edit.restore(archive, id, None),
+        }
+    }
+
     /// Ends the cycle: every call of it must have done what it says.
     #[track_caller]
     pub(crate) fn finish(self) {
@@ -457,11 +578,41 @@ impl Bound {
         }
     }
 
+    pub(crate) fn editor_view(&mut self) -> Option<EditorView<'_>> {
+        match self {
+            Bound::Local(bound) => bound.editor_view().map(EditorView::Local),
+            Bound::Remote(bound) => bound.editor_view().map(EditorView::Remote),
+        }
+    }
+
     pub(crate) fn editor_renderer(&mut self) -> Option<EditorRenderer<'_>> {
         match self {
             Bound::Local(bound) => bound.editor_renderer().map(EditorRenderer::Local),
             Bound::Remote(bound) => bound.editor_renderer().map(EditorRenderer::Remote),
         }
+    }
+}
+
+pub(crate) enum EditorView<'a> {
+    Local(tutti_ara::EditorView<'a>),
+    Remote(client::EditorView<'a>),
+}
+
+impl EditorView<'_> {
+    pub(crate) fn notify_selection(&mut self, selection: &ViewSelection) {
+        match self {
+            EditorView::Local(view) => view.notify_selection(selection),
+            EditorView::Remote(view) => answer(&view.notify_selection(selection)),
+        }
+        .expect("the selection is told");
+    }
+
+    pub(crate) fn notify_hide_sequences(&mut self, sequences: &[RegionSequenceId]) {
+        match self {
+            EditorView::Local(view) => view.notify_hide_sequences(sequences),
+            EditorView::Remote(view) => answer(&view.notify_hide_sequences(sequences)),
+        }
+        .expect("the hidden sequences are told");
     }
 }
 
@@ -503,6 +654,20 @@ impl EditorRenderer<'_> {
         match self {
             EditorRenderer::Local(renderer) => renderer.remove_region(id),
             EditorRenderer::Remote(renderer) => answer(&renderer.remove_region(id)),
+        }
+    }
+
+    pub(crate) fn add_sequence(&mut self, id: RegionSequenceId) -> Result<(), Error> {
+        match self {
+            EditorRenderer::Local(renderer) => renderer.add_sequence(id),
+            EditorRenderer::Remote(renderer) => answer(&renderer.add_sequence(id)),
+        }
+    }
+
+    pub(crate) fn remove_sequence(&mut self, id: RegionSequenceId) -> Result<(), Error> {
+        match self {
+            EditorRenderer::Local(renderer) => renderer.remove_sequence(id),
+            EditorRenderer::Remote(renderer) => answer(&renderer.remove_sequence(id)),
         }
     }
 }

@@ -5,27 +5,14 @@
 //! its own), holding the path of the plugin's library; the lines are answered in a file `log` there. A case asks only
 //! after the server has answered the calls it looks for, so the plugin is not logging while the lines are read.
 
-use std::ffi::{CStr, c_char};
 use std::fs::File;
 use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use libloading::{Library, Symbol};
+use libloading::Library;
 
-fn lines(library: &Library) -> String {
-    // SAFETY: the shell's doors, whose signatures these are; a line is NUL-terminated and lives until the log is
-    // cleared, which nothing here does.
-    unsafe {
-        let len: Symbol<'_, extern "C" fn() -> usize> =
-            library.get(b"ara_shell_log_len\0").expect("the door");
-        let line: Symbol<'_, extern "C" fn(usize) -> *const c_char> =
-            library.get(b"ara_shell_log_line\0").expect("the door");
-        (0..len())
-            .map(|i| format!("{}\n", CStr::from_ptr(line(i)).to_string_lossy()))
-            .collect()
-    }
-}
+mod log_lines;
 
 fn answer(dir: PathBuf) {
     // Kept open, so that a library the server has let go of keeps its log.
@@ -41,7 +28,11 @@ fn answer(dir: PathBuf) {
             }
             let (_, library) = open.iter().find(|(known, _)| *known == path).expect("open");
             let new = dir.join("log.new");
-            std::fs::write(&new, lines(library)).expect("the log is written");
+            let text: String = log_lines::lines(library)
+                .iter()
+                .map(|line| format!("{line}\n"))
+                .collect();
+            std::fs::write(&new, text).expect("the log is written");
             std::fs::rename(new, dir.join("log")).expect("the log is in place");
         }
         thread::sleep(Duration::from_millis(1));

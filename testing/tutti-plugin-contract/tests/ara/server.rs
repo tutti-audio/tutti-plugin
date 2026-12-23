@@ -110,7 +110,7 @@ fn services() -> HostServices {
 }
 
 /// An archive of the test plugin's that configures it with `script`, one setting a line.
-fn script(script: &str) -> Vec<u8> {
+pub(crate) fn script(script: &str) -> Vec<u8> {
     let mut archive = format!("TARA1 {}\n", script.len()).into_bytes();
     archive.resize(32, 0);
     archive.extend_from_slice(script.as_bytes());
@@ -135,16 +135,7 @@ struct Logged {
 impl Logged {
     /// A server, and the CLAP shell of `rig` loaded in it.
     fn new(rig: &Rig) -> (Logged, client::Plugin) {
-        let dir = tempfile::tempdir().expect("a temporary directory");
-        let link = dir
-            .path()
-            .join(format!("ara-log-server{}", std::env::consts::EXE_SUFFIX));
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(example("ara-log-server"), &link).expect("a link");
-        #[cfg(windows)]
-        fs::copy(example("ara-log-server"), &link).expect("a copy");
-        let server = client::Server::spawn(client::ServerOptions::new(link))
-            .unwrap_or_else(|e| panic!("the server does not start: {e}"));
+        let (server, dir) = logging_server();
         let plugin = load(&server, rig, Format::Clap);
         let logged = Logged {
             server,
@@ -158,25 +149,47 @@ impl Logged {
 
     /// The log, up to what the server has answered.
     fn log(&self) -> Vec<String> {
-        // Asked behind everything sent so far: the server takes its requests in turn.
-        let other = Rig::new();
-        let id = tutti_plugin_contract::spec::plugin_id(Format::Clap);
-        get(self
-            .server
-            .load(other.file(Format::Clap), &id, client::Host::new("ara", "1")));
-        let (ask, log) = (self.dir.path().join("ask"), self.dir.path().join("log"));
-        let new = self.dir.path().join("ask.new");
-        fs::write(&new, self.library.to_str().expect("a UTF-8 path")).expect("the ask is written");
-        fs::rename(new, ask).expect("the ask is in place");
-        let asked = Instant::now();
-        while !log.exists() {
-            assert!(asked.elapsed() < LIMIT, "the server never gave its log");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let lines = fs::read_to_string(&log).expect("the log");
-        fs::remove_file(log).expect("the log is taken");
-        lines.lines().map(str::to_owned).collect()
+        log_of(&self.server, self.dir.path(), &self.library)
     }
+}
+
+/// An `ara-log-server`, started under a name in a folder of its own.
+pub(crate) fn logging_server() -> (client::Server, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let link = dir
+        .path()
+        .join(format!("ara-log-server{}", std::env::consts::EXE_SUFFIX));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(example("ara-log-server"), &link).expect("a link");
+    #[cfg(windows)]
+    fs::copy(example("ara-log-server"), &link).expect("a copy");
+    let server = client::Server::spawn(client::ServerOptions::new(link))
+        .unwrap_or_else(|e| panic!("the server does not start: {e}"));
+    (server, dir)
+}
+
+/// The log of the test plugin in `library`, up to what the [`logging_server`] of `dir` has answered.
+pub(crate) fn log_of(
+    server: &client::Server,
+    dir: &std::path::Path,
+    library: &std::path::Path,
+) -> Vec<String> {
+    // Asked behind everything sent so far: the server takes its requests in turn.
+    let other = Rig::new();
+    let id = tutti_plugin_contract::spec::plugin_id(Format::Clap);
+    get(server.load(other.file(Format::Clap), &id, client::Host::new("ara", "1")));
+    let (ask, log) = (dir.join("ask"), dir.join("log"));
+    let new = dir.join("ask.new");
+    fs::write(&new, library.to_str().expect("a UTF-8 path")).expect("the ask is written");
+    fs::rename(new, ask).expect("the ask is in place");
+    let asked = Instant::now();
+    while !log.exists() {
+        assert!(asked.elapsed() < LIMIT, "the server never gave its log");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let lines = fs::read_to_string(&log).expect("the log");
+    fs::remove_file(log).expect("the log is taken");
+    lines.lines().map(str::to_owned).collect()
 }
 
 /// The calls of a log, in order, without their arguments.

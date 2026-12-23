@@ -11,7 +11,10 @@
 )]
 
 mod bind;
+mod calls;
 mod hosting;
+#[path = "../../examples/log_lines/mod.rs"]
+mod log_lines;
 mod server;
 mod support;
 mod wire;
