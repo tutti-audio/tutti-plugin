@@ -65,7 +65,8 @@ bytemuck = "1"
 arrayvec = "0.7"
 # Real-time priority for the server's audio threads.
 thread-priority = "3"
-# Process groups: killing a child with what it started, without `unsafe` on unix.
+# Job objects and process groups: killing a child with what it started, without `unsafe`.
+process-wrap = { version = "11", default-features = false }
 rustix = { version = "1", default-features = false, features = ["std", "process"] }
 # The range contract a range-checked type is tested against.
 tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.0.0" }

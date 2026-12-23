@@ -54,6 +54,14 @@ tutti-rt-metrics.workspace = true
 # The head and tail time handle is dropped on the control side.
 tutti-rt-scope = { workspace = true, optional = true }
 
+# The server's process group, on unix; its job object, on Windows.
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+process-wrap = { workspace = true, features = ["std", "creation-flags", "job-object", "kill-on-drop"] }
+windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
+
 [dev-dependencies]
 # A render thread reads a head and tail time without allocating.
 assert_no_alloc.workspace = true

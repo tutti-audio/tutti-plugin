@@ -20,7 +20,7 @@ has an example for each. The other crates are what it is made of.
 | [`tutti-plugin-client`](crates/tutti-plugin-client) | Loading plugins in a server process, from the app's side: a plugin that crashes or hangs takes the server, not the app. |
 | [`tutti-plugin-server`](crates/tutti-plugin-server) | The server process: what hosts the plugins for one client. |
 | [`tutti-plugin-wire`](crates/tutti-plugin-wire) | The messages the client and the server speak. |
-| [`tutti-plugin-child`](crates/tutti-plugin-child) | What the probe and the server share about a child process: its group or job, no crash dialogs, and an immediate exit. |
+| [`tutti-plugin-child`](crates/tutti-plugin-child) | The Windows calls around a child process: no crash dialogs, and permission to put a window in front. |
 
 ## Scanning
 

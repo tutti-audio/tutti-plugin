@@ -72,6 +72,7 @@ mod ara;
 mod connection;
 mod editor;
 mod gestures;
+mod group;
 mod heard;
 mod plugin;
 mod processor;

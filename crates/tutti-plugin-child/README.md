@@ -1,8 +1,7 @@
 # tutti-plugin-child
 
-What a child process that runs plugins needs from the OS, for the parent and for the child: a process group or job
-object that ends the child with what it started, a child that dies without a
-crash dialog and one that can end at once.
+The Windows calls around a child process that runs plugins which have no safe form: a child that crashes without a dialog,
+and a child that may put its window in front. On other systems both do nothing.
 
 ## Licence
 

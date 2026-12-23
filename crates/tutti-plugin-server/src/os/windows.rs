@@ -12,8 +12,8 @@ use tutti_plugin_host::web_time::Instant;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::Ole::OleInitialize;
 use windows_sys::Win32::System::Threading::{
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, INFINITE,
-    SetEvent, SetWaitableTimer, TIMER_ALL_ACCESS,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, GetCurrentProcess,
+    INFINITE, SetEvent, SetWaitableTimer, TIMER_ALL_ACCESS, TerminateProcess,
 };
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -182,6 +182,12 @@ fn raw(handle: &OwnedHandle) -> HANDLE {
 fn owned(handle: HANDLE) -> Option<OwnedHandle> {
     // SAFETY: a non-null handle from a create call is new, and nothing else owns it.
     (!handle.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(handle.cast()) })
+}
+
+pub(crate) fn exit_now(code: i32) -> ! {
+    // SAFETY: the pseudo handle of this process, which it may always terminate.
+    unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
+    std::process::abort()
 }
 
 #[cfg(test)]

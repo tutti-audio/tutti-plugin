@@ -10,7 +10,7 @@ use std::io::Write;
 use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -21,12 +21,12 @@ use tutti_ipc_channel::{
     HandleSender, OwnedHandle, Receiver as ChannelReceiver, ShutdownHandle, channel,
 };
 use tutti_ipc_exchange::DisconnectHandle;
-use tutti_plugin_child::Group;
 use tutti_plugin_types::{
     Activation, ControllerCounts, Error, ErrorKind, Failed, InstanceId, Notice,
 };
 
 use crate::Reply;
+use crate::group::{Group, Leader};
 use crate::heard::Heard;
 use crate::reply;
 use tutti_plugin_types::Wake;
@@ -47,6 +47,8 @@ pub(crate) struct Connection {
 
 struct Shared {
     group: Group,
+    /// The server's process id.
+    id: u32,
     exit: OnceLock<ExitStatus>,
     /// Locked for map and queue work alone: nothing of the app's runs or is dropped under it.
     state: Mutex<State>,
@@ -127,14 +129,15 @@ impl Connection {
         let mut command = Command::new(program);
         command.arg(SERVER_FLAG).stdin(Stdio::piped());
         let share = child_end.share_with(&mut command);
-        let (mut child, group) = Group::spawn(&mut command)
+        let (mut leader, group) = Group::spawn(command)
             .map_err(|e| failed(&format!("{} did not start", program.display()), e))?;
-        let stdin = child.stdin.take();
-        let handles = share.handles(&child);
+        let stdin = leader.take_stdin();
+        let handles = share.handles(leader.child());
 
         let (queue, queued) = mpsc::channel();
         let shared = Arc::new(Shared {
             group,
+            id: leader.id(),
             exit: OnceLock::new(),
             state: Mutex::new(State {
                 queue: Some(queue),
@@ -154,7 +157,7 @@ impl Connection {
             // Not joined: it ends when the OS gives the child back, which no drop waits for.
             thread::Builder::new()
                 .name("tp-server-wait".to_owned())
-                .spawn(move || wait(&shared, child, &stop, &exited))
+                .spawn(move || wait(&shared, leader, &stop, &exited))
         };
         waiter.map_err(|e| {
             shared.group.kill();
@@ -297,9 +300,9 @@ impl Connection {
         }
     }
 
-    /// Lets the server's process take the foreground ([`Group::allow_foreground`]).
+    /// Lets the server's process take the foreground ([`tutti_plugin_child::allow_foreground`]).
     pub(crate) fn allow_foreground(&self) {
-        self.shared.group.allow_foreground();
+        tutti_plugin_child::allow_foreground(self.shared.id);
     }
 
     /// Whether the editor of `plugin` is open, as last heard; false once the server has ended.
@@ -492,8 +495,8 @@ fn gone(call: &str, exit: Option<ExitStatus>) -> Error {
 }
 
 /// The exit watcher: end of file alone does not tell, as another process may keep the server's end of the channel open.
-fn wait(shared: &Shared, mut child: Child, stop: &ShutdownHandle, exited: &SyncSender<()>) {
-    if let Ok(status) = shared.group.wait(&mut child) {
+fn wait(shared: &Shared, mut leader: Leader, stop: &ShutdownHandle, exited: &SyncSender<()>) {
+    if let Ok(status) = shared.group.wait(&mut leader) {
         let _ = shared.exit.set(status);
     }
     stop.shutdown();

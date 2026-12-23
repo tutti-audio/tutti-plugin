@@ -87,5 +87,10 @@ pub(crate) fn tell<K: PartialEq>(
     told
 }
 
+pub(crate) fn exit_now(code: i32) -> ! {
+    // SAFETY: `_exit` takes no pointer and may be called at any time.
+    unsafe { libc::_exit(code) }
+}
+
 #[cfg(test)]
 mod tests;

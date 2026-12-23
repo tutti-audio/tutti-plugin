@@ -222,6 +222,6 @@ fn read(mut channel: HandleReceiver, queue: &Sender<Event>, main: &Waker, ended:
         main.wake();
         thread::sleep(GRACE);
         // The main thread is still in a plugin.
-        tutti_plugin_child::exit_now(1);
+        os::exit_now(1);
     }
 }

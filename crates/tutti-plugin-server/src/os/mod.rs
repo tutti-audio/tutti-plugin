@@ -21,6 +21,8 @@
 //! - `Waker::wake`, from any thread: it allocates, locks and waits for nothing, and a wake before the wait is not lost.
 //! - `Descriptor`, one file descriptor of a plugin's run loop with its events; `watch` lists a run loop's, and `tell`
 //!   tells it of the ready ones. Windows has none.
+//! - `exit_now` ends this process: no destructor, no exit handler and no loader lock, so a plugin that hangs on one of
+//!   them cannot keep the process alive.
 //! - `realtime` gives the calling thread real-time priority, until the thread drops the `Realtime` it returns.
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -42,10 +44,10 @@ pub(crate) use linux::{MainLoop, Window, Windows, pool};
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{MainLoop, Window, Windows, pool};
 #[cfg(unix)]
-pub(crate) use unix::{Descriptor, Waker, realtime, tell, watch};
+pub(crate) use unix::{Descriptor, Waker, exit_now, realtime, tell, watch};
 #[cfg(windows)]
 pub(crate) use windows::{
-    Descriptor, MainLoop, Waker, Window, Windows, pool, realtime, tell, watch,
+    Descriptor, MainLoop, Waker, Window, Windows, exit_now, pool, realtime, tell, watch,
 };
 
 /// What a wait brought.

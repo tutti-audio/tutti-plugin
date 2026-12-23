@@ -61,8 +61,8 @@ names none of them. What a caller needs of a lower crate is added there as what 
 crates of one level share is a lower crate (`tutti-plugin-wire` is the client's and the server's contract). A README may
 point an app to `tutti-plugin`.
 
-0. `tutti-plugin-child`: a child process and everything it starts (a process group, a job object), how it ended, and switching off the system's crash dialogs. Depends on std and the OS bindings
-   (`libc`, `rustix`, `windows-sys`); used by the probe, the client and the server.
+0. `tutti-plugin-child`: the Windows calls around a child process that have no safe form: switching off the crash
+   dialogs, and letting a child put a window in front. Depends on std and `windows-sys`; used by the probe, the client and the server.
 1. `tutti-plugin-db`: plain records and facts. No binding, no file system, no process, no thread,
    no decision (blame, retry, cacheability are scan's). Depends on std, and `serde` behind a feature.
 2. `tutti-plugin-types`: the values a host and its out-of-process twin exchange (`Error`, `ErrorKind`, `InstanceId`,
@@ -157,8 +157,8 @@ format `cfg`.
 ## Unsafe
 
 Every crate is `#![forbid(unsafe_code)]`, except three that are `#![deny(unsafe_code)]` and allow it in their OS calls
-alone: `tutti-plugin-child` (process groups, job objects, the crash-dialog switches and the immediate exit),
-`tutti-plugin-server`'s private `os` module (the main loop, thread priority and the editor windows) and
+alone: `tutti-plugin-child` (the crash-dialog switches and the foreground permission),
+`tutti-plugin-server`'s private `os` module (the main loop, thread priority, the immediate exit and the editor windows) and
 `testing/tutti-plugin-contract`'s (the editor cases' look at a server's windows); and the test plugins `testing/tutti-fault-plugin` and
 `testing/tutti-shared-plugin` (never shipped), whose C ABI is `unsafe`. Each `unsafe` block states its contract in a
 `// SAFETY:` comment.

@@ -2,28 +2,43 @@
 
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, ChildStdin, Command, ExitStatus};
 use std::sync::{Mutex, PoisonError};
 
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 
-#[derive(Debug)]
+pub(crate) struct Leader(Child);
+
+impl Leader {
+    pub(crate) fn child(&self) -> &Child {
+        &self.0
+    }
+
+    pub(crate) fn id(&self) -> u32 {
+        self.0.id()
+    }
+
+    pub(crate) fn take_stdin(&mut self) -> Option<ChildStdin> {
+        self.0.stdin.take()
+    }
+}
+
 pub(crate) struct Group {
-    /// The child's process id, which is its group's.
+    /// The leader's process id, which is its group's.
     id: Pid,
-    /// Whether the child has been reaped: from then on its id may name another process, and is not signalled.
+    /// Whether the leader has been reaped: from then on its id may name another process, and is not signalled.
     reaped: Mutex<bool>,
 }
 
 impl Group {
-    pub(crate) fn spawn(command: &mut Command) -> io::Result<(Child, Group)> {
+    pub(crate) fn spawn(mut command: Command) -> io::Result<(Leader, Group)> {
         let child = command.process_group(0).spawn()?;
         let group = Group {
             id: Pid::from_child(&child),
             reaped: Mutex::new(false),
         };
-        Ok((child, group))
+        Ok((Leader(child), group))
     }
 
     pub(crate) fn kill(&self) {
@@ -34,10 +49,8 @@ impl Group {
         }
     }
 
-    pub(crate) fn allow_foreground(&self) {}
-
-    pub(crate) fn wait(&self, child: &mut Child) -> io::Result<ExitStatus> {
-        // Waits for the exit and leaves the child unreaped, so that its id still names its group below.
+    pub(crate) fn wait(&self, leader: &mut Leader) -> io::Result<ExitStatus> {
+        // Waits for the exit and leaves the leader unreaped, so that its id still names its group below.
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
         let exited = loop {
             match waitid(WaitId::Pid(self.id), options) {
@@ -48,16 +61,8 @@ impl Group {
         if exited {
             self.kill();
         }
-        let status = child.wait();
+        let status = leader.0.wait();
         *self.reaped.lock().unwrap_or_else(PoisonError::into_inner) = true;
         status
     }
-}
-
-pub(crate) fn suppress_error_ui() {}
-
-#[expect(unsafe_code, reason = "`_exit` has no safe form")]
-pub(crate) fn exit_now(code: i32) -> ! {
-    // SAFETY: `_exit` takes no pointer and may be called at any time.
-    unsafe { libc::_exit(code) }
 }
