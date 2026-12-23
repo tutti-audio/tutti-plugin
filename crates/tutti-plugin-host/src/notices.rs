@@ -273,8 +273,10 @@ impl Controller {
         // Asked again from inside the call: owed to the next take, so this one ends.
         if self.collect_notices() {
             self.binding.on_main_thread();
+            // What the call raised.
+            self.collect_notices();
         }
-        self.sync_controller();
+        self.apply_notices();
         let raised = std::mem::take(&mut self.inner.notices);
         self.inner.notices_lost += raised.param_clears.lost();
         if raised.editor_closed {
@@ -306,6 +308,11 @@ impl Controller {
     /// told to it.
     pub(crate) fn sync_controller(&mut self) {
         self.collect_notices();
+        self.apply_notices();
+    }
+
+    /// [`sync_controller`](Self::sync_controller) for what is collected already.
+    fn apply_notices(&mut self) {
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
         if std::mem::take(&mut self.inner.values_to_follow) && self.binding.separate_controller() {
