@@ -3,7 +3,7 @@
 use tutti_plugin_db::FailureKind;
 use tutti_plugin_scan::{Attempt, DescribeError, Sentinel};
 
-use crate::{NOT_DELIVERED, write_result};
+use crate::child::{NOT_DELIVERED, write_result};
 
 pub(crate) struct MainThread;
 

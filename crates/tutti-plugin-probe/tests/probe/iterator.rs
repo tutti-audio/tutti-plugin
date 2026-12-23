@@ -24,7 +24,7 @@ fn an_empty_list_ends_at_once_and_stays_ended() {
 #[test]
 fn a_probe_that_cannot_start_is_a_result_and_the_rest_of_the_list_goes_on() {
     let mut fx = fixture();
-    fx.prober.command = fx.path("no such probe");
+    fx.prober.program = fx.path("no such probe");
     let probes: Vec<_> = fx
         .prober
         .probe_all(vec![fake_item("a"), fake_item("b"), fake_item("c")])

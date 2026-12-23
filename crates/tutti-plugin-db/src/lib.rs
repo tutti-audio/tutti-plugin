@@ -1,15 +1,15 @@
 //! The plugin database: plain records of plugin files, what each file holds, and what failed to load.
 //!
 //! The crate is data and the questions one asks of data. It loads no code, touches no file system, starts no thread,
-//! names no format's binding and decides nothing: a scanner (`tutti-plugin-scan`) fills it and chooses what to
-//! probe, a host reads it.
+//! names no format's binding and decides nothing: a scanner fills it and chooses what to probe, a
+//! host reads it.
 //!
 //! - **Identity** is the format and the id the format gives: [`PluginId`] (`clap:<id>`, `vst3:<32 HEX>`). A path is
 //!   not part of it, so a plugin that moves keeps its id.
 //! - **A row is a file**, not a plugin ([`FileRecord`], keyed by the file's path): a crash happens before any id is
 //!   known. A row is [`Status::Listed`] with its plugins, [`Status::Failed`] or [`Status::Suspected`], and a failure
 //!   holds the [`Observation`]s that back it, not an opinion of whose fault it is.
-//! - **Two writes**: [`Database::insert`] and [`Database::remove`], as a map's. [`Database::diff`] compares a [`SearchResult`] (what a search
+//! - **Two writes**: [`Database::insert`] and [`Database::remove`], as a map's. [`SearchResult::diff`] compares a [`SearchResult`] (what a search
 //!   found) with the rows and answers [`DiffEntry`] facts; [`Database::copies`] and [`Database::preferred`] answer which
 //!   file an id is at.
 //!
@@ -17,13 +17,12 @@
 //!
 //! A host that lists the plugins installed on a machine cannot load every file at start-up: loading runs the
 //! plugin's code, which is slow and may crash. It remembers instead what an earlier scan found, and this crate is
-//! that memory. A scanner fills it (`tutti-plugin-scan` decides what to probe and `tutti-plugin-probe` probes it out of
-//! process); a host reads it, and a host that only reads depends on this crate alone.
+//! that memory. A scanner fills it; a host reads it, and a host that only reads depends on this crate alone.
 //!
 //! # The flow
 //!
 //! 1. **Restore.** Read the app's saved database ([Persistence](#persistence)) or start with [`Database::new`].
-//! 2. **Compare.** [`Database::diff`] takes what a search found ([`SearchResult`], built by the scanner and plain data) and
+//! 2. **Compare.** [`SearchResult::diff`] takes what a search found ([`SearchResult`], built by the scanner and plain data) and
 //!    answers one [`DiffEntry`] per path: new, changed, unchanged, moved, removed, or kept because the search could not
 //!    see below a folder. The entries are facts; what to probe because of them is the scanner's.
 //! 3. **Apply.** What needs no probe the app matches: `DiffEntry::Moved { file, row }` is

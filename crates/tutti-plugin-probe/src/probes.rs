@@ -4,8 +4,8 @@ use std::iter::FusedIterator;
 use std::mem;
 use std::path::PathBuf;
 use std::process::{ChildStdin, ExitStatus as ProcessStatus};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -25,7 +25,7 @@ use crate::{ChildHandle, ProbeOutput, Prober};
 pub(crate) enum Event {
     /// A child's waiter saw it exit.
     Exited(AttemptId, io::Result<ProcessStatus>),
-    /// [`CancelHandle::cancel`] was called.
+    /// [`CancelHandle::cancel`](crate::CancelHandle::cancel) was called.
     Cancel,
 }
 
@@ -66,7 +66,7 @@ pub(crate) struct Killed {
 /// - **Threads.** Each running child has a thread, owned by the `Probes` and named `tp-wait-<first 8 hex of the
 ///   attempt>` (short, because Linux cuts a thread's name at 15 bytes), that blocks on the child's exit. The `Probes`
 ///   joins it when it has the child's result, and a dropped `Probes` joins every one whose child the OS gave back.
-/// - **Cancel and drop.** [`CancelHandle::cancel`] and dropping the `Probes` give up on every running child the same way:
+/// - **Cancel and drop.** [`CancelHandle::cancel`](crate::CancelHandle::cancel) and dropping the `Probes` give up on every running child the same way:
 ///   write its `.cancel` marker, kill it, and wait for the OS to give it back for at most `Limits::kill_timeout`. The
 ///   sentinel is left, so the next [`recover`](tutti_plugin_scan::recover) reads
 ///   [`Exit::Cancelled`](tutti_plugin_scan::Exit) and nobody is blamed. A child the OS does not give back in time
@@ -84,33 +84,16 @@ pub struct Probes {
     /// The row each file has after the probes finished so far: the next probe of the file folds against it.
     rows: BTreeMap<PathBuf, FileRecord>,
     confirm: bool,
-    cancelled: Arc<AtomicBool>,
     events: Receiver<Event>,
-    event_sender: Sender<Event>,
-}
-
-/// Asks a [`Probes`] to stop. It is `Clone`, `Send` and `Sync`: a UI cancels from its own thread.
-#[derive(Clone, Debug)]
-pub struct CancelHandle {
-    cancelled: Arc<AtomicBool>,
-    event_sender: Sender<Event>,
-}
-
-impl CancelHandle {
-    /// Asks the `Probes` to stop and returns at once; a `next` that is blocked returns. Every running probe is then
-    /// given up and yielded as [`NotRecorded::Cancelled`] (a probe that had delivered its result first is still
-    /// described), then every file not started is, with [`Exit::Unknown`], and then `None`. A cancelled `Probes`
-    /// records nothing about any plugin. Calling it once the `Probes` has ended or was dropped does nothing.
-    pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-        // A `Probes` that is gone has nobody to wake.
-        let _ = self.event_sender.send(Event::Cancel);
-    }
+    /// The [`CancelHandle`] sends on it too for as long as the `Probes` lives.
+    event_sender: Arc<Sender<Event>>,
 }
 
 impl Probes {
     pub(crate) fn new(prober: &Prober, items: Vec<ScanJob>, confirm: bool) -> Probes {
         let (event_sender, events) = mpsc::channel();
+        let event_sender = Arc::new(event_sender);
+        prober.cancel.listen(&event_sender);
         Probes {
             prober: prober.clone(),
             queue: items.into(),
@@ -118,18 +101,8 @@ impl Probes {
             finished: VecDeque::new(),
             rows: BTreeMap::new(),
             confirm,
-            cancelled: Arc::new(AtomicBool::new(false)),
             events,
             event_sender,
-        }
-    }
-
-    /// A handle that cancels this `Probes` from another thread.
-    #[must_use]
-    pub fn cancel_handle(&self) -> CancelHandle {
-        CancelHandle {
-            cancelled: Arc::clone(&self.cancelled),
-            event_sender: self.event_sender.clone(),
         }
     }
 
@@ -299,6 +272,11 @@ impl Probes {
         stopped
     }
 
+    /// Whether the handle was cancelled and there is something left to give up.
+    fn is_to_cancel(&self) -> bool {
+        self.prober.cancel.is_cancelled() && !(self.running.is_empty() && self.queue.is_empty())
+    }
+
     /// The cancel steps: every running probe is given up, every file not started is cancelled.
     fn cancel(&mut self) {
         self.confirm = false;
@@ -340,7 +318,7 @@ impl Iterator for Probes {
             if let Some(output) = self.finished.pop_front() {
                 return Some(output);
             }
-            if self.cancelled.swap(false, Ordering::SeqCst) {
+            if self.is_to_cancel() {
                 self.cancel();
                 continue;
             }
@@ -354,7 +332,7 @@ impl Iterator for Probes {
             }
             // A cancel that came after the flag was read above had its event drained here: the flag is read again,
             // since the receive below would wait for an event that was already taken.
-            if self.cancelled.load(Ordering::SeqCst) {
+            if self.is_to_cancel() {
                 continue;
             }
             self.enforce_limits(Instant::now());

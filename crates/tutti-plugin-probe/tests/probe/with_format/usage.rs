@@ -98,7 +98,7 @@ impl App {
 
         let found = find_plugin_files(&self.roots);
         assert!(found.skipped.is_empty(), "{:?}", found.skipped);
-        let entries = db.diff(found);
+        let entries = found.diff(&db);
         for entry in &entries {
             match entry {
                 DiffEntry::Moved { file, row } => {
@@ -155,7 +155,7 @@ impl App {
     fn start_and_die(&self) -> (PathBuf, AttemptId) {
         let mut prober = self.prober.clone();
         prober.parallel = std::num::NonZeroUsize::MIN;
-        let entries = Database::new().diff(find_plugin_files(&self.roots));
+        let entries = find_plugin_files(&self.roots).diff(&Database::new());
         let mut probes = prober.probe_all(scan_jobs(&entries, &prober.policy));
         let first = probes.next().expect("a file to probe");
         let died = (

@@ -12,6 +12,7 @@ use tutti_plugin_scan::{Attempt, ScanJob};
 use web_time::Instant;
 
 use crate::Prober;
+use crate::child::PROBE_FLAG;
 use crate::probes::{Event, Running};
 
 /// `CREATE_NO_WINDOW`: the child of a GUI app opens no console.
@@ -60,8 +61,9 @@ pub(crate) fn start(
         source,
     };
 
-    let mut command = Command::new(&prober.command);
+    let mut command = Command::new(&prober.program);
     command
+        .arg(PROBE_FLAG)
         .arg("--dir")
         .arg(prober.dir.path())
         .arg("--id")

@@ -1,19 +1,17 @@
-use std::io;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use tutti_plugin_child::executable_beside;
 use tutti_plugin_scan::{Policy, ScanJob, SentinelDir};
 
-use crate::{Limits, ProbeOutput, Probes};
+use crate::{CancelHandle, Limits, ProbeOutput, Probes};
 
 /// The probe parent: what is needed to run the child, as `std::process::Command` is a value you configure and then
 /// run. Nothing runs until [`probe`](Prober::probe) is called or the first [`next`](Iterator::next) of a
 /// [`Probes`].
 #[derive(Clone, Debug)]
 pub struct Prober {
-    /// The probe executable: [`default_probe_path`], or any path.
-    pub command: PathBuf,
+    /// The program that runs as the probe.
+    pub program: PathBuf,
     /// How long a probe may take.
     pub limits: Limits,
     /// Where the attempts' sentinels are kept.
@@ -22,18 +20,21 @@ pub struct Prober {
     pub policy: Policy,
     /// How many probes that need not run alone run at once.
     pub parallel: NonZeroUsize,
+    /// What stops the probes.
+    pub cancel: CancelHandle,
 }
 
 impl Prober {
-    /// A prober that runs `command` over the sentinel directory `dir`, with the default limits and policy and one
+    /// A prober that runs `program` over the sentinel directory `dir`, with the default limits and policy and one
     /// probe at a time.
-    pub fn new(command: impl Into<PathBuf>, dir: SentinelDir) -> Prober {
+    pub fn new(program: impl Into<PathBuf>, dir: SentinelDir) -> Prober {
         Prober {
-            command: command.into(),
+            program: program.into(),
             limits: Limits::default(),
             dir,
             policy: Policy::default(),
             parallel: NonZeroUsize::MIN,
+            cancel: CancelHandle::new(),
         }
     }
 
@@ -61,17 +62,4 @@ impl Prober {
     pub fn probe_all(&self, items: impl IntoIterator<Item = ScanJob>) -> Probes {
         Probes::new(self, items.into_iter().collect(), true)
     }
-}
-
-/// The probe executable next to the running executable: `tutti-plugin-probe`, with the OS's executable suffix.
-///
-/// It looks nowhere else, never on `PATH` and never in an environment variable: running a binary a stranger put on
-/// `PATH` to open plugins is the one search a scanner should not make. [`Prober::new`] takes any path.
-///
-/// # Errors
-///
-/// The running executable's path is unknown, or there is no file by that name beside it
-/// ([`io::ErrorKind::NotFound`]).
-pub fn default_probe_path() -> io::Result<PathBuf> {
-    executable_beside(&std::env::current_exe()?, "tutti-plugin-probe")
 }

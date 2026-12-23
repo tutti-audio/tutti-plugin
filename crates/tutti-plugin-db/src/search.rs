@@ -6,7 +6,7 @@ use crate::{Database, FileRecord, IoKind, PluginFile};
 /// One search: the files it found, the paths it could not read, the roots it searched.
 ///
 /// Plain data: a test builds one from values and needs no file system. The search itself is a scanner's;
-/// [`Database::diff`] compares its result with the rows.
+/// [`SearchResult::diff`] compares its result with the rows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchResult {
     /// Every plugin file the search found, each path once.
@@ -22,7 +22,7 @@ pub struct SearchResult {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Skipped {
     /// The path as the search met it: the walked route, not a canonical path. Below a symlinked root it differs from
-    /// the canonical path of the files under it; [`Database::diff`] compares it with a row's `load_path` as well as
+    /// the canonical path of the files under it; [`SearchResult::diff`] compares it with a row's `load_path` as well as
     /// its `path`.
     pub path: PathBuf,
     /// Why it was skipped.
@@ -61,7 +61,7 @@ impl SkippedKind {
     }
 }
 
-/// One path's relation between a search and the database, in [`Database::diff`]'s answer. Facts, no policy: what to
+/// One path's relation between a search and the database, in [`SearchResult::diff`]'s answer. Facts, no policy: what to
 /// probe because of them is a scanner's.
 ///
 /// An entry owns its files and rows, so it borrows nothing from the database and an app may write to the database while
@@ -117,10 +117,10 @@ impl DiffEntry {
     }
 }
 
-impl Database {
-    /// Compares what a search found with the rows, one entry per path, in path order.
+impl SearchResult {
+    /// Compares what the search found with the rows of `database`, one entry per path, in path order.
     ///
-    /// A pure function of the database and `result`: it reads no file and applies no policy. `result` is taken by
+    /// A pure function of the two: it reads no file and applies no policy. The result is taken by
     /// value so its files move into the entries; read what else you need from it first. A path found twice keeps the
     /// later file. A row that was not found is [`Removed`](DiffEntry::Removed) only when its root was searched and no
     /// skipped path is a path-prefix of its `path` or of its `load_path` (a skipped path is the walked route, not a
@@ -147,20 +147,20 @@ impl Database {
     /// # };
     /// // A search that found one file, over a database that has never seen it: the file is new.
     /// let result = SearchResult { files: vec![file], ..SearchResult::default() };
-    /// let entries = Database::new().diff(result);
+    /// let entries = result.diff(&Database::new());
     /// assert!(matches!(entries.as_slice(), [DiffEntry::New(_)]));
     /// ```
-    pub fn diff(&self, result: SearchResult) -> Vec<DiffEntry> {
+    pub fn diff(self, database: &Database) -> Vec<DiffEntry> {
         let SearchResult {
             files,
             skipped,
             roots,
-        } = result;
+        } = self;
         let mut files: BTreeMap<PathBuf, PluginFile> = files
             .into_iter()
             .map(|file| (file.path.clone(), file))
             .collect();
-        let mut entries: Vec<DiffEntry> = self
+        let mut entries: Vec<DiffEntry> = database
             .files()
             .map(|row| match files.remove(&row.file.path) {
                 Some(file) => compare(file, row.clone()),

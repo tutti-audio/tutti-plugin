@@ -7,4 +7,5 @@ mod limits;
 mod parallel;
 mod persistence;
 mod result_wins;
+mod scanner;
 mod usage;

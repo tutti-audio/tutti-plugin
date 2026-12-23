@@ -84,6 +84,7 @@ fn a_child_whose_parent_never_ends_it_ends_itself_at_its_backstop_and_says_it_ti
             .new_attempt(&plugin.file, now(), false, Duration::ZERO)
             .unwrap();
         let mut child = Command::new(CHILD)
+            .arg("--tutti-plugin-probe")
             .arg("--dir")
             .arg(fx.dir.path())
             .arg("--id")

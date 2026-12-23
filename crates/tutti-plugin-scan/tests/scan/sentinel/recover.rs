@@ -68,14 +68,14 @@ fn a_file_replaced_after_arming_is_probed_again_and_an_unchanged_one_is_suspect(
     };
     // The fingerprint the row holds is the one read before the attempt, so a replaced file differs from it.
     let replaced = file_sized("a.clap", tutti_plugin_db::Format::Clap, 9_999);
-    let entries = db.diff(search(vec![replaced]));
+    let entries = search(vec![replaced]).diff(&db);
     assert!(matches!(entries[0], DiffEntry::Changed { .. }));
     let picked: Vec<_> = scan_jobs(&entries, &Policy::default())
         .map(|i| (i.reason, i.alone))
         .collect();
     assert_eq!(picked, [(Reason::Changed, false)]);
 
-    let entries = db.diff(search(vec![armed]));
+    let entries = search(vec![armed]).diff(&db);
     assert!(matches!(entries[0], DiffEntry::Unchanged { .. }));
     let picked: Vec<_> = scan_jobs(&entries, &Policy::default())
         .map(|i| (i.reason, i.alone))

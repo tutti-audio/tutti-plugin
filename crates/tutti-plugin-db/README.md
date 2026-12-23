@@ -2,14 +2,14 @@
 
 The plugin database: plain records of plugin files, what each file holds, and what failed to load. Pure data:
 it loads no code, touches no file system, starts no thread, names no plugin format's binding and decides nothing. A
-scanner (`tutti-plugin-scan`) fills it; a host reads it, and a host that only reads depends on
+scanner fills it; a host reads it, and a host that only reads depends on
 this crate alone.
 
 - A **row is a file**, keyed by its canonical path: a crash happens before any id is known. A row is listed (with its
   plugins), failed, or suspected, and a failure holds the observations that back it.
 - A plugin's **identity** is its format and the id the format gives (`clap:<id>`, `vst3:<32 HEX>`), never a path, so a
   plugin that moves keeps its id.
-- **Two writes**: `Database::insert` and `Database::remove`, as a map's. `Database::diff` compares what a search found with the rows;
+- **Two writes**: `Database::insert` and `Database::remove`, as a map's. `SearchResult::diff` compares what a search found with the rows;
   `Database::preferred` and `Database::copies` say which file an id is at.
 - A `Database` and every record are `Send + Sync + Clone`; a read is `&self`, a write `&mut self`.
 

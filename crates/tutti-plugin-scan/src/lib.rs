@@ -3,7 +3,7 @@
 //! Everything that decides is a pure function over values, so a test constructs the inputs and no process or file
 //! system is involved:
 //!
-//! - [`scan_jobs`] picks the files to probe from what [`Database::diff`](tutti_plugin_db::Database::diff) found, and
+//! - [`scan_jobs`] picks the files to probe from what [`SearchResult::diff`](tutti_plugin_db::SearchResult::diff) found, and
 //!   [`given_up`] lists the ones whose attempts ran out; [`Policy`] holds every number they read.
 //! - [`ProbeResult::outcome`] turns what was seen of one attempt (the child's result, the phase it reached, how its
 //!   process ended) into the row to record, blaming a plugin only on evidence: one sighting of a crash is a suspect,
@@ -12,12 +12,12 @@
 //!
 //! Beside them is the file system's half, behind the format features (`Root`, `find_plugin_files`,
 //! `plugin_file_at`, `describe`), and behind `sentinel` the crash sentinel (`SentinelDir`, `recover`, `Pending`).
-//! The crate runs nothing: running the probes is `tutti-plugin-probe`'s.
+//! The crate runs nothing: running the probes is its caller's.
 //!
 //! # The flow
 //!
-//! An app scans in five steps, and data goes one way through them. The next crate down, `tutti-plugin-db`, holds the
-//! records; the next one up, `tutti-plugin-probe`, runs step 4 and has the whole flow as one example.
+//! An app scans in five steps, and data goes one way through them. `tutti-plugin-db` holds the records, and
+//! step 4 is the caller's.
 //!
 //! 1. **Recover** what the last run left: `recover` reads the sentinel directory and returns a `Pending` for each
 //!    attempt whose process is gone (a crash in plugin code, a result the app did not save). Insert the row of each
@@ -26,11 +26,11 @@
 //! 2. **Find** the plugin files: `find_plugin_files` over `Root`s (`standard_roots` gives the folders
 //!    the formats name, and an app's own root ranks before them). Everything the walk could not use is in
 //!    [`SearchResult::skipped`](tutti_plugin_db::SearchResult::skipped), never dropped silently.
-//! 3. **Pick**: [`Database::diff`](tutti_plugin_db::Database::diff) the found files against the rows, apply what needs
+//! 3. **Pick**: [`SearchResult::diff`](tutti_plugin_db::SearchResult::diff) the found files against the rows, apply what needs
 //!    no process (match the [`DiffEntry`](tutti_plugin_db::DiffEntry): `Moved { file, row }` is
 //!    `db.insert(row.moved_to(&file))`, `Removed(row)` is `db.remove(&row.file.path)`), and
 //!    [`scan_jobs`] what is left. [`ScanJob::rescan`] is the user's "rescan this plugin".
-//! 4. **Probe** each pick in a child process (`tutti-plugin-probe`), which describes the file with `describe` and
+//! 4. **Probe** each pick in a child process, which describes the file with `describe` and
 //!    leaves the evidence of what happened. [`ProbeResult::outcome`] decides what it means.
 //! 5. **Record** each [`Outcome`]: [`Database::insert`](tutti_plugin_db::Database::insert) its [`Record::row`], save
 //!    the database, and only then `commit` the `Pending`, which deletes the sentinel. A crash
@@ -69,7 +69,7 @@
 //! let policy = Policy::default();
 //!
 //! // A file no row has is new: it is probed, among others.
-//! let entries = Database::new().diff(SearchResult { files: vec![file.clone()], ..SearchResult::default() });
+//! let entries = SearchResult { files: vec![file.clone()], ..SearchResult::default() }.diff(&Database::new());
 //! let picked: Vec<_> = scan_jobs(&entries, &policy).collect();
 //! assert_eq!((picked[0].reason, picked[0].alone), (Reason::New, false));
 //!

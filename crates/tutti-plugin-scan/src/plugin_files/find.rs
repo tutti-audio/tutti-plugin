@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -209,40 +208,21 @@ impl Search {
 /// What `entry` is for `root`'s formats; a link is read as what it names.
 fn classify(root: &Root, entry: &DirEntry) -> EntryKind {
     let (is_dir, is_file) = (entry.file_type().is_dir(), entry.file_type().is_file());
-    let extension = entry.path().extension();
-    let named = |format: Format, text: &str| {
-        has_binding(format) && root.formats.contains(&format) && has_extension(extension, text)
-    };
-    if named(Format::Clap, "clap") {
+    let format = Format::from_path(entry.path())
+        .filter(|format| has_binding(*format) && root.formats.contains(format));
+    match format {
         // CLAP's bundle is a folder on macOS and its library a file elsewhere.
-        return match (cfg!(target_os = "macos"), is_dir, is_file) {
+        Some(Format::Clap) => match (cfg!(target_os = "macos"), is_dir, is_file) {
             (true, true, _) | (false, _, true) => EntryKind::Plugin(Format::Clap),
             (false, true, _) => EntryKind::Folder,
             _ => EntryKind::Other,
-        };
-    }
-    if named(Format::Vst3, "vst3") {
-        return match (is_dir, is_file) {
+        },
+        Some(Format::Vst3) => match (is_dir, is_file) {
             (true, _) => EntryKind::Bundle,
             (_, true) if cfg!(windows) => EntryKind::Plugin(Format::Vst3),
             _ => EntryKind::Other,
-        };
-    }
-    if is_dir {
-        EntryKind::Folder
-    } else {
-        EntryKind::Other
-    }
-}
-
-/// Whether `extension` is `text` (without the dot): exactly on Linux and macOS, as the VST 3 SDK's hosts compare it
-/// there; ignoring ASCII case on Windows, whose file names are case-insensitive.
-fn has_extension(extension: Option<&OsStr>, text: &str) -> bool {
-    match extension {
-        Some(extension) if cfg!(windows) => extension
-            .to_str()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case(text)),
-        Some(extension) => extension == OsStr::new(text),
-        None => false,
+        },
+        _ if is_dir => EntryKind::Folder,
+        _ => EntryKind::Other,
     }
 }

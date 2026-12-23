@@ -1,5 +1,6 @@
 use std::error::Error;
 use std::fmt;
+use std::path::Path;
 use std::str::FromStr;
 
 #[cfg(feature = "serde")]
@@ -50,6 +51,21 @@ pub enum PluginId {
     Clap(ClapId),
     /// A VST 3 plugin: the class id of its processor class.
     Vst3(ClassUid),
+}
+
+impl Format {
+    /// The format a file's name says: `.clap` or `.vst3`, in any letter case on Windows and exactly elsewhere, as the
+    /// formats' own hosts compare it. It does not look at the file.
+    pub fn from_path(path: &Path) -> Option<Format> {
+        let extension = path.extension()?;
+        let is = |text: &str| match cfg!(windows) {
+            true => extension.eq_ignore_ascii_case(text),
+            false => extension == text,
+        };
+        [(Format::Clap, "clap"), (Format::Vst3, "vst3")]
+            .into_iter()
+            .find_map(|(format, text)| is(text).then_some(format))
+    }
 }
 
 impl PluginId {

@@ -27,7 +27,7 @@ fn cancel_from_another_thread_gives_up_on_every_probe_and_blames_nobody() {
         let probes = fx
             .prober
             .probe_all(plugins.iter().map(|plugin| plugin.item()));
-        let cancel_handle = probes.cancel_handle();
+        let cancel_handle = fx.prober.cancel.clone();
         let cancelling = std::thread::spawn({
             let dir = fx.dir.clone();
             move || {
@@ -83,7 +83,7 @@ fn cancel_after_the_iterator_ended_does_nothing() {
         let fx = fixture();
         let plugin = Tree::new(fx.folder.path()).test_plugin(format, "own");
         let mut probes = fx.prober.probe_all(vec![plugin.item()]);
-        let cancel_handle = probes.cancel_handle();
+        let cancel_handle = fx.prober.cancel.clone();
         let output = probes.next().unwrap();
         output.pending.commit().unwrap();
         assert!(probes.next().is_none());
@@ -105,7 +105,7 @@ fn cancel_before_the_first_result_yields_every_file_cancelled() {
         let probes = fx
             .prober
             .probe_all(plugins.iter().map(|plugin| plugin.item()));
-        probes.cancel_handle().cancel();
+        fx.prober.cancel.clone().cancel();
         let probes: Vec<_> = probes.collect();
         assert_eq!(probes.len(), 2);
         for output in &probes {
@@ -133,6 +133,10 @@ fn dropping_the_iterator_mid_run_writes_the_same_evidence_and_frees_every_lock()
         first.pending.commit().unwrap();
         let running = attempts(&fx.dir);
         assert_eq!(running.len(), 1);
+        // Recovery leaves an attempt with no lock yet alone, so the child is let as far as its lock.
+        until("the child in the plugin", || {
+            lock_is_held(&fx.dir, running[0].id)
+        });
 
         drop(probes);
         // Asserted once `drop` has returned, not by how long it took.
@@ -158,6 +162,7 @@ fn a_parent_that_vanishes_leaves_an_abandoned_attempt_that_blames_nobody() {
             .new_attempt(&plugin.file, now(), false, fx.prober.limits.timeout)
             .unwrap();
         let mut child = Command::new(CHILD)
+            .arg("--tutti-plugin-probe")
             .arg("--dir")
             .arg(fx.dir.path())
             .arg("--id")

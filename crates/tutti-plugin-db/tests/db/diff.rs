@@ -47,8 +47,8 @@ fn vst3(path: &str) -> PluginFile {
 
 #[test]
 fn a_file_with_no_row_is_new_and_an_empty_search_over_an_empty_db_is_empty() {
-    assert!(Database::new().diff(SearchResult::default()).is_empty());
-    let entries = Database::new().diff(search(vec![vst3("d/a.vst3")], &["d"]));
+    assert!(SearchResult::default().diff(&Database::new()).is_empty());
+    let entries = search(vec![vst3("d/a.vst3")], &["d"]).diff(&Database::new());
     assert_eq!(entries, [DiffEntry::New(vst3("d/a.vst3"))]);
 }
 
@@ -59,7 +59,7 @@ fn a_matching_fingerprint_is_unchanged_whatever_the_row_holds() {
         failed(vst3("d/b.vst3"), FailureKind::Refused),
     ];
     let db = db_of(rows.clone());
-    let entries = db.diff(search(vec![vst3("d/a.vst3"), vst3("d/b.vst3")], &["d"]));
+    let entries = search(vec![vst3("d/a.vst3"), vst3("d/b.vst3")], &["d"]).diff(&db);
     assert_eq!(kinds(&entries), ["unchanged", "unchanged"]);
     let DiffEntry::Unchanged { row, .. } = &entries[1] else {
         unreachable!()
@@ -78,7 +78,7 @@ fn a_fingerprint_that_does_not_match_is_changed() {
     // An unknown mtime never matches, not even the row it was read for.
     let mut unknown = vst3("d/b.vst3");
     unknown.fingerprint.module.modified = None;
-    let entries = db.diff(search(vec![newer, unknown], &["d"]));
+    let entries = search(vec![newer, unknown], &["d"]).diff(&db);
     assert_eq!(kinds(&entries), ["changed", "changed"]);
 }
 
@@ -88,7 +88,7 @@ fn a_file_found_as_another_format_is_changed() {
         file("d/a.x", Format::Clap, 1, 1),
         &[crate::support::clap_id("a")],
     )]);
-    let entries = db.diff(search(vec![file("d/a.x", Format::Vst3, 1, 1)], &["d"]));
+    let entries = search(vec![file("d/a.x", Format::Vst3, 1, 1)], &["d"]).diff(&db);
     assert_eq!(kinds(&entries), ["changed"]);
 }
 
@@ -102,7 +102,7 @@ fn a_matching_file_found_elsewhere_is_moved_and_the_row_moved_to_it_has_the_new_
     let mut relinked = vst3("d/a.vst3");
     relinked.load_path = abs("other/a.vst3");
     for file in [reranked, relinked] {
-        let entries = db.diff(search(vec![file.clone()], &["d"]));
+        let entries = search(vec![file.clone()], &["d"]).diff(&db);
         assert_eq!(kinds(&entries), ["moved"]);
         let DiffEntry::Moved {
             file: found,
@@ -123,7 +123,7 @@ fn a_matching_file_found_elsewhere_is_moved_and_the_row_moved_to_it_has_the_new_
         let mut applied = db.clone();
         applied.insert(put).unwrap();
         assert_eq!(
-            kinds(&applied.diff(search(vec![file], &["d"]))),
+            kinds(&search(vec![file], &["d"]).diff(&applied)),
             ["unchanged"]
         );
     }
@@ -132,7 +132,7 @@ fn a_matching_file_found_elsewhere_is_moved_and_the_row_moved_to_it_has_the_new_
 #[test]
 fn a_row_not_found_under_a_searched_root_is_removed_and_removing_its_path_empties_the_database() {
     let db = db_of(vec![listed(vst3("d/a.vst3"), &[vst3_id(1)])]);
-    let entries = db.diff(search(Vec::new(), &["d"]));
+    let entries = search(Vec::new(), &["d"]).diff(&db);
     assert_eq!(kinds(&entries), ["removed"]);
     let DiffEntry::Removed(gone) = &entries[0] else {
         panic!("not removed")
@@ -146,7 +146,7 @@ fn a_row_not_found_under_a_searched_root_is_removed_and_removing_its_path_emptie
 #[test]
 fn a_row_whose_root_was_not_searched_is_kept() {
     let db = db_of(vec![failed(vst3("mnt/a.vst3"), FailureKind::Refused)]);
-    let entries = db.diff(search(Vec::new(), &["d"]));
+    let entries = search(Vec::new(), &["d"]).diff(&db);
     assert_eq!(kinds(&entries), ["unsearched"]);
 }
 
@@ -167,7 +167,7 @@ fn a_row_below_a_skipped_directory_is_kept() {
             path: abs("d/vendor"),
             kind,
         });
-        let entries = db.diff(found);
+        let entries = found.diff(&db);
         // A prefix is a whole component: `vendor2` is not below `vendor`.
         assert_eq!(
             kinds(&entries),
@@ -191,7 +191,7 @@ fn a_skipped_file_that_hides_nothing_does_not_keep_a_row() {
             path: abs("d/a.vst3"),
             kind,
         });
-        assert_eq!(kinds(&db.diff(found)), ["removed"], "{kind:?}");
+        assert_eq!(kinds(&found.diff(&db)), ["removed"], "{kind:?}");
     }
 }
 
@@ -207,7 +207,7 @@ fn a_row_below_a_dangling_link_is_kept() {
         path: abs("home/u/.vst3/External"),
         kind: SkippedKind::Dangling,
     });
-    assert_eq!(kinds(&db.diff(found)), ["under-skipped"]);
+    assert_eq!(kinds(&found.diff(&db)), ["under-skipped"]);
 }
 
 #[test]
@@ -218,7 +218,7 @@ fn the_skipped_file_itself_keeps_its_row() {
         path: abs("d/a.vst3"),
         kind: SkippedKind::Unreadable(IoKind::Other),
     });
-    assert_eq!(kinds(&db.diff(found)), ["under-skipped"]);
+    assert_eq!(kinds(&found.diff(&db)), ["under-skipped"]);
 }
 
 #[test]
@@ -228,10 +228,11 @@ fn entries_come_in_path_order_one_per_path() {
         listed(vst3("d/d.vst3"), &[vst3_id(2)]),
         listed(vst3("e/f.vst3"), &[vst3_id(3)]),
     ]);
-    let entries = db.diff(search(
+    let entries = search(
         vec![vst3("d/c.vst3"), vst3("d/d.vst3"), vst3("d/a.vst3")],
         &["d"],
-    ));
+    )
+    .diff(&db);
     let paths: Vec<_> = entries
         .iter()
         .map(|entry| entry.path().to_owned())
@@ -264,7 +265,7 @@ fn diff_is_a_function_of_its_arguments_and_leaves_the_db_alone() {
         path: abs("x"),
         kind: SkippedKind::Dangling,
     });
-    assert_eq!(db.diff(found.clone()), db.diff(found));
+    assert_eq!(found.clone().diff(&db), found.diff(&db));
     assert_eq!(db, before);
 }
 
@@ -289,13 +290,13 @@ fn a_row_under_a_symlinked_root_is_kept_when_the_walked_route_was_skipped() {
             path: abs("home/u/.vst3/Vendor"),
             kind,
         });
-        let entries = db.diff(found);
+        let entries = found.diff(&db);
         assert_eq!(kinds(&entries), ["removed", "under-skipped"], "{kind:?}");
         assert_eq!(entries[1].path(), abs("data/vst3/Vendor/x.vst3"));
     }
     // Without the skipped entry the same rows are gone.
     assert_eq!(
-        kinds(&db.diff(search(Vec::new(), &["home/u/.vst3"]))),
+        kinds(&search(Vec::new(), &["home/u/.vst3"]).diff(&db)),
         ["removed", "removed"]
     );
 }
@@ -308,5 +309,5 @@ fn a_skipped_canonical_path_still_protects_a_row_by_its_canonical_path() {
         path: abs("data/vst3/Vendor"),
         kind: SkippedKind::TooDeep,
     });
-    assert_eq!(kinds(&db.diff(found)), ["under-skipped"]);
+    assert_eq!(kinds(&found.diff(&db)), ["under-skipped"]);
 }

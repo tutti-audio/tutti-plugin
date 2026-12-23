@@ -506,7 +506,7 @@ fn a_database_diff_gives_entries_the_policy_reads_row_for_row() {
         skipped: Vec::new(),
         roots: vec![abs("")],
     };
-    let entries = db.diff(result);
+    let entries = result.diff(&db);
     let mut picks: Vec<(String, Reason)> = scan_jobs(&entries, &policy())
         .map(|item| (name(&item.file), item.reason))
         .collect();

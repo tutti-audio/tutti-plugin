@@ -107,7 +107,7 @@ impl fmt::Display for GivenUp {
     }
 }
 
-/// What to probe: the policy's reading of what [`Database::diff`](tutti_plugin_db::Database::diff) found.
+/// What to probe: the policy's reading of what [`SearchResult::diff`](tutti_plugin_db::SearchResult::diff) found.
 ///
 /// A pure function of the entries and the policy; it reads no file. It picks, in entry order:
 ///

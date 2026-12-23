@@ -124,7 +124,7 @@ fn a_cancelled_probe_whose_child_is_not_given_back_is_a_child_handle_too() {
         );
 
         let mut probes = fx.prober.probe_all(vec![plugin.item()]);
-        let cancel_handle = probes.cancel_handle();
+        let cancel_handle = fx.prober.cancel.clone();
         let dir = fx.dir.clone();
         let cancelling = std::thread::spawn(move || {
             until("the child's lock", || {

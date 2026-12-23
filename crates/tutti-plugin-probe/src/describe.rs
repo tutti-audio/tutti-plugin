@@ -2,7 +2,7 @@
 
 use tutti_plugin_scan::{Attempt, MainThreadMarker, Sentinel};
 
-use crate::{NOT_DELIVERED, write_result};
+use crate::child::{NOT_DELIVERED, write_result};
 
 /// The proof that this is the process's main thread, which the formats' modules are opened on.
 pub(crate) fn main_thread() -> Option<MainThreadMarker> {
