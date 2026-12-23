@@ -56,10 +56,13 @@ fn a_dropped_plugin_is_closed_and_so_is_one_nobody_takes() {
         let mut plugin = load(&server, &file);
         let serial = saved(&mut plugin).serial;
         drop(plugin);
-        assert!(ended(&mut witness, 1).contains(&serial), "{format}");
+        // All of the plugin's objects, as one request ends them: a VST 3 plugin is two.
+        let first = ended(&mut witness, 1);
+        assert!(first.contains(&serial), "{format}");
 
         // The reply is dropped before the plugin it would give exists.
         drop(server.load(&file.path, &file.id, host()));
-        assert_eq!(ended(&mut witness, 2).len(), 2, "{format}");
+        let both = 2 * first.len();
+        assert_eq!(ended(&mut witness, both).len(), both, "{format}");
     }
 }
