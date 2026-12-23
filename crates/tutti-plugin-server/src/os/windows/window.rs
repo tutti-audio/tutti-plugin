@@ -340,6 +340,72 @@ fn key(state: &State, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
     served::deliver(state.id, event)
 }
 
+/// The system destroyed a window inside the app's.
+fn destroyed(window: HWND, state: &State) {
+    state.window.set(ptr::null_mut());
+    // SAFETY: the window's own user data, which is not looked at again.
+    unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, 0) };
+    served::deliver(state.id, Event::Close);
+}
+
+/// Answers `WM_SETCURSOR` for a window inside the app's.
+fn set_cursor(window: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if wparam as HWND == window && (lparam as u32 & 0xffff) == HTCLIENT {
+        // SAFETY: a cursor the system has.
+        unsafe { SetCursor(LoadCursorW(ptr::null_mut(), IDC_ARROW)) };
+        return 1;
+    }
+    0
+}
+
+/// A `WM_SIZE` the server did not cause.
+fn resized(state: &State, lparam: LPARAM) {
+    let size = (lparam as u32 & 0xffff, (lparam as u32 >> 16) & 0xffff);
+    if state.size.replace(size) != size {
+        served::deliver(state.id, Event::Resized(EditorSize::new(size.0, size.1)));
+    }
+}
+
+/// Answers `WM_DPICHANGED`.
+///
+/// # Safety
+///
+/// `wparam` and `lparam` are those of a `WM_DPICHANGED` the system sent `window`, during that message.
+unsafe fn scale_changed(window: HWND, id: WindowId, wparam: WPARAM, lparam: LPARAM) {
+    // SAFETY: the message's `lParam` is the rect Windows suggests.
+    if let Some(rect) = unsafe { (lparam as *const RECT).as_ref() } {
+        // The place alone: the size is the plugin's, which the scale may change.
+        // SAFETY: a window of this thread.
+        served::without(|| unsafe {
+            SetWindowPos(
+                window,
+                ptr::null_mut(),
+                rect.left,
+                rect.top,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        });
+    }
+    let scale = f64::from((wparam & 0xffff) as u32) / 96.0;
+    served::deliver(id, Event::Scale(scale));
+}
+
+/// The window has the focus: it goes on to the plugin's window in it.
+fn focus_given(window: HWND, state: &State) {
+    if state.inside.is_some() {
+        served::deliver(state.id, Event::Focus(true));
+    }
+    // SAFETY: a window of this thread and its child, when it has one.
+    unsafe {
+        let child = GetWindow(window, GW_CHILD);
+        if !child.is_null() {
+            SetFocus(child);
+        }
+    }
+}
+
 unsafe extern "system" fn procedure(
     window: HWND,
     message: u32,
@@ -362,23 +428,11 @@ unsafe extern "system" fn procedure(
     let inside = state.inside.is_some();
     match message {
         // Destroyed by the system, with the app's window: ours to destroy no longer.
-        WM_NCDESTROY if inside => {
-            state.window.set(ptr::null_mut());
-            // SAFETY: the window's own user data, which is not looked at again.
-            unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, 0) };
-            served::deliver(id, Event::Close);
-        }
+        WM_NCDESTROY if inside => destroyed(window, &state),
         // Not up to the app's window: the parent is another thread's.
         WM_PARENTNOTIFY if inside => return 0,
         // Nor the cursor: over this window it is the arrow, and over the plugin's windows their own.
-        WM_SETCURSOR if inside => {
-            if wparam as HWND == window && (lparam as u32 & 0xffff) == HTCLIENT {
-                // SAFETY: a cursor the system has.
-                unsafe { SetCursor(LoadCursorW(ptr::null_mut(), IDC_ARROW)) };
-                return 1;
-            }
-            return 0;
-        }
+        WM_SETCURSOR if inside => return set_cursor(window, wparam, lparam),
         // A child window is told of no activation, so its focus is the editor's.
         WM_KILLFOCUS if inside => {
             // SAFETY: a window of this thread and the window the focus goes to, which may be none.
@@ -403,31 +457,12 @@ unsafe extern "system" fn procedure(
             }
         }
         WM_SIZE if wparam != SIZE_MINIMIZED as usize && !state.own.get() => {
-            let size = (lparam as u32 & 0xffff, (lparam as u32 >> 16) & 0xffff);
-            if state.size.replace(size) != size {
-                served::deliver(id, Event::Resized(EditorSize::new(size.0, size.1)));
-            }
+            resized(&state, lparam);
             return 0;
         }
         WM_DPICHANGED => {
-            // SAFETY: the message's `lParam` is the rect Windows suggests.
-            if let Some(rect) = unsafe { (lparam as *const RECT).as_ref() } {
-                // The place alone: the size is the plugin's, which the scale may change.
-                // SAFETY: a window of this thread.
-                served::without(|| unsafe {
-                    SetWindowPos(
-                        window,
-                        ptr::null_mut(),
-                        rect.left,
-                        rect.top,
-                        0,
-                        0,
-                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                    )
-                });
-            }
-            let scale = f64::from((wparam & 0xffff) as u32) / 96.0;
-            served::deliver(id, Event::Scale(scale));
+            // SAFETY: this message's own arguments.
+            unsafe { scale_changed(window, id, wparam, lparam) };
             return 0;
         }
         WM_ACTIVATE => {
@@ -435,16 +470,7 @@ unsafe extern "system" fn procedure(
             served::deliver(id, Event::Focus(focused));
         }
         WM_SETFOCUS => {
-            if inside {
-                served::deliver(id, Event::Focus(true));
-            }
-            // SAFETY: a window of this thread and its child, when it has one.
-            unsafe {
-                let child = GetWindow(window, GW_CHILD);
-                if !child.is_null() {
-                    SetFocus(child);
-                }
-            }
+            focus_given(window, &state);
             return 0;
         }
         // One the plugin took goes no further.
