@@ -28,11 +28,12 @@
 //! use std::time::Duration;
 //! use tutti_plugin_client::tutti_ara::{
 //!     AssertMode, AudioAccess, AudioModificationId, AudioModificationProperties, AudioReader,
-//!     AudioSourceId, AudioSourceProperties, ChannelArrangement, DocumentProperties, Generation,
+//!     AudioSourceId, AudioSourceProperties, DocumentProperties, Generation,
 //!     HostServices, MusicalContextId, MusicalContextProperties, PersistentId, PlaybackRegionId,
 //!     PlaybackRegionProperties, ReadError, ReaderFormat, RegionSequenceId,
 //!     RegionSequenceProperties, Roles, TimeRange,
 //! };
+//! use tutti_plugin_client::tutti_buffers::ChannelCount;
 //! use tutti_plugin_client::tutti_units::{SampleRate, Samples, Seconds};
 //! use tutti_plugin_client::Server;
 //! use tutti_plugin_client::Host;
@@ -77,8 +78,7 @@
 //!         PersistentId::new("source").unwrap(),
 //!         Samples::new(48_000),
 //!         SampleRate::HZ_48000,
-//!         2,
-//!         ChannelArrangement::Undefined,
+//!         ChannelCount::STEREO,
 //!     ),
 //! );
 //! edit.create_audio_modification(

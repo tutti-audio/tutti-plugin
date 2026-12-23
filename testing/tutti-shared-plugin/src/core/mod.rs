@@ -283,6 +283,7 @@ impl Core {
         Some(match id {
             spec::GAIN if script.nan_value => f64::NAN,
             spec::GAIN if script.high_value => 1.5,
+            spec::MODE if self.trigger() == trigger::PROGRAM_UNREADABLE => f64::NAN,
             _ => value,
         })
     }

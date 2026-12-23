@@ -2,16 +2,16 @@
 //! is called with, and each hosting's log is what this file writes out, and the other's.
 
 use libloading::Library;
+use tutti_buffers::ChannelCount;
 use tutti_music::{Note as Pitch, TimeSignature};
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_host::tutti_ara::{
     AudioModificationId, AudioModificationProperties, AudioSourceId, AudioSourceProperties,
-    BarSignature, ChannelArrangement, Chord, ContentAccess, ContentGrade, ContentTypeId,
-    ContentUpdateFlags, DocumentProperties, HostContentEvent, HostContentRequest,
-    HostContentSource, HostContentSubject, HostServices, KeySignature, MusicalContextId,
-    MusicalContextProperties, Note, PersistentId, PlaybackRegionProperties, RegionSequenceId,
-    RegionSequenceProperties, Roles, TempoEntry, TimeRange, TransformationFlags, Tuning,
-    ViewSelection, rgb::Rgb,
+    BarSignature, Chord, ContentAccess, ContentGrade, ContentTypeId, ContentUpdateFlags,
+    DocumentProperties, HostContentEvent, HostContentRequest, HostContentSource,
+    HostContentSubject, HostServices, KeySignature, MusicalContextId, MusicalContextProperties,
+    Note, PersistentId, PlaybackRegionProperties, RegionSequenceId, RegionSequenceProperties,
+    Roles, TempoEntry, TimeRange, TransformationFlags, Tuning, ViewSelection, rgb::Rgb,
 };
 use tutti_units::{Beat, Cents, Hz, Normalized, SampleRate, Samples, Seconds};
 
@@ -42,18 +42,6 @@ fn range<D>(start: f64, duration: f64) -> TimeRange<D> {
 /// computed from `n`, 1 for the context and 2 for the source, and the event's index. The tempo map is a whole one, as
 /// the header has it, so that the context's bars, keys and chords are read.
 struct Song;
-
-struct Events(Vec<HostContentEvent>);
-
-impl HostContentSource for Events {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    fn event(&mut self, index: usize) -> Option<HostContentEvent> {
-        self.0.get(index).cloned()
-    }
-}
 
 fn event(content: ContentTypeId, n: u8, i: u8) -> HostContentEvent {
     let k = 10 * i32::from(n) + i32::from(i);
@@ -109,9 +97,9 @@ impl ContentAccess for Song {
             HostContentRequest::MusicalContext { .. } => 1,
             _ => 2,
         };
-        Some(Box::new(Events(
-            (0..2).map(|i| event(content, n, i)).collect(),
-        )))
+        Some(Box::new(
+            (0..2).map(|i| event(content, n, i)).collect::<Vec<_>>(),
+        ))
     }
 }
 
@@ -309,8 +297,7 @@ fn create(document: &mut Document) {
             id("source"),
             Samples::new(48_000),
             SampleRate::HZ_48000,
-            2,
-            ChannelArrangement::Undefined,
+            ChannelCount::STEREO,
         )
         .with_name("audio"),
     );
@@ -320,8 +307,7 @@ fn create(document: &mut Document) {
             id("spare"),
             Samples::new(100),
             SampleRate::HZ_48000,
-            1,
-            ChannelArrangement::Undefined,
+            ChannelCount::MONO,
         ),
     );
     edit.create_audio_modification(
@@ -368,8 +354,7 @@ fn update(document: &mut Document) {
             id("source again"),
             Samples::new(96_000),
             SampleRate::HZ_96000,
-            1,
-            ChannelArrangement::Undefined,
+            ChannelCount::MONO,
         )
         .with_name("audio again"),
     );

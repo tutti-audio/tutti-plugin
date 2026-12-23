@@ -290,8 +290,8 @@ impl Plugins {
                 None => Err(gone("initialization")),
                 Some(initialized) => match initialized.close(self.main) {
                     Ok(panicked) => Ok(Answer::InitializedClosed(panicked)),
-                    Err(initialized) => {
-                        self.ara.initialized.insert(target, initialized);
+                    Err(refused) => {
+                        self.ara.initialized.insert(target, refused.into_inner());
                         Ok(Answer::Done)
                     }
                 },

@@ -5,7 +5,6 @@
 
 use tutti_plugin_types::{Error, EventPort, NoteName};
 use tutti_vst3::tutti_midi1::channel_voice::NoteNumber;
-use tutti_vst3::tutti_units::Normalized;
 use tutti_vst3::{BusChannel, Direction, ErrorKind, Main, MediaType, Plugin, PluginUnits, UnitId};
 
 use crate::vst3::programs::{self, program_params, unit_lists};
@@ -37,7 +36,7 @@ pub(crate) fn note_names<S: Main>(
             let id = match view.by_bus(
                 MediaType::Event,
                 Direction::Input,
-                u32::from(port),
+                usize::from(port),
                 BusChannel::new(channel),
             ) {
                 Ok(id) => id,
@@ -83,11 +82,11 @@ fn selected<S: Main>(plugin: &mut Plugin<S>) -> Result<Vec<(UnitId, u32)>, Error
         let Some(unit) = info.unit else {
             continue;
         };
-        let value = params
-            .value(info.id)
-            .map_err(|e| failed("a program change parameter's value", e))?;
-        if let Some(value) = Normalized::new(value) {
-            all.push((unit, info.step(value)));
+        match params.value(info.id) {
+            Ok(value) => all.push((unit, info.step(value))),
+            // A value outside 0..=1 selects no program, and the other units still have their names.
+            Err(e) if e.kind() == ErrorKind::Malformed => {}
+            Err(e) => return Err(failed("a program change parameter's value", e)),
         }
     }
     Ok(all)

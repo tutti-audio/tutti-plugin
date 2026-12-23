@@ -603,6 +603,8 @@ pub mod trigger {
     pub const NO_TRACK: u8 = 85;
     /// VST 3: as [`PROGRAM_PARAM`], with a list one longer than a host lists.
     pub const HUGE_PROGRAM_LIST: u8 = 91;
+    /// VST 3: as [`PROGRAM_PARAM`], and `Mode`'s value reads NaN.
+    pub const PROGRAM_UNREADABLE: u8 = 99;
     /// CLAP: the plugin has no `clap.preset-load`.
     pub const NO_PRESET_LOAD: u8 = 92;
     /// CLAP: `params.clear` of `Gain`'s automation, twice, of `Mode`'s modulation, of `Tone`'s automation and then

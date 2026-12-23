@@ -9,6 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use tutti_ara::tutti_units::Samples;
 use tutti_ara::{
     AudioAccess, AudioBuffers, AudioReader, Error, ErrorKind, ReadError, ReaderFormat,
 };
@@ -147,7 +148,7 @@ impl Served {
         reply: &mut [u8],
     ) -> usize {
         // A reader's channel count is a byte in ARA.
-        if format.channels > u32::from(u8::MAX) {
+        if format.channels.count() > usize::from(u8::MAX) {
             return failed(reply, &ReadError::new("a reader of too many channels"));
         }
         let opened = catch_unwind(AssertUnwindSafe(|| self.access.open(source, format)));
@@ -189,12 +190,12 @@ impl Served {
         let Some(bytes) = bytes.filter(|&bytes| bytes <= DATA) else {
             return failed(reply, &ReadError::new("a read longer than a reply"));
         };
-        let channels = channels as usize;
+        let channels = channels.count();
         let buffers = if is_64_bit {
-            AudioBuffers::from_f64(frames, planes(samples, channels, frames))
+            AudioBuffers::from_f64(Samples::new(frames), planes(samples, channels, frames))
         } else {
             let samples: &mut [f32] = bytemuck::cast_slice_mut(samples);
-            AudioBuffers::from_f32(frames, planes(samples, channels, frames))
+            AudioBuffers::from_f32(Samples::new(frames), planes(samples, channels, frames))
         };
         let Ok(mut buffers) = buffers else {
             return failed(reply, &ReadError::new("a read with no buffers"));

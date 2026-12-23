@@ -1,10 +1,11 @@
 //! The plugins the ARA tests load, and a small ARA model.
 
+use tutti_buffers::ChannelCount;
 use tutti_plugin_contract::{Format, Rig, spec};
 use tutti_plugin_host::MainThreadMarker;
 use tutti_plugin_host::tutti_ara::{
     AudioAccess, AudioModificationId, AudioModificationProperties, AudioReader, AudioSourceId,
-    AudioSourceProperties, ChannelArrangement, DocumentProperties, HostServices, MusicalContextId,
+    AudioSourceProperties, DocumentProperties, HostServices, MusicalContextId,
     MusicalContextProperties, PersistentId, PlaybackRegionId, PlaybackRegionProperties, ReadError,
     ReaderFormat, RegionSequenceId, RegionSequenceProperties, TimeRange,
 };
@@ -82,8 +83,7 @@ pub(crate) fn document_with(plugin: &Plugin, services: HostServices) -> (Initial
             PersistentId::new("source").expect("an id"),
             Samples::new(48_000),
             SampleRate::HZ_48000,
-            2,
-            ChannelArrangement::Undefined,
+            ChannelCount::STEREO,
         ),
     );
     edit.create_audio_modification(

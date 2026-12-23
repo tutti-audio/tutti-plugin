@@ -15,11 +15,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use libloading::Library;
+use tutti_buffers::ChannelCount;
 use tutti_plugin_client as client;
 use tutti_plugin_client::tutti_ara::{
     AssertMode, AudioAccess, AudioBuffers, AudioReader, AudioSourceId, AudioSourceProperties,
-    ChannelArrangement, DocumentProperties, Generation, HostServices, PersistentId, ReadError,
-    ReaderFormat,
+    DocumentProperties, Generation, HostServices, PersistentId, ReadError, ReaderFormat,
 };
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_db::{ClapId, PluginId};
@@ -53,7 +53,7 @@ impl AudioReader for Reader {
         position: FrameOffset,
         buffers: &mut AudioBuffers<'_>,
     ) -> Result<(), ReadError> {
-        for channel in 0..buffers.channels() {
+        for channel in 0..buffers.channels().count() {
             if let Some(out) = buffers.channel_f32(channel) {
                 for (frame, out) in out.iter_mut().enumerate() {
                     *out = (position.get() + frame as i64) as f32;
@@ -69,8 +69,7 @@ fn source_properties(name: &str) -> AudioSourceProperties<'_> {
         PersistentId::new(name).expect("an id"),
         Samples::new(10_000_000),
         SampleRate::HZ_48000,
-        2,
-        ChannelArrangement::Undefined,
+        ChannelCount::STEREO,
     )
 }
 

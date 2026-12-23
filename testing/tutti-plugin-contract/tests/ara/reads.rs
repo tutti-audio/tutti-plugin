@@ -9,11 +9,12 @@ use std::thread;
 use std::time::Duration;
 
 use libloading::Library;
+use tutti_buffers::ChannelCount;
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_host::tutti_ara::{
     AudioAccess, AudioBuffers, AudioReader, AudioSourceId, AudioSourceProperties,
-    ChannelArrangement, DocumentProperties, ErrorKind, Event, HostServices, PersistentId,
-    PlaybackRequest, ReadError, ReaderFormat, TransformationFlags,
+    DocumentProperties, ErrorKind, Event, HostServices, PersistentId, PlaybackRequest, ReadError,
+    ReaderFormat, TransformationFlags,
 };
 use tutti_plugin_types::ProcessMode;
 use tutti_units::{FrameOffset, SampleRate, Samples};
@@ -193,14 +194,14 @@ impl AudioReader for Reader {
         buffers: &mut AudioBuffers<'_>,
     ) -> Result<(), ReadError> {
         let app = &self.app;
-        let frames = buffers.frames();
+        let frames = buffers.frames().get();
         app.calls
             .lock()
             .expect("the calls")
             .push((self.source, position.get(), frames));
         let inside = app.inside.fetch_add(1, Ordering::SeqCst) + 1;
         app.most.fetch_max(inside, Ordering::SeqCst);
-        for channel in 0..buffers.channels() {
+        for channel in 0..buffers.channels().count() {
             let number = channel as u32;
             // Frames outside the source are left as they came: silence.
             let own = (0..frames).filter_map(|i| {
@@ -288,8 +289,7 @@ impl Case {
                 PersistentId::new(&name).expect("an id"),
                 Samples::new(LENGTH as usize),
                 SampleRate::HZ_48000,
-                channels,
-                ChannelArrangement::Undefined,
+                ChannelCount::try_from(channels).expect("a count"),
             ),
         );
         let script = format!("hold_readers {}\n", 1 + u8::from(is_64_bit));

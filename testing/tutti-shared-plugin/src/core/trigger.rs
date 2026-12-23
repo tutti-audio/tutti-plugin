@@ -80,6 +80,7 @@
 //! | [`NO_TRACK`] | the plugin has no `clap.track-info` | |
 //! | [`NO_PRESET_LOAD`] | the plugin has no `clap.preset-load` | |
 //! | [`HUGE_PROGRAM_LIST`] | | as [`PROGRAM_PARAM`], but `Bank`'s list counts 2^20 + 1 programs |
+//! | [`PROGRAM_UNREADABLE`] | | as [`PROGRAM_PARAM`], but `Mode`'s value reads NaN |
 //!
 //! The next are the fake editor's. Those that tell ask the host, on the main thread unless they say otherwise, and
 //! record its answer; the others change what the editor answers from then on.
@@ -250,6 +251,7 @@ pub(crate) const CLEAR_MORE: u8 = 95;
 pub(crate) const MENU: u8 = 96;
 pub(crate) const MENU_GLOBAL: u8 = 97;
 pub(crate) const MENU_TWICE: u8 = 98;
+pub(crate) const PROGRAM_UNREADABLE: u8 = 99;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

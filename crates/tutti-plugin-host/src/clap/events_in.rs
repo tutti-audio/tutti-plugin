@@ -25,11 +25,11 @@ pub(crate) fn push<'a>(list: &mut Vec<Timed<Event<'a>>>, offset: Samples, event:
 }
 
 pub(crate) fn value(value: ParamValue) -> Event<'static> {
-    Event::new(EventBody::ParamValue(value))
+    Event::from(value)
 }
 
 pub(crate) fn modulation(modulation: ParamMod) -> Event<'static> {
-    Event::new(EventBody::ParamMod(modulation))
+    Event::from(modulation)
 }
 
 /// An event of the block `input` as CLAP says it; `None` for a port or channel CLAP cannot name, which the push

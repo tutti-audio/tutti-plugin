@@ -10,8 +10,7 @@ use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, ProcessStatus, Set
 use tutti_units::{Losses, Normalized};
 use tutti_vst3::tutti_events::{Events, Timed};
 use tutti_vst3::{
-    AudioBuffer, AudioBufferMut, AudioInput, Event, OutChanges, OutEvents, Process as Block,
-    Processor,
+    AudioBufferMut, AudioInput, Event, OutChanges, OutEvents, Process as Block, Processor,
 };
 
 use crate::input::{BlockInput, emptied};
@@ -87,7 +86,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         }
         let mut ins = ArrayVec::<AudioInput<'_, F>, MAX_AUDIO_PORTS>::new();
         for planes in block.audio_in {
-            ins.try_push(AudioInput::Buffer(AudioBuffer::from(*planes)))
+            ins.try_push(AudioInput::from(*planes))
                 .map_err(|_| too_many())?;
         }
         let mut outs = ArrayVec::<AudioBufferMut<'_, F>, MAX_AUDIO_PORTS>::new();

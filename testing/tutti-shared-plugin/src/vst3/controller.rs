@@ -122,7 +122,10 @@ const BANK: i32 = 101;
 
 /// Whether `told` makes `Mode` the program change parameter of unit `Bank`.
 fn has_program_param(told: u8) -> bool {
-    matches!(told, trigger::PROGRAM_PARAM | trigger::HUGE_PROGRAM_LIST)
+    matches!(
+        told,
+        trigger::PROGRAM_PARAM | trigger::HUGE_PROGRAM_LIST | trigger::PROGRAM_UNREADABLE
+    )
 }
 
 /// The root, `Voices` and `Voices/Filter`, which group paths name, and two units with pitch names, as

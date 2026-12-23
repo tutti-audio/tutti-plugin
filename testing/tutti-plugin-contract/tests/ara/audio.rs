@@ -5,10 +5,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tutti_buffers::ChannelCount;
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_host::tutti_ara::{
-    AudioAccess, AudioReader, AudioSourceId, AudioSourceProperties, ChannelArrangement,
-    DocumentProperties, HostServices, PersistentId, ReadError, ReaderFormat,
+    AudioAccess, AudioReader, AudioSourceId, AudioSourceProperties, DocumentProperties,
+    HostServices, PersistentId, ReadError, ReaderFormat,
 };
 use tutti_units::{SampleRate, Samples};
 
@@ -82,7 +83,7 @@ impl AudioAccess for App {
         assert!(source != BROKEN, "a test's panic");
         self.opened.lock().expect("the list").push(Opened {
             source: source.get(),
-            channels: format.channels,
+            channels: u32::try_from(format.channels.count()).expect("a count"),
             sample_rate: format.sample_rate.get(),
             frames: format.frames.get(),
             is_64_bit: format.is_64_bit,
@@ -139,8 +140,7 @@ impl Case {
                 PersistentId::new(&name).expect("an id"),
                 Samples::new(48_000),
                 SampleRate::HZ_48000,
-                channels,
-                ChannelArrangement::Undefined,
+                ChannelCount::try_from(channels).expect("a count"),
             ),
         );
         let script = format!("hold_readers {}\n", 1 + u8::from(is_64_bit));

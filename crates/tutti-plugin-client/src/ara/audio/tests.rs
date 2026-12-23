@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::Duration;
+use tutti_ara::tutti_buffers::ChannelCount;
 
 use tutti_ara::AudioSourceId;
 use tutti_ipc_exchange::{Requester, Responder, channel};
@@ -108,7 +109,7 @@ impl AudioReader for Source {
             6 => self.meet.meet(),
             _ => {}
         }
-        for channel in 0..buffers.channels() {
+        for channel in 0..buffers.channels().count() {
             let at = |frame: usize| sample(channel, position.get() + frame as i64);
             if let Some(out) = buffers.channel_f32(channel) {
                 for (frame, out) in out.iter_mut().enumerate() {
@@ -144,6 +145,7 @@ impl Asker {
     }
 
     fn open(&mut self, reader: u64, source: u64, channels: u32, is_64_bit: bool) -> Tag {
+        let channels = ChannelCount::try_from(channels).expect("a count");
         let format = ReaderFormat::new(channels, SampleRate::HZ_48000, Samples::new(1_000_000));
         let format = if is_64_bit {
             format.with_64_bit()
@@ -280,12 +282,12 @@ fn a_bad_request_of_the_server_s_is_an_error_and_the_thread_goes_on() {
     assert_eq!(tag, Tag::Failed);
     assert!(error(&data).contains("not open"));
     assert_eq!(asker.open(1, 1, 2, false), Tag::Done);
-    let most = tutti_plugin_wire::audio::most_frames(2, false) as u32;
+    let most = tutti_plugin_wire::audio::most_frames(ChannelCount::STEREO, false) as u32;
     let (tag, data) = asker.read(1, 0, most + 1);
     assert_eq!(tag, Tag::Failed);
     assert!(error(&data).contains("longer than a reply"));
     assert_eq!(asker.read(1, 0, u32::MAX).0, Tag::Failed);
-    assert_eq!(asker.open(2, 1, u32::MAX, true), Tag::Failed);
+    assert_eq!(asker.open(2, 1, u32::from(u16::MAX), true), Tag::Failed);
     assert_eq!(asker.read(2, 0, 0).0, Tag::Failed);
     let (tag, data) = asker.ask_bytes(&[0xff; 16]);
     assert_eq!(tag, Tag::Failed);

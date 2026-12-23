@@ -85,26 +85,31 @@ impl Notices {
     }
 }
 
-/// Why [`DocumentController::close`] failed. It holds the document, which is still open.
+/// Why [`DocumentController::close`] or [`Initialized::close`] failed. It holds what was not closed, which is still
+/// open.
 ///
-/// With `?`, it turns into its [`Error`] and the document is dropped.
-pub struct CloseError {
+/// With `?`, it turns into its [`Error`] and what it holds is dropped.
+pub struct CloseError<T = DocumentController> {
     /// `None` when there is nothing left to give back.
-    document: Option<DocumentController>,
+    value: Option<T>,
     error: Error,
 }
 
-impl CloseError {
-    /// Returns the document, or `None` if the server was dropped or you already took the answer.
-    #[must_use]
-    pub fn into_inner(self) -> Option<DocumentController> {
-        self.document
+impl<T> CloseError<T> {
+    pub(super) fn new(value: Option<T>, error: Error) -> CloseError<T> {
+        CloseError { value, error }
     }
 
-    /// Returns the document, as [`into_inner`](Self::into_inner) does, and the error.
+    /// Returns what was not closed, or `None` if the server was dropped or ended, or you already took the answer.
     #[must_use]
-    pub fn into_parts(self) -> (Option<DocumentController>, Error) {
-        (self.document, self.error)
+    pub fn into_inner(self) -> Option<T> {
+        self.value
+    }
+
+    /// Returns what was not closed, as [`into_inner`](Self::into_inner) does, and the error.
+    #[must_use]
+    pub fn into_parts(self) -> (Option<T>, Error) {
+        (self.value, self.error)
     }
 
     /// Returns what went wrong.
@@ -114,22 +119,19 @@ impl CloseError {
     }
 }
 
-impl From<CloseError> for Error {
-    fn from(failed: CloseError) -> Error {
+impl<T> From<CloseError<T>> for Error {
+    fn from(failed: CloseError<T>) -> Error {
         failed.error
     }
 }
 
-impl reply::Taken for CloseError {
-    fn taken() -> CloseError {
-        CloseError {
-            document: None,
-            error: reply::Taken::taken(),
-        }
+impl<T> reply::Taken for CloseError<T> {
+    fn taken() -> CloseError<T> {
+        CloseError::new(None, reply::Taken::taken())
     }
 }
 
-impl fmt::Debug for CloseError {
+impl<T> fmt::Debug for CloseError<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CloseError")
             .field("error", &self.error)
@@ -137,13 +139,13 @@ impl fmt::Debug for CloseError {
     }
 }
 
-impl fmt::Display for CloseError {
+impl<T> fmt::Display for CloseError<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the document controller was not closed")
+        f.write_str("not closed")
     }
 }
 
-impl std::error::Error for CloseError {
+impl<T> std::error::Error for CloseError<T> {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.error)
     }
@@ -475,10 +477,7 @@ impl DocumentController {
         let ask = wire::Ask::Ara(Ask::Close);
         connection.ask_as(id, ask, Vec::new(), move |answer| {
             let Some(connection) = link.upgrade() else {
-                return Err(CloseError {
-                    document: None,
-                    error: dropped(CALL),
-                });
+                return Err(CloseError::new(None, dropped(CALL)));
             };
             let mut document = parts.join(connection);
             let error = match answer {
@@ -490,10 +489,7 @@ impl DocumentController {
                 Ok(_) => another(CALL),
                 Err(error) => from_server(error),
             };
-            Err(CloseError {
-                document: Some(document),
-                error,
-            })
+            Err(CloseError::new(Some(document), error))
         })
     }
 

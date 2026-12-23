@@ -5,6 +5,7 @@
 //! the tag says: the samples of a read, planar, channel after channel, or the app's error in `postcard`.
 
 use serde::{Deserialize, Serialize};
+use tutti_ara::tutti_buffers::ChannelCount;
 use tutti_ara::{AudioSourceId, ReaderFormat};
 use tutti_ipc_exchange::{Layout, LayoutError};
 
@@ -74,13 +75,13 @@ impl Tag {
 }
 
 /// The bytes of one frame.
-pub fn frame_bytes(channels: u32, is_64_bit: bool) -> usize {
+pub fn frame_bytes(channels: ChannelCount, is_64_bit: bool) -> usize {
     let width = if is_64_bit { 8 } else { 4 };
-    (channels as usize).saturating_mul(width)
+    channels.count().saturating_mul(width)
 }
 
 /// The most frames one read of this shape asks for: as many as [`DATA`] takes, and any number with no channels.
-pub fn most_frames(channels: u32, is_64_bit: bool) -> usize {
+pub fn most_frames(channels: ChannelCount, is_64_bit: bool) -> usize {
     DATA.checked_div(frame_bytes(channels, is_64_bit))
         .unwrap_or(u32::MAX as usize)
 }

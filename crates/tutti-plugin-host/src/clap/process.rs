@@ -7,8 +7,7 @@ use arrayvec::ArrayVec;
 use tutti_buffers::Float;
 use tutti_clap::tutti_events::{Events, Timed};
 use tutti_clap::{
-    AudioBuffer, AudioBufferMut, AudioInput, Event, EventCapacity, OutEvents, Process as Block,
-    Processor,
+    AudioBufferMut, AudioInput, Event, EventCapacity, OutEvents, Process as Block, Processor,
 };
 use tutti_plugin_types::MAX_AUDIO_PORTS;
 use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, ProcessStatus, Setup};
@@ -99,7 +98,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .transpose()?;
         let mut ins = ArrayVec::<AudioInput<'_, F>, MAX_AUDIO_PORTS>::new();
         for planes in block.audio_in {
-            ins.try_push(AudioInput::Buffer(AudioBuffer::from(*planes)))
+            ins.try_push(AudioInput::from(*planes))
                 .map_err(|_| too_many())?;
         }
         let mut outs = ArrayVec::<AudioBufferMut<'_, F>, MAX_AUDIO_PORTS>::new();

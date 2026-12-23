@@ -81,7 +81,7 @@ pub(crate) fn load(
             |id| ClapId::new(id).map(PluginId::Clap),
         )?,
     };
-    factory.create_plugin(&binding, &id, None).map_err(|e| {
+    factory.create_plugin(&binding, &id).map_err(|e| {
         error_map::clap(
             format!("{call}: the CLAP plugin `{id}` could not be created"),
             e,

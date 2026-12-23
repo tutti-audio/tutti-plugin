@@ -22,13 +22,13 @@ impl HostContextMenu for Requests {
     fn populate(
         &mut self,
         _: InstanceId,
-        _: Option<ContextMenuTarget>,
+        _: ContextMenuTarget,
         _: &mut dyn ContextMenuBuilder,
     ) -> bool {
         true
     }
 
-    fn perform(&mut self, _: InstanceId, _: Option<ContextMenuTarget>, _: Id) -> bool {
+    fn perform(&mut self, _: InstanceId, _: ContextMenuTarget, _: Id) -> bool {
         false
     }
 
@@ -40,13 +40,13 @@ impl HostContextMenu for Requests {
     fn popup(
         &mut self,
         _: InstanceId,
-        target: Option<ContextMenuTarget>,
+        target: ContextMenuTarget,
         screen: i32,
         x: i32,
         y: i32,
     ) -> bool {
         let param = match target {
-            Some(ContextMenuTarget::Param(id)) => Some(id),
+            ContextMenuTarget::Param(id) => Some(id),
             _ => None,
         };
         self.menus.ask(param, screen, x, y);
@@ -57,8 +57,8 @@ impl HostContextMenu for Requests {
     }
 }
 
-fn target(param: Option<ParamId>) -> Option<ContextMenuTarget> {
-    Some(param.map_or(ContextMenuTarget::Global, ContextMenuTarget::Param))
+fn target(param: Option<ParamId>) -> ContextMenuTarget {
+    param.map_or(ContextMenuTarget::Global, ContextMenuTarget::Param)
 }
 
 /// The items a plugin adds, as a tree. Their actions are of the menu `number`.

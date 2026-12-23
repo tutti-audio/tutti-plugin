@@ -232,11 +232,11 @@ impl AudioReader for Remote {
         buffers: &mut AudioBuffers<'_>,
     ) -> Result<(), ReadError> {
         let (channels, is_64_bit) = (self.format.channels, self.format.is_64_bit);
-        if buffers.channels() != channels as usize || buffers.is_64_bit() != is_64_bit {
+        if buffers.channels() != channels || buffers.is_64_bit() != is_64_bit {
             return Err(ReadError::new("a read that is not of the reader's shape"));
         }
         let most = most_frames(channels, is_64_bit).min(u32::MAX as usize);
-        let frames = buffers.frames();
+        let frames = buffers.frames().get();
         let mut done = 0;
         // Once also for no frames, as the app's reader is called in process.
         loop {
@@ -281,7 +281,7 @@ impl Drop for Remote {
 /// Copies `part` frames of every channel out of `data`, planar, into `buffers` from frame `at`. A channel the plugin
 /// gave no buffer for is left out.
 fn place(buffers: &mut AudioBuffers<'_>, at: usize, part: usize, data: &[u8]) {
-    for channel in 0..buffers.channels() {
+    for channel in 0..buffers.channels().count() {
         if buffers.is_64_bit() {
             let to = buffers
                 .channel_f64(channel)

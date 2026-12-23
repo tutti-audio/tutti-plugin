@@ -1,6 +1,7 @@
 //! The track a plugin is on (`track-info.h`, `ivstchannelcontextinfo.h`): what `set_track` gives is what the plugin
 //! reads.
 
+use tutti_buffers::ChannelCount;
 use tutti_plugin_host::tutti_clap;
 use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::{ErrorKind, TrackInfo};
@@ -150,7 +151,7 @@ fn the_plugin_reads_the_track_it_is_given(ctx: &Ctx<'_>) {
     let drums = tutti_clap::TrackInfo::default()
         .with_name("Drums")
         .with_color(RGBA8::new(0x11, 0x22, 0x33, 0x44))
-        .with_audio(2, None);
+        .with_audio(ChannelCount::STEREO, None);
     // `track-info.h`: HAS_TRACK_NAME, HAS_TRACK_COLOR and HAS_AUDIO_CHANNEL.
     let flags = 0b111;
     let expected = [

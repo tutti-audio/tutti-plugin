@@ -8,12 +8,14 @@ use tutti_ara::{
     Generation, HostServices,
 };
 use tutti_ipc_channel::MAX_HANDLES;
-use tutti_plugin_types::{Failed, InstanceId};
+use tutti_plugin_types::InstanceId;
 
 use super::mailbox::{Mailbox, hear};
-use super::{DocumentController, NUMBER, another, audio, request_carrying, request_with, tell};
+use super::{
+    CloseError, DocumentController, NUMBER, another, audio, from_server, request_carrying,
+    request_with, tell,
+};
 use crate::connection::Connection;
-use crate::reply::lost;
 use crate::server::next_id;
 use crate::{Plugin, Reply};
 use tutti_plugin_types::Wake;
@@ -356,58 +358,41 @@ impl Initialized {
     /// - [`ErrorKind::Busy`](tutti_plugin_types::ErrorKind::Busy): another clone or a document still needs the
     ///   initialization. The error holds this handle.
     /// - Any other kind: the server did not answer as it should, or has ended. The error holds nothing.
-    pub fn close(self) -> Reply<Option<Error>, Failed<Option<Initialized>>> {
+    pub fn close(self) -> Reply<Option<Error>, CloseError<Initialized>> {
         const CALL: &str = "close ARA";
         let connection = Arc::clone(&self.connection);
         let threads = self.audio_threads;
         if Arc::strong_count(&self.inner) > 1 {
-            return connection.refused(self, still_in_use(CALL));
+            let refused = CloseError::new(Some(self), still_in_use(CALL));
+            return Reply::failed(refused, connection);
         }
         let id = self.inner.id;
         let link = Arc::downgrade(&connection);
         let inner = self.inner;
         let ask = wire::Ask::Ara(Ask::CloseInitialized);
         connection.ask_as(id, ask, Vec::new(), move |answer| {
-            let answer = match answer.map_err(lost)? {
-                wire::Answer::Ara(answer) => answer.map_err(|error| lost(failure(error)))?,
-                _ => return Err(lost(failure(another(CALL)))),
+            let lost = |error| CloseError::new(None, error);
+            let answer = match answer.map_err(|error| lost(from_server(error)))? {
+                wire::Answer::Ara(answer) => answer.map_err(lost)?,
+                _ => return Err(lost(another(CALL))),
             };
             match answer {
                 Answer::InitializedClosed(panicked) => Ok(panicked),
                 // The server has it still, for a document that is not yet released.
                 Answer::Done => {
-                    let connection = link.upgrade().ok_or_else(|| lost(failure(dropped(CALL))))?;
+                    let connection = link.upgrade().ok_or_else(|| lost(dropped(CALL)))?;
                     let again = Initialized::of(inner, connection).with_audio_threads(threads);
-                    Err(Failed::new(Some(again), still_in_use(CALL)))
+                    Err(CloseError::new(Some(again), still_in_use(CALL)))
                 }
-                _ => Err(lost(failure(another(CALL)))),
+                _ => Err(lost(another(CALL))),
             }
         })
     }
 }
 
-/// `tutti-ara`'s error as the one a failed close holds.
-fn failure(error: Error) -> tutti_plugin_types::Error {
-    use tutti_plugin_types::ErrorKind as Kind;
-    let kind = match error.kind() {
-        ErrorKind::Gone => Kind::Gone,
-        ErrorKind::Busy => Kind::Busy,
-        ErrorKind::InvalidInput => Kind::InvalidInput,
-        ErrorKind::Unsupported => Kind::Unsupported,
-        ErrorKind::Malformed => Kind::Malformed,
-        ErrorKind::NotFound => Kind::NotFound,
-        ErrorKind::Incompatible => Kind::Incompatible,
-        ErrorKind::Panicked => Kind::Panicked,
-        ErrorKind::Io => Kind::Io,
-        _ => Kind::Refused,
-    };
-    tutti_plugin_types::Error::new(kind, error.to_string())
-}
-
-/// Why an initialization that something else still holds is not ended.
-fn still_in_use(call: &str) -> tutti_plugin_types::Error {
-    tutti_plugin_types::Error::new(
-        tutti_plugin_types::ErrorKind::Busy,
+fn still_in_use(call: &str) -> Error {
+    Error::new(
+        ErrorKind::Busy,
         format!("{call}: the initialization is still in use"),
     )
 }

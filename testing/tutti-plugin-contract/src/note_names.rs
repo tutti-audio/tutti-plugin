@@ -20,6 +20,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     if format == Format::Vst3 {
         list.push(("a_unit_that_moves_takes_its_names_along", moved));
         list.push(("the_selected_program_names_its_notes", selected));
+        list.push((
+            "a_program_value_outside_the_range_selects_no_program",
+            no_program_selected,
+        ));
     }
     list
 }
@@ -93,6 +97,16 @@ fn selected(ctx: &Ctx<'_>) {
         read(&plugin.note_names().expect("names"))[2],
         spec::PROGRAMS[1]
     );
+    close(plugin);
+}
+
+/// The unit of several programs, its program unreadable, names nothing; the other units keep their names.
+fn no_program_selected(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, 0, trigger::PROGRAM_UNREADABLE);
+    let [kick, snare, middle] = spec::note_names(ctx.format);
+    let names = plugin.note_names().expect("names");
+    assert_eq!(read(&names), [kick, snare, middle]);
     close(plugin);
 }
 

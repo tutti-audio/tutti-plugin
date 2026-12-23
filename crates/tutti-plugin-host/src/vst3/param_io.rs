@@ -18,7 +18,7 @@ use tutti_plugin_types::{
     Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
-use tutti_units::{Normalized, Tail};
+use tutti_units::{Normalized, OutOfRange, Tail};
 use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams};
 
 use crate::controller::{ControllerBinding, Reading};
@@ -127,10 +127,7 @@ impl Table {
         let ids = self.ids();
         // A value the controller does not give, or one that is none, is not known.
         let last = match plugin.params() {
-            Some(view) => ids
-                .iter()
-                .map(|&id| view.value(id).ok().and_then(Normalized::new))
-                .collect(),
+            Some(view) => ids.iter().map(|&id| view.value(id).ok()).collect(),
             None => vec![None; ids.len()].into_boxed_slice(),
         };
         let items = usize::try_from(setup.capacity.param_changes.get()).unwrap_or(usize::MAX);
@@ -530,15 +527,22 @@ impl ControllerBinding for Main {
 
     fn reading(&mut self, slot: usize) -> Result<Reading, Error> {
         let id = self.ids[slot];
-        let value = self
-            .view("value")?
-            .value(id)
-            .map_err(|e| refused("value", id, e))?;
-        let checked = Normalized::new(value);
-        Ok(Reading {
-            value: checked.unwrap_or(Normalized::clamped(value)),
-            clamped: checked.is_none(),
-        })
+        match self.view("value")?.value(id) {
+            Ok(value) => Ok(Reading {
+                value,
+                clamped: false,
+            }),
+            // The number the binding refused is the error's source.
+            Err(error) => match std::error::Error::source(&error)
+                .and_then(|e| e.downcast_ref::<OutOfRange<Normalized>>())
+            {
+                Some(out) => Ok(Reading {
+                    value: Normalized::clamped(out.0),
+                    clamped: true,
+                }),
+                None => Err(refused("value", id, error)),
+            },
+        }
     }
 
     fn to_plain(&mut self, slot: usize, value: Normalized) -> Result<f64, Error> {

@@ -68,11 +68,12 @@ impl Plugin {
     /// ```no_run
     /// use tutti_plugin_host::tutti_ara::{
     ///     self, AssertMode, AudioAccess, AudioModificationId, AudioModificationProperties, AudioSourceId,
-    ///     AudioSourceProperties, ChannelArrangement, DocumentProperties, Generation, HostServices,
+    ///     AudioSourceProperties, DocumentProperties, Generation, HostServices,
     ///     MusicalContextId, MusicalContextProperties, PersistentId, PlaybackRegionId, PlaybackRegionProperties,
     ///     RegionSequenceId, RegionSequenceProperties, Roles, TimeRange,
     /// };
     /// use tutti_plugin_host::{Host, Ports, Setup};
+    /// use tutti_plugin_host::tutti_buffers::ChannelCount;
     /// use tutti_plugin_host::tutti_units::{SampleRate, Samples, Seconds};
     /// use tutti_plugin_host::{MainThreadMarker, Plugin};
     ///
@@ -111,8 +112,7 @@ impl Plugin {
     ///             PersistentId::new("take 1").ok_or("no id")?,
     ///             Samples::new(48_000),
     ///             SampleRate::HZ_48000,
-    ///             2,
-    ///             ChannelArrangement::Undefined,
+    ///             ChannelCount::STEREO,
     ///         ),
     ///     )?;
     ///     edit.create_audio_modification(

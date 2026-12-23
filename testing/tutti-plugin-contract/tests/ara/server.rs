@@ -7,16 +7,16 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use tutti_buffers::ChannelCount;
 use tutti_plugin_client as client;
 use tutti_plugin_client::tutti_ara::{
     AnalysisState, AssertMode, AudioAccess, AudioBuffers, AudioModificationId,
-    AudioModificationProperties, AudioReader, AudioSourceId, AudioSourceProperties,
-    ChannelArrangement, ContentAccess, ContentGrade, ContentTypeId, ContentUpdateFlags,
-    DocumentProperties, ErrorKind, Event, Generation, HostContentEvent, HostContentRequest,
-    HostContentSource, HostContentSubject, HostServices, ModelUpdate, MusicalContextId,
-    MusicalContextProperties, PersistentId, PlaybackRegionId, PlaybackRegionProperties, ReadError,
-    ReaderFormat, RegionSequenceId, RegionSequenceProperties, Roles, TempoEntry, TimeRange,
-    TransformationFlags,
+    AudioModificationProperties, AudioReader, AudioSourceId, AudioSourceProperties, ContentAccess,
+    ContentGrade, ContentTypeId, ContentUpdateFlags, DocumentProperties, ErrorKind, Event,
+    Generation, HostContentEvent, HostContentRequest, HostContentSource, HostContentSubject,
+    HostServices, ModelUpdate, MusicalContextId, MusicalContextProperties, PersistentId,
+    PlaybackRegionId, PlaybackRegionProperties, ReadError, ReaderFormat, RegionSequenceId,
+    RegionSequenceProperties, Roles, TempoEntry, TimeRange, TransformationFlags,
 };
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_db::{ClapId, PluginId};
@@ -75,8 +75,7 @@ fn song(edit: &mut client::ara::Edit<'_>) {
             PersistentId::new("source").expect("an id"),
             Samples::new(48_000),
             SampleRate::HZ_48000,
-            2,
-            ChannelArrangement::Undefined,
+            ChannelCount::STEREO,
         ),
     );
     edit.create_audio_modification(
@@ -876,11 +875,11 @@ fn a_document_reads_the_app_s_audio_with_as_many_threads_as_asked_for_up_to_a_li
 /// The handle that a refused close of an initialization gives back.
 #[track_caller]
 fn still_in_use(
-    failed: client::Failed<Option<client::ara::Initialized>>,
+    failed: client::ara::CloseError<client::ara::Initialized>,
 ) -> client::ara::Initialized {
     assert_eq!(
         failed.error().kind(),
-        client::ErrorKind::Busy,
+        client::tutti_ara::ErrorKind::Busy,
         "{}",
         failed.error()
     );

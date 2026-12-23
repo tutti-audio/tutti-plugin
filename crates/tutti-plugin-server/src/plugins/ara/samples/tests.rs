@@ -7,8 +7,10 @@ use std::thread;
 use std::time::Duration;
 use tutti_plugin_wire as wire;
 
+use tutti_ara::tutti_buffers::ChannelCount;
 use tutti_ipc_exchange::Responder;
 use tutti_plugin_wire::audio::{DATA, REQUEST};
+use tutti_units::Samples;
 
 use super::*;
 
@@ -55,7 +57,8 @@ fn sample(channel: usize, frame: i64) -> f64 {
 
 fn format(channels: u32, is_64_bit: bool) -> ReaderFormat {
     let rate = tutti_units::SampleRate::HZ_48000;
-    let format = ReaderFormat::new(channels, rate, tutti_units::Samples::new(10_000_000));
+    let channels = ChannelCount::try_from(channels).expect("a count");
+    let format = ReaderFormat::new(channels, rate, Samples::new(10_000_000));
     if is_64_bit {
         format.with_64_bit()
     } else {
@@ -98,7 +101,7 @@ fn read_f32(
 ) -> (Result<(), ReadError>, Vec<Vec<f32>>) {
     let mut data = vec![vec![0.0_f32; frames]; channels];
     let planes = data.iter_mut().map(Vec::as_mut_slice);
-    let mut buffers = AudioBuffers::from_f32(frames, planes).expect("buffers");
+    let mut buffers = AudioBuffers::from_f32(Samples::new(frames), planes).expect("buffers");
     let read = reader.read(FrameOffset::new(position), &mut buffers);
     drop(buffers);
     (read, data)
@@ -111,13 +114,17 @@ fn a_read_longer_than_a_reply_is_made_in_parts_each_in_its_place() {
         let (app, _ends) = linked(1, samples(channels, is_64_bit, parts));
         let format = format(channels as u32, is_64_bit);
         let mut reader = app.open(SOURCE, format).expect("opened");
-        let most = most_frames(channels as u32, is_64_bit);
+        let most = most_frames(
+            ChannelCount::try_from(channels).expect("a count"),
+            is_64_bit,
+        );
         let frames = 2 * most + 7;
         let position = -5;
         if is_64_bit {
             let mut data = vec![vec![0.0_f64; frames]; channels];
             let planes = data.iter_mut().map(Vec::as_mut_slice);
-            let mut buffers = AudioBuffers::from_f64(frames, planes).expect("buffers");
+            let mut buffers =
+                AudioBuffers::from_f64(Samples::new(frames), planes).expect("buffers");
             reader
                 .read(FrameOffset::new(position), &mut buffers)
                 .expect("read");
