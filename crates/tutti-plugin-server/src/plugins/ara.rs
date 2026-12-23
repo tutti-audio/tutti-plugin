@@ -9,11 +9,12 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use tutti_ara::{
-    AudioSourceId, BarSignature, Chord, ContentAccess, ContentEvent, ContentGrade, ContentTarget,
-    ContentTypeId, Counts, DocumentController, Edit, Error, ErrorKind, Event, ExtensionInstance,
-    Factory, HeadTail, HeadTailTimes, HostContentEvent, HostContentRequest, HostContentSource,
-    HostContentSubject, HostServices, Initialized, KeySignature, ModelUpdate, MusicalContextId,
-    Note, PlaybackRegionId, ServiceFacts, TempoEntry, TimeRange, Tuning,
+    AssertMode, AudioSourceId, BarSignature, Chord, ContentAccess, ContentEvent, ContentGrade,
+    ContentTarget, ContentTypeId, Counts, DocumentController, DocumentProperties, Edit, Error,
+    ErrorKind, Event, ExtensionInstance, Factory, Generation, HeadTail, HeadTailTimes,
+    HostContentEvent, HostContentRequest, HostContentSource, HostContentSubject, HostServices,
+    Initialized, KeySignature, ModelUpdate, MusicalContextId, Note, PlaybackRegionId,
+    RegionSequenceId, ServiceFacts, StoreFilter, TempoEntry, TimeRange, Tuning, ViewSelection,
 };
 use tutti_ipc_channel::OwnedHandle;
 use tutti_plugin_host::Plugin;
@@ -240,103 +241,24 @@ impl Plugins {
                 initialized,
                 generation,
                 assert_mode,
-            } => self.ara.factories.get(&target).cloned().map_or_else(
-                || Err(gone("factory")),
-                |factory| {
-                    let made = factory.initialize(self.main, generation, assert_mode)?;
-                    let answer = Answer::Initialized {
-                        generation: made.generation(),
-                        asserts: asserts(&made),
-                    };
-                    self.ara.initialized.insert(initialized, made);
-                    Ok(answer)
-                },
-            ),
+            } => self.ara_initialize(target, initialized, generation, assert_mode),
             Ask::Create {
                 document,
                 services,
                 audio,
                 properties,
-            } => self.ara.initialized.get(&target).cloned().map_or_else(
-                || Err(gone("initialization")),
-                |initialized| {
-                    let songs = Songs::default();
-                    let news = Arc::new(Signal::new(self.waker.clone()));
-                    let audio = samples::open(audio, handles, &self.ara.ends)?;
-                    let services = services_of(services, audio, &songs, &news);
-                    let controller = initialized
-                        .create_controller(self.main, services, &properties)
-                        .map_err(Error::from)?;
-                    let made = Document {
-                        controller,
-                        asserts: asserts(&initialized),
-                        initialized,
-                        songs,
-                        news,
-                        cycle: None,
-                        refused: None,
-                        times: HashMap::new(),
-                        ask_all: false,
-                        counts: Counts::default(),
-                    };
-                    self.ara.documents.insert(document, made);
-                    Ok(Answer::Done)
-                },
-            ),
-            Ask::CloseInitialized => match self.ara.initialized.remove(&target) {
-                None => Err(gone("initialization")),
-                Some(initialized) => match initialized.close(self.main) {
-                    Ok(panicked) => Ok(Answer::InitializedClosed(panicked)),
-                    Err(refused) => {
-                        self.ara.initialized.insert(target, refused.into_inner());
-                        Ok(Answer::Done)
-                    }
-                },
-            },
+            } => self.ara_create(target, document, services, audio, handles, &properties),
+            Ask::CloseInitialized => self.ara_close_initialized(target),
             Ask::Bind {
                 document,
                 known,
                 assigned,
             } => self.ara_bind(target, document, known, assigned),
             Ask::Playback(renderer) => self.ara_playback(target, renderer),
-            Ask::EditorRegion(Renderer { add, region }) => {
-                self.ara_bound(target).and_then(|bound| {
-                    let mut editor = bound.editor_renderer().ok_or_else(|| {
-                        invalid("the editor renderer role was not assigned to this instance")
-                    })?;
-                    if add {
-                        editor.add_region(region)?;
-                    } else {
-                        editor.remove_region(region)?;
-                    }
-                    Ok(Answer::Done)
-                })
-            }
-            Ask::EditorSequence { add, id } => self.ara_bound(target).and_then(|bound| {
-                let mut editor = bound.editor_renderer().ok_or_else(|| {
-                    invalid("the editor renderer role was not assigned to this instance")
-                })?;
-                if add {
-                    editor.add_sequence(id)?;
-                } else {
-                    editor.remove_sequence(id)?;
-                }
-                Ok(Answer::Done)
-            }),
-            Ask::Selection(selection) => self.ara_bound(target).and_then(|bound| {
-                let mut view = bound
-                    .editor_view()
-                    .ok_or_else(|| invalid("the editor view role was not assigned"))?;
-                view.notify_selection(&selection)?;
-                Ok(Answer::Done)
-            }),
-            Ask::HideSequences(sequences) => self.ara_bound(target).and_then(|bound| {
-                let mut view = bound
-                    .editor_view()
-                    .ok_or_else(|| invalid("the editor view role was not assigned"))?;
-                view.notify_hide_sequences(&sequences)?;
-                Ok(Answer::Done)
-            }),
+            Ask::EditorRegion(renderer) => self.ara_editor_region(target, renderer),
+            Ask::EditorSequence { add, id } => self.ara_editor_sequence(target, add, id),
+            Ask::Selection(selection) => self.ara_selection(target, &selection),
+            Ask::HideSequences(sequences) => self.ara_hide_sequences(target, &sequences),
             Ask::Release => {
                 self.ara.factories.remove(&target);
                 self.ara.initialized.remove(&target);
@@ -359,7 +281,6 @@ impl Plugins {
         target: InstanceId,
         ask: Ask<'_>,
     ) -> Option<Result<Answer, Error>> {
-        let main = self.main;
         let Some(document) = self.ara.documents.get_mut(&target) else {
             // A request with no answer finds nothing to do.
             return match ask {
@@ -394,41 +315,15 @@ impl Plugins {
                 let _ = document.controller.notify_model_updates();
                 return None;
             }
-            Ask::Store { filter } => document.controller.notify_model_updates().and_then(|()| {
-                let mut archive = Cursor::new(Vec::new());
-                let info = document.controller.store(&mut archive, filter.as_ref())?;
-                Ok(Answer::Stored(info, archive.into_inner()))
-            }),
-            Ask::StoreChunk { source } => {
-                let mut chunk = Cursor::new(Vec::new());
-                document
-                    .controller
-                    .store_audio_file_chunk(&mut chunk, source)
-                    .map(|info| Answer::Chunk(info, chunk.into_inner()))
-            }
+            Ask::Store { filter } => document.store(filter.as_ref()),
+            Ask::StoreChunk { source } => document.store_chunk(source),
             Ask::Content {
                 object,
                 content,
                 range,
             } => content_of(&mut document.controller, object, content, range).map(Answer::Content),
             Ask::AnalysisIncomplete { source, content } => {
-                let controller = &document.controller;
-                match content {
-                    ContentTypeId::Notes => controller.analysis_incomplete::<Note>(source),
-                    ContentTypeId::TempoEntries => {
-                        controller.analysis_incomplete::<TempoEntry>(source)
-                    }
-                    ContentTypeId::BarSignatures => {
-                        controller.analysis_incomplete::<BarSignature>(source)
-                    }
-                    ContentTypeId::StaticTuning => controller.analysis_incomplete::<Tuning>(source),
-                    ContentTypeId::KeySignatures => {
-                        controller.analysis_incomplete::<KeySignature>(source)
-                    }
-                    ContentTypeId::SheetChords => controller.analysis_incomplete::<Chord>(source),
-                    _ => Err(invalid("a content type this server does not know")),
-                }
-                .map(Answer::Flag)
+                document.analysis_incomplete(source, content)
             }
             Ask::PreservesSourceSignal { modification } => document
                 .controller
@@ -465,43 +360,7 @@ impl Plugins {
                 document.controller.disable_samples_access(source)
             }
             .map(|()| Answer::Done),
-            Ask::Close => match self.ara.documents.remove(&target) {
-                None => Err(gone("document")),
-                Some(document) => {
-                    let Document {
-                        controller,
-                        initialized,
-                        songs,
-                        news,
-                        cycle,
-                        refused,
-                        times,
-                        ask_all,
-                        counts,
-                        asserts,
-                    } = document;
-                    match controller.close(main) {
-                        Ok(counts) => Ok(Answer::Closed(counts)),
-                        Err(failed) => {
-                            let (controller, error) = failed.into_parts();
-                            let document = Document {
-                                controller,
-                                initialized,
-                                songs,
-                                news,
-                                cycle,
-                                refused,
-                                times,
-                                ask_all,
-                                counts,
-                                asserts,
-                            };
-                            self.ara.documents.insert(target, document);
-                            Err(error)
-                        }
-                    }
-                }
-            },
+            Ask::Close => self.ara_close_document(target),
             _ => Err(invalid("not a request of a document's")),
         };
         Some(answer)
@@ -521,6 +380,177 @@ impl Plugins {
             .get_mut(&id)
             .and_then(|instance| instance.ara.as_mut())
             .ok_or_else(|| gone("plugin"))
+    }
+
+    fn ara_initialize(
+        &mut self,
+        factory: InstanceId,
+        initialized: InstanceId,
+        generation: Generation,
+        assert_mode: AssertMode,
+    ) -> Result<Answer, Error> {
+        let factory = self
+            .ara
+            .factories
+            .get(&factory)
+            .cloned()
+            .ok_or_else(|| gone("factory"))?;
+        let made = factory.initialize(self.main, generation, assert_mode)?;
+        let answer = Answer::Initialized {
+            generation: made.generation(),
+            asserts: asserts(&made),
+        };
+        self.ara.initialized.insert(initialized, made);
+        Ok(answer)
+    }
+
+    /// Creates the document `document` of the initialization `initialized`, over `audio` exchanges from `handles`.
+    fn ara_create(
+        &mut self,
+        initialized: InstanceId,
+        document: InstanceId,
+        services: ServiceFacts,
+        audio: u32,
+        handles: Vec<OwnedHandle>,
+        properties: &DocumentProperties<'_>,
+    ) -> Result<Answer, Error> {
+        let initialized = self
+            .ara
+            .initialized
+            .get(&initialized)
+            .cloned()
+            .ok_or_else(|| gone("initialization"))?;
+        let songs = Songs::default();
+        let news = Arc::new(Signal::new(self.waker.clone()));
+        let audio = samples::open(audio, handles, &self.ara.ends)?;
+        let services = services_of(services, audio, &songs, &news);
+        let controller = initialized
+            .create_controller(self.main, services, properties)
+            .map_err(Error::from)?;
+        let made = Document {
+            controller,
+            asserts: asserts(&initialized),
+            initialized,
+            songs,
+            news,
+            cycle: None,
+            refused: None,
+            times: HashMap::new(),
+            ask_all: false,
+            counts: Counts::default(),
+        };
+        self.ara.documents.insert(document, made);
+        Ok(Answer::Done)
+    }
+
+    /// Closes an initialization; one that refuses stays.
+    fn ara_close_initialized(&mut self, target: InstanceId) -> Result<Answer, Error> {
+        let initialized = self
+            .ara
+            .initialized
+            .remove(&target)
+            .ok_or_else(|| gone("initialization"))?;
+        match initialized.close(self.main) {
+            Ok(panicked) => Ok(Answer::InitializedClosed(panicked)),
+            Err(refused) => {
+                self.ara.initialized.insert(target, refused.into_inner());
+                Ok(Answer::Done)
+            }
+        }
+    }
+
+    /// Closes a document; one that does not close stays.
+    fn ara_close_document(&mut self, target: InstanceId) -> Result<Answer, Error> {
+        let document = self
+            .ara
+            .documents
+            .remove(&target)
+            .ok_or_else(|| gone("document"))?;
+        let Document {
+            controller,
+            initialized,
+            songs,
+            news,
+            cycle,
+            refused,
+            times,
+            ask_all,
+            counts,
+            asserts,
+        } = document;
+        match controller.close(self.main) {
+            Ok(counts) => Ok(Answer::Closed(counts)),
+            Err(failed) => {
+                let (controller, error) = failed.into_parts();
+                let document = Document {
+                    controller,
+                    initialized,
+                    songs,
+                    news,
+                    cycle,
+                    refused,
+                    times,
+                    ask_all,
+                    counts,
+                    asserts,
+                };
+                self.ara.documents.insert(target, document);
+                Err(error)
+            }
+        }
+    }
+
+    fn ara_editor_region(
+        &mut self,
+        target: InstanceId,
+        Renderer { add, region }: Renderer,
+    ) -> Result<Answer, Error> {
+        let bound = self.ara_bound(target)?;
+        let mut editor = bound.editor_renderer().ok_or_else(no_editor_renderer)?;
+        if add {
+            editor.add_region(region)?;
+        } else {
+            editor.remove_region(region)?;
+        }
+        Ok(Answer::Done)
+    }
+
+    fn ara_editor_sequence(
+        &mut self,
+        target: InstanceId,
+        add: bool,
+        id: RegionSequenceId,
+    ) -> Result<Answer, Error> {
+        let bound = self.ara_bound(target)?;
+        let mut editor = bound.editor_renderer().ok_or_else(no_editor_renderer)?;
+        if add {
+            editor.add_sequence(id)?;
+        } else {
+            editor.remove_sequence(id)?;
+        }
+        Ok(Answer::Done)
+    }
+
+    fn ara_selection(
+        &mut self,
+        target: InstanceId,
+        selection: &ViewSelection,
+    ) -> Result<Answer, Error> {
+        let bound = self.ara_bound(target)?;
+        let mut view = bound.editor_view().ok_or_else(no_editor_view)?;
+        view.notify_selection(selection)?;
+        Ok(Answer::Done)
+    }
+
+    fn ara_hide_sequences(
+        &mut self,
+        target: InstanceId,
+        sequences: &[RegionSequenceId],
+    ) -> Result<Answer, Error> {
+        let bound = self.ara_bound(target)?;
+        let mut view = bound.editor_view().ok_or_else(no_editor_view)?;
+        view.notify_hide_sequences(sequences)?;
+        Ok(Answer::Done)
     }
 
     fn ara_factory(&mut self, plugin: InstanceId, id: InstanceId) -> Result<Answer, Error> {
@@ -572,6 +602,14 @@ impl Plugins {
     }
 }
 
+fn no_editor_renderer() -> Error {
+    invalid("the editor renderer role was not assigned to this instance")
+}
+
+fn no_editor_view() -> Error {
+    invalid("the editor view role was not assigned")
+}
+
 fn asserts(initialized: &Initialized) -> Asserts {
     Asserts {
         counts: initialized.assertions(),
@@ -604,6 +642,38 @@ fn services_of(
 }
 
 impl Document {
+    fn store(&mut self, filter: Option<&StoreFilter>) -> Result<Answer, Error> {
+        self.controller.notify_model_updates()?;
+        let mut archive = Cursor::new(Vec::new());
+        let info = self.controller.store(&mut archive, filter)?;
+        Ok(Answer::Stored(info, archive.into_inner()))
+    }
+
+    fn store_chunk(&mut self, source: AudioSourceId) -> Result<Answer, Error> {
+        let mut chunk = Cursor::new(Vec::new());
+        self.controller
+            .store_audio_file_chunk(&mut chunk, source)
+            .map(|info| Answer::Chunk(info, chunk.into_inner()))
+    }
+
+    fn analysis_incomplete(
+        &self,
+        source: AudioSourceId,
+        content: ContentTypeId,
+    ) -> Result<Answer, Error> {
+        let controller = &self.controller;
+        match content {
+            ContentTypeId::Notes => controller.analysis_incomplete::<Note>(source),
+            ContentTypeId::TempoEntries => controller.analysis_incomplete::<TempoEntry>(source),
+            ContentTypeId::BarSignatures => controller.analysis_incomplete::<BarSignature>(source),
+            ContentTypeId::StaticTuning => controller.analysis_incomplete::<Tuning>(source),
+            ContentTypeId::KeySignatures => controller.analysis_incomplete::<KeySignature>(source),
+            ContentTypeId::SheetChords => controller.analysis_incomplete::<Chord>(source),
+            _ => Err(invalid("a content type this server does not know")),
+        }
+        .map(Answer::Flag)
+    }
+
     fn begin(&mut self, number: u64) {
         match self.controller.edit() {
             Ok(edit) => {
