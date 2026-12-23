@@ -206,6 +206,15 @@ impl Core {
         self.lock().editor
     }
 
+    /// An editor that grows with the scale ([`trigger::EDITOR_GROWS`]) has its size at `scale`, and tells no one.
+    pub(crate) fn scaled(&self, scale: f64) {
+        if self.trigger() == trigger::EDITOR_GROWS {
+            let (width, height) = editor::SIZE;
+            let side = |side: u32| (f64::from(side) * scale).round() as u32;
+            self.set_editor_size((side(width), side(height)));
+        }
+    }
+
     pub(crate) fn set_editor_size(&self, size: (u32, u32)) {
         self.lock().editor = size;
     }

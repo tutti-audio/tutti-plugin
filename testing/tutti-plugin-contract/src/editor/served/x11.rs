@@ -40,6 +40,10 @@ pub(super) fn cases(format: Format) -> Vec<(&'static str, EditorCase)> {
         ("a_size_a_window_manager_keeps_is_answered_once", kept_size),
         ("a_window_inside_is_embedded_and_given_keys", embedded),
         ("the_displays_scale_is_given_and_its_change", scale),
+        (
+            "a_window_follows_an_editor_that_grows_with_the_scale",
+            scale_grows,
+        ),
         ("without_a_display_an_open_fails_and_audio_runs", no_display),
         ("a_plugin_that_asks_with_its_editor_open_is_raised", raised),
         ("a_server_that_ends_closes_the_editor", server_ends),
@@ -735,6 +739,20 @@ fn scale(ctx: &Ctx<'_>, screen: &Screen) {
         made.extend(calls.of(&mut plugin));
         made.contains(&(Kind::EditorScale, 0, 1.5)).then_some(())
     });
+    close(plugin);
+}
+
+/// The window takes the size an editor has at the display's new scale, though the plugin asks for none.
+fn scale_grows(ctx: &Ctx<'_>, screen: &Screen) {
+    let x = &screen.x;
+    x.set_dpi(96);
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_GROWS);
+    open(editor(&mut plugin));
+    let window = parent(transcripts(&mut plugin));
+    x.sized(window, (400, 300));
+    x.set_dpi(192);
+    x.sized(window, (800, 600));
     close(plugin);
 }
 

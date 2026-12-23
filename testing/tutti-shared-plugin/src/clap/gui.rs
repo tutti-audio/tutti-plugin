@@ -95,6 +95,7 @@ unsafe extern "C" fn set_scale(plugin: *const clap_plugin, scale: f64) -> bool {
     // SAFETY: the host passes its own plugin.
     let core = unsafe { core(plugin) };
     core.note(Kind::EditorScale, 0, scale);
+    core.scaled(scale);
     core.trigger() != trigger::EDITOR_REFUSE_SCALE
 }
 

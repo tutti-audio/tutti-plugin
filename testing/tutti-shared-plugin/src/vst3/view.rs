@@ -214,6 +214,7 @@ impl IPlugViewTrait for View {
 impl IPlugViewContentScaleSupportTrait for View {
     unsafe fn setContentScaleFactor(&self, factor: f32) -> tresult {
         self.core.note(Kind::EditorScale, 0, f64::from(factor));
+        self.core.scaled(f64::from(factor));
         match self.core.trigger() {
             trigger::EDITOR_REFUSE_SCALE => kResultFalse,
             trigger::EDITOR_SCALE_LATE if !self.core.has_window() => kNotInitialized,

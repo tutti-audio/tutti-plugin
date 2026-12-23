@@ -100,6 +100,7 @@
 //! | [`EDITOR_REFUSE_SCALE`] | `set_scale` answers false | `setContentScaleFactor` answers `kResultFalse` |
 //! | [`EDITOR_SCALE_LATE`] | | `setContentScaleFactor` answers `kNotInitialized` until the view is attached |
 //! | [`EDITOR_X_ERROR`] | given its window, it makes an X11 error and waits for the server's answer (Linux) | likewise |
+//! | [`EDITOR_GROWS`] | given a scale, the editor is its first size times as large, and asks for nothing | likewise |
 //! | [`NO_EDITOR`] | the plugin has no `clap.gui` | `createView` answers null |
 //! | [`EDITOR_OTHER_SYSTEM`] | only another window api | only another platform type |
 //! | [`EDITOR_MODAL`] | a loop of the plugin's own on the main thread, then `state.mark_dirty` from it (Windows, macOS) | likewise, `setDirty(true)` |
@@ -250,6 +251,7 @@ pub(crate) const MENU: u8 = 96;
 pub(crate) const MENU_GLOBAL: u8 = 97;
 pub(crate) const MENU_TWICE: u8 = 98;
 pub(crate) const PROGRAM_UNREADABLE: u8 = 99;
+pub(crate) const EDITOR_GROWS: u8 = 102;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]
