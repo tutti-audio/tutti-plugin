@@ -161,7 +161,7 @@ mod vst3;
 
 pub use closed::Deactivated;
 pub use controller::Controller;
-pub use editor::Editor;
+pub use editor::{Editor, keeping_editors};
 pub use host::Host;
 pub use input::{PushError, PushErrorKind};
 pub use keyboard_types;

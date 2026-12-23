@@ -1,6 +1,6 @@
 //! The plugin's own window: [`Editor`], and what the two formats share of it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
 
@@ -10,6 +10,45 @@ use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
 use crate::format::each_format;
 use crate::{Controller, Plugin};
+
+thread_local! {
+    static KEPT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `body`, in which no editor is ended on this thread: one the plugin says it has destroyed (CLAP `gui.closed`)
+/// is left for [`Editor::close`], which the caller then owes it on [`Notice::EditorClosed`]. For calls made while a
+/// loop of a plugin's own may be on the stack, from inside a menu or a dialog of its, where nothing of it may end.
+///
+/// Without this the take that gives the notice ends such an editor itself.
+///
+/// [`Notice::EditorClosed`]: tutti_plugin_types::Notice::EditorClosed
+///
+/// ```
+/// use tutti_plugin_host::keeping_editors;
+/// # fn with(plugin: &mut tutti_plugin_host::Plugin) {
+/// let notices = keeping_editors(|| plugin.take_notices());
+/// # let _ = notices;
+/// # }
+/// ```
+pub fn keeping_editors<R>(body: impl FnOnce() -> R) -> R {
+    /// Puts back what was there, also past a panic.
+    struct Restore(bool);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            KEPT.set(self.0);
+        }
+    }
+
+    let _restore = Restore(KEPT.replace(true));
+    body()
+}
+
+/// Whether this thread is inside [`keeping_editors`].
+#[cfg(feature = "clap")]
+pub(crate) fn editors_kept() -> bool {
+    KEPT.get()
+}
 
 /// The app's answer to a resize the plugin asks for, shared with the binding's host.
 pub(crate) type Resize = Rc<RefCell<dyn FnMut(EditorSize) -> bool>>;

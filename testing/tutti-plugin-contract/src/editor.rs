@@ -82,6 +82,10 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 closed_before,
             ),
             ("a_lost_editor_stays_for_the_app_to_close", lost),
+            (
+                "a_kept_destroyed_editor_waits_for_the_close",
+                destroyed_kept,
+            ),
             ("an_editor_that_is_not_shown_is_ended", refused_show),
         ],
         Format::Vst3 => vec![("a_negative_rect_is_malformed", negative)],
@@ -739,6 +743,25 @@ fn destroyed(ctx: &Ctx<'_>) {
     assert_eq!(calls.active(&mut controller), ended(ctx.format));
     assert!(dropped.get());
     assert!(!editor(controller.editor()).is_open());
+    end(controller, processor);
+}
+
+/// Inside `keeping_editors` the take that gives the notice ends nothing: the app's `close` does.
+fn destroyed_kept(ctx: &Ctx<'_>) {
+    let (mut plugin, _) = plugin(ctx, true);
+    let (_, dropped) = open(&mut editor(plugin.editor()));
+    let (mut controller, processor) = activate(ctx, plugin);
+    let mut calls = Calls::new();
+    calls.active(&mut controller);
+    trigger_controller(&mut controller, 0, trigger::EDITOR_CLOSED, None);
+    let notices = tutti_plugin_host::keeping_editors(|| controller.take_notices());
+    assert_eq!(notices, [Notice::EditorClosed]);
+    assert_eq!(calls.active(&mut controller), []);
+    assert!(editor(controller.editor()).is_open());
+    assert!(!dropped.get());
+    editor(controller.editor()).close();
+    assert_eq!(calls.active(&mut controller), ended(ctx.format));
+    assert!(dropped.get());
     end(controller, processor);
 }
 

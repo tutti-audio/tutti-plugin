@@ -5,16 +5,18 @@ use tutti_clap::{
 };
 use tutti_plugin_types::RestartReasons;
 
-use crate::editor::editor_size;
+use crate::editor::{editor_size, editors_kept};
 use crate::notices::Levels;
 
-/// Takes the plugin's notices, and destroys a gui it says is destroyed, as `gui.h` asks.
+/// Takes the plugin's notices, and destroys a gui it says is destroyed, as `gui.h` asks, but inside
+/// [`keeping_editors`](crate::keeping_editors), which leaves that to the gui's close.
 pub(crate) fn take_levels<S: Main>(plugin: &mut Plugin<S>) -> Levels {
     let notices = plugin.take_notices();
     if notices
         .gui
         .closed
         .is_some_and(|closed| closed.was_destroyed)
+        && !editors_kept()
         && let Some(mut gui) = plugin.gui()
     {
         gui.destroy();
