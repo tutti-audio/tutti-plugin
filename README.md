@@ -104,8 +104,7 @@ Your app needs only `tutti-plugin`. It is made of smaller crates, which are in t
 | [`tutti-plugin-client`](crates/tutti-plugin-client) | runs plugins in a server process: the app's side |
 | [`tutti-plugin-server`](crates/tutti-plugin-server) | runs plugins in a server process: the server's side |
 | [`tutti-plugin-wire`](crates/tutti-plugin-wire) | the messages between the client and the server |
-| [`tutti-plugin-probe`](crates/tutti-plugin-probe) | scans plugins, each in a separate process |
-| [`tutti-plugin-scan`](crates/tutti-plugin-scan) | finds plugin files and decides which to open |
+| [`tutti-plugin-scan`](crates/tutti-plugin-scan) | finds the installed plugins, opening each file in a separate process |
 | [`tutti-plugin-db`](crates/tutti-plugin-db) | the plugin database |
 | [`tutti-plugin-ump`](crates/tutti-plugin-ump) | converts between MIDI 2.0 messages and plugin events |
 | [`tutti-plugin-types`](crates/tutti-plugin-types) | events, parameters, ports and other types the crates share |
@@ -118,7 +117,7 @@ The bindings to [CLAP](https://github.com/free-audio/clap) and VST® 3 are in
 
 ```bash
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
-cargo build -p tutti-fault-plugin                                                # the library the probe's and server's tests open
+cargo build -p tutti-fault-plugin                                                # the library the scanner's and server's tests open
 cargo build -p tutti-shared-plugin                                               # the library the server's tests open
 cargo nextest run --workspace --all-features   # not `cargo test`: nextest isolates each test
 cargo test --workspace --all-features --doc    # nextest does not run doctests

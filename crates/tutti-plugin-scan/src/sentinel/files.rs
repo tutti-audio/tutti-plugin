@@ -168,11 +168,11 @@ pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
 /// [`recover`](crate::recover) tries it again.
 #[derive(Debug)]
 #[non_exhaustive]
-pub struct Undeleted {
+pub(crate) struct Undeleted {
     /// The file.
-    pub path: PathBuf,
+    pub(crate) path: PathBuf,
     /// What the OS said.
-    pub error: io::Error,
+    pub(crate) error: io::Error,
 }
 
 impl fmt::Display for Undeleted {

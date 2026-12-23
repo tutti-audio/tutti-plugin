@@ -11,7 +11,7 @@ use crate::Outcome;
 /// An opaque guard, as a `MutexGuard` is: it deletes nothing on drop and releases the lock when it is dropped. Take it
 /// from [`SentinelDir::claim`] or [`recover`](crate::recover) and give it to [`Pending::new`].
 #[derive(Debug)]
-pub struct Claim {
+pub(crate) struct Claim {
     pub(super) dir: SentinelDir,
     pub(super) id: AttemptId,
     /// The held lock: two instances cannot both adopt one attempt.
@@ -27,7 +27,7 @@ pub struct Claim {
 /// ([`FileRecord::contains_attempt`](tutti_plugin_db::FileRecord::contains_attempt)).
 #[must_use = "dropping a Pending leaves its sentinel for the next recovery; call `commit`"]
 #[derive(Debug)]
-pub struct Pending {
+pub(crate) struct Pending {
     outcome: Outcome,
     claim: Option<Claim>,
 }
@@ -36,12 +36,12 @@ impl Pending {
     /// An outcome and the lock that keeps its attempt's files until [`commit`](Pending::commit). With `None` there is
     /// no sentinel to delete (a child not reaped yet, whose state may still change, or a probe that never ran a
     /// process): `commit` does nothing, and a later recovery finishes the job.
-    pub fn new(outcome: Outcome, claim: Option<Claim>) -> Pending {
+    pub(crate) fn new(outcome: Outcome, claim: Option<Claim>) -> Pending {
         Pending { outcome, claim }
     }
 
     /// What the attempt came to: the record to insert, or why there is none.
-    pub fn outcome(&self) -> &Outcome {
+    pub(crate) fn outcome(&self) -> &Outcome {
         &self.outcome
     }
 
@@ -51,7 +51,7 @@ impl Pending {
     ///
     /// The first file that could not be deleted. The record is saved all the same, and nothing is lost: the next recovery
     /// adopts the attempt as a repeat of what was saved. The lock is released either way.
-    pub fn commit(self) -> Result<(), Undeleted> {
+    pub(crate) fn commit(self) -> Result<(), Undeleted> {
         let Some(claim) = self.claim else {
             return Ok(());
         };

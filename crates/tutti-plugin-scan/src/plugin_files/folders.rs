@@ -21,17 +21,17 @@ use super::file::has_binding;
 /// A relative `path` is made absolute against the working directory when the search starts, so the paths of the
 /// files found do not depend on it afterwards.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Folder {
+pub(crate) struct Folder {
     /// The folder.
-    pub path: PathBuf,
+    pub(crate) path: PathBuf,
     /// The level it ranks at.
-    pub group: u8,
+    pub(crate) group: u8,
     /// Its position within the level.
-    pub index: u16,
+    pub(crate) index: u16,
     /// The formats to look for.
-    pub formats: Vec<Format>,
+    pub(crate) formats: Vec<Format>,
     /// How many folders deep the search goes below `path`.
-    pub max_depth: usize,
+    pub(crate) max_depth: usize,
 }
 
 /// The record's record of where a file was found: the folder's place in the ranking, with the folder the walk was in.
@@ -71,7 +71,7 @@ fn compiled_formats() -> Vec<Format> {
 /// A group the binding does not know yet ranks last (group 255).
 #[cfg(feature = "clap")]
 #[must_use]
-pub fn clap_folders(env: &tutti_clap::SearchEnv) -> Vec<Folder> {
+pub(crate) fn clap_folders(env: &tutti_clap::SearchEnv) -> Vec<Folder> {
     use tutti_clap::Origin;
 
     tutti_clap::search_paths(env)
@@ -97,7 +97,7 @@ pub fn clap_folders(env: &tutti_clap::SearchEnv) -> Vec<Folder> {
 /// A level the binding does not know yet ranks last (group 255).
 #[cfg(feature = "vst3")]
 #[must_use]
-pub fn vst3_folders(env: &tutti_vst3::SearchEnv) -> Vec<Folder> {
+pub(crate) fn vst3_folders(env: &tutti_vst3::SearchEnv) -> Vec<Folder> {
     use tutti_vst3::Level;
 
     tutti_vst3::search_paths(env)
@@ -120,7 +120,7 @@ pub fn vst3_folders(env: &tutti_vst3::SearchEnv) -> Vec<Folder> {
 /// The standard folders of every compiled-in format, read from this process's environment: the CLAP folders, then
 /// the VST 3 ones.
 #[must_use]
-pub fn standard_folders() -> Vec<Folder> {
+pub(crate) fn standard_folders() -> Vec<Folder> {
     let mut folders = Vec::new();
     #[cfg(feature = "clap")]
     folders.extend(clap_folders(&tutti_clap::SearchEnv::from_process()));

@@ -17,8 +17,8 @@ workspace = true
 
 [features]
 default = ["clap", "vst3"]
-clap = ["dep:tutti-clap", "tutti-plugin-host/clap", "tutti-plugin-probe/clap", "tutti-plugin-server/clap"]
-vst3 = ["dep:tutti-vst3", "tutti-plugin-host/vst3", "tutti-plugin-probe/vst3", "tutti-plugin-server/vst3"]
+clap = ["dep:tutti-clap", "tutti-plugin-host/clap", "tutti-plugin-scan/clap", "tutti-plugin-server/clap"]
+vst3 = ["dep:tutti-vst3", "tutti-plugin-host/vst3", "tutti-plugin-scan/vst3", "tutti-plugin-server/vst3"]
 # ARA on the plugins of the formats that are on, in process and in a server.
 ara = ["dep:tutti-ara", "tutti-plugin-host/ara", "tutti-plugin-client/ara", "tutti-plugin-server/ara"]
 # `Serialize` and `Deserialize` for the plugin database, a plugin's state and the types of the format crates.
@@ -34,7 +34,7 @@ serde = [
 tutti-plugin-client = { version = "0.1.0", path = "crates/tutti-plugin-client" }
 tutti-plugin-db = { version = "0.1.0", path = "crates/tutti-plugin-db" }
 tutti-plugin-host = { version = "0.1.0", path = "crates/tutti-plugin-host" }
-tutti-plugin-probe = { version = "0.1.0", path = "crates/tutti-plugin-probe" }
+tutti-plugin-scan = { version = "0.1.0", path = "crates/tutti-plugin-scan" }
 tutti-plugin-server = { version = "0.1.0", path = "crates/tutti-plugin-server" }
 tutti-plugin-types = { version = "0.1.0", path = "crates/tutti-plugin-types" }
 tutti-plugin-ump = { version = "0.1.0", path = "crates/tutti-plugin-ump" }
@@ -70,7 +70,6 @@ members = [
     "crates/tutti-plugin-db",
     "crates/tutti-plugin-child",
     "crates/tutti-plugin-scan",
-    "crates/tutti-plugin-probe",
     "crates/tutti-plugin-types",
     "crates/tutti-plugin-host",
     "crates/tutti-plugin-wire",

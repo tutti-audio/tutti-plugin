@@ -15,20 +15,20 @@ use super::frame;
 use super::holder::{Sentinel, SharedState};
 use super::pending::Claim;
 use super::recover::{self, Unreadable, UnreadableKind};
-use crate::{Attempt, Exit, ProbeResult};
+use crate::{Attempt, Evidence, Exit};
 
 /// The directory the sentinel's files live in: a value that exists only where file locks work.
 ///
 /// Cloning it copies the path.
 #[derive(Clone, Debug)]
-pub struct SentinelDir {
+pub(crate) struct SentinelDir {
     path: PathBuf,
 }
 
 /// Why a [`SentinelDir`] could not be opened.
 #[derive(Debug)]
 #[non_exhaustive]
-pub enum OpenError {
+pub(crate) enum OpenError {
     /// The directory could not be made or used.
     Io(io::Error),
     /// Locks on a file there do not conflict between two handles, or are refused: a network file system, say, where
@@ -73,7 +73,7 @@ impl SentinelDir {
     ///
     /// [`OpenError::Io`] when the directory cannot be made or written, [`OpenError::LockUnsupported`] when it cannot
     /// lock.
-    pub fn open(path: impl Into<PathBuf>) -> Result<SentinelDir, OpenError> {
+    pub(crate) fn open(path: impl Into<PathBuf>) -> Result<SentinelDir, OpenError> {
         let dir = SentinelDir { path: path.into() };
         fs::create_dir_all(dir.tmp())?;
         dir.prove_locks()?;
@@ -81,7 +81,7 @@ impl SentinelDir {
     }
 
     /// The directory's path.
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
@@ -129,7 +129,7 @@ impl SentinelDir {
     /// # Errors
     ///
     /// The file could not be written, or the file's path is not UTF-8 text.
-    pub fn new_attempt(
+    pub(crate) fn new_attempt(
         &self,
         file: &PluginFile,
         started: Timestamp,
@@ -170,8 +170,8 @@ impl SentinelDir {
     /// # Errors
     ///
     /// The file is missing or unreadable; a frame that does not decode is [`io::ErrorKind::InvalidData`] with the
-    /// [`WireError`](crate::WireError) as its source.
-    pub fn read_attempt(&self, id: AttemptId) -> io::Result<Attempt> {
+    /// [`FrameError`](crate::FrameError) as its source.
+    pub(crate) fn read_attempt(&self, id: AttemptId) -> io::Result<Attempt> {
         let bytes = fs::read(self.part(id, Part::Input))?;
         let attempt: Attempt = frame::decode(&bytes)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -195,7 +195,7 @@ impl SentinelDir {
     ///
     /// [`io::ErrorKind::AlreadyExists`] when the attempt's lock is published already, or any error of making,
     /// locking or linking the file.
-    pub fn lock(&self, attempt: &Attempt) -> io::Result<Sentinel> {
+    pub(crate) fn lock(&self, attempt: &Attempt) -> io::Result<Sentinel> {
         let id = attempt.id;
         let published = self.part(id, Part::Lock);
         let staged = self.tmp().join(files::file_name(id, Part::Lock));
@@ -239,18 +239,18 @@ impl SentinelDir {
     /// [`Policy`](crate::Policy) caps at `max(8, confirmations, max_suspect_attempts)` observations. On Windows a
     /// killed child's lock may be held for a moment after its exit is reported; that too is read without the lock.
     ///
-    /// Decide what the attempt came to with [`ProbeResult::outcome`] and give the outcome and the claim to
+    /// Decide what the attempt came to with [`Evidence::outcome`] and give the outcome and the claim to
     /// [`Pending::new`](crate::Pending::new).
     ///
     /// # Errors
     ///
     /// A file could not be read, or the phase is not one; the attempt's files are left as they are, for
     /// [`recover`](crate::recover) to report.
-    pub fn claim(
+    pub(crate) fn claim(
         &self,
         attempt: &Attempt,
         exit: Exit,
-    ) -> Result<(ProbeResult, Option<Claim>), UnreadableKind> {
+    ) -> Result<(Evidence, Option<Claim>), UnreadableKind> {
         recover::claim_with_exit(self, attempt, exit)
     }
 
@@ -263,7 +263,7 @@ impl SentinelDir {
     /// # Errors
     ///
     /// The marker could not be made.
-    pub fn mark_cancelled(&self, id: AttemptId) -> io::Result<()> {
+    pub(crate) fn mark_cancelled(&self, id: AttemptId) -> io::Result<()> {
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -281,7 +281,7 @@ impl SentinelDir {
     /// # Errors
     ///
     /// A file could not be deleted; the rest were tried.
-    pub fn remove_attempt(&self, attempt: &Attempt) -> io::Result<()> {
+    pub(crate) fn remove_attempt(&self, attempt: &Attempt) -> io::Result<()> {
         files::remove_all(&self.path, attempt.id).map_err(|undeleted| undeleted.error)
     }
 
@@ -291,7 +291,7 @@ impl SentinelDir {
     /// # Errors
     ///
     /// A file could not be deleted; the rest were tried.
-    pub fn remove_unreadable(&self, unreadable: &Unreadable) -> io::Result<()> {
+    pub(crate) fn remove_unreadable(&self, unreadable: &Unreadable) -> io::Result<()> {
         match unreadable.id {
             Some(id) => files::remove_all(&self.path, id).map_err(|undeleted| undeleted.error),
             None => Ok(()),

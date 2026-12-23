@@ -18,7 +18,7 @@ const INFO_PLIST: &str = "Info.plist";
 /// Why one file is not a plugin file.
 #[derive(Debug)]
 #[non_exhaustive]
-pub enum PluginFileError {
+pub(crate) enum PluginFileError {
     /// The file system answered with an error.
     Io(io::Error),
     /// A path of the file holds bytes that are not text: it can never be a record.
@@ -89,47 +89,6 @@ pub(crate) fn io_kind(kind: io::ErrorKind) -> IoKind {
         io::ErrorKind::PermissionDenied => IoKind::PermissionDenied,
         _ => IoKind::Other,
     }
-}
-
-/// The plugin file at `path`, read without a search: for an app that already has the plugin's saved path.
-///
-/// The file ranks first (`group` 0, `index` 0) under its own folder. A relative `path` is made absolute against the
-/// working directory, as a search makes its folders, and the result's `load_path` is that absolute path: the path a
-/// loader opens, from whatever directory the loader runs in. The extension is not checked: the caller names the
-/// format.
-///
-/// This reads the file system and blocks as long as the OS takes: a dead network mount blocks it, and the
-/// caller runs it on a thread of its own.
-///
-/// # Errors
-///
-/// [`PluginFileError`]: the path is missing or unreadable, a link without a target, not text, a bundle without a
-/// module for this OS, or of a format this build has no binding for.
-///
-/// ```no_run
-/// use tutti_plugin_db::Format;
-/// use tutti_plugin_scan::plugin_file_at;
-///
-/// // The app saved this path when it last listed the plugin; the file's stamp is read now.
-/// let file = plugin_file_at("/usr/lib/clap/example.clap", Format::Clap)?;
-/// println!("{} loads from {}", file.path.display(), file.load_path.display());
-/// # Ok::<(), tutti_plugin_scan::PluginFileError>(())
-/// ```
-pub fn plugin_file_at(
-    path: impl AsRef<Path>,
-    format: Format,
-) -> Result<PluginFile, PluginFileError> {
-    let path = std::path::absolute(path.as_ref())?;
-    let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    read_plugin_file(
-        &path,
-        format,
-        SearchFolder {
-            path: folder,
-            group: 0,
-            index: 0,
-        },
-    )
 }
 
 /// Reads the file at `load_path`: its canonical path, and the fingerprint of its module and companions.

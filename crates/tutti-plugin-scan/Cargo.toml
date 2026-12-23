@@ -3,7 +3,7 @@ name = "tutti-plugin-scan"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Plugin scanning: finding and describing plugin files, what to probe, whose fault a crash is, and the crash sentinel"
+description = "Scans for installed CLAP and VST 3 plugins, opening each file in a child process under a time limit, so a crash or a hang costs a file and not the app"
 license.workspace = true
 repository.workspace = true
 keywords = ["audio", "plugin", "clap", "vst3", "scan"]
@@ -17,28 +17,44 @@ all-features = true
 [lints]
 workspace = true
 
+# At least one format is required: with neither, the crate does not compile.
 [features]
-# `Serialize` and `Deserialize` for `Attempt` and `DescribeError`, and the db's records they hold.
-serde = ["dep:serde", "tutti-plugin-db/serde"]
-# The crash sentinel and the private frame its files and a probe's result are written in (postcard).
-sentinel = ["serde", "dep:postcard", "dep:tracing"]
-# Finding and describing CLAP plugin files, through `tutti-clap` (and `walkdir`).
-clap = ["dep:tutti-clap", "dep:tutti-rt-main-thread", "dep:walkdir"]
-# Finding and describing VST 3 plugin files, through `tutti-vst3` (and `walkdir`).
-vst3 = ["dep:tutti-vst3", "dep:tutti-rt-main-thread", "dep:walkdir"]
+# Finding and opening CLAP plugin files, through `tutti-clap`.
+clap = ["dep:tutti-clap"]
+# Finding and opening VST 3 plugin files, through `tutti-vst3`.
+vst3 = ["dep:tutti-vst3"]
+
+[lib]
+name = "tutti_plugin_scan"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tutti-plugin-scan"
+path = "src/main.rs"
 
 [dependencies]
-tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
-walkdir = { version = "2", optional = true }
+tutti-plugin-child = { version = "0.1.0", path = "../tutti-plugin-child" }
+# The sentinel's files hold the database's records.
+tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db", features = ["serde"] }
+serde.workspace = true
+# The sentinel's private frame.
+postcard.workspace = true
+walkdir = "2"
 web-time = "1"
-serde = { workspace = true, optional = true }
-postcard = { workspace = true, optional = true }
+# Waiting for a child on one thread and killing it from another.
+shared_child = { version = "1", default-features = false }
+tracing.workspace = true
+tutti-rt-main-thread.workspace = true
 tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }
-tutti-rt-main-thread = { workspace = true, optional = true }
-tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
+serde_json.workspace = true
 tempfile = "3"
+tutti-fault-plugin = { path = "../../testing/tutti-fault-plugin" }
 tutti-clap-test-plugin.workspace = true
 tutti-vst3-test-plugin.workspace = true
+
+[[test]]
+name = "scan"
+path = "tests/scan/main.rs"

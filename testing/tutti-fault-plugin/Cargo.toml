@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "A CLAP and VST 3 plugin that crashes, hangs, exits or refuses on command, to test the probe"
+description = "A CLAP and VST 3 plugin that crashes, hangs, exits or refuses on command, to test the plugin scanner"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

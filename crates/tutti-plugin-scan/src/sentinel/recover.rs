@@ -11,7 +11,7 @@ use super::dir::SentinelDir;
 use super::files::{self, Part};
 use super::frame;
 use super::pending::{Claim, Pending};
-use crate::{Attempt, ChildResult, DescribeError, Exit, Policy, ProbeResult, Verdict, WireError};
+use crate::{Attempt, ChildResult, DescribeError, Evidence, Exit, FrameError, Policy, Verdict};
 
 /// A file with no lock beside it is deleted once it is this many seconds older than `now`: younger, it may belong to
 /// an attempt that has not spawned its child yet, or to a child between making its lock and publishing it.
@@ -20,34 +20,34 @@ const ORPHAN_AGE_SECS: i64 = 60 * 60;
 /// What [`recover`] found of the attempts earlier runs left behind.
 #[must_use = "a Pending that is dropped leaves its sentinel for the next recovery; commit each one"]
 #[derive(Debug)]
-pub struct Recovered {
+pub(crate) struct Recovered {
     /// The attempts whose holder is gone, oldest first, each holding its lock until it is
     /// [committed](Pending::commit).
-    pub pending: Vec<Pending>,
+    pub(crate) pending: Vec<Pending>,
     /// What could not be read: reported, kept, and never blamed on the plugin.
-    pub unreadable: Vec<Unreadable>,
+    pub(crate) unreadable: Vec<Unreadable>,
 }
 
 /// A sentinel that could not be read, and why. It is kept on disk until the app calls
 /// [`SentinelDir::remove_unreadable`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unreadable {
+pub(crate) struct Unreadable {
     /// The attempt; `None` for the directory itself.
-    pub id: Option<AttemptId>,
+    pub(crate) id: Option<AttemptId>,
     /// What could not be read.
-    pub kind: UnreadableKind,
+    pub(crate) kind: UnreadableKind,
 }
 
 /// What of a sentinel could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum UnreadableKind {
+pub(crate) enum UnreadableKind {
     /// The sentinel directory could not be listed; the text is the OS's.
     Directory(String),
     /// The lock could not be tested (the OS refused, say); the text is the OS's.
     Lock(String),
     /// The `.input` is not a frame of this build: without the fingerprint nothing can be said of the attempt.
-    Input(WireError),
+    Input(FrameError),
     /// The `.state` holds no phase.
     State,
     /// Another file could not be read; the text names it and says why.
@@ -94,7 +94,7 @@ impl Error for UnreadableKind {
 ///
 /// - A lock that is still held (another instance, or a child still unwinding) is skipped.
 /// - A lock that is free belongs to a stale attempt: its result, phase and `.cancel` marker are read into a
-///   [`ProbeResult`] (a missing process is [`Exit::Unknown`]) and [`ProbeResult::outcome`] makes the record. The lock
+///   [`Evidence`] (a missing process is [`Exit::Unknown`]) and [`Evidence::outcome`] makes the record. The lock
 ///   stays held in the [`Pending`] until it is committed, so two instances never adopt one attempt.
 /// - Several stale attempts at one file fold in the order they started, each against the record the one before made.
 ///   A `retry_alone` of an attempt found here is not acted on: the next scan's [`scan_jobs`](crate::scan_jobs) sees the
@@ -106,33 +106,12 @@ impl Error for UnreadableKind {
 ///   next recovery tries again. [`Pending::commit`] reports its own as `Err(Undeleted)`.
 ///
 /// It does file-system work: run it on a thread of the app's own. `db` is what the app has applied so far.
-///
-/// ```
-/// use tutti_plugin_db::Database;
-/// use tutti_plugin_scan::{Policy, SentinelDir, now, recover};
-///
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// # let folder = tempfile::tempdir()?;
-/// # let app_state = folder.path();
-/// let dir = SentinelDir::open(app_state.join("sentinel"))?;
-/// let mut db = Database::new();
-/// let recovered = recover(&dir, now(), &db, &Policy::default());
-/// for pending in recovered.pending {
-///     // Insert the record, save the database, and only then commit.
-///     if let Ok(verdict) = &pending.outcome().result {
-///         db.insert(verdict.record.clone())?;
-///     }
-///     pending.commit()?;
-/// }
-/// for unreadable in &recovered.unreadable {
-///     eprintln!("{unreadable}");
-/// }
-/// // A directory no run has used has nothing to recover.
-/// assert!(db.is_empty());
-/// # Ok(())
-/// # }
-/// ```
-pub fn recover(dir: &SentinelDir, now: Timestamp, db: &Database, policy: &Policy) -> Recovered {
+pub(crate) fn recover(
+    dir: &SentinelDir,
+    now: Timestamp,
+    db: &Database,
+    policy: &Policy,
+) -> Recovered {
     let mut unreadable = Vec::new();
     let locked = match tidy(dir, now) {
         Ok(locked) => locked,
@@ -253,7 +232,7 @@ fn is_held_or_going(error: &io::Error, windows: bool) -> bool {
 
 /// Takes the lock of an attempt, if its holder is gone, and reads its input and files: `Ok(None)` for one to leave
 /// alone (its holder lives, or it was deleted but for its lock).
-fn claim(dir: &SentinelDir, id: AttemptId) -> Result<Option<(ProbeResult, Claim)>, UnreadableKind> {
+fn claim(dir: &SentinelDir, id: AttemptId) -> Result<Option<(Evidence, Claim)>, UnreadableKind> {
     let Some(lock) = lock_of(dir, id)? else {
         return Ok(None);
     };
@@ -293,7 +272,7 @@ pub(super) fn claim_with_exit(
     dir: &SentinelDir,
     attempt: &Attempt,
     exit: Exit,
-) -> Result<(ProbeResult, Option<Claim>), UnreadableKind> {
+) -> Result<(Evidence, Option<Claim>), UnreadableKind> {
     let id = attempt.id;
     let claim = lock_of(dir, id)?.map(|lock| Claim {
         dir: dir.clone(),
@@ -328,11 +307,7 @@ fn lock_of(dir: &SentinelDir, id: AttemptId) -> Result<Option<File>, UnreadableK
 }
 
 /// The result and the phase of an attempt, read from its files.
-fn read_files(
-    dir: &SentinelDir,
-    attempt: Attempt,
-    exit: Exit,
-) -> Result<ProbeResult, UnreadableKind> {
+fn read_files(dir: &SentinelDir, attempt: Attempt, exit: Exit) -> Result<Evidence, UnreadableKind> {
     let id = attempt.id;
     let child_result = match fs::read(dir.part(id, Part::Result)) {
         Ok(bytes) => match frame::decode::<Result<Contents, DescribeError>>(&bytes) {
@@ -351,7 +326,7 @@ fn read_files(
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(io_error(id, Part::State, error)),
     };
-    Ok(ProbeResult {
+    Ok(Evidence {
         attempt,
         child_result,
         phase,

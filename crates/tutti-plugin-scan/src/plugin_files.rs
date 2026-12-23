@@ -1,5 +1,5 @@
-//! The file system's half: finding plugin files, reading them and describing them. All of it needs a format's
-//! binding.
+//! The plugin files on disk: finding them, reading their fingerprints and opening them. Opening one runs its code, so
+//! only a child process calls [`describe`](fn@describe).
 
 mod describe;
 mod file;
@@ -8,12 +8,15 @@ mod folders;
 mod image;
 mod stamp;
 
-pub use describe::{Loaded, describe};
-pub use file::{PluginFileError, plugin_file_at};
-pub use find::find_plugin_files;
-#[cfg(feature = "clap")]
-pub use folders::clap_folders;
-#[cfg(feature = "vst3")]
-pub use folders::vst3_folders;
-pub use folders::{Folder, standard_folders};
-pub use tutti_rt_main_thread::MainThreadMarker;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use describe::describe;
+#[cfg(test)]
+pub(crate) use file::{PluginFileError, read_plugin_file};
+pub(crate) use find::find_plugin_files;
+#[cfg(all(test, feature = "clap"))]
+pub(crate) use folders::clap_folders;
+#[cfg(all(test, feature = "vst3"))]
+pub(crate) use folders::vst3_folders;
+pub(crate) use folders::{Folder, standard_folders};

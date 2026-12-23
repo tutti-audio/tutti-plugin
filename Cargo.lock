@@ -1230,7 +1230,7 @@ dependencies = [
  "tutti-plugin-client",
  "tutti-plugin-db",
  "tutti-plugin-host",
- "tutti-plugin-probe",
+ "tutti-plugin-scan",
  "tutti-plugin-server",
  "tutti-plugin-types",
  "tutti-plugin-ump",
@@ -1347,32 +1347,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-plugin-probe"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "shared_child",
- "tempfile",
- "tracing",
- "tutti-clap-test-plugin",
- "tutti-fault-plugin",
- "tutti-plugin-child",
- "tutti-plugin-db",
- "tutti-plugin-scan",
- "tutti-vst3-test-plugin",
- "web-time",
-]
-
-[[package]]
 name = "tutti-plugin-scan"
 version = "0.1.0"
 dependencies = [
  "postcard",
  "serde",
+ "serde_json",
+ "shared_child",
  "tempfile",
  "tracing",
  "tutti-clap",
  "tutti-clap-test-plugin",
+ "tutti-fault-plugin",
+ "tutti-plugin-child",
  "tutti-plugin-db",
  "tutti-rt-main-thread",
  "tutti-vst3",

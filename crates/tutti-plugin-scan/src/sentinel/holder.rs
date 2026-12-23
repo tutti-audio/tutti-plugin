@@ -42,15 +42,18 @@ impl SharedState {
 /// It exists only while that process lives and holds the lock; dropping it releases the lock and leaves the files,
 /// for the parent or the next [`recover`](crate::recover) to read. Take it from [`SentinelDir::lock`].
 #[derive(Debug)]
-pub struct Sentinel {
+pub(crate) struct Sentinel {
     shared: Arc<SharedState>,
     /// The held lock; the handle's life is the lock's.
-    lock: File,
+    _lock: File,
 }
 
 impl Sentinel {
     pub(super) fn new(shared: Arc<SharedState>, lock: File) -> Self {
-        Sentinel { shared, lock }
+        Sentinel {
+            shared,
+            _lock: lock,
+        }
     }
 
     /// Records that plugin code is about to run: the last act before it does. A phase file that says `loading` with
@@ -59,7 +62,7 @@ impl Sentinel {
     /// # Errors
     ///
     /// The state could not be written.
-    pub fn mark_loading(&self) -> io::Result<()> {
+    pub(crate) fn mark_loading(&self) -> io::Result<()> {
         self.shared.mark(Phase::Loading)
     }
 
@@ -69,7 +72,10 @@ impl Sentinel {
     /// # Errors
     ///
     /// The description could not be encoded or written.
-    pub fn write_result(&self, described: &Result<Contents, DescribeError>) -> io::Result<()> {
+    pub(crate) fn write_result(
+        &self,
+        described: &Result<Contents, DescribeError>,
+    ) -> io::Result<()> {
         let frame = frame::encode(described)?;
         files::replace(
             self.shared.dir.path(),
@@ -85,30 +91,15 @@ impl Sentinel {
     /// # Errors
     ///
     /// The state could not be written.
-    pub fn mark_unloading(&self) -> io::Result<()> {
+    pub(crate) fn mark_unloading(&self) -> io::Result<()> {
         self.shared.mark(Phase::Unloading)
     }
 
     /// A handle that writes the phases only a watcher thread writes.
-    pub fn phase_writer(&self) -> PhaseWriter {
+    pub(crate) fn phase_writer(&self) -> PhaseWriter {
         PhaseWriter {
             shared: Arc::clone(&self.shared),
         }
-    }
-
-    /// Deletes every file of the attempt, the lock last, and releases the lock: for an app that described in-process
-    /// and has what it needs. A file that is not there is deleted already.
-    ///
-    /// # Errors
-    ///
-    /// A file could not be deleted; the rest were tried, and the next recovery finishes what is left.
-    pub fn remove(self) -> io::Result<()> {
-        // The lock is held to the end, so nobody can adopt the attempt while its files go. On Windows the lock file is
-        // delete-pending until the handle closes below, and a recovery that meets it skips it (`recover`).
-        let removed = files::remove_all(self.shared.dir.path(), self.shared.id)
-            .map_err(|undeleted| undeleted.error);
-        drop(self.lock);
-        removed
     }
 }
 
@@ -117,7 +108,7 @@ impl Sentinel {
 /// A phase is written only if it outranks the one there, so a watcher that wakes after the child moved on writes
 /// nothing. Cloning shares the attempt.
 #[derive(Clone, Debug)]
-pub struct PhaseWriter {
+pub(crate) struct PhaseWriter {
     shared: Arc<SharedState>,
 }
 
@@ -127,7 +118,7 @@ impl PhaseWriter {
     /// # Errors
     ///
     /// The state could not be written.
-    pub fn mark_abandoned(&self) -> io::Result<()> {
+    pub(crate) fn mark_abandoned(&self) -> io::Result<()> {
         self.shared.mark(Phase::Abandoned)
     }
 
@@ -136,7 +127,7 @@ impl PhaseWriter {
     /// # Errors
     ///
     /// The state could not be written.
-    pub fn mark_expired(&self) -> io::Result<()> {
+    pub(crate) fn mark_expired(&self) -> io::Result<()> {
         self.shared.mark(Phase::Expired)
     }
 }

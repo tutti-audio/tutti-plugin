@@ -4,7 +4,7 @@
 //! # The directory
 //!
 //! One directory holds the files of every attempt, named by the attempt's 32 lowercase hex digits, never a process
-//! id, so containers sharing a home cannot collide. All values are [`WireError`](crate::WireError) frames, no key=value
+//! id, so containers sharing a home cannot collide. All values are [`FrameError`](crate::FrameError) frames, no key=value
 //! text, so a path with a newline in it injects nothing. A directory and its cache are one unit per app profile:
 //! two instances sharing the directory but not the cache would adopt each other's records into the wrong file.
 //!
@@ -36,7 +36,7 @@
 //!
 //! Files are deleted in this order: input, result, state, cancel, and the lock last, and only if the rest went. A
 //! lock that is free with no input beside it is a deletion that was cut short after the record was saved, so the next
-//! [`recover`] finishes it without folding anything.
+//! [`recover`](fn@recover) finishes it without folding anything.
 
 mod dir;
 mod files;
@@ -45,8 +45,15 @@ mod holder;
 mod pending;
 mod recover;
 
-pub use dir::{OpenError, SentinelDir};
-pub use files::Undeleted;
-pub use holder::{PhaseWriter, Sentinel};
-pub use pending::{Claim, Pending};
-pub use recover::{Recovered, Unreadable, UnreadableKind, recover};
+#[cfg(test)]
+mod tests;
+
+pub(crate) use dir::SentinelDir;
+pub(crate) use holder::{PhaseWriter, Sentinel};
+pub(crate) use pending::Pending;
+pub(crate) use recover::{UnreadableKind, recover};
+// Named by the tests alone.
+#[cfg(test)]
+pub(crate) use dir::OpenError;
+#[cfg(test)]
+pub(crate) use recover::{Recovered, Unreadable};

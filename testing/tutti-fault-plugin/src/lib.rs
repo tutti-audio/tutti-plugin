@@ -1,4 +1,4 @@
-//! A plugin of both formats that misbehaves on command, to test that the probe and the plugin server's client
+//! A plugin of both formats that misbehaves on command, to test that the scanner and the plugin server's client
 //! survive what plugins do.
 //!
 //! One library exports a CLAP entry (`clap_entry`) and a VST 3 module (`ModuleEntry`, `ModuleExit` and

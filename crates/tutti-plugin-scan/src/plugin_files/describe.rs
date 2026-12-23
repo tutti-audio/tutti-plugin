@@ -45,12 +45,12 @@ fn open_failure(file: &PluginFile, kind: FailureKind) -> FailureKind {
 
 /// A plugin file described, and the module it was read from, still loaded.
 ///
-/// The module stays loaded until [`unload`](Loaded::unload); a `Loaded` that is dropped leaves it loaded, so a caller
+/// The module stays loaded until [`unload`](Described::unload); a `Described` that is dropped leaves it loaded, so a caller
 /// that ends its process without unloading ends it with the module in it. In a process that goes on, a leaked
-/// VST 3 `Loaded` keeps its module's place in the binding's table, and a later `describe` of the same file shares that
+/// VST 3 `Described` keeps its module's place in the binding's table, and a later `describe` of the same file shares that
 /// module. A file that did not load holds nothing.
 #[derive(Debug)]
-pub struct Loaded {
+pub(crate) struct Described {
     result: Result<Contents, DescribeError>,
     library: ManuallyDrop<Option<Library>>,
 }
@@ -68,16 +68,16 @@ enum Library {
     Vst3(tutti_vst3::Module),
 }
 
-impl Loaded {
-    fn with_library(result: Result<Contents, DescribeError>, library: Library) -> Loaded {
-        Loaded {
+impl Described {
+    fn with_library(result: Result<Contents, DescribeError>, library: Library) -> Described {
+        Described {
             result,
             library: ManuallyDrop::new(Some(library)),
         }
     }
 
-    fn without_library(result: Result<Contents, DescribeError>) -> Loaded {
-        Loaded {
+    fn without_library(result: Result<Contents, DescribeError>) -> Described {
+        Described {
             result,
             library: ManuallyDrop::new(None),
         }
@@ -85,7 +85,7 @@ impl Loaded {
 
     /// What the file holds, or how it failed to say.
     #[must_use]
-    pub fn result(&self) -> &Result<Contents, DescribeError> {
+    pub(crate) fn result(&self) -> &Result<Contents, DescribeError> {
         &self.result
     }
 
@@ -94,7 +94,7 @@ impl Loaded {
     ///
     /// This runs plugin code, which may block or crash. A VST 3 module's exit hook runs on the main thread, which
     /// `main` proves: dropped elsewhere, the binding parks the hook until its next main-thread call.
-    pub fn unload(self, main: MainThreadMarker) {
+    pub(crate) fn unload(self, main: MainThreadMarker) {
         let _ = main;
         drop(ManuallyDrop::into_inner(self.library));
     }
@@ -129,26 +129,14 @@ impl Loaded {
 ///
 /// This loads plugin code and blocks as long as it takes. Nothing here guards against a crash or a hang: the app
 /// runs it in a child process.
-///
-/// ```no_run
-/// use tutti_plugin_db::Format;
-/// use tutti_plugin_scan::{MainThreadMarker, describe, plugin_file_at};
-///
-/// let main = MainThreadMarker::new().expect("on the main thread");
-/// let file = plugin_file_at("/usr/lib/clap/example.clap", Format::Clap)?;
-/// let loaded = describe(&file, main);
-/// println!("{:?}", loaded.result());
-/// loaded.unload(main);
-/// # Ok::<(), tutti_plugin_scan::PluginFileError>(())
-/// ```
 #[must_use]
-pub fn describe(file: &PluginFile, main: MainThreadMarker) -> Loaded {
+pub(crate) fn describe(file: &PluginFile, main: MainThreadMarker) -> Described {
     match file.format {
         #[cfg(feature = "clap")]
         Format::Clap => clap::describe(file, main),
         #[cfg(feature = "vst3")]
         Format::Vst3 => vst3::describe(file, main),
-        other => Loaded::without_library(Err(DescribeError {
+        other => Described::without_library(Err(DescribeError {
             kind: FailureKind::Incompatible,
             message: Some(format!("this build has no {other} binding")),
         })),

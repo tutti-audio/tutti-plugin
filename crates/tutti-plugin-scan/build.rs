@@ -1,7 +1,7 @@
 //! Writes the build id the sentinel's frames carry: a hash of this crate's version, manifest and sources and of
 //! the database crate's, whose records the frames hold.
 //!
-//! A frame written by another build (a stale probe executable beside the app, a sentinel an earlier build left
+//! A frame written by another build (a stale child executable beside the app, a sentinel an earlier build left
 //! behind) carries another id and is refused: the payload is not self-describing, so it could not be read safely.
 //! Inside a workspace checkout the database's manifest and sources sit beside this crate's. From a registry they do
 //! not, and the database enters the id by the version this crate's manifest asks for: a weaker id, which still

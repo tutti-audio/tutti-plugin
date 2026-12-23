@@ -7,18 +7,18 @@ use tutti_vst3::Module;
 use tutti_vst3::{Category, ClassInfo, FactoryInfo};
 use tutti_vst3::{Error, ErrorKind};
 
-use super::{Cause, Entries, Library, Loaded, failed, non_blank, open_failure};
+use super::{Cause, Described, Entries, Library, failed, non_blank, open_failure};
 use crate::DescribeError;
 use tutti_plugin_db::Contents;
 
 /// Opens the module, reads the audio classes of its factory and keeps the module loaded.
-pub(super) fn describe(file: &PluginFile, main: MainThreadMarker) -> Loaded {
+pub(super) fn describe(file: &PluginFile, main: MainThreadMarker) -> Described {
     let module = match Module::open(main, &file.load_path) {
         Ok(module) => module,
-        Err(error) => return Loaded::without_library(open_failure_result(file, &error)),
+        Err(error) => return Described::without_library(open_failure_result(file, &error)),
     };
     let result = read(&module, main);
-    Loaded::with_library(result, Library::Vst3(module))
+    Described::with_library(result, Library::Vst3(module))
 }
 
 fn read(module: &Module, main: MainThreadMarker) -> Result<Contents, DescribeError> {

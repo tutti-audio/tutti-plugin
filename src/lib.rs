@@ -219,7 +219,7 @@ pub mod scan {
         Observation, PluginFile, PluginInFile, PluginRecord, PluginRole, SearchFolder, Skipped,
         SkippedKind, Status, Timestamp,
     };
-    pub use tutti_plugin_probe::{CancelHandle, Limits, NotScanned, Scan, Scanned, Scanner};
+    pub use tutti_plugin_scan::{CancelHandle, Limits, NotScanned, Scan, Scanned, Scanner};
 }
 
 /// Converts between MIDI 2.0 messages and plugin events.
@@ -271,8 +271,8 @@ impl ChildProgram {
         if tutti_plugin_server::started_as_server() {
             std::process::exit(tutti_plugin_server::run().into());
         }
-        if tutti_plugin_probe::started_as_probe() {
-            std::process::exit(tutti_plugin_probe::run().into());
+        if tutti_plugin_scan::started_as_child() {
+            std::process::exit(tutti_plugin_scan::run_child().into());
         }
         std::env::current_exe().map(ChildProgram)
     }

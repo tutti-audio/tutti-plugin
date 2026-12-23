@@ -6,20 +6,20 @@ use tutti_plugin_db::{
 };
 
 use super::{
-    Cause, Entries, Library, Loaded, failed, failed_with_message, non_blank, open_failure,
+    Cause, Described, Entries, Library, failed, failed_with_message, non_blank, open_failure,
 };
 use crate::DescribeError;
 use tutti_plugin_db::Contents;
 use tutti_rt_main_thread::MainThreadMarker;
 
 /// Opens the library, reads every descriptor of its plugin factory and keeps the library loaded.
-pub(super) fn describe(file: &PluginFile, _: MainThreadMarker) -> Loaded {
+pub(super) fn describe(file: &PluginFile, _: MainThreadMarker) -> Described {
     let entry = match Entry::open(&file.load_path) {
         Ok(entry) => entry,
-        Err(error) => return Loaded::without_library(open_failure_result(file, &error)),
+        Err(error) => return Described::without_library(open_failure_result(file, &error)),
     };
     let result = read(&entry);
-    Loaded::with_library(result, Library::Clap(entry))
+    Described::with_library(result, Library::Clap(entry))
 }
 
 fn read(entry: &Entry) -> Result<Contents, DescribeError> {

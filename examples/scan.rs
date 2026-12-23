@@ -47,7 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 path,
                 result: Ok(_),
             } => {
-                println!("scanned {} ({} left)", path.display(), scan.left());
+                println!("scanned {} ({} left)", path.display(), scan.remaining());
             }
             Scanned::File {
                 path,

@@ -2,7 +2,7 @@
 //!
 //! A frame is `magic (4) | build id (8, little endian) | version (1) | length (4, little endian) | payload`, the
 //! payload being the value in postcard. Postcard is not self-describing, so a frame names the build that wrote it
-//! and a reader of another build refuses it ([`WireError::BuildMismatch`]) instead of misreading it. The format
+//! and a reader of another build refuses it ([`FrameError::BuildMismatch`]) instead of misreading it. The format
 //! stops at this crate and the probe built from it: nothing here is stored in a cache. There is no checksum: the
 //! frames are written whole (a file is replaced by renaming a synced one over it) and read by the build that wrote them.
 
@@ -11,7 +11,7 @@ use std::io;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::WireError;
+use crate::FrameError;
 
 /// The frame's first four bytes.
 pub(crate) const MAGIC: [u8; 4] = *b"tpw\0";
@@ -41,22 +41,24 @@ pub(crate) fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
 }
 
 /// The value in `frame`, which must be exactly one frame of this build.
-pub(crate) fn decode<T: DeserializeOwned>(frame: &[u8]) -> Result<T, WireError> {
-    let (magic, rest) = frame.split_first_chunk::<4>().ok_or(WireError::Truncated)?;
+pub(crate) fn decode<T: DeserializeOwned>(frame: &[u8]) -> Result<T, FrameError> {
+    let (magic, rest) = frame
+        .split_first_chunk::<4>()
+        .ok_or(FrameError::Truncated)?;
     if *magic != MAGIC {
-        return Err(WireError::Corrupt);
+        return Err(FrameError::Corrupt);
     }
-    let (build, rest) = rest.split_first_chunk::<8>().ok_or(WireError::Truncated)?;
-    let (version, rest) = rest.split_first().ok_or(WireError::Truncated)?;
+    let (build, rest) = rest.split_first_chunk::<8>().ok_or(FrameError::Truncated)?;
+    let (version, rest) = rest.split_first().ok_or(FrameError::Truncated)?;
     if u64::from_le_bytes(*build) != BUILD_ID || *version != VERSION {
-        return Err(WireError::BuildMismatch);
+        return Err(FrameError::BuildMismatch);
     }
-    let (length, payload) = rest.split_first_chunk::<4>().ok_or(WireError::Truncated)?;
-    let length = usize::try_from(u32::from_le_bytes(*length)).map_err(|_| WireError::Corrupt)?;
+    let (length, payload) = rest.split_first_chunk::<4>().ok_or(FrameError::Truncated)?;
+    let length = usize::try_from(u32::from_le_bytes(*length)).map_err(|_| FrameError::Corrupt)?;
     match payload.len().cmp(&length) {
-        std::cmp::Ordering::Less => Err(WireError::Truncated),
-        std::cmp::Ordering::Greater => Err(WireError::Corrupt),
-        std::cmp::Ordering::Equal => postcard::from_bytes(payload).map_err(|_| WireError::Corrupt),
+        std::cmp::Ordering::Less => Err(FrameError::Truncated),
+        std::cmp::Ordering::Greater => Err(FrameError::Corrupt),
+        std::cmp::Ordering::Equal => postcard::from_bytes(payload).map_err(|_| FrameError::Corrupt),
     }
 }
 
@@ -220,10 +222,10 @@ mod tests {
     fn a_frame_of_another_build_is_refused_not_read() {
         let mut frame = encode(&attempt()).unwrap();
         frame[4] ^= 1;
-        assert_eq!(decode::<Attempt>(&frame), Err(WireError::BuildMismatch));
+        assert_eq!(decode::<Attempt>(&frame), Err(FrameError::BuildMismatch));
         let mut frame = encode(&attempt()).unwrap();
         frame[12] = VERSION + 1;
-        assert_eq!(decode::<Attempt>(&frame), Err(WireError::BuildMismatch));
+        assert_eq!(decode::<Attempt>(&frame), Err(FrameError::BuildMismatch));
     }
 
     #[test]
@@ -232,7 +234,7 @@ mod tests {
         for length in 0..frame.len() {
             assert_eq!(
                 decode::<Attempt>(&frame[..length]),
-                Err(WireError::Truncated),
+                Err(FrameError::Truncated),
                 "{length}"
             );
         }
@@ -242,20 +244,20 @@ mod tests {
     fn what_is_not_a_frame_is_corrupt() {
         assert_eq!(
             decode::<Attempt>(b"not a frame at all"),
-            Err(WireError::Corrupt)
+            Err(FrameError::Corrupt)
         );
         let mut longer = encode(&attempt()).unwrap();
         longer.push(0);
-        assert_eq!(decode::<Attempt>(&longer), Err(WireError::Corrupt));
+        assert_eq!(decode::<Attempt>(&longer), Err(FrameError::Corrupt));
         // A frame of this build whose payload is another record's.
         let frame = encode(&descriptions()[0]).unwrap();
-        assert_eq!(decode::<Attempt>(&frame), Err(WireError::Corrupt));
+        assert_eq!(decode::<Attempt>(&frame), Err(FrameError::Corrupt));
         // A payload that does not decode, in a frame that says how long it is.
         let mut garbled = encode(&attempt()).unwrap();
         garbled.splice(17.., [0xff; 3]);
         let length = u32::try_from(garbled.len() - 17).unwrap();
         garbled[13..17].copy_from_slice(&length.to_le_bytes());
-        assert_eq!(decode::<Attempt>(&garbled), Err(WireError::Corrupt));
+        assert_eq!(decode::<Attempt>(&garbled), Err(FrameError::Corrupt));
     }
 
     #[test]

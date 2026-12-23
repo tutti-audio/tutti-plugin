@@ -1,11 +1,7 @@
-//! The scanner's tests: decisions over constructed values, so no process and no clock is involved. The sentinel's
-//! tests (files in a temporary directory) join them under the `sentinel` feature.
+//! The scanner as an app uses it: its public API, over real processes.
 
-mod outcome;
-#[cfg(any(feature = "clap", feature = "vst3"))]
-mod plugin_files;
-mod scan_job;
-#[cfg(feature = "sentinel")]
-mod sentinel;
-mod support;
+#[path = "../common/tree.rs"]
+mod tree;
+
+mod scanner;
 mod threads;

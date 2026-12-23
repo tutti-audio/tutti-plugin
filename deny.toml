@@ -28,9 +28,9 @@ multiple-versions = "warn"
 wildcards = "deny"
 # A path dependency of the same repository has no version to pin.
 allow-wildcard-paths = true
-# `shared_child` waits for a child on one thread and kills it from another: the probe's alone.
+# `shared_child` waits for a child on one thread and kills it from another: the scanner's alone.
 deny = [
-    { name = "shared_child", wrappers = ["tutti-plugin-probe"] },
+    { name = "shared_child", wrappers = ["tutti-plugin-scan"] },
     # `process-wrap` makes the job object of the server's process: the client's alone.
     { name = "process-wrap", wrappers = ["tutti-plugin-client"] },
 ]

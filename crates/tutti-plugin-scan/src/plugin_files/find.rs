@@ -50,22 +50,8 @@ use crate::Folder;
 ///
 /// This reads the file system and blocks as long as the OS takes: a dead network mount blocks it and std has no
 /// timeout for that, so the caller runs it on a thread of its own, never a UI thread.
-///
-/// ```
-/// use tutti_plugin_db::SkippedKind;
-/// use tutti_plugin_scan::{Folder, find_plugin_files};
-///
-/// # fn main() -> std::io::Result<()> {
-/// let folder = tempfile::tempdir()?;
-/// let unmounted = Folder { path: folder.path().join("unmounted"), ..Folder::default() };
-/// let found = find_plugin_files(&[unmounted]);
-/// assert!(found.files.is_empty());
-/// assert_eq!(found.skipped[0].kind, SkippedKind::FolderMissing);
-/// # Ok(())
-/// # }
-/// ```
 #[must_use]
-pub fn find_plugin_files(folders: &[Folder]) -> SearchResult {
+pub(crate) fn find_plugin_files(folders: &[Folder]) -> SearchResult {
     let mut search = Search::default();
     for folder in folders {
         search.folder(folder);
