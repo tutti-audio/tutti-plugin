@@ -71,7 +71,7 @@ point an app to `tutti-plugin`.
    log, `Failed` and the counts). Values only: no binding, no file system, no process, no thread, no `unsafe`. What to load (`PluginSource`), who hosts (`Host`, `Wake`) and
    the refusals both hostings answer (`PushError`, `ProcessError`, `Deactivated`) are here, once. Depends
    on db, the value crates of the other repositories (`tutti-units`, `tutti-param`, `tutti-music`, `tutti-buffers`,
-   `tutti-midi1`, and `tutti-events`, whose `Timed` times its events), all re-exported, `dpi`, `bitflags`, and `serde` (with `serde_bytes`) behind a feature; never on scan, host, a format binding, IPC, a graph or a UI toolkit.
+   `tutti-midi1`, and `tutti-events`, whose `Timed` times its events), all re-exported, `dpi`, `rgb`, `bitflags`, and `serde` (with `serde_bytes`) behind a feature; never on scan, host, a format binding, IPC, a graph or a UI toolkit.
 3. `tutti-plugin-scan`: the scan an app runs, `Scanner`, and the child process it starts (`run_child`,
    `started_as_child`), behind per-format features `clap` and `vst3` (at least one, or the crate does not compile).
    Its public API is that and what its signatures name. What a scan decides (what to open, whose fault a crash is, when

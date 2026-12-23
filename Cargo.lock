@@ -1412,6 +1412,7 @@ dependencies = [
  "bitflags",
  "dpi",
  "postcard",
+ "rgb",
  "serde",
  "serde_bytes",
  "serde_json",

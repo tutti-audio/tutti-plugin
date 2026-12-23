@@ -401,6 +401,13 @@ impl Plugins {
                     (State::Inactive(plugin), Ask::Restore(state)) => {
                         plugin.restore(&state).map(|()| Answer::Done)
                     }
+                    (State::Inactive(plugin), Ask::SetTrack(track)) => {
+                        plugin.set_track(&track).map(|()| Answer::Done)
+                    }
+                    (State::Active(active), Ask::SetTrack(track)) => active
+                        .controller()?
+                        .set_track(&track)
+                        .map(|()| Answer::Done),
                     (State::Active(active), Ask::Params) => {
                         active.controller()?.params().map(Answer::Params)
                     }

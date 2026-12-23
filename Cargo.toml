@@ -109,6 +109,8 @@ undocumented_unsafe_blocks = "deny"
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 serde_json = "1"
 bitflags = { version = "2", default-features = false }
+# Colours, the type the format bindings have.
+rgb = { version = "0.8", default-features = false }
 
 # The unit, parameter and buffer crates, at the revisions the format bindings pin.
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "ed7b3013c44654273f15cc2117a8632e13598c3d", version = "0.1.0" }

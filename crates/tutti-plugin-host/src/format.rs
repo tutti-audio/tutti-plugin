@@ -5,6 +5,7 @@ use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
     Closed, Error, ErrorKind, Failed, Host, Layout, ParamInfo, PluginSource, Ports, Setup, State,
+    TrackInfo,
 };
 
 use crate::activate::Activated;
@@ -114,6 +115,8 @@ pub(crate) trait FormatPlugin: Sized {
     /// What a take of an inactive plugin does besides reading `raised`: makes the calls the plugin asked for, adding
     /// what they raise, and reads the edits of the plugin's user.
     fn finish_take(&mut self, raised: &mut Raised) -> Edits;
+
+    fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error>;
 
     fn save_state(&mut self) -> Result<State, Error>;
 

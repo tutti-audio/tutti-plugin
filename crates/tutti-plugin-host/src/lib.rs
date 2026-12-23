@@ -50,6 +50,7 @@
 //! | Automate a parameter | [`Processor::push_param`] |
 //! | Change a parameter from your app | [`Controller::set`] |
 //! | Save and restore the state | [`Controller::save`], [`Controller::restore`] |
+//! | Tell the plugin its track's name and colour | [`Controller::set_track`] |
 //! | Show the plugin's window | [`Controller::editor`] |
 //! | Find out what the plugin wants | [`Controller::take_notices`] |
 //!
@@ -117,6 +118,7 @@ mod plugin;
 mod processor;
 mod run_loop;
 mod state;
+mod track;
 #[cfg(feature = "vst3")]
 mod vst3;
 
@@ -148,10 +150,10 @@ pub use tutti_plugin_types::{
     LayoutError, LogSeverity, NoteId, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange, Output,
     ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange,
     PluginLog, PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode, ProcessStatus,
-    ProcessorCounts, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, Transport,
-    Wake,
+    ProcessorCounts, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, TrackInfo,
+    Transport, Wake,
 };
-pub use tutti_plugin_types::{bitflags, dpi};
+pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_rt_main_thread::MainThreadMarker;
 pub use tutti_units;
 #[cfg(feature = "vst3")]

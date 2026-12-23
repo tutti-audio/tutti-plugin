@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Accepts, Activation, Closed, ControllerCounts, EditorSize, Error, ErrorKind, InstanceId,
-    Notice, ParamId, ParamInfo, Ports, Setup, State,
+    Notice, ParamId, ParamInfo, Ports, Setup, State, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -69,7 +69,7 @@ pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -117,6 +117,8 @@ pub enum Ask<'a> {
     Params,
     Save,
     Restore(Cow<'a, State>),
+    /// The track the plugin is on.
+    SetTrack(Cow<'a, TrackInfo>),
     /// Activates the plugin and runs its blocks on a thread of its own. The exchange's handles travel with this
     /// message; its slots are those of [`block::Shape`] for `setup` and the sample width.
     Activate {
@@ -192,6 +194,7 @@ impl Ask<'_> {
             Ask::Params => "params",
             Ask::Save => "save",
             Ask::Restore(_) => "restore",
+            Ask::SetTrack(_) => "set_track",
             Ask::Activate { .. } => "activate",
             Ask::Deactivate => "deactivate",
             Ask::Abandon => "abandon",

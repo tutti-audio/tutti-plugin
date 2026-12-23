@@ -22,7 +22,7 @@ use tutti_plugin_host as host;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId, Notice, Output,
     ParamChange, ParamId, ParamInfo, ParamModulation, PluginSource, Ports, Process, ProcessError,
-    ProcessStatus, ProcessorCounts, PushError, Setup, State,
+    ProcessStatus, ProcessorCounts, PushError, Setup, State, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -157,6 +157,13 @@ impl Plugin {
         }
     }
 
+    pub(crate) fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.set_track(track),
+            Plugin::Remote(plugin) => answer(&plugin.set_track(track)),
+        }
+    }
+
     pub(crate) fn save(&mut self) -> Result<State, Error> {
         match self {
             Plugin::Local(plugin) => plugin.save(),
@@ -281,6 +288,13 @@ impl Controller {
         match self {
             Controller::Local(controller) => controller.counts(),
             Controller::Remote(controller) => controller.counts(),
+        }
+    }
+
+    pub(crate) fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
+        match self {
+            Controller::Local(controller) => controller.set_track(track),
+            Controller::Remote(controller) => answer(&controller.set_track(track)),
         }
     }
 

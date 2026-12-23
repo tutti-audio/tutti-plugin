@@ -292,6 +292,17 @@ impl Core {
         inner.keys.len = 0;
     }
 
+    /// The host gave the track the plugin is on: `flags` says what it names, as CLAP's `HAS_*` bits.
+    pub(crate) fn track(&self, flags: u32, name: &[u8], color: u32, channels: f64) {
+        let mut head = [0; 4];
+        for (slot, byte) in head.iter_mut().zip(name) {
+            *slot = *byte;
+        }
+        self.note(Kind::Track, flags, 1.0);
+        self.note(Kind::TrackName, u32::from_le_bytes(head), name.len() as f64);
+        self.note(Kind::TrackColor, color, channels);
+    }
+
     /// The processor is given a note on or off.
     pub(crate) fn play(&self, note: NoteIn) {
         let mut inner = self.lock();

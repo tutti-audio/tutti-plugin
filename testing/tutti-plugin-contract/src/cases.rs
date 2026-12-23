@@ -63,9 +63,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
     list.extend(crate::modulation::cases(format));
     list.extend(crate::choke::cases(format));
     list.extend(crate::ump::cases());
-    if format == Format::Clap {
-        list.extend(crate::track::cases());
-    }
+    list.extend(crate::track::cases(format));
     if format == Format::Vst3 {
         list.extend(crate::midi_mapping::cases());
         list.extend(crate::follow::cases());
@@ -95,6 +93,13 @@ pub(crate) fn load(ctx: &Ctx<'_>) -> Plugin {
     let id = spec::plugin_id(ctx.format);
     try_load(ctx, ctx.rig.file(ctx.format), &id, None)
         .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"))
+}
+
+/// The VST 3 test plugin's instrument, which is its own edit controller.
+pub(crate) fn load_single_component(ctx: &Ctx<'_>) -> Plugin {
+    let path = crate::rig::single_component(ctx.rig);
+    let class = PluginId::Vst3(tutti_plugin_db::ClassUid::from(spec::SINGLE_COMPONENT));
+    try_load(ctx, &path, &class, None).expect("the instrument")
 }
 
 pub(crate) fn close(plugin: Plugin) {

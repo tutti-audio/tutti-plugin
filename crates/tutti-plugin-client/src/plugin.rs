@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use tutti_buffers::Float;
 use tutti_plugin_db::Format;
-use tutti_plugin_types::{Closed, Error, InstanceId, Notice, ParamInfo, Ports, Setup, State};
+use tutti_plugin_types::{
+    Closed, Error, InstanceId, Notice, ParamInfo, Ports, Setup, State, TrackInfo,
+};
 
 use crate::Editor;
 use crate::Reply;
@@ -80,6 +82,36 @@ impl Plugin {
     /// If one parameter cannot be read, its place in the list holds the error.
     pub fn params(&mut self) -> Reply<Vec<Result<ParamInfo, Error>>> {
         self.connection.ask_for(self.id, Ask::Params)
+    }
+
+    /// Tells the plugin the name and colour of the track it is on.
+    ///
+    /// The plugin keeps what you set when you activate and deactivate it. A plugin that has no use for a track ignores
+    /// this, and that is not an error.
+    ///
+    /// Fails with [`ErrorKind::InvalidInput`](tutti_plugin_types::ErrorKind::InvalidInput) if the name holds a NUL
+    /// byte, or, for a CLAP plugin, is 256 bytes or more. What differs between the formats is as for `set_track` of a
+    /// plugin in your own process.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use tutti_plugin_client::TrackInfo;
+    ///
+    /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// let track = TrackInfo {
+    ///     name: Some("Drums".into()),
+    ///     color: None,
+    /// };
+    /// plugin.set_track(&track).recv_timeout(Duration::from_secs(10))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn set_track(&mut self, track: &TrackInfo) -> Reply<()> {
+        self.connection
+            .ask_for(self.id, Ask::SetTrack(Cow::Borrowed(track)))
     }
 
     /// Asks for the plugin's state, so that you can store it in a project or a preset.

@@ -4,9 +4,9 @@ use crate::Format;
 use crate::cases::Case;
 
 /// The cases of `format` that a server takes: those of the lifecycle, audio and reset, transport, event input (notes,
-/// expression, modulation, chokes, UMP and MIDI mappings), event output, flush, parameters, values, notices, edits and
-/// state, and those of the run loop the server serves, less [`server_skips`]. The editor's cases in a server are
-/// [`server_editor_cases`](crate::server_editor_cases).
+/// expression, modulation, chokes, UMP and MIDI mappings), event output, flush, parameters, values, notices, edits,
+/// state and the track, and those of the run loop the server serves, less [`server_skips`]. The editor's cases in a
+/// server are [`server_editor_cases`](crate::server_editor_cases).
 ///
 /// # Panics
 ///
@@ -28,6 +28,7 @@ pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
     list.extend(crate::modulation::cases(format));
     list.extend(crate::choke::cases(format));
     list.extend(crate::ump::cases());
+    list.extend(crate::track::cases(format));
     list.extend(crate::run_loop::served_cases(format));
     if format == Format::Vst3 {
         list.extend(crate::midi_mapping::cases());
@@ -92,6 +93,10 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
     ];
     match format {
         Format::Clap => skips.extend([
+            (
+                "the_plugin_reads_the_track_it_is_given",
+                "what only CLAP's track says is set through `as_clap_mut`, which is in process only",
+            ),
             (
                 "a_closed_of_an_ended_editor_does_not_end_the_next",
                 "the server closes as soon as the plugin says so: there is no take of the app's to be late",

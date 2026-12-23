@@ -4,7 +4,7 @@ use std::fmt;
 use tutti_buffers::Float;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, Error, ErrorKind, Failed, InstanceId,
-    Notice, ParamInfo, State,
+    Notice, ParamInfo, State, TrackInfo,
 };
 use tutti_units::{Normalized, Tail};
 
@@ -72,6 +72,9 @@ pub(crate) trait ControllerBinding {
     fn separate_controller(&self) -> bool {
         false
     }
+
+    /// Gives the plugin the track it is on.
+    fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error>;
 
     /// The plugin's state, with nothing pending: the layer's own values are not the binding's.
     fn save_state(&mut self) -> Result<State, Error>;

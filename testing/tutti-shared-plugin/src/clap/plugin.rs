@@ -42,7 +42,7 @@ use clap_sys::process::{
     CLAP_PROCESS_SLEEP, CLAP_PROCESS_TAIL, clap_process, clap_process_status,
 };
 
-use super::track::TRACK_INFO;
+use super::track::{self, TRACK_INFO};
 use super::{gui, is_id, notices, params, ports, run_loop, state};
 use crate::core::modal;
 use crate::core::script::Mode;
@@ -161,6 +161,11 @@ unsafe extern "C" fn activate(plugin: *const clap_plugin, rate: f64, min: u32, m
     let core = &unsafe { Instance::of(plugin) }.core;
     core.note(Kind::MinBlock, min, 0.0);
     core.note(Kind::Activate, max, rate);
+    // The track may have been given before this, and holds.
+    if core.trigger() != trigger::NO_TRACK {
+        // SAFETY: as above.
+        track::read(unsafe { Instance::of(plugin) }, false);
+    }
     if core.trigger() == trigger::AT_ACTIVATION {
         // SAFETY: the host passed at creation is live, and this is its main thread.
         unsafe { notices::tell(Instance::of(plugin).host, trigger::AT_ACTIVATION) };
@@ -812,7 +817,9 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
         if is_id(id, CLAP_EXT_POSIX_FD_SUPPORT) {
             return run_loop::fds();
         }
-        if is_id(id, CLAP_EXT_TRACK_INFO) {
+        if is_id(id, CLAP_EXT_TRACK_INFO)
+            && Instance::of(plugin).core.trigger() != trigger::NO_TRACK
+        {
             return (&raw const TRACK_INFO).cast();
         }
         if is_id(id, CLAP_EXT_SURROUND) {

@@ -1,4 +1,5 @@
-//! `clap.track-info`: when the host says the track changed, the plugin reads it and records what it read.
+//! `clap.track-info`: when the host says the track changed, and when the plugin is activated, the plugin reads it and
+//! records what it read.
 
 use std::ffi::CStr;
 
@@ -16,7 +17,11 @@ pub(super) static TRACK_INFO: clap_plugin_track_info = clap_plugin_track_info {
 
 unsafe extern "C" fn changed(plugin: *const clap_plugin) {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    let instance = unsafe { Instance::of(plugin) };
+    read(unsafe { Instance::of(plugin) }, true);
+}
+
+/// Asks the host for the track and records what it answers. With `every_answer`, that there is none is recorded too.
+pub(super) fn read(instance: &Instance, every_answer: bool) {
     let host = instance.host;
     // SAFETY: the host passed at creation is live, and this is its main thread.
     let table = unsafe {
@@ -29,31 +34,28 @@ unsafe extern "C" fn changed(plugin: *const clap_plugin) {
             })
     };
     let Some(get) = table.and_then(|table| table.get) else {
-        instance.core.note(Kind::Track, 0, -1.0);
+        if every_answer {
+            instance.core.note(Kind::Track, 0, -1.0);
+        }
         return;
     };
     // SAFETY: a struct of integers, floats and a pointer, all of which may be zero.
     let mut info: clap_track_info = unsafe { std::mem::zeroed() };
     // SAFETY: the host's own function with its own pointer and a writable struct.
     if !unsafe { get(host, &mut info) } {
-        instance.core.note(Kind::Track, 0, 0.0);
+        if every_answer {
+            instance.core.note(Kind::Track, 0, 0.0);
+        }
         return;
     }
-    instance.core.note(Kind::Track, info.flags as u32, 1.0);
     // SAFETY: `name` is an array the host filled, read no further than its size.
     let bytes =
         unsafe { std::slice::from_raw_parts(info.name.as_ptr().cast::<u8>(), info.name.len()) };
     let name = CStr::from_bytes_until_nul(bytes).map_or(&[][..], CStr::to_bytes);
-    let mut head = [0; 4];
-    for (slot, byte) in head.iter_mut().zip(name) {
-        *slot = *byte;
-    }
-    instance
-        .core
-        .note(Kind::TrackName, u32::from_le_bytes(head), name.len() as f64);
     let color = info.color;
-    instance.core.note(
-        Kind::TrackColor,
+    instance.core.track(
+        info.flags as u32,
+        name,
         u32::from_be_bytes([color.alpha, color.red, color.green, color.blue]),
         f64::from(info.audio_channel_count),
     );

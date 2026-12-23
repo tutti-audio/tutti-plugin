@@ -11,7 +11,7 @@ use tutti_ipc_exchange::{Layout as Slots, Requester};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, EditKind, Error, ErrorKind, Failed,
-    InstanceId, Notice, ParamId, ParamInfo, Setup, State,
+    InstanceId, Notice, ParamId, ParamInfo, Setup, State, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -317,6 +317,13 @@ impl Controller {
     #[must_use]
     pub fn counts(&self) -> ControllerCounts {
         self.connection.counts(self.id)
+    }
+
+    /// Tells the plugin the name and colour of the track it is on, like
+    /// [`Plugin::set_track`](crate::Plugin::set_track).
+    pub fn set_track(&mut self, track: &TrackInfo) -> Reply<()> {
+        self.connection
+            .ask_for(self.id, Ask::SetTrack(Cow::Borrowed(track)))
     }
 
     /// Asks for the plugin's state. The plugin can keep playing.

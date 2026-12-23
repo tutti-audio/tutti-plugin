@@ -589,11 +589,7 @@ fn no_extension(ctx: &Ctx<'_>) {
 
 /// The VST 3 test plugin's instrument is its own edit controller. Its state is its gain's four bytes.
 fn single_component(ctx: &Ctx<'_>) {
-    use tutti_plugin_db::{ClassUid, PluginId};
-
-    let path = crate::rig::single_component(ctx.rig);
-    let class = PluginId::Vst3(ClassUid::from(spec::SINGLE_COMPONENT));
-    let mut plugin = crate::cases::try_load(ctx, &path, &class, None).expect("the instrument");
+    let mut plugin = crate::cases::load_single_component(ctx);
     let state = plugin.save().expect("a save");
     assert_eq!((state.component.len(), &state.controller), (4, &None));
     let mut other = State::new(0.25_f32.to_le_bytes().to_vec());

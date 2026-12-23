@@ -31,12 +31,14 @@ serde = [
     "tutti-events/serde",
     "bitflags/serde",
     "dpi/serde",
+    "rgb/serde",
 ]
 
 [dependencies]
 serde = { workspace = true, optional = true }
 bitflags.workspace = true
 dpi.workspace = true
+rgb.workspace = true
 # The ids a plugin is named by, and the rows a source is made from.
 tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
 tutti-param.workspace = true

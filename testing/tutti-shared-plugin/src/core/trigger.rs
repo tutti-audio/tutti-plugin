@@ -63,6 +63,12 @@
 //! | [`STATUS_TAIL`] | `CLAP_PROCESS_TAIL` |
 //! | [`STATUS_SLEEP`] | `CLAP_PROCESS_SLEEP` |
 //!
+//! The next name an extension the plugin then lacks, or what the plugin names its notes by:
+//!
+//! | trigger | CLAP | VST 3 |
+//! |---|---|---|
+//! | [`NO_TRACK`] | the plugin has no `clap.track-info` | |
+//!
 //! The next are the fake editor's. Those that tell ask the host, on the main thread unless they say otherwise, and
 //! record its answer; the others change what the editor answers from then on.
 //!
@@ -218,6 +224,7 @@ pub(crate) const EDITOR_X_ERROR: u8 = 81;
 pub(crate) const STATUS_CONTINUE_IF_NOT_QUIET: u8 = 82;
 pub(crate) const STATUS_TAIL: u8 = 83;
 pub(crate) const STATUS_SLEEP: u8 = 84;
+pub(crate) const NO_TRACK: u8 = 85;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

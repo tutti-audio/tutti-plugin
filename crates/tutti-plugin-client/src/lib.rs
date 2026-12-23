@@ -115,10 +115,10 @@ pub use tutti_plugin_types::{
     LayoutError, LogSeverity, NoteId, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange, Output,
     ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange,
     PluginLog, PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode, ProcessStatus,
-    ProcessorCounts, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, Transport,
-    Wake,
+    ProcessorCounts, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, TrackInfo,
+    Transport, Wake,
 };
-pub use tutti_plugin_types::{bitflags, dpi};
+pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_units;
 
 // The handles go where the app's threads do.

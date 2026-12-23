@@ -6,11 +6,12 @@
 //! [`as_vst3_mut`], on a [`Plugin`] or [`Controller`].
 //!
 //! - CLAP: loading a preset, note names, remote control pages, voice info, the context of a state (project or preset),
-//!   the track the plugin is on, the plugin's context menu entries, parameter indication, port configurations, note
-//!   port dialects, the 64-bit and in-place flags of audio ports, a floating editor window, the plugin's log while it
-//!   runs, and its requests to clear a parameter's automation (`host_events`).
+//!   what kind of track the plugin is on and its channels, the plugin's context menu entries, parameter indication,
+//!   port configurations, note port dialects, the 64-bit and in-place flags of audio ports, a floating editor window,
+//!   the plugin's log while it runs, and its requests to clear a parameter's automation (`host_events`).
 //! - VST 3: units and programs, program data and pitch names, note expression types and their physical controls, key
-//!   switches, parameter function names and ids of replaced parameters, the track the plugin is on, automation state,
+//!   switches, parameter function names and ids of replaced parameters, the rest of the channel context (beside the
+//!   track's name and colour), automation state,
 //!   the context of a state, the XML of remote controls, MIDI learn, MIDI 2.0 controller mappings, routing
 //!   information, knob mode, help and about boxes, presentation latency, the parameter under the mouse, whether a
 //!   sample type can be processed, and the mouse wheel in the editor.

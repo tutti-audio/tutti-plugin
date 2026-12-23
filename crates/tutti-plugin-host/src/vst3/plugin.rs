@@ -2,7 +2,9 @@
 
 use tutti_buffers::Float;
 use tutti_plugin_db::Format;
-use tutti_plugin_types::{Closed, Error, Failed, Layout, ParamInfo, Ports, Setup, State};
+use tutti_plugin_types::{
+    Closed, Error, Failed, Layout, ParamInfo, Ports, Setup, State, TrackInfo,
+};
 use tutti_vst3::{Inactive, Plugin as Binding};
 
 use crate::activate::Activated;
@@ -10,7 +12,7 @@ use crate::edits::Edits;
 use crate::format::FormatPlugin;
 use crate::format::Loaded;
 use crate::notices::Raised;
-use crate::vst3::{activate, edits, error_map, layout, notices, params, ports, state};
+use crate::vst3::{activate, edits, error_map, layout, notices, params, ports, state, track};
 
 impl FormatPlugin for Binding<Inactive> {
     fn format(&self) -> Format {
@@ -35,6 +37,10 @@ impl FormatPlugin for Binding<Inactive> {
 
     fn finish_take(&mut self, _: &mut Raised) -> Edits {
         edits::take(self)
+    }
+
+    fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
+        track::set(self, track)
     }
 
     fn save_state(&mut self) -> Result<State, Error> {

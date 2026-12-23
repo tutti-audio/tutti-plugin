@@ -180,9 +180,11 @@ pub enum Kind {
     EditorFocus,
     /// VST 3 `IPlugView::onKeyDown` and `onKeyUp`: the `id` is the character, the `value` 1 for down and 0 for up.
     EditorKey,
-    /// CLAP `clap.track-info` `changed`, after which the plugin reads the host's `track_info.get`: the `value` is 1
-    /// when the host gave a track, 0 when its `get` answered false and -1 when it has no such extension. The `id` is
-    /// the flags of the track, 0 when none was given. [`Kind::TrackName`] and [`Kind::TrackColor`] follow a track.
+    /// The track the host gave: CLAP `clap.track-info` `changed`, after which the plugin reads the host's
+    /// `track_info.get` (which it also does at `activate`), and VST 3 `IInfoListener::setChannelContextInfos`. The
+    /// `value` is 1 when the host gave a track; in CLAP 0 when its `get` answered `changed` false and -1 when it has
+    /// no such extension. The `id` is the flags of the track as CLAP's `HAS_*` bits, 0 when none was given.
+    /// [`Kind::TrackName`] and [`Kind::TrackColor`] follow a track.
     Track,
     /// The name of the track before it: the `id` is its first four bytes, the first lowest, the `value` its length.
     TrackName,

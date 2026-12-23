@@ -3,14 +3,16 @@
 
 use tutti_vst3_sys::Class;
 use tutti_vst3_sys::ComRef;
+use tutti_vst3_sys::Steinberg::Vst::ChannelContext::{IInfoListener, IInfoListenerTrait};
 use tutti_vst3_sys::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
     kCanAutomate, kIsBypass, kIsHidden, kIsList, kIsReadOnly, kIsWrapAround,
 };
 use tutti_vst3_sys::Steinberg::Vst::{
-    IComponentHandler, IComponentHandlerTrait, IConnectionPoint, IConnectionPointTrait,
-    IEditController, IEditControllerHostEditing, IEditControllerHostEditingTrait,
-    IEditControllerTrait, IMessage, IMidiMapping, IMidiMappingTrait, IUnitInfo, IUnitInfoTrait,
-    ParameterInfo, ProgramListInfo, String128, TChar, UnitInfo, kNoParentUnitId, kRootUnitId,
+    IAttributeList, IAttributeListTrait, IComponentHandler, IComponentHandlerTrait,
+    IConnectionPoint, IConnectionPointTrait, IEditController, IEditControllerHostEditing,
+    IEditControllerHostEditingTrait, IEditControllerTrait, IMessage, IMidiMapping,
+    IMidiMappingTrait, IUnitInfo, IUnitInfoTrait, ParameterInfo, ProgramListInfo, String128, TChar,
+    UnitInfo, kNoParentUnitId, kRootUnitId,
 };
 use tutti_vst3_sys::Steinberg::{
     FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kNotImplemented,
@@ -102,6 +104,7 @@ impl Class for Controller {
         IUnitInfo,
         IConnectionPoint,
         IMidiMapping,
+        IInfoListener,
     );
 }
 
@@ -409,6 +412,41 @@ impl IUnitInfoTrait for Controller {
 
     unsafe fn setUnitProgramData(&self, _list: i32, _index: i32, _data: *mut IBStream) -> tresult {
         kResultFalse
+    }
+}
+
+impl IInfoListenerTrait for Controller {
+    unsafe fn setChannelContextInfos(&self, list: *mut IAttributeList) -> tresult {
+        // SAFETY: the host passes a live list for the length of the call, or null.
+        let Some(list) = (unsafe { ComRef::from_raw(list) }) else {
+            return kInvalidArgument;
+        };
+        let mut flags = 0;
+        let mut name = [0; 128];
+        // SAFETY: the keys of `ivstchannelcontextinfo.h`, and a buffer of the size given in bytes.
+        let named = unsafe {
+            list.getString(
+                c"channel name".as_ptr(),
+                name.as_mut_ptr(),
+                size_of_val(&name) as u32,
+            )
+        };
+        let name = if named == kResultOk {
+            flags |= 0b01;
+            let len = name.iter().take_while(|&&unit| unit != 0).count();
+            String::from_utf16_lossy(&name[..len])
+        } else {
+            String::new()
+        };
+        let mut color = 0;
+        // SAFETY: a writable value.
+        if unsafe { list.getInt(c"channel color".as_ptr(), &mut color) } == kResultOk {
+            flags |= 0b10;
+        } else {
+            color = 0;
+        }
+        self.core.track(flags, name.as_bytes(), color as u32, 0.0);
+        kResultOk
     }
 }
 

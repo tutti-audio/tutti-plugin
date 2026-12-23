@@ -78,6 +78,24 @@ pub fn asking_for_the_editor_passes_the_bind_point(format: Format) -> bool {
     }
 }
 
+/// How often the plugin reads the track when it is activated: CLAP's asks the host again, VST 3's was told and is told
+/// no more.
+pub fn track_reads_at_activation(format: Format) -> usize {
+    match format {
+        Format::Clap => 1,
+        Format::Vst3 => 0,
+    }
+}
+
+/// How a track name of 256 bytes is answered: CLAP's `clap_track_info` holds 255 and a NUL, VST 3's attribute any
+/// length.
+pub fn long_track_name(format: Format) -> Option<ErrorKind> {
+    match format {
+        Format::Clap => Some(ErrorKind::InvalidInput),
+        Format::Vst3 => None,
+    }
+}
+
 /// The id of the test plugin in `format`.
 pub fn plugin_id(format: Format) -> PluginId {
     match format {
@@ -434,6 +452,8 @@ pub mod trigger {
     pub const REFUSE_CONTROLLER_LOAD: u8 = 44;
     /// From now on the plugin has no `clap.state`.
     pub const NO_STATE_EXTENSION: u8 = 45;
+    /// From now on the plugin has no `clap.track-info`.
+    pub const NO_TRACK: u8 = 85;
     /// The editor asks to be resized.
     pub const EDITOR_RESIZE: u8 = 50;
     /// The editor asks to be resized from a thread of its own.

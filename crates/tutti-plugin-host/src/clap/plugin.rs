@@ -3,11 +3,13 @@
 use tutti_buffers::Float;
 use tutti_clap::{Inactive, Plugin as Binding};
 use tutti_plugin_db::Format;
-use tutti_plugin_types::{Closed, Error, Failed, Layout, ParamInfo, Ports, Setup, State};
+use tutti_plugin_types::{
+    Closed, Error, Failed, Layout, ParamInfo, Ports, Setup, State, TrackInfo,
+};
 
 use crate::activate::Activated;
 use crate::clap::notices::take_raised;
-use crate::clap::{activate, error_map, layout, params, ports, state};
+use crate::clap::{activate, error_map, layout, params, ports, state, track};
 use crate::edits::Edits;
 use crate::format::FormatPlugin;
 use crate::format::Loaded;
@@ -42,6 +44,10 @@ impl FormatPlugin for Binding<Inactive> {
             raised.merge(take_raised(self));
         }
         Edits::default()
+    }
+
+    fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
+        track::set(self, track)
     }
 
     fn save_state(&mut self) -> Result<State, Error> {
