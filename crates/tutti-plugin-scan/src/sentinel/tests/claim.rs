@@ -55,6 +55,7 @@ fn an_attempt_that_never_published_a_lock_reads_as_never_started() {
             crate::test_support::ts(1),
             false,
             super::LIMIT,
+            None,
         )
         .unwrap();
     let (probe, claim) = fx
@@ -81,6 +82,7 @@ fn an_attempt_that_never_had_a_process_is_removed_with_its_input() {
             crate::test_support::ts(1),
             false,
             super::LIMIT,
+            None,
         )
         .unwrap();
     assert_eq!(fx.extensions(), ["input"]);

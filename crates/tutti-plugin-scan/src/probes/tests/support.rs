@@ -38,6 +38,7 @@ pub(crate) fn fixture() -> Fixture {
         timeout: HANG_GUARD,
         alone_factor: NonZeroU32::new(1).unwrap(),
         kill_timeout: Duration::from_secs(30),
+        ..Limits::default()
     };
     Fixture {
         folder,
@@ -174,6 +175,7 @@ impl Plugin {
             reason: Reason::New,
             previous: None,
             alone,
+            crawl: None,
         }
     }
 }
@@ -237,6 +239,7 @@ pub(crate) fn fake_item(name: &str) -> ScanJob {
         reason: Reason::New,
         previous: None,
         alone: false,
+        crawl: None,
     }
 }
 

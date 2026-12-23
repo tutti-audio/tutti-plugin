@@ -1,11 +1,11 @@
 //! Writes the build id the sentinel's frames carry: a hash of this crate's version, manifest and sources and of
-//! the database crate's, whose records the frames hold.
+//! the database and types crates', whose values the frames hold.
 //!
 //! A frame written by another build (a stale child executable beside the app, a sentinel an earlier build left
 //! behind) carries another id and is refused: the payload is not self-describing, so it could not be read safely.
-//! Inside a workspace checkout the database's manifest and sources sit beside this crate's. From a registry they do
-//! not, and the database enters the id by the version this crate's manifest asks for: a weaker id, which still
-//! tells apart releases.
+//! Inside a workspace checkout those crates' manifests and sources sit beside this crate's. From a registry they do
+//! not, and they enter the id by the versions this crate's manifest asks for: a weaker id, which still tells apart
+//! releases.
 
 use std::fs;
 use std::io;
@@ -19,15 +19,17 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=src");
     files.push(own.join("Cargo.toml"));
-    let database = own.join("..").join("tutti-plugin-db");
-    if database.join("src").is_dir() {
-        println!(
-            "cargo:rerun-if-changed={}",
-            database.join("Cargo.toml").display()
-        );
-        println!("cargo:rerun-if-changed={}", database.join("src").display());
-        files.push(database.join("Cargo.toml"));
-        files.extend(sources(&database.join("src"))?);
+    for name in ["tutti-plugin-db", "tutti-plugin-types"] {
+        let other = own.join("..").join(name);
+        if other.join("src").is_dir() {
+            println!(
+                "cargo:rerun-if-changed={}",
+                other.join("Cargo.toml").display()
+            );
+            println!("cargo:rerun-if-changed={}", other.join("src").display());
+            files.push(other.join("Cargo.toml"));
+            files.extend(sources(&other.join("src"))?);
+        }
     }
 
     let mut hash = Fnv::new();

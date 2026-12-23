@@ -17,7 +17,8 @@ use web_time::Instant;
 use crate::limits::limit_reached;
 use crate::start::start;
 use crate::{
-    Attempt, Exit, ExitStatus, Finished, NotRecorded, Outcome, Pending, Prober, ScanJob, Verdict,
+    Attempt, DescribeError, Exit, ExitStatus, Finished, NotRecorded, Outcome, Pending, Presets,
+    Prober, ScanJob, Verdict,
 };
 
 /// What the threads of a `Probes` tell it.
@@ -79,6 +80,9 @@ pub(crate) struct Probes {
     queue: VecDeque<ScanJob>,
     running: Vec<Running>,
     finished: VecDeque<Finished>,
+    /// The presets a probe was asked for, or why there are none, once its child ended. A probe that lists presets
+    /// yields no [`Finished`], unless it did not start.
+    pub(crate) listed: Option<Result<Result<Presets, DescribeError>, NotRecorded>>,
     /// The record each file has after the probes finished so far: the next probe of the file folds against it.
     records: BTreeMap<PathBuf, FileRecord>,
     /// Cleared by a cancel: nothing more is started to confirm.
@@ -98,6 +102,7 @@ impl Probes {
             queue: items.into(),
             running: Vec::new(),
             finished: VecDeque::new(),
+            listed: None,
             records: BTreeMap::new(),
             confirm: true,
             events,
@@ -161,7 +166,7 @@ impl Probes {
         for running in stuck {
             let exit = running.killed.map_or(Exit::Unknown, |k| k.exit);
             let output = self.finish(running, exit, ChildEnd::Stuck);
-            self.finished.push_back(output);
+            self.finished.extend(output);
         }
     }
 
@@ -181,8 +186,9 @@ impl Probes {
             .unwrap_or(Duration::ZERO)
     }
 
-    /// Turns a child that is done (or given up on) into its result.
-    fn finish(&mut self, running: Running, exit: Exit, child_end: ChildEnd) -> Finished {
+    /// Turns a child that is done (or given up on) into its result: `None` for one that listed presets, whose
+    /// answer is in `listed`.
+    fn finish(&mut self, running: Running, exit: Exit, child_end: ChildEnd) -> Option<Finished> {
         let Running {
             attempt,
             item,
@@ -201,6 +207,10 @@ impl Probes {
             ChildEnd::Stuck => {
                 tracing::debug!(pid = child.id(), "the OS has not given a killed child back")
             }
+        }
+        if attempt.crawl.is_some() {
+            self.listed = Some(self.take_presets(&attempt, exit, child_end));
+            return None;
         }
         let path = item.file.path.clone();
         let pending = match self.prober.dir.claim(&attempt, exit) {
@@ -234,7 +244,29 @@ impl Probes {
                 self.queue.push_front(item.retry_alone(record.clone()));
             }
         }
-        Finished { pending, exit }
+        Some(Finished { pending, exit })
+    }
+
+    /// Reads the presets an attempt's child delivered, or why it delivered none, and deletes the attempt's files:
+    /// nothing is to be saved before that.
+    fn take_presets(
+        &self,
+        attempt: &Attempt,
+        exit: Exit,
+        child_end: ChildEnd,
+    ) -> Result<Result<Presets, DescribeError>, NotRecorded> {
+        let (evidence, claim) = self
+            .prober
+            .dir
+            .claim::<Presets>(attempt, exit)
+            .map_err(|error| NotRecorded::Unreadable(error.to_string()))?;
+        // The files of a child the OS has not given back are left for a later recovery, which deletes them.
+        if let (ChildEnd::Exited, Some(claim)) = (child_end, claim)
+            && let Err(undeleted) = claim.remove()
+        {
+            tracing::debug!(error = %undeleted.error, "an attempt's files were not deleted");
+        }
+        evidence.observe()
     }
 
     /// Gives up on `running`: marks each attempt cancelled, kills each child and waits for the OS to give them back,
@@ -284,7 +316,7 @@ impl Probes {
         let running = mem::take(&mut self.running);
         for (running, child_end) in self.stop(running) {
             let output = self.finish(running, Exit::Cancelled, child_end);
-            self.finished.push_back(output);
+            self.finished.extend(output);
         }
         for item in mem::take(&mut self.queue) {
             self.finished.push_back(not_recorded(
@@ -307,7 +339,7 @@ impl Probes {
             .killed
             .map_or_else(|| exit_of_wait(status), |killed| killed.exit);
         let output = self.finish(running, exit, ChildEnd::Exited);
-        self.finished.push_back(output);
+        self.finished.extend(output);
     }
 }
 

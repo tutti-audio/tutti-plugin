@@ -1,4 +1,4 @@
-//! The CLAP entry and factory: one descriptor, `tutti.shared`.
+//! The CLAP entry and factories: one plugin descriptor, `tutti.shared`, and its preset provider.
 
 use std::ffi::{c_char, c_void};
 use std::ptr;
@@ -9,8 +9,10 @@ use clap_sys::host::clap_host;
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
 use clap_sys::version::CLAP_VERSION;
 
-use super::is_id;
+use clap_sys::factory::preset_discovery::CLAP_PRESET_DISCOVERY_FACTORY_ID;
+
 use super::plugin::Instance;
+use super::{is_id, presets};
 
 /// A C array of C strings that a `static` may hold: the strings are `'static` literals.
 struct Strings<const N: usize>([*const c_char; N]);
@@ -54,7 +56,9 @@ pub static clap_entry: clap_plugin_entry = clap_plugin_entry {
     get_factory: Some(get_factory),
 };
 
-unsafe extern "C" fn init(_path: *const c_char) -> bool {
+unsafe extern "C" fn init(path: *const c_char) -> bool {
+    // SAFETY: the host passes the library's path, NUL-terminated.
+    unsafe { presets::set_plugin_path(path) };
     true
 }
 
@@ -64,6 +68,9 @@ unsafe extern "C" fn get_factory(id: *const c_char) -> *const c_void {
     // SAFETY: the host passes a NUL-terminated factory id.
     if unsafe { is_id(id, CLAP_PLUGIN_FACTORY_ID) } {
         (&raw const FACTORY).cast()
+    // SAFETY: as above.
+    } else if unsafe { is_id(id, CLAP_PRESET_DISCOVERY_FACTORY_ID) } {
+        (&raw const presets::FACTORY).cast()
     } else {
         ptr::null()
     }

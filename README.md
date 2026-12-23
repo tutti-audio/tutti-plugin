@@ -4,7 +4,7 @@ Runs audio plugins in your app. It supports CLAP and VST 3.
 
 With this crate you can:
 
-- find the plugins installed on the computer
+- find the plugins installed on the computer, and the presets installed for each
 - load a plugin, send it notes and get audio back
 - show the plugin's own window
 - run plugins in a separate process, so that a crash does not take your app with it
@@ -78,6 +78,32 @@ To find out what is in a plugin file, it has to be opened, and a broken plugin c
 opens each file in a separate process, with a time limit. If you save the database, the next scan is much
 faster, because it leaves out nearly all files that have not changed.
 
+## Listing a plugin's presets
+
+```rust,no_run
+use tutti_plugin::scan::{Database, Scanner};
+use tutti_plugin::{ChildProgram, PluginId};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Must come first in `main`.
+    let program = ChildProgram::init()?;
+
+    let mut database = Database::new();
+    let scanner = Scanner::new(program, "scan-state")?.with_standard_folders();
+    scanner.scan(&mut database).for_each(drop);
+
+    let id: PluginId = "clap:com.example.synth".parse()?;
+    let synth = database.preferred(&id).ok_or("not installed")?;
+    for preset in scanner.presets(&synth)?.presets {
+        println!("{} at {:?}", preset.name, preset.location);
+    }
+    Ok(())
+}
+```
+
+To load a CLAP preset, pass its `location` and `key` to the plugin's `load_preset`. A VST 3 preset is a `.vstpreset`
+file: read its state with `vstpreset::read` and restore it.
+
 ## Running plugins in another process
 
 Scans and servers start another process. You do not have to ship a second program for it: `ChildProgram::init()` lets
@@ -104,7 +130,7 @@ Your app needs only `tutti-plugin`. It is made of smaller crates, which are in t
 | [`tutti-plugin-client`](crates/tutti-plugin-client) | runs plugins in a server process: the app's side |
 | [`tutti-plugin-server`](crates/tutti-plugin-server) | runs plugins in a server process: the server's side |
 | [`tutti-plugin-wire`](crates/tutti-plugin-wire) | the messages between the client and the server |
-| [`tutti-plugin-scan`](crates/tutti-plugin-scan) | finds the installed plugins, opening each file in a separate process |
+| [`tutti-plugin-scan`](crates/tutti-plugin-scan) | finds the installed plugins and their presets, running plugin code in a separate process |
 | [`tutti-plugin-db`](crates/tutti-plugin-db) | the plugin database |
 | [`tutti-plugin-ump`](crates/tutti-plugin-ump) | converts between MIDI 2.0 messages and plugin events |
 | [`tutti-plugin-types`](crates/tutti-plugin-types) | events, parameters, ports and other types the crates share |
@@ -118,7 +144,7 @@ The bindings to [CLAP](https://github.com/free-audio/clap) and VST® 3 are in
 ```bash
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                                                # the library the scanner's and server's tests open
-cargo build -p tutti-shared-plugin                                               # the library the server's tests open
+cargo build -p tutti-shared-plugin                                               # the library the scanner's and server's tests open
 cargo nextest run --workspace --all-features   # not `cargo test`: nextest isolates each test
 cargo test --workspace --all-features --doc    # nextest does not run doctests
 ```

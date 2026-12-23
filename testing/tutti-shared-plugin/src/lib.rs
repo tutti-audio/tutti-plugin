@@ -2,10 +2,12 @@
 //! through its state and read back through the state it saves.
 //!
 //! It depends on the format bindings' C headers (`clap-sys` for the CLAP shell, `tutti-vst3-sys` for the VST 3 shell) and on no tutti crate, so it is an independent
-//! test plugin of what a host sends. There is no exported control function, environment variable or file: a test
+//! test plugin of what a host sends. There is no exported control function or environment variable: a test
 //! `restore`s a state blob (the config word, then the parameter values, see [`transcript`]) to configure it (the value of
 //! the `Script` parameter also makes it tell its host something, a run-time trigger), and
 //! `save`s to read what the host did, in the order the plugin received it and before it repaired anything.
+//! The one thing no state reaches is the preset discovery factory, which no instance owns: it reads the folder
+//! `<library path>.presets`, whose files say what it answers (`src/clap/presets.rs`).
 //!
 //! The test plugin records what the host sent before it clamps, rounds or orders anything, so the transcript shows the
 //! raw value. The CLAP entry is [`clap_entry`] and the plugin `tutti.shared`; the VST 3 module is [`GetPluginFactory`]

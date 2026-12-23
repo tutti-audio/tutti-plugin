@@ -11,8 +11,8 @@ use tutti_plugin_db::{
 
 use super::{Fixture, described, fixture, only};
 use crate::test_support::{
-    abs, contents, failure, file, file_sized, is_failed, is_suspected, not_recorded, notes,
-    recorded, ts,
+    abs, clap_id, contents, failure, file, file_sized, is_failed, is_suspected, not_recorded,
+    notes, recorded, ts,
 };
 
 fn empty() -> Database {
@@ -129,7 +129,7 @@ fn a_failed_description_is_recorded_as_the_child_said_it() {
     let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     sentinel
-        .write_result(&Err(crate::DescribeError {
+        .write_result::<tutti_plugin_db::Contents>(&Err(crate::DescribeError {
             kind: FailureKind::Refused,
             message: Some("no".to_owned()),
         }))
@@ -525,7 +525,7 @@ fn a_file_with_no_lock_is_deleted_only_when_more_than_an_hour_old() {
         let fx = fixture();
         let attempt = fx
             .dir
-            .new_attempt(&file("a.clap"), ts(1), false, super::LIMIT)
+            .new_attempt(&file("a.clap"), ts(1), false, super::LIMIT, None)
             .unwrap();
         // The attempt has no lock: the child never started.
         touch(&fx.file(&attempt, "input"), 1_000_000);
@@ -600,4 +600,27 @@ fn a_cut_short_deletion_that_fails_is_retried_by_the_next_recovery() {
     let recovered = fx.recover(&empty());
     assert!(recovered.pending.is_empty() && recovered.unreadable.is_empty());
     assert_eq!(fx.extensions(), [""; 0]);
+}
+
+/// The app died while a child listed presets: the attempt says nothing the database holds, so it is deleted and
+/// blames nobody.
+#[test]
+fn a_list_of_presets_that_was_interrupted_is_deleted_and_not_recorded() {
+    let fx = fixture();
+    let crawl = crate::Crawl {
+        plugin: clap_id("a"),
+        files: 1,
+        depth: 1,
+        presets: 1,
+        bytes: 1,
+    };
+    let attempt = fx
+        .dir
+        .new_attempt(&file("a.clap"), ts(1), true, super::LIMIT, Some(crawl))
+        .unwrap();
+    let sentinel = fx.dir.lock(&attempt).unwrap();
+    sentinel.mark_loading().unwrap();
+    drop(sentinel);
+    assert!(fx.recover(&empty()).pending.is_empty());
+    assert_eq!(fx.extensions(), Vec::<String>::new());
 }

@@ -96,6 +96,7 @@ pub(crate) fn attempt(n: u8, file: &PluginFile, alone: bool) -> Attempt {
         started: ts(i64::from(n)),
         alone,
         limit: LIMIT,
+        crawl: None,
     }
 }
 

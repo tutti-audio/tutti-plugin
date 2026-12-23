@@ -3,5 +3,6 @@
 #[path = "../common/tree.rs"]
 mod tree;
 
+mod presets;
 mod scanner;
 mod threads;

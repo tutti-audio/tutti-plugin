@@ -52,7 +52,13 @@ pub(crate) fn start(
     };
     let attempt = prober
         .dir
-        .new_attempt(&item.file, crate::now(), item.alone, limit)
+        .new_attempt(
+            &item.file,
+            crate::now(),
+            item.alone,
+            limit,
+            item.crawl.clone(),
+        )
         .map_err(|source| StartError {
             attempt: None,
             step: "the attempt's input could not be written",

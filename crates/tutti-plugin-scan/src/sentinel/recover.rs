@@ -5,7 +5,8 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use tutti_plugin_db::{AttemptId, Contents, Database, FileRecord, Timestamp};
+use serde::de::DeserializeOwned;
+use tutti_plugin_db::{AttemptId, Database, FileRecord, Timestamp};
 
 use super::dir::SentinelDir;
 use super::files::{self, Part};
@@ -257,6 +258,17 @@ fn claim(dir: &SentinelDir, id: AttemptId) -> Result<Option<(Evidence, Claim)>, 
         }
         Err(error) => return Err(io_error(id, Part::Input, error)),
     };
+    if attempt.crawl.is_some() {
+        // A list of presets that nobody waits for: it says nothing the database holds. Best effort, as above.
+        if let Err(undeleted) = files::remove_all(dir.path(), id) {
+            tracing::debug!(
+                attempt = %id,
+                error = %undeleted.error,
+                "the files of an abandoned list of presets were not deleted"
+            );
+        }
+        return Ok(None);
+    }
     let exit = match dir.part(id, Part::Cancel).try_exists() {
         Ok(true) => Exit::Cancelled,
         Ok(false) => Exit::Unknown,
@@ -268,11 +280,11 @@ fn claim(dir: &SentinelDir, id: AttemptId) -> Result<Option<(Evidence, Claim)>, 
 
 /// What the files of `attempt` hold after its process ended as `exit` says, with the attempt's lock where it can be
 /// taken.
-pub(super) fn claim_with_exit(
+pub(super) fn claim_with_exit<T: DeserializeOwned>(
     dir: &SentinelDir,
     attempt: &Attempt,
     exit: Exit,
-) -> Result<(Evidence, Option<Claim>), UnreadableKind> {
+) -> Result<(Evidence<T>, Option<Claim>), UnreadableKind> {
     let id = attempt.id;
     let claim = lock_of(dir, id)?.map(|lock| Claim {
         dir: dir.clone(),
@@ -307,11 +319,15 @@ fn lock_of(dir: &SentinelDir, id: AttemptId) -> Result<Option<File>, UnreadableK
 }
 
 /// The result and the phase of an attempt, read from its files.
-fn read_files(dir: &SentinelDir, attempt: Attempt, exit: Exit) -> Result<Evidence, UnreadableKind> {
+fn read_files<T: DeserializeOwned>(
+    dir: &SentinelDir,
+    attempt: Attempt,
+    exit: Exit,
+) -> Result<Evidence<T>, UnreadableKind> {
     let id = attempt.id;
     let child_result = match fs::read(dir.part(id, Part::Result)) {
-        Ok(bytes) => match frame::decode::<Result<Contents, DescribeError>>(&bytes) {
-            Ok(Ok(contents)) => ChildResult::Described(contents),
+        Ok(bytes) => match frame::decode::<Result<T, DescribeError>>(&bytes) {
+            Ok(Ok(described)) => ChildResult::Described(described),
             Ok(Err(failure)) => ChildResult::Failed(failure),
             Err(error) => ChildResult::Unreadable(error),
         },

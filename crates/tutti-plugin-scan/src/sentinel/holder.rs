@@ -2,7 +2,8 @@ use std::fs::File;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use tutti_plugin_db::{AttemptId, Contents};
+use serde::Serialize;
+use tutti_plugin_db::AttemptId;
 
 use super::dir::SentinelDir;
 use super::files::{self, Part};
@@ -72,9 +73,9 @@ impl Sentinel {
     /// # Errors
     ///
     /// The description could not be encoded or written.
-    pub(crate) fn write_result(
+    pub(crate) fn write_result<T: Serialize>(
         &self,
-        described: &Result<Contents, DescribeError>,
+        described: &Result<T, DescribeError>,
     ) -> io::Result<()> {
         let frame = frame::encode(described)?;
         files::replace(

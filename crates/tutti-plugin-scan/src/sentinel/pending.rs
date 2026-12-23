@@ -18,6 +18,21 @@ pub(crate) struct Claim {
     pub(super) lock: File,
 }
 
+impl Claim {
+    /// Deletes the attempt's files and releases its lock.
+    ///
+    /// # Errors
+    ///
+    /// The first file that could not be deleted; the lock is released either way.
+    pub(crate) fn remove(self) -> Result<(), Undeleted> {
+        let removed = files::remove_all(self.dir.path(), self.id);
+        // On Windows the deleted lock file is delete-pending until this handle closes; a second instance's
+        // recovery that meets it skips it.
+        drop(self.lock);
+        removed
+    }
+}
+
 /// An [`Outcome`] not yet saved: the one acknowledgement type.
 ///
 /// The app reads the [`outcome`](Pending::outcome), inserts its record into its database and saves, and only then calls
@@ -52,13 +67,6 @@ impl Pending {
     /// The first file that could not be deleted. The record is saved all the same, and nothing is lost: the next recovery
     /// adopts the attempt as a repeat of what was saved. The lock is released either way.
     pub(crate) fn commit(self) -> Result<(), Undeleted> {
-        let Some(claim) = self.claim else {
-            return Ok(());
-        };
-        let removed = files::remove_all(claim.dir.path(), claim.id);
-        // On Windows the deleted lock file is delete-pending until this handle closes; a second instance's
-        // recovery that meets it skips it.
-        drop(claim.lock);
-        removed
+        self.claim.map_or(Ok(()), Claim::remove)
     }
 }

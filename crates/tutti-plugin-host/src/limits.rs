@@ -70,7 +70,8 @@
 //! # Presets
 //!
 //! - [`load_preset`](crate::Plugin::load_preset) is for CLAP alone. A VST 3 plugin loads no preset itself.
-//! - Finding the presets of a CLAP plugin (`preset-discovery`) is not done here.
+//! - This crate does not list the presets installed for a plugin: the `Scanner` of the
+//!   [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin) crate does, with `presets`.
 //!
 //! # Note names
 //!

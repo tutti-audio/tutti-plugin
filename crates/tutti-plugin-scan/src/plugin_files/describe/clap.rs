@@ -8,7 +8,8 @@ use tutti_plugin_db::{
 use super::{
     Cause, Described, Entries, Library, failed, failed_with_message, non_blank, open_failure,
 };
-use crate::DescribeError;
+use crate::plugin_files::presets::{Crawl, Found, clap as presets};
+use crate::{DescribeError, Presets};
 use tutti_plugin_db::Contents;
 use tutti_rt_main_thread::MainThreadMarker;
 
@@ -20,6 +21,21 @@ pub(super) fn describe(file: &PluginFile, _: MainThreadMarker) -> Described {
     };
     let result = read(&entry);
     Described::with_library(result, Library::Clap(entry))
+}
+
+/// Opens the library, crawls the presets its providers declare and keeps the library loaded.
+pub(super) fn list_presets(
+    file: &PluginFile,
+    crawl: &Crawl,
+    _: MainThreadMarker,
+) -> Described<Presets> {
+    let entry = match Entry::open(&file.load_path) {
+        Ok(entry) => entry,
+        Err(error) => return Described::without_library(open_failure_result(file, &error)),
+    };
+    let mut found = Found::new(crawl);
+    presets::crawl(&entry, &mut found);
+    Described::with_library(Ok(found.into_presets()), Library::Clap(entry))
 }
 
 fn read(entry: &Entry) -> Result<Contents, DescribeError> {
@@ -67,7 +83,7 @@ fn record(descriptor: Descriptor) -> Option<PluginRecord> {
 }
 
 /// The failed description of a failed open of `file`.
-fn open_failure_result(file: &PluginFile, error: &Error) -> Result<Contents, DescribeError> {
+fn open_failure_result<T>(file: &PluginFile, error: &Error) -> Result<T, DescribeError> {
     let kind = open_failure(file, kind_of(error.kind(), Cause::of(error)));
     failed(kind, error)
 }

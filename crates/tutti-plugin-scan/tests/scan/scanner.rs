@@ -94,6 +94,7 @@ fn scanner(fx: &Fixture) -> Scanner {
             timeout: HANG_GUARD,
             alone_factor: NonZeroU32::MIN,
             kill_timeout: Duration::from_secs(30),
+            ..Limits::default()
         })
 }
 

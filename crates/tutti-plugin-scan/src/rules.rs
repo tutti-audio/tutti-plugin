@@ -15,7 +15,4 @@ pub(crate) use evidence::{
 };
 pub(crate) use outcome::{NotRecorded, Outcome, Verdict};
 pub(crate) use policy::{Policy, Retries, SCANNER_VERSION};
-pub(crate) use scan_job::{ScanJob, scan_jobs};
-// Named by the tests alone; [`ScanJob::reason`] carries it everywhere else.
-#[cfg(test)]
-pub(crate) use scan_job::Reason;
+pub(crate) use scan_job::{Reason, ScanJob, scan_jobs};

@@ -25,7 +25,7 @@ cargo clippy -p tutti-plugin-server --all-targets --features clap -- -D warnings
 cargo clippy -p tutti-plugin --all-targets --no-default-features --features clap -- -D warnings   # and vst3
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                         # the library the scanner's and server's tests open
-cargo build -p tutti-shared-plugin                        # the test plugin the host's contract and the server's tests open
+cargo build -p tutti-shared-plugin                        # the test plugin the host's contract, the scanner's and the server's tests open
 cargo build -p tutti-ara-test-shell --lib --examples         # the ARA plugin the contract's ARA tests open (not --all-targets)
 cargo nextest run --workspace --all-features              # not `cargo test`
 cargo nextest run --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server
@@ -72,13 +72,15 @@ point an app to `tutti-plugin`.
    the refusals both hostings answer (`PushError`, `ProcessError`, `Deactivated`) are here, once. Depends
    on db, the value crates of the other repositories (`tutti-units`, `tutti-param`, `tutti-music`, `tutti-buffers`,
    `tutti-midi1`, and `tutti-events`, whose `Timed` times its events), all re-exported, `dpi`, `rgb`, `bitflags`, and `serde` (with `serde_bytes`) behind a feature; never on scan, host, a format binding, IPC, a graph or a UI toolkit.
-3. `tutti-plugin-scan`: the scan an app runs, `Scanner`, and the child process it starts (`run_child`,
-   `started_as_child`), behind per-format features `clap` and `vst3` (at least one, or the crate does not compile).
+3. `tutti-plugin-scan`: the scan an app runs and the list of a plugin's presets, `Scanner`, and the child process it
+   starts (`run_child`, `started_as_child`), behind per-format features `clap` and `vst3` (at least one, or the crate does not compile).
    Its public API is that and what its signatures name. What a scan decides (what to open, whose fault a crash is, when
    to try again) is in its private `rules` module, pure functions with no process, thread or file-system code; finding
    and opening plugin files (the one walk of the file system), the crash sentinel (files and a private `postcard` frame)
-   and the processes are beside it. Depends on child, db (with `serde`), the format bindings (`tutti-clap`,
-   `tutti-vst3`, optional), `tutti-rt-main-thread`, on `tracing` for diagnostics, and on `shared_child` to wait for a
+   and the processes are beside it. Presets are found beside them too: a CLAP plugin's by the crawl of its preset
+   discovery factory, in the child; VST 3's by reading the headers of the files in the preset folders, with no child.
+   Depends on child, db (with `serde`), types (with `serde`, for `PresetLocation`, the value `load_preset` takes), the
+   format bindings (`tutti-clap`, `tutti-vst3`, optional), `tutti-rt-main-thread`, on `tracing` for diagnostics, and on `shared_child` to wait for a
    child and kill it from two threads. It follows the I/O-crate rule: a call blocks only on a child's exit, up to the
    limit the caller sets; it owns and names the thread that waits for each child, and joins it on drop. It has no future
    and no poll form.
@@ -134,9 +136,10 @@ point an app to `tutti-plugin`.
 
 `testing/tutti-fault-plugin` (never shipped) is the plugin the scanner's and the server's tests load: a CLAP and VST 3
 library that crashes, hangs, exits, prints, reads its input or refuses as its sidecar file says.
-`testing/tutti-shared-plugin` (never shipped) is the test plugin the host's contract opens: one library exporting CLAP (and, later,
+`testing/tutti-shared-plugin` (never shipped) is the test plugin the host's contract and the scanner's preset tests open: one library exporting CLAP (and, later,
 VST 3), depending on the format headers and `raw-window-handle` (the window of its fake editor) only and on no tutti crate, configured only through its state (a script word) and
-read back through the transcript it saves (`tutti_shared_plugin::transcript`).
+read back through the transcript it saves (`tutti_shared_plugin::transcript`). Its preset discovery factory reads the
+folder beside the library, `<library path>.presets`.
 
 `testing/tutti-plugin-contract` (never shipped, dev-only: nothing under `crates/` depends on it) is the host's contract: every
 case against every format, over the test plugin, one `libtest-mimic` trial per (format, case) and one per format
@@ -146,7 +149,7 @@ for its gap ratchet. A case calls the host through the wrappers of its `hosting`
 no features: it builds the host with `clap`, `vst3` and `ara`. `tests/ara` is a test binary of its own, over the ARA test
 plugin's CLAP and VST 3 shells (`tutti-ara-test-shell`, from `tutti-plugin-formats`), in process and in a server.
 
-Scan does not depend on types, and types does not depend on it; the host does not depend on scan. A tutti crate from another repository
+Types does not depend on scan, nor does the host. A tutti crate from another repository
 is named in `[workspace.dependencies]` at the revision the format bindings pin, and CI fails when a tutti crate appears
 in the tree twice.
 

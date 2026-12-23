@@ -22,10 +22,11 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use tutti_plugin_db::{AttemptId, Contents};
+use serde::Serialize;
+use tutti_plugin_db::AttemptId;
 use tutti_rt_main_thread::MainThreadMarker;
 
-use crate::{Attempt, DescribeError, PhaseWriter, Sentinel, SentinelDir, describe};
+use crate::{Attempt, DescribeError, PhaseWriter, Sentinel, SentinelDir, describe, list_presets};
 
 /// The setup failed before plugin code could run.
 const SETUP_FAILED: u8 = 2;
@@ -77,16 +78,27 @@ fn child() -> Result<(), u8> {
     deliver(main_thread, &attempt, &sentinel)
 }
 
-/// Describes the file, delivers the result and only then unloads the module.
+/// Describes the file, or lists the presets the attempt asks for, delivers the result and only then unloads the
+/// module.
 fn deliver(
     main_thread: MainThreadMarker,
     attempt: &Attempt,
     sentinel: &Sentinel,
 ) -> Result<(), u8> {
-    let described = describe(&attempt.file, main_thread);
-    write_result(sentinel, described.result())?;
-    sentinel.mark_unloading().map_err(|_| NOT_DELIVERED)?;
-    described.unload(main_thread);
+    match &attempt.crawl {
+        None => {
+            let described = describe(&attempt.file, main_thread);
+            write_result(sentinel, described.result())?;
+            sentinel.mark_unloading().map_err(|_| NOT_DELIVERED)?;
+            described.unload(main_thread);
+        }
+        Some(crawl) => {
+            let listed = list_presets(&attempt.file, crawl, main_thread);
+            write_result(sentinel, listed.result())?;
+            sentinel.mark_unloading().map_err(|_| NOT_DELIVERED)?;
+            listed.unload(main_thread);
+        }
+    }
     Ok(())
 }
 
@@ -159,9 +171,9 @@ fn backstop(attempt: &Attempt, phases: PhaseWriter) -> io::Result<()> {
 
 /// Writes the result; a child that cannot say what it found records that its result was lost and not that the
 /// plugin crashed.
-fn write_result(
+fn write_result<T: Serialize>(
     sentinel: &Sentinel,
-    described: &Result<Contents, DescribeError>,
+    described: &Result<T, DescribeError>,
 ) -> Result<(), u8> {
     sentinel.write_result(described).map_err(|_| {
         let _ = sentinel.phase_writer().mark_abandoned();

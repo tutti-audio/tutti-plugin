@@ -3,6 +3,7 @@
 //! With this crate you can:
 //!
 //! - **find** the plugins installed on the computer, with [`scan`]
+//! - **list** the presets installed for a plugin, with [`Scanner::presets`](scan::Scanner::presets)
 //! - **run** a plugin inside your app, with [`in_process`]
 //! - **run** plugins in a separate process, so that a crash does not take your app with it, with [`server`]
 //! - **send** MIDI 2.0 to a plugin, with [`ump`]
@@ -174,7 +175,7 @@ pub mod server {
     pub use tutti_plugin_client::ara;
 }
 
-/// Finds the plugins installed on the computer.
+/// Finds the plugins installed on the computer, and their presets.
 ///
 /// A [`Scanner`](scan::Scanner) searches the plugin folders and records what it finds in a
 /// [`Database`](scan::Database).
@@ -218,6 +219,23 @@ pub mod server {
 /// }
 /// # list_instruments(&Database::new());
 /// ```
+///
+/// List the presets of a plugin, to show in a preset browser. [`Scanner::presets`](scan::Scanner::presets) says
+/// where they come from, and [`Preset`](scan::Preset) how to load one.
+///
+/// ```no_run
+/// use tutti_plugin::scan::{Database, Scanner};
+/// use tutti_plugin::PluginId;
+///
+/// # fn example(scanner: &Scanner, database: &Database) -> Result<(), Box<dyn std::error::Error>> {
+/// let id: PluginId = "clap:com.example.synth".parse()?;
+/// let synth = database.preferred(&id).ok_or("not installed")?;
+/// for preset in scanner.presets(&synth)?.presets {
+///     println!("{}", preset.name);
+/// }
+/// # Ok(())
+/// # }
+/// ```
 pub mod scan {
     pub use tutti_plugin_db::{
         AttemptId, Contents, Crash, Database, Failure, FailureKind, FileRecord, FileStamp,
@@ -225,7 +243,10 @@ pub mod scan {
         Observation, PluginFile, PluginInFile, PluginRecord, PluginRole, SearchFolder, Skipped,
         SkippedKind, Status, Timestamp,
     };
-    pub use tutti_plugin_scan::{CancelHandle, Limits, NotScanned, Scan, Scanned, Scanner};
+    pub use tutti_plugin_scan::{
+        CancelHandle, Limits, NotScanned, Preset, PresetLimit, Presets, PresetsError, Scan,
+        Scanned, Scanner, SkippedPreset,
+    };
 }
 
 /// Converts between MIDI 2.0 messages and plugin events.

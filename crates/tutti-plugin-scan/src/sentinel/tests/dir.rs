@@ -48,7 +48,10 @@ fn an_open_error_keeps_its_cause() {
 fn a_new_attempt_is_read_back_whole() {
     let fx = fixture();
     let f = file("a.clap");
-    let attempt = fx.dir.new_attempt(&f, ts(7), true, LIMIT * 2).unwrap();
+    let attempt = fx
+        .dir
+        .new_attempt(&f, ts(7), true, LIMIT * 2, None)
+        .unwrap();
     assert_eq!(attempt.file, f);
     assert_eq!(
         (attempt.started, attempt.alone, attempt.limit),
@@ -63,7 +66,12 @@ fn every_attempt_has_an_id_of_its_own() {
     let fx = fixture();
     let f = file("a.clap");
     let mut ids: Vec<_> = (0..20)
-        .map(|_| fx.dir.new_attempt(&f, ts(1), false, LIMIT).unwrap().id)
+        .map(|_| {
+            fx.dir
+                .new_attempt(&f, ts(1), false, LIMIT, None)
+                .unwrap()
+                .id
+        })
         .collect();
     ids.sort();
     ids.dedup();
@@ -76,7 +84,7 @@ fn an_input_that_is_missing_is_not_found() {
     let fx = fixture();
     let attempt = fx
         .dir
-        .new_attempt(&file("a.clap"), ts(1), false, LIMIT)
+        .new_attempt(&file("a.clap"), ts(1), false, LIMIT, None)
         .unwrap();
     fs::remove_file(fx.file(&attempt, "input")).unwrap();
     let error = fx.dir.read_attempt(attempt.id).unwrap_err();
@@ -88,7 +96,7 @@ fn an_input_that_does_not_decode_is_invalid_data_with_the_wire_error_as_its_sour
     let fx = fixture();
     let attempt = fx
         .dir
-        .new_attempt(&file("a.clap"), ts(1), false, LIMIT)
+        .new_attempt(&file("a.clap"), ts(1), false, LIMIT, None)
         .unwrap();
     fs::write(fx.file(&attempt, "input"), b"not a frame at all").unwrap();
     let error = fx.dir.read_attempt(attempt.id).unwrap_err();
@@ -102,11 +110,11 @@ fn an_input_of_another_attempt_is_not_this_ones() {
     let fx = fixture();
     let first = fx
         .dir
-        .new_attempt(&file("a.clap"), ts(1), false, LIMIT)
+        .new_attempt(&file("a.clap"), ts(1), false, LIMIT, None)
         .unwrap();
     let second = fx
         .dir
-        .new_attempt(&file("b.clap"), ts(2), false, LIMIT)
+        .new_attempt(&file("b.clap"), ts(2), false, LIMIT, None)
         .unwrap();
     fs::copy(fx.file(&second, "input"), fx.file(&first, "input")).unwrap();
     let error = fx.dir.read_attempt(first.id).unwrap_err();
@@ -161,7 +169,7 @@ fn a_lock_never_replaces_a_file_that_is_there() {
     let fx = fixture();
     let attempt = fx
         .dir
-        .new_attempt(&file("a.clap"), ts(1), false, LIMIT)
+        .new_attempt(&file("a.clap"), ts(1), false, LIMIT, None)
         .unwrap();
     // Another holder's published lock, or anything else at the name.
     fs::write(fx.file(&attempt, "lock"), b"theirs").unwrap();
@@ -228,7 +236,7 @@ fn marking_an_attempt_cancelled_twice_is_once() {
     let fx = fixture();
     let attempt = fx
         .dir
-        .new_attempt(&file("a.clap"), ts(1), false, LIMIT)
+        .new_attempt(&file("a.clap"), ts(1), false, LIMIT, None)
         .unwrap();
     fx.dir.mark_cancelled(attempt.id).unwrap();
     fx.dir.mark_cancelled(attempt.id).unwrap();

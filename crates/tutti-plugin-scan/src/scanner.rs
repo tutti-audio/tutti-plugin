@@ -2,11 +2,12 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::{fmt, io, thread};
 
-use tutti_plugin_db::{Database, DiffEntry, Skipped, Status};
+use tutti_plugin_db::{Database, DiffEntry, FailureKind, Format, PluginInFile, Skipped, Status};
 
 use crate::{
-    CancelHandle, Folder, Limits, NotRecorded, Pending, Prober, Probes, ScanJob, SentinelDir,
-    UnreadableKind, find_plugin_files, now, recover, scan_jobs, standard_folders,
+    CancelHandle, Crawl, Folder, Limits, NotRecorded, Pending, PresetFolder, Presets, PresetsError,
+    Prober, Probes, Reason, ScanJob, SentinelDir, UnreadableKind, find_plugin_files,
+    installed_presets, now, recover, scan_jobs, standard_folders, standard_preset_folders,
 };
 
 /// Finds the plugins installed on the computer, and keeps a [`Database`] of them up to date.
@@ -69,6 +70,7 @@ use crate::{
 pub struct Scanner {
     prober: Prober,
     folders: Vec<Folder>,
+    preset_folders: Vec<PresetFolder>,
 }
 
 impl Scanner {
@@ -96,13 +98,15 @@ impl Scanner {
         Ok(Scanner {
             prober,
             folders: Vec::new(),
+            preset_folders: Vec::new(),
         })
     }
 
-    /// Searches the folders in which plugins are normally installed.
+    /// Searches the folders in which plugins are normally installed, and those in which VST 3 presets are.
     #[must_use]
     pub fn with_standard_folders(mut self) -> Scanner {
         self.folders.extend(standard_folders());
+        self.preset_folders.extend(standard_preset_folders());
         self
     }
 
@@ -121,7 +125,28 @@ impl Scanner {
         self
     }
 
-    /// Sets how long a plugin file may take before the scanner gives up on it.
+    /// Also searches `folder` for VST 3 presets, for example the folder your app saves them in.
+    ///
+    /// It is laid out as VST 3's own preset folders are: the presets of a plugin are the `.vstpreset` files in
+    /// `folder/<company>/<plugin name>`, the two names spelled as
+    /// `tutti_vst3::preset_folder_name` spells them. [`presets`](Self::presets) lists those of added folders first.
+    ///
+    /// A CLAP plugin says itself where its presets are, so this adds nothing for one.
+    #[must_use]
+    pub fn with_preset_folder(mut self, folder: impl Into<PathBuf>) -> Scanner {
+        let standard = self.preset_folders.iter().position(|f| f.user || f.factory);
+        let folder = PresetFolder {
+            path: folder.into(),
+            user: false,
+            factory: false,
+        };
+        let at = standard.unwrap_or(self.preset_folders.len());
+        self.preset_folders.insert(at, folder);
+        self
+    }
+
+    /// Sets how long a plugin file may take before the scanner gives up on it, and the bounds of
+    /// [`presets`](Self::presets).
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Scanner {
         self.prober.limits = limits;
@@ -142,6 +167,97 @@ impl Scanner {
         self
     }
 
+    /// Returns the presets installed on this computer for a plugin of the database.
+    ///
+    /// It waits until the list is complete, so call it on a thread of your own, as you do [`scan`](Self::scan).
+    ///
+    /// A CLAP plugin says itself where its presets are and what each is, so its file is opened in a child process
+    /// and asked. It has the time a file opened by itself has, [`Limits::timeout`] times
+    /// [`Limits::alone_factor`]. A plugin file that holds several plugins lists the presets of all of them; you get
+    /// those that name `plugin`'s id, and those that name no plugin: the file gave them without saying which of its
+    /// plugins they are for, so their [`Preset::plugins`](crate::Preset::plugins) is empty.
+    ///
+    /// VST 3 presets are the `.vstpreset` files of this plugin's class in the folders of
+    /// [`with_standard_folders`](Self::with_standard_folders) and [`with_preset_folder`](Self::with_preset_folder),
+    /// below `<company>/<plugin name>`, subfolders included. The names are the plugin's vendor and name, spelled as
+    /// the folders are compared: exactly. The plugin is not loaded. A plugin that gives no vendor or no name has no
+    /// such folder, and so no presets.
+    ///
+    /// The list is bounded by [`Limits`]; [`Presets::limits_reached`] says when there is more. What could not be
+    /// read is in [`Presets::skipped`]. The [`CancelHandle`] stops it.
+    ///
+    /// # Errors
+    ///
+    /// - [`PresetsError::Failed`]: the CLAP plugin crashed, took too long or could not be opened.
+    /// - [`PresetsError::NotScanned`]: it was cancelled, or the child process did not start or answer.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_scan::Scanner;
+    /// use tutti_plugin_scan::tutti_plugin_db::{Database, PluginId};
+    ///
+    /// # fn example(program: &std::path::Path, database: &Database) -> Result<(), Box<dyn std::error::Error>> {
+    /// let scanner = Scanner::new(program, "/home/me/.cache/my-app/scan")?.with_standard_folders();
+    /// let id: PluginId = "clap:com.example.synth".parse()?;
+    /// let synth = database.preferred(&id).ok_or("not installed")?;
+    /// for preset in scanner.presets(&synth)?.presets {
+    ///     println!("{}", preset.name);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn presets(&self, plugin: &PluginInFile<'_>) -> Result<Presets, PresetsError> {
+        let limits = &self.prober.limits;
+        let crawl = Crawl {
+            plugin: plugin.plugin.id.clone(),
+            files: limits.max_preset_files,
+            depth: limits.max_preset_depth,
+            presets: limits.max_presets,
+            bytes: limits.max_preset_bytes,
+        };
+        match plugin.plugin.id.format() {
+            Format::Vst3 => {
+                let cancel = &self.prober.cancel;
+                let found = installed_presets(&self.preset_folders, plugin.plugin, &crawl, cancel);
+                if cancel.is_cancelled() {
+                    return Err(not_scanned(NotRecorded::Cancelled));
+                }
+                found.ok_or_else(|| PresetsError::Failed {
+                    kind: FailureKind::Incompatible,
+                    message: Some("this build has no vst3 binding".to_owned()),
+                })
+            }
+            _ => self.ask(plugin, crawl),
+        }
+    }
+
+    /// Lists a plugin's presets in a child process.
+    fn ask(&self, plugin: &PluginInFile<'_>, crawl: Crawl) -> Result<Presets, PresetsError> {
+        let job = ScanJob {
+            file: plugin.record.file.clone(),
+            reason: Reason::Presets,
+            previous: None,
+            alone: true,
+            crawl: Some(crawl),
+        };
+        let mut probes = self.prober.probe_all([job]);
+        // A probe that lists presets yields a result here only when it never ran.
+        if let Some(finished) = probes.next() {
+            let why = finished.pending.outcome().result.clone().err();
+            return Err(not_scanned(why.unwrap_or(NotRecorded::ResultLost)));
+        }
+        match probes.listed.take() {
+            Some(Ok(Ok(presets))) => Ok(presets),
+            Some(Ok(Err(failure))) => Err(PresetsError::Failed {
+                kind: failure.kind,
+                message: failure.message,
+            }),
+            Some(Err(why)) => Err(not_scanned(why)),
+            None => Err(not_scanned(NotRecorded::ResultLost)),
+        }
+    }
+
     /// Starts a scan that brings `database` up to date.
     ///
     /// The scan is an iterator. Nothing happens until you call [`next`](Iterator::next), which waits until a file has
@@ -158,6 +274,10 @@ impl Scanner {
             remaining: 0,
         }
     }
+}
+
+fn not_scanned(why: NotRecorded) -> PresetsError {
+    PresetsError::NotScanned(NotScanned(why))
 }
 
 /// A scan in progress, made by [`Scanner::scan`]. It is an iterator over the steps of the scan.

@@ -37,6 +37,8 @@ tutti-plugin-child = { version = "0.1.0", path = "../tutti-plugin-child" }
 # The sentinel's files hold the database's records.
 tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db", features = ["serde"] }
 serde.workspace = true
+# Where a preset is, as the hosts take it.
+tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types", features = ["serde"] }
 # The sentinel's private frame.
 postcard.workspace = true
 walkdir = "2"
@@ -53,6 +55,7 @@ serde_json.workspace = true
 tempfile = "3"
 tutti-fault-plugin = { path = "../../testing/tutti-fault-plugin" }
 tutti-clap-test-plugin.workspace = true
+tutti-shared-plugin = { path = "../../testing/tutti-shared-plugin" }
 tutti-vst3-test-plugin.workspace = true
 
 [[test]]

@@ -9,6 +9,7 @@ mod params;
 mod plugin;
 mod ports;
 mod preset_load;
+mod presets;
 mod run_loop;
 mod state;
 mod track;

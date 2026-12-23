@@ -8,9 +8,10 @@ use tutti_plugin_db::{
 };
 use tutti_rt_main_thread::MainThreadMarker;
 
+use super::Crawl;
 use super::file::{io_kind, module_of};
 use super::image::{Arch, Image, classify, read_header};
-use crate::DescribeError;
+use crate::{DescribeError, Presets};
 
 #[cfg(feature = "clap")]
 mod clap;
@@ -50,8 +51,8 @@ fn open_failure(file: &PluginFile, kind: FailureKind) -> FailureKind {
 /// VST 3 `Described` keeps its module's place in the binding's table, and a later `describe` of the same file shares that
 /// module. A file that did not load holds nothing.
 #[derive(Debug)]
-pub(crate) struct Described {
-    result: Result<Contents, DescribeError>,
+pub(crate) struct Described<T = Contents> {
+    result: Result<T, DescribeError>,
     library: ManuallyDrop<Option<Library>>,
 }
 
@@ -68,15 +69,15 @@ enum Library {
     Vst3(tutti_vst3::Module),
 }
 
-impl Described {
-    fn with_library(result: Result<Contents, DescribeError>, library: Library) -> Described {
+impl<T> Described<T> {
+    fn with_library(result: Result<T, DescribeError>, library: Library) -> Described<T> {
         Described {
             result,
             library: ManuallyDrop::new(Some(library)),
         }
     }
 
-    fn without_library(result: Result<Contents, DescribeError>) -> Described {
+    fn without_library(result: Result<T, DescribeError>) -> Described<T> {
         Described {
             result,
             library: ManuallyDrop::new(None),
@@ -85,7 +86,7 @@ impl Described {
 
     /// What the file holds, or how it failed to say.
     #[must_use]
-    pub(crate) fn result(&self) -> &Result<Contents, DescribeError> {
+    pub(crate) fn result(&self) -> &Result<T, DescribeError> {
         &self.result
     }
 
@@ -143,6 +144,29 @@ pub(crate) fn describe(file: &PluginFile, main: MainThreadMarker) -> Described {
     }
 }
 
+/// Asks the plugin file `file` for the presets of the plugin `crawl` names: loads its module and keeps it loaded, as
+/// [`describe`] does, with the same failures. VST 3 has no such question, and the format's module is not opened.
+///
+/// This runs plugin code and blocks as long as it takes, so the app runs it in a child process.
+#[must_use]
+pub(crate) fn list_presets(
+    file: &PluginFile,
+    crawl: &Crawl,
+    main: MainThreadMarker,
+) -> Described<Presets> {
+    match file.format {
+        #[cfg(feature = "clap")]
+        Format::Clap => clap::list_presets(file, crawl, main),
+        other => {
+            let _ = (crawl, main);
+            Described::without_library(Err(DescribeError {
+                kind: FailureKind::Incompatible,
+                message: Some(format!("a {other} plugin is not asked for its presets")),
+            }))
+        }
+    }
+}
+
 /// What a binding's error says besides its kind: the I/O error under it and whether the OS refused the load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Cause {
@@ -191,7 +215,7 @@ fn text_of(error: &(dyn Error + 'static)) -> String {
 }
 
 /// A failed description: `kind`, with the text of `error` and its sources.
-fn failed(kind: FailureKind, error: &(dyn Error + 'static)) -> Result<Contents, DescribeError> {
+fn failed<T>(kind: FailureKind, error: &(dyn Error + 'static)) -> Result<T, DescribeError> {
     Err(DescribeError {
         kind,
         message: Some(text_of(error)),
@@ -353,14 +377,16 @@ mod tests {
     #[test]
     fn the_message_is_the_error_and_its_causes_cut_at_a_character_boundary() {
         let error = layer("outer", Some(Box::new(layer("inner", None))));
-        let Err(DescribeError { message, .. }) = failed(FailureKind::Refused, &error) else {
+        let Err(DescribeError { message, .. }) = failed::<Contents>(FailureKind::Refused, &error)
+        else {
             panic!("a failure")
         };
         assert_eq!(message.as_deref(), Some("outer: inner"));
 
         // 1023 bytes, then a two-byte character: the cut falls inside it and keeps the whole characters before.
         let long = layer(&format!("{}é", "a".repeat(1023)), None);
-        let Err(DescribeError { message, .. }) = failed(FailureKind::Refused, &long) else {
+        let Err(DescribeError { message, .. }) = failed::<Contents>(FailureKind::Refused, &long)
+        else {
             panic!("a failure")
         };
         assert_eq!(message.unwrap(), "a".repeat(1023));

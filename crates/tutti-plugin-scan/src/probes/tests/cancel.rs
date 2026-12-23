@@ -158,7 +158,7 @@ fn a_parent_that_vanishes_leaves_an_abandoned_attempt_that_blames_nobody() {
         // This test is the parent: it makes the attempt, starts the child on it with a pipe, and dies.
         let attempt = fx
             .dir
-            .new_attempt(&plugin.file, now(), false, fx.prober.limits.timeout)
+            .new_attempt(&plugin.file, now(), false, fx.prober.limits.timeout, None)
             .unwrap();
         let mut child = Command::new(child())
             .arg("--tutti-plugin-scan")

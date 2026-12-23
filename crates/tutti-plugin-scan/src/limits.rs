@@ -14,6 +14,16 @@ pub struct Limits {
     pub alone_factor: NonZeroU32,
     /// How long to wait for a process to end after it was killed. The default is 2 seconds.
     pub kill_timeout: Duration,
+    /// How many files and folders [`Scanner::presets`](crate::Scanner::presets) looks at, the parts of a CLAP plugin
+    /// that list presets among them. The default is 100 000.
+    pub max_preset_files: usize,
+    /// How many folders deep it searches below each folder of presets; 0 reads that folder's own files only. The
+    /// default is 16.
+    pub max_preset_depth: usize,
+    /// How many presets it lists. The default is 50 000.
+    pub max_presets: usize,
+    /// How many bytes of text about presets it keeps: names, descriptions, paths and the like. The default is 16 MiB.
+    pub max_preset_bytes: usize,
 }
 
 impl Default for Limits {
@@ -22,6 +32,10 @@ impl Default for Limits {
             timeout: Duration::from_secs(15),
             alone_factor: NonZeroU32::new(2).unwrap(),
             kill_timeout: Duration::from_secs(2),
+            max_preset_files: 100_000,
+            max_preset_depth: 16,
+            max_presets: 50_000,
+            max_preset_bytes: 16 * 1024 * 1024,
         }
     }
 }
@@ -75,6 +89,7 @@ mod tests {
             timeout: Duration::from_secs(10),
             alone_factor: NonZeroU32::new(3).unwrap(),
             kill_timeout: Duration::ZERO,
+            ..Limits::default()
         };
         assert_eq!(limits.alone_timeout(), Duration::from_secs(30));
     }
@@ -85,5 +100,9 @@ mod tests {
         assert_eq!(limits.timeout, Duration::from_secs(15));
         assert_eq!(limits.alone_factor.get(), 2);
         assert_eq!(limits.kill_timeout, Duration::from_secs(2));
+        assert_eq!(limits.max_preset_files, 100_000);
+        assert_eq!(limits.max_preset_depth, 16);
+        assert_eq!(limits.max_presets, 50_000);
+        assert_eq!(limits.max_preset_bytes, 16 << 20);
     }
 }

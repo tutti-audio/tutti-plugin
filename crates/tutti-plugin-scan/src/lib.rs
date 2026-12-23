@@ -47,6 +47,12 @@
 //! thread. A [`CancelHandle`] stops a scan from another thread, and so does dropping the [`Scan`]; neither blames a
 //! plugin. A plugin's own grandchildren are not killed with its child.
 //!
+//! # Presets
+//!
+//! [`Scanner::presets`] lists the presets installed for one plugin of the database. A CLAP plugin says itself where
+//! its presets are, so it is asked in a child process, as a file is scanned. VST 3 presets are `.vstpreset` files in
+//! fixed folders, which are read without loading the plugin.
+//!
 //! # What is on disk
 //!
 //! The database is the app's to save (`tutti-plugin-db` states the compatibility rule of that file). The scanner
@@ -74,6 +80,7 @@ mod clock;
 mod finished;
 mod limits;
 mod plugin_files;
+mod presets;
 mod prober;
 mod probes;
 mod rules;
@@ -89,17 +96,22 @@ mod threads_tests;
 pub use cancel::CancelHandle;
 pub use child::{run_child, started_as_child};
 pub use limits::Limits;
+pub use presets::{Preset, PresetLimit, Presets, PresetsError, SkippedPreset};
 pub use scanner::{NotScanned, Scan, Scanned, Scanner};
 pub use tutti_plugin_db;
 pub use tutti_plugin_db::{Database, Skipped, Status};
+pub use tutti_plugin_types;
 
 use clock::now;
 use finished::Finished;
-use plugin_files::{Folder, describe, find_plugin_files, standard_folders};
+use plugin_files::{
+    Crawl, Folder, PresetFolder, describe, find_plugin_files, installed_presets, list_presets,
+    standard_folders, standard_preset_folders,
+};
 use prober::Prober;
 use probes::Probes;
 use rules::{
     Attempt, ChildResult, DescribeError, Evidence, Exit, ExitStatus, FrameError, NotRecorded,
-    Outcome, Phase, Policy, Retries, SCANNER_VERSION, ScanJob, Verdict, scan_jobs,
+    Outcome, Phase, Policy, Reason, Retries, SCANNER_VERSION, ScanJob, Verdict, scan_jobs,
 };
 use sentinel::{Pending, PhaseWriter, Sentinel, SentinelDir, UnreadableKind, recover};

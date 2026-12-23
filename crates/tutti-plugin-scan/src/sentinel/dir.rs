@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use tutti_plugin_db::{AttemptId, PluginFile, Timestamp};
 
 use super::files::{self, Part};
@@ -15,7 +16,7 @@ use super::frame;
 use super::holder::{Sentinel, SharedState};
 use super::pending::Claim;
 use super::recover::{self, Unreadable, UnreadableKind};
-use crate::{Attempt, Evidence, Exit};
+use crate::{Attempt, Crawl, Evidence, Exit};
 
 /// The directory the sentinel's files live in: a value that exists only where file locks work.
 ///
@@ -135,6 +136,7 @@ impl SentinelDir {
         started: Timestamp,
         alone: bool,
         limit: Duration,
+        crawl: Option<Crawl>,
     ) -> io::Result<Attempt> {
         loop {
             let attempt = Attempt {
@@ -143,6 +145,7 @@ impl SentinelDir {
                 started,
                 alone,
                 limit,
+                crawl: crawl.clone(),
             };
             let frame = frame::encode(&attempt)?;
             let path = self.part(attempt.id, Part::Input);
@@ -246,11 +249,11 @@ impl SentinelDir {
     ///
     /// A file could not be read, or the phase is not one; the attempt's files are left as they are, for
     /// [`recover`](crate::recover) to report.
-    pub(crate) fn claim(
+    pub(crate) fn claim<T: DeserializeOwned>(
         &self,
         attempt: &Attempt,
         exit: Exit,
-    ) -> Result<(Evidence, Option<Claim>), UnreadableKind> {
+    ) -> Result<(Evidence<T>, Option<Claim>), UnreadableKind> {
         recover::claim_with_exit(self, attempt, exit)
     }
 

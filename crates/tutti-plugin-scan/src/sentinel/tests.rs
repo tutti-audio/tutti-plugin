@@ -47,7 +47,7 @@ impl Fixture {
     ) -> (Attempt, Sentinel) {
         let attempt = self
             .dir
-            .new_attempt(file, ts(started), alone, LIMIT)
+            .new_attempt(file, ts(started), alone, LIMIT, None)
             .unwrap();
         let sentinel = self.dir.lock(&attempt).unwrap();
         (attempt, sentinel)

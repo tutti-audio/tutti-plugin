@@ -59,6 +59,15 @@ impl Plugin {
         fs::copy(test_library(self.format), module).unwrap();
     }
 
+    /// Replaces the plugin's module with the built library of the crate `name`.
+    #[allow(dead_code, reason = "the integration tests use it")]
+    pub(crate) fn become_library(&self, name: &str) {
+        let sidecar = self.sidecar.to_str().unwrap();
+        let module = sidecar.strip_suffix(".fault").unwrap();
+        fs::remove_file(module).unwrap();
+        fs::copy(library(name), module).unwrap();
+    }
+
     /// Deletes the plugin file, as an uninstaller does.
     pub(crate) fn remove(&self) {
         if self.path.is_dir() {

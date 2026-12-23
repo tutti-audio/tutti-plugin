@@ -124,6 +124,7 @@ mod tests {
             started: ts(1_000),
             alone: true,
             limit: Duration::new(30, 7),
+            crawl: None,
         }
     }
 

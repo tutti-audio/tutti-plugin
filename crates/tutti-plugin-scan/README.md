@@ -13,6 +13,9 @@ The child is a program that calls `run_child()` when `started_as_child()` says s
 app: the files of its state folder are read by the build that wrote them. An app can be its own child, as
 `ChildProgram::init` of [`tutti-plugin`](../tutti-plugin) makes it; the `tutti-plugin-scan` binary is one too.
 
+`Scanner::presets` lists the presets installed for a plugin: a CLAP plugin is asked for them in a child process, and
+VST 3's `.vstpreset` files are read from their folders.
+
 Features: `clap` and `vst3`, the plugin formats. At least one is required.
 
 Loading a plugin runs its code: scan plugins you trust. The crate documentation (`cargo doc -p tutti-plugin-scan

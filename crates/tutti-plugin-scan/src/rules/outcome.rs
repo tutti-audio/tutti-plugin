@@ -93,14 +93,19 @@ impl Evidence {
         Outcome {
             path: self.attempt.file.path.clone(),
             attempt: self.attempt.id,
-            result: self
-                .observe()
-                .map(|described| fold(&self.attempt, described, previous, policy)),
+            result: self.observe().map(|described| {
+                let described = described.map(|contents| {
+                    with_unload_note(contents, self.attempt.id, self.phase, self.exit)
+                });
+                fold(&self.attempt, described, previous, policy)
+            }),
         }
     }
+}
 
+impl<T: Clone> Evidence<T> {
     /// Step one: what the attempt showed.
-    fn observe(&self) -> Result<Result<Contents, DescribeError>, NotRecorded> {
+    pub(crate) fn observe(&self) -> Result<Result<T, DescribeError>, NotRecorded> {
         let limit = self.attempt.limit;
         let failed = |kind| {
             Ok(Err(DescribeError {
@@ -111,12 +116,7 @@ impl Evidence {
         let timed_out = || failed(FailureKind::TimedOut { limit });
         match (&self.child_result, self.phase, self.exit) {
             (ChildResult::Unreadable(error), ..) => Err(NotRecorded::BadResult(*error)),
-            (ChildResult::Described(contents), phase, exit) => Ok(Ok(with_unload_note(
-                contents.clone(),
-                self.attempt.id,
-                phase,
-                exit,
-            ))),
+            (ChildResult::Described(described), ..) => Ok(Ok(described.clone())),
             (ChildResult::Failed(failure), ..) => Ok(Err(failure.clone())),
             (ChildResult::Missing, _, Exit::Cancelled) => Err(NotRecorded::Cancelled),
             (ChildResult::Missing, None, exit) => Err(NotRecorded::NeverStarted(exit)),

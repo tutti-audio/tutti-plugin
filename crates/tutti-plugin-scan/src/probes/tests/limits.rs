@@ -83,7 +83,7 @@ fn a_child_whose_parent_never_ends_it_ends_itself_at_its_backstop_and_says_it_ti
         );
         let attempt = fx
             .dir
-            .new_attempt(&plugin.file, now(), false, Duration::ZERO)
+            .new_attempt(&plugin.file, now(), false, Duration::ZERO, None)
             .unwrap();
         let mut child = Command::new(child())
             .arg("--tutti-plugin-scan")

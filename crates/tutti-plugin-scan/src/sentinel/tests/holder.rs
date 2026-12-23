@@ -112,7 +112,7 @@ fn the_latest_result_replaces_an_earlier_one_whole() {
     let fx = fixture();
     let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.write_result(&described()).unwrap();
-    let failed = Err(DescribeError {
+    let failed: Result<tutti_plugin_db::Contents, _> = Err(DescribeError {
         kind: FailureKind::Refused,
         message: None,
     });

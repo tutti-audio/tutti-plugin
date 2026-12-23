@@ -5,6 +5,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tutti_plugin_db::{AttemptId, Contents, FailureKind, PluginFile, Timestamp};
 
+use crate::Crawl;
+
 /// What is read before one attempt at a file starts: the attempt's id and the file as it looked then.
 ///
 /// The fingerprint a record ends up with is this one, never one read after the attempt (a file replaced while a
@@ -21,15 +23,17 @@ pub(crate) struct Attempt {
     pub(crate) alone: bool,
     /// How long it may take.
     pub(crate) limit: Duration,
+    /// The presets to list, when the attempt is not to describe the file.
+    pub(crate) crawl: Option<Crawl>,
 }
 
 /// What the child's result file held.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ChildResult {
+pub(crate) enum ChildResult<T = Contents> {
     /// There is no file: the child wrote none (it crashed, hung or was cancelled first).
     Missing,
-    /// The file holds a description of the plugin file.
-    Described(Contents),
+    /// The file holds what the child was asked for: a description of the plugin file, say.
+    Described(T),
     /// The file holds the child's own report that the plugin file could not be described.
     Failed(DescribeError),
     /// The file exists and does not decode: written by another build, cut short or damaged.
@@ -41,11 +45,11 @@ pub(crate) enum ChildResult {
 /// [`outcome`](Evidence::outcome) turns it into a record. Nothing here is a decision: a test builds one with a
 /// literal.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Evidence {
+pub(crate) struct Evidence<T = Contents> {
     /// The attempt.
     pub(crate) attempt: Attempt,
     /// What the child's result file held.
-    pub(crate) child_result: ChildResult,
+    pub(crate) child_result: ChildResult<T>,
     /// The last phase the child recorded, or `None` when it recorded none.
     pub(crate) phase: Option<Phase>,
     /// How the process ended.
