@@ -8,6 +8,7 @@ use tutti_plugin_types::{
     Closed, Error, InstanceId, MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, Ports,
     PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
+use tutti_units::Normalized;
 
 use crate::Editor;
 use crate::Reply;
@@ -104,6 +105,37 @@ impl Plugin {
     /// If one parameter cannot be read, its place in the list holds the error.
     pub fn params(&mut self) -> Reply<Vec<Result<ParamInfo, Error>>> {
         self.connection.ask_for(self.id, Ask::Params)
+    }
+
+    /// Asks for the plugin's value of a parameter, as
+    /// [`Controller::value`](crate::Controller::value) does for a plugin that is active.
+    pub fn value(&mut self, id: ParamId) -> Reply<Normalized> {
+        self.connection.ask_for(self.id, Ask::Value { id })
+    }
+
+    /// Asks for the text the plugin shows for a value, such as `-6.0 dB`.
+    pub fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Reply<String> {
+        let ask = Ask::ValueToText { id, value };
+        self.connection.ask_for(self.id, ask)
+    }
+
+    /// Asks the plugin what value a text such as `-6.0 dB` stands for.
+    pub fn text_to_value(&mut self, id: ParamId, text: &str) -> Reply<Normalized> {
+        let text = Cow::Borrowed(text);
+        let ask = Ask::TextToValue { id, text };
+        self.connection.ask_for(self.id, ask)
+    }
+
+    /// Converts a normalized value to the plugin's own scale, such as decibels or hertz.
+    pub fn to_plain(&mut self, id: ParamId, value: Normalized) -> Reply<f64> {
+        let ask = Ask::ToPlain { id, value };
+        self.connection.ask_for(self.id, ask)
+    }
+
+    /// Converts a value on the plugin's own scale to a normalized one, between 0 and 1.
+    pub fn to_normalized(&mut self, id: ParamId, plain: f64) -> Reply<Normalized> {
+        let ask = Ask::ToNormalized { id, plain };
+        self.connection.ask_for(self.id, ask)
     }
 
     /// Asks for the names the plugin gives to notes, such as the drums of a drum machine.

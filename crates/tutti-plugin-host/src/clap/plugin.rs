@@ -7,9 +7,11 @@ use tutti_plugin_types::{
     Closed, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo, Ports,
     PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
+use tutti_units::Normalized;
 
 use crate::activate::Activated;
 use crate::clap::notices::take_raised;
+use crate::clap::param_io;
 use crate::clap::param_io::flushed_edits;
 use crate::clap::{
     activate, error_map, layout, menu, note_names, params, ports, presets, state, track,
@@ -29,6 +31,29 @@ pub(super) fn plugin_id(descriptor: &Descriptor) -> PluginId {
 impl FormatPlugin for Binding<Inactive> {
     fn format(&self) -> Format {
         Format::Clap
+    }
+
+    fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
+        let param = param_io::declared(self, "value", id)?;
+        Ok(param_io::reading(Binding::<Inactive>::params(self), &param)?.value)
+    }
+
+    fn to_plain(&mut self, id: ParamId, value: Normalized) -> Result<f64, Error> {
+        param_io::to_plain(&param_io::declared(self, "to_plain", id)?, value)
+    }
+
+    fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
+        param_io::to_normalized(&param_io::declared(self, "to_normalized", id)?, plain)
+    }
+
+    fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Result<String, Error> {
+        let param = param_io::declared(self, "value_to_text", id)?;
+        param_io::value_to_text(Binding::<Inactive>::params(self), &param, value)
+    }
+
+    fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
+        let param = param_io::declared(self, "text_to_value", id)?;
+        param_io::text_to_value(Binding::<Inactive>::params(self), &param, text)
     }
 
     fn plugin_id(&self) -> PluginId {

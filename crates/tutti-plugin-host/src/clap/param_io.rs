@@ -7,8 +7,8 @@ use std::any::Any;
 
 use tutti_clap::tutti_events::{Events, Timed};
 use tutti_clap::{
-    Active, Cookie, Event, EventBody, EventCapacity, Inactive, OutEvents, ParamMod, ParamValue,
-    Plugin, PluginParams,
+    Active, Cookie, Event, EventBody, EventCapacity, Inactive, Main as MainState, OutEvents,
+    ParamMod, ParamValue, Plugin, PluginParams,
 };
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
@@ -44,7 +44,7 @@ use tutti_plugin_types::PushErrorKind;
 
 /// One parameter as it was declared at activation.
 #[derive(Clone, Copy)]
-struct ClapParam {
+pub(super) struct ClapParam {
     id: ParamId,
     flags: ParamFlags,
     /// `None` for a declaration whose range is none.
@@ -66,6 +66,124 @@ pub(crate) struct ProcessorParams {
     params: Box<[ClapParam]>,
     /// The gestures in the plugin's output.
     pub(crate) edits: Recorder,
+}
+
+/// The parameter `id` of a plugin that is not active, as an activation would read it.
+pub(super) fn declared(
+    plugin: &mut Plugin<Inactive>,
+    call: &str,
+    id: ParamId,
+) -> Result<ClapParam, Error> {
+    let Table(params) = table(plugin);
+    let found = params.binary_search_by_key(&id, |p| p.id);
+    found
+        .map(|at| params[at])
+        .map_err(|_| param_sender::not_found(call, id))
+}
+
+/// The plugin's `clap.params`, from the view its state gives.
+fn view<'a, S: MainState>(
+    view: Option<PluginParams<'a, S>>,
+    call: &str,
+) -> Result<PluginParams<'a, S>, Error> {
+    view.ok_or_else(|| {
+        Error::new(
+            ErrorKind::Unsupported,
+            format!("{call}: the plugin has no `clap.params`"),
+        )
+    })
+}
+
+fn range(call: &str, param: &ClapParam) -> Result<ParamRange, Error> {
+    param.range.ok_or_else(|| {
+        Error::new(
+            ErrorKind::Malformed,
+            format!(
+                "{call}: parameter {} is declared with an invalid range",
+                param.id.get()
+            ),
+        )
+    })
+}
+
+/// The plugin's own value of `param`.
+pub(super) fn reading<S: MainState>(
+    params: Option<PluginParams<'_, S>>,
+    param: &ClapParam,
+) -> Result<Reading, Error> {
+    let range = range("value", param)?;
+    let id = param.id;
+    let plain = view(params, "value")?.value(id).map_err(|e| {
+        let id = id.get();
+        error_map::clap(
+            format!("value: the plugin gives no value for parameter {id}"),
+            e,
+        )
+    })?;
+    // A value outside the range is brought to the nearer end, NaN to 0.
+    let value = if plain.is_nan() {
+        Normalized::clamped(0.0)
+    } else {
+        range
+            .normalize(plain.clamp(range.start(), range.end()))
+            .expect("a value clamped to a range is in it")
+    };
+    Ok(Reading {
+        value,
+        clamped: !range.contains(plain),
+    })
+}
+
+pub(super) fn to_plain(param: &ClapParam, value: Normalized) -> Result<f64, Error> {
+    Ok(range("to_plain", param)?.unnormalize(value))
+}
+
+pub(super) fn to_normalized(param: &ClapParam, plain: f64) -> Result<Normalized, Error> {
+    range("to_normalized", param)?
+        .normalize(plain)
+        .map_err(|e| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("to_normalized: {plain} is outside the parameter's range"),
+            )
+            .with_source(e)
+        })
+}
+
+pub(super) fn value_to_text<S: MainState>(
+    params: Option<PluginParams<'_, S>>,
+    param: &ClapParam,
+    value: Normalized,
+) -> Result<String, Error> {
+    let plain = range("value_to_text", param)?.unnormalize(value);
+    let id = param.id;
+    view(params, "value_to_text")?
+        .value_to_text(id, plain)
+        .map_err(|e| {
+            let reason = format!(
+                "value_to_text: the plugin has no text for parameter {} at {plain}",
+                id.get()
+            );
+            error_map::clap(reason, e)
+        })
+}
+
+pub(super) fn text_to_value<S: MainState>(
+    params: Option<PluginParams<'_, S>>,
+    param: &ClapParam,
+    text: &str,
+) -> Result<Normalized, Error> {
+    let range = range("text_to_value", param)?;
+    let plain = view(params, "text_to_value")?
+        .text_to_value(param.id, text)
+        .map_err(|e| error_map::clap("text_to_value: the plugin did not read the text", e))?;
+    range.normalize(plain).map_err(|e| {
+        Error::new(
+            ErrorKind::Malformed,
+            format!("text_to_value: the plugin read {plain}, outside the parameter's range"),
+        )
+        .with_source(e)
+    })
 }
 
 /// The most events one flush of an inactive plugin takes; its `try_push` refuses the rest.
@@ -335,30 +453,6 @@ fn push_modulation(
     events_in::push(list, offset, events_in::modulation(event));
 }
 
-impl Main {
-    fn view(&mut self, call: &str) -> Result<PluginParams<'_, Active>, Error> {
-        self.plugin.params().ok_or_else(|| {
-            Error::new(
-                ErrorKind::Unsupported,
-                format!("{call}: the plugin has no `clap.params`"),
-            )
-        })
-    }
-
-    fn range(&self, call: &str, slot: usize) -> Result<ParamRange, Error> {
-        let param = &self.params[slot];
-        param.range.ok_or_else(|| {
-            Error::new(
-                ErrorKind::Malformed,
-                format!(
-                    "{call}: parameter {} is declared with an invalid range",
-                    param.id.get()
-                ),
-            )
-        })
-    }
-}
-
 impl ControllerBinding for Main {
     /// The layer's own typestate keeps the plugin from being busy.
     fn deactivate(
@@ -495,80 +589,31 @@ impl ControllerBinding for Main {
     }
 
     fn refusal(&mut self, slot: usize) -> Result<(), Error> {
-        self.range("set", slot).map(drop)
+        range("set", &self.params[slot]).map(drop)
     }
 
     /// CLAP hears of a value from the processor alone.
     fn send(&mut self, slot: usize, _: Param, _: Normalized) -> Result<(), Error> {
-        self.range("set", slot).map(drop)
+        range("set", &self.params[slot]).map(drop)
     }
 
     fn reading(&mut self, slot: usize) -> Result<Reading, Error> {
-        let range = self.range("value", slot)?;
-        let id = self.params[slot].id;
-        let plain = self.view("value")?.value(id).map_err(|e| {
-            let id = id.get();
-            error_map::clap(
-                format!("value: the plugin gives no value for parameter {id}"),
-                e,
-            )
-        })?;
-        // A value outside the range is brought to the nearer end, NaN to 0.
-        let value = if plain.is_nan() {
-            Normalized::clamped(0.0)
-        } else {
-            range
-                .normalize(plain.clamp(range.start(), range.end()))
-                .expect("a value clamped to a range is in it")
-        };
-        Ok(Reading {
-            value,
-            clamped: !range.contains(plain),
-        })
+        reading(self.plugin.params(), &self.params[slot])
     }
 
     fn to_plain(&mut self, slot: usize, value: Normalized) -> Result<f64, Error> {
-        Ok(self.range("to_plain", slot)?.unnormalize(value))
+        to_plain(&self.params[slot], value)
     }
 
     fn to_normalized(&mut self, slot: usize, plain: f64) -> Result<Normalized, Error> {
-        let range = self.range("to_normalized", slot)?;
-        range.normalize(plain).map_err(|e| {
-            Error::new(
-                ErrorKind::InvalidInput,
-                format!("to_normalized: {plain} is outside the parameter's range"),
-            )
-            .with_source(e)
-        })
+        to_normalized(&self.params[slot], plain)
     }
 
     fn value_to_text(&mut self, slot: usize, value: Normalized) -> Result<String, Error> {
-        let plain = self.range("value_to_text", slot)?.unnormalize(value);
-        let id = self.params[slot].id;
-        self.view("value_to_text")?
-            .value_to_text(id, plain)
-            .map_err(|e| {
-                let reason = format!(
-                    "value_to_text: the plugin has no text for parameter {} at {plain}",
-                    id.get()
-                );
-                error_map::clap(reason, e)
-            })
+        value_to_text(self.plugin.params(), &self.params[slot], value)
     }
 
     fn text_to_value(&mut self, slot: usize, text: &str) -> Result<Normalized, Error> {
-        let range = self.range("text_to_value", slot)?;
-        let id = self.params[slot].id;
-        let plain = self
-            .view("text_to_value")?
-            .text_to_value(id, text)
-            .map_err(|e| error_map::clap("text_to_value: the plugin did not read the text", e))?;
-        range.normalize(plain).map_err(|e| {
-            Error::new(
-                ErrorKind::Malformed,
-                format!("text_to_value: the plugin read {plain}, outside the parameter's range"),
-            )
-            .with_source(e)
-        })
+        text_to_value(self.plugin.params(), &self.params[slot], text)
     }
 }

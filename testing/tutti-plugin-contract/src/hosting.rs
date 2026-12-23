@@ -112,6 +112,47 @@ impl Plugin {
         }
     }
 
+    pub(crate) fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.value(id),
+            Plugin::Remote(plugin) => answer(&plugin.value(id)),
+        }
+    }
+
+    #[expect(clippy::wrong_self_convention, reason = "the hostings' name")]
+    pub(crate) fn to_plain(&mut self, id: ParamId, value: Normalized) -> Result<f64, Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.to_plain(id, value),
+            Plugin::Remote(plugin) => answer(&plugin.to_plain(id, value)),
+        }
+    }
+
+    #[expect(clippy::wrong_self_convention, reason = "the hostings' name")]
+    pub(crate) fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.to_normalized(id, plain),
+            Plugin::Remote(plugin) => answer(&plugin.to_normalized(id, plain)),
+        }
+    }
+
+    pub(crate) fn value_to_text(
+        &mut self,
+        id: ParamId,
+        value: Normalized,
+    ) -> Result<String, Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.value_to_text(id, value),
+            Plugin::Remote(plugin) => answer(&plugin.value_to_text(id, value)),
+        }
+    }
+
+    pub(crate) fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.text_to_value(id, text),
+            Plugin::Remote(plugin) => answer(&plugin.text_to_value(id, text)),
+        }
+    }
+
     pub(crate) fn ports(&mut self) -> Result<Ports, Error> {
         match self {
             Plugin::Local(plugin) => plugin.ports(),

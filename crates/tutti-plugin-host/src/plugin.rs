@@ -5,9 +5,12 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_plugin_db::{Format, PluginId};
-use tutti_plugin_types::{Closed, Error, Failed, Host, InstanceId, ParamInfo, PluginSource, Ports};
+use tutti_plugin_types::{
+    Closed, Error, Failed, Host, InstanceId, ParamId, ParamInfo, PluginSource, Ports,
+};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Losses;
+use tutti_units::Normalized;
 
 use crate::editor::Resize;
 use crate::format::{FormatPlugin, Loaded, each_format};
@@ -221,6 +224,55 @@ impl Plugin {
     /// - The group is the module path for CLAP, and the names of the units the parameter is in for VST 3.
     pub fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
         Ok(each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::params(plugin)))
+    }
+
+    /// Returns the plugin's value of a parameter, as [`Controller::value`] does for a plugin that is active.
+    ///
+    /// Nothing is pending on an inactive plugin: this is the plugin's own value. A value outside the parameter's range
+    /// is moved to the nearest end of it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Controller::value`], and [`NotFound`](crate::ErrorKind::NotFound) for a parameter the plugin does not
+    /// list now.
+    pub fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
+        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::value(plugin, id))
+    }
+
+    /// As [`Controller::to_plain`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`value`](Self::value) and [`Controller::to_plain`].
+    pub fn to_plain(&mut self, id: ParamId, value: Normalized) -> Result<f64, Error> {
+        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::to_plain(plugin, id, value))
+    }
+
+    /// As [`Controller::to_normalized`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`value`](Self::value) and [`Controller::to_normalized`].
+    pub fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
+        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::to_normalized(plugin, id, plain))
+    }
+
+    /// As [`Controller::value_to_text`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`value`](Self::value) and [`Controller::value_to_text`].
+    pub fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Result<String, Error> {
+        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::value_to_text(plugin, id, value))
+    }
+
+    /// As [`Controller::text_to_value`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`value`](Self::value) and [`Controller::text_to_value`].
+    pub fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
+        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::text_to_value(plugin, id, text))
     }
 
     /// Returns whether this is a CLAP or a VST 3 plugin.

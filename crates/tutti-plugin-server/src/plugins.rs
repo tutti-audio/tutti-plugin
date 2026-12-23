@@ -403,6 +403,21 @@ impl Plugins {
                     }
                     (State::Inactive(plugin), Ask::Ports) => plugin.ports().map(Answer::Ports),
                     (State::Inactive(plugin), Ask::Params) => plugin.params().map(Answer::Params),
+                    (State::Inactive(plugin), Ask::Value { id }) => {
+                        plugin.value(id).map(Answer::Value)
+                    }
+                    (State::Inactive(plugin), Ask::ValueToText { id, value }) => {
+                        plugin.value_to_text(id, value).map(Answer::Text)
+                    }
+                    (State::Inactive(plugin), Ask::TextToValue { id, text }) => {
+                        plugin.text_to_value(id, &text).map(Answer::Value)
+                    }
+                    (State::Inactive(plugin), Ask::ToPlain { id, value }) => {
+                        plugin.to_plain(id, value).map(Answer::Plain)
+                    }
+                    (State::Inactive(plugin), Ask::ToNormalized { id, plain }) => {
+                        plugin.to_normalized(id, plain).map(Answer::Value)
+                    }
                     (State::Inactive(plugin), Ask::Save(purpose)) => {
                         plugin.save(purpose).map(Answer::Saved)
                     }

@@ -8,6 +8,7 @@ use tutti_plugin_types::{
     ParamInfo, PluginSource, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
     TrackInfo,
 };
+use tutti_units::Normalized;
 
 use crate::activate::Activated;
 use tutti_rt_main_thread::MainThreadMarker;
@@ -104,6 +105,17 @@ pub(crate) fn only<T>(ids: Vec<T>, show: impl Fn(T) -> Option<PluginId>) -> Resu
 /// A format's loaded, inactive plugin.
 pub(crate) trait FormatPlugin: Sized {
     fn format(&self) -> Format;
+
+    /// As [`Controller::value`](crate::Controller::value), of the plugin's own value.
+    fn value(&mut self, id: ParamId) -> Result<Normalized, Error>;
+
+    fn to_plain(&mut self, id: ParamId, value: Normalized) -> Result<f64, Error>;
+
+    fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error>;
+
+    fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Result<String, Error>;
+
+    fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error>;
 
     /// The id of the plugin, as [`PluginSource::with_id`] takes it.
     fn plugin_id(&self) -> PluginId;

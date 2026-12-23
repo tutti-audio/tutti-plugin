@@ -19,7 +19,9 @@ use tutti_plugin_types::{
 };
 use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, OutOfRange, Tail};
-use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams};
+use tutti_vst3::{
+    Active, Inactive, Main as MainState, OutChanges, ParamQueue, Plugin, PluginParams,
+};
 
 use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
@@ -328,15 +330,106 @@ fn tell(
     told
 }
 
-impl Main {
-    fn view(&mut self, call: &str) -> Result<PluginParams<'_, Active>, Error> {
-        self.plugin.params().ok_or_else(|| {
-            Error::new(
-                ErrorKind::Unsupported,
-                format!("{call}: the plugin has no edit controller"),
-            )
-        })
+fn view<'a, S: MainState>(
+    plugin: &'a mut Plugin<S>,
+    call: &str,
+) -> Result<PluginParams<'a, S>, Error> {
+    plugin.params().ok_or_else(|| {
+        Error::new(
+            ErrorKind::Unsupported,
+            format!("{call}: the plugin has no edit controller"),
+        )
+    })
+}
+
+/// Refuses a parameter the edit controller of a plugin that is not active does not list.
+pub(super) fn declared(
+    plugin: &mut Plugin<Inactive>,
+    call: &str,
+    id: ParamId,
+) -> Result<(), Error> {
+    let view = view(plugin, call)?;
+    if view.iter().flatten().any(|param| param.id == id) {
+        Ok(())
+    } else {
+        Err(param_sender::not_found(call, id))
     }
+}
+
+/// The edit controller's value of `id`.
+pub(super) fn reading<S: MainState>(plugin: &mut Plugin<S>, id: ParamId) -> Result<Reading, Error> {
+    match view(plugin, "value")?.value(id) {
+        Ok(value) => Ok(Reading {
+            value,
+            clamped: false,
+        }),
+        // The number the binding refused is the error's source.
+        Err(error) => match std::error::Error::source(&error)
+            .and_then(|e| e.downcast_ref::<OutOfRange<Normalized>>())
+        {
+            Some(out) => Ok(Reading {
+                value: Normalized::clamped(out.0),
+                clamped: true,
+            }),
+            None => Err(refused("value", id, error)),
+        },
+    }
+}
+
+pub(super) fn to_plain<S: MainState>(
+    plugin: &mut Plugin<S>,
+    id: ParamId,
+    value: Normalized,
+) -> Result<f64, Error> {
+    let view = view(plugin, "to_plain")?;
+    let plain = view
+        .to_plain(id, value)
+        .map_err(|e| refused("to_plain", id, e))?;
+    // The ends the controller answers for 0 and 1, in either order.
+    let range = view
+        .plain_range(id)
+        .map_err(|e| refused("to_plain", id, e))?;
+    if range.contains(&plain) {
+        Ok(plain)
+    } else {
+        Err(Error::new(
+            ErrorKind::Malformed,
+            format!(
+                "to_plain: parameter {}: the controller answered {plain}, outside its range {range:?}",
+                id.get()
+            ),
+        ))
+    }
+}
+
+pub(super) fn to_normalized<S: MainState>(
+    plugin: &mut Plugin<S>,
+    id: ParamId,
+    plain: f64,
+) -> Result<Normalized, Error> {
+    view(plugin, "to_normalized")?
+        .to_normalized(id, plain)
+        .map_err(|e| refused("to_normalized", id, e))
+}
+
+pub(super) fn value_to_text<S: MainState>(
+    plugin: &mut Plugin<S>,
+    id: ParamId,
+    value: Normalized,
+) -> Result<String, Error> {
+    view(plugin, "value_to_text")?
+        .value_to_text(id, value)
+        .map_err(|e| refused("value_to_text", id, e))
+}
+
+pub(super) fn text_to_value<S: MainState>(
+    plugin: &mut Plugin<S>,
+    id: ParamId,
+    text: &str,
+) -> Result<Normalized, Error> {
+    view(plugin, "text_to_value")?
+        .text_to_value(id, text)
+        .map_err(|e| refused("text_to_value", id, e))
 }
 
 /// The binding's `error` for `call` on the parameter `id`.
@@ -523,7 +616,7 @@ impl ControllerBinding for Main {
     /// Tells the controller. A read-only or hidden parameter is refused before this call.
     fn send(&mut self, slot: usize, param: Param, value: Normalized) -> Result<(), Error> {
         let id = self.ids[slot];
-        let mut view = self.view("set")?;
+        let mut view = view(&mut self.plugin, "set")?;
         tell(&mut view, id, param.flags, value, true).map_err(|e| refused("set", id, e))
     }
 
@@ -550,66 +643,22 @@ impl ControllerBinding for Main {
     }
 
     fn reading(&mut self, slot: usize) -> Result<Reading, Error> {
-        let id = self.ids[slot];
-        match self.view("value")?.value(id) {
-            Ok(value) => Ok(Reading {
-                value,
-                clamped: false,
-            }),
-            // The number the binding refused is the error's source.
-            Err(error) => match std::error::Error::source(&error)
-                .and_then(|e| e.downcast_ref::<OutOfRange<Normalized>>())
-            {
-                Some(out) => Ok(Reading {
-                    value: Normalized::clamped(out.0),
-                    clamped: true,
-                }),
-                None => Err(refused("value", id, error)),
-            },
-        }
+        reading(&mut self.plugin, self.ids[slot])
     }
 
     fn to_plain(&mut self, slot: usize, value: Normalized) -> Result<f64, Error> {
-        let id = self.ids[slot];
-        let view = self.view("to_plain")?;
-        let plain = view
-            .to_plain(id, value)
-            .map_err(|e| refused("to_plain", id, e))?;
-        // The ends the controller answers for 0 and 1, in either order.
-        let range = view
-            .plain_range(id)
-            .map_err(|e| refused("to_plain", id, e))?;
-        if range.contains(&plain) {
-            Ok(plain)
-        } else {
-            Err(Error::new(
-                ErrorKind::Malformed,
-                format!(
-                    "to_plain: parameter {}: the controller answered {plain}, outside its range {range:?}",
-                    id.get()
-                ),
-            ))
-        }
+        to_plain(&mut self.plugin, self.ids[slot], value)
     }
 
     fn to_normalized(&mut self, slot: usize, plain: f64) -> Result<Normalized, Error> {
-        let id = self.ids[slot];
-        self.view("to_normalized")?
-            .to_normalized(id, plain)
-            .map_err(|e| refused("to_normalized", id, e))
+        to_normalized(&mut self.plugin, self.ids[slot], plain)
     }
 
     fn value_to_text(&mut self, slot: usize, value: Normalized) -> Result<String, Error> {
-        let id = self.ids[slot];
-        self.view("value_to_text")?
-            .value_to_text(id, value)
-            .map_err(|e| refused("value_to_text", id, e))
+        value_to_text(&mut self.plugin, self.ids[slot], value)
     }
 
     fn text_to_value(&mut self, slot: usize, text: &str) -> Result<Normalized, Error> {
-        let id = self.ids[slot];
-        self.view("text_to_value")?
-            .text_to_value(id, text)
-            .map_err(|e| refused("text_to_value", id, e))
+        text_to_value(&mut self.plugin, self.ids[slot], text)
     }
 }

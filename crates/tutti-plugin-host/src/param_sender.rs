@@ -15,6 +15,14 @@ use tutti_units::Normalized;
 
 use crate::param_receiver::ParamReceiver;
 
+/// The error of `call` on a parameter the plugin does not have.
+pub(crate) fn not_found(call: &str, id: ParamId) -> Error {
+    Error::new(
+        ErrorKind::NotFound,
+        format!("{call}: the plugin has no parameter {}", id.get()),
+    )
+}
+
 /// What the main thread has of one parameter of the activation.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Param {
@@ -74,12 +82,7 @@ impl ParamSender {
         self.params
             .binary_search_by_key(&id, |p| p.id)
             .map(|slot| (slot, self.params[slot]))
-            .map_err(|_| {
-                Error::new(
-                    ErrorKind::NotFound,
-                    format!("{call}: the plugin has no parameter {}", id.get()),
-                )
-            })
+            .map_err(|_| not_found(call, id))
     }
 
     /// The slot of the parameter `id`, when the plugin declared it.

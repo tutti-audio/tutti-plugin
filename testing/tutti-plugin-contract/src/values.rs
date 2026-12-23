@@ -524,38 +524,56 @@ fn a_value_outside_the_range(ctx: &Ctx<'_>) {
 
 /// `Gain` is -12..=0 dB, `Mode` 0..=3 stepped and `Tone` the log map `20000 * 1000^(-n)`: CLAP declares `Tone` as the
 /// plain range 20..=20000, so its conversions there are the linear range's, and VST 3 answers the map.
-fn conversions(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = start(ctx, 0);
-    let c = &mut controller;
-    let gain = id(spec::id::GAIN);
-    assert_near(c.to_plain(gain, n(0.25)).expect("plain"), -9.0);
-    assert_near(c.to_normalized(gain, -9.0).expect("normalized").get(), 0.25);
-    assert_near(
-        c.to_normalized(id(spec::id::MODE), 1.6)
-            .expect("a step")
-            .get(),
-        2.0 / 3.0,
-    );
-    let (middle, low) = match ctx.format {
-        Format::Clap => (10_010.0, 0.0),
-        // sqrt(20 * 20000)
-        Format::Vst3 => (400_000.0_f64.sqrt(), 1.0),
-    };
-    let tone = id(spec::id::TONE);
-    assert_near(c.to_plain(tone, n(0.5)).expect("plain"), middle);
-    assert_near(c.to_normalized(tone, 20.0).expect("normalized").get(), low);
-    assert_eq!(c.value_to_text(gain, n(0.25)).expect("text"), "-9.000");
-    assert_near(c.text_to_value(gain, "-3").expect("a value").get(), 0.75);
-    let error = c.text_to_value(gain, "loud").expect_err("no number");
-    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
-    match ctx.format {
-        Format::Clap => {
-            let error = c.to_normalized(gain, 5.0).expect_err("past the range");
-            assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+/// The conversions and the text of `$c`, a plugin that is active or not, against the test plugin's figures.
+macro_rules! assert_converts {
+    ($c:expr, $format:expr) => {{
+        let value = $c.value(id(spec::id::GAIN)).expect("a value");
+        assert_near(value.get(), 0.5);
+        let error = $c.value(id(u32::MAX)).expect_err("no such parameter");
+        assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
+        let gain = id(spec::id::GAIN);
+        assert_near($c.to_plain(gain, n(0.25)).expect("plain"), -9.0);
+        assert_near(
+            $c.to_normalized(gain, -9.0).expect("normalized").get(),
+            0.25,
+        );
+        assert_near(
+            $c.to_normalized(id(spec::id::MODE), 1.6)
+                .expect("a step")
+                .get(),
+            2.0 / 3.0,
+        );
+        let (middle, low) = match $format {
+            Format::Clap => (10_010.0, 0.0),
+            // sqrt(20 * 20000)
+            Format::Vst3 => (400_000.0_f64.sqrt(), 1.0),
+        };
+        let tone = id(spec::id::TONE);
+        assert_near($c.to_plain(tone, n(0.5)).expect("plain"), middle);
+        assert_near($c.to_normalized(tone, 20.0).expect("normalized").get(), low);
+        assert_eq!($c.value_to_text(gain, n(0.25)).expect("text"), "-9.000");
+        assert_near($c.text_to_value(gain, "-3").expect("a value").get(), 0.75);
+        let error = $c.text_to_value(gain, "loud").expect_err("no number");
+        assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+        match $format {
+            Format::Clap => {
+                let error = $c.to_normalized(gain, 5.0).expect_err("past the range");
+                assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+            }
+            // The test plugin's controller clamps; the answer is its own.
+            Format::Vst3 => assert_near($c.to_normalized(gain, 5.0).expect("clamped").get(), 1.0),
         }
-        // The test plugin's controller clamps; the answer is its own.
-        Format::Vst3 => assert_near(c.to_normalized(gain, 5.0).expect("clamped").get(), 1.0),
-    }
+    }};
+}
+
+/// The same answers before the plugin is activated and after.
+fn conversions(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    assert_converts!(plugin, ctx.format);
+    let (mut controller, processor) = plugin
+        .activate::<f32>(setup(layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
+    assert_converts!(controller, ctx.format);
     end(controller, processor);
 }
 

@@ -6,6 +6,7 @@ use tutti_plugin_types::{
     Closed, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo, Ports,
     PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
+use tutti_units::Normalized;
 use tutti_vst3::{ClassId, Direction, Inactive, Plugin as Binding};
 
 use crate::activate::Activated;
@@ -14,6 +15,7 @@ use crate::format::FormatPlugin;
 use crate::format::Loaded;
 use crate::menu::Menus;
 use crate::notices::Raised;
+use crate::vst3::param_io;
 use crate::vst3::{
     activate, edits, error_map, layout, menu, note_names, notices, params, ports, presets,
     programs, state, track,
@@ -31,6 +33,31 @@ pub(super) fn plugin_id(class: &ClassId) -> PluginId {
 impl FormatPlugin for Binding<Inactive> {
     fn format(&self) -> Format {
         Format::Vst3
+    }
+
+    fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
+        param_io::declared(self, "value", id)?;
+        Ok(param_io::reading(self, id)?.value)
+    }
+
+    fn to_plain(&mut self, id: ParamId, value: Normalized) -> Result<f64, Error> {
+        param_io::declared(self, "to_plain", id)?;
+        param_io::to_plain(self, id, value)
+    }
+
+    fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
+        param_io::declared(self, "to_normalized", id)?;
+        param_io::to_normalized(self, id, plain)
+    }
+
+    fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Result<String, Error> {
+        param_io::declared(self, "value_to_text", id)?;
+        param_io::value_to_text(self, id, value)
+    }
+
+    fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
+        param_io::declared(self, "text_to_value", id)?;
+        param_io::text_to_value(self, id, text)
     }
 
     fn plugin_id(&self) -> PluginId {
