@@ -368,6 +368,10 @@ fn refusing(trigger: u8) -> State {
     state
 }
 
+fn normalized(value: f64) -> Normalized {
+    Normalized::new(value).expect("in range")
+}
+
 /// The shared plugin, active.
 fn shared(server: &Server, rig: &Rig, format: Format) -> (Controller, Processor<f32>) {
     let mut plugin = load(server, &rig.shared(format));
@@ -411,6 +415,39 @@ fn an_activation_that_fails_gives_the_notices_back() {
             info: false
         }]
     );
+}
+
+/// A value set before the answer to a restore is newer than the restored one, and stays.
+#[test]
+fn a_value_set_before_a_restore_is_answered_stays() {
+    let (rig, server) = (Rig::new(), server());
+    for format in [Format::Clap, Format::Vst3] {
+        let (mut controller, processor) = shared(&server, &rig, format);
+        let mut state = get(controller.save());
+        let id = ParamId::new(GAIN);
+        state.pending = vec![(id, normalized(0.25))];
+        let restored = controller.restore(&state);
+        controller.set(id, normalized(0.75)).expect("a value");
+        assert!(get(restored).is_empty(), "{format}");
+        assert_eq!(controller.pending(), [(id, normalized(0.75))], "{format}");
+        get(controller.close(processor));
+    }
+}
+
+/// The values of a restore not yet answered are among those a deactivation gives back.
+#[test]
+fn a_deactivation_gives_back_the_values_of_a_restore_not_yet_answered() {
+    let (rig, server) = (Rig::new(), server());
+    for format in [Format::Clap, Format::Vst3] {
+        let (mut controller, processor) = shared(&server, &rig, format);
+        let mut state = get(controller.save());
+        state.pending = vec![(ParamId::new(GAIN), normalized(0.25))];
+        let restored = controller.restore(&state);
+        let deactivated = get(controller.deactivate(processor));
+        assert_eq!(deactivated.pending, state.pending, "{format}");
+        drop(restored);
+        get(deactivated.plugin.close());
+    }
 }
 
 #[test]

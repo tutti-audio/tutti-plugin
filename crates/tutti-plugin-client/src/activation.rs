@@ -370,8 +370,8 @@ impl Controller {
     /// Restores a state that was saved earlier. The plugin can keep playing.
     ///
     /// The state replaces everything set before: values that were still [pending](Self::pending) are discarded, and the
-    /// ones in [`State::pending`] are set when the answer arrives. Values you set in the meantime wait for the answer
-    /// too.
+    /// ones in [`State::pending`] are set when the answer arrives. A value you set in the meantime wins over the
+    /// restored one, and is sent after the answer.
     ///
     /// The reply holds the values of [`State::pending`] that could not be set, each with the reason.
     ///
@@ -387,7 +387,6 @@ impl Controller {
             Cow::Owned(stripped)
         };
         self.values.begin_restore();
-        let before = self.values.set().new_epoch();
         let values = Arc::clone(&self.values);
         let link = Arc::downgrade(&self.connection);
         let (instance, format) = (self.id, self.format);
@@ -401,30 +400,19 @@ impl Controller {
                     )),
                     Err(error) => Err(error),
                 };
-                let outcome = match restored {
-                    Ok(()) => {
-                        let mut refused = Vec::new();
-                        for (id, value) in pending {
-                            let stored = values.set().store(id, value);
-                            match stored {
-                                Err(error) => refused.push((id, error)),
-                                Ok(()) if format == Format::Vst3 => {
-                                    if let Some(connection) = link.upgrade() {
-                                        tell(&connection, instance, id, value);
-                                    }
-                                }
-                                Ok(()) => {}
-                            }
-                        }
-                        Ok(refused)
+                let after = values
+                    .set()
+                    .answer_restore(restored.is_ok().then_some(pending));
+                if restored.is_ok()
+                    && format == Format::Vst3
+                    && let Some(connection) = link.upgrade()
+                {
+                    for (id, value) in after.set {
+                        tell(&connection, instance, id, value);
                     }
-                    Err(error) => {
-                        values.set().put_back(&before);
-                        Err(error)
-                    }
-                };
+                }
                 values.end_restore();
-                outcome
+                restored.map(|()| after.refused)
             })
     }
 
@@ -454,7 +442,7 @@ impl Controller {
         }
         // A late answer that has arrived may say a value was taken.
         processor.end();
-        let pending = self.pending();
+        let values = Arc::clone(&self.values);
         let (id, format) = (self.id, self.format);
         self.end();
         let link = Arc::downgrade(&connection);
@@ -477,7 +465,8 @@ impl Controller {
                         "deactivate: the server was dropped",
                     ))
                 })?;
-                merge(&mut theirs, pending);
+                // Read here, after the answers to the restores asked for before.
+                merge(&mut theirs, values.set().pending());
                 let mut notices = connection.take_notices(id);
                 // The next activation reads the tail, as the in-process host's deactivate says nothing of it.
                 notices.retain(|notice| !matches!(notice, Notice::TailChanged(_)));

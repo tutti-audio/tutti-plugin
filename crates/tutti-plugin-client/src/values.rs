@@ -2,6 +2,7 @@
 //! them into its requests: the in-process host's carrier, a slot per parameter with the latest value, and the
 //! generation up to which the server said the plugin has taken everything.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -35,6 +36,8 @@ pub(crate) struct Set {
     values: Box<[Option<(Normalized, Generation)>]>,
     carrier: SeqSlotsWriter<u64>,
     applied: Gauge<Generation>,
+    /// For each restore the server has not answered, oldest first, the values that stand again if it fails.
+    restores: VecDeque<Vec<(ParamId, Normalized)>>,
 }
 
 /// The two ends of an activation's values. `refusals` is what the server listed.
@@ -59,6 +62,7 @@ pub(crate) fn channel(mut refusals: Vec<(ParamId, Option<Error>)>) -> (Arc<Value
             values: vec![None; slots].into_boxed_slice(),
             carrier,
             applied,
+            restores: VecDeque::new(),
         }),
         restoring: AtomicUsize::new(0),
         restores: AtomicU32::new(0),
@@ -81,11 +85,19 @@ impl Values {
         self.set.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// A restore is asked for: every value set so far is dropped, and none is sent until
+    /// [`end_restore`](Self::end_restore).
     pub(crate) fn begin_restore(&self) {
         self.restoring.fetch_add(1, Ordering::AcqRel);
         self.restores.fetch_add(1, Ordering::AcqRel);
+        let mut set = self.set();
+        let before = set.pending();
+        set.carrier.new_epoch();
+        set.values.fill(None);
+        set.restores.push_back(before);
     }
 
+    /// The oldest unanswered restore is over, after [`Set::answer_restore`].
     pub(crate) fn end_restore(&self) {
         self.restoring.fetch_sub(1, Ordering::AcqRel);
     }
@@ -94,6 +106,13 @@ impl Values {
 impl Set {
     /// Records `value` for `id`, or says why not, as the in-process host's `set` does.
     pub(crate) fn store(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
+        let slot = self.settable(id)?;
+        self.write(slot, value);
+        Ok(())
+    }
+
+    /// The slot of `id`, or why it takes no value.
+    fn settable(&self, id: ParamId) -> Result<usize, Error> {
         let slot = self
             .params
             .binary_search_by_key(&id, |(id, _)| *id)
@@ -103,11 +122,10 @@ impl Set {
                     format!("set: the plugin has no parameter {}", id.get()),
                 )
             })?;
-        if let Some((kind, reason)) = &self.params[slot].1 {
-            return Err(Error::new(*kind, reason.clone()));
+        match &self.params[slot].1 {
+            Some((kind, reason)) => Err(Error::new(*kind, reason.clone())),
+            None => Ok(slot),
         }
-        self.write(slot, value);
-        Ok(())
     }
 
     /// Records a value the plugin's side gave a VST 3 parameter, an edit of its user's: it is pending, in place of an
@@ -143,26 +161,42 @@ impl Set {
             .collect()
     }
 
-    /// Drops every value set so far: none of them is sent from here on. Returns those that were pending, to be
-    /// [put back](Self::put_back) if what replaces them does not happen.
-    pub(crate) fn new_epoch(&mut self) -> Vec<(ParamId, Normalized)> {
-        let pending = self.pending();
-        self.carrier.new_epoch();
-        self.values.fill(None);
-        pending
-    }
-
-    /// Sets again each of `values` whose parameter has had no value since [`new_epoch`](Self::new_epoch).
-    pub(crate) fn put_back(&mut self, values: &[(ParamId, Normalized)]) {
-        for &(id, value) in values {
-            if let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id)
-                && self.values[slot].is_none()
-                && self.params[slot].1.is_none()
-            {
-                self.write(slot, value);
+    /// The server answered the oldest unanswered restore: with `Some`, the plugin has the state, and these are the
+    /// values to set on top of it; with `None` it failed, and the values from before it stand again. A value set or
+    /// edited since the restore was asked for is newer, and stays.
+    pub(crate) fn answer_restore(
+        &mut self,
+        restored: Option<Vec<(ParamId, Normalized)>>,
+    ) -> AfterRestore {
+        let before = self.restores.pop_front().unwrap_or_default();
+        let mut after = AfterRestore::default();
+        for (id, value) in restored.unwrap_or(before) {
+            match self.settable(id) {
+                Err(error) => after.refused.push((id, error)),
+                // A later restore is on its way and replaces the value, unless it fails.
+                Ok(_) if let Some(next) = self.restores.front_mut() => {
+                    if next.iter().all(|(other, _)| *other != id) {
+                        next.push((id, value));
+                    }
+                }
+                Ok(slot) if self.values[slot].is_none() => {
+                    self.write(slot, value);
+                    after.set.push((id, value));
+                }
+                Ok(_) => {}
             }
         }
+        after
     }
+}
+
+/// What the answer to a restore did with the values that came with it.
+#[derive(Debug, Default)]
+pub(crate) struct AfterRestore {
+    /// Those now set.
+    pub(crate) set: Vec<(ParamId, Normalized)>,
+    /// Those the plugin takes no value for, each with why.
+    pub(crate) refused: Vec<(ParamId, Error)>,
 }
 
 /// The processor's side: the values no request has carried yet. Nothing here allocates, frees, locks or waits.
