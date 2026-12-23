@@ -1,6 +1,11 @@
 //! The plugins of this server and the answers to what the client asks of them, all on the main thread.
 
 mod active;
+#[cfg(feature = "ara")]
+mod ara;
+#[cfg(not(feature = "ara"))]
+#[path = "plugins/no_ara.rs"]
+mod ara;
 mod editor;
 mod run_loop;
 
@@ -26,6 +31,8 @@ struct Instance {
     state: State,
     /// Its editor's window, while open.
     window: editor::Slot,
+    /// Its bind, if it has one. After `state`: the plugin is dropped first.
+    ara: ara::Side,
 }
 
 enum State {
@@ -44,6 +51,8 @@ pub(crate) struct Plugins {
     windows: os::Windows,
     /// The editors their user or their plugin has closed, until [`finish`](Plugins::finish) ends them.
     closing: Vec<InstanceId>,
+    /// The ARA objects that are no plugin's.
+    ara: ara::Ara,
 }
 
 impl Plugins {
@@ -55,6 +64,7 @@ impl Plugins {
             plugins: HashMap::new(),
             windows: os::Windows::new(),
             closing: Vec::new(),
+            ara: Default::default(),
         }
     }
 
@@ -73,6 +83,9 @@ impl Plugins {
             return false;
         };
         let name = ask.name();
+        if let Ask::Ara(body) = &ask {
+            return self.ara_request(plugin, call, body);
+        }
         // Before a value is read, the controller is told what the blocks gave the plugin, as a take tells it: an
         // answer to a block that the client has seen is then in the value.
         if matches!(ask, Ask::Value { .. }) {
@@ -107,7 +120,8 @@ impl Plugins {
         for &id in &raised {
             self.notices(id);
         }
-        !raised.is_empty()
+        let documents = self.ara_attend();
+        !raised.is_empty() || documents
     }
 
     /// Ends what is to end: the activations whose audio threads have let them go on, then the editors that were closed.
@@ -239,6 +253,7 @@ impl Plugins {
             signal,
             state: State::Active(active),
             window,
+            ara,
         }) = self.plugins.remove(&id)
         else {
             return;
@@ -252,6 +267,7 @@ impl Plugins {
                 signal,
                 state,
                 window,
+                ara,
             };
             self.plugins.insert(id, instance);
             self.tell_notices(id, notices);
@@ -285,6 +301,7 @@ impl Plugins {
                     signal,
                     state,
                     window,
+                    ara: ara::Side::default(),
                 };
                 self.plugins.insert(id, instance);
                 Ok(Answer::Loaded)
@@ -313,7 +330,12 @@ impl Plugins {
                         "activate: the plugin is active",
                     ));
                 };
-                let Instance { signal, window, .. } = instance;
+                let Instance {
+                    signal,
+                    window,
+                    ara,
+                    ..
+                } = instance;
                 let (state, answer) = if wide {
                     active::activate::<f64>(id, plugin, setup, handles, &edits, &signal)
                 } else {
@@ -324,6 +346,7 @@ impl Plugins {
                         signal,
                         state,
                         window,
+                        ara,
                     };
                     self.plugins.insert(id, instance);
                 }
@@ -350,8 +373,13 @@ impl Plugins {
                 match (&mut instance.state, ask) {
                     // An inactive plugin has no audio thread to be busy on; one that says so is dropped.
                     (State::Inactive(_), Ask::Close) => {
-                        match self.plugins.remove(&id).map(|instance| instance.state) {
-                            Some(State::Inactive(plugin)) => plugin
+                        match self.plugins.remove(&id) {
+                            // The bind goes after the plugin, as ARA has a host end them.
+                            Some(Instance {
+                                state: State::Inactive(plugin),
+                                ara: _bind,
+                                ..
+                            }) => plugin
                                 .close()
                                 .map(Answer::Closed)
                                 .map_err(|failed| failed.into_parts().1),

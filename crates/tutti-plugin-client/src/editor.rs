@@ -9,6 +9,7 @@ use tutti_plugin_types::{EditorSize, Error, ErrorKind, InstanceId};
 
 use crate::Reply;
 use crate::connection::Connection;
+use crate::reply;
 use crate::wire::{Answer, Ask, Parent};
 
 /// A plugin's editor, shown in a window the server makes, from [`Plugin::editor`](crate::Plugin::editor) or
@@ -110,7 +111,7 @@ impl<'a> Editor<'a> {
     pub fn open_in(&mut self, parent: &impl HasWindowHandle, scale: f64) -> Reply<EditorSize> {
         let parent = match window_id(parent) {
             Ok(parent) => parent,
-            Err(error) => return Reply::failed(error, Arc::clone(self.connection)),
+            Err(error) => return Reply::failed(error, Arc::clone(self.connection), reply::taken),
         };
         self.connection.ask(
             self.plugin,

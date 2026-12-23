@@ -17,26 +17,44 @@ use crate::connection::Connection;
 /// [`Plugin`](crate::Plugin) nobody takes is closed in the server.
 ///
 /// A reply keeps its server running.
+///
+/// `E` is the error of the call: [`Error`], or `tutti_ara::Error` for a call of ARA's (the `ara` feature).
 #[must_use = "what the server answers is only seen through the reply"]
-pub struct Reply<T> {
-    answer: Receiver<Result<T, Error>>,
+pub struct Reply<T, E = Error> {
+    answer: Receiver<Result<T, E>>,
+    /// The error of an answer that was taken already.
+    taken: fn() -> E,
     _connection: Arc<Connection>,
 }
 
-impl<T> Reply<T> {
-    pub(crate) fn new(answer: Receiver<Result<T, Error>>, connection: Arc<Connection>) -> Reply<T> {
+impl<T, E> Reply<T, E> {
+    pub(crate) fn new(
+        answer: Receiver<Result<T, E>>,
+        connection: Arc<Connection>,
+        taken: fn() -> E,
+    ) -> Reply<T, E> {
         Reply {
             answer,
+            taken,
             _connection: connection,
         }
     }
 
     /// A call that failed before the server was asked.
-    pub(crate) fn failed(error: Error, connection: Arc<Connection>) -> Reply<T> {
+    pub(crate) fn failed(error: E, connection: Arc<Connection>, taken: fn() -> E) -> Reply<T, E> {
+        Reply::answered(Err(error), connection, taken)
+    }
+
+    /// A reply that has its answer already.
+    pub(crate) fn answered(
+        value: Result<T, E>,
+        connection: Arc<Connection>,
+        taken: fn() -> E,
+    ) -> Reply<T, E> {
         let (sender, answer) = mpsc::sync_channel(1);
         // Room for one, and the receiver is here.
-        let _ = sender.send(Err(error));
-        Reply::new(answer, connection)
+        let _ = sender.send(value);
+        Reply::new(answer, connection, taken)
     }
 
     /// Takes the answer if it has arrived. It never waits.
@@ -45,11 +63,11 @@ impl<T> Reply<T> {
     ///
     /// [`TryRecvError::Empty`] while there is none, and [`TryRecvError::Failed`] when the call failed, the server has
     /// ended ([`ErrorKind::Gone`]) or the answer was taken already (also `Gone`).
-    pub fn try_recv(&self) -> Result<T, TryRecvError> {
+    pub fn try_recv(&self) -> Result<T, TryRecvError<E>> {
         match self.answer.try_recv() {
             Ok(answer) => answer.map_err(TryRecvError::Failed),
             Err(mpsc::TryRecvError::Empty) => Err(TryRecvError::Empty),
-            Err(mpsc::TryRecvError::Disconnected) => Err(TryRecvError::Failed(taken())),
+            Err(mpsc::TryRecvError::Disconnected) => Err(TryRecvError::Failed((self.taken)())),
         }
     }
 
@@ -58,11 +76,13 @@ impl<T> Reply<T> {
     /// # Errors
     ///
     /// [`RecvTimeoutError::Timeout`], and [`RecvTimeoutError::Failed`] as [`try_recv`](Self::try_recv).
-    pub fn recv_timeout(&self, timeout: Duration) -> Result<T, RecvTimeoutError> {
+    pub fn recv_timeout(&self, timeout: Duration) -> Result<T, RecvTimeoutError<E>> {
         match self.answer.recv_timeout(timeout) {
             Ok(answer) => answer.map_err(RecvTimeoutError::Failed),
             Err(mpsc::RecvTimeoutError::Timeout) => Err(RecvTimeoutError::Timeout),
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(RecvTimeoutError::Failed(taken())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(RecvTimeoutError::Failed((self.taken)()))
+            }
         }
     }
 
@@ -71,7 +91,7 @@ impl<T> Reply<T> {
     /// # Errors
     ///
     /// As [`recv_timeout`](Self::recv_timeout).
-    pub fn recv_deadline(&self, deadline: Instant) -> Result<T, RecvTimeoutError> {
+    pub fn recv_deadline(&self, deadline: Instant) -> Result<T, RecvTimeoutError<E>> {
         self.recv_timeout(deadline.saturating_duration_since(Instant::now()))
     }
 
@@ -80,40 +100,40 @@ impl<T> Reply<T> {
     /// # Errors
     ///
     /// The call failed, the server has ended or the answer was taken already.
-    pub fn recv(&self) -> Result<T, Error> {
-        self.answer.recv().unwrap_or_else(|_| Err(taken()))
+    pub fn recv(&self) -> Result<T, E> {
+        self.answer.recv().unwrap_or_else(|_| Err((self.taken)()))
     }
 }
 
-impl<T> fmt::Debug for Reply<T> {
+impl<T, E> fmt::Debug for Reply<T, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Reply").finish_non_exhaustive()
     }
 }
 
-fn taken() -> Error {
+pub(crate) fn taken() -> Error {
     Error::new(ErrorKind::Gone, "reply: the answer was taken already")
 }
 
 /// Why [`Reply::try_recv`] gave no value.
 #[derive(Debug)]
-pub enum TryRecvError {
+pub enum TryRecvError<E = Error> {
     /// No answer yet.
     Empty,
     /// The call failed.
-    Failed(Error),
+    Failed(E),
 }
 
 /// Why [`Reply::recv_timeout`] and [`Reply::recv_deadline`] gave no value.
 #[derive(Debug)]
-pub enum RecvTimeoutError {
+pub enum RecvTimeoutError<E = Error> {
     /// No answer in time. The call still runs, and the reply can be waited on again.
     Timeout,
     /// The call failed.
-    Failed(Error),
+    Failed(E),
 }
 
-impl fmt::Display for TryRecvError {
+impl<E: fmt::Display> fmt::Display for TryRecvError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             TryRecvError::Empty => f.write_str("reply: no answer yet"),
@@ -122,7 +142,7 @@ impl fmt::Display for TryRecvError {
     }
 }
 
-impl fmt::Display for RecvTimeoutError {
+impl<E: fmt::Display> fmt::Display for RecvTimeoutError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RecvTimeoutError::Timeout => f.write_str("reply: no answer in time"),
@@ -131,7 +151,7 @@ impl fmt::Display for RecvTimeoutError {
     }
 }
 
-impl error::Error for TryRecvError {
+impl<E: error::Error> error::Error for TryRecvError<E> {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
             TryRecvError::Empty => None,
@@ -140,7 +160,7 @@ impl error::Error for TryRecvError {
     }
 }
 
-impl error::Error for RecvTimeoutError {
+impl<E: error::Error> error::Error for RecvTimeoutError<E> {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
             RecvTimeoutError::Timeout => None,

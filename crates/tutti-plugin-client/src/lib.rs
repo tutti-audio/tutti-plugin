@@ -63,6 +63,8 @@
 #![forbid(unsafe_code)]
 
 mod activation;
+#[cfg(feature = "ara")]
+mod ara;
 mod connection;
 mod editor;
 mod gestures;
@@ -77,6 +79,11 @@ mod values;
 pub mod wire;
 
 pub use activation::{Activate, Close, Controller, Deactivate, Deactivated};
+#[cfg(feature = "ara")]
+pub use ara::{
+    AraFactory, Bound, CloseError, Content, ContentEvent, ContentTarget, DocumentController, Edit,
+    EditOutcome, EditorRenderer, EditorView, Events, Initialized, Notices, PlaybackRenderer,
+};
 pub use editor::Editor;
 pub use host::Host;
 pub use plugin::Plugin;
@@ -85,6 +92,8 @@ pub use reply::{RecvTimeoutError, Reply, TryRecvError};
 pub use server::{Server, ServerOptions, default_server_path};
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
 pub use raw_window_handle;
+#[cfg(feature = "ara")]
+pub use tutti_ara;
 pub use tutti_buffers;
 pub use tutti_events;
 pub use tutti_midi1;

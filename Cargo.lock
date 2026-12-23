@@ -636,6 +636,9 @@ name = "rgb"
 version = "0.8.53"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "rustix"
@@ -985,6 +988,7 @@ dependencies = [
  "bitflags",
  "loom",
  "rgb",
+ "serde",
  "tutti-ara-sys",
  "tutti-clap",
  "tutti-music",
@@ -1198,6 +1202,7 @@ dependencies = [
  "postcard",
  "raw-window-handle",
  "serde",
+ "tutti-ara",
  "tutti-buffers",
  "tutti-events",
  "tutti-ipc-channel",
@@ -1328,6 +1333,7 @@ dependencies = [
  "rustix",
  "tempfile",
  "thread-priority",
+ "tutti-ara",
  "tutti-fault-plugin",
  "tutti-ipc-channel",
  "tutti-ipc-exchange",
@@ -1338,6 +1344,7 @@ dependencies = [
  "tutti-rt-main-thread",
  "tutti-rt-scope",
  "tutti-shared-plugin",
+ "tutti-units",
  "windows-sys",
  "x11rb",
 ]

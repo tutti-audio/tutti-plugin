@@ -24,6 +24,7 @@ use tutti_plugin_types::{Activation, ControllerCounts, Error, ErrorKind, Instanc
 
 use crate::heard::Heard;
 use crate::host::Wake;
+use crate::reply;
 use crate::wire::{self, Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, Request, VERSION};
 use crate::{Reply, ServerOptions};
 
@@ -63,9 +64,14 @@ struct Call {
     answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
 }
 
-/// What has arrived for a plugin.
+/// Where the messages about an object of the server's that is no plugin go. It runs on the reader thread, with
+/// nothing locked.
+pub(crate) type Sink = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
+/// What has arrived for a plugin, or for another object of the server's that has a wake.
 struct Plugin {
     wake: Option<Wake>,
+    sink: Option<Sink>,
     notices: Vec<Notice>,
     /// What the server last said of the active plugin.
     status: Option<(Activation, ControllerCounts)>,
@@ -189,12 +195,55 @@ impl Connection {
     pub(crate) fn add(&self, plugin: InstanceId, wake: Option<Wake>) {
         let added = Plugin {
             wake,
+            sink: None,
             notices: Vec::new(),
             status: None,
             heard: None,
             editor_open: false,
         };
         self.shared.state().plugins.insert(plugin, added);
+    }
+
+    /// Records an object whose messages go to `sink`, after which `wake` runs.
+    #[cfg(feature = "ara")]
+    pub(crate) fn add_sink(&self, object: InstanceId, wake: Option<Wake>, sink: Sink) {
+        self.add(object, wake);
+        if let Some(added) = self.shared.state().plugins.get_mut(&object) {
+            added.sink = Some(sink);
+        }
+    }
+
+    /// The wake of `plugin`.
+    #[cfg(feature = "ara")]
+    pub(crate) fn wake_of(&self, plugin: InstanceId) -> Option<Wake> {
+        let state = self.shared.state();
+        state.plugins.get(&plugin).and_then(|p| p.wake.clone())
+    }
+
+    /// Queues a request that has no answer. What cannot be queued is for a server that has ended, or is longer than a
+    /// message may be.
+    #[cfg(feature = "ara")]
+    pub(crate) fn tell(&self, target: InstanceId, ask: Ask<'_>) -> Result<(), Error> {
+        let name = ask.name();
+        let call = {
+            let mut state = self.shared.state();
+            state.last_call += 1;
+            state.last_call
+        };
+        let request = Request {
+            call,
+            plugin: target,
+            ask,
+        };
+        let message = wire::encode(name, &request)?;
+        match &self.shared.state().queue {
+            Some(queue) => {
+                // A writer that has stopped has ended the channel.
+                let _ = queue.send((message, Vec::new()));
+                Ok(())
+            }
+            None => Err(gone(name, self.shared.exit())),
+        }
     }
 
     pub(crate) fn remove(&self, plugin: InstanceId) {
@@ -281,10 +330,7 @@ impl Connection {
 
     /// A reply that has its answer already.
     pub(crate) fn ready<T>(self: &Arc<Connection>, value: T) -> Reply<T> {
-        let (sender, reply) = mpsc::sync_channel(1);
-        // The receiver is at hand.
-        let _ = sender.send(Ok(value));
-        Reply::new(reply, Arc::clone(self))
+        Reply::answered(Ok(value), Arc::clone(self), reply::taken)
     }
 
     /// Queues `ask` about `plugin`. `take` makes the reply's value of the answer, on the reader thread, or here when
@@ -306,6 +352,19 @@ impl Connection {
         handles: Vec<OwnedHandle>,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, Error> + Send + 'static,
     ) -> Reply<T> {
+        self.ask_as(plugin, ask, handles, reply::taken, take)
+    }
+
+    /// [`ask_with`](Self::ask_with), for a reply whose error is not [`Error`]. `taken` is the error of an answer that
+    /// was taken already.
+    pub(crate) fn ask_as<T: Send + 'static, E: Send + 'static>(
+        self: &Arc<Connection>,
+        plugin: InstanceId,
+        ask: Ask<'_>,
+        handles: Vec<OwnedHandle>,
+        taken: fn() -> E,
+        take: impl FnOnce(Result<Answer, Error>) -> Result<T, E> + Send + 'static,
+    ) -> Reply<T, E> {
         let (value, reply) = mpsc::sync_channel(1);
         let answer = move |answer| {
             // A reply that was dropped gives the value back, and it is dropped here.
@@ -314,7 +373,7 @@ impl Connection {
         if let Err((answer, error)) = self.send(plugin, ask, handles, Box::new(answer)) {
             answer(Err(error));
         }
-        Reply::new(reply, Arc::clone(self))
+        Reply::new(reply, Arc::clone(self), taken)
     }
 
     #[expect(clippy::type_complexity, reason = "the answer is handed back with why")]
@@ -503,6 +562,19 @@ fn arrived(shared: &Shared, message: Message) {
                 plugin.wake.clone()
             });
             raise(wake);
+        }
+        Message::Ara { target, body } => {
+            let to = shared
+                .state()
+                .plugins
+                .get(&target)
+                .map(|object| (object.sink.clone(), object.wake.clone()));
+            if let Some((sink, wake)) = to {
+                if let Some(sink) = sink {
+                    sink(&body);
+                }
+                raise(wake);
+            }
         }
         Message::Status {
             plugin,

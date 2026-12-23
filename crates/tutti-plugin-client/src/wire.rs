@@ -6,7 +6,6 @@
 use std::borrow::Cow;
 use std::ffi::OsString;
 
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
@@ -15,10 +14,12 @@ use tutti_plugin_types::{
 };
 use tutti_units::Normalized;
 
+#[cfg(feature = "ara")]
+pub mod ara;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -123,6 +124,9 @@ pub enum Ask<'a> {
         scale: f64,
     },
     Close,
+    /// An ARA request: the bytes of a `wire::ara::Ask`, about the object `Request::plugin` numbers. A server built
+    /// without ARA answers that it was.
+    Ara(Cow<'a, [u8]>),
 }
 
 impl Ask<'_> {
@@ -151,6 +155,7 @@ impl Ask<'_> {
             Ask::EditorSetSize { .. } => "set_size",
             Ask::EditorSetScale { .. } => "set_scale",
             Ask::Close => "close",
+            Ask::Ara(_) => "ara",
         }
     }
 }
@@ -176,6 +181,8 @@ pub enum Message {
     },
     /// The editor of `plugin` opened or closed, sent before what follows from it.
     Editor { plugin: InstanceId, open: bool },
+    /// What an ARA document has to say: the bytes of a `wire::ara::Notify`.
+    Ara { target: InstanceId, body: Vec<u8> },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -211,6 +218,8 @@ pub enum Answer {
     /// Of [`Ask::EditorSetSize`] and [`Ask::EditorSetScale`].
     EditorSet,
     Closed(Closed),
+    /// Of [`Ask::Ara`]: the bytes of a `Result<wire::ara::Answer, tutti_ara::Error>`.
+    Ara(Vec<u8>),
 }
 
 /// The bytes of `message`, the one place the length of a message is limited.
@@ -238,7 +247,7 @@ pub fn encode(call: &str, message: &impl Serialize) -> Result<Vec<u8>, Error> {
 /// # Errors
 ///
 /// [`ErrorKind::Malformed`] for bytes that are no such value.
-pub fn decode<T: DeserializeOwned>(message: &[u8]) -> Result<T, Error> {
+pub fn decode<'a, T: Deserialize<'a>>(message: &'a [u8]) -> Result<T, Error> {
     postcard::from_bytes(message).map_err(|e| {
         Error::new(ErrorKind::Malformed, "a message that cannot be read").with_source(e)
     })

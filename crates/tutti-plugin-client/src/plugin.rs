@@ -47,6 +47,11 @@ impl Plugin {
         self.id
     }
 
+    #[cfg(feature = "ara")]
+    pub(crate) fn connection(&self) -> &Arc<Connection> {
+        &self.connection
+    }
+
     /// The format of this plugin.
     #[must_use]
     pub fn format(&self) -> Format {

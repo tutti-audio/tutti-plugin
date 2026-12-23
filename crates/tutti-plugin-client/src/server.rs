@@ -47,6 +47,11 @@ pub fn default_server_path() -> io::Result<PathBuf> {
 /// The next instance's number. The client numbers, as two servers would number the same.
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
+/// A number no other object of a server's that this process names has.
+pub(crate) fn next_id() -> InstanceId {
+    InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed))
+}
+
 /// One server process. See the [crate's documentation](crate) for its threads and what keeps it running.
 #[derive(Debug)]
 pub struct Server {
@@ -79,7 +84,7 @@ impl Server {
     ///
     /// The id of the [`Plugin`] is this process's: no two plugins it loads share one, in one server or in two.
     pub fn load(&self, file: impl Into<PathBuf>, id: &PluginId, host: Host) -> Reply<Plugin> {
-        let instance = InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed));
+        let instance = next_id();
         let format = id.format();
         self.connection.add(instance, host.wake());
         let ask = Ask::Load {

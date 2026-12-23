@@ -63,6 +63,8 @@ fn ends(event: &Event) -> bool {
         return true;
     };
     match ask {
+        // ARA's calls end objects, and none is to run under a plugin's frames, a licensing dialog's loop among them.
+        Ask::Ara(_) => true,
         // An activation that fails may lose its plugin.
         Ask::Activate { .. } | Ask::Deactivate | Ask::Abandon | Ask::CloseEditor | Ask::Close => {
             true
