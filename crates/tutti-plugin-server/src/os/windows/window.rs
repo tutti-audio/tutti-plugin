@@ -544,6 +544,11 @@ impl Window {
         done
     }
 
+    /// Asks for `size` in answer to a size the window was given.
+    pub(crate) fn correct_size(&self, _outside: EditorSize, size: EditorSize) {
+        self.resize(size);
+    }
+
     pub(crate) fn resizable(&self) -> bool {
         self.0.resizable.get()
     }

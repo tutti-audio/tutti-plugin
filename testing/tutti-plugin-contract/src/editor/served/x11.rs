@@ -2,7 +2,7 @@
 //! connection do to the server's window.
 //!
 //! The display has no window manager, so the server's window is the one child of the root that has a name, and a
-//! configure or a focus from here reaches it as asked.
+//! configure or a focus from here reaches it as asked. A case that needs one has this connection be it.
 
 use std::cell::RefCell;
 use std::io::{BufRead as _, BufReader};
@@ -16,9 +16,9 @@ use tutti_shared_plugin::transcript::Kind;
 use x11rb::connection::Connection as _;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
-    EventMask, InputFocus, KEY_PRESS_EVENT, KeyButMask, KeyPressEvent, MapState, PropMode,
-    WindowClass,
+    AtomEnum, CONFIGURE_NOTIFY_EVENT, ChangeWindowAttributesAux, ClientMessageEvent, ConfigWindow,
+    ConfigureNotifyEvent, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask,
+    InputFocus, KEY_PRESS_EVENT, KeyButMask, KeyPressEvent, MapState, PropMode, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -37,6 +37,7 @@ pub(super) fn cases(format: Format) -> Vec<(&'static str, EditorCase)> {
     let mut list: Vec<(&'static str, EditorCase)> = vec![
         ("a_window_its_user_closes_ends_the_editor", user_closes),
         ("a_size_a_user_drags_to_is_the_plugins", user_resizes),
+        ("a_size_a_window_manager_keeps_is_answered_once", kept_size),
         ("a_window_inside_is_embedded_and_given_keys", embedded),
         ("the_displays_scale_is_given_and_its_change", scale),
         ("without_a_display_an_open_fails_and_audio_runs", no_display),
@@ -296,6 +297,61 @@ impl Display {
         window
     }
 
+    /// Has this connection be the window manager: the others' requests to lay out a window come to it as events.
+    fn manage(&self) {
+        let redirect =
+            ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_REDIRECT);
+        self.connection
+            .change_window_attributes(self.root, &redirect)
+            .expect("a window manager")
+            .check()
+            .expect("a window manager");
+    }
+
+    /// Sizes `window`, as its window manager.
+    fn give(&self, window: u32, size: (u32, u32)) {
+        let aux = ConfigureWindowAux::new().width(size.0).height(size.1);
+        self.connection
+            .configure_window(window, &aux)
+            .expect("a configure")
+            .check()
+            .expect("a configure");
+    }
+
+    /// The size that is next asked of `window`.
+    fn requested(&self, window: u32) -> (u16, u16) {
+        self.event("a request to size the window", |event| match event {
+            Event::ConfigureRequest(r)
+                if r.window == window && r.value_mask.contains(ConfigWindow::WIDTH) =>
+            {
+                Some((r.width, r.height))
+            }
+            _ => None,
+        })
+    }
+
+    /// Denies a request: `window` is told it has `size`, which it has.
+    fn say_size(&self, window: u32, size: (u16, u16)) {
+        let event = ConfigureNotifyEvent {
+            response_type: CONFIGURE_NOTIFY_EVENT,
+            sequence: 0,
+            event: window,
+            window,
+            above_sibling: x11rb::NONE,
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+            border_width: 0,
+            override_redirect: false,
+        };
+        self.connection
+            .send_event(false, window, EventMask::STRUCTURE_NOTIFY, event)
+            .expect("told")
+            .check()
+            .expect("told");
+    }
+
     /// The XEmbed message that comes next to `window`.
     fn told(&self, window: u32) -> u32 {
         let embed = self.atom("_XEMBED");
@@ -486,20 +542,51 @@ fn user_resizes(ctx: &Ctx<'_>, screen: &Screen) {
     let window = u32::try_from(handle).expect("an X window");
     let mut calls = Calls::new();
     calls.of(&mut plugin);
-    let dragged = ConfigureWindowAux::new().width(437).height(319);
-    x.connection
-        .configure_window(window, &dragged)
-        .expect("a configure")
-        .check()
-        .expect("a configure");
-    x.sized(handle, (430, 310));
+    // Twice the same size: the window took the plugin's in between, so the second is answered as the first was.
+    for _ in 0..2 {
+        let dragged = ConfigureWindowAux::new().width(437).height(319);
+        x.connection
+            .configure_window(window, &dragged)
+            .expect("a configure")
+            .check()
+            .expect("a configure");
+        x.sized(handle, (430, 310));
+        let mut made = Vec::new();
+        until("the size is given", || {
+            made.extend(calls.of(&mut plugin));
+            made.contains(&(Kind::EditorSetSize, 430, 310.0))
+                .then_some(())
+        });
+        assert!(made.contains(&(Kind::EditorAdjust, 437, 319.0)), "{made:?}");
+    }
+    close(plugin);
+}
+
+/// A window manager that keeps its own size (a tiling one): it denies each request and says its size again, as
+/// ICCCM 4.1.5 has it. That size is answered once, and then the window is left alone.
+fn kept_size(ctx: &Ctx<'_>, screen: &Screen) {
+    let x = &screen.x;
+    let mut plugin = load(ctx);
+    open(editor(&mut plugin));
+    let handle = parent(transcripts(&mut plugin));
+    let window = u32::try_from(handle).expect("an X window");
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    x.manage();
+    x.give(window, (1001, 701));
+    assert_eq!(x.requested(window), (1000, 700), "the plugin's nearest");
+    x.say_size(window, (1001, 701));
+    // Another size behind it: the requests come in order, so the next is for this one.
+    x.give(window, (437, 319));
+    assert_eq!(x.requested(window), (430, 310));
     let mut made = Vec::new();
-    until("the size is given", || {
+    until("the second size is given", || {
         made.extend(calls.of(&mut plugin));
         made.contains(&(Kind::EditorSetSize, 430, 310.0))
             .then_some(())
     });
-    assert!(made.contains(&(Kind::EditorAdjust, 437, 319.0)), "{made:?}");
+    let adjusted = made.iter().filter(|call| call.0 == Kind::EditorAdjust);
+    assert_eq!(adjusted.count(), 2, "one for each size: {made:?}");
     close(plugin);
 }
 

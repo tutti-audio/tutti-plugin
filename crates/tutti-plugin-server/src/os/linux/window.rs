@@ -83,6 +83,9 @@ struct State {
     size: Cell<(u32, u32)>,
     /// The request that gave the last size: what the server says of the window before it is of an earlier one.
     asked: Cell<u64>,
+    /// The size from outside that was last answered with another one, until the window has had a size asked of it. A
+    /// window manager that keeps its own size says that one again.
+    corrected: Cell<Option<(u32, u32)>>,
     resizable: Cell<bool>,
     focused: Cell<bool>,
     /// The window the plugin made inside, 0 for none.
@@ -258,10 +261,22 @@ impl Windows {
                     return;
                 };
                 let size = (u32::from(notify.width), u32::from(notify.height));
-                if sequence < state.asked.get() || size == state.size.get() {
+                if sequence < state.asked.get() {
+                    return;
+                }
+                let corrected = state.corrected.get();
+                if size == state.size.get() {
+                    if corrected != Some(size) {
+                        state.corrected.set(None);
+                    }
                     return;
                 }
                 state.size.set(size);
+                // It has been answered, and another answer would only bring it again.
+                if corrected == Some(size) {
+                    return;
+                }
+                state.corrected.set(None);
                 (state, Event::Resized(EditorSize::new(size.0, size.1)))
             }
             XEvent::CreateNotify(notify) => {
@@ -548,6 +563,7 @@ impl State {
             id,
             size: Cell::new((1, 1)),
             asked: Cell::new(0),
+            corrected: Cell::new(None),
             resizable: Cell::new(false),
             focused: Cell::new(false),
             child: Cell::new(0),
@@ -817,6 +833,14 @@ impl Window {
         state.asked.set(cookie.sequence_number());
         // Before the plugin draws over its own connection.
         state.display.connection.sync().is_ok()
+    }
+
+    /// Asks for `size` in answer to `outside`, a size the window was given. When the window is given `outside` again
+    /// without having had `size`, no [`Event::Resized`] says so, and the window is left as it is.
+    pub(crate) fn correct_size(&self, outside: EditorSize, size: EditorSize) {
+        if self.resize(size) {
+            self.0.corrected.set(Some((outside.width, outside.height)));
+        }
     }
 
     pub(crate) fn resizable(&self) -> bool {

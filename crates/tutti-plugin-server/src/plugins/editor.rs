@@ -360,7 +360,7 @@ impl Plugins {
                 let size = self.sizing(window, asked);
                 if let Some(window) = self.window(id) {
                     if size != asked {
-                        window.resize(size);
+                        window.correct_size(asked, size);
                     }
                     if window.resizable()
                         && let Some(mut editor) = self.editor(id)
