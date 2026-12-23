@@ -1,0 +1,504 @@
+//! What lets an ARA case run in both hostings: the calls the cases make, over `tutti-plugin-host` in this process or
+//! `tutti-plugin-client` to a server. Each does what its hosting does; a server's calls are waited for.
+
+#![allow(
+    clippy::large_enum_variant,
+    reason = "a case holds one of each, and boxing would move what it tests"
+)]
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use tutti_buffers::{Planes, PlanesMut};
+use tutti_plugin_client as client;
+use tutti_plugin_db::PluginId;
+use tutti_plugin_host as host;
+use tutti_plugin_host::tutti_ara::{
+    self, AssertMode, AudioModificationId, AudioModificationProperties, AudioSourceId,
+    AudioSourceProperties, Companion, Counts, DocumentProperties, Error, Generation, HostServices,
+    MusicalContextId, MusicalContextProperties, PlaybackRegionId, PlaybackRegionProperties,
+    RegionSequenceId, RegionSequenceProperties, Roles,
+};
+use tutti_plugin_types::{Output, Ports, Process, Setup, State};
+use tutti_units::Samples;
+
+use crate::support::main_thread;
+
+/// Only a hang runs this out.
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// The `contract-server` example, which cargo builds with the tests: `target/<profile>/examples`, beside the
+/// directory the test binary is in.
+fn server_path() -> PathBuf {
+    let name = format!("contract-server{}", std::env::consts::EXE_SUFFIX);
+    let exe = std::env::current_exe().expect("the running executable's path");
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join("examples").join(&name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "{name} was not found: build it (`cargo build -p tutti-plugin-contract --examples`)"
+            )
+        })
+}
+
+/// Waits for a server's answer to an ARA call.
+fn answer<T>(reply: &client::Reply<T, Error>) -> Result<T, Error> {
+    reply.recv_timeout(LIMIT).map_err(|e| match e {
+        client::RecvTimeoutError::Failed(error) => error,
+        other => panic!("the server did not answer: {other}"),
+    })
+}
+
+/// Waits for a server's answer to a plugin call.
+fn answered<T>(reply: &client::Reply<T>) -> T {
+    reply
+        .recv_timeout(LIMIT)
+        .unwrap_or_else(|e| panic!("the server did not answer: {e}"))
+}
+
+/// Where a case's plugins run.
+pub(crate) enum Hosting {
+    InProcess,
+    Server(client::Server),
+}
+
+impl Hosting {
+    pub(crate) fn server() -> Hosting {
+        let server = client::Server::spawn(client::ServerOptions::new(server_path()))
+            .unwrap_or_else(|e| panic!("the server does not start: {e}"));
+        Hosting::Server(server)
+    }
+
+    pub(crate) fn load(&self, path: &Path, id: &PluginId) -> Plugin {
+        match self {
+            Hosting::InProcess => Plugin::Local(
+                host::Load::new(path, id, host::Host::new("ara", "1"))
+                    .run(main_thread())
+                    .unwrap_or_else(|e| panic!("the plugin does not load: {e}")),
+            ),
+            Hosting::Server(server) => Plugin::Remote(answered(&server.load(
+                path,
+                id,
+                client::Host::new("ara", "1"),
+            ))),
+        }
+    }
+}
+
+pub(crate) enum Plugin {
+    Local(host::Plugin),
+    Remote(client::Plugin),
+}
+
+impl Plugin {
+    pub(crate) fn ara_factory(&self) -> Result<Option<Factory>, Error> {
+        match self {
+            Plugin::Local(plugin) => Ok(plugin.ara_factory(main_thread())?.map(Factory::Local)),
+            Plugin::Remote(plugin) => Ok(answer(&plugin.ara_factory())?.map(Factory::Remote)),
+        }
+    }
+
+    pub(crate) fn bind_ara(
+        &mut self,
+        document: &Document,
+        known: Roles,
+        assigned: Roles,
+    ) -> Result<Bound, Error> {
+        match (self, document) {
+            (Plugin::Local(plugin), Document::Local(document)) => {
+                plugin.bind_ara(document, known, assigned).map(Bound::Local)
+            }
+            (Plugin::Remote(plugin), Document::Remote(document)) => {
+                answer(&plugin.bind_ara(document, known, assigned)).map(Bound::Remote)
+            }
+            _ => panic!("a case has one hosting"),
+        }
+    }
+
+    pub(crate) fn ara_playback_renderer<'a>(
+        &'a mut self,
+        bound: &'a mut Bound,
+    ) -> Result<PlaybackRenderer<'a>, Error> {
+        match (self, bound) {
+            (Plugin::Local(plugin), Bound::Local(bound)) => plugin
+                .ara_playback_renderer(bound)
+                .map(PlaybackRenderer::Local),
+            (Plugin::Remote(plugin), Bound::Remote(bound)) => plugin
+                .ara_playback_renderer(bound)
+                .map(PlaybackRenderer::Remote),
+            _ => panic!("a case has one hosting"),
+        }
+    }
+
+    fn ports(&mut self) -> Ports {
+        match self {
+            Plugin::Local(plugin) => plugin.ports().expect("the plugin's ports"),
+            Plugin::Remote(plugin) => answered(&plugin.ports()),
+        }
+    }
+
+    pub(crate) fn restore(&mut self, state: &State) {
+        match self {
+            Plugin::Local(plugin) => plugin.restore(state).expect("restore"),
+            Plugin::Remote(plugin) => answered(&plugin.restore(state)),
+        }
+    }
+
+    /// Asks for the editor of a plugin that makes none, which passes its bind point all the same.
+    pub(crate) fn ask_for_an_editor(&mut self) {
+        match self {
+            Plugin::Local(plugin) => assert!(plugin.editor().is_none()),
+            Plugin::Remote(plugin) => {
+                let mut editor = plugin.editor().expect("a server's plugin has a handle");
+                editor
+                    .open("no editor")
+                    .recv_timeout(LIMIT)
+                    .expect_err("the shell makes no view");
+            }
+        }
+    }
+
+    /// Activates with each port at the channels the plugin declares. Reads the ports, so a bind comes before it.
+    pub(crate) fn activate(mut self) -> (Controller, Processor) {
+        let ports = self.ports();
+        let setup = setup(&ports);
+        match self {
+            Plugin::Local(plugin) => {
+                let (controller, processor) = plugin
+                    .activate::<f32>(setup)
+                    .unwrap_or_else(|e| panic!("the plugin does not activate: {e:?}"));
+                (Controller::Local(controller), Processor::Local(processor))
+            }
+            Plugin::Remote(plugin) => {
+                let (controller, processor) = answered(&plugin.activate::<f32>(setup))
+                    .unwrap_or_else(|e| panic!("the plugin does not activate: {e:?}"));
+                (Controller::Remote(controller), Processor::Remote(processor))
+            }
+        }
+    }
+
+    pub(crate) fn close(self) {
+        match self {
+            Plugin::Local(plugin) => {
+                plugin
+                    .close()
+                    .unwrap_or_else(|e| panic!("the plugin does not close: {e}"));
+            }
+            Plugin::Remote(plugin) => {
+                answered(&plugin.close());
+            }
+        }
+    }
+}
+
+fn setup(ports: &Ports) -> Setup {
+    let declared =
+        |ports: &[tutti_plugin_types::AudioPort]| ports.iter().map(|p| Some(p.channels)).collect();
+    let layout = tutti_plugin_types::Layout::new(
+        ports,
+        declared(&ports.audio_inputs),
+        declared(&ports.audio_outputs),
+    )
+    .expect("one entry per audio port");
+    let frames = Samples::new(crate::support::FRAMES);
+    let block = tutti_buffers::MaxBlock::new(frames).expect("a block");
+    Setup::new(tutti_units::SampleRate::HZ_48000, block, layout)
+}
+
+pub(crate) enum Controller {
+    Local(host::Controller),
+    Remote(client::Controller),
+}
+
+pub(crate) enum Processor {
+    Local(host::Processor<f32>),
+    Remote(client::Processor<f32>),
+}
+
+impl Controller {
+    pub(crate) fn deactivate(self, processor: Processor) -> Plugin {
+        match (self, processor) {
+            (Controller::Local(controller), Processor::Local(processor)) => Plugin::Local(
+                controller
+                    .deactivate(processor)
+                    .unwrap_or_else(|e| panic!("deactivate: {e:?}"))
+                    .plugin,
+            ),
+            (Controller::Remote(controller), Processor::Remote(processor)) => Plugin::Remote(
+                answered(&controller.deactivate(processor))
+                    .unwrap_or_else(|e| panic!("deactivate: {e:?}"))
+                    .plugin,
+            ),
+            _ => panic!("a case has one hosting"),
+        }
+    }
+}
+
+impl Processor {
+    pub(crate) fn process(&mut self, mut call: Process<'_, '_, '_, f32>) {
+        let mut out = Output::new(&Default::default());
+        match self {
+            // Another thread than the plugin's, as an audio callback's is.
+            Processor::Local(processor) => std::thread::scope(|scope| {
+                scope
+                    .spawn(|| processor.process(call, &mut out).expect("a block runs"))
+                    .join()
+                    .expect("the block's thread");
+            }),
+            Processor::Remote(processor) => {
+                let audio: &mut [PlanesMut<'_, f32>] = std::mem::take(&mut call.audio_out);
+                processor.send(&call).expect("a block is sent");
+                processor
+                    .recv_deadline(Instant::now() + LIMIT, audio, &mut out)
+                    .expect("a block runs");
+            }
+        }
+    }
+}
+
+/// One silent block over `ports` stereo ports each way.
+pub(crate) fn run_a_block(ports: usize, processor: &mut Processor) {
+    let frames = crate::support::FRAMES;
+    let input = vec![0.0_f32; 2 * frames];
+    let mut output = vec![0.0_f32; 2 * frames * ports];
+    let ins: Vec<_> = (0..ports)
+        .map(|_| Planes::new(&input, tutti_buffers::ChannelCount::STEREO).expect("planes"))
+        .collect();
+    let mut outs: Vec<_> = output
+        .chunks_mut(2 * frames)
+        .map(|port| PlanesMut::new(port, tutti_buffers::ChannelCount::STEREO).expect("planes"))
+        .collect();
+    let call = Process::<f32>::new(Samples::new(frames))
+        .audio_in(&ins)
+        .audio_out(&mut outs);
+    processor.process(call);
+}
+
+pub(crate) enum Factory {
+    Local(tutti_ara::Factory),
+    Remote(client::AraFactory),
+}
+
+impl Factory {
+    pub(crate) fn factory_id(&self) -> String {
+        match self {
+            Factory::Local(factory) => factory.factory_id().to_string(),
+            Factory::Remote(factory) => factory.info().factory_id().to_string(),
+        }
+    }
+
+    pub(crate) fn companion(&self) -> Companion {
+        match self {
+            Factory::Local(factory) => factory.companion(),
+            Factory::Remote(factory) => factory.info().companion(),
+        }
+    }
+
+    pub(crate) fn initialize(&self) -> Initialized {
+        match self {
+            Factory::Local(factory) => Initialized::Local(
+                factory
+                    .initialize(main_thread(), Generation::V2_3Final, AssertMode::Count)
+                    .expect("initialize"),
+            ),
+            Factory::Remote(factory) => Initialized::Remote(
+                answer(&factory.initialize(Generation::V2_3Final, AssertMode::Count))
+                    .expect("initialize"),
+            ),
+        }
+    }
+}
+
+pub(crate) enum Initialized {
+    Local(tutti_ara::Initialized),
+    Remote(client::Initialized),
+}
+
+impl Initialized {
+    pub(crate) fn create_controller(
+        &self,
+        services: HostServices,
+        properties: &DocumentProperties<'_>,
+    ) -> Document {
+        match self {
+            Initialized::Local(init) => Document::Local(
+                init.create_controller(main_thread(), services, properties)
+                    .expect("a document controller"),
+            ),
+            Initialized::Remote(init) => Document::Remote(
+                answer(&init.create_controller(services, properties))
+                    .expect("a document controller"),
+            ),
+        }
+    }
+
+    pub(crate) fn close(self) {
+        match self {
+            Initialized::Local(init) => {
+                let panicked = init.close(main_thread()).expect("nothing uses it");
+                assert!(panicked.is_none(), "{panicked:?}");
+            }
+            Initialized::Remote(init) => {
+                let panicked = answer(&init.close())
+                    .expect("an answer")
+                    .expect("nothing uses it");
+                assert!(panicked.is_none(), "{panicked:?}");
+            }
+        }
+    }
+}
+
+pub(crate) enum Document {
+    Local(tutti_ara::DocumentController),
+    Remote(client::DocumentController),
+}
+
+impl Document {
+    pub(crate) fn edit(&mut self) -> Edit<'_> {
+        match self {
+            Document::Local(document) => Edit::Local {
+                edit: document.edit().expect("an edit cycle"),
+                errors: Vec::new(),
+            },
+            Document::Remote(document) => Edit::Remote(document.edit()),
+        }
+    }
+
+    pub(crate) fn close(self) -> Result<Counts, (Document, Error)> {
+        match self {
+            Document::Local(document) => document.close(main_thread()).map_err(|failed| {
+                let (document, error) = failed.into_parts();
+                (Document::Local(document), error)
+            }),
+            Document::Remote(document) => answer(&document.close())
+                .expect("an answer")
+                .map_err(|failed| (Document::Remote(failed.document), failed.error)),
+        }
+    }
+}
+
+/// An edit cycle. In process each call answers at once, from a server at the end: either way [`finish`](Edit::finish)
+/// has the errors by their places.
+pub(crate) enum Edit<'a> {
+    Local {
+        edit: tutti_ara::Edit<'a>,
+        errors: Vec<Result<(), Error>>,
+    },
+    Remote(client::Edit<'a>),
+}
+
+macro_rules! edit_calls {
+    ($($name:ident($($arg:ident: $type:ty),*);)*) => {
+        impl Edit<'_> {
+            $(
+                pub(crate) fn $name(&mut self, $($arg: $type),*) {
+                    match self {
+                        Edit::Local { edit, errors } => errors.push(edit.$name($($arg),*)),
+                        Edit::Remote(edit) => edit.$name($($arg),*),
+                    }
+                }
+            )*
+        }
+    };
+}
+
+edit_calls! {
+    create_musical_context(id: MusicalContextId, properties: &MusicalContextProperties<'_>);
+    create_region_sequence(id: RegionSequenceId, properties: &RegionSequenceProperties<'_>);
+    create_audio_source(id: AudioSourceId, properties: &AudioSourceProperties<'_>);
+    create_audio_modification(
+        id: AudioModificationId,
+        source: AudioSourceId,
+        properties: &AudioModificationProperties<'_>
+    );
+    create_playback_region(
+        id: PlaybackRegionId,
+        modification: AudioModificationId,
+        properties: &PlaybackRegionProperties<'_>
+    );
+    destroy_playback_region(id: PlaybackRegionId);
+}
+
+impl Edit<'_> {
+    /// Ends the cycle: every call of it must have done what it says.
+    #[track_caller]
+    pub(crate) fn finish(self) {
+        match self {
+            Edit::Local { edit, errors } => {
+                edit.finish();
+                for (place, made) in errors.into_iter().enumerate() {
+                    made.unwrap_or_else(|e| panic!("call {place} of the cycle: {e}"));
+                }
+            }
+            Edit::Remote(edit) => {
+                let outcome = answer(&edit.finish()).expect("the cycle ends");
+                assert!(outcome.is_ok(), "{:?}", outcome.errors);
+            }
+        }
+    }
+}
+
+pub(crate) enum Bound {
+    Local(tutti_ara::Bound),
+    Remote(client::Bound),
+}
+
+impl Bound {
+    pub(crate) fn assigned(&self) -> Roles {
+        match self {
+            Bound::Local(bound) => bound.assigned(),
+            Bound::Remote(bound) => bound.assigned(),
+        }
+    }
+
+    pub(crate) fn editor_renderer(&mut self) -> Option<EditorRenderer<'_>> {
+        match self {
+            Bound::Local(bound) => bound.editor_renderer().map(EditorRenderer::Local),
+            Bound::Remote(bound) => bound.editor_renderer().map(EditorRenderer::Remote),
+        }
+    }
+}
+
+pub(crate) enum PlaybackRenderer<'a> {
+    Local(tutti_ara::PlaybackRenderer<'a>),
+    Remote(client::PlaybackRenderer<'a>),
+}
+
+impl PlaybackRenderer<'_> {
+    pub(crate) fn add_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
+        match self {
+            PlaybackRenderer::Local(renderer) => renderer.add_region(id),
+            PlaybackRenderer::Remote(renderer) => answer(&renderer.add_region(id)),
+        }
+    }
+
+    pub(crate) fn remove_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
+        match self {
+            PlaybackRenderer::Local(renderer) => renderer.remove_region(id),
+            PlaybackRenderer::Remote(renderer) => answer(&renderer.remove_region(id)),
+        }
+    }
+}
+
+pub(crate) enum EditorRenderer<'a> {
+    Local(tutti_ara::EditorRenderer<'a>),
+    Remote(client::EditorRenderer<'a>),
+}
+
+impl EditorRenderer<'_> {
+    pub(crate) fn add_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
+        match self {
+            EditorRenderer::Local(renderer) => renderer.add_region(id),
+            EditorRenderer::Remote(renderer) => answer(&renderer.add_region(id)),
+        }
+    }
+
+    pub(crate) fn remove_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
+        match self {
+            EditorRenderer::Local(renderer) => renderer.remove_region(id),
+            EditorRenderer::Remote(renderer) => answer(&renderer.remove_region(id)),
+        }
+    }
+}

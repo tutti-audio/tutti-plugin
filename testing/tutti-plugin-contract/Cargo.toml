@@ -19,7 +19,9 @@ workspace = true
 [dependencies]
 # The server hosting of the cases: the client, and the scope a request is sent and received in. The server itself is
 # the `contract-server` example.
-tutti-plugin-client = { version = "0.1.0", path = "../../crates/tutti-plugin-client" }
+tutti-plugin-client = { version = "0.1.0", path = "../../crates/tutti-plugin-client", features = [
+    "ara",
+] }
 tutti-rt-scope.workspace = true
 tutti-buffers.workspace = true
 tutti-events.workspace = true
@@ -56,7 +58,11 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
-tutti-plugin-server = { path = "../../crates/tutti-plugin-server", features = ["clap", "vst3"] }
+tutti-plugin-server = { path = "../../crates/tutti-plugin-server", features = [
+    "clap",
+    "vst3",
+    "ara",
+] }
 libtest-mimic = "0.8"
 # The plugin the ARA tests load; they open its cdylib.
 tutti-ara-test-shell.workspace = true

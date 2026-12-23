@@ -1,16 +1,47 @@
-//! The factory, the bind, its refusals and the playback renderer.
+//! The factory, the bind, its refusals and the playback renderer, each case in both hostings.
 
-use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_plugin_contract::{Format, Rig};
+use tutti_plugin_host::State;
 use tutti_plugin_host::tutti_ara::{self, Companion, ErrorKind, Roles};
-use tutti_plugin_host::{Controller, Output, Plugin, Process, Processor};
-use tutti_units::Samples;
 
-use crate::support::{
-    FACTORY_ID, FRAMES, REGION, close, document, main_thread, setup, shell, test_plugin,
-};
+use crate::hosting::{Hosting, Plugin, run_a_block};
+use crate::support::{FACTORY_ID, REGION, document, shell, test_plugin};
 
 const RENDERER: Roles = Roles::PLAYBACK_RENDERER;
+
+/// Each case as two tests, one per hosting.
+macro_rules! both_hostings {
+    ($($case:ident),* $(,)?) => {
+        mod in_process {
+            $(
+                #[test]
+                fn $case() {
+                    super::$case(&crate::hosting::Hosting::InProcess);
+                }
+            )*
+        }
+
+        mod server {
+            $(
+                #[test]
+                fn $case() {
+                    super::$case(&crate::hosting::Hosting::server());
+                }
+            )*
+        }
+    };
+}
+
+both_hostings!(
+    a_plugin_gives_its_own_factory,
+    a_plugin_without_ara_has_no_factory,
+    a_bound_plugin_renders_regions_across_an_activation,
+    a_plugin_is_bound_once,
+    a_bind_after_an_activation_is_refused,
+    a_bind_after_a_restore_or_an_editor_is_refused,
+    a_plugin_without_ara_is_not_bound,
+    a_bound_value_is_refused_by_the_other_formats_plugin,
+);
 
 fn companion(format: Format) -> Companion {
     match format {
@@ -19,86 +50,51 @@ fn companion(format: Format) -> Companion {
     }
 }
 
+/// The shell's stereo ports each way: the VST 3 shell has one, the CLAP shell none.
+fn ports(format: Format) -> usize {
+    match format {
+        Format::Clap => 0,
+        Format::Vst3 => 1,
+    }
+}
+
 #[track_caller]
-fn refused<T: std::fmt::Debug>(result: Result<T, tutti_ara::Error>, kind: ErrorKind, why: &str) {
-    let error = result.expect_err("refused");
+fn refused<T>(result: Result<T, tutti_ara::Error>, kind: ErrorKind, why: &str) {
+    let Err(error) = result else {
+        panic!("not refused");
+    };
     assert_eq!(error.kind(), kind, "{error}");
     assert!(error.to_string().contains(why), "{error}");
 }
 
-fn activate(mut plugin: Plugin) -> (Controller, Processor<f32>) {
-    let setup = setup(&mut plugin);
-    plugin
-        .activate::<f32>(setup)
-        .unwrap_or_else(|e| panic!("the plugin does not activate: {e:?}"))
-}
-
-fn deactivate(controller: Controller, processor: Processor<f32>) -> Plugin {
-    controller
-        .deactivate(processor)
-        .unwrap_or_else(|e| panic!("deactivate: {e:?}"))
-        .plugin
-}
-
-/// One block over the shell's ports: the VST 3 shell has one stereo port each way, the CLAP shell none.
-fn run_a_block(format: Format, processor: &mut Processor<f32>) {
-    let ports = match format {
-        Format::Clap => 0,
-        Format::Vst3 => 1,
-    };
-    let input = vec![0.0_f32; 2 * FRAMES];
-    let mut output = vec![0.0_f32; 2 * FRAMES * ports];
-    let ins: Vec<_> = (0..ports)
-        .map(|_| Planes::new(&input, ChannelCount::STEREO).expect("planes"))
-        .collect();
-    let mut outs: Vec<_> = output
-        .chunks_mut(2 * FRAMES)
-        .map(|port| PlanesMut::new(port, ChannelCount::STEREO).expect("planes"))
-        .collect();
-    let call = Process::<f32>::new(Samples::new(FRAMES))
-        .audio_in(&ins)
-        .audio_out(&mut outs);
-    let mut out = Output::new(&Default::default());
-    // Another thread than the plugin's, as an audio callback's is.
-    std::thread::scope(|scope| {
-        scope
-            .spawn(|| processor.process(call, &mut out).expect("a block runs"))
-            .join()
-            .expect("the block's thread");
-    });
-}
-
-#[test]
-fn a_plugin_gives_its_own_factory() {
+fn a_plugin_gives_its_own_factory(hosting: &Hosting) {
     let rig = Rig::ara_shell();
     for &format in Format::ALL {
-        let plugin = shell(&rig, format);
+        let plugin = shell(hosting, &rig, format);
         let factory = plugin
-            .ara_factory(main_thread())
+            .ara_factory()
             .expect("readable")
             .expect("the test plugin has ARA");
         assert_eq!(factory.factory_id(), FACTORY_ID);
         assert_eq!(factory.companion(), companion(format));
-        close(plugin);
+        plugin.close();
     }
 }
 
-#[test]
-fn a_plugin_without_ara_has_no_factory() {
+fn a_plugin_without_ara_has_no_factory(hosting: &Hosting) {
     let rig = Rig::new();
     for &format in Format::ALL {
-        let plugin = test_plugin(&rig, format);
-        let factory = plugin.ara_factory(main_thread()).expect("readable");
+        let plugin = test_plugin(hosting, &rig, format);
+        let factory = plugin.ara_factory().expect("readable");
         assert!(factory.is_none(), "{format}");
-        close(plugin);
+        plugin.close();
     }
 }
 
-#[test]
-fn a_bound_plugin_renders_regions_across_an_activation() {
+fn a_bound_plugin_renders_regions_across_an_activation(hosting: &Hosting) {
     let rig = Rig::ara_shell();
     for &format in Format::ALL {
-        let mut plugin = shell(&rig, format);
+        let mut plugin = shell(hosting, &rig, format);
         let (init, document) = document(&plugin);
         let roles = RENDERER | Roles::EDITOR_RENDERER;
         let mut bound = plugin
@@ -106,10 +102,9 @@ fn a_bound_plugin_renders_regions_across_an_activation() {
             .expect("a bind");
         assert_eq!(bound.assigned(), roles);
         // The plugin keeps the controller.
-        let (mut document, busy) = document
-            .close(main_thread())
-            .expect_err("the plugin lives")
-            .into_parts();
+        let Err((mut document, busy)) = document.close() else {
+            panic!("closed while the plugin lives");
+        };
         assert_eq!(busy.kind(), tutti_ara::ErrorKind::Busy, "{busy}");
 
         let mut renderer = plugin.ara_playback_renderer(&mut bound).expect("a view");
@@ -120,13 +115,13 @@ fn a_bound_plugin_renders_regions_across_an_activation() {
             "already",
         );
 
-        let (controller, mut processor) = activate(plugin);
-        run_a_block(format, &mut processor);
+        let (controller, mut processor) = plugin.activate();
+        run_a_block(ports(format), &mut processor);
         // The editor renderer is for an active plugin too.
         let mut editor = bound.editor_renderer().expect("the role");
         editor.add_region(REGION).expect("add while active");
         editor.remove_region(REGION).expect("remove while active");
-        let mut plugin = deactivate(controller, processor);
+        let mut plugin = controller.deactivate(processor);
 
         let mut renderer = plugin.ara_playback_renderer(&mut bound).expect("a view");
         renderer.remove_region(REGION).expect("remove");
@@ -135,20 +130,19 @@ fn a_bound_plugin_renders_regions_across_an_activation() {
             ErrorKind::InvalidInput,
             "remove a playback region",
         );
-        close(plugin);
-        let mut edit = document.edit().expect("an edit cycle");
-        edit.destroy_playback_region(REGION).expect("destroy");
+        plugin.close();
+        let mut edit = document.edit();
+        edit.destroy_playback_region(REGION);
         edit.finish();
-        document.close(main_thread()).expect("nothing keeps it");
-        init.close(main_thread()).expect("uninitialize");
+        assert!(document.close().is_ok(), "nothing keeps it");
+        init.close();
     }
 }
 
-#[test]
-fn a_plugin_is_bound_once() {
+fn a_plugin_is_bound_once(hosting: &Hosting) {
     let rig = Rig::ara_shell();
     for &format in Format::ALL {
-        let mut plugin = shell(&rig, format);
+        let mut plugin = shell(hosting, &rig, format);
         let (_init, document) = document(&plugin);
         let _bound = plugin
             .bind_ara(&document, RENDERER, RENDERER)
@@ -158,36 +152,32 @@ fn a_plugin_is_bound_once() {
             ErrorKind::InvalidInput,
             "past its bind point",
         );
-        close(plugin);
+        plugin.close();
     }
 }
 
-#[test]
-fn a_bind_after_an_activation_is_refused() {
+fn a_bind_after_an_activation_is_refused(hosting: &Hosting) {
     let rig = Rig::ara_shell();
     for &format in Format::ALL {
-        let plugin = shell(&rig, format);
+        let plugin = shell(hosting, &rig, format);
         let (_init, document) = document(&plugin);
-        let (controller, processor) = activate(plugin);
-        let mut plugin = deactivate(controller, processor);
+        let (controller, processor) = plugin.activate();
+        let mut plugin = controller.deactivate(processor);
         refused(
             plugin.bind_ara(&document, RENDERER, RENDERER),
             ErrorKind::InvalidInput,
             "past its bind point",
         );
-        close(plugin);
+        plugin.close();
     }
 }
 
 /// The CLAP shell has no state and no editor, so these two are VST 3's here; the contract's `bind_point` cases have
 /// both formats.
-#[test]
-fn a_bind_after_a_restore_or_an_editor_is_refused() {
-    use tutti_plugin_host::State;
-
+fn a_bind_after_a_restore_or_an_editor_is_refused(hosting: &Hosting) {
     let rig = Rig::ara_shell();
     let after = |use_it: fn(&mut Plugin)| {
-        let mut plugin = shell(&rig, Format::Vst3);
+        let mut plugin = shell(hosting, &rig, Format::Vst3);
         let (_init, document) = document(&plugin);
         use_it(&mut plugin);
         refused(
@@ -195,21 +185,20 @@ fn a_bind_after_a_restore_or_an_editor_is_refused() {
             ErrorKind::InvalidInput,
             "past its bind point",
         );
-        close(plugin);
+        plugin.close();
     };
-    after(|plugin| plugin.restore(&State::new(vec![1])).expect("restore"));
+    after(|plugin| plugin.restore(&State::new(vec![1])));
     // The shell makes no view, and was asked for one all the same.
-    after(|plugin| assert!(plugin.editor().is_none()));
+    after(Plugin::ask_for_an_editor);
 }
 
-#[test]
-fn a_plugin_without_ara_is_not_bound() {
+fn a_plugin_without_ara_is_not_bound(hosting: &Hosting) {
     let shells = Rig::ara_shell();
     let test_plugins = Rig::new();
     for &format in Format::ALL {
-        let of_the_format = shell(&shells, format);
+        let of_the_format = shell(hosting, &shells, format);
         let (_init, document) = document(&of_the_format);
-        let mut plugin = test_plugin(&test_plugins, format);
+        let mut plugin = test_plugin(hosting, &test_plugins, format);
         let why = match format {
             Format::Clap => "no ARA plug-in extension",
             Format::Vst3 => "no IPlugInEntryPoint2",
@@ -219,17 +208,16 @@ fn a_plugin_without_ara_is_not_bound() {
             ErrorKind::Unsupported,
             why,
         );
-        close(plugin);
-        close(of_the_format);
+        plugin.close();
+        of_the_format.close();
     }
 }
 
-#[test]
-fn a_bound_value_is_refused_by_the_other_formats_plugin() {
+fn a_bound_value_is_refused_by_the_other_formats_plugin(hosting: &Hosting) {
     let rig = Rig::ara_shell();
     for (bound_to, other) in [(Format::Clap, Format::Vst3), (Format::Vst3, Format::Clap)] {
-        let mut plugin = shell(&rig, bound_to);
-        let mut other = shell(&rig, other);
+        let mut plugin = shell(hosting, &rig, bound_to);
+        let mut other = shell(hosting, &rig, other);
         let (_init, document) = document(&plugin);
         let mut bound = plugin
             .bind_ara(&document, RENDERER, RENDERER)
@@ -239,7 +227,7 @@ fn a_bound_value_is_refused_by_the_other_formats_plugin() {
             ErrorKind::InvalidInput,
             "not the instance",
         );
-        close(plugin);
-        close(other);
+        plugin.close();
+        other.close();
     }
 }

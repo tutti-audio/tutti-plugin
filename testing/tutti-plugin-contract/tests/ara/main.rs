@@ -1,4 +1,4 @@
-//! ARA through the host's own API, against the ARA test plugin (`tutti-ara-test-shell`) in each format that is on:
+//! ARA in both hostings, the host's own API and a server's, against the ARA test plugin (`tutti-ara-test-shell`) in each format that is on:
 //! its factory, the bind and its refusals, and a playback renderer's regions across an activation. What the binding
 //! sends the plugin is `tutti-ara`'s own tests'.
 //!
@@ -11,4 +11,5 @@
 )]
 
 mod bind;
+mod hosting;
 mod support;
