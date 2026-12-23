@@ -141,16 +141,16 @@ fn settings() -> Vec<u8> {
 /// plug-in's own, its kind times `0x10000` and its number, so a line names the object the call was of.
 #[rustfmt::skip]
 const CALLS: &[&str] = &[
-    "initialize gen=6 struct_size=20",
+    "initialize gen=6 struct_size=*",
     "createDocumentController name=doc host_struct_size=88 props_struct_size=16",
     "getFactory",
     "beginEditing",
-    "createMusicalContext ref=* name=context order=3 color=0.25,0.5,0.75 struct_size=28",
-    "createRegionSequence ref=* context=0x10001 name=sequence order=4 color=0.125,0.25,0.5 struct_size=36",
-    "createAudioSource ref=* name=audio persistentID=source sampleCount=48000 sampleRate=48000 channels=2 merits64=0 arrangementType=0 arrangementNull=1 struct_size=60",
-    "createAudioSource ref=* name=NULL persistentID=spare sampleCount=100 sampleRate=48000 channels=1 merits64=0 arrangementType=0 arrangementNull=1 struct_size=60",
-    "createAudioModification ref=* source=0x30001 name=take persistentID=modification struct_size=24",
-    "createPlaybackRegion ref=* modification=0x40001 sequence=0x20001 musicalContext=0x0 flags=1 mod=0.25,1.5 play=2,1.25 name=region color=0.5,0.25,0.125 struct_size=76",
+    "createMusicalContext ref=* name=context order=3 color=0.25,0.5,0.75 struct_size=*",
+    "createRegionSequence ref=* context=0x10001 name=sequence order=4 color=0.125,0.25,0.5 struct_size=*",
+    "createAudioSource ref=* name=audio persistentID=source sampleCount=48000 sampleRate=48000 channels=2 merits64=0 arrangementType=0 arrangementNull=1 struct_size=*",
+    "createAudioSource ref=* name=NULL persistentID=spare sampleCount=100 sampleRate=48000 channels=1 merits64=0 arrangementType=0 arrangementNull=1 struct_size=*",
+    "createAudioModification ref=* source=0x30001 name=take persistentID=modification struct_size=*",
+    "createPlaybackRegion ref=* modification=0x40001 sequence=0x20001 musicalContext=0x0 flags=1 mod=0.25,1.5 play=2,1.25 name=region color=0.5,0.25,0.125 struct_size=*",
     "cloneAudioModification ref=* from=0x40001 name=copy persistentID=clone",
     "restoreObjectsFromArchive filter=none archive_id=script size=1077",
     "hostRead subject=context#1 type=10 available=1 grade=2 events=2",
@@ -195,11 +195,11 @@ const CALLS: &[&str] = &[
     "getProcessingAlgorithmForAudioSource ref=0x30001",
     "beginEditing",
     "updateDocumentProperties name=renamed",
-    "updateMusicalContextProperties ref=0x10001 name=context again order=5 color=none struct_size=28",
-    "updateRegionSequenceProperties ref=0x20001 context=0x10001 name=sequence again order=6 color=none struct_size=36",
-    "updateAudioSourceProperties ref=0x30001 name=audio again persistentID=source again sampleCount=96000 sampleRate=96000 channels=1 merits64=0 arrangementType=0 arrangementNull=1 struct_size=60",
+    "updateMusicalContextProperties ref=0x10001 name=context again order=5 color=none struct_size=*",
+    "updateRegionSequenceProperties ref=0x20001 context=0x10001 name=sequence again order=6 color=none struct_size=*",
+    "updateAudioSourceProperties ref=0x30001 name=audio again persistentID=source again sampleCount=96000 sampleRate=96000 channels=1 merits64=0 arrangementType=0 arrangementNull=1 struct_size=*",
     "updateAudioModificationProperties ref=0x40001 name=take again persistentID=modification again",
-    "updatePlaybackRegionProperties ref=0x50001 modification=n/a sequence=0x20001 musicalContext=0x0 flags=8 mod=0.5,3 play=4,3 name=region again color=none struct_size=76",
+    "updatePlaybackRegionProperties ref=0x50001 modification=n/a sequence=0x20001 musicalContext=0x0 flags=8 mod=0.5,3 play=4,3 name=region again color=none struct_size=*",
     "updateMusicalContextContent ref=0x10001 range=1.5,2.5 flags=6",
     "updateAudioSourceContent ref=0x30001 range=3.5,4.5 flags=17",
     "getProcessingAlgorithmsCount",
@@ -222,7 +222,7 @@ const CALLS: &[&str] = &[
     "editorRenderer.removePlaybackRegion instance=1 region=0x50001",
     "editorRenderer.addRegionSequence instance=1 sequence=0x20001",
     "editorRenderer.removeRegionSequence instance=1 sequence=0x20001",
-    "editorView.notifySelection instance=1 struct_size=48 regions=[0x50001] sequences=[0x20001] range=0.25,0.75 regions_null=0 sequences_null=0",
+    "editorView.notifySelection instance=1 struct_size=* regions=[0x50001] sequences=[0x20001] range=0.25,0.75 regions_null=0 sequences_null=0",
     "editorView.notifyHideRegionSequences instance=1 sequences=[0x20001] null=0",
     "beginEditing",
     "destroyPlaybackRegion ref=0x50001",
@@ -475,8 +475,8 @@ fn run(hosting: &Hosting, init: Initialized, rig: &Rig) -> Vec<String> {
     content
 }
 
-/// The log without what each process numbers for itself: the host's refs, which the plug-in is given at a creation, and
-/// the controller's ref at a bind.
+/// The log without what each process numbers for itself (the host's refs, which the plug-in is given at a creation, and
+/// the controller's ref at a bind) and without the sizes of ARA's structs, which the header packs on x86 only.
 fn masked(log: &[String]) -> Vec<String> {
     log.iter()
         .map(|line| {
@@ -487,6 +487,8 @@ fn masked(log: &[String]) -> Vec<String> {
                         "ref=*"
                     } else if word.starts_with("controller=") {
                         "controller=*"
+                    } else if word.starts_with("struct_size=") {
+                        "struct_size=*"
                     } else {
                         word
                     }
