@@ -38,7 +38,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 use super::CONTROLLER_CID;
 use super::bus;
-use super::state::{read_all, write_all};
+use super::state::{purpose, read_all, write_all};
 use crate::core::script::{Mode, Tail};
 use crate::core::spec::{GAIN, PARAMS, TONE};
 use crate::core::trigger;
@@ -207,6 +207,10 @@ impl IComponentTrait for Component {
         // SAFETY: the host passes a live stream or null.
         let restored =
             unsafe { read_all(state) }.is_some_and(|bytes| self.core.restore(&bytes).is_ok());
+        if restored {
+            // SAFETY: as above.
+            self.core.loaded(unsafe { purpose(state) });
+        }
         tresult_of(restored)
     }
 
@@ -217,7 +221,7 @@ impl IComponentTrait for Component {
             _ => {}
         }
         // SAFETY: the host passes a live stream or null.
-        tresult_of(unsafe { write_all(state, &self.core.save()) })
+        tresult_of(unsafe { write_all(state, &self.core.save(purpose(state))) })
     }
 }
 

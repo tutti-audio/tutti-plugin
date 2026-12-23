@@ -52,6 +52,7 @@ use crate::core::trigger::{self, Edit};
 use crate::core::{Core, NoteIn};
 use crate::transcript::{Kind, field, note_address};
 use clap_sys::ext::note_name::CLAP_EXT_NOTE_NAME;
+use clap_sys::ext::state_context::CLAP_EXT_STATE_CONTEXT;
 
 /// What `create_plugin` hands the host: the `clap_plugin` first, so a pointer to one is a pointer to the other.
 #[repr(C)]
@@ -828,6 +829,15 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
             && Instance::of(plugin).core.trigger() != trigger::NO_PITCH_NAMES
         {
             return (&raw const NOTE_NAME).cast();
+        }
+        // `state-context.h`: a plugin that has it has `clap.state` too.
+        if is_id(id, CLAP_EXT_STATE_CONTEXT)
+            && !matches!(
+                Instance::of(plugin).core.trigger(),
+                trigger::NO_STATE_EXTENSION | trigger::NO_STATE_CONTEXT
+            )
+        {
+            return state::context_table();
         }
         if is_id(id, CLAP_EXT_SURROUND) {
             return ports::surround();

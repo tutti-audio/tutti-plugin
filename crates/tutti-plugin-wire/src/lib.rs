@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Accepts, Activation, Closed, ControllerCounts, EditorSize, Error, ErrorKind, InstanceId,
-    NoteName, Notice, ParamId, ParamInfo, Ports, Setup, State, TrackInfo,
+    NoteName, Notice, ParamId, ParamInfo, Ports, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -115,8 +115,8 @@ pub enum Ask<'a> {
     },
     Ports,
     Params,
-    Save,
-    Restore(Cow<'a, State>),
+    Save(StatePurpose),
+    Restore(Cow<'a, State>, StatePurpose),
     NoteNames,
     /// The track the plugin is on.
     SetTrack(Cow<'a, TrackInfo>),
@@ -193,8 +193,8 @@ impl Ask<'_> {
             Ask::Load { .. } => "load",
             Ask::Ports => "ports",
             Ask::Params => "params",
-            Ask::Save => "save",
-            Ask::Restore(_) => "restore",
+            Ask::Save(_) => "save",
+            Ask::Restore(..) => "restore",
             Ask::SetTrack(_) => "set_track",
             Ask::NoteNames => "note_names",
             Ask::Activate { .. } => "activate",

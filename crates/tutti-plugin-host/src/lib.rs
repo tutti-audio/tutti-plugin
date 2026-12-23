@@ -153,7 +153,7 @@ pub use tutti_plugin_types::{
     Output, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
     ParamRange, PluginLog, PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode,
     ProcessStatus, ProcessorCounts, PushError, PushErrorKind, RangeError, RestartReasons, Setup,
-    State, TrackInfo, Transport, Wake,
+    State, StatePurpose, TrackInfo, Transport, Wake,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_rt_main_thread::MainThreadMarker;

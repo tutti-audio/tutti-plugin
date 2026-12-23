@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use tutti_plugin_client::{ErrorKind, RecvTimeoutError, Server, State, TryRecvError};
+use tutti_plugin_client::{ErrorKind, RecvTimeoutError, Server, State, StatePurpose, TryRecvError};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::PluginSource;
 
@@ -62,7 +62,9 @@ fn a_kill_answers_what_a_hung_plugin_keeps_waiting() {
         for error in [
             answer(loading).map(drop).expect_err("killed"),
             answer(ports).map(drop).expect_err("killed"),
-            answer(other.save()).map(drop).expect_err("killed"),
+            answer(other.save(StatePurpose::Project))
+                .map(drop)
+                .expect_err("killed"),
         ] {
             assert_eq!(error.kind(), ErrorKind::Gone, "{format}: {error}");
         }
@@ -79,7 +81,9 @@ fn no_call_and_no_drop_waits_for_a_hung_plugin() {
     ends("a call or a drop", move || {
         let loading = server.load(fault.source(), &host());
         let long = State::new(vec![1; 1 << 20]);
-        let replies: Vec<_> = (0..32).map(|_| plugin.restore(&long)).collect();
+        let replies: Vec<_> = (0..32)
+            .map(|_| plugin.restore(&long, StatePurpose::Project))
+            .collect();
         let closing = load_nothing(&server);
         drop(plugin);
         drop(replies);

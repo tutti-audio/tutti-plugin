@@ -1,6 +1,6 @@
 //! The test plugin is configured only through its state and read back through the state it saves.
 
-use tutti_plugin_client::{Plugin, State};
+use tutti_plugin_client::{Plugin, State, StatePurpose};
 use tutti_shared_plugin::transcript::{self, Saved};
 
 use crate::support::get;
@@ -26,6 +26,6 @@ pub(crate) fn telling(trigger: u8) -> State {
 
 /// The record of what the host did that the test plugin saves.
 pub(crate) fn saved(plugin: &mut Plugin) -> Saved {
-    let state = get(plugin.save());
+    let state = get(plugin.save(StatePurpose::Project));
     transcript::parse(&state.component).expect("the test plugin saves a transcript")
 }

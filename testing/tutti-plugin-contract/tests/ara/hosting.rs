@@ -23,7 +23,9 @@ use tutti_plugin_host::tutti_ara::{
     PlaybackTime, RegionSequenceId, RegionSequenceProperties, Roles, TimeRange,
     TransformationFlags, ViewSelection,
 };
-use tutti_plugin_types::{Host, Output, PluginSource, Ports, Process, ProcessMode, Setup, State};
+use tutti_plugin_types::{
+    Host, Output, PluginSource, Ports, Process, ProcessMode, Setup, State, StatePurpose,
+};
 use tutti_units::Samples;
 
 use crate::support::main_thread;
@@ -164,10 +166,10 @@ impl Plugin {
         }
     }
 
-    pub(crate) fn restore(&mut self, state: &State) {
+    pub(crate) fn restore(&mut self, state: &State, purpose: StatePurpose) {
         match self {
-            Plugin::Local(plugin) => plugin.restore(state).expect("restore"),
-            Plugin::Remote(plugin) => answered(&plugin.restore(state)),
+            Plugin::Local(plugin) => plugin.restore(state, purpose).expect("restore"),
+            Plugin::Remote(plugin) => answered(&plugin.restore(state, purpose)),
         }
     }
 

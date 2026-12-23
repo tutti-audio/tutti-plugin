@@ -1,6 +1,7 @@
 //! A crash answers everything with `Gone`, and a plugin's prints and reads touch nothing.
 
 use std::sync::mpsc;
+use tutti_plugin_types::StatePurpose;
 
 use tutti_plugin_client::ErrorKind;
 use tutti_plugin_db::Format;
@@ -31,7 +32,7 @@ fn a_crash_answers_every_open_reply_and_every_later_call_with_gone() {
         assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
         // The plugin that was there is told by its wake, and its calls answer at once.
         wakes.recv_timeout(LIMIT).expect("the wake of the end");
-        let later = other.save();
+        let later = other.save(StatePurpose::Project);
         assert_eq!(
             later.try_recv().map(drop).map_err(|e| e.to_string()),
             Err(format!(
@@ -114,7 +115,7 @@ fn a_plugin_that_prints_or_reads_standard_input_does_not_touch_the_channel() {
             // The fault plugin makes no instance, so the load fails, with the server still there.
             let error = answer(server.load(fault.source(), &host())).expect_err(mode);
             assert_ne!(error.kind(), ErrorKind::Gone, "{format} {mode}: {error}");
-            get(shared.save());
+            get(shared.save(StatePurpose::Project));
         }
     }
 }

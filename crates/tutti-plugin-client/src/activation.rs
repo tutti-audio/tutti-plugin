@@ -11,7 +11,7 @@ use tutti_ipc_exchange::{Layout as Slots, Requester};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, EditKind, Error, ErrorKind, Failed,
-    InstanceId, NoteName, Notice, ParamId, ParamInfo, Setup, State, TrackInfo,
+    InstanceId, NoteName, Notice, ParamId, ParamInfo, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -337,18 +337,19 @@ impl Controller {
     /// Asks for the plugin's state. The plugin can keep playing.
     ///
     /// Values that are [pending](Self::pending) at this moment are in [`State::pending`].
-    pub fn save(&mut self) -> Reply<State> {
+    pub fn save(&mut self, purpose: StatePurpose) -> Reply<State> {
         let pending = self.pending();
-        self.connection.ask(self.id, Ask::Save, move |answer| {
-            let Answer::Saved(mut state) = answer? else {
-                return Err(Error::new(
-                    ErrorKind::Malformed,
-                    "save: another call's answer",
-                ));
-            };
-            merge(&mut state.pending, pending);
-            Ok(state)
-        })
+        self.connection
+            .ask(self.id, Ask::Save(purpose), move |answer| {
+                let Answer::Saved(mut state) = answer? else {
+                    return Err(Error::new(
+                        ErrorKind::Malformed,
+                        "save: another call's answer",
+                    ));
+                };
+                merge(&mut state.pending, pending);
+                Ok(state)
+            })
     }
 
     /// Restores a state that was saved earlier. The plugin can keep playing.
@@ -360,7 +361,11 @@ impl Controller {
     /// The reply holds the values of [`State::pending`] that could not be set, each with the reason.
     ///
     /// If this fails, the values that were pending before still are.
-    pub fn restore(&mut self, state: &State) -> Reply<Vec<(ParamId, Error)>> {
+    pub fn restore(
+        &mut self,
+        state: &State,
+        purpose: StatePurpose,
+    ) -> Reply<Vec<(ParamId, Error)>> {
         // The values go to the processor from here, after the state: the server gets none.
         let pending = state.pending.clone();
         let state = if pending.is_empty() {
@@ -375,7 +380,7 @@ impl Controller {
         let link = Arc::downgrade(&self.connection);
         let (instance, format) = (self.id, self.format);
         self.connection
-            .ask(self.id, Ask::Restore(state), move |answer| {
+            .ask(self.id, Ask::Restore(state, purpose), move |answer| {
                 let restored = match answer {
                     Ok(Answer::Done) => Ok(()),
                     Ok(_) => Err(another("restore")),

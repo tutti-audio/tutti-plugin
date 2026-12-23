@@ -5,16 +5,16 @@
 //! These have no method that works for both formats. Get the format's own plugin with [`as_clap_mut`] or
 //! [`as_vst3_mut`], on a [`Plugin`] or [`Controller`].
 //!
-//! - CLAP: loading a preset, remote control pages, voice info, the context of a state (project or preset),
+//! - CLAP: loading a preset, remote control pages, voice info, a state for duplicating a plugin,
 //!   what kind of track the plugin is on and its channels, the plugin's context menu entries, parameter indication,
 //!   port configurations, note port dialects, the 64-bit and in-place flags of audio ports, a floating editor window,
 //!   the plugin's log while it runs, and its requests to clear a parameter's automation (`host_events`).
 //! - VST 3: units and programs, program data, note expression types and their physical controls, key
 //!   switches, parameter function names and ids of replaced parameters, the rest of the channel context (beside the
 //!   track's name and colour), automation state,
-//!   the context of a state, the XML of remote controls, MIDI learn, MIDI 2.0 controller mappings, routing
-//!   information, knob mode, help and about boxes, presentation latency, the parameter under the mouse, whether a
-//!   sample type can be processed, and the mouse wheel in the editor.
+//!   a `Default` state, a preset's name and file path in a state's stream, the XML of remote controls, MIDI learn, MIDI
+//!   2.0 controller mappings, routing information, knob mode, help and about boxes, presentation latency, the parameter
+//!   under the mouse, whether a sample type can be processed, and the mouse wheel in the editor.
 //!
 //! A CLAP plugin that has only a floating editor window has no [`editor`](crate::Plugin::editor) here.
 //!

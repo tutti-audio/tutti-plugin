@@ -4,7 +4,7 @@ use std::fmt;
 use tutti_buffers::Float;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, Error, ErrorKind, Failed, InstanceId,
-    NoteName, Notice, ParamInfo, State, TrackInfo,
+    NoteName, Notice, ParamInfo, State, StatePurpose, TrackInfo,
 };
 use tutti_units::{Normalized, Tail};
 
@@ -80,13 +80,13 @@ pub(crate) trait ControllerBinding {
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error>;
 
     /// The plugin's state, with nothing pending: the layer's own values are not the binding's.
-    fn save_state(&mut self) -> Result<State, Error>;
+    fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error>;
 
     /// Whether `state` has parts this plugin takes. The plugin is given none of them.
     fn check_state(&mut self, state: &State) -> Result<(), Error>;
 
     /// Gives the plugin the bytes of `state`, which [`check_state`](Self::check_state) passed.
-    fn load_state(&mut self, state: &State) -> Result<(), Error>;
+    fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error>;
 
     /// The main-thread call a CLAP plugin asks for with `request_callback`.
     fn on_main_thread(&mut self) {}
@@ -125,7 +125,7 @@ pub(crate) trait ControllerBinding {
 /// # Examples
 ///
 /// ```no_run
-/// use tutti_plugin_host::{Controller, Processor};
+/// use tutti_plugin_host::{Controller, Processor, StatePurpose};
 /// use tutti_plugin_host::tutti_units::Normalized;
 ///
 /// # fn example(
@@ -137,7 +137,7 @@ pub(crate) trait ControllerBinding {
 ///     controller.set(param.id(), Normalized::new(1.0).unwrap())?;
 /// }
 ///
-/// let state = controller.save()?;
+/// let state = controller.save(StatePurpose::Project)?;
 /// controller.close(processor)?;
 /// # let _ = state;
 /// # Ok(())
@@ -267,14 +267,14 @@ impl Controller {
     /// Stop the plugin and save its state, including the values it has not seen yet:
     ///
     /// ```
-    /// use tutti_plugin_host::{Controller, Plugin, Processor, State};
+    /// use tutti_plugin_host::{Controller, Plugin, Processor, State, StatePurpose};
     ///
     /// fn deactivate_and_save(
     ///     controller: Controller,
     ///     processor: Processor<f32>,
     /// ) -> Result<(Plugin, State), Box<dyn std::error::Error>> {
     ///     let mut deactivated = controller.deactivate(processor)?;
-    ///     let mut state = deactivated.plugin.save()?;
+    ///     let mut state = deactivated.plugin.save(StatePurpose::Project)?;
     ///     state.pending = deactivated.pending;
     ///     Ok((deactivated.plugin, state))
     /// }

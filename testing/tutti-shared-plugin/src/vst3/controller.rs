@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use super::run_loop::RunLoop;
-use super::state::{read_all, write_all};
+use super::state::{purpose, read_all, write_all};
 use super::view::{self, Window};
 use super::{fill_wide, notices};
 use crate::core::spec::{self, PARAMS, Param};
@@ -165,6 +165,8 @@ impl IEditControllerTrait for Controller {
         let restored =
             bytes.is_some_and(|b| self.core.restore_as(Kind::ComponentState, &b).is_ok());
         if restored {
+            // SAFETY: as above.
+            self.core.loaded(unsafe { purpose(state) });
             self.restored();
         }
         tresult_of(restored)
@@ -180,6 +182,8 @@ impl IEditControllerTrait for Controller {
         let bytes = unsafe { read_all(state) };
         let restored = bytes.is_some_and(|b| self.core.restore(&b).is_ok());
         if restored {
+            // SAFETY: as above.
+            self.core.loaded(unsafe { purpose(state) });
             self.restored();
         }
         tresult_of(restored)
@@ -192,7 +196,7 @@ impl IEditControllerTrait for Controller {
             _ => {}
         }
         // SAFETY: the host passes a live stream or null.
-        tresult_of(unsafe { write_all(state, &self.core.save()) })
+        tresult_of(unsafe { write_all(state, &self.core.save(purpose(state))) })
     }
 
     unsafe fn getParameterCount(&self) -> i32 {

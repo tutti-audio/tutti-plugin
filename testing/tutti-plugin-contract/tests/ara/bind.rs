@@ -3,6 +3,7 @@
 use tutti_plugin_contract::{Format, Rig};
 use tutti_plugin_host::State;
 use tutti_plugin_host::tutti_ara::{self, Companion, ErrorKind, Roles};
+use tutti_plugin_types::StatePurpose;
 
 use crate::hosting::{Hosting, Plugin, both_hostings, run_a_block};
 use crate::support::{FACTORY_ID, REGION, document, shell, test_plugin};
@@ -164,7 +165,7 @@ fn a_bind_after_a_restore_or_an_editor_is_refused(hosting: &Hosting) {
         );
         plugin.close();
     };
-    after(|plugin| plugin.restore(&State::new(vec![1])));
+    after(|plugin| plugin.restore(&State::new(vec![1]), StatePurpose::Project));
     // The shell makes no view, and was asked for one all the same.
     after(Plugin::ask_for_an_editor);
 }

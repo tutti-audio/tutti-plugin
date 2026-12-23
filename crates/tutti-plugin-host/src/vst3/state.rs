@@ -2,14 +2,23 @@
 //! controller's own, when it is an object of its own. A call the plugin answers `kNotImplemented` is an empty part and
 //! no error.
 
-use tutti_plugin_types::{Error, ErrorKind, State};
-use tutti_vst3::{Main, Plugin};
+use tutti_plugin_types::{Error, ErrorKind, State, StatePurpose};
+use tutti_vst3::{Main, Plugin, PluginState, StateContext, StateType};
 
 use crate::vst3::error_map;
 
-pub(crate) fn save<S: Main>(plugin: &mut Plugin<S>) -> Result<State, Error> {
+/// The plugin's state calls, whose streams say what the state is for.
+fn view<S: Main>(plugin: &mut Plugin<S>, purpose: StatePurpose) -> PluginState<'_, S> {
+    let kind = match purpose {
+        StatePurpose::Project => StateType::Project,
+        StatePurpose::Preset => StateType::TrackPreset,
+    };
+    plugin.state().in_context(&StateContext::new(kind))
+}
+
+pub(crate) fn save<S: Main>(plugin: &mut Plugin<S>, purpose: StatePurpose) -> Result<State, Error> {
     let separate = plugin.has_separate_controller();
-    let view = plugin.state();
+    let view = view(plugin, purpose);
     let mut component = Vec::new();
     view.save_component(&mut component)
         .map_err(|e| error_map::vst3("save: the component's state was not saved", e))?;
@@ -35,8 +44,12 @@ pub(crate) fn check<S: Main>(plugin: &mut Plugin<S>, state: &State) -> Result<()
 
 /// The component's part is loaded and then the controller's, so that the controller's has the last word. An empty part
 /// calls nothing.
-pub(crate) fn load<S: Main>(plugin: &mut Plugin<S>, state: &State) -> Result<(), Error> {
-    let view = plugin.state();
+pub(crate) fn load<S: Main>(
+    plugin: &mut Plugin<S>,
+    state: &State,
+    purpose: StatePurpose,
+) -> Result<(), Error> {
+    let view = view(plugin, purpose);
     view.load_component(state.component.as_slice())
         .map_err(|e| error_map::vst3("restore: the component's state was not loaded", e))?;
     if let Some(controller) = &state.controller {

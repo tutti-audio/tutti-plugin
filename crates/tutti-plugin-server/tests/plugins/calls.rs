@@ -8,7 +8,7 @@ use tutti_plugin_client::tutti_plugin_types::{
     AudioPort, EventPort, Layout, ParamFlags, PortRole, Setup,
 };
 use tutti_plugin_client::tutti_units::{SampleRate, Samples};
-use tutti_plugin_client::{ErrorKind, Ports, Server, State};
+use tutti_plugin_client::{ErrorKind, Ports, Server, State, StatePurpose};
 use tutti_plugin_db::{ClapId, Format, PluginId};
 use tutti_plugin_types::PluginSource;
 use tutti_shared_plugin::transcript::Kind;
@@ -87,7 +87,7 @@ fn the_parameters_are_listed_as_the_plugin_declares_them() {
         assert_eq!(params[5].group(), ["Voices", "Filter"]);
 
         // Script bit 7: `Mode` is declared unreadable, and is an error at its position.
-        get(plugin.restore(&state(1 << 7, VALUES)));
+        get(plugin.restore(&state(1 << 7, VALUES), StatePurpose::Project));
         let params = get(plugin.params());
         assert_eq!(params.len(), 6, "{format}");
         let unread = params[1].as_ref().expect_err("Mode cannot be read");
@@ -104,11 +104,11 @@ fn a_saved_state_holds_what_was_restored_and_goes_to_another_server() {
         let file = rig.shared(format);
         let mut plugin = load(&first, &file);
         // Script word 1: the mode that delays.
-        get(plugin.restore(&state(1, VALUES)));
-        let kept: State = get(plugin.save());
+        get(plugin.restore(&state(1, VALUES), StatePurpose::Project));
+        let kept: State = get(plugin.save(StatePurpose::Project));
 
         let mut other = load(&second, &file);
-        get(other.restore(&kept));
+        get(other.restore(&kept, StatePurpose::Project));
         let read = saved(&mut other);
         assert_eq!((read.word, read.values), (1, VALUES), "{format}");
         assert!(read.of(Kind::Restore).next().is_some(), "{format}");
@@ -131,12 +131,12 @@ fn an_error_crosses_with_its_kind_reason_and_cause() {
         }
         let mut plugin = load(&server, &file);
         // Script bit 9: the aux input cannot be read, so the ports cannot.
-        get(plugin.restore(&state(1 << 9, VALUES)));
+        get(plugin.restore(&state(1 << 9, VALUES), StatePurpose::Project));
         let error = answer(plugin.ports()).expect_err("an unreadable port");
         assert!(error.reason().starts_with("ports: audio input"), "{error}");
         assert!(error.source().is_some(), "{format}: the cause crosses");
         // The plugin and the server go on.
-        get(plugin.save());
+        get(plugin.save(StatePurpose::Project));
     }
 }
 
@@ -146,10 +146,10 @@ fn a_state_longer_than_a_message_is_refused() {
     let (rig, server) = (Rig::new(), server());
     let mut plugin = load(&server, &rig.shared(Format::Clap));
     let long = State::new(vec![0; tutti_plugin_wire::MAX_MESSAGE]);
-    let error = answer(plugin.restore(&long)).expect_err("too long");
+    let error = answer(plugin.restore(&long, StatePurpose::Project)).expect_err("too long");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
     assert!(error.reason().starts_with("restore: "), "{error}");
-    get(plugin.save());
+    get(plugin.save(StatePurpose::Project));
 }
 
 #[test]

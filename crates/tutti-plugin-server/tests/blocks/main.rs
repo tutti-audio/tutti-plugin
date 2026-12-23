@@ -24,7 +24,9 @@ use tutti_plugin_client::tutti_events::Timed;
 use tutti_plugin_client::tutti_param::ParamId;
 use tutti_plugin_client::tutti_plugin_types::{Event, Layout, Notice, OutEvent, State};
 use tutti_plugin_client::tutti_units::{Losses, Normalized, Samples};
-use tutti_plugin_client::{Controller, ErrorKind, Output, Process, Processor, Server};
+use tutti_plugin_client::{
+    Controller, ErrorKind, Output, Process, Processor, Server, StatePurpose,
+};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::ProcessError;
 use tutti_shared_plugin::transcript::{self, Saved};
@@ -187,7 +189,7 @@ fn a_crash_in_process_is_gone() {
     let error = audio_thread(|| send(&mut processor)).expect_err("gone");
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
     assert!(server.exit_status().is_some());
-    let error = answer(controller.save()).expect_err("gone");
+    let error = answer(controller.save(StatePurpose::Project)).expect_err("gone");
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
 }
 
@@ -269,7 +271,7 @@ fn a_dropped_controller_leaves_the_processor_gone_and_a_dropped_processor_does_n
     let (mut controller, processor) = get(plugin.activate::<f32>(setup));
     drop(processor);
     // The plugin stays active and answers.
-    get(controller.save());
+    get(controller.save(StatePurpose::Project));
 }
 
 #[test]
@@ -391,14 +393,14 @@ fn shared(server: &Server, rig: &Rig, format: Format) -> (Controller, Processor<
 fn a_value_the_edit_controller_refuses_is_a_notice() {
     let (rig, server) = (Rig::new(), server());
     let (mut controller, processor) = shared(&server, &rig, Format::Vst3);
-    get(controller.restore(&refusing(REFUSE_SET)));
+    get(controller.restore(&refusing(REFUSE_SET), StatePurpose::Project));
     drop(controller.take_notices());
     let id = ParamId::new(GAIN);
     controller
         .set(id, Normalized::new(0.5).expect("in range"))
         .expect("recorded");
     // Answered after the value was told.
-    get(controller.save());
+    get(controller.save(StatePurpose::Project));
     let notices = controller.take_notices();
     assert!(notices.contains(&Notice::SetRefused { id }), "{notices:?}");
     get(controller.close(processor));
@@ -410,7 +412,7 @@ fn an_activation_that_fails_gives_the_notices_back() {
     let (rig, server) = (Rig::new(), server());
     let mut plugin = load(&server, &rig.shared(Format::Clap));
     drop(plugin.take_notices());
-    get(plugin.restore(&refusing(VALUES_CHANGED)));
+    get(plugin.restore(&refusing(VALUES_CHANGED), StatePurpose::Project));
     let mut setup = crate::fault::setup_of(&mut plugin);
     setup.layout = Layout::default();
     let failed = answer(plugin.activate::<f32>(setup)).expect_err("no ports in the layout");
@@ -431,10 +433,10 @@ fn a_value_set_before_a_restore_is_answered_stays() {
     let (rig, server) = (Rig::new(), server());
     for format in [Format::Clap, Format::Vst3] {
         let (mut controller, processor) = shared(&server, &rig, format);
-        let mut state = get(controller.save());
+        let mut state = get(controller.save(StatePurpose::Project));
         let id = ParamId::new(GAIN);
         state.pending = vec![(id, normalized(0.25))];
-        let restored = controller.restore(&state);
+        let restored = controller.restore(&state, StatePurpose::Project);
         controller.set(id, normalized(0.75)).expect("a value");
         assert!(get(restored).is_empty(), "{format}");
         assert_eq!(controller.pending(), [(id, normalized(0.75))], "{format}");
@@ -448,9 +450,9 @@ fn a_deactivation_gives_back_the_values_of_a_restore_not_yet_answered() {
     let (rig, server) = (Rig::new(), server());
     for format in [Format::Clap, Format::Vst3] {
         let (mut controller, processor) = shared(&server, &rig, format);
-        let mut state = get(controller.save());
+        let mut state = get(controller.save(StatePurpose::Project));
         state.pending = vec![(ParamId::new(GAIN), normalized(0.25))];
-        let restored = controller.restore(&state);
+        let restored = controller.restore(&state, StatePurpose::Project);
         let deactivated = get(controller.deactivate(processor));
         assert_eq!(deactivated.pending, state.pending, "{format}");
         drop(restored);
@@ -462,10 +464,11 @@ fn a_deactivation_gives_back_the_values_of_a_restore_not_yet_answered() {
 fn a_restore_that_fails_leaves_the_values_pending() {
     let (rig, server) = (Rig::new(), server());
     let (mut controller, processor) = shared(&server, &rig, Format::Clap);
-    get(controller.restore(&refusing(REFUSE_LOAD)));
+    get(controller.restore(&refusing(REFUSE_LOAD), StatePurpose::Project));
     let set = [(ParamId::new(GAIN), Normalized::new(0.5).expect("in range"))];
     controller.set(set[0].0, set[0].1).expect("recorded");
-    let error = answer(controller.restore(&refusing(0))).expect_err("refused");
+    let error =
+        answer(controller.restore(&refusing(0), StatePurpose::Project)).expect_err("refused");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     assert_eq!(controller.pending(), set);
     get(controller.close(processor));

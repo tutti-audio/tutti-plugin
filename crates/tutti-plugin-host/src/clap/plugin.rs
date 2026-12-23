@@ -4,7 +4,8 @@ use tutti_buffers::Float;
 use tutti_clap::{Inactive, Plugin as Binding};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Closed, Error, Failed, Layout, NoteName, ParamInfo, Ports, Setup, State, TrackInfo,
+    Closed, Error, Failed, Layout, NoteName, ParamInfo, Ports, Setup, State, StatePurpose,
+    TrackInfo,
 };
 
 use crate::activate::Activated;
@@ -54,16 +55,16 @@ impl FormatPlugin for Binding<Inactive> {
         track::set(self, track)
     }
 
-    fn save_state(&mut self) -> Result<State, Error> {
-        state::save(self)
+    fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error> {
+        state::save(self, purpose)
     }
 
     fn check_state(&mut self, state: &State) -> Result<(), Error> {
         state::check(self, state)
     }
 
-    fn load_state(&mut self, state: &State) -> Result<(), Error> {
-        state::load(self, state)
+    fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
+        state::load(self, state, purpose)
     }
 
     fn close(self) -> Result<Closed, Failed<Loaded>> {

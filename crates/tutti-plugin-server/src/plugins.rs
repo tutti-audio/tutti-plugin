@@ -397,9 +397,11 @@ impl Plugins {
                     }
                     (State::Inactive(plugin), Ask::Ports) => plugin.ports().map(Answer::Ports),
                     (State::Inactive(plugin), Ask::Params) => plugin.params().map(Answer::Params),
-                    (State::Inactive(plugin), Ask::Save) => plugin.save().map(Answer::Saved),
-                    (State::Inactive(plugin), Ask::Restore(state)) => {
-                        plugin.restore(&state).map(|()| Answer::Done)
+                    (State::Inactive(plugin), Ask::Save(purpose)) => {
+                        plugin.save(purpose).map(Answer::Saved)
+                    }
+                    (State::Inactive(plugin), Ask::Restore(state, purpose)) => {
+                        plugin.restore(&state, purpose).map(|()| Answer::Done)
                     }
                     (State::Inactive(plugin), Ask::SetTrack(track)) => {
                         plugin.set_track(&track).map(|()| Answer::Done)
@@ -435,13 +437,16 @@ impl Plugins {
                         .controller()?
                         .to_normalized(id, plain)
                         .map(Answer::Value),
-                    (State::Active(active), Ask::Save) => {
-                        active.controller()?.save().map(Answer::Saved)
+                    (State::Active(active), Ask::Save(purpose)) => {
+                        active.controller()?.save(purpose).map(Answer::Saved)
                     }
-                    (State::Active(active), Ask::Restore(state)) => {
+                    (State::Active(active), Ask::Restore(state, purpose)) => {
                         // Before the plugin is called: a block sent before the restore gives it no value after it.
                         instance.signal.restoring();
-                        active.controller()?.restore(&state).map(|_| Answer::Done)
+                        active
+                            .controller()?
+                            .restore(&state, purpose)
+                            .map(|_| Answer::Done)
                     }
                     _ => Err(Error::new(
                         ErrorKind::InvalidInput,

@@ -1,6 +1,32 @@
 use tutti_param::ParamId;
 use tutti_units::Normalized;
 
+/// What a state is for, which a plugin may save and restore differently: a preset often leaves out what belongs to one
+/// song.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::StatePurpose;
+///
+/// // The user picked "Save preset" in your menu.
+/// let preset_menu = true;
+/// let purpose = if preset_menu {
+///     StatePurpose::Preset
+/// } else {
+///     StatePurpose::Project
+/// };
+/// assert_eq!(purpose, StatePurpose::Preset);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum StatePurpose {
+    /// The plugin as it is in a project or song.
+    Project,
+    /// A preset, to use in another project or on another track.
+    Preset,
+}
+
 /// The saved state of a plugin: the data the plugin wrote, and any parameter values it had not received yet.
 ///
 /// Store all of it in a project or a preset. It does not say which plugin it is for, so store the plugin's id beside

@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::hosting::{Controller, Plugin, Processor};
-use tutti_plugin_types::{ErrorKind, Notice, ParamId, State};
+use tutti_plugin_types::{ErrorKind, Notice, ParamId, State, StatePurpose};
 use tutti_shared_plugin::transcript::{self, Kind, Saved};
 
 use crate::cases::{
@@ -50,15 +50,87 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ),
         ("a_state_that_ends_early_is_refused", ends_early),
         ("a_deactivation_returns_the_pending_values", deactivated),
+        ("the_plugin_is_told_what_a_state_is_for", told_the_purpose),
     ];
     list.extend(format_cases(format));
     list
+}
+
+/// What each part of `state` says it was saved and last loaded for.
+fn purposes(state: &State) -> Vec<(u32, u32)> {
+    [Some(&state.component), state.controller.as_ref()]
+        .into_iter()
+        .flatten()
+        .map(|bytes| {
+            let saved = transcript::parse(bytes).expect("the test plugin saves a transcript");
+            (saved.saved_for, saved.loaded_for)
+        })
+        .collect()
+}
+
+/// The two purposes, each with the other, so that what a save is told is not what the load before it was.
+const PURPOSES: [(StatePurpose, u32, StatePurpose, u32); 2] = [
+    (
+        StatePurpose::Preset,
+        Saved::PRESET,
+        StatePurpose::Project,
+        Saved::PROJECT,
+    ),
+    (
+        StatePurpose::Project,
+        Saved::PROJECT,
+        StatePurpose::Preset,
+        Saved::PRESET,
+    ),
+];
+
+/// CLAP's one part, VST 3's two.
+fn parts(format: Format, expected: (u32, u32)) -> Vec<(u32, u32)> {
+    vec![expected; spec::state_parts(format)]
+}
+
+fn told_the_purpose(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    for (saving, saved_for, loading, loaded_for) in PURPOSES {
+        let state = plugin.save(saving).expect("a save");
+        plugin.restore(&state, loading).expect("a restore");
+        let state = plugin.save(saving).expect("a save");
+        assert_eq!(purposes(&state), parts(ctx.format, (saved_for, loaded_for)));
+    }
+    let layout = layout(ctx, false);
+    let (mut controller, processor) = plugin
+        .activate::<f32>(setup(layout))
+        .unwrap_or_else(|e| panic!("activate: {e:?}"));
+    for (saving, saved_for, loading, loaded_for) in PURPOSES {
+        let state = controller.save(saving).expect("a save");
+        controller.restore(&state, loading).expect("a restore");
+        let state = controller.save(saving).expect("a save");
+        assert_eq!(purposes(&state), parts(ctx.format, (saved_for, loaded_for)));
+    }
+    close(crate::cases::deactivate(controller, processor));
+}
+
+/// Without `clap.state-context` the plugin's `clap.state` is used, which is told nothing.
+fn no_state_context(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, 0, trigger::NO_STATE_CONTEXT);
+    let state = plugin.save(StatePurpose::Preset).expect("a save");
+    plugin
+        .restore(&state, StatePurpose::Preset)
+        .expect("a restore");
+    let state = plugin.save(StatePurpose::Preset).expect("a save");
+    assert_eq!(purposes(&state), [(0, 0)]);
+    close(plugin);
 }
 
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
         Format::Clap => vec![
             ("a_controllers_part_is_invalid_input", a_part_too_many),
+            (
+                "a_plugin_with_no_state_context_uses_its_state",
+                no_state_context,
+            ),
             ("a_plugin_with_no_state_cannot_be_saved", no_extension),
         ],
         Format::Vst3 => vec![
@@ -153,7 +225,7 @@ fn assert_value(controller: &mut Controller, param: u32, expected: f64) {
 
 fn restore(controller: &mut Controller, state: &State) {
     let refused = controller
-        .restore(state)
+        .restore(state, StatePurpose::Project)
         .unwrap_or_else(|e| panic!("restore: {e}"));
     assert!(refused.is_empty(), "{refused:?}");
 }
@@ -217,12 +289,16 @@ fn assert_restored(ctx: &Ctx<'_>, transcripts: &[Saved], state: &State) {
 
 fn inactive(ctx: &Ctx<'_>) {
     let mut first = load(ctx);
-    first.restore(&saved(script::LEVEL)).expect("a restore");
-    let state = first.save().expect("a save");
+    first
+        .restore(&saved(script::LEVEL), StatePurpose::Project)
+        .expect("a restore");
+    let state = first.save(StatePurpose::Project).expect("a save");
     assert_eq!(has(&state), (script::LEVEL, STATE_VALUES));
     assert_eq!(state.pending, []);
     let mut second = load(ctx);
-    second.restore(&state).expect("a restore");
+    second
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
     let records = transcripts(&mut second);
     assert_restored(ctx, &records, &state);
     for object in &records {
@@ -234,9 +310,11 @@ fn inactive(ctx: &Ctx<'_>) {
 
 fn active(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
-    plugin.restore(&saved(script::LEVEL)).expect("a restore");
+    plugin
+        .restore(&saved(script::LEVEL), StatePurpose::Project)
+        .expect("a restore");
     let (mut first, first_processor) = activate(ctx, plugin);
-    let state = first.save().expect("a save");
+    let state = first.save(StatePurpose::Project).expect("a save");
     assert_eq!(has(&state), (script::LEVEL, STATE_VALUES));
     assert_eq!(state.pending, []);
     let (mut second, mut processor) = activate(ctx, load(ctx));
@@ -261,7 +339,7 @@ fn active(ctx: &Ctx<'_>) {
 fn pending_saved(ctx: &Ctx<'_>) {
     let (mut first, first_processor) = start(ctx, 0);
     set(&mut first, id::GAIN, 0.25);
-    let state = first.save().expect("a save");
+    let state = first.save(StatePurpose::Project).expect("a save");
     assert_eq!(state.pending, pairs(&[(id::GAIN, 0.25)]));
     assert_eq!(has(&state).1[id::GAIN as usize], DEFAULT_GAIN);
     let (mut second, mut processor) = start(ctx, 0);
@@ -283,9 +361,11 @@ fn pending_saved(ctx: &Ctx<'_>) {
 fn pending_after_activation(ctx: &Ctx<'_>) {
     let (mut first, first_processor) = start(ctx, 0);
     set(&mut first, id::GAIN, 0.25);
-    let state = first.save().expect("a save");
+    let state = first.save(StatePurpose::Project).expect("a save");
     let mut plugin = load(ctx);
-    plugin.restore(&state).expect("a restore");
+    plugin
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
     assert_eq!(
         transcripts(&mut plugin)[0].values[id::GAIN as usize],
         DEFAULT_GAIN
@@ -340,7 +420,9 @@ fn returned(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx, 0);
     let mut state = saved(0);
     state.pending = pairs(&[(99, 0.5), (id::METER, 0.5), (id::GAIN, 0.125)]);
-    let refused = controller.restore(&state).expect("a restore");
+    let refused = controller
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
     let refused: Vec<(u32, ErrorKind)> = refused.iter().map(|(p, e)| (p.get(), e.kind())).collect();
     assert_eq!(
         refused,
@@ -401,7 +483,7 @@ fn dirty(ctx: &Ctx<'_>) {
     end(controller, processor);
     let mut plugin = load(ctx);
     plugin
-        .restore(&triggered(trigger::DIRTY))
+        .restore(&triggered(trigger::DIRTY), StatePurpose::Project)
         .expect("a restore");
     let (mut controller, processor) = activate(ctx, plugin);
     assert!(controller.take_notices().contains(&Notice::StateDirty));
@@ -412,7 +494,7 @@ fn empty(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     let before = loads(&transcripts(&mut plugin));
     plugin
-        .restore(&State::default())
+        .restore(&State::default(), StatePurpose::Project)
         .expect("nothing to restore");
     assert_eq!(loads(&transcripts(&mut plugin)), before);
     let (mut controller, processor) = activate(ctx, plugin);
@@ -444,7 +526,7 @@ fn refused_save(ctx: &Ctx<'_>) {
     let names = first_part(ctx.format);
     let mut plugin = load(ctx);
     trigger_plugin(&mut plugin, 0, trigger::REFUSE_SAVE);
-    let result = plugin.save().map(drop);
+    let result = plugin.save(StatePurpose::Project).map(drop);
     assert!(
         result
             .as_ref()
@@ -452,7 +534,11 @@ fn refused_save(ctx: &Ctx<'_>) {
     );
     assert_error(result, ErrorKind::Refused, names);
     let (mut controller, processor) = activate(ctx, plugin);
-    assert_error(controller.save().map(drop), ErrorKind::Refused, names);
+    assert_error(
+        controller.save(StatePurpose::Project).map(drop),
+        ErrorKind::Refused,
+        names,
+    );
     end(controller, processor);
 }
 
@@ -465,7 +551,7 @@ fn refused_restore(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     trigger_plugin(&mut plugin, 0, trigger::REFUSE_LOAD);
     let before = loads(&transcripts(&mut plugin));
-    let result = plugin.restore(&state);
+    let result = plugin.restore(&state, StatePurpose::Project);
     assert!(
         result
             .as_ref()
@@ -478,7 +564,11 @@ fn refused_restore(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     trigger_controller(&mut controller, 0, trigger::REFUSE_LOAD, None);
     set(&mut controller, id::GAIN, 0.875);
-    assert_error(controller.restore(&state), ErrorKind::Refused, names);
+    assert_error(
+        controller.restore(&state, StatePurpose::Project),
+        ErrorKind::Refused,
+        names,
+    );
     assert_eq!(pending(&controller), [(id::GAIN, 0.875)]);
     run(&mut processor);
     assert_eq!(
@@ -493,7 +583,7 @@ fn ends_early(ctx: &Ctx<'_>) {
     state.component.pop();
     let mut plugin = load(ctx);
     assert_error(
-        plugin.restore(&state),
+        plugin.restore(&state, StatePurpose::Project),
         ErrorKind::Refused,
         first_part(ctx.format),
     );
@@ -535,7 +625,7 @@ fn a_part_too_many(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     let before = loads(&transcripts(&mut plugin));
     assert_error(
-        plugin.restore(&state),
+        plugin.restore(&state, StatePurpose::Project),
         ErrorKind::InvalidInput,
         "controller",
     );
@@ -543,7 +633,7 @@ fn a_part_too_many(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activate(ctx, plugin);
     set(&mut controller, id::GAIN, 0.875);
     assert_error(
-        controller.restore(&state),
+        controller.restore(&state, StatePurpose::Project),
         ErrorKind::InvalidInput,
         "controller",
     );
@@ -557,27 +647,27 @@ fn no_extension(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     trigger_plugin(&mut plugin, 0, trigger::NO_STATE_EXTENSION);
     assert_error(
-        plugin.save().map(drop),
+        plugin.save(StatePurpose::Project).map(drop),
         ErrorKind::Unsupported,
         "clap.state",
     );
     assert_error(
-        plugin.restore(&saved(0)),
+        plugin.restore(&saved(0), StatePurpose::Project),
         ErrorKind::Unsupported,
         "clap.state",
     );
     plugin
-        .restore(&State::default())
+        .restore(&State::default(), StatePurpose::Project)
         .expect("nothing to restore");
     let (mut controller, processor) = activate(ctx, plugin);
     assert_error(
-        controller.save().map(drop),
+        controller.save(StatePurpose::Project).map(drop),
         ErrorKind::Unsupported,
         "clap.state",
     );
     set(&mut controller, id::GAIN, 0.875);
     assert_error(
-        controller.restore(&saved(0)),
+        controller.restore(&saved(0), StatePurpose::Project),
         ErrorKind::Unsupported,
         "clap.state",
     );
@@ -590,19 +680,31 @@ fn no_extension(ctx: &Ctx<'_>) {
 /// The VST 3 test plugin's instrument is its own edit controller. Its state is its gain's four bytes.
 fn single_component(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load_single_component(ctx);
-    let state = plugin.save().expect("a save");
+    let state = plugin.save(StatePurpose::Project).expect("a save");
     assert_eq!((state.component.len(), &state.controller), (4, &None));
     let mut other = State::new(0.25_f32.to_le_bytes().to_vec());
     other.controller = Some(Vec::new());
     assert_error(
-        plugin.restore(&other),
+        plugin.restore(&other, StatePurpose::Project),
         ErrorKind::InvalidInput,
         "controller",
     );
-    assert_eq!(plugin.save().expect("a save"), state, "not called");
+    assert_eq!(
+        plugin.save(StatePurpose::Project).expect("a save"),
+        state,
+        "not called"
+    );
     other.controller = None;
-    plugin.restore(&other).expect("a restore");
-    assert_eq!(plugin.save().expect("a save").component, other.component);
+    plugin
+        .restore(&other, StatePurpose::Project)
+        .expect("a restore");
+    assert_eq!(
+        plugin
+            .save(StatePurpose::Project)
+            .expect("a save")
+            .component,
+        other.component
+    );
     close(plugin);
 }
 
@@ -627,7 +729,9 @@ fn not_implemented(ctx: &Ctx<'_>) {
     // bytes and given its own.
     let mut plugin = load(ctx);
     trigger_plugin(&mut plugin, 0, trigger::NO_COMPONENT_STATE);
-    let state = plugin.save().expect("not implemented is no error");
+    let state = plugin
+        .save(StatePurpose::Project)
+        .expect("not implemented is no error");
     assert_eq!(state.component, Vec::<u8>::new());
     assert!(state.controller.is_some_and(|own| !own.is_empty()));
     let (mut controller, processor) = activate(ctx, plugin);
@@ -636,14 +740,22 @@ fn not_implemented(ctx: &Ctx<'_>) {
 
     let mut plugin = load(ctx);
     trigger_plugin(&mut plugin, 0, trigger::NO_CONTROLLER_STATE);
-    let state = plugin.save().expect("not implemented is no error");
+    let state = plugin
+        .save(StatePurpose::Project)
+        .expect("not implemented is no error");
     assert_eq!(state.controller, Some(Vec::new()));
     assert!(!state.component.is_empty());
     plugin
-        .restore(&both(trigger::NO_CONTROLLER_STATE))
+        .restore(&both(trigger::NO_CONTROLLER_STATE), StatePurpose::Project)
         .expect("not implemented is no error");
     // The trigger came with the state, so the controller's `setState` is still not implemented.
-    assert_eq!(plugin.save().expect("a save").controller, Some(Vec::new()));
+    assert_eq!(
+        plugin
+            .save(StatePurpose::Project)
+            .expect("a save")
+            .controller,
+        Some(Vec::new())
+    );
     close(plugin);
 }
 
@@ -651,7 +763,7 @@ fn refused_controller(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     trigger_plugin(&mut plugin, 0, trigger::REFUSE_CONTROLLER_SAVE);
     assert_error(
-        plugin.save().map(drop),
+        plugin.save(StatePurpose::Project).map(drop),
         ErrorKind::Refused,
         "controller's state",
     );
@@ -661,7 +773,7 @@ fn refused_controller(ctx: &Ctx<'_>) {
     let mut plugin = load(ctx);
     let before = loads(&transcripts(&mut plugin));
     assert_error(
-        plugin.restore(&state),
+        plugin.restore(&state, StatePurpose::Project),
         ErrorKind::Refused,
         "controller's state",
     );
@@ -670,7 +782,7 @@ fn refused_controller(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activate(ctx, plugin);
     set(&mut controller, id::GAIN, 0.875);
     assert_error(
-        controller.restore(&state),
+        controller.restore(&state, StatePurpose::Project),
         ErrorKind::Refused,
         "controller's state",
     );
@@ -678,7 +790,7 @@ fn refused_controller(ctx: &Ctx<'_>) {
     let mut short = both(0);
     short.controller = Some(blob(0, STATE_VALUES)[1..].to_vec());
     assert_error(
-        controller.restore(&short),
+        controller.restore(&short, StatePurpose::Project),
         ErrorKind::Refused,
         "controller's state",
     );
@@ -739,7 +851,13 @@ fn edit_pending(ctx: &Ctx<'_>) {
     let edited = pairs(&[(id::GAIN, 0.125)]);
     let (mut controller, processor) = start(ctx, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_LONE, None);
-    assert_eq!(controller.save().expect("a save").pending, edited);
+    assert_eq!(
+        controller
+            .save(StatePurpose::Project)
+            .expect("a save")
+            .pending,
+        edited
+    );
     end(controller, processor);
     let (mut controller, processor) = start(ctx, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_LONE, None);
@@ -754,13 +872,15 @@ fn survives_a_deactivation(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activate(ctx, load(ctx));
     set(&mut controller, id::GAIN, 0.875);
     let mut gone = controller.deactivate(processor).expect("a deactivation");
-    let mut state = gone.plugin.save().expect("a save");
+    let mut state = gone.plugin.save(StatePurpose::Project).expect("a save");
     state.pending = gone.pending;
     close(gone.plugin);
     assert_eq!(state.pending, pairs(&[(id::GAIN, 0.875)]));
 
     let mut plugin = load(ctx);
-    plugin.restore(&state).expect("a restore");
+    plugin
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
     let (mut controller, mut processor) = activate(ctx, plugin);
     for &(id, value) in &state.pending {
         controller.set(id, value).expect("a value");
@@ -795,14 +915,14 @@ fn after_a_block(ctx: &Ctx<'_>) -> (Controller, Processor<f32>) {
 fn told_at_deactivation(ctx: &Ctx<'_>) {
     let (controller, processor) = after_a_block(ctx);
     let mut gone = controller.deactivate(processor).expect("a deactivation");
-    let state = gone.plugin.save().expect("a save");
+    let state = gone.plugin.save(StatePurpose::Project).expect("a save");
     assert_eq!(controllers_gain(&state), 0.875);
     close(gone.plugin);
 }
 
 fn told_at_save(ctx: &Ctx<'_>) {
     let (mut controller, processor) = after_a_block(ctx);
-    let state = controller.save().expect("a save");
+    let state = controller.save(StatePurpose::Project).expect("a save");
     assert_eq!(controllers_gain(&state), 0.875);
     assert_eq!(told(&mut controller), [(id::GAIN, 0.875)]);
     end(controller, processor);
@@ -813,7 +933,7 @@ fn told_at_save(ctx: &Ctx<'_>) {
 fn change_not_told_over(ctx: &Ctx<'_>) {
     let (mut controller, processor) = after_a_block(ctx);
     trigger_controller(&mut controller, 0, trigger::VALUES, Some(0.25));
-    let state = controller.save().expect("a save");
+    let state = controller.save(StatePurpose::Project).expect("a save");
     assert_eq!(controllers_gain(&state), 0.25);
     assert_eq!(told(&mut controller), []);
     assert_eq!(

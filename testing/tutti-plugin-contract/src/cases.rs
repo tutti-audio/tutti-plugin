@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tutti_plugin_db::PluginId;
-use tutti_plugin_types::{Error, ErrorKind, State};
+use tutti_plugin_types::{Error, ErrorKind, State, StatePurpose};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_shared_plugin::transcript::{self, Kind, Saved};
 
@@ -141,7 +141,7 @@ pub(crate) fn chain(error: &dyn std::error::Error) -> String {
 /// state call the hatches reach.
 pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
     if matches!(plugin, Plugin::Remote(_)) {
-        return saved_transcripts(plugin.save());
+        return saved_transcripts(plugin.save(StatePurpose::Project));
     }
     match plugin.as_clap_mut() {
         Some(clap) => clap_transcripts(clap),
@@ -152,7 +152,7 @@ pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
 /// [`transcripts`] of an activated plugin.
 pub(crate) fn controller_transcripts(controller: &mut Controller) -> Vec<Saved> {
     if matches!(controller, Controller::Remote(_)) {
-        return saved_transcripts(controller.save());
+        return saved_transcripts(controller.save(StatePurpose::Project));
     }
     match controller.as_clap_mut() {
         Some(clap) => clap_transcripts(clap),
@@ -180,7 +180,7 @@ fn scripted(blob: Vec<u8>) -> State {
 fn configure_blob(plugin: &mut Plugin, blob: Vec<u8>) {
     if matches!(plugin, Plugin::Remote(_)) {
         return plugin
-            .restore(&scripted(blob))
+            .restore(&scripted(blob), StatePurpose::Project)
             .expect("the test plugin takes its script");
     }
     match plugin.as_clap_mut() {
@@ -195,7 +195,7 @@ fn configure_blob(plugin: &mut Plugin, blob: Vec<u8>) {
 fn configure_controller_blob(controller: &mut Controller, blob: Vec<u8>) {
     if matches!(controller, Controller::Remote(_)) {
         controller
-            .restore(&scripted(blob))
+            .restore(&scripted(blob), StatePurpose::Project)
             .expect("the test plugin takes its script");
         return;
     }

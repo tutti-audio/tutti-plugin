@@ -7,8 +7,8 @@
 //! ended objects the plugin's library remembers (`u32`) and each of them: its serial number (`u32`), its record count
 //! (`u32`) and the kind byte of each record. Then the count of parent windows the library's editors hold (`u32`) and
 //! each handle (`u64`). Then the name and the version the host gave the saving object, each its length (`u32`) and its
-//! bytes. Restoring it sets the script word and the values and
-//! imports nothing else: a restored plugin starts its own transcript.
+//! bytes. Then what the state calls said the last save (`u32`) and the last load (`u32`) were for. Restoring it sets
+//! the script word and the values and imports nothing else: a restored plugin starts its own transcript.
 
 use std::fmt;
 
@@ -357,9 +357,19 @@ pub struct Saved {
     pub host_name: String,
     /// The version the host gave (CLAP `clap_host.version`); empty in VST 3, which has none.
     pub host_version: String,
+    /// What the host said the save that wrote this blob was for: [`Saved::PROJECT`], [`Saved::PRESET`], or `0` when
+    /// it said nothing (CLAP `clap.state-context`; VST 3 the stream's `StateType`).
+    pub saved_for: u32,
+    /// What the host said the last state the object loaded was for, likewise.
+    pub loaded_for: u32,
 }
 
 impl Saved {
+    /// A state of a project.
+    pub const PROJECT: u32 = 1;
+    /// A state of a preset.
+    pub const PRESET: u32 = 2;
+
     /// The records of one kind, in order.
     pub fn of(&self, kind: Kind) -> impl Iterator<Item = &Record> {
         self.records.iter().filter(move |r| r.kind == kind)
@@ -481,6 +491,8 @@ pub fn parse(bytes: &[u8]) -> Result<Saved, ParseError> {
         .collect::<Result<Vec<_>, _>>()?;
     let host_name = body.text()?;
     let host_version = body.text()?;
+    let saved_for = body.u32()?;
+    let loaded_for = body.u32()?;
     if !body.0.is_empty() {
         return Err(ParseError::TrailingBytes);
     }
@@ -494,6 +506,8 @@ pub fn parse(bytes: &[u8]) -> Result<Saved, ParseError> {
         parents,
         host_name,
         host_version,
+        saved_for,
+        loaded_for,
     })
 }
 
@@ -571,5 +585,7 @@ pub fn encode(saved: &Saved) -> Vec<u8> {
         out.extend_from_slice(&count(text.len(), CAPACITY));
         out.extend_from_slice(text.as_bytes());
     }
+    out.extend_from_slice(&saved.saved_for.to_le_bytes());
+    out.extend_from_slice(&saved.loaded_for.to_le_bytes());
     out
 }

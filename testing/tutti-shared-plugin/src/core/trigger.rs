@@ -70,7 +70,8 @@
 //! | trigger | CLAP | VST 3 |
 //! |---|---|---|
 //! | [`NO_PITCH_NAMES`] | the plugin has no `clap.note-name` | |
-//! | [`PROGRAM_PARAM`] | | `Mode` is the program change parameter of the unit `Bank`, whose list has as many programs as it has steps and one |
+//! | [`NO_STATE_CONTEXT`] | the plugin has no `clap.state-context` | |
+//! | [`PROGRAM_PARAM`] | | `Mode` is the program change parameter of unit `Bank`, with a program per step |
 //! | [`NO_TRACK`] | the plugin has no `clap.track-info` | |
 //!
 //! The next are the fake editor's. Those that tell ask the host, on the main thread unless they say otherwise, and
@@ -233,6 +234,7 @@ pub(crate) const PITCH_NAMES: u8 = 86;
 pub(crate) const BUS_UNITS: u8 = 87;
 pub(crate) const NO_PITCH_NAMES: u8 = 88;
 pub(crate) const PROGRAM_PARAM: u8 = 89;
+pub(crate) const NO_STATE_CONTEXT: u8 = 90;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

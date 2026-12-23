@@ -73,8 +73,8 @@ fn ends(event: &Event) -> bool {
         Ask::Load { .. }
         | Ask::Ports
         | Ask::Params
-        | Ask::Save
-        | Ask::Restore(_)
+        | Ask::Save(_)
+        | Ask::Restore(..)
         | Ask::SetTrack(_)
         | Ask::NoteNames
         | Ask::Tell { .. }

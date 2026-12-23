@@ -9,7 +9,7 @@ use tutti_clap::tutti_events::Timed;
 use tutti_clap::{Active, Cookie, Event, Inactive, ParamMod, ParamValue, Plugin, PluginParams};
 use tutti_plugin_types::{
     Closed, ControllerCounts, Error, ErrorKind, Failed, NoteName, ParamAccepts, ParamChange,
-    ParamFlags, ParamId, ParamInfo, ParamRange, State, TrackInfo,
+    ParamFlags, ParamId, ParamInfo, ParamRange, State, StatePurpose, TrackInfo,
 };
 use tutti_units::{Bipolar, Normalized, Samples, Tail};
 
@@ -356,16 +356,16 @@ impl ControllerBinding for Main {
         track::set(&mut self.plugin, track)
     }
 
-    fn save_state(&mut self) -> Result<State, Error> {
-        state::save(&mut self.plugin)
+    fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error> {
+        state::save(&mut self.plugin, purpose)
     }
 
     fn check_state(&mut self, state: &State) -> Result<(), Error> {
         state::check(&mut self.plugin, state)
     }
 
-    fn load_state(&mut self, state: &State) -> Result<(), Error> {
-        state::load(&mut self.plugin, state)
+    fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
+        state::load(&mut self.plugin, state, purpose)
     }
 
     fn take_raised(&mut self) -> Raised {

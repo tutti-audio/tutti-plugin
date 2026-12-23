@@ -6,6 +6,7 @@
 //! nothing.
 
 use crate::hosting::Plugin;
+use tutti_plugin_types::StatePurpose;
 use tutti_shared_plugin::Window;
 
 use crate::cases::{Case, Ctx, close, deactivate, load};
@@ -82,9 +83,13 @@ fn after_ports(ctx: &Ctx<'_>) {
 }
 
 fn after_restore(ctx: &Ctx<'_>) {
-    let state = load(ctx).save().expect("the test plugin saves");
+    let state = load(ctx)
+        .save(StatePurpose::Project)
+        .expect("the test plugin saves");
     let mut plugin = load(ctx);
-    plugin.restore(&state).expect("the test plugin restores");
+    plugin
+        .restore(&state, StatePurpose::Project)
+        .expect("the test plugin restores");
     assert!(!is_open(&mut plugin), "after a restore");
     close(plugin);
 }

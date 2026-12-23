@@ -22,7 +22,7 @@ use tutti_plugin_host as host;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId, NoteName, Notice,
     Output, ParamChange, ParamId, ParamInfo, ParamModulation, PluginSource, Ports, Process,
-    ProcessError, ProcessStatus, ProcessorCounts, PushError, Setup, State, TrackInfo,
+    ProcessError, ProcessStatus, ProcessorCounts, PushError, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -124,7 +124,7 @@ impl Plugin {
         match self {
             Plugin::Local(plugin) => plugin.take_notices(),
             Plugin::Remote(plugin) => {
-                answered(&plugin.save());
+                answered(&plugin.save(StatePurpose::Project));
                 plugin.take_notices()
             }
         }
@@ -171,17 +171,17 @@ impl Plugin {
         }
     }
 
-    pub(crate) fn save(&mut self) -> Result<State, Error> {
+    pub(crate) fn save(&mut self, purpose: StatePurpose) -> Result<State, Error> {
         match self {
-            Plugin::Local(plugin) => plugin.save(),
-            Plugin::Remote(plugin) => answer(&plugin.save()),
+            Plugin::Local(plugin) => plugin.save(purpose),
+            Plugin::Remote(plugin) => answer(&plugin.save(purpose)),
         }
     }
 
-    pub(crate) fn restore(&mut self, state: &State) -> Result<(), Error> {
+    pub(crate) fn restore(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
         match self {
-            Plugin::Local(plugin) => plugin.restore(state),
-            Plugin::Remote(plugin) => answer(&plugin.restore(state)),
+            Plugin::Local(plugin) => plugin.restore(state, purpose),
+            Plugin::Remote(plugin) => answer(&plugin.restore(state, purpose)),
         }
     }
 }
@@ -285,7 +285,7 @@ impl Controller {
         match self {
             Controller::Local(controller) => controller.take_notices(),
             Controller::Remote(controller) => {
-                answered(&controller.save());
+                answered(&controller.save(StatePurpose::Project));
                 controller.take_notices()
             }
         }
@@ -312,17 +312,21 @@ impl Controller {
         }
     }
 
-    pub(crate) fn save(&mut self) -> Result<State, Error> {
+    pub(crate) fn save(&mut self, purpose: StatePurpose) -> Result<State, Error> {
         match self {
-            Controller::Local(controller) => controller.save(),
-            Controller::Remote(controller) => answer(&controller.save()),
+            Controller::Local(controller) => controller.save(purpose),
+            Controller::Remote(controller) => answer(&controller.save(purpose)),
         }
     }
 
-    pub(crate) fn restore(&mut self, state: &State) -> Result<Vec<(ParamId, Error)>, Error> {
+    pub(crate) fn restore(
+        &mut self,
+        state: &State,
+        purpose: StatePurpose,
+    ) -> Result<Vec<(ParamId, Error)>, Error> {
         match self {
-            Controller::Local(controller) => controller.restore(state),
-            Controller::Remote(controller) => answer(&controller.restore(state)),
+            Controller::Local(controller) => controller.restore(state, purpose),
+            Controller::Remote(controller) => answer(&controller.restore(state, purpose)),
         }
     }
 

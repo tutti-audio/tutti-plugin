@@ -11,7 +11,7 @@ use tutti_plugin_client::tutti_plugin_types::{
     Capacity, EditKind, Host, Layout, ParamChange, RestartReasons, Setup,
 };
 use tutti_plugin_client::tutti_units::{Normalized, SampleRate, Samples};
-use tutti_plugin_client::{Controller, Notice, Output, Process, Processor, Server};
+use tutti_plugin_client::{Controller, Notice, Output, Process, Processor, Server, StatePurpose};
 use tutti_plugin_db::Format;
 use tutti_shared_plugin::transcript::Kind;
 
@@ -43,16 +43,16 @@ fn what_a_call_raised_is_there_with_its_reply() {
     for format in FORMATS {
         let mut plugin = load(&server, &rig.shared(format));
         let _ = plugin.take_notices();
-        get(plugin.restore(&telling(DIRTY)));
-        get(plugin.restore(&telling(DIRTY)));
+        get(plugin.restore(&telling(DIRTY), StatePurpose::Project));
+        get(plugin.restore(&telling(DIRTY), StatePurpose::Project));
         assert_eq!(plugin.take_notices(), [Notice::StateDirty], "{format}");
         assert_eq!(plugin.take_notices(), [], "{format}");
 
         // What two calls said of one notice is one notice saying both.
-        get(plugin.restore(&telling(VALUES_CHANGED)));
-        get(plugin.restore(&telling(TEXT_CHANGED)));
-        get(plugin.restore(&telling(LATENCY)));
-        get(plugin.restore(&telling(RESTART)));
+        get(plugin.restore(&telling(VALUES_CHANGED), StatePurpose::Project));
+        get(plugin.restore(&telling(TEXT_CHANGED), StatePurpose::Project));
+        get(plugin.restore(&telling(LATENCY), StatePurpose::Project));
+        get(plugin.restore(&telling(RESTART), StatePurpose::Project));
         assert_eq!(
             plugin.take_notices(),
             [
@@ -73,8 +73,8 @@ fn edits_cross_in_the_order_made() {
     let (rig, server) = (Rig::new(), server());
     let mut plugin = load(&server, &rig.shared(Format::Vst3));
     let _ = plugin.take_notices();
-    get(plugin.restore(&telling(EDIT_GESTURE)));
-    get(plugin.restore(&telling(EDIT_GESTURE)));
+    get(plugin.restore(&telling(EDIT_GESTURE), StatePurpose::Project));
+    get(plugin.restore(&telling(EDIT_GESTURE), StatePurpose::Project));
     let edit = |kind| Notice::Edit {
         id: ParamId::new(0),
         kind,
@@ -93,7 +93,7 @@ fn edits_cross_in_the_order_made() {
 fn a_plugin_gets_the_main_thread_call_it_asked_for() {
     let (rig, server) = (Rig::new(), server());
     let mut plugin = load(&server, &rig.shared(Format::Clap));
-    get(plugin.restore(&telling(CALLBACK)));
+    get(plugin.restore(&telling(CALLBACK), StatePurpose::Project));
     assert_eq!(plugin.take_notices(), [Notice::StateDirty]);
 }
 
@@ -103,7 +103,7 @@ fn a_plugin_gets_the_main_thread_call_it_asked_for() {
 fn a_plugin_that_asks_again_inside_its_main_thread_call_gets_another() {
     let (rig, server) = (Rig::new(), server());
     let mut plugin = load(&server, &rig.shared(Format::Clap));
-    get(plugin.restore(&telling(CALLBACK_AGAIN)));
+    get(plugin.restore(&telling(CALLBACK_AGAIN), StatePurpose::Project));
     let hung = Instant::now() + LIMIT;
     for requests in 1.. {
         if saved(&mut plugin).of(Kind::MainThread).count() > requests {
@@ -129,7 +129,7 @@ fn each_plugin_of_a_server_has_its_own_notices_and_wake() {
         assert!(wakes.try_recv().is_err());
         (plugin, wakes)
     });
-    get(told.0.restore(&telling(DIRTY)));
+    get(told.0.restore(&telling(DIRTY), StatePurpose::Project));
     // The notice's wake and then the answer's.
     for _ in 0..2 {
         told.1.recv_timeout(LIMIT).expect("a wake");

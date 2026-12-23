@@ -14,7 +14,7 @@ use arrayvec::ArrayVec;
 use tutti_events::Timed;
 use tutti_plugin_types::{
     Closed, ControllerCounts, EditKind, Error, ErrorKind, EventPort, Failed, NoteName, Notice,
-    ParamAccepts, ParamFlags, ParamId, ParamInfo, Setup, State, TrackInfo,
+    ParamAccepts, ParamFlags, ParamId, ParamInfo, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, Tail};
@@ -418,16 +418,16 @@ impl ControllerBinding for Main {
         track::set(&mut self.plugin, track)
     }
 
-    fn save_state(&mut self) -> Result<State, Error> {
-        state::save(&mut self.plugin)
+    fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error> {
+        state::save(&mut self.plugin, purpose)
     }
 
     fn check_state(&mut self, state: &State) -> Result<(), Error> {
         state::check(&mut self.plugin, state)
     }
 
-    fn load_state(&mut self, state: &State) -> Result<(), Error> {
-        state::load(&mut self.plugin, state)
+    fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
+        state::load(&mut self.plugin, state, purpose)
     }
 
     fn take_raised(&mut self) -> Raised {

@@ -5,7 +5,7 @@ use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
     Closed, Error, ErrorKind, Failed, Host, Layout, NoteName, ParamInfo, PluginSource, Ports,
-    Setup, State, TrackInfo,
+    Setup, State, StatePurpose, TrackInfo,
 };
 
 use crate::activate::Activated;
@@ -120,13 +120,13 @@ pub(crate) trait FormatPlugin: Sized {
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error>;
 
-    fn save_state(&mut self) -> Result<State, Error>;
+    fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error>;
 
     /// Whether `state` has parts this plugin takes. The plugin is given none of them.
     fn check_state(&mut self, state: &State) -> Result<(), Error>;
 
     /// Gives the plugin the bytes of `state`, which [`check_state`](Self::check_state) passed.
-    fn load_state(&mut self, state: &State) -> Result<(), Error>;
+    fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error>;
 
     fn close(self) -> Result<Closed, Failed<Loaded>>;
 

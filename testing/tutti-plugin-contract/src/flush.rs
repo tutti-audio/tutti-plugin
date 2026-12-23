@@ -8,7 +8,7 @@ use crate::hosting::{Controller, Processor};
 use assert_no_alloc::assert_no_alloc;
 use tutti_plugin_host::Output;
 use tutti_plugin_types::ProcessError;
-use tutti_plugin_types::{Capacity, ErrorKind, ParamId};
+use tutti_plugin_types::{Capacity, ErrorKind, ParamId, StatePurpose};
 use tutti_shared_plugin::transcript::{Kind, Record};
 use tutti_units::Losses;
 
@@ -299,9 +299,11 @@ fn after_a_reset(ctx: &Ctx<'_>) {
 
 fn after_a_restore(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
-    let state = controller.save().expect("a save");
+    let state = controller.save(StatePurpose::Project).expect("a save");
     set(&mut controller, id::GAIN, 0.25);
-    controller.restore(&state).expect("a restore");
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
     let before = records(&mut controller).len();
     flush(&mut processor);
     let flushed = records(&mut controller).split_off(before);

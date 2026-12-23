@@ -1,12 +1,13 @@
 //! Saving and restoring a plugin's state, inactive and active.
 
-use tutti_plugin_types::{Error, ParamId, State};
+use tutti_plugin_types::{Error, ParamId, State, StatePurpose};
 
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::{Controller, Plugin};
 
 impl Plugin {
-    /// Saves the plugin's state, so that you can store it in a project or a preset.
+    /// Saves the plugin's state, so that you can store it in a project or a preset. Say which of the two it is for:
+    /// a plugin may save them differently.
     ///
     /// [Restore](Self::restore) it later, in this plugin or in a new instance of it.
     ///
@@ -24,22 +25,28 @@ impl Plugin {
     ///
     /// ```no_run
     /// # fn example(plugin: &mut tutti_plugin_host::Plugin) -> Result<(), Box<dyn std::error::Error>> {
-    /// let state = plugin.save()?;
+    /// use tutti_plugin_host::StatePurpose;
+    ///
+    /// let state = plugin.save(StatePurpose::Project)?;
     /// // ... the user changes some settings ...
-    /// plugin.restore(&state)?;
+    /// plugin.restore(&state, StatePurpose::Project)?;
     /// # Ok(())
     /// # }
     /// ```
     ///
     /// # Format details
     ///
-    /// A VST 3 plugin can have a second state, that of its edit controller, which is saved too. To tell the plugin
-    /// whether you are saving a project or a preset, use `as_clap_mut` or `as_vst3_mut`.
-    pub fn save(&mut self) -> Result<State, Error> {
-        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::save_state(plugin))
+    /// A VST 3 plugin can have a second state, that of its edit controller, which is saved too. The purpose reaches the
+    /// plugin like this:
+    ///
+    /// - CLAP: `state-context`, for a project or for a preset. A plugin without it saves one state for both.
+    /// - VST 3: the stream's `StateType`, `Project` or `TrackPreset`. A preset needs a state type: the SDK's
+    ///   `isProjectState` helper answers "from a preset" only when a state type other than `Project` is set.
+    pub fn save(&mut self, purpose: StatePurpose) -> Result<State, Error> {
+        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::save_state(plugin, purpose))
     }
 
-    /// Restores a state that was saved earlier.
+    /// Restores a state that was saved earlier. Say what the state is for, as for [`save`](Self::save).
     ///
     /// Use it only with a state of the same plugin. A state from another one is usually not noticed here, and is given
     /// to the plugin.
@@ -60,7 +67,7 @@ impl Plugin {
     /// # Examples
     ///
     /// ```
-    /// use tutti_plugin_host::{Controller, Plugin, Processor, State};
+    /// use tutti_plugin_host::{Controller, Plugin, Processor, State, StatePurpose};
     /// use tutti_plugin_host::Setup;
     ///
     /// fn restore_and_activate(
@@ -68,7 +75,7 @@ impl Plugin {
     ///     state: &State,
     ///     setup: Setup,
     /// ) -> Result<(Controller, Processor<f32>), Box<dyn std::error::Error>> {
-    ///     plugin.restore(state)?;
+    ///     plugin.restore(state, StatePurpose::Project)?;
     ///     let (mut controller, processor) = plugin.activate::<f32>(setup)?;
     ///     for &(id, value) in &state.pending {
     ///         controller.set(id, value)?;
@@ -77,10 +84,10 @@ impl Plugin {
     /// }
     /// # let _ = restore_and_activate;
     /// ```
-    pub fn restore(&mut self, state: &State) -> Result<(), Error> {
+    pub fn restore(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => {
             FormatPlugin::check_state(plugin, state)
-                .and_then(|()| FormatPlugin::load_state(plugin, state))
+                .and_then(|()| FormatPlugin::load_state(plugin, state, purpose))
         })
     }
 }
@@ -93,13 +100,13 @@ impl Controller {
     /// # Errors
     ///
     /// The same as [`Plugin::save`].
-    pub fn save(&mut self) -> Result<State, Error> {
+    pub fn save(&mut self, purpose: StatePurpose) -> Result<State, Error> {
         // An edit of the user's not read yet is a value the plugin has not taken, and a VST 3 controller saves its own
         // values.
         self.sync_controller();
         // Read before the plugin saves, so that a value taken meanwhile is not in neither.
         let pending = self.pending();
-        let mut state = self.binding.save_state()?;
+        let mut state = self.binding.save_state(purpose)?;
         state.pending = pending;
         Ok(state)
     }
@@ -124,7 +131,11 @@ impl Controller {
     ///   still returned by the next [`take_notices`](Self::take_notices).
     /// - What the plugin itself reports while it loads the state, such as
     ///   [`Notice::StateDirty`](crate::Notice::StateDirty), is in the next `take_notices` too.
-    pub fn restore(&mut self, state: &State) -> Result<Vec<(ParamId, Error)>, Error> {
+    pub fn restore(
+        &mut self,
+        state: &State,
+        purpose: StatePurpose,
+    ) -> Result<Vec<(ParamId, Error)>, Error> {
         // Edits are read first, so that their values are the state's to replace and their notices are kept.
         if self.binding.separate_controller() {
             self.collect_edits();
@@ -132,7 +143,7 @@ impl Controller {
         self.binding.check_state(state)?;
         // Ended before the load, so that no block that starts during it gives an earlier value over the restored one.
         let waiting = self.inner.sender.new_epoch();
-        if let Err(error) = self.binding.load_state(state) {
+        if let Err(error) = self.binding.load_state(state, purpose) {
             for (slot, value) in waiting {
                 self.inner.sender.store(slot, value);
             }

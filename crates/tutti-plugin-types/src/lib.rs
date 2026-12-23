@@ -90,7 +90,7 @@ pub use push::{PushError, PushErrorKind, check_place};
 pub use rgb;
 pub use setup::{Capacity, MAX_SYSEX_BYTES, ProcessMode, Setup};
 pub use source::PluginSource;
-pub use state::State;
+pub use state::{State, StatePurpose};
 pub use track::TrackInfo;
 pub use transport::Transport;
 pub use tutti_buffers;

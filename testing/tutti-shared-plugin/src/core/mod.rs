@@ -84,6 +84,8 @@ struct Inner {
     /// Normalized values in id order.
     values: [f64; spec::COUNT],
     recorder: Recorder,
+    /// What the last loaded state was said to be for, as [`Saved::loaded_for`].
+    loaded_for: u32,
     /// The delay line of each main channel, and where it is written next.
     delay: [([f64; Mode::LATENCY as usize], usize); CHANNELS],
     /// The `Gain` of the block being processed, for [`Mode::Level`].
@@ -163,6 +165,7 @@ impl Core {
                 main_channels: [2; 2],
                 values: spec::PARAMS.map(|p| p.default_normalized()),
                 recorder: Recorder::new(),
+                loaded_for: 0,
                 delay: [([0.0; Mode::LATENCY as usize], 0); CHANNELS],
                 level: Level {
                     start: 0.0,
@@ -579,7 +582,8 @@ impl Core {
 
     /// The state: the script word, the values and this object's transcript, and apart from it what the objects that
     /// ended recorded.
-    pub(crate) fn save(&self) -> Vec<u8> {
+    /// `saved_for` is what the host said this save is for, as [`Saved::saved_for`].
+    pub(crate) fn save(&self, saved_for: u32) -> Vec<u8> {
         let inner = self.lock();
         let farewells = ENDED.lock().unwrap_or_else(PoisonError::into_inner).clone();
         transcript::encode(&Saved {
@@ -592,7 +596,14 @@ impl Core {
             parents: editor::parents(),
             host_name: inner.host.0.clone(),
             host_version: inner.host.1.clone(),
+            saved_for,
+            loaded_for: inner.loaded_for,
         })
+    }
+
+    /// Records what the host said the state it has just loaded is for.
+    pub(crate) fn loaded(&self, loaded_for: u32) {
+        self.lock().loaded_for = loaded_for;
     }
 
     /// Restores a state: the script and the values, never the transcript; the call itself is recorded first.
@@ -690,8 +701,8 @@ mod tests {
         let values = [0.25, 2.0 / 3.0, 0.0, 0.5, 0.0, 0.75];
         first.restore(&blob(0x11, values)).unwrap();
         let second = Core::new();
-        second.restore(&first.save()).unwrap();
-        let saved = transcript::parse(&second.save()).unwrap();
+        second.restore(&first.save(0)).unwrap();
+        let saved = transcript::parse(&second.save(0)).unwrap();
         assert_eq!((saved.word, saved.values), (0x11, values));
         // Init was never noted here: the second core holds its own restore only, not the first's.
         let kinds: Vec<_> = saved.records.iter().map(|r| r.kind).collect();
@@ -712,7 +723,7 @@ mod tests {
         let good = blob(0, [0.5; 6]);
         assert!(core.restore(&good[..good.len() - 1]).is_err());
         assert!(core.restore(&blob(0, [f64::NAN; 6])).is_err());
-        let saved = transcript::parse(&core.save()).unwrap();
+        let saved = transcript::parse(&core.save(0)).unwrap();
         assert_eq!((saved.word, saved.values[0]), (0x01, 0.25));
     }
 
@@ -754,7 +765,7 @@ mod tests {
         for _ in 0..CAPACITY + 77 {
             core.note(Kind::Reset, 0, 0.0);
         }
-        let saved = transcript::parse(&core.save()).unwrap();
+        let saved = transcript::parse(&core.save(0)).unwrap();
         assert_eq!((saved.records.len(), saved.dropped), (CAPACITY, 77));
         assert_eq!(
             saved.records[0],
@@ -781,9 +792,9 @@ mod tests {
         ended.note(Kind::Init, 0, 0.0);
         ended.note(Kind::Activate, 512, 48_000.0);
         ended.note(Kind::Deactivate, 0, 0.0);
-        let serial = transcript::parse(&ended.save()).unwrap().serial;
+        let serial = transcript::parse(&ended.save(0)).unwrap().serial;
         ended.terminate();
-        let saved = transcript::parse(&Core::new().save()).unwrap();
+        let saved = transcript::parse(&Core::new().save(0)).unwrap();
         assert_ne!(saved.serial, serial);
         assert_eq!(
             saved.farewell(serial),
@@ -818,7 +829,7 @@ mod tests {
         assert!(core.set_port_active(true, 1, true));
         assert!(core.set_port_active(false, 0, false));
         assert!(!core.set_port_active(true, 2, true));
-        let saved = transcript::parse(&core.save()).unwrap();
+        let saved = transcript::parse(&core.save(0)).unwrap();
         let seen: Vec<_> = saved
             .of(Kind::PortActive)
             .map(|r| (r.id, r.value))

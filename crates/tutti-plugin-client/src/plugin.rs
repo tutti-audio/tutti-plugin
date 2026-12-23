@@ -5,7 +5,8 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Closed, Error, InstanceId, NoteName, Notice, ParamInfo, Ports, Setup, State, TrackInfo,
+    Closed, Error, InstanceId, NoteName, Notice, ParamInfo, Ports, Setup, State, StatePurpose,
+    TrackInfo,
 };
 
 use crate::Editor;
@@ -124,14 +125,15 @@ impl Plugin {
             .ask_for(self.id, Ask::SetTrack(Cow::Borrowed(track)))
     }
 
-    /// Asks for the plugin's state, so that you can store it in a project or a preset.
+    /// Asks for the plugin's state, so that you can store it in a project or a preset. Say which of the two it is
+    /// for: the plugin is told, as by `save` of a plugin in your own process.
     ///
     /// Fails with [`ErrorKind::InvalidInput`](tutti_plugin_types::ErrorKind::InvalidInput) if the state is too large to send between the processes.
-    pub fn save(&mut self) -> Reply<State> {
-        self.connection.ask_for(self.id, Ask::Save)
+    pub fn save(&mut self, purpose: StatePurpose) -> Reply<State> {
+        self.connection.ask_for(self.id, Ask::Save(purpose))
     }
 
-    /// Restores a state that was saved earlier.
+    /// Restores a state that was saved earlier. Say what the state is for, as for [`save`](Self::save).
     ///
     /// Use it only with a state of the same plugin.
     ///
@@ -140,9 +142,9 @@ impl Plugin {
     ///
     /// Fails with [`ErrorKind::InvalidInput`](tutti_plugin_types::ErrorKind::InvalidInput) if the state is too large to send between the processes. Nothing is
     /// restored then.
-    pub fn restore(&mut self, state: &State) -> Reply<()> {
+    pub fn restore(&mut self, state: &State, purpose: StatePurpose) -> Reply<()> {
         self.connection
-            .ask_for(self.id, Ask::Restore(Cow::Borrowed(state)))
+            .ask_for(self.id, Ask::Restore(Cow::Borrowed(state), purpose))
     }
 
     /// Returns the plugin's editor, or `None` for a CLAP plugin that has no window for this platform.

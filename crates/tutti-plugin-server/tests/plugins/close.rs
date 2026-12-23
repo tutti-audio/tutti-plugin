@@ -4,6 +4,7 @@
 use tutti_plugin_client::Plugin;
 use tutti_plugin_client::tutti_plugin_types::LogSeverity;
 use tutti_plugin_db::Format;
+use tutti_plugin_types::StatePurpose;
 
 use crate::script::{VALUES, saved, state};
 use crate::support::*;
@@ -28,7 +29,7 @@ fn a_closed_plugin_is_gone_from_the_server_and_answers_what_its_end_said() {
         let mut witness = load(&server, &file);
         let mut plugin = load(&server, &file);
         // Script bit 23, CLAP only: `destroy` logs its last message.
-        get(plugin.restore(&state(1 << 23, VALUES)));
+        get(plugin.restore(&state(1 << 23, VALUES), StatePurpose::Project));
         let serial = saved(&mut plugin).serial;
 
         let closed = get(plugin.close());

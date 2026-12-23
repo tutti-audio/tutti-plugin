@@ -123,6 +123,14 @@ pub const PROGRAMS: [Named<'static>; 2] = [
     ("Conga", Some(0), Some(10), Some(40)),
 ];
 
+/// The parts of the test plugin's state: CLAP's one stream, VST 3's component and controller.
+pub fn state_parts(format: Format) -> usize {
+    match format {
+        Format::Clap => 1,
+        Format::Vst3 => 2,
+    }
+}
+
 /// The id of the test plugin in `format`.
 pub fn plugin_id(format: Format) -> PluginId {
     match format {
@@ -489,6 +497,8 @@ pub mod trigger {
     pub const NO_PITCH_NAMES: u8 = 88;
     /// VST 3: `Mode` becomes the program change parameter of the unit of several programs.
     pub const PROGRAM_PARAM: u8 = 89;
+    /// From now on the plugin has no `clap.state-context`.
+    pub const NO_STATE_CONTEXT: u8 = 90;
     /// The editor asks to be resized.
     pub const EDITOR_RESIZE: u8 = 50;
     /// The editor asks to be resized from a thread of its own.
