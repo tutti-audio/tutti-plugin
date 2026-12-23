@@ -150,7 +150,7 @@
 //! | [`OPEN_EDITOR`] | `requestOpenEditor`, twice |
 //! | [`EDIT_ECHO`] | nothing now; from then on VST 3's `setParamNormalized` performs the value it is given |
 //! | [`EDIT_AT_ACTIVATION`] | from `setActive(true)`: as [`EDIT_GESTURE`] (VST 3) |
-//! | [`VALUES_AT_TRACK`] | from `track_info.changed`: `Gain` becomes 0.25, then as [`VALUES`] | from `setChannelContextInfos`: likewise |
+//! | [`VALUES_AT_TRACK`] | when told the track (`track_info.changed`, `setChannelContextInfos`): `Gain` becomes 0.25, then as [`VALUES`] |
 //! | [`EDIT_AT_FLUSH`] | CLAP asks for a flush, and each flush of no events gives [`EDIT_GESTURE`]; VST 3 as [`EDIT_GESTURE`] |
 
 use super::spec::{GAIN, HIDDEN, METER, TONE};
