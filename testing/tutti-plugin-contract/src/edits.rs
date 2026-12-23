@@ -37,6 +37,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("an_edit_of_an_undeclared_parameter", undeclared),
         ("blocks_with_gestures_allocate_nothing", nothing_allocates),
         ("a_block_says_what_it_left_for_the_take", left_for_the_take),
+        ("an_inactive_plugin_is_flushed_for_its_edits", flushed),
     ];
     list.extend(format_cases(format));
     list
@@ -603,6 +604,31 @@ fn the_editor(ctx: &Ctx<'_>) {
     assert_eq!(controller.take_notices(), [Notice::EditorRequested]);
     assert_eq!(controller.take_notices(), []);
     end(controller, processor);
+}
+
+/// A CLAP plugin that is not active asks for a flush to hand over its user's edit: the take runs it, or the
+/// deactivation when the request was not answered before, and no flush is left for the app. VST 3 performs the edit at
+/// once.
+fn flushed(ctx: &Ctx<'_>) {
+    let gain = id::GAIN;
+    let edit = [begin(gain), value(gain, 0.5), done(gain)];
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, 0, trigger::EDIT_AT_FLUSH);
+    assert_eq!(plugin.take_notices(), edit);
+    assert_eq!(plugin.take_notices(), []);
+    plugin.close().expect("a close");
+
+    // A server takes what an active plugin asks as it asks it, so its request was the app's while it was active.
+    if matches!(ctx.hosting, Hosting::Server(_)) {
+        return;
+    }
+    let (mut controller, processor) = start(ctx, 0);
+    trigger_controller(&mut controller, 0, trigger::EDIT_AT_FLUSH, None);
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    assert_eq!(deactivated.notices, edit);
+    deactivated.plugin.close().expect("a close");
 }
 
 /// The edits of an inactive plugin's user are taken with their values, and an activation is not given them again.

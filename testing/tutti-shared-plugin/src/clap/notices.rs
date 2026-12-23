@@ -70,7 +70,7 @@ pub(super) unsafe fn tell(host: *const clap_host, told: u8) {
                     request(t.changed);
                 }
             }
-            trigger::FLUSH => {
+            trigger::FLUSH | trigger::EDIT_AT_FLUSH => {
                 if let Some(call) = extension::<clap_host_params>(host, CLAP_EXT_PARAMS)
                     .and_then(|table| table.request_flush)
                 {

@@ -12,7 +12,7 @@ use tutti_units::{Losses, Normalized, Tail};
 
 use crate::editor::{EditorBinding, Resize};
 use crate::edits::Edits;
-use crate::format::Loaded;
+use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::menu::Menus;
 use crate::notices::Raised;
 use crate::param_sender::{Param, ParamSender};
@@ -365,7 +365,7 @@ impl Controller {
         let Controller {
             binding,
             resize,
-            inner,
+            mut inner,
         } = self;
         match binding.deactivate() {
             Ok(mut deactivated) => {
@@ -374,16 +374,29 @@ impl Controller {
                 deactivated.pending = pending.into_iter().collect();
                 // The next activation reads the tail.
                 let notices_lost = inner.notices_lost + inner.notices.param_clears.lost();
+                // An inactive plugin's flush is the layer's to run, not the app's to answer.
+                let flush = std::mem::take(&mut inner.notices.flush);
                 deactivated.notices = inner.notices.notices(None);
                 deactivated.notices.extend(inner.edits);
                 let menus = inner.menus;
-                Ok(deactivated.map(|loaded| Plugin {
+                let mut deactivated = deactivated.map(|loaded| Plugin {
                     loaded,
                     instance: inner.instance,
                     notices_lost,
                     resize,
                     menus,
-                }))
+                });
+                if flush {
+                    let mut raised = Raised {
+                        flush,
+                        ..Raised::default()
+                    };
+                    let edits = each_format!(&mut deactivated.plugin.loaded, Loaded(plugin) => {
+                        FormatPlugin::finish_take(plugin, &mut raised)
+                    });
+                    deactivated.notices.extend(edits.notices);
+                }
+                Ok(deactivated)
             }
             Err(failed) => Err(failed.map(|binding| Controller {
                 binding,

@@ -22,7 +22,7 @@ use tutti_plugin_types::ProcessError;
 
 /// The frames a flush's lists are made for. A flush has none, and the binding takes an event before its list's last
 /// frame: one frame is room for offset 0 alone.
-const FLUSH_FRAMES: Samples = Samples::new(1);
+pub(super) const FLUSH_FRAMES: Samples = Samples::new(1);
 
 /// The audio-thread half of a CLAP activation.
 pub(crate) struct Audio {

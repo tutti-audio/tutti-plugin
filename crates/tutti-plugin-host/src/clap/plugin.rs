@@ -10,6 +10,7 @@ use tutti_plugin_types::{
 
 use crate::activate::Activated;
 use crate::clap::notices::take_raised;
+use crate::clap::param_io::flushed_edits;
 use crate::clap::{
     activate, error_map, layout, menu, note_names, params, ports, presets, state, track,
 };
@@ -40,14 +41,19 @@ impl FormatPlugin for Binding<Inactive> {
         take_raised(self)
     }
 
-    /// A `request_callback` is answered here. CLAP's edits are in a block's output, which an inactive plugin has none
-    /// of.
+    /// A `request_callback` is answered here, and so is a `request_flush`: `clap.params` puts an inactive plugin's
+    /// flush on the main thread, and its output is where CLAP's edits are. What the plugin raises during that flush,
+    /// another request for one among it, is left for the next take.
     fn finish_take(&mut self, raised: &mut Raised) -> Edits {
         if raised.callback {
             self.on_main_thread();
             raised.merge(take_raised(self));
         }
-        Edits::default()
+        let mut edits = Edits::default();
+        if std::mem::take(&mut raised.flush) {
+            edits.notices = flushed_edits(self);
+        }
+        edits
     }
 
     fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {

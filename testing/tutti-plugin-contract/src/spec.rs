@@ -554,6 +554,8 @@ pub mod trigger {
     pub const REMAP_AT_ACTIVATION: u8 = 23;
     /// Edits `Gain` as the plugin's window would: a gesture with the values 0.25 and 0.5.
     pub const EDIT_GESTURE: u8 = 24;
+    /// [`EDIT_GESTURE`] from a flush the plugin asks for (CLAP); at once, as it, for VST 3.
+    pub const EDIT_AT_FLUSH: u8 = 100;
     /// A gesture on `Gain` begins and performs 0.75.
     pub const EDIT_OPEN: u8 = 25;
     /// The gesture on `Gain` ends.

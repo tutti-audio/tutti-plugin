@@ -5,11 +5,14 @@
 
 use std::any::Any;
 
-use tutti_clap::tutti_events::Timed;
-use tutti_clap::{Active, Cookie, Event, Inactive, ParamMod, ParamValue, Plugin, PluginParams};
+use tutti_clap::tutti_events::{Events, Timed};
+use tutti_clap::{
+    Active, Cookie, Event, EventBody, EventCapacity, Inactive, OutEvents, ParamMod, ParamValue,
+    Plugin, PluginParams,
+};
 use tutti_plugin_types::{
-    Closed, ControllerCounts, Error, ErrorKind, Failed, MenuAction, MenuItem, NoteName,
-    ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamRange, PresetLocation,
+    Closed, ControllerCounts, EditKind, Error, ErrorKind, Failed, MenuAction, MenuItem, NoteName,
+    Notice, ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamRange, PresetLocation,
     ProgramList, State, StatePurpose, TrackInfo,
 };
 use tutti_units::{Bipolar, Normalized, Samples, Tail};
@@ -22,6 +25,7 @@ use crate::clap::note_names;
 use crate::clap::notices::take_raised;
 use crate::clap::params::{flags, listed, steps};
 use crate::clap::presets;
+use crate::clap::process::FLUSH_FRAMES;
 use crate::clap::state;
 use crate::clap::track;
 use crate::controller::{ControllerBinding, Reading};
@@ -60,6 +64,58 @@ pub(crate) struct ProcessorParams {
     params: Box<[ClapParam]>,
     /// The gestures in the plugin's output.
     pub(crate) edits: Recorder,
+}
+
+/// The most events one flush of an inactive plugin takes; its `try_push` refuses the rest.
+const FLUSHED_EVENTS: usize = 1024;
+
+/// What an inactive plugin's user did in its window: the plugin is flushed on the main thread, and every value and
+/// gesture it gives is an edit, in the order it gave them. Of values of one parameter with no gesture event between
+/// them, the last is kept, as a take of an active plugin keeps it.
+pub(super) fn flushed_edits(plugin: &mut Plugin<Inactive>) -> Vec<Notice> {
+    let Table(params) = table(plugin);
+    let Some(mut view) = plugin.params() else {
+        return Vec::new();
+    };
+    let mut out = OutEvents::with_capacity(EventCapacity::new(FLUSHED_EVENTS, 0));
+    let nothing: [Timed<Event<'_>>; 0] = [];
+    let input = Events::new(&nothing, FLUSH_FRAMES).expect("no event is in any block");
+    if let Err(error) = view.flush(input, &mut out) {
+        // It asked for a flush it does not have, or broke the rules of one: it handed nothing over.
+        tracing::debug!(%error, "an inactive plugin's flush failed");
+    }
+    let slot = |id| params.binary_search_by_key(&id, |p| p.id).ok();
+    let edits = out.iter().filter_map(|timed| {
+        let (id, kind) = match timed.value.body {
+            EventBody::ParamGestureBegin(id) => (id, EditKind::Begin),
+            EventBody::ParamGestureEnd(id) => (id, EditKind::End),
+            EventBody::ParamValue(value) => {
+                // A value for one note, or outside the range, is no edit of the parameter.
+                if value.address.note_id.is_some() || value.address.key.is_some() {
+                    return None;
+                }
+                let range = params[slot(value.param_id)?].range?;
+                (
+                    value.param_id,
+                    EditKind::Value(range.normalize(value.value).ok()?),
+                )
+            }
+            _ => return None,
+        };
+        slot(id).map(|_| (id, kind))
+    });
+    let mut notices: Vec<Notice> = Vec::new();
+    for (id, kind) in edits {
+        let last = notices.iter_mut().rev().find_map(|notice| match notice {
+            Notice::Edit { id: of, kind } if *of == id => Some(kind),
+            _ => None,
+        });
+        match last {
+            Some(last @ EditKind::Value(_)) if matches!(kind, EditKind::Value(_)) => *last = kind,
+            _ => notices.push(Notice::Edit { id, kind }),
+        }
+    }
+    notices
 }
 
 /// The parameters of an activation, read before the plugin is activated.

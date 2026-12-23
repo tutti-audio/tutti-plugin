@@ -150,6 +150,7 @@
 //! | [`OPEN_EDITOR`] | `requestOpenEditor`, twice |
 //! | [`EDIT_ECHO`] | nothing now; from then on VST 3's `setParamNormalized` performs the value it is given |
 //! | [`EDIT_AT_ACTIVATION`] | from `setActive(true)`: as [`EDIT_GESTURE`] (VST 3) |
+//! | [`EDIT_AT_FLUSH`] | CLAP asks for a flush, and each flush of no events gives [`EDIT_GESTURE`]; VST 3 as [`EDIT_GESTURE`] |
 
 use super::spec::{GAIN, HIDDEN, METER, TONE};
 
@@ -268,7 +269,7 @@ pub(crate) enum Edit {
 pub(crate) fn edits(told: u8) -> &'static [Edit] {
     use Edit::{Begin, End, FinishGroup, OpenEditor, StartGroup, Value};
     match told {
-        EDIT_GESTURE | EDIT_AT_ACTIVATION => {
+        EDIT_GESTURE | EDIT_AT_ACTIVATION | EDIT_AT_FLUSH => {
             &[Begin(GAIN), Value(GAIN, 0.25), Value(GAIN, 0.5), End(GAIN)]
         }
         EDIT_OPEN => &[Begin(GAIN), Value(GAIN, 0.75)],
@@ -328,6 +329,8 @@ pub(crate) fn at_activation(told: u8) -> bool {
         AT_ACTIVATION | REMAP_AT_ACTIVATION | EDIT_AT_ACTIVATION
     )
 }
+
+pub(crate) const EDIT_AT_FLUSH: u8 = 100;
 
 /// More commands than either binding's queue holds.
 pub(crate) const FLOOD_COMMANDS: u32 = 300;

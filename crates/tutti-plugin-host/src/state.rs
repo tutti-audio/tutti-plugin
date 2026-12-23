@@ -13,8 +13,8 @@ impl Plugin {
     ///
     /// The state may lack values that never reached the plugin. After a deactivation, copy
     /// [`Deactivated::pending`](crate::Deactivated::pending) into [`State::pending`], as shown at
-    /// [`Controller::deactivate`]. For VST 3, also [take the notices](Self::take_notices) first, and add any edits your
-    /// user made in the plugin's window.
+    /// [`Controller::deactivate`]. Also [take the notices](Self::take_notices) first, and add any edits your user made
+    /// in the plugin's window.
     ///
     /// # Errors
     ///

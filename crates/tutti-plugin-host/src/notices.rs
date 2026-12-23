@@ -164,6 +164,14 @@ impl Plugin {
     ///   [set](Controller::set) it after the next activation, and add it to
     ///   [`State::pending`](crate::State::pending) of a state you save before that.
     /// - [`Notice::TailChanged`] is never returned, since an activation reads the tail anyway.
+    /// - [`Notice::FlushRequested`] is never returned: see below.
+    ///
+    /// # CLAP
+    ///
+    /// A plugin that is not active asks for a flush to hand over what your user changed in its window. This call runs
+    /// that flush, so the edits and gestures are [`Notice::Edit`]s here, as a VST 3 plugin's are. A value the plugin
+    /// gives outside a gesture is an edit too. A gesture still open when the plugin is activated has no
+    /// [`EditKind::End`](crate::EditKind::End).
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         let mut raised = self.take_raised();
