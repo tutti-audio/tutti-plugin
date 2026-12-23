@@ -41,6 +41,8 @@ pub(crate) struct Plugins {
     plugins: HashMap<InstanceId, Instance>,
     /// What the editors' windows are made by.
     windows: os::Windows,
+    /// The editors their user or their plugin has closed, until [`finish`](Plugins::finish) ends them.
+    closing: Vec<InstanceId>,
 }
 
 impl Plugins {
@@ -51,6 +53,7 @@ impl Plugins {
             waker,
             plugins: HashMap::new(),
             windows: os::Windows::new(),
+            closing: Vec::new(),
         }
     }
 
@@ -102,9 +105,26 @@ impl Plugins {
             .collect();
         for &id in &raised {
             self.notices(id);
-            self.advance(id);
         }
         !raised.is_empty()
+    }
+
+    /// Ends what is to end: the activations whose audio threads have let them go on, then the editors that were closed.
+    /// Only the main loop's pass calls this, with no plugin on the stack ([`Served`](crate::os::Served)).
+    pub(crate) fn finish(&mut self) {
+        let loaded: Vec<InstanceId> = self.plugins.keys().copied().collect();
+        for id in loaded {
+            self.advance(id);
+        }
+        for plugin in std::mem::take(&mut self.closing) {
+            if self.plugins.contains_key(&plugin) {
+                self.close_editor(plugin);
+                self.tell(&Message::Notices {
+                    plugin,
+                    notices: vec![Notice::EditorClosed],
+                });
+            }
+        }
     }
 
     fn send(&mut self, name: &str, call: u64, plugin: InstanceId, answer: Result<Answer, Error>) {
@@ -183,10 +203,10 @@ impl Plugins {
         }
     }
 
-    /// Records that the activation of `id` is to end, and ends it if its audio thread has stopped.
+    /// Records that the activation of `id` is to end, which [`finish`](Plugins::finish) does once its audio thread has
+    /// stopped.
     fn end(&mut self, id: InstanceId, call: u64, how: End) -> Result<(), Error> {
         self.active(how.name(), id)?.ending = Some((call, how));
-        self.advance(id);
         Ok(())
     }
 
@@ -270,7 +290,6 @@ impl Plugins {
             }
             Ask::Abandon => {
                 self.active(name, id)?.abandoned = true;
-                self.advance(id);
                 Ok(Answer::Abandoned)
             }
             Ask::Tell { id: param, value } => {

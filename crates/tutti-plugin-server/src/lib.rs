@@ -14,14 +14,14 @@
 //! `tp-server-read`, reads the channel into a queue, so that the client's writes never wait for a plugin. Each active
 //! plugin has an audio thread of its own, `tp-audio-<instance>`, which takes its blocks from shared memory and runs
 //! them, at real-time priority where the OS grants it. A plugin that hangs in a block holds up its own thread alone.
+//! When the channel ends (the client dropped the server, or its process died), `tp-server-read` gives the main thread 2
+//! seconds to finish and then ends the process, also with a plugin hung in a call.
 //!
 //! # Editors
 //!
-//! An editor opens in a window the server makes and runs on the main thread (`tutti_plugin_client::Editor`): on X11 over
-//! a connection of its own, on Windows with the thread's messages, on macOS with an `NSApplication`, each made for the
-//! first window, so a server without a display loads and runs plugins as one with it.
-//! When the channel ends (the client dropped the server, or its process died), that thread gives the main thread 2
-//! seconds to finish and then ends the process, also with a plugin hung in a call.
+//! An editor opens in a window the server makes and runs on the main thread (`tutti_plugin_client::Editor`): on X11
+//! over a connection of its own, on Windows with the thread's messages, on macOS with an `NSApplication`, each made for
+//! the first window, so a server without a display loads and runs plugins as one with it.
 //!
 //! # Features
 //!
@@ -30,35 +30,29 @@
 #![deny(unsafe_code)]
 
 mod audio;
+mod inbox;
 #[allow(unsafe_code, reason = "the OS calls, which are all in this module")]
 mod os;
 mod plugins;
 
 use std::io;
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
 
-use tutti_ipc_channel::{HandleReceiver, Handles, OwnedHandle, open};
+use tutti_ipc_channel::{HandleReceiver, Handles, open};
 use tutti_plugin_client::wire::MAX_MESSAGE;
-use tutti_plugin_host::EditorSize;
 use tutti_plugin_host::web_time::Instant;
+use tutti_plugin_host::{EditorSize, keeping_editors};
 use tutti_rt_main_thread::MainThreadMarker;
 
+use crate::inbox::{Event, Inbox, Taker};
 use crate::os::{MainLoop, Served, Waker, WindowId, Woken};
 use crate::plugins::Plugins;
 
 /// How long the main thread has to finish once the client is gone.
 const GRACE: Duration = Duration::from_secs(2);
-
-/// What the main thread waits for.
-enum Event {
-    /// A request of the client's, with the OS handles that came with it.
-    Message(Vec<u8>, Vec<OwnedHandle>),
-    /// The client is gone.
-    End,
-}
 
 /// Serves the client that started this process, until the client is gone. Call it on the process's main thread, first:
 /// it takes the channel's handles from the standard input before anything else runs.
@@ -92,7 +86,7 @@ pub fn run() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let mut server = Server {
-        events,
+        inbox: Inbox::new(events),
         plugins,
         ended: None,
     };
@@ -104,27 +98,28 @@ pub fn run() -> ExitCode {
 }
 
 struct Server {
-    events: Receiver<Event>,
+    inbox: Inbox,
     plugins: Plugins,
     /// How the process is to end, once a turn has found that it is.
     ended: Option<ExitCode>,
 }
 
 impl Server {
-    /// Takes one request, what was raised and what happened to the windows; true when there was anything, or may be more.
-    fn take(&mut self) -> bool {
-        let asked = match self.events.try_recv() {
-            Ok(Event::Message(message, handles)) => {
+    /// Takes one request, what was raised and what happened to the windows; true when there was anything, or may be
+    /// more.
+    fn take(&mut self, taker: Taker) -> bool {
+        let asked = match self.inbox.next(taker) {
+            Some(Event::Message(message, handles)) => {
                 if !self.plugins.request(&message, handles) {
                     self.ended = Some(ExitCode::FAILURE);
                 }
                 true
             }
-            Ok(Event::End) | Err(TryRecvError::Disconnected) => {
+            Some(Event::End) => {
                 self.ended = Some(ExitCode::SUCCESS);
                 true
             }
-            Err(TryRecvError::Empty) => false,
+            None => false,
         };
         if self.ended.is_some() {
             return true;
@@ -137,11 +132,14 @@ impl Server {
     /// One pass of the main loop; how the process ends, when it is to.
     fn pass(&mut self, main_loop: &mut MainLoop) -> Option<ExitCode> {
         // One request and one look at what was raised a pass, then every plugin's run loop: neither starves the other.
-        // With more that may be waiting, the wait only looks.
-        let more = self.take();
+        // With more that may be waiting, the wait only looks. No plugin is on the stack here: what waited to end is
+        // done first, and again after the take, for what that brought.
+        self.plugins.finish();
+        let more = self.take(Taker::Pass);
         if self.ended.is_some() {
             return self.ended;
         }
+        self.plugins.finish();
         let (watch, deadline) = self.plugins.waits();
         let until = if more { Some(Instant::now()) } else { deadline };
         // The main thread's one wait. The reader, a wake and an audio thread each wake it after they leave what it
@@ -152,20 +150,23 @@ impl Server {
     }
 }
 
-/// What the server does while the OS keeps the main thread in a loop of its own, inside a wait.
+/// What the server does while the OS keeps the main thread in a loop of its own, inside a wait. Nothing here ends
+/// anything, as [`Served`] says.
 impl Served for Server {
     fn turn(&mut self) {
         if self.ended.is_none() {
-            self.take();
-            self.plugins.serve(Woken {
-                ready: Vec::new(),
-                called: false,
+            keeping_editors(|| {
+                self.take(Taker::Turn);
+                self.plugins.serve(Woken {
+                    ready: Vec::new(),
+                    called: false,
+                });
             });
         }
     }
 
     fn event(&mut self, window: WindowId, event: os::Event) -> bool {
-        self.plugins.event(window, event)
+        keeping_editors(|| self.plugins.event(window, event))
     }
 
     fn sizing(&mut self, window: WindowId, size: EditorSize) -> EditorSize {

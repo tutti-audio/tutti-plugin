@@ -22,8 +22,8 @@ impl Instance {
 
 impl Plugins {
     /// What the plugins' run loops wait for: their descriptors, each with its plugin, and when the earliest timer is
-    /// due. Read before each wait, since any call into a plugin may change them.
-    /// The editor windows' descriptor is among them, under `None`.
+    /// due. Read before each wait, since any call into a plugin may change them. The editor windows' descriptor is
+    /// among them, under `None`.
     pub(crate) fn waits(&mut self) -> (Vec<(Option<InstanceId>, Descriptor)>, Option<Instant>) {
         let mut watch = Vec::new();
         let mut deadline: Option<Instant> = None;
@@ -60,7 +60,6 @@ impl Plugins {
         }
         for id in called {
             self.notices(id);
-            self.advance(id);
         }
     }
 }

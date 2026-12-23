@@ -343,6 +343,9 @@ pub mod trigger {
     pub const EDITOR_REFUSE_SHOW: u8 = 59;
     /// From then on the editor takes no scale.
     pub const EDITOR_REFUSE_SCALE: u8 = 60;
+    /// A loop of the editor's own on the main thread, which marks the state dirty once it runs and ends by itself
+    /// (Windows, macOS).
+    pub const EDITOR_MODAL: u8 = 78;
     /// From then on the plugin has no editor.
     pub const NO_EDITOR: u8 = 61;
     /// From then on the editor is for no window system of this platform.

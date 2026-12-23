@@ -8,7 +8,7 @@ use clap_sys::stream::{clap_istream, clap_ostream};
 
 use super::plugin::Instance;
 use super::{gui, notices, run_loop};
-use crate::core::trigger;
+use crate::core::{modal, trigger};
 
 /// The largest state a load reads; a stream that goes on past it is refused.
 const LIMIT: usize = 1 << 20;
@@ -78,6 +78,13 @@ unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istrea
         unsafe { gui::ask(core, Instance::of(plugin).host, told) };
         // SAFETY: as above.
         unsafe { run_loop::ask(core, Instance::of(plugin).host, told) };
+        if told == trigger::EDITOR_MODAL {
+            // SAFETY: the host's own plugin pointer.
+            let host = unsafe { Instance::of(plugin) }.host;
+            // SAFETY: the host passed at creation is live for as long as the plugin, whose end while the loop runs ends
+            // the process.
+            modal::start(move || unsafe { notices::tell(host, trigger::DIRTY) });
+        }
     }
     true
 }

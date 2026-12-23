@@ -69,9 +69,9 @@ pub(crate) struct MainLoop {
 
 impl MainLoop {
     /// Also says that the process reads each display's DPI itself, as a plugin's editor in it is told the scale
-    /// (`set_scale`, `setContentScaleFactor`), and makes the thread a single-threaded apartment with OLE, which plugins expect of a host's main thread, as the
-    /// VST 3 SDK's sample host does with `CoInitialize` and its module loader with `OleInitialize`. It is not undone:
-    /// the process ends with plugins that may still use it.
+    /// (`set_scale`, `setContentScaleFactor`), and makes the thread a single-threaded apartment with OLE, which plugins
+    /// expect of a host's main thread, as the VST 3 SDK's sample host does with `CoInitialize` and its module loader
+    /// with `OleInitialize`. It is not undone: the process ends with plugins that may still use it.
     pub(crate) fn new() -> io::Result<(MainLoop, Waker)> {
         // Refused when the executable's manifest has said it already, which then stands.
         // SAFETY: a value of the system's, taken by the process before it has a window.

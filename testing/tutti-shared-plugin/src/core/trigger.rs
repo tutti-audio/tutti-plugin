@@ -72,6 +72,7 @@
 //! | [`EDITOR_REFUSE_SCALE`] | `set_scale` answers false | `setContentScaleFactor` answers `kResultFalse` |
 //! | [`NO_EDITOR`] | the plugin has no `clap.gui` | `createView` answers null |
 //! | [`EDITOR_OTHER_SYSTEM`] | only another window api | only another platform type |
+//! | [`EDITOR_MODAL`] | a loop of the plugin's own on the main thread, then `state.mark_dirty` from it (Windows, macOS) | likewise, `setDirty(true)` |
 //!
 //! The next register with the host's run loop: CLAP through `clap.timer-support` and `clap.posix-fd-support`, VST 3
 //! through `IRunLoop` of the host context (and, for [`FRAME_RUN_LOOP`], of the view's frame). The descriptors are
@@ -198,6 +199,7 @@ pub(crate) const REFUSE_SET: u8 = 74;
 pub(crate) const TIMER_DIRTY: u8 = 75;
 pub(crate) const FD_LATER: u8 = 76;
 pub(crate) const FD_STUCK: u8 = 77;
+pub(crate) const EDITOR_MODAL: u8 = 78;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

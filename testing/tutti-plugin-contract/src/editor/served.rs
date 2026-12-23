@@ -1,10 +1,11 @@
 //! The editor of a plugin in a server, in a window the server makes: the cases of the in-process editor that a client's
-//! `Editor` (`open`, `close`, `is_open`) can run, under their names, and the server's own, of its window. Each runs on a
+//! `Editor` (`open`, `close`, `is_open`) can run, under their names, and the server's own, of its window. Each runs on
+//! a
 //! [`Screen`] of its own.
 //!
 //! The order of an open is `gui.h`'s: `create`, `set_scale`, `can_resize`, `get_size`, `set_parent`, `show`; VST 3's is
-//! the SDK sample host's: `createView`, `setFrame`, `getSize`, `canResize`, the scale, `attached`. The window then takes
-//! the size the attached editor has.
+//! the SDK sample host's: `createView`, `setFrame`, `getSize`, `canResize`, the scale, `attached`. The window then
+//! takes the size the attached editor has.
 
 #[cfg(all(unix, not(target_os = "macos")))]
 mod x11;
@@ -122,6 +123,11 @@ pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     list.extend(x11::cases(format));
+    #[cfg(any(windows, target_os = "macos"))]
+    list.push((
+        "a_close_inside_the_plugins_own_loop_waits_for_it",
+        closed_in_a_loop,
+    ));
     list
 }
 
@@ -536,6 +542,19 @@ fn timer(ctx: &Ctx<'_>, _: &Screen) {
     assert!(active_editor(&mut controller).is_open());
     assert_eq!(timers(controller_transcripts(&mut controller)), 6);
     end(controller, processor);
+}
+
+/// The client closes the plugin while a loop of the plugin's own runs on the server's main thread, under the plugin's
+/// code: the server ends it once the loop has returned. The test plugin ends the process when ended inside its loop.
+#[cfg(any(windows, target_os = "macos"))]
+fn closed_in_a_loop(ctx: &Ctx<'_>, _: &Screen) {
+    let mut loaded = woken(ctx);
+    open(editor(&mut loaded.plugin));
+    trigger_plugin(&mut loaded.plugin, 0, trigger::EDITOR_MODAL);
+    // Told from inside the loop.
+    loaded.hear(&Notice::StateDirty);
+    close(loaded.plugin);
+    close(load(ctx));
 }
 
 fn hide(ctx: &Ctx<'_>, _: &Screen) {

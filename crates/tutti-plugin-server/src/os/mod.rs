@@ -75,6 +75,12 @@ pub(crate) enum Event {
 }
 
 /// The server, as a wait calls it.
+///
+/// A plugin's own code may be on the stack at each of these: a menu or a dialog of its own runs a loop that dispatches
+/// to our windows, whose timer and messages call here. So nothing done here ends an editor, an activation or a plugin;
+/// that is the pass's alone, between its waits. A request that would, and every one after it, is left in the queue
+/// ([`Inbox`](crate::inbox::Inbox)); a close by the user or by the plugin is recorded, and an activation that is ending
+/// stays as it is, for [`Plugins::finish`](crate::plugins::Plugins::finish), which only the pass calls.
 #[cfg_attr(
     all(unix, not(target_os = "macos")),
     allow(dead_code, reason = "X11 has no loop of its own that keeps the thread")

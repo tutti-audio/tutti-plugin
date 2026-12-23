@@ -75,15 +75,13 @@ impl Plugins {
                 "open: the plugin has no editor",
             ));
         };
-        if editor.is_open() {
+        // A window without an editor is one that is yet to be closed.
+        if editor.is_open() || slot.borrow().is_some() {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
                 "open: the editor is open already",
             ));
         }
-        // One left by an editor the plugin ended without saying.
-        let left = slot.borrow_mut().take();
-        drop(left);
         let window = self
             .windows
             .create(title)
@@ -117,14 +115,21 @@ impl Plugins {
         Ok(Answer::EditorOpened)
     }
 
-    /// Ends the editor of `id` and takes its window down; true when there was a window.
-    pub(super) fn close_editor(&mut self, id: InstanceId) -> bool {
+    /// Records that the editor of `id` is closed, for [`finish`](Plugins::finish) to end.
+    fn closed_editor(&mut self, id: InstanceId) {
+        if !self.closing.contains(&id) {
+            self.closing.push(id);
+        }
+    }
+
+    /// Ends the editor of `id` and takes its window down. Not inside a wait ([`Served`](crate::os::Served)).
+    pub(super) fn close_editor(&mut self, id: InstanceId) {
         let Some(instance) = self.plugins.get_mut(&id) else {
-            return false;
+            return;
         };
         // Out of the slot first: a resize from inside the close is refused.
         let Some(window) = instance.window.borrow_mut().take() else {
-            return false;
+            return;
         };
         if let Some(mut editor) = instance.editor() {
             editor.close();
@@ -134,7 +139,6 @@ impl Plugins {
             plugin: id,
             open: false,
         });
-        true
     }
 
     /// Does what `notices` of `id` ask of its window, and drops those that were the server's alone to answer.
@@ -150,10 +154,11 @@ impl Plugins {
                 }
                 false
             }
-            // `gui.h`: after `closed` the host closes, and destroys an editor the plugin says is destroyed.
+            // `gui.h`: after `closed` the host closes, and destroys an editor the plugin says is destroyed. The client
+            // is told once that is done.
             Notice::EditorClosed => {
-                self.close_editor(id);
-                true
+                self.closed_editor(id);
+                false
             }
             Notice::EditorRequested => {
                 if let Some(window) = self.window(id) {
@@ -186,9 +191,7 @@ impl Plugins {
         };
         let handled = match event {
             Event::Close => {
-                if self.close_editor(id) {
-                    self.tell_notices(id, vec![Notice::EditorClosed]);
-                }
+                self.closed_editor(id);
                 false
             }
             Event::Resized(asked) => {

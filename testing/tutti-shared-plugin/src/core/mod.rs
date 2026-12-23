@@ -2,6 +2,7 @@
 //! decodes its host's calls into the calls below and encodes the answers back; nothing here names a format.
 
 pub(crate) mod editor;
+pub(crate) mod modal;
 pub(crate) mod run_loop;
 pub(crate) mod script;
 pub(crate) mod spec;
@@ -225,6 +226,7 @@ impl Core {
 
     /// The editor no longer holds its window.
     pub(crate) fn leave_window(&self) {
+        modal::assert_not_running();
         if let Some(handle) = self.lock().window.take() {
             editor::leave_parent(handle);
         }

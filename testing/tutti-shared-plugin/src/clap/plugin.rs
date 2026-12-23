@@ -39,6 +39,7 @@ use clap_sys::process::{
 };
 
 use super::{gui, is_id, notices, params, ports, run_loop, state};
+use crate::core::modal;
 use crate::core::script::Mode;
 use crate::core::spec::{GAIN, LAST_MESSAGE, PARAMS, TONE};
 use crate::core::trigger::{self, Edit};
@@ -117,6 +118,7 @@ unsafe extern "C" fn init(plugin: *const clap_plugin) -> bool {
 }
 
 unsafe extern "C" fn destroy(plugin: *const clap_plugin) {
+    modal::assert_not_running();
     // SAFETY: the host calls with the pointer `create_plugin` returned, which is not destroyed yet.
     let instance = unsafe { Instance::of(plugin) };
     if instance.core.script().log_at_destroy {

@@ -24,9 +24,9 @@ use super::run_loop::RunLoop;
 use super::state::{read_all, write_all};
 use super::view::{self, Window};
 use super::{fill_wide, notices};
-use crate::core::Core;
 use crate::core::spec::{self, PARAMS, Param};
 use crate::core::trigger::{self, Edit};
+use crate::core::{Core, modal};
 use crate::transcript::Kind;
 
 /// The edit controller object.
@@ -71,6 +71,11 @@ impl Controller {
             notices::edit(handler, told);
         }
         view::ask(&self.core, &self.window, told);
+        if told == trigger::EDITOR_MODAL {
+            // SAFETY: the handler stays the host's for as long as the controller, whose end while the loop runs ends
+            // the process.
+            modal::start(move || unsafe { notices::tell(handler, trigger::DIRTY) });
+        }
         self.run_loop.ask(&self.core, &self.window, handler, told);
     }
 
