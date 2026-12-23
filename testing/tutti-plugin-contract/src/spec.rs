@@ -505,8 +505,6 @@ pub mod trigger {
     pub const REFUSE_FLUSH: u8 = 47;
     /// From then on `setProcessing(false)` is refused (VST 3).
     pub const REFUSE_STOP: u8 = 48;
-    /// The plugin has no `clap.params`.
-    pub const NO_PARAMS_EXTENSION: u8 = 49;
     /// A restart with no reason.
     pub const RESTART: u8 = 1;
     /// The latency changed.

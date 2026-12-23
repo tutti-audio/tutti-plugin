@@ -55,7 +55,6 @@
 //! | [`REFUSE_FLUSH`] | | a `process` of no frames answers `kResultFalse` |
 //! | [`REFUSE_STOP`] | | `setProcessing(false)` answers `kResultFalse` |
 //! | [`REFUSE_PORTS`] | from then on `audio_ports_activation.set_active` answers false | |
-//! | [`NO_PARAMS_EXTENSION`] | the plugin has no `clap.params` | |
 //! | [`EXTRA_FLAGS`] | `Mode` is also flagged bypass, enum and periodic | likewise (bypass, list, wrap-around) |
 //! | [`SURROUND_AUX`] | the aux input is a 5.1 surround port | the aux input's arrangement is `k51` |
 //! | [`AMBISONIC_AUX`] | the aux input is a first-order ambiX port | the aux input's arrangement is `kAmbi1stOrderACN` |
@@ -201,7 +200,6 @@ pub(crate) const NO_STATE_EXTENSION: u8 = 45;
 pub(crate) const FLUSH: u8 = 46;
 pub(crate) const REFUSE_FLUSH: u8 = 47;
 pub(crate) const REFUSE_STOP: u8 = 48;
-pub(crate) const NO_PARAMS_EXTENSION: u8 = 49;
 pub(crate) const EDITOR_RESIZE: u8 = 50;
 pub(crate) const EDITOR_RESIZE_THREAD: u8 = 51;
 pub(crate) const EDITOR_SHOW_THREAD: u8 = 52;

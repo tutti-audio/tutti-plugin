@@ -47,6 +47,15 @@ pub(super) unsafe fn set_plugin_path(path: *const c_char) {
     }
 }
 
+/// Whether the plugin's file was loaded under this name, without its extension: how a test picks what the plugin has for
+/// as long as it lives.
+pub(super) fn is_file(name: &str) -> bool {
+    PLUGIN_PATH
+        .get()
+        .and_then(|path| path.file_stem())
+        .is_some_and(|stem| stem == name)
+}
+
 struct Descriptor(clap_preset_discovery_provider_descriptor);
 
 // SAFETY: the pointers are to string literals, which nothing writes.

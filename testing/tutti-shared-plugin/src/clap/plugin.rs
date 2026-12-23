@@ -898,9 +898,7 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
         if is_id(id, CLAP_EXT_RENDER) {
             return (&raw const RENDER).cast();
         }
-        if is_id(id, CLAP_EXT_PARAMS)
-            && Instance::of(plugin).core.trigger() != trigger::NO_PARAMS_EXTENSION
-        {
+        if is_id(id, CLAP_EXT_PARAMS) && !super::presets::is_file("no-params") {
             params::table()
         } else if is_id(id, CLAP_EXT_AUDIO_PORTS) {
             ports::audio_ports()

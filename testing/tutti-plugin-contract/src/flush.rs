@@ -431,8 +431,12 @@ fn requested(ctx: &Ctx<'_>) {
 }
 
 fn no_parameters(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
-    crate::cases::trigger_plugin(&mut plugin, 0, trigger::NO_PARAMS_EXTENSION);
+    // Under this name the test plugin has no `clap.params`.
+    let path = ctx.rig.dir().join("no-params.clap");
+    std::fs::copy(ctx.rig.file(ctx.format), &path).expect("a copy of the test plugin");
+    let id = crate::spec::plugin_id(ctx.format);
+    let plugin = crate::cases::try_load(ctx, &path, &id, None)
+        .unwrap_or_else(|e| panic!("the plugin without parameters does not load: {e}"));
     let (mut controller, mut processor) = plugin
         .activate::<f32>(setup(layout(ctx, false)))
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
