@@ -663,10 +663,16 @@ impl Gate {
     }
 }
 
-/// An app's audio that waits in `open` or in a reader's drop, and says which readers it dropped.
-#[derive(Clone)]
+/// An app's audio that waits in `open`, or in a reader's drop, and says which readers it dropped.
 struct Slow {
     open: Option<Gate>,
+    drop: Option<Gate>,
+    dropped: mpsc::Sender<()>,
+}
+
+/// A reader of [`Slow`]'s. The waiting drop is a reader's alone: the access is dropped by whichever thread lets go of the
+/// services last, which may be the test's own, with nobody else to let it on.
+struct SlowReader {
     drop: Option<Gate>,
     dropped: mpsc::Sender<()>,
 }
@@ -705,19 +711,21 @@ impl AudioAccess for Slow {
         if let Some(gate) = &self.open {
             gate.wait();
         }
-        Ok(Box::new(self.clone()))
+        Ok(Box::new(SlowReader {
+            drop: self.drop.clone(),
+            dropped: self.dropped.clone(),
+        }))
     }
 }
 
-impl AudioReader for Slow {
+impl AudioReader for SlowReader {
     fn read(&mut self, _: FrameOffset, _: &mut AudioBuffers<'_>) -> Result<(), ReadError> {
         Ok(())
     }
 }
 
-impl Drop for Slow {
+impl Drop for SlowReader {
     fn drop(&mut self) {
-        // The access itself, and not a reader, is dropped with the document.
         if let Some(gate) = self.drop.take() {
             gate.wait();
         }
