@@ -13,10 +13,11 @@
 mod audio;
 mod bind;
 mod calls;
+#[path = "../../examples/doors/mod.rs"]
+mod doors;
 mod head_tail;
 mod hosting;
-#[path = "../../examples/log_lines/mod.rs"]
-mod log_lines;
+mod reads;
 mod server;
 mod support;
 mod wire;

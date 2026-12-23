@@ -514,7 +514,7 @@ fn in_process() -> Seen {
     plugin.close();
     let content = run(&hosting, init, &rig);
     Seen {
-        log: crate::log_lines::lines(&library),
+        log: crate::doors::lines(&library),
         content,
     }
 }

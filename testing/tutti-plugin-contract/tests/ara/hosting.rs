@@ -7,6 +7,7 @@
 )]
 
 use std::io::Cursor;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -361,6 +362,15 @@ impl Initialized {
         }
     }
 
+    /// In a server the documents read the app's audio with `threads` threads; in process the plugin's threads call
+    /// the app themselves.
+    pub(crate) fn with_audio_threads(self, threads: NonZeroUsize) -> Initialized {
+        match self {
+            Initialized::Local(init) => Initialized::Local(init),
+            Initialized::Remote(init) => Initialized::Remote(init.with_audio_threads(threads)),
+        }
+    }
+
     pub(crate) fn close(self) {
         match self {
             Initialized::Local(init) => {
@@ -457,6 +467,14 @@ impl Document {
         match self {
             Document::Local(document) => document.counts(),
             Document::Remote(document) => document.counts(),
+        }
+    }
+
+    /// The events that have arrived.
+    pub(crate) fn events(&mut self) -> Vec<tutti_ara::Event> {
+        match self {
+            Document::Local(document) => document.events().collect(),
+            Document::Remote(document) => document.events().collect(),
         }
     }
 

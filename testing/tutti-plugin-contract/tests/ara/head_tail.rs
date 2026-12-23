@@ -8,8 +8,8 @@ use tutti_plugin_host::tutti_ara::{
 };
 use tutti_units::Seconds;
 
+use crate::doors::set_head_tail;
 use crate::hosting::Hosting;
-use crate::log_lines::set_head_tail;
 use crate::support::{NoAudio, REGION, document_with, shell};
 
 const RENDERER: Roles = Roles::PLAYBACK_RENDERER;
