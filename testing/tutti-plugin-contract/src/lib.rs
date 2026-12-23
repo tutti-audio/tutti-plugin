@@ -37,6 +37,7 @@ mod hosting;
 mod lifecycle;
 mod midi_mapping;
 mod modulation;
+mod note_names;
 mod notices;
 #[allow(unsafe_code, reason = "the OS calls, which are all in this module")]
 mod os;

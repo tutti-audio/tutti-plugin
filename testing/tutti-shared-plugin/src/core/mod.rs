@@ -3,6 +3,7 @@
 
 pub(crate) mod editor;
 pub(crate) mod modal;
+pub(crate) mod names;
 pub(crate) mod run_loop;
 pub(crate) mod script;
 pub(crate) mod spec;

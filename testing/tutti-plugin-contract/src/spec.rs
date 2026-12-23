@@ -96,6 +96,33 @@ pub fn long_track_name(format: Format) -> Option<ErrorKind> {
     }
 }
 
+/// A note's name, port, channel and key.
+pub type Named<'a> = (&'a str, Option<u16>, Option<u16>, Option<u8>);
+
+/// What the test plugin names. CLAP's list is its own. VST 3's drums are on channel 9 of the event input, and its root
+/// unit, which no channel leads to, names a key for every one. Its unit of several programs, on channel 10, has no
+/// program change parameter and is left out.
+pub fn note_names(format: Format) -> [Named<'static>; 3] {
+    match format {
+        Format::Clap => [
+            ("Kick", None, None, Some(36)),
+            ("Snare", Some(0), Some(9), Some(38)),
+            ("Any", None, None, None),
+        ],
+        Format::Vst3 => [
+            ("Kick", Some(0), Some(9), Some(36)),
+            ("Snare", Some(0), Some(9), Some(38)),
+            ("Middle", None, None, Some(60)),
+        ],
+    }
+}
+
+/// What VST 3's unit of several programs names, on channel 10, with its first and its second program selected.
+pub const PROGRAMS: [Named<'static>; 2] = [
+    ("Tom", Some(0), Some(10), Some(40)),
+    ("Conga", Some(0), Some(10), Some(40)),
+];
+
 /// The id of the test plugin in `format`.
 pub fn plugin_id(format: Format) -> PluginId {
     match format {
@@ -454,6 +481,14 @@ pub mod trigger {
     pub const NO_STATE_EXTENSION: u8 = 45;
     /// From now on the plugin has no `clap.track-info`.
     pub const NO_TRACK: u8 = 85;
+    /// The plugin renames its kick and says its note names changed.
+    pub const PITCH_NAMES: u8 = 86;
+    /// VST 3: the drums move to channel 11 of the event input, and the plugin says so.
+    pub const BUS_UNITS: u8 = 87;
+    /// From now on the plugin has no `clap.note-name`.
+    pub const NO_PITCH_NAMES: u8 = 88;
+    /// VST 3: `Mode` becomes the program change parameter of the unit of several programs.
+    pub const PROGRAM_PARAM: u8 = 89;
     /// The editor asks to be resized.
     pub const EDITOR_RESIZE: u8 = 50;
     /// The editor asks to be resized from a thread of its own.

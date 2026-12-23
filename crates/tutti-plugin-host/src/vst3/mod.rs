@@ -13,6 +13,7 @@ mod gui;
 mod layout;
 mod load;
 mod midi_mapping;
+mod note_names;
 mod notices;
 mod param_io;
 mod params;

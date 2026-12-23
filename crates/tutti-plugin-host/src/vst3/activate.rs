@@ -90,7 +90,7 @@ pub(crate) fn activate<F: Float>(
     let activation = Activation::new(latency, tail, ports.clone(), setup.layout.clone()).expect(
         "the layout was checked against these ports before activation, so it has one entry per audio port",
     );
-    let (main, sender, params) = params.split(active, setup, tail, mapping);
+    let (main, sender, params) = params.split(active, setup, tail, mapping, &ports.event_inputs);
     Ok(Activated {
         controller: Box::new(main),
         sender,

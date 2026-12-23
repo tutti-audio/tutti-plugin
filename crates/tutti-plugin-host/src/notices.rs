@@ -16,6 +16,7 @@ pub(crate) struct Raised {
     pub(crate) restart: bool,
     pub(crate) reasons: RestartReasons,
     pub(crate) ports_renamed: bool,
+    pub(crate) note_names: bool,
     pub(crate) values: bool,
     pub(crate) info: bool,
     pub(crate) tail: bool,
@@ -40,6 +41,7 @@ impl Raised {
         self.restart |= other.restart;
         self.reasons |= other.reasons;
         self.ports_renamed |= other.ports_renamed;
+        self.note_names |= other.note_names;
         self.values |= other.values;
         self.info |= other.info;
         self.tail |= other.tail;
@@ -57,6 +59,7 @@ impl Raised {
     pub(crate) fn before_activation(self) -> Raised {
         Raised {
             reasons: self.reasons & RestartReasons::RELOAD,
+            note_names: self.note_names,
             state_dirty: self.state_dirty,
             process: self.process,
             flush: self.flush,
@@ -88,6 +91,7 @@ impl Raised {
                 info: self.info,
             }),
             self.ports_renamed.then_some(Notice::PortsRenamed),
+            self.note_names.then_some(Notice::NoteNamesChanged),
             tail.map(Notice::TailChanged),
             self.state_dirty.then_some(Notice::StateDirty),
             self.process.then_some(Notice::ProcessRequested),
@@ -191,9 +195,9 @@ impl Controller {
     ///
     /// Notices about the plugin come first, each at most once however often the plugin raised it. The edits follow. The
     /// notices about the plugin are in this order: [`Notice::Restart`], [`Notice::ParamsChanged`],
-    /// [`Notice::PortsRenamed`], [`Notice::TailChanged`], [`Notice::StateDirty`], [`Notice::ProcessRequested`],
-    /// [`Notice::FlushRequested`], [`Notice::EditorRequested`], [`Notice::EditorResize`], [`Notice::EditorClosed`],
-    /// [`Notice::RunLoopChanged`].
+    /// [`Notice::PortsRenamed`], [`Notice::NoteNamesChanged`], [`Notice::TailChanged`], [`Notice::StateDirty`],
+    /// [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`], [`Notice::EditorResize`],
+    /// [`Notice::EditorClosed`], [`Notice::RunLoopChanged`].
     ///
     /// # Activating and deactivating
     ///

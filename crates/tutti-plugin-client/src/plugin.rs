@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
-    Closed, Error, InstanceId, Notice, ParamInfo, Ports, Setup, State, TrackInfo,
+    Closed, Error, InstanceId, NoteName, Notice, ParamInfo, Ports, Setup, State, TrackInfo,
 };
 
 use crate::Editor;
@@ -82,6 +82,16 @@ impl Plugin {
     /// If one parameter cannot be read, its place in the list holds the error.
     pub fn params(&mut self) -> Reply<Vec<Result<ParamInfo, Error>>> {
         self.connection.ask_for(self.id, Ask::Params)
+    }
+
+    /// Asks for the names the plugin gives to notes, such as the drums of a drum machine.
+    ///
+    /// The list is empty for a plugin that names none. Ask again after
+    /// [`Notice::NoteNamesChanged`](tutti_plugin_types::Notice::NoteNamesChanged). What the formats name is as for
+    /// `note_names` of a plugin in your own process. For VST 3, choosing another program raises no notice: ask again
+    /// after you do.
+    pub fn note_names(&mut self) -> Reply<Vec<NoteName>> {
+        self.connection.ask_for(self.id, Ask::NoteNames)
     }
 
     /// Tells the plugin the name and colour of the track it is on.

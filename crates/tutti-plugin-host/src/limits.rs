@@ -5,11 +5,11 @@
 //! These have no method that works for both formats. Get the format's own plugin with [`as_clap_mut`] or
 //! [`as_vst3_mut`], on a [`Plugin`] or [`Controller`].
 //!
-//! - CLAP: loading a preset, note names, remote control pages, voice info, the context of a state (project or preset),
+//! - CLAP: loading a preset, remote control pages, voice info, the context of a state (project or preset),
 //!   what kind of track the plugin is on and its channels, the plugin's context menu entries, parameter indication,
 //!   port configurations, note port dialects, the 64-bit and in-place flags of audio ports, a floating editor window,
 //!   the plugin's log while it runs, and its requests to clear a parameter's automation (`host_events`).
-//! - VST 3: units and programs, program data and pitch names, note expression types and their physical controls, key
+//! - VST 3: units and programs, program data, note expression types and their physical controls, key
 //!   switches, parameter function names and ids of replaced parameters, the rest of the channel context (beside the
 //!   track's name and colour), automation state,
 //!   the context of a state, the XML of remote controls, MIDI learn, MIDI 2.0 controller mappings, routing
@@ -58,12 +58,18 @@
 //! - VST 3: context menus, data exchange (the plugin falls back to messages), progress, the system time, requests to
 //!   switch a bus on, the host context of the factory, and a choice of I/O mode.
 //!
+//! # Note names
+//!
+//! VST 3: [`note_names`](crate::Plugin::note_names) leaves out the pitch names of a unit whose program list has several
+//! programs and that has no program change parameter to say which is selected, and of a unit other than the root that
+//! no channel of an event input leads to. Choosing another program is not reported.
+//!
 //! # Changes that are not reported
 //!
 //! [`take_notices`](crate::Controller::take_notices) does not tell you about these, so read them again when you need
 //! them:
 //!
-//! - CLAP: note names, voice info, remote controls, port configurations, surround and ambisonic layouts, and whether a
+//! - CLAP: voice info, remote controls, port configurations, surround and ambisonic layouts, and whether a
 //!   preset loaded.
 //! - VST 3: note expression types, key switches, routing, units and program lists, and the program the plugin selected.
 //!

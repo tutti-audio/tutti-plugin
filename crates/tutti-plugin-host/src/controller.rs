@@ -4,7 +4,7 @@ use std::fmt;
 use tutti_buffers::Float;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, Error, ErrorKind, Failed, InstanceId,
-    Notice, ParamInfo, State, TrackInfo,
+    NoteName, Notice, ParamInfo, State, TrackInfo,
 };
 use tutti_units::{Normalized, Tail};
 
@@ -72,6 +72,9 @@ pub(crate) trait ControllerBinding {
     fn separate_controller(&self) -> bool {
         false
     }
+
+    /// The plugin's names for notes.
+    fn note_names(&mut self) -> Result<Vec<NoteName>, Error>;
 
     /// Gives the plugin the track it is on.
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error>;

@@ -8,6 +8,7 @@ use tutti_vst3_sys::Steinberg::Vst::RestartFlags_::{
 };
 use tutti_vst3_sys::Steinberg::Vst::{
     IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
+    IUnitHandler, IUnitHandler2, IUnitHandler2Trait, IUnitHandlerTrait,
 };
 
 use crate::core::trigger::{self, Edit};
@@ -93,6 +94,18 @@ pub(super) unsafe fn tell(handler: *mut IComponentHandler, told: u8) {
         trigger::TEXT | trigger::ALL_PARAMS => restart(kParamTitlesChanged as u32),
         trigger::INFO => restart(kParamIDMappingChanged as u32),
         trigger::REMAP | trigger::REMAP_AT_ACTIVATION => restart(kMidiCCAssignmentChanged as u32),
+        trigger::PITCH_NAMES => {
+            if let Some(units) = handler.cast::<IUnitHandler>() {
+                // SAFETY: `units` is live.
+                unsafe { units.notifyProgramListChange(super::controller::DRUMS, -1) };
+            }
+        }
+        trigger::BUS_UNITS => {
+            if let Some(units) = handler.cast::<IUnitHandler2>() {
+                // SAFETY: `units` is live.
+                unsafe { units.notifyUnitByBusChange() };
+            }
+        }
         trigger::DIRTY => dirty(),
         trigger::EVERYTHING => {
             for each in trigger::EVERY {

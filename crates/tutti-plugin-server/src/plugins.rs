@@ -408,6 +408,12 @@ impl Plugins {
                         .controller()?
                         .set_track(&track)
                         .map(|()| Answer::Done),
+                    (State::Inactive(plugin), Ask::NoteNames) => {
+                        plugin.note_names().map(Answer::NoteNames)
+                    }
+                    (State::Active(active), Ask::NoteNames) => {
+                        active.controller()?.note_names().map(Answer::NoteNames)
+                    }
                     (State::Active(active), Ask::Params) => {
                         active.controller()?.params().map(Answer::Params)
                     }

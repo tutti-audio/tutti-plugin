@@ -33,7 +33,7 @@ fn merge(commands: Vec<HostEvent>, values: Vec<(ParamId, Normalized)>) -> Edits 
             HostEvent::StartGroupEdit => notices.push(Notice::EditGroupBegin),
             HostEvent::FinishGroupEdit => notices.push(Notice::EditGroupEnd),
             HostEvent::OpenEditor { .. } => editor = true,
-            // The layer offers the plugin no duty that raises another.
+            // A program list's change is a flag of the notices too.
             _ => {}
         }
     }

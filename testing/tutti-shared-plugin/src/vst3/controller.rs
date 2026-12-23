@@ -5,14 +5,14 @@ use tutti_vst3_sys::Class;
 use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Steinberg::Vst::ChannelContext::{IInfoListener, IInfoListenerTrait};
 use tutti_vst3_sys::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
-    kCanAutomate, kIsBypass, kIsHidden, kIsList, kIsReadOnly, kIsWrapAround,
+    kCanAutomate, kIsBypass, kIsHidden, kIsList, kIsProgramChange, kIsReadOnly, kIsWrapAround,
 };
 use tutti_vst3_sys::Steinberg::Vst::{
-    IAttributeList, IAttributeListTrait, IComponentHandler, IComponentHandlerTrait,
+    BusDirections_, IAttributeList, IAttributeListTrait, IComponentHandler, IComponentHandlerTrait,
     IConnectionPoint, IConnectionPointTrait, IEditController, IEditControllerHostEditing,
     IEditControllerHostEditingTrait, IEditControllerTrait, IMessage, IMidiMapping,
-    IMidiMappingTrait, IUnitInfo, IUnitInfoTrait, ParameterInfo, ProgramListInfo, String128, TChar,
-    UnitInfo, kNoParentUnitId, kRootUnitId,
+    IMidiMappingTrait, IUnitInfo, IUnitInfoTrait, MediaTypes_, ParameterInfo, ProgramListInfo,
+    String128, TChar, UnitInfo, kNoParentUnitId, kNoProgramListId, kRootUnitId,
 };
 use tutti_vst3_sys::Steinberg::{
     FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kNotImplemented,
@@ -28,7 +28,7 @@ use super::view::{self, Window};
 use super::{fill_wide, notices};
 use crate::core::spec::{self, PARAMS, Param};
 use crate::core::trigger::{self, Edit};
-use crate::core::{Core, modal};
+use crate::core::{Core, modal, names};
 use crate::transcript::Kind;
 
 /// The edit controller object.
@@ -112,12 +112,24 @@ fn tresult_of(ok: bool) -> tresult {
     if ok { kResultOk } else { kResultFalse }
 }
 
-/// The units a group path names: the root, `Voices` and `Voices/Filter`, as `(id, parent, name)`.
-const UNITS: [(i32, i32, &str); 3] = [
+/// The unit of the drums, and the id of its program list.
+pub(super) const DRUMS: i32 = 100;
+/// The unit whose program list has two programs, or with [`trigger::PROGRAM_PARAM`] one for each step of `Mode`, and
+/// the list's id.
+const BANK: i32 = 101;
+
+/// The root, `Voices` and `Voices/Filter`, which group paths name, and two units with pitch names, as
+/// `(id, parent, name)`.
+const UNITS: [(i32, i32, &str); 5] = [
     (kRootUnitId, kNoParentUnitId, "Root"),
     (1, kRootUnitId, "Voices"),
     (2, 1, "Filter"),
+    (DRUMS, kRootUnitId, "Drums"),
+    (BANK, kRootUnitId, "Bank"),
 ];
+
+/// The program lists, as `(id, unit, programs)`.
+const LISTS: [(i32, i32, i32); 3] = [(1, kRootUnitId, 1), (DRUMS, DRUMS, 1), (BANK, BANK, 2)];
 
 /// The unit a parameter belongs to: the one its group path ends in.
 fn unit_of(p: &Param) -> i32 {
@@ -215,6 +227,10 @@ impl IEditControllerTrait for Controller {
         .fold(0, |flags, (_, flag)| flags | flag as i32);
         if p.id == spec::MODE && self.core.trigger() == trigger::EXTRA_FLAGS {
             info.flags |= (kIsBypass | kIsList | kIsWrapAround) as i32;
+        }
+        if p.id == spec::MODE && self.core.trigger() == trigger::PROGRAM_PARAM {
+            info.flags |= kIsProgramChange as i32;
+            info.unitId = BANK;
         }
         kResultOk
     }
@@ -351,16 +367,32 @@ impl IUnitInfoTrait for Controller {
         info.id = id;
         info.parentUnitId = parent;
         fill_wide(&mut info.name, name);
-        info.programListId = tutti_vst3_sys::Steinberg::Vst::kNoProgramListId;
+        info.programListId = LISTS
+            .iter()
+            .find(|&&(_, unit, _)| unit == id)
+            .map_or(kNoProgramListId, |&(list, _, _)| list);
         kResultOk
     }
 
     unsafe fn getProgramListCount(&self) -> i32 {
-        0
+        LISTS.len() as i32
     }
 
-    unsafe fn getProgramListInfo(&self, _index: i32, _info: *mut ProgramListInfo) -> tresult {
-        kInvalidArgument
+    unsafe fn getProgramListInfo(&self, index: i32, info: *mut ProgramListInfo) -> tresult {
+        let found = usize::try_from(index).ok().and_then(|i| LISTS.get(i));
+        // SAFETY: the host passes a writable `ProgramListInfo` or null.
+        let (Some(&(id, _, programs)), Some(info)) = (found, unsafe { info.as_mut() }) else {
+            return kInvalidArgument;
+        };
+        info.id = id;
+        fill_wide(&mut info.name, "Programs");
+        info.programCount = match PARAMS.iter().find(|p| p.id == spec::MODE) {
+            Some(mode) if id == BANK && self.core.trigger() == trigger::PROGRAM_PARAM => {
+                step_count(mode) + 1
+            }
+            _ => programs,
+        };
+        kResultOk
     }
 
     unsafe fn getProgramName(&self, _list: i32, _index: i32, _name: *mut String128) -> tresult {
@@ -377,18 +409,36 @@ impl IUnitInfoTrait for Controller {
         kResultFalse
     }
 
-    unsafe fn hasProgramPitchNames(&self, _list: i32, _index: i32) -> tresult {
-        kResultFalse
+    unsafe fn hasProgramPitchNames(&self, list: i32, _index: i32) -> tresult {
+        tresult_of(LISTS.iter().any(|&(id, _, _)| id == list))
     }
 
     unsafe fn getProgramPitchName(
         &self,
-        _list: i32,
-        _index: i32,
-        _pitch: i16,
-        _name: *mut String128,
+        list: i32,
+        index: i32,
+        pitch: i16,
+        name: *mut String128,
     ) -> tresult {
-        kResultFalse
+        let found = match (list, pitch) {
+            (1, names::MIDDLE) => "Middle",
+            (DRUMS, names::KICK) => names::kick(self.core.trigger()),
+            (DRUMS, names::SNARE) => "Snare",
+            (BANK, names::TOM) => {
+                let program = usize::try_from(index).ok();
+                match program.and_then(|i| names::TOMS.get(i)) {
+                    Some(&name) => name,
+                    None => return kResultFalse,
+                }
+            }
+            _ => return kResultFalse,
+        };
+        // SAFETY: the host passes a writable string or null.
+        let Some(name) = (unsafe { name.as_mut() }) else {
+            return kInvalidArgument;
+        };
+        fill_wide(name, found);
+        kResultOk
     }
 
     unsafe fn getSelectedUnit(&self) -> i32 {
@@ -401,13 +451,31 @@ impl IUnitInfoTrait for Controller {
 
     unsafe fn getUnitByBus(
         &self,
-        _media: i32,
-        _dir: i32,
-        _bus: i32,
-        _channel: i32,
-        _unit: *mut i32,
+        media: i32,
+        dir: i32,
+        bus: i32,
+        channel: i32,
+        unit: *mut i32,
     ) -> tresult {
-        kResultFalse
+        let drums = if self.core.trigger() == trigger::BUS_UNITS {
+            11
+        } else {
+            9
+        };
+        if media != MediaTypes_::kEvent as i32 || dir != BusDirections_::kInput as i32 || bus != 0 {
+            return kResultFalse;
+        }
+        let found = match channel {
+            channel if channel == drums => DRUMS,
+            10 => BANK,
+            _ => return kResultFalse,
+        };
+        // SAFETY: the host passes a writable id or null.
+        let Some(unit) = (unsafe { unit.as_mut() }) else {
+            return kInvalidArgument;
+        };
+        *unit = found;
+        kResultOk
     }
 
     unsafe fn setUnitProgramData(&self, _list: i32, _index: i32, _data: *mut IBStream) -> tresult {

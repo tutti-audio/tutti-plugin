@@ -16,7 +16,8 @@
 //!   where the playback position is.
 //! - **Parameters:** [`ParamInfo`] describes one, [`ParamChange`] sets it and [`ParamModulation`] modulates it.
 //! - **Talking to the app:** a [`Notice`] is something the plugin tells your app.
-//! - **Talking to the plugin:** [`TrackInfo`] is the name and colour of the track it is on.
+//! - **Talking to the plugin:** [`TrackInfo`] is the name and colour of the track it is on, and a [`NoteName`] is what
+//!   it calls a note.
 //! - **Saving:** [`State`] is a plugin's saved state.
 //! - **Ending:** [`Deactivated`] and [`Closed`] hold what was left over.
 //! - **Problems:** [`Error`] with its [`ErrorKind`], [`ProcessError`] on the audio thread, and [`PushError`] and
@@ -48,6 +49,7 @@ mod flags;
 mod host;
 mod instance;
 mod note;
+mod note_name;
 mod notice;
 mod param;
 mod ports;
@@ -77,6 +79,7 @@ pub use flags::ParamFlags;
 pub use host::{Host, Wake};
 pub use instance::InstanceId;
 pub use note::{NoteId, OutNoteId};
+pub use note_name::NoteName;
 pub use notice::{EditKind, Notice, Notices, RestartReasons};
 pub use param::{ParamInfo, ParamInfoError};
 pub use ports::{

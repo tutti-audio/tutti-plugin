@@ -11,7 +11,7 @@ use tutti_ipc_exchange::{Layout as Slots, Requester};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, EditKind, Error, ErrorKind, Failed,
-    InstanceId, Notice, ParamId, ParamInfo, Setup, State, TrackInfo,
+    InstanceId, NoteName, Notice, ParamId, ParamInfo, Setup, State, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -317,6 +317,14 @@ impl Controller {
     #[must_use]
     pub fn counts(&self) -> ControllerCounts {
         self.connection.counts(self.id)
+    }
+
+    /// Asks for the names the plugin gives to notes, like [`Plugin::note_names`](crate::Plugin::note_names).
+    ///
+    /// For VST 3, choosing another program raises no notice: ask again after you do. A program you
+    /// [set](Self::set) counts at once, one you push to a block after the block has run.
+    pub fn note_names(&mut self) -> Reply<Vec<NoteName>> {
+        self.connection.ask_for(self.id, Ask::NoteNames)
     }
 
     /// Tells the plugin the name and colour of the track it is on, like

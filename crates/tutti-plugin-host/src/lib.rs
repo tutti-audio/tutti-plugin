@@ -51,6 +51,7 @@
 //! | Change a parameter from your app | [`Controller::set`] |
 //! | Save and restore the state | [`Controller::save`], [`Controller::restore`] |
 //! | Tell the plugin its track's name and colour | [`Controller::set_track`] |
+//! | Name the notes in your piano roll | [`Controller::note_names`] |
 //! | Show the plugin's window | [`Controller::editor`] |
 //! | Find out what the plugin wants | [`Controller::take_notices`] |
 //!
@@ -109,6 +110,7 @@ mod error_map;
 mod format;
 mod input;
 pub mod limits;
+mod note_names;
 mod note_table;
 mod notices;
 mod param_receiver;
@@ -147,11 +149,11 @@ pub use tutti_plugin_types;
 pub use tutti_plugin_types::{
     Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction, EditKind,
     EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout,
-    LayoutError, LogSeverity, NoteId, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange, Output,
-    ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange,
-    PluginLog, PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode, ProcessStatus,
-    ProcessorCounts, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, TrackInfo,
-    Transport, Wake,
+    LayoutError, LogSeverity, NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange,
+    Output, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
+    ParamRange, PluginLog, PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode,
+    ProcessStatus, ProcessorCounts, PushError, PushErrorKind, RangeError, RestartReasons, Setup,
+    State, TrackInfo, Transport, Wake,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_rt_main_thread::MainThreadMarker;

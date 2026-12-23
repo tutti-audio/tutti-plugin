@@ -8,14 +8,15 @@ use std::any::Any;
 use tutti_clap::tutti_events::Timed;
 use tutti_clap::{Active, Cookie, Event, Inactive, ParamMod, ParamValue, Plugin, PluginParams};
 use tutti_plugin_types::{
-    Closed, ControllerCounts, Error, ErrorKind, Failed, ParamAccepts, ParamChange, ParamFlags,
-    ParamId, ParamInfo, ParamRange, State, TrackInfo,
+    Closed, ControllerCounts, Error, ErrorKind, Failed, NoteName, ParamAccepts, ParamChange,
+    ParamFlags, ParamId, ParamInfo, ParamRange, State, TrackInfo,
 };
 use tutti_units::{Bipolar, Normalized, Samples, Tail};
 
 use crate::clap::edits::{self, Recorder, Taker};
 use crate::clap::error_map;
 use crate::clap::events_in;
+use crate::clap::note_names;
 use crate::clap::notices::take_raised;
 use crate::clap::params::{flags, listed, steps};
 use crate::clap::state;
@@ -345,6 +346,10 @@ impl ControllerBinding for Main {
 
     fn run_loop(&mut self) -> &mut dyn RunLoopBinding {
         &mut self.plugin
+    }
+
+    fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
+        note_names::note_names(&mut self.plugin)
     }
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {

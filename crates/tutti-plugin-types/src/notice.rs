@@ -75,6 +75,8 @@ pub enum Notice {
     },
     /// Ports have new names. If more than the names changed, you also get a [`Restart`](Self::Restart).
     PortsRenamed,
+    /// The plugin's names for its notes changed. Read them again with `note_names`.
+    NoteNamesChanged,
     /// The plugin's tail is now this long. `Controller::activation` still returns the old one.
     TailChanged(Tail),
     /// The plugin's state changed since it was last saved. Mark the project as modified.
@@ -225,18 +227,19 @@ fn place(notice: &Notice) -> u8 {
         Notice::Restart(_) => 0,
         Notice::ParamsChanged { .. } => 1,
         Notice::PortsRenamed => 2,
-        Notice::TailChanged(_) => 3,
-        Notice::StateDirty => 4,
-        Notice::ProcessRequested => 5,
-        Notice::FlushRequested => 6,
-        Notice::EditorRequested => 7,
-        Notice::EditorResize(_) => 8,
-        Notice::EditorClosed => 9,
-        Notice::RunLoopChanged => 10,
+        Notice::NoteNamesChanged => 3,
+        Notice::TailChanged(_) => 4,
+        Notice::StateDirty => 5,
+        Notice::ProcessRequested => 6,
+        Notice::FlushRequested => 7,
+        Notice::EditorRequested => 8,
+        Notice::EditorResize(_) => 9,
+        Notice::EditorClosed => 10,
+        Notice::RunLoopChanged => 11,
         Notice::Edit { .. }
         | Notice::EditGroupBegin
         | Notice::EditGroupEnd
-        | Notice::SetRefused { .. } => 11,
+        | Notice::SetRefused { .. } => 12,
     }
 }
 

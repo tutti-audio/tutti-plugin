@@ -42,6 +42,7 @@ use clap_sys::process::{
     CLAP_PROCESS_SLEEP, CLAP_PROCESS_TAIL, clap_process, clap_process_status,
 };
 
+use super::note_names::NOTE_NAME;
 use super::track::{self, TRACK_INFO};
 use super::{gui, is_id, notices, params, ports, run_loop, state};
 use crate::core::modal;
@@ -50,6 +51,7 @@ use crate::core::spec::{GAIN, LAST_MESSAGE, PARAMS, TONE};
 use crate::core::trigger::{self, Edit};
 use crate::core::{Core, NoteIn};
 use crate::transcript::{Kind, field, note_address};
+use clap_sys::ext::note_name::CLAP_EXT_NOTE_NAME;
 
 /// What `create_plugin` hands the host: the `clap_plugin` first, so a pointer to one is a pointer to the other.
 #[repr(C)]
@@ -821,6 +823,11 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
             && Instance::of(plugin).core.trigger() != trigger::NO_TRACK
         {
             return (&raw const TRACK_INFO).cast();
+        }
+        if is_id(id, CLAP_EXT_NOTE_NAME)
+            && Instance::of(plugin).core.trigger() != trigger::NO_PITCH_NAMES
+        {
+            return (&raw const NOTE_NAME).cast();
         }
         if is_id(id, CLAP_EXT_SURROUND) {
             return ports::surround();

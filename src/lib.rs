@@ -65,8 +65,8 @@
 //!
 //! What both formats have, such as parameters, state, audio and MIDI, and the editor, works in both places. What only
 //! CLAP or only VST 3 has is reached with `as_clap_mut` and `as_vst3_mut` on an [`in_process`] plugin, which a server
-//! does not have. Loading presets, note names, remote controls and VST 3 units and programs are among them. If your app
-//! needs one of these, run that plugin in your process.
+//! does not have. Loading presets, remote controls and VST 3 units and programs are among them. If your app needs one
+//! of these, run that plugin in your process.
 //!
 //! See [`in_process::limits`] for the list and for what neither can do, and [`server::limits`] for what else a server
 //! leaves out.
@@ -103,11 +103,11 @@ pub use tutti_plugin_db::{ClapId, ClassUid, Format, ParseIdError, PluginId};
 pub use tutti_plugin_types::{
     Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction, EditKind,
     EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout,
-    LayoutError, LogSeverity, NoteId, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange, Output,
-    ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange,
-    PluginLog, PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode, ProcessStatus,
-    ProcessorCounts, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, TrackInfo,
-    Transport, Wake,
+    LayoutError, LogSeverity, NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange,
+    Output, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
+    ParamRange, PluginLog, PluginSource, PortRole, Ports, Process, ProcessError, ProcessMode,
+    ProcessStatus, ProcessorCounts, PushError, PushErrorKind, RangeError, RestartReasons, Setup,
+    State, TrackInfo, Transport, Wake,
 };
 pub use tutti_rt_main_thread::MainThreadMarker;
 

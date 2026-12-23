@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Accepts, Activation, Closed, ControllerCounts, EditorSize, Error, ErrorKind, InstanceId,
-    Notice, ParamId, ParamInfo, Ports, Setup, State, TrackInfo,
+    NoteName, Notice, ParamId, ParamInfo, Ports, Setup, State, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -117,6 +117,7 @@ pub enum Ask<'a> {
     Params,
     Save,
     Restore(Cow<'a, State>),
+    NoteNames,
     /// The track the plugin is on.
     SetTrack(Cow<'a, TrackInfo>),
     /// Activates the plugin and runs its blocks on a thread of its own. The exchange's handles travel with this
@@ -195,6 +196,7 @@ impl Ask<'_> {
             Ask::Save => "save",
             Ask::Restore(_) => "restore",
             Ask::SetTrack(_) => "set_track",
+            Ask::NoteNames => "note_names",
             Ask::Activate { .. } => "activate",
             Ask::Deactivate => "deactivate",
             Ask::Abandon => "abandon",
@@ -253,6 +255,7 @@ pub enum Answer {
     Ports(Ports),
     Params(Vec<Result<ParamInfo, Error>>),
     Saved(State),
+    NoteNames(Vec<NoteName>),
     /// Of a request that answers nothing else.
     Done,
     Activated {

@@ -64,7 +64,10 @@ fn channel_map(arrangement: Option<SpeakerMask>, channels: ChannelCount) -> Chan
         .map_or(ChannelMap::Discrete(channels), ChannelMap::from)
 }
 
-fn events(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<EventPort>, Error> {
+pub(crate) fn events(
+    plugin: &mut Plugin<Inactive>,
+    direction: Direction,
+) -> Result<Vec<EventPort>, Error> {
     buses(plugin, MediaType::Event, direction)?
         .into_iter()
         .map(|info| {

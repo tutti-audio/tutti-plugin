@@ -20,9 +20,9 @@ use tutti_plugin_client as client;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_host as host;
 use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId, Notice, Output,
-    ParamChange, ParamId, ParamInfo, ParamModulation, PluginSource, Ports, Process, ProcessError,
-    ProcessStatus, ProcessorCounts, PushError, Setup, State, TrackInfo,
+    Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId, NoteName, Notice,
+    Output, ParamChange, ParamId, ParamInfo, ParamModulation, PluginSource, Ports, Process,
+    ProcessError, ProcessStatus, ProcessorCounts, PushError, Setup, State, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -157,6 +157,13 @@ impl Plugin {
         }
     }
 
+    pub(crate) fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.note_names(),
+            Plugin::Remote(plugin) => answer(&plugin.note_names()),
+        }
+    }
+
     pub(crate) fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
         match self {
             Plugin::Local(plugin) => plugin.set_track(track),
@@ -288,6 +295,13 @@ impl Controller {
         match self {
             Controller::Local(controller) => controller.counts(),
             Controller::Remote(controller) => controller.counts(),
+        }
+    }
+
+    pub(crate) fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
+        match self {
+            Controller::Local(controller) => controller.note_names(),
+            Controller::Remote(controller) => answer(&controller.note_names()),
         }
     }
 

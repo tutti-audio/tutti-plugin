@@ -7,6 +7,7 @@ use clap_sys::ext::audio_ports::{
     clap_host_audio_ports,
 };
 use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_host_latency};
+use clap_sys::ext::note_name::{CLAP_EXT_NOTE_NAME, clap_host_note_name};
 use clap_sys::ext::note_ports::{
     CLAP_EXT_NOTE_PORTS, CLAP_NOTE_PORTS_RESCAN_ALL, CLAP_NOTE_PORTS_RESCAN_NAMES,
     clap_host_note_ports,
@@ -63,6 +64,11 @@ pub(super) unsafe fn tell(host: *const clap_host, told: u8) {
             trigger::AUDIO_NAMES => audio_ports(host, CLAP_AUDIO_PORTS_RESCAN_NAMES),
             trigger::NOTE_PORTS => note_ports(host, CLAP_NOTE_PORTS_RESCAN_ALL),
             trigger::NOTE_NAMES => note_ports(host, CLAP_NOTE_PORTS_RESCAN_NAMES),
+            trigger::PITCH_NAMES => {
+                if let Some(t) = extension::<clap_host_note_name>(host, CLAP_EXT_NOTE_NAME) {
+                    request(t.changed);
+                }
+            }
             trigger::FLUSH => {
                 if let Some(call) = extension::<clap_host_params>(host, CLAP_EXT_PARAMS)
                     .and_then(|table| table.request_flush)

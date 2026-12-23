@@ -20,6 +20,10 @@ pub(crate) fn raised(notices: Notices) -> Raised {
         restart: flags.contains(RestartFlags::PREFETCHABLE_SUPPORT_CHANGED),
         reasons,
         ports_renamed: flags.contains(RestartFlags::IO_TITLES_CHANGED),
+        // A program list's change says its pitch names may have changed.
+        note_names: notices
+            .changed
+            .intersects(Changed::PROGRAM_LIST | Changed::UNIT_BY_BUS),
         values: flags.contains(RestartFlags::PARAM_VALUES_CHANGED),
         // A changed MIDI mapping also says that a program change parameter's steps or unit may have changed.
         info: flags.intersects(

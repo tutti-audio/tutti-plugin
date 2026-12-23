@@ -12,6 +12,7 @@ mod expression;
 mod gui;
 mod layout;
 mod load;
+mod note_names;
 mod notices;
 mod param_io;
 mod params;

@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use arrayvec::ArrayVec;
 use tutti_events::Timed;
 use tutti_plugin_types::{
-    Closed, ControllerCounts, EditKind, Error, ErrorKind, Failed, Notice, ParamAccepts, ParamFlags,
-    ParamId, ParamInfo, Setup, State, TrackInfo,
+    Closed, ControllerCounts, EditKind, Error, ErrorKind, EventPort, Failed, NoteName, Notice,
+    ParamAccepts, ParamFlags, ParamId, ParamInfo, Setup, State, TrackInfo,
 };
 use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, Tail};
@@ -32,6 +32,7 @@ use crate::vst3::edits;
 use crate::vst3::error_map;
 use crate::vst3::events_in::ParamQueues;
 use crate::vst3::midi_mapping::Mapping;
+use crate::vst3::note_names;
 use crate::vst3::notices::raised;
 use crate::vst3::params::{flags, listed, units};
 use crate::vst3::state;
@@ -49,6 +50,8 @@ pub(crate) struct Main {
     /// The tail at activation or at the last take.
     tail: Tail,
     mapping: Mapping,
+    /// The event inputs, which only an inactive plugin lists.
+    event_inputs: Box<[EventPort]>,
     /// Whether a gesture is open on each parameter, in slot order, as of the last read of the edits.
     gestures: Arc<[AtomicBool]>,
     /// What the blocks did to the parameters, which the controller is to be told.
@@ -114,6 +117,7 @@ impl Table {
         setup: &Setup,
         tail: Tail,
         mapping: Mapping,
+        event_inputs: &[EventPort],
     ) -> (Main, ParamSender, ProcessorParams) {
         let ids = self.ids();
         // A value the controller does not give, or one that is none, is not known.
@@ -142,6 +146,7 @@ impl Table {
             ids,
             tail,
             mapping,
+            event_inputs: event_inputs.into(),
             gestures,
             changed,
         };
@@ -331,6 +336,7 @@ impl ControllerBinding for Main {
             ids,
             tail,
             mapping,
+            event_inputs,
             gestures,
             changed,
         } = *self;
@@ -352,6 +358,7 @@ impl ControllerBinding for Main {
                         ids,
                         tail,
                         mapping,
+                        event_inputs,
                         gestures,
                         changed,
                     }),
@@ -367,6 +374,7 @@ impl ControllerBinding for Main {
             ids,
             tail,
             mapping,
+            event_inputs,
             gestures,
             changed,
         } = *self;
@@ -380,6 +388,7 @@ impl ControllerBinding for Main {
                         ids,
                         tail,
                         mapping,
+                        event_inputs,
                         gestures,
                         changed,
                     }),
@@ -399,6 +408,10 @@ impl ControllerBinding for Main {
 
     fn run_loop(&mut self) -> &mut dyn RunLoopBinding {
         &mut self.plugin
+    }
+
+    fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
+        note_names::note_names(&mut self.plugin, &self.event_inputs)
     }
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {

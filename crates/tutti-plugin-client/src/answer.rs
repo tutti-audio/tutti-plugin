@@ -1,6 +1,6 @@
 //! The values a reply has that are what the server's answer carries.
 
-use tutti_plugin_types::{Closed, EditorSize, Error, ParamInfo, Ports, State};
+use tutti_plugin_types::{Closed, EditorSize, Error, NoteName, ParamInfo, Ports, State};
 use tutti_plugin_wire::Answer;
 use tutti_units::Normalized;
 
@@ -29,6 +29,15 @@ impl FromAnswer for Vec<Result<ParamInfo, Error>> {
     fn from_answer(answer: Answer) -> Option<Self> {
         match answer {
             Answer::Params(params) => Some(params),
+            _ => None,
+        }
+    }
+}
+
+impl FromAnswer for Vec<NoteName> {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        match answer {
+            Answer::NoteNames(names) => Some(names),
             _ => None,
         }
     }

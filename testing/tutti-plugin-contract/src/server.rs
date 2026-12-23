@@ -5,8 +5,8 @@ use crate::cases::Case;
 
 /// The cases of `format` that a server takes: those of the lifecycle, audio and reset, transport, event input (notes,
 /// expression, modulation, chokes, UMP and MIDI mappings), event output, flush, parameters, values, notices, edits,
-/// state and the track, and those of the run loop the server serves, less [`server_skips`]. The editor's cases in a
-/// server are [`server_editor_cases`](crate::server_editor_cases).
+/// state, the track and note names, and those of the run loop the server serves, less [`server_skips`]. The editor's
+/// cases in a server are [`server_editor_cases`](crate::server_editor_cases).
 ///
 /// # Panics
 ///
@@ -29,6 +29,7 @@ pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
     list.extend(crate::choke::cases(format));
     list.extend(crate::ump::cases());
     list.extend(crate::track::cases(format));
+    list.extend(crate::note_names::cases(format));
     list.extend(crate::run_loop::served_cases(format));
     if format == Format::Vst3 {
         list.extend(crate::midi_mapping::cases());

@@ -21,6 +21,8 @@
 //! | [`ALL_PARAMS`] | `params.rescan(ALL)` | `kParamTitlesChanged` |
 //! | [`TAIL`] | `tail.changed` | (the tail is the script word's) |
 //! | [`DIRTY`] | `state.mark_dirty` | `setDirty(true)` |
+//! | [`PITCH_NAMES`] | `note_name.changed`, the kick renamed | `notifyProgramListChange` of the drums' list, likewise |
+//! | [`BUS_UNITS`] | | `notifyUnitByBusChange`, the drums moved from channel 9 to 11 |
 //! | [`PROCESS`] | `request_process` | |
 //! | [`FLUSH`] | `params.request_flush` | |
 //! | [`CALLBACK`] | `request_callback`; `on_main_thread` then calls `mark_dirty` | |
@@ -67,6 +69,8 @@
 //!
 //! | trigger | CLAP | VST 3 |
 //! |---|---|---|
+//! | [`NO_PITCH_NAMES`] | the plugin has no `clap.note-name` | |
+//! | [`PROGRAM_PARAM`] | | `Mode` is the program change parameter of the unit `Bank`, whose list has as many programs as it has steps and one |
 //! | [`NO_TRACK`] | the plugin has no `clap.track-info` | |
 //!
 //! The next are the fake editor's. Those that tell ask the host, on the main thread unless they say otherwise, and
@@ -225,6 +229,10 @@ pub(crate) const STATUS_CONTINUE_IF_NOT_QUIET: u8 = 82;
 pub(crate) const STATUS_TAIL: u8 = 83;
 pub(crate) const STATUS_SLEEP: u8 = 84;
 pub(crate) const NO_TRACK: u8 = 85;
+pub(crate) const PITCH_NAMES: u8 = 86;
+pub(crate) const BUS_UNITS: u8 = 87;
+pub(crate) const NO_PITCH_NAMES: u8 = 88;
+pub(crate) const PROGRAM_PARAM: u8 = 89;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]
