@@ -197,6 +197,17 @@ impl<F: Float> Audio<F> {
     }
 }
 
+/// Runs its function when it is dropped by a panic that unwinds past it.
+struct OnPanic<F: Fn()>(F);
+
+impl<F: Fn()> Drop for OnPanic<F> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            (self.0)();
+        }
+    }
+}
+
 fn run<F: Width>(
     mut audio: Audio<F>,
     mode: ProcessMode,
@@ -204,6 +215,9 @@ fn run<F: Width>(
     signal: &Signal,
     report: &SyncSender<Option<Error>>,
 ) -> Either {
+    // The plugin's panics are caught where it is called. One of this thread's own would leave the main thread waiting
+    // for the processor for ever, and the app for its answers, so it ends the process.
+    let _ends = OnPanic(|| crate::os::exit_now(1));
     let is_realtime = mode == ProcessMode::Realtime;
     let (_priority, refused) = match is_realtime.then(crate::os::realtime).transpose() {
         Ok(priority) => (priority, None),

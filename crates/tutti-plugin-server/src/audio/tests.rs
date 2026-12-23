@@ -14,6 +14,21 @@ fn a_refused_priority_is_what_the_answer_says() {
 }
 
 #[test]
+fn a_panic_past_the_guard_runs_it_and_an_ordinary_end_does_not() {
+    let ran = |panics: bool| {
+        let ran = std::cell::Cell::new(false);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = OnPanic(|| ran.set(true));
+            assert!(!panics, "the thread's own");
+        }));
+        assert_eq!(outcome.is_err(), panics);
+        ran.get()
+    };
+    assert!(ran(true));
+    assert!(!ran(false));
+}
+
+#[test]
 fn values_taken_before_a_restore_that_has_run_are_given_to_nobody() {
     let id = ParamId::new(3);
     let value = Normalized::new(0.25).expect("in range");

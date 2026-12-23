@@ -137,7 +137,7 @@ impl Active {
         if signal.stopped()
             && let Some(thread) = self.thread.take()
         {
-            // Its panics are caught where the plugin is called; one of its own ends this process.
+            // A thread that panics ends this process, so a join gives the processor.
             self.processor = thread.join().ok();
         }
     }
