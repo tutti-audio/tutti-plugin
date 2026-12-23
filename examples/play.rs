@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Plugins must be loaded on the main thread. The marker proves that this is it.
     let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
     let host = Host::new("play example", "1.0");
-    let mut plugin = Plugin::load(path.as_str(), &host, main_thread)?;
+    let mut plugin = Plugin::load(path, &host, main_thread)?;
 
     // Use the audio inputs and outputs the plugin has switched on by default.
     let layout = Layout::default_for(&plugin.ports()?);

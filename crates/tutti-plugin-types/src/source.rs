@@ -1,4 +1,4 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use tutti_plugin_db::{Format, PluginId, PluginInFile};
@@ -7,9 +7,9 @@ use crate::{Error, ErrorKind};
 
 /// Which plugin to load.
 ///
-/// This is usually the path of a plugin file, and you can pass a path wherever a `PluginSource` is expected. If the
-/// file holds several plugins, add the id of the one you want with [`with_id`](Self::with_id). A plugin found by a scan
-/// can be converted into a source.
+/// This is usually the path of a plugin file, and you can pass a path wherever a `PluginSource` is expected, as text
+/// or as a path, owned or borrowed. If the file holds several plugins, add the id of the one you want with
+/// [`with_id`](Self::with_id). A plugin found by a scan can be converted into a source.
 ///
 /// # Examples
 ///
@@ -17,6 +17,11 @@ use crate::{Error, ErrorKind};
 /// use tutti_plugin_types::PluginSource;
 ///
 /// let source = PluginSource::new("Synths.clap").with_id("clap:com.example.bass".parse()?);
+/// # let _ = source;
+///
+/// // A path from the command line, passed as it is.
+/// let path: String = std::env::args().nth(1).unwrap_or_default();
+/// let source = PluginSource::from(path);
 /// # let _ = source;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -87,6 +92,18 @@ impl<P: AsRef<OsStr> + ?Sized> From<&P> for PluginSource {
 
 impl From<PathBuf> for PluginSource {
     fn from(path: PathBuf) -> PluginSource {
+        PluginSource::new(path)
+    }
+}
+
+impl From<String> for PluginSource {
+    fn from(path: String) -> PluginSource {
+        PluginSource::new(path)
+    }
+}
+
+impl From<OsString> for PluginSource {
+    fn from(path: OsString) -> PluginSource {
         PluginSource::new(path)
     }
 }

@@ -49,7 +49,8 @@ impl ProcessError {
     }
 
     /// Returns the message, the same text that printing the error gives. It starts with `process:`, `flush:` or
-    /// `reset:`, or `send:` or `recv:` for a plugin in a server.
+    /// `reset:`, or `send:` or `recv:` for a plugin in a server, or `push:` for one made from a
+    /// [`PushError`](crate::PushError).
     pub fn reason(&self) -> &str {
         self.text.reason()
     }

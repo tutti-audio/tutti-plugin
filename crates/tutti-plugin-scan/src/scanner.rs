@@ -448,3 +448,7 @@ impl Iterator for Scan<'_> {
         Some(Scanned::File { path, result })
     }
 }
+
+/// A scan that has ended stays ended: its [`CancelHandle`](crate::CancelHandle) stays cancelled, and its files are all
+/// opened.
+impl std::iter::FusedIterator for Scan<'_> {}

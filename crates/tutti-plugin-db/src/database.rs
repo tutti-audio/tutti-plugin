@@ -81,8 +81,18 @@ impl Database {
     /// Removes the record of a file and returns it, or `None` if there is none.
     ///
     /// The next scan then opens the file again.
-    pub fn remove(&mut self, path: &Path) -> Option<FileRecord> {
-        let record = self.records.remove(path)?;
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_db::Database;
+    ///
+    /// let mut database = Database::new();
+    /// // Nothing is recorded about this file yet.
+    /// assert!(database.remove("/plugins/a.clap").is_none());
+    /// ```
+    pub fn remove(&mut self, path: impl AsRef<Path>) -> Option<FileRecord> {
+        let record = self.records.remove(path.as_ref())?;
         let rank = rank(&record);
         for plugin in contents_of(&record)
             .iter()
@@ -102,8 +112,17 @@ impl Database {
     ///
     /// `path` has to be the file's [`path`](crate::PluginFile::path) in the database: the full path without symbolic
     /// links, and on Windows without `\\?\` at the start.
-    pub fn get(&self, path: &Path) -> Option<&FileRecord> {
-        self.records.get(path)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_db::Database;
+    ///
+    /// let database = Database::new();
+    /// assert!(database.get("/plugins/a.clap").is_none());
+    /// ```
+    pub fn get(&self, path: impl AsRef<Path>) -> Option<&FileRecord> {
+        self.records.get(path.as_ref())
     }
 
     /// Returns how many files are in the database.

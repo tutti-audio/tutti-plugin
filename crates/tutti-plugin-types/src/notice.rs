@@ -197,6 +197,10 @@ impl Notice {
 /// notices.push(Notice::StateDirty);
 /// notices.push(Notice::PortsRenamed);
 /// notices.push(Notice::StateDirty);
+/// assert_eq!(notices.len(), 2);
+/// for notice in &notices {
+///     println!("{notice:?}");
+/// }
 /// assert_eq!(notices.into_vec(), [Notice::PortsRenamed, Notice::StateDirty]);
 /// ```
 #[derive(Debug, Clone, Default)]
@@ -276,6 +280,35 @@ impl Notices {
         }
     }
 
+    /// Returns how many notices there are, after those that say the same were merged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_types::{Notice, Notices};
+    ///
+    /// let notices: Notices = [Notice::StateDirty, Notice::StateDirty].into_iter().collect();
+    /// assert_eq!(notices.len(), 1);
+    /// ```
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.notices.len()
+    }
+
+    /// Returns whether there is no notice. Notices that were [lost](Self::lost) are not counted.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_types::Notices;
+    ///
+    /// assert!(Notices::default().is_empty());
+    /// ```
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.notices.is_empty()
+    }
+
     /// Returns the notices in the order they were first said.
     pub fn iter(&self) -> std::slice::Iter<'_, Notice> {
         self.notices.iter()
@@ -314,6 +347,16 @@ impl IntoIterator for Notices {
 
     fn into_iter(self) -> Self::IntoIter {
         self.notices.into_iter()
+    }
+}
+
+/// The notices in the order they were first said.
+impl<'a> IntoIterator for &'a Notices {
+    type Item = &'a Notice;
+    type IntoIter = std::slice::Iter<'a, Notice>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
 

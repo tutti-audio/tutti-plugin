@@ -1,3 +1,5 @@
+use std::fmt;
+
 use tutti_units::Losses;
 
 use crate::Error;
@@ -26,7 +28,19 @@ pub struct PluginLog {
 }
 
 /// How serious a plugin says a log message is, as in CLAP's `clap_log_severity`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::{LogSeverity, PluginLog};
+///
+/// fn print(log: &PluginLog) {
+///     println!("{}: {}", log.severity, log.text);
+/// }
+/// assert_eq!(LogSeverity::Warning.to_string(), "warning");
+/// assert_eq!(LogSeverity::Other(9).to_string(), "severity 9");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum LogSeverity {
@@ -46,4 +60,19 @@ pub enum LogSeverity {
     PluginMisbehaving,
     /// A value CLAP does not define.
     Other(i32),
+}
+
+impl fmt::Display for LogSeverity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            LogSeverity::Debug => "debug",
+            LogSeverity::Info => "info",
+            LogSeverity::Warning => "warning",
+            LogSeverity::Error => "error",
+            LogSeverity::Fatal => "fatal",
+            LogSeverity::HostMisbehaving => "host misbehaving",
+            LogSeverity::PluginMisbehaving => "plugin misbehaving",
+            LogSeverity::Other(severity) => return write!(f, "severity {severity}"),
+        })
+    }
 }

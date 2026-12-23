@@ -11,7 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use tutti_plugin::ChildProgram;
-use tutti_plugin::scan::{Database, Scanned, Scanner};
+use tutti_plugin::scan::{Database, Scanned, Scanner, Status};
 
 fn main() -> Result<(), Box<dyn Error>> {
     // Each plugin is opened in a separate process, which is this same program started again. In that process, `init`
@@ -45,9 +45,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             Scanned::Folders { files } => println!("{files} files to open"),
             Scanned::File {
                 path,
-                result: Ok(_),
+                result: Ok(status),
             } => {
-                println!("scanned {} ({} left)", path.display(), scan.remaining());
+                let outcome = match status {
+                    Status::Failed(failure) => format!("failed ({})", failure.kind),
+                    Status::Suspected(failure) => format!("suspected ({})", failure.kind),
+                    _ => "scanned".to_owned(),
+                };
+                println!("{outcome}: {} ({} left)", path.display(), scan.remaining());
             }
             Scanned::File {
                 path,

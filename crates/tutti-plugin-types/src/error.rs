@@ -4,6 +4,8 @@ use std::fmt;
 ///
 /// More kinds may be added, so a `match` needs a `_` arm.
 ///
+/// Printing a kind gives a few words for people, such as `not found`.
+///
 /// # Examples
 ///
 /// ```
@@ -17,6 +19,7 @@ use std::fmt;
 ///     }
 /// }
 /// assert!(should_retry(ErrorKind::Busy));
+/// assert_eq!(ErrorKind::NotFound.to_string(), "not found");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -48,6 +51,26 @@ pub enum ErrorKind {
     OutOfMemory,
     /// There was no answer in time. The work may still be going on.
     TimedOut,
+}
+
+impl fmt::Display for ErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ErrorKind::Refused => "refused",
+            ErrorKind::Malformed => "malformed data",
+            ErrorKind::Incompatible => "incompatible",
+            ErrorKind::NotFound => "not found",
+            ErrorKind::Unsupported => "unsupported",
+            ErrorKind::InvalidInput => "invalid input",
+            ErrorKind::Busy => "busy",
+            ErrorKind::Gone => "gone",
+            ErrorKind::WrongThread => "wrong thread",
+            ErrorKind::Panicked => "panicked",
+            ErrorKind::Io => "operating system error",
+            ErrorKind::OutOfMemory => "out of memory",
+            ErrorKind::TimedOut => "timed out",
+        })
+    }
 }
 
 /// Why a call to a plugin failed.

@@ -93,15 +93,15 @@ fn insert_and_remove_return_the_record_they_replaced_or_removed() {
     let second = listed(file("a.vst3", Format::Vst3, 1, 1), &[vst3_id(2)]);
     assert_eq!(db.insert(first.clone()), Ok(None));
     assert_eq!(db.insert(second.clone()), Ok(Some(first)));
-    assert_eq!(db.remove(&abs("a.vst3")), Some(second));
+    assert_eq!(db.remove(abs("a.vst3")), Some(second));
     assert!(db.is_empty());
 }
 
 #[test]
 fn removing_an_unknown_path_is_none() {
     let mut db = Database::new();
-    assert_eq!(db.remove(&abs("nothing.vst3")), None);
-    assert_eq!(db.remove(&PathBuf::from("relative")), None);
+    assert_eq!(db.remove(abs("nothing.vst3")), None);
+    assert_eq!(db.remove(PathBuf::from("relative")), None);
 }
 
 #[test]
@@ -163,10 +163,10 @@ fn files_are_in_path_order_and_every_view_agrees() {
     );
     assert!((&db).into_iter().eq(db.records()));
     assert_eq!(
-        db.get(&abs("b.vst3")).map(|record| &record.file.path),
+        db.get(abs("b.vst3")).map(|record| &record.file.path),
         Some(&abs("b.vst3"))
     );
-    assert!(db.get(&abs("d.vst3")).is_none());
+    assert!(db.get(abs("d.vst3")).is_none());
 }
 
 /// The oracle: every plugin of every Listed record with this id, found by walking the records, in resolution order.
@@ -210,8 +210,8 @@ fn the_index_agrees_with_a_linear_scan_through_puts_replacements_and_removals() 
         &mut db,
         failed(file("p/a.vst3", Format::Vst3, 2, 3), FailureKind::Refused),
     );
-    db.remove(&abs("q/d.vst3"));
-    db.remove(&abs("not/there.vst3"));
+    db.remove(abs("q/d.vst3"));
+    db.remove(abs("not/there.vst3"));
     for id in &ids {
         let copies: Vec<PathBuf> = db
             .copies(id)

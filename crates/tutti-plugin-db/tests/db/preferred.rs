@@ -119,11 +119,11 @@ fn a_failed_or_suspected_copy_does_not_shadow_a_working_one() {
     assert_eq!(db.copies(&vst3_id(1)).len(), 1);
     // The failed shadows are still records, found by path.
     assert!(matches!(
-        db.get(&abs("user/x.vst3")).unwrap().status,
+        db.get(abs("user/x.vst3")).unwrap().status,
         Status::Failed(_)
     ));
     assert!(matches!(
-        db.get(&abs("mine/x.vst3")).unwrap().status,
+        db.get(abs("mine/x.vst3")).unwrap().status,
         Status::Suspected(_)
     ));
 }
@@ -196,7 +196,7 @@ fn an_id_that_moves_resolves_to_its_new_path() {
         &mut db,
         listed(file("old/x.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]),
     );
-    db.remove(&abs("old/x.vst3"));
+    db.remove(abs("old/x.vst3"));
     put(
         &mut db,
         listed(file("new/x.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]),

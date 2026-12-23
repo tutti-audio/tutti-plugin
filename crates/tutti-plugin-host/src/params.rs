@@ -158,6 +158,7 @@ impl Controller {
     }
 
     /// Returns the values you have [set](Self::set) that the plugin has not received yet, sorted by id.
+    #[must_use]
     pub fn pending(&self) -> Vec<(ParamId, Normalized)> {
         self.inner.sender.pending().collect()
     }

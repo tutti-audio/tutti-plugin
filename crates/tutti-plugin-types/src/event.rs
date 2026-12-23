@@ -130,7 +130,10 @@ pub enum Event<'a> {
 ///     id: ParamId::new(7),
 ///     value: Normalized::new(0.5).unwrap(),
 /// };
-/// # let _ = change;
+///
+/// // A pending value, such as one of `State::pending`, is the pair of the two.
+/// let pending = (ParamId::new(7), Normalized::new(0.5).unwrap());
+/// assert_eq!(ParamChange::from(pending), change);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -139,6 +142,12 @@ pub struct ParamChange {
     pub id: ParamId,
     /// The new value, from 0 (the start of the parameter's range) to 1 (its end).
     pub value: Normalized,
+}
+
+impl From<(ParamId, Normalized)> for ParamChange {
+    fn from((id, value): (ParamId, Normalized)) -> ParamChange {
+        ParamChange { id, value }
+    }
 }
 
 /// Moves a parameter away from its value, as an LFO does, without changing the value itself.

@@ -2,6 +2,8 @@ use std::fmt;
 
 use tutti_units::Samples;
 
+use crate::{Error, ErrorKind, ProcessError};
+
 /// Checks that an item at `offset` can follow one at `last` in the list of a block of `max_block` frames that has
 /// `room` for it or not.
 ///
@@ -82,7 +84,58 @@ impl PushErrorKind {
     }
 }
 
+impl PushErrorKind {
+    /// The [`ErrorKind`] a refusal is as an [`Error`] or a [`ProcessError`].
+    fn error_kind(self) -> ErrorKind {
+        match self {
+            PushErrorKind::Full => ErrorKind::Busy,
+            PushErrorKind::Unsorted
+            | PushErrorKind::PastBlock
+            | PushErrorKind::NoteAsMidi
+            | PushErrorKind::OutOfRange => ErrorKind::InvalidInput,
+            PushErrorKind::NoSuchPort
+            | PushErrorKind::NoSuchChannel
+            | PushErrorKind::NoSuchParam => ErrorKind::NotFound,
+            PushErrorKind::ReadOnly => ErrorKind::Refused,
+            PushErrorKind::InvalidRange => ErrorKind::Malformed,
+            PushErrorKind::NotModulatable | PushErrorKind::UnsupportedEvent => {
+                ErrorKind::Unsupported
+            }
+        }
+    }
+}
+
 /// An event or a parameter change that was refused. It holds what you pushed, so nothing is lost.
+///
+/// With `?`, it turns into a [`ProcessError`] or an [`Error`], and what you pushed is dropped. Its kind is:
+///
+/// | [`PushErrorKind`] | [`ErrorKind`] |
+/// |---|---|
+/// | `Full` | `Busy` |
+/// | `Unsorted`, `PastBlock`, `NoteAsMidi`, `OutOfRange` | `InvalidInput` |
+/// | `NoSuchPort`, `NoSuchChannel`, `NoSuchParam` | `NotFound` |
+/// | `ReadOnly` | `Refused` |
+/// | `InvalidRange` | `Malformed` |
+/// | `NotModulatable`, `UnsupportedEvent` | `Unsupported` |
+///
+/// The conversion to a [`ProcessError`] does not allocate or free, so it is safe on the audio thread for an item that
+/// owns no memory, as none of the items a processor takes does. The one to an [`Error`] allocates.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::{ErrorKind, ProcessError, PushError, PushErrorKind};
+///
+/// fn push() -> Result<(), PushError<u8>> {
+///     Err(PushError::new(PushErrorKind::Full, 7))
+/// }
+///
+/// fn audio_callback() -> Result<(), ProcessError> {
+///     push()?;
+///     Ok(())
+/// }
+/// assert_eq!(audio_callback().unwrap_err().kind(), ErrorKind::Busy);
+/// ```
 pub struct PushError<T> {
     kind: PushErrorKind,
     item: T,
@@ -122,3 +175,17 @@ impl<T> fmt::Display for PushError<T> {
 }
 
 impl<T: fmt::Debug> std::error::Error for PushError<T> {}
+
+/// Drops what was refused (`?` in a function that returns [`ProcessError`], as an audio callback does).
+impl<T> From<PushError<T>> for ProcessError {
+    fn from(refused: PushError<T>) -> ProcessError {
+        ProcessError::new(refused.kind.error_kind(), refused.kind.reason())
+    }
+}
+
+/// Drops what was refused (`?` in a function that returns [`Error`]).
+impl<T> From<PushError<T>> for Error {
+    fn from(refused: PushError<T>) -> Error {
+        Error::new(refused.kind.error_kind(), refused.kind.reason())
+    }
+}

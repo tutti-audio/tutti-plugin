@@ -1411,6 +1411,7 @@ dependencies = [
 name = "tutti-plugin-types"
 version = "0.1.0"
 dependencies = [
+ "assert_no_alloc",
  "bitflags",
  "dpi",
  "postcard",

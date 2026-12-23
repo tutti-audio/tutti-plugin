@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::{Database, FileRecord, IoKind, PluginFile};
@@ -26,6 +27,23 @@ pub struct Skipped {
 }
 
 /// Why a search skipped a file or folder.
+///
+/// Printing it gives a few words for people.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_db::{IoKind, Skipped, SkippedKind};
+///
+/// fn print(skipped: &[Skipped]) {
+///     for each in skipped {
+///         println!("{}: {}", each.path.display(), each.kind);
+///     }
+/// }
+/// let denied = SkippedKind::Unreadable(IoKind::PermissionDenied);
+/// assert_eq!(denied.to_string(), "could not be read: permission denied");
+/// assert_eq!(SkippedKind::FolderMissing.to_string(), "the folder does not exist");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SkippedKind {
@@ -41,6 +59,23 @@ pub enum SkippedKind {
     TooDeep,
     /// It is a plugin, but not for this operating system and processor.
     NoModuleForArch,
+}
+
+impl fmt::Display for SkippedKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            SkippedKind::FolderMissing => "the folder does not exist",
+            SkippedKind::Unreadable(IoKind::NotFound) => "could not be read: not found",
+            SkippedKind::Unreadable(IoKind::PermissionDenied) => {
+                "could not be read: permission denied"
+            }
+            SkippedKind::Unreadable(IoKind::Other) => "could not be read",
+            SkippedKind::Dangling => "a link to something that does not exist",
+            SkippedKind::NotUtf8 => "the name is not valid UTF-8",
+            SkippedKind::TooDeep => "too many folders deep",
+            SkippedKind::NoModuleForArch => "holds no module for this system",
+        })
+    }
 }
 
 impl SkippedKind {

@@ -46,7 +46,7 @@ impl std::error::Error for ParamInfoError {}
 ///
 /// let gain = ParamInfo::new(
 ///     ParamId::new(7),
-///     "Gain".to_owned(),
+///     "Gain",
 ///     vec!["Output".to_owned()],
 ///     ParamRange::new(-12.0..=0.0).unwrap(),
 ///     -6.0,
@@ -114,7 +114,7 @@ impl ParamInfo {
     /// [`ParamInfoError::DefaultOutOfRange`] if `default_value` is NaN or outside `range`.
     pub fn new(
         id: ParamId,
-        name: String,
+        name: impl Into<String>,
         group: Vec<String>,
         range: ParamRange,
         default_value: f64,
@@ -128,7 +128,7 @@ impl ParamInfo {
         }
         Ok(Self {
             id,
-            name,
+            name: name.into(),
             group,
             range,
             default_value,

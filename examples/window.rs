@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ok_or("usage: window <plugin file>")?;
     let server = Server::spawn(&program, TIMEOUT)?;
     let host = Host::new("window example", "1.0");
-    let mut plugin = server.load(path.as_str(), &host).recv_timeout(TIMEOUT)?;
+    let mut plugin = server.load(path, &host).recv_timeout(TIMEOUT)?;
 
     let mut editor = plugin.editor().ok_or("this plugin has no window")?;
     editor.open_window("My plugin").recv_timeout(TIMEOUT)?;

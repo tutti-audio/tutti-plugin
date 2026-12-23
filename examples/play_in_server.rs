@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // The plugin is in another process, so each call returns a `Reply` to wait for.
     let host = Host::new("play example", "1.0");
-    let mut plugin = server.load(path.as_str(), &host).recv_timeout(TIMEOUT)?;
+    let mut plugin = server.load(path, &host).recv_timeout(TIMEOUT)?;
 
     // Use the audio inputs and outputs the plugin has switched on by default.
     let layout = Layout::default_for(&plugin.ports().recv_timeout(TIMEOUT)?);

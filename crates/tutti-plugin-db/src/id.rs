@@ -151,7 +151,18 @@ pub struct ClapId(String);
 
 impl ClapId {
     /// Creates an id, or returns `None` if the text is blank or contains a NUL character.
-    pub fn new(id: String) -> Option<Self> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_db::ClapId;
+    ///
+    /// let id = ClapId::new("com.example.synth").unwrap();
+    /// assert_eq!(id.as_str(), "com.example.synth");
+    /// assert_eq!(ClapId::new(" "), None);
+    /// ```
+    pub fn new(id: impl Into<String>) -> Option<Self> {
+        let id = id.into();
         usable(&id).then_some(ClapId(id))
     }
 
@@ -181,7 +192,7 @@ impl FromStr for ClapId {
     type Err = ParseIdError;
 
     fn from_str(s: &str) -> Result<Self, ParseIdError> {
-        ClapId::new(s.to_owned()).ok_or_else(|| ParseIdError::new("CLAP id (not blank, no NUL)", s))
+        ClapId::new(s).ok_or_else(|| ParseIdError::new("CLAP id (not blank, no NUL)", s))
     }
 }
 

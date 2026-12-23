@@ -86,6 +86,10 @@ impl Default for Capacity {
 /// );
 /// // To export a song rather than play it:
 /// setup.mode = ProcessMode::Offline;
+///
+/// // Or in one expression:
+/// let offline = setup.clone().with_mode(ProcessMode::Offline);
+/// assert_eq!(offline, setup);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -114,5 +118,48 @@ impl Setup {
             layout,
             capacity: Capacity::default(),
         }
+    }
+
+    /// Sets whether the plugin plays in real time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::MaxBlock;
+    /// use tutti_plugin_types::{Layout, ProcessMode, Setup};
+    /// use tutti_units::{SampleRate, Samples};
+    ///
+    /// let max_block = MaxBlock::new(Samples::new(512)).unwrap();
+    /// let setup = Setup::new(SampleRate::HZ_48000, max_block, Layout::default())
+    ///     .with_mode(ProcessMode::Offline);
+    /// assert_eq!(setup.mode, ProcessMode::Offline);
+    /// ```
+    #[must_use]
+    pub fn with_mode(mut self, mode: ProcessMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Sets how many events and parameter changes fit in one block.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::num::NonZeroU32;
+    /// use tutti_buffers::MaxBlock;
+    /// use tutti_plugin_types::{Capacity, Layout, Setup};
+    /// use tutti_units::{SampleRate, Samples};
+    ///
+    /// let mut capacity = Capacity::default();
+    /// capacity.param_changes = NonZeroU32::new(16_384).unwrap();
+    /// let max_block = MaxBlock::new(Samples::new(512)).unwrap();
+    /// let setup = Setup::new(SampleRate::HZ_48000, max_block, Layout::default())
+    ///     .with_capacity(capacity);
+    /// assert_eq!(setup.capacity, capacity);
+    /// ```
+    #[must_use]
+    pub fn with_capacity(mut self, capacity: Capacity) -> Self {
+        self.capacity = capacity;
+        self
     }
 }
