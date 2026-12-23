@@ -160,10 +160,8 @@ pub(super) fn value_to_text<S: MainState>(
     view(params, "value_to_text")?
         .value_to_text(id, plain)
         .map_err(|e| {
-            let reason = format!(
-                "value_to_text: the plugin has no text for parameter {} at {plain}",
-                id.get()
-            );
+            // The binding's error, the source, says what was wrong.
+            let reason = format!("value_to_text: parameter {} at {plain}", id.get());
             error_map::clap(reason, e)
         })
 }
@@ -176,7 +174,7 @@ pub(super) fn text_to_value<S: MainState>(
     let range = range("text_to_value", param)?;
     let plain = view(params, "text_to_value")?
         .text_to_value(param.id, text)
-        .map_err(|e| error_map::clap("text_to_value: the plugin did not read the text", e))?;
+        .map_err(|e| error_map::clap(format!("text_to_value: parameter {}", param.id.get()), e))?;
     range.normalize(plain).map_err(|e| {
         Error::new(
             ErrorKind::Malformed,
