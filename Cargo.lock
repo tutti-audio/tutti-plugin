@@ -1198,6 +1198,7 @@ dependencies = [
 name = "tutti-plugin-client"
 version = "0.1.0"
 dependencies = [
+ "assert_no_alloc",
  "bytemuck",
  "postcard",
  "raw-window-handle",
