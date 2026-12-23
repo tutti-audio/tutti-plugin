@@ -1389,6 +1389,7 @@ dependencies = [
  "tutti-fault-plugin",
  "tutti-ipc-channel",
  "tutti-ipc-exchange",
+ "tutti-midi1",
  "tutti-param",
  "tutti-plugin-child",
  "tutti-plugin-client",

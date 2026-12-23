@@ -12,13 +12,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use arrayvec::ArrayVec;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_ipc_channel::OwnedHandle;
 use tutti_ipc_exchange::{Layout as Slots, Responder};
 use tutti_plugin_host::Processor;
+use tutti_plugin_types::MAX_AUDIO_PORTS;
 use tutti_plugin_types::ProcessError;
 use tutti_plugin_types::{Error, ErrorKind, Output, Process, Setup};
 use tutti_plugin_types::{ParamChange, ProcessMode};
@@ -26,16 +26,11 @@ use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
 use tutti_rt_scope::RealtimeScope;
 
 use crate::audio::gestures::Gestures;
+use crate::audio::wakes::Wakes;
 use crate::os::Waker;
 
 mod gestures;
-
-/// More audio ports than the host activates with.
-const PORTS: usize = 128;
-
-/// How long a wait for a request is before the thread waits again. Nothing runs out: the client's end of the exchange
-/// going away is what ends the thread.
-const IDLE: Duration = Duration::from_secs(3600);
+mod wakes;
 
 /// What the main thread and a plugin's audio thread tell each other. The audio thread's side allocates, locks and waits
 /// for nothing.
@@ -62,6 +57,10 @@ impl Signal {
     }
 
     /// Has the main thread attend to the plugin.
+    ///
+    /// No raise is missed: what the caller wrote for the main thread is written before the flag is stored with
+    /// `Release`, and the thread is woken after that. The main thread clears the flag with `Acquire` before it reads,
+    /// so it either reads what was written, or the store comes after its clear and it attends again.
     pub(crate) fn raise(&self) {
         self.raised.store(true, Ordering::Release);
         self.main.wake();
@@ -175,6 +174,7 @@ struct Audio<F: Float> {
     outputs: Box<[F]>,
     out: Output,
     gestures: Gestures,
+    wakes: Wakes,
 }
 
 impl<F: Float> Audio<F> {
@@ -191,6 +191,7 @@ impl<F: Float> Audio<F> {
             outputs: samples(&shape.outputs),
             out: Output::new(&setup.capacity),
             gestures: Gestures::new(params),
+            wakes: Wakes::new(setup.rate),
             shape,
         }
     }
@@ -210,23 +211,33 @@ fn run<F: Width>(
     };
     let _ = report.send(refused);
     loop {
-        let received = match responder.recv_timeout(IDLE, &mut audio.request) {
+        let received = match responder.recv_timeout(audio.wakes.wait(), &mut audio.request) {
             Ok(received) => received,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if audio.wakes.quiet() {
+                    signal.raise();
+                }
+                continue;
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         signal.in_block.store(true, Ordering::SeqCst);
         // What the plugin's Objective-C hands out unowned in a block is released with it.
-        crate::os::pool(|| {
+        let wake = crate::os::pool(|| {
             let realtime = is_realtime.then(RealtimeScope::enter);
-            let len = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
+            let (len, frames) = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
             // A client that is gone is found by the next receive.
             let _ = responder.reply(received.seq, &audio.reply[..len]);
+            let left = audio.processor.take_for_controller();
+            let wake = audio.wakes.block(left, frames);
             drop(realtime);
+            wake
         });
         signal.in_block.store(false, Ordering::SeqCst);
-        // The main thread takes what the block raised.
-        signal.raise();
+        // What a plugin raises itself runs its wake, in the block or later.
+        if wake {
+            signal.raise();
+        }
     }
     signal.stopped.store(true, Ordering::Release);
     signal.raise();
@@ -283,8 +294,8 @@ impl Failed {
 }
 
 impl<F: Float> Audio<F> {
-    /// Runs the request of `len` bytes and writes its reply, returning the reply's length.
-    fn answer(&mut self, len: usize, restores: u32) -> usize {
+    /// Runs the request of `len` bytes and writes its reply, returning the reply's length and the frames it ran.
+    fn answer(&mut self, len: usize, restores: u32) -> (usize, usize) {
         let done = self.run(len, restores);
         let (frames, failed) = match done {
             Ok(frames) => (frames, None),
@@ -307,7 +318,7 @@ impl<F: Float> Audio<F> {
         // The outputs' planes lie one after the other, each of the block's frames.
         put.bytes(bytemuck::cast_slice(&self.outputs[..samples]));
         // The slots are sized for the activation's largest reply.
-        put.written().unwrap_or(0)
+        (put.written().unwrap_or(0), frames)
     }
 
     /// Reads the request and runs it. Returns the frames of audio the reply carries.
@@ -360,7 +371,7 @@ impl<F: Float> Audio<F> {
         let given = shape.outputs.iter().sum::<usize>() * frames;
         outputs[..given].fill(F::SILENCE);
 
-        let mut ins = ArrayVec::<Planes<'_, F>, PORTS>::new();
+        let mut ins = ArrayVec::<Planes<'_, F>, MAX_AUDIO_PORTS>::new();
         let mut rest = &inputs[..taken];
         for &channels in &shape.inputs {
             let (port, after) = rest.split_at(channels * frames);
@@ -368,7 +379,7 @@ impl<F: Float> Audio<F> {
             ins.try_push(Planes::new(port, count(channels)?).map_err(|_| Failed::Request)?)
                 .map_err(|_| Failed::Request)?;
         }
-        let mut outs = ArrayVec::<PlanesMut<'_, F>, PORTS>::new();
+        let mut outs = ArrayVec::<PlanesMut<'_, F>, MAX_AUDIO_PORTS>::new();
         let mut rest = &mut outputs[..given];
         for &channels in &shape.outputs {
             let (port, after) = rest.split_at_mut(channels * frames);

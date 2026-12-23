@@ -138,7 +138,11 @@ fn a_bind_after_an_activation_is_refused(hosting: &Hosting) {
     for &format in Format::ALL {
         let plugin = shell(hosting, &rig, format);
         let (_init, document) = document(&plugin);
-        let (controller, processor) = plugin.activate();
+        let (mut controller, processor) = plugin.activate();
+        assert!(
+            !controller.has_editor(),
+            "{format}: the shell makes no view"
+        );
         let mut plugin = controller.deactivate(processor);
         refused(
             plugin.bind_ara(&document, RENDERER, RENDERER),

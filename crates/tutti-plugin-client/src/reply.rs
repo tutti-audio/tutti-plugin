@@ -54,36 +54,49 @@ pub struct Reply<T, E = Error> {
     _connection: Arc<Connection>,
 }
 
-impl<T, E> Reply<T, E> {
-    pub(crate) fn new(
-        answer: Receiver<Result<T, E>>,
-        connection: Arc<Connection>,
-        taken: fn() -> E,
-    ) -> Reply<T, E> {
+/// The error of a reply whose answer was taken already.
+pub trait Taken {
+    /// That error.
+    fn taken() -> Self;
+}
+
+impl Taken for Error {
+    fn taken() -> Error {
+        Error::new(ErrorKind::Gone, "reply: the answer was taken already")
+    }
+}
+
+/// The value the call consumed is gone.
+impl<T> Taken for Failed<Option<T>> {
+    fn taken() -> Failed<Option<T>> {
+        lost(Error::taken())
+    }
+}
+
+impl<T, E: Taken> Reply<T, E> {
+    pub(crate) fn new(answer: Receiver<Result<T, E>>, connection: Arc<Connection>) -> Reply<T, E> {
         Reply {
             answer,
-            taken,
+            taken: E::taken,
             _connection: connection,
         }
     }
 
     /// A call that failed before the server was asked.
-    pub(crate) fn failed(error: E, connection: Arc<Connection>, taken: fn() -> E) -> Reply<T, E> {
-        Reply::answered(Err(error), connection, taken)
+    pub(crate) fn failed(error: E, connection: Arc<Connection>) -> Reply<T, E> {
+        Reply::answered(Err(error), connection)
     }
 
     /// A reply that has its answer already.
-    pub(crate) fn answered(
-        value: Result<T, E>,
-        connection: Arc<Connection>,
-        taken: fn() -> E,
-    ) -> Reply<T, E> {
+    pub(crate) fn answered(value: Result<T, E>, connection: Arc<Connection>) -> Reply<T, E> {
         let (sender, answer) = mpsc::sync_channel(1);
         // Room for one, and the receiver is here.
         let _ = sender.send(value);
-        Reply::new(answer, connection, taken)
+        Reply::new(answer, connection)
     }
+}
 
+impl<T, E> Reply<T, E> {
     /// Returns the answer if it has arrived. It never waits.
     ///
     /// # Errors
@@ -145,13 +158,12 @@ impl<T, E> fmt::Debug for Reply<T, E> {
     }
 }
 
-pub(crate) fn taken() -> Error {
-    Error::new(ErrorKind::Gone, "reply: the answer was taken already")
-}
-
-/// [`taken`], for a call that consumed a value.
-pub(crate) fn taken_failed<T>() -> Failed<Option<T>> {
-    lost(taken())
+/// The error of an answer to another call than `call`.
+pub(crate) fn another(call: &str) -> Error {
+    Error::new(
+        ErrorKind::Malformed,
+        format!("{call}: another call's answer"),
+    )
 }
 
 /// The failure of a call that consumed a value which is gone.

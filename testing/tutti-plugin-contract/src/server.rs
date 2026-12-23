@@ -49,7 +49,7 @@ const ANSWER: &str =
     "the server answers a plugin's resize with its own window, not with a closure of the app's";
 const MAIN_THREAD: &str =
     "a server runs blocks on a thread of its own: no thread of the app's is the plugin's main one";
-const PUSH: &str = "what the plugin does not take is refused in the server and counted: a push refuses what does not fit";
+const MAPPED: &str = "which messages a VST 3 plugin has given parameters is not known to the client: the server refuses and counts the others";
 const RESET: &str = "a server processor's reset is never refused: it goes with the next request";
 const TAKES: &str = "the server takes as its plugin raises, so callbacks, levels and edits do not wait for the app's take";
 const RESCRIPT: &str = "the case rescripts the plugin through its state while a value waits: a server can only restore it, which drops the value";
@@ -73,7 +73,6 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
             "a_block_that_does_not_fit_is_invalid_input",
             "the outputs are given with the receive, so wrong ones are found after the block has run",
         ),
-        ("a_refused_push_gives_the_item_back", PUSH),
         ("a_reset_without_a_controller_is_gone", RESET),
         ("the_wake_runs_once_between_takes", WAKE),
         ("a_block_the_plugin_fails_keeps_its_values", RESCRIPT),
@@ -81,6 +80,10 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
         (
             "telling_the_edit_controller_gives_the_processor_nothing",
             TELL,
+        ),
+        (
+            "a_block_says_what_it_left_for_the_take",
+            "`take_for_controller` is what the server asks its own processor",
         ),
         (
             "the_processors_value_is_newer",
@@ -93,9 +96,6 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
                 "a_closed_of_an_ended_editor_does_not_end_the_next",
                 "the server closes as soon as the plugin says so: there is no take of the app's to be late",
             ),
-            ("a_midi_only_port_is_given_notes_as_midi", PUSH),
-            ("a_midi_only_port_is_given_no_choke", PUSH),
-            ("a_refused_modulation_is_given_back", PUSH),
             ("a_callback_runs_in_the_take", TAKES),
             ("a_callback_runs_in_an_inactive_plugins_take", TAKES),
             ("a_callback_from_before_activation_runs", TAKES),
@@ -103,20 +103,17 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
             ("a_callback_asked_again_runs_at_the_next_take", TAKES),
             ("notices_raised_in_a_block_are_taken", TAKES),
             ("a_gesture_event_out_of_turn_is_counted", TAKES),
-            ("a_parameter_with_no_range_is_refused", PUSH),
             (
                 "a_wake_that_panics_in_a_block_is_counted",
                 "the app's wake runs on the client's reader thread, never in a block",
             ),
         ]),
         Format::Vst3 => skips.extend([
+            ("a_refused_push_gives_the_item_back", MAPPED),
+            ("a_message_that_is_not_mapped_is_refused", MAPPED),
+            ("a_mapping_changed_during_activation_is_the_one_used", MAPPED),
+            ("each_controller_has_its_own_parameter", MAPPED),
             ("a_reset_the_plugin_refuses_is_an_error", RESET),
-            ("a_choke_is_not_delivered", PUSH),
-            ("no_parameter_is_modulatable", PUSH),
-            ("a_message_that_is_not_mapped_is_refused", PUSH),
-            ("a_mapping_changed_during_activation_is_the_one_used", PUSH),
-            ("a_read_only_parameter_is_given_its_controller", PUSH),
-            ("each_controller_has_its_own_parameter", PUSH),
             (
                 "a_mapped_point_takes_the_room_of_a_change",
                 "the client counts every event against the events' room: which of them the server maps is not known to it",

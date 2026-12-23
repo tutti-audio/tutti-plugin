@@ -69,6 +69,7 @@ pub(crate) fn channel(slots: usize) -> (Taker, Recorder) {
     let recorder = Recorder {
         records: vec![Record::default(); slots].into_boxed_slice(),
         writer,
+        written: false,
         changed: Vec::with_capacity(slots),
         listed: vec![false; slots].into_boxed_slice(),
     };
@@ -79,6 +80,8 @@ pub(crate) fn channel(slots: usize) -> (Taker, Recorder) {
 pub(crate) struct Recorder {
     records: Box<[Record]>,
     writer: SeqSlotsWriter<[u64; 3]>,
+    /// A record was written since [`take_written`](Self::take_written).
+    written: bool,
     /// The slots a gesture began or ended on and [`take_changed`](Self::take_changed) has not told, each at most once,
     /// so never longer than the room it was allocated with.
     changed: Vec<usize>,
@@ -138,7 +141,13 @@ impl Recorder {
         self.write(slot);
     }
 
+    /// Whether a record was written since the last call: the taker then has edits to read.
+    pub(crate) fn take_written(&mut self) -> bool {
+        std::mem::take(&mut self.written)
+    }
+
     fn write(&mut self, slot: usize) {
+        self.written = true;
         self.writer.write(slot, self.records[slot].encode());
     }
 }

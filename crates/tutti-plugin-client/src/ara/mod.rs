@@ -193,7 +193,6 @@ mod factory;
 mod head_tail;
 mod mailbox;
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use tutti_ara::{Error, ErrorKind};
@@ -209,6 +208,7 @@ pub use head_tail::HeadTailTimes;
 
 use crate::Reply;
 use crate::connection::Connection;
+use crate::reply;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{Answer, Ask, ara};
 
@@ -239,38 +239,36 @@ fn from_server(error: tutti_plugin_types::Error) -> Error {
     Error::new(kind, error.to_string())
 }
 
-fn taken() -> Error {
-    Error::new(ErrorKind::Gone, "reply: the answer was taken already")
+impl reply::Taken for Error {
+    fn taken() -> Error {
+        from_server(reply::Taken::taken())
+    }
 }
 
 /// The answer of another request than the one made.
 fn another(call: &str) -> Error {
-    Error::new(
-        ErrorKind::Malformed,
-        format!("{call}: another call's answer"),
-    )
+    from_server(reply::another(call))
 }
 
-/// The bytes of `ask`, read back once: a number the server could not read is refused here, with `rule`, as
-/// `tutti-ara` refuses it in process. An archive is not read back.
-fn encode(call: &str, rule: &str, ask: &ara::Ask<'_>) -> Result<Vec<u8>, Error> {
+/// Refuses here what the server could not take: a message too long, and a number it could not read, with `rule`, as
+/// `tutti-ara` refuses it in process. An archive, which holds no number, is not written out.
+fn check(call: &str, rule: &str, ask: &ara::Ask<'_>) -> Result<(), Error> {
+    if let ara::Ask::Edit {
+        call: ara::Call::Restore { .. },
+        ..
+    } = ask
+    {
+        return wire::check_len(call, ask).map_err(from_server);
+    }
     let refused = || Error::new(ErrorKind::InvalidInput, format!("{call}: {rule}"));
     let bytes = wire::encode(call, ask).map_err(|error| match error.kind() {
         tutti_plugin_types::ErrorKind::InvalidInput => from_server(error),
         // A value with no encoding.
         _ => refused(),
     })?;
-    let archive = matches!(
-        ask,
-        ara::Ask::Edit {
-            call: ara::Call::Restore { .. },
-            ..
-        }
-    );
-    if !archive && wire::decode::<ara::Ask<'_>>(&bytes).is_err() {
-        return Err(refused());
-    }
-    Ok(bytes)
+    wire::decode::<ara::Ask<'_>>(&bytes)
+        .map(drop)
+        .map_err(|_| refused())
 }
 
 /// Sends `ask` about `target`; `take` makes the reply's value of what the server answers.
@@ -279,7 +277,7 @@ fn request_with<T: Send + 'static>(
     target: InstanceId,
     call: &'static str,
     rule: &str,
-    ask: &ara::Ask<'_>,
+    ask: ara::Ask<'_>,
     take: impl FnOnce(Result<ara::Answer, Error>) -> Result<T, Error> + Send + 'static,
 ) -> Reply<T, Error> {
     request_carrying(connection, target, call, rule, ask, Vec::new(), take)
@@ -291,20 +289,17 @@ fn request_carrying<T: Send + 'static>(
     target: InstanceId,
     call: &'static str,
     rule: &str,
-    ask: &ara::Ask<'_>,
+    ask: ara::Ask<'_>,
     handles: Vec<OwnedHandle>,
     take: impl FnOnce(Result<ara::Answer, Error>) -> Result<T, Error> + Send + 'static,
 ) -> Reply<T, Error> {
-    let bytes = match encode(call, rule, ask) {
-        Ok(bytes) => bytes,
-        Err(error) => return Reply::failed(error, Arc::clone(connection), taken),
-    };
-    let ask = Ask::Ara(Cow::Borrowed(&bytes));
-    connection.ask_as(target, ask, handles, taken, move |answer| {
+    if let Err(error) = check(call, rule, &ask) {
+        return Reply::failed(error, Arc::clone(connection));
+    }
+    let ask = Ask::Ara(ask);
+    connection.ask_as(target, ask, handles, move |answer| {
         take(match answer {
-            Ok(Answer::Ara(body)) => wire::decode::<Result<ara::Answer, Error>>(&body)
-                .map_err(from_server)
-                .and_then(|answer| answer),
+            Ok(Answer::Ara(answer)) => answer,
             Ok(_) => Err(another(call)),
             Err(error) => Err(from_server(error)),
         })
@@ -316,7 +311,7 @@ fn request<T: Send + 'static>(
     connection: &Arc<Connection>,
     target: InstanceId,
     call: &'static str,
-    ask: &ara::Ask<'_>,
+    ask: ara::Ask<'_>,
     expected: fn(ara::Answer) -> Option<T>,
 ) -> Reply<T, Error> {
     request_with(connection, target, call, NUMBER, ask, move |answer| {
@@ -341,10 +336,8 @@ fn tell(
     target: InstanceId,
     call: &str,
     rule: &str,
-    ask: &ara::Ask<'_>,
+    ask: ara::Ask<'_>,
 ) -> Result<(), Error> {
-    let bytes = encode(call, rule, ask)?;
-    connection
-        .tell(target, Ask::Ara(Cow::Borrowed(&bytes)))
-        .map_err(from_server)
+    check(call, rule, &ask)?;
+    connection.tell(target, Ask::Ara(ask)).map_err(from_server)
 }

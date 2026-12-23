@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use tutti_buffers::{Planes, PlanesMut};
 use tutti_plugin_client as client;
-use tutti_plugin_db::PluginId;
+use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_host as host;
 use tutti_plugin_host::tutti_ara::{
     self, AlgorithmIndex, AssertMode, AudioModificationId, AudioModificationProperties,
@@ -175,13 +175,17 @@ impl Plugin {
     pub(crate) fn ask_for_an_editor(&mut self) {
         match self {
             Plugin::Local(plugin) => assert!(plugin.editor().is_none()),
-            Plugin::Remote(plugin) => {
-                let mut editor = plugin.editor().expect("a server's plugin has a handle");
-                editor
-                    .open_window("no editor")
-                    .recv_timeout(LIMIT)
-                    .expect_err("the shell makes no view");
-            }
+            // CLAP is asked at the load; VST 3, with ARA, not before its activation.
+            Plugin::Remote(plugin) => match plugin.format() {
+                Format::Clap => assert!(plugin.editor().is_none()),
+                _ => {
+                    let mut editor = plugin.editor().expect("a plugin not yet asked");
+                    editor
+                        .open_window("no editor")
+                        .recv_timeout(LIMIT)
+                        .expect_err("the shell makes no view");
+                }
+            },
         }
     }
 
@@ -248,6 +252,13 @@ pub(crate) enum Processor {
 }
 
 impl Controller {
+    pub(crate) fn has_editor(&mut self) -> bool {
+        match self {
+            Controller::Local(controller) => controller.editor().is_some(),
+            Controller::Remote(controller) => controller.editor().is_some(),
+        }
+    }
+
     pub(crate) fn deactivate(self, processor: Processor) -> Plugin {
         match (self, processor) {
             (Controller::Local(controller), Processor::Local(processor)) => Plugin::Local(

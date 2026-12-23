@@ -11,9 +11,7 @@ use tutti_ipc_channel::MAX_HANDLES;
 use tutti_plugin_types::InstanceId;
 
 use super::mailbox::{Mailbox, hear};
-use super::{
-    DocumentController, NUMBER, another, audio, request_carrying, request_with, taken, tell,
-};
+use super::{DocumentController, NUMBER, another, audio, request_carrying, request_with, tell};
 use crate::connection::Connection;
 use crate::server::next_id;
 use crate::{Plugin, Reply};
@@ -37,7 +35,7 @@ impl Plugin {
         let wake = connection.wake_of(self.id());
         let link = Arc::downgrade(connection);
         let ask = Ask::Factory { factory: id };
-        request_with(connection, self.id(), CALL, NUMBER, &ask, move |answer| {
+        request_with(connection, self.id(), CALL, NUMBER, ask, move |answer| {
             let info = match answer? {
                 Answer::Factory(info) => info,
                 _ => return Err(another(CALL)),
@@ -103,7 +101,7 @@ impl AraFactory {
             self.id,
             CALL,
             NUMBER,
-            &ask,
+            ask,
             move |answer| {
                 let Answer::Initialized {
                     generation,
@@ -133,7 +131,7 @@ impl AraFactory {
 impl Drop for AraFactory {
     fn drop(&mut self) {
         // A server that has ended has nothing to release.
-        let _ = tell(&self.connection, self.id, "release", NUMBER, &Ask::Release);
+        let _ = tell(&self.connection, self.id, "release", NUMBER, Ask::Release);
     }
 }
 
@@ -183,7 +181,7 @@ impl Drop for Inner {
     fn drop(&mut self) {
         // A server that has ended, or has no handle left and so is ending, has nothing to release.
         if let Some(connection) = self.connection.upgrade() {
-            let _ = tell(&connection, self.id, "release", NUMBER, &Ask::Release);
+            let _ = tell(&connection, self.id, "release", NUMBER, Ask::Release);
         }
     }
 }
@@ -280,7 +278,7 @@ impl Initialized {
                     Initialized::MAX_AUDIO_THREADS
                 ),
             );
-            return Reply::failed(error, Arc::clone(connection), taken);
+            return Reply::failed(error, Arc::clone(connection));
         }
         let id = next_id();
         let facts = services.facts();
@@ -295,7 +293,7 @@ impl Initialized {
         let (handles, starting) =
             match audio::start(connection, threads, services.audio_access(), &mailbox) {
                 Ok(started) => started,
-                Err(error) => return Reply::failed(error, Arc::clone(connection), taken),
+                Err(error) => return Reply::failed(error, Arc::clone(connection)),
             };
         let news = Arc::clone(&mailbox);
         let wake = services.playback_wake().cloned();
@@ -303,7 +301,7 @@ impl Initialized {
         connection.add_sink(
             id,
             self.inner.wake.clone(),
-            Arc::new(move |body: &[u8]| hear(&news, wake.as_deref(), body)),
+            Arc::new(move |said| hear(&news, wake.as_deref(), said)),
         );
         let link = Arc::downgrade(connection);
         let inner = Arc::clone(&self.inner);
@@ -318,7 +316,7 @@ impl Initialized {
             self.inner.id,
             CALL,
             NUMBER,
-            &ask,
+            ask,
             handles,
             move |answer| {
                 let connection = link.upgrade().ok_or_else(|| dropped(CALL))?;
@@ -356,7 +354,7 @@ impl Initialized {
         let connection = Arc::clone(&self.connection);
         let threads = self.audio_threads;
         if Arc::strong_count(&self.inner) > 1 {
-            return Reply::answered(Ok(Err(self)), connection, taken);
+            return Reply::answered(Ok(Err(self)), connection);
         }
         let id = self.inner.id;
         let link = Arc::downgrade(&connection);
@@ -366,7 +364,7 @@ impl Initialized {
             id,
             CALL,
             NUMBER,
-            &Ask::CloseInitialized,
+            Ask::CloseInitialized,
             move |answer| {
                 match answer? {
                     Answer::InitializedClosed(panicked) => Ok(Ok(panicked)),

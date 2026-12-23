@@ -11,15 +11,15 @@ use tutti_buffers::{Float, PlanesMut};
 use tutti_events::Timed;
 use tutti_ipc_exchange::{RecvReplyTimeoutError, Requester, SendError, Seq, TryRecvReplyError};
 use tutti_plugin_types::{
-    ErrorKind, Event, InstanceId, OutEvent, Output, ParamChange, ParamId, ParamModulation, Process,
-    ProcessError, ProcessorCounts, PushError, PushErrorKind,
+    Accepts, ErrorKind, Event, InstanceId, MAX_SYSEX_BYTES, OutEvent, Output, ParamChange, ParamId,
+    ParamModulation, Process, ProcessError, ProcessorCounts, PushError, PushErrorKind, check_place,
 };
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Losses, Samples};
 
 use crate::gestures::Gestures;
 use crate::values::Waiting;
-use tutti_plugin_wire::block::{self, Get, Head, Header, Put, SYSEX_BYTES, Shape};
+use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
 
 /// One list of pushed items, already as a request has it.
 struct List {
@@ -37,18 +37,6 @@ impl List {
             len: 0,
             count: 0,
             last: None,
-        }
-    }
-
-    fn check(&self, offset: Samples, max_block: usize, room: bool) -> Result<(), PushErrorKind> {
-        if offset.get() >= max_block {
-            Err(PushErrorKind::PastBlock)
-        } else if self.last.is_some_and(|last| offset < last) {
-            Err(PushErrorKind::Unsorted)
-        } else if !room {
-            Err(PushErrorKind::Full)
-        } else {
-            Ok(())
         }
     }
 
@@ -176,6 +164,10 @@ pub struct Processor<F: Float> {
     /// Dropped with the processor: what tells the connection the exchange is no longer used.
     _alive: Arc<()>,
     shape: Shape,
+    accepts: Accepts,
+    /// Which parameters the pushed changes are of, by place in `accepts`, and how many they are.
+    changed: Box<[bool]>,
+    changed_len: usize,
     request: Box<[u8]>,
     reply: Box<[u8]>,
     events: List,
@@ -198,17 +190,22 @@ pub struct Processor<F: Float> {
 
 impl<F: Float> Processor<F> {
     /// A processor over `exchange`, whose slots are `shape`'s.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each is one of the processor's parts"
+    )]
     pub(crate) fn new(
         instance: InstanceId,
         exchange: Requester,
         shape: Shape,
         values: Waiting,
+        accepts: Accepts,
         gestures: Arc<Gestures>,
         ended: Arc<AtomicBool>,
         alive: Arc<()>,
     ) -> Processor<F> {
         // The exchange was made of these lengths, so they fit memory.
-        let events = shape.events.saturating_mul(24) + SYSEX_BYTES;
+        let events = shape.events.saturating_mul(24) + MAX_SYSEX_BYTES;
         let points = shape.points.saturating_mul(16);
         Processor {
             instance,
@@ -238,6 +235,9 @@ impl<F: Float> Processor<F> {
             events_dropped: Losses::ZERO,
             params_dropped: Losses::ZERO,
             shape,
+            changed: vec![false; accepts.params.len()].into_boxed_slice(),
+            changed_len: 0,
+            accepts,
             width: PhantomData,
         }
     }
@@ -259,9 +259,11 @@ impl<F: Float> Processor<F> {
     ///
     /// # Errors
     ///
-    /// The error holds the event. There was no room for it, it is out of order, or its offset is past the largest
-    /// block. An event the plugin does not accept is not an error here: the server finds out later, and counts it in
-    /// [`ProcessorCounts::events_dropped`].
+    /// The error holds the event, and its [`kind`](PushError::kind) says what was wrong: there was no room for it, it
+    /// is out of order, its offset is past the largest block, or the plugin does not accept it.
+    ///
+    /// A MIDI message to a VST 3 plugin can also be refused later, if it changes no parameter: the server finds that
+    /// out, and counts it in [`ProcessorCounts::events_dropped`].
     pub fn push_event<'a>(
         &mut self,
         event: Timed<Event<'a>>,
@@ -270,10 +272,11 @@ impl<F: Float> Processor<F> {
             Event::SysEx { data, .. } => data.len(),
             _ => 0,
         };
-        let room = self.events.count < self.shape.events && bytes <= SYSEX_BYTES - self.sysex;
+        let room = self.events.count < self.shape.events && bytes <= MAX_SYSEX_BYTES - self.sysex;
         let taken = self
-            .events
-            .check(event.offset, self.shape.max_block, room)
+            .accepts
+            .event(&event.value)
+            .and_then(|()| check_place(event.offset, self.events.last, self.shape.max_block, room))
             .and_then(|()| {
                 let offset = u32::try_from(event.offset.get()).unwrap_or(u32::MAX);
                 let write = |put: &mut Put<'_>| block::put_event(put, offset, &event.value);
@@ -299,25 +302,30 @@ impl<F: Float> Processor<F> {
     ///
     /// # Errors
     ///
-    /// The error holds the change. There was no room for it, it is out of order, or its offset is past the largest
-    /// block. A change the plugin does not accept is not an error here: the server finds out later, and counts it in
-    /// [`ProcessorCounts::params_dropped`].
+    /// The error holds the change, and its [`kind`](PushError::kind) says what was wrong: there was no room for it, it
+    /// is out of order, its offset is past the largest block, or the plugin has no such parameter or does not let it
+    /// change.
     pub fn push_param(
         &mut self,
         change: Timed<ParamChange>,
     ) -> Result<(), PushError<Timed<ParamChange>>> {
-        let room = self.points.count + self.modulations.count < self.shape.points;
-        let taken = self
-            .points
-            .check(change.offset, self.shape.max_block, room)
-            .and_then(|()| {
-                let write = |put: &mut Put<'_>| {
-                    block::put_point(put, change.offset, change.value);
-                    true
-                };
-                let appended = self.points.append(change.offset, write);
-                appended.then_some(()).ok_or(PushErrorKind::Full)
-            });
+        let taken = self.accepts.change(change.value.id).and_then(|param| {
+            let room = self.points.count + self.modulations.count < self.shape.points
+                && (self.changed[param] || self.changed_len < self.accepts.most_params_changed);
+            check_place(change.offset, self.points.last, self.shape.max_block, room)?;
+            let write = |put: &mut Put<'_>| {
+                block::put_point(put, change.offset, change.value);
+                true
+            };
+            if !self.points.append(change.offset, write) {
+                return Err(PushErrorKind::Full);
+            }
+            if !self.changed[param] {
+                self.changed[param] = true;
+                self.changed_len += 1;
+            }
+            Ok(())
+        });
         taken.map_err(|kind| {
             self.params_dropped += Losses::refused(1);
             PushError::new(kind, change)
@@ -338,16 +346,20 @@ impl<F: Float> Processor<F> {
     ///
     /// # Errors
     ///
-    /// The error holds the modulation. There was no room for it, it is out of order, or its offset is past the largest
-    /// block. One the plugin does not accept is counted later, as for [`push_param`](Self::push_param).
+    /// The error holds the modulation, and its [`kind`](PushError::kind) says what was wrong, as for
+    /// [`push_param`](Self::push_param), or that the parameter cannot be modulated.
     pub fn push_modulation(
         &mut self,
         modulation: Timed<ParamModulation>,
     ) -> Result<(), PushError<Timed<ParamModulation>>> {
         let room = self.points.count + self.modulations.count < self.shape.points;
         let taken = self
-            .modulations
-            .check(modulation.offset, self.shape.max_block, room)
+            .accepts
+            .modulation(modulation.value.id)
+            .and_then(|_| {
+                let last = self.modulations.last;
+                check_place(modulation.offset, last, self.shape.max_block, room)
+            })
             .and_then(|()| {
                 let write = |put: &mut Put<'_>| {
                     block::put_modulation(put, modulation.offset, modulation.value);
@@ -396,7 +408,7 @@ impl<F: Float> Processor<F> {
                 reset: self.reset,
                 // Checked to be no longer than the largest block.
                 frames: u32::try_from(block.frames.get()).unwrap_or(u32::MAX),
-                restores: self.values.restores(),
+                restores: 0,
                 steady_time: block.steady_time,
                 transport: block.transport,
             };
@@ -410,6 +422,8 @@ impl<F: Float> Processor<F> {
         self.events.clear();
         self.points.clear();
         self.modulations.clear();
+        self.changed.fill(false);
+        self.changed_len = 0;
         self.sysex = 0;
         sent
     }
@@ -430,7 +444,7 @@ impl<F: Float> Processor<F> {
             flush: true,
             reset: self.reset,
             frames: 0,
-            restores: self.values.restores(),
+            restores: 0,
             steady_time: None,
             transport: None,
         };
@@ -513,32 +527,18 @@ impl<F: Float> Processor<F> {
             out.push_param(Samples::ZERO, change);
         }
         out.add_lost(std::mem::replace(&mut self.late.lost, Losses::ZERO));
-        let mut get = Get::new(&self.reply[..len.min(self.reply.len())]);
         let malformed =
             || ProcessError::new(ErrorKind::Malformed, "recv: an answer that cannot be read");
-        let head = Head::get(&mut get).ok_or_else(malformed)?;
-        for _ in 0..get.count().ok_or_else(malformed)? {
-            let event = block::get_out_event(&mut get).ok_or_else(malformed)?;
-            out.push_event(event.offset, event.value);
-        }
-        for _ in 0..get.count().ok_or_else(malformed)? {
-            let change = block::get_point(&mut get).ok_or_else(malformed)?;
-            out.push_param(change.offset, change.value);
-        }
-        gestures(&mut get, &self.gestures).ok_or_else(malformed)?;
-        self.server = head.counts;
-        out.add_lost(head.lost.saturating_sub(self.server_lost));
-        self.server_lost = head.lost;
-        if let Some(values) = values.filter(|_| head.settled) {
-            self.values.applied(values);
-        }
-        if let Some(failure) = head.failure {
+        let (failure, rest) = self
+            .read_reply(len, values, Some(out))
+            .ok_or_else(malformed)?;
+        if let Some(failure) = failure {
             return Err(failure);
         }
         if flush {
             return Ok(());
         }
-        block::get_audio(get.rest(), audio, frames).ok_or_else(malformed)
+        block::get_audio(rest, audio, frames).ok_or_else(malformed)
     }
 
     /// Returns whether your user is moving this parameter in the plugin's own window right now.
@@ -591,41 +591,51 @@ impl<F: Float> Processor<F> {
             }
         };
         let values = self.owed.take().and_then(|owed| owed.values);
+        // One that cannot be read says nothing.
+        let _ = self.read_reply(len, values, None);
+        Ok(())
+    }
+
+    /// Reads the answer of `len` bytes, whose request carried `values`: its events and points go into `out`, or, with
+    /// `None`, are kept for the next one. Returns what failed and the bytes of the audio; `None` for an answer that
+    /// cannot be read.
+    fn read_reply(
+        &mut self,
+        len: usize,
+        values: Option<Generation>,
+        mut out: Option<&mut Output>,
+    ) -> Option<(Option<ProcessError>, &[u8])> {
         let mut get = Get::new(&self.reply[..len.min(self.reply.len())]);
-        let Some(head) = Head::get(&mut get) else {
-            return Ok(());
-        };
+        let head = Head::get(&mut get)?;
         let late = &mut self.late;
-        for _ in 0..get.count().unwrap_or(0) {
-            let Some(event) = block::get_out_event(&mut get) else {
-                return Ok(());
-            };
-            if late.events.len() < late.most_events {
-                late.events.push(event.value);
-            } else {
-                late.lost += Losses::lost(1);
+        for _ in 0..get.count()? {
+            let event = block::get_out_event(&mut get)?;
+            match &mut out {
+                Some(out) => out.push_event(event.offset, event.value),
+                None if late.events.len() < late.most_events => late.events.push(event.value),
+                None => late.lost += Losses::lost(1),
             }
         }
-        for _ in 0..get.count().unwrap_or(0) {
-            let Some(change) = block::get_point(&mut get) else {
-                return Ok(());
-            };
-            if late.params.len() < late.most_params {
-                late.params.push(change.value);
-            } else {
-                late.lost += Losses::lost(1);
+        for _ in 0..get.count()? {
+            let change = block::get_point(&mut get)?;
+            match &mut out {
+                Some(out) => out.push_param(change.offset, change.value),
+                None if late.params.len() < late.most_params => late.params.push(change.value),
+                None => late.lost += Losses::lost(1),
             }
         }
-        if gestures(&mut get, &self.gestures).is_none() {
-            return Ok(());
-        }
+        gestures(&mut get, &self.gestures)?;
         self.server = head.counts;
-        late.lost += head.lost.saturating_sub(self.server_lost);
+        let lost = head.lost.saturating_sub(self.server_lost);
+        match out {
+            Some(out) => out.add_lost(lost),
+            None => late.lost += lost,
+        }
         self.server_lost = head.lost;
         if let Some(values) = values.filter(|_| head.settled) {
             self.values.applied(values);
         }
-        Ok(())
+        Some((head.failure, get.rest()))
     }
 
     /// Whether the block is one the activation takes.
@@ -650,10 +660,12 @@ impl<F: Float> Processor<F> {
     /// Writes the request and sends it. The pushed lists go with a block alone.
     fn request(
         &mut self,
-        header: Header,
+        mut header: Header,
         inputs: &[tutti_buffers::Planes<'_, F>],
     ) -> Result<(), ProcessError> {
         self.values.sweep();
+        // Of the values just taken, which the server drops if it has run a restore since.
+        header.restores = self.values.restores();
         let mut put = Put::new(&mut self.request);
         header.put(&mut put);
         let values = self.values.sendable(self.shape.points);

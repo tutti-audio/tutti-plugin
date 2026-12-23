@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use tutti_ipc_channel::OwnedHandle;
 use tutti_plugin_host::{Controller, Plugin};
-use tutti_plugin_types::{Activation, ParamId};
+use tutti_plugin_types::ParamId;
 use tutti_plugin_types::{ControllerCounts, Error, ErrorKind, InstanceId, Notice, Setup};
 use tutti_plugin_wire::Answer;
 use tutti_units::Normalized;
@@ -39,8 +39,8 @@ pub(super) struct Active {
     pub(super) ending: Option<(u64, End)>,
     /// The app dropped the controller.
     pub(super) abandoned: bool,
-    /// What the client was last told.
-    sent: (Activation, ControllerCounts),
+    /// The counts the client was last told.
+    sent: ControllerCounts,
 }
 
 /// An activation that has ended.
@@ -60,6 +60,7 @@ pub(super) fn activate<F: Width>(
     setup: Setup,
     handles: Vec<OwnedHandle>,
     edits: &[(ParamId, Normalized)],
+    editor: bool,
     signal: &Arc<Signal>,
 ) -> (Option<State>, Result<Answer, Error>) {
     let responder = match audio::open::<F>(handles, &setup) {
@@ -78,6 +79,7 @@ pub(super) fn activate<F: Width>(
         let _ = controller.set(param, value);
     }
     signal.begin();
+    let accepts = Box::new(processor.accepts().clone());
     let name = format!("tp-audio-{}", id.0);
     let params: Vec<_> = controller
         .check_writable()
@@ -95,11 +97,12 @@ pub(super) fn activate<F: Width>(
                 return (plugin, Err(error));
             }
         };
-    let activation = controller.activation().clone();
     let answer = Answer::Activated {
-        activation: activation.clone(),
+        activation: controller.activation().clone(),
         params,
         realtime,
+        editor,
+        accepts,
     };
     let active = Active {
         controller: Some(controller),
@@ -107,7 +110,7 @@ pub(super) fn activate<F: Width>(
         processor: None,
         ending: None,
         abandoned: false,
-        sent: (activation, ControllerCounts::default()),
+        sent: ControllerCounts::default(),
     };
     (Some(State::Active(Box::new(active))), Ok(answer))
 }
@@ -117,15 +120,15 @@ impl Active {
         self.controller.as_mut().ok_or_else(|| closed("controller"))
     }
 
-    /// The notices, and what the controller reads when that has changed.
-    pub(super) fn take(&mut self) -> (Vec<Notice>, Option<(Activation, ControllerCounts)>) {
+    /// The notices, and the controller's counts when they have changed.
+    pub(super) fn take(&mut self) -> (Vec<Notice>, Option<ControllerCounts>) {
         let Some(controller) = &mut self.controller else {
             return (Vec::new(), None);
         };
         let notices = controller.take_notices();
-        let now = (controller.activation().clone(), controller.counts());
+        let now = controller.counts();
         let changed = (now != self.sent).then(|| {
-            self.sent = now.clone();
+            self.sent = now;
             now
         });
         (notices, changed)

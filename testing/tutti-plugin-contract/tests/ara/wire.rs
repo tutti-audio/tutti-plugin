@@ -75,9 +75,8 @@ impl Client {
         self.calls
     }
 
-    fn ara(&mut self, target: InstanceId, ask: &ara::Ask<'_>) -> u64 {
-        let bytes = wire::encode("test", ask).expect("encoded");
-        self.send(target, Ask::Ara(bytes.into()))
+    fn ara(&mut self, target: InstanceId, ask: ara::Ask<'_>) -> u64 {
+        self.send(target, Ask::Ara(ask))
     }
 
     /// The answer of the call numbered `call`: whatever the server says besides is passed by.
@@ -102,11 +101,11 @@ impl Client {
     fn ask(
         &mut self,
         target: InstanceId,
-        ask: &ara::Ask<'_>,
+        ask: ara::Ask<'_>,
     ) -> Result<ara::Answer, tutti_ara::Error> {
         let call = self.ara(target, ask);
         match self.answer(call) {
-            Ok(Answer::Ara(bytes)) => wire::decode(&bytes).expect("an ARA answer"),
+            Ok(Answer::Ara(answer)) => answer,
             other => panic!("not an ARA answer: {other:?}"),
         }
     }
@@ -125,12 +124,12 @@ impl Client {
         );
         client.answer(load).expect("loaded");
         client
-            .ask(PLUGIN, &ara::Ask::Factory { factory: FACTORY })
+            .ask(PLUGIN, ara::Ask::Factory { factory: FACTORY })
             .expect("a factory");
         client
             .ask(
                 FACTORY,
-                &ara::Ask::Initialize {
+                ara::Ask::Initialize {
                     initialized: INITIALIZED,
                     generation: Generation::V2_3Final,
                     assert_mode: AssertMode::Count,
@@ -154,18 +153,17 @@ impl Client {
             properties: DocumentProperties::new(),
         };
         self.calls += 1;
-        let bytes = wire::encode("test", &ask).expect("encoded");
         let request = Request {
             call: self.calls,
             plugin: INITIALIZED,
-            ask: Ask::Ara(bytes.into()),
+            ask: Ask::Ara(ask),
         };
         let message = wire::encode("test", &request).expect("encoded");
         self.sender
             .send_with_handles(&message, &handles)
             .expect("the server reads");
         match self.answer(self.calls) {
-            Ok(Answer::Ara(bytes)) => wire::decode(&bytes).expect("an ARA answer"),
+            Ok(Answer::Ara(answer)) => answer,
             other => panic!("not an ARA answer: {other:?}"),
         }
     }
@@ -187,40 +185,53 @@ fn end(cycle: u64) -> ara::Ask<'static> {
 fn what_comes_out_of_order_is_an_error_and_the_server_goes_on() {
     let rig = Rig::ara_shell();
     let mut client = Client::with_a_document(&rig);
-    let store = ara::Ask::Store { filter: None };
-    refused(client.ask(NOTHING, &store));
+    let store = || ara::Ask::Store { filter: None };
+    refused(client.ask(NOTHING, store()));
     refused(client.ask(
         NOTHING,
-        &ara::Ask::Initialize {
+        ara::Ask::Initialize {
             initialized: InstanceId(5),
             generation: Generation::V2_3Final,
             assert_mode: AssertMode::Count,
         },
     ));
     // An end with no begin, then one after its cycle has ended.
-    refused(client.ask(DOCUMENT, &end(1)));
-    client.ara(DOCUMENT, &ara::Ask::Begin { cycle: 2 });
-    client.ask(DOCUMENT, &end(2)).expect("the cycle ends");
-    refused(client.ask(DOCUMENT, &end(2)));
+    refused(client.ask(DOCUMENT, end(1)));
+    client.ara(DOCUMENT, ara::Ask::Begin { cycle: 2 });
+    client.ask(DOCUMENT, end(2)).expect("the cycle ends");
+    refused(client.ask(DOCUMENT, end(2)));
     // A call outside its cycle.
     let call = ara::Ask::Edit {
         cycle: 3,
         place: 0,
         call: ara::Call::DestroyPlaybackRegion(tutti_ara::PlaybackRegionId::new(9)),
     };
-    client.ara(DOCUMENT, &call);
-    refused(client.ask(DOCUMENT, &end(3)));
-    client.ara(NOTHING, &ara::Ask::Release);
-    client.ara(NOTHING, &ara::Ask::Unbind);
-    client.ask(DOCUMENT, &store).expect("the document works on");
+    client.ara(DOCUMENT, call);
+    refused(client.ask(DOCUMENT, end(3)));
+    client.ara(NOTHING, ara::Ask::Release);
+    client.ara(NOTHING, ara::Ask::Unbind);
+    client
+        .ask(DOCUMENT, store())
+        .expect("the document works on");
 }
 
 #[test]
 fn an_ara_request_that_cannot_be_read_ends_the_server() {
     let mut client = Client::spawn();
-    client.send(PLUGIN, Ask::Ara(vec![0xff; 16].into()));
+    // An ARA request of no kind there is, after the fields before it.
+    let ask = ara::Ask::Release;
+    let request = Request {
+        call: 1,
+        plugin: PLUGIN,
+        ask: Ask::Ara(ask),
+    };
+    let mut bytes = wire::encode("test", &request).expect("encoded");
+    bytes.truncate(bytes.len() - 1);
+    bytes.extend([0xff; 16]);
+    client.calls = 1;
+    client.sender.send(&bytes).expect("the server reads");
     // One that a server going on would answer.
-    let after = client.ara(PLUGIN, &ara::Ask::Factory { factory: FACTORY });
+    let after = client.ara(PLUGIN, ara::Ask::Factory { factory: FACTORY });
     let mut message = Vec::new();
     while client.receiver.recv(&mut message).is_ok() {
         if let Message::Answer { call, .. } = wire::decode(&message).expect("a message") {

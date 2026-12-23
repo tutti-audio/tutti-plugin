@@ -126,7 +126,7 @@ impl Controller {
     ///   [`Notice::StateDirty`](crate::Notice::StateDirty), is in the next `take_notices` too.
     pub fn restore(&mut self, state: &State) -> Result<Vec<(ParamId, Error)>, Error> {
         // Edits are read first, so that their values are the state's to replace and their notices are kept.
-        if self.binding.carries_edits() {
+        if self.binding.separate_controller() {
             self.collect_edits();
         }
         self.binding.check_state(state)?;
@@ -138,7 +138,7 @@ impl Controller {
             }
             return Err(error);
         }
-        if self.binding.value_follows_set() {
+        if self.binding.separate_controller() {
             self.follow_controller();
         }
         let refused = state

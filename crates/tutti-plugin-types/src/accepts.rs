@@ -1,0 +1,188 @@
+//! What an active plugin accepts of what is pushed to it, and the checks a push makes against it.
+
+use tutti_midi1::channel_voice::Message;
+
+use crate::{Event, Expression, ParamFlags, ParamId, PushErrorKind};
+
+/// The largest volume a note expression may have.
+const MAX_VOLUME: f64 = 4.0;
+/// The largest tuning a note expression may have, in semitones either way.
+const MAX_TUNING: f64 = 120.0;
+
+/// What an active plugin accepts, fixed for the activation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Accepts {
+    /// The event inputs, in the plugin's order.
+    pub event_inputs: Vec<PortAccepts>,
+    /// The parameters, sorted by id.
+    pub params: Vec<ParamAccepts>,
+    /// The most different parameters one block can change.
+    pub most_params_changed: usize,
+}
+
+/// What one event input accepts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PortAccepts {
+    /// The channels the port has.
+    pub channels: usize,
+    /// Whether it takes notes.
+    pub notes: bool,
+    /// Whether it takes a note choke.
+    pub chokes: bool,
+    /// Whether it takes note expressions.
+    pub expressions: bool,
+    /// The MIDI messages it takes, notes apart.
+    pub midi: MidiAccepts,
+    /// Whether it takes system exclusive messages.
+    pub sysex: bool,
+}
+
+/// The MIDI channel voice messages an event input accepts, notes apart.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum MidiAccepts {
+    /// Every one.
+    All,
+    /// Polyphonic key pressure, and a control change, channel pressure or pitch bend that the plugin has given a
+    /// parameter. Which those are the plugin says, and can change while it is active.
+    Mapped,
+    /// None.
+    #[default]
+    Nothing,
+}
+
+/// What a parameter accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ParamAccepts {
+    /// The parameter.
+    pub id: ParamId,
+    /// Why a change or a modulation of it is refused, when it is.
+    pub refused: Option<PushErrorKind>,
+    /// Whether it can be modulated.
+    pub modulatable: bool,
+}
+
+impl ParamAccepts {
+    /// What a parameter with `flags` accepts.
+    #[must_use]
+    pub fn new(id: ParamId, flags: ParamFlags) -> ParamAccepts {
+        ParamAccepts {
+            id,
+            refused: flags
+                .contains(ParamFlags::READ_ONLY)
+                .then_some(PushErrorKind::ReadOnly),
+            modulatable: flags.contains(ParamFlags::MODULATABLE),
+        }
+    }
+}
+
+impl Accepts {
+    /// Checks that `event` is one the plugin accepts. Where it falls in the block and whether there is room are not
+    /// checked.
+    ///
+    /// A message of a [`Mapped`](MidiAccepts::Mapped) input passes if it is of a kind a parameter can be given.
+    ///
+    /// # Errors
+    ///
+    /// [`NoSuchPort`](PushErrorKind::NoSuchPort), [`NoSuchChannel`](PushErrorKind::NoSuchChannel),
+    /// [`NotDelivered`](PushErrorKind::NotDelivered), [`NoteAsMidi`](PushErrorKind::NoteAsMidi) or
+    /// [`OutOfRange`](PushErrorKind::OutOfRange).
+    pub fn event(&self, event: &Event<'_>) -> Result<(), PushErrorKind> {
+        let port = |port: u16, channel: Option<u16>| {
+            let takes = self
+                .event_inputs
+                .get(usize::from(port))
+                .ok_or(PushErrorKind::NoSuchPort)?;
+            if channel.is_some_and(|channel| usize::from(channel) >= takes.channels) {
+                return Err(PushErrorKind::NoSuchChannel);
+            }
+            Ok(takes)
+        };
+        let delivered = match *event {
+            Event::NoteOn {
+                port: at, channel, ..
+            }
+            | Event::NoteOff {
+                port: at, channel, ..
+            } => port(at, Some(channel))?.notes,
+            Event::NoteChoke {
+                port: at, channel, ..
+            } => port(at, Some(channel))?.chokes,
+            Event::NoteExpression {
+                port: at,
+                channel,
+                expression,
+                ..
+            } => {
+                let takes = port(at, Some(channel))?.expressions;
+                let fits = match expression {
+                    Expression::Volume(volume) => (0.0..=MAX_VOLUME).contains(&volume.get()),
+                    Expression::Tuning(tuning) => tuning.get().abs() <= MAX_TUNING,
+                    _ => true,
+                };
+                if takes && !fits {
+                    return Err(PushErrorKind::OutOfRange);
+                }
+                takes
+            }
+            Event::Midi {
+                message: Message::NoteOn { .. } | Message::NoteOff { .. },
+                ..
+            } => return Err(PushErrorKind::NoteAsMidi),
+            Event::Midi {
+                port: at,
+                channel,
+                message,
+            } => match port(at, Some(channel))?.midi {
+                MidiAccepts::All => true,
+                MidiAccepts::Mapped => matches!(
+                    message,
+                    Message::PolyphonicKeyPressure { .. }
+                        | Message::ControlChange { .. }
+                        | Message::ChannelPressure(_)
+                        | Message::PitchBend(_)
+                ),
+                MidiAccepts::Nothing => false,
+            },
+            Event::SysEx { port: at, .. } => port(at, None)?.sysex,
+            #[allow(unreachable_patterns, reason = "an event of a later version")]
+            _ => false,
+        };
+        delivered.then_some(()).ok_or(PushErrorKind::NotDelivered)
+    }
+
+    /// Checks that the parameter `id` can be changed, and returns its place in [`params`](Self::params).
+    ///
+    /// # Errors
+    ///
+    /// [`NoSuchParam`](PushErrorKind::NoSuchParam), or why the parameter is [refused](ParamAccepts::refused).
+    pub fn change(&self, id: ParamId) -> Result<usize, PushErrorKind> {
+        let at = self.param(id)?;
+        match self.params[at].refused {
+            Some(kind) => Err(kind),
+            None => Ok(at),
+        }
+    }
+
+    /// Checks that the parameter `id` can be modulated, and returns its place in [`params`](Self::params).
+    ///
+    /// # Errors
+    ///
+    /// As [`change`](Self::change), and [`NotModulatable`](PushErrorKind::NotModulatable).
+    pub fn modulation(&self, id: ParamId) -> Result<usize, PushErrorKind> {
+        let at = self.param(id)?;
+        if !self.params[at].modulatable {
+            return Err(PushErrorKind::NotModulatable);
+        }
+        self.change(id)
+    }
+
+    fn param(&self, id: ParamId) -> Result<usize, PushErrorKind> {
+        self.params
+            .binary_search_by_key(&id, |p| p.id)
+            .map_err(|_| PushErrorKind::NoSuchParam)
+    }
+}

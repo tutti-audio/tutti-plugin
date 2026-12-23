@@ -1,9 +1,13 @@
 //! Load, ports, parameters, state, and errors that cross.
 
 use std::error::Error as _;
+use std::fs;
 
-use tutti_plugin_client::tutti_buffers::{ChannelCount, ChannelMap};
-use tutti_plugin_client::tutti_plugin_types::{AudioPort, EventPort, ParamFlags, Role};
+use tutti_plugin_client::tutti_buffers::{ChannelCount, ChannelMap, MaxBlock};
+use tutti_plugin_client::tutti_plugin_types::{
+    AudioPort, EventPort, Layout, ParamFlags, Role, Setup,
+};
+use tutti_plugin_client::tutti_units::{SampleRate, Samples};
 use tutti_plugin_client::{ErrorKind, Ports, Server, State};
 use tutti_plugin_db::{ClapId, Format, PluginId};
 use tutti_plugin_types::PluginSource;
@@ -194,4 +198,33 @@ fn a_file_with_several_plugins_needs_an_id() {
             }
         }
     }
+}
+
+/// The test plugin has an editor and the fault plugin, in CLAP, none: inactive, active and after.
+#[test]
+fn a_plugin_without_an_editor_gives_none() {
+    let (rig, server) = (Rig::new(), server());
+    for format in FORMATS {
+        let mut with = load(&server, &rig.shared(format));
+        assert!(with.editor().is_some(), "{format}");
+    }
+
+    let path = rig.install("none", "tutti_fault_plugin", Format::Clap);
+    // The sidecar the fault plugin reads its mode from: one in which it creates an instance.
+    let mut sidecar = path.clone().into_os_string();
+    sidecar.push(".fault");
+    fs::write(sidecar, "segfault-in-process").expect("a sidecar");
+    let id = clap_id("tutti.fault");
+    let mut without = load(&server, &File { path, id });
+    assert!(without.editor().is_none());
+    let ports = get(without.ports());
+    let setup = Setup::new(
+        SampleRate::HZ_48000,
+        MaxBlock::new(Samples::new(64)).expect("a block size"),
+        Layout::default_for(&ports),
+    );
+    let (mut controller, processor) = get(without.activate::<f32>(setup));
+    assert!(controller.editor().is_none(), "active");
+    let mut back = get(controller.deactivate(processor)).plugin;
+    assert!(back.editor().is_none(), "deactivated");
 }

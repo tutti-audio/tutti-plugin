@@ -7,10 +7,6 @@ use std::num::NonZeroU32;
 use tutti_param::{ParamId, ParamRange};
 use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamInfo};
 
-/// The bytes of raw event payload (system exclusive data and the like) one block carries, which `Capacity` has no field
-/// for.
-pub(crate) const EVENT_BYTES: usize = 64 * 1024;
-
 /// What a format declares of one parameter, in the plugin's own unit.
 #[derive(Debug, Clone)]
 pub(crate) struct Declared {

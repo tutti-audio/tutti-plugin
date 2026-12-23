@@ -36,6 +36,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("edit_notices_come_after_the_levels", after_the_levels),
         ("an_edit_of_an_undeclared_parameter", undeclared),
         ("blocks_with_gestures_allocate_nothing", nothing_allocates),
+        ("a_block_says_what_it_left_for_the_take", left_for_the_take),
     ];
     list.extend(format_cases(format));
     list
@@ -71,6 +72,34 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             ("a_request_for_the_editor_is_told_once", the_editor),
         ],
     }
+}
+
+/// An empty block leaves nothing. A CLAP plugin's edit in a block is read by the take; so is a value a VST 3 block was
+/// given, whether pushed or set, which the controller is to be told.
+fn left_for_the_take(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    run(&mut processor);
+    let _ = controller.take_notices();
+    let _ = processor.take_for_controller();
+    run(&mut processor);
+    assert!(!processor.take_for_controller(), "an empty block");
+    if clap(ctx.format) {
+        edit(ctx, &mut controller, &mut processor, trigger::EDIT_GESTURE);
+    } else {
+        push_value(&mut processor, 0, id::GAIN, 0.25);
+        run(&mut processor);
+    }
+    assert!(processor.take_for_controller());
+    assert!(!processor.take_for_controller(), "told once");
+    if !clap(ctx.format) {
+        controller
+            .set(ParamId::new(id::GAIN), n(0.75))
+            .expect("a value");
+        let mut out = Output::new(&Capacity::default());
+        on_audio_thread(|| processor.flush(&mut out)).expect("a flush");
+        assert!(processor.take_for_controller(), "a value of a flush");
+    }
+    end(controller, processor);
 }
 
 fn begin(param: u32) -> Notice {

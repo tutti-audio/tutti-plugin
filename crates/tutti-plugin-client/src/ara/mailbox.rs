@@ -9,13 +9,16 @@ use tutti_ara::{Counts, Error, Event, EventQueue, ModelUpdate, Notices};
 
 use super::factory::{AssertCell, lock};
 use super::head_tail::Regions;
-use tutti_plugin_wire as wire;
 use tutti_plugin_wire::ara;
 
 /// Takes one message of the server's into `mailbox`, and runs the app's playback wake for a playback request, with
 /// nothing locked.
-pub(super) fn hear(mailbox: &Mutex<Mailbox>, wake: Option<&(dyn Fn() + Send + Sync)>, body: &[u8]) {
-    let requested = lock(mailbox).arrived(body);
+pub(super) fn hear(
+    mailbox: &Mutex<Mailbox>,
+    wake: Option<&(dyn Fn() + Send + Sync)>,
+    news: ara::Notify,
+) {
+    let requested = lock(mailbox).arrived(news);
     if requested
         && let Some(wake) = wake
         && catch_unwind(AssertUnwindSafe(wake)).is_err()
@@ -78,11 +81,7 @@ impl Mailbox {
     }
 
     /// Takes one message of the server's; true when it queued a playback request.
-    pub(super) fn arrived(&mut self, body: &[u8]) -> bool {
-        // A message of the server's that cannot be read is none: the server and the client are of one build.
-        let Ok(news) = wire::decode::<ara::Notify>(body) else {
-            return false;
-        };
+    pub(super) fn arrived(&mut self, news: ara::Notify) -> bool {
         match news {
             ara::Notify::Event(event) => {
                 let request = matches!(event, Event::PlaybackRequest(_));

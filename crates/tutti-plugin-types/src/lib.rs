@@ -9,7 +9,8 @@
 //! - **Loading:** [`Host`] describes your app, [`PluginSource`] says which plugin to load, and [`InstanceId`] names a
 //!   loaded one.
 //! - **Activating:** [`Ports`] lists what a plugin has, [`Layout`] says which ports to use, and [`Setup`] adds the
-//!   sample rate and block size. [`Activation`] is what the plugin reports back.
+//!   sample rate and block size. [`Activation`] is what the plugin reports back, and [`Accepts`] what it takes of what
+//!   is pushed to it.
 //! - **Playing:** [`Process`] is one block of audio, [`Event`] a note or MIDI message for the plugin, and [`Output`]
 //!   what the plugin sends back. [`Transport`] tells the plugin where the playback position is.
 //! - **Parameters:** [`ParamInfo`] describes one, [`ParamChange`] sets it and [`ParamModulation`] modulates it.
@@ -30,6 +31,7 @@
 
 #![forbid(unsafe_code)]
 
+mod accepts;
 mod activation;
 mod block;
 mod closed;
@@ -54,6 +56,7 @@ mod source;
 mod state;
 mod transport;
 
+pub use accepts::{Accepts, MidiAccepts, ParamAccepts, PortAccepts};
 pub use activation::Activation;
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
 pub use bitflags;
@@ -71,12 +74,14 @@ pub use flags::ParamFlags;
 pub use host::{Host, Wake};
 pub use instance::InstanceId;
 pub use note::{NoteId, OutNoteId};
-pub use notice::{EditKind, Notice, RestartReasons};
+pub use notice::{EditKind, Notice, Notices, RestartReasons};
 pub use param::{ParamInfo, ParamInfoError};
-pub use ports::{AudioPort, Direction, EventPort, Layout, LayoutError, Ports, Role};
+pub use ports::{
+    AudioPort, Direction, EventPort, Layout, LayoutError, MAX_AUDIO_PORTS, Ports, Role,
+};
 pub use process_error::ProcessError;
-pub use push::{PushError, PushErrorKind};
-pub use setup::{Capacity, ProcessMode, Setup};
+pub use push::{PushError, PushErrorKind, check_place};
+pub use setup::{Capacity, MAX_SYSEX_BYTES, ProcessMode, Setup};
 pub use source::PluginSource;
 pub use state::State;
 pub use transport::Transport;

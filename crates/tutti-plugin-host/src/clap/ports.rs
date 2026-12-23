@@ -1,11 +1,10 @@
 use tutti_clap::{
     AudioPortFlags, AudioPortInfo, Direction, Inactive, NoteDialects, NotePortInfo, Plugin,
 };
-use tutti_plugin_types::{AudioPort, Error, EventPort, Ports, Role};
+use tutti_plugin_types::{AudioPort, Error, EventPort, MidiAccepts, PortAccepts, Ports, Role};
 
 use crate::clap::error_map;
-use crate::clap::expression;
-use crate::input::{MidiSupport, NoteForm, NotePort};
+use crate::input::NotePort;
 
 /// The plugin's ports, per direction, in the order the plugin lists them.
 ///
@@ -43,22 +42,20 @@ fn note_port(channels: usize, dialects: NoteDialects) -> NotePort {
     let clap = dialects.contains(NoteDialects::CLAP);
     let midi = dialects.intersects(NoteDialects::MIDI | NoteDialects::MIDI_MPE);
     NotePort {
-        channels,
-        notes: if clap {
-            NoteForm::Events
-        } else if midi {
-            NoteForm::Midi
-        } else {
-            NoteForm::Refused
+        accepts: PortAccepts {
+            channels,
+            notes: clap || midi,
+            chokes: clap,
+            expressions: clap,
+            midi: if midi {
+                MidiAccepts::All
+            } else {
+                MidiAccepts::Nothing
+            },
+            sysex: midi,
         },
-        chokes: clap,
-        expressions: clap.then_some(expression::fits),
-        midi: if midi {
-            MidiSupport::All
-        } else {
-            MidiSupport::Nothing
-        },
-        sysex: midi,
+        notes_as_midi: midi && !clap,
+        map: None,
     }
 }
 
@@ -137,24 +134,24 @@ mod tests {
     fn a_port_takes_what_its_dialects_say() {
         let port = |dialects| note_port(16, dialects);
         let none = port(NoteDialects::MIDI2);
-        assert_eq!(none.notes, NoteForm::Refused);
-        assert!(matches!(
-            (none.midi, none.sysex),
-            (MidiSupport::Nothing, false)
-        ));
-        assert!(none.expressions.is_none());
-        let clap = port(NoteDialects::CLAP);
-        assert_eq!(clap.notes, NoteForm::Events);
-        assert!(matches!(
-            (clap.midi, clap.sysex),
-            (MidiSupport::Nothing, false)
-        ));
-        assert!(clap.expressions.is_some());
+        assert_eq!(
+            none.accepts,
+            PortAccepts {
+                channels: 16,
+                ..PortAccepts::default()
+            }
+        );
+        let clap = port(NoteDialects::CLAP).accepts;
+        assert!(clap.notes && clap.chokes && clap.expressions && !clap.sysex);
+        assert_eq!(clap.midi, MidiAccepts::Nothing);
         for dialects in [NoteDialects::MIDI, NoteDialects::MIDI_MPE] {
             let midi = port(dialects);
-            assert_eq!(midi.notes, NoteForm::Midi);
-            assert!(matches!((midi.midi, midi.sysex), (MidiSupport::All, true)));
-            assert!(midi.expressions.is_none());
+            assert!(midi.notes_as_midi && midi.accepts.notes);
+            assert_eq!(
+                (midi.accepts.midi, midi.accepts.sysex),
+                (MidiAccepts::All, true)
+            );
+            assert!(!midi.accepts.chokes && !midi.accepts.expressions);
         }
     }
 }

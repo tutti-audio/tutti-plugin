@@ -3,23 +3,22 @@
 //! generation up to which the server said the plugin has taken everything.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tutti_param::ParamId;
 use tutti_plugin_types::{Error, ErrorKind};
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
-use tutti_rt_seqlock::{Epoch, Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
+use tutti_rt_seqlock::{
+    Epoch, Generation, SeqSlotsReader, SeqSlotsWriter, WriteGuard, WriteGuards, seq_slots,
+};
 use tutti_units::Normalized;
 
 /// What the main side, and the thread that completes a restore, share.
 pub(crate) struct Values {
     set: Mutex<Set>,
-    /// The restores the server has not answered. While there is one, no value is sent: one set after a restore was
-    /// asked for must reach the plugin after the state.
-    restoring: AtomicUsize,
-    /// Every restore asked for in this activation.
-    restores: AtomicU32,
+    /// A guard for each restore the server has not answered. While there is one, no value is sent: one set after a
+    /// restore was asked for must reach the plugin after the state.
+    restoring: WriteGuards,
 }
 
 /// In the carrier, a value of the plugin's own: the server's processor has it from the server, so no request carries
@@ -36,8 +35,9 @@ pub(crate) struct Set {
     values: Box<[Option<(Normalized, Generation)>]>,
     carrier: SeqSlotsWriter<u64>,
     applied: Gauge<Generation>,
-    /// For each restore the server has not answered, oldest first, the values that stand again if it fails.
-    restores: VecDeque<Vec<(ParamId, Normalized)>>,
+    /// For each restore the server has not answered, oldest first, the values that stand again if it fails, and its
+    /// guard.
+    restores: VecDeque<(Vec<(ParamId, Normalized)>, WriteGuard)>,
 }
 
 /// The two ends of an activation's values. `refusals` is what the server listed.
@@ -64,8 +64,7 @@ pub(crate) fn channel(mut refusals: Vec<(ParamId, Option<Error>)>) -> (Arc<Value
             applied,
             restores: VecDeque::new(),
         }),
-        restoring: AtomicUsize::new(0),
-        restores: AtomicU32::new(0),
+        restoring: WriteGuards::default(),
     });
     let waiting = Waiting {
         values: Arc::clone(&values),
@@ -75,6 +74,7 @@ pub(crate) fn channel(mut refusals: Vec<(ParamId, Option<Error>)>) -> (Arc<Value
         waiting: vec![None; slots].into_boxed_slice(),
         order: Vec::with_capacity(slots),
         epoch,
+        held: false,
     };
     (values, waiting)
 }
@@ -85,21 +85,16 @@ impl Values {
         self.set.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A restore is asked for: every value set so far is dropped, and none is sent until
-    /// [`end_restore`](Self::end_restore).
+    /// A restore is asked for: every value set so far is dropped, and none is sent until the
+    /// [`AfterRestore`] of its answer is dropped.
     pub(crate) fn begin_restore(&self) {
-        self.restoring.fetch_add(1, Ordering::AcqRel);
-        self.restores.fetch_add(1, Ordering::AcqRel);
+        // Before the writes it holds back: a value set from here on is sent by no sweep that finds no guard.
+        let guard = self.restoring.begin();
         let mut set = self.set();
         let before = set.pending();
         set.carrier.new_epoch();
         set.values.fill(None);
-        set.restores.push_back(before);
-    }
-
-    /// The oldest unanswered restore is over, after [`Set::answer_restore`].
-    pub(crate) fn end_restore(&self) {
-        self.restoring.fetch_sub(1, Ordering::AcqRel);
+        set.restores.push_back((before, guard));
     }
 }
 
@@ -168,13 +163,19 @@ impl Set {
         &mut self,
         restored: Option<Vec<(ParamId, Normalized)>>,
     ) -> AfterRestore {
-        let before = self.restores.pop_front().unwrap_or_default();
-        let mut after = AfterRestore::default();
+        let (before, restoring) = match self.restores.pop_front() {
+            Some((before, guard)) => (before, Some(guard)),
+            None => (Vec::new(), None),
+        };
+        let mut after = AfterRestore {
+            restoring,
+            ..AfterRestore::default()
+        };
         for (id, value) in restored.unwrap_or(before) {
             match self.settable(id) {
                 Err(error) => after.refused.push((id, error)),
                 // A later restore is on its way and replaces the value, unless it fails.
-                Ok(_) if let Some(next) = self.restores.front_mut() => {
+                Ok(_) if let Some((next, _)) = self.restores.front_mut() => {
                     if next.iter().all(|(other, _)| *other != id) {
                         next.push((id, value));
                     }
@@ -197,6 +198,9 @@ pub(crate) struct AfterRestore {
     pub(crate) set: Vec<(ParamId, Normalized)>,
     /// Those the plugin takes no value for, each with why.
     pub(crate) refused: Vec<(ParamId, Error)>,
+    /// The answered restore's guard: values are held back until it is dropped, so what the plugin's side is to be told
+    /// of them is told first.
+    pub(crate) restoring: Option<WriteGuard>,
 }
 
 /// The processor's side: the values no request has carried yet. Nothing here allocates, frees, locks or waits.
@@ -210,6 +214,8 @@ pub(crate) struct Waiting {
     /// it was allocated with.
     order: Vec<usize>,
     epoch: Epoch,
+    /// A restore was unanswered at the last [`sweep`](Self::sweep): what waits is kept, not sent.
+    held: bool,
 }
 
 impl Waiting {
@@ -222,19 +228,18 @@ impl Waiting {
         }
     }
 
-    /// Takes what was set since the last request, unless a restore is waiting for its answer.
+    /// Takes what was set since the last request, to send unless a restore is waiting for its answer.
     pub(crate) fn sweep(&mut self) {
-        if self.values.restoring.load(Ordering::Acquire) > 0 {
-            return;
-        }
         let Waiting {
+            values,
             carrier,
             waiting,
             order,
             epoch,
+            held,
             ..
         } = self;
-        carrier.drain(|slot, bits, of| {
+        *held = carrier.drain_guarded(&values.restoring, |slot, bits, of| {
             if of != *epoch {
                 for slot in order.drain(..) {
                     waiting[slot] = None;
@@ -263,13 +268,14 @@ impl Waiting {
         self.ids.iter().copied()
     }
 
+    /// The restores asked for before the values that wait were set.
     pub(crate) fn restores(&self) -> u32 {
-        self.values.restores.load(Ordering::Acquire)
+        self.epoch.get()
     }
 
     /// How many values the next request carries, `most` at most; none while a restore waits.
     pub(crate) fn sendable(&self, most: usize) -> usize {
-        if self.values.restoring.load(Ordering::Acquire) > 0 {
+        if self.held {
             0
         } else {
             self.order.len().min(most)

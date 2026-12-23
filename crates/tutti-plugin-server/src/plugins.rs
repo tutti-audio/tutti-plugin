@@ -89,9 +89,10 @@ impl Plugins {
             return false;
         };
         let name = ask.name();
-        if let Ask::Ara(body) = &ask {
-            return self.ara_request(plugin, call, body, handles);
-        }
+        let ask = match ask {
+            Ask::Ara(ask) => return self.ara_request(plugin, call, ask, handles),
+            ask => ask,
+        };
         // Before a value is read, the controller is told what the blocks gave the plugin, as a take tells it: an
         // answer to a block that the client has seen is then in the value.
         if matches!(ask, Ask::Value { .. }) {
@@ -185,12 +186,8 @@ impl Plugins {
             State::Active(active) => active.take(),
         };
         self.tell_notices(plugin, notices);
-        if let Some((activation, counts)) = status {
-            self.tell(&Message::Status {
-                plugin,
-                activation,
-                counts,
-            });
+        if let Some(counts) = status {
+            self.tell(&Message::Status { plugin, counts });
         }
     }
 
@@ -303,7 +300,12 @@ impl Plugins {
                 if let Some(plugin) = plugin {
                     source = source.with_id(plugin);
                 }
-                let loaded = Plugin::load(source, &host, self.main)?;
+                let mut loaded = Plugin::load(source, &host, self.main)?;
+                // Asked now, unless that would cost the plugin its ARA bind: then at its activation.
+                if !ara::editor_ends_binding(&loaded, self.main) {
+                    window.ask(&mut loaded);
+                }
+                let editor = window.there();
                 let state = State::Inactive(loaded);
                 let instance = Instance {
                     signal,
@@ -312,11 +314,11 @@ impl Plugins {
                     ara: ara::Side::default(),
                 };
                 self.plugins.insert(id, instance);
-                Ok(Answer::Loaded)
+                Ok(Answer::Loaded { editor })
             }
             Ask::Abandon => {
                 self.active(name, id)?.abandoned = true;
-                Ok(Answer::Abandoned)
+                Ok(Answer::Done)
             }
             Ask::Tell { id: param, value } => {
                 let refused = self
@@ -327,11 +329,11 @@ impl Plugins {
                 if refused {
                     self.tell_notices(id, vec![Notice::SetRefused { id: param }]);
                 }
-                Ok(Answer::Told)
+                Ok(Answer::Done)
             }
             Ask::Activate { setup, wide, edits } => {
                 let instance = self.plugins.remove(&id).ok_or_else(|| closed(name))?;
-                let State::Inactive(plugin) = instance.state else {
+                let State::Inactive(mut plugin) = instance.state else {
                     self.plugins.insert(id, instance);
                     return Err(Error::new(
                         ErrorKind::InvalidInput,
@@ -344,10 +346,13 @@ impl Plugins {
                     ara,
                     ..
                 } = instance;
+                // An activation ends the chance of a bind.
+                window.ask(&mut plugin);
+                let editor = window.there();
                 let (state, answer) = if wide {
-                    active::activate::<f64>(id, plugin, setup, handles, &edits, &signal)
+                    active::activate::<f64>(id, plugin, setup, handles, &edits, editor, &signal)
                 } else {
-                    active::activate::<f32>(id, plugin, setup, handles, &edits, &signal)
+                    active::activate::<f32>(id, plugin, setup, handles, &edits, editor, &signal)
                 };
                 if let Some(state) = state {
                     let instance = Instance {
@@ -374,7 +379,7 @@ impl Plugins {
                     return Err(closed(name));
                 }
                 self.close_editor(id);
-                Ok(Answer::EditorClosed)
+                Ok(Answer::Done)
             }
             ask => {
                 let instance = self.plugins.get_mut(&id).ok_or_else(|| closed(name))?;
@@ -398,7 +403,7 @@ impl Plugins {
                     (State::Inactive(plugin), Ask::Params) => plugin.params().map(Answer::Params),
                     (State::Inactive(plugin), Ask::Save) => plugin.save().map(Answer::Saved),
                     (State::Inactive(plugin), Ask::Restore(state)) => {
-                        plugin.restore(&state).map(|()| Answer::Restored)
+                        plugin.restore(&state).map(|()| Answer::Done)
                     }
                     (State::Active(active), Ask::Params) => {
                         active.controller()?.params().map(Answer::Params)
@@ -427,10 +432,7 @@ impl Plugins {
                     (State::Active(active), Ask::Restore(state)) => {
                         // Before the plugin is called: a block sent before the restore gives it no value after it.
                         instance.signal.restoring();
-                        active
-                            .controller()?
-                            .restore(&state)
-                            .map(|_| Answer::Restored)
+                        active.controller()?.restore(&state).map(|_| Answer::Done)
                     }
                     _ => Err(Error::new(
                         ErrorKind::InvalidInput,

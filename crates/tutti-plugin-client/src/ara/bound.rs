@@ -6,7 +6,7 @@ use tutti_ara::{Error, ErrorKind, PlaybackRegionId, RegionSequenceId, Roles, Vie
 use tutti_plugin_types::InstanceId;
 
 use super::factory::{Lifetime, dropped};
-use super::{DocumentController, NUMBER, RANGE, another, done, request, request_with, taken, tell};
+use super::{DocumentController, NUMBER, RANGE, another, done, request, request_with, tell};
 use crate::connection::Connection;
 use crate::{Plugin, Reply};
 use tutti_plugin_wire::ara::{Answer, Ask, Renderer};
@@ -44,7 +44,7 @@ impl Plugin {
                 ErrorKind::InvalidInput,
                 format!("{CALL}: the plugin and the document are of two servers"),
             );
-            return Reply::failed(error, Arc::clone(connection), taken);
+            return Reply::failed(error, Arc::clone(connection));
         }
         let plugin = self.id();
         let link = Arc::downgrade(connection);
@@ -54,7 +54,7 @@ impl Plugin {
             known,
             assigned,
         };
-        request_with(connection, plugin, CALL, NUMBER, &ask, move |answer| {
+        request_with(connection, plugin, CALL, NUMBER, ask, move |answer| {
             let Answer::Bound { assigned } = answer? else {
                 return Err(another(CALL));
             };
@@ -132,7 +132,7 @@ impl Bound {
             .then_some(EditorView { bound: self })
     }
 
-    fn request(&self, call: &'static str, ask: &Ask<'_>) -> Reply<(), Error> {
+    fn request(&self, call: &'static str, ask: Ask<'_>) -> Reply<(), Error> {
         request(&self.connection, self.plugin, call, ask, done)
     }
 }
@@ -145,7 +145,7 @@ impl Drop for Bound {
             self.plugin,
             "release",
             NUMBER,
-            &Ask::Unbind,
+            Ask::Unbind,
         );
     }
 }
@@ -172,7 +172,7 @@ impl PlaybackRenderer<'_> {
             region: id,
         });
         self.bound
-            .request("add a playback region to a playback renderer", &ask)
+            .request("add a playback region to a playback renderer", ask)
     }
 
     /// Makes the plugin stop playing a region (`removePlaybackRegion`).
@@ -182,7 +182,7 @@ impl PlaybackRenderer<'_> {
             region: id,
         });
         self.bound
-            .request("remove a playback region from a playback renderer", &ask)
+            .request("remove a playback region from a playback renderer", ask)
     }
 }
 
@@ -199,7 +199,7 @@ impl EditorRenderer<'_> {
             region: id,
         });
         self.bound
-            .request("add a playback region to an editor renderer", &ask)
+            .request("add a playback region to an editor renderer", ask)
     }
 
     /// Removes a region (`removePlaybackRegion`).
@@ -209,21 +209,21 @@ impl EditorRenderer<'_> {
             region: id,
         });
         self.bound
-            .request("remove a playback region from an editor renderer", &ask)
+            .request("remove a playback region from an editor renderer", ask)
     }
 
     /// Adds all regions of a sequence (`addRegionSequence`).
     pub fn add_sequence(&mut self, id: RegionSequenceId) -> Reply<(), Error> {
         let ask = Ask::EditorSequence { add: true, id };
         self.bound
-            .request("add a region sequence to an editor renderer", &ask)
+            .request("add a region sequence to an editor renderer", ask)
     }
 
     /// Removes all regions of a sequence (`removeRegionSequence`).
     pub fn remove_sequence(&mut self, id: RegionSequenceId) -> Reply<(), Error> {
         let ask = Ask::EditorSequence { add: false, id };
         self.bound
-            .request("remove a region sequence from an editor renderer", &ask)
+            .request("remove a region sequence from an editor renderer", ask)
     }
 }
 
@@ -243,7 +243,7 @@ impl EditorView<'_> {
             bound.plugin,
             CALL,
             RANGE,
-            &ask,
+            ask,
             |answer| done(answer?).ok_or_else(|| another(CALL)),
         )
     }
@@ -252,7 +252,7 @@ impl EditorView<'_> {
     pub fn notify_hide_sequences(&mut self, sequences: &[RegionSequenceId]) -> Reply<(), Error> {
         let ask = Ask::HideSequences(sequences.to_vec());
         self.bound
-            .request("notify an editor view of the hidden region sequences", &ask)
+            .request("notify an editor view of the hidden region sequences", ask)
     }
 }
 

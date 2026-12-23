@@ -17,6 +17,7 @@ use tutti_midi1::channel_voice::{Message, NoteNumber};
 use tutti_midi1::data_format::parse_exact;
 use tutti_midi1::{Message as Midi1, MidiChannel};
 use tutti_music::{BarNumber, BarPosition, BeatsPerBar, TimeSignature};
+use tutti_plugin_types::MAX_SYSEX_BYTES;
 use tutti_plugin_types::{
     ErrorKind, Event, Expression, NoteId, OutEvent, OutNoteId, Output, ParamChange, ParamId,
     ParamModulation, ProcessError, ProcessorCounts, Setup, Transport,
@@ -25,9 +26,6 @@ use tutti_units::{
     Amplitude, Beat, BeatDuration, Bipolar, Bpm, Frame, FrameOffset, LoopRange, Losses, Normalized,
     Pan, Samples, Semitones, Velocity,
 };
-
-/// The most system exclusive bytes one block carries, as the in-process host's.
-pub const SYSEX_BYTES: usize = 64 * 1024;
 
 /// More than a request's or a reply's fields before its lists take.
 const HEAD_ROOM: usize = 512;
@@ -99,7 +97,7 @@ impl Shape {
             self.points.saturating_mul(VALUE),
             self.points.saturating_mul(POINT),
             self.events.saturating_mul(EVENT),
-            SYSEX_BYTES,
+            MAX_SYSEX_BYTES,
             self.audio_len(&self.inputs, self.max_block),
         ]
         .into_iter()

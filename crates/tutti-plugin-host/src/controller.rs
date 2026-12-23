@@ -65,9 +65,11 @@ pub(crate) trait ControllerBinding {
         Edits::default()
     }
 
-    /// Whether the edits [`take_edits`](Self::take_edits) reads carry values the processor is owed. If so they are read
-    /// before a value is set, so that the newer of the two is what the processor is given last.
-    fn carries_edits(&self) -> bool {
+    /// Whether the plugin's controller is an object apart from its processor, as VST 3's edit controller is. Its
+    /// [edits](Self::take_edits) then carry values the processor is owed, so they are read before a value is set, and
+    /// the newer of the two is what the processor is given last. Its own value of a parameter includes what
+    /// [`send`](Self::send) told it, so after a values change it is newer than a value still waiting for the processor.
+    fn separate_controller(&self) -> bool {
         false
     }
 
@@ -82,12 +84,6 @@ pub(crate) trait ControllerBinding {
 
     /// The main-thread call a CLAP plugin asks for with `request_callback`.
     fn on_main_thread(&mut self) {}
-
-    /// Whether the plugin's own value of a parameter includes what [`send`](Self::send) told it, so that after a
-    /// values change it is newer than a value still waiting for the processor.
-    fn value_follows_set(&self) -> bool {
-        false
-    }
 
     /// Tells the plugin's controller the values its processor was given or wrote in the blocks since the last call,
     /// where the controller does not hear of them itself. One older than what `sender` has is not told.

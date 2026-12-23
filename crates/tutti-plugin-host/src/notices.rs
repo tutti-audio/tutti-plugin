@@ -3,7 +3,7 @@
 //! A format answers a take as [`Levels`], the same flags for both; the layer merges takes and turns them into
 //! [`Notice`]s. The layer keeps nothing but the levels an activation took and could not satisfy.
 
-use tutti_plugin_types::{ControllerCounts, EditorSize, Notice, RestartReasons};
+use tutti_plugin_types::{ControllerCounts, EditorSize, Notice, Notices, RestartReasons};
 use tutti_units::Tail;
 
 use crate::format::{FormatPlugin, Loaded, each_format};
@@ -78,7 +78,7 @@ impl Levels {
         }
     }
 
-    /// The notices, in the order of [`Notice`]'s variants. `tail` is the tail to tell, when it changed.
+    /// The notices, in a take's order. `tail` is the tail to tell, when it changed.
     pub(crate) fn notices(self, tail: Option<Tail>) -> Vec<Notice> {
         let restart = self.restart || !self.reasons.is_empty();
         [
@@ -99,7 +99,8 @@ impl Levels {
         ]
         .into_iter()
         .flatten()
-        .collect()
+        .collect::<Notices>()
+        .into_vec()
     }
 }
 
@@ -260,7 +261,7 @@ impl Controller {
         self.collect_notices();
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
-        if std::mem::take(&mut self.inner.values_to_follow) && self.binding.value_follows_set() {
+        if std::mem::take(&mut self.inner.values_to_follow) && self.binding.separate_controller() {
             self.follow_controller();
         }
         // After the edits and a values change, so that what they brought is not overwritten.

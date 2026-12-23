@@ -10,25 +10,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tutti_events::Timed;
 use tutti_midi1::channel_voice::Message;
+use tutti_plugin_types::MAX_SYSEX_BYTES;
 use tutti_plugin_types::{
-    Event, Expression, ParamChange, ParamFlags, ParamId, ParamModulation, PushError, PushErrorKind,
-    Setup,
+    Accepts, Event, ParamAccepts, ParamChange, ParamModulation, PortAccepts, PushError,
+    PushErrorKind, Setup, check_place,
 };
 use tutti_units::{Bipolar, Losses, Normalized, RoundFrom, Samples};
 
-use crate::convert::EVENT_BYTES;
 use crate::note_table::{BlockEvent, Note, NoteTable};
-
-/// How a note reaches a port.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NoteForm {
-    /// As the format's note events.
-    Events,
-    /// As MIDI note messages, which carry no id (a CLAP port that takes MIDI alone).
-    Midi,
-    /// Not at all.
-    Refused,
-}
 
 /// The controllers of one channel that can be mapped to parameters: MIDI's 128, then the channel pressure and the
 /// pitch bend.
@@ -107,49 +96,14 @@ fn controller_value(message: Message) -> Option<(usize, Normalized)> {
     }
 }
 
-/// The MIDI channel voice messages a port takes, notes apart.
-#[derive(Debug, Clone)]
-pub(crate) enum MidiSupport {
-    All,
-    /// VST 3, which has an event for polyphonic key pressure alone: that, and the controllers the map names, each as
-    /// a change of its parameter.
-    Mapped(ControllerMap),
-    Nothing,
-}
-
-/// What one event input port takes, as read at activation.
+/// One event input port, as read at activation.
 #[derive(Debug, Clone)]
 pub(crate) struct NotePort {
-    pub(crate) channels: usize,
-    pub(crate) notes: NoteForm,
-    /// Whether the port takes a note choke.
-    pub(crate) chokes: bool,
-    /// Whether the format carries an expression's value; `None` for a port that takes no expression.
-    pub(crate) expressions: Option<fn(&Expression) -> bool>,
-    pub(crate) midi: MidiSupport,
-    pub(crate) sysex: bool,
-}
-
-/// What a push needs to know of one parameter. The activation gives them in id order, which is slot order.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ParamSlot {
-    pub(crate) id: ParamId,
-    /// Why a change or a modulation of it is refused, when it is.
-    pub(crate) refused: Option<PushErrorKind>,
-    pub(crate) modulatable: bool,
-}
-
-impl ParamSlot {
-    /// A parameter with `flags`.
-    pub(crate) fn new(id: ParamId, flags: ParamFlags) -> ParamSlot {
-        ParamSlot {
-            id,
-            refused: flags
-                .contains(ParamFlags::READ_ONLY)
-                .then_some(PushErrorKind::ReadOnly),
-            modulatable: flags.contains(ParamFlags::MODULATABLE),
-        }
-    }
+    pub(crate) accepts: PortAccepts,
+    /// Whether its notes go as MIDI messages, which carry no id (a CLAP port that takes MIDI alone).
+    pub(crate) notes_as_midi: bool,
+    /// The parameter each controller changes, for a port that takes [`MidiAccepts::Mapped`].
+    pub(crate) map: Option<ControllerMap>,
 }
 
 /// What a change of a parameter came from. At one offset the plugin is given them in this order.
@@ -184,8 +138,10 @@ enum Input {
 /// The events and parameter changes of one block, and the active-note table they pass through.
 pub(crate) struct BlockInput {
     max_block: usize,
-    ports: Box<[NotePort]>,
-    params: Box<[ParamSlot]>,
+    accepts: Accepts,
+    /// For each event input, whether its notes go as MIDI messages, and its mapped controllers.
+    notes_as_midi_ports: Box<[bool]>,
+    maps: Box<[Option<ControllerMap>]>,
     /// The pushed events, in offset order. Never longer than `most_events`.
     pushed: Vec<Timed<BlockEvent>>,
     most_events: usize,
@@ -204,12 +160,11 @@ pub(crate) struct BlockInput {
     last_change: Option<Samples>,
     /// How many of `points` are of pushed controllers.
     controllers: usize,
-    /// Which slots `points` changes, how many they are, and the most the format changes in one block.
+    /// Which slots `points` changes, and how many they are.
     changed: Box<[bool]>,
     changed_len: usize,
-    most_changed: usize,
     table: NoteTable,
-    /// The pushed system exclusive bytes, one message after another. Never longer than [`EVENT_BYTES`].
+    /// The pushed system exclusive bytes, one message after another. Never longer than [`MAX_SYSEX_BYTES`].
     bytes: Vec<u8>,
     /// The block's events as the plugin is to hear them.
     events: Vec<Timed<BlockEvent>>,
@@ -230,8 +185,8 @@ impl BlockInput {
     /// The lists of an activation. `most_changed` is the most parameters the format changes in one block.
     pub(crate) fn new(
         setup: &Setup,
-        ports: Box<[NotePort]>,
-        params: Box<[ParamSlot]>,
+        ports: &[NotePort],
+        params: Box<[ParamAccepts]>,
         most_changed: usize,
     ) -> BlockInput {
         let events = count(setup.capacity.events);
@@ -239,9 +194,14 @@ impl BlockInput {
         let notes = count(setup.capacity.notes);
         BlockInput {
             max_block: setup.max_block.get(),
-            ports,
             changed: vec![false; params.len()].into_boxed_slice(),
-            params,
+            notes_as_midi_ports: ports.iter().map(|port| port.notes_as_midi).collect(),
+            maps: ports.iter().map(|port| port.map.clone()).collect(),
+            accepts: Accepts {
+                event_inputs: ports.iter().map(|port| port.accepts).collect(),
+                params: params.into_vec(),
+                most_params_changed: most_changed,
+            },
             pushed: Vec::with_capacity(events),
             most_events: events,
             last_event: None,
@@ -252,14 +212,18 @@ impl BlockInput {
             last_change: None,
             controllers: 0,
             changed_len: 0,
-            most_changed,
             table: NoteTable::new(notes),
-            bytes: Vec::with_capacity(EVENT_BYTES),
+            bytes: Vec::with_capacity(MAX_SYSEX_BYTES),
             events: Vec::with_capacity(events.saturating_add(notes)),
             notes_as_midi: 0,
             events_dropped: Losses::default(),
             params_dropped: Losses::default(),
         }
+    }
+
+    /// What a push is checked against.
+    pub(crate) fn accepts(&self) -> &Accepts {
+        &self.accepts
     }
 
     pub(crate) fn push_event<'a>(
@@ -291,6 +255,7 @@ impl BlockInput {
     /// What `event` is to the block, when the next one can take it. A system exclusive message's bytes are appended
     /// once it is taken.
     fn check_event(&self, event: &Timed<Event<'_>>) -> Result<Input, PushErrorKind> {
+        self.accepts.event(&event.value)?;
         let mut room = self.pushed.len() < self.most_events;
         let note = |on, port, channel, key, velocity, id| {
             BlockEvent::Note(Note {
@@ -310,86 +275,59 @@ impl BlockInput {
                 key,
                 velocity,
                 id,
-            } => {
-                if self.port(port, Some(channel))?.notes == NoteForm::Refused {
-                    return Err(PushErrorKind::NotDelivered);
-                }
-                note(true, port, channel, key, velocity, id)
-            }
+            } => note(true, port, channel, key, velocity, id),
             Event::NoteOff {
                 port,
                 channel,
                 key,
                 velocity,
                 id,
-            } => {
-                if self.port(port, Some(channel))?.notes == NoteForm::Refused {
-                    return Err(PushErrorKind::NotDelivered);
-                }
-                note(false, port, channel, key, velocity, id)
-            }
+            } => note(false, port, channel, key, velocity, id),
             Event::NoteChoke {
                 port,
                 channel,
                 key,
                 id,
-            } => {
-                if !self.port(port, Some(channel))?.chokes {
-                    return Err(PushErrorKind::NotDelivered);
-                }
-                BlockEvent::Choke {
-                    port,
-                    channel,
-                    key,
-                    id,
-                }
-            }
+            } => BlockEvent::Choke {
+                port,
+                channel,
+                key,
+                id,
+            },
             Event::NoteExpression {
                 port,
                 channel,
                 key,
                 id,
                 expression,
-            } => {
-                let fits = self
-                    .port(port, Some(channel))?
-                    .expressions
-                    .ok_or(PushErrorKind::NotDelivered)?;
-                if !fits(&expression) {
-                    return Err(PushErrorKind::OutOfRange);
-                }
-                BlockEvent::Expression {
-                    port,
-                    channel,
-                    key,
-                    id,
-                    expression,
-                }
-            }
-            Event::Midi {
-                message: Message::NoteOn { .. } | Message::NoteOff { .. },
-                ..
-            } => return Err(PushErrorKind::NoteAsMidi),
+            } => BlockEvent::Expression {
+                port,
+                channel,
+                key,
+                id,
+                expression,
+            },
             Event::Midi {
                 port,
                 channel,
                 message,
             } => {
-                match &self.port(port, Some(channel))?.midi {
-                    MidiSupport::All => {}
-                    MidiSupport::Mapped(_)
-                        if matches!(message, Message::PolyphonicKeyPressure { .. }) => {}
-                    MidiSupport::Mapped(map) => {
-                        // The plugin assigned the controller, so the parameter's flags do not refuse it.
-                        let (slot, value) = controller_value(message)
-                            .and_then(|(controller, value)| {
-                                Some((map.slot(usize::from(channel), controller)?, value))
-                            })
-                            .ok_or(PushErrorKind::NotDelivered)?;
-                        self.check_place(event.offset, self.last_event, self.point_room(slot))?;
-                        return Ok(Input::Point { slot, value });
-                    }
-                    MidiSupport::Nothing => return Err(PushErrorKind::NotDelivered),
+                if let Some(map) = self.maps.get(usize::from(port)).and_then(Option::as_ref)
+                    && !matches!(message, Message::PolyphonicKeyPressure { .. })
+                {
+                    // The plugin assigned the controller, so the parameter's flags do not refuse it.
+                    let (slot, value) = controller_value(message)
+                        .and_then(|(controller, value)| {
+                            Some((map.slot(usize::from(channel), controller)?, value))
+                        })
+                        .ok_or(PushErrorKind::NotDelivered)?;
+                    check_place(
+                        event.offset,
+                        self.last_event,
+                        self.max_block,
+                        self.point_room(slot),
+                    )?;
+                    return Ok(Input::Point { slot, value });
                 }
                 BlockEvent::Midi {
                     port,
@@ -398,10 +336,7 @@ impl BlockInput {
                 }
             }
             Event::SysEx { port, data } => {
-                if !self.port(port, None)?.sysex {
-                    return Err(PushErrorKind::NotDelivered);
-                }
-                room &= data.len() <= EVENT_BYTES - self.bytes.len();
+                room &= data.len() <= MAX_SYSEX_BYTES - self.bytes.len();
                 BlockEvent::SysEx {
                     port,
                     start: self.bytes.len(),
@@ -410,13 +345,14 @@ impl BlockInput {
             }
             _ => return Err(PushErrorKind::NotDelivered),
         };
-        self.check_place(event.offset, self.last_event, room)?;
+        check_place(event.offset, self.last_event, self.max_block, room)?;
         Ok(Input::Event(taken))
     }
 
     /// Whether the block has room for a point of the parameter in `slot`.
     fn point_room(&self, slot: usize) -> bool {
-        self.value_room() > 0 && (self.changed[slot] || self.changed_len < self.most_changed)
+        self.value_room() > 0
+            && (self.changed[slot] || self.changed_len < self.accepts.most_params_changed)
     }
 
     /// Appends a point the block has room for.
@@ -432,36 +368,6 @@ impl BlockInput {
             pushed: self.points.len(),
         };
         self.points.push(Timed::new(offset, point));
-    }
-
-    /// The port of index `port`, which has `channel` when one is given.
-    fn port(&self, port: u16, channel: Option<u16>) -> Result<&NotePort, PushErrorKind> {
-        let takes = self
-            .ports
-            .get(usize::from(port))
-            .ok_or(PushErrorKind::NoSuchPort)?;
-        if channel.is_some_and(|channel| usize::from(channel) >= takes.channels) {
-            return Err(PushErrorKind::NoSuchChannel);
-        }
-        Ok(takes)
-    }
-
-    /// Whether an item at `offset` can follow one at `last` in a list that has room or not.
-    fn check_place(
-        &self,
-        offset: Samples,
-        last: Option<Samples>,
-        room: bool,
-    ) -> Result<(), PushErrorKind> {
-        if offset.get() >= self.max_block {
-            Err(PushErrorKind::PastBlock)
-        } else if last.is_some_and(|last| offset < last) {
-            Err(PushErrorKind::Unsorted)
-        } else if !room {
-            Err(PushErrorKind::Full)
-        } else {
-            Ok(())
-        }
     }
 
     pub(crate) fn push_param(
@@ -483,11 +389,13 @@ impl BlockInput {
 
     /// The slot of the parameter `change` is of, when the next block can take it.
     fn check_change(&self, change: &Timed<ParamChange>) -> Result<usize, PushErrorKind> {
-        let slot = self.param(change.value.id)?;
-        if let Some(kind) = self.params[slot].refused {
-            return Err(kind);
-        }
-        self.check_place(change.offset, self.last_change, self.point_room(slot))?;
+        let slot = self.accepts.change(change.value.id)?;
+        check_place(
+            change.offset,
+            self.last_change,
+            self.max_block,
+            self.point_room(slot),
+        )?;
         Ok(slot)
     }
 
@@ -515,15 +423,14 @@ impl BlockInput {
         &self,
         modulation: &Timed<ParamModulation>,
     ) -> Result<usize, PushErrorKind> {
-        let slot = self.param(modulation.value.id)?;
-        if !self.params[slot].modulatable {
-            return Err(PushErrorKind::NotModulatable);
-        }
-        if let Some(kind) = self.params[slot].refused {
-            return Err(kind);
-        }
+        let slot = self.accepts.modulation(modulation.value.id)?;
         let room = self.value_room() > 0;
-        self.check_place(modulation.offset, self.last_modulation, room)?;
+        check_place(
+            modulation.offset,
+            self.last_modulation,
+            self.max_block,
+            room,
+        )?;
         Ok(slot)
     }
 
@@ -532,23 +439,10 @@ impl BlockInput {
         &mut self,
         change: ParamChange,
     ) -> Result<usize, PushError<ParamChange>> {
-        let slot = self
-            .param(change.id)
-            .and_then(|slot| match self.params[slot].refused {
-                Some(kind) => Err(kind),
-                None => Ok(slot),
-            });
-        slot.map_err(|kind| {
+        self.accepts.change(change.id).map_err(|kind| {
             self.params_dropped += lost(1);
             PushError::new(kind, change)
         })
-    }
-
-    /// The slot of the parameter `id`.
-    fn param(&self, id: ParamId) -> Result<usize, PushErrorKind> {
-        self.params
-            .binary_search_by_key(&id, |p| p.id)
-            .map_err(|_| PushErrorKind::NoSuchParam)
     }
 
     /// Makes the block of `frames` frames: its events are put in order. On an error there is nothing to deliver, and
@@ -617,9 +511,7 @@ impl BlockInput {
 
     /// Whether the port's notes go as MIDI messages. A port the plugin does not have takes none.
     pub(crate) fn sends_midi(&self, port: u16) -> bool {
-        self.ports
-            .get(usize::from(port))
-            .is_some_and(|port| port.notes == NoteForm::Midi)
+        self.notes_as_midi_ports.get(usize::from(port)) == Some(&true)
     }
 
     /// The block's parameter changes, those of its controllers among them, in offset order after
@@ -683,7 +575,7 @@ mod tests {
     use tutti_midi1::U7;
     use tutti_midi1::channel_voice::NoteNumber;
     use tutti_midi1::control_change::ControllerNumber;
-    use tutti_plugin_types::{Layout, Ports};
+    use tutti_plugin_types::{Expression, Layout, MidiAccepts, ParamFlags, ParamId, Ports};
     use tutti_units::{SampleRate, Velocity};
 
     use super::*;
@@ -710,14 +602,14 @@ mod tests {
     #[test]
     fn a_port_refuses_what_it_does_not_take() {
         let port = NotePort {
-            channels: 16,
-            notes: NoteForm::Refused,
-            chokes: false,
-            expressions: None,
-            midi: MidiSupport::Nothing,
-            sysex: false,
+            accepts: PortAccepts {
+                channels: 16,
+                ..PortAccepts::default()
+            },
+            notes_as_midi: false,
+            map: None,
         };
-        let mut input = BlockInput::new(&setup(), [port].into(), Box::default(), 0);
+        let mut input = BlockInput::new(&setup(), &[port], Box::default(), 0);
         let key = NoteNumber::new(60).unwrap();
         let events = [
             Event::NoteOn {
@@ -789,17 +681,19 @@ mod tests {
             map.assign(0, controller, slot);
         }
         let port = NotePort {
-            channels: 1,
-            notes: NoteForm::Events,
-            chokes: false,
-            expressions: None,
-            midi: MidiSupport::Mapped(map),
-            sysex: false,
+            accepts: PortAccepts {
+                channels: 1,
+                notes: true,
+                midi: MidiAccepts::Mapped,
+                ..PortAccepts::default()
+            },
+            notes_as_midi: false,
+            map: Some(map),
         };
         let params = (0..3)
-            .map(|id| ParamSlot::new(ParamId::new(id), ParamFlags::empty()))
+            .map(|id| ParamAccepts::new(ParamId::new(id), ParamFlags::empty()))
             .collect();
-        let mut input = BlockInput::new(&setup(), [port].into(), params, 2);
+        let mut input = BlockInput::new(&setup(), &[port], params, 2);
         let control = |controller| {
             Timed::new(
                 Samples::ZERO,
@@ -827,9 +721,9 @@ mod tests {
     fn a_change_of_one_parameter_too_many_is_refused() {
         let setup = setup();
         let params = (0..3)
-            .map(|id| ParamSlot::new(ParamId::new(id), ParamFlags::empty()))
+            .map(|id| ParamAccepts::new(ParamId::new(id), ParamFlags::empty()))
             .collect();
-        let mut input = BlockInput::new(&setup, Box::default(), params, 2);
+        let mut input = BlockInput::new(&setup, &[], params, 2);
         input.push_param(change(0)).unwrap();
         input.push_param(change(1)).unwrap();
         input.push_param(change(0)).unwrap();

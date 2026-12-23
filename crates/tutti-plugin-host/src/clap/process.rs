@@ -10,6 +10,8 @@ use tutti_clap::{
     AudioBuffer, AudioBufferMut, AudioInput, Event, EventCapacity, OutEvents, Process as Block,
     Processor,
 };
+use tutti_plugin_types::MAX_AUDIO_PORTS;
+use tutti_plugin_types::MAX_SYSEX_BYTES;
 use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, Setup};
 use tutti_units::{Losses, Normalized, SampleRate, Samples};
 
@@ -17,7 +19,6 @@ use crate::clap::events_out;
 use crate::clap::param_io::ProcessorParams;
 use crate::clap::transport;
 use crate::input::{BlockInput, emptied};
-use crate::process::MAX_AUDIO_PORTS;
 use crate::processor::ProcessorBinding;
 use tutti_plugin_types::ProcessError;
 
@@ -61,7 +62,7 @@ impl Audio {
             sample_rate: setup.rate,
             params,
             list: Vec::with_capacity(input_events),
-            out: OutEvents::with_capacity(EventCapacity::new(events, crate::convert::EVENT_BYTES)),
+            out: OutEvents::with_capacity(EventCapacity::new(events, MAX_SYSEX_BYTES)),
         }
     }
 }
@@ -189,6 +190,10 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         self.params
             .slot(id)
             .is_some_and(|slot| self.params.edits.open(slot))
+    }
+
+    fn take_for_controller(&mut self) -> bool {
+        self.params.edits.take_written()
     }
 
     fn take_gestures(&mut self, changed: &mut dyn FnMut(ParamId, bool)) {

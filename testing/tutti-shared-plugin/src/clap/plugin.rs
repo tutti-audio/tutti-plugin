@@ -377,7 +377,8 @@ unsafe extern "C" fn process(
         | trigger::TAIL
         | trigger::PROCESS
         | trigger::CALLBACK
-        | trigger::CALLBACK_AGAIN),
+        | trigger::CALLBACK_AGAIN
+        | trigger::MISUSE),
     ) = arrived
     {
         // SAFETY: the host passed at creation is live, and these calls are `[thread-safe]` or `[audio-thread]`.

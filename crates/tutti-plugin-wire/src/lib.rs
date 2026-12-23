@@ -14,19 +14,62 @@ use std::ffi::OsString;
 use serde::{Deserialize, Serialize};
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, EditorSize, Error, ErrorKind, InstanceId, Notice,
-    ParamId, ParamInfo, Ports, Setup, State,
+    Accepts, Activation, Closed, ControllerCounts, EditorSize, Error, ErrorKind, InstanceId,
+    Notice, ParamId, ParamInfo, Ports, Setup, State,
 };
 use tutti_units::Normalized;
 
 #[cfg(feature = "ara")]
 pub mod ara;
+/// Without ARA no ARA message is read or written, and a server built so answers that it was.
+#[cfg(not(feature = "ara"))]
+pub mod ara {
+    use std::marker::PhantomData;
+
+    use serde::{Deserialize, Serialize};
+
+    /// A request, which is not read: it takes none of the message's bytes.
+    #[derive(Debug, Serialize, Deserialize)]
+    pub struct Ask<'a>(PhantomData<&'a ()>);
+
+    /// An answer, which there is none of.
+    #[derive(Debug, Serialize, Deserialize)]
+    pub enum Reply {}
+
+    /// News of a document, which there is none of.
+    #[derive(Debug, Serialize, Deserialize)]
+    pub enum Notify {}
+
+    #[cfg(test)]
+    mod tests {
+        use tutti_plugin_types::InstanceId;
+
+        use super::*;
+        use crate::{Request, decode, encode};
+
+        /// A server built without ARA reads the request of a client built with it, whatever follows the call's number,
+        /// and so can answer it.
+        #[test]
+        fn a_request_is_read_without_its_content() {
+            let request = Request {
+                call: 3,
+                plugin: InstanceId(2),
+                ask: crate::Ask::Ara(Ask(PhantomData)),
+            };
+            let mut bytes = encode("ara", &request).expect("encoded");
+            bytes.extend([0xff; 16]);
+            let read: Request<'_> = decode(&bytes).expect("read");
+            assert_eq!(read.call, 3);
+            assert!(matches!(read.ask, crate::Ask::Ara(_)));
+        }
+    }
+}
 #[cfg(feature = "ara")]
 pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -135,9 +178,9 @@ pub enum Ask<'a> {
         scale: f64,
     },
     Close,
-    /// An ARA request: the bytes of a `wire::ara::Ask`, about the object `Request::plugin` numbers. A server built
-    /// without ARA answers that it was. The exchanges of a document's audio travel with the request that makes it.
-    Ara(#[serde(borrow, with = "serde_bytes")] Cow<'a, [u8]>),
+    /// An ARA request about the object `Request::plugin` numbers. A server built without ARA answers that it was. The
+    /// exchanges of a document's audio travel with the request that makes it.
+    Ara(#[serde(borrow)] ara::Ask<'a>),
 }
 
 impl Ask<'_> {
@@ -184,57 +227,56 @@ pub enum Message {
         plugin: InstanceId,
         notices: Vec<Notice>,
     },
-    /// What an active plugin's controller reads changed.
+    /// The counts of an active plugin's controller changed.
     Status {
         plugin: InstanceId,
-        activation: Activation,
         counts: ControllerCounts,
     },
     /// The editor of `plugin` opened or closed, sent before what follows from it.
     Editor { plugin: InstanceId, open: bool },
-    /// What an ARA document has to say: the bytes of a `wire::ara::Notify`.
+    /// What an ARA document has to say.
     Ara {
         target: InstanceId,
-        #[serde(with = "serde_bytes")]
-        body: Vec<u8>,
+        news: ara::Notify,
     },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Answer {
-    Loaded,
+    Loaded {
+        /// Whether the plugin has an editor, as far as it was asked: true when it was not.
+        editor: bool,
+    },
     Ports(Ports),
     Params(Vec<Result<ParamInfo, Error>>),
     Saved(State),
-    Restored,
+    /// Of a request that answers nothing else.
+    Done,
     Activated {
         activation: Activation,
         /// Every parameter, with what `set` answers for it whatever the value.
         params: Vec<(ParamId, Option<Error>)>,
         /// Why the audio thread does not have real-time priority.
         realtime: Option<Error>,
+        /// As [`Loaded`](Answer::Loaded)'s, asked by now.
+        editor: bool,
+        /// What the processor accepts, for the client's pushes.
+        accepts: Box<Accepts>,
     },
     Deactivated {
         refused: Option<Error>,
         pending: Vec<(ParamId, Normalized)>,
     },
-    Abandoned,
-    Told,
     /// Of [`Ask::Value`], [`Ask::TextToValue`] and [`Ask::ToNormalized`].
     Value(Normalized),
     Text(String),
     Plain(f64),
-    EditorOpened,
-    /// Of [`Ask::OpenEditorIn`], with the editor's size.
-    Embedded(EditorSize),
-    EditorClosed,
+    /// Of [`Ask::OpenEditorIn`], [`Ask::EditorSize`] and [`Ask::EditorAdjustSize`].
     EditorSize(EditorSize),
     EditorCanResize(bool),
-    /// Of [`Ask::EditorSetSize`] and [`Ask::EditorSetScale`].
-    EditorSet,
     Closed(Closed),
-    /// Of [`Ask::Ara`]: the bytes of a `Result<wire::ara::Answer, tutti_ara::Error>`.
-    Ara(#[serde(with = "serde_bytes")] Vec<u8>),
+    /// Of [`Ask::Ara`].
+    Ara(ara::Reply),
 }
 
 /// The bytes of `message`, the one place the length of a message is limited.
@@ -244,17 +286,28 @@ pub enum Answer {
 /// [`ErrorKind::InvalidInput`] for a message longer than [`MAX_MESSAGE`], found before any of it is written out, with
 /// a reason that starts with `call`. [`ErrorKind::Malformed`] for a value that has no encoding.
 pub fn encode(call: &str, message: &impl Serialize) -> Result<Vec<u8>, Error> {
-    let failed = |e: postcard::Error| {
-        Error::new(ErrorKind::Malformed, format!("{call}: not encoded")).with_source(e)
-    };
-    let len = postcard::experimental::serialized_size(message).map_err(failed)?;
+    check_len(call, message)?;
+    postcard::to_stdvec(message).map_err(|e| not_encoded(call, e))
+}
+
+/// Checks that `message` can be sent, without writing it out.
+///
+/// # Errors
+///
+/// As [`encode`]'s.
+pub fn check_len(call: &str, message: &impl Serialize) -> Result<(), Error> {
+    let len = postcard::experimental::serialized_size(message).map_err(|e| not_encoded(call, e))?;
     if len > MAX_MESSAGE {
         return Err(Error::new(
             ErrorKind::InvalidInput,
             format!("{call}: a message of {len} bytes is longer than the {MAX_MESSAGE} one may be"),
         ));
     }
-    postcard::to_stdvec(message).map_err(failed)
+    Ok(())
+}
+
+fn not_encoded(call: &str, error: postcard::Error) -> Error {
+    Error::new(ErrorKind::Malformed, format!("{call}: not encoded")).with_source(error)
 }
 
 /// The value a message's bytes are.

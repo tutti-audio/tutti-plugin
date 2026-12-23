@@ -16,10 +16,13 @@ use std::thread;
 use std::time::Instant;
 
 use assert_no_alloc::assert_no_alloc;
+use tutti_midi1::U7;
+use tutti_midi1::channel_voice::Message;
+use tutti_midi1::control_change::ControllerNumber;
 use tutti_plugin_client::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_plugin_client::tutti_events::Timed;
 use tutti_plugin_client::tutti_param::ParamId;
-use tutti_plugin_client::tutti_plugin_types::{Layout, Notice, OutEvent, State};
+use tutti_plugin_client::tutti_plugin_types::{Event, Layout, Notice, OutEvent, State};
 use tutti_plugin_client::tutti_units::{Losses, Normalized, Samples};
 use tutti_plugin_client::{Controller, ErrorKind, Output, Process, Processor, Server};
 use tutti_plugin_db::Format;
@@ -147,21 +150,25 @@ fn a_miss_is_timed_out_and_what_it_wrote_comes_with_the_next_block() {
 #[test]
 fn what_was_pushed_for_a_busy_send_is_dropped_and_counted() {
     let (rig, server) = (Rig::new(), server());
-    let (controller, mut processor, release) = waiting(&server, &rig, "busy");
+    let (controller, mut processor) = shared(&server, &rig, Format::Vst3);
     let change = tutti_plugin_client::tutti_plugin_types::ParamChange {
-        id: ParamId::new(1),
+        id: ParamId::new(GAIN),
         value: Normalized::new(0.5).expect("in range"),
     };
     audio_thread(|| {
-        send(&mut processor).expect("sent");
+        let input = [0.0_f32; FRAMES * 2];
+        let inputs = [Planes::new(&input, ChannelCount::STEREO).expect("planes")];
+        processor
+            .send(&Process::new(Samples::new(FRAMES)).audio_in(&inputs))
+            .expect("sent");
         processor
             .push_param(Timed::new(Samples::ZERO, change))
             .expect("room");
+        // Its answer is not received, so the next one is refused.
         let error = send(&mut processor).expect_err("not received");
         assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
     });
     assert_eq!(processor.counts().params_dropped, Losses::refused(1));
-    release.now();
     drop(controller);
 }
 
@@ -463,26 +470,27 @@ fn a_restore_that_fails_leaves_the_values_pending() {
     get(controller.close(processor));
 }
 
+/// Which messages a VST 3 plugin has given parameters is not known to the client: the server's processor refuses one
+/// it has given none, and counts it.
 #[test]
 fn what_the_plugin_does_not_take_is_counted_by_the_server() {
     let (rig, server) = (Rig::new(), server());
-    let (controller, mut processor, release) = waiting(&server, &rig, "refused");
-    release.now();
-    // The fault plugin has no parameter, so the server's processor refuses the change.
-    let change = tutti_plugin_client::tutti_plugin_types::ParamChange {
-        id: ParamId::new(1),
-        value: Normalized::new(0.5).expect("in range"),
+    let (controller, mut processor) = shared(&server, &rig, Format::Vst3);
+    let unmapped = Event::Midi {
+        port: 0,
+        channel: 0,
+        message: Message::ControlChange {
+            controller: ControllerNumber::new(75).expect("a controller"),
+            value: U7::MAX,
+        },
     };
-    let mut out = Output::new(&Default::default());
-    let mut audio = [0.0; FRAMES];
     audio_thread(|| {
         processor
-            .push_param(Timed::new(Samples::ZERO, change))
-            .expect("it fits");
-        send(&mut processor).expect("sent");
-        receive(&mut processor, far(), &mut audio, &mut out).expect("a block");
+            .push_event(Timed::new(Samples::ZERO, unmapped))
+            .expect("the client takes it");
     });
-    assert_eq!(processor.counts().params_dropped, Losses::refused(1));
+    run_block(&mut processor);
+    assert_eq!(processor.counts().events_dropped, Losses::refused(1));
     drop(controller);
 }
 

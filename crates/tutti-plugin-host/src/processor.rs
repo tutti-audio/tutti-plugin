@@ -4,7 +4,7 @@ use flush_denormals::with_no_denormals;
 use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_plugin_types::{
-    ErrorKind, Event, InstanceId, Output, ParamChange, ParamId, ParamModulation, Process,
+    Accepts, ErrorKind, Event, InstanceId, Output, ParamChange, ParamId, ParamModulation, Process,
     ProcessorCounts,
 };
 use tutti_units::{Losses, Normalized, Samples};
@@ -43,6 +43,9 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
 
     /// Whether the plugin's user has a gesture open on the parameter `id`.
     fn in_gesture(&self, id: ParamId) -> bool;
+
+    /// Whether blocks and flushes since the last call wrote something the controller's next take reads.
+    fn take_for_controller(&mut self) -> bool;
 
     /// The gestures that blocks and flushes changed since the last call. A format whose gestures are the controller's
     /// has none.
@@ -110,6 +113,12 @@ impl<F: Float> Processor<F> {
     /// The instance this processor was made for.
     pub(crate) fn instance(&self) -> InstanceId {
         self.instance
+    }
+
+    /// Returns what the processor accepts of what is pushed to it, fixed for the activation.
+    #[must_use]
+    pub fn accepts(&self) -> &Accepts {
+        self.input.accepts()
     }
 
     /// Sends a note or another event to the plugin with the next block.
@@ -442,6 +451,14 @@ impl<F: Float> Processor<F> {
     #[must_use]
     pub fn in_gesture(&self, id: ParamId) -> bool {
         self.binding.in_gesture(id)
+    }
+
+    /// Whether blocks and flushes since the last call left something that only
+    /// [`Controller::take_notices`](crate::Controller::take_notices) passes on: an edit of a CLAP plugin's user, or a
+    /// value a VST 3 edit controller is to be told. What a plugin raises itself runs the host's wake instead. Like
+    /// [`process`](Self::process) this never allocates, frees, locks or waits.
+    pub fn take_for_controller(&mut self) -> bool {
+        self.binding.take_for_controller()
     }
 
     /// Calls `changed` for each parameter whose gesture began or ended in a block or flush since the last call, with

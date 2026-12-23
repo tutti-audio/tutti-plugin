@@ -1,19 +1,21 @@
 use std::num::NonZeroU32;
 use tutti_buffers::Float;
 
-use tutti_plugin_types::{Activation, Direction, Error, Failed, Layout, Ports, ProcessMode, Setup};
+use tutti_plugin_types::MAX_SYSEX_BYTES;
+use tutti_plugin_types::{
+    Activation, Direction, Error, Failed, Layout, MidiAccepts, PortAccepts, Ports, ProcessMode,
+    Setup,
+};
 use tutti_vst3::{
     Active, BlockCapacity, ChangeCapacity, Direction as Wire, EventCapacity, Inactive, MediaType,
     Plugin as Binding, ProcessMode as Mode, ProcessSetup, SetUp,
 };
 
 use crate::activate::Activated;
-use crate::convert::EVENT_BYTES;
 use crate::format::Loaded;
-use crate::input::{BlockInput, MidiSupport, NoteForm, NotePort};
+use crate::input::{BlockInput, NotePort};
 use crate::vst3::error_map;
 use crate::vst3::events_in::ParamQueues;
-use crate::vst3::expression;
 use crate::vst3::midi_mapping::Mapping;
 use crate::vst3::notices::levels;
 use crate::vst3::param_io::{self, PARAM_QUEUES};
@@ -32,17 +34,21 @@ pub(crate) fn activate<F: Float>(
     let params = param_io::table(&mut plugin);
     let slots = params.slots();
     let mapping = Mapping::new(&mut plugin, &ports.event_inputs, params.ids());
-    let note_ports = ports
+    let note_ports: Vec<NotePort> = ports
         .event_inputs
         .iter()
         .zip(mapping.maps())
         .map(|(port, map)| NotePort {
-            channels: port.channels.count(),
-            notes: NoteForm::Events,
-            chokes: false,
-            expressions: Some(expression::fits),
-            midi: MidiSupport::Mapped(map.clone()),
-            sysex: true,
+            accepts: PortAccepts {
+                channels: port.channels.count(),
+                notes: true,
+                chokes: false,
+                expressions: true,
+                midi: MidiAccepts::Mapped,
+                sysex: true,
+            },
+            notes_as_midi: false,
+            map: Some(map.clone()),
         })
         .collect();
     let mut set_up = plugin.configure::<F>(process).map_err(|failed| {
@@ -89,7 +95,7 @@ pub(crate) fn activate<F: Float>(
         controller: Box::new(main),
         sender,
         processor: Box::new(Audio::new(processor, params, input_events(setup), setup)),
-        input: BlockInput::new(setup, note_ports, slots, PARAM_QUEUES),
+        input: BlockInput::new(setup, &note_ports, slots, PARAM_QUEUES),
         activation,
         raised,
     })
@@ -105,7 +111,7 @@ fn input_events(setup: &Setup) -> usize {
 fn input_capacity(setup: &Setup) -> BlockCapacity {
     let points = ParamQueues::most_points(size(setup.capacity.points), setup.max_block);
     BlockCapacity {
-        events: EventCapacity::new(input_events(setup), EVENT_BYTES),
+        events: EventCapacity::new(input_events(setup), MAX_SYSEX_BYTES),
         changes: ChangeCapacity::new(PARAM_QUEUES, points),
     }
 }
@@ -121,7 +127,7 @@ fn size(n: NonZeroU32) -> usize {
 
 fn block_capacity(events: NonZeroU32, points: NonZeroU32) -> BlockCapacity {
     BlockCapacity {
-        events: EventCapacity::new(size(events), EVENT_BYTES),
+        events: EventCapacity::new(size(events), MAX_SYSEX_BYTES),
         changes: ChangeCapacity::new(PARAM_QUEUES, size(points)),
     }
 }

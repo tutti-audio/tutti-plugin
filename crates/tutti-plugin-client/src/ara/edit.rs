@@ -70,7 +70,7 @@ impl<'c> Edit<'c> {
             document.id,
             "begin editing",
             NUMBER,
-            &Ask::Begin { cycle },
+            Ask::Begin { cycle },
         );
         Edit {
             document,
@@ -94,7 +94,7 @@ impl<'c> Edit<'c> {
             place,
             call,
         };
-        match tell(&document.connection, document.id, name, rule, &ask) {
+        match tell(&document.connection, document.id, name, rule, ask) {
             Ok(()) => true,
             Err(error) => {
                 self.unsent.push((place, error));
@@ -401,7 +401,7 @@ impl<'c> Edit<'c> {
             document.id,
             CALL,
             NUMBER,
-            &ask,
+            ask,
             move |answer| {
                 let _ = link.upgrade().ok_or_else(|| dropped(CALL))?;
                 let Answer::Outcome(errors) = answer? else {
@@ -428,7 +428,7 @@ impl Drop for Edit<'_> {
             self.document.id,
             "end editing",
             NUMBER,
-            &Ask::End {
+            Ask::End {
                 cycle: self.cycle,
                 finish: false,
             },

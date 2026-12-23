@@ -16,7 +16,8 @@ use tutti_ara::{
     ServiceFacts, TempoEntry, TimeRange, Tuning,
 };
 use tutti_ipc_channel::OwnedHandle;
-use tutti_plugin_host::Plugin;
+use tutti_plugin_db::Format;
+use tutti_plugin_host::{MainThreadMarker, Plugin};
 use tutti_plugin_types::InstanceId;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::Message;
@@ -159,31 +160,27 @@ fn invalid(what: &'static str) -> Error {
     Error::new(ErrorKind::InvalidInput, what)
 }
 
+/// Whether asking `plugin` for its editor would cost it its ARA bind: a VST 3 plugin can be asked only by making its
+/// view, and ARA binds before that.
+pub(crate) fn editor_ends_binding(plugin: &Plugin, main: MainThreadMarker) -> bool {
+    plugin.format() == Format::Vst3 && matches!(plugin.ara_factory(main), Ok(Some(_)))
+}
+
 impl Plugins {
-    /// Takes one ARA request about `target`; false for one that cannot be read.
+    /// Takes one ARA request about `target`.
     pub(super) fn ara_request(
         &mut self,
         target: InstanceId,
         call: u64,
-        body: &[u8],
+        ask: Ask<'_>,
         handles: Vec<OwnedHandle>,
     ) -> bool {
-        let Ok(ask) = wire::decode::<Ask<'_>>(body) else {
-            return false;
-        };
         let answer = self.ara_answer(target, ask, handles);
         // What the request told, of a plugin and of the documents, before its answer.
         self.notices(target);
         self.ara_report();
         if let Some(answer) = answer {
-            let encoded = wire::encode("ara", &answer)
-                .or_else(|error| {
-                    let refused: Result<Answer, Error> =
-                        Err(Error::new(ErrorKind::InvalidInput, error.to_string()));
-                    wire::encode("ara", &refused)
-                })
-                .map(wire::Answer::Ara);
-            self.send("ara", call, target, encoded);
+            self.send("ara", call, target, Ok(wire::Answer::Ara(answer)));
         }
         true
     }
@@ -225,18 +222,15 @@ impl Plugins {
             }
         }
         for (id, news) in news {
-            self.ara_tell(id, &news);
+            self.ara_tell(id, news);
         }
     }
 
-    fn ara_tell(&mut self, document: InstanceId, news: &Notify) {
-        // One that has no encoding (a time of the plugin's that is not finite) is left out.
-        if let Ok(body) = wire::encode("ara", news) {
-            self.tell(&Message::Ara {
-                target: document,
-                body,
-            });
-        }
+    fn ara_tell(&mut self, document: InstanceId, news: Notify) {
+        self.tell(&Message::Ara {
+            target: document,
+            news,
+        });
     }
 
     /// The answer of `ask`; `None` for a request that has none.
@@ -389,7 +383,7 @@ impl Plugins {
             }
             Ask::Edit { cycle, place, call } => {
                 if let Some(told) = document.edit(cycle, place, call) {
-                    self.ara_tell(target, &told);
+                    self.ara_tell(target, told);
                 }
                 return None;
             }
@@ -397,7 +391,7 @@ impl Plugins {
                 (errors, true) => errors.map(Answer::Outcome),
                 (errors, false) => {
                     let errors = errors.unwrap_or_else(|error| vec![(0, error)]);
-                    self.ara_tell(target, &Notify::Dropped { cycle, errors });
+                    self.ara_tell(target, Notify::Dropped { cycle, errors });
                     return None;
                 }
             },

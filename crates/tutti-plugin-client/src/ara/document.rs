@@ -198,7 +198,7 @@ impl DocumentController {
             self.id,
             "notify model updates",
             NUMBER,
-            &Ask::NotifyModelUpdates,
+            Ask::NotifyModelUpdates,
         );
     }
 
@@ -241,7 +241,7 @@ impl DocumentController {
         let ask = Ask::Store {
             filter: filter.cloned(),
         };
-        self.request("store the archive", &ask, |answer| match answer {
+        self.request("store the archive", ask, |answer| match answer {
             Answer::Stored(info, bytes) => Some((info, bytes)),
             _ => None,
         })
@@ -253,7 +253,7 @@ impl DocumentController {
         source: AudioSourceId,
     ) -> Reply<(ChunkInfo, Vec<u8>), Error> {
         let ask = Ask::StoreChunk { source };
-        self.request("store the audio file chunk", &ask, |answer| match answer {
+        self.request("store the audio file chunk", ask, |answer| match answer {
             Answer::Chunk(info, bytes) => Some((info, bytes)),
             _ => None,
         })
@@ -279,7 +279,7 @@ impl DocumentController {
             self.id,
             CALL,
             RANGE,
-            &ask,
+            ask,
             |answer| match answer? {
                 Answer::Content(found) => Ok(found.map(|(grade, events)| Content {
                     grade,
@@ -304,7 +304,7 @@ impl DocumentController {
             source,
             content: E::TYPE,
         };
-        self.request("query whether the analysis is incomplete", &ask, flag)
+        self.request("query whether the analysis is incomplete", ask, flag)
     }
 
     /// Asks whether a modification leaves the sound as it is in the audio source. A plugin may answer `false` although
@@ -312,7 +312,7 @@ impl DocumentController {
     pub fn preserves_source_signal(&self, modification: AudioModificationId) -> Reply<bool, Error> {
         let ask = Ask::PreservesSourceSignal { modification };
         let call = "query whether the modification preserves the source signal";
-        self.request(call, &ask, flag)
+        self.request(call, ask, flag)
     }
 
     /// Asks the plugin to analyze an audio source for the given kinds of content.
@@ -325,7 +325,7 @@ impl DocumentController {
             source,
             types: types.to_vec(),
         };
-        self.request("request an analysis", &ask, done)
+        self.request("request an analysis", ask, done)
     }
 
     /// Asks which algorithms the plugin has for processing audio.
@@ -334,7 +334,7 @@ impl DocumentController {
         &self,
     ) -> Reply<Vec<Result<(AlgorithmIndex, AlgorithmProperties), Error>>, Error> {
         let call = "list the processing algorithms";
-        self.request(call, &Ask::Algorithms, |answer| match answer {
+        self.request(call, Ask::Algorithms, |answer| match answer {
             Answer::Algorithms(algorithms) => Some(algorithms),
             _ => None,
         })
@@ -344,7 +344,7 @@ impl DocumentController {
     pub fn algorithm_for(&self, source: AudioSourceId) -> Reply<AlgorithmIndex, Error> {
         let ask = Ask::AlgorithmFor { source };
         let call = "get the processing algorithm of an audio source";
-        self.request(call, &ask, |answer| match answer {
+        self.request(call, ask, |answer| match answer {
             Answer::Algorithm(index) => Some(index),
             _ => None,
         })
@@ -388,7 +388,7 @@ impl DocumentController {
             transformations,
             activate,
         };
-        self.request(call, &ask, flag)
+        self.request(call, ask, flag)
     }
 
     /// Lets the plugin read the audio of a source (`enableAudioSourceSamplesAccess`).
@@ -406,7 +406,7 @@ impl DocumentController {
 
     fn samples_access(&mut self, source: AudioSourceId, enable: bool) -> Reply<(), Error> {
         let ask = Ask::SamplesAccess { source, enable };
-        self.request("set the audio source's samples access", &ask, done)
+        self.request("set the audio source's samples access", ask, done)
     }
 
     /// Closes the document. The answer is the server's final counts. What went wrong in your own app is only in
@@ -421,7 +421,7 @@ impl DocumentController {
         // The document goes back to the app when the server says no. The closure holds no handle on the server:
         // the wait for an answer must not keep it running.
         let parts = self.into_parts();
-        request_with(&connection, id, CALL, NUMBER, &Ask::Close, move |answer| {
+        request_with(&connection, id, CALL, NUMBER, Ask::Close, move |answer| {
             let connection = link.upgrade().ok_or_else(|| dropped(CALL))?;
             let mut document = parts.join(connection);
             match answer {
@@ -446,7 +446,7 @@ impl DocumentController {
     fn request<T: Send + 'static>(
         &self,
         call: &'static str,
-        ask: &Ask<'_>,
+        ask: Ask<'_>,
         expected: fn(Answer) -> Option<T>,
     ) -> Reply<T, Error> {
         request(&self.connection, self.id, call, ask, expected)
@@ -499,7 +499,7 @@ impl Drop for DocumentController {
             return;
         }
         // A server that has ended has nothing to release.
-        let _ = tell(&self.connection, self.id, "release", NUMBER, &Ask::Release);
+        let _ = tell(&self.connection, self.id, "release", NUMBER, Ask::Release);
         self.connection.remove(self.id);
     }
 }

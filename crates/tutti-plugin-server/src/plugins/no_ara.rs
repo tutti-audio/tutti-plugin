@@ -1,9 +1,16 @@
 //! A server built without ARA: every ARA request with an answer is told so.
 
 use tutti_ipc_channel::OwnedHandle;
+use tutti_plugin_host::{MainThreadMarker, Plugin};
 use tutti_plugin_types::{Error, ErrorKind, InstanceId};
+use tutti_plugin_wire::ara;
 
 use crate::plugins::Plugins;
+
+/// Without ARA no plugin is bound, so asking for an editor costs none.
+pub(crate) fn editor_ends_binding(_: &Plugin, _: MainThreadMarker) -> bool {
+    false
+}
 
 /// What of ARA a plugin has: nothing.
 pub(crate) type Side = ();
@@ -31,7 +38,7 @@ impl Plugins {
         &mut self,
         target: InstanceId,
         call: u64,
-        _: &[u8],
+        _: ara::Ask<'_>,
         _: Vec<OwnedHandle>,
     ) -> bool {
         let refused = Error::new(

@@ -5,6 +5,7 @@ use std::mem;
 
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
+use tutti_plugin_types::MAX_AUDIO_PORTS;
 use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, Setup};
 use tutti_units::{Losses, Normalized};
 use tutti_vst3::tutti_events::{Events, Timed};
@@ -14,7 +15,6 @@ use tutti_vst3::{
 };
 
 use crate::input::{BlockInput, emptied};
-use crate::process::MAX_AUDIO_PORTS;
 use crate::processor::ProcessorBinding;
 use crate::vst3::activate::output_capacity;
 use crate::vst3::events_in;
@@ -194,6 +194,10 @@ impl<F: Float> ProcessorBinding<F> for Audio {
     }
 
     /// The binding's reset: processing stops and starts again, when the plugin is processing.
+    fn take_for_controller(&mut self) -> bool {
+        self.params.take_told()
+    }
+
     fn reset(&mut self) -> Result<(), ProcessError> {
         let mut audio = self
             .processor

@@ -5,6 +5,9 @@ use tutti_units::SampleRate;
 
 use crate::Layout;
 
+/// The most bytes of system exclusive data one block takes.
+pub const MAX_SYSEX_BYTES: usize = 64 * 1024;
+
 /// Whether a plugin plays in real time or renders to a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

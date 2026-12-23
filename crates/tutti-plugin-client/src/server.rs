@@ -7,7 +7,7 @@ use std::time::Duration;
 use tutti_plugin_types::{Error, ErrorKind, Host, InstanceId, PluginSource};
 
 use crate::connection::Connection;
-use crate::reply;
+use crate::reply::another;
 use crate::{Plugin, Reply};
 use tutti_plugin_wire::{Answer, Ask};
 
@@ -84,7 +84,7 @@ impl Server {
         let format = match source.format() {
             Ok(format) => format,
             Err(error) => {
-                return Reply::failed(error, Arc::clone(&self.connection), reply::taken);
+                return Reply::failed(error, Arc::clone(&self.connection));
             }
         };
         let instance = next_id();
@@ -101,13 +101,12 @@ impl Server {
                 .upgrade()
                 .ok_or_else(|| Error::new(ErrorKind::Gone, "load: the server was dropped"))?;
             match answer {
-                Ok(Answer::Loaded) => Ok(Plugin::new(connection, instance, format)),
+                Ok(Answer::Loaded { editor }) => {
+                    Ok(Plugin::new(connection, instance, format, editor))
+                }
                 Ok(_) => {
                     connection.remove(instance);
-                    Err(Error::new(
-                        ErrorKind::Malformed,
-                        "load: another call's answer",
-                    ))
+                    Err(another("load"))
                 }
                 Err(error) => {
                     connection.remove(instance);

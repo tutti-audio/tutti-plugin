@@ -66,7 +66,7 @@ impl Controller {
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         let (slot, param) = self.writable("set", id)?;
         // An edit the user made before this call is stored before this value, which is the newer.
-        if self.binding.carries_edits() {
+        if self.binding.separate_controller() {
             self.collect_edits();
         }
         self.binding.send(slot, param, value)?;
@@ -83,10 +83,9 @@ impl Controller {
     pub fn check_writable(&mut self) -> Vec<(ParamId, Result<(), Error>)> {
         (0..self.inner.sender.len())
             .map(|slot| {
-                let id = self.inner.sender.param(slot).id;
-                let writable = self
-                    .writable("set", id)
-                    .and_then(|(slot, _)| self.binding.refusal(slot));
+                let param = self.inner.sender.param(slot);
+                let id = param.id;
+                let writable = read_only("set", &param).and_then(|()| self.binding.refusal(slot));
                 (id, writable)
             })
             .collect()
@@ -108,7 +107,7 @@ impl Controller {
     /// read-only parameter.
     pub fn set_controller_value(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         let (slot, param) = self.writable("set_controller_value", id)?;
-        if !self.binding.value_follows_set() {
+        if !self.binding.separate_controller() {
             return Ok(());
         }
         // What the edits and blocks so far brought is older than this value.
@@ -125,12 +124,7 @@ impl Controller {
     /// The slot of the parameter `id`, which takes a value.
     fn writable(&self, call: &str, id: ParamId) -> Result<(usize, Param), Error> {
         let (slot, param) = self.inner.sender.find(call, id)?;
-        if param.flags.contains(ParamFlags::READ_ONLY) {
-            return Err(Error::new(
-                ErrorKind::Refused,
-                format!("{call}: parameter {} is read-only", id.get()),
-            ));
-        }
+        read_only(call, &param)?;
         Ok((slot, param))
     }
 
@@ -226,4 +220,15 @@ impl Controller {
         let (slot, _) = self.inner.sender.find("text_to_value", id)?;
         self.binding.text_to_value(slot, text)
     }
+}
+
+/// Refuses a value for a read-only parameter.
+fn read_only(call: &str, param: &Param) -> Result<(), Error> {
+    if param.flags.contains(ParamFlags::READ_ONLY) {
+        return Err(Error::new(
+            ErrorKind::Refused,
+            format!("{call}: parameter {} is read-only", param.id.get()),
+        ));
+    }
+    Ok(())
 }

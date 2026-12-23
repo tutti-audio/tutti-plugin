@@ -1,8 +1,34 @@
 use std::fmt;
 
+use tutti_units::Samples;
+
+/// Checks that an item at `offset` can follow one at `last` in the list of a block of `max_block` frames that has `room`
+/// for it or not.
+///
+/// # Errors
+///
+/// [`PastBlock`](PushErrorKind::PastBlock), [`Unsorted`](PushErrorKind::Unsorted) or [`Full`](PushErrorKind::Full).
+pub fn check_place(
+    offset: Samples,
+    last: Option<Samples>,
+    max_block: usize,
+    room: bool,
+) -> Result<(), PushErrorKind> {
+    if offset.get() >= max_block {
+        Err(PushErrorKind::PastBlock)
+    } else if last.is_some_and(|last| offset < last) {
+        Err(PushErrorKind::Unsorted)
+    } else if !room {
+        Err(PushErrorKind::Full)
+    } else {
+        Ok(())
+    }
+}
+
 /// Why an event or a parameter change was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PushErrorKind {
     /// There is no room left in this block.
     ///

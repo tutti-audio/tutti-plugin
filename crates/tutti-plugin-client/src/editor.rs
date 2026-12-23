@@ -9,8 +9,7 @@ use tutti_plugin_types::{EditorSize, Error, ErrorKind, InstanceId};
 
 use crate::Reply;
 use crate::connection::Connection;
-use crate::reply;
-use tutti_plugin_wire::{Answer, Ask, Parent};
+use tutti_plugin_wire::{Ask, Parent};
 
 /// A plugin's own window, run by its server.
 ///
@@ -90,14 +89,8 @@ impl<'a> Editor<'a> {
         let title = Cow::Borrowed(title);
         // Before the server is asked, so that it has the foreground to take when it shows the window.
         self.connection.allow_foreground();
-        self.connection.ask(
-            self.plugin,
-            Ask::OpenEditor { title },
-            |answer| match answer? {
-                Answer::EditorOpened => Ok(()),
-                _ => Err(another("open")),
-            },
-        )
+        self.connection
+            .ask_for(self.plugin, Ask::OpenEditor { title })
     }
 
     /// Opens the editor inside `parent`, a window of your app. The reply holds the size of the editor: make your window
@@ -118,16 +111,10 @@ impl<'a> Editor<'a> {
     pub fn open_in(&mut self, parent: &impl HasWindowHandle, scale: f64) -> Reply<EditorSize> {
         let parent = match window_id(parent) {
             Ok(parent) => parent,
-            Err(error) => return Reply::failed(error, Arc::clone(self.connection), reply::taken),
+            Err(error) => return Reply::failed(error, Arc::clone(self.connection)),
         };
-        self.connection.ask(
-            self.plugin,
-            Ask::OpenEditorIn { parent, scale },
-            |answer| match answer? {
-                Answer::Embedded(size) => Ok(size),
-                _ => Err(another("open")),
-            },
-        )
+        self.connection
+            .ask_for(self.plugin, Ask::OpenEditorIn { parent, scale })
     }
 
     /// Asks for the size of the editor.
@@ -137,11 +124,7 @@ impl<'a> Editor<'a> {
     /// - [`ErrorKind::InvalidInput`]: the editor is not open.
     /// - [`ErrorKind::Refused`] or [`ErrorKind::Malformed`]: the plugin gives no size, or an impossible one.
     pub fn size(&mut self) -> Reply<EditorSize> {
-        self.connection
-            .ask(self.plugin, Ask::EditorSize, |answer| match answer? {
-                Answer::EditorSize(size) => Ok(size),
-                _ => Err(another("size")),
-            })
+        self.connection.ask_for(self.plugin, Ask::EditorSize)
     }
 
     /// Asks whether your user may resize the editor. The answer is `false` if the editor is not open.
@@ -150,11 +133,7 @@ impl<'a> Editor<'a> {
     ///
     /// The server has ended.
     pub fn can_resize(&mut self) -> Reply<bool> {
-        self.connection
-            .ask(self.plugin, Ask::EditorCanResize, |answer| match answer? {
-                Answer::EditorCanResize(can) => Ok(can),
-                _ => Err(another("can_resize")),
-            })
+        self.connection.ask_for(self.plugin, Ask::EditorCanResize)
     }
 
     /// Asks which size the plugin would use for `size`, without changing anything.
@@ -168,11 +147,7 @@ impl<'a> Editor<'a> {
     /// - [`ErrorKind::Refused`] or [`ErrorKind::Malformed`]: the plugin gives no size, or an impossible one.
     pub fn adjust_size(&mut self, size: EditorSize) -> Reply<EditorSize> {
         let ask = Ask::EditorAdjustSize { size };
-        self.connection
-            .ask(self.plugin, ask, |answer| match answer? {
-                Answer::EditorSize(size) => Ok(size),
-                _ => Err(another("adjust_size")),
-            })
+        self.connection.ask_for(self.plugin, ask)
     }
 
     /// Changes the size of the editor, after your window was resized.
@@ -184,11 +159,7 @@ impl<'a> Editor<'a> {
     /// - [`ErrorKind::Refused`]: the plugin does not accept the size.
     pub fn set_size(&mut self, size: EditorSize) -> Reply<()> {
         let ask = Ask::EditorSetSize { size };
-        self.connection
-            .ask(self.plugin, ask, |answer| match answer? {
-                Answer::EditorSet => Ok(()),
-                _ => Err(another("set_size")),
-            })
+        self.connection.ask_for(self.plugin, ask)
     }
 
     /// Tells the editor that the display's scale changed, for example because your window moved to another display.
@@ -201,11 +172,7 @@ impl<'a> Editor<'a> {
     /// own window, where this happens for you.
     pub fn set_scale(&mut self, scale: f64) -> Reply<()> {
         let ask = Ask::EditorSetScale { scale };
-        self.connection
-            .ask(self.plugin, ask, |answer| match answer? {
-                Answer::EditorSet => Ok(()),
-                _ => Err(another("set_scale")),
-            })
+        self.connection.ask_for(self.plugin, ask)
     }
 
     /// Closes the editor and its window.
@@ -216,11 +183,7 @@ impl<'a> Editor<'a> {
     ///
     /// The server has ended, which closed the editor too.
     pub fn close(&mut self) -> Reply<()> {
-        self.connection
-            .ask(self.plugin, Ask::CloseEditor, |answer| match answer? {
-                Answer::EditorClosed => Ok(()),
-                _ => Err(another("close")),
-            })
+        self.connection.ask_for(self.plugin, Ask::CloseEditor)
     }
 
     /// Returns whether the editor is open. It never waits.
@@ -268,11 +231,4 @@ fn window_id(parent: &impl HasWindowHandle) -> Result<Parent, Error> {
             "open: no editor can be put into a window of {system}; `open` shows it in a window of the server's"
         ),
     ))
-}
-
-fn another(call: &str) -> Error {
-    Error::new(
-        ErrorKind::Malformed,
-        format!("{call}: another call's answer"),
-    )
 }

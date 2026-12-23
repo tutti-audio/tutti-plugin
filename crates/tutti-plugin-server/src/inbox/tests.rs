@@ -37,7 +37,11 @@ fn a_turn_leaves_what_ends_something_and_what_follows_it() {
         || Ask::Abandon,
         || Ask::Deactivate,
         // Any ARA request, whatever it says.
-        || Ask::Ara(Vec::new().into()),
+        || {
+            Ask::Ara(tutti_plugin_wire::ara::Ask::Factory {
+                factory: InstanceId(1),
+            })
+        },
     ];
     for ask in ending {
         let (queue, events) = mpsc::channel();

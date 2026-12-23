@@ -8,11 +8,6 @@ use tutti_clap::Expression as Clap;
 use tutti_plugin_types::Expression;
 use tutti_units::{Amplitude, RoundFrom};
 
-/// Whether CLAP carries the value.
-pub(crate) fn fits(expression: &Expression) -> bool {
-    clap(*expression).is_in_range()
-}
-
 /// The expression as CLAP says it: a volume of zero is [`f64::MIN_POSITIVE`].
 pub(crate) fn clap(expression: Expression) -> Clap {
     match expression {

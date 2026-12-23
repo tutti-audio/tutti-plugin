@@ -18,7 +18,7 @@ use tutti_units::Normalized;
 use crate::connection::Connection;
 use crate::gestures::Gestures;
 use crate::heard::Heard;
-use crate::reply::{self, lost};
+use crate::reply::{another, lost};
 use crate::values::{self, Values};
 use crate::{Editor, Plugin, Processor, Reply};
 use tutti_plugin_wire::block::Shape;
@@ -43,10 +43,10 @@ pub type Close<F> = Reply<Closed, Failed<Option<(Controller, Processor<F>)>>>;
 const DEPTH: usize = 2;
 
 pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
-    let (connection, instance, format) = plugin.pass_on();
+    let (connection, instance, format, editor) = plugin.pass_on();
     let back = move |connection, error: Error| {
         Err(Failed::new(
-            Some(Plugin::new(connection, instance, format)),
+            Some(Plugin::new(connection, instance, format, editor)),
             error,
         ))
     };
@@ -55,7 +55,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
         Ok(made) => made,
         Err(error) => {
             return connection.refused(
-                Plugin::new(Arc::clone(&connection), instance, format),
+                Plugin::new(Arc::clone(&connection), instance, format, editor),
                 error,
             );
         }
@@ -70,7 +70,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
         wide: F::WIDTH == <f64 as Float>::WIDTH,
         edits: edited(&untaken),
     };
-    connection.ask_as(instance, ask, handles, reply::taken_failed, move |answer| {
+    connection.ask_as(instance, ask, handles, move |answer| {
         let connection = link.upgrade().ok_or_else(|| {
             lost(Error::new(
                 ErrorKind::Gone,
@@ -82,6 +82,8 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                 activation,
                 params,
                 realtime,
+                editor,
+                accepts,
             }) => {
                 let left = untaken.iter().filter_map(Notice::before_activation);
                 connection.give_back(instance, left.collect());
@@ -100,6 +102,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                     exchange,
                     shape,
                     waiting,
+                    *accepts,
                     gestures,
                     Arc::clone(&ended),
                     alive,
@@ -112,6 +115,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                     values,
                     ended,
                     realtime,
+                    editor,
                     open: true,
                 };
                 Ok((controller, processor))
@@ -169,24 +173,6 @@ fn edited(notices: &[Notice]) -> Vec<(ParamId, Normalized)> {
     values
 }
 
-/// The error of an answer to another call than `call`.
-fn another(call: &str) -> Error {
-    Error::new(
-        ErrorKind::Malformed,
-        format!("{call}: another call's answer"),
-    )
-}
-
-/// Takes the answer of a `call` that answers a value.
-fn normalized(
-    call: &'static str,
-) -> impl FnOnce(Result<Answer, Error>) -> Result<Normalized, Error> + Send + 'static {
-    move |answer| match answer? {
-        Answer::Value(value) => Ok(value),
-        _ => Err(another(call)),
-    }
-}
-
 /// `values`, with those of `over` in place of their parameter's, in id order.
 fn merge(values: &mut Vec<(ParamId, Normalized)>, over: Vec<(ParamId, Normalized)>) {
     values.retain(|(id, _)| over.binary_search_by_key(id, |(id, _)| *id).is_err());
@@ -210,12 +196,17 @@ pub struct Controller {
     /// Tells the processor that the activation has ended.
     ended: Arc<AtomicBool>,
     realtime: Option<Error>,
+    /// Whether the plugin has an editor, as the server said.
+    editor: bool,
     open: bool,
 }
 
 impl Controller {
-    /// Returns what the plugin reported about itself, such as its latency, as of the last
-    /// [`take_notices`](Self::take_notices).
+    /// Returns what the plugin reported when it was activated, such as its latency.
+    ///
+    /// This does not change while the plugin is active. If the plugin wants to change one of these values,
+    /// [`take_notices`](Self::take_notices) returns a [`Notice::Restart`](tutti_plugin_types::Notice::Restart), and you
+    /// get the new value from the next activation.
     #[must_use]
     pub fn activation(&self) -> &Activation {
         &self.activation
@@ -238,7 +229,7 @@ impl Controller {
 
     /// Returns the plugin's editor, like [`Plugin::editor`](crate::Plugin::editor).
     pub fn editor(&mut self) -> Option<Editor<'_>> {
-        Some(Editor::new(&self.connection, self.id))
+        self.editor.then(|| Editor::new(&self.connection, self.id))
     }
 
     /// Sets a parameter. It never waits.
@@ -279,53 +270,39 @@ impl Controller {
     pub fn value(&mut self, id: ParamId) -> Reply<Normalized> {
         let pending = self.values.set().pending_of(id);
         match pending {
-            Some(value) => Reply::answered(Ok(value), Arc::clone(&self.connection), reply::taken),
-            None => self
-                .connection
-                .ask(self.id, Ask::Value { id }, normalized("value")),
+            Some(value) => Reply::answered(Ok(value), Arc::clone(&self.connection)),
+            None => self.connection.ask_for(self.id, Ask::Value { id }),
         }
     }
 
     /// Asks for the plugin's parameters as they are now, like [`Plugin::params`](crate::Plugin::params).
     pub fn params(&mut self) -> Reply<Vec<Result<ParamInfo, Error>>> {
-        self.connection
-            .ask(self.id, Ask::Params, |answer| match answer? {
-                Answer::Params(params) => Ok(params),
-                _ => Err(another("params")),
-            })
+        self.connection.ask_for(self.id, Ask::Params)
     }
 
     /// Asks for the text the plugin shows for a value, such as `-6.0 dB`.
     pub fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Reply<String> {
         let ask = Ask::ValueToText { id, value };
-        self.connection.ask(self.id, ask, |answer| match answer? {
-            Answer::Text(text) => Ok(text),
-            _ => Err(another("value_to_text")),
-        })
+        self.connection.ask_for(self.id, ask)
     }
 
     /// Asks the plugin what value a text such as `-6.0 dB` stands for.
     pub fn text_to_value(&mut self, id: ParamId, text: &str) -> Reply<Normalized> {
         let text = Cow::Borrowed(text);
         let ask = Ask::TextToValue { id, text };
-        self.connection
-            .ask(self.id, ask, normalized("text_to_value"))
+        self.connection.ask_for(self.id, ask)
     }
 
     /// Converts a normalized value to the plugin's own scale, such as decibels or hertz.
     pub fn to_plain(&mut self, id: ParamId, value: Normalized) -> Reply<f64> {
         let ask = Ask::ToPlain { id, value };
-        self.connection.ask(self.id, ask, |answer| match answer? {
-            Answer::Plain(plain) => Ok(plain),
-            _ => Err(another("to_plain")),
-        })
+        self.connection.ask_for(self.id, ask)
     }
 
     /// Converts a value on the plugin's own scale to a normalized one, between 0 and 1.
     pub fn to_normalized(&mut self, id: ParamId, plain: f64) -> Reply<Normalized> {
         let ask = Ask::ToNormalized { id, plain };
-        self.connection
-            .ask(self.id, ask, normalized("to_normalized"))
+        self.connection.ask_for(self.id, ask)
     }
 
     /// Returns what the plugin told your app since the last call, such as that it needs a restart or that your user
@@ -334,20 +311,13 @@ impl Controller {
     /// Call it regularly, and when the host's wake runs.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
-        let notices = self.connection.take_notices(self.id);
-        if let Some((activation, _)) = self.connection.status(self.id) {
-            self.activation = activation;
-        }
-        notices
+        self.connection.take_notices(self.id)
     }
 
     /// Returns how often something went wrong on the plugin's main thread, as the server last reported.
     #[must_use]
     pub fn counts(&self) -> ControllerCounts {
-        self.connection
-            .status(self.id)
-            .map(|(_, counts)| counts)
-            .unwrap_or_default()
+        self.connection.counts(self.id)
     }
 
     /// Asks for the plugin's state. The plugin can keep playing.
@@ -393,11 +363,8 @@ impl Controller {
         self.connection
             .ask(self.id, Ask::Restore(state), move |answer| {
                 let restored = match answer {
-                    Ok(Answer::Restored) => Ok(()),
-                    Ok(_) => Err(Error::new(
-                        ErrorKind::Malformed,
-                        "restore: another call's answer",
-                    )),
+                    Ok(Answer::Done) => Ok(()),
+                    Ok(_) => Err(another("restore")),
                     Err(error) => Err(error),
                 };
                 let after = values
@@ -411,7 +378,8 @@ impl Controller {
                         tell(&connection, instance, id, value);
                     }
                 }
-                values.end_restore();
+                // Now what was held back goes with the next request.
+                drop(after.restoring);
                 restored.map(|()| after.refused)
             })
     }
@@ -443,40 +411,34 @@ impl Controller {
         // A late answer that has arrived may say a value was taken.
         processor.end();
         let values = Arc::clone(&self.values);
-        let (id, format) = (self.id, self.format);
+        let (id, format, editor) = (self.id, self.format, self.editor);
         self.end();
         let link = Arc::downgrade(&connection);
-        connection.ask_as(
-            id,
-            Ask::Deactivate,
-            Vec::new(),
-            reply::taken_failed,
-            move |answer| {
-                let Answer::Deactivated {
-                    refused,
-                    pending: mut theirs,
-                } = answer.map_err(lost)?
-                else {
-                    return Err(lost(another("deactivate")));
-                };
-                let connection = link.upgrade().ok_or_else(|| {
-                    lost(Error::new(
-                        ErrorKind::Gone,
-                        "deactivate: the server was dropped",
-                    ))
-                })?;
-                // Read here, after the answers to the restores asked for before.
-                merge(&mut theirs, values.set().pending());
-                let mut notices = connection.take_notices(id);
-                // The next activation reads the tail, as the in-process host's deactivate says nothing of it.
-                notices.retain(|notice| !matches!(notice, Notice::TailChanged(_)));
-                let mut deactivated = Deactivated::new(Plugin::new(connection, id, format));
-                deactivated.refused = refused;
-                deactivated.pending = theirs;
-                deactivated.notices = notices;
-                Ok(deactivated)
-            },
-        )
+        connection.ask_as(id, Ask::Deactivate, Vec::new(), move |answer| {
+            let Answer::Deactivated {
+                refused,
+                pending: mut theirs,
+            } = answer.map_err(lost)?
+            else {
+                return Err(lost(another("deactivate")));
+            };
+            let connection = link.upgrade().ok_or_else(|| {
+                lost(Error::new(
+                    ErrorKind::Gone,
+                    "deactivate: the server was dropped",
+                ))
+            })?;
+            // Read here, after the answers to the restores asked for before.
+            merge(&mut theirs, values.set().pending());
+            let mut notices = connection.take_notices(id);
+            // The next activation reads the tail, as the in-process host's deactivate says nothing of it.
+            notices.retain(|notice| !matches!(notice, Notice::TailChanged(_)));
+            let mut deactivated = Deactivated::new(Plugin::new(connection, id, format, editor));
+            deactivated.refused = refused;
+            deactivated.pending = theirs;
+            deactivated.notices = notices;
+            Ok(deactivated)
+        })
     }
 
     /// Stops the plugin, closes it and frees its resources.
@@ -503,17 +465,12 @@ impl Controller {
         drop(processor);
         let id = self.id;
         self.end();
-        let reply =
-            connection.ask_as(
-                id,
-                Ask::Close,
-                Vec::new(),
-                reply::taken_failed,
-                |answer| match answer.map_err(lost)? {
-                    Answer::Closed(closed) => Ok(closed),
-                    _ => Err(lost(another("close"))),
-                },
-            );
+        let reply = connection.ask_as(id, Ask::Close, Vec::new(), |answer| {
+            match answer.map_err(lost)? {
+                Answer::Closed(closed) => Ok(closed),
+                _ => Err(lost(another("close"))),
+            }
+        });
         connection.remove(id);
         reply
     }

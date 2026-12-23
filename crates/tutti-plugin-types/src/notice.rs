@@ -1,3 +1,5 @@
+use std::mem;
+
 use bitflags::bitflags;
 use tutti_param::ParamId;
 use tutti_units::{Normalized, Tail};
@@ -126,5 +128,136 @@ impl Notice {
             Notice::ParamsChanged { .. } | Notice::PortsRenamed | Notice::TailChanged(_) => None,
             other => Some(other.clone()),
         }
+    }
+}
+
+/// Notices not yet taken, merged as one take gives them.
+///
+/// A notice said several times is there once, with what each time said of it. The edits are kept in the order they
+/// happened, and a refused value is there once per parameter.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::{Notice, Notices};
+///
+/// let mut notices = Notices::default();
+/// notices.push(Notice::StateDirty);
+/// notices.push(Notice::PortsRenamed);
+/// notices.push(Notice::StateDirty);
+/// assert_eq!(notices.into_vec(), [Notice::PortsRenamed, Notice::StateDirty]);
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct Notices(Vec<Notice>);
+
+impl Notices {
+    /// Adds `notice`, merged with what is there.
+    pub fn push(&mut self, notice: Notice) {
+        let in_order = matches!(
+            notice,
+            Notice::Edit { .. } | Notice::EditGroupBegin | Notice::EditGroupEnd
+        );
+        let same = self.0.iter_mut().find(|w| match (&**w, &notice) {
+            (Notice::SetRefused { id }, Notice::SetRefused { id: other }) => id == other,
+            (w, notice) => !in_order && mem::discriminant(w) == mem::discriminant(notice),
+        });
+        match (same, notice) {
+            (None, notice) => self.0.push(notice),
+            (Some(Notice::Restart(why)), Notice::Restart(more)) => *why |= more,
+            (
+                Some(Notice::ParamsChanged { values, info }),
+                Notice::ParamsChanged {
+                    values: more_values,
+                    info: more_info,
+                },
+            ) => {
+                *values |= more_values;
+                *info |= more_info;
+            }
+            (Some(old), notice) => *old = notice,
+        }
+    }
+
+    /// Returns the notices in the order they were first said.
+    pub fn iter(&self) -> std::slice::Iter<'_, Notice> {
+        self.0.iter()
+    }
+
+    /// Returns the notices as a take gives them: those about the plugin in the order of [`Notice`]'s variants, then
+    /// what its user did and what was refused, in the order it happened.
+    #[must_use]
+    pub fn into_vec(mut self) -> Vec<Notice> {
+        // Stable.
+        self.0.sort_by_key(place);
+        self.0
+    }
+}
+
+impl Extend<Notice> for Notices {
+    fn extend<I: IntoIterator<Item = Notice>>(&mut self, notices: I) {
+        for notice in notices {
+            self.push(notice);
+        }
+    }
+}
+
+impl FromIterator<Notice> for Notices {
+    fn from_iter<I: IntoIterator<Item = Notice>>(notices: I) -> Notices {
+        let mut all = Notices::default();
+        all.extend(notices);
+        all
+    }
+}
+
+/// The notices in the order they were first said.
+impl IntoIterator for Notices {
+    type Item = Notice;
+    type IntoIter = std::vec::IntoIter<Notice>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+/// Where a take puts `notice`.
+fn place(notice: &Notice) -> u8 {
+    match notice {
+        Notice::Restart(_) => 0,
+        Notice::ParamsChanged { .. } => 1,
+        Notice::PortsRenamed => 2,
+        Notice::TailChanged(_) => 3,
+        Notice::StateDirty => 4,
+        Notice::ProcessRequested => 5,
+        Notice::FlushRequested => 6,
+        Notice::EditorRequested => 7,
+        Notice::EditorResize(_) => 8,
+        Notice::EditorClosed => 9,
+        Notice::RunLoopChanged => 10,
+        Notice::Edit { .. }
+        | Notice::EditGroupBegin
+        | Notice::EditGroupEnd
+        | Notice::SetRefused { .. } => 11,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_value_of_each_parameter_is_reported_once() {
+        let refused = |id| Notice::SetRefused {
+            id: ParamId::new(id),
+        };
+        let notices: Notices = [1, 2, 1].map(refused).into_iter().collect();
+        assert_eq!(notices.into_vec(), [refused(1), refused(2)]);
+    }
+
+    #[test]
+    fn two_restarts_become_one_with_the_reasons_of_both() {
+        let reasons = [RestartReasons::PORTS, RestartReasons::LATENCY];
+        let notices: Notices = reasons.map(Notice::Restart).into_iter().collect();
+        let both = RestartReasons::PORTS | RestartReasons::LATENCY;
+        assert_eq!(notices.into_vec(), [Notice::Restart(both)]);
     }
 }

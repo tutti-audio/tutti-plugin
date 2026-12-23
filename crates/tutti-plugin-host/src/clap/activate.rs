@@ -2,6 +2,7 @@ use tutti_buffers::{Float, FloatWidth};
 use tutti_clap::{
     Direction as Wire, EventCapacity, Inactive, Plugin as Binding, RenderMode, SampleSize,
 };
+use tutti_plugin_types::MAX_SYSEX_BYTES;
 use tutti_plugin_types::{
     Activation, Direction, Error, ErrorKind, Failed, Layout, Ports, ProcessMode, Setup,
 };
@@ -13,7 +14,6 @@ use crate::clap::notices::take_levels;
 use crate::clap::param_io;
 use crate::clap::ports::note_ports;
 use crate::clap::process::Audio;
-use crate::convert::EVENT_BYTES;
 use crate::format::Loaded;
 use crate::input::BlockInput;
 
@@ -37,7 +37,7 @@ pub(crate) fn activate<F: Float>(
         setup.rate,
         Samples::new(1),
         setup.max_block,
-        EventCapacity::new(events, EVENT_BYTES),
+        EventCapacity::new(events, MAX_SYSEX_BYTES),
     ) {
         Ok(halves) => halves,
         Err(failed) => {
@@ -61,7 +61,7 @@ pub(crate) fn activate<F: Float>(
         sender,
         processor: Box::new(audio),
         // CLAP's one list changes any number of parameters.
-        input: BlockInput::new(setup, note_ports, slots, usize::MAX),
+        input: BlockInput::new(setup, &note_ports, slots, usize::MAX),
         activation,
         raised,
     })

@@ -13,8 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::io;
 use std::rc::Rc;
 
-use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
-use tutti_plugin_host::{Editor, EditorSize};
+use tutti_plugin_host::{Editor, EditorSize, Plugin};
 use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice};
 use tutti_plugin_wire::{Answer, Ask, Message, Parent};
 
@@ -28,6 +27,24 @@ pub(super) struct Shared {
     window: RefCell<Option<Rc<os::Window>>>,
     /// The size the plugin last asked of an editor inside the app's window, until the app is told.
     asked: Cell<Option<EditorSize>>,
+    /// Whether the plugin has an editor, once asked.
+    there: Cell<Option<bool>>,
+}
+
+impl Shared {
+    /// Asks `plugin`, once, whether it has an editor. A VST 3 plugin makes its view to answer, which is let go again.
+    pub(super) fn ask(&self, plugin: &mut Plugin) {
+        if self.there.get().is_none() {
+            self.there.set(Some(
+                plugin.editor().map(|mut editor| editor.close()).is_some(),
+            ));
+        }
+    }
+
+    /// What the client is told: true for a plugin not yet asked.
+    pub(super) fn there(&self) -> bool {
+        self.there.get().unwrap_or(true)
+    }
 }
 
 pub(super) type Slot = Rc<Shared>;
@@ -42,15 +59,6 @@ pub(super) enum Place<'a> {
 
 /// The most events of the windows taken in one pass.
 const EVENTS: usize = 100;
-
-/// The window as the host keeps it, which so outlives the editor in it.
-struct Kept(Rc<os::Window>);
-
-impl HasWindowHandle for Kept {
-    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        self.0.window_handle()
-    }
-}
 
 /// What a plugin's resize of its editor does. A window of the server's own takes the size at once, and the plugin is told
 /// whether it did; for one inside the app's the answer is no, and the size is kept for the app.
@@ -145,7 +153,7 @@ impl Plugins {
                 Place::Inside(_, scale) => scale,
             };
             editor.open_sized(
-                Kept(Rc::clone(&window)),
+                Rc::clone(&window),
                 scale,
                 resize(Rc::clone(&slot)),
                 |size, resizable| {
@@ -161,8 +169,8 @@ impl Plugins {
             }
             // The app is to give its window the size, so it has to be told one.
             match place {
-                Place::Own(_) => Ok(Answer::EditorOpened),
-                Place::Inside(..) => size.map(Answer::Embedded).inspect_err(|_| editor.close()),
+                Place::Own(_) => Ok(Answer::Done),
+                Place::Inside(..) => size.map(Answer::EditorSize).inspect_err(|_| editor.close()),
             }
         });
         let answer = match opened {
@@ -233,13 +241,13 @@ impl Plugins {
                     editor.set_size(size)
                 })
                 .ok_or_else(none)?
-                .map(|()| Answer::EditorSet)
+                .map(|()| Answer::Done)
             }
             Ask::EditorSetScale { scale } => {
                 self.inside_apps(name, id)?;
                 self.with_editor(id, |editor| editor.set_scale(scale))
                     .ok_or_else(none)?
-                    .map(|()| Answer::EditorSet)
+                    .map(|()| Answer::Done)
             }
             _ => Err(Error::new(
                 ErrorKind::InvalidInput,

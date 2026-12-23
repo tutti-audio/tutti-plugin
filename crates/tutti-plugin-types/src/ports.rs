@@ -2,6 +2,9 @@ use std::fmt;
 
 use tutti_buffers::{ChannelCount, ChannelMap};
 
+/// The most audio ports a plugin can have in one direction to be activated.
+pub const MAX_AUDIO_PORTS: usize = 128;
+
 /// Whether a port is an input or an output of the plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

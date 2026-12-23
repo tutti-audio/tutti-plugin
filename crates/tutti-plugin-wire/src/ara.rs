@@ -19,6 +19,9 @@ use tutti_ara::{
 };
 use tutti_plugin_types::InstanceId;
 
+/// What the server answers an [`Ask`] with.
+pub type Reply = Result<Answer, Error>;
+
 /// A request about one object.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Ask<'a> {

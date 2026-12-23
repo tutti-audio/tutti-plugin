@@ -44,6 +44,7 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
         exchange,
         shape,
         waiting,
+        Accepts::default(),
         Arc::new(Gestures::new(std::iter::empty())),
         Arc::default(),
         Arc::new(()),
@@ -60,7 +61,6 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
     // Its answer is never read, so the next send takes the late one. What is set now waits for the restore.
     values.set().store(id, value).expect("stored");
     values.set().answer_restore(Some(Vec::new()));
-    values.end_restore();
     let deadline = Instant::now();
     let _ = processor.recv_deadline(deadline, &mut [], &mut Output::new(&Default::default()));
     processor.send(&block).expect("sent");
@@ -93,6 +93,7 @@ fn a_gesture_of_a_late_answer_is_known() {
         exchange,
         shape,
         waiting,
+        Accepts::default(),
         gestures,
         Arc::default(),
         Arc::new(()),

@@ -299,7 +299,7 @@ fn the_longest_block_fits_its_slots() {
         );
         assert!(put_event(&mut put, 0, &longest));
     }
-    put.bytes(&vec![0; SYSEX_BYTES]);
+    put.bytes(&vec![0; MAX_SYSEX_BYTES]);
     put.bytes(&vec![0; shape.audio_len(&shape.inputs, 32)]);
     assert!(put.written().is_some());
 }

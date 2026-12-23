@@ -2,7 +2,7 @@
 //! times 255) names one thing.
 //!
 //! It is told when the value arrives on the main thread (a state restored into the plugin), and, for the CLAP calls a
-//! plugin may make from `process`, when it arrives there.
+//! plugin may make from `process` (and [`MISUSE`], which a host is to count), when it arrives there.
 //! [`AT_ACTIVATION`] and [`REMAP_AT_ACTIVATION`] are told when the plugin is activated instead. A trigger a format has
 //! no call for tells nothing.
 //!

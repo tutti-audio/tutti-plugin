@@ -1,6 +1,6 @@
 //! The cases of the lifecycle: `Plugin::activate`, and `Controller::{deactivate, close}`.
 
-use crate::hosting::{Controller, Plugin, Processor};
+use crate::hosting::{Controller, Hosting, Plugin, Processor};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
 use tutti_plugin_host::Failed;
 use tutti_plugin_types::{ErrorKind, Layout, ProcessMode, Setup};
@@ -585,7 +585,13 @@ fn close_ends_deactivated_then_terminated(ctx: &Ctx<'_>) {
         .collect();
     end(controller, processor);
     let saved = transcripts(&mut test_plugin).swap_remove(0);
-    for (serial, ended) in serials.iter().zip(spec::closing_records(ctx.format)) {
+    let mut expected = spec::closing_records(ctx.format);
+    // A server asks a plugin for its editor when it loads it, which a VST 3 controller answers by making its view.
+    if let (Hosting::Server(_), Format::Vst3) = (ctx.hosting, ctx.format) {
+        let end = expected[1].len() - 1;
+        expected[1].splice(end..end, spec::VIEW_MADE_AND_LET_GO);
+    }
+    for (serial, ended) in serials.iter().zip(expected) {
         assert_eq!(saved.farewell(*serial), Some(&ended[..]), "object {serial}");
     }
     // One object ended before the other, in the order the binding ends them.

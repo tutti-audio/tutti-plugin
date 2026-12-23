@@ -8,8 +8,8 @@ use std::any::Any;
 use tutti_clap::tutti_events::Timed;
 use tutti_clap::{Active, Cookie, Event, Inactive, ParamMod, ParamValue, Plugin, PluginParams};
 use tutti_plugin_types::{
-    Closed, ControllerCounts, Error, ErrorKind, Failed, ParamChange, ParamFlags, ParamId,
-    ParamInfo, ParamRange, State,
+    Closed, ControllerCounts, Error, ErrorKind, Failed, ParamAccepts, ParamChange, ParamFlags,
+    ParamId, ParamInfo, ParamRange, State,
 };
 use tutti_units::{Bipolar, Normalized, Samples, Tail};
 
@@ -22,7 +22,7 @@ use crate::clap::state;
 use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
-use crate::input::{BlockInput, ParamSlot};
+use crate::input::BlockInput;
 use crate::notices::Levels;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
@@ -91,11 +91,11 @@ pub(crate) fn table(plugin: &mut Plugin<Inactive>) -> Table {
 
 impl Table {
     /// What a push needs of the parameters, in slot order.
-    pub(crate) fn slots(&self) -> Box<[ParamSlot]> {
+    pub(crate) fn slots(&self) -> Box<[ParamAccepts]> {
         self.0
             .iter()
             .map(|p| {
-                let mut slot = ParamSlot::new(p.id, p.flags);
+                let mut slot = ParamAccepts::new(p.id, p.flags);
                 if p.range.is_none() {
                     slot.refused.get_or_insert(PushErrorKind::NoRange);
                 }

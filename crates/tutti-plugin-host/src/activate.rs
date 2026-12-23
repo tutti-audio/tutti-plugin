@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use tutti_buffers::{ChannelMap, Float};
+use tutti_plugin_types::MAX_AUDIO_PORTS;
 use tutti_plugin_types::{Activation, Direction, Error, ErrorKind, Failed, Layout, Ports, Setup};
 
 use crate::controller::ControllerBinding;
@@ -10,7 +11,6 @@ use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::input::BlockInput;
 use crate::notices::Levels;
 use crate::param_sender::ParamSender;
-use crate::process::MAX_AUDIO_PORTS;
 use crate::processor::ProcessorBinding;
 use crate::{Controller, Plugin, Processor};
 

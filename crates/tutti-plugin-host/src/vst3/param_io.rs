@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use arrayvec::ArrayVec;
 use tutti_events::Timed;
 use tutti_plugin_types::{
-    Closed, ControllerCounts, EditKind, Error, ErrorKind, Failed, Notice, ParamFlags, ParamId,
-    ParamInfo, Setup, State,
+    Closed, ControllerCounts, EditKind, Error, ErrorKind, Failed, Notice, ParamAccepts, ParamFlags,
+    ParamId, ParamInfo, Setup, State,
 };
 use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, Tail};
@@ -23,7 +23,7 @@ use tutti_vst3::{Active, Inactive, OutChanges, ParamQueue, Plugin, PluginParams}
 use crate::controller::{ControllerBinding, Reading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
-use crate::input::{BlockInput, ParamSlot, Point};
+use crate::input::{BlockInput, Point};
 use crate::notices::Levels;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
@@ -69,6 +69,8 @@ pub(crate) struct ProcessorParams {
     queues: ParamQueues,
     gestures: Arc<[AtomicBool]>,
     changed: SeqSlotsWriter<Change>,
+    /// `changed` was written since [`take_told`](Self::take_told).
+    told: bool,
 }
 
 /// The parameters of an activation, read before the plugin is activated.
@@ -92,10 +94,10 @@ pub(crate) fn table(plugin: &mut Plugin<Inactive>) -> Table {
 
 impl Table {
     /// What a push needs of the parameters, in slot order.
-    pub(crate) fn slots(&self) -> Box<[ParamSlot]> {
+    pub(crate) fn slots(&self) -> Box<[ParamAccepts]> {
         self.0
             .iter()
-            .map(|p| ParamSlot::new(p.id, p.flags))
+            .map(|p| ParamAccepts::new(p.id, p.flags))
             .collect()
     }
 
@@ -126,6 +128,7 @@ impl Table {
         let gestures: Arc<[AtomicBool]> = ids.iter().map(|_| AtomicBool::new(false)).collect();
         let (changed_writer, changed) = seq_slots(ids.len());
         let audio = ProcessorParams {
+            told: false,
             changed: changed_writer,
             gestures: Arc::clone(&gestures),
             receiver,
@@ -229,9 +232,15 @@ impl ProcessorParams {
                 // A value still waiting is newer than this one, and the block that gives it records it.
                 if !self.receiver.is_waiting(slot) {
                     self.changed.write(slot, change(point.value, seen, false));
+                    self.told = true;
                 }
             }
         }
+    }
+
+    /// Whether blocks and flushes since the last call left values the controller is to be told.
+    pub(crate) fn take_told(&mut self) -> bool {
+        std::mem::take(&mut self.told)
     }
 
     /// Whether a gesture was open on the parameter `id` when the edits were last read.
@@ -254,6 +263,7 @@ impl ProcessorParams {
                 self.last[slot] = Some(point.value);
                 if !self.receiver.is_waiting(slot) {
                     self.changed.write(slot, change(point.value, seen, true));
+                    self.told = true;
                 }
             }
         }
@@ -426,11 +436,7 @@ impl ControllerBinding for Main {
         edits
     }
 
-    fn carries_edits(&self) -> bool {
-        true
-    }
-
-    fn value_follows_set(&self) -> bool {
+    fn separate_controller(&self) -> bool {
         true
     }
 

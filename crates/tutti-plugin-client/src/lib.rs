@@ -77,6 +77,7 @@
 #![forbid(unsafe_code)]
 
 mod activation;
+mod answer;
 #[cfg(feature = "ara")]
 pub mod ara;
 mod connection;

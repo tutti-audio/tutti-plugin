@@ -117,7 +117,7 @@ point an app to `tutti-plugin`.
    the app's audio. No call waits for the server but `spawn`, a
    `Reply`'s waits and `Processor::recv_deadline`, and no drop waits for a hung one. A `Processor`'s methods never
    allocate, free, lock or touch the channel. `#![forbid(unsafe_code)]`.
-8. `tutti-plugin-server`: the server, a library and its one-line executable. Depends on wire, types, child, host (the
+8. `tutti-plugin-server`: the server, a library and its one-line executable. Depends on wire, types, db, child, host (the
    features `clap` and `vst3` forward to it, and `ara` to it and wire, with `tutti-ara` and `tutti-units`),
    `tutti-ipc-channel`, `tutti-ipc-exchange`, `tutti-rt-main-thread`, `tutti-rt-scope`, `thread-priority`, `bytemuck`,
    `arrayvec` and `raw-window-handle`, and for its main loop and editor windows on the OS bindings: `libc` and `rustix`

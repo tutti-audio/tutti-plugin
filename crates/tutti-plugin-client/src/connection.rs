@@ -21,14 +21,13 @@ use tutti_ipc_channel::{
     HandleSender, OwnedHandle, Receiver as ChannelReceiver, ShutdownHandle, channel,
 };
 use tutti_ipc_exchange::DisconnectHandle;
-use tutti_plugin_types::{
-    Activation, ControllerCounts, Error, ErrorKind, Failed, InstanceId, Notice,
-};
+use tutti_plugin_types::{ControllerCounts, Error, ErrorKind, Failed, InstanceId, Notice, Notices};
 
 use crate::Reply;
+use crate::answer::FromAnswer;
 use crate::group::{Group, Leader};
 use crate::heard::Heard;
-use crate::reply;
+use crate::reply::{self, Taken};
 use tutti_plugin_types::Wake;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{
@@ -89,15 +88,15 @@ struct Call {
 
 /// Where the messages about an object of the server's that is no plugin go. It runs on the reader thread, with
 /// nothing locked.
-pub(crate) type Sink = Arc<dyn Fn(&[u8]) + Send + Sync>;
+pub(crate) type Sink = Arc<dyn Fn(wire::ara::Notify) + Send + Sync>;
 
 /// What has arrived for a plugin, or for another object of the server's that has a wake.
 struct Plugin {
     wake: Option<Wake>,
     sink: Option<Sink>,
-    notices: Vec<Notice>,
+    notices: Notices,
     /// What the server last said of the active plugin.
-    status: Option<(Activation, ControllerCounts)>,
+    counts: ControllerCounts,
     /// What the notices keep up of its last activation.
     heard: Option<Heard>,
     /// What the server last said of its editor.
@@ -220,8 +219,8 @@ impl Connection {
         let added = Plugin {
             wake,
             sink: None,
-            notices: Vec::new(),
-            status: None,
+            notices: Notices::default(),
+            counts: ControllerCounts::default(),
             heard: None,
             editor_open: false,
         };
@@ -281,22 +280,15 @@ impl Connection {
             .state()
             .plugins
             .get_mut(&plugin)
-            .map(|plugin| {
-                let mut notices = mem::take(&mut plugin.notices);
-                // Stable: what the plugin's user did stays in the order it happened.
-                notices.sort_by_key(rank);
-                notices
-            })
+            .map(|plugin| mem::take(&mut plugin.notices).into_vec())
             .unwrap_or_default()
     }
 
     /// Puts `older`, taken from `plugin`'s notices, back ahead of those that have arrived since.
     pub(crate) fn give_back(&self, plugin: InstanceId, older: Vec<Notice>) {
         if let Some(plugin) = self.shared.state().plugins.get_mut(&plugin) {
-            let newer = mem::replace(&mut plugin.notices, older);
-            for notice in newer {
-                add_notice(&mut plugin.notices, notice);
-            }
+            let newer = mem::replace(&mut plugin.notices, older.into_iter().collect());
+            plugin.notices.extend(newer);
         }
     }
 
@@ -311,13 +303,14 @@ impl Connection {
         self.shared.exit().is_none() && state.plugins.get(&plugin).is_some_and(|p| p.editor_open)
     }
 
-    /// The activation and the controller's counts, as last heard.
-    pub(crate) fn status(&self, plugin: InstanceId) -> Option<(Activation, ControllerCounts)> {
+    /// The counts of `plugin`'s controller, as last told.
+    pub(crate) fn counts(&self, plugin: InstanceId) -> ControllerCounts {
         self.shared
             .state()
             .plugins
             .get(&plugin)
-            .and_then(|plugin| plugin.status.clone())
+            .map(|plugin| plugin.counts)
+            .unwrap_or_default()
     }
 
     /// Keeps `heard` up with what the server says of `plugin` from here on, ending its gestures with the server. The
@@ -374,7 +367,7 @@ impl Connection {
         error: Error,
     ) -> Reply<T, Failed<Option<V>>> {
         let failed = Failed::new(Some(value), error);
-        Reply::failed(failed, Arc::clone(self), reply::taken_failed)
+        Reply::failed(failed, Arc::clone(self))
     }
 
     /// Queues `ask` about `plugin`. `take` makes the reply's value of the answer, on the reader thread, or here when
@@ -385,17 +378,27 @@ impl Connection {
         ask: Ask<'_>,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, Error> + Send + 'static,
     ) -> Reply<T> {
-        self.ask_as(plugin, ask, Vec::new(), reply::taken, take)
+        self.ask_as(plugin, ask, Vec::new(), take)
+    }
+
+    /// [`ask`](Self::ask), for an answer that is the reply's value.
+    pub(crate) fn ask_for<T: FromAnswer + Send + 'static>(
+        self: &Arc<Connection>,
+        plugin: InstanceId,
+        ask: Ask<'_>,
+    ) -> Reply<T> {
+        let call = ask.name();
+        self.ask(plugin, ask, move |answer| {
+            T::from_answer(answer?).ok_or_else(|| reply::another(call))
+        })
     }
 
     /// [`ask`](Self::ask) with OS handles that travel with the request, for a reply whose error is not [`Error`].
-    /// `taken` is the error of an answer that was taken already.
-    pub(crate) fn ask_as<T: Send + 'static, E: Send + 'static>(
+    pub(crate) fn ask_as<T: Send + 'static, E: Taken + Send + 'static>(
         self: &Arc<Connection>,
         plugin: InstanceId,
         ask: Ask<'_>,
         handles: Vec<OwnedHandle>,
-        taken: fn() -> E,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, E> + Send + 'static,
     ) -> Reply<T, E> {
         let (value, reply) = mpsc::sync_channel(1);
@@ -406,7 +409,7 @@ impl Connection {
         if let Err((answer, error)) = self.send(plugin, ask, handles, Box::new(answer)) {
             answer(Err(error));
         }
-        Reply::new(reply, Arc::clone(self), taken)
+        Reply::new(reply, Arc::clone(self))
     }
 
     #[expect(clippy::type_complexity, reason = "the answer is handed back with why")]
@@ -594,13 +597,13 @@ fn arrived(shared: &Shared, message: Message) {
                     if let Some(heard) = &plugin.heard {
                         heard.notice(&notice);
                     }
-                    add_notice(&mut plugin.notices, notice);
+                    plugin.notices.push(notice);
                 }
                 plugin.wake.clone()
             });
             raise(wake);
         }
-        Message::Ara { target, body } => {
+        Message::Ara { target, news } => {
             let to = shared
                 .state()
                 .plugins
@@ -608,18 +611,14 @@ fn arrived(shared: &Shared, message: Message) {
                 .map(|object| (object.sink.clone(), object.wake.clone()));
             if let Some((sink, wake)) = to {
                 if let Some(sink) = sink {
-                    sink(&body);
+                    sink(news);
                 }
                 raise(wake);
             }
         }
-        Message::Status {
-            plugin,
-            activation,
-            counts,
-        } => {
+        Message::Status { plugin, counts } => {
             if let Some(plugin) = shared.state().plugins.get_mut(&plugin) {
-                plugin.status = Some((activation, counts));
+                plugin.counts = counts;
             }
         }
         Message::Editor { plugin, open } => {
@@ -630,58 +629,9 @@ fn arrived(shared: &Shared, message: Message) {
     }
 }
 
-/// Where a take in process puts `notice`: each level in its place, then what the plugin's user did. The server takes
-/// as the plugin raises, so what one take of the client's gets has come in several of the server's.
-fn rank(notice: &Notice) -> u8 {
-    match notice {
-        Notice::Restart(_) => 0,
-        Notice::ParamsChanged { .. } => 1,
-        Notice::PortsRenamed => 2,
-        Notice::TailChanged(_) => 3,
-        Notice::StateDirty => 4,
-        Notice::ProcessRequested => 5,
-        Notice::FlushRequested => 6,
-        Notice::EditorRequested => 7,
-        Notice::EditorResize(_) => 8,
-        Notice::EditorClosed => 9,
-        _ => 10,
-    }
-}
-
-/// Adds `notice` to those not yet taken, as one take in process gives them: what the plugin's user did stays in order,
-/// and every other notice is there once, with what each time said of it. A refused value is there once per parameter.
-fn add_notice(waiting: &mut Vec<Notice>, notice: Notice) {
-    let in_order = matches!(
-        notice,
-        Notice::Edit { .. } | Notice::EditGroupBegin | Notice::EditGroupEnd
-    );
-    let same = waiting.iter_mut().find(|w| match (&**w, &notice) {
-        (Notice::SetRefused { id }, Notice::SetRefused { id: other }) => id == other,
-        (w, notice) => !in_order && mem::discriminant(w) == mem::discriminant(notice),
-    });
-    match (same, notice) {
-        (None, notice) => waiting.push(notice),
-        (Some(Notice::Restart(why)), Notice::Restart(more)) => *why |= more,
-        (
-            Some(Notice::ParamsChanged { values, info }),
-            Notice::ParamsChanged {
-                values: more_values,
-                info: more_info,
-            },
-        ) => {
-            *values |= more_values;
-            *info |= more_info;
-        }
-        (Some(old), notice) => *old = notice,
-    }
-}
-
 /// Runs a wake. A panic in it is the app's, and must not end the thread that completes the replies.
 fn raise(wake: Option<Wake>) {
     if let Some(wake) = wake {
         let _ = catch_unwind(AssertUnwindSafe(|| wake()));
     }
 }
-
-#[cfg(test)]
-mod tests;

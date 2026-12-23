@@ -1,12 +1,17 @@
 //! What a plugin tells its host, and the wake.
 
 use std::sync::mpsc;
+use std::thread;
 use std::time::Instant;
 
-use tutti_plugin_client::Notice;
+use tutti_plugin_client::tutti_buffers::MaxBlock;
+use tutti_plugin_client::tutti_events::Timed;
 use tutti_plugin_client::tutti_param::ParamId;
-use tutti_plugin_client::tutti_plugin_types::{EditKind, RestartReasons};
-use tutti_plugin_client::tutti_units::Normalized;
+use tutti_plugin_client::tutti_plugin_types::{
+    Capacity, EditKind, Host, Layout, ParamChange, RestartReasons, Setup,
+};
+use tutti_plugin_client::tutti_units::{Normalized, SampleRate, Samples};
+use tutti_plugin_client::{Controller, Notice, Output, Process, Processor, Server};
 use tutti_plugin_db::Format;
 use tutti_shared_plugin::transcript::Kind;
 
@@ -15,6 +20,11 @@ use crate::support::*;
 
 /// The test plugin's triggers: parameter values changed, a changed state, and a main-thread call that changes it.
 const RESTART: u8 = 1;
+/// A main-thread call from a thread of the plugin's own, which is refused and counted.
+const MISUSE: u8 = 19;
+/// The `Script` parameter's id.
+const SCRIPT: u32 = 4;
+const BLOCK: usize = 64;
 const LATENCY: u8 = 2;
 const VALUES_CHANGED: u8 = 8;
 const TEXT_CHANGED: u8 = 9;
@@ -127,4 +137,93 @@ fn each_plugin_of_a_server_has_its_own_notices_and_wake() {
     assert_eq!(told.0.take_notices(), [Notice::StateDirty]);
     assert_eq!(quiet.0.take_notices(), []);
     assert!(quiet.1.try_recv().is_err(), "a wake of the other plugin");
+}
+
+/// Makes the CLAP test plugin tell `trigger` from a block: the value of its `Script` parameter, pushed for it.
+fn told_in_a_block(processor: &mut Processor<f32>, trigger: u8) {
+    let change = ParamChange {
+        id: ParamId::new(SCRIPT),
+        value: Normalized::new(f64::from(trigger) / 255.0).expect("a value"),
+    };
+    processor
+        .push_param(Timed::new(Samples::ZERO, change))
+        .expect("room");
+    let mut out = Output::new(&Capacity::default());
+    let block = Process::new(Samples::new(BLOCK));
+    processor.send(&block).expect("sent");
+    processor
+        .recv_deadline(Instant::now() + LIMIT, &mut [], &mut out)
+        .expect("a reply");
+}
+
+/// What a block brought is there with no call of the app's, after its wake: an edit the plugin wrote in the block, and
+/// what the plugin asked of its host from it, a main-thread call included.
+#[test]
+fn what_a_block_brought_is_told_with_no_call() {
+    let (rig, server) = (Rig::new(), server());
+    let told: [(u8, Notice); 3] = [
+        (
+            EDIT_GESTURE,
+            Notice::Edit {
+                id: ParamId::new(0),
+                kind: EditKind::Begin,
+            },
+        ),
+        (RESTART, Notice::Restart(RestartReasons::empty())),
+        (CALLBACK, Notice::StateDirty),
+    ];
+    // Installed once: a library copied over while the server has it open would be another one under its feet.
+    let file = rig.shared(Format::Clap);
+    for (trigger, expected) in told {
+        let (woke, wakes) = mpsc::channel();
+        let host = host().with_wake(move || {
+            let _ = woke.send(());
+        });
+        let (mut controller, mut processor) = active(&server, &file, &host);
+        let _ = controller.take_notices();
+        while wakes.try_recv().is_ok() {}
+        told_in_a_block(&mut processor, trigger);
+        let mut notices = Vec::new();
+        while !notices.contains(&expected) {
+            wakes
+                .recv_timeout(LIMIT)
+                .unwrap_or_else(|_| panic!("trigger {trigger}: {notices:?}"));
+            notices.extend(controller.take_notices());
+        }
+    }
+}
+
+/// A call the plugin makes wrongly raises nothing: the count is there all the same, with no call of the app's, when the
+/// blocks have stopped.
+#[test]
+fn a_count_a_block_left_is_told_with_no_call() {
+    let (rig, server) = (Rig::new(), server());
+    let (controller, mut processor) = active(&server, &rig.shared(Format::Clap), &host());
+    told_in_a_block(&mut processor, MISUSE);
+    let hung = Instant::now() + LIMIT;
+    while controller.counts().wrong_thread_calls == 0 {
+        assert!(Instant::now() < hung, "the count was not told");
+        thread::yield_now();
+    }
+    assert_eq!(controller.counts().wrong_thread_calls, 1);
+}
+
+/// An active CLAP test plugin with no audio ports.
+fn active(server: &Server, file: &File, host: &Host) -> (Controller, Processor<f32>) {
+    let mut plugin = get(server.load(file.source(), host));
+    let ports = get(plugin.ports());
+    // No port is active, so a block needs no audio.
+    let off = |count: usize| vec![None; count];
+    let layout = Layout::new(
+        &ports,
+        off(ports.audio_inputs.len()),
+        off(ports.audio_outputs.len()),
+    )
+    .expect("an entry for each port");
+    let setup = Setup::new(
+        SampleRate::new(48_000.0).expect("a rate"),
+        MaxBlock::new(Samples::new(BLOCK)).expect("a block size"),
+        layout,
+    );
+    get(plugin.activate::<f32>(setup))
 }
