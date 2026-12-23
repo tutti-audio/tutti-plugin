@@ -23,8 +23,23 @@ fn on_a_loop(body: impl FnOnce(&mut MainLoop, Waker) + Send + 'static) {
     }
 }
 
+/// A server with nothing to do, for waits with no windows.
+pub(super) struct Unserved;
+
+impl Served for Unserved {
+    fn turn(&mut self) {}
+
+    fn event(&mut self, _: WindowId, _: Event) -> bool {
+        false
+    }
+
+    fn sizing(&mut self, _: WindowId, size: EditorSize) -> EditorSize {
+        size
+    }
+}
+
 fn wait(main_loop: &mut MainLoop, until: Option<Instant>) {
-    let _ = main_loop.wait::<()>(until, &[]);
+    let _ = main_loop.wait::<()>(until, &[], &mut Unserved);
 }
 
 /// A wake before the wait ends it, and so does one after an earlier wake was taken.

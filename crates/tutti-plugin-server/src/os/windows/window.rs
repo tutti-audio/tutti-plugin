@@ -1,0 +1,467 @@
+//! The editor windows on Windows: top-level windows of one class, whose procedure tells the server what happens to them.
+//!
+//! What the VST 3 SDK's sample host does is followed (`editorhost`, `win32/window.cpp`): the size a user drags to is
+//! asked of the plugin in `WM_SIZING`, a change of DPI is told as a new scale, and the window gives the focus on to the
+//! plugin's window inside it. Windows moves, sizes and tracks menus in loops of its own, inside the window procedure, so
+//! each window has a timer whose `WM_TIMER` gives the server a turn there.
+
+use std::cell::Cell;
+use std::io;
+use std::num::NonZeroIsize;
+use std::ptr;
+use std::rc::Rc;
+use std::sync::OnceLock;
+
+use raw_window_handle::{
+    HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
+};
+use tutti_plugin_host::EditorSize;
+use tutti_plugin_host::keyboard_types::{Key, NamedKey};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, MAPVK_VK_TO_CHAR, MapVirtualKeyW, SetFocus,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GW_CHILD, GWL_STYLE,
+    GWLP_USERDATA, GetClientRect, GetWindow, GetWindowLongPtrW, GetWindowRect, IDC_ARROW,
+    LoadCursorW, RegisterClassExW, SIZE_MINIMIZED, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_DPICHANGED, WM_KEYDOWN,
+    WM_KEYUP, WM_SETFOCUS, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+    WMSZ_BOTTOMLEFT, WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WNDCLASSEXW, WS_CAPTION,
+    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SIZEBOX,
+    WS_SYSMENU, WS_VISIBLE,
+};
+
+use crate::os::windows::Descriptor;
+use crate::os::{Event, WindowId, key_event, served};
+
+/// The timer of a window, which gives the server a turn while Windows runs a loop of its own.
+const TURN: usize = 1;
+/// How often, in milliseconds: Windows' shortest.
+const TURN_EVERY: u32 = 10;
+
+const STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+const RESIZING: u32 = WS_SIZEBOX | WS_MAXIMIZEBOX;
+
+/// The largest side given to a window.
+const SIDE: u32 = 32767;
+
+struct State {
+    window: HWND,
+    /// The size of the client area the server last gave or was last told.
+    size: Cell<(u32, u32)>,
+    /// The server is changing the window, whose sizes on the way are nobody's news.
+    own: Cell<bool>,
+    resizable: Cell<bool>,
+}
+
+pub(crate) struct Windows;
+
+pub(crate) struct Window(Rc<State>);
+
+impl Windows {
+    pub(crate) fn new() -> Windows {
+        Windows
+    }
+
+    pub(crate) fn create(&mut self, title: &str) -> io::Result<Window> {
+        let failed = || {
+            let why = io::Error::last_os_error();
+            io::Error::other(format!("no display: no window was made: {why}"))
+        };
+        let class = class().ok_or_else(failed)?;
+        let title = wide(title);
+        // SAFETY: the class is registered, the strings are NUL-terminated and live for the call, and there is no
+        // parent, menu or parameter.
+        let window = served::without(|| unsafe {
+            CreateWindowExW(
+                WS_EX_APPWINDOW,
+                class.as_ptr(),
+                title.as_ptr(),
+                STYLE,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                GetModuleHandleW(ptr::null()),
+                ptr::null(),
+            )
+        });
+        if window.is_null() {
+            return Err(failed());
+        }
+        let state = Rc::new(State {
+            window,
+            size: Cell::new((0, 0)),
+            own: Cell::new(false),
+            resizable: Cell::new(false),
+        });
+        // SAFETY: a window of this thread. The pointer is to the `State` the `Window` keeps, and is taken back before
+        // the window is destroyed. The timer is the window's and ends with it.
+        unsafe {
+            SetWindowLongPtrW(window, GWLP_USERDATA, Rc::as_ptr(&state) as isize);
+            SetTimer(window, TURN, TURN_EVERY, None);
+        }
+        Ok(Window(state))
+    }
+
+    pub(crate) fn poll(&mut self) -> Option<(WindowId, Event)> {
+        served::queued()
+    }
+
+    /// A window procedure passes a key on itself.
+    pub(crate) fn unhandled(&mut self, _: WindowId) {}
+
+    /// Nothing: the windows' events come to the thread itself.
+    pub(crate) fn watch<K>(&self, _: K, _: &mut Vec<(K, Descriptor)>) {}
+}
+
+/// The class of the windows, registered once; `None` when it is refused.
+fn class() -> Option<&'static [u16]> {
+    static CLASS: OnceLock<Option<Vec<u16>>> = OnceLock::new();
+    CLASS
+        .get_or_init(|| {
+            let name = wide("tutti-plugin-server editor");
+            // SAFETY: zeroes are a value of this C struct.
+            let mut class: WNDCLASSEXW = unsafe { std::mem::zeroed() };
+            class.cbSize = size_of::<WNDCLASSEXW>() as u32;
+            class.lpfnWndProc = Some(procedure);
+            // SAFETY: the running module, and a cursor the system has.
+            unsafe {
+                class.hInstance = GetModuleHandleW(ptr::null());
+                class.hCursor = LoadCursorW(ptr::null_mut(), IDC_ARROW);
+            }
+            class.lpszClassName = name.as_ptr();
+            // SAFETY: `class` is filled and its name lives for the call.
+            (unsafe { RegisterClassExW(&class) } != 0).then_some(name)
+        })
+        .as_deref()
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16()
+        .take_while(|&unit| unit != 0)
+        .chain([0])
+        .collect()
+}
+
+/// The frame's part of a window's size: how much wider and taller it is than its client area.
+fn frame(window: HWND) -> (i32, i32) {
+    let mut outer = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let mut client = outer;
+    // SAFETY: a window of this thread, and two writable rects.
+    unsafe {
+        GetWindowRect(window, &mut outer);
+        GetClientRect(window, &mut client);
+    }
+    (
+        outer.right - outer.left - client.right,
+        outer.bottom - outer.top - client.bottom,
+    )
+}
+
+/// `WM_SIZING`: puts in `rect`, the window the user drags to by `edge`, the size the plugin would have.
+fn constrain(state: &State, edge: u32, rect: &mut RECT) {
+    let (wide, high) = frame(state.window);
+    let asked = EditorSize::new(
+        u32::try_from(rect.right - rect.left - wide).unwrap_or(0),
+        u32::try_from(rect.bottom - rect.top - high).unwrap_or(0),
+    );
+    let Some(size) = served::sizing(state.window as usize as WindowId, asked) else {
+        return;
+    };
+    if size == asked || size.width > SIDE || size.height > SIDE {
+        return;
+    }
+    let (width, height) = (size.width as i32 + wide, size.height as i32 + high);
+    // The edges not dragged stay.
+    if matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
+        rect.left = rect.right - width;
+    } else {
+        rect.right = rect.left + width;
+    }
+    if matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT) {
+        rect.top = rect.bottom - height;
+    } else {
+        rect.bottom = rect.top + height;
+    }
+}
+
+/// The name of the virtual key `key`, and whether it is on the number pad. `extended` is the key's flag of that name.
+fn name(key: u32, shift: bool, extended: bool) -> Option<(Key, bool)> {
+    use NamedKey as N;
+    let named = |key| Some((Key::Named(key), false));
+    match key {
+        0x08 => named(N::Backspace),
+        0x09 => named(N::Tab),
+        0x0c => named(N::Clear),
+        0x0d => Some((Key::Named(N::Enter), extended)),
+        0x10 => named(N::Shift),
+        0x11 => named(N::Control),
+        0x12 => named(N::Alt),
+        0x1b => named(N::Escape),
+        0x21 => named(N::PageUp),
+        0x22 => named(N::PageDown),
+        0x23 => named(N::End),
+        0x24 => named(N::Home),
+        0x25 => named(N::ArrowLeft),
+        0x26 => named(N::ArrowUp),
+        0x27 => named(N::ArrowRight),
+        0x28 => named(N::ArrowDown),
+        0x2d => named(N::Insert),
+        0x2e => named(N::Delete),
+        0x60..=0x69 => {
+            char::from_digit(key - 0x60, 10).map(|c| (Key::Character(c.to_string()), true))
+        }
+        0x70 => named(N::F1),
+        0x71 => named(N::F2),
+        0x72 => named(N::F3),
+        0x73 => named(N::F4),
+        0x74 => named(N::F5),
+        0x75 => named(N::F6),
+        0x76 => named(N::F7),
+        0x77 => named(N::F8),
+        0x78 => named(N::F9),
+        0x79 => named(N::F10),
+        0x7a => named(N::F11),
+        0x7b => named(N::F12),
+        _ => {
+            // SAFETY: a table look-up of the keyboard layout's.
+            let code = unsafe { MapVirtualKeyW(key, MAPVK_VK_TO_CHAR) } & 0xffff;
+            let typed = char::from_u32(code).filter(|c| !c.is_control())?;
+            let typed = if shift {
+                typed.to_uppercase().to_string()
+            } else {
+                typed.to_lowercase().to_string()
+            };
+            Some((Key::Character(typed), false))
+        }
+    }
+}
+
+/// A key message of the window's own; true when the plugin took it.
+fn key(state: &State, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
+    // SAFETY: a look at this thread's keyboard state.
+    let held = |key: i32| unsafe { GetKeyState(key) } < 0;
+    let modifiers = [held(0x10), held(0x11), held(0x12), held(0x5b) || held(0x5c)];
+    let extended = lparam & (1 << 24) != 0;
+    let Some((key, numpad)) = name(wparam as u32, modifiers[0], extended) else {
+        return false;
+    };
+    let down = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN);
+    let event = Event::Key(key_event(key, down, modifiers, numpad));
+    served::deliver(state.window as usize as WindowId, event)
+}
+
+unsafe extern "system" fn procedure(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    // SAFETY: the window's own user data: null, or the `State` its `Window` keeps.
+    let state = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) } as *const State;
+    if state.is_null() {
+        // SAFETY: the arguments the system gave.
+        return unsafe { DefWindowProcW(window, message, wparam, lparam) };
+    }
+    // What the server does when told may drop the `Window`, so the call keeps the state for itself.
+    // SAFETY: the pointer is from `Rc::as_ptr` of an `Rc` that is alive, on this thread.
+    let state = unsafe {
+        Rc::increment_strong_count(state);
+        Rc::from_raw(state)
+    };
+    let id = window as usize as WindowId;
+    match message {
+        WM_CLOSE => {
+            served::deliver(id, Event::Close);
+            return 0;
+        }
+        WM_TIMER if wparam == TURN => {
+            served::turn();
+            return 0;
+        }
+        WM_SIZING => {
+            // SAFETY: the message's `lParam` is the rect being dragged, writable.
+            if let Some(rect) = unsafe { (lparam as *mut RECT).as_mut() } {
+                constrain(&state, wparam as u32, rect);
+                return 1;
+            }
+        }
+        WM_SIZE if wparam != SIZE_MINIMIZED as usize && !state.own.get() => {
+            let size = (lparam as u32 & 0xffff, (lparam as u32 >> 16) & 0xffff);
+            if state.size.replace(size) != size {
+                served::deliver(id, Event::Resized(EditorSize::new(size.0, size.1)));
+            }
+            return 0;
+        }
+        WM_DPICHANGED => {
+            // SAFETY: the message's `lParam` is the rect Windows suggests.
+            if let Some(rect) = unsafe { (lparam as *const RECT).as_ref() } {
+                // The place alone: the size is the plugin's, which the scale may change.
+                // SAFETY: a window of this thread.
+                served::without(|| unsafe {
+                    SetWindowPos(
+                        window,
+                        ptr::null_mut(),
+                        rect.left,
+                        rect.top,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    )
+                });
+            }
+            let scale = f64::from((wparam & 0xffff) as u32) / 96.0;
+            served::deliver(id, Event::Scale(scale));
+            return 0;
+        }
+        WM_ACTIVATE => {
+            let focused = (wparam & 0xffff) as u32 != WA_INACTIVE;
+            served::deliver(id, Event::Focus(focused));
+        }
+        WM_SETFOCUS => {
+            // SAFETY: a window of this thread and its child, when it has one.
+            unsafe {
+                let child = GetWindow(window, GW_CHILD);
+                if !child.is_null() {
+                    SetFocus(child);
+                }
+            }
+            return 0;
+        }
+        // One the plugin took goes no further.
+        WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
+            if key(&state, message, wparam, lparam) =>
+        {
+            return 0;
+        }
+        _ => {}
+    }
+    // SAFETY: the arguments the system gave.
+    unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+impl Window {
+    pub(crate) fn id(&self) -> WindowId {
+        self.0.window as usize as WindowId
+    }
+
+    pub(crate) fn scale(&self) -> f64 {
+        // SAFETY: a window of this thread.
+        let dpi = unsafe { GetDpiForWindow(self.0.window) };
+        if dpi == 0 { 1.0 } else { f64::from(dpi) / 96.0 }
+    }
+
+    /// Gives the client area `size`; false for a size no window has.
+    pub(crate) fn resize(&self, size: EditorSize) -> bool {
+        let sides = 1..=SIDE;
+        if !sides.contains(&size.width) || !sides.contains(&size.height) {
+            return false;
+        }
+        let window = self.0.window;
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: size.width as i32,
+            bottom: size.height as i32,
+        };
+        self.0.size.set((size.width, size.height));
+        self.0.own.set(true);
+        // SAFETY: a window of this thread and a writable rect.
+        let done = served::without(|| unsafe {
+            let style = GetWindowLongPtrW(window, GWL_STYLE) as u32;
+            AdjustWindowRectExForDpi(
+                &mut rect,
+                style,
+                0,
+                WS_EX_APPWINDOW,
+                GetDpiForWindow(window),
+            );
+            SetWindowPos(
+                window,
+                ptr::null_mut(),
+                0,
+                0,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            ) != 0
+        });
+        self.0.own.set(false);
+        done
+    }
+
+    pub(crate) fn resizable(&self) -> bool {
+        self.0.resizable.get()
+    }
+
+    pub(crate) fn set_resizable(&self, resizable: bool) {
+        self.0.resizable.set(resizable);
+        let window = self.0.window;
+        self.0.own.set(true);
+        // SAFETY: a window of this thread.
+        served::without(|| unsafe {
+            let visible = GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_VISIBLE;
+            let style = STYLE | visible | if resizable { RESIZING } else { 0 };
+            SetWindowLongPtrW(window, GWL_STYLE, style as isize);
+            SetWindowPos(
+                window,
+                ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        });
+        self.0.own.set(false);
+        // Another frame around the same window leaves another client area.
+        let (width, height) = self.0.size.get();
+        self.resize(EditorSize::new(width, height));
+    }
+
+    /// Shows the window and asks for it to be in front. Windows lets a process that is not in front do that only when
+    /// the one that is allows it; otherwise the window is shown and its taskbar button flashes.
+    pub(crate) fn show(&self) {
+        let window = self.0.window;
+        // SAFETY: a window of this thread.
+        served::without(|| unsafe {
+            ShowWindow(window, SW_SHOWNORMAL);
+            SetForegroundWindow(window);
+        });
+    }
+}
+
+impl HasWindowHandle for Window {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let window = NonZeroIsize::new(self.0.window as isize).ok_or(HandleError::Unavailable)?;
+        let raw = RawWindowHandle::Win32(Win32WindowHandle::new(window));
+        // SAFETY: the window exists for as long as `self` does, which the handle borrows.
+        Ok(unsafe { WindowHandle::borrow_raw(raw) })
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        let window = self.0.window;
+        // SAFETY: the window this made, on its thread. Its procedure no longer finds the state.
+        served::without(|| unsafe {
+            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+            DestroyWindow(window);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;

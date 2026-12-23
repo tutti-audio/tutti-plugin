@@ -15,16 +15,26 @@ use windows_sys::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, INFINITE,
     SetEvent, SetWaitableTimer, TIMER_ALL_ACCESS,
 };
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
     PeekMessageW, QS_ALLINPUT, TranslateMessage,
 };
 
-use crate::os::Woken;
+use crate::os::{Served, Woken, served};
 
 mod priority;
+mod window;
 
 pub(crate) use priority::realtime;
+pub(crate) use window::{Window, Windows};
+
+/// Windows wants nothing around a pass.
+pub(crate) fn pool<R>(pass: impl FnOnce() -> R) -> R {
+    pass()
+}
 
 /// The most messages one wait dispatches, so that a plugin that posts them without end does not keep the thread from
 /// the rest. What is left ends the next wait at once.
@@ -58,10 +68,14 @@ pub(crate) struct MainLoop {
 }
 
 impl MainLoop {
-    /// Also makes the thread a single-threaded apartment with OLE, which plugins expect of a host's main thread, as the
+    /// Also says that the process reads each display's DPI itself, as a plugin's editor in it is told the scale
+    /// (`set_scale`, `setContentScaleFactor`), and makes the thread a single-threaded apartment with OLE, which plugins expect of a host's main thread, as the
     /// VST 3 SDK's sample host does with `CoInitialize` and its module loader with `OleInitialize`. It is not undone:
     /// the process ends with plugins that may still use it.
     pub(crate) fn new() -> io::Result<(MainLoop, Waker)> {
+        // Refused when the executable's manifest has said it already, which then stands.
+        // SAFETY: a value of the system's, taken by the process before it has a window.
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         // SAFETY: the argument is reserved and must be null.
         let ole = unsafe { OleInitialize(ptr::null()) };
         if ole < 0 {
@@ -90,6 +104,7 @@ impl MainLoop {
         &mut self,
         until: Option<Instant>,
         _: &[(K, Descriptor)],
+        served: &mut dyn Served,
     ) -> Woken<K> {
         let mut handles = [raw(&self.wake), ptr::null_mut()];
         let mut count = 1;
@@ -112,18 +127,21 @@ impl MainLoop {
         }
         // SAFETY: the first `count` handles are live. `MWMO_INPUTAVAILABLE` also ends the wait for input that an
         // earlier look at the queue saw and left.
-        unsafe {
-            MsgWaitForMultipleObjectsEx(
-                count,
-                handles.as_ptr(),
-                timeout,
-                QS_ALLINPUT,
-                MWMO_INPUTAVAILABLE,
-            )
-        };
-        // The wait's result is not asked what there is: a message can have come beside the wake, and a sent one is
-        // handled inside the look at the queue, which does not say so.
-        pump();
+        served::during(served, || {
+            // SAFETY: as above. A sent message is handled inside the wait.
+            unsafe {
+                MsgWaitForMultipleObjectsEx(
+                    count,
+                    handles.as_ptr(),
+                    timeout,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                )
+            };
+            // The wait's result is not asked what there is: a message can have come beside the wake, and a sent one is
+            // handled inside the look at the queue, which does not say so.
+            pump();
+        });
         Woken {
             ready: Vec::new(),
             called: true,

@@ -1,9 +1,11 @@
 //! The plugins of this server and the answers to what the client asks of them, all on the main thread.
 
 mod active;
+mod editor;
 mod run_loop;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
@@ -13,7 +15,7 @@ use tutti_plugin_host::{Host, Load, Plugin};
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::audio::Signal;
-use crate::os::Waker;
+use crate::os::{self, Waker};
 use crate::plugins::active::{Active, End};
 
 /// One loaded plugin.
@@ -21,6 +23,8 @@ struct Instance {
     /// What its wake and its audio thread raise.
     signal: Arc<Signal>,
     state: State,
+    /// Its editor's window, while open.
+    window: editor::Slot,
 }
 
 enum State {
@@ -35,6 +39,8 @@ pub(crate) struct Plugins {
     waker: Waker,
     /// By the client's ids.
     plugins: HashMap<InstanceId, Instance>,
+    /// What the editors' windows are made by.
+    windows: os::Windows,
 }
 
 impl Plugins {
@@ -44,6 +50,7 @@ impl Plugins {
             channel,
             waker,
             plugins: HashMap::new(),
+            windows: os::Windows::new(),
         }
     }
 
@@ -149,6 +156,7 @@ impl Plugins {
     /// Sends `notices`, but for the change of a run loop, which the server serves and the client has no use for.
     fn tell_notices(&mut self, plugin: InstanceId, mut notices: Vec<Notice>) {
         notices.retain(|notice| *notice != Notice::RunLoopChanged);
+        self.editor_notices(plugin, &mut notices);
         if !notices.is_empty() {
             self.tell(&Message::Notices { plugin, notices });
         }
@@ -187,6 +195,7 @@ impl Plugins {
         let Some(Instance {
             signal,
             state: State::Active(active),
+            ..
         }) = self.plugins.get_mut(&id)
         else {
             return;
@@ -208,6 +217,7 @@ impl Plugins {
         let Some(Instance {
             signal,
             state: State::Active(active),
+            window,
         }) = self.plugins.remove(&id)
         else {
             return;
@@ -216,9 +226,14 @@ impl Plugins {
             return;
         };
         if let Some((plugin, notices)) = ended.plugin {
-            self.tell_notices(id, notices);
             let state = State::Inactive(plugin);
-            self.plugins.insert(id, Instance { signal, state });
+            let instance = Instance {
+                signal,
+                state,
+                window,
+            };
+            self.plugins.insert(id, instance);
+            self.tell_notices(id, notices);
         }
         self.send(ended.how.name(), ended.call, id, ended.answer);
     }
@@ -240,9 +255,17 @@ impl Plugins {
                 let signal = Arc::new(Signal::new(self.waker.clone()));
                 let raise = Arc::clone(&signal);
                 let host = Host::new(host_name, host_version).with_wake(move || raise.raise());
-                let loaded = Load::new(file, &plugin, host).run(self.main)?;
+                let window = editor::Slot::default();
+                let loaded = Load::new(file, &plugin, host)
+                    .with_editor_resize(editor::resize(Rc::clone(&window)))
+                    .run(self.main)?;
                 let state = State::Inactive(loaded);
-                self.plugins.insert(id, Instance { signal, state });
+                let instance = Instance {
+                    signal,
+                    state,
+                    window,
+                };
+                self.plugins.insert(id, instance);
                 Ok(Answer::Loaded)
             }
             Ask::Abandon => {
@@ -270,16 +293,29 @@ impl Plugins {
                         "activate: the plugin is active",
                     ));
                 };
-                let signal = instance.signal;
+                let Instance { signal, window, .. } = instance;
                 let (state, answer) = if wide {
                     active::activate::<f64>(id, plugin, setup, handles, &edits, &signal)
                 } else {
                     active::activate::<f32>(id, plugin, setup, handles, &edits, &signal)
                 };
                 if let Some(state) = state {
-                    self.plugins.insert(id, Instance { signal, state });
+                    let instance = Instance {
+                        signal,
+                        state,
+                        window,
+                    };
+                    self.plugins.insert(id, instance);
                 }
                 answer
+            }
+            Ask::OpenEditor { title } => self.open_editor(id, &title),
+            Ask::CloseEditor => {
+                if !self.plugins.contains_key(&id) {
+                    return Err(closed(name));
+                }
+                self.close_editor(id);
+                Ok(Answer::EditorClosed)
             }
             ask => {
                 let instance = self.plugins.get_mut(&id).ok_or_else(|| closed(name))?;

@@ -7,6 +7,7 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use super::MainLoop;
+use crate::os::tests::Unserved;
 
 static FIRED: AtomicBool = AtomicBool::new(false);
 
@@ -24,7 +25,7 @@ fn a_windows_timer_is_dispatched() {
     // Only a hang runs this out.
     let until = Instant::now() + Duration::from_secs(60);
     while !FIRED.load(Ordering::SeqCst) && Instant::now() < until {
-        let _ = main_loop.wait::<()>(Some(until), &[]);
+        let _ = main_loop.wait::<()>(Some(until), &[], &mut Unserved);
     }
     // SAFETY: the timer made above, of this thread.
     unsafe { KillTimer(ptr::null_mut(), timer) };

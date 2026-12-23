@@ -9,8 +9,17 @@ use rustix::event::{EventfdFlags, eventfd};
 use tutti_plugin_host::FdEvents;
 use tutti_plugin_host::web_time::Instant;
 
-use crate::os::Woken;
 use crate::os::unix::{Descriptor, Waker, Wakes};
+use crate::os::{Served, Woken};
+
+mod window;
+
+pub(crate) use window::{Window, Windows};
+
+/// Linux wants nothing around a pass.
+pub(crate) fn pool<R>(pass: impl FnOnce() -> R) -> R {
+    pass()
+}
 
 pub(crate) struct MainLoop {
     wakes: Wakes,
@@ -27,6 +36,7 @@ impl MainLoop {
         &mut self,
         until: Option<Instant>,
         watch: &[(K, Descriptor)],
+        _: &mut dyn Served,
     ) -> Woken<K> {
         let mut fds = Vec::with_capacity(1 + watch.len());
         fds.push(entry(self.wakes.reader.as_raw_fd(), libc::POLLIN));

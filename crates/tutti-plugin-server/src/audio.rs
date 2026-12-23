@@ -206,11 +206,14 @@ fn run<F: Width>(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         signal.in_block.store(true, Ordering::SeqCst);
-        let realtime = RealtimeScope::enter();
-        let len = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
-        // A client that is gone is found by the next receive.
-        let _ = responder.reply(received.seq, &audio.reply[..len]);
-        drop(realtime);
+        // What the plugin's Objective-C hands out unowned in a block is released with it.
+        crate::os::pool(|| {
+            let realtime = RealtimeScope::enter();
+            let len = audio.answer(received.len, signal.restores.load(Ordering::Acquire));
+            // A client that is gone is found by the next receive.
+            let _ = responder.reply(received.seq, &audio.reply[..len]);
+            drop(realtime);
+        });
         signal.in_block.store(false, Ordering::SeqCst);
         // The main thread takes what the block raised.
         signal.raise();

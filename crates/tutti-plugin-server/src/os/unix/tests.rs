@@ -5,6 +5,7 @@ use tutti_plugin_host::web_time::Instant;
 
 use super::*;
 use crate::os::MainLoop;
+use crate::os::tests::Unserved;
 
 fn read_of(fd: RawFd) -> Descriptor {
     Descriptor {
@@ -23,7 +24,7 @@ fn a_ready_descriptor_is_reported_and_an_idle_one_is_not() {
         (1, read_of(idle.as_raw_fd())),
         (2, read_of(ready.as_raw_fd())),
     ];
-    let woken = main_loop.wait(None, &watch);
+    let woken = main_loop.wait(None, &watch, &mut Unserved);
     let told: Vec<_> = woken
         .ready
         .iter()
@@ -42,7 +43,7 @@ fn a_closed_descriptor_does_not_end_the_wait() {
     let until = Instant::now() + Duration::from_millis(100);
     let mut returns = 0;
     while Instant::now() < until {
-        let woken = main_loop.wait(Some(until), &watch);
+        let woken = main_loop.wait(Some(until), &watch, &mut Unserved);
         assert!(woken.ready.is_empty());
         returns += 1;
     }

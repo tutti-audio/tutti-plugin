@@ -8,6 +8,7 @@ use tutti_plugin_types::{
     Closed, Error, ErrorKind, InstanceId, Notice, ParamInfo, Ports, Setup, State,
 };
 
+use crate::Editor;
 use crate::Reply;
 use crate::activation::{self, Activate};
 use crate::connection::Connection;
@@ -87,6 +88,12 @@ impl Plugin {
             Answer::Restored => Some(()),
             _ => None,
         })
+    }
+
+    /// The plugin's editor, in a window of the server's. It is always `Some`: whether the plugin has an editor is
+    /// known only to the server, and [`Editor::open`] says it.
+    pub fn editor(&mut self) -> Option<Editor<'_>> {
+        Some(Editor::new(&self.connection, self.id))
     }
 
     /// What the plugin told the host since the last take, of what has arrived. It never waits.

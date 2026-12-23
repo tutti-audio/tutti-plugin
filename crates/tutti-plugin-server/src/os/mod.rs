@@ -1,12 +1,20 @@
 //! What differs between the operating systems, and so all of the crate's `unsafe`: the main thread's wait and its wake,
-//! the descriptors of a plugin's run loop, and real-time priority.
+//! the descriptors of a plugin's run loop, the editor windows and real-time priority.
 //!
 //! Each system's file has the same items:
 //!
 //! - `MainLoop::new` gives the wait of the thread that calls it, which is the plugins' main thread, and its [`Waker`].
 //!   `MainLoop::wait` returns when its `until` has passed, a [`Waker`] was used since the last return, a descriptor it
 //!   was given is ready or the OS brought the thread something to do, and it does that before it returns. It may return
-//!   early.
+//!   early. While the OS keeps the thread in a loop of its own (Windows' modal move, size and menu loops, macOS's event
+//!   tracking), the wait has [`Served`] do the server's work.
+//! - `Windows` makes the editor windows: `Windows::create` gives a hidden `Window`, and the first one connects to the
+//!   display, an error without one. `Windows::poll` gives what happened to the windows and was not told to [`Served`]
+//!   during a wait. `Windows::unhandled` passes on the last key `poll` gave that the plugin did not take.
+//!   `Windows::watch` adds what a wait watches for the windows' sake.
+//! - `Window`, dropped to destroy it: its raw handle, `id`, `scale`, `resize`, `set_resizable`, `resizable` and `show`.
+//!   What `resize` and `set_resizable` do to the window is told to nobody.
+//! - `pool` runs one pass of a thread's loop, with what the OS wants around it (macOS: an autorelease pool).
 //! - `Waker::wake`, from any thread: it allocates, locks and waits for nothing, and a wake before the wait is not lost.
 //! - `Descriptor`, one file descriptor of a plugin's run loop with its events; `watch` lists a run loop's, and `tell`
 //!   tells it of the ready ones. Windows has none.
@@ -16,19 +24,26 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(windows, target_os = "macos"))]
+mod served;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
 mod windows;
 
+use tutti_plugin_host::EditorSize;
+use tutti_plugin_host::keyboard_types::{Key, KeyState, KeyboardEvent, Location, Modifiers};
+
 #[cfg(all(unix, not(target_os = "macos")))]
-pub(crate) use linux::MainLoop;
+pub(crate) use linux::{MainLoop, Window, Windows, pool};
 #[cfg(target_os = "macos")]
-pub(crate) use macos::MainLoop;
+pub(crate) use macos::{MainLoop, Window, Windows, pool};
 #[cfg(unix)]
 pub(crate) use unix::{Descriptor, Waker, realtime, tell, watch};
 #[cfg(windows)]
-pub(crate) use windows::{Descriptor, MainLoop, Waker, realtime, tell, watch};
+pub(crate) use windows::{
+    Descriptor, MainLoop, Waker, Window, Windows, pool, realtime, tell, watch,
+};
 
 /// What a wait brought.
 pub(crate) struct Woken<K> {
@@ -36,6 +51,68 @@ pub(crate) struct Woken<K> {
     pub(crate) ready: Vec<(K, Descriptor)>,
     /// The OS may have called into a plugin during the wait: a window message, a run loop's timer.
     pub(crate) called: bool,
+}
+
+/// The name of one window, while it exists.
+pub(crate) type WindowId = u64;
+
+/// What happened to a window.
+pub(crate) enum Event {
+    /// Its user asked to close it. The window stays until it is dropped.
+    Close,
+    /// Its user, or the OS, gave it another size.
+    Resized(EditorSize),
+    /// The display's scale is another one (not on macOS, whose sizes are logical).
+    #[cfg_attr(
+        target_os = "macos",
+        allow(dead_code, reason = "macOS has no scale to tell of")
+    )]
+    Scale(f64),
+    /// It has the keyboard focus, or has lost it.
+    Focus(bool),
+    /// A key reached the window itself, not taken by a window inside it.
+    Key(KeyboardEvent),
+}
+
+/// The server, as a wait calls it.
+#[cfg_attr(
+    all(unix, not(target_os = "macos")),
+    allow(dead_code, reason = "X11 has no loop of its own that keeps the thread")
+)]
+pub(crate) trait Served {
+    /// Takes what requests, timers and signals wait, without waiting.
+    fn turn(&mut self);
+
+    /// Something happened to `window`; true for a key the plugin took.
+    fn event(&mut self, window: WindowId, event: Event) -> bool;
+
+    /// The size `window` is to have, its user asking for `size`.
+    fn sizing(&mut self, window: WindowId, size: EditorSize) -> EditorSize;
+}
+
+/// A press or release of `key`, with the modifiers held as the OS says them.
+fn key_event(
+    key: Key,
+    down: bool,
+    [shift, control, alt, meta]: [bool; 4],
+    numpad: bool,
+) -> KeyboardEvent {
+    let mut modifiers = Modifiers::empty();
+    modifiers.set(Modifiers::SHIFT, shift);
+    modifiers.set(Modifiers::CONTROL, control);
+    modifiers.set(Modifiers::ALT, alt);
+    modifiers.set(Modifiers::META, meta);
+    KeyboardEvent {
+        state: if down { KeyState::Down } else { KeyState::Up },
+        key,
+        location: if numpad {
+            Location::Numpad
+        } else {
+            Location::Standard
+        },
+        modifiers,
+        ..KeyboardEvent::default()
+    }
 }
 
 #[cfg(test)]

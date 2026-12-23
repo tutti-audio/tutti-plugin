@@ -18,7 +18,7 @@ use tutti_units::Normalized;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -90,6 +90,11 @@ pub enum Ask<'a> {
         id: ParamId,
         plain: f64,
     },
+    /// Opens the editor in a window of the server's titled `title`.
+    OpenEditor {
+        title: Cow<'a, str>,
+    },
+    CloseEditor,
     Close,
 }
 
@@ -111,6 +116,8 @@ impl Ask<'_> {
             Ask::TextToValue { .. } => "text_to_value",
             Ask::ToPlain { .. } => "to_plain",
             Ask::ToNormalized { .. } => "to_normalized",
+            Ask::OpenEditor { .. } => "open",
+            Ask::CloseEditor => "close",
             Ask::Close => "close",
         }
     }
@@ -135,6 +142,8 @@ pub enum Message {
         activation: Activation,
         counts: ControllerCounts,
     },
+    /// The editor of `plugin` opened or closed, sent before what follows from it.
+    Editor { plugin: InstanceId, open: bool },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -161,6 +170,8 @@ pub enum Answer {
     Value(Normalized),
     Text(String),
     Plain(f64),
+    EditorOpened,
+    EditorClosed,
     Closed(Closed),
 }
 

@@ -8,6 +8,7 @@
 //!   the app likes: the plugins of one server end together. [`Server::kill`] and [`Server::exit`].
 //! - [`Plugin`]: a loaded, inactive plugin. [`Plugin::activate`] gives the in-process host's two halves of an active
 //!   one: a [`Controller`] for the main thread and a [`Processor`] for the audio thread.
+//! - [`Editor`]: a plugin's own window, which the server makes and runs.
 //! - [`Reply`]: what asks the server returns one at once, the receiving end of one answer.
 //! - [`Host`]: who is hosting, and the wake that runs when an answer or a notice has arrived.
 //!
@@ -61,6 +62,7 @@
 
 mod activation;
 mod connection;
+mod editor;
 mod gestures;
 mod heard;
 mod host;
@@ -73,6 +75,7 @@ mod values;
 pub mod wire;
 
 pub use activation::{Activate, Close, Controller, Deactivate, Deactivated};
+pub use editor::Editor;
 pub use host::Host;
 pub use plugin::Plugin;
 pub use processor::{ProcessError, Processor, PushError, PushErrorKind};

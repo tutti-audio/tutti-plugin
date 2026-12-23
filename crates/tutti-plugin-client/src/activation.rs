@@ -21,7 +21,7 @@ use crate::heard::Heard;
 use crate::values::{self, Values};
 use crate::wire::block::Shape;
 use crate::wire::{Answer, Ask};
-use crate::{Plugin, Processor, Reply};
+use crate::{Editor, Plugin, Processor, Reply};
 
 /// What an activation answers.
 pub type Activate<F> = Reply<Result<(Controller, Processor<F>), Failed<Plugin>>>;
@@ -228,6 +228,11 @@ impl Controller {
     #[must_use]
     pub fn realtime_refused(&self) -> Option<&Error> {
         self.realtime.as_ref()
+    }
+
+    /// The editor of the active plugin, as [`Plugin::editor`](crate::Plugin::editor).
+    pub fn editor(&mut self) -> Option<Editor<'_>> {
+        Some(Editor::new(&self.connection, self.id))
     }
 
     /// Sets a parameter, as `tutti_plugin_host::Controller::set`. It never waits: the value is recorded here, goes to

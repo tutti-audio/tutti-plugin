@@ -1,0 +1,448 @@
+//! The editor windows on macOS: `NSWindow`s of the server's `NSApplication`, which is made for the first of them as an
+//! accessory (no Dock icon, no menu bar).
+//!
+//! The server runs no `[NSApp run]`: it takes the application's events after each wait and sends them on. While a user
+//! drags a window's edge or holds a menu open, AppKit runs the run loop itself, in its event-tracking or modal mode, so
+//! a timer in those modes gives the server a turn there. Sizes are in points, as `gui.h` and `iplugview.h` have them on
+//! macOS, so there is no scale.
+//!
+//! What the VST 3 SDK's sample host does is followed (`editorhost`, `mac/window.mm`): the size a user drags to is asked
+//! of the plugin as it is dragged, the editor's parent is the content view, and a new size keeps the window's top left.
+
+use std::cell::{Cell, OnceCell};
+use std::ffi::c_void;
+use std::io;
+use std::ptr::{self, NonNull};
+use std::rc::Rc;
+
+use core_foundation_sys::base::{CFRelease, kCFAllocatorDefault};
+use core_foundation_sys::dictionary::CFDictionaryRef;
+use core_foundation_sys::runloop::{
+    CFRunLoopAddTimer, CFRunLoopGetCurrent, CFRunLoopTimerCreate, CFRunLoopTimerRef,
+};
+use core_foundation_sys::string::CFStringRef;
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSEventTrackingRunLoopMode, NSModalPanelRunLoopMode, NSWindow,
+    NSWindowDelegate, NSWindowStyleMask,
+};
+use objc2_foundation::{
+    MainThreadMarker, NSDate, NSDefaultRunLoopMode, NSNotification, NSObject, NSObjectProtocol,
+    NSPoint, NSRect, NSSize, NSString,
+};
+use raw_window_handle::{
+    AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
+};
+use tutti_plugin_host::EditorSize;
+use tutti_plugin_host::keyboard_types::{Key, NamedKey};
+
+use crate::os::macos::Descriptor;
+use crate::os::{Event, WindowId, key_event, served};
+
+/// How often, in seconds, the server gets a turn while AppKit runs the loop.
+const TURN_EVERY: f64 = 0.01;
+/// The most events taken at once, so that a flood does not keep the loop from its requests.
+const EVENTS: usize = 100;
+/// The largest side given to a window.
+const SIDE: u32 = 32767;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    /// Null for a process with no window server: a daemon, a session over SSH.
+    fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
+}
+
+thread_local! {
+    static APP: OnceCell<Retained<NSApplication>> = const { OnceCell::new() };
+}
+
+/// Takes the application's events and sends them on; true when there was one. Nothing before the first window.
+pub(super) fn pump() -> bool {
+    let Some(app) = APP.with(|app| app.get().cloned()) else {
+        return false;
+    };
+    let past = NSDate::distantPast();
+    let mut any = false;
+    for _ in 0..EVENTS {
+        // SAFETY: a mode AppKit defines.
+        let mode = unsafe { NSDefaultRunLoopMode };
+        let event = app.nextEventMatchingMask_untilDate_inMode_dequeue(
+            NSEventMask::Any,
+            Some(&past),
+            mode,
+            true,
+        );
+        let Some(event) = event else { break };
+        app.sendEvent(&event);
+        any = true;
+    }
+    app.updateWindows();
+    any
+}
+
+/// The application, made at the first window.
+fn application() -> io::Result<(Retained<NSApplication>, MainThreadMarker)> {
+    let no = || io::Error::other("no display: this process has no window server");
+    let mtm = MainThreadMarker::new().ok_or_else(no)?;
+    if let Some(app) = APP.with(|app| app.get().cloned()) {
+        return Ok((app, mtm));
+    }
+    // SAFETY: no arguments; the dictionary is this caller's to release.
+    let session = unsafe { CGSessionCopyCurrentDictionary() };
+    if session.is_null() {
+        return Err(no());
+    }
+    // SAFETY: not null, and released once.
+    unsafe { CFRelease(session.cast()) };
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    app.finishLaunching();
+    // SAFETY: the callback needs no context. The timer lives as long as the process, which keeps its reference.
+    let timer = unsafe {
+        CFRunLoopTimerCreate(
+            kCFAllocatorDefault,
+            0.0,
+            TURN_EVERY,
+            0,
+            0,
+            turn,
+            ptr::null_mut(),
+        )
+    };
+    if timer.is_null() {
+        return Err(io::Error::other("no timer for the windows"));
+    }
+    // SAFETY: modes AppKit defines.
+    for mode in unsafe { [NSEventTrackingRunLoopMode, NSModalPanelRunLoopMode] } {
+        let mode: *const NSString = mode;
+        // SAFETY: a live timer, the thread's run loop, and an `NSString`, which is a `CFString`.
+        unsafe { CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, mode as CFStringRef) };
+    }
+    APP.with(|kept| {
+        let _ = kept.set(app.clone());
+    });
+    Ok((app, mtm))
+}
+
+extern "C" fn turn(_: CFRunLoopTimerRef, _: *mut c_void) {
+    served::turn();
+}
+
+struct State {
+    id: WindowId,
+    /// The size of the content view the server last gave or was last told.
+    size: Cell<(u32, u32)>,
+    /// The server is changing the window, whose sizes on the way are nobody's news.
+    own: Cell<bool>,
+}
+
+define_class!(
+    // SAFETY: `NSObject` asks nothing of a subclass, and there is no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Rc<State>]
+    struct Delegate;
+
+    // SAFETY: the protocol of `NSObject`, which the superclass gives.
+    unsafe impl NSObjectProtocol for Delegate {}
+
+    // SAFETY: the methods have the protocol's signatures.
+    unsafe impl NSWindowDelegate for Delegate {
+        #[unsafe(method(windowShouldClose:))]
+        fn should_close(&self, _: &NSWindow) -> bool {
+            served::deliver(self.ivars().id, Event::Close);
+            false
+        }
+
+        #[unsafe(method(windowWillResize:toSize:))]
+        fn will_resize(&self, window: &NSWindow, frame: NSSize) -> NSSize {
+            let asked = window.contentRectForFrameRect(NSRect::new(NSPoint::ZERO, frame));
+            let asked = editor_size(asked.size);
+            match served::sizing(self.ivars().id, asked) {
+                Some(size) if size != asked => {
+                    window
+                        .frameRectForContentRect(NSRect::new(NSPoint::ZERO, points(size)))
+                        .size
+                }
+                _ => frame,
+            }
+        }
+
+        #[unsafe(method(windowDidResize:))]
+        fn did_resize(&self, notification: &NSNotification) {
+            let window = notification.object().and_then(|o| o.downcast::<NSWindow>().ok());
+            let Some(view) = window.and_then(|window| window.contentView()) else {
+                return;
+            };
+            let size = editor_size(view.frame().size);
+            let state = self.ivars();
+            if state.own.get() {
+                return;
+            }
+            if state.size.replace((size.width, size.height)) != (size.width, size.height) {
+                served::deliver(state.id, Event::Resized(size));
+            }
+        }
+
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn did_become_key(&self, _: &NSNotification) {
+            served::deliver(self.ivars().id, Event::Focus(true));
+        }
+
+        #[unsafe(method(windowDidResignKey:))]
+        fn did_resign_key(&self, _: &NSNotification) {
+            served::deliver(self.ivars().id, Event::Focus(false));
+        }
+    }
+);
+
+define_class!(
+    // SAFETY: `NSWindow` may be subclassed, its key methods overridden, and there is no `Drop`.
+    #[unsafe(super(NSWindow))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = WindowId]
+    struct KeyWindow;
+
+    /// The keys no view in the window took.
+    impl KeyWindow {
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            if !deliver_key(*self.ivars(), event, true) {
+                // SAFETY: the superclass's method, with its argument.
+                let () = unsafe { msg_send![super(self), keyDown: event] };
+            }
+        }
+
+        #[unsafe(method(keyUp:))]
+        fn key_up(&self, event: &NSEvent) {
+            if !deliver_key(*self.ivars(), event, false) {
+                // SAFETY: the superclass's method, with its argument.
+                let () = unsafe { msg_send![super(self), keyUp: event] };
+            }
+        }
+    }
+);
+
+fn editor_size(size: NSSize) -> EditorSize {
+    // A float's cast saturates, and takes NaN as 0.
+    EditorSize::new(size.width.round() as u32, size.height.round() as u32)
+}
+
+fn points(size: EditorSize) -> NSSize {
+    NSSize::new(size.width.into(), size.height.into())
+}
+
+/// Tells the server of a key; true when the plugin took it.
+fn deliver_key(window: WindowId, event: &NSEvent, down: bool) -> bool {
+    let flags = event.modifierFlags();
+    let held = [
+        NSEventModifierFlags::Shift,
+        NSEventModifierFlags::Control,
+        NSEventModifierFlags::Option,
+        NSEventModifierFlags::Command,
+    ]
+    .map(|flag| flags.contains(flag));
+    let numpad = flags.contains(NSEventModifierFlags::NumericPad);
+    let typed = event
+        .charactersIgnoringModifiers()
+        .map(|typed| typed.to_string());
+    let Some(key) = name(event.keyCode(), typed) else {
+        return false;
+    };
+    // The arrows say they are on the number pad.
+    let numpad = numpad && matches!(key, Key::Character(_));
+    served::deliver(window, Event::Key(key_event(key, down, held, numpad)))
+}
+
+/// The name of the key with the virtual code `code`, which types `typed`.
+fn name(code: u16, typed: Option<String>) -> Option<Key> {
+    use NamedKey as N;
+    let named = match code {
+        0x24 | 0x4c => N::Enter,
+        0x30 => N::Tab,
+        0x33 => N::Backspace,
+        0x35 => N::Escape,
+        0x73 => N::Home,
+        0x74 => N::PageUp,
+        0x75 => N::Delete,
+        0x77 => N::End,
+        0x79 => N::PageDown,
+        0x7b => N::ArrowLeft,
+        0x7c => N::ArrowRight,
+        0x7d => N::ArrowDown,
+        0x7e => N::ArrowUp,
+        0x7a => N::F1,
+        0x78 => N::F2,
+        0x63 => N::F3,
+        0x76 => N::F4,
+        0x60 => N::F5,
+        0x61 => N::F6,
+        0x62 => N::F7,
+        0x64 => N::F8,
+        0x65 => N::F9,
+        0x6d => N::F10,
+        0x67 => N::F11,
+        0x6f => N::F12,
+        _ => {
+            let typed = typed.filter(|t| !t.is_empty() && !t.chars().any(char::is_control))?;
+            return Some(Key::Character(typed));
+        }
+    };
+    Some(Key::Named(named))
+}
+
+/// macOS has no connection of the server's to watch: the run loop has it.
+pub(crate) struct Windows;
+
+pub(crate) struct Window {
+    window: Retained<KeyWindow>,
+    /// The window's delegate, which it does not keep itself.
+    _delegate: Retained<Delegate>,
+    state: Rc<State>,
+    resizable: Cell<bool>,
+}
+
+const STYLE: NSWindowStyleMask = NSWindowStyleMask::Titled
+    .union(NSWindowStyleMask::Closable)
+    .union(NSWindowStyleMask::Miniaturizable);
+
+impl Windows {
+    pub(crate) fn new() -> Windows {
+        Windows
+    }
+
+    pub(crate) fn create(&mut self, title: &str) -> io::Result<Window> {
+        let (_, mtm) = application()?;
+        thread_local! {
+            static LAST: Cell<WindowId> = const { Cell::new(0) };
+        }
+        let id = LAST.get() + 1;
+        LAST.set(id);
+        let state = Rc::new(State {
+            id,
+            size: Cell::new((1, 1)),
+            own: Cell::new(false),
+        });
+        let rect = NSRect::new(NSPoint::ZERO, NSSize::new(1.0, 1.0));
+        let window = KeyWindow::alloc(mtm).set_ivars(id);
+        // SAFETY: `NSWindow`'s designated initialiser, with its argument types.
+        let window: Retained<KeyWindow> = served::without(|| unsafe {
+            msg_send![
+                super(window),
+                initWithContentRect: rect,
+                styleMask: STYLE,
+                backing: NSBackingStoreType::Buffered,
+                defer: false
+            ]
+        });
+        let delegate = Delegate::alloc(mtm).set_ivars(Rc::clone(&state));
+        // SAFETY: `NSObject`'s initialiser.
+        let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
+        // SAFETY: the `Window` keeps the reference, so closing must not release one.
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setTitle(&NSString::from_str(title));
+        window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        window.center();
+        Ok(Window {
+            window,
+            _delegate: delegate,
+            state,
+            resizable: Cell::new(false),
+        })
+    }
+
+    pub(crate) fn poll(&mut self) -> Option<(WindowId, Event)> {
+        served::queued()
+    }
+
+    /// A window passes a key on itself.
+    pub(crate) fn unhandled(&mut self, _: WindowId) {}
+
+    /// Nothing: the windows' events come to the thread itself.
+    pub(crate) fn watch<K>(&self, _: K, _: &mut Vec<(K, Descriptor)>) {}
+}
+
+impl Window {
+    pub(crate) fn id(&self) -> WindowId {
+        self.state.id
+    }
+
+    /// macOS sizes are logical: a plugin is given no scale but 1.
+    pub(crate) fn scale(&self) -> f64 {
+        1.0
+    }
+
+    /// Gives the content view `size`, keeping the window's top left; false for a size no window has.
+    pub(crate) fn resize(&self, size: EditorSize) -> bool {
+        let sides = 1..=SIDE;
+        if !sides.contains(&size.width) || !sides.contains(&size.height) {
+            return false;
+        }
+        self.state.size.set((size.width, size.height));
+        self.state.own.set(true);
+        served::without(|| {
+            let old = self.window.frame();
+            let mut frame = self
+                .window
+                .frameRectForContentRect(NSRect::new(old.origin, points(size)));
+            frame.origin.y = old.origin.y + old.size.height - frame.size.height;
+            self.window.setFrame_display(frame, true);
+        });
+        self.state.own.set(false);
+        true
+    }
+
+    pub(crate) fn resizable(&self) -> bool {
+        self.resizable.get()
+    }
+
+    pub(crate) fn set_resizable(&self, resizable: bool) {
+        self.resizable.set(resizable);
+        let style = if resizable {
+            STYLE.union(NSWindowStyleMask::Resizable)
+        } else {
+            STYLE
+        };
+        self.state.own.set(true);
+        served::without(|| self.window.setStyleMask(style));
+        self.state.own.set(false);
+        // Another frame around the same window may leave another content view.
+        let (width, height) = self.state.size.get();
+        self.resize(EditorSize::new(width, height));
+    }
+
+    /// Orders the window in front and asks to be the active application. From macOS 14 the OS decides whether a helper
+    /// process is activated; the window is in front either way, and takes the keyboard once its user clicks it.
+    pub(crate) fn show(&self) {
+        let Ok((app, _)) = application() else { return };
+        served::without(|| {
+            // `activate` is macOS 14's; this works there and before it.
+            #[allow(deprecated)]
+            app.activateIgnoringOtherApps(true);
+            self.window.makeKeyAndOrderFront(None);
+            self.window.orderFrontRegardless();
+        });
+    }
+}
+
+impl HasWindowHandle for Window {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let view = self.window.contentView().ok_or(HandleError::Unavailable)?;
+        let raw = RawWindowHandle::AppKit(AppKitWindowHandle::new(NonNull::from(&*view).cast()));
+        // SAFETY: the window keeps its content view, and exists for as long as `self` does, which the handle borrows.
+        Ok(unsafe { WindowHandle::borrow_raw(raw) })
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        served::without(|| {
+            self.window.setDelegate(None);
+            self.window.orderOut(None);
+            self.window.close();
+        });
+    }
+}

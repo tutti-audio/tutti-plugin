@@ -71,6 +71,8 @@ struct Plugin {
     status: Option<(Activation, ControllerCounts)>,
     /// What the notices keep up of its last activation.
     heard: Option<Heard>,
+    /// What the server last said of its editor.
+    editor_open: bool,
 }
 
 impl Shared {
@@ -190,6 +192,7 @@ impl Connection {
             notices: Vec::new(),
             status: None,
             heard: None,
+            editor_open: false,
         };
         self.shared.state().plugins.insert(plugin, added);
     }
@@ -222,6 +225,12 @@ impl Connection {
                 add_notice(&mut plugin.notices, notice);
             }
         }
+    }
+
+    /// Whether the editor of `plugin` is open, as last heard; false once the server has ended.
+    pub(crate) fn editor_open(&self, plugin: InstanceId) -> bool {
+        let state = self.shared.state();
+        self.shared.exit().is_none() && state.plugins.get(&plugin).is_some_and(|p| p.editor_open)
     }
 
     /// The activation and the controller's counts, as last heard.
@@ -497,6 +506,11 @@ fn arrived(shared: &Shared, message: Message) {
         } => {
             if let Some(plugin) = shared.state().plugins.get_mut(&plugin) {
                 plugin.status = Some((activation, counts));
+            }
+        }
+        Message::Editor { plugin, open } => {
+            if let Some(plugin) = shared.state().plugins.get_mut(&plugin) {
+                plugin.editor_open = open;
             }
         }
     }

@@ -25,8 +25,17 @@ use core_foundation_sys::runloop::{
 use tutti_plugin_host::FdEvents;
 use tutti_plugin_host::web_time::Instant;
 
-use crate::os::Woken;
 use crate::os::unix::{Descriptor, Waker, Wakes};
+use crate::os::{Served, Woken, served};
+
+mod window;
+
+pub(crate) use window::{Window, Windows};
+
+/// Runs `pass` in an autorelease pool, which what AppKit and a plugin's Objective-C hand out unowned goes into.
+pub(crate) fn pool<R>(pass: impl FnOnce() -> R) -> R {
+    objc2::rc::autoreleasepool(|_| pass())
+}
 
 /// A wait with no end, in seconds.
 const FOREVER: f64 = 1e10;
@@ -124,19 +133,28 @@ impl MainLoop {
         &mut self,
         until: Option<Instant>,
         watch: &[(K, Descriptor)],
+        served: &mut dyn Served,
     ) -> Woken<K> {
         self.register(watch);
-        let seconds = until.map_or(FOREVER, |until| {
-            until
-                .saturating_duration_since(Instant::now())
-                .as_secs_f64()
+        served::during(served, || {
+            // What AppKit has queued already wakes no run, so there is none to wait for after it.
+            let seconds = if window::pump() {
+                0.0
+            } else {
+                until.map_or(FOREVER, |until| {
+                    until
+                        .saturating_duration_since(Instant::now())
+                        .as_secs_f64()
+                })
+            };
+            // SAFETY: `file` is live. A callback is made once, so it is asked for before each run; a queue that is
+            // readable now makes it at once.
+            unsafe {
+                CFFileDescriptorEnableCallBacks(self.file, kCFFileDescriptorReadCallBack);
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, 1);
+            }
+            window::pump();
         });
-        // SAFETY: `file` is live. A callback is made once, so it is asked for before each run; a queue that is
-        // readable now makes it at once.
-        unsafe {
-            CFFileDescriptorEnableCallBacks(self.file, kCFFileDescriptorReadCallBack);
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, 1);
-        }
         Woken {
             ready: self.ready(watch),
             called: true,

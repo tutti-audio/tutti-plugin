@@ -13,6 +13,7 @@ use core_foundation_sys::runloop::{
 };
 
 use super::MainLoop;
+use crate::os::tests::Unserved;
 
 static FIRED: AtomicBool = AtomicBool::new(false);
 
@@ -35,7 +36,7 @@ fn a_timer_of_the_run_loop_runs_and_the_wait_returns() {
             CFRelease(timer.cast::<c_void>());
         }
         while !FIRED.load(Ordering::SeqCst) {
-            let _ = main_loop.wait::<()>(None, &[]);
+            let _ = main_loop.wait::<()>(None, &[], &mut Unserved);
         }
         let _ = done.send(());
     });
