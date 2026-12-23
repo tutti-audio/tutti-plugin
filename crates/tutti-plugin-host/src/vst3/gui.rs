@@ -1,10 +1,11 @@
 //! VST 3's editor: the edit controller's `IPlugView`, attached to the app's window.
 
+use keyboard_types::KeyboardEvent;
 use raw_window_handle::HasWindowHandle;
 use tutti_plugin_types::{EditorSize, Error};
 use tutti_vst3::{HostGui, InstanceId, Main, PlatformType, Plugin, PluginGui, ViewRect};
 
-use crate::editor::{EditorBinding, Resize, answer, not_open, plugin_size};
+use crate::editor::{BeforeAttach, EditorBinding, Resize, answer, not_open, plugin_size};
 use crate::vst3::error_map;
 
 /// The host's side of `IPlugFrame::resizeView`.
@@ -48,6 +49,20 @@ fn take_scale<S: Main>(gui: &mut PluginGui<'_, S>, call: &str, scale: f64) -> Re
     }
 }
 
+/// The size and `canResize` of a view not yet attached, as the SDK's sample host asks them to make its window
+/// (`editorhost.cpp`, `createViewAndShow`). A view that gives no size there is left until it is attached.
+fn before_attach<S: Main>(gui: &PluginGui<'_, S>, sized: BeforeAttach<'_>) -> Result<(), Error> {
+    let size = match gui.size() {
+        Ok(size) => plugin_size("open", size.width(), size.height())?,
+        Err(e) if e.kind() == tutti_vst3::ErrorKind::Refused => return Ok(()),
+        Err(e) => {
+            return Err(error_map::vst3("open: the editor did not give its size", e));
+        }
+    };
+    sized(size, gui.can_resize());
+    Ok(())
+}
+
 fn rect(size: EditorSize, call: &str) -> Result<ViewRect, Error> {
     // The sides were checked to fit an `i32`.
     ViewRect::from_size(size.width, size.height).ok_or_else(|| not_open(call))
@@ -80,7 +95,12 @@ impl<S: Main> EditorBinding for Plugin<S> {
         self.gui().is_some_and(|gui| gui.is_attached())
     }
 
-    fn open(&mut self, parent: Box<dyn HasWindowHandle>, scale: f64) -> Result<(), Error> {
+    fn open(
+        &mut self,
+        parent: Box<dyn HasWindowHandle>,
+        scale: f64,
+        sized: Option<BeforeAttach<'_>>,
+    ) -> Result<(), Error> {
         let mut gui = self.gui().ok_or_else(|| not_open("open"))?;
         if gui.is_attached() {
             return Err(Error::new(
@@ -92,10 +112,13 @@ impl<S: Main> EditorBinding for Plugin<S> {
             gui.create_editor()
                 .map_err(|e| error_map::vst3("open: the editor was not made", e))?;
         }
-        let attached = take_scale(&mut gui, "open", scale).and_then(|()| {
-            gui.set_parent(parent)
-                .map_err(|e| error_map::vst3("open: the editor was not put in the window", e))
-        });
+        let attached = sized
+            .map_or(Ok(()), |sized| before_attach(&gui, sized))
+            .and_then(|()| take_scale(&mut gui, "open", scale))
+            .and_then(|()| {
+                gui.set_parent(parent)
+                    .map_err(|e| error_map::vst3("open: the editor was not put in the window", e))
+            });
         if attached.is_err() {
             gui.destroy();
         }
@@ -128,6 +151,23 @@ impl<S: Main> EditorBinding for Plugin<S> {
 
     fn set_scale(&mut self, scale: f64) -> Result<(), Error> {
         take_scale(&mut attached(self, "set_scale")?, "set_scale", scale)
+    }
+
+    fn focus(&mut self, focused: bool) {
+        if let Some(mut gui) = self.gui() {
+            gui.focus(focused);
+        }
+    }
+
+    fn key(&mut self, event: &KeyboardEvent, down: bool) -> bool {
+        self.gui().is_some_and(|mut gui| {
+            let handled = if down {
+                gui.key_down(event)
+            } else {
+                gui.key_up(event)
+            };
+            handled.unwrap_or(false)
+        })
     }
 
     fn close(&mut self) {

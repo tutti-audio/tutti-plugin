@@ -47,6 +47,8 @@ dpi.workspace = true
 web-time = "1"
 bitflags.workspace = true
 raw-window-handle.workspace = true
+# The keys an editor is sent.
+keyboard-types.workspace = true
 arrayvec = { version = "0.7", optional = true }
 flush-denormals.workspace = true
 tutti-rt-metrics.workspace = true

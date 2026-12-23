@@ -1185,6 +1185,7 @@ dependencies = [
  "bitflags",
  "dpi",
  "flush-denormals",
+ "keyboard-types",
  "raw-window-handle",
  "tracing",
  "trybuild",

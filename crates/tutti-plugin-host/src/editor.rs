@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
+use keyboard_types::{KeyState, KeyboardEvent};
 use raw_window_handle::HasWindowHandle;
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
@@ -13,6 +14,9 @@ use crate::{Controller, Plugin};
 /// The app's answer to a resize the plugin asks for, shared with the binding's host.
 pub(crate) type Resize = Rc<RefCell<dyn FnMut(EditorSize) -> bool>>;
 
+/// What an open tells the app before the editor is put in its window.
+pub(crate) type BeforeAttach<'a> = &'a mut dyn FnMut(EditorSize, bool);
+
 /// What a format does for an [`Editor`]. Each call that needs an open editor refuses without one.
 pub(crate) trait EditorBinding {
     /// Whether the plugin has an editor for this window system.
@@ -20,8 +24,22 @@ pub(crate) trait EditorBinding {
 
     fn is_open(&mut self) -> bool;
 
-    /// Makes the editor in `parent`; a failure leaves none.
-    fn open(&mut self, parent: Box<dyn HasWindowHandle>, scale: f64) -> Result<(), Error>;
+    /// Makes the editor in `parent`; a failure leaves none. `sized` is called before the editor is put in the window,
+    /// with the size the plugin would have and whether it resizes; a plugin that gives no size there is not an error.
+    fn open(
+        &mut self,
+        parent: Box<dyn HasWindowHandle>,
+        scale: f64,
+        sized: Option<BeforeAttach<'_>>,
+    ) -> Result<(), Error>;
+
+    /// Tells an attached editor it has the keyboard focus, or has lost it.
+    fn focus(&mut self, _focused: bool) {}
+
+    /// Gives an attached editor a key press or release; true when the plugin handled it.
+    fn key(&mut self, _event: &KeyboardEvent, _down: bool) -> bool {
+        false
+    }
 
     fn size(&mut self) -> Result<EditorSize, Error>;
 
@@ -46,8 +64,9 @@ pub(crate) trait EditorBinding {
 /// and answers the plugin's own requests in the closure of [`Load::with_editor_resize`](crate::Load::with_editor_resize). Closing or
 /// dropping the plugin ends an open editor first; activating and deactivating keep it.
 ///
-/// What only one format has is reached through `as_clap` (floating windows: `gui().create(None,
-/// Embedding::Floating)`) and `as_vst3` (key, wheel and focus forwarding: `gui().key_down`).
+/// Keys and focus are forwarded with [`key`](Self::key) and [`focus`](Self::focus). What only one format has is reached
+/// through `as_clap` (floating windows: `gui().create(None, Embedding::Floating)`) and `as_vst3` (the wheel:
+/// `gui().wheel`).
 ///
 /// A plugin draws and reads its window from its timers and file descriptors, above all on Linux: while the editor is
 /// open the app serves them through [`run_loop`](Plugin::run_loop) from its main loop, or most plugins' windows stay
@@ -87,7 +106,40 @@ impl<'a> Editor<'a> {
         scale: f64,
     ) -> Result<(), Error> {
         check_scale("open", scale)?;
-        self.binding.open(Box::new(parent), scale)
+        self.binding.open(Box::new(parent), scale, None)
+    }
+
+    /// [`open`](Self::open), for an app whose window is not yet the editor's size. `sized` is called with the size the
+    /// plugin would have and whether it [resizes](Self::can_resize), after the scale and before the editor is put in
+    /// the window: the app gives its window that size then, as `gui.h` and the SDK's sample host order it. A VST 3
+    /// plugin is asked before the scale, as that sample does. It is not called for a plugin that gives no size before
+    /// it is in a window; the app then reads [`size`](Self::size) after the open.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open), and [`ErrorKind::Malformed`] for a size the plugin gives that is no size.
+    pub fn open_sized(
+        &mut self,
+        parent: impl HasWindowHandle + 'static,
+        scale: f64,
+        mut sized: impl FnMut(EditorSize, bool),
+    ) -> Result<(), Error> {
+        check_scale("open", scale)?;
+        self.binding.open(Box::new(parent), scale, Some(&mut sized))
+    }
+
+    /// Tells the editor its window has the keyboard focus, or has lost it (VST 3 `IPlugView::onFocus`). CLAP has no
+    /// such call, and nothing happens without an open editor.
+    pub fn focus(&mut self, focused: bool) {
+        self.binding.focus(focused);
+    }
+
+    /// Gives the editor a key the app's window received, pressed or released as `event.state` says (VST 3
+    /// `onKeyDown` and `onKeyUp`, `iplugview.h`: the view receives keyboard events from the host). True when the plugin
+    /// handled it, and the app then does nothing with it. False for CLAP, which has no such call, without an open
+    /// editor, and for a key the format cannot carry.
+    pub fn key(&mut self, event: &KeyboardEvent) -> bool {
+        self.binding.key(event, event.state == KeyState::Down)
     }
 
     /// Whether the editor is open.

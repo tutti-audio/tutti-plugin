@@ -164,6 +164,7 @@ pub use controller::Controller;
 pub use editor::Editor;
 pub use host::Host;
 pub use input::{PushError, PushErrorKind};
+pub use keyboard_types;
 pub use plugin::{Load, Plugin};
 pub use process::ProcessError;
 pub use processor::Processor;
