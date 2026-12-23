@@ -47,6 +47,11 @@
 //! The repository has complete programs in
 //! [`examples`](https://github.com/tutti-audio/tutti-plugin/tree/main/examples).
 //!
+//! The items below come from the crates this one is made of, and examples on their pages use those paths:
+//! `tutti_plugin_host::X` there is `tutti_plugin::in_process::X` or `tutti_plugin::X` here, `tutti_plugin_client::X` is
+//! `server::X`, `tutti_plugin_scan` and `tutti_plugin_db` are [`scan`], `tutti_plugin_ump` is [`ump`],
+//! `tutti_plugin_types::X` is `tutti_plugin::X`, and a crate such as `tutti_units` is the module without the prefix.
+//!
 //! # In your process or in a server?
 //!
 //! | | [`in_process`] | [`server`] |
@@ -108,6 +113,25 @@ pub use tutti_units as units;
 #[cfg(feature = "vst3")]
 pub use tutti_vst3 as vst3;
 
+/// Reads and writes `.vstpreset` files, the files VST 3 hosts and plugins exchange presets in.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::fs::File;
+///
+/// use tutti_plugin::in_process::Plugin;
+/// use tutti_plugin::{PluginId, StatePurpose, vstpreset};
+///
+/// fn save_preset(plugin: &mut Plugin) -> Result<(), Box<dyn std::error::Error>> {
+///     let PluginId::Vst3(class) = plugin.plugin_id() else {
+///         return Err("not a VST 3 plugin".into());
+///     };
+///     let state = plugin.save(StatePurpose::Preset)?;
+///     vstpreset::write(File::create("Warm.vstpreset")?, &class, &state)?;
+///     Ok(())
+/// }
+/// ```
 #[cfg(feature = "vst3")]
 pub use tutti_plugin_host::vstpreset;
 
@@ -132,6 +156,26 @@ pub use tutti_rt_main_thread::MainThreadMarker;
 ///
 /// Start with [`Plugin::load`](in_process::Plugin::load). For ARA, start with `Plugin::ara_factory` (feature `ara`).
 /// What it cannot do is in [`limits`](in_process::limits).
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_plugin::in_process::Plugin;
+/// use tutti_plugin::{Host, MainThreadMarker, StatePurpose};
+///
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
+///     let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread)?;
+///     println!("{}", plugin.name());
+///     for parameter in plugin.params()? {
+///         println!("{}", parameter?.name());
+///     }
+///     let state = plugin.save(StatePurpose::Project)?;
+///     println!("{} bytes of state", state.component.len());
+///     plugin.close()?;
+///     Ok(())
+/// }
+/// ```
 pub mod in_process {
     #[cfg(unix)]
     pub use tutti_plugin_host::FdEvents;
@@ -261,6 +305,36 @@ pub mod scan {
 ///
 /// A [`Converter`](ump::Converter) turns the messages of a MIDI input into events for a plugin, and
 /// [`to_ump`](ump::to_ump) turns a plugin's events back into messages, SysEx messages and note expressions included.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin::Event;
+/// use tutti_plugin::midi1::MidiChannel;
+/// use tutti_plugin::midi1::channel_voice::NoteNumber;
+/// use tutti_plugin::ump::function_block::GroupsSpanned;
+/// use tutti_plugin::ump::midi2::{Attribute, ChannelVoice, Velocity};
+/// use tutti_plugin::ump::{Address, Converter, Group, Message, Ump};
+/// use tutti_plugin::units::Semitones;
+///
+/// // A full pitch bend moves a note by 48 semitones, unless the MIDI device says otherwise.
+/// let mut converter = Converter::new(GroupsSpanned::MIN, Semitones::new(48.0));
+///
+/// let note_on = ChannelVoice::NoteOn {
+///     note: NoteNumber::new(60).unwrap(),
+///     velocity: Velocity::MAX,
+///     attribute: Attribute::NoAttributeData,
+/// };
+/// let address = Address {
+///     group: Group::new(0).unwrap(),
+///     channel: MidiChannel::new(0).unwrap(),
+/// };
+/// let packet = Ump::from(Message::midi2(address, note_on));
+///
+/// // Push each event to the plugin, at the time of the packet.
+/// let events = converter.convert(0, packet);
+/// assert!(matches!(events, [Event::NoteOn { .. }]));
+/// ```
 pub mod ump {
     pub use tutti_plugin_ump::{Converter, Counts, MAX_EVENTS, Packets, ToUmpError, to_ump};
     /// The crate of the packets and messages themselves, `tutti_ump`.
