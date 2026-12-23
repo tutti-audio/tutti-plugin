@@ -490,13 +490,13 @@ fn counts_and_a_failed_call_cross() {
 #[test]
 fn what_an_output_holds_crosses() {
     let mut out = Output::new(&Capacity::default());
-    out.push_param(
+    out.push_param(Timed::new(
         Samples::new(3),
         ParamChange {
             id: ParamId::new(1),
             value: Normalized::new(0.25).unwrap(),
         },
-    );
+    ));
     let json = serde_json::to_string(out.params()).unwrap();
     assert_eq!(
         serde_json::from_str::<Vec<Timed<ParamChange>>>(&json).unwrap(),

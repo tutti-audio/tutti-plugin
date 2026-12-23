@@ -314,13 +314,31 @@ impl Output {
         self.params.clear();
     }
 
-    /// Adds an event at `offset` samples into the block. A host calls this, in the order the events happen.
+    /// Adds an event at `event.offset` samples into the block. A host calls this, in the order the events happen.
     ///
     /// The bytes of a SysEx message are copied.
     ///
     /// If the list is full, or a SysEx message does not fit whole in the room that is left for bytes, the event is
     /// counted in [`lost`](Self::lost). It does not allocate.
-    pub fn push_event(&mut self, offset: Samples, event: OutEvent<'_>) {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_events::Timed;
+    /// use tutti_plugin_types::{Capacity, OutEvent, Output};
+    /// use tutti_units::Samples;
+    ///
+    /// let mut output = Output::new(&Capacity::default());
+    /// let message = [0xF0, 0x7E, 0xF7];
+    /// let event = OutEvent::SysEx { port: 0, data: &message };
+    /// output.push_event(Timed::new(Samples::new(32), event));
+    /// assert_eq!(output.events().next(), Some(Timed::new(Samples::new(32), event)));
+    /// ```
+    pub fn push_event(&mut self, event: Timed<OutEvent<'_>>) {
+        let Timed {
+            offset,
+            value: event,
+        } = event;
         if self.events.len() >= self.most_events {
             return self.add_lost(Losses::lost(1));
         }
@@ -385,13 +403,30 @@ impl Output {
         self.events.push(Timed::new(offset, stored));
     }
 
-    /// Adds a parameter value at `offset` samples into the block. A host calls this, in the order the changes happen,
-    /// or calls [`sort_params`](Self::sort_params) at the end.
+    /// Adds a parameter value at `change.offset` samples into the block. A host calls this, in the order the changes
+    /// happen, or calls [`sort_params`](Self::sort_params) at the end.
     ///
     /// If the list is full, the value is counted in [`lost`](Self::lost).
-    pub fn push_param(&mut self, offset: Samples, change: ParamChange) {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_events::Timed;
+    /// use tutti_param::ParamId;
+    /// use tutti_plugin_types::{Capacity, Output, ParamChange};
+    /// use tutti_units::{Normalized, Samples};
+    ///
+    /// let mut output = Output::new(&Capacity::default());
+    /// let change = ParamChange {
+    ///     id: ParamId::new(7),
+    ///     value: Normalized::new(0.5).unwrap(),
+    /// };
+    /// output.push_param(Timed::new(Samples::ZERO, change));
+    /// assert_eq!(output.params(), [Timed::new(Samples::ZERO, change)]);
+    /// ```
+    pub fn push_param(&mut self, change: Timed<ParamChange>) {
         if self.params.len() < self.most_params {
-            self.params.push(Timed::new(offset, change));
+            self.params.push(change);
         } else {
             self.add_lost(Losses::lost(1));
         }

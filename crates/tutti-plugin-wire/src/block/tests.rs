@@ -1,4 +1,5 @@
 use std::num::NonZeroU32;
+use tutti_events::Timed;
 
 use tutti_buffers::ChannelCount;
 use tutti_midi1::{U7, U14};
@@ -258,14 +259,14 @@ fn no_bytes_panic_a_read() {
         put_event(&mut put, 1, &event);
     }
     let mut out = Output::new(&tutti_plugin_types::Capacity::default());
-    out.push_event(
+    out.push_event(Timed::new(
         Samples::new(1),
         OutEvent::SysEx {
             port: 0,
             data: &data,
         },
-    );
-    out.push_event(
+    ));
+    out.push_event(Timed::new(
         Samples::new(2),
         OutEvent::NoteExpression {
             port: 0,
@@ -274,7 +275,7 @@ fn no_bytes_panic_a_read() {
             id: None,
             expression: Expression::Vibrato(Normalized::new(0.5).unwrap()),
         },
-    );
+    ));
     put_output(&mut put, &out);
     let len = put.written().unwrap();
 
@@ -378,7 +379,7 @@ fn out_events_read_back_as_written() {
     ];
     let mut out = Output::new(&tutti_plugin_types::Capacity::default());
     for (offset, event) in events.into_iter().enumerate() {
-        out.push_event(Samples::new(offset), event);
+        out.push_event(Timed::new(Samples::new(offset), event));
     }
     let mut buf = [0; 512];
     let mut put = Put::new(&mut buf);

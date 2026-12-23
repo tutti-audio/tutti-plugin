@@ -178,13 +178,13 @@ fn late_sysex_messages_come_with_the_next_block_or_are_counted() {
         .put(&mut put);
         let mut written = Output::new(&Default::default());
         let data = [0xF0, n, n, n, 0xF7];
-        written.push_event(
+        written.push_event(Timed::new(
             Samples::new(3),
             OutEvent::SysEx {
                 port: 0,
                 data: &data,
             },
-        );
+        ));
         block::put_output(&mut put, &written);
         put.count(0);
         let len = put.written().expect("it fits");

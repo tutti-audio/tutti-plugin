@@ -1,4 +1,5 @@
 use std::num::NonZeroU32;
+use tutti_events::Timed;
 
 use tutti_plugin_types::{Capacity, OutEvent, Output, ParamChange, ParamId};
 use tutti_units::{Losses, Normalized, Samples, Velocity};
@@ -35,12 +36,12 @@ fn an_output_holds_its_capacity_and_counts_the_rest() {
     let mut out = Output::new(&capacity());
     let fill = |out: &mut Output| {
         out.clear();
-        out.push_event(Samples::ZERO, sysex(&[0xF0, 0xF7]));
+        out.push_event(Timed::new(Samples::ZERO, sysex(&[0xF0, 0xF7])));
         for n in 0..2 {
-            out.push_event(Samples::ZERO, note(60 + n));
+            out.push_event(Timed::new(Samples::ZERO, note(60 + n)));
         }
         for n in 0..3 {
-            out.push_param(Samples::ZERO, change(n));
+            out.push_param(Timed::new(Samples::ZERO, change(n)));
         }
         (bytes(out)[0].as_ptr(), out.params().as_ptr())
     };
@@ -58,8 +59,8 @@ fn an_output_holds_its_capacity_and_counts_the_rest() {
 #[test]
 fn sorted_params_are_in_offset_then_id_order() {
     let mut out = Output::new(&capacity());
-    out.push_param(Samples::new(8), change(1));
-    out.push_param(Samples::new(2), change(2));
+    out.push_param(Timed::new(Samples::new(8), change(1)));
+    out.push_param(Timed::new(Samples::new(2), change(2)));
     out.sort_params();
     let order: Vec<_> = out
         .params()
@@ -93,13 +94,13 @@ fn a_sysex_message_that_does_not_fit_whole_is_dropped() {
     });
     let (first, long, last) = ([0xF0, 1, 0xF7], [0xF0, 2, 2, 2, 0xF7], [0xF0, 3, 3, 0xF7]);
     for data in [&first[..], &long, &last] {
-        out.push_event(Samples::ZERO, sysex(data));
+        out.push_event(Timed::new(Samples::ZERO, sysex(data)));
     }
     assert_eq!(bytes(&out), [&first[..], &last]);
     assert_eq!(out.events().len(), 2);
     assert_eq!(out.lost(), Losses::lost(1));
     out.clear();
-    out.push_event(Samples::ZERO, sysex(&long));
+    out.push_event(Timed::new(Samples::ZERO, sysex(&long)));
     assert_eq!(bytes(&out), [&long[..]]);
     assert_eq!(out.lost(), Losses::lost(1));
 }
@@ -108,8 +109,8 @@ fn a_sysex_message_that_does_not_fit_whole_is_dropped() {
 #[test]
 fn events_read_backwards() {
     let mut out = Output::new(&Capacity::default());
-    out.push_event(Samples::ZERO, note(60));
-    out.push_event(Samples::new(1), sysex(&[0xF0, 0xF7]));
+    out.push_event(Timed::new(Samples::ZERO, note(60)));
+    out.push_event(Timed::new(Samples::new(1), sysex(&[0xF0, 0xF7])));
     let back: Vec<_> = out.events().rev().map(|e| e.value).collect();
     assert_eq!(back, [sysex(&[0xF0, 0xF7]), note(60)]);
 }

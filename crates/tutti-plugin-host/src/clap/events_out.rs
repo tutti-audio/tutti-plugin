@@ -1,6 +1,7 @@
 //! What a CLAP plugin wrote in a block, read from its one list of events and parameter values.
 
 use tutti_clap::{EventBody, NoteAddress, NoteExpression, OutEvents};
+use tutti_events::Timed;
 use tutti_midi1::Message;
 use tutti_plugin_types::{NoteId, OutEvent, OutNoteId, Output};
 use tutti_units::Losses;
@@ -33,10 +34,10 @@ pub(crate) fn take(
                     velocity: on.velocity,
                     id: on.address.note_id.and_then(|id| OutNoteId::new(id.get())),
                 };
-                output.push_event(timed.offset, event);
+                output.push_event(Timed::new(timed.offset, event));
             }
             EventBody::NoteOff(off) => match note_off(off.address, off.velocity) {
-                Some(event) => output.push_event(timed.offset, event),
+                Some(event) => output.push_event(Timed::new(timed.offset, event)),
                 None => output.add_lost(Losses::lost(1)),
             },
             EventBody::Midi(midi) => match (midi.message(), u16::try_from(midi.port_index.get())) {
@@ -46,19 +47,19 @@ pub(crate) fn take(
                         channel: u16::from(channel.get()),
                         message,
                     };
-                    output.push_event(timed.offset, event);
+                    output.push_event(Timed::new(timed.offset, event));
                 }
                 _ => output.add_lost(Losses::lost(1)),
             },
             EventBody::MidiSysex(sysex) => match u16::try_from(sysex.port_index.get()) {
                 Ok(port) => {
                     let data = sysex.buffer;
-                    output.push_event(timed.offset, OutEvent::SysEx { port, data });
+                    output.push_event(Timed::new(timed.offset, OutEvent::SysEx { port, data }));
                 }
                 Err(_) => output.add_lost(Losses::lost(1)),
             },
             EventBody::NoteExpression(e) => match note_expression(e) {
-                Some(event) => output.push_event(timed.offset, event),
+                Some(event) => output.push_event(Timed::new(timed.offset, event)),
                 None => output.add_lost(Losses::lost(1)),
             },
             // The layer's own, not the app's: the note is gone.
@@ -71,7 +72,7 @@ pub(crate) fn take(
                 address.note_id.and_then(|id| NoteId::new(id.get())),
             ),
             EventBody::ParamValue(value) => match params.change(&value) {
-                Some(change) => output.push_param(timed.offset, change),
+                Some(change) => output.push_param(Timed::new(timed.offset, change)),
                 None => output.add_lost(Losses::lost(1)),
             },
             _ => output.add_lost(Losses::lost(1)),

@@ -552,10 +552,10 @@ impl<F: Float> Processor<F> {
         // What late answers wrote is older than this one.
         let late = &mut self.late;
         for event in late.out.events() {
-            out.push_event(event.offset, event.value);
+            out.push_event(event);
         }
         for change in late.out.params() {
-            out.push_param(change.offset, change.value);
+            out.push_param(*change);
         }
         out.add_lost(late.out.lost().saturating_sub(late.lost));
         late.lost = late.out.lost();
@@ -652,15 +652,15 @@ impl<F: Float> Processor<F> {
         for _ in 0..get.count()? {
             let event = block::get_out_event(&mut get)?;
             match &mut out {
-                Some(out) => out.push_event(event.offset, event.value),
-                None => late.out.push_event(Samples::ZERO, event.value),
+                Some(out) => out.push_event(event),
+                None => late.out.push_event(Timed::new(Samples::ZERO, event.value)),
             }
         }
         for _ in 0..get.count()? {
             let change = block::get_point(&mut get)?;
             match &mut out {
-                Some(out) => out.push_param(change.offset, change.value),
-                None => late.out.push_param(Samples::ZERO, change.value),
+                Some(out) => out.push_param(change),
+                None => late.out.push_param(Timed::new(Samples::ZERO, change.value)),
             }
         }
         gestures(&mut get, &self.gestures)?;
