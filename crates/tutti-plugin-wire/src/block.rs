@@ -20,7 +20,7 @@ use tutti_music::{BarNumber, BarPosition, BeatsPerBar, TimeSignature};
 use tutti_plugin_types::MAX_SYSEX_BYTES;
 use tutti_plugin_types::{
     ErrorKind, Event, Expression, NoteId, OutEvent, OutNoteId, Output, ParamChange, ParamId,
-    ParamModulation, ProcessError, ProcessorCounts, Setup, Transport,
+    ParamModulation, ProcessError, ProcessStatus, ProcessorCounts, Setup, Transport,
 };
 use tutti_units::{
     Amplitude, Beat, BeatDuration, Bipolar, Bpm, Frame, FrameOffset, LoopRange, Losses, Normalized,
@@ -763,6 +763,8 @@ pub fn get_audio<F: Float>(
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Head {
     pub failure: Option<ProcessError>,
+    /// What the plugin answered to the block; `None` for a flush and a request that failed.
+    pub status: Option<ProcessStatus>,
     /// Whether no value given to the processor still waits for the plugin.
     pub settled: bool,
     /// The server's processor's counts, cumulative.
@@ -799,6 +801,14 @@ impl Head {
                 put.text(failure.source_text().unwrap_or_default());
             }
         }
+        put.u8(match self.status {
+            None => 0,
+            Some(ProcessStatus::ContinueIfNotQuiet) => 2,
+            Some(ProcessStatus::Tail) => 3,
+            Some(ProcessStatus::Sleep) => 4,
+            // `Continue`, and one added since: processing on is never wrong.
+            Some(_) => 1,
+        });
         put.u8(u8::from(self.settled));
         let counts = &self.counts;
         for losses in [
@@ -828,6 +838,14 @@ impl Head {
                 Some(ProcessError::new(kind, get.text()?).with_source(get.text()?))
             }
         };
+        let status = match get.u8()? {
+            0 => None,
+            1 => Some(ProcessStatus::Continue),
+            2 => Some(ProcessStatus::ContinueIfNotQuiet),
+            3 => Some(ProcessStatus::Tail),
+            4 => Some(ProcessStatus::Sleep),
+            _ => return None,
+        };
         let settled = get.u8()? != 0;
         let mut counts = ProcessorCounts::default();
         counts.blocks_lost = get.losses()?;
@@ -841,6 +859,7 @@ impl Head {
         counts.ara_reads_refused = get.u64()?;
         Some(Head {
             failure,
+            status,
             settled,
             counts,
             lost,

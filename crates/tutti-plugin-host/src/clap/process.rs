@@ -12,7 +12,7 @@ use tutti_clap::{
 };
 use tutti_plugin_types::MAX_AUDIO_PORTS;
 use tutti_plugin_types::MAX_SYSEX_BYTES;
-use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, Setup};
+use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, ProcessStatus, Setup};
 use tutti_units::{Losses, Normalized, SampleRate, Samples};
 
 use crate::clap::events_out;
@@ -76,7 +76,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         block: Process<'_, '_, '_, F>,
         input: &mut BlockInput,
         output: &mut Output,
-    ) -> Result<(), ProcessError> {
+    ) -> Result<ProcessStatus, ProcessError> {
         let frames = block.frames;
         if frames.get() > self.max_block {
             return Err(invalid(
@@ -140,19 +140,21 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .and_then(|mut processing| {
                 processing
                     .process(call)
-                    .map(drop)
                     .map_err(|e| failed(e, "process: the block was not processed"))
             });
         drop(audio);
         // The list is kept whether or not the block ran.
         self.list = emptied(list);
-        if let Err(error) = result {
-            events_out::take_edits(&self.out, &mut self.params, output);
-            return Err(error);
-        }
+        let answer = match result {
+            Ok(answer) => answer,
+            Err(error) => {
+                events_out::take_edits(&self.out, &mut self.params, output);
+                return Err(error);
+            }
+        };
         self.params.delivered(delivered);
         events_out::take(&self.out, &mut self.params, input.note_table(), output);
-        Ok(())
+        Ok(status(answer))
     }
 
     /// CLAP's `params.flush`: see [`Processor::flush`](crate::Processor::flush). Nothing here allocates.
@@ -218,6 +220,17 @@ impl<F: Float> ProcessorBinding<F> for Audio {
             .map_err(|e| failed(e, "reset: the audio-thread role was not taken"))?;
         audio.reset();
         Ok(())
+    }
+}
+
+fn status(status: tutti_clap::ProcessStatus) -> ProcessStatus {
+    use tutti_clap::ProcessStatus as Clap;
+    match status {
+        Clap::ContinueIfNotQuiet => ProcessStatus::ContinueIfNotQuiet,
+        Clap::Tail => ProcessStatus::Tail,
+        Clap::Sleep => ProcessStatus::Sleep,
+        // `Continue`, and one added since: processing on is never wrong.
+        _ => ProcessStatus::Continue,
     }
 }
 

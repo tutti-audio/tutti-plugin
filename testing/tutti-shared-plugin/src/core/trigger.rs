@@ -54,6 +54,15 @@
 //! | [`AMBISONIC_AUX`] | the aux input is a first-order ambiX port | the aux input's arrangement is `kAmbi1stOrderACN` |
 //! | [`HARD_REALTIME`] | `render.has_hard_realtime_requirement` answers true | |
 //!
+//! The next name what CLAP's `process` answers from then on, in place of `CLAP_PROCESS_CONTINUE`; VST 3's answers
+//! nothing of the kind.
+//!
+//! | trigger | CLAP |
+//! |---|---|
+//! | [`STATUS_CONTINUE_IF_NOT_QUIET`] | `CLAP_PROCESS_CONTINUE_IF_NOT_QUIET` |
+//! | [`STATUS_TAIL`] | `CLAP_PROCESS_TAIL` |
+//! | [`STATUS_SLEEP`] | `CLAP_PROCESS_SLEEP` |
+//!
 //! The next are the fake editor's. Those that tell ask the host, on the main thread unless they say otherwise, and
 //! record its answer; the others change what the editor answers from then on.
 //!
@@ -206,6 +215,9 @@ pub(crate) const EDITOR_MODAL: u8 = 78;
 pub(crate) const REFUSE_PORTS: u8 = 79;
 pub(crate) const EDITOR_SCALE_LATE: u8 = 80;
 pub(crate) const EDITOR_X_ERROR: u8 = 81;
+pub(crate) const STATUS_CONTINUE_IF_NOT_QUIET: u8 = 82;
+pub(crate) const STATUS_TAIL: u8 = 83;
+pub(crate) const STATUS_SLEEP: u8 = 84;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

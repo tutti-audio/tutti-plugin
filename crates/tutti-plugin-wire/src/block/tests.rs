@@ -161,6 +161,7 @@ fn a_reply_s_head_reads_back_as_written() {
         let failure = ProcessError::new(kind, reason).with_source(&long);
         let head = Head {
             failure: Some(failure),
+            status: None,
             settled: true,
             counts,
             lost: Losses::evicted(8),
@@ -171,6 +172,35 @@ fn a_reply_s_head_reads_back_as_written() {
         let len = put.written().unwrap();
         assert_eq!(Head::get(&mut Get::new(&buf[..len])), Some(head));
     }
+}
+
+/// Each of CLAP's four answers reads back, and a byte that is none of them is refused.
+#[test]
+fn a_status_reads_back_and_an_unknown_one_is_refused() {
+    let statuses = [
+        None,
+        Some(ProcessStatus::Continue),
+        Some(ProcessStatus::ContinueIfNotQuiet),
+        Some(ProcessStatus::Tail),
+        Some(ProcessStatus::Sleep),
+    ];
+    let mut buf = [0; HEAD_ROOM];
+    for status in statuses {
+        let head = Head {
+            failure: None,
+            status,
+            settled: true,
+            counts: ProcessorCounts::default(),
+            lost: Losses::ZERO,
+        };
+        let mut put = Put::new(&mut buf);
+        head.put(&mut put);
+        let len = put.written().unwrap();
+        assert_eq!(Head::get(&mut Get::new(&buf[..len])), Some(head));
+    }
+    // The status is the byte after the failure's.
+    buf[1] = 5;
+    assert_eq!(Head::get(&mut Get::new(&buf)), None);
 }
 
 #[test]
@@ -218,6 +248,7 @@ fn no_bytes_panic_a_read() {
     .put(&mut put);
     Head {
         failure: None,
+        status: Some(ProcessStatus::Sleep),
         settled: false,
         counts: ProcessorCounts::default(),
         lost: Losses::ZERO,

@@ -125,6 +125,30 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
     }
 }
 
+/// What a plugin says after a block about whether it needs more blocks.
+///
+/// A plugin that needs no more blocks can be left out of your processing until it has something to do again. You can
+/// also keep processing it.
+///
+/// # Format details
+///
+/// These are CLAP's four answers. A VST 3 plugin has none, so its answer is always [`Continue`](Self::Continue): to
+/// leave one out, look at its tail and at whether its input is silent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum ProcessStatus {
+    /// Keep processing.
+    Continue,
+    /// Keep processing while the input is not silent.
+    ContinueIfNotQuiet,
+    /// The plugin is producing its tail: keep processing until the tail is over.
+    Tail,
+    /// Nothing to do: you can stop until there is input or an event, or the plugin sends
+    /// [`Notice::ProcessRequested`](crate::Notice::ProcessRequested).
+    Sleep,
+}
+
 /// The notes, MIDI messages and parameter values a plugin sends back.
 ///
 /// Create one before the audio starts and pass it to every block. Each block replaces what is in it. It never allocates

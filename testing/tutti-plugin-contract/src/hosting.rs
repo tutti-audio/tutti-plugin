@@ -22,7 +22,7 @@ use tutti_plugin_host as host;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId, Notice, Output,
     ParamChange, ParamId, ParamInfo, ParamModulation, PluginSource, Ports, Process, ProcessError,
-    ProcessorCounts, PushError, Setup, State,
+    ProcessStatus, ProcessorCounts, PushError, Setup, State,
 };
 use tutti_units::Normalized;
 
@@ -426,7 +426,7 @@ impl<F: Float> Processor<F> {
         &mut self,
         mut block: Process<'_, '_, '_, F>,
         out: &mut Output,
-    ) -> Result<(), ProcessError> {
+    ) -> Result<ProcessStatus, ProcessError> {
         match self {
             Processor::Local(processor) => processor.process(block, out),
             Processor::Remote(processor) => {
@@ -434,7 +434,9 @@ impl<F: Float> Processor<F> {
                 out.clear();
                 let audio: &mut [PlanesMut<'_, F>] = std::mem::take(&mut block.audio_out);
                 processor.send(&block)?;
-                processor.recv_deadline(Instant::now() + LIMIT, audio, out)
+                processor
+                    .recv_deadline(Instant::now() + LIMIT, audio, out)
+                    .map(|status| status.expect("a block has a status"))
             }
         }
     }
@@ -446,7 +448,9 @@ impl<F: Float> Processor<F> {
                 let _realtime = tutti_rt_scope::RealtimeScope::enter();
                 out.clear();
                 processor.flush()?;
-                processor.recv_deadline(Instant::now() + LIMIT, &mut [], out)
+                let status = processor.recv_deadline(Instant::now() + LIMIT, &mut [], out)?;
+                assert_eq!(status, None, "a flush has no status");
+                Ok(())
             }
         }
     }

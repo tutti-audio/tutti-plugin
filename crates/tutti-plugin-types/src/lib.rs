@@ -12,7 +12,7 @@
 //!   sample rate and block size. [`Activation`] is what the plugin reports back, and [`Accepts`] what it takes of what
 //!   is pushed to it.
 //! - **Playing:** [`Process`] is one block of audio, [`Event`] a note or MIDI message for the plugin, and [`Output`]
-//!   what the plugin sends back. [`Transport`] tells the plugin where the playback position is.
+//!   what the plugin sends back. [`ProcessStatus`] says whether it needs more blocks. [`Transport`] tells the plugin where the playback position is.
 //! - **Parameters:** [`ParamInfo`] describes one, [`ParamChange`] sets it and [`ParamModulation`] modulates it.
 //! - **Talking to the app:** a [`Notice`] is something the plugin tells your app.
 //! - **Saving:** [`State`] is a plugin's saved state.
@@ -60,7 +60,7 @@ pub use accepts::{Accepts, MidiAccepts, ParamAccepts, PortAccepts};
 pub use activation::Activation;
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
 pub use bitflags;
-pub use block::{Output, Process};
+pub use block::{Output, Process, ProcessStatus};
 pub use closed::{Closed, LogSeverity, PluginLog};
 pub use counts::{ControllerCounts, ProcessorCounts};
 pub use deactivated::Deactivated;

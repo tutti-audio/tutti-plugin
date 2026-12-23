@@ -154,7 +154,7 @@ fn run(
         if let Some(transport) = transport {
             block = block.transport(transport);
         }
-        assert_no_alloc(|| processor.process(block, &mut out))
+        assert_no_alloc(|| processor.process(block, &mut out)).map(drop)
     })
 }
 

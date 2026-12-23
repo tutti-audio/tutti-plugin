@@ -5,7 +5,7 @@ use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_plugin_types::{
     Accepts, ErrorKind, Event, InstanceId, Output, ParamChange, ParamId, ParamModulation, Process,
-    ProcessorCounts,
+    ProcessStatus, ProcessorCounts,
 };
 use tutti_units::{Losses, Normalized, Samples};
 
@@ -22,7 +22,7 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
         block: Process<'_, '_, '_, F>,
         input: &mut BlockInput,
         out: &mut Output,
-    ) -> Result<(), ProcessError>;
+    ) -> Result<ProcessStatus, ProcessError>;
 
     /// Gives the plugin the waiting values with no audio, and writes what it wrote to `out`. What `input` has pushed
     /// for the next block is left alone.
@@ -323,6 +323,8 @@ impl<F: Float> Processor<F> {
     ///
     /// A block has at least one frame. If you have no audio to process, use [`flush`](Self::flush).
     ///
+    /// The answer says whether the plugin needs more blocks: see [`ProcessStatus`].
+    ///
     /// # Errors
     ///
     /// When this fails, fill your outputs with silence. `out` is empty, and the block is counted in
@@ -356,7 +358,7 @@ impl<F: Float> Processor<F> {
         &mut self,
         block: Process<'_, '_, '_, F>,
         out: &mut Output,
-    ) -> Result<(), ProcessError> {
+    ) -> Result<ProcessStatus, ProcessError> {
         out.clear();
         let binding = &mut *self.binding;
         let input = &mut self.input;

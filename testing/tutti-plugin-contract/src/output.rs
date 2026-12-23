@@ -11,7 +11,7 @@ use tutti_plugin_host::Output;
 use tutti_plugin_types::{Capacity, EditKind, Notice, OutEvent, OutNoteId, ParamChange, ParamId};
 use tutti_units::{Losses, Normalized, Samples, Velocity};
 
-use crate::cases::{Case, Ctx, configure_controller};
+use crate::cases::{Case, Ctx, configure_controller, trigger_controller};
 use crate::events::{count, key, start};
 use crate::process::{Audio, end, main_signal, on_audio_thread, run_block};
 use crate::{Format, spec};
@@ -41,6 +41,7 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
         ),
         ("what_the_output_has_no_room_for_is_counted", a_full_output),
         ("a_block_replaces_the_last_blocks_output", each_block_anew),
+        ("a_block_says_whether_more_are_needed", a_status),
     ]
 }
 
@@ -203,5 +204,21 @@ fn each_block_anew(ctx: &Ctx<'_>) {
     configure_controller(&mut controller, 0);
     written(&mut processor, &mut out);
     assert!(out.events().is_empty() && out.params().is_empty());
+    end(controller, processor);
+}
+
+/// What the plugin answers to a block is what the block returns: CLAP's four answers, and `Continue` for VST 3, which
+/// has none.
+fn a_status(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    let mut out = Output::new(&Capacity::default());
+    let inputs = [main_signal(2, FRAMES)];
+    let mut outputs = [Audio::unwritten(2, FRAMES)];
+    for (told, status) in spec::statuses(ctx.format) {
+        trigger_controller(&mut controller, 0, told, None);
+        let answered =
+            on_audio_thread(|| run_block(&mut processor, &mut out, &inputs, &mut outputs));
+        assert_eq!(answered.expect("a block"), status, "trigger {told}");
+    }
     end(controller, processor);
 }

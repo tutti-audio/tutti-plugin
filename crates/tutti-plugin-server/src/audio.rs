@@ -20,7 +20,7 @@ use tutti_ipc_exchange::{Layout as Slots, Responder};
 use tutti_plugin_host::Processor;
 use tutti_plugin_types::MAX_AUDIO_PORTS;
 use tutti_plugin_types::ProcessError;
-use tutti_plugin_types::{Error, ErrorKind, Output, Process, Setup};
+use tutti_plugin_types::{Error, ErrorKind, Output, Process, ProcessStatus, Setup};
 use tutti_plugin_types::{ParamChange, ProcessMode};
 use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
 use tutti_rt_scope::RealtimeScope;
@@ -297,12 +297,13 @@ impl<F: Float> Audio<F> {
     /// Runs the request of `len` bytes and writes its reply, returning the reply's length and the frames it ran.
     fn answer(&mut self, len: usize, restores: u32) -> (usize, usize) {
         let done = self.run(len, restores);
-        let (frames, failed) = match done {
-            Ok(frames) => (frames, None),
-            Err(failed) => (0, Some(failed)),
+        let (frames, status, failed) = match done {
+            Ok((frames, status)) => (frames, status, None),
+            Err(failed) => (0, None, Some(failed)),
         };
         let head = Head {
             failure: failed.as_ref().map(Failed::reply),
+            status,
             settled: !self.processor.has_pending_values(),
             counts: self.processor.counts(),
             lost: self.out.lost(),
@@ -321,8 +322,9 @@ impl<F: Float> Audio<F> {
         (put.written().unwrap_or(0), frames)
     }
 
-    /// Reads the request and runs it. Returns the frames of audio the reply carries.
-    fn run(&mut self, len: usize, restores: u32) -> Result<usize, Failed> {
+    /// Reads the request and runs it. Returns the frames of audio the reply carries, and what the plugin answered to
+    /// a block.
+    fn run(&mut self, len: usize, restores: u32) -> Result<(usize, Option<ProcessStatus>), Failed> {
         let Audio {
             processor,
             shape,
@@ -359,7 +361,7 @@ impl<F: Float> Audio<F> {
         }
         if header.flush {
             let flushed = processor.flush(out).map_err(Failed::Plugin);
-            return reset.and(flushed).map(|()| 0);
+            return reset.and(flushed).map(|()| (0, None));
         }
         let frames = usize::try_from(header.frames).map_err(|_| Failed::Request)?;
         let audio = get.rest();
@@ -397,7 +399,7 @@ impl<F: Float> Audio<F> {
             block = block.transport(transport);
         }
         let processed = processor.process(block, out).map_err(Failed::Plugin);
-        reset.and(processed).map(|()| frames)
+        reset.and(processed).map(|status| (frames, Some(status)))
     }
 }
 

@@ -109,6 +109,7 @@ fn a_gesture_of_a_late_answer_is_known() {
     let mut put = Put::new(&mut reply);
     let head = Head {
         failure: None,
+        status: None,
         settled: true,
         counts: ProcessorCounts::default(),
         lost: Losses::ZERO,

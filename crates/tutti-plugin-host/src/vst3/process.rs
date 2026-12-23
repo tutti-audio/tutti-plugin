@@ -6,7 +6,7 @@ use std::mem;
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
 use tutti_plugin_types::MAX_AUDIO_PORTS;
-use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, Setup};
+use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, ProcessStatus, Setup};
 use tutti_units::{Losses, Normalized};
 use tutti_vst3::tutti_events::{Events, Timed};
 use tutti_vst3::{
@@ -68,7 +68,7 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         block: Process<'_, '_, '_, F>,
         input: &mut BlockInput,
         output: &mut Output,
-    ) -> Result<(), ProcessError> {
+    ) -> Result<ProcessStatus, ProcessError> {
         let frames = block.frames;
         if frames.get() > self.max_block {
             return Err(invalid(
@@ -138,7 +138,8 @@ impl<F: Float> ProcessorBinding<F> for Audio {
         self.params.delivered(delivered);
         self.params.follow(&self.changes);
         events_out::take(&self.events, &self.changes, &self.params, output);
-        Ok(())
+        // `IAudioProcessor::process` answers only whether the block ran.
+        Ok(ProcessStatus::Continue)
     }
 
     /// The binding's flush, with processing on for the call: see

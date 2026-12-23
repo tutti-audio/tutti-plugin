@@ -12,7 +12,8 @@ use tutti_events::Timed;
 use tutti_ipc_exchange::{RecvReplyTimeoutError, Requester, SendError, Seq, TryRecvReplyError};
 use tutti_plugin_types::{
     Accepts, ErrorKind, Event, InstanceId, MAX_SYSEX_BYTES, OutEvent, Output, ParamChange, ParamId,
-    ParamModulation, Process, ProcessError, ProcessorCounts, PushError, PushErrorKind, check_place,
+    ParamModulation, Process, ProcessError, ProcessStatus, ProcessorCounts, PushError,
+    PushErrorKind, check_place,
 };
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Losses, Samples};
@@ -153,7 +154,8 @@ struct Late {
 ///     second.send(&Process::new(frames).audio_in(&previous))?;
 ///
 ///     first.recv_deadline(deadline, between, output)?;
-///     second.recv_deadline(deadline, audio, output)
+///     second.recv_deadline(deadline, audio, output)?;
+///     Ok(())
 /// }
 /// ```
 pub struct Processor<F: Float> {
@@ -462,6 +464,9 @@ impl<F: Float> Processor<F> {
 
     /// Waits for the block or flush you sent last, until `deadline` at most.
     ///
+    /// For a block, this returns what the plugin says about needing more blocks: see [`ProcessStatus`]. For a flush,
+    /// it returns `None`, because a flush has no such answer.
+    ///
     /// `audio` is filled with the plugin's audio, one buffer per active output port. The notes and parameter values the
     /// plugin itself makes are in `out` afterwards. If `deadline` has passed already, this takes a block that has
     /// arrived.
@@ -471,8 +476,8 @@ impl<F: Float> Processor<F> {
     /// When this fails, fill your outputs with silence.
     ///
     /// - [`ErrorKind::TimedOut`]: the plugin was not done in time. You cannot wait for this block again: its audio is
-    ///   dropped, and it is counted in [`blocks_lost`](ProcessorCounts::blocks_lost). Its events come with a later
-    ///   block, at offset 0. Until the plugin is done, [`send`](Self::send) fails with [`ErrorKind::Busy`].
+    ///   dropped with its [`ProcessStatus`], and it is counted in [`blocks_lost`](ProcessorCounts::blocks_lost). Its
+    ///   events come with a later block, at offset 0. Until the plugin is done, [`send`](Self::send) fails with [`ErrorKind::Busy`].
     /// - [`ErrorKind::Gone`]: the server has ended. This does not wait for the deadline.
     /// - [`ErrorKind::InvalidInput`]: you have sent nothing, or `audio` does not match the block. In the second case
     ///   you can call this again.
@@ -482,7 +487,7 @@ impl<F: Float> Processor<F> {
         deadline: Instant,
         audio: &mut [PlanesMut<'_, F>],
         out: &mut Output,
-    ) -> Result<(), ProcessError> {
+    ) -> Result<Option<ProcessStatus>, ProcessError> {
         out.clear();
         let Some(owed) = self.owed.as_ref().filter(|owed| !owed.missed) else {
             return Err(ProcessError::new(
@@ -538,16 +543,19 @@ impl<F: Float> Processor<F> {
         out.add_lost(std::mem::replace(&mut self.late.lost, Losses::ZERO));
         let malformed =
             || ProcessError::new(ErrorKind::Malformed, "recv: an answer that cannot be read");
-        let (failure, rest) = self
+        let (failure, status, rest) = self
             .read_reply(len, values, Some(out))
             .ok_or_else(malformed)?;
         if let Some(failure) = failure {
             return Err(failure);
         }
         if flush {
-            return Ok(());
+            return Ok(None);
         }
-        block::get_audio(rest, audio, frames).ok_or_else(malformed)
+        // A block that did not fail has an answer.
+        let status = status.ok_or_else(malformed)?;
+        block::get_audio(rest, audio, frames).ok_or_else(malformed)?;
+        Ok(Some(status))
     }
 
     /// Returns whether your user is moving this parameter in the plugin's own window right now.
@@ -609,12 +617,16 @@ impl<F: Float> Processor<F> {
     /// or, with
     /// `None`, are kept for the next one. Returns what failed and the bytes of the audio; `None` for an answer that
     /// cannot be read.
+    #[allow(
+        clippy::type_complexity,
+        reason = "the three parts of a reply its two callers take apart at once"
+    )]
     fn read_reply(
         &mut self,
         len: usize,
         values: Option<Generation>,
         mut out: Option<&mut Output>,
-    ) -> Option<(Option<ProcessError>, &[u8])> {
+    ) -> Option<(Option<ProcessError>, Option<ProcessStatus>, &[u8])> {
         let mut get = Get::new(&self.reply[..len.min(self.reply.len())]);
         let head = Head::get(&mut get)?;
         let late = &mut self.late;
@@ -645,7 +657,7 @@ impl<F: Float> Processor<F> {
         if let Some(values) = values.filter(|_| head.settled) {
             self.values.applied(values);
         }
-        Some((head.failure, get.rest()))
+        Some((head.failure, head.status, get.rest()))
     }
 
     /// Whether the block is one the activation takes.

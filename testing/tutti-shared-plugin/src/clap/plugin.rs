@@ -36,7 +36,8 @@ use clap_sys::ext::track_info::CLAP_EXT_TRACK_INFO;
 use clap_sys::host::clap_host;
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
 use clap_sys::process::{
-    CLAP_PROCESS_CONTINUE, CLAP_PROCESS_ERROR, clap_process, clap_process_status,
+    CLAP_PROCESS_CONTINUE, CLAP_PROCESS_CONTINUE_IF_NOT_QUIET, CLAP_PROCESS_ERROR,
+    CLAP_PROCESS_SLEEP, CLAP_PROCESS_TAIL, clap_process, clap_process_status,
 };
 
 use super::track::TRACK_INFO;
@@ -413,7 +414,12 @@ unsafe extern "C" fn process(
     }
     // SAFETY: as above; the host's buffers hold `frames_count` samples each.
     unsafe { render(core, process) };
-    CLAP_PROCESS_CONTINUE
+    match core.trigger() {
+        trigger::STATUS_CONTINUE_IF_NOT_QUIET => CLAP_PROCESS_CONTINUE_IF_NOT_QUIET,
+        trigger::STATUS_TAIL => CLAP_PROCESS_TAIL,
+        trigger::STATUS_SLEEP => CLAP_PROCESS_SLEEP,
+        _ => CLAP_PROCESS_CONTINUE,
+    }
 }
 
 /// Ends every note the input list starts.

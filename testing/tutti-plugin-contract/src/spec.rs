@@ -3,7 +3,9 @@
 
 use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_plugin_db::{ClapId, ClassUid, PluginId};
-use tutti_plugin_types::{AudioPort, ErrorKind, EventPort, Layout, ParamFlags, PortRole, Ports};
+use tutti_plugin_types::{
+    AudioPort, ErrorKind, EventPort, Layout, ParamFlags, PortRole, Ports, ProcessStatus,
+};
 use tutti_shared_plugin::transcript::Kind;
 
 use crate::Format;
@@ -120,6 +122,24 @@ pub fn gaps(format: Format) -> &'static [Gap] {
     }
 }
 
+/// What a block answers after each value of the `Script` parameter, 0 for none: CLAP's four answers
+/// (`process.h`); VST 3 has none, and its answer is always `Continue`.
+pub fn statuses(format: Format) -> [(u8, ProcessStatus); 4] {
+    let clap = [
+        (0, ProcessStatus::Continue),
+        (
+            trigger::STATUS_CONTINUE_IF_NOT_QUIET,
+            ProcessStatus::ContinueIfNotQuiet,
+        ),
+        (trigger::STATUS_TAIL, ProcessStatus::Tail),
+        (trigger::STATUS_SLEEP, ProcessStatus::Sleep),
+    ];
+    match format {
+        Format::Clap => clap,
+        Format::Vst3 => clap.map(|(told, _)| (told, ProcessStatus::Continue)),
+    }
+}
+
 /// The script word's bits, as the test plugin documents them: what the plugin declares of itself changes with them.
 pub mod script {
     /// `Mode` is declared unreadable: CLAP a step span of 3.5, VST 3 a negative step count.
@@ -193,6 +213,13 @@ pub mod script {
 /// The values of the test plugin's `Script` parameter that make it tell its host something, as the test plugin
 /// documents them.
 pub mod trigger {
+    /// CLAP: `process` answers `CLAP_PROCESS_CONTINUE_IF_NOT_QUIET` from then on.
+    pub const STATUS_CONTINUE_IF_NOT_QUIET: u8 = 82;
+    /// CLAP: `process` answers `CLAP_PROCESS_TAIL` from then on.
+    pub const STATUS_TAIL: u8 = 83;
+    /// CLAP: `process` answers `CLAP_PROCESS_SLEEP` from then on.
+    pub const STATUS_SLEEP: u8 = 84;
+
     /// `Mode` is also flagged bypass, enum and periodic.
     pub const EXTRA_FLAGS: u8 = 70;
     /// The aux input is a 5.1 surround port.

@@ -69,7 +69,9 @@ fn receive(
     out: &mut Output,
 ) -> Result<(), ProcessError> {
     let mut outputs = [PlanesMut::new(audio, ChannelCount::MONO).expect("planes")];
-    processor.recv_deadline(deadline, &mut outputs, out)
+    processor
+        .recv_deadline(deadline, &mut outputs, out)
+        .map(drop)
 }
 
 /// The fault plugin in `mode`, active.

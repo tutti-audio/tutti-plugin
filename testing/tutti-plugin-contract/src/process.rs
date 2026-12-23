@@ -14,7 +14,7 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut
 use tutti_events::Timed;
 use tutti_plugin_host::{Output, Process};
 use tutti_plugin_types::ProcessError;
-use tutti_plugin_types::{Capacity, ErrorKind, Layout, ParamChange, ParamId, Setup};
+use tutti_plugin_types::{Capacity, ErrorKind, Layout, ParamChange, ParamId, ProcessStatus, Setup};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 use tutti_units::{Frame, Losses, Normalized, SampleRate, Samples};
 
@@ -207,7 +207,7 @@ pub(crate) fn block_here<F: Float>(
     if let Some(time) = time {
         call = call.steady_time(Frame::new(time));
     }
-    assert_no_alloc(|| processor.process(call, &mut out))
+    assert_no_alloc(|| processor.process(call, &mut out)).map(drop)
 }
 
 /// Runs one block on an audio thread.
@@ -809,7 +809,7 @@ pub(crate) fn run_block(
     out: &mut Output,
     inputs: &[Audio<f32>; 1],
     outputs: &mut [Audio<f32>; 1],
-) -> Result<(), ProcessError> {
+) -> Result<ProcessStatus, ProcessError> {
     let ins = [Planes::new(&inputs[0].data, inputs[0].channels).expect("planes")];
     let mut outs = [PlanesMut::new(&mut outputs[0].data, outputs[0].channels).expect("planes")];
     let call = Process::<f32>::new(Samples::new(FRAMES))

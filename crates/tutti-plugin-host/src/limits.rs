@@ -28,7 +28,6 @@
 //! - You cannot send MIDI 2.0. [`Event::Midi`](crate::Event::Midi) is MIDI 1.0; the `tutti-plugin-ump` crate converts.
 //! - A block's input and output are separate buffers; a plugin cannot process in place.
 //! - No channel is marked silent or constant, in either direction.
-//! - A plugin does not say that it can stop being processed (CLAP's process status).
 //!
 //! CLAP:
 //!
@@ -42,6 +41,8 @@
 //! - Chord and scale events cannot be sent, and a note has no tuning or length.
 //! - The transport has no chord, no video frame rate and no MIDI clock.
 //! - No block is a prefetch block.
+//! - A plugin does not say whether it needs more blocks: the [`ProcessStatus`](crate::ProcessStatus) of a block is
+//!   always `Continue`.
 //!
 //! # What the plugin is not offered
 //!
