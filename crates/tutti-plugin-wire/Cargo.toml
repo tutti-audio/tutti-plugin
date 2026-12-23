@@ -22,7 +22,6 @@ tutti-events.workspace = true
 tutti-ipc-exchange = { workspace = true, optional = true }
 tutti-midi1.workspace = true
 tutti-music.workspace = true
-tutti-param.workspace = true
 tutti-units.workspace = true
 bytemuck.workspace = true
 postcard.workspace = true

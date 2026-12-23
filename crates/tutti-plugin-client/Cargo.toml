@@ -36,9 +36,6 @@ tutti-units.workspace = true
 raw-window-handle.workspace = true
 # The channel to the server, and the messages on it.
 tutti-ipc-channel.workspace = true
-serde.workspace = true
-# The byte fields of the messages, each serialized as one run.
-serde_bytes = { workspace = true, features = ["alloc"] }
 postcard.workspace = true
 # A block's values, and the MIDI and musical types among them.
 tutti-events.workspace = true

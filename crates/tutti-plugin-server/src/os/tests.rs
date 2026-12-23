@@ -77,13 +77,17 @@ fn a_wake_ends_a_wait_in_progress() {
     });
 }
 
-/// With nothing to wake it, a wait lasts until its instant, however many times it returns before.
+/// With nothing to wake it, a wait lasts until its instant: it may return before, but not again and again.
 #[test]
 fn a_wait_ends_at_its_instant() {
     on_a_loop(|main_loop, _waker| {
         let until = Instant::now() + Duration::from_millis(50);
+        let mut returns = 0;
         while Instant::now() < until {
             wait(main_loop, Some(until));
+            returns += 1;
+            // Far more than a wait cut short now and then, far fewer than one that does not wait.
+            assert!(returns < 100, "a wait returns at once");
         }
     });
 }
