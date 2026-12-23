@@ -6,11 +6,11 @@
 //! - [`scan_jobs`] picks the files to probe from what [`SearchResult::diff`](tutti_plugin_db::SearchResult::diff) found, and
 //!   [`given_up`] lists the ones whose attempts ran out; [`Policy`] holds every number they read.
 //! - [`ProbeResult::outcome`] turns what was seen of one attempt (the child's result, the phase it reached, how its
-//!   process ended) into the row to record, blaming a plugin only on evidence: one sighting of a crash is a suspect,
+//!   process ended) into the record to record, blaming a plugin only on evidence: one sighting of a crash is a suspect,
 //!   and only attempts that ran alone confirm it.
 //! - [`role`] reads what a plugin is for from its tags.
 //!
-//! Beside them is the file system's half, behind the format features (`Root`, `find_plugin_files`,
+//! Beside them is the file system's half, behind the format features (`Folder`, `find_plugin_files`,
 //! `plugin_file_at`, `describe`), and behind `sentinel` the crash sentinel (`SentinelDir`, `recover`, `Pending`).
 //! The crate runs nothing: running the probes is its caller's.
 //!
@@ -20,24 +20,24 @@
 //! step 4 is the caller's.
 //!
 //! 1. **Recover** what the last run left: `recover` reads the sentinel directory and returns a `Pending` for each
-//!    attempt whose process is gone (a crash in plugin code, a result the app did not save). Insert the row of each
+//!    attempt whose process is gone (a crash in plugin code, a result the app did not save). Insert the record of each
 //!    [`Pending::outcome`], save, and `commit` it. Do this before anything else, so the database holds every
 //!    result before the next step compares against it.
-//! 2. **Find** the plugin files: `find_plugin_files` over `Root`s (`standard_roots` gives the folders
-//!    the formats name, and an app's own root ranks before them). Everything the walk could not use is in
+//! 2. **Find** the plugin files: `find_plugin_files` over `Folder`s (`standard_folders` gives the folders
+//!    the formats name, and an app's own folder ranks before them). Everything the walk could not use is in
 //!    [`SearchResult::skipped`](tutti_plugin_db::SearchResult::skipped), never dropped silently.
-//! 3. **Pick**: [`SearchResult::diff`](tutti_plugin_db::SearchResult::diff) the found files against the rows, apply what needs
-//!    no process (match the [`DiffEntry`](tutti_plugin_db::DiffEntry): `Moved { file, row }` is
-//!    `db.insert(row.moved_to(&file))`, `Removed(row)` is `db.remove(&row.file.path)`), and
+//! 3. **Pick**: [`SearchResult::diff`](tutti_plugin_db::SearchResult::diff) the found files against the records, apply what needs
+//!    no process (match the [`DiffEntry`](tutti_plugin_db::DiffEntry): `Moved { file, record }` is
+//!    `db.insert(record.moved_to(&file))`, `Removed(record)` is `db.remove(&record.file.path)`), and
 //!    [`scan_jobs`] what is left. [`ScanJob::rescan`] is the user's "rescan this plugin".
 //! 4. **Probe** each pick in a child process, which describes the file with `describe` and
 //!    leaves the evidence of what happened. [`ProbeResult::outcome`] decides what it means.
-//! 5. **Record** each [`Outcome`]: [`Database::insert`](tutti_plugin_db::Database::insert) its [`Record::row`], save
+//! 5. **Record** each [`Outcome`]: [`Database::insert`](tutti_plugin_db::Database::insert) its [`Verdict::record`], save
 //!    the database, and only then `commit` the `Pending`, which deletes the sentinel. A crash
-//!    between the save and the commit is harmless: the next `recover` folds the attempt again and the row does not
+//!    between the save and the commit is harmless: the next `recover` folds the attempt again and the record does not
 //!    change ([`FileRecord::contains_attempt`](tutti_plugin_db::FileRecord::contains_attempt)).
 //!
-//! Nothing is logged. A sentinel file `commit` could not delete is its error (`Undeleted`); the row is saved all the
+//! Nothing is logged. A sentinel file `commit` could not delete is its error (`Undeleted`); the record is saved all the
 //! same. A file `recover` cannot delete stays without a report. The next recovery tries both again.
 //!
 //! The pure half, picking and judging, as a test of it runs:
@@ -47,18 +47,18 @@
 //! use std::path::PathBuf;
 //! use std::time::Duration;
 //! use tutti_plugin_db::{
-//!     AttemptId, Database, FileStamp, Fingerprint, Format, PluginFile, SearchResult, SearchRoot, Status,
+//!     AttemptId, Database, FileStamp, Fingerprint, Format, PluginFile, SearchResult, SearchFolder, Status,
 //!     Timestamp,
 //! };
 //! use tutti_plugin_scan::{
-//!     Attempt, ChildResult, Exit, ExitStatus, NotRecorded, Phase, Policy, ProbeResult, Reason, Record, scan_jobs,
+//!     Attempt, ChildResult, Exit, ExitStatus, NotRecorded, Phase, Policy, ProbeResult, Reason, Verdict, scan_jobs,
 //! };
 //!
 //! let path = PathBuf::from(if cfg!(windows) { r"C:\clap\a.clap" } else { "/clap/a.clap" });
 //! let file = PluginFile {
 //!     load_path: path.clone(),
 //!     format: Format::Clap,
-//!     root: SearchRoot { path: path.parent().unwrap().to_owned(), group: 1, index: 1 },
+//!     folder: SearchFolder { path: path.parent().unwrap().to_owned(), group: 1, index: 1 },
 //!     fingerprint: Fingerprint {
 //!         scheme: 1,
 //!         module: FileStamp { size: 8, modified: Some(Timestamp { secs: 1, nanos: 0 }), changed: None, identity: None },
@@ -68,7 +68,7 @@
 //! };
 //! let policy = Policy::default();
 //!
-//! // A file no row has is new: it is probed, among others.
+//! // A file no record has is new: it is probed, among others.
 //! let entries = SearchResult { files: vec![file.clone()], ..SearchResult::default() }.diff(&Database::new());
 //! let picked: Vec<_> = scan_jobs(&entries, &policy).collect();
 //! assert_eq!((picked[0].reason, picked[0].alone), (Reason::New, false));
@@ -88,10 +88,10 @@
 //!     phase: Some(Phase::Loading),
 //!     exit: Exit::Exited(ExitStatus::Signal(11)),
 //! };
-//! let Ok(Record { row, retry_alone }) = crashed.outcome(None, &policy).result else {
+//! let Ok(Verdict { record, retry_alone }) = crashed.outcome(None, &policy).result else {
 //!     panic!("a crash in plugin code is recorded")
 //! };
-//! assert!(retry_alone && matches!(row.status, Status::Suspected(_)));
+//! assert!(retry_alone && matches!(record.status, Status::Suspected(_)));
 //!
 //! // No phase recorded at all: no plugin code ran, so nobody is blamed.
 //! let no_phase = ProbeResult { phase: None, exit: Exit::Exited(ExitStatus::Code(127)), ..crashed };
@@ -143,7 +143,7 @@
 //! # Features
 //!
 //! `clap` and `vst3` (off by default): the format's bindings (`tutti-clap`, `tutti-vst3`), its standard folders
-//! (`clap_roots`, `vst3_roots`, `standard_roots`), and finding its plugin files. Each gates everything
+//! (`clap_folders`, `vst3_folders`, `standard_folders`), and finding its plugin files. Each gates everything
 //! about its format (including `describe`) and nothing about the other; without either, the crate is the pure half.
 //!
 //! `serde` (off by default): `Serialize` and `Deserialize` for [`Attempt`] and [`DescribeError`], and the records of
@@ -167,7 +167,7 @@ mod scan_job;
 mod sentinel;
 
 pub use clock::now;
-pub use outcome::{NotRecorded, Outcome, Record};
+pub use outcome::{NotRecorded, Outcome, Verdict};
 #[cfg(any(feature = "clap", feature = "vst3"))]
 pub use plugin_files::*;
 pub use policy::{Policy, Retries, SCANNER_VERSION};

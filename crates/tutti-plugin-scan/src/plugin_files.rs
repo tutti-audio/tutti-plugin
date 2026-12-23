@@ -4,16 +4,16 @@
 mod describe;
 mod file;
 mod find;
+mod folders;
 mod image;
-mod roots;
 mod stamp;
 
 pub use describe::{Loaded, describe};
 pub use file::{PluginFileError, plugin_file_at};
 pub use find::find_plugin_files;
 #[cfg(feature = "clap")]
-pub use roots::clap_roots;
+pub use folders::clap_folders;
 #[cfg(feature = "vst3")]
-pub use roots::vst3_roots;
-pub use roots::{Root, standard_roots};
+pub use folders::vst3_folders;
+pub use folders::{Folder, standard_folders};
 pub use tutti_rt_main_thread::MainThreadMarker;

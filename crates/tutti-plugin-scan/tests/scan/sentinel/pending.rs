@@ -21,8 +21,8 @@ fn commit_deletes_every_file_of_the_attempt_after_the_app_saved() {
     assert_eq!(fx.extensions(), ["input", "lock", "state"]);
     let mut saved = Database::new();
     // The files are still there while the app saves.
-    let (row, _) = recorded(pending.outcome().clone());
-    saved.insert(row).unwrap();
+    let (record, _) = recorded(pending.outcome().clone());
+    saved.insert(record).unwrap();
     assert_eq!(fx.extensions(), ["input", "lock", "state"]);
     pending.commit().unwrap();
     assert_eq!(fx.extensions(), Vec::<String>::new());
@@ -46,14 +46,14 @@ fn a_dropped_pending_is_adopted_as_the_identity_once_saved() {
     let fx = fixture();
     stale(&fx);
     let first = only(fx.recover(&Database::new()));
-    let (row, _) = recorded(first.outcome().clone());
+    let (record, _) = recorded(first.outcome().clone());
     let mut db = Database::new();
-    db.insert(row.clone()).unwrap();
+    db.insert(record.clone()).unwrap();
     // Saved, then the app died before it committed.
     drop(first);
     let second = only(fx.recover(&db));
     let (again, retry) = recorded(second.outcome().clone());
-    assert_eq!(again, row);
+    assert_eq!(again, record);
     assert!(!retry);
     second.commit().unwrap();
     assert!(fx.recover(&db).pending.is_empty());
@@ -89,13 +89,13 @@ fn an_unrecorded_outcome_commits_like_any_other() {
 }
 
 #[test]
-fn the_suspect_a_pending_holds_is_the_row_the_app_applies() {
+fn the_suspect_a_pending_holds_is_the_record_the_app_applies() {
     let fx = fixture();
     stale(&fx);
     let pending = only(fx.recover(&Database::new()));
-    let (row, retry) = recorded(pending.outcome().clone());
+    let (record, retry) = recorded(pending.outcome().clone());
     assert!(retry);
-    assert!(matches!(row.status, Status::Suspected(_)));
+    assert!(matches!(record.status, Status::Suspected(_)));
     pending.commit().unwrap();
 }
 

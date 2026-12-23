@@ -1,4 +1,4 @@
-//! `ProbeResult::outcome`: step one's table row by row, then step two's, over constructed results and rows.
+//! `ProbeResult::outcome`: step one's table record by record, then step two's, over constructed results and records.
 
 use tutti_plugin_db::{Crash, FailureKind, Interruption, IoKind, MalformedKind, Note, Status};
 use tutti_plugin_scan::{
@@ -18,8 +18,8 @@ fn policy() -> Policy {
 
 /// The kind a single unconfirmed sighting recorded.
 fn sighted(result: &ProbeResult) -> FailureKind {
-    let (row, _) = recorded(result.outcome(None, &policy()));
-    failure(&row).kind.clone()
+    let (record, _) = recorded(result.outcome(None, &policy()));
+    failure(&record).kind.clone()
 }
 
 fn not_alone(n: u8) -> tutti_plugin_scan::Attempt {
@@ -77,9 +77,9 @@ fn a_described_result_wins_over_the_exit_and_the_clock() {
                 phase,
                 ..described(not_alone(1))
             };
-            let (row, retry) = recorded(result.outcome(None, &policy()));
+            let (record, retry) = recorded(result.outcome(None, &policy()));
             assert!(
-                matches!(&row.status, Status::Listed(c) if c.notes.is_empty()),
+                matches!(&record.status, Status::Listed(c) if c.notes.is_empty()),
                 "{exit:?} {phase:?}"
             );
             assert!(!retry);
@@ -93,10 +93,10 @@ fn a_described_failure_is_the_childs_word_not_a_crash() {
         exit: Exit::Exited(ExitStatus::Signal(11)),
         ..failed(not_alone(1), FailureKind::Refused)
     };
-    let (row, retry) = recorded(result.outcome(None, &policy()));
-    assert!(is_failed(&row));
-    assert_eq!(failure(&row).kind, FailureKind::Refused);
-    assert_eq!(failure(&row).message.as_deref(), Some("why"));
+    let (record, retry) = recorded(result.outcome(None, &policy()));
+    assert!(is_failed(&record));
+    assert_eq!(failure(&record).kind, FailureKind::Refused);
+    assert_eq!(failure(&record).message.as_deref(), Some("why"));
     assert!(!retry);
 }
 
@@ -107,8 +107,8 @@ fn an_unload_killed_at_the_limit_keeps_the_listing_with_a_hung_note() {
         exit: Exit::KilledAtLimit,
         ..described(not_alone(1))
     };
-    let (row, _) = recorded(result.outcome(None, &policy()));
-    assert_eq!(notes(&row), [Note::UnloadHung { attempt: id(1) }]);
+    let (record, _) = recorded(result.outcome(None, &policy()));
+    assert_eq!(notes(&record), [Note::UnloadHung { attempt: id(1) }]);
 }
 
 #[test]
@@ -123,9 +123,9 @@ fn an_unload_that_crashed_keeps_the_listing_with_a_crashed_note() {
             exit: Exit::Exited(status),
             ..described(not_alone(1))
         };
-        let (row, _) = recorded(result.outcome(None, &policy()));
+        let (record, _) = recorded(result.outcome(None, &policy()));
         assert_eq!(
-            notes(&row),
+            notes(&record),
             [Note::UnloadCrashed { attempt: id(1) }],
             "{status:?}"
         );
@@ -145,8 +145,8 @@ fn an_unload_that_ended_cleanly_or_was_interrupted_has_no_note() {
             exit,
             ..described(not_alone(1))
         };
-        let (row, _) = recorded(result.outcome(None, &policy()));
-        assert!(notes(&row).is_empty(), "{exit:?}");
+        let (record, _) = recorded(result.outcome(None, &policy()));
+        assert!(notes(&record).is_empty(), "{exit:?}");
     }
 }
 
@@ -160,8 +160,8 @@ fn an_unload_note_is_added_to_the_findings_own_notes() {
         exit: Exit::KilledAtLimit,
         ..with_result(not_alone(1), Ok(with_note))
     };
-    let (row, _) = recorded(result.outcome(None, &policy()));
-    assert_eq!(notes(&row), [own, Note::UnloadHung { attempt: id(1) }]);
+    let (record, _) = recorded(result.outcome(None, &policy()));
+    assert_eq!(notes(&record), [own, Note::UnloadHung { attempt: id(1) }]);
 }
 
 #[test]
@@ -324,21 +324,21 @@ fn the_outcome_names_the_file_and_the_attempt() {
 fn a_described_file_is_listed_as_read_before_the_attempt() {
     let before = file_sized("a.clap", tutti_plugin_db::Format::Clap, 111);
     let result = described(attempt(3, &before, false));
-    let (row, retry) = recorded(result.outcome(None, &policy()));
-    assert_eq!(row.file, before);
-    assert_eq!(row.started, ts(3));
-    assert_eq!(row.attempt, id(3));
-    assert_eq!(row.scanner, SCANNER_VERSION);
-    assert!(matches!(row.status, Status::Listed(_)) && !retry);
+    let (record, retry) = recorded(result.outcome(None, &policy()));
+    assert_eq!(record.file, before);
+    assert_eq!(record.started, ts(3));
+    assert_eq!(record.attempt, id(3));
+    assert_eq!(record.scanner_version, SCANNER_VERSION);
+    assert!(matches!(record.status, Status::Listed(_)) && !retry);
 }
 
 #[test]
-fn a_described_file_replaces_any_row_and_ends_the_streak() {
-    let rows = fold(
+fn a_described_file_replaces_any_record_and_ends_the_streak() {
+    let records = fold(
         &[crash(not_alone(1)), crash(alone(2)), described(alone(3))],
         &policy(),
     );
-    let (listed, retry) = &rows[2];
+    let (listed, retry) = &records[2];
     assert!(notes(listed).is_empty() && !retry);
 
     // Also over a failure of another fingerprint, and over a listing with notes of its own.
@@ -350,18 +350,21 @@ fn a_described_file_replaces_any_row_and_ends_the_streak() {
         ),
         FailureKind::Refused,
     );
-    let (failed_row, _) = recorded(other.outcome(None, &policy()));
-    let (relisted, _) = recorded(described(not_alone(2)).outcome(Some(&failed_row), &policy()));
+    let (failed_record, _) = recorded(other.outcome(None, &policy()));
+    let (relisted, _) = recorded(described(not_alone(2)).outcome(Some(&failed_record), &policy()));
     assert!(matches!(relisted.status, Status::Listed(_)));
 }
 
 #[test]
 fn a_deterministic_failure_counts_its_attempts_per_kind() {
     let refused = |n| failed(not_alone(n), FailureKind::Refused);
-    let rows = fold(&[refused(1), refused(2), refused(3)], &policy());
-    let counted: Vec<u32> = rows.iter().map(|(row, _)| failure(row).attempts).collect();
+    let records = fold(&[refused(1), refused(2), refused(3)], &policy());
+    let counted: Vec<u32> = records
+        .iter()
+        .map(|(record, _)| failure(record).attempts)
+        .collect();
     assert_eq!(counted, [1, 2, 3]);
-    let last = failure(&rows[2].0);
+    let last = failure(&records[2].0);
     assert_eq!((last.first, last.last), (ts(1), ts(3)));
     assert_eq!(
         last.observations
@@ -370,7 +373,11 @@ fn a_deterministic_failure_counts_its_attempts_per_kind() {
             .collect::<Vec<_>>(),
         [id(1), id(2), id(3)]
     );
-    assert!(rows.iter().all(|(row, retry)| is_failed(row) && !retry));
+    assert!(
+        records
+            .iter()
+            .all(|(record, retry)| is_failed(record) && !retry)
+    );
 }
 
 #[test]
@@ -393,22 +400,22 @@ fn a_different_kind_or_a_replaced_file_starts_the_count_over() {
 #[test]
 fn a_deterministic_failure_after_a_listing_is_a_failure_with_one_attempt() {
     let (listed, _) = recorded(described(not_alone(1)).outcome(None, &policy()));
-    let (row, _) = recorded(
+    let (record, _) = recorded(
         failed(
             not_alone(2),
             FailureKind::Malformed(MalformedKind::Descriptor),
         )
         .outcome(Some(&listed), &policy()),
     );
-    assert!(is_failed(&row));
-    assert_eq!(failure(&row).attempts, 1);
+    assert!(is_failed(&record));
+    assert_eq!(failure(&record).attempts, 1);
 }
 
 #[test]
 fn a_shared_crash_is_a_suspect_to_be_tried_alone() {
-    let (row, retry) = recorded(crash(not_alone(1)).outcome(None, &policy()));
-    assert!(is_suspected(&row) && retry);
-    let f = failure(&row);
+    let (record, retry) = recorded(crash(not_alone(1)).outcome(None, &policy()));
+    assert!(is_suspected(&record) && retry);
+    let f = failure(&record);
     assert_eq!(f.kind, FailureKind::Crashed(Crash::Signal(11)));
     assert_eq!((f.attempts, f.first, f.last), (1, ts(1), ts(1)));
     assert_eq!(f.observations.len(), 1);
@@ -416,14 +423,14 @@ fn a_shared_crash_is_a_suspect_to_be_tried_alone() {
 }
 
 #[test]
-fn two_alone_crashes_in_a_row_confirm() {
-    let rows = fold(
+fn two_alone_crashes_in_a_record_confirm() {
+    let records = fold(
         &[crash(not_alone(1)), crash(alone(2)), crash(alone(3))],
         &policy(),
     );
-    assert!(is_suspected(&rows[0].0) && rows[0].1);
-    assert!(is_suspected(&rows[1].0) && rows[1].1);
-    let (confirmed, retry) = &rows[2];
+    assert!(is_suspected(&records[0].0) && records[0].1);
+    assert!(is_suspected(&records[1].0) && records[1].1);
+    let (confirmed, retry) = &records[2];
     assert!(is_failed(confirmed) && !retry);
     let f = failure(confirmed);
     assert_eq!((f.attempts, f.first, f.last), (3, ts(1), ts(3)));
@@ -431,21 +438,21 @@ fn two_alone_crashes_in_a_row_confirm() {
 
 #[test]
 fn the_first_sighting_alone_needs_one_more() {
-    let rows = fold(&[crash(alone(1)), crash(alone(2))], &policy());
-    assert!(is_suspected(&rows[0].0) && rows[0].1);
-    assert!(is_failed(&rows[1].0));
+    let records = fold(&[crash(alone(1)), crash(alone(2))], &policy());
+    assert!(is_suspected(&records[0].0) && records[0].1);
+    assert!(is_failed(&records[1].0));
 }
 
 #[test]
 fn one_shared_and_one_alone_crash_do_not_confirm() {
-    let rows = fold(&[crash(not_alone(1)), crash(alone(2))], &policy());
-    assert!(is_suspected(&rows[1].0));
-    assert!(rows[1].1, "one more alone attempt is owed");
+    let records = fold(&[crash(not_alone(1)), crash(alone(2))], &policy());
+    assert!(is_suspected(&records[1].0));
+    assert!(records[1].1, "one more alone attempt is owed");
 }
 
 #[test]
 fn only_alone_attempts_confirm_however_many_shared_ones_crashed() {
-    let rows = fold(
+    let records = fold(
         &[
             crash(not_alone(1)),
             crash(not_alone(2)),
@@ -456,31 +463,35 @@ fn only_alone_attempts_confirm_however_many_shared_ones_crashed() {
             ..policy()
         },
     );
-    assert!(rows.iter().all(|(row, retry)| is_suspected(row) && *retry));
+    assert!(
+        records
+            .iter()
+            .all(|(record, retry)| is_suspected(record) && *retry)
+    );
 }
 
 #[test]
 fn a_flaky_plugin_settles_listed() {
     // Crashes once, succeeds when tried alone.
-    let rows = fold(&[crash(not_alone(1)), described(alone(2))], &policy());
-    assert!(matches!(rows[1].0.status, Status::Listed(_)));
+    let records = fold(&[crash(not_alone(1)), described(alone(2))], &policy());
+    assert!(matches!(records[1].0.status, Status::Listed(_)));
     // Crashes twice, then succeeds: still listed, with the streak gone.
-    let rows = fold(
+    let records = fold(
         &[crash(not_alone(1)), crash(alone(2)), described(alone(3))],
         &policy(),
     );
-    assert!(notes(&rows[2].0).is_empty());
+    assert!(notes(&records[2].0).is_empty());
 }
 
 #[test]
 fn a_success_between_two_alone_crashes_ends_the_streak() {
-    let rows = fold(
+    let records = fold(
         &[crash(alone(1)), described(alone(2)), crash(alone(3))],
         &policy(),
     );
-    // Over the listing the crash is a note, not a failure: one alone crash is not two in a row.
-    assert!(matches!(rows[2].0.status, Status::Listed(_)));
-    assert_eq!(notes(&rows[2].0).len(), 1);
+    // Over the listing the crash is a note, not a failure: one alone crash is not two in a record.
+    assert!(matches!(records[2].0.status, Status::Listed(_)));
+    assert_eq!(notes(&records[2].0).len(), 1);
 }
 
 #[test]
@@ -488,9 +499,9 @@ fn a_slow_plugin_is_listed_when_tried_alone_with_room() {
     let slow_shared = timeout(not_alone(1));
     let mut room = alone(2);
     room.limit = LIMIT * 2;
-    let rows = fold(&[slow_shared, described(room)], &policy());
-    assert!(is_suspected(&rows[0].0) && rows[0].1);
-    assert!(matches!(rows[1].0.status, Status::Listed(_)));
+    let records = fold(&[slow_shared, described(room)], &policy());
+    assert!(is_suspected(&records[0].0) && records[0].1);
+    assert!(matches!(records[1].0.status, Status::Listed(_)));
 }
 
 #[test]
@@ -499,23 +510,23 @@ fn a_plugin_too_slow_even_alone_fails_at_the_limit_it_was_given() {
     a.limit = LIMIT * 2;
     let mut b = alone(3);
     b.limit = LIMIT * 2;
-    let rows = fold(&[timeout(not_alone(1)), timeout(a), timeout(b)], &policy());
-    assert!(is_failed(&rows[2].0));
+    let records = fold(&[timeout(not_alone(1)), timeout(a), timeout(b)], &policy());
+    assert!(is_failed(&records[2].0));
     assert_eq!(
-        failure(&rows[2].0).kind,
+        failure(&records[2].0).kind,
         FailureKind::TimedOut { limit: LIMIT * 2 }
     );
 }
 
 #[test]
 fn a_crash_and_a_timeout_do_not_confirm_each_other() {
-    let rows = fold(&[crash(alone(1)), timeout(alone(2))], &policy());
-    assert!(is_suspected(&rows[1].0));
+    let records = fold(&[crash(alone(1)), timeout(alone(2))], &policy());
+    assert!(is_suspected(&records[1].0));
 }
 
 #[test]
 fn alternating_classes_never_confirm_and_attempts_rise_to_the_cap() {
-    let rows = fold(
+    let records = fold(
         &[
             crash(not_alone(1)),
             timeout(alone(2)),
@@ -526,34 +537,37 @@ fn alternating_classes_never_confirm_and_attempts_rise_to_the_cap() {
         ],
         &policy(),
     );
-    assert!(rows.iter().all(|(row, _)| is_suspected(row)));
-    let attempts: Vec<u32> = rows.iter().map(|(row, _)| failure(row).attempts).collect();
+    assert!(records.iter().all(|(record, _)| is_suspected(record)));
+    let attempts: Vec<u32> = records
+        .iter()
+        .map(|(record, _)| failure(record).attempts)
+        .collect();
     assert_eq!(attempts, [1, 2, 3, 4, 5, 6]);
     // Tried alone again while below `max_suspect_attempts` (4), never after.
-    let retry: Vec<bool> = rows.iter().map(|(_, retry)| *retry).collect();
+    let retry: Vec<bool> = records.iter().map(|(_, retry)| *retry).collect();
     assert_eq!(retry, [true, true, true, false, false, false]);
 }
 
 #[test]
 fn an_interruption_is_tried_alone_once_and_never_confirmed() {
-    let rows = fold(
+    let records = fold(
         &[interrupted(not_alone(1)), interrupted(alone(2))],
         &policy(),
     );
-    assert!(is_suspected(&rows[0].0) && rows[0].1);
-    assert!(is_suspected(&rows[1].0) && !rows[1].1);
+    assert!(is_suspected(&records[0].0) && records[0].1);
+    assert!(is_suspected(&records[1].0) && !records[1].1);
 
     let many: Vec<ProbeResult> = (1..=12).map(|n| interrupted(alone(n))).collect();
-    let rows = fold(&many, &policy());
-    assert!(rows.iter().all(|(row, _)| is_suspected(row)));
-    assert_eq!(failure(&rows[11].0).attempts, 12);
+    let records = fold(&many, &policy());
+    assert!(records.iter().all(|(record, _)| is_suspected(record)));
+    assert_eq!(failure(&records[11].0).attempts, 12);
 }
 
 #[test]
 fn the_observations_kept_are_capped_at_the_latest() {
     let many: Vec<ProbeResult> = (1..=12).map(|n| interrupted(alone(n))).collect();
-    let rows = fold(&many, &policy());
-    let observations = &failure(&rows[11].0).observations;
+    let records = fold(&many, &policy());
+    let observations = &failure(&records[11].0).observations;
     assert_eq!(observations.len(), 8);
     assert_eq!(observations[0].attempt, id(5));
     assert_eq!(observations[7].attempt, id(12));
@@ -567,9 +581,9 @@ fn the_cap_grows_with_a_policy_that_asks_for_more() {
         ..policy()
     };
     let many: Vec<ProbeResult> = (1..=25).map(|n| crash(alone(n))).collect();
-    let rows = fold(&many, &wide);
-    assert!(is_suspected(&rows[18].0), "19 alone crashes are not 20");
-    assert!(is_failed(&rows[19].0), "the 20th confirms");
+    let records = fold(&many, &wide);
+    assert!(is_suspected(&records[18].0), "19 alone crashes are not 20");
+    assert!(is_failed(&records[19].0), "the 20th confirms");
 }
 
 #[test]
@@ -579,11 +593,11 @@ fn no_policy_blames_a_shared_sighting() {
         confirmations: 0,
         ..policy()
     };
-    let rows = fold(&[crash(not_alone(1)), crash(alone(2))], &eager);
-    assert!(is_suspected(&rows[0].0) && rows[0].1);
-    assert!(is_failed(&rows[1].0), "one alone crash confirms at 1");
-    let (row, _) = recorded(interrupted(not_alone(3)).outcome(None, &eager));
-    assert!(is_suspected(&row));
+    let records = fold(&[crash(not_alone(1)), crash(alone(2))], &eager);
+    assert!(is_suspected(&records[0].0) && records[0].1);
+    assert!(is_failed(&records[1].0), "one alone crash confirms at 1");
+    let (record, _) = recorded(interrupted(not_alone(3)).outcome(None, &eager));
+    assert!(is_suspected(&record));
 }
 
 #[test]
@@ -594,7 +608,7 @@ fn no_policy_asks_for_more_confirmations_than_attempts_can_give() {
         max_suspect_attempts: 4,
         ..policy()
     };
-    let rows = fold(
+    let records = fold(
         &[
             crash(not_alone(1)),
             crash(alone(2)),
@@ -604,20 +618,20 @@ fn no_policy_asks_for_more_confirmations_than_attempts_can_give() {
         &greedy,
     );
     assert!(
-        rows[..3]
+        records[..3]
             .iter()
-            .all(|(row, retry)| is_suspected(row) && *retry)
+            .all(|(record, retry)| is_suspected(record) && *retry)
     );
-    assert!(is_failed(&rows[3].0));
+    assert!(is_failed(&records[3].0));
 }
 
 #[test]
 fn a_suspect_on_a_listing_of_the_same_file_keeps_the_listing_with_a_note() {
     let (listed, _) = recorded(described(not_alone(1)).outcome(None, &policy()));
-    let (row, retry) = recorded(crash(not_alone(2)).outcome(Some(&listed), &policy()));
+    let (record, retry) = recorded(crash(not_alone(2)).outcome(Some(&listed), &policy()));
     assert!(retry);
-    assert_eq!(row.attempt, id(1), "the listing is kept as it was");
-    let Status::Listed(kept) = &row.status else {
+    assert_eq!(record.attempt, id(1), "the listing is kept as it was");
+    let Status::Listed(kept) = &record.status else {
         panic!("expected a listing")
     };
     assert_eq!(kept.plugins, contents().plugins);
@@ -630,7 +644,7 @@ fn a_suspect_on_a_listing_of_the_same_file_keeps_the_listing_with_a_note() {
 
 #[test]
 fn a_streak_on_a_listing_confirms_to_a_failure_and_keeps_its_other_notes() {
-    let rows = fold(
+    let records = fold(
         &[
             described(not_alone(1)),
             crash(not_alone(2)),
@@ -639,11 +653,11 @@ fn a_streak_on_a_listing_confirms_to_a_failure_and_keeps_its_other_notes() {
         ],
         &policy(),
     );
-    assert!(matches!(rows[1].0.status, Status::Listed(_)));
-    assert!(matches!(rows[2].0.status, Status::Listed(_)) && rows[2].1);
-    assert!(is_failed(&rows[3].0) && !rows[3].1);
+    assert!(matches!(records[1].0.status, Status::Listed(_)));
+    assert!(matches!(records[2].0.status, Status::Listed(_)) && records[2].1);
+    assert!(is_failed(&records[3].0) && !records[3].1);
     assert_eq!(
-        failure(&rows[3].0).first,
+        failure(&records[3].0).first,
         ts(1),
         "the listing's attempt was the first at this fingerprint"
     );
@@ -654,33 +668,36 @@ fn a_streak_on_a_listing_confirms_to_a_failure_and_keeps_its_other_notes() {
         ..described(not_alone(1))
     };
     let (hung, _) = recorded(result.outcome(None, &policy()));
-    let (row, _) = recorded(crash(not_alone(2)).outcome(Some(&hung), &policy()));
-    assert_eq!(notes(&row).len(), 2);
-    assert!(notes(&row).contains(&Note::UnloadHung { attempt: id(1) }));
+    let (record, _) = recorded(crash(not_alone(2)).outcome(Some(&hung), &policy()));
+    assert_eq!(notes(&record).len(), 2);
+    assert!(notes(&record).contains(&Note::UnloadHung { attempt: id(1) }));
 }
 
 #[test]
 fn a_suspect_on_a_listing_of_another_file_replaces_it() {
     let before = file_sized("a.clap", tutti_plugin_db::Format::Clap, 1);
     let (listed, _) = recorded(described(attempt(1, &before, false)).outcome(None, &policy()));
-    let (row, retry) = recorded(crash(not_alone(2)).outcome(Some(&listed), &policy()));
-    assert!(is_suspected(&row) && retry);
-    assert_eq!(failure(&row).attempts, 1);
-    assert_eq!(failure(&row).first, ts(2));
+    let (record, retry) = recorded(crash(not_alone(2)).outcome(Some(&listed), &policy()));
+    assert!(is_suspected(&record) && retry);
+    assert_eq!(failure(&record).attempts, 1);
+    assert_eq!(failure(&record).first, ts(2));
 }
 
 #[test]
 fn a_streak_on_another_fingerprint_does_not_carry() {
     let before = file_sized("a.clap", tutti_plugin_db::Format::Clap, 1);
     let (old, _) = recorded(crash(attempt(1, &before, true)).outcome(None, &policy()));
-    let (row, _) = recorded(crash(alone(2)).outcome(Some(&old), &policy()));
-    assert!(is_suspected(&row), "one alone crash of the new file is one");
-    assert_eq!(failure(&row).attempts, 1);
+    let (record, _) = recorded(crash(alone(2)).outcome(Some(&old), &policy()));
+    assert!(
+        is_suspected(&record),
+        "one alone crash of the new file is one"
+    );
+    assert_eq!(failure(&record).attempts, 1);
 }
 
 #[test]
 fn the_same_attempt_folded_twice_is_the_identity() {
-    // Each kind of row, replayed as a recovery does after the app was killed between save and cleanup.
+    // Each kind of record, replayed as a recovery does after the app was killed between save and cleanup.
     let cases: Vec<Vec<ProbeResult>> = vec![
         vec![described(not_alone(1))],
         vec![failed(not_alone(1), FailureKind::Refused)],
@@ -695,8 +712,8 @@ fn the_same_attempt_folded_twice_is_the_identity() {
         }],
     ];
     for results in cases {
-        let rows = fold(&results, &policy());
-        let (last, _) = rows.last().unwrap();
+        let records = fold(&results, &policy());
+        let (last, _) = records.last().unwrap();
         let again = results.last().unwrap().outcome(Some(last), &policy());
         let (replayed, retry) = recorded(again);
         assert_eq!(&replayed, last, "{results:?}");
@@ -705,41 +722,42 @@ fn the_same_attempt_folded_twice_is_the_identity() {
 }
 
 #[test]
-fn an_attempt_already_in_the_row_is_the_identity_even_an_earlier_one() {
-    let rows = fold(&[crash(not_alone(1)), crash(alone(2))], &policy());
-    let (row, _) = &rows[1];
-    let (replayed, _) = recorded(crash(not_alone(1)).outcome(Some(row), &policy()));
-    assert_eq!(&replayed, row);
+fn an_attempt_already_in_the_record_is_the_identity_even_an_earlier_one() {
+    let records = fold(&[crash(not_alone(1)), crash(alone(2))], &policy());
+    let (record, _) = &records[1];
+    let (replayed, _) = recorded(crash(not_alone(1)).outcome(Some(record), &policy()));
+    assert_eq!(&replayed, record);
 }
 
 #[test]
-fn an_unrecorded_outcome_leaves_the_row_alone() {
-    let (row, _) = recorded(crash(not_alone(1)).outcome(None, &policy()));
+fn an_unrecorded_outcome_leaves_the_record_alone() {
+    let (record, _) = recorded(crash(not_alone(1)).outcome(None, &policy()));
     for result in [
         without_result(not_alone(2), None, Exit::Unknown),
         without_result(not_alone(2), Some(Phase::Loading), Exit::Cancelled),
     ] {
-        assert!(result.outcome(Some(&row), &policy()).result.is_err());
+        assert!(result.outcome(Some(&record), &policy()).result.is_err());
     }
 }
 
-// ---- a replay of an attempt the row has moved past -------------------------------------------------------------
+// ---- a replay of an attempt the record has moved past -------------------------------------------------------------
 
 #[test]
 fn an_older_success_does_not_overwrite_a_newer_failure() {
     let (listed, _) = recorded(described(not_alone(1)).outcome(None, &policy()));
-    let (failed_row, _) =
+    let (failed_record, _) =
         recorded(failed(not_alone(2), FailureKind::Refused).outcome(Some(&listed), &policy()));
-    assert!(is_failed(&failed_row));
-    let (replayed, retry) = recorded(described(not_alone(1)).outcome(Some(&failed_row), &policy()));
-    assert_eq!(replayed, failed_row);
+    assert!(is_failed(&failed_record));
+    let (replayed, retry) =
+        recorded(described(not_alone(1)).outcome(Some(&failed_record), &policy()));
+    assert_eq!(replayed, failed_record);
     assert!(!retry);
 }
 
 #[test]
 fn an_older_crash_does_not_leave_a_note_on_a_newer_listing() {
-    let rows = fold(&[crash(not_alone(1)), described(alone(2))], &policy());
-    let (listed, _) = &rows[1];
+    let records = fold(&[crash(not_alone(1)), described(alone(2))], &policy());
+    let (listed, _) = &records[1];
     assert!(notes(listed).is_empty());
     let (replayed, retry) = recorded(crash(not_alone(1)).outcome(Some(listed), &policy()));
     assert_eq!(&replayed, listed);
@@ -749,8 +767,8 @@ fn an_older_crash_does_not_leave_a_note_on_a_newer_listing() {
 #[test]
 fn an_older_attempt_is_older_than_the_observations_of_a_kept_listing() {
     // The listing keeps the start of the attempt that listed it; the later observations are its newest evidence.
-    let rows = fold(&[described(not_alone(1)), crash(not_alone(5))], &policy());
-    let (kept, _) = &rows[1];
+    let records = fold(&[described(not_alone(1)), crash(not_alone(5))], &policy());
+    let (kept, _) = &records[1];
     assert_eq!(kept.started, ts(1));
     let (replayed, _) = recorded(crash(not_alone(3)).outcome(Some(kept), &policy()));
     assert_eq!(&replayed, kept);
@@ -761,8 +779,8 @@ fn an_older_attempt_is_older_than_the_observations_of_a_kept_listing() {
 
 #[test]
 fn a_later_attempt_is_folded_as_before() {
-    let rows = fold(&[crash(not_alone(1)), crash(alone(2))], &policy());
-    assert_eq!(failure(&rows[1].0).attempts, 2);
+    let records = fold(&[crash(not_alone(1)), crash(alone(2))], &policy());
+    assert_eq!(failure(&records[1].0).attempts, 2);
 }
 
 #[test]
@@ -778,12 +796,12 @@ fn an_expired_child_that_delivered_is_noted_as_hung_and_an_abandoned_one_is_not(
             exit,
             ..described(not_alone(1))
         };
-        let (row, _) = recorded(result.outcome(None, &policy()));
+        let (record, _) = recorded(result.outcome(None, &policy()));
         let expected: &[Note] = if note {
             &[Note::UnloadHung { attempt: id(1) }]
         } else {
             &[]
         };
-        assert_eq!(notes(&row), expected, "{phase:?} {exit:?}");
+        assert_eq!(notes(&record), expected, "{phase:?} {exit:?}");
     }
 }

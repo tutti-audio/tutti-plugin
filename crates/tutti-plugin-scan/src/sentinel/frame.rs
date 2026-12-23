@@ -69,7 +69,7 @@ mod tests {
     use tutti_plugin_db::{
         AttemptId, ClapId, ClassUid, Contents, Crash, FailureKind, FileStamp, Fingerprint, Format,
         Interruption, IoKind, MalformedKind, Note, Observation, PluginFile, PluginId, PluginRecord,
-        SearchRoot, Timestamp,
+        SearchFolder, Timestamp,
     };
 
     use super::*;
@@ -88,7 +88,7 @@ mod tests {
         PluginFile {
             load_path: path.with_file_name("b.vst3"),
             format: Format::Vst3,
-            root: SearchRoot {
+            folder: SearchFolder {
                 path: path.parent().unwrap().to_owned(),
                 group: 2,
                 index: 3,

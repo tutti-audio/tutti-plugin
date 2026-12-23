@@ -21,7 +21,7 @@ fn empty() -> Database {
 }
 
 /// What the one pending result of the directory recorded, with whether to retry alone.
-fn row_of(fx: &Fixture, db: &Database) -> (tutti_plugin_db::FileRecord, bool) {
+fn record_of(fx: &Fixture, db: &Database) -> (tutti_plugin_db::FileRecord, bool) {
     let pending = only(fx.recover(db));
     recorded(pending.outcome().clone())
 }
@@ -40,14 +40,14 @@ fn a_child_that_died_while_loading_is_an_interrupted_suspect_with_the_armed_file
     let (attempt, sentinel) = fx.lock_attempt(&f, 5, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
-    let (row, retry) = row_of(&fx, &empty());
-    assert!(is_suspected(&row) && retry);
+    let (record, retry) = record_of(&fx, &empty());
+    assert!(is_suspected(&record) && retry);
     assert_eq!(
-        failure(&row).kind,
+        failure(&record).kind,
         FailureKind::Interrupted(Interruption::Unknown)
     );
-    assert_eq!(row.file, f);
-    assert_eq!((row.started, row.attempt), (ts(5), attempt.id));
+    assert_eq!(record.file, f);
+    assert_eq!((record.started, record.attempt), (ts(5), attempt.id));
 }
 
 #[test]
@@ -57,16 +57,16 @@ fn a_file_replaced_after_arming_is_probed_again_and_an_unchanged_one_is_suspect(
     let (_attempt, sentinel) = fx.lock_attempt(&armed, 5, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
-    let (row, _) = row_of(&fx, &empty());
+    let (record, _) = record_of(&fx, &empty());
     let mut db = Database::new();
-    db.insert(row).unwrap();
+    db.insert(record).unwrap();
 
     let search = |files| SearchResult {
         files,
         skipped: Vec::new(),
-        roots: vec![abs("")],
+        folders: vec![abs("")],
     };
-    // The fingerprint the row holds is the one read before the attempt, so a replaced file differs from it.
+    // The fingerprint the record holds is the one read before the attempt, so a replaced file differs from it.
     let replaced = file_sized("a.clap", tutti_plugin_db::Format::Clap, 9_999);
     let entries = search(vec![replaced]).diff(&db);
     assert!(matches!(entries[0], DiffEntry::Changed { .. }));
@@ -101,8 +101,8 @@ fn a_child_that_died_after_writing_its_result_is_listed() {
     sentinel.write_result(&described()).unwrap();
     sentinel.mark_unloading().unwrap();
     drop(sentinel);
-    let (row, retry) = row_of(&fx, &empty());
-    assert!(matches!(&row.status, Status::Listed(c) if *c == contents()));
+    let (record, retry) = record_of(&fx, &empty());
+    assert!(matches!(&record.status, Status::Listed(c) if *c == contents()));
     assert!(!retry);
 }
 
@@ -116,8 +116,11 @@ fn a_result_beside_the_loading_phase_or_no_phase_is_adopted_too() {
         }
         sentinel.write_result(&described()).unwrap();
         drop(sentinel);
-        let (row, _) = row_of(&fx, &empty());
-        assert!(matches!(row.status, Status::Listed(_)), "phased: {phased}");
+        let (record, _) = record_of(&fx, &empty());
+        assert!(
+            matches!(record.status, Status::Listed(_)),
+            "phased: {phased}"
+        );
     }
 }
 
@@ -133,9 +136,9 @@ fn a_failed_description_is_recorded_as_the_child_said_it() {
         }))
         .unwrap();
     drop(sentinel);
-    let (row, _) = row_of(&fx, &empty());
-    assert!(is_failed(&row));
-    assert_eq!(failure(&row).message.as_deref(), Some("no"));
+    let (record, _) = record_of(&fx, &empty());
+    assert!(is_failed(&record));
+    assert_eq!(failure(&record).message.as_deref(), Some("no"));
 }
 
 #[test]
@@ -173,8 +176,8 @@ fn a_cancel_marker_does_not_hide_a_delivered_result() {
     sentinel.write_result(&described()).unwrap();
     drop(sentinel);
     fx.dir.mark_cancelled(attempt.id).unwrap();
-    let (row, _) = row_of(&fx, &empty());
-    assert!(matches!(row.status, Status::Listed(_)));
+    let (record, _) = record_of(&fx, &empty());
+    assert!(matches!(record.status, Status::Listed(_)));
 }
 
 #[test]
@@ -186,8 +189,8 @@ fn an_unload_that_was_killed_is_a_listing_that_recovery_cannot_blame() {
     sentinel.write_result(&described()).unwrap();
     sentinel.mark_unloading().unwrap();
     drop(sentinel);
-    let (row, _) = row_of(&fx, &empty());
-    assert!(notes(&row).is_empty());
+    let (record, _) = record_of(&fx, &empty());
+    assert!(notes(&record).is_empty());
 }
 
 #[test]
@@ -196,8 +199,8 @@ fn an_alone_attempt_that_died_counts_as_alone() {
     let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, true);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
-    let (row, _) = row_of(&fx, &empty());
-    assert!(failure(&row).observations[0].alone);
+    let (record, _) = record_of(&fx, &empty());
+    assert!(failure(&record).observations[0].alone);
 }
 
 // ---- what cannot be read -----------------------------------------------------------------------------------
@@ -339,8 +342,8 @@ fn a_lock_still_held_is_skipped_even_after_the_state_was_replaced() {
     assert_ne!(fx.extensions(), before);
     // Its holder gone, the same attempt is stale.
     drop(sentinel);
-    let (row, _) = row_of(&fx, &empty());
-    assert!(matches!(row.status, Status::Listed(_)));
+    let (record, _) = record_of(&fx, &empty());
+    assert!(matches!(record.status, Status::Listed(_)));
 }
 
 #[test]
@@ -369,12 +372,12 @@ fn an_attempt_the_db_already_holds_is_adopted_as_the_identity() {
     let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
-    // The app saved the row and was killed before it deleted the sentinel.
-    let (row, _) = row_of(&fx, &empty());
+    // The app saved the record and was killed before it deleted the sentinel.
+    let (record, _) = record_of(&fx, &empty());
     let mut db = Database::new();
-    db.insert(row.clone()).unwrap();
-    let (again, retry) = row_of(&fx, &db);
-    assert_eq!(again, row);
+    db.insert(record.clone()).unwrap();
+    let (again, retry) = record_of(&fx, &db);
+    assert_eq!(again, record);
     assert!(!retry);
 }
 
@@ -401,7 +404,7 @@ fn two_stale_attempts_at_one_file_fold_in_the_order_they_started() {
     let (first, _) = recorded(recovered.pending[0].outcome().clone());
     let (second, _) = recorded(recovered.pending[1].outcome().clone());
     assert_eq!(failure(&first).attempts, 1);
-    // The second is folded against the first's row, not against the db's nothing.
+    // The second is folded against the first's record, not against the db's nothing.
     assert_eq!(failure(&second).attempts, 2);
     assert_eq!(failure(&second).first, ts(3));
     let observations: Vec<_> = failure(&second)
@@ -413,7 +416,7 @@ fn two_stale_attempts_at_one_file_fold_in_the_order_they_started() {
 }
 
 #[test]
-fn attempts_at_different_files_do_not_share_a_row() {
+fn attempts_at_different_files_do_not_share_a_record() {
     let fx = fixture();
     for (name, started) in [("a.clap", 1), ("b.clap", 2)] {
         let (_attempt, sentinel) = fx.lock_attempt(&file(name), started, false);
@@ -422,14 +425,14 @@ fn attempts_at_different_files_do_not_share_a_row() {
     }
     let recovered = fx.recover(&empty());
     for pending in &recovered.pending {
-        let (row, _) = recorded(pending.outcome().clone());
-        assert_eq!(failure(&row).attempts, 1);
+        let (record, _) = recorded(pending.outcome().clone());
+        assert_eq!(failure(&record).attempts, 1);
     }
 }
 
 #[test]
 fn recovery_does_not_apply_a_retry_alone() {
-    // A suspect found here is only a row: the next scan's `scan_jobs` plans the re-probe.
+    // A suspect found here is only a record: the next scan's `scan_jobs` plans the re-probe.
     let fx = fixture();
     let (_attempt, sentinel) = fx.lock_attempt(&file("a.clap"), 1, false);
     sentinel.mark_loading().unwrap();
@@ -455,8 +458,8 @@ fn a_listing_with_a_note_of_a_streak_survives_a_recovered_suspect() {
     let (_attempt, sentinel) = fx.lock_attempt(&f, 2, false);
     sentinel.mark_loading().unwrap();
     drop(sentinel);
-    let (row, _) = row_of(&fx, &db);
-    let Status::Listed(Contents { notes, .. }) = &row.status else {
+    let (record, _) = record_of(&fx, &db);
+    let Status::Listed(Contents { notes, .. }) = &record.status else {
         panic!("the listing is kept")
     };
     assert!(matches!(notes.as_slice(), [Note::Suspect(observations)] if observations.len() == 1));
@@ -494,8 +497,8 @@ fn a_deletion_cut_short_at_any_point_is_finished_by_the_next_recovery() {
         if deleted == 0 {
             // Nothing was deleted: the attempt is adopted, and it says what the child delivered.
             let pending = only(recovered);
-            let (row, _) = recorded(pending.outcome().clone());
-            assert!(matches!(row.status, Status::Listed(_)));
+            let (record, _) = recorded(pending.outcome().clone());
+            assert!(matches!(record.status, Status::Listed(_)));
         } else {
             // With the input gone the attempt was saved: recovery deletes what is left and folds nothing, so no
             // leftover state is read as a crash.

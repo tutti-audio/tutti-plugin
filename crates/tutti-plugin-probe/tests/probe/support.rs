@@ -9,11 +9,11 @@ use std::collections::BTreeMap;
 use tempfile::TempDir;
 
 use tutti_plugin_db::{
-    AttemptId, Database, FileRecord, FileStamp, Fingerprint, Format, PluginFile, SearchRoot,
+    AttemptId, Database, FileRecord, FileStamp, Fingerprint, Format, PluginFile, SearchFolder,
     Timestamp,
 };
 use tutti_plugin_probe::{Limits, ProbeOutput, Prober};
-use tutti_plugin_scan::{Attempt, Outcome, Reason, Record, ScanJob, SentinelDir};
+use tutti_plugin_scan::{Attempt, Outcome, Reason, ScanJob, SentinelDir, Verdict};
 
 /// The probe executable cargo built for these tests.
 pub(crate) const CHILD: &str = env!("CARGO_BIN_EXE_tutti-plugin-probe");
@@ -213,12 +213,14 @@ mod plugins {
 
     /// Fault plugins and the format bindings' test plugins, copied into a folder of the test's own.
     pub(crate) struct Tree {
-        root: PathBuf,
+        folder: PathBuf,
     }
 
     impl Tree {
-        pub(crate) fn new(root: impl Into<PathBuf>) -> Tree {
-            Tree { root: root.into() }
+        pub(crate) fn new(folder: impl Into<PathBuf>) -> Tree {
+            Tree {
+                folder: folder.into(),
+            }
         }
 
         /// The fault plugin in `format`, named `name` and scripted by `mode`.
@@ -243,17 +245,17 @@ mod plugins {
                 // On macOS a CLAP plugin is a bundle too, whose plist names the executable: a plain file there is
                 // not a module, and a search does not take it.
                 Format::Clap if cfg!(target_os = "macos") => {
-                    let bundle = self.root.join(format!("{name}.clap"));
+                    let bundle = self.folder.join(format!("{name}.clap"));
                     let module = bundle.join("Contents").join("MacOS").join(name);
                     write_info_plist(&bundle, name);
                     (bundle, module)
                 }
                 Format::Clap => {
-                    let path = self.root.join(format!("{name}.clap"));
+                    let path = self.folder.join(format!("{name}.clap"));
                     (path.clone(), path)
                 }
                 _ => {
-                    let bundle = self.root.join(format!("{name}.vst3"));
+                    let bundle = self.folder.join(format!("{name}.vst3"));
                     let module = vst3_module(&bundle, name);
                     write_info_plist(&bundle, name);
                     (bundle, module)
@@ -339,7 +341,7 @@ pub(crate) fn fake(name: &str) -> PluginFile {
     PluginFile {
         load_path: path.clone(),
         format: Format::Clap,
-        root: SearchRoot {
+        folder: SearchFolder {
             path: path.parent().unwrap().to_owned(),
             group: 1,
             index: 1,
@@ -374,11 +376,14 @@ pub(crate) fn fake_item(name: &str) -> ScanJob {
     }
 }
 
-/// What a result folded into the database: the row, and whether it asked for a confirming probe.
+/// What a result folded into the database: the record, and whether it asked for a confirming probe.
 pub(crate) fn recorded(outcome: &Outcome) -> (&FileRecord, bool) {
     match &outcome.result {
-        Ok(Record { row, retry_alone }) => (row, *retry_alone),
-        other => panic!("no row was recorded: {other:?}"),
+        Ok(Verdict {
+            record,
+            retry_alone,
+        }) => (record, *retry_alone),
+        other => panic!("no record was recorded: {other:?}"),
     }
 }
 
@@ -400,8 +405,8 @@ pub(crate) fn run_all_into(
 /// Applies one result to the database and commits it.
 pub(crate) fn commit(database: &mut Database, output: ProbeOutput) -> Outcome {
     let outcome = output.pending.outcome().clone();
-    if let Ok(record) = &outcome.result {
-        database.insert(record.row.clone()).unwrap();
+    if let Ok(verdict) = &outcome.result {
+        database.insert(verdict.record.clone()).unwrap();
     }
     output.pending.commit().unwrap();
     outcome

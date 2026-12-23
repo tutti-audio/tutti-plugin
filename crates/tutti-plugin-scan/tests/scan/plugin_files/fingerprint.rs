@@ -263,19 +263,19 @@ fn a_file_is_ranked_first_under_its_own_folder() {
 
     let file = plugin_file_at(&path, format()).unwrap();
 
-    assert_eq!((file.root.group, file.root.index), (0, 0));
-    assert_eq!(file.root.path, tmp.path());
+    assert_eq!((file.folder.group, file.folder.index), (0, 0));
+    assert_eq!(file.folder.path, tmp.path());
     assert_eq!(file.load_path, path);
     assert_eq!(file.format, format());
 }
 
 #[cfg(unix)]
 #[test]
-fn a_relative_path_is_made_absolute_with_its_folder_as_the_root() {
+fn a_relative_path_is_made_absolute_with_its_folder_as_the_folder() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join(format!("x.{EXT}"));
     make_plugin(&path);
-    // The same file named from the working directory: up to the file system's root, then down.
+    // The same file named from the working directory: up to the file system's folder, then down.
     let up = std::env::current_dir().unwrap().components().count() - 1;
     let mut relative = std::path::PathBuf::new();
     for _ in 0..up {
@@ -287,11 +287,11 @@ fn a_relative_path_is_made_absolute_with_its_folder_as_the_root() {
     let file = plugin_file_at(&relative, format()).unwrap();
 
     assert!(file.load_path.is_absolute(), "{:?}", file.load_path);
-    assert!(file.root.path.is_absolute(), "{:?}", file.root.path);
+    assert!(file.folder.path.is_absolute(), "{:?}", file.folder.path);
     assert_eq!(file.path, std::fs::canonicalize(&path).unwrap());
     assert_eq!(std::fs::canonicalize(&file.load_path).unwrap(), file.path);
     assert_eq!(
-        std::fs::canonicalize(&file.root.path).unwrap(),
+        std::fs::canonicalize(&file.folder.path).unwrap(),
         std::fs::canonicalize(tmp.path()).unwrap()
     );
 }

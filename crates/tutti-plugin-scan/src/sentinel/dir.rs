@@ -235,7 +235,7 @@ impl SentinelDir {
     /// Two bounds on what a read without the lock promises. A second instance's recovery that deleted `.result` but
     /// not yet `.state` of a child that died between its result and its `unloading` mark reads as a crash: a window
     /// of a few microseconds in which two instances share a directory. And a later [`recover`](crate::recover) of an
-    /// attempt this read left behind is the identity only while the row's `observations` still list the attempt, which
+    /// attempt this read left behind is the identity only while the record's `observations` still list the attempt, which
     /// [`Policy`](crate::Policy) caps at `max(8, confirmations, max_suspect_attempts)` observations. On Windows a
     /// killed child's lock may be held for a moment after its exit is reported; that too is read without the lock.
     ///

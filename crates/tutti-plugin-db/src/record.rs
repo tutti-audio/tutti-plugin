@@ -22,7 +22,7 @@ pub struct PluginFile {
     /// The plugin format, going by the file's name.
     pub format: Format,
     /// The folder that was searched to find it.
-    pub root: SearchRoot,
+    pub folder: SearchFolder,
     /// The size and times of the file, to notice changes.
     pub fingerprint: Fingerprint,
 }
@@ -33,7 +33,7 @@ pub struct PluginFile {
 /// smaller [`index`](Self::index).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct SearchRoot {
+pub struct SearchFolder {
     /// The path of the folder.
     pub path: PathBuf,
     /// What kind of folder it is. Folders your app added come first, then those of the plugin format, in the format's
@@ -54,7 +54,7 @@ pub struct FileRecord {
     /// The attempt this record is from.
     pub attempt: AttemptId,
     /// The version number of the scanner that wrote this record.
-    pub scanner: u32,
+    pub scanner_version: u32,
     /// The plugins in the file, or why it could not be opened.
     pub status: Status,
 }
@@ -110,10 +110,10 @@ impl FileRecord {
     /// through another folder or link.
     #[must_use]
     pub fn moved_to(&self, file: &PluginFile) -> FileRecord {
-        let mut row = self.clone();
-        row.file.root = file.root.clone();
-        row.file.load_path = file.load_path.clone();
-        row
+        let mut record = self.clone();
+        record.file.folder = file.folder.clone();
+        record.file.load_path = file.load_path.clone();
+        record
     }
 
     /// Returns whether the result of `attempt` is already in this record, so that a scanner does not add it twice.

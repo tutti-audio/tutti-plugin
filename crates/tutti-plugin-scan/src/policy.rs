@@ -1,7 +1,7 @@
-/// The revision of the scanner this crate is, written into [`FileRecord::scanner`](tutti_plugin_db::FileRecord::scanner)
-/// by every row [`ProbeResult::outcome`](crate::ProbeResult::outcome) builds.
+/// The revision of the scanner this crate is, written into [`FileRecord::scanner_version`](tutti_plugin_db::FileRecord::scanner_version)
+/// by every record [`ProbeResult::outcome`](crate::ProbeResult::outcome) builds.
 ///
-/// A failed or suspected row of another revision is probed again ([`Reason::NewScanner`](crate::Reason::NewScanner)): a
+/// A failed or suspected record of another revision is probed again ([`Reason::NewScanner`](crate::Reason::NewScanner)): a
 /// scanner that now reads more, or blames more carefully, should not be held to what an older one concluded.
 pub const SCANNER_VERSION: u32 = 1;
 
@@ -12,7 +12,7 @@ pub const SCANNER_VERSION: u32 = 1;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {
     /// How many attempts that ran alone must end in the same kind of suspect failure (a crash, or a timeout) in a
-    /// row before the file is `Failed`. Default 2: a confirmed crasher costs three launches, one shared and two alone.
+    /// record before the file is `Failed`. Default 2: a confirmed crasher costs three launches, one shared and two alone.
     ///
     /// Read at least 1 (a plugin is never blamed on a sighting that was not alone) and at most
     /// `max_suspect_attempts - 1` (the first sighting is usually shared and counts as an attempt, so more could
@@ -42,7 +42,7 @@ impl Default for Policy {
     }
 }
 
-/// How many attempts a deterministic failure gets in all before the file is given up on: a `Failed` row is probed
+/// How many attempts a deterministic failure gets in all before the file is given up on: a `Failed` record is probed
 /// again while its `attempts` are below the number of its kind. A crash or a timeout is confirmed already and gets
 /// none; so does a refusal by the system, which only a changed file mends.
 #[derive(Clone, Debug, PartialEq, Eq)]

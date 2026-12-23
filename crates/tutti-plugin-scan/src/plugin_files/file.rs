@@ -4,7 +4,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use tutti_plugin_db::{Fingerprint, Format, IoKind, PluginFile, SearchRoot, SkippedKind};
+use tutti_plugin_db::{Fingerprint, Format, IoKind, PluginFile, SearchFolder, SkippedKind};
 
 use super::stamp;
 
@@ -21,7 +21,7 @@ const INFO_PLIST: &str = "Info.plist";
 pub enum PluginFileError {
     /// The file system answered with an error.
     Io(io::Error),
-    /// A path of the file holds bytes that are not text: it can never be a row.
+    /// A path of the file holds bytes that are not text: it can never be a record.
     NotUtf8,
     /// The path is a bundle with no module for this OS and architecture.
     NoModuleForArch,
@@ -82,7 +82,7 @@ pub(crate) fn has_binding(format: Format) -> bool {
         || (cfg!(feature = "vst3") && format == Format::Vst3)
 }
 
-/// What a loader's or the file system's I/O error is, as a row records it.
+/// What a loader's or the file system's I/O error is, as a record records it.
 pub(crate) fn io_kind(kind: io::ErrorKind) -> IoKind {
     match kind {
         io::ErrorKind::NotFound => IoKind::NotFound,
@@ -94,7 +94,7 @@ pub(crate) fn io_kind(kind: io::ErrorKind) -> IoKind {
 /// The plugin file at `path`, read without a search: for an app that already has the plugin's saved path.
 ///
 /// The file ranks first (`group` 0, `index` 0) under its own folder. A relative `path` is made absolute against the
-/// working directory, as a search makes its roots, and the result's `load_path` is that absolute path: the path a
+/// working directory, as a search makes its folders, and the result's `load_path` is that absolute path: the path a
 /// loader opens, from whatever directory the loader runs in. The extension is not checked: the caller names the
 /// format.
 ///
@@ -120,12 +120,12 @@ pub fn plugin_file_at(
     format: Format,
 ) -> Result<PluginFile, PluginFileError> {
     let path = std::path::absolute(path.as_ref())?;
-    let root = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
     read_plugin_file(
         &path,
         format,
-        SearchRoot {
-            path: root,
+        SearchFolder {
+            path: folder,
             group: 0,
             index: 0,
         },
@@ -136,7 +136,7 @@ pub fn plugin_file_at(
 pub(crate) fn read_plugin_file(
     load_path: &Path,
     format: Format,
-    root: SearchRoot,
+    folder: SearchFolder,
 ) -> Result<PluginFile, PluginFileError> {
     let canonical = std::fs::canonicalize(load_path).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound && load_path.symlink_metadata().is_ok() {
@@ -163,7 +163,7 @@ pub(crate) fn read_plugin_file(
         path: PathBuf::from(strip_verbatim(canonical)),
         load_path: load_path.to_path_buf(),
         format,
-        root,
+        folder,
         fingerprint: Fingerprint {
             scheme: SCHEME,
             module: stamp::read(&module)?,

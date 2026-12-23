@@ -6,14 +6,14 @@ use std::time::Duration;
 
 use tutti_plugin_db::{
     AttemptId, ClapId, ClassUid, Contents, Failure, FailureKind, FileRecord, FileStamp,
-    Fingerprint, Format, Observation, PluginFile, PluginId, PluginRecord, SearchRoot, Status,
+    Fingerprint, Format, Observation, PluginFile, PluginId, PluginRecord, SearchFolder, Status,
     Timestamp,
 };
 
 /// An absolute path on the OS the test runs on.
 pub(crate) fn abs(rest: &str) -> PathBuf {
-    let root = if cfg!(windows) { "C:\\" } else { "/" };
-    PathBuf::from(root).join(rest)
+    let folder = if cfg!(windows) { "C:\\" } else { "/" };
+    PathBuf::from(folder).join(rest)
 }
 
 pub(crate) fn ts(secs: i64) -> Timestamp {
@@ -65,13 +65,13 @@ pub(crate) fn plugin(id: PluginId) -> PluginRecord {
 /// A plugin file at `path` (found as `path` itself) with the default fingerprint.
 pub(crate) fn file(path: &str, format: Format, group: u8, index: u16) -> PluginFile {
     let path = abs(path);
-    let root = path.parent().unwrap().to_owned();
+    let folder = path.parent().unwrap().to_owned();
     PluginFile {
         load_path: path.clone(),
         path,
         format,
-        root: SearchRoot {
-            path: root,
+        folder: SearchFolder {
+            path: folder,
             group,
             index,
         },
@@ -79,12 +79,12 @@ pub(crate) fn file(path: &str, format: Format, group: u8, index: u16) -> PluginF
     }
 }
 
-pub(crate) fn row(file: PluginFile, status: Status) -> FileRecord {
+pub(crate) fn record(file: PluginFile, status: Status) -> FileRecord {
     FileRecord {
         file,
         started: ts(10),
         attempt: attempt(1),
-        scanner: 1,
+        scanner_version: 1,
         status,
     }
 }
@@ -97,9 +97,9 @@ pub(crate) fn contents(plugins: Vec<PluginRecord>) -> Contents {
     }
 }
 
-/// A listed row whose plugins have these ids.
+/// A listed record whose plugins have these ids.
 pub(crate) fn listed(file: PluginFile, ids: &[PluginId]) -> FileRecord {
-    row(
+    record(
         file,
         Status::Listed(contents(ids.iter().cloned().map(plugin).collect())),
     )
@@ -126,7 +126,7 @@ pub(crate) fn failure(kind: FailureKind, observations: Vec<Observation>) -> Fail
 }
 
 pub(crate) fn failed(file: PluginFile, kind: FailureKind) -> FileRecord {
-    row(file, Status::Failed(failure(kind, Vec::new())))
+    record(file, Status::Failed(failure(kind, Vec::new())))
 }
 
 pub(crate) fn timed_out() -> FailureKind {

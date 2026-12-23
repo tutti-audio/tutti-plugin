@@ -1,17 +1,17 @@
 # tutti-plugin-scan
 
 Plugin scanning policy, as pure functions over the values of `tutti-plugin-db`: which files to probe (`scan_jobs`,
-`given_up`), what an attempt's evidence means for a row (`ProbeResult::outcome`: blame only on evidence, a
+`given_up`), what an attempt's evidence means for a record (`ProbeResult::outcome`: blame only on evidence, a
 suspect confirmed only by attempts that ran alone), and what a plugin is for (`role`). It runs nothing: a child process
 that loads plugin code is its caller's.
 
 An app scans in five steps, and each is one call of this crate (steps 1 and 2 behind a feature, below):
 
 1. `recover` the attempts the last run left, and apply and commit each (a crash, or a result that was not saved);
-2. `find_plugin_files` over `Root`s (`standard_roots` gives the formats' own folders);
-3. `SearchResult::diff` the found files against the rows, apply what needs no process, and `scan_jobs` the rest;
+2. `find_plugin_files` over `Folder`s (`standard_folders` gives the formats' own folders);
+3. `SearchResult::diff` the found files against the records, apply what needs no process, and `scan_jobs` the rest;
 4. probe the picks in child processes;
-5. insert each `Outcome`'s row, save the database, and then `commit` its `Pending`.
+5. insert each `Outcome`'s record, save the database, and then `commit` its `Pending`.
 
 Nothing is logged: what a step could not do is in what it answers, down to the sentinel files `commit` could not delete
 (its `Undeleted` error). The cleanup `recover` does on the way is best effort: a file it cannot delete stays, and the

@@ -16,7 +16,7 @@ pub struct ScanJob {
     pub file: PluginFile,
     /// Why it is probed.
     pub reason: Reason,
-    /// The row the file had, when it had one.
+    /// The record the file had, when it had one.
     pub previous: Option<FileRecord>,
     /// Whether to probe it with no other probe running.
     pub alone: bool,
@@ -26,9 +26,9 @@ pub struct ScanJob {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Reason {
-    /// No row had its path.
+    /// No record had its path.
     New,
-    /// The file changed since its row was written.
+    /// The file changed since its record was written.
     Changed,
     /// Its listing may not be cached: it is probed on every scan.
     Uncacheable,
@@ -36,26 +36,26 @@ pub enum Reason {
     Suspect,
     /// A failure that may be mended: the attempts so far.
     Retry {
-        /// The attempts the row records.
+        /// The attempts the record records.
         attempts: u32,
     },
-    /// Its row was written by another scanner revision.
+    /// Its record was written by another scanner revision.
     NewScanner,
     /// The app asked for it ([`ScanJob::rescan`]).
     Rescan,
 }
 
 impl ScanJob {
-    /// The app's "rescan this plugin": the entry's file, probed whatever its row says.
+    /// The app's "rescan this plugin": the entry's file, probed whatever its record says.
     ///
     /// `None` for an entry with no file on disk: [`DiffEntry::Removed`], `NotSearched` and `InSkippedFolder`. This is also the
     /// way past a blind spot of the fingerprint, a same-size update that kept its times.
     pub fn rescan(entry: &DiffEntry) -> Option<ScanJob> {
         let (file, previous) = match entry {
             DiffEntry::New(file) => (file, None),
-            DiffEntry::Changed { file, row }
-            | DiffEntry::Unchanged { file, row }
-            | DiffEntry::Moved { file, row } => (file, Some(row.clone())),
+            DiffEntry::Changed { file, record }
+            | DiffEntry::Unchanged { file, record }
+            | DiffEntry::Moved { file, record } => (file, Some(record.clone())),
             _ => return None,
         };
         Some(ScanJob {
@@ -66,11 +66,11 @@ impl ScanJob {
         })
     }
 
-    /// The same file again, alone, against the row its first sighting made: the confirming re-probe.
-    pub fn retry_alone(self, row: FileRecord) -> ScanJob {
+    /// The same file again, alone, against the record its first sighting made: the confirming re-probe.
+    pub fn retry_alone(self, record: FileRecord) -> ScanJob {
         ScanJob {
             alone: true,
-            previous: Some(row),
+            previous: Some(record),
             ..self
         }
     }
@@ -111,7 +111,7 @@ impl fmt::Display for GivenUp {
 ///
 /// A pure function of the entries and the policy; it reads no file. It picks, in entry order:
 ///
-/// | DiffEntry | Row | Picked as |
+/// | DiffEntry | Record | Picked as |
 /// |---|---|---|
 /// | `New` | | [`Reason::New`] |
 /// | `Changed` | listed and [cacheable](cacheable), or failed or suspected | [`Reason::Changed`] |
@@ -144,23 +144,23 @@ pub fn given_up<'a>(
     entries
         .iter()
         .filter_map(|entry| match decide(entry, policy) {
-            Decision::GiveUp(row, kind) => Some((row, kind)),
+            Decision::GiveUp(record, kind) => Some((record, kind)),
             _ => None,
         })
 }
 
-/// Whether a row's listing may be kept between scans: a listed row whose factory does not say its classes are
+/// Whether a record's listing may be kept between scans: a listed record whose factory does not say its classes are
 /// discardable (VST3's `kClassesDiscardable`, "the host does not cache class information").
-pub fn cacheable(row: &FileRecord) -> bool {
-    match &row.status {
+pub fn cacheable(record: &FileRecord) -> bool {
+    match &record.status {
         Status::Listed(contents) => contents.factory_flags & CLASSES_DISCARDABLE == 0,
         _ => true,
     }
 }
 
-/// Whether a row's module must stay loaded while any of its plugins lives (VST3's `kComponentNonDiscardable`).
-pub fn keep_loaded(row: &FileRecord) -> bool {
-    match &row.status {
+/// Whether a record's module must stay loaded while any of its plugins lives (VST3's `kComponentNonDiscardable`).
+pub fn keep_loaded(record: &FileRecord) -> bool {
+    match &record.status {
         Status::Listed(contents) => contents.factory_flags & COMPONENT_NON_DISCARDABLE != 0,
         _ => false,
     }
@@ -199,40 +199,44 @@ fn decide<'a>(entry: &'a DiffEntry, policy: &Policy) -> Decision<'a> {
             reason: Reason::New,
             alone: false,
         }),
-        DiffEntry::Changed { file, row } => {
-            let reason = if is_listed(row) && !cacheable(row) {
+        DiffEntry::Changed { file, record } => {
+            let reason = if is_listed(record) && !cacheable(record) {
                 Reason::Uncacheable
             } else {
                 Reason::Changed
             };
-            Decision::Scan(scan(file, row, reason, false))
+            Decision::Scan(scan(file, record, reason, false))
         }
-        DiffEntry::Unchanged { file, row } | DiffEntry::Moved { file, row } => {
-            unchanged_row(file, row, policy)
+        DiffEntry::Unchanged { file, record } | DiffEntry::Moved { file, record } => {
+            unchanged_record(file, record, policy)
         }
         _ => Decision::Keep,
     }
 }
 
-fn is_listed(row: &FileRecord) -> bool {
-    matches!(row.status, Status::Listed(_))
+fn is_listed(record: &FileRecord) -> bool {
+    matches!(record.status, Status::Listed(_))
 }
 
-fn scan<'a>(file: &'a PluginFile, row: &'a FileRecord, reason: Reason, alone: bool) -> Pick<'a> {
+fn scan<'a>(file: &'a PluginFile, record: &'a FileRecord, reason: Reason, alone: bool) -> Pick<'a> {
     Pick {
         file,
-        previous: Some(row),
+        previous: Some(record),
         reason,
         alone,
     }
 }
 
-/// A file the search found as its row has it.
-fn unchanged_row<'a>(file: &'a PluginFile, row: &'a FileRecord, policy: &Policy) -> Decision<'a> {
-    let give_up = |kind| Decision::GiveUp(row, kind);
-    match &row.status {
-        Status::Listed(_) if !cacheable(row) => {
-            Decision::Scan(scan(file, row, Reason::Uncacheable, false))
+/// A file the search found as its record has it.
+fn unchanged_record<'a>(
+    file: &'a PluginFile,
+    record: &'a FileRecord,
+    policy: &Policy,
+) -> Decision<'a> {
+    let give_up = |kind| Decision::GiveUp(record, kind);
+    match &record.status {
+        Status::Listed(_) if !cacheable(record) => {
+            Decision::Scan(scan(file, record, Reason::Uncacheable, false))
         }
         Status::Listed(contents) => {
             let suspects = contents.notes.iter().find_map(|note| match note {
@@ -244,22 +248,22 @@ fn unchanged_row<'a>(file: &'a PluginFile, row: &'a FileRecord, policy: &Policy)
                 Some(observations) => {
                     let attempts = u32::try_from(observations).unwrap_or(u32::MAX);
                     if attempts < policy.max_suspect_attempts {
-                        Decision::Scan(scan(file, row, Reason::Suspect, true))
+                        Decision::Scan(scan(file, record, Reason::Suspect, true))
                     } else {
                         give_up(GivenUp::Suspected { attempts })
                     }
                 }
             }
         }
-        Status::Failed(_) | Status::Suspected(_) if row.scanner != SCANNER_VERSION => {
-            Decision::Scan(scan(file, row, Reason::NewScanner, false))
+        Status::Failed(_) | Status::Suspected(_) if record.scanner_version != SCANNER_VERSION => {
+            Decision::Scan(scan(file, record, Reason::NewScanner, false))
         }
         Status::Failed(failure) => {
             if failure.attempts < retries(&failure.kind, &policy.retries) {
                 let reason = Reason::Retry {
                     attempts: failure.attempts,
                 };
-                Decision::Scan(scan(file, row, reason, false))
+                Decision::Scan(scan(file, record, reason, false))
             } else {
                 give_up(GivenUp::Failed {
                     kind: failure.kind.clone(),
@@ -269,7 +273,7 @@ fn unchanged_row<'a>(file: &'a PluginFile, row: &'a FileRecord, policy: &Policy)
         }
         Status::Suspected(failure) => {
             if failure.attempts < policy.max_suspect_attempts {
-                Decision::Scan(scan(file, row, Reason::Suspect, true))
+                Decision::Scan(scan(file, record, Reason::Suspect, true))
             } else {
                 give_up(GivenUp::Suspected {
                     attempts: failure.attempts,

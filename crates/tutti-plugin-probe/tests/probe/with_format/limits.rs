@@ -104,15 +104,15 @@ fn a_child_whose_parent_never_ends_it_ends_itself_at_its_backstop_and_says_it_ti
         let [pending] = &recovered.pending[..] else {
             panic!("{:?}", recovered.pending)
         };
-        let (row, _) = recorded(pending.outcome());
+        let (record, _) = recorded(pending.outcome());
         assert!(
             matches!(
-                &row.status,
+                &record.status,
                 Status::Suspected(failure) | Status::Failed(failure)
                     if failure.kind == FailureKind::TimedOut { limit: Duration::ZERO }
             ),
             "{:?}",
-            row.status
+            record.status
         );
     }
 }

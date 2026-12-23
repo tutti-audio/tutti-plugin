@@ -1,15 +1,15 @@
-//! The standard roots: each binding's folders in its own order, with the groups scan ranks them by.
+//! The standard folders: each binding's folders in its own order, with the groups scan ranks them by.
 
 use std::path::PathBuf;
 
 use tutti_plugin_db::Format;
-use tutti_plugin_scan::{Root, standard_roots};
+use tutti_plugin_scan::{Folder, standard_folders};
 
-/// `(group, index, folder)` of each root.
-fn listed(roots: Vec<Root>) -> Vec<(u8, u16, PathBuf)> {
-    roots
+/// `(group, index, folder)` of each folder.
+fn listed(folders: Vec<Folder>) -> Vec<(u8, u16, PathBuf)> {
+    folders
         .into_iter()
-        .map(|root| (root.group, root.index, root.path))
+        .map(|folder| (folder.group, folder.index, folder.path))
         .collect()
 }
 
@@ -18,7 +18,7 @@ mod clap {
     use tutti_clap::{Os, SearchEnv};
 
     use super::*;
-    use tutti_plugin_scan::clap_roots;
+    use tutti_plugin_scan::clap_folders;
 
     #[test]
     fn clap_path_ranks_before_the_users_folder_and_the_machines() {
@@ -31,7 +31,7 @@ mod clap {
         };
 
         assert_eq!(
-            listed(clap_roots(&env)),
+            listed(clap_folders(&env)),
             [
                 (1, 0, "/opt/a".into()),
                 (1, 1, "/opt/b".into()),
@@ -51,7 +51,7 @@ mod clap {
         };
 
         assert_eq!(
-            listed(clap_roots(&env)),
+            listed(clap_folders(&env)),
             [
                 (
                     2,
@@ -64,18 +64,18 @@ mod clap {
     }
 
     #[test]
-    fn a_clap_root_is_searched_for_clap_alone() {
+    fn a_clap_folder_is_searched_for_clap_alone() {
         let env = SearchEnv {
             os: Os::Linux,
             ..SearchEnv::default()
         };
 
-        let roots = clap_roots(&env);
+        let folders = clap_folders(&env);
 
-        assert!(!roots.is_empty());
-        for root in roots {
-            assert_eq!(root.formats, [Format::Clap]);
-            assert_eq!(root.max_depth, Root::default().max_depth);
+        assert!(!folders.is_empty());
+        for folder in folders {
+            assert_eq!(folder.formats, [Format::Clap]);
+            assert_eq!(folder.max_depth, Folder::default().max_depth);
         }
     }
 }
@@ -85,7 +85,7 @@ mod vst3 {
     use tutti_vst3::{Os, SearchEnv};
 
     use super::*;
-    use tutti_plugin_scan::vst3_roots;
+    use tutti_plugin_scan::vst3_folders;
 
     #[test]
     fn the_portals_folders_keep_its_numbers_across_the_levels() {
@@ -96,7 +96,7 @@ mod vst3 {
 
         // The portal numbers Linux's global folders 2 to 5: `/usr/lib64/vst3` ranks before `/usr/lib/vst3`.
         assert_eq!(
-            listed(vst3_roots(&env)),
+            listed(vst3_folders(&env)),
             [
                 (1, 1, "/home/ada/.vst3".into()),
                 (2, 2, "/usr/lib64/vst3".into()),
@@ -114,7 +114,7 @@ mod vst3 {
             .with_os(Os::Linux)
             .with_app_dir("/opt/daw");
 
-        let numbers: Vec<_> = listed(vst3_roots(&env))
+        let numbers: Vec<_> = listed(vst3_folders(&env))
             .into_iter()
             .map(|(group, index, _)| (group, index))
             .collect();
@@ -123,20 +123,20 @@ mod vst3 {
     }
 
     #[test]
-    fn a_vst3_root_is_searched_for_vst3_alone() {
+    fn a_vst3_folder_is_searched_for_vst3_alone() {
         let env = SearchEnv::default().with_os(Os::Windows);
 
-        for root in vst3_roots(&env) {
-            assert_eq!(root.formats, [Format::Vst3]);
+        for folder in vst3_folders(&env) {
+            assert_eq!(folder.formats, [Format::Vst3]);
         }
     }
 }
 
 #[test]
-fn the_standard_roots_of_a_process_name_one_format_each_and_clap_comes_first() {
-    let formats: Vec<_> = standard_roots()
+fn the_standard_folders_of_a_process_name_one_format_each_and_clap_comes_first() {
+    let formats: Vec<_> = standard_folders()
         .into_iter()
-        .map(|root| root.formats)
+        .map(|folder| folder.formats)
         .collect();
 
     assert!(formats.iter().all(|formats| formats.len() == 1));
@@ -154,8 +154,8 @@ fn the_standard_roots_of_a_process_name_one_format_each_and_clap_comes_first() {
 }
 
 #[test]
-fn a_default_root_ranks_before_every_standard_root() {
-    let default = Root::default();
+fn a_default_folder_ranks_before_every_standard_folder() {
+    let default = Folder::default();
 
     assert_eq!(
         (default.group, default.index, default.max_depth),
@@ -163,8 +163,8 @@ fn a_default_root_ranks_before_every_standard_root() {
     );
     assert!(default.path.as_os_str().is_empty());
     assert!(
-        standard_roots()
+        standard_folders()
             .iter()
-            .all(|root| root.group > default.group)
+            .all(|folder| folder.group > default.group)
     );
 }

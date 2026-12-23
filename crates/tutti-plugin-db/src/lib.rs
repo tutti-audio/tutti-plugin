@@ -26,7 +26,7 @@
 //! fn find_synth(database: &Database) {
 //!     let id: PluginId = "clap:com.example.synth".parse().unwrap();
 //!     match database.preferred(&id) {
-//!         Some(found) => println!("it is at {}", found.file.file.load_path.display()),
+//!         Some(found) => println!("it is at {}", found.record.file.load_path.display()),
 //!         None => println!("it is not installed"),
 //!     }
 //! }
@@ -89,6 +89,6 @@ pub use failure::{
 };
 pub use fingerprint::{FileStamp, Fingerprint};
 pub use id::{AttemptId, ClapId, ClassUid, Format, ParseIdError, PluginId};
-pub use record::{Contents, FileRecord, PluginFile, PluginRecord, SearchRoot, Status};
+pub use record::{Contents, FileRecord, PluginFile, PluginRecord, SearchFolder, Status};
 pub use search::{DiffEntry, SearchResult, Skipped, SkippedKind};
 pub use time::Timestamp;

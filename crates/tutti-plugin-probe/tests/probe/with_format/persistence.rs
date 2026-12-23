@@ -41,7 +41,7 @@ fn a_result_not_committed_is_adopted_by_the_next_recovery_as_the_identity() {
         let outcome = output.pending.outcome().clone();
         let mut database = Database::new();
         database.insert(recorded(&outcome).0.clone()).unwrap();
-        // The app saved the row and died before it committed.
+        // The app saved the record and died before it committed.
         drop(output);
         assert_eq!(fx.extensions(), ["input", "lock", "result", "state"]);
 
@@ -51,7 +51,7 @@ fn a_result_not_committed_is_adopted_by_the_next_recovery_as_the_identity() {
             panic!("{:?}", recovered.pending)
         };
         assert_eq!(pending.outcome().attempt, outcome.attempt);
-        // The row it makes is the row the database has: folding the attempt again changes nothing.
+        // The record it makes is the record the database has: folding the attempt again changes nothing.
         assert_eq!(
             recorded(pending.outcome()).0,
             database.get(&plugin.file.path).unwrap()
@@ -151,14 +151,14 @@ fn a_cancelled_probe_whose_child_is_not_given_back_is_a_child_handle_too() {
 }
 
 #[test]
-fn a_row_that_asks_to_be_confirmed_is_the_pendings_own() {
+fn a_record_that_asks_to_be_confirmed_is_the_pendings_own() {
     for format in formats() {
         let fx = fixture();
         let plugin = Tree::new(fx.folder.path()).fault(format, "crasher", "exit(3)");
         let output = fx.prober.probe(plugin.item());
-        let (row, retry_alone) = recorded(output.pending.outcome());
+        let (record, retry_alone) = recorded(output.pending.outcome());
         assert!(retry_alone);
-        assert!(matches!(row.status, Status::Suspected(_)));
+        assert!(matches!(record.status, Status::Suspected(_)));
         // `probe` confirms nothing: there is one attempt, and the sentinel is the app's to commit.
         assert_eq!(fx.attempts_with("input").len(), 1);
         output.pending.commit().unwrap();

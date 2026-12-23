@@ -12,9 +12,9 @@ use crate::support::{file, not_recorded, recorded};
 /// The kind of the suspect a recovery of the directory records.
 fn suspected_kind(fx: &super::Fixture) -> FailureKind {
     let pending = only(fx.recover(&Database::new()));
-    let (row, _) = recorded(pending.outcome().clone());
-    let Status::Suspected(failure) = row.status else {
-        panic!("expected a suspect, got {:?}", row.status)
+    let (record, _) = recorded(pending.outcome().clone());
+    let Status::Suspected(failure) = record.status else {
+        panic!("expected a suspect, got {:?}", record.status)
     };
     failure.kind
 }
@@ -119,6 +119,6 @@ fn the_latest_result_replaces_an_earlier_one_whole() {
     sentinel.write_result(&failed).unwrap();
     drop(sentinel);
     let pending = only(fx.recover(&Database::new()));
-    let (row, _) = recorded(pending.outcome().clone());
-    assert!(matches!(row.status, Status::Failed(_)));
+    let (record, _) = recorded(pending.outcome().clone());
+    assert!(matches!(record.status, Status::Failed(_)));
 }

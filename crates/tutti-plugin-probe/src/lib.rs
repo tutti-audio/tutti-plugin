@@ -10,13 +10,13 @@
 //!
 //! 1. **Recover** the attempts an earlier scan left: `tutti_plugin_scan::recover` over the sentinel directory.
 //! 2. **Find and pick**: `find_plugin_files`, [`SearchResult::diff`](tutti_plugin_db::SearchResult::diff) and
-//!    [`scan_jobs`](tutti_plugin_scan::scan_jobs), which gives the files to probe. A moved file keeps its row and a
+//!    [`scan_jobs`](tutti_plugin_scan::scan_jobs), which gives the files to probe. A moved file keeps its record and a
 //!    removed one loses it, with no process.
 //! 3. **Probe**: [`Prober::probe_all`] over them. Each [`ProbeOutput`] it yields holds a
 //!    [`Pending`](tutti_plugin_scan::Pending).
-//! 4. **Record**: the outcome's row goes into the database, the app saves the database, and only then is the pending
+//! 4. **Record**: the outcome's record goes into the database, the app saves the database, and only then is the pending
 //!    [committed](tutti_plugin_scan::Pending::commit), which deletes the attempt's files. An app that dies between the
-//!    save and the commit loses nothing: the next scan folds the attempt again and the row is unchanged. One that dies
+//!    save and the commit loses nothing: the next scan folds the attempt again and the record is unchanged. One that dies
 //!    before the save loses at most the last step, and the next scan takes it up.
 //!
 //! # The parent
@@ -52,7 +52,7 @@
 //! # Errors
 //!
 //! Probing returns no `Result`: what goes wrong with a probe is a value of its own, in the [`ProbeOutput`] the call yields.
-//! A plugin that crashes, hangs or refuses is a row to record. A probe that taught nothing about the plugin
+//! A plugin that crashes, hangs or refuses is a record to record. A probe that taught nothing about the plugin
 //! (a child that could not be started, one that never began, a result that could not be read, a cancelled `Probes`) is an
 //! [`NotRecorded`](tutti_plugin_scan::NotRecorded) outcome with the reason, which blames nobody; committing it deletes
 //! its files and records nothing. The calls that can fail are around the probe: `SentinelDir::open` (a directory that cannot lock files)

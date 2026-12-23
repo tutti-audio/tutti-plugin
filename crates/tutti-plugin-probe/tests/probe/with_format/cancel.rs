@@ -67,7 +67,7 @@ fn cancel_from_another_thread_gives_up_on_every_probe_and_blames_nobody() {
                 .all(|id| fx.lock_is_free(*id))
         );
 
-        // The next start reads the same: cancelled, no row.
+        // The next start reads the same: cancelled, no record.
         let recovered = recover(&fx.dir, now(), &Database::new(), &Policy::default());
         assert!(recovered.unreadable.is_empty());
         assert_eq!(recovered.pending.len(), 2);

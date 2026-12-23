@@ -75,7 +75,7 @@ impl PluginSource {
 
 impl From<PluginInFile<'_>> for PluginSource {
     fn from(found: PluginInFile<'_>) -> PluginSource {
-        PluginSource::new(&found.file.file.load_path).with_id(found.plugin.id.clone())
+        PluginSource::new(&found.record.file.load_path).with_id(found.plugin.id.clone())
     }
 }
 

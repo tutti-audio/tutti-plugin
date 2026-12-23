@@ -12,7 +12,7 @@ use std::time::Duration;
 use shared_child::SharedChild;
 use tutti_plugin_db::{AttemptId, FileRecord};
 use tutti_plugin_scan::{
-    Attempt, Exit, ExitStatus, NotRecorded, Outcome, Pending, Record, ScanJob,
+    Attempt, Exit, ExitStatus, NotRecorded, Outcome, Pending, ScanJob, Verdict,
 };
 use web_time::Instant;
 
@@ -61,7 +61,7 @@ pub(crate) struct Killed {
 ///   `alone` is true starts only when nothing else runs, and nothing else starts while it does: an `alone` file at
 ///   the head of the list holds the later ones back.
 /// - **Confirmation.** A result that asks for it (`retry_alone`) is yielded first, so the app can save the first
-///   sighting before the confirming probe starts, and then the same file is probed again alone, against the row that
+///   sighting before the confirming probe starts, and then the same file is probed again alone, against the record that
 ///   result made.
 /// - **Threads.** Each running child has a thread, owned by the `Probes` and named `tp-wait-<first 8 hex of the
 ///   attempt>` (short, because Linux cuts a thread's name at 15 bytes), that blocks on the child's exit. The `Probes`
@@ -81,8 +81,8 @@ pub struct Probes {
     queue: VecDeque<ScanJob>,
     running: Vec<Running>,
     finished: VecDeque<ProbeOutput>,
-    /// The row each file has after the probes finished so far: the next probe of the file folds against it.
-    rows: BTreeMap<PathBuf, FileRecord>,
+    /// The record each file has after the probes finished so far: the next probe of the file folds against it.
+    records: BTreeMap<PathBuf, FileRecord>,
     confirm: bool,
     events: Receiver<Event>,
     /// The [`CancelHandle`] sends on it too for as long as the `Probes` lives.
@@ -99,7 +99,7 @@ impl Probes {
             queue: items.into(),
             running: Vec::new(),
             finished: VecDeque::new(),
-            rows: BTreeMap::new(),
+            records: BTreeMap::new(),
             confirm,
             events,
             event_sender,
@@ -204,7 +204,7 @@ impl Probes {
         let path = item.file.path.clone();
         let pending = match self.prober.dir.claim(&attempt, exit) {
             Ok((probe, claim)) => {
-                let previous = self.rows.get(&path).or(item.previous.as_ref());
+                let previous = self.records.get(&path).or(item.previous.as_ref());
                 let outcome = probe.outcome(previous, &self.prober.policy);
                 // A child the OS has not given back may still write its state: nothing of the attempt is
                 // ours to delete, whether or not its lock happened to be free.
@@ -223,10 +223,14 @@ impl Probes {
                 None,
             ),
         };
-        if let Ok(Record { row, retry_alone }) = &pending.outcome().result {
-            self.rows.insert(path, row.clone());
+        if let Ok(Verdict {
+            record,
+            retry_alone,
+        }) = &pending.outcome().result
+        {
+            self.records.insert(path, record.clone());
             if *retry_alone && self.confirm {
-                self.queue.push_front(item.retry_alone(row.clone()));
+                self.queue.push_front(item.retry_alone(record.clone()));
             }
         }
         ProbeOutput {

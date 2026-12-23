@@ -7,11 +7,11 @@ use tutti_plugin_db::{
 };
 
 use crate::support::{
-    attempt, clap_id, contents, failed, file, fingerprint, listed, observation, plugin, row,
+    attempt, clap_id, contents, failed, file, fingerprint, listed, observation, plugin, record,
     vst3_id,
 };
 
-/// A database with every kind of row: listed (with each note), failed, suspected, with observations.
+/// A database with every kind of record: listed (with each note), failed, suspected, with observations.
 fn full() -> Database {
     let mut with_notes = contents(vec![plugin(clap_id("com.x.a")), plugin(clap_id("com.x.b"))]);
     with_notes.factory_flags = 0b101;
@@ -78,14 +78,14 @@ fn full() -> Database {
             kind,
         ));
     }
-    let mut rows = vec![
-        row(with_companion, Status::Listed(with_notes)),
+    let mut records = vec![
+        record(with_companion, Status::Listed(with_notes)),
         listed(file("d/b.vst3", Format::Vst3, 1, 1), &[vst3_id(0xAB)]),
-        row(
+        record(
             file("d/c.vst3", Format::Vst3, 1, 1),
             Status::Suspected(suspected),
         ),
-        row(
+        record(
             file("d/d.vst3", Format::Vst3, 3, 1),
             Status::Failed(Failure {
                 kind: FailureKind::Malformed(MalformedKind::DuplicateId),
@@ -96,7 +96,7 @@ fn full() -> Database {
                 message: None,
             }),
         ),
-        row(
+        record(
             file("d/e.vst3", Format::Vst3, 1, 1),
             Status::Listed(Contents {
                 notes: Vec::new(),
@@ -104,20 +104,20 @@ fn full() -> Database {
             }),
         ),
     ];
-    rows.extend(kinds);
-    Database::try_from(rows).unwrap()
+    records.extend(kinds);
+    Database::try_from(records).unwrap()
 }
 
 #[test]
-fn a_database_round_trips_through_json_with_every_row() {
+fn a_database_round_trips_through_json_with_every_record() {
     let db = full();
     let json = serde_json::to_string(&db).unwrap();
     let back: Database = serde_json::from_str(&json).unwrap();
     assert_eq!(back, db);
     // The index is rebuilt: resolution works on the restored database.
     assert_eq!(
-        back.preferred(&vst3_id(0xAB)).map(|l| &l.file.file.path),
-        db.preferred(&vst3_id(0xAB)).map(|l| &l.file.file.path)
+        back.preferred(&vst3_id(0xAB)).map(|l| &l.record.file.path),
+        db.preferred(&vst3_id(0xAB)).map(|l| &l.record.file.path)
     );
     assert_eq!(
         back.preferred(&clap_id("com.x.b")).unwrap().plugin.id,
@@ -126,13 +126,13 @@ fn a_database_round_trips_through_json_with_every_row() {
 }
 
 #[test]
-fn the_document_is_a_sequence_of_rows_in_path_order() {
+fn the_document_is_a_sequence_of_records_in_path_order() {
     let value = serde_json::to_value(full()).unwrap();
-    let rows = value.as_array().unwrap();
-    assert_eq!(rows.len(), full().len());
-    let paths: Vec<&str> = rows
+    let records = value.as_array().unwrap();
+    assert_eq!(records.len(), full().len());
+    let paths: Vec<&str> = records
         .iter()
-        .map(|row| row["file"]["path"].as_str().unwrap())
+        .map(|record| record["file"]["path"].as_str().unwrap())
         .collect();
     assert!(paths.windows(2).all(|pair| pair[0] < pair[1]), "{paths:?}");
 }
@@ -190,20 +190,21 @@ fn a_bad_id_in_the_document_is_an_error() {
 
 /// The document of `full()` with one change, read back.
 fn read_with(edit: impl FnOnce(&mut Vec<Value>)) -> Result<Database, serde_json::Error> {
-    let mut rows = serde_json::to_value(full())
+    let mut records = serde_json::to_value(full())
         .unwrap()
         .as_array()
         .unwrap()
         .clone();
-    edit(&mut rows);
-    serde_json::from_value(Value::Array(rows))
+    edit(&mut records);
+    serde_json::from_value(Value::Array(records))
 }
 
-/// The row of `d/b.vst3` in a document.
-fn b(rows: &mut [Value]) -> &mut Value {
-    rows.iter_mut()
-        .find(|row| {
-            row["file"]["path"]
+/// The record of `d/b.vst3` in a document.
+fn b(records: &mut [Value]) -> &mut Value {
+    records
+        .iter_mut()
+        .find(|record| {
+            record["file"]["path"]
                 .as_str()
                 .is_some_and(|p| p.ends_with("b.vst3"))
         })
@@ -211,14 +212,14 @@ fn b(rows: &mut [Value]) -> &mut Value {
 }
 
 #[test]
-fn a_document_with_an_invalid_row_is_an_error_never_a_database_that_breaks_an_invariant() {
+fn a_document_with_an_invalid_record_is_an_error_never_a_database_that_breaks_an_invariant() {
     assert!(read_with(|_| {}).is_ok());
     // A path that is not absolute.
-    let relative = read_with(|rows| b(rows)["file"]["path"] = json!("plugins/b.vst3"));
+    let relative = read_with(|records| b(records)["file"]["path"] = json!("plugins/b.vst3"));
     assert!(relative.unwrap_err().to_string().contains("not absolute"));
     // A duplicate id inside a listing.
-    let duplicate = read_with(|rows| {
-        let plugins = b(rows)["status"]["Listed"]["plugins"]
+    let duplicate = read_with(|records| {
+        let plugins = b(records)["status"]["Listed"]["plugins"]
             .as_array_mut()
             .unwrap();
         plugins.push(plugins[0].clone());
@@ -226,23 +227,23 @@ fn a_document_with_an_invalid_row_is_an_error_never_a_database_that_breaks_an_in
     assert!(duplicate.unwrap_err().to_string().contains("twice"));
     // An id of another format than the file.
     let mismatch =
-        read_with(|rows| b(rows)["status"]["Listed"]["plugins"][0]["id"] = json!("clap:x"));
+        read_with(|records| b(records)["status"]["Listed"]["plugins"][0]["id"] = json!("clap:x"));
     assert!(mismatch.unwrap_err().to_string().contains("another format"));
     // An empty listing.
-    let empty = read_with(|rows| b(rows)["status"]["Listed"]["plugins"] = json!([]));
+    let empty = read_with(|records| b(records)["status"]["Listed"]["plugins"] = json!([]));
     assert!(empty.unwrap_err().to_string().contains("no plugin"));
     // An out-of-range value: an id that is not 32 hex digits.
     let range =
-        read_with(|rows| b(rows)["status"]["Listed"]["plugins"][0]["id"] = json!("vst3:00"));
+        read_with(|records| b(records)["status"]["Listed"]["plugins"][0]["id"] = json!("vst3:00"));
     assert!(range.is_err());
-    // A row's attempt that is not an id.
-    assert!(read_with(|rows| b(rows)["attempt"] = json!("nope")).is_err());
+    // A record's attempt that is not an id.
+    assert!(read_with(|records| b(records)["attempt"] = json!("nope")).is_err());
 }
 
 #[test]
 fn an_optional_field_missing_from_the_document_reads_as_none() {
-    let db = read_with(|rows| {
-        let plugin = b(rows)["status"]["Listed"]["plugins"][0]
+    let db = read_with(|records| {
+        let plugin = b(records)["status"]["Listed"]["plugins"][0]
             .as_object_mut()
             .unwrap();
         for key in ["vendor", "version", "url", "description"] {
@@ -290,8 +291,8 @@ fn a_timestamp_with_nanos_out_of_range_is_an_error() {
             serde_json::from_value::<Timestamp>(json!({ "secs": 1, "nanos": nanos })).unwrap_err();
         assert!(err.to_string().contains("nanos"), "{err}");
     }
-    // Inside a row too: a restored `started` cannot misorder.
-    let bad = read_with(|rows| b(rows)["started"]["nanos"] = json!(1_000_000_000_u64));
+    // Inside a record too: a restored `started` cannot misorder.
+    let bad = read_with(|records| b(records)["started"]["nanos"] = json!(1_000_000_000_u64));
     assert!(bad.is_err());
 }
 
@@ -307,6 +308,6 @@ fn a_format_is_its_lowercase_text_in_the_document() {
 
 #[test]
 fn a_document_with_one_path_twice_is_an_error() {
-    let dup = read_with(|rows| rows.push(rows[0].clone()));
+    let dup = read_with(|records| records.push(records[0].clone()));
     assert!(dup.unwrap_err().to_string().contains("same path"));
 }

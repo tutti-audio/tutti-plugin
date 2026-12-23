@@ -6,17 +6,17 @@ use std::time::Duration;
 
 use tutti_plugin_db::{
     AttemptId, ClapId, ClassUid, Contents, FailureKind, FileRecord, FileStamp, Fingerprint, Format,
-    Note, PluginFile, PluginId, PluginRecord, SearchRoot, Status, Timestamp,
+    Note, PluginFile, PluginId, PluginRecord, SearchFolder, Status, Timestamp,
 };
 use tutti_plugin_scan::{
     Attempt, ChildResult, DescribeError, Exit, ExitStatus, NotRecorded, Outcome, Phase, Policy,
-    ProbeResult, Record,
+    ProbeResult, Verdict,
 };
 
 /// An absolute path on the OS the test runs on.
 pub(crate) fn abs(rest: &str) -> PathBuf {
-    let root = if cfg!(windows) { "C:\\" } else { "/" };
-    PathBuf::from(root).join(rest)
+    let folder = if cfg!(windows) { "C:\\" } else { "/" };
+    PathBuf::from(folder).join(rest)
 }
 
 pub(crate) fn ts(secs: i64) -> Timestamp {
@@ -42,7 +42,7 @@ pub(crate) fn file_sized(path: &str, format: Format, size: u64) -> PluginFile {
     PluginFile {
         load_path: path.clone(),
         format,
-        root: SearchRoot {
+        folder: SearchFolder {
             path: path.parent().unwrap().to_owned(),
             group: 1,
             index: 1,
@@ -159,8 +159,11 @@ pub(crate) fn failed(attempt: Attempt, kind: FailureKind) -> ProbeResult {
 /// The record an outcome made; the outcome is expected to have one.
 pub(crate) fn recorded(outcome: Outcome) -> (FileRecord, bool) {
     match outcome.result {
-        Ok(Record { row, retry_alone }) => (row, retry_alone),
-        other => panic!("expected a recorded row, got {other:?}"),
+        Ok(Verdict {
+            record,
+            retry_alone,
+        }) => (record, retry_alone),
+        other => panic!("expected a recorded record, got {other:?}"),
     }
 }
 
@@ -171,37 +174,37 @@ pub(crate) fn not_recorded(outcome: Outcome) -> NotRecorded {
     }
 }
 
-/// Folds each result in turn against the row the one before made, as an app applying them in order does, and
-/// returns every row with its `retry_alone`.
+/// Folds each result in turn against the record the one before made, as an app applying them in order does, and
+/// returns every record with its `retry_alone`.
 pub(crate) fn fold(results: &[ProbeResult], policy: &Policy) -> Vec<(FileRecord, bool)> {
-    let mut rows: Vec<(FileRecord, bool)> = Vec::new();
+    let mut records: Vec<(FileRecord, bool)> = Vec::new();
     for result in results {
-        let previous = rows.last().map(|(row, _)| row);
-        rows.push(recorded(result.outcome(previous, policy)));
+        let previous = records.last().map(|(record, _)| record);
+        records.push(recorded(result.outcome(previous, policy)));
     }
-    rows
+    records
 }
 
-/// The failure of a failed or suspected row.
-pub(crate) fn failure(row: &FileRecord) -> &tutti_plugin_db::Failure {
-    match &row.status {
+/// The failure of a failed or suspected record.
+pub(crate) fn failure(record: &FileRecord) -> &tutti_plugin_db::Failure {
+    match &record.status {
         Status::Failed(failure) | Status::Suspected(failure) => failure,
-        other => panic!("expected a failed or suspected row, got {other:?}"),
+        other => panic!("expected a failed or suspected record, got {other:?}"),
     }
 }
 
-/// The notes of a listed row.
-pub(crate) fn notes(row: &FileRecord) -> &[Note] {
-    match &row.status {
+/// The notes of a listed record.
+pub(crate) fn notes(record: &FileRecord) -> &[Note] {
+    match &record.status {
         Status::Listed(contents) => &contents.notes,
-        other => panic!("expected a listed row, got {other:?}"),
+        other => panic!("expected a listed record, got {other:?}"),
     }
 }
 
-pub(crate) fn is_failed(row: &FileRecord) -> bool {
-    matches!(row.status, Status::Failed(_))
+pub(crate) fn is_failed(record: &FileRecord) -> bool {
+    matches!(record.status, Status::Failed(_))
 }
 
-pub(crate) fn is_suspected(row: &FileRecord) -> bool {
-    matches!(row.status, Status::Suspected(_))
+pub(crate) fn is_suspected(record: &FileRecord) -> bool {
+    matches!(record.status, Status::Suspected(_))
 }

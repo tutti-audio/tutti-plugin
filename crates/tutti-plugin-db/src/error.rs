@@ -5,21 +5,21 @@ use std::path::Path;
 use crate::FileRecord;
 
 /// Why [`Database::insert`](crate::Database::insert) refused a record. It holds the record, and
-/// [`into_row`](Self::into_row) returns it.
+/// [`into_record`](Self::into_record) returns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InvalidRecord {
-    row: FileRecord,
+    record: FileRecord,
     kind: InvalidKind,
 }
 
 impl InvalidRecord {
-    pub(crate) fn new(row: FileRecord, kind: InvalidKind) -> Self {
-        InvalidRecord { row, kind }
+    pub(crate) fn new(record: FileRecord, kind: InvalidKind) -> Self {
+        InvalidRecord { record, kind }
     }
 
     /// Returns the path of the refused record.
     pub fn path(&self) -> &Path {
-        &self.row.file.path
+        &self.record.file.path
     }
 
     /// Returns what is wrong with the record.
@@ -28,13 +28,13 @@ impl InvalidRecord {
     }
 
     /// Returns the refused record.
-    pub fn row(&self) -> &FileRecord {
-        &self.row
+    pub fn record(&self) -> &FileRecord {
+        &self.record
     }
 
     /// Returns the refused record by value.
-    pub fn into_row(self) -> FileRecord {
-        self.row
+    pub fn into_record(self) -> FileRecord {
+        self.record
     }
 }
 
@@ -61,9 +61,9 @@ impl fmt::Display for InvalidRecord {
             InvalidKind::FormatMismatch => "a plugin's id is of another format than the file's",
             InvalidKind::DuplicateId => "an id appears twice in its listing",
             InvalidKind::EmptyListing => "its listing holds no plugin",
-            InvalidKind::DuplicatePath => "another row has the same path",
+            InvalidKind::DuplicatePath => "another record has the same path",
         };
-        write!(f, "invalid row for {}: {why}", self.path().display())
+        write!(f, "invalid record for {}: {why}", self.path().display())
     }
 }
 

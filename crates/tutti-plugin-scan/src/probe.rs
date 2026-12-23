@@ -8,7 +8,7 @@ use tutti_plugin_db::{AttemptId, Contents, FailureKind, PluginFile, Timestamp};
 
 /// What is read before one attempt at a file starts: the attempt's id and the file as it looked then.
 ///
-/// The fingerprint a row ends up with is this one, never one read after the attempt (a file replaced while a
+/// The fingerprint a record ends up with is this one, never one read after the attempt (a file replaced while a
 /// plugin loaded must not take the old listing's place).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -40,7 +40,7 @@ pub enum ChildResult {
 
 /// What was seen of one attempt: the attempt and plain values read from files and from the OS.
 ///
-/// [`outcome`](ProbeResult::outcome) turns it into a row. Nothing here is a decision: a test builds one with a
+/// [`outcome`](ProbeResult::outcome) turns it into a record. Nothing here is a decision: a test builds one with a
 /// literal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProbeResult {
@@ -56,7 +56,7 @@ pub struct ProbeResult {
 
 /// Why a plugin file did not describe itself: the kind of failure and the cause's text.
 ///
-/// The `Err` of a description (`Result<Contents, DescribeError>`); what a row records of it is the scanner's reading
+/// The `Err` of a description (`Result<Contents, DescribeError>`); what a record records of it is the scanner's reading
 /// ([`ProbeResult::outcome`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]

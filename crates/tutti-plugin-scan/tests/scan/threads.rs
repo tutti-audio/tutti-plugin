@@ -1,8 +1,8 @@
-//! Every value the scanner hands out moves between threads: a `Probes`'s worker hands rows to the app's.
+//! Every value the scanner hands out moves between threads: a `Probes`'s worker hands records to the app's.
 
 use tutti_plugin_scan::{
     Attempt, DescribeError, Exit, GivenUp, NotRecorded, Outcome, Phase, Policy, ProbeResult,
-    Reason, Record, Role, ScanJob,
+    Reason, Role, ScanJob, Verdict,
 };
 
 fn send_sync<T: Send + Sync + Clone>() {}
@@ -16,7 +16,7 @@ fn values_are_send_sync_and_clone() {
     send_sync::<Phase>();
     send_sync::<Exit>();
     send_sync::<Outcome>();
-    send_sync::<Record>();
+    send_sync::<Verdict>();
     send_sync::<NotRecorded>();
     send_sync::<ScanJob>();
     send_sync::<Reason>();

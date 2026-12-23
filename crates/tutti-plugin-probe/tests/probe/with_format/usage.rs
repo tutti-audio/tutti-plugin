@@ -1,4 +1,4 @@
-//! An app's whole flow, as the crates' guides write it: roots, find, restore, recover, diff, pick, probe, apply and
+//! An app's whole flow, as the crates' guides write it: folders, find, restore, recover, diff, pick, probe, apply and
 //! save as each result arrives, over a temporary tree of the format bindings' test plugins and the fault plugin.
 //!
 //! The app here is a value (`App`) with the functions a real one has: `load`, `save`, `fold` and `start`. Each run
@@ -16,7 +16,7 @@ use tutti_plugin_db::{
 };
 use tutti_plugin_probe::{ChildHandle, Prober};
 use tutti_plugin_scan::{
-    Outcome, Root, ScanJob, find_plugin_files, given_up, now, recover, scan_jobs,
+    Folder, Outcome, ScanJob, find_plugin_files, given_up, now, recover, scan_jobs,
 };
 
 use crate::support::{Fixture, Plugin, Tree, fixture, formats};
@@ -26,7 +26,7 @@ type BoxError = Box<dyn Error + Send + Sync>;
 /// The app: where it keeps its cache, which folders it searches and the prober it runs.
 struct App {
     cache: PathBuf,
-    roots: Vec<Root>,
+    folders: Vec<Folder>,
     prober: Prober,
 }
 
@@ -68,10 +68,10 @@ fn load(cache: &Path) -> Result<Database, BoxError> {
     }
 }
 
-/// What `commit` runs: insert the outcome's row, then write the cache.
+/// What `commit` runs: insert the outcome's record, then write the cache.
 fn fold(db: &mut Database, outcome: &Outcome, cache: &Path) -> Result<(), BoxError> {
-    if let Ok(record) = &outcome.result {
-        db.insert(record.row.clone())?;
+    if let Ok(verdict) = &outcome.result {
+        db.insert(verdict.record.clone())?;
     }
     save(db, cache)
 }
@@ -96,16 +96,16 @@ impl App {
             pending.commit().unwrap();
         }
 
-        let found = find_plugin_files(&self.roots);
+        let found = find_plugin_files(&self.folders);
         assert!(found.skipped.is_empty(), "{:?}", found.skipped);
         let entries = found.diff(&db);
         for entry in &entries {
             match entry {
-                DiffEntry::Moved { file, row } => {
-                    db.insert(row.moved_to(file))?;
+                DiffEntry::Moved { file, record } => {
+                    db.insert(record.moved_to(file))?;
                 }
-                DiffEntry::Removed(row) => {
-                    db.remove(&row.file.path);
+                DiffEntry::Removed(record) => {
+                    db.remove(&record.file.path);
                 }
                 _ => {}
             }
@@ -121,7 +121,7 @@ impl App {
             }))
             .collect();
         let left = given_up(&entries, &prober.policy)
-            .map(|(row, _)| row.file.path.clone())
+            .map(|(record, _)| record.file.path.clone())
             .collect();
         let picked_paths = picked.iter().map(|item| item.file.path.clone()).collect();
 
@@ -155,7 +155,7 @@ impl App {
     fn start_and_die(&self) -> (PathBuf, AttemptId) {
         let mut prober = self.prober.clone();
         prober.parallel = std::num::NonZeroUsize::MIN;
-        let entries = find_plugin_files(&self.roots).diff(&Database::new());
+        let entries = find_plugin_files(&self.folders).diff(&Database::new());
         let mut probes = prober.probe_all(scan_jobs(&entries, &prober.policy));
         let first = probes.next().expect("a file to probe");
         let died = (
@@ -173,24 +173,24 @@ fn stem(path: &Path) -> &str {
     path.file_stem().unwrap().to_str().unwrap()
 }
 
-/// The rows of `db` whose files are named `name`, in every format.
-fn rows_named<'a>(db: &'a Database, name: &str) -> Vec<&'a FileRecord> {
-    db.files()
-        .filter(|row| stem(&row.file.path) == name)
+/// The records of `db` whose files are named `name`, in every format.
+fn records_named<'a>(db: &'a Database, name: &str) -> Vec<&'a FileRecord> {
+    db.records()
+        .filter(|record| stem(&record.file.path) == name)
         .collect()
 }
 
-fn contents(row: &FileRecord) -> &Contents {
-    match &row.status {
+fn contents(record: &FileRecord) -> &Contents {
+    match &record.status {
         Status::Listed(contents) => contents,
-        other => panic!("{:?} is not listed: {other:?}", row.file.path),
+        other => panic!("{:?} is not listed: {other:?}", record.file.path),
     }
 }
 
 struct Files {
-    /// `z-good` (an app root, group 0), `own` and `crasher`, per format.
+    /// `z-good` (an app folder, group 0), `own` and `crasher`, per format.
     app: Vec<Plugin>,
-    /// `a-good` and `gone`, per format, in a standard root (group 1).
+    /// `a-good` and `gone`, per format, in a standard folder (group 1).
     system: Vec<Plugin>,
 }
 
@@ -213,16 +213,16 @@ fn build(fx: &Fixture) -> (App, Files) {
     prober.parallel = std::num::NonZeroUsize::new(4).unwrap();
     let app = App {
         cache: base.join("plugins.json"),
-        roots: vec![
-            Root {
+        folders: vec![
+            Folder {
                 path: app_dir,
                 group: 0,
-                ..Root::default()
+                ..Folder::default()
             },
-            Root {
+            Folder {
                 path: system_dir,
                 group: 1,
-                ..Root::default()
+                ..Folder::default()
             },
         ],
         prober,
@@ -278,11 +278,14 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
         "the cache is what the launch ends with"
     );
     for plugin in files.app.iter().chain(&files.system) {
-        let row = run.db.get(&plugin.file.path).expect("a row for every file");
+        let record = run
+            .db
+            .get(&plugin.file.path)
+            .expect("a record for every file");
         match stem(&plugin.file.path) {
             "zz-crasher" => {
-                let Status::Failed(failure) = &row.status else {
-                    panic!("{row:?}")
+                let Status::Failed(failure) = &record.status else {
+                    panic!("{record:?}")
                 };
                 assert!(matches!(
                     failure.kind,
@@ -295,15 +298,15 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
                     .collect();
                 assert_eq!(alone, [false, true, true]);
             }
-            _ => assert!(!contents(row).plugins.is_empty()),
+            _ => assert!(!contents(record).plugins.is_empty()),
         }
     }
-    // The fault plugin's one id is in two roots: the app's own root wins over the standard one.
+    // The fault plugin's one id is in two folders: the app's own folder wins over the standard one.
     for format in formats() {
         let id = &contents(
-            rows_named(&run.db, "z-good")
+            records_named(&run.db, "z-good")
                 .into_iter()
-                .find(|row| row.file.format == format)
+                .find(|record| record.file.format == format)
                 .unwrap(),
         )
         .plugins[0]
@@ -311,7 +314,7 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
         let copies: Vec<&Path> = run
             .db
             .copies(id)
-            .map(|copy| copy.file.file.path.as_path())
+            .map(|copy| copy.record.file.path.as_path())
             .collect();
         let expected: Vec<&Path> = [named(&files.app, "z-good"), named(&files.system, "a-good")]
             .into_iter()
@@ -320,7 +323,7 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
             .map(|plugin| plugin.file.path.as_path())
             .collect();
         assert_eq!(copies, expected, "{format:?}");
-        assert_eq!(run.db.preferred(id).unwrap().file.file.path, expected[0]);
+        assert_eq!(run.db.preferred(id).unwrap().record.file.path, expected[0]);
     }
 
     // Launch 3: nothing changed, so nothing is picked or probed; the crasher is the one file left alone.
@@ -340,7 +343,7 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
     let own = named(&files.app, "own");
     let own_paths = paths(&own);
 
-    // Launch 4: the changed file and the asked one are probed, the removed row is gone, the rest is kept.
+    // Launch 4: the changed file and the asked one are probed, the removed record is gone, the rest is kept.
     let last = app.start(&own_paths).unwrap();
     let mut expected = paths(&changed);
     expected.extend(own_paths.clone());
@@ -367,7 +370,7 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
             *id
         );
     }
-    // What nobody touched is the row it was.
+    // What nobody touched is the record it was.
     for plugin in files.app.iter().chain(&files.system) {
         let untouched = stem(&plugin.file.path) != "z-good"
             && stem(&plugin.file.path) != "own"

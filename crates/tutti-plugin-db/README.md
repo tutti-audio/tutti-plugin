@@ -5,11 +5,11 @@ it loads no code, touches no file system, starts no thread, names no plugin form
 scanner fills it; a host reads it, and a host that only reads depends on
 this crate alone.
 
-- A **row is a file**, keyed by its canonical path: a crash happens before any id is known. A row is listed (with its
+- A **record is a file**, keyed by its canonical path: a crash happens before any id is known. A record is listed (with its
   plugins), failed, or suspected, and a failure holds the observations that back it.
 - A plugin's **identity** is its format and the id the format gives (`clap:<id>`, `vst3:<32 HEX>`), never a path, so a
   plugin that moves keeps its id.
-- **Two writes**: `Database::insert` and `Database::remove`, as a map's. `SearchResult::diff` compares what a search found with the rows;
+- **Two writes**: `Database::insert` and `Database::remove`, as a map's. `SearchResult::diff` compares what a search found with the records;
   `Database::preferred` and `Database::copies` say which file an id is at.
 - A `Database` and every record are `Send + Sync + Clone`; a read is `&self`, a write `&mut self`.
 
@@ -24,7 +24,7 @@ assert!(db.preferred(&id).is_none());
 
 Cargo feature `serde` (off by default): `Serialize` and `Deserialize` for every record and for `Database`. The app
 picks the format and the medium and writes the file atomically; the crate has no `save` or `load`. A document that
-would build a row `insert` refuses is an error when read. The serialized shape only grows within a release series, so a
+would build a record `insert` refuses is an error when read. The serialized shape only grows within a release series, so a
 self-describing format (JSON, RON, TOML) survives upgrades; a cache that does not decode is a cue to start empty and
 rescan, which costs the failure history.
 

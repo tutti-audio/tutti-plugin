@@ -19,7 +19,7 @@ fn kind_of(status: &Status) -> &FailureKind {
     }
 }
 
-/// The row a fault plugin in `mode` is probed to, and how the process ended.
+/// The record a fault plugin in `mode` is probed to, and how the process ended.
 fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, bool, Exit)> {
     let mut fx = fixture();
     fx.limited(limit_for(mode), 1);
@@ -29,8 +29,8 @@ fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, bool, Exit)> {
         .map(|format| {
             let plugin = tree.fault(format, "fault", mode);
             let output = fx.prober.probe(plugin.item());
-            let (row, retry) = recorded(output.pending.outcome());
-            let observations = (row.clone(), retry, output.exit);
+            let (record, retry) = recorded(output.pending.outcome());
+            let observations = (record.clone(), retry, output.exit);
             output.pending.commit().unwrap();
             observations
         })
@@ -39,13 +39,13 @@ fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, bool, Exit)> {
 
 #[test]
 fn a_crash_is_a_suspect_to_be_probed_again_alone() {
-    for (row, retry_alone, exit) in probe("segfault") {
+    for (record, retry_alone, exit) in probe("segfault") {
         assert_eq!(
-            kind_of(&row.status),
+            kind_of(&record.status),
             &FailureKind::Crashed(SEGFAULT),
-            "{row:?}"
+            "{record:?}"
         );
-        assert!(matches!(row.status, Status::Suspected(_)));
+        assert!(matches!(record.status, Status::Suspected(_)));
         assert!(retry_alone);
         let Exit::Exited(status) = exit else {
             panic!("{exit:?}")
@@ -64,9 +64,9 @@ fn a_crash_is_a_suspect_to_be_probed_again_alone() {
 #[cfg(unix)]
 #[test]
 fn an_abort_is_a_crash_by_the_signal_that_ends_it() {
-    for (row, ..) in probe("abort") {
+    for (record, ..) in probe("abort") {
         assert_eq!(
-            kind_of(&row.status),
+            kind_of(&record.status),
             &FailureKind::Crashed(Crash::Signal(6))
         );
     }
@@ -75,9 +75,9 @@ fn an_abort_is_a_crash_by_the_signal_that_ends_it() {
 #[cfg(windows)]
 #[test]
 fn an_abort_is_a_crash() {
-    for (row, ..) in probe("abort") {
+    for (record, ..) in probe("abort") {
         assert!(matches!(
-            kind_of(&row.status),
+            kind_of(&record.status),
             FailureKind::Crashed(Crash::Exit(_))
         ));
     }
@@ -86,9 +86,9 @@ fn an_abort_is_a_crash() {
 #[test]
 fn an_exit_status_is_a_crash_even_when_it_is_zero() {
     for code in [7, 0] {
-        for (row, retry_alone, _) in probe(&format!("exit({code})")) {
+        for (record, retry_alone, _) in probe(&format!("exit({code})")) {
             assert_eq!(
-                kind_of(&row.status),
+                kind_of(&record.status),
                 &FailureKind::Crashed(Crash::Exit(code))
             );
             assert!(retry_alone);
@@ -101,9 +101,9 @@ fn an_exit_status_is_a_crash_even_when_it_is_zero() {
 fn a_kill_from_outside_is_an_interruption_and_never_a_crash() {
     use tutti_plugin_db::Interruption;
 
-    for (row, retry_alone, _) in probe("sigkill-self") {
+    for (record, retry_alone, _) in probe("sigkill-self") {
         assert_eq!(
-            kind_of(&row.status),
+            kind_of(&record.status),
             &FailureKind::Interrupted(Interruption::Signal(9))
         );
         assert!(retry_alone);
@@ -112,9 +112,9 @@ fn a_kill_from_outside_is_an_interruption_and_never_a_crash() {
 
 #[test]
 fn a_hang_is_killed_at_the_limit_and_is_a_timeout() {
-    for (row, retry_alone, exit) in probe("hang") {
+    for (record, retry_alone, exit) in probe("hang") {
         assert_eq!(
-            kind_of(&row.status),
+            kind_of(&record.status),
             &FailureKind::TimedOut {
                 limit: limit_for("hang")
             }
@@ -126,24 +126,24 @@ fn a_hang_is_killed_at_the_limit_and_is_a_timeout() {
 
 #[test]
 fn a_refusal_is_a_failure_that_is_not_confirmed_alone() {
-    for (row, retry_alone, _) in probe("refuse") {
-        assert_eq!(kind_of(&row.status), &FailureKind::Refused);
-        assert!(matches!(row.status, Status::Failed(_)));
+    for (record, retry_alone, _) in probe("refuse") {
+        assert_eq!(kind_of(&record.status), &FailureKind::Refused);
+        assert!(matches!(record.status, Status::Failed(_)));
         assert!(!retry_alone);
     }
 }
 
 #[test]
 fn a_plugin_listed_twice_and_one_listed_never_are_malformed() {
-    for (row, ..) in probe("duplicate-id") {
+    for (record, ..) in probe("duplicate-id") {
         assert_eq!(
-            kind_of(&row.status),
+            kind_of(&record.status),
             &FailureKind::Malformed(MalformedKind::DuplicateId)
         );
     }
-    for (row, ..) in probe("empty") {
+    for (record, ..) in probe("empty") {
         assert_eq!(
-            kind_of(&row.status),
+            kind_of(&record.status),
             &FailureKind::Malformed(MalformedKind::Empty)
         );
     }
@@ -151,9 +151,9 @@ fn a_plugin_listed_twice_and_one_listed_never_are_malformed() {
 
 #[test]
 fn a_plugin_that_behaves_is_listed() {
-    for (row, retry_alone, exit) in probe("ok") {
-        let Status::Listed(contents) = &row.status else {
-            panic!("{row:?}")
+    for (record, retry_alone, exit) in probe("ok") {
+        let Status::Listed(contents) = &record.status else {
+            panic!("{record:?}")
         };
         assert_eq!(contents.plugins.len(), 1);
         assert!(!retry_alone);
@@ -164,14 +164,14 @@ fn a_plugin_that_behaves_is_listed() {
 #[cfg(unix)]
 #[test]
 fn a_plugin_that_closes_descriptor_zero_does_not_end_its_probe() {
-    for (row, ..) in probe("close-fd-0") {
-        assert!(matches!(row.status, Status::Listed(_)), "{row:?}");
+    for (record, ..) in probe("close-fd-0") {
+        assert!(matches!(record.status, Status::Listed(_)), "{record:?}");
     }
 }
 
 #[test]
 fn a_sidecar_that_names_no_mode_makes_the_module_refuse() {
-    for (row, ..) in probe("not a mode") {
-        assert_eq!(kind_of(&row.status), &FailureKind::Refused);
+    for (record, ..) in probe("not a mode") {
+        assert_eq!(kind_of(&record.status), &FailureKind::Refused);
     }
 }

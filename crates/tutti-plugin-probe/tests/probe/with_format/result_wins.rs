@@ -23,8 +23,8 @@ fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, Exit)> {
         .collect()
 }
 
-fn notes(row: &tutti_plugin_db::FileRecord) -> &[Note] {
-    match &row.status {
+fn notes(record: &tutti_plugin_db::FileRecord) -> &[Note] {
+    match &record.status {
         Status::Listed(contents) => &contents.notes,
         other => panic!("not a listing: {other:?}"),
     }
@@ -32,11 +32,11 @@ fn notes(row: &tutti_plugin_db::FileRecord) -> &[Note] {
 
 #[test]
 fn a_module_that_hangs_unloading_is_killed_and_listed_with_a_note() {
-    for (row, exit) in probe("hang-in-deinit") {
+    for (record, exit) in probe("hang-in-deinit") {
         assert!(
-            matches!(notes(&row), [Note::UnloadHung { .. }]),
+            matches!(notes(&record), [Note::UnloadHung { .. }]),
             "{:?}",
-            notes(&row)
+            notes(&record)
         );
         assert_eq!(exit, Exit::KilledAtLimit);
     }
@@ -44,11 +44,11 @@ fn a_module_that_hangs_unloading_is_killed_and_listed_with_a_note() {
 
 #[test]
 fn a_module_that_crashes_unloading_is_listed_with_a_note() {
-    for (row, exit) in probe("crash-in-deinit") {
+    for (record, exit) in probe("crash-in-deinit") {
         assert!(
-            matches!(notes(&row), [Note::UnloadCrashed { .. }]),
+            matches!(notes(&record), [Note::UnloadCrashed { .. }]),
             "{:?}",
-            notes(&row)
+            notes(&record)
         );
         assert!(matches!(exit, Exit::Exited(_)), "{exit:?}");
     }

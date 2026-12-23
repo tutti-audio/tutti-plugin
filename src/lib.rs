@@ -200,7 +200,7 @@ pub mod scan {
     pub use tutti_plugin_db::{
         AttemptId, Contents, Crash, Database, Failure, FailureKind, FileRecord, FileStamp,
         Fingerprint, Interruption, InvalidKind, InvalidRecord, IoKind, MalformedKind, Note,
-        Observation, PluginFile, PluginInFile, PluginRecord, SearchRoot, Skipped, SkippedKind,
+        Observation, PluginFile, PluginInFile, PluginRecord, SearchFolder, Skipped, SkippedKind,
         Status, Timestamp,
     };
     pub use tutti_plugin_probe::{CancelHandle, Limits, NotScanned, Scan, Scanned, Scanner};

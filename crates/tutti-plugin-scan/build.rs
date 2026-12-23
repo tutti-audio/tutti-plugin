@@ -38,7 +38,7 @@ fn main() -> io::Result<()> {
             .as_bytes(),
     );
     for file in &files {
-        // The path relative to the crate's root, so a checkout in another directory hashes alike.
+        // The path relative to the crate's folder, so a checkout in another directory hashes alike.
         let name = file.strip_prefix(&own).unwrap_or(file);
         hash.write(name.to_string_lossy().as_bytes());
         hash.write(&fs::read(file)?);

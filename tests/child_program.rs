@@ -50,8 +50,8 @@ fn is_a_scan_child(program: &ChildProgram) -> Result<(), Failed> {
         .scan(&mut database)
         .collect();
     assert_eq!(steps.first(), Some(&Scanned::Folders { files: 1 }));
-    let row = database.files().next().ok_or("no row")?;
-    assert!(matches!(row.status, Status::Listed(_)), "{row:?}");
+    let record = database.records().next().ok_or("no record")?;
+    assert!(matches!(record.status, Status::Listed(_)), "{record:?}");
     Ok(())
 }
 

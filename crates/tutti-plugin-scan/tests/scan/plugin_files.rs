@@ -3,5 +3,5 @@
 mod describe;
 mod find;
 mod fingerprint;
-mod roots;
+mod folders;
 mod tree;

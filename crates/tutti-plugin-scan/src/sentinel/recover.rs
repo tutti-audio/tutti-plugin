@@ -11,7 +11,7 @@ use super::dir::SentinelDir;
 use super::files::{self, Part};
 use super::frame;
 use super::pending::{Claim, Pending};
-use crate::{Attempt, ChildResult, DescribeError, Exit, Policy, ProbeResult, Record, WireError};
+use crate::{Attempt, ChildResult, DescribeError, Exit, Policy, ProbeResult, Verdict, WireError};
 
 /// A file with no lock beside it is deleted once it is this many seconds older than `now`: younger, it may belong to
 /// an attempt that has not spawned its child yet, or to a child between making its lock and publishing it.
@@ -94,11 +94,11 @@ impl Error for UnreadableKind {
 ///
 /// - A lock that is still held (another instance, or a child still unwinding) is skipped.
 /// - A lock that is free belongs to a stale attempt: its result, phase and `.cancel` marker are read into a
-///   [`ProbeResult`] (a missing process is [`Exit::Unknown`]) and [`ProbeResult::outcome`] makes the row. The lock
+///   [`ProbeResult`] (a missing process is [`Exit::Unknown`]) and [`ProbeResult::outcome`] makes the record. The lock
 ///   stays held in the [`Pending`] until it is committed, so two instances never adopt one attempt.
-/// - Several stale attempts at one file fold in the order they started, each against the row the one before made.
+/// - Several stale attempts at one file fold in the order they started, each against the record the one before made.
 ///   A `retry_alone` of an attempt found here is not acted on: the next scan's [`scan_jobs`](crate::scan_jobs) sees the
-///   suspect row and plans it.
+///   suspect record and plans it.
 /// - What cannot be read is in [`Recovered::unreadable`], kept, and blames nobody.
 /// - A file with no lock beside it that is more than an hour older than `now` is deleted; a younger one may belong to
 ///   an attempt that is only starting. A file whose name is not an attempt's is never touched.
@@ -118,9 +118,9 @@ impl Error for UnreadableKind {
 /// let mut db = Database::new();
 /// let recovered = recover(&dir, now(), &db, &Policy::default());
 /// for pending in recovered.pending {
-///     // Insert the row, save the database, and only then commit.
-///     if let Ok(record) = &pending.outcome().result {
-///         db.insert(record.row.clone())?;
+///     // Insert the record, save the database, and only then commit.
+///     if let Ok(verdict) = &pending.outcome().result {
+///         db.insert(verdict.record.clone())?;
 ///     }
 ///     pending.commit()?;
 /// }
@@ -154,15 +154,15 @@ pub fn recover(dir: &SentinelDir, now: Timestamp, db: &Database, policy: &Policy
     }
     stale.sort_by_key(|(probe, _)| (probe.attempt.started, probe.attempt.id));
 
-    // The row each file has after the attempts folded so far: the app applies them in this order.
-    let mut rows: BTreeMap<PathBuf, FileRecord> = BTreeMap::new();
+    // The record each file has after the attempts folded so far: the app applies them in this order.
+    let mut records: BTreeMap<PathBuf, FileRecord> = BTreeMap::new();
     let pending = stale
         .into_iter()
         .map(|(probe, claim)| {
             let path = probe.attempt.file.path.clone();
-            let outcome = probe.outcome(rows.get(&path).or_else(|| db.get(&path)), policy);
-            if let Ok(Record { row, .. }) = &outcome.result {
-                rows.insert(path, row.clone());
+            let outcome = probe.outcome(records.get(&path).or_else(|| db.get(&path)), policy);
+            if let Ok(Verdict { record, .. }) = &outcome.result {
+                records.insert(path, record.clone());
             }
             Pending::new(outcome, Some(claim))
         })

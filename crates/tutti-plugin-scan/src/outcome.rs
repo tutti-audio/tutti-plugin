@@ -15,24 +15,24 @@ use crate::{
 /// What came of one attempt: the value a `Probes` or a recovery hands to the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
-    /// The file the attempt was at: the row's key.
+    /// The file the attempt was at: the record's key.
     pub path: PathBuf,
     /// The attempt.
     pub attempt: AttemptId,
-    /// The row to record, or why nothing was learned.
-    pub result: Result<Record, NotRecorded>,
+    /// The record to record, or why nothing was learned.
+    pub result: Result<Verdict, NotRecorded>,
 }
 
-/// A row to record.
+/// A record to record.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Record {
+pub struct Verdict {
     /// Insert this into the database with `Database::insert`.
-    pub row: FileRecord,
+    pub record: FileRecord,
     /// Whether to probe the file again now, alone, to confirm a suspicion.
     pub retry_alone: bool,
 }
 
-/// Nothing about the plugin was learned: no row, no blame.
+/// Nothing about the plugin was learned: no record, no blame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NotRecorded {
@@ -78,7 +78,7 @@ impl Error for NotRecorded {
 }
 
 impl ProbeResult {
-    /// What one attempt came to, given the row the file had before it.
+    /// What one attempt came to, given the record the file had before it.
     ///
     /// A pure function of its arguments: no clock, no file, no state. Step one reads what happened off the result,
     /// the phase and the way the process ended, and blames only on evidence: a description in the result file wins over the exit
@@ -87,8 +87,8 @@ impl ProbeResult {
     /// a timeout or an interruption is a suspect until [`Policy::confirmations`] attempts that ran alone have seen
     /// the same, and an interruption is never confirmed.
     ///
-    /// The attempt's own fingerprint is compared with the row's by equality. Folding an attempt the row already
-    /// holds ([`FileRecord::contains_attempt`]) gives that row back, so a replayed recovery changes nothing.
+    /// The attempt's own fingerprint is compared with the record's by equality. Folding an attempt the record already
+    /// holds ([`FileRecord::contains_attempt`]) gives that record back, so a replayed recovery changes nothing.
     pub fn outcome(&self, previous: Option<&FileRecord>, policy: &Policy) -> Outcome {
         Outcome {
             path: self.attempt.file.path.clone(),
@@ -195,26 +195,26 @@ fn class(kind: &FailureKind) -> Option<Class> {
     }
 }
 
-/// Step two: the row the description makes with what the file had.
+/// Step two: the record the description makes with what the file had.
 fn fold(
     attempt: &Attempt,
     described: Result<Contents, DescribeError>,
     previous: Option<&FileRecord>,
     policy: &Policy,
-) -> Record {
-    // An attempt the row holds, or one that started before the row's newest evidence, is folded already: a replay
+) -> Verdict {
+    // An attempt the record holds, or one that started before the record's newest evidence, is folded already: a replay
     // of it after later attempts must not overwrite them.
-    if let Some(row) =
-        previous.filter(|row| row.contains_attempt(attempt.id) || attempt.started < newest(row))
+    if let Some(record) = previous
+        .filter(|record| record.contains_attempt(attempt.id) || attempt.started < newest(record))
     {
-        return Record {
-            row: row.clone(),
+        return Verdict {
+            record: record.clone(),
             retry_alone: false,
         };
     }
     match described {
-        Ok(contents) => Record {
-            row: row(attempt, Status::Listed(contents)),
+        Ok(contents) => Verdict {
+            record: record(attempt, Status::Listed(contents)),
             retry_alone: false,
         },
         Err(DescribeError { kind, message }) => match class(&kind) {
@@ -224,10 +224,10 @@ fn fold(
     }
 }
 
-/// The start of the latest attempt a row records: the row's own, or an observation's (a kept listing keeps the start
+/// The start of the latest attempt a record records: the record's own, or an observation's (a kept listing keeps the start
 /// of the attempt that listed it).
-fn newest(row: &FileRecord) -> Timestamp {
-    let observations: &[Observation] = match &row.status {
+fn newest(record: &FileRecord) -> Timestamp {
+    let observations: &[Observation] = match &record.status {
         Status::Listed(contents) => contents
             .notes
             .iter()
@@ -242,15 +242,15 @@ fn newest(row: &FileRecord) -> Timestamp {
     observations
         .iter()
         .map(|o| o.at)
-        .fold(row.started, Timestamp::max)
+        .fold(record.started, Timestamp::max)
 }
 
-fn row(attempt: &Attempt, status: Status) -> FileRecord {
+fn record(attempt: &Attempt, status: Status) -> FileRecord {
     FileRecord {
         file: attempt.file.clone(),
         started: attempt.started,
         attempt: attempt.id,
-        scanner: SCANNER_VERSION,
+        scanner_version: SCANNER_VERSION,
         status,
     }
 }
@@ -264,7 +264,7 @@ fn observation(attempt: &Attempt, kind: &FailureKind) -> Observation {
     }
 }
 
-/// How many observations a row keeps: enough for every confirmation and every attempt the policy asks for.
+/// How many observations a record keeps: enough for every confirmation and every attempt the policy asks for.
 fn observations_cap(policy: &Policy) -> usize {
     const AT_LEAST: usize = 8;
     let wanted = policy.confirmations.max(policy.max_suspect_attempts);
@@ -283,9 +283,9 @@ fn appended(
     observations
 }
 
-/// What the file's row says of this fingerprint, when the row is of the same one.
+/// What the file's record says of this fingerprint, when the record is of the same one.
 struct History<'a> {
-    /// The listing, when the row is one.
+    /// The listing, when the record is one.
     listed: Option<&'a FileRecord>,
     first: Timestamp,
     attempts: u32,
@@ -293,8 +293,8 @@ struct History<'a> {
 }
 
 fn history<'a>(attempt: &Attempt, previous: Option<&'a FileRecord>) -> Option<History<'a>> {
-    let row = previous.filter(|row| row.file.fingerprint == attempt.file.fingerprint)?;
-    Some(match &row.status {
+    let record = previous.filter(|record| record.file.fingerprint == attempt.file.fingerprint)?;
+    Some(match &record.status {
         Status::Listed(contents) => {
             let observations: Vec<Observation> = contents
                 .notes
@@ -305,8 +305,8 @@ fn history<'a>(attempt: &Attempt, previous: Option<&'a FileRecord>) -> Option<Hi
                 })
                 .unwrap_or_default();
             History {
-                listed: Some(row),
-                first: row.started,
+                listed: Some(record),
+                first: record.started,
                 attempts: u32::try_from(observations.len()).unwrap_or(u32::MAX),
                 observations,
             }
@@ -329,9 +329,9 @@ fn deterministic(
     message: Option<String>,
     previous: Option<&FileRecord>,
     policy: &Policy,
-) -> Record {
+) -> Verdict {
     let latest = observation(attempt, &kind);
-    let same_kind = match previous.map(|row| &row.status) {
+    let same_kind = match previous.map(|record| &record.status) {
         Some(Status::Failed(failure)) if failure.kind == kind => history(attempt, previous),
         _ => None,
     };
@@ -353,8 +353,8 @@ fn deterministic(
             message,
         },
     };
-    Record {
-        row: row(attempt, Status::Failed(failure)),
+    Verdict {
+        record: record(attempt, Status::Failed(failure)),
         retry_alone: false,
     }
 }
@@ -368,7 +368,7 @@ fn suspect(
     message: Option<String>,
     previous: Option<&FileRecord>,
     policy: &Policy,
-) -> Record {
+) -> Verdict {
     let prior = history(attempt, previous);
     let (listed, first, before, earlier) = match prior {
         Some(h) => (h.listed, h.first, h.attempts, h.observations),
@@ -401,8 +401,8 @@ fn suspect(
     };
     let confirmations = policy.confirmations_needed();
     if class_of != Class::Interrupt && solo >= confirmations {
-        return Record {
-            row: row(attempt, Status::Failed(failure(observations))),
+        return Verdict {
+            record: record(attempt, Status::Failed(failure(observations))),
             retry_alone: false,
         };
     }
@@ -411,7 +411,7 @@ fn suspect(
         Class::Crash | Class::Timeout => confirmations,
     };
     let retry_alone = attempts < policy.max_suspect_attempts && solo < need;
-    let row = match listed {
+    let record = match listed {
         // The listing stays, with the streak noted.
         Some(listed) => {
             let mut kept = listed.clone();
@@ -421,7 +421,10 @@ fn suspect(
             }
             kept
         }
-        None => row(attempt, Status::Suspected(failure(observations))),
+        None => record(attempt, Status::Suspected(failure(observations))),
     };
-    Record { row, retry_alone }
+    Verdict {
+        record,
+        retry_alone,
+    }
 }

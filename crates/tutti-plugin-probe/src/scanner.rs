@@ -4,8 +4,8 @@ use std::{fmt, io, thread};
 
 use tutti_plugin_db::{Database, DiffEntry, Skipped, Status};
 use tutti_plugin_scan::{
-    NotRecorded, Pending, Root, ScanJob, SentinelDir, UnreadableKind, find_plugin_files, now,
-    recover, scan_jobs, standard_roots,
+    Folder, NotRecorded, Pending, ScanJob, SentinelDir, UnreadableKind, find_plugin_files, now,
+    recover, scan_jobs, standard_folders,
 };
 
 use crate::{CancelHandle, Limits, Prober, Probes};
@@ -69,7 +69,7 @@ use crate::{CancelHandle, Limits, Prober, Probes};
 #[derive(Clone, Debug)]
 pub struct Scanner {
     prober: Prober,
-    folders: Vec<Root>,
+    folders: Vec<Folder>,
 }
 
 impl Scanner {
@@ -102,7 +102,7 @@ impl Scanner {
     /// Searches the folders in which plugins are normally installed.
     #[must_use]
     pub fn with_standard_folders(mut self) -> Scanner {
-        self.folders.extend(standard_roots());
+        self.folders.extend(standard_folders());
         self
     }
 
@@ -113,10 +113,10 @@ impl Scanner {
     #[must_use]
     pub fn with_folder(mut self, folder: impl Into<PathBuf>) -> Scanner {
         let index = u16::try_from(self.folders.len()).unwrap_or(u16::MAX);
-        self.folders.push(Root {
+        self.folders.push(Folder {
             path: folder.into(),
             index,
-            ..Root::default()
+            ..Folder::default()
         });
         self
     }
@@ -260,12 +260,12 @@ impl Scan<'_> {
         let entries = result.diff(self.database);
         for entry in &entries {
             match entry {
-                DiffEntry::Moved { file, row } => {
-                    // A row of the database's with another path is as valid as it was.
-                    let _ = self.database.insert(row.moved_to(file));
+                DiffEntry::Moved { file, record } => {
+                    // A record of the database's with another path is as valid as it was.
+                    let _ = self.database.insert(record.moved_to(file));
                 }
-                DiffEntry::Removed(row) => {
-                    self.database.remove(&row.file.path);
+                DiffEntry::Removed(record) => {
+                    self.database.remove(&record.file.path);
                 }
                 _ => {}
             }
@@ -279,9 +279,9 @@ impl Scan<'_> {
 
     /// Puts what `pending` says in the database.
     fn fold(&mut self, pending: Pending) {
-        if let Ok(record) = &pending.outcome().result {
-            // A row the scan made is valid.
-            let _ = self.database.insert(record.row.clone());
+        if let Ok(verdict) = &pending.outcome().result {
+            // A record the scan made is valid.
+            let _ = self.database.insert(verdict.record.clone());
         }
         self.unsaved.push(pending);
     }
@@ -309,9 +309,9 @@ impl Iterator for Scan<'_> {
         };
         let outcome = output.pending.outcome();
         let path = outcome.path.clone();
-        let again = matches!(&outcome.result, Ok(record) if record.retry_alone);
+        let again = matches!(&outcome.result, Ok(verdict) if verdict.retry_alone);
         let result = match &outcome.result {
-            Ok(record) => Ok(record.row.status.clone()),
+            Ok(verdict) => Ok(verdict.record.status.clone()),
             Err(why) => Err(NotScanned(why.clone())),
         };
         if !again {

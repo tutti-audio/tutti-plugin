@@ -1,9 +1,9 @@
 use tutti_plugin_db::{Database, FailureKind, Format, Status};
 
-use crate::support::{abs, clap_id, contents, failed, file, listed, plugin, row, vst3_id};
+use crate::support::{abs, clap_id, contents, failed, file, listed, plugin, record, vst3_id};
 
-fn put(db: &mut Database, row: tutti_plugin_db::FileRecord) {
-    db.insert(row).unwrap();
+fn put(db: &mut Database, record: tutti_plugin_db::FileRecord) {
+    db.insert(record).unwrap();
 }
 
 #[test]
@@ -33,19 +33,19 @@ fn the_portal_folder_order_beats_a_path_comparison() {
         ),
     );
     let winner = db.preferred(&vst3_id(1)).unwrap();
-    assert_eq!(winner.file.file.path, abs("usr/lib64/vst3/x.vst3"));
+    assert_eq!(winner.record.file.path, abs("usr/lib64/vst3/x.vst3"));
     let shadowed: Vec<_> = db
         .copies(&vst3_id(1))
         .skip(1)
-        .map(|located| located.file.file.path.clone())
+        .map(|located| located.record.file.path.clone())
         .collect();
     assert_eq!(shadowed, [abs("usr/lib/vst3/x.vst3")]);
 }
 
 #[test]
-fn the_level_decides_before_the_folder_and_an_app_root_comes_first() {
+fn the_level_decides_before_the_folder_and_an_app_folder_comes_first() {
     let mut db = Database::new();
-    // (group, index): application level 3, global 2 folder 1, user 1 folder 6, an app's own root 0.
+    // (group, index): application level 3, global 2 folder 1, user 1 folder 6, an app's own folder 0.
     for (name, group, index) in [
         ("app/x.vst3", 3, 1),
         ("global/x.vst3", 2, 1),
@@ -59,7 +59,7 @@ fn the_level_decides_before_the_folder_and_an_app_root_comes_first() {
     }
     let order: Vec<_> = db
         .copies(&vst3_id(1))
-        .map(|located| located.file.file.path.clone())
+        .map(|located| located.record.file.path.clone())
         .collect();
     assert_eq!(
         order,
@@ -84,7 +84,7 @@ fn files_of_one_folder_are_ordered_by_path() {
         listed(file("d/a.clap", Format::Clap, 1, 1), &[clap_id("x")]),
     );
     assert_eq!(
-        db.preferred(&clap_id("x")).unwrap().file.file.path,
+        db.preferred(&clap_id("x")).unwrap().record.file.path,
         abs("d/a.clap")
     );
 }
@@ -113,11 +113,11 @@ fn a_failed_or_suspected_copy_does_not_shadow_a_working_one() {
     suspected.status = Status::Suspected(failure);
     put(&mut db, suspected);
     assert_eq!(
-        db.preferred(&vst3_id(1)).unwrap().file.file.path,
+        db.preferred(&vst3_id(1)).unwrap().record.file.path,
         abs("global/x.vst3")
     );
     assert_eq!(db.copies(&vst3_id(1)).len(), 1);
-    // The failed shadows are still rows, found by path.
+    // The failed shadows are still records, found by path.
     assert!(matches!(
         db.get(&abs("user/x.vst3")).unwrap().status,
         Status::Failed(_)
@@ -152,7 +152,7 @@ fn one_product_in_two_formats_is_two_ids_and_no_duplicates() {
 }
 
 #[test]
-fn a_file_holding_several_plugins_yields_each_with_its_row() {
+fn a_file_holding_several_plugins_yields_each_with_its_record() {
     let mut db = Database::new();
     let two = listed(
         file("d/x.clap", Format::Clap, 1, 1),
@@ -161,12 +161,12 @@ fn a_file_holding_several_plugins_yields_each_with_its_row() {
     put(&mut db, two.clone());
     let located: Vec<_> = db.plugins().collect();
     assert_eq!(located.len(), 2);
-    assert!(located.iter().all(|l| *l.file == two));
+    assert!(located.iter().all(|l| *l.record == two));
     assert_eq!(db.preferred(&clap_id("b")).unwrap().plugin.id, clap_id("b"));
 }
 
 #[test]
-fn an_id_that_leaves_a_file_resolves_to_none_and_is_in_the_replaced_row() {
+fn an_id_that_leaves_a_file_resolves_to_none_and_is_in_the_replaced_record() {
     let mut db = Database::new();
     put(
         &mut db,
@@ -176,7 +176,7 @@ fn an_id_that_leaves_a_file_resolves_to_none_and_is_in_the_replaced_row() {
         ),
     );
     let replaced = db
-        .insert(row(
+        .insert(record(
             file("d/x.clap", Format::Clap, 1, 1),
             Status::Listed(contents(vec![plugin(clap_id("a"))])),
         ))
@@ -202,7 +202,7 @@ fn an_id_that_moves_resolves_to_its_new_path() {
         listed(file("new/x.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]),
     );
     assert_eq!(
-        db.preferred(&vst3_id(1)).unwrap().file.file.path,
+        db.preferred(&vst3_id(1)).unwrap().record.file.path,
         abs("new/x.vst3")
     );
 }
@@ -220,7 +220,7 @@ fn the_path_tie_break_is_path_order_not_byte_order() {
         listed(file("a/z.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]),
     );
     assert_eq!(
-        db.preferred(&vst3_id(1)).unwrap().file.file.path,
+        db.preferred(&vst3_id(1)).unwrap().record.file.path,
         abs("a/z.vst3")
     );
 }

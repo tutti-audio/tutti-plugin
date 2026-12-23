@@ -362,9 +362,9 @@ mod vst3 {
         plugins::vst3_holding_named(&real, "Foo", &plugins::vst3_library());
         std::fs::create_dir(base.join("plugins")).unwrap();
         std::os::unix::fs::symlink(&real, base.join("plugins").join("Foo.vst3")).unwrap();
-        let result = tutti_plugin_scan::find_plugin_files(&[tutti_plugin_scan::Root {
+        let result = tutti_plugin_scan::find_plugin_files(&[tutti_plugin_scan::Folder {
             path: base.join("plugins"),
-            ..tutti_plugin_scan::Root::default()
+            ..tutti_plugin_scan::Folder::default()
         }]);
         assert_eq!(result.files.len(), 1, "{result:?}");
 

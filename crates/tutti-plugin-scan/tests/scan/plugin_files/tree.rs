@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use tutti_plugin_db::{Format, SearchResult};
-use tutti_plugin_scan::Root;
+use tutti_plugin_scan::Folder;
 
 /// Writes `bytes` to `path`, making the folders above it.
 pub(crate) fn write(path: &Path, bytes: &[u8]) {
@@ -13,11 +13,11 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) {
     fs::write(path, bytes).unwrap();
 }
 
-/// A root over `path` for the formats this build has: `Root { path, ..Root::default() }`.
-pub(crate) fn root(path: &Path) -> Root {
-    Root {
+/// A folder over `path` for the formats this build has: `Folder { path, ..Folder::default() }`.
+pub(crate) fn folder(path: &Path) -> Folder {
+    Folder {
         path: path.to_path_buf(),
-        ..Root::default()
+        ..Folder::default()
     }
 }
 

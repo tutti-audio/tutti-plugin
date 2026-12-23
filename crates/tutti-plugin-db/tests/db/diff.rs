@@ -5,16 +5,16 @@ use tutti_plugin_db::{
 
 use crate::support::{abs, failed, file, listed, vst3_id};
 
-fn db_of(rows: Vec<FileRecord>) -> Database {
-    Database::try_from(rows).unwrap()
+fn db_of(records: Vec<FileRecord>) -> Database {
+    Database::try_from(records).unwrap()
 }
 
-/// A search that walked these roots and found these files.
-fn search(files: Vec<PluginFile>, roots: &[&str]) -> SearchResult {
+/// A search that walked these folders and found these files.
+fn search(files: Vec<PluginFile>, folders: &[&str]) -> SearchResult {
     SearchResult {
         files,
         skipped: Vec::new(),
-        roots: roots.iter().map(|root| abs(root)).collect(),
+        folders: folders.iter().map(|folder| abs(folder)).collect(),
     }
 }
 
@@ -34,10 +34,10 @@ fn kinds(entries: &[DiffEntry]) -> Vec<&'static str> {
         .collect()
 }
 
-/// A file found under the root `d`, however deep.
+/// A file found under the folder `d`, however deep.
 fn deep(path: &str) -> PluginFile {
     let mut file = vst3(path);
-    file.root.path = abs("d");
+    file.folder.path = abs("d");
     file
 }
 
@@ -46,25 +46,25 @@ fn vst3(path: &str) -> PluginFile {
 }
 
 #[test]
-fn a_file_with_no_row_is_new_and_an_empty_search_over_an_empty_db_is_empty() {
+fn a_file_with_no_record_is_new_and_an_empty_search_over_an_empty_db_is_empty() {
     assert!(SearchResult::default().diff(&Database::new()).is_empty());
     let entries = search(vec![vst3("d/a.vst3")], &["d"]).diff(&Database::new());
     assert_eq!(entries, [DiffEntry::New(vst3("d/a.vst3"))]);
 }
 
 #[test]
-fn a_matching_fingerprint_is_unchanged_whatever_the_row_holds() {
-    let rows = vec![
+fn a_matching_fingerprint_is_unchanged_whatever_the_record_holds() {
+    let records = vec![
         listed(vst3("d/a.vst3"), &[vst3_id(1)]),
         failed(vst3("d/b.vst3"), FailureKind::Refused),
     ];
-    let db = db_of(rows.clone());
+    let db = db_of(records.clone());
     let entries = search(vec![vst3("d/a.vst3"), vst3("d/b.vst3")], &["d"]).diff(&db);
     assert_eq!(kinds(&entries), ["unchanged", "unchanged"]);
-    let DiffEntry::Unchanged { row, .. } = &entries[1] else {
+    let DiffEntry::Unchanged { record, .. } = &entries[1] else {
         unreachable!()
     };
-    assert_eq!(*row, rows[1]);
+    assert_eq!(*record, records[1]);
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn a_fingerprint_that_does_not_match_is_changed() {
     ]);
     let mut newer = vst3("d/a.vst3");
     newer.fingerprint.module.size += 1;
-    // An unknown mtime never matches, not even the row it was read for.
+    // An unknown mtime never matches, not even the record it was read for.
     let mut unknown = vst3("d/b.vst3");
     unknown.fingerprint.module.modified = None;
     let entries = search(vec![newer, unknown], &["d"]).diff(&db);
@@ -93,12 +93,12 @@ fn a_file_found_as_another_format_is_changed() {
 }
 
 #[test]
-fn a_matching_file_found_elsewhere_is_moved_and_the_row_moved_to_it_has_the_new_place() {
-    let row = listed(vst3("d/a.vst3"), &[vst3_id(1)]);
-    let db = db_of(vec![row.clone()]);
+fn a_matching_file_found_elsewhere_is_moved_and_the_record_moved_to_it_has_the_new_place() {
+    let record = listed(vst3("d/a.vst3"), &[vst3_id(1)]);
+    let db = db_of(vec![record.clone()]);
 
     let mut reranked = vst3("d/a.vst3");
-    reranked.root.group = 0;
+    reranked.folder.group = 0;
     let mut relinked = vst3("d/a.vst3");
     relinked.load_path = abs("other/a.vst3");
     for file in [reranked, relinked] {
@@ -106,19 +106,19 @@ fn a_matching_file_found_elsewhere_is_moved_and_the_row_moved_to_it_has_the_new_
         assert_eq!(kinds(&entries), ["moved"]);
         let DiffEntry::Moved {
             file: found,
-            row: old,
+            record: old,
         } = &entries[0]
         else {
             panic!("not moved")
         };
-        assert_eq!(old, &row);
+        assert_eq!(old, &record);
         let put = old.moved_to(found);
-        assert_eq!(put.file.root, file.root);
+        assert_eq!(put.file.folder, file.folder);
         assert_eq!(put.file.load_path, file.load_path);
-        // Everything else of the row is kept.
-        assert_eq!(put.status, row.status);
-        assert_eq!(put.attempt, row.attempt);
-        assert_eq!(put.file.fingerprint, row.file.fingerprint);
+        // Everything else of the record is kept.
+        assert_eq!(put.status, record.status);
+        assert_eq!(put.attempt, record.attempt);
+        assert_eq!(put.file.fingerprint, record.file.fingerprint);
         // Applying it leaves a database whose next diff is quiet.
         let mut applied = db.clone();
         applied.insert(put).unwrap();
@@ -130,7 +130,8 @@ fn a_matching_file_found_elsewhere_is_moved_and_the_row_moved_to_it_has_the_new_
 }
 
 #[test]
-fn a_row_not_found_under_a_searched_root_is_removed_and_removing_its_path_empties_the_database() {
+fn a_record_not_found_under_a_searched_folder_is_removed_and_removing_its_path_empties_the_database()
+ {
     let db = db_of(vec![listed(vst3("d/a.vst3"), &[vst3_id(1)])]);
     let entries = search(Vec::new(), &["d"]).diff(&db);
     assert_eq!(kinds(&entries), ["removed"]);
@@ -144,14 +145,14 @@ fn a_row_not_found_under_a_searched_root_is_removed_and_removing_its_path_emptie
 }
 
 #[test]
-fn a_row_whose_root_was_not_searched_is_kept() {
+fn a_record_whose_folder_was_not_searched_is_kept() {
     let db = db_of(vec![failed(vst3("mnt/a.vst3"), FailureKind::Refused)]);
     let entries = search(Vec::new(), &["d"]).diff(&db);
     assert_eq!(kinds(&entries), ["unsearched"]);
 }
 
 #[test]
-fn a_row_below_a_skipped_directory_is_kept() {
+fn a_record_below_a_skipped_directory_is_kept() {
     let db = db_of(vec![
         listed(deep("d/vendor/a.vst3"), &[vst3_id(1)]),
         listed(deep("d/other/b.vst3"), &[vst3_id(2)]),
@@ -160,7 +161,7 @@ fn a_row_below_a_skipped_directory_is_kept() {
     for kind in [
         SkippedKind::Unreadable(IoKind::PermissionDenied),
         SkippedKind::TooDeep,
-        SkippedKind::RootMissing,
+        SkippedKind::FolderMissing,
     ] {
         let mut found = search(Vec::new(), &["d"]);
         found.skipped.push(Skipped {
@@ -179,7 +180,7 @@ fn a_row_below_a_skipped_directory_is_kept() {
 }
 
 #[test]
-fn a_skipped_file_that_hides_nothing_does_not_keep_a_row() {
+fn a_skipped_file_that_hides_nothing_does_not_keep_a_record() {
     let db = db_of(vec![listed(vst3("d/a.vst3"), &[vst3_id(1)])]);
     for kind in [
         SkippedKind::Dangling,
@@ -196,11 +197,11 @@ fn a_skipped_file_that_hides_nothing_does_not_keep_a_row() {
 }
 
 #[test]
-fn a_row_below_a_dangling_link_is_kept() {
+fn a_record_below_a_dangling_link_is_kept() {
     // `~/.vst3/External -> /drive/VST3`, with the drive unplugged.
     let mut file = vst3("drive/VST3/a.vst3");
     file.load_path = abs("home/u/.vst3/External/a.vst3");
-    file.root.path = abs("home/u/.vst3");
+    file.folder.path = abs("home/u/.vst3");
     let db = db_of(vec![failed(file, FailureKind::Refused)]);
     let mut found = search(Vec::new(), &["home/u/.vst3"]);
     found.skipped.push(Skipped {
@@ -211,7 +212,7 @@ fn a_row_below_a_dangling_link_is_kept() {
 }
 
 #[test]
-fn the_skipped_file_itself_keeps_its_row() {
+fn the_skipped_file_itself_keeps_its_record() {
     let db = db_of(vec![listed(vst3("d/a.vst3"), &[vst3_id(1)])]);
     let mut found = search(Vec::new(), &["d"]);
     found.skipped.push(Skipped {
@@ -269,16 +270,16 @@ fn diff_is_a_function_of_its_arguments_and_leaves_the_db_alone() {
     assert_eq!(db, before);
 }
 
-/// `~/.vst3 -> /data/vst3`: the row's canonical path is under `data`, the route the search walked under `home`.
+/// `~/.vst3 -> /data/vst3`: the record's canonical path is under `data`, the route the search walked under `home`.
 fn symlinked(name: &str) -> FileRecord {
     let mut file = vst3(&format!("data/vst3/{name}"));
     file.load_path = abs(&format!("home/u/.vst3/{name}"));
-    file.root.path = abs("home/u/.vst3");
+    file.folder.path = abs("home/u/.vst3");
     listed(file, &[vst3_id(1)])
 }
 
 #[test]
-fn a_row_under_a_symlinked_root_is_kept_when_the_walked_route_was_skipped() {
+fn a_record_under_a_symlinked_folder_is_kept_when_the_walked_route_was_skipped() {
     let db = db_of(vec![symlinked("Vendor/x.vst3"), symlinked("Other/y.vst3")]);
     for kind in [
         SkippedKind::Unreadable(IoKind::PermissionDenied),
@@ -294,7 +295,7 @@ fn a_row_under_a_symlinked_root_is_kept_when_the_walked_route_was_skipped() {
         assert_eq!(kinds(&entries), ["removed", "under-skipped"], "{kind:?}");
         assert_eq!(entries[1].path(), abs("data/vst3/Vendor/x.vst3"));
     }
-    // Without the skipped entry the same rows are gone.
+    // Without the skipped entry the same records are gone.
     assert_eq!(
         kinds(&search(Vec::new(), &["home/u/.vst3"]).diff(&db)),
         ["removed", "removed"]
@@ -302,7 +303,7 @@ fn a_row_under_a_symlinked_root_is_kept_when_the_walked_route_was_skipped() {
 }
 
 #[test]
-fn a_skipped_canonical_path_still_protects_a_row_by_its_canonical_path() {
+fn a_skipped_canonical_path_still_protects_a_record_by_its_canonical_path() {
     let db = db_of(vec![symlinked("Vendor/x.vst3")]);
     let mut found = search(Vec::new(), &["home/u/.vst3"]);
     found.skipped.push(Skipped {

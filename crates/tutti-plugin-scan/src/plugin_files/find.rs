@@ -4,23 +4,25 @@ use std::path::{Path, PathBuf};
 
 use walkdir::{DirEntry, WalkDir};
 
-use tutti_plugin_db::{Format, IoKind, PluginFile, SearchResult, SearchRoot, Skipped, SkippedKind};
+use tutti_plugin_db::{
+    Format, IoKind, PluginFile, SearchFolder, SearchResult, Skipped, SkippedKind,
+};
 
 use super::file::{PluginFileError, has_binding, io_kind, read_plugin_file};
-use crate::Root;
+use crate::Folder;
 
-/// Every plugin file under `roots`: the one walk of the file system.
+/// Every plugin file under `folders`: the one walk of the file system.
 ///
-/// Each root is searched for the formats it names, in the order given, and its folders in the order of their names'
-/// bytes. Nothing the search meets is dropped silently: what it could not use is in [`SearchResult::skipped`] and the roots
-/// it walked are in [`SearchResult::roots`] (a root that does not exist is searched, and skipped as missing).
+/// Each folder is searched for the formats it names, in the order given, and its folders in the order of their names'
+/// bytes. Nothing the search meets is dropped silently: what it could not use is in [`SearchResult::skipped`] and the folders
+/// it walked are in [`SearchResult::folders`] (a folder that does not exist is searched, and skipped as missing).
 ///
 /// The rules are this crate's reading of the formats, which say little about how to search:
 ///
 /// - Links are followed, and a link to a folder that is one of the folders being walked (a loop) ends the walk
 ///   there. A link whose target is missing is skipped as dangling. Hidden folders are entered. A Windows `.lnk`
 ///   shortcut is a plain file and is not followed.
-/// - A folder deeper than the root's `max_depth` is skipped as too deep and not entered.
+/// - A folder deeper than the folder's `max_depth` is skipped as too deep and not entered.
 /// - **CLAP**: a name ending in `.clap` is a plugin file when it is a file (Linux and Windows) or a bundle folder
 ///   (macOS), and is not entered when it is a bundle. A `.clap` folder elsewhere is a vendor folder and is entered
 ///   like any other, and a `.clap` file on macOS is not a module.
@@ -34,10 +36,10 @@ use crate::Root;
 ///   or a plugin file; this is the OS's reading, not a claim about the SDK host's comparison. A
 ///   folder with the extension is a bundle under that rule and is never entered as a plain folder while it holds a
 ///   module, so a module inside a bundle is never listed on its own.
-/// - A root given twice (same path, formats, rank and depth) is searched once.
-/// - A path that is not text is skipped as such: it can never be a row.
-/// - A plugin reached by several routes (two roots, a link) is one file. It is found under the best-ranked route,
-///   the smallest `(group, index)` of the roots, whose path is the file's `load_path` and whose extension decides its
+/// - A folder given twice (same path, formats, rank and depth) is searched once.
+/// - A path that is not text is skipped as such: it can never be a record.
+/// - A plugin reached by several routes (two folders, a link) is one file. It is found under the best-ranked route,
+///   the smallest `(group, index)` of the folders, whose path is the file's `load_path` and whose extension decides its
 ///   format; of equal rank the first route walked wins.
 ///
 /// A file's [`path`](PluginFile::path) is canonical, its [`load_path`](PluginFile::load_path) is the route the walk
@@ -51,22 +53,22 @@ use crate::Root;
 ///
 /// ```
 /// use tutti_plugin_db::SkippedKind;
-/// use tutti_plugin_scan::{Root, find_plugin_files};
+/// use tutti_plugin_scan::{Folder, find_plugin_files};
 ///
 /// # fn main() -> std::io::Result<()> {
 /// let folder = tempfile::tempdir()?;
-/// let unmounted = Root { path: folder.path().join("unmounted"), ..Root::default() };
+/// let unmounted = Folder { path: folder.path().join("unmounted"), ..Folder::default() };
 /// let found = find_plugin_files(&[unmounted]);
 /// assert!(found.files.is_empty());
-/// assert_eq!(found.skipped[0].kind, SkippedKind::RootMissing);
+/// assert_eq!(found.skipped[0].kind, SkippedKind::FolderMissing);
 /// # Ok(())
 /// # }
 /// ```
 #[must_use]
-pub fn find_plugin_files(roots: &[Root]) -> SearchResult {
+pub fn find_plugin_files(folders: &[Folder]) -> SearchResult {
     let mut search = Search::default();
-    for root in roots {
-        search.root(root);
+    for folder in folders {
+        search.folder(folder);
     }
     search.result
 }
@@ -77,8 +79,8 @@ struct Search {
     result: SearchResult,
     /// The place in `result.files` of each canonical path.
     index_of: BTreeMap<PathBuf, usize>,
-    /// The roots searched, with their paths made absolute: a root given twice is searched once.
-    walked: Vec<Root>,
+    /// The folders searched, with their paths made absolute: a folder given twice is searched once.
+    walked: Vec<Folder>,
 }
 
 /// What a name found in a folder is.
@@ -103,7 +105,7 @@ impl Search {
 
     /// Keeps a file unless a better-ranked route to it was found before.
     fn add(&mut self, file: PluginFile) {
-        let rank = |file: &PluginFile| (file.root.group, file.root.index);
+        let rank = |file: &PluginFile| (file.folder.group, file.folder.index);
         match self.index_of.get(&file.path) {
             Some(&place) if rank(&file) < rank(&self.result.files[place]) => {
                 self.result.files[place] = file;
@@ -117,22 +119,22 @@ impl Search {
         }
     }
 
-    /// Walks `root`: links followed, folders in the order of their names' bytes. The root is at depth 0, so the
+    /// Walks `folder`: links followed, folders in the order of their names' bytes. The folder is at depth 0, so the
     /// folders at `max_depth + 1` are the ones the limit leaves unentered.
-    fn root(&mut self, root: &Root) {
-        let base = std::path::absolute(&root.path).unwrap_or_else(|_| root.path.clone());
-        let absolute = Root {
+    fn folder(&mut self, folder: &Folder) {
+        let base = std::path::absolute(&folder.path).unwrap_or_else(|_| folder.path.clone());
+        let absolute = Folder {
             path: base.clone(),
-            ..root.clone()
+            ..folder.clone()
         };
         if self.walked.contains(&absolute) {
             return;
         }
         self.walked.push(absolute);
-        if !self.result.roots.contains(&base) {
-            self.result.roots.push(base.clone());
+        if !self.result.folders.contains(&base) {
+            self.result.folders.push(base.clone());
         }
-        let limit = root.max_depth.saturating_add(1);
+        let limit = folder.max_depth.saturating_add(1);
         let mut walk = WalkDir::new(&base)
             .max_depth(limit)
             .follow_links(true)
@@ -153,12 +155,12 @@ impl Search {
                 continue;
             }
             let is_dir = entry.file_type().is_dir();
-            let enter = match classify(root, &entry) {
+            let enter = match classify(folder, &entry) {
                 EntryKind::Plugin(format) => {
-                    self.plugin(root, &base, entry.path(), format);
+                    self.plugin(folder, &base, entry.path(), format);
                     false
                 }
-                EntryKind::Bundle => self.plugin(root, &base, entry.path(), Format::Vst3),
+                EntryKind::Bundle => self.plugin(folder, &base, entry.path(), Format::Vst3),
                 EntryKind::Folder => true,
                 EntryKind::Other => false,
             };
@@ -177,7 +179,7 @@ impl Search {
         };
         let path = error.path().unwrap_or(base);
         let kind = match io_error.kind() {
-            io::ErrorKind::NotFound if error.depth() == 0 => SkippedKind::RootMissing,
+            io::ErrorKind::NotFound if error.depth() == 0 => SkippedKind::FolderMissing,
             io::ErrorKind::NotFound => SkippedKind::Dangling,
             other => SkippedKind::Unreadable(io_kind(other)),
         };
@@ -186,13 +188,13 @@ impl Search {
 
     /// Adds the plugin file at `path`, or records why it is not one. True when `path` is a bundle with no module for
     /// this architecture, which is then entered as a folder.
-    fn plugin(&mut self, root: &Root, base: &Path, path: &Path, format: Format) -> bool {
-        // The walk's `base` is the root's path made absolute.
-        let search_root = SearchRoot {
+    fn plugin(&mut self, folder: &Folder, base: &Path, path: &Path, format: Format) -> bool {
+        // The walk's `base` is the folder's path made absolute.
+        let search_folder = SearchFolder {
             path: base.to_path_buf(),
-            ..SearchRoot::from(root)
+            ..SearchFolder::from(folder)
         };
-        match read_plugin_file(path, format, search_root) {
+        match read_plugin_file(path, format, search_folder) {
             Ok(file) => {
                 self.add(file);
                 false
@@ -205,11 +207,11 @@ impl Search {
     }
 }
 
-/// What `entry` is for `root`'s formats; a link is read as what it names.
-fn classify(root: &Root, entry: &DirEntry) -> EntryKind {
+/// What `entry` is for `folder`'s formats; a link is read as what it names.
+fn classify(folder: &Folder, entry: &DirEntry) -> EntryKind {
     let (is_dir, is_file) = (entry.file_type().is_dir(), entry.file_type().is_file());
     let format = Format::from_path(entry.path())
-        .filter(|format| has_binding(*format) && root.formats.contains(format));
+        .filter(|format| has_binding(*format) && folder.formats.contains(format));
     match format {
         // CLAP's bundle is a folder on macOS and its library a file elsewhere.
         Some(Format::Clap) => match (cfg!(target_os = "macos"), is_dir, is_file) {

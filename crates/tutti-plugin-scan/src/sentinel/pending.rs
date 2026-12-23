@@ -20,10 +20,10 @@ pub struct Claim {
 
 /// An [`Outcome`] not yet saved: the one acknowledgement type.
 ///
-/// The app reads the [`outcome`](Pending::outcome), inserts its row into its database and saves, and only then calls
+/// The app reads the [`outcome`](Pending::outcome), inserts its record into its database and saves, and only then calls
 /// [`commit`](Pending::commit), which deletes the attempt's files and releases its lock; there is no other way to
 /// delete them. Dropping a `Pending` without committing leaves the files, so the next [`recover`](crate::recover)
-/// adopts the attempt again, and folding it twice gives the row once
+/// adopts the attempt again, and folding it twice gives the record once
 /// ([`FileRecord::contains_attempt`](tutti_plugin_db::FileRecord::contains_attempt)).
 #[must_use = "dropping a Pending leaves its sentinel for the next recovery; call `commit`"]
 #[derive(Debug)]
@@ -40,7 +40,7 @@ impl Pending {
         Pending { outcome, claim }
     }
 
-    /// What the attempt came to: the row to insert, or why there is none.
+    /// What the attempt came to: the record to insert, or why there is none.
     pub fn outcome(&self) -> &Outcome {
         &self.outcome
     }
@@ -49,7 +49,7 @@ impl Pending {
     ///
     /// # Errors
     ///
-    /// The first file that could not be deleted. The row is saved all the same, and nothing is lost: the next recovery
+    /// The first file that could not be deleted. The record is saved all the same, and nothing is lost: the next recovery
     /// adopts the attempt as a repeat of what was saved. The lock is released either way.
     pub fn commit(self) -> Result<(), Undeleted> {
         let Some(claim) = self.claim else {

@@ -5,17 +5,17 @@ use tutti_plugin_db::{
 };
 
 use crate::support::{
-    abs, clap_id, contents, failed, file, listed, plugin, row, timed_out, vst3_id,
+    abs, clap_id, contents, failed, file, listed, plugin, record, timed_out, vst3_id,
 };
 
-fn put(db: &mut Database, row: tutti_plugin_db::FileRecord) {
-    db.insert(row).unwrap();
+fn put(db: &mut Database, record: tutti_plugin_db::FileRecord) {
+    db.insert(record).unwrap();
 }
 
-fn refused(db: &mut Database, row: tutti_plugin_db::FileRecord) -> InvalidRecord {
+fn refused(db: &mut Database, record: tutti_plugin_db::FileRecord) -> InvalidRecord {
     let before = db.clone();
-    let err = db.insert(row).unwrap_err();
-    assert_eq!(*db, before, "a refused row changed the database");
+    let err = db.insert(record).unwrap_err();
+    assert_eq!(*db, before, "a refused record changed the database");
     err
 }
 
@@ -23,11 +23,11 @@ fn refused(db: &mut Database, row: tutti_plugin_db::FileRecord) -> InvalidRecord
 fn a_relative_path_is_refused_for_every_status() {
     let mut relative = file("x", Format::Vst3, 1, 1);
     relative.path = PathBuf::from("plugins/x.vst3");
-    for row in [
+    for record in [
         listed(relative.clone(), &[vst3_id(1)]),
         failed(relative, FailureKind::Refused),
     ] {
-        let err = refused(&mut Database::new(), row);
+        let err = refused(&mut Database::new(), record);
         assert_eq!(err.kind(), InvalidKind::RelativePath);
         assert_eq!(err.path(), PathBuf::from("plugins/x.vst3").as_path());
     }
@@ -77,7 +77,7 @@ fn an_empty_or_blank_name_is_legal_and_stored_as_given() {
     let path = file("a.vst3", Format::Vst3, 1, 1);
     put(
         &mut db,
-        row(path.clone(), Status::Listed(contents(vec![empty, blank]))),
+        record(path.clone(), Status::Listed(contents(vec![empty, blank]))),
     );
     let names: Vec<&str> = db
         .plugins()
@@ -87,7 +87,7 @@ fn an_empty_or_blank_name_is_legal_and_stored_as_given() {
 }
 
 #[test]
-fn insert_and_remove_return_the_row_they_replaced_or_removed() {
+fn insert_and_remove_return_the_record_they_replaced_or_removed() {
     let mut db = Database::new();
     let first = listed(file("a.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]);
     let second = listed(file("a.vst3", Format::Vst3, 1, 1), &[vst3_id(2)]);
@@ -105,7 +105,7 @@ fn removing_an_unknown_path_is_none() {
 }
 
 #[test]
-fn put_replaces_the_row_whole_without_merging() {
+fn put_replaces_the_record_whole_without_merging() {
     let mut db = Database::new();
     put(
         &mut db,
@@ -149,33 +149,36 @@ fn files_are_in_path_order_and_every_view_agrees() {
             ),
         );
     }
-    let paths: Vec<PathBuf> = db.files().map(|row| row.file.path.clone()).collect();
+    let paths: Vec<PathBuf> = db
+        .records()
+        .map(|record| record.file.path.clone())
+        .collect();
     assert_eq!(paths, [abs("a.vst3"), abs("b.vst3"), abs("c.vst3")]);
     assert_eq!(db.len(), 3);
-    assert_eq!(db.files().len(), 3);
+    assert_eq!(db.records().len(), 3);
     assert!(
-        db.files()
+        db.records()
             .next_back()
-            .is_some_and(|row| row.file.path == abs("c.vst3"))
+            .is_some_and(|record| record.file.path == abs("c.vst3"))
     );
-    assert!((&db).into_iter().eq(db.files()));
+    assert!((&db).into_iter().eq(db.records()));
     assert_eq!(
-        db.get(&abs("b.vst3")).map(|row| &row.file.path),
+        db.get(&abs("b.vst3")).map(|record| &record.file.path),
         Some(&abs("b.vst3"))
     );
     assert!(db.get(&abs("d.vst3")).is_none());
 }
 
-/// The oracle: every plugin of every Listed row with this id, found by walking the rows, in resolution order.
+/// The oracle: every plugin of every Listed record with this id, found by walking the records, in resolution order.
 fn linear_copies(db: &Database, id: &PluginId) -> Vec<PathBuf> {
     let mut found: Vec<(u8, u16, PathBuf)> = db
         .plugins()
         .filter(|located| &located.plugin.id == id)
         .map(|located| {
             (
-                located.file.file.root.group,
-                located.file.file.root.index,
-                located.file.file.path.clone(),
+                located.record.file.folder.group,
+                located.record.file.folder.index,
+                located.record.file.path.clone(),
             )
         })
         .collect();
@@ -212,13 +215,13 @@ fn the_index_agrees_with_a_linear_scan_through_puts_replacements_and_removals() 
     for id in &ids {
         let copies: Vec<PathBuf> = db
             .copies(id)
-            .map(|located| located.file.file.path.clone())
+            .map(|located| located.record.file.path.clone())
             .collect();
         assert_eq!(copies, linear_copies(&db, id), "{id}");
         assert_eq!(db.copies(id).len(), copies.len(), "{id}");
         assert_eq!(
             db.preferred(id)
-                .map(|located| located.file.file.path.clone()),
+                .map(|located| located.record.file.path.clone()),
             copies.first().cloned(),
             "{id}"
         );
@@ -227,13 +230,13 @@ fn the_index_agrees_with_a_linear_scan_through_puts_replacements_and_removals() 
     // The script leaves id 1 (index 1) in c (0,0) and nothing else of rank before it.
     assert_eq!(
         db.preferred(&ids[1])
-            .map(|located| located.file.file.path.clone()),
+            .map(|located| located.record.file.path.clone()),
         Some(abs("p/c.vst3"))
     );
 }
 
 #[test]
-fn a_database_is_built_from_rows_checked_as_insert_checks_them() {
+fn a_database_is_built_from_records_checked_as_insert_checks_them() {
     let ok = listed(file("a.vst3", Format::Vst3, 1, 1), &[vst3_id(1)]);
     let db = Database::try_from(vec![
         ok.clone(),
@@ -261,11 +264,11 @@ fn a_path_twice_in_a_collection_is_refused() {
 }
 
 #[test]
-fn a_refused_row_comes_back_whole() {
+fn a_refused_record_comes_back_whole() {
     let mut relative = file("x", Format::Vst3, 1, 1);
     relative.path = PathBuf::from("plugins/x.vst3");
     let bad = listed(relative, &[vst3_id(1)]);
     let err = Database::new().insert(bad.clone()).unwrap_err();
-    assert_eq!(err.row(), &bad);
-    assert_eq!(err.into_row(), bad);
+    assert_eq!(err.record(), &bad);
+    assert_eq!(err.into_record(), bad);
 }

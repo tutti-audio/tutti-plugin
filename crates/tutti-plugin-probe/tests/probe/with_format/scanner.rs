@@ -49,9 +49,13 @@ fn a_scan_records_every_plugin_and_opens_none_again() {
         let (files, steps) = scan(&scanner(&fx), &mut database);
         assert_eq!(files, 2);
         assert!(steps.len() >= 2, "{steps:?}");
-        let row = |database: &Database, path| database.get(path).expect("a row").status.clone();
-        assert!(matches!(row(&database, &good.file.path), Status::Listed(_)));
-        let Status::Failed(failure) = row(&database, &crasher.file.path) else {
+        let record =
+            |database: &Database, path| database.get(path).expect("a record").status.clone();
+        assert!(matches!(
+            record(&database, &good.file.path),
+            Status::Listed(_)
+        ));
+        let Status::Failed(failure) = record(&database, &crasher.file.path) else {
             panic!("a crash is a failure: {database:?}");
         };
         assert!(
@@ -67,7 +71,7 @@ fn a_scan_records_every_plugin_and_opens_none_again() {
         let (files, _) = scan(&scanner(&fx), &mut database);
         assert_eq!(files, 1, "the file that changed");
         assert!(database.get(&good.file.path).is_none(), "a removed file");
-        let changed = row(&database, &crasher.file.path);
+        let changed = record(&database, &crasher.file.path);
         assert!(matches!(changed, Status::Listed(_)), "{changed:?}");
     }
 }

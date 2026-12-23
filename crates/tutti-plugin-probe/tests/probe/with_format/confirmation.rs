@@ -23,23 +23,23 @@ fn a_crasher_among_others_is_suspected_first_then_failed_by_probes_alone() {
             .collect::<Vec<_>>();
 
         let mut database = tutti_plugin_db::Database::new();
-        let mut crasher_rows = Vec::new();
+        let mut crasher_records = Vec::new();
         let mut listed = 0;
         for output in fx.prober.probe_all(items) {
             if output.pending.outcome().path == crasher.file.path {
-                crasher_rows.push(recorded(output.pending.outcome()).0.clone());
+                crasher_records.push(recorded(output.pending.outcome()).0.clone());
             } else {
                 listed += 1;
             }
             commit(&mut database, output);
         }
         assert_eq!(listed, 3);
-        let blamed: Vec<_> = crasher_rows
+        let blamed: Vec<_> = crasher_records
             .iter()
-            .map(|row| matches!(row.status, Status::Failed(_)))
+            .map(|record| matches!(record.status, Status::Failed(_)))
             .collect();
         // One launch among the others and two alone: a suspect, a suspect, and then the blame.
-        assert_eq!(blamed, [false, false, true], "{crasher_rows:?}");
+        assert_eq!(blamed, [false, false, true], "{crasher_records:?}");
         let Status::Failed(failure) = &database.get(&crasher.file.path).unwrap().status else {
             panic!("{:?}", database.get(&crasher.file.path))
         };
@@ -71,10 +71,10 @@ fn the_first_sighting_is_in_the_apps_hands_before_the_confirming_probe_starts() 
         assert_eq!(fx.attempts_with("input"), [first.pending.outcome().attempt]);
         commit(&mut database, first);
         let second = probes.next().unwrap();
-        let (row, _) = recorded(second.pending.outcome());
-        assert_eq!(row.attempt, second.pending.outcome().attempt);
+        let (record, _) = recorded(second.pending.outcome());
+        assert_eq!(record.attempt, second.pending.outcome().attempt);
         assert!(
-            matches!(&row.status, Status::Suspected(failure) if failure.observations.len() == 2)
+            matches!(&record.status, Status::Suspected(failure) if failure.observations.len() == 2)
         );
         commit(&mut database, second);
     }
@@ -118,10 +118,10 @@ fn a_plugin_slower_than_the_limit_and_faster_than_the_room_alone_ends_listed() {
         let mut database = tutti_plugin_db::Database::new();
         let mut probes = fx.prober.probe_all(vec![plugin.item()]);
         let first = probes.next().unwrap();
-        let (row, retry_alone) = recorded(first.pending.outcome());
+        let (record, retry_alone) = recorded(first.pending.outcome());
         assert!(retry_alone);
         assert!(matches!(
-            &row.status,
+            &record.status,
             Status::Suspected(failure)
                 if failure.kind == FailureKind::TimedOut { limit: Duration::from_secs(1) }
         ));
