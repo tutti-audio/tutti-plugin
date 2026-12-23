@@ -21,12 +21,40 @@ calls are [`tutti_ara::Error`].
   context or an audio source, or says its content changed, reads all of that object's content, of every type, and sends
   it with the call. The plugin is answered from the last that was sent, so a change the app does not announce is not
   seen.
-- **The app's audio access is not read by a server yet**: every reader the plugin asks for is refused.
+- **The app's audio is read across the boundary**, as below: a read is a round trip between the processes, and has no
+  deadline.
+- **A region's head and tail time is a copy**, as below: it changes when the server has asked the plugin again.
+- **A playback request arrives later**, and then the wake of `HostServicesBuilder::with_playback_wake` runs, on the
+  thread that reads the server, with nothing locked.
 - **What the plugin tells arrives later.** [`DocumentController::events`] and
   [`DocumentController::take_notices`] give what has arrived, and never wait; the wake of the host of the plugin the
   factory came from runs when something has.
 - **A message has a limit** ([`wire::MAX_MESSAGE`](crate::wire::MAX_MESSAGE)): an archive longer than it is refused,
   by name, before anything is sent, and a store that would be longer is the error of its reply.
+
+# The app's audio
+
+The plugin in the server reads the app's [`AudioAccess`](tutti_ara::AudioAccess), which is called in the app, on
+threads of the document's own: one unless [`Initialized::with_audio_threads`] asks for more. Each answers one read or
+open at a time, so that many of the plugin's threads are served at once, and no more. A read longer than a mebibyte is
+made in parts, each a call of the app's reader. An error of the app's, a panic in it and a refused open reach the plugin
+as they do in process: silence, a [`ReadFailure`](tutti_ara::ReadFailure) notice or a counted panic. Errors cross as
+their text. A reader is dropped when the plugin destroys it, when the document goes and when the server ends; an answer
+that ends the samples' use (`disable_samples_access`, a cycle that destroys a source) comes after the drop.
+
+**`AudioAccess` and `AudioReader` must not wait for a thread that waits for a [`Reply`] of this server**, and must not
+wait for one themselves: the server waits for them inside the very call such a reply answers. A read the app never
+answers holds that plugin thread, and the server's main thread once it destroys the reader, until the server is killed
+or every handle of it is dropped.
+
+# Head and tail times
+
+[`DocumentController::head_tail_times`] gives the handle a render thread reads, [`HeadTailTimes`], with the methods of
+`tutti_ara::HeadTailTimes`; reading it takes no lock, waits for nothing and allocates nothing. The server asks the
+plugin for every region at the end of each cycle, and for a region the plugin reports changed
+([`DocumentController::notify_model_updates`], which needs `HostServicesBuilder::with_model_updates`), and sends what
+differs ahead of the answer. So the handle answers `None` for a new region until its cycle is answered, and a change
+the plugin does not report is not seen until the next cycle.
 
 # Order
 

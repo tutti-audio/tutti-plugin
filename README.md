@@ -20,7 +20,7 @@ Built on the format bindings in [tutti-plugin-formats](https://github.com/tutti-
 A host that only lists plugins depends on `tutti-plugin-db` alone. A host that scans also depends on
 `tutti-plugin-scan` and `tutti-plugin-probe`, and ships the probe's binary beside its own executable. A host that
 runs plugins in a server depends on `tutti-plugin-client` and ships the server's binary the same way: ports,
-parameters, state, notices, blocks and flushes, with no editor, ARA or run loop.
+parameters, state, notices, blocks and flushes, editors, and ARA behind the `ara` feature of both.
 
 ## The flow
 

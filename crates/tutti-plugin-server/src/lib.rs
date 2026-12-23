@@ -35,8 +35,15 @@
 //! request waits until no plugin is on the stack: none of them runs inside a plugin's modal loop. The ARA header's
 //! teardown order is kept whatever order the client releases things in. A request that is out of order (an id that
 //! names nothing, a call outside its edit cycle, an end with no cycle) is answered with an error, and one that cannot
-//! be read ends the server. The plugin's readers of the app's audio are refused. A server built without the feature
-//! answers that it was.
+//! be read ends the server.
+//!
+//! The app's audio stays in the app: a plugin's thread that reads it takes one of the exchanges its document was made
+//! with (waiting while all are busy), asks the client and waits with no deadline, which ends with the answer or with the
+//! client. A read longer than a slot of the exchange is made in parts, and a destroyed reader's call returns when the
+//! client has dropped the app's. The head and tail time of every playback region is asked of the plugin on the main
+//! thread after each edit cycle, and of those it reports changed, and sent to the client.
+//!
+//! A server built without the feature answers that it was.
 
 #![deny(unsafe_code)]
 
