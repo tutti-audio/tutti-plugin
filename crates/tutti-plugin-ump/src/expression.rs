@@ -11,7 +11,7 @@ const MOST_TUNING: f64 = 120.0;
 
 /// The `Tuning` of a note of `key` that sounds at `pitch`; `None` past what the formats carry.
 pub(crate) fn tuning(key: NoteNumber, pitch: Pitch) -> Option<Expression> {
-    let semitones = pitch.note_number().get() - f64::from(key.get());
+    let semitones = pitch.to_semitones().get() - f64::from(key.get());
     (semitones.abs() <= MOST_TUNING).then(|| Expression::Tuning(Semitones::new(semitones)))
 }
 

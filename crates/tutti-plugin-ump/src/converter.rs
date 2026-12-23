@@ -198,7 +198,7 @@ impl Converter {
                 if controller == Rpn::SENSITIVITY_OF_PER_NOTE_PITCH_BEND =>
             {
                 // The events of a sensitivity each name their note's key; the message has none.
-                for &event in self.notes.step(address, voice) {
+                for &event in self.notes.receive(address, voice) {
                     if let NoteEvent::Control { note, .. } = event {
                         self.out.per_note(port, address, note, event);
                     }
@@ -226,7 +226,7 @@ impl Converter {
 
     /// Gives the per-note state a message of `note` and writes what it means.
     fn step(&mut self, port: u16, address: Address, note: NoteNumber, voice: ChannelVoice) {
-        for &event in self.notes.step(address, voice) {
+        for &event in self.notes.receive(address, voice) {
             self.out.per_note(port, address, note, event);
         }
     }
