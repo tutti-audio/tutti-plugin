@@ -132,16 +132,13 @@ fn switch<F: Float>(plugin: &mut Binding<Inactive>, layout: &Layout) -> Result<(
     ] {
         for (index, entry) in layout_entries(layout, direction).iter().enumerate() {
             let at = u32::try_from(index).unwrap_or(u32::MAX);
-            match view.set_active(wire, at, entry.is_some(), size) {
-                // Some plugins refuse every call. One that keeps a port on that is on already changes nothing.
-                Err(_) if entry.is_some() && view.is_active(wire, at) => {}
-                answer => answer.map_err(|e| {
+            view.set_active(wire, at, entry.is_some(), size)
+                .map_err(|e| {
                     error_map::clap(
                         format!("activate: audio {direction} port {index} could not be switched"),
                         e,
                     )
-                })?,
-            }
+                })?;
         }
     }
     Ok(())
