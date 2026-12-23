@@ -295,7 +295,7 @@ fn main_ports(plugin: &Plugin, index: u32) -> (u32, u32, [(u32, String); 2]) {
     let mut config: clap_audio_ports_config = unsafe { std::mem::zeroed() };
     // SAFETY: the instance is live and `config` is writable.
     assert!(unsafe { ext.get.expect("get")(plugin.raw(), index, &mut config) });
-    assert_eq!(config.output_port_count, 1);
+    assert_eq!(config.input_port_count, 2);
     assert!(config.has_main_input && config.has_main_output);
     let port = |channels, kind| {
         // SAFETY: the plugin sets a NUL-terminated static port type.
@@ -304,7 +304,7 @@ fn main_ports(plugin: &Plugin, index: u32) -> (u32, u32, [(u32, String); 2]) {
     };
     (
         config.id,
-        config.input_port_count,
+        config.output_port_count,
         [
             port(config.main_input_channel_count, config.main_input_port_type),
             port(
@@ -351,7 +351,7 @@ fn layouts_asked(plugin: &Plugin) -> Vec<(u32, f64)> {
 }
 
 #[test]
-fn the_configurations_are_stereo_and_mono_main_ports_and_mono_without_the_aux() {
+fn the_configurations_are_stereo_and_mono_main_ports_and_mono_with_a_second_output() {
     let plugin = triggered(0, 103);
     let ext: &clap_plugin_audio_ports_config =
         plugin.ext(CLAP_EXT_AUDIO_PORTS_CONFIG).expect("configs");
@@ -361,10 +361,11 @@ fn the_configurations_are_stereo_and_mono_main_ports_and_mono_without_the_aux() 
         let port = (channels, kind.to_str().unwrap().to_owned());
         [port.clone(), port]
     };
-    assert_eq!(main_ports(&plugin, 0), (10, 2, pair(2, CLAP_PORT_STEREO)));
-    assert_eq!(main_ports(&plugin, 1), (12, 1, pair(1, CLAP_PORT_MONO)));
-    assert_eq!(main_ports(&plugin, 2), (11, 2, pair(1, CLAP_PORT_MONO)));
-    assert_eq!(config_port(&plugin, 12, true, 1), None);
+    assert_eq!(main_ports(&plugin, 0), (10, 1, pair(2, CLAP_PORT_STEREO)));
+    assert_eq!(main_ports(&plugin, 1), (12, 2, pair(1, CLAP_PORT_MONO)));
+    assert_eq!(main_ports(&plugin, 2), (11, 1, pair(1, CLAP_PORT_MONO)));
+    assert_eq!(config_port(&plugin, 12, false, 1), Some(2));
+    assert_eq!(config_port(&plugin, 12, false, 2), None);
     for (config, main) in [(10, 2), (11, 1)] {
         assert_eq!(config_port(&plugin, config, true, 0), Some(main));
         assert_eq!(config_port(&plugin, config, false, 0), Some(main));
@@ -379,9 +380,7 @@ fn the_configurations_are_stereo_and_mono_main_ports_and_mono_without_the_aux() 
 fn selecting_a_configuration_changes_the_main_ports_and_is_recorded() {
     let plugin = triggered(0, 103);
     assert_eq!(current_config(&plugin), 10);
-    // No such configuration, and the one without the aux input.
     assert!(!select(&plugin, 13));
-    assert!(!select(&plugin, 12));
     assert_eq!(layouts_asked(&plugin), []);
     assert!(select(&plugin, 11));
     assert_eq!(current_config(&plugin), 11);
@@ -394,6 +393,14 @@ fn selecting_a_configuration_changes_the_main_ports_and_is_recorded() {
         assert_eq!(info.channel_count, 1);
     }
     assert_eq!(layouts_asked(&plugin), [(0, 1.0), (65536, 1.0)]);
+    // The second output comes with the configuration that has it, and goes with the next one.
+    for (config, outputs) in [(12, 2), (11, 1)] {
+        assert!(select(&plugin, config));
+        assert_eq!(current_config(&plugin), config);
+        // SAFETY: the instance is live.
+        let count = unsafe { ports.count.expect("count")(plugin.raw(), false) };
+        assert_eq!(count, outputs);
+    }
 }
 
 #[test]
@@ -408,7 +415,12 @@ fn the_script_refuses_or_ignores_a_selection() {
 
 #[test]
 fn the_configuration_extensions_are_offered_only_when_asked() {
-    for (trigger, configs, info) in [(0, false, false), (103, true, true), (104, true, false)] {
+    for (trigger, configs, info) in [
+        (0, false, false),
+        (103, true, true),
+        (104, true, false),
+        (105, true, false),
+    ] {
         let plugin = triggered(0, trigger);
         assert_eq!(
             plugin

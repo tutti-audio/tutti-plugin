@@ -80,6 +80,7 @@
 //! | [`NO_PRESET_LOAD`] | the plugin has no `clap.preset-load` | |
 //! | [`PORT_CONFIGS`] | the plugin has `clap.audio-ports-config` and `clap.audio-ports-config-info` | |
 //! | [`PORT_CONFIGS_WITHOUT_INFO`] | the plugin has `clap.audio-ports-config` alone | |
+//! | [`PORT_CONFIGS_UNREADABLE`] | as [`PORT_CONFIGS_WITHOUT_INFO`], but the list counts one configuration more than it gives | |
 //! | [`HUGE_PROGRAM_LIST`] | | as [`PROGRAM_PARAM`], but `Bank`'s list counts 2^20 + 1 programs |
 //! | [`PROGRAM_UNREADABLE`] | | as [`PROGRAM_PARAM`], but `Mode`'s value reads NaN |
 //!
@@ -258,6 +259,7 @@ pub(crate) const PROGRAM_UNREADABLE: u8 = 99;
 pub(crate) const EDITOR_GROWS: u8 = 102;
 pub(crate) const PORT_CONFIGS: u8 = 103;
 pub(crate) const PORT_CONFIGS_WITHOUT_INFO: u8 = 104;
+pub(crate) const PORT_CONFIGS_UNREADABLE: u8 = 105;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

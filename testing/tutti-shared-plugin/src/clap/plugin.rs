@@ -778,6 +778,10 @@ unsafe fn render(core: &Core, process: &clap_process) {
     let (Some(main), Some(out)) = (inputs.first(), outputs.first()) else {
         return;
     };
+    if let Some(second) = outputs.get(1).filter(|_| main.channel_count > 0) {
+        // SAFETY: the host's buffers, valid for this call, of `n` samples a channel.
+        unsafe { render_second(core, main, second, n) };
+    }
     let aux = inputs.get(1).filter(|aux| aux.channel_count > 0);
     for c in 0..out.channel_count.min(main.channel_count) as usize {
         // SAFETY: the host gives `data32` or `data64`, `channel_count` pointers to `frames_count` samples.
@@ -794,6 +798,32 @@ unsafe fn render(core: &Core, process: &clap_process) {
                     c,
                     channel(main.data64, c, n),
                     aux.map(|aux| channel(aux.data64, 0, n)),
+                    channel_mut(out.data64, c, n),
+                );
+            }
+        }
+    }
+}
+
+/// Renders the second output from the main input, in the block's width.
+///
+/// # Safety
+///
+/// `main` has a channel, and each channel of both buffers is `n` samples.
+unsafe fn render_second(core: &Core, main: &clap_audio_buffer, out: &clap_audio_buffer, n: usize) {
+    for c in 0..out.channel_count as usize {
+        // SAFETY: as in `render`.
+        unsafe {
+            if out.data64.is_null() {
+                core.render_second::<f32>(
+                    c,
+                    channel(main.data32, 0, n),
+                    channel_mut(out.data32, c, n),
+                );
+            } else {
+                core.render_second::<f64>(
+                    c,
+                    channel(main.data64, 0, n),
                     channel_mut(out.data64, c, n),
                 );
             }
@@ -861,7 +891,9 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
         if is_id(id, CLAP_EXT_AUDIO_PORTS_CONFIG)
             && matches!(
                 Instance::of(plugin).core.trigger(),
-                trigger::PORT_CONFIGS | trigger::PORT_CONFIGS_WITHOUT_INFO
+                trigger::PORT_CONFIGS
+                    | trigger::PORT_CONFIGS_WITHOUT_INFO
+                    | trigger::PORT_CONFIGS_UNREADABLE
             )
         {
             return configs::table();

@@ -1,5 +1,5 @@
-//! `clap.audio-ports-config` and `clap.audio-ports-config-info`: the main ports both stereo or both mono with the aux
-//! input as it is, and both mono without it, which is listed and cannot be selected.
+//! `clap.audio-ports-config` and `clap.audio-ports-config-info`: the main ports both stereo or both mono, and both
+//! mono with a second, stereo, output. The aux input is as it is in each.
 
 use std::ffi::c_void;
 
@@ -12,35 +12,35 @@ use clap_sys::plugin::clap_plugin;
 
 use super::plugin::Instance;
 use super::{fill, ports};
+use crate::core::trigger;
 
-/// A configuration: its id, its name, the channels of each main port and whether it has the aux input. The plugin
-/// selects one with the aux input, as it cannot take the input away.
+/// A configuration: its id, its name, the channels of each main port and whether it has the second output.
 struct Config {
     id: clap_id,
     name: &'static str,
     main_channels: u32,
-    aux: bool,
+    second_output: bool,
 }
 
-/// Stereo first, as the plugin is made; mono without the aux input before mono with it.
+/// Stereo first, as the plugin is made; mono with the second output before mono without it.
 static CONFIGS: [Config; 3] = [
     Config {
         id: 10,
         name: "Stereo",
         main_channels: 2,
-        aux: true,
+        second_output: false,
     },
     Config {
         id: 12,
-        name: "Mono without aux",
+        name: "Mono with a second output",
         main_channels: 1,
-        aux: false,
+        second_output: true,
     },
     Config {
         id: 11,
         name: "Mono",
         main_channels: 1,
-        aux: true,
+        second_output: false,
     },
 ];
 
@@ -66,8 +66,10 @@ fn find(id: clap_id) -> Option<&'static Config> {
     CONFIGS.iter().find(|config| config.id == id)
 }
 
-unsafe extern "C" fn count(_plugin: *const clap_plugin) -> u32 {
-    CONFIGS.len() as u32
+unsafe extern "C" fn count(plugin: *const clap_plugin) -> u32 {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let core = &unsafe { Instance::of(plugin) }.core;
+    CONFIGS.len() as u32 + u32::from(core.trigger() == trigger::PORT_CONFIGS_UNREADABLE)
 }
 
 unsafe extern "C" fn get(
@@ -87,8 +89,8 @@ unsafe extern "C" fn get(
     .as_ptr();
     out.id = config.id;
     fill(&mut out.name, config.name);
-    out.input_port_count = 1 + u32::from(config.aux);
-    out.output_port_count = 1;
+    out.input_port_count = 2;
+    out.output_port_count = 1 + u32::from(config.second_output);
     out.has_main_input = true;
     out.main_input_channel_count = config.main_channels;
     out.main_input_port_type = port_type;
@@ -99,26 +101,24 @@ unsafe extern "C" fn get(
 }
 
 /// Selecting a configuration asks both main ports for its channels, which the transcript records as any layout, and
-/// which the script refuses or ignores as any layout.
+/// which the script refuses or ignores as any layout; the second output comes or goes with it.
 unsafe extern "C" fn select(plugin: *const clap_plugin, id: clap_id) -> bool {
-    let Some(config) = find(id).filter(|config| config.aux) else {
+    let Some(config) = find(id) else {
         return false;
     };
     // SAFETY: the host calls with the pointer `create_plugin` returned.
     let core = &unsafe { Instance::of(plugin) }.core;
-    let asked = [true, false].map(|is_input| (is_input, 0, config.main_channels));
-    let has = [true, false].map(|is_input| core.main_channels(is_input));
-    core.request_layout(&asked, &has, true)
+    core.select_ports(config.main_channels, config.second_output)
 }
 
-/// The configuration the main ports are as, or `CLAP_INVALID_ID` when they are as none.
+/// The configuration the ports are as, or `CLAP_INVALID_ID` when they are as none.
 unsafe extern "C" fn current(plugin: *const clap_plugin) -> clap_id {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
     let core = &unsafe { Instance::of(plugin) }.core;
     CONFIGS
         .iter()
         .find(|config| {
-            config.aux
+            config.second_output == core.second_output()
                 && [true, false]
                     .iter()
                     .all(|&is_input| core.main_channels(is_input) == config.main_channels)
@@ -137,10 +137,11 @@ unsafe extern "C" fn port(
     let (Some(info), Some(config)) = (unsafe { info.as_mut() }, find(config_id)) else {
         return false;
     };
-    if is_input && index > 0 && !config.aux {
-        return false;
-    }
     // SAFETY: the host calls with the pointer `create_plugin` returned.
     let instance = unsafe { Instance::of(plugin) };
-    ports::fill_port(instance, index, is_input, config.main_channels, info)
+    let ports = ports::Shape {
+        main_channels: config.main_channels,
+        second_output: config.second_output,
+    };
+    ports::fill_port(instance, index, is_input, ports, info)
 }

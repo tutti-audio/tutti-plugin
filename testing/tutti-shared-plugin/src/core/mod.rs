@@ -82,6 +82,8 @@ struct Inner {
     script: Script,
     /// The channels of the main input and the main output, which a host may change to mono.
     main_channels: [u32; 2],
+    /// Whether it has a second output, which a selected port configuration may give it.
+    second_output: bool,
     /// Normalized values in id order.
     values: [f64; spec::COUNT],
     recorder: Recorder,
@@ -164,6 +166,7 @@ impl Core {
             inner: Mutex::new(Inner {
                 script: Script::default(),
                 main_channels: [2; 2],
+                second_output: false,
                 values: spec::PARAMS.map(|p| p.default_normalized()),
                 recorder: Recorder::new(),
                 loaded_for: 0,
@@ -437,7 +440,13 @@ impl Core {
 
     /// A host switches an audio port, which the transcript records; false for a port the plugin does not have.
     pub(crate) fn set_port_active(&self, is_input: bool, port: u32, active: bool) -> bool {
-        if port >= if is_input { 2 } else { 1 } {
+        if port
+            >= if is_input {
+                2
+            } else {
+                1 + u32::from(self.second_output())
+            }
+        {
             return false;
         }
         let id = port + if is_input { 0 } else { 1 << 16 };
@@ -499,11 +508,43 @@ impl Core {
         true
     }
 
+    /// Whether the plugin has its second output.
+    pub(crate) fn second_output(&self) -> bool {
+        self.lock().second_output
+    }
+
+    /// A host selects a port configuration: both main ports are asked for `channels` as by
+    /// [`request_layout`](Self::request_layout), and when they are taken the second output is there or not.
+    pub(crate) fn select_ports(&self, channels: u32, second_output: bool) -> bool {
+        let asked = [true, false].map(|is_input| (is_input, 0, channels));
+        let has = [true, false].map(|is_input| self.main_channels(is_input));
+        if !self.request_layout(&asked, &has, true) {
+            return false;
+        }
+        let mut inner = self.lock();
+        if !inner.script.ignore_layout {
+            inner.second_output = second_output;
+        }
+        true
+    }
+
     /// Forgets the audio the plugin holds.
     pub(crate) fn clear_audio(&self) {
         let mut inner = self.lock();
         inner.delay = [([0.0; Mode::LATENCY as usize], 0); CHANNELS];
         inner.keys = Keys::default();
+    }
+
+    /// Renders one channel of the second output, in [`Mode::Tag`]: the main input's first channel less the channel's
+    /// number from 1. In another mode it writes nothing.
+    pub(crate) fn render_second<S: Sample>(&self, channel: usize, main: &[S], out: &mut [S]) {
+        if self.script().mode != Mode::Tag {
+            return;
+        }
+        let tag = S::from_f64(-((channel + 1) as f64));
+        for (out, main) in out.iter_mut().zip(main) {
+            *out = *main + tag;
+        }
     }
 
     /// Renders one channel of the main output. `main` is the input channel of the same index, `aux` the aux input's

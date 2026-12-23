@@ -143,8 +143,14 @@ pub(super) fn note_ports() -> *const c_void {
     (&raw const NOTES).cast()
 }
 
-unsafe extern "C" fn audio_count(_plugin: *const clap_plugin, is_input: bool) -> u32 {
-    if is_input { 2 } else { 1 }
+unsafe extern "C" fn audio_count(plugin: *const clap_plugin, is_input: bool) -> u32 {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let core = &unsafe { Instance::of(plugin) }.core;
+    if is_input {
+        2
+    } else {
+        1 + u32::from(core.second_output())
+    }
 }
 
 unsafe extern "C" fn audio_get(
@@ -157,33 +163,47 @@ unsafe extern "C" fn audio_get(
     let instance = unsafe { Instance::of(plugin) };
     // SAFETY: the host passes a valid `clap_audio_port_info` to fill.
     let info = unsafe { &mut *info };
-    let main_channels = instance.core.main_channels(is_input);
-    fill_port(instance, index, is_input, main_channels, info)
+    let shape = Shape {
+        main_channels: instance.core.main_channels(is_input),
+        second_output: instance.core.second_output(),
+    };
+    fill_port(instance, index, is_input, shape, info)
 }
 
-/// Fills `info` with the port at `index`, the main port having `main_channels`; false for a port the plugin does not
-/// have.
+/// What a configuration changes of the ports of one direction.
+#[derive(Clone, Copy)]
+pub(super) struct Shape {
+    pub(super) main_channels: u32,
+    pub(super) second_output: bool,
+}
+
+/// Fills `info` with the port at `index` of ports of `shape`; false for a port they do not have.
 pub(super) fn fill_port(
     instance: &Instance,
     index: u32,
     is_input: bool,
-    main_channels: u32,
+    shape: Shape,
     info: &mut clap_audio_port_info,
 ) -> bool {
-    // (name, flags, channels): main stereo in and out, then the aux mono input.
+    // (name, flags, channels): main stereo in and out, the aux mono input, and the second stereo output.
     let (name, main) = match (is_input, index) {
         (true, 0) => ("Main in", true),
         (true, 1) => ("Aux in", false),
         (false, 0) => ("Main out", true),
+        (false, 1) if shape.second_output => ("Second out", false),
         _ => return false,
     };
     let core = &instance.core;
-    let channels = if main { main_channels } else { 1 };
+    let channels = match (is_input, main) {
+        (_, true) => shape.main_channels,
+        (true, false) => 1,
+        (false, false) => 2,
+    };
     info.id = index + if is_input { 0 } else { 100 };
     fill(&mut info.name, name);
     info.flags = if main { CLAP_AUDIO_PORT_IS_MAIN } else { 0 };
     let script = core.script();
-    if !(script.no_f64 || script.aux_no_f64 && !main) {
+    if !(script.no_f64 || script.aux_no_f64 && is_input && !main) {
         info.flags |= CLAP_AUDIO_PORT_SUPPORTS_64BITS;
     }
     info.channel_count = channels;
@@ -194,7 +214,7 @@ pub(super) fn fill_port(
     }
     .as_ptr();
     info.in_place_pair = u32::MAX;
-    if !main {
+    if is_input && !main {
         if script.odd_aux {
             info.channel_count = 3;
             info.port_type = ODD_TYPE.as_ptr();
@@ -249,8 +269,10 @@ unsafe fn read(
         .map(|r| {
             if r.port_index == 0 {
                 core.main_channels(r.is_input)
-            } else {
+            } else if r.is_input {
                 1
+            } else {
+                2
             }
         })
         .collect();
