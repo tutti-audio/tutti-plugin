@@ -133,6 +133,7 @@ bytemuck = "1"
 arrayvec = "0.7"
 # Real-time priority for the server's audio threads.
 thread-priority = "3"
+mach2 = "0.7"
 # Job objects and process groups: killing a child with what it started, without `unsafe`.
 process-wrap = { version = "11", default-features = false }
 rustix = { version = "1", default-features = false, features = ["std", "process"] }

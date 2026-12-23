@@ -1,6 +1,4 @@
-//! What Linux and macOS share: the wake's descriptor, a plugin's descriptors and real-time priority.
-
-mod priority;
+//! What Linux and macOS share: the wake's descriptor and a plugin's descriptors.
 
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
@@ -9,8 +7,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_plugin_host::{FdEvents, RunLoop};
-
-pub(crate) use priority::realtime;
 
 /// The wake's descriptor, which the wakers write and the waiter reads. Both ends are non-blocking.
 struct Channel {

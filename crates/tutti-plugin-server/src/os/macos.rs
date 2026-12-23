@@ -28,8 +28,10 @@ use tutti_plugin_host::web_time::Instant;
 use crate::os::unix::{Descriptor, Waker, Wakes};
 use crate::os::{Served, Woken, served};
 
+mod priority;
 mod window;
 
+pub(crate) use priority::realtime;
 pub(crate) use window::{Window, Windows};
 
 /// Runs `pass` in an autorelease pool, which what AppKit and a plugin's Objective-C hand out unowned goes into.

@@ -19,6 +19,9 @@
 //!
 //! # Real-time priority
 //!
+//! On macOS, the system is told how long the longest block of the activation lasts, and schedules the thread so that it is
+//! done within that time. On Windows, the thread is registered with the multimedia scheduler as "Pro Audio".
+//!
 //! On Linux, the system gives an audio thread real-time priority when the user has an `rtprio` limit of 70 or more, or
 //! the server has `CAP_SYS_NICE`. When it refuses, and the server is built with the `rtkit` feature (on by default), the
 //! server asks the RealtimeKit system service over D-Bus, and waits 1 second for it at most. If that gives no priority

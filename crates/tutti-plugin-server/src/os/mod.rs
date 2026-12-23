@@ -41,11 +41,11 @@ use tutti_plugin_host::EditorSize;
 use tutti_plugin_host::keyboard_types::{Key, KeyState, KeyboardEvent, Location, Modifiers};
 
 #[cfg(all(unix, not(target_os = "macos")))]
-pub(crate) use linux::{MainLoop, Window, Windows, pool};
+pub(crate) use linux::{MainLoop, Window, Windows, pool, realtime};
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{MainLoop, Window, Windows, pool};
+pub(crate) use macos::{MainLoop, Window, Windows, pool, realtime};
 #[cfg(unix)]
-pub(crate) use unix::{Descriptor, Waker, exit_now, realtime, tell, watch};
+pub(crate) use unix::{Descriptor, Waker, exit_now, tell, watch};
 #[cfg(windows)]
 pub(crate) use windows::{
     Descriptor, MainLoop, Waker, Window, Windows, exit_now, pool, realtime, tell, watch,

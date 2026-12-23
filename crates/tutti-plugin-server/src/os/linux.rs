@@ -12,8 +12,10 @@ use tutti_plugin_host::web_time::Instant;
 use crate::os::unix::{Descriptor, Waker, Wakes};
 use crate::os::{Served, Woken};
 
+mod priority;
 mod window;
 
+pub(crate) use priority::realtime;
 pub(crate) use window::{Window, Windows};
 
 /// Linux wants nothing around a pass.

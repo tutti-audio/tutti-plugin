@@ -47,7 +47,7 @@ fn every_audio_thread_has_real_time_priority() {
         let threads: Vec<_> = (0..THREADS)
             .map(|_| {
                 scope.spawn(|| {
-                    let asked = realtime();
+                    let asked = realtime(Duration::from_millis(10));
                     // SAFETY: the pseudo handle of the calling thread is always valid.
                     let priority = unsafe { GetThreadPriority(GetCurrentThread()) };
                     // None gives its place up before every one has asked.

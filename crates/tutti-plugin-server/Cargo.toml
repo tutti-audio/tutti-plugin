@@ -63,10 +63,10 @@ raw-window-handle.workspace = true
 # The main loop, and the other OS calls (`src/os`).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
-# The audio threads' real-time priority.
-thread-priority.workspace = true
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# The audio threads' real-time priority.
+thread-priority.workspace = true
 rustix = { workspace = true, features = ["event", "thread"] }
 # The editor windows on X11, in Rust alone: no system library.
 x11rb.workspace = true
@@ -77,6 +77,8 @@ zruntime = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rustix.workspace = true
+# The audio threads' time constraint.
+mach2.workspace = true
 # The editor windows.
 objc2.workspace = true
 objc2-app-kit.workspace = true

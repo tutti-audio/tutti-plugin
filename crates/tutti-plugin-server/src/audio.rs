@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use arrayvec::ArrayVec;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
@@ -144,12 +145,13 @@ pub(crate) fn start<F: Width>(
 ) -> Result<Running, (Error, Option<Processor<F>>)> {
     let runner = BlockRunner::new(processor, setup, params);
     let mode = setup.mode;
+    let period = block_time(setup);
     let (give, taken) = mpsc::sync_channel::<BlockRunner<F>>(1);
     let (report, priority) = mpsc::sync_channel(1);
     let spawned = thread::Builder::new().name(name).spawn(move || {
         // Sent before the thread has anything to wait for.
         let runner = taken.recv().expect("the processor is sent to the thread");
-        run(runner, mode, responder, &signal, &report)
+        run(runner, mode, period, responder, &signal, &report)
     });
     let thread = match spawned {
         Ok(thread) => thread,
@@ -211,6 +213,7 @@ impl<F: Fn()> Drop for OnPanic<F> {
 fn run<F: Width>(
     mut runner: BlockRunner<F>,
     mode: ProcessMode,
+    period: Duration,
     mut responder: Responder,
     signal: &Signal,
     report: &SyncSender<Option<Error>>,
@@ -219,7 +222,7 @@ fn run<F: Width>(
     // for the processor for ever, and the app for its answers, so it ends the process.
     let _ends = OnPanic(|| crate::os::exit_now(1));
     let is_realtime = mode == ProcessMode::Realtime;
-    let (_priority, refused) = match is_realtime.then(crate::os::realtime).transpose() {
+    let (_priority, refused) = match is_realtime.then(|| crate::os::realtime(period)).transpose() {
         Ok(priority) => (priority, None),
         Err(e) => (None, Some(refusal(e))),
     };
@@ -256,6 +259,11 @@ fn run<F: Width>(
     signal.stopped.store(true, Ordering::Release);
     signal.raise();
     F::either(runner.processor)
+}
+
+/// How long the longest block lasts: how often the app sends one of that length, and how soon it needs the answer.
+fn block_time(setup: &Setup) -> Duration {
+    Duration::from_secs_f64(setup.max_block.get() as f64 / setup.rate.get())
 }
 
 /// What the activation's answer says of a refused ask for real-time priority.

@@ -2,13 +2,14 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
 
 use tutti_plugin_types::ProcessMode;
 
 use super::*;
 
 /// The call the server makes, to ask it of this process.
-#[path = "../../src/os/unix/priority.rs"]
+#[path = "../../src/os/linux/priority.rs"]
 mod os;
 
 /// A server whose audio threads are refused real-time priority.
@@ -76,7 +77,7 @@ fn an_offline_activation_has_no_refusal() {
 /// Whether the priority is given depends on the machine: a server this process starts has this process's limits.
 #[test]
 fn a_server_that_may_have_the_priority_says_no_refusal() {
-    let may = thread::spawn(|| os::realtime().is_ok())
+    let may = thread::spawn(|| os::realtime(Duration::from_millis(10)).is_ok())
         .join()
         .expect("the probe does not panic");
     let (rig, server) = (Rig::new(), server());
