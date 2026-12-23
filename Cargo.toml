@@ -1,3 +1,66 @@
+# The crate an app depends on, `tutti-plugin`, is the root of the workspace; `crates/` is what it is made of.
+[package]
+name = "tutti-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Host CLAP and VST 3 plugins: find them, load them in process or in a server process, play them, show their windows"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "plugin", "clap", "vst3", "host"]
+categories = ["multimedia::audio"]
+readme = "README.md"
+include = ["/src", "/examples", "/tests", "/README.md", "/LICENSE-*"]
+
+[lints]
+workspace = true
+
+[features]
+default = ["clap", "vst3"]
+clap = ["dep:tutti-clap", "tutti-plugin-host/clap", "tutti-plugin-probe/clap", "tutti-plugin-server/clap"]
+vst3 = ["dep:tutti-vst3", "tutti-plugin-host/vst3", "tutti-plugin-probe/vst3", "tutti-plugin-server/vst3"]
+# ARA on the plugins of the formats that are on, in process and in a server.
+ara = ["dep:tutti-ara", "tutti-plugin-host/ara", "tutti-plugin-client/ara", "tutti-plugin-server/ara"]
+# `Serialize` and `Deserialize` for the plugin database and a plugin's state.
+serde = ["tutti-plugin-db/serde", "tutti-plugin-types/serde"]
+
+[dependencies]
+tutti-plugin-client = { version = "0.1.0", path = "crates/tutti-plugin-client" }
+tutti-plugin-db = { version = "0.1.0", path = "crates/tutti-plugin-db" }
+tutti-plugin-host = { version = "0.1.0", path = "crates/tutti-plugin-host" }
+tutti-plugin-probe = { version = "0.1.0", path = "crates/tutti-plugin-probe" }
+tutti-plugin-server = { version = "0.1.0", path = "crates/tutti-plugin-server" }
+tutti-plugin-types = { version = "0.1.0", path = "crates/tutti-plugin-types" }
+tutti-plugin-ump = { version = "0.1.0", path = "crates/tutti-plugin-ump" }
+tutti-ara = { workspace = true, optional = true }
+tutti-buffers.workspace = true
+tutti-clap = { workspace = true, optional = true }
+tutti-vst3 = { workspace = true, optional = true }
+tutti-music.workspace = true
+dpi.workspace = true
+keyboard-types.workspace = true
+raw-window-handle.workspace = true
+tutti-events.workspace = true
+tutti-midi1.workspace = true
+tutti-rt-main-thread.workspace = true
+tutti-ump.workspace = true
+tutti-units.workspace = true
+
+[dev-dependencies]
+libtest-mimic = "0.8"
+tempfile = "3"
+serde_json.workspace = true
+
+[[example]]
+name = "scan"
+required-features = ["serde"]
+
+# Its `main` is the child's too.
+[[test]]
+name = "child_program"
+harness = false
+required-features = ["clap"]
+
 [workspace]
 resolver = "3"
 members = [
@@ -11,7 +74,6 @@ members = [
     "crates/tutti-plugin-client",
     "crates/tutti-plugin-server",
     "crates/tutti-plugin-ump",
-    "crates/tutti-plugin",
     "testing/tutti-plugin-contract",
     "testing/tutti-fault-plugin",
     "testing/tutti-shared-plugin",

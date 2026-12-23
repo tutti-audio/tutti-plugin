@@ -122,7 +122,8 @@ point an app to `tutti-plugin`.
    `windows-sys` on Windows. Its main thread is the plugins' main thread; each active plugin has an
    audio thread of its own, which the main thread never waits for while it is in the plugin. `unsafe` is in its private `os`
    module alone.
-10. `tutti-plugin`: the one crate an app depends on. A facade: it re-exports the others under one path per name (the values
+10. `tutti-plugin`, the workspace's root package (`src/`, `examples/`, `tests/`): the one crate an app depends on. A
+   facade: it re-exports the others under one path per name (the values
    both hostings share at its root, the hostings in `in_process` and `server`, `scan`, `ump`, and the crates of the
    quantities under plain names) and holds no logic but `ChildProgram`, which makes the app its own child. A type its
    public API names is nameable from it, and what only this repository's crates call is not exported. A new thing an app
