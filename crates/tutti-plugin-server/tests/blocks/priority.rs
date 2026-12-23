@@ -1,0 +1,85 @@
+//! What a controller says of the real-time priority of its server's audio threads.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+use tutti_plugin_types::ProcessMode;
+
+use super::*;
+
+/// The call the server makes, to ask it of this process.
+#[path = "../../src/os/unix/priority.rs"]
+mod os;
+
+/// A server whose audio threads are refused real-time priority.
+///
+/// Its `rtprio` limit is zero, as an app or a system would set it. The system bus is out of its reach too, so no system
+/// service can give what the limit refuses. A process with `CAP_SYS_NICE` is not held to the limit.
+fn refused_server(rig: &Rig) -> Server {
+    let program = rig.path("server-without-rtprio");
+    let script = format!(
+        "#!/bin/sh\nulimit -r 0 || exit 1\nexport DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent\n\
+         exec '{SERVER}' \"$@\"\n"
+    );
+    fs::write(&program, script).expect("the script");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("executable");
+    Server::spawn(&program, LIMIT).expect("the server starts")
+}
+
+/// A plugin that writes ones to its output, active in `mode`.
+fn active(server: &Server, rig: &Rig, mode: ProcessMode) -> (Controller, Processor<f32>) {
+    let release = rig.path("release");
+    Release(release.clone()).now();
+    let wait = format!("wait-in-process({})", release.display());
+    let mut plugin = load(server, &rig.fault(Format::Clap, "priority", &wait));
+    let mut setup = crate::fault::setup_of(&mut plugin);
+    setup.mode = mode;
+    get(plugin.activate::<f32>(setup))
+}
+
+#[test]
+fn a_refused_priority_is_said_with_its_cause_and_the_plugin_still_runs() {
+    let rig = Rig::new();
+    let server = refused_server(&rig);
+    let (controller, mut processor) = active(&server, &rig, ProcessMode::Realtime);
+    let error = controller.realtime_error().expect("refused");
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert!(std::error::Error::source(error).is_some(), "{error}");
+
+    let mut out = Output::new(&Default::default());
+    let mut audio = [0.0; FRAMES];
+    audio_thread(|| {
+        send(&mut processor).expect("sent");
+        receive(&mut processor, far(), &mut audio, &mut out)
+    })
+    .expect("a block");
+    assert_eq!(audio, [1.0; FRAMES]);
+    get(controller.close(processor));
+}
+
+/// Offline rendering does not ask for the priority, so there is nothing to refuse.
+#[test]
+fn an_offline_activation_has_no_refusal() {
+    let rig = Rig::new();
+    let server = refused_server(&rig);
+    let (controller, processor) = active(&server, &rig, ProcessMode::Offline);
+    assert!(controller.realtime_error().is_none());
+    get(controller.close(processor));
+}
+
+/// Whether the priority is given depends on the machine: a server this process starts has this process's limits.
+#[test]
+fn a_server_that_may_have_the_priority_says_no_refusal() {
+    let may = thread::spawn(|| os::realtime().is_ok())
+        .join()
+        .expect("the probe does not panic");
+    let (rig, server) = (Rig::new(), server());
+    let (controller, processor) = active(&server, &rig, ProcessMode::Realtime);
+    let refused = controller.realtime_error();
+    if may {
+        assert!(refused.is_none(), "{refused:?}");
+    } else if let Some(error) = refused {
+        assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    }
+    get(controller.close(processor));
+}

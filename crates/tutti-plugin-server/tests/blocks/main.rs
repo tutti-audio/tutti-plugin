@@ -12,6 +12,9 @@ mod fault;
 #[path = "../support/mod.rs"]
 mod support;
 
+#[cfg(target_os = "linux")]
+mod priority;
+
 use std::thread;
 use std::time::Instant;
 
