@@ -1,0 +1,60 @@
+//! `clap.track-info`: when the host says the track changed, the plugin reads it and records what it read.
+
+use std::ffi::CStr;
+
+use clap_sys::ext::track_info::{
+    CLAP_EXT_TRACK_INFO, clap_host_track_info, clap_plugin_track_info, clap_track_info,
+};
+use clap_sys::plugin::clap_plugin;
+
+use super::plugin::Instance;
+use crate::transcript::Kind;
+
+pub(super) static TRACK_INFO: clap_plugin_track_info = clap_plugin_track_info {
+    changed: Some(changed),
+};
+
+unsafe extern "C" fn changed(plugin: *const clap_plugin) {
+    // SAFETY: the host calls with the pointer `create_plugin` returned.
+    let instance = unsafe { Instance::of(plugin) };
+    let host = instance.host;
+    // SAFETY: the host passed at creation is live, and this is its main thread.
+    let table = unsafe {
+        host.as_ref()
+            .and_then(|host| host.get_extension)
+            .and_then(|get| {
+                get(host, CLAP_EXT_TRACK_INFO.as_ptr())
+                    .cast::<clap_host_track_info>()
+                    .as_ref()
+            })
+    };
+    let Some(get) = table.and_then(|table| table.get) else {
+        instance.core.note(Kind::Track, 0, -1.0);
+        return;
+    };
+    // SAFETY: a struct of integers, floats and a pointer, all of which may be zero.
+    let mut info: clap_track_info = unsafe { std::mem::zeroed() };
+    // SAFETY: the host's own function with its own pointer and a writable struct.
+    if !unsafe { get(host, &mut info) } {
+        instance.core.note(Kind::Track, 0, 0.0);
+        return;
+    }
+    instance.core.note(Kind::Track, info.flags as u32, 1.0);
+    // SAFETY: `name` is an array the host filled, read no further than its size.
+    let bytes =
+        unsafe { std::slice::from_raw_parts(info.name.as_ptr().cast::<u8>(), info.name.len()) };
+    let name = CStr::from_bytes_until_nul(bytes).map_or(&[][..], CStr::to_bytes);
+    let mut head = [0; 4];
+    for (slot, byte) in head.iter_mut().zip(name) {
+        *slot = *byte;
+    }
+    instance
+        .core
+        .note(Kind::TrackName, u32::from_le_bytes(head), name.len() as f64);
+    let color = info.color;
+    instance.core.note(
+        Kind::TrackColor,
+        u32::from_be_bytes([color.alpha, color.red, color.green, color.blue]),
+        f64::from(info.audio_channel_count),
+    );
+}

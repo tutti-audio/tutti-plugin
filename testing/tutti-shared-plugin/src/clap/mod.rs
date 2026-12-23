@@ -8,6 +8,7 @@ mod plugin;
 mod ports;
 mod run_loop;
 mod state;
+mod track;
 
 pub use entry::clap_entry;
 

@@ -221,7 +221,7 @@ fn a_kind_is_named_by_its_code() {
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(60), None);
+    assert_eq!(Kind::from_code(63), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

@@ -63,6 +63,9 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
     list.extend(crate::modulation::cases(format));
     list.extend(crate::choke::cases(format));
     list.extend(crate::ump::cases());
+    if format == Format::Clap {
+        list.extend(crate::track::cases());
+    }
     if format == Format::Vst3 {
         list.extend(crate::midi_mapping::cases());
         list.extend(crate::follow::cases());

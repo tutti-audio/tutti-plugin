@@ -32,12 +32,14 @@ use clap_sys::ext::state::CLAP_EXT_STATE;
 use clap_sys::ext::surround::CLAP_EXT_SURROUND;
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
 use clap_sys::ext::timer_support::CLAP_EXT_TIMER_SUPPORT;
+use clap_sys::ext::track_info::CLAP_EXT_TRACK_INFO;
 use clap_sys::host::clap_host;
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
 use clap_sys::process::{
     CLAP_PROCESS_CONTINUE, CLAP_PROCESS_ERROR, clap_process, clap_process_status,
 };
 
+use super::track::TRACK_INFO;
 use super::{gui, is_id, notices, params, ports, run_loop, state};
 use crate::core::modal;
 use crate::core::script::Mode;
@@ -771,6 +773,9 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
         }
         if is_id(id, CLAP_EXT_POSIX_FD_SUPPORT) {
             return run_loop::fds();
+        }
+        if is_id(id, CLAP_EXT_TRACK_INFO) {
+            return (&raw const TRACK_INFO).cast();
         }
         if is_id(id, CLAP_EXT_SURROUND) {
             return ports::surround();

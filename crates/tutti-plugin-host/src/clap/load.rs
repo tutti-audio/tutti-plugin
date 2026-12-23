@@ -37,6 +37,8 @@ pub(crate) fn load(
                 | HostExtensions::LATENCY
                 | HostExtensions::TAIL
                 | HostExtensions::STATE
+                // The track the app sets through `as_clap`, which the plugin reads.
+                | HostExtensions::TRACK_INFO
                 // The run loop's; the descriptors are unix only, and the binding offers nothing of them elsewhere.
                 | HostExtensions::TIMER_SUPPORT
                 | HostExtensions::POSIX_FD_SUPPORT,

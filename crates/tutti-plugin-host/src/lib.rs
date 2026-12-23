@@ -92,7 +92,7 @@
 //!
 //! These host features are not offered to plugins:
 //!
-//! - CLAP: transport control, thread pool, track info, context menu, undo, triggers, webview, tuning and resource
+//! - CLAP: transport control, thread pool, context menu, undo, triggers, webview, tuning and resource
 //!   folders.
 //! - CLAP: changes of note names, voice info, remote controls, presets and surround or ambisonic layouts are not
 //!   reported.
