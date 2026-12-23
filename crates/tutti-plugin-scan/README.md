@@ -2,7 +2,7 @@
 
 Plugin scanning policy, as pure functions over the values of `tutti-plugin-db`: which files to probe (`scan_jobs`,
 `given_up`), what an attempt's evidence means for a record (`ProbeResult::outcome`: blame only on evidence, a
-suspect confirmed only by attempts that ran alone), and what a plugin is for (`role`). It runs nothing: a child process
+suspect confirmed only by attempts that ran alone). It runs nothing: a child process
 that loads plugin code is its caller's.
 
 An app scans in five steps, and each is one call of this crate (steps 1 and 2 behind a feature, below):

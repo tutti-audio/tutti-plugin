@@ -4,7 +4,6 @@
 mod outcome;
 #[cfg(any(feature = "clap", feature = "vst3"))]
 mod plugin_files;
-mod role;
 mod scan_job;
 #[cfg(feature = "sentinel")]
 mod sentinel;

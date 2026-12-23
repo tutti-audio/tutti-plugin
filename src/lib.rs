@@ -196,12 +196,28 @@ pub mod server {
 /// ```
 ///
 /// A real app also saves the database, so that the next scan is faster. The `scan` example shows how.
+///
+/// List only the instruments of a database:
+///
+/// ```no_run
+/// use tutti_plugin::scan::{Database, PluginRole};
+///
+/// fn list_instruments(database: &Database) {
+///     let instruments = database
+///         .plugins()
+///         .filter(|found| found.plugin.role() == PluginRole::Instrument);
+///     for found in instruments {
+///         println!("{}", found.plugin.name);
+///     }
+/// }
+/// # list_instruments(&Database::new());
+/// ```
 pub mod scan {
     pub use tutti_plugin_db::{
         AttemptId, Contents, Crash, Database, Failure, FailureKind, FileRecord, FileStamp,
         Fingerprint, Interruption, InvalidKind, InvalidRecord, IoKind, MalformedKind, Note,
-        Observation, PluginFile, PluginInFile, PluginRecord, SearchFolder, Skipped, SkippedKind,
-        Status, Timestamp,
+        Observation, PluginFile, PluginInFile, PluginRecord, PluginRole, SearchFolder, Skipped,
+        SkippedKind, Status, Timestamp,
     };
     pub use tutti_plugin_probe::{CancelHandle, Limits, NotScanned, Scan, Scanned, Scanner};
 }

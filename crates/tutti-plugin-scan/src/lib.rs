@@ -8,7 +8,6 @@
 //! - [`ProbeResult::outcome`] turns what was seen of one attempt (the child's result, the phase it reached, how its
 //!   process ended) into the record to record, blaming a plugin only on evidence: one sighting of a crash is a suspect,
 //!   and only attempts that ran alone confirm it.
-//! - [`role`] reads what a plugin is for from its tags.
 //!
 //! Beside them is the file system's half, behind the format features (`Folder`, `find_plugin_files`,
 //! `plugin_file_at`, `describe`), and behind `sentinel` the crash sentinel (`SentinelDir`, `recover`, `Pending`).
@@ -111,7 +110,7 @@
 //! - on Windows a create or a rename of a sentinel file that an antivirus scanner or an indexer refuses for a moment is
 //!   tried again for at most 400 ms.
 //!
-//! The decisions ([`scan_jobs`], [`ProbeResult::outcome`], [`role`]) never wait. A child process that describes a file
+//! The decisions ([`scan_jobs`], [`ProbeResult::outcome`]) never wait. A child process that describes a file
 //! hands its phase to a second thread of its own by cloning a `PhaseWriter`.
 //!
 //! # Errors
@@ -161,7 +160,6 @@ mod outcome;
 mod plugin_files;
 mod policy;
 mod probe;
-mod role;
 mod scan_job;
 #[cfg(feature = "sentinel")]
 mod sentinel;
@@ -174,7 +172,6 @@ pub use policy::{Policy, Retries, SCANNER_VERSION};
 pub use probe::{
     Attempt, ChildResult, DescribeError, Exit, ExitStatus, Phase, ProbeResult, WireError,
 };
-pub use role::{Role, role};
 pub use scan_job::{GivenUp, Reason, ScanJob, cacheable, given_up, keep_loaded, scan_jobs};
 #[cfg(feature = "sentinel")]
 pub use sentinel::{

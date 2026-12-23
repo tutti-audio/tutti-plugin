@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use tutti_plugin_db::{
-    AttemptId, ClapId, ClassUid, Contents, FailureKind, FileRecord, FileStamp, Fingerprint, Format,
-    Note, PluginFile, PluginId, PluginRecord, SearchFolder, Status, Timestamp,
+    AttemptId, ClapId, Contents, FailureKind, FileRecord, FileStamp, Fingerprint, Format, Note,
+    PluginFile, PluginId, PluginRecord, SearchFolder, Status, Timestamp,
 };
 use tutti_plugin_scan::{
     Attempt, ChildResult, DescribeError, Exit, ExitStatus, NotRecorded, Outcome, Phase, Policy,
@@ -62,10 +62,6 @@ pub(crate) fn id(n: u8) -> AttemptId {
 
 pub(crate) fn clap_id(text: &str) -> PluginId {
     PluginId::Clap(ClapId::new(text.to_owned()).unwrap())
-}
-
-pub(crate) fn vst3_id(n: u8) -> PluginId {
-    PluginId::Vst3(ClassUid::from([n; 16]))
 }
 
 pub(crate) fn plugin(id: PluginId, tags: &[&str]) -> PluginRecord {

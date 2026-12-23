@@ -10,6 +10,7 @@
 //! - A [`Database`] has one [`FileRecord`] for each plugin file. Its [`Status`] says which plugins the file holds, or
 //!   why it could not be opened.
 //! - [`Database::plugins`] lists all plugins, and [`Database::preferred`] finds one by its id.
+//! - [`PluginRecord::role`] says what a plugin is for, such as an instrument or an effect.
 //! - A [`PluginId`] names a plugin wherever its file is, so store that in your projects and not the path.
 //!
 //! # Examples
@@ -79,6 +80,7 @@ mod failure;
 mod fingerprint;
 mod id;
 mod record;
+mod role;
 mod search;
 mod time;
 
@@ -90,5 +92,6 @@ pub use failure::{
 pub use fingerprint::{FileStamp, Fingerprint};
 pub use id::{AttemptId, ClapId, ClassUid, Format, ParseIdError, PluginId};
 pub use record::{Contents, FileRecord, PluginFile, PluginRecord, SearchFolder, Status};
+pub use role::PluginRole;
 pub use search::{DiffEntry, SearchResult, Skipped, SkippedKind};
 pub use time::Timestamp;

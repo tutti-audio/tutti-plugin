@@ -2,7 +2,7 @@
 
 use tutti_plugin_scan::{
     Attempt, DescribeError, Exit, GivenUp, NotRecorded, Outcome, Phase, Policy, ProbeResult,
-    Reason, Role, ScanJob, Verdict,
+    Reason, ScanJob, Verdict,
 };
 
 fn send_sync<T: Send + Sync + Clone>() {}
@@ -21,7 +21,6 @@ fn values_are_send_sync_and_clone() {
     send_sync::<ScanJob>();
     send_sync::<Reason>();
     send_sync::<GivenUp>();
-    send_sync::<Role>();
 }
 
 #[cfg(feature = "sentinel")]

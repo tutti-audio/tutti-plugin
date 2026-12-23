@@ -64,7 +64,7 @@ point an app to `tutti-plugin`.
 0. `tutti-plugin-child`: the Windows calls around a child process that have no safe form: switching off the crash
    dialogs, and letting a child put a window in front. Depends on std and `windows-sys`; used by the probe, the client and the server.
 1. `tutti-plugin-db`: plain records and facts. No binding, no file system, no process, no thread,
-   no decision (blame, retry, cacheability are scan's). Depends on std, and `serde` behind a feature.
+   no decision about a scan (blame, retry and cacheability are scan's). Depends on std, and `serde` behind a feature.
 2. `tutti-plugin-types`: the values a host and its out-of-process twin exchange (`Error`, `ErrorKind`, `InstanceId`,
    the parameter, port, event, transport and state values, a block's `Process` and `Output`, `Closed` with the plugin's
    log, `Failed` and the counts). Values only: no binding, no file system, no process, no thread, no `unsafe`. What to load (`PluginSource`), who hosts (`Host`, `Wake`) and

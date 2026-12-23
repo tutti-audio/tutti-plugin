@@ -6,6 +6,7 @@ mod ids;
 mod insert;
 mod preferred;
 mod records;
+mod role;
 #[cfg(feature = "serde")]
 mod serde;
 mod support;
