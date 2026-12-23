@@ -26,8 +26,9 @@
 //! The directory must be on a local file system: [`SentinelDir::open`] proves that locks conflict there.
 //!
 //! A file that is replaced (the state, the result) is written to a temporary file beside it, synced, and renamed
-//! over it; on Unix the directory is synced after a file is made, replaced or deleted in it, and on Windows NTFS
-//! journals its metadata, so nothing is needed. On Windows a create or a rename that an antivirus scanner or an indexer
+//! over it; on Unix the directory is synced after a file is replaced in it and after an attempt's files are deleted,
+//! and on Windows NTFS journals its metadata, so nothing is needed. Making the input and the lock does not sync the
+//! directory: writing the `loading` state after them does, so all three are on disk before plugin code runs. On Windows a create or a rename that an antivirus scanner or an indexer
 //! refuses for a moment is tried again for at most 400 ms, and then fails with that error. A phase never goes back,
 //! and a result beside any state is adopted: the result wins.
 //!

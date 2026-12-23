@@ -152,10 +152,8 @@ impl SentinelDir {
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut input) => {
                     // Written in place: nothing reads an input before `new_attempt` returns.
-                    let written = input
-                        .write_all(&frame)
-                        .and_then(|()| input.sync_all())
-                        .and_then(|()| files::sync_dir(&self.path));
+                    // The directory is synced by the `loading` state, before any plugin code runs.
+                    let written = input.write_all(&frame).and_then(|()| input.sync_all());
                     if let Err(error) = written {
                         let _ = fs::remove_file(&path);
                         return Err(error);
@@ -210,8 +208,7 @@ impl SentinelDir {
         let published_lock = lock
             .try_lock()
             .map_err(io::Error::from)
-            .and_then(|()| fs::hard_link(&staged, &published))
-            .and_then(|()| files::sync_dir(&self.path));
+            .and_then(|()| fs::hard_link(&staged, &published));
         // Linked or not, the staged name goes: the lock's handle is the file.
         let _ = fs::remove_file(&staged);
         if let Err(error) = published_lock {
