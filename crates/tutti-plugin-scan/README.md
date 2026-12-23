@@ -5,7 +5,7 @@ plugin file, it has to be opened, and a broken plugin can crash or hang: the `Sc
 process under a time limit, so a plugin that crashes is recorded as failed and the app keeps running.
 
 A scan is a blocking iterator: it searches the folders, opens each new or changed file, and changes the database a step
-at a time, so that the app can save after each. A crash seen among other files is a suspect, opened again alone before
+at a time, so that the app can save after each. A crash seen among other files is a suspect, opened again alone after the others, before
 it is blamed. `CancelHandle` stops a scan from another thread, and dropping a scan does the same; neither blames a
 plugin. There is no future and no async runtime: the app scans on a thread of its own.
 

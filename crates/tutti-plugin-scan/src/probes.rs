@@ -52,17 +52,17 @@ pub(crate) struct Killed {
 
 /// A blocking iterator over the children of a list of files, in the order they end.
 ///
-/// [`next`](Iterator::next) starts what the alone rule allows, then blocks until a child ends: its exit, or its limit
+/// [`next`](Iterator::next) starts what there is room for, then blocks until a child ends: its exit, or its limit
 /// and the kill, and after a kill at most [`Limits::kill_timeout`](crate::Limits::kill_timeout) more. It returns
 /// `None` when nothing is left to start or wait for, and keeps returning `None`. The limits are judged inside `next`,
 /// so a child is killed at its limit while `next` waits, not while the app is away from it.
 ///
-/// - **Alone.** A file whose `alone` is false runs while others do, up to [`Prober::parallel`]. A file whose
-///   `alone` is true starts only when nothing else runs, and nothing else starts while it does: an `alone` file at
-///   the head of the list holds the later ones back.
-/// - **Confirmation.** A result that asks for it (`retry_alone`) is yielded first, so the app can save the first
-///   sighting before the confirming child starts, and then the same file is opened again alone, against the record
-///   that result made.
+/// - **Order.** The files whose `alone` is false are all opened first, in list order, up to [`Prober::parallel`] at a
+///   time. The files whose `alone` is true are opened after them, one at a time, with nothing else running: a file
+///   that hangs while it is opened alone delays only the other files to be opened alone.
+/// - **Confirmation.** A result that asks for it (`retry_alone`) is yielded as any other, so the app can save the
+///   first sighting before the confirming child starts. The same file is then opened again alone, against the record
+///   that result made, after the files already waiting.
 /// - **Threads.** Each running child has a thread, owned by the `Probes` and named `tp-wait-<first 8 hex of the
 ///   attempt>` (short, because Linux cuts a thread's name at 15 bytes), that blocks on the child's exit. The `Probes`
 ///   joins it when it has the child's result, and a dropped `Probes` joins every one whose child the OS gave back.
@@ -77,7 +77,10 @@ pub(crate) struct Killed {
 #[derive(Debug)]
 pub(crate) struct Probes {
     prober: Prober,
-    queue: VecDeque<ScanJob>,
+    /// The files not yet started that may run while others do.
+    together: VecDeque<ScanJob>,
+    /// The files not yet started that run by themselves, once `together` is empty.
+    alone: VecDeque<ScanJob>,
     running: Vec<Running>,
     finished: VecDeque<Finished>,
     /// The presets a probe was asked for, or why there are none, once its child ended. A probe that lists presets
@@ -97,9 +100,12 @@ impl Probes {
         let (event_sender, events) = mpsc::channel();
         let event_sender = Arc::new(event_sender);
         prober.cancel.listen(&event_sender);
+        let (alone, together): (VecDeque<_>, VecDeque<_>) =
+            items.into_iter().partition(|item| item.alone);
         Probes {
             prober: prober.clone(),
-            queue: items.into(),
+            together,
+            alone,
             running: Vec::new(),
             finished: VecDeque::new(),
             listed: None,
@@ -110,21 +116,20 @@ impl Probes {
         }
     }
 
-    /// Starts every file the `alone` rule allows, in list order.
+    /// Takes the next file there is room to start. A file that runs alone waits until every other file has ended.
+    fn next_allowed(&mut self) -> Option<ScanJob> {
+        if !self.together.is_empty() {
+            // No file that runs alone has started while one of these waits.
+            let room = self.running.len() < self.prober.parallel.get();
+            return room.then(|| self.together.pop_front()).flatten();
+        }
+        let room = self.running.is_empty();
+        room.then(|| self.alone.pop_front()).flatten()
+    }
+
+    /// Starts every file there is room for.
     fn start_allowed(&mut self) {
-        while let Some(alone) = self.queue.front().map(|item| item.alone) {
-            let room = if alone {
-                self.running.is_empty()
-            } else {
-                self.running.len() < self.prober.parallel.get()
-                    && self.running.iter().all(|r| !r.attempt.alone)
-            };
-            if !room {
-                break;
-            }
-            let Some(item) = self.queue.pop_front() else {
-                break;
-            };
+        while let Some(item) = self.next_allowed() {
             let path = item.file.path.clone();
             match start(&self.prober, item, &self.event_sender) {
                 Ok(running) => self.running.push(running),
@@ -241,7 +246,7 @@ impl Probes {
         {
             self.records.insert(path, record.clone());
             if *retry_alone && self.confirm {
-                self.queue.push_front(item.retry_alone(record.clone()));
+                self.alone.push_back(item.retry_alone(record.clone()));
             }
         }
         Some(Finished { pending, exit })
@@ -307,7 +312,8 @@ impl Probes {
 
     /// Whether the handle was cancelled and there is something left to give up.
     fn is_to_cancel(&self) -> bool {
-        self.prober.cancel.is_cancelled() && !(self.running.is_empty() && self.queue.is_empty())
+        self.prober.cancel.is_cancelled()
+            && !(self.running.is_empty() && self.together.is_empty() && self.alone.is_empty())
     }
 
     /// The cancel steps: every running probe is given up, every file not started is cancelled.
@@ -318,7 +324,8 @@ impl Probes {
             let output = self.finish(running, Exit::Cancelled, child_end);
             self.finished.extend(output);
         }
-        for item in mem::take(&mut self.queue) {
+        let together = mem::take(&mut self.together);
+        for item in together.into_iter().chain(mem::take(&mut self.alone)) {
             self.finished.push_back(not_recorded(
                 item.file.path,
                 nil_attempt_id(),

@@ -138,33 +138,31 @@ fn a_plugin_slower_than_the_limit_and_faster_than_the_room_alone_ends_listed() {
 }
 
 #[test]
-fn a_file_alone_starts_only_when_nothing_else_runs_and_holds_the_rest_back() {
+fn a_file_alone_starts_after_every_other_file_and_by_itself() {
     for format in formats() {
         let mut fx = fixture();
         fx.parallel(4);
         let tree = Tree::new(fx.folder.path());
-        let (first_gate, alone_gate) = (fx.path("first.go"), fx.path("alone.go"));
+        let (gate, alone_gate) = (fx.path("others.go"), fx.path("alone.go"));
         let wait = |gate: &std::path::Path| format!("wait-for-file({})", gate.display());
-        let first = tree.fault(format, "first", &wait(&first_gate));
         let alone = tree.fault(format, "alone", &wait(&alone_gate));
-        let later = tree.fault(format, "later", "ok");
+        let first = tree.fault(format, "first", &wait(&gate));
+        let later = tree.fault(format, "later", &wait(&gate));
 
         let observer = std::thread::spawn({
             let dir = fx.dir.clone();
-            let (first, alone, later) = (
-                first.file.path.clone(),
-                alone.file.path.clone(),
-                later.file.path.clone(),
-            );
+            let alone = alone.file.path.clone();
             move || {
-                // The first file runs, and neither the file alone nor the one behind it has been made an attempt.
-                until("the first file's child", || {
+                // Both files behind the one alone in the list run, and it has not been made an attempt.
+                until("two children", || {
                     attempts(&dir)
                         .iter()
-                        .any(|a| a.file.path == first && is_locked(&dir, a.id))
+                        .filter(|a| is_locked(&dir, a.id))
+                        .count()
+                        == 2
                 });
-                assert_eq!(attempts(&dir).len(), 1);
-                fs::write(&first_gate, b"").unwrap();
+                assert!(attempts(&dir).iter().all(|a| a.file.path != alone));
+                fs::write(&gate, b"").unwrap();
                 // The file alone runs, and nothing else does: every other attempt's lock is free.
                 until("the child of the file alone", || {
                     attempts(&dir)
@@ -172,7 +170,6 @@ fn a_file_alone_starts_only_when_nothing_else_runs_and_holds_the_rest_back() {
                         .any(|a| a.file.path == alone && is_locked(&dir, a.id))
                 });
                 for attempt in attempts(&dir) {
-                    assert_ne!(attempt.file.path, later);
                     assert_eq!(
                         is_locked(&dir, attempt.id),
                         attempt.file.path == alone,
@@ -185,7 +182,7 @@ fn a_file_alone_starts_only_when_nothing_else_runs_and_holds_the_rest_back() {
         });
         let order: Vec<_> = fx
             .prober
-            .probe_all(vec![first.item(), alone.item_in(true), later.item()])
+            .probe_all(vec![alone.item_in(true), first.item(), later.item()])
             .map(|output| {
                 let path = output.pending.outcome().path.clone();
                 output.pending.commit().unwrap();
@@ -193,6 +190,35 @@ fn a_file_alone_starts_only_when_nothing_else_runs_and_holds_the_rest_back() {
             })
             .collect();
         observer.join().unwrap();
-        assert_eq!(order, [first.file.path, alone.file.path, later.file.path]);
+        assert_eq!(order.len(), 3);
+        assert_eq!(order[2], alone.file.path);
+    }
+}
+
+#[test]
+fn the_files_that_run_together_end_before_a_suspect_is_opened_again() {
+    for format in formats() {
+        let mut fx = fixture();
+        // One child at a time, so the results come in the order the children started.
+        fx.parallel(1);
+        let tree = Tree::new(fx.folder.path());
+        let crasher = tree.fault(format, "crasher", "segfault");
+        let first = tree.fault(format, "first", "ok");
+        let second = tree.fault(format, "second", "ok");
+
+        let order: Vec<_> = fx
+            .prober
+            .probe_all([&crasher, &first, &second].map(|plugin| plugin.item()))
+            .map(|output| {
+                let path = output.pending.outcome().path.clone();
+                output.pending.commit().unwrap();
+                path
+            })
+            .collect();
+        let [crasher, first, second] = [crasher, first, second].map(|plugin| plugin.file.path);
+        assert_eq!(
+            order,
+            [crasher.clone(), first, second, crasher.clone(), crasher]
+        );
     }
 }

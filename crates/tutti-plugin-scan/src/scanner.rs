@@ -314,6 +314,7 @@ pub enum Scanned {
     /// A file was opened.
     ///
     /// A file that crashed or took too long may be opened again by itself, because another plugin may have caused it.
+    /// Files opened by themselves come after all the others, so a plugin that hangs there does not delay the rest.
     /// You get a step each time.
     File {
         /// The path of the file.
