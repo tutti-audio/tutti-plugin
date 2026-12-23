@@ -105,13 +105,13 @@ tracing = { version = "0.1", default-features = false }
 assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The format bindings and their test plugins, pinned by revision of their repository until they are on crates.io.
-tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ddf460bdf65b7297ba4f9a19a6488fe33bae1ed0", version = "0.1.0" }
-tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ddf460bdf65b7297ba4f9a19a6488fe33bae1ed0", version = "0.1.0" }
-tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ddf460bdf65b7297ba4f9a19a6488fe33bae1ed0", version = "0.1.0" }
-tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ddf460bdf65b7297ba4f9a19a6488fe33bae1ed0" }
-tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ddf460bdf65b7297ba4f9a19a6488fe33bae1ed0" }
+tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "32895d340ec0a468c2c00416f23704e675e666b8", version = "0.1.0" }
+tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "32895d340ec0a468c2c00416f23704e675e666b8", version = "0.1.0" }
+tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "32895d340ec0a468c2c00416f23704e675e666b8", version = "0.1.0" }
+tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "32895d340ec0a468c2c00416f23704e675e666b8" }
+tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "32895d340ec0a468c2c00416f23704e675e666b8" }
 # The ARA test plugin in its CLAP and VST 3 shells, which the host's ARA tests open.
-tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ddf460bdf65b7297ba4f9a19a6488fe33bae1ed0" }
+tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "32895d340ec0a468c2c00416f23704e675e666b8" }
 # The main-thread marker `describe` takes: the bindings' own, at the revision they pin.
 dpi = "0.1"
 raw-window-handle = { version = "0.6", features = ["std"] }
