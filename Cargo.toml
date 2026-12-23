@@ -16,7 +16,9 @@ include = ["/src", "/examples", "/tests", "/README.md", "/LICENSE-*"]
 workspace = true
 
 [features]
-default = ["clap", "vst3"]
+default = ["clap", "vst3", "rtkit"]
+# On Linux, a plugin server asks the RealtimeKit system service for the real-time priority that the system refuses.
+rtkit = ["tutti-plugin-server/rtkit"]
 clap = ["dep:tutti-clap", "tutti-plugin-host/clap", "tutti-plugin-scan/clap", "tutti-plugin-server/clap"]
 vst3 = ["dep:tutti-vst3", "tutti-plugin-host/vst3", "tutti-plugin-scan/vst3", "tutti-plugin-server/vst3"]
 # ARA on the plugins of the formats that are on, in process and in a server.
@@ -35,7 +37,7 @@ tutti-plugin-client = { version = "0.1.0", path = "crates/tutti-plugin-client" }
 tutti-plugin-db = { version = "0.1.0", path = "crates/tutti-plugin-db" }
 tutti-plugin-host = { version = "0.1.0", path = "crates/tutti-plugin-host" }
 tutti-plugin-scan = { version = "0.1.0", path = "crates/tutti-plugin-scan" }
-tutti-plugin-server = { version = "0.1.0", path = "crates/tutti-plugin-server" }
+tutti-plugin-server = { version = "0.1.0", path = "crates/tutti-plugin-server", default-features = false }
 tutti-plugin-types = { version = "0.1.0", path = "crates/tutti-plugin-types" }
 tutti-plugin-ump = { version = "0.1.0", path = "crates/tutti-plugin-ump" }
 tutti-ara = { workspace = true, optional = true }
@@ -134,6 +136,9 @@ thread-priority = "3"
 # Job objects and process groups: killing a child with what it started, without `unsafe`.
 process-wrap = { version = "11", default-features = false }
 rustix = { version = "1", default-features = false, features = ["std", "process"] }
+# D-Bus, for the plugin server's ask for real-time priority from RealtimeKit on Linux, and the runtime zbus brings.
+zbus = { version = "6", default-features = false, features = ["default-rt"] }
+zruntime = { version = "0.2", default-features = false, features = ["helper"] }
 # The range contract a range-checked type is tested against.
 tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "41001229ca72a71bf5060c89449dc1e9a481a670", version = "0.0.0" }
 serde_bytes = { version = "0.11", default-features = false }

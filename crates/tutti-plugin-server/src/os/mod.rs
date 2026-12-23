@@ -23,7 +23,8 @@
 //!   tells it of the ready ones. Windows has none.
 //! - `exit_now` ends this process: no destructor, no exit handler and no loader lock, so a plugin that hangs on one of
 //!   them cannot keep the process alive.
-//! - `realtime` gives the calling thread real-time priority, until the thread drops the `Realtime` it returns.
+//! - `realtime` gives the calling thread real-time priority, until the thread drops the `Realtime` it returns. On Linux
+//!   it may wait, a bounded time, for a system service to give it.
 
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux;

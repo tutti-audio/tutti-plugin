@@ -20,7 +20,11 @@ workspace = true
 [features]
 # ARA on the plugins of this server, through `tutti-ara`: the client's `ara` calls.
 ara = ["dep:tutti-ara", "tutti-plugin-wire/ara", "tutti-plugin-host/ara"]
-# No default; at least one format is required.
+default = ["rtkit"]
+# On Linux, asks the RealtimeKit system service for the real-time priority that the system refuses. It does nothing on
+# other systems.
+rtkit = ["dep:zbus", "dep:zruntime"]
+# No format is on by default; at least one is required.
 # Hosting CLAP plugins.
 clap = ["tutti-plugin-host/clap"]
 # Hosting VST 3 plugins.
@@ -62,9 +66,13 @@ libc.workspace = true
 thread-priority.workspace = true
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-rustix = { workspace = true, features = ["event"] }
+rustix = { workspace = true, features = ["event", "thread"] }
 # The editor windows on X11, in Rust alone: no system library.
 x11rb.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { workspace = true, optional = true }
+zruntime = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rustix.workspace = true

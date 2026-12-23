@@ -222,6 +222,24 @@ impl Controller {
     ///
     /// Without real-time priority the audio is more likely to drop out when the computer is busy. This is also `None`
     /// for a plugin that renders [offline](crate::ProcessMode::Offline), which does not need it.
+    ///
+    /// # Details
+    ///
+    /// On Linux, a server that the system refuses asks the RealtimeKit system service, unless it was built without that.
+    /// If neither gives the priority, the cause of this error says what each answered.
+    ///
+    /// RealtimeKit gives priority on its own terms:
+    ///
+    /// - A real-time thread of the server may not run for longer than 0.2 s (its default) without pausing. If a plugin
+    ///   does, the system ends the server, and every plugin in that server ends with it, as if the server had crashed.
+    /// - By default one user has at most 25 real-time threads from it, in 15 processes, and 25 requests in 20 seconds,
+    ///   shared with other programs such as the sound server. Each active plugin takes one thread and one request, so in
+    ///   a large project some plugins can be refused. They run without priority.
+    /// - It usually refuses a session that is not at the computer, such as one over SSH.
+    ///
+    /// To give your user the priority from the system instead, so that RealtimeKit is not asked, allow an `rtprio` of 70
+    /// or more, for example with the line `@audio - rtprio 70` in a file in `/etc/security/limits.d/`, with the user in
+    /// the `audio` group, and log in again.
     #[must_use]
     pub fn realtime_error(&self) -> Option<&Error> {
         self.realtime.as_ref()

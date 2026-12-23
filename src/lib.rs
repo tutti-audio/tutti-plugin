@@ -78,6 +78,12 @@
 //! - `clap` and `vst3` (both on by default): the plugin formats. You need at least one.
 //! - `ara`: Audio Random Access, for plugins such as pitch editors that read a whole recording.
 //! - `serde`: lets you save the plugin database and a plugin's state.
+//! - `rtkit` (on by default): on Linux, a [`server`] that the system refuses real-time priority asks the RealtimeKit
+//!   system service for it. RealtimeKit ends a server, with every plugin in it, when a plugin runs for longer than 0.2 s
+//!   (its default) on an audio thread without pausing, and it gives one user a limited number of real-time threads, so a
+//!   large project can be refused some: [`Controller::realtime_error`](server::Controller::realtime_error) tells you, and
+//!   says how to allow your user real-time priority without it. It does nothing on other systems. Turn it off with
+//!   `default-features = false`, which turns `clap` and `vst3` off too: name the ones you want.
 #![forbid(unsafe_code)]
 
 use std::io;

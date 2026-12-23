@@ -13,9 +13,33 @@
 //! thread's `CFRunLoop`, where the plugins' own sources and timers and the main dispatch queue run. One more thread,
 //! `tp-server-read`, reads the channel into a queue, so that the client's writes never wait for a plugin. Each active
 //! plugin has an audio thread of its own, `tp-audio-<instance>`, which takes its blocks from shared memory and runs
-//! them, at real-time priority where the OS grants it. A plugin that hangs in a block holds up its own thread alone.
-//! When the channel ends (the client dropped the server, or its process died), `tp-server-read` gives the main thread 2
-//! seconds to finish and then ends the process, also with a plugin hung in a call.
+//! them, at [real-time priority](#real-time-priority) where the OS grants it. A plugin that hangs in a block holds up its
+//! own thread alone. When the channel ends (the client dropped the server, or its process died), `tp-server-read` gives
+//! the main thread 2 seconds to finish and then ends the process, also with a plugin hung in a call.
+//!
+//! # Real-time priority
+//!
+//! On Linux, the system gives an audio thread real-time priority when the user has an `rtprio` limit of 70 or more, or
+//! the server has `CAP_SYS_NICE`. When it refuses, and the server is built with the `rtkit` feature (on by default), the
+//! server asks the RealtimeKit system service over D-Bus, and waits 1 second for it at most. If that gives no priority
+//! either, the plugin runs without it, and the client's `Controller::realtime_error` says what each answered. Other
+//! systems have no RealtimeKit, and the feature does nothing on them.
+//!
+//! RealtimeKit gives priority on its own terms:
+//!
+//! - It asks the process to limit how long a real-time thread may run without pausing (`RLIMIT_RTTIME`), to 0.2 s by
+//!   default. The server sets that limit, for the whole process, once it has found the service, and lowers no limit that
+//!   is already lower. A plugin that runs longer than that on an audio thread without pausing has the kernel end the
+//!   server, and every plugin in it ends with it: the client sees a server that ended.
+//! - By default it gives a priority of 20 at most, and one user 25 real-time threads in 15 processes and 25 requests in
+//!   20 seconds, shared with other programs such as the sound server. Each active plugin takes one thread and one
+//!   request. A plugin past a limit runs without priority, and the server does not ask again for it until its next
+//!   activation.
+//! - It usually refuses a session that is not at the computer, such as one over SSH.
+//!
+//! To turn it off, build without the feature (`default-features = false`). To give your user the priority from the system
+//! instead, so that RealtimeKit is not asked, allow an `rtprio` of 70 or more, for example with the line
+//! `@audio - rtprio 70` in a file in `/etc/security/limits.d/`, with the user in the `audio` group, and log in again.
 //!
 //! # Editors
 //!
@@ -26,7 +50,9 @@
 //!
 //! # Features
 //!
-//! `clap` and `vst3`, forwarded to `tutti-plugin-host`: no default, at least one. `ara`, off by default: ARA (below).
+//! - `clap` and `vst3`, forwarded to `tutti-plugin-host`: neither is on by default, and you need at least one.
+//! - `ara`, off by default: ARA (below).
+//! - `rtkit`, on by default: on Linux, RealtimeKit (above).
 //!
 //! # ARA
 //!

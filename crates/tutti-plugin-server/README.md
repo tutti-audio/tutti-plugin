@@ -1,7 +1,9 @@
 # tutti-plugin-server
 
 The process plugins run in for `tutti-plugin-client`, so that a plugin that crashes or hangs ends this process and not
-the app. It runs `tutti-plugin-host`; the formats are its features (`clap`, `vst3`; no default, at least one).
+the app. It runs `tutti-plugin-host`; the formats are its features (`clap`, `vst3`; neither is on by default, and at
+least one is needed). On Linux, its audio threads take real-time priority from the system, or else from the RealtimeKit
+service (feature `rtkit`, on by default); the crate's docs say on what terms.
 
 An app ships no server program: `ChildProgram::init` of [`tutti-plugin`](../tutti-plugin) makes the app its own. The
 server is `run()`, called on the main thread of the process the client started, and it must be built from the same

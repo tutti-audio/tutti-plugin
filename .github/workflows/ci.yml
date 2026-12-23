@@ -36,6 +36,8 @@ jobs:
       - run: cargo clippy -p tutti-plugin-server --all-targets --features vst3 --locked
       - run: cargo clippy -p tutti-plugin-server --all-targets --features clap,ara --locked
       - run: cargo clippy -p tutti-plugin-server --all-targets --features vst3,ara --locked
+      # Without RealtimeKit, on by default.
+      - run: cargo clippy -p tutti-plugin-server --all-targets --no-default-features --features clap,vst3 --locked
       - run: cargo clippy -p tutti-plugin-client --all-targets --features ara --locked
       - run: cargo clippy -p tutti-plugin --all-targets --locked
       - run: cargo clippy -p tutti-plugin --all-targets --no-default-features --features clap --locked

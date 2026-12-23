@@ -44,7 +44,13 @@ fn a_refused_priority_is_said_with_its_cause_and_the_plugin_still_runs() {
     let (controller, mut processor) = active(&server, &rig, ProcessMode::Realtime);
     let error = controller.realtime_error().expect("refused");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
-    assert!(std::error::Error::source(error).is_some(), "{error}");
+    let cause = std::error::Error::source(error).expect("why").to_string();
+    if cfg!(all(target_os = "linux", feature = "rtkit")) {
+        // What each of the two answered.
+        assert!(cause.starts_with("the system refused it ("), "{cause}");
+        assert!(cause.contains("RealtimeKit did not give it: "), "{cause}");
+        assert!(cause.contains("No such file or directory"), "{cause}");
+    }
 
     let mut out = Output::new(&Default::default());
     let mut audio = [0.0; FRAMES];
