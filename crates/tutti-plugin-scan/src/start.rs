@@ -45,7 +45,11 @@ pub(crate) fn start(
     item: ScanJob,
     events: &Sender<Event>,
 ) -> Result<Running, StartError> {
-    let limit = prober.limits.limit_for(item.alone);
+    let limit = if item.alone {
+        prober.limits.alone_timeout()
+    } else {
+        prober.limits.timeout
+    };
     let attempt = prober
         .dir
         .new_attempt(&item.file, crate::now(), item.alone, limit)

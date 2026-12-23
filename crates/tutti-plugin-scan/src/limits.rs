@@ -27,14 +27,11 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// Returns how long a file may take, opened by itself (`alone`) or together with others.
+    /// Returns how long a file may take when it is opened by itself: [`timeout`](Self::timeout) times
+    /// [`alone_factor`](Self::alone_factor).
     #[must_use]
-    pub(crate) fn limit_for(&self, alone: bool) -> Duration {
-        if alone {
-            self.timeout.saturating_mul(self.alone_factor.get())
-        } else {
-            self.timeout
-        }
+    pub(crate) fn alone_timeout(&self) -> Duration {
+        self.timeout.saturating_mul(self.alone_factor.get())
     }
 }
 
@@ -79,8 +76,7 @@ mod tests {
             alone_factor: NonZeroU32::new(3).unwrap(),
             kill_timeout: Duration::ZERO,
         };
-        assert_eq!(limits.limit_for(false), Duration::from_secs(10));
-        assert_eq!(limits.limit_for(true), Duration::from_secs(30));
+        assert_eq!(limits.alone_timeout(), Duration::from_secs(30));
     }
 
     #[test]
