@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use tutti_plugin_client::wire::PROTOCOL;
 use tutti_plugin_client::{ErrorKind, Server, ServerOptions};
 
 use crate::fault::example;
@@ -26,7 +27,10 @@ fn a_server_of_another_version_or_protocol_is_refused() {
     assert!(reason.contains(&format!("{version}-other")), "{reason}");
     let (kind, reason) = spawn(&rig, "fake-other-protocol", LIMIT);
     assert_eq!(kind, ErrorKind::Incompatible, "{reason}");
-    assert!(reason.contains("protocol 2"), "{reason}");
+    let theirs = format!("speaks protocol {} ", PROTOCOL + 1);
+    let ours = format!("this client protocol {PROTOCOL} ");
+    assert!(reason.contains(&theirs), "{reason}");
+    assert!(reason.contains(&ours), "{reason}");
 }
 
 #[test]

@@ -78,7 +78,13 @@ fn ends(event: &Event) -> bool {
         | Ask::TextToValue { .. }
         | Ask::ToPlain { .. }
         | Ask::ToNormalized { .. }
-        | Ask::OpenEditor { .. } => false,
+        | Ask::OpenEditor { .. }
+        | Ask::OpenEditorIn { .. }
+        | Ask::EditorSize
+        | Ask::EditorCanResize
+        | Ask::EditorAdjustSize { .. }
+        | Ask::EditorSetSize { .. }
+        | Ask::EditorSetScale { .. } => false,
     }
 }
 

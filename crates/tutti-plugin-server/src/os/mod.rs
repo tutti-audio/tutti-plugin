@@ -8,12 +8,15 @@
 //!   was given is ready or the OS brought the thread something to do, and it does that before it returns. It may return
 //!   early. While the OS keeps the thread in a loop of its own (Windows' modal move, size and menu loops, macOS's event
 //!   tracking), the wait has [`Served`] do the server's work.
-//! - `Windows` makes the editor windows: `Windows::create` gives a hidden `Window`, and the first one connects to the
-//!   display, an error without one. `Windows::poll` gives what happened to the windows and was not told to [`Served`]
+//! - `Windows` makes the editor windows: `Windows::create` gives a hidden `Window` of the server's own, and
+//!   `Windows::create_inside` one inside a window of the app's (an error on macOS, which has none, and of kind
+//!   `InvalidInput` for an id that names no window). The first one connects to the display, an error without one. `Windows::poll` gives what happened to the windows and was not told to [`Served`]
 //!   during a wait. `Windows::unhandled` passes on the last key `poll` gave that the plugin did not take.
 //!   `Windows::watch` adds what a wait watches for the windows' sake.
-//! - `Window`, dropped to destroy it: its raw handle, `id`, `scale`, `resize`, `set_resizable`, `resizable` and `show`.
-//!   What `resize` and `set_resizable` do to the window is told to nobody.
+//! - `Window`, dropped to destroy it: its raw handle, `id`, `inside`, `scale`, `resize`, `set_resizable`, `resizable`,
+//!   `show` and `within`, which calls the plugin as the window needs the thread. What `resize` and `set_resizable` do to
+//!   the window is told to nobody. A window inside the app's that the OS destroys with the app's says `Event::Close`, and
+//!   from then on does nothing.
 //! - `pool` runs one pass of a thread's loop, with what the OS wants around it (macOS: an autorelease pool).
 //! - `Waker::wake`, from any thread: it allocates, locks and waits for nothing, and a wake before the wait is not lost.
 //! - `Descriptor`, one file descriptor of a plugin's run loop with its events; `watch` lists a run loop's, and `tell`

@@ -31,6 +31,14 @@ impl<T> Reply<T> {
         }
     }
 
+    /// A call that failed before the server was asked.
+    pub(crate) fn failed(error: Error, connection: Arc<Connection>) -> Reply<T> {
+        let (sender, answer) = mpsc::sync_channel(1);
+        // Room for one, and the receiver is here.
+        let _ = sender.send(Err(error));
+        Reply::new(answer, connection)
+    }
+
     /// Takes the answer if it has arrived. It never waits.
     ///
     /// # Errors

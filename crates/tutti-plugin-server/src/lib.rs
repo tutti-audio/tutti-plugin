@@ -19,9 +19,10 @@
 //!
 //! # Editors
 //!
-//! An editor opens in a window the server makes and runs on the main thread (`tutti_plugin_client::Editor`): on X11
-//! over a connection of its own, on Windows with the thread's messages, on macOS with an `NSApplication`, each made for
-//! the first window, so a server without a display loads and runs plugins as one with it.
+//! An editor opens in a window the server makes and runs on the main thread (`tutti_plugin_client::Editor`): one of its
+//! own, or, on X11 and Windows, one inside a window of the app's. On X11 they are made over a connection of the server's
+//! own, on Windows with the thread's messages, on macOS with an `NSApplication`, each made for the first window, so a
+//! server without a display loads and runs plugins as one with it.
 //!
 //! # Features
 //!

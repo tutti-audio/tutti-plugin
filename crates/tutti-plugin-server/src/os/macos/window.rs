@@ -15,6 +15,8 @@ use std::io;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
 
+use tutti_plugin_client::wire::Parent;
+
 use core_foundation_sys::base::{CFRelease, kCFAllocatorDefault};
 use core_foundation_sys::dictionary::CFDictionaryRef;
 use core_foundation_sys::runloop::{
@@ -314,6 +316,14 @@ impl Windows {
         Windows
     }
 
+    /// AppKit puts no window of one process into a window of another's.
+    pub(crate) fn create_inside(&mut self, _: Parent) -> io::Result<Window> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "macOS has no editor inside another app's window; `open` shows it in a window of the server's",
+        ))
+    }
+
     pub(crate) fn create(&mut self, title: &str) -> io::Result<Window> {
         let (_, mtm) = application()?;
         thread_local! {
@@ -368,6 +378,15 @@ impl Windows {
 impl Window {
     pub(crate) fn id(&self) -> WindowId {
         self.state.id
+    }
+
+    /// Every window here is the server's own.
+    pub(crate) fn inside(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn within<R>(&self, call: impl FnOnce() -> R) -> R {
+        call()
     }
 
     /// macOS sizes are logical: a plugin is given no scale but 1.

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
+use tutti_plugin_client::raw_window_handle::{RawWindowHandle, XlibWindowHandle};
 use tutti_plugin_types::{ErrorKind, Notice};
 use tutti_shared_plugin::transcript::Kind;
 use x11rb::connection::Connection as _;
@@ -28,6 +29,7 @@ use super::{
 use crate::Format;
 use crate::cases::{Ctx, close, load, transcripts, trigger_plugin};
 use crate::editor::{Calls, ended, is_clap};
+use crate::os::Raw;
 use crate::process::{end, run_a_block};
 use crate::spec::trigger;
 
@@ -41,11 +43,97 @@ pub(super) fn cases(format: Format) -> Vec<(&'static str, EditorCase)> {
         ("a_plugin_that_asks_with_its_editor_open_is_raised", raised),
         ("a_server_that_ends_closes_the_editor", server_ends),
         ("a_display_that_goes_closes_the_editor", display_goes),
+        (
+            "a_window_inside_takes_the_keys_under_the_pointer",
+            pointer_focus,
+        ),
+        ("a_plugins_window_inside_is_told_its_place", place),
     ];
     if format == Format::Vst3 {
         list.push(("the_view_is_told_of_focus_and_keys", focus_and_keys));
     }
     list
+}
+
+impl Screen {
+    pub(super) fn set_dpi(&self, dpi: u32) {
+        self.x.set_dpi(dpi);
+    }
+}
+
+/// A window of the app's, on the case's own connection.
+pub(super) struct AppWindow<'a> {
+    x: &'a Display,
+    window: u32,
+}
+
+impl<'a> AppWindow<'a> {
+    /// A mapped window at (50, 60) of the root.
+    pub(super) fn new(screen: &'a Screen) -> AppWindow<'a> {
+        let x = &screen.x;
+        let window = x.connection.generate_id().expect("an id");
+        x.connection
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                window,
+                x.root,
+                50,
+                60,
+                800,
+                600,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                x11rb::COPY_FROM_PARENT,
+                &CreateWindowAux::new(),
+            )
+            .expect("a window")
+            .check()
+            .expect("a window");
+        x.connection
+            .map_window(window)
+            .expect("mapped")
+            .check()
+            .expect("mapped");
+        AppWindow { x, window }
+    }
+
+    pub(super) fn id(&self) -> u64 {
+        self.window.into()
+    }
+
+    pub(super) fn handle(&self) -> Raw {
+        Raw(RawWindowHandle::Xlib(XlibWindowHandle::new(
+            self.window.into(),
+        )))
+    }
+
+    /// Destroys the window, as an app that goes wrong.
+    pub(super) fn destroy(&self) {
+        self.x
+            .connection
+            .destroy_window(self.window)
+            .expect("destroyed")
+            .check()
+            .expect("destroyed");
+    }
+
+    pub(super) fn exists(&self) -> bool {
+        self.x.geometry(self.window).is_some()
+    }
+
+    pub(super) fn children(&self) -> Vec<u64> {
+        let tree = self.x.connection.query_tree(self.window).expect("a tree");
+        let children = tree.reply().expect("the windows inside").children;
+        children.into_iter().map(u64::from).collect()
+    }
+
+    pub(super) fn sized(&self, window: u64, size: (u32, u32)) {
+        self.x.sized(window, size);
+    }
+
+    pub(super) fn gone(&self, window: u64) {
+        self.x.gone(window);
+    }
 }
 
 /// An `Xvfb` and this case's connection to it. The server ends when its last client leaves, so also when the test
@@ -254,6 +342,61 @@ impl Display {
         })
     }
 
+    /// Puts the pointer at this place of the root window.
+    fn warp(&self, x: i16, y: i16) {
+        self.connection
+            .warp_pointer(x11rb::NONE, self.root, 0, 0, 0, 0, x, y)
+            .expect("the pointer")
+            .check()
+            .expect("the pointer");
+    }
+
+    /// The window with the keyboard focus.
+    fn focused(&self) -> u32 {
+        let focus = self.connection.get_input_focus().expect("the focus");
+        focus.reply().expect("the focus").focus
+    }
+
+    fn set_active(&self, window: u32) {
+        let name = self.atom("_NET_ACTIVE_WINDOW");
+        self.connection
+            .change_property32(
+                PropMode::REPLACE,
+                self.root,
+                name,
+                AtomEnum::WINDOW,
+                &[window],
+            )
+            .expect("the active window")
+            .check()
+            .expect("the active window");
+    }
+
+    /// The XEmbed messages `window` is sent until it is given a key press.
+    fn told_until_a_key(&self, window: u32) -> Vec<u32> {
+        let embed = self.atom("_XEMBED");
+        let mut told = Vec::new();
+        self.event("a key", |event| match event {
+            Event::ClientMessage(m) if m.window == window && m.type_ == embed => {
+                told.push(m.data.as_data32()[1]);
+                None
+            }
+            Event::KeyPress(key) if key.event == window => Some(()),
+            _ => None,
+        });
+        told
+    }
+
+    /// The place the next `ConfigureNotify` another client sends `window` says it is at.
+    fn placed(&self, window: u32) -> (i16, i16) {
+        self.event("a place", |event| match event {
+            Event::ConfigureNotify(n) if n.window == window && n.response_type & 0x80 != 0 => {
+                Some((n.x, n.y))
+            }
+            _ => None,
+        })
+    }
+
     fn focus(&self, window: u32) {
         self.connection
             .set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME)
@@ -262,7 +405,7 @@ impl Display {
             .expect("focus");
     }
 
-    fn set_dpi(&self, dpi: u32) {
+    pub(super) fn set_dpi(&self, dpi: u32) {
         self.connection
             .change_property8(
                 PropMode::REPLACE,
@@ -367,6 +510,69 @@ fn embedded(ctx: &Ctx<'_>, screen: &Screen) {
     x.press(window, b'a');
     assert_eq!(x.pressed(child), x.keycode(b'a'.into()));
     close(plugin);
+}
+
+/// Inside the app's window, the pointer brings the keyboard with it while the app is the active window, and leaving
+/// takes it back (as yabridge does).
+fn pointer_focus(ctx: &Ctx<'_>, screen: &Screen) {
+    let x = &screen.x;
+    x.warp(1900, 1000);
+    let app = AppWindow::new(screen);
+    let mut plugin = load(ctx);
+    open_in(editor(&mut plugin), &app);
+    let inside = u32::try_from(app.children()[0]).expect("an X window");
+    let child = x.plugin_window(inside);
+    assert_eq!(x.told(child), 0, "XEMBED_EMBEDDED_NOTIFY");
+    until("the plugin's window is mapped", || {
+        x.mapped(child).then_some(())
+    });
+    let window = u32::try_from(app.id()).expect("an X window");
+    x.focus(window);
+
+    // Another app's window is the active one.
+    x.set_active(x.root);
+    x.warp(60, 70);
+    x.warp(1900, 1000);
+    // The app's is: what the plugin is told from here to the key is of this visit alone.
+    x.set_active(window);
+    x.warp(60, 70);
+    until("the focus comes", || (x.focused() == inside).then_some(()));
+    x.press(inside, b'a');
+    assert_eq!(x.told_until_a_key(child), [1, 4]);
+    x.warp(1900, 1000);
+    until("the focus goes back", || {
+        (x.focused() == window).then_some(())
+    });
+    assert_eq!(x.told(child), 5, "XEMBED_FOCUS_OUT");
+    assert_eq!(x.told(child), 2, "XEMBED_WINDOW_DEACTIVATE");
+    close(plugin);
+}
+
+/// The plugin's window is sent its place on the root window when it is embedded and when the app's window moves.
+fn place(ctx: &Ctx<'_>, screen: &Screen) {
+    let x = &screen.x;
+    let app = AppWindow::new(screen);
+    let mut plugin = load(ctx);
+    open_in(editor(&mut plugin), &app);
+    let inside = u32::try_from(app.children()[0]).expect("an X window");
+    let child = x.plugin_window(inside);
+    assert_eq!(x.placed(child), (50, 60));
+    let window = u32::try_from(app.id()).expect("an X window");
+    let moved = ConfigureWindowAux::new().x(200).y(100);
+    x.connection
+        .configure_window(window, &moved)
+        .expect("moved")
+        .check()
+        .expect("moved");
+    until("the new place", || {
+        (x.placed(child) == (200, 100)).then_some(())
+    });
+    close(plugin);
+}
+
+fn open_in(mut editor: tutti_plugin_client::Editor<'_>, app: &AppWindow<'_>) {
+    let opened = editor.open_in(&app.handle(), 1.0).recv_timeout(LIMIT);
+    opened.unwrap_or_else(|e| panic!("open_in: {e}"));
 }
 
 /// VST 3 is told of the focus and the keys; a key its view takes goes no further.

@@ -17,6 +17,7 @@ use tutti_rt_main_thread::MainThreadMarker;
 use crate::audio::Signal;
 use crate::os::{self, Waker};
 use crate::plugins::active::{Active, End};
+use crate::plugins::editor::Place;
 
 /// One loaded plugin.
 struct Instance {
@@ -328,7 +329,15 @@ impl Plugins {
                 }
                 answer
             }
-            Ask::OpenEditor { title } => self.open_editor(id, &title),
+            Ask::OpenEditor { title } => self.open_editor(id, Place::Own(&title)),
+            Ask::OpenEditorIn { parent, scale } => {
+                self.open_editor(id, Place::Inside(parent, scale))
+            }
+            ask @ (Ask::EditorSize
+            | Ask::EditorCanResize
+            | Ask::EditorAdjustSize { .. }
+            | Ask::EditorSetSize { .. }
+            | Ask::EditorSetScale { .. }) => self.lay_out(id, &ask),
             Ask::CloseEditor => {
                 if !self.plugins.contains_key(&id) {
                     return Err(closed(name));

@@ -1196,6 +1196,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "postcard",
+ "raw-window-handle",
  "serde",
  "tutti-buffers",
  "tutti-events",
@@ -1235,6 +1236,7 @@ dependencies = [
  "tutti-rt-scope",
  "tutti-shared-plugin",
  "tutti-units",
+ "windows-sys",
  "x11rb",
 ]
 

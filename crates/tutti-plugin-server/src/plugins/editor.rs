@@ -1,42 +1,67 @@
-//! The plugins' editors, each in a window of the server's.
+//! The plugins' editors, each in a window of the server's: its own, or one inside a window of the app's.
 //!
 //! The order of the calls is `gui.h`'s and the SDK's sample host's, which `tutti-plugin-host` follows inside its
 //! `open_sized`: the editor is made and given the scale, asked for its size and whether it resizes, the window is given
 //! that size, the editor is put in it, and then the window is shown. It goes the other way round at the end: the editor
 //! first, then the window.
+//!
+//! A window of the server's own is the server's to size. One inside the app's has the app's size: the plugin's resize is
+//! answered no and told to the app, which gives the new size with `set_size`, as a host that cannot answer at once does
+//! in process.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::io;
 use std::rc::Rc;
 
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
-use tutti_plugin_client::wire::{Answer, Message};
+use tutti_plugin_client::wire::{Answer, Ask, Message, Parent};
 use tutti_plugin_client::{Error, ErrorKind, InstanceId, Notice};
 use tutti_plugin_host::{Editor, EditorSize};
 
 use crate::os::{self, Event, WindowId};
 use crate::plugins::{Instance, Plugins, State, closed};
 
-/// The window of one plugin's editor, while it is open: the server's, and what the plugin's own resizes reach.
-pub(super) type Slot = Rc<RefCell<Option<Rc<os::Window>>>>;
+/// The window of one plugin's editor, as the server and the plugin's own resizes reach it.
+#[derive(Default)]
+pub(super) struct Shared {
+    /// While the editor is open.
+    window: RefCell<Option<Rc<os::Window>>>,
+    /// The size the plugin last asked of an editor inside the app's window, until the app is told.
+    asked: Cell<Option<EditorSize>>,
+}
+
+pub(super) type Slot = Rc<Shared>;
+
+/// Where an editor is opened.
+pub(super) enum Place<'a> {
+    /// In a window of the server's own, with this title.
+    Own(&'a str),
+    /// In a window inside the app's, at the app's scale.
+    Inside(Parent, f64),
+}
 
 /// The most events of the windows taken in one pass.
 const EVENTS: usize = 100;
 
 /// The window as the host keeps it, which so outlives the editor in it.
-struct Parent(Rc<os::Window>);
+struct Kept(Rc<os::Window>);
 
-impl HasWindowHandle for Parent {
+impl HasWindowHandle for Kept {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         self.0.window_handle()
     }
 }
 
-/// What a plugin's resize of its editor does: the window takes the size at once, and the plugin is told whether it did.
+/// What a plugin's resize of its editor does. A window of the server's own takes the size at once, and the plugin is told
+/// whether it did; for one inside the app's the answer is no, and the size is kept for the app.
 pub(super) fn resize(slot: Slot) -> impl FnMut(EditorSize) -> bool + 'static {
-    move |size| {
-        slot.borrow()
-            .as_ref()
-            .is_some_and(|window| window.resize(size))
+    move |size| match slot.window.borrow().as_ref() {
+        Some(window) if window.inside() => {
+            slot.asked.set(Some(size));
+            false
+        }
+        Some(window) => window.resize(size),
+        None => false,
     }
 }
 
@@ -56,17 +81,35 @@ impl Plugins {
     }
 
     fn window(&self, id: InstanceId) -> Option<Rc<os::Window>> {
-        self.plugins.get(&id)?.window.borrow().clone()
+        self.plugins.get(&id)?.window.window.borrow().clone()
+    }
+
+    /// Calls `f` on the editor of `id` with the thread as its window needs it.
+    fn with_editor<R>(
+        &mut self,
+        id: InstanceId,
+        f: impl FnOnce(&mut Editor<'_>) -> R,
+    ) -> Option<R> {
+        let window = self.window(id);
+        let mut editor = self.editor(id)?;
+        Some(match window {
+            Some(window) => window.within(|| f(&mut editor)),
+            None => f(&mut editor),
+        })
     }
 
     fn of(&self, window: WindowId) -> Option<InstanceId> {
         self.plugins.iter().find_map(|(&id, instance)| {
-            let slot = instance.window.borrow();
+            let slot = instance.window.window.borrow();
             (slot.as_ref()?.id() == window).then_some(id)
         })
     }
 
-    pub(super) fn open_editor(&mut self, id: InstanceId, title: &str) -> Result<Answer, Error> {
+    pub(super) fn open_editor(
+        &mut self,
+        id: InstanceId,
+        place: Place<'_>,
+    ) -> Result<Answer, Error> {
         let instance = self.plugins.get_mut(&id).ok_or_else(|| closed("open"))?;
         let slot = Rc::clone(&instance.window);
         let Some(mut editor) = instance.editor() else {
@@ -76,43 +119,128 @@ impl Plugins {
             ));
         };
         // A window without an editor is one that is yet to be closed.
-        if editor.is_open() || slot.borrow().is_some() {
+        if editor.is_open() || slot.window.borrow().is_some() {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
                 "open: the editor is open already",
             ));
         }
-        let window = self
-            .windows
-            .create(title)
-            .map(Rc::new)
-            .map_err(|e| Error::new(ErrorKind::Unsupported, format!("open: {e}")))?;
+        let window = match place {
+            Place::Own(title) => self.windows.create(title),
+            Place::Inside(parent, _) => self.windows.create_inside(parent),
+        };
+        let window = window.map(Rc::new).map_err(|e| {
+            let kind = match e.kind() {
+                io::ErrorKind::InvalidInput => ErrorKind::InvalidInput,
+                _ => ErrorKind::Unsupported,
+            };
+            Error::new(kind, format!("open: {e}"))
+        })?;
         // There before the plugin is called: it may resize from inside any call.
-        *slot.borrow_mut() = Some(Rc::clone(&window));
-        let opened = editor.open_sized(
-            Parent(Rc::clone(&window)),
-            window.scale(),
-            |size, resizable| {
+        *slot.window.borrow_mut() = Some(Rc::clone(&window));
+        slot.asked.set(None);
+        let opened = window.within(|| {
+            let scale = match place {
+                Place::Own(_) => window.scale(),
+                Place::Inside(_, scale) => scale,
+            };
+            editor.open_sized(Kept(Rc::clone(&window)), scale, |size, resizable| {
                 window.set_resizable(resizable);
                 window.resize(size);
-            },
-        );
-        if let Err(error) = opened {
-            let left = slot.borrow_mut().take();
-            drop(left);
-            return Err(error);
-        }
-        window.set_resizable(editor.can_resize());
-        // What it is now, attached: a plugin without a size before has one, and one may have changed it.
-        if let Ok(size) = editor.size() {
-            window.resize(size);
-        }
+            })?;
+            window.set_resizable(editor.can_resize());
+            // What it is now, attached: a plugin without a size before has one, and one may have changed it.
+            let size = editor.size();
+            if let Ok(size) = size {
+                window.resize(size);
+            }
+            // The app is to give its window the size, so it has to be told one.
+            match place {
+                Place::Own(_) => Ok(Answer::EditorOpened),
+                Place::Inside(..) => size.map(Answer::Embedded).inspect_err(|_| editor.close()),
+            }
+        });
+        let answer = match opened {
+            Ok(answer) => answer,
+            Err(error) => {
+                let left = slot.window.borrow_mut().take();
+                drop(left);
+                slot.asked.set(None);
+                return Err(error);
+            }
+        };
         window.show();
         self.tell(&Message::Editor {
             plugin: id,
             open: true,
         });
-        Ok(Answer::EditorOpened)
+        Ok(answer)
+    }
+
+    /// Fails for an editor in a window of the server's own, which the app does not lay out.
+    fn inside_apps(&self, call: &str, id: InstanceId) -> Result<(), Error> {
+        match self.window(id) {
+            Some(window) if !window.inside() => Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!(
+                    "{call}: the editor is in a window of the server's, which sizes it and tells it the scale"
+                ),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The calls the app lays an editor out with.
+    pub(super) fn lay_out(&mut self, id: InstanceId, ask: &Ask<'_>) -> Result<Answer, Error> {
+        let name = ask.name();
+        if !self.plugins.contains_key(&id) {
+            return Err(closed(name));
+        }
+        let none = || {
+            Error::new(
+                ErrorKind::Unsupported,
+                format!("{name}: the plugin has no editor"),
+            )
+        };
+        match *ask {
+            Ask::EditorSize => self
+                .with_editor(id, |editor| editor.size())
+                .ok_or_else(none)?
+                .map(Answer::EditorSize),
+            Ask::EditorCanResize => Ok(Answer::EditorCanResize(
+                self.with_editor(id, |editor| editor.can_resize())
+                    .unwrap_or(false),
+            )),
+            Ask::EditorAdjustSize { size } => {
+                self.inside_apps(name, id)?;
+                self.with_editor(id, |editor| editor.adjust_size(size))
+                    .ok_or_else(none)?
+                    .map(Answer::EditorSize)
+            }
+            Ask::EditorSetSize { size } => {
+                self.inside_apps(name, id)?;
+                let window = self.window(id);
+                self.with_editor(id, |editor| {
+                    // The app's window has the size already, and ours in it is to be as large, before the editor draws.
+                    if let Some(window) = &window {
+                        window.resize(size);
+                    }
+                    editor.set_size(size)
+                })
+                .ok_or_else(none)?
+                .map(|()| Answer::EditorSet)
+            }
+            Ask::EditorSetScale { scale } => {
+                self.inside_apps(name, id)?;
+                self.with_editor(id, |editor| editor.set_scale(scale))
+                    .ok_or_else(none)?
+                    .map(|()| Answer::EditorSet)
+            }
+            _ => Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!("{name}: not a call of the editor's layout"),
+            )),
+        }
     }
 
     /// Records that the editor of `id` is closed, for [`finish`](Plugins::finish) to end.
@@ -128,11 +256,12 @@ impl Plugins {
             return;
         };
         // Out of the slot first: a resize from inside the close is refused.
-        let Some(window) = instance.window.borrow_mut().take() else {
+        let Some(window) = instance.window.window.borrow_mut().take() else {
             return;
         };
+        instance.window.asked.set(None);
         if let Some(mut editor) = instance.editor() {
-            editor.close();
+            window.within(|| editor.close());
         }
         drop(window);
         self.tell(&Message::Editor {
@@ -143,17 +272,30 @@ impl Plugins {
 
     /// Does what `notices` of `id` ask of its window, and drops those that were the server's alone to answer.
     pub(super) fn editor_notices(&mut self, id: InstanceId, notices: &mut Vec<Notice>) {
+        let asked = self
+            .plugins
+            .get(&id)
+            .and_then(|instance| instance.window.asked.take());
+        if let Some(size) = asked
+            && !notices.iter().any(|n| matches!(n, Notice::EditorResize(_)))
+        {
+            notices.push(Notice::EditorResize(size));
+        }
         notices.retain(|notice| match *notice {
-            // Asked off the main thread, so not through the resize of the load.
-            Notice::EditorResize(size) => {
-                if let Some(window) = self.window(id)
-                    && window.resize(size)
-                    && let Some(mut editor) = self.editor(id)
-                {
-                    let _ = editor.set_size(size);
+            // One asked off the main thread, not through the resize of the load, is answered here for a window of the
+            // server's own. One inside the app's is the app's to answer.
+            Notice::EditorResize(size) => match self.window(id) {
+                Some(window) if window.inside() => true,
+                Some(window) => {
+                    if window.resize(size)
+                        && let Some(mut editor) = self.editor(id)
+                    {
+                        let _ = editor.set_size(size);
+                    }
+                    false
                 }
-                false
-            }
+                None => false,
+            },
             // `gui.h`: after `closed` the host closes, and destroys an editor the plugin says is destroyed. The client
             // is told once that is done.
             Notice::EditorClosed => {
@@ -189,11 +331,14 @@ impl Plugins {
         let Some(id) = self.of(window) else {
             return false;
         };
+        let inside = self.window(id).is_some_and(|window| window.inside());
         let handled = match event {
             Event::Close => {
                 self.closed_editor(id);
                 false
             }
+            // The app sizes a window inside its own and tells its scale.
+            Event::Resized(_) | Event::Scale(_) if inside => false,
             Event::Resized(asked) => {
                 let size = self.sizing(window, asked);
                 if let Some(window) = self.window(id) {
@@ -219,12 +364,12 @@ impl Plugins {
                 false
             }
             Event::Focus(focused) => {
-                if let Some(mut editor) = self.editor(id) {
-                    editor.focus(focused);
-                }
+                self.with_editor(id, |editor| editor.focus(focused));
                 false
             }
-            Event::Key(event) => self.editor(id).is_some_and(|mut e| e.key(&event)),
+            Event::Key(event) => self
+                .with_editor(id, |editor| editor.key(&event))
+                .unwrap_or(false),
         };
         // What the plugin raised on this thread runs no wake.
         self.notices(id);

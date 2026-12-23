@@ -7,6 +7,10 @@
 //! the SDK sample host's: `createView`, `setFrame`, `getSize`, `canResize`, the scale, `attached`. The window then
 //! takes the size the attached editor has.
 
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+mod embedded;
+#[cfg(windows)]
+mod windows;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod x11;
 
@@ -26,6 +30,7 @@ use crate::cases::{
     trigger_plugin, try_load,
 };
 use crate::hosting::{Controller, Plugin, Processor};
+use crate::os::Raw;
 use crate::process::{end, layout, setup};
 use crate::spec::{self, trigger};
 
@@ -107,7 +112,19 @@ pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
         ("a_plugin_that_asks_for_its_editor_is_heard", requested),
         ("a_size_that_overflows_is_malformed", overflow),
         ("no_editor_from_a_plugin_without_one", none),
+        (
+            "a_window_of_the_servers_is_not_the_apps_to_lay_out",
+            own_window_layout,
+        ),
+        (
+            "a_window_of_a_system_without_embedding_is_unsupported",
+            no_embedding,
+        ),
     ];
+    #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+    list.extend(embedded::cases(format));
+    #[cfg(windows)]
+    list.extend(windows::cases(format));
     // A plugin has no run loop to have a timer on where VST 3's has none.
     if crate::run_loop::has_run_loop(format) {
         list.push(("a_timer_is_served_with_the_editor_open", timer));
@@ -196,29 +213,29 @@ impl Woken {
     }
 }
 
-/// Whether the display has a scale to tell, and the scale of a screen nobody has set one for.
-fn scaled() -> Vec<(Kind, u32, f64)> {
-    if SCALED {
-        vec![(Kind::EditorScale, 0, 1.0)]
-    } else {
-        vec![]
-    }
-}
-
 /// The calls of an open: the parent, a window of the server's, is left out of the figure.
 fn opened(format: Format) -> Vec<(Kind, u32, f64)> {
+    opened_at(format, SCALED.then_some(1.0))
+}
+
+/// [`opened`] at the scale told, when one is.
+fn opened_at(format: Format, scale: Option<f64>) -> Vec<(Kind, u32, f64)> {
+    let scaled: Vec<(Kind, u32, f64)> = scale
+        .map(|scale| (Kind::EditorScale, 0, scale))
+        .into_iter()
+        .collect();
     let sized = [(Kind::EditorCanResize, 0, 0.0), (Kind::EditorSize, 0, 0.0)];
     let parent = (Kind::EditorParent, SYSTEM, 0.0);
     let mut calls = Vec::new();
     if is_clap(format) {
         calls.push((Kind::EditorCreate, SYSTEM, 0.0));
-        calls.extend(scaled());
+        calls.extend(scaled.clone());
         calls.extend(sized);
         calls.push(parent);
         calls.push((Kind::EditorShow, 0, 0.0));
     } else {
         calls.extend([sized[1], sized[0]]);
-        calls.extend(scaled());
+        calls.extend(scaled);
         calls.push(parent);
     }
     // Attached: whether it resizes and how large it is, for the window.
@@ -352,9 +369,14 @@ fn refused_scale(ctx: &Ctx<'_>, _: &Screen) {
     close(plugin);
 }
 
-/// Closing or dropping a plugin with an open editor, inactive or active, ends the editor before the plugin, and its
-/// window goes.
 fn closed_with_plugin(ctx: &Ctx<'_>, screen: &Screen) {
+    let open = |plugin: &mut Plugin| open(editor(plugin));
+    ends_with_plugin(ctx, &open, &|window| screen.gone(window));
+}
+
+/// Closing or dropping a plugin with an open editor, inactive or active, ends the editor before the plugin, and its
+/// window goes. `open` opens the editor, and `gone` waits until its window has gone.
+fn ends_with_plugin(ctx: &Ctx<'_>, open: &dyn Fn(&mut Plugin), gone: &dyn Fn(u64)) {
     type End = fn(&Ctx<'_>, Plugin);
     let ends: [(&str, End); 4] = [
         ("Plugin::close", |_, plugin| close(plugin)),
@@ -371,7 +393,7 @@ fn closed_with_plugin(ctx: &Ctx<'_>, screen: &Screen) {
     ];
     for (name, finish) in ends {
         let mut plugin = load(ctx);
-        open(editor(&mut plugin));
+        open(&mut plugin);
         let saved = transcripts(&mut plugin);
         let serial = serial(saved.clone());
         let handle = parent(saved);
@@ -391,13 +413,13 @@ fn closed_with_plugin(ctx: &Ctx<'_>, screen: &Screen) {
             "{name}: {kinds:?}"
         );
         assert!(!in_use(ctx, handle), "{name}");
-        screen.gone(handle);
+        gone(handle);
         close(probe);
     }
 }
 
 /// What `find` finds, once it does.
-fn loop_until<T>(what: &str, mut find: impl FnMut() -> Option<T>) -> T {
+pub(crate) fn loop_until<T>(what: &str, mut find: impl FnMut() -> Option<T>) -> T {
     let limit = std::time::Instant::now() + LIMIT;
     loop {
         if let Some(found) = find() {
@@ -555,6 +577,78 @@ fn closed_in_a_loop(ctx: &Ctx<'_>, _: &Screen) {
     loaded.hear(&Notice::StateDirty);
     close(loaded.plugin);
     close(load(ctx));
+}
+
+/// `set_size`, `set_scale` and `adjust_size` are of an app's own window: for one of the server's they fail by name and
+/// the plugin is not called. `size` and `can_resize` answer for both.
+fn own_window_layout(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    open(editor(&mut plugin));
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    let asked = tutti_plugin_types::EditorSize::new(430, 310);
+    let refused = [
+        ("set_size: ", answer(editor(&mut plugin).set_size(asked))),
+        ("set_scale: ", answer(editor(&mut plugin).set_scale(2.0))),
+        (
+            "adjust_size: ",
+            editor(&mut plugin)
+                .adjust_size(asked)
+                .recv_timeout(LIMIT)
+                .map(drop)
+                .map_err(Into::into),
+        ),
+    ];
+    for (call, result) in refused {
+        let error = result.expect_err(call);
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+        assert!(error.reason().starts_with(call), "{error}");
+    }
+    assert_eq!(calls.of(&mut plugin), []);
+    let size = editor(&mut plugin)
+        .size()
+        .recv_timeout(LIMIT)
+        .expect("a size");
+    assert_eq!((size.width, size.height), START);
+    let can = editor(&mut plugin).can_resize().recv_timeout(LIMIT);
+    assert!(can.expect("answered"));
+    close(plugin);
+}
+
+/// A window of AppKit's or Wayland's is refused before the server is asked, with the way that works named. So is any
+/// window on macOS, whose server has no embedding.
+fn no_embedding(ctx: &Ctx<'_>, _: &Screen) {
+    use client::raw_window_handle::{
+        AppKitWindowHandle, RawWindowHandle, WaylandWindowHandle, XlibWindowHandle,
+    };
+    let dangling = std::ptr::NonNull::<std::ffi::c_void>::dangling();
+    let mut handles = vec![
+        RawWindowHandle::AppKit(AppKitWindowHandle::new(dangling)),
+        RawWindowHandle::Wayland(WaylandWindowHandle::new(dangling)),
+    ];
+    if cfg!(target_os = "macos") {
+        handles.push(RawWindowHandle::Xlib(XlibWindowHandle::new(1)));
+    }
+    let mut plugin = load(ctx);
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    for handle in handles {
+        let error = editor(&mut plugin)
+            .open_in(&Raw(handle), 1.0)
+            .recv_timeout(LIMIT)
+            .map(drop)
+            .map_err(tutti_plugin_types::Error::from)
+            .expect_err("no embedding");
+        assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+        assert!(error.reason().contains("`open`"), "{error}");
+        assert!(!editor(&mut plugin).is_open());
+    }
+    let made = calls.of(&mut plugin);
+    assert!(
+        made.iter().all(|call| call.0 != Kind::EditorParent),
+        "{made:?}"
+    );
+    close(plugin);
 }
 
 fn hide(ctx: &Ctx<'_>, _: &Screen) {

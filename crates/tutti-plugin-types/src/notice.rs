@@ -84,7 +84,8 @@ pub enum Notice {
     /// The plugin asks for its editor to be opened.
     EditorRequested,
     /// The plugin asked, from a thread that is not the main one, for its editor to have this size; the last ask wins.
-    /// The app resizes its window and gives the editor the size (`set_size`).
+    /// The app resizes its window and gives the editor the size (`set_size`). `tutti-plugin-client` also gives it for
+    /// every ask of an editor inside a window of the app's, which its server answers no.
     EditorResize(EditorSize),
     /// The plugin says its window was closed or its connection to it lost (CLAP `gui.closed`). Where the plugin says
     /// the editor was destroyed the host has ended it, and it is not open (but for a take inside its

@@ -10,15 +10,15 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, Error, ErrorKind, InstanceId, Notice, ParamId, ParamInfo,
-    Ports, Setup, State,
+    Activation, Closed, ControllerCounts, EditorSize, Error, ErrorKind, InstanceId, Notice,
+    ParamId, ParamInfo, Ports, Setup, State,
 };
 use tutti_units::Normalized;
 
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -39,6 +39,15 @@ pub struct Request<'a> {
     pub call: u64,
     pub plugin: InstanceId,
     pub ask: Ask<'a>,
+}
+
+/// A window of the app's, by the id its window system knows it by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Parent {
+    /// An X11 window.
+    X11(u32),
+    /// A Win32 `HWND`.
+    Win32(u64),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -94,7 +103,25 @@ pub enum Ask<'a> {
     OpenEditor {
         title: Cow<'a, str>,
     },
+    /// Opens the editor in a window of the server's inside `parent`, at `scale`.
+    OpenEditorIn {
+        parent: Parent,
+        scale: f64,
+    },
     CloseEditor,
+    /// The size of the editor.
+    EditorSize,
+    EditorCanResize,
+    EditorAdjustSize {
+        size: EditorSize,
+    },
+    /// The app resized its window.
+    EditorSetSize {
+        size: EditorSize,
+    },
+    EditorSetScale {
+        scale: f64,
+    },
     Close,
 }
 
@@ -116,8 +143,13 @@ impl Ask<'_> {
             Ask::TextToValue { .. } => "text_to_value",
             Ask::ToPlain { .. } => "to_plain",
             Ask::ToNormalized { .. } => "to_normalized",
-            Ask::OpenEditor { .. } => "open",
+            Ask::OpenEditor { .. } | Ask::OpenEditorIn { .. } => "open",
             Ask::CloseEditor => "close",
+            Ask::EditorSize => "size",
+            Ask::EditorCanResize => "can_resize",
+            Ask::EditorAdjustSize { .. } => "adjust_size",
+            Ask::EditorSetSize { .. } => "set_size",
+            Ask::EditorSetScale { .. } => "set_scale",
             Ask::Close => "close",
         }
     }
@@ -171,7 +203,13 @@ pub enum Answer {
     Text(String),
     Plain(f64),
     EditorOpened,
+    /// Of [`Ask::OpenEditorIn`], with the editor's size.
+    Embedded(EditorSize),
     EditorClosed,
+    EditorSize(EditorSize),
+    EditorCanResize(bool),
+    /// Of [`Ask::EditorSetSize`] and [`Ask::EditorSetScale`].
+    EditorSet,
     Closed(Closed),
 }
 

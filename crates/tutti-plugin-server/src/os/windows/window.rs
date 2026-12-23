@@ -1,9 +1,21 @@
-//! The editor windows on Windows: top-level windows of one class, whose procedure tells the server what happens to them.
+//! The editor windows on Windows, of one class, whose procedure tells the server what happens to them: top-level ones,
+//! and children of a window of the app's.
 //!
 //! What the VST 3 SDK's sample host does is followed (`editorhost`, `win32/window.cpp`): the size a user drags to is
 //! asked of the plugin in `WM_SIZING`, a change of DPI is told as a new scale, and the window gives the focus on to the
 //! plugin's window inside it. Windows moves, sizes and tracks menus in loops of its own, inside the window procedure, so
 //! each window has a timer whose `WM_TIMER` gives the server a turn there.
+//!
+//! A child of another process's window shares its input with it: the system attaches the two threads' queues, and what
+//! is sent between them is waited for. So the child is made with `WS_EX_NOPARENTNOTIFY`, passes no notice of the
+//! plugin's windows or of a cursor up, and takes no activation. What is left goes to the app's thread: the system's own
+//! messages when a window is made or destroyed inside it and when the focus moves, and a click's `WM_MOUSEACTIVATE` or
+//! a wheel nothing took, which `DefWindowProc` passes to the parent.
+//!
+//! A window shares its parent's DPI awareness context, since a parent hosts no child of a higher one, also with mixed
+//! hosting (`SetThreadDpiHostingBehavior`, which is for the thread that made the parent, and lets it host lower ones
+//! only). The plugin is called with the thread in that context ([`Window::within`]), so its windows are made in it, and
+//! sizes are in the units of the app's window.
 
 use std::cell::Cell;
 use std::io;
@@ -15,24 +27,29 @@ use std::sync::OnceLock;
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
+use tutti_plugin_client::wire::Parent;
 use tutti_plugin_host::EditorSize;
 use tutti_plugin_host::keyboard_types::{Key, NamedKey};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
+use windows_sys::Win32::UI::HiDpi::{
+    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT, GetDpiForWindow, GetWindowDpiAwarenessContext,
+    SetThreadDpiAwarenessContext,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, MAPVK_VK_TO_CHAR, MapVirtualKeyW, SetFocus,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GW_CHILD, GWL_STYLE,
-    GWLP_USERDATA, GetClientRect, GetWindow, GetWindowLongPtrW, GetWindowRect, IDC_ARROW,
-    LoadCursorW, RegisterClassExW, SIZE_MINIMIZED, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_DPICHANGED, WM_KEYDOWN,
-    WM_KEYUP, WM_SETFOCUS, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
-    WMSZ_BOTTOMLEFT, WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WNDCLASSEXW, WS_CAPTION,
-    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SIZEBOX,
-    WS_SYSMENU, WS_VISIBLE,
+    GWLP_USERDATA, GetClientRect, GetWindow, GetWindowLongPtrW, GetWindowRect, HTCLIENT, IDC_ARROW,
+    IsChild, IsWindow, LoadCursorW, RegisterClassExW, SIZE_MINIMIZED, SW_SHOWNA, SW_SHOWNORMAL,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetCursor,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE,
+    WM_ACTIVATE, WM_CLOSE, WM_DPICHANGED, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_NCDESTROY,
+    WM_PARENTNOTIFY, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WNDCLASSEXW,
+    WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOPARENTNOTIFY,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SIZEBOX, WS_SYSMENU, WS_VISIBLE,
 };
 
 use crate::os::windows::Descriptor;
@@ -50,7 +67,12 @@ const RESIZING: u32 = WS_SIZEBOX | WS_MAXIMIZEBOX;
 const SIDE: u32 = 32767;
 
 struct State {
-    window: HWND,
+    /// Null once the system has destroyed it, with the app's window it was inside.
+    window: Cell<HWND>,
+    /// The window's number, which outlives it.
+    id: WindowId,
+    /// The app's window's context, for a window inside it; `None` for a top-level one.
+    inside: Option<DPI_AWARENESS_CONTEXT>,
     /// The size of the client area the server last gave or was last told.
     size: Cell<(u32, u32)>,
     /// The server is changing the window, whose sizes on the way are nobody's news.
@@ -95,19 +117,50 @@ impl Windows {
         if window.is_null() {
             return Err(failed());
         }
-        let state = Rc::new(State {
-            window,
-            size: Cell::new((0, 0)),
-            own: Cell::new(false),
-            resizable: Cell::new(false),
-        });
-        // SAFETY: a window of this thread. The pointer is to the `State` the `Window` keeps, and is taken back before
-        // the window is destroyed. The timer is the window's and ends with it.
-        unsafe {
-            SetWindowLongPtrW(window, GWLP_USERDATA, Rc::as_ptr(&state) as isize);
-            SetTimer(window, TURN, TURN_EVERY, None);
+        Ok(Window::new(window, None))
+    }
+
+    pub(crate) fn create_inside(&mut self, parent: Parent) -> io::Result<Window> {
+        let none = |why: &str| io::Error::new(io::ErrorKind::InvalidInput, why.to_owned());
+        let Parent::Win32(parent) = parent else {
+            return Err(none("an X11 window, and the server's windows are Win32's"));
+        };
+        let parent = parent as usize as HWND;
+        // SAFETY: a look at the number, which need name no window.
+        if unsafe { IsWindow(parent) } == 0 {
+            return Err(none("no window has the id"));
         }
-        Ok(Window(state))
+        let failed = || {
+            let why = io::Error::last_os_error();
+            io::Error::other(format!("no window was made inside the app's: {why}"))
+        };
+        let class = class().ok_or_else(failed)?;
+        // SAFETY: as above: a window that went meanwhile gives no context, and no window is made in it.
+        let context = unsafe { GetWindowDpiAwarenessContext(parent) };
+        let window = in_context(context, || {
+            // SAFETY: the class is registered and its name lives for the call. `parent` is a window of another
+            // process or of this one, which the system checks.
+            served::without(|| unsafe {
+                CreateWindowExW(
+                    WS_EX_NOPARENTNOTIFY,
+                    class.as_ptr(),
+                    ptr::null(),
+                    WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                    0,
+                    0,
+                    1,
+                    1,
+                    parent,
+                    ptr::null_mut(),
+                    GetModuleHandleW(ptr::null()),
+                    ptr::null(),
+                )
+            })
+        });
+        if window.is_null() {
+            return Err(failed());
+        }
+        Ok(Window::new(window, Some(context)))
     }
 
     pub(crate) fn poll(&mut self) -> Option<(WindowId, Event)> {
@@ -119,6 +172,25 @@ impl Windows {
 
     /// Nothing: the windows' events come to the thread itself.
     pub(crate) fn watch<K>(&self, _: K, _: &mut Vec<(K, Descriptor)>) {}
+}
+
+/// Runs `call` with the thread's DPI awareness context `context`, when the system takes it.
+fn in_context<R>(context: DPI_AWARENESS_CONTEXT, call: impl FnOnce() -> R) -> R {
+    /// Puts the thread's own back, also past a panic.
+    struct Restore(DPI_AWARENESS_CONTEXT);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the context the thread had.
+                unsafe { SetThreadDpiAwarenessContext(self.0) };
+            }
+        }
+    }
+
+    // SAFETY: a context the system gave; one it does not take changes nothing and gives null.
+    let _restore = Restore(unsafe { SetThreadDpiAwarenessContext(context) });
+    call()
 }
 
 /// The class of the windows, registered once; `None` when it is refused.
@@ -172,12 +244,12 @@ fn frame(window: HWND) -> (i32, i32) {
 
 /// `WM_SIZING`: puts in `rect`, the window the user drags to by `edge`, the size the plugin would have.
 fn constrain(state: &State, edge: u32, rect: &mut RECT) {
-    let (wide, high) = frame(state.window);
+    let (wide, high) = frame(state.window.get());
     let asked = EditorSize::new(
         u32::try_from(rect.right - rect.left - wide).unwrap_or(0),
         u32::try_from(rect.bottom - rect.top - high).unwrap_or(0),
     );
-    let Some(size) = served::sizing(state.window as usize as WindowId, asked) else {
+    let Some(size) = served::sizing(state.id, asked) else {
         return;
     };
     if size == asked || size.width > SIDE || size.height > SIDE {
@@ -260,7 +332,7 @@ fn key(state: &State, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
     };
     let down = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN);
     let event = Event::Key(key_event(key, down, modifiers, numpad));
-    served::deliver(state.window as usize as WindowId, event)
+    served::deliver(state.id, event)
 }
 
 unsafe extern "system" fn procedure(
@@ -281,8 +353,35 @@ unsafe extern "system" fn procedure(
         Rc::increment_strong_count(state);
         Rc::from_raw(state)
     };
-    let id = window as usize as WindowId;
+    let id = state.id;
+    let inside = state.inside.is_some();
     match message {
+        // Destroyed by the system, with the app's window: ours to destroy no longer.
+        WM_NCDESTROY if inside => {
+            state.window.set(ptr::null_mut());
+            // SAFETY: the window's own user data, which is not looked at again.
+            unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, 0) };
+            served::deliver(id, Event::Close);
+        }
+        // Not up to the app's window: the parent is another thread's.
+        WM_PARENTNOTIFY if inside => return 0,
+        // Nor the cursor: over this window it is the arrow, and over the plugin's windows their own.
+        WM_SETCURSOR if inside => {
+            if wparam as HWND == window && (lparam as u32 & 0xffff) == HTCLIENT {
+                // SAFETY: a cursor the system has.
+                unsafe { SetCursor(LoadCursorW(ptr::null_mut(), IDC_ARROW)) };
+                return 1;
+            }
+            return 0;
+        }
+        // A child window is told of no activation, so its focus is the editor's.
+        WM_KILLFOCUS if inside => {
+            // SAFETY: a window of this thread and the window the focus goes to, which may be none.
+            let within = unsafe { IsChild(window, wparam as HWND) } != 0;
+            if !within {
+                served::deliver(id, Event::Focus(false));
+            }
+        }
         WM_CLOSE => {
             served::deliver(id, Event::Close);
             return 0;
@@ -331,6 +430,9 @@ unsafe extern "system" fn procedure(
             served::deliver(id, Event::Focus(focused));
         }
         WM_SETFOCUS => {
+            if inside {
+                served::deliver(id, Event::Focus(true));
+            }
             // SAFETY: a window of this thread and its child, when it has one.
             unsafe {
                 let child = GetWindow(window, GW_CHILD);
@@ -353,23 +455,55 @@ unsafe extern "system" fn procedure(
 }
 
 impl Window {
+    /// The `Window` of a window just made, which its procedure finds from here on.
+    fn new(window: HWND, inside: Option<DPI_AWARENESS_CONTEXT>) -> Window {
+        let state = Rc::new(State {
+            window: Cell::new(window),
+            id: window as usize as WindowId,
+            inside,
+            size: Cell::new((0, 0)),
+            own: Cell::new(false),
+            resizable: Cell::new(false),
+        });
+        // SAFETY: a window of this thread. The pointer is to the `State` the `Window` keeps, and is taken back before
+        // the window is destroyed. The timer is the window's and ends with it.
+        unsafe {
+            SetWindowLongPtrW(window, GWLP_USERDATA, Rc::as_ptr(&state) as isize);
+            SetTimer(window, TURN, TURN_EVERY, None);
+        }
+        Window(state)
+    }
+
     pub(crate) fn id(&self) -> WindowId {
-        self.0.window as usize as WindowId
+        self.0.id
+    }
+
+    /// Whether the window is inside one of the app's.
+    pub(crate) fn inside(&self) -> bool {
+        self.0.inside.is_some()
+    }
+
+    /// Runs `call` in the app's window's DPI awareness context, for a window inside it.
+    pub(crate) fn within<R>(&self, call: impl FnOnce() -> R) -> R {
+        match self.0.inside {
+            Some(context) => in_context(context, call),
+            None => call(),
+        }
     }
 
     pub(crate) fn scale(&self) -> f64 {
-        // SAFETY: a window of this thread.
-        let dpi = unsafe { GetDpiForWindow(self.0.window) };
+        // SAFETY: a window of this thread, or null, which has none.
+        let dpi = unsafe { GetDpiForWindow(self.0.window.get()) };
         if dpi == 0 { 1.0 } else { f64::from(dpi) / 96.0 }
     }
 
     /// Gives the client area `size`; false for a size no window has.
     pub(crate) fn resize(&self, size: EditorSize) -> bool {
         let sides = 1..=SIDE;
-        if !sides.contains(&size.width) || !sides.contains(&size.height) {
+        let window = self.0.window.get();
+        if !sides.contains(&size.width) || !sides.contains(&size.height) || window.is_null() {
             return false;
         }
-        let window = self.0.window;
         let mut rect = RECT {
             left: 0,
             top: 0,
@@ -380,14 +514,17 @@ impl Window {
         self.0.own.set(true);
         // SAFETY: a window of this thread and a writable rect.
         let done = served::without(|| unsafe {
-            let style = GetWindowLongPtrW(window, GWL_STYLE) as u32;
-            AdjustWindowRectExForDpi(
-                &mut rect,
-                style,
-                0,
-                WS_EX_APPWINDOW,
-                GetDpiForWindow(window),
-            );
+            // A child has no frame, so its window is its client area.
+            if !self.inside() {
+                let style = GetWindowLongPtrW(window, GWL_STYLE) as u32;
+                AdjustWindowRectExForDpi(
+                    &mut rect,
+                    style,
+                    0,
+                    WS_EX_APPWINDOW,
+                    GetDpiForWindow(window),
+                );
+            }
             SetWindowPos(
                 window,
                 ptr::null_mut(),
@@ -406,9 +543,13 @@ impl Window {
         self.0.resizable.get()
     }
 
+    /// A window inside the app's has no frame to be resized by.
     pub(crate) fn set_resizable(&self, resizable: bool) {
+        if self.inside() {
+            return;
+        }
         self.0.resizable.set(resizable);
-        let window = self.0.window;
+        let window = self.0.window.get();
         self.0.own.set(true);
         // SAFETY: a window of this thread.
         served::without(|| unsafe {
@@ -433,19 +574,30 @@ impl Window {
 
     /// Shows the window and asks for it to be in front. Windows lets a process that is not in front do that only when
     /// the one that is allows it; otherwise the window is shown and its taskbar button flashes.
+    ///
+    /// One inside the app's window is shown without being activated.
     pub(crate) fn show(&self) {
-        let window = self.0.window;
+        let window = self.0.window.get();
+        if window.is_null() {
+            return;
+        }
+        let inside = self.inside();
         // SAFETY: a window of this thread.
         served::without(|| unsafe {
-            ShowWindow(window, SW_SHOWNORMAL);
-            SetForegroundWindow(window);
+            if inside {
+                ShowWindow(window, SW_SHOWNA);
+            } else {
+                ShowWindow(window, SW_SHOWNORMAL);
+                SetForegroundWindow(window);
+            }
         });
     }
 }
 
 impl HasWindowHandle for Window {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        let window = NonZeroIsize::new(self.0.window as isize).ok_or(HandleError::Unavailable)?;
+        let window =
+            NonZeroIsize::new(self.0.window.get() as isize).ok_or(HandleError::Unavailable)?;
         let raw = RawWindowHandle::Win32(Win32WindowHandle::new(window));
         // SAFETY: the window exists for as long as `self` does, which the handle borrows.
         Ok(unsafe { WindowHandle::borrow_raw(raw) })
@@ -454,7 +606,11 @@ impl HasWindowHandle for Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
-        let window = self.0.window;
+        let window = self.0.window.get();
+        // Gone already: its number may name another window by now.
+        if window.is_null() {
+            return;
+        }
         // SAFETY: the window this made, on its thread. Its procedure no longer finds the state.
         served::without(|| unsafe {
             SetWindowLongPtrW(window, GWLP_USERDATA, 0);

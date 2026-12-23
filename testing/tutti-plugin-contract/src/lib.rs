@@ -20,7 +20,7 @@
 //! ARA has its own test binary, `tests/ara`: it opens the ARA test plugin's shells in place of the test plugin.
 //!
 //! The crate has no features: it builds the host with every format and ARA.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod bind_point;
 mod cases;
@@ -38,6 +38,8 @@ mod lifecycle;
 mod midi_mapping;
 mod modulation;
 mod notices;
+#[allow(unsafe_code, reason = "the OS calls, which are all in this module")]
+mod os;
 mod output;
 mod params;
 mod ports;

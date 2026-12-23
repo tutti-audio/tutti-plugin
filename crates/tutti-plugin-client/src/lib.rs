@@ -8,7 +8,8 @@
 //!   the app likes: the plugins of one server end together. [`Server::kill`] and [`Server::exit`].
 //! - [`Plugin`]: a loaded, inactive plugin. [`Plugin::activate`] gives the in-process host's two halves of an active
 //!   one: a [`Controller`] for the main thread and a [`Processor`] for the audio thread.
-//! - [`Editor`]: a plugin's own window, which the server makes and runs.
+//! - [`Editor`]: a plugin's own window, which the server makes and runs, or puts inside a window of the app's (X11 and
+//!   Windows).
 //! - [`Reply`]: what asks the server returns one at once, the receiving end of one answer.
 //! - [`Host`]: who is hosting, and the wake that runs when an answer or a notice has arrived.
 //!
@@ -20,7 +21,8 @@
 //!
 //! [`Server::spawn`] and the waits of a [`Reply`], each up to a limit the caller gives ([`Reply::recv`] has none), and
 //! [`Processor::recv_deadline`], up to the caller's deadline. No other call waits for the server, and no drop waits for
-//! a hung one.
+//! a hung one. An editor [inside a window of the app's](Editor::open_in) adds one thing: on Windows the server's calls
+//! can wait for the thread that runs that window, and can hold it up.
 //!
 //! # The audio thread
 //!
@@ -82,6 +84,7 @@ pub use processor::{ProcessError, Processor, PushError, PushErrorKind};
 pub use reply::{RecvTimeoutError, Reply, TryRecvError};
 pub use server::{Server, ServerOptions, default_server_path};
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
+pub use raw_window_handle;
 pub use tutti_buffers;
 pub use tutti_events;
 pub use tutti_midi1;
@@ -90,8 +93,8 @@ pub use tutti_param;
 pub use tutti_plugin_db;
 pub use tutti_plugin_types;
 pub use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, Error, ErrorKind, Event, Failed, InstanceId, Notice,
-    OutEvent, Output, ParamInfo, Ports, Process, ProcessorCounts, Setup, State,
+    Activation, Closed, ControllerCounts, EditorSize, Error, ErrorKind, Event, Failed, InstanceId,
+    Notice, OutEvent, Output, ParamInfo, Ports, Process, ProcessorCounts, Setup, State,
 };
 pub use tutti_units;
 
