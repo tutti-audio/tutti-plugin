@@ -26,7 +26,7 @@ fn commit_deletes_every_file_of_the_attempt_after_the_app_saved() {
     assert_eq!(fx.extensions(), ["input", "lock", "state"]);
     pending.commit().unwrap();
     assert_eq!(fx.extensions(), Vec::<String>::new());
-    assert_eq!(saved.len(), 1);
+    assert_eq!(saved.records().len(), 1);
     let again = fx.recover(&saved);
     assert!(again.pending.is_empty() && again.unreadable.is_empty());
 }

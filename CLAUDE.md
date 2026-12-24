@@ -79,8 +79,10 @@ point an app to `tutti-plugin`.
    and opening plugin files (the one walk of the file system), the crash sentinel (files and a private `postcard` frame)
    and the processes are beside it. Presets are found beside them too: a CLAP plugin's by the crawl of its preset
    discovery factory, in the child; VST 3's by reading the headers of the files in the preset folders, with no child.
+   Audio Units are in no file: with the `au` feature (beside one of the others) a scan of the standard folders reads the
+   system's list of them anew each time, opens none, and gives it to `Database::set_registered`.
    Depends on child, db (with `serde`), types (with `serde`, for `PresetLocation`, the value `load_preset` takes), the
-   format bindings (`tutti-clap`, `tutti-vst3`, optional), `tutti-rt-main-thread`, `tutti-rt-lock`, on `tracing` for diagnostics, and on `shared_child` to wait for a
+   format bindings (`tutti-clap`, `tutti-vst3`, `tutti-au`, optional), `tutti-rt-main-thread`, `tutti-rt-lock`, on `tracing` for diagnostics, and on `shared_child` to wait for a
    child and kill it from two threads. It follows the I/O-crate rule: a call blocks only on a child's exit, up to the
    limit the caller sets; it owns and names the thread that waits for each child, and joins it on drop. It has no future
    and no poll form.

@@ -3,7 +3,7 @@ name = "tutti-plugin-scan"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Scans for installed CLAP and VST 3 plugins, opening each file in a child process under a time limit, so a crash or a hang costs a file and not the app"
+description = "Scans for installed CLAP, VST 3 and Audio Unit plugins, opening each plugin file in a child process under a time limit, so a crash or a hang costs a file and not the app"
 license.workspace = true
 repository.workspace = true
 keywords = ["audio", "plugin", "clap", "vst3", "scan"]
@@ -23,6 +23,8 @@ workspace = true
 clap = ["dep:tutti-clap"]
 # Finding and opening VST 3 plugin files, through `tutti-vst3`.
 vst3 = ["dep:tutti-vst3"]
+# Listing the Audio Units of macOS, through `tutti-au`. It does nothing elsewhere.
+au = ["dep:tutti-au"]
 
 [lib]
 name = "tutti_plugin_scan"
@@ -50,6 +52,9 @@ tutti-rt-lock.workspace = true
 tutti-rt-main-thread.workspace = true
 tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tutti-au = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

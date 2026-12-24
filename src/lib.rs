@@ -75,7 +75,7 @@
 //! which a server does not have. Remote controls and VST 3 units are among them. If your app needs one of these, run that plugin in
 //! your process.
 //!
-//! Audio Units run in your process alone, and a scan does not list them: load one by its [id](AuId).
+//! Audio Units run in your process alone. A scan lists them, but not their presets.
 //!
 //! See [`in_process::limits`] for the list and for what neither can do, and [`server::limits`] for what else a server
 //! leaves out.
@@ -239,7 +239,7 @@ pub mod server {
 
 /// Finds the plugins installed on the computer, and their presets.
 ///
-/// A [`Scanner`](scan::Scanner) searches the plugin folders and records what it finds in a
+/// A [`Scanner`](scan::Scanner) searches the plugin folders, and on macOS the system's list of Audio Units, and records what it finds in a
 /// [`Database`](scan::Database).
 ///
 /// # Examples
@@ -301,8 +301,8 @@ pub mod server {
 pub mod scan {
     pub use tutti_plugin_db::{
         AttemptId, Contents, Crash, Database, Failure, FailureKind, FileRecord, FileStamp,
-        Fingerprint, Interruption, InvalidKind, InvalidRecord, IoKind, MalformedKind, Note,
-        Observation, PluginFile, PluginInFile, PluginRecord, PluginRole, SearchFolder, Skipped,
+        Fingerprint, FoundPlugin, Interruption, InvalidKind, InvalidRecord, IoKind, MalformedKind,
+        Note, Observation, PluginFile, PluginRecord, PluginRole, SearchFolder, Skipped,
         SkippedKind, Status, Timestamp,
     };
     pub use tutti_plugin_scan::{

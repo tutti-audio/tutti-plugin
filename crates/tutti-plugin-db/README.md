@@ -9,7 +9,9 @@ this crate alone.
   plugins), failed, or suspected, and a failure holds the observations that back it.
 - A plugin's **identity** is its format and the id the format gives (`clap:<id>`, `vst3:<32 HEX>`, `au:<type>/<subtype>/<manufacturer>`), never a path, so a
   plugin that moves keeps its id.
-- **Two writes**: `Database::insert` and `Database::remove`, as a map's. `SearchResult::diff` compares what a search found with the records;
+- An Audio Unit has **no file**: the system lists it, and `Database::set_registered` takes that list. A found plugin's
+  `record` is then `None`.
+- **Two writes of a file's record**: `Database::insert` and `Database::remove`, as a map's. `SearchResult::diff` compares what a search found with the records;
   `Database::preferred` and `Database::copies` say which file an id is at.
 - A `Database` and every record are `Send + Sync + Clone`; a read is `&self`, a write `&mut self`.
 

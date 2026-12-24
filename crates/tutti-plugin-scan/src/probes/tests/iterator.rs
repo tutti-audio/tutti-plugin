@@ -91,7 +91,7 @@ mod real {
                 .collect();
             let (database, observations) = run_all(&fx.prober, items);
             assert_eq!(observations.len(), 6);
-            assert_eq!(database.len(), 6);
+            assert_eq!(database.records().len(), 6);
             assert!(fx.extensions().is_empty());
         }
     }

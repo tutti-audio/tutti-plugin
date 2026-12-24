@@ -1,8 +1,9 @@
 # tutti-plugin-scan
 
-Finds the CLAP and VST 3 plugins installed on a computer and keeps a database of them up to date. To know what is in a
+Finds the CLAP, VST 3 and Audio Unit plugins installed on a computer and keeps a database of them up to date. To know what is in a
 plugin file, it has to be opened, and a broken plugin can crash or hang: the `Scanner` opens each file in a child
-process under a time limit, so a plugin that crashes is recorded as failed and the app keeps running.
+process under a time limit, so a plugin that crashes is recorded as failed and the app keeps running. Audio Units are
+in a list that macOS keeps, which is read without opening one.
 
 A scan is a blocking iterator: it searches the folders, opens each new or changed file, and changes the database a step
 at a time, so that the app can save after each. A crash seen among other files is a suspect, opened again alone after the others, before
@@ -14,9 +15,10 @@ app: the files of its state folder are read by the build that wrote them. An app
 `ChildProgram::init` of [`tutti-plugin`](../tutti-plugin) makes it; the `tutti-plugin-scan` binary is one too.
 
 `Scanner::presets` lists the presets installed for a plugin: a CLAP plugin is asked for them in a child process, and
-VST 3's `.vstpreset` files are read from their folders.
+VST 3's `.vstpreset` files are read from their folders. Those of an Audio Unit are not listed.
 
-Features: `clap` and `vst3`, the plugin formats. At least one is required.
+Features: `clap` and `vst3`, the formats of plugin files, of which at least one is required, and `au` for the Audio
+Units of macOS.
 
 Loading a plugin runs its code: scan plugins you trust. The crate documentation (`cargo doc -p tutti-plugin-scan
 --open`) has the details.

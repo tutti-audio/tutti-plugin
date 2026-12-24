@@ -105,7 +105,11 @@ fn full() -> Database {
         ),
     ];
     records.extend(kinds);
-    Database::try_from(records).unwrap()
+    let mut database = Database::try_from(records).unwrap();
+    let mut unit = plugin("au:aufx/dely/appl".parse().unwrap());
+    unit.version = Some("1.7.0".to_owned());
+    database.set_registered([unit]);
+    database
 }
 
 #[test]
@@ -116,8 +120,10 @@ fn a_database_round_trips_through_json_with_every_record() {
     assert_eq!(back, db);
     // The index is rebuilt: resolution works on the restored database.
     assert_eq!(
-        back.preferred(&vst3_id(0xAB)).map(|l| &l.record.file.path),
-        db.preferred(&vst3_id(0xAB)).map(|l| &l.record.file.path)
+        back.preferred(&vst3_id(0xAB))
+            .map(|l| &l.record.unwrap().file.path),
+        db.preferred(&vst3_id(0xAB))
+            .map(|l| &l.record.unwrap().file.path)
     );
     assert_eq!(
         back.preferred(&clap_id("com.x.b")).unwrap().plugin.id,
@@ -126,15 +132,18 @@ fn a_database_round_trips_through_json_with_every_record() {
 }
 
 #[test]
-fn the_document_is_a_sequence_of_records_in_path_order() {
+fn the_document_has_the_files_in_path_order_and_the_registered_plugins() {
     let value = serde_json::to_value(full()).unwrap();
-    let records = value.as_array().unwrap();
-    assert_eq!(records.len(), full().len());
+    let records = value["files"].as_array().unwrap();
+    assert_eq!(records.len(), full().records().len());
     let paths: Vec<&str> = records
         .iter()
         .map(|record| record["file"]["path"].as_str().unwrap())
         .collect();
     assert!(paths.windows(2).all(|pair| pair[0] < pair[1]), "{paths:?}");
+    let registered = value["registered"].as_array().unwrap();
+    assert_eq!(registered.len(), 1);
+    assert_eq!(registered[0]["id"], json!("au:aufx/dely/appl"));
 }
 
 #[test]
@@ -191,13 +200,9 @@ fn a_bad_id_in_the_document_is_an_error() {
 
 /// The document of `full()` with one change, read back.
 fn read_with(edit: impl FnOnce(&mut Vec<Value>)) -> Result<Database, serde_json::Error> {
-    let mut records = serde_json::to_value(full())
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .clone();
-    edit(&mut records);
-    serde_json::from_value(Value::Array(records))
+    let mut document = serde_json::to_value(full()).unwrap();
+    edit(document["files"].as_array_mut().unwrap());
+    serde_json::from_value(document)
 }
 
 /// The record of `d/b.vst3` in a document.

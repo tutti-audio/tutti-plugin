@@ -22,7 +22,7 @@ rtkit = ["tutti-plugin-server/rtkit"]
 clap = ["dep:tutti-clap", "tutti-plugin-host/clap", "tutti-plugin-scan/clap", "tutti-plugin-server/clap"]
 vst3 = ["dep:tutti-vst3", "tutti-plugin-host/vst3", "tutti-plugin-scan/vst3", "tutti-plugin-server/vst3"]
 # Audio Units, in process, on macOS. It does nothing on other systems.
-au = ["dep:tutti-au", "tutti-plugin-host/au"]
+au = ["dep:tutti-au", "tutti-plugin-host/au", "tutti-plugin-scan/au"]
 # ARA on the plugins of the formats that are on, in process and in a server.
 ara = ["dep:tutti-ara", "tutti-plugin-host/ara", "tutti-plugin-client/ara", "tutti-plugin-server/ara"]
 # `Serialize` and `Deserialize` for the plugin database, a plugin's state and the types of the format crates.

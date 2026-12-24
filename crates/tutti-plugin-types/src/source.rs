@@ -1,7 +1,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use tutti_plugin_db::{Format, PluginId, PluginInFile};
+use tutti_plugin_db::{Format, FoundPlugin, PluginId};
 
 use crate::{Error, ErrorKind};
 
@@ -93,9 +93,13 @@ impl From<PluginId> for PluginSource {
     }
 }
 
-impl From<PluginInFile<'_>> for PluginSource {
-    fn from(found: PluginInFile<'_>) -> PluginSource {
-        PluginSource::new(&found.record.file.load_path).with_id(found.plugin.id.clone())
+impl From<FoundPlugin<'_>> for PluginSource {
+    fn from(found: FoundPlugin<'_>) -> PluginSource {
+        let id = found.plugin.id.clone();
+        match found.record {
+            Some(record) => PluginSource::new(&record.file.load_path).with_id(id),
+            None => id.into(),
+        }
     }
 }
 

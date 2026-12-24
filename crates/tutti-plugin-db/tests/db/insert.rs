@@ -132,7 +132,7 @@ fn put_replaces_the_record_whole_without_merging() {
         &mut db,
         failed(file("a.vst3", Format::Vst3, 1, 1), timed_out()),
     );
-    assert_eq!(db.len(), 1);
+    assert_eq!(db.records().len(), 1);
     assert_eq!(db.plugins().count(), 0);
     assert!(db.preferred(&vst3_id(2)).is_none());
 }
@@ -154,7 +154,7 @@ fn files_are_in_path_order_and_every_view_agrees() {
         .map(|record| record.file.path.clone())
         .collect();
     assert_eq!(paths, [abs("a.vst3"), abs("b.vst3"), abs("c.vst3")]);
-    assert_eq!(db.len(), 3);
+    assert_eq!(db.records().len(), 3);
     assert_eq!(db.records().len(), 3);
     assert!(
         db.records()
@@ -176,9 +176,9 @@ fn linear_copies(db: &Database, id: &PluginId) -> Vec<PathBuf> {
         .filter(|located| &located.plugin.id == id)
         .map(|located| {
             (
-                located.record.file.folder.group,
-                located.record.file.folder.index,
-                located.record.file.path.clone(),
+                located.record.unwrap().file.folder.group,
+                located.record.unwrap().file.folder.index,
+                located.record.unwrap().file.path.clone(),
             )
         })
         .collect();
@@ -215,13 +215,13 @@ fn the_index_agrees_with_a_linear_scan_through_puts_replacements_and_removals() 
     for id in &ids {
         let copies: Vec<PathBuf> = db
             .copies(id)
-            .map(|located| located.record.file.path.clone())
+            .map(|located| located.record.unwrap().file.path.clone())
             .collect();
         assert_eq!(copies, linear_copies(&db, id), "{id}");
-        assert_eq!(db.copies(id).len(), copies.len(), "{id}");
+        assert_eq!(db.copies(id).count(), copies.len(), "{id}");
         assert_eq!(
             db.preferred(id)
-                .map(|located| located.record.file.path.clone()),
+                .map(|located| located.record.unwrap().file.path.clone()),
             copies.first().cloned(),
             "{id}"
         );
@@ -230,7 +230,7 @@ fn the_index_agrees_with_a_linear_scan_through_puts_replacements_and_removals() 
     // The script leaves id 1 (index 1) in c (0,0) and nothing else of rank before it.
     assert_eq!(
         db.preferred(&ids[1])
-            .map(|located| located.record.file.path.clone()),
+            .map(|located| located.record.unwrap().file.path.clone()),
         Some(abs("p/c.vst3"))
     );
 }
@@ -243,7 +243,7 @@ fn a_database_is_built_from_records_checked_as_insert_checks_them() {
         failed(file("b.vst3", Format::Vst3, 1, 1), FailureKind::Refused),
     ])
     .unwrap();
-    assert_eq!(db.len(), 2);
+    assert_eq!(db.records().len(), 2);
     assert!(db.preferred(&vst3_id(1)).is_some());
 
     let bad = listed(

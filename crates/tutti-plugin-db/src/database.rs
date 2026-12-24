@@ -9,9 +9,10 @@ use crate::{Contents, FileRecord, InvalidKind, InvalidRecord, PluginId, PluginRe
 /// What [`Database::copies`] orders by: `(group, index, path)` of the record's `folder`.
 type Rank = (u8, u16, PathBuf);
 
-/// The plugins that a scan found, with one record for each plugin file.
+/// The plugins that a scan found.
 ///
-/// It works like a map from paths to [`FileRecord`]s. It only holds what the last scan found and never looks at the
+/// It works like a map from paths to [`FileRecord`]s, one for each plugin file. Beside them are the
+/// [registered](Self::set_registered) plugins, which the operating system lists itself: the Audio Units. It only holds what the last scan found and never looks at the
 /// files themselves, so a plugin in it may have been deleted since.
 ///
 /// # Examples
@@ -21,7 +22,7 @@ type Rank = (u8, u16, PathBuf);
 ///
 /// let database = Database::new();
 /// for found in database.plugins() {
-///     println!("{} is in {}", found.plugin.name, found.record.file.path.display());
+///     println!("{} ({})", found.plugin.name, found.plugin.id);
 /// }
 /// # assert!(database.is_empty());
 /// ```
@@ -30,13 +31,15 @@ pub struct Database {
     records: BTreeMap<PathBuf, FileRecord>,
     /// Each id of a `Listed` record, and the records holding it in resolution order.
     index: BTreeMap<PluginId, BTreeSet<Rank>>,
+    registered: BTreeMap<PluginId, PluginRecord>,
 }
 
-/// A plugin, and the file it is in.
+/// A plugin of a [`Database`], and where it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PluginInFile<'a> {
-    /// The record of the file. Its path is `record.file.path`.
-    pub record: &'a FileRecord,
+pub struct FoundPlugin<'a> {
+    /// The record of the file it is in, whose path is `file.path`. `None` for an Audio Unit: the system finds it by its
+    /// id.
+    pub record: Option<&'a FileRecord>,
     /// The plugin.
     pub plugin: &'a PluginRecord,
 }
@@ -125,14 +128,20 @@ impl Database {
         self.records.get(path.as_ref())
     }
 
-    /// Returns how many files are in the database.
-    pub fn len(&self) -> usize {
-        self.records.len()
+    /// Replaces the plugins that the operating system lists itself, which are in no file of the database.
+    ///
+    /// These are the Audio Units. The system's list says what each is, so none is opened to be listed, and there is no
+    /// record of a failure. If an id is in `plugins` twice, the first one counts.
+    pub fn set_registered(&mut self, plugins: impl IntoIterator<Item = PluginRecord>) {
+        self.registered.clear();
+        for plugin in plugins {
+            self.registered.entry(plugin.id.clone()).or_insert(plugin);
+        }
     }
 
-    /// Returns whether the database is empty.
+    /// Returns whether the database is empty: it has no file and no registered plugin.
     pub fn is_empty(&self) -> bool {
-        self.records.is_empty()
+        self.records.is_empty() && self.registered.is_empty()
     }
 
     /// Returns all files, sorted by path, including those that could not be opened.
@@ -142,39 +151,42 @@ impl Database {
         self.records.values()
     }
 
-    /// Returns all plugins, sorted by the path of their file.
+    /// Returns all plugins: those in files, sorted by the path of their file, and then the registered ones, sorted by id.
     ///
     /// If a plugin is installed twice, it is in here twice. Use [`preferred`](Self::preferred) to pick one.
-    pub fn plugins(&self) -> impl Iterator<Item = PluginInFile<'_>> + Clone {
-        self.records.values().flat_map(|record| {
+    pub fn plugins(&self) -> impl Iterator<Item = FoundPlugin<'_>> + Clone {
+        let in_files = self.records.values().flat_map(|record| {
             contents_of(record).into_iter().flat_map(move |contents| {
-                contents
-                    .plugins
-                    .iter()
-                    .map(move |plugin| PluginInFile { record, plugin })
+                contents.plugins.iter().map(move |plugin| FoundPlugin {
+                    record: Some(record),
+                    plugin,
+                })
             })
-        })
+        });
+        in_files.chain(self.registered.values().map(registered_plugin))
     }
 
     /// Returns every installed copy of a plugin, the preferred one first.
     ///
     /// A copy in a folder your app added comes first, then those in the plugin format's folders, in the format's order:
-    /// the user's own folder comes before those for the whole computer. Files that could not be opened are not
-    /// included.
-    pub fn copies(&self, id: &PluginId) -> impl ExactSizeIterator<Item = PluginInFile<'_>> + Clone {
+    /// the user's own folder comes before those for the whole computer. A registered plugin comes last. Files that could
+    /// not be opened are not included.
+    pub fn copies(&self, id: &PluginId) -> impl Iterator<Item = FoundPlugin<'_>> + Clone {
         let ranks = self
             .index
             .get(id)
             .map(|ranks| ranks.iter())
             .unwrap_or_default();
-        ranks.map(move |(_, _, path)| plugin_in_file(&self.records[path], id))
+        ranks
+            .map(move |(_, _, path)| plugin_in_file(&self.records[path], id))
+            .chain(self.registered.get(id).map(registered_plugin))
     }
 
     /// Returns the copy of a plugin to load if it is installed more than once: the first of the
     /// [`copies`](Self::copies).
     ///
     /// Returns `None` if the plugin is not in the database.
-    pub fn preferred(&self, id: &PluginId) -> Option<PluginInFile<'_>> {
+    pub fn preferred(&self, id: &PluginId) -> Option<FoundPlugin<'_>> {
         self.copies(id).next()
     }
 }
@@ -205,11 +217,31 @@ impl TryFrom<Vec<FileRecord>> for Database {
     }
 }
 
-/// The records, as a sequence in path order. Only the records are written: the index is rebuilt on reading.
+/// A database as it is saved. The index is not in it: it is rebuilt on reading.
+#[cfg(feature = "serde")]
+#[derive(Serialize)]
+struct Saved<'a> {
+    files: Vec<&'a FileRecord>,
+    registered: Vec<&'a PluginRecord>,
+}
+
+/// [`Saved`], read back.
+#[cfg(feature = "serde")]
+#[derive(Deserialize)]
+struct Loaded {
+    files: Vec<FileRecord>,
+    registered: Vec<PluginRecord>,
+}
+
+/// The records of the files in path order, and the registered plugins in the order of their ids.
 #[cfg(feature = "serde")]
 impl Serialize for Database {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.records())
+        let saved = Saved {
+            files: self.records().collect(),
+            registered: self.registered.values().collect(),
+        };
+        saved.serialize(serializer)
     }
 }
 
@@ -218,8 +250,10 @@ impl Serialize for Database {
 #[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for Database {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let records = Vec::<FileRecord>::deserialize(deserializer)?;
-        Database::try_from(records).map_err(serde::de::Error::custom)
+        let Loaded { files, registered } = Loaded::deserialize(deserializer)?;
+        let mut database = Database::try_from(files).map_err(serde::de::Error::custom)?;
+        database.set_registered(registered);
+        Ok(database)
     }
 }
 
@@ -266,9 +300,19 @@ fn rank(record: &FileRecord) -> Rank {
 }
 
 /// The plugin of `record` with this id. The index only names a record that holds the id, so a missing one is a bug.
-fn plugin_in_file<'a>(record: &'a FileRecord, id: &PluginId) -> PluginInFile<'a> {
+fn plugin_in_file<'a>(record: &'a FileRecord, id: &PluginId) -> FoundPlugin<'a> {
     let plugin = contents_of(record)
         .and_then(|contents| contents.plugins.iter().find(|plugin| &plugin.id == id))
         .expect("the index names only a Listed record that holds the id");
-    PluginInFile { record, plugin }
+    FoundPlugin {
+        record: Some(record),
+        plugin,
+    }
+}
+
+fn registered_plugin(plugin: &PluginRecord) -> FoundPlugin<'_> {
+    FoundPlugin {
+        record: None,
+        plugin,
+    }
 }

@@ -8,7 +8,7 @@
 //! # Overview
 //!
 //! - A [`Database`] has one [`FileRecord`] for each plugin file. Its [`Status`] says which plugins the file holds, or
-//!   why it could not be opened.
+//!   why it could not be opened. Beside them it has the plugins that the system lists itself, the Audio Units.
 //! - [`Database::plugins`] lists all plugins, and [`Database::preferred`] finds one by its id.
 //! - [`PluginRecord::role`] says what a plugin is for, such as an instrument or an effect.
 //! - A [`PluginId`] names a plugin wherever its file is, so store that in your projects and not the path.
@@ -27,7 +27,7 @@
 //! fn find_synth(database: &Database) {
 //!     let id: PluginId = "clap:com.example.synth".parse().unwrap();
 //!     match database.preferred(&id) {
-//!         Some(found) => println!("it is at {}", found.record.file.load_path.display()),
+//!         Some(found) => println!("{} is installed", found.plugin.name),
 //!         None => println!("it is not installed"),
 //!     }
 //! }
@@ -67,6 +67,7 @@
 //! A scanner searches the plugin folders and puts what it finds in a [`SearchResult`]. [`SearchResult::diff`] compares
 //! that with the database, and returns a [`DiffEntry`] for each file: new, changed, moved, removed and so on. What to
 //! do about it is up to the scanner. It then updates the database with [`Database::insert`] and [`Database::remove`].
+//! The plugins of the system's own list go in with [`Database::set_registered`].
 //!
 //! # Features
 //!
@@ -84,7 +85,7 @@ mod role;
 mod search;
 mod time;
 
-pub use database::{Database, PluginInFile};
+pub use database::{Database, FoundPlugin};
 pub use error::{InvalidKind, InvalidRecord};
 pub use failure::{
     Crash, Failure, FailureKind, Interruption, IoKind, MalformedKind, Note, Observation,

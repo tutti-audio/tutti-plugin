@@ -1555,6 +1555,7 @@ dependencies = [
  "shared_child",
  "tempfile",
  "tracing",
+ "tutti-au",
  "tutti-clap",
  "tutti-clap-test-plugin",
  "tutti-fault-plugin",

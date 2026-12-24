@@ -254,7 +254,7 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
     // and the crasher is confirmed alone.
     let run = app.start(&[]).unwrap();
     assert_eq!(run.recovered, std::slice::from_ref(&died_at));
-    assert_eq!(run.db.len(), 5 * n_formats);
+    assert_eq!(run.db.records().len(), 5 * n_formats);
     assert!(!run.picked.contains(&died_at));
     assert_eq!(run.picked.len(), 5 * n_formats - 1);
     assert_eq!(run.db.get(&died_at).unwrap().attempt, died_attempt);
@@ -301,7 +301,7 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
         let copies: Vec<&Path> = run
             .db
             .copies(id)
-            .map(|copy| copy.record.file.path.as_path())
+            .map(|copy| copy.record.unwrap().file.path.as_path())
             .collect();
         let expected: Vec<&Path> = [named(&files.app, "z-good"), named(&files.system, "a-good")]
             .into_iter()
@@ -310,7 +310,10 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
             .map(|plugin| plugin.file.path.as_path())
             .collect();
         assert_eq!(copies, expected, "{format:?}");
-        assert_eq!(run.db.preferred(id).unwrap().record.file.path, expected[0]);
+        assert_eq!(
+            run.db.preferred(id).unwrap().record.unwrap().file.path,
+            expected[0]
+        );
     }
 
     // Launch 3: nothing changed, so nothing is picked or probed, the confirmed crasher included.
@@ -338,7 +341,7 @@ fn an_apps_launches_from_the_first_that_dies_to_a_changed_tree() {
     for plugin in &removed {
         assert!(last.db.get(&plugin.file.path).is_none());
     }
-    assert_eq!(last.db.len(), 4 * n_formats);
+    assert_eq!(last.db.records().len(), 4 * n_formats);
     for plugin in changed.iter().chain(&own) {
         let (before, after) = (
             again.db.get(&plugin.file.path).unwrap(),

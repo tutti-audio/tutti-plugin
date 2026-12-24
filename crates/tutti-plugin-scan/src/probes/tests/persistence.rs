@@ -217,7 +217,7 @@ fn two_iterators_over_one_directory_and_a_recovery_among_them_settle_every_file(
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
             recovering.join().unwrap();
         });
-        assert_eq!(database.lock().unwrap().len(), 8);
+        assert_eq!(database.lock().unwrap().records().len(), 8);
         // Whatever the recovery's claims kept a `Probes` from deleting, a last recovery finishes.
         let database = database.into_inner().unwrap();
         let recovered = recover(&fx.dir, now(), &database, &Policy::default());

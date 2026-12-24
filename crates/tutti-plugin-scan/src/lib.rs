@@ -1,4 +1,4 @@
-//! Finds the CLAP and VST 3 plugins installed on a computer, and keeps a database of them up to date.
+//! Finds the CLAP, VST 3 and Audio Unit plugins installed on a computer, and keeps a database of them up to date.
 //!
 //! To know what is in a plugin file, it has to be opened, and a broken plugin can crash or hang. A [`Scanner`]
 //! therefore opens each file in a child process, under a time limit: a plugin that crashes is recorded as failed, and
@@ -33,6 +33,7 @@
 //! 1. It takes up what an earlier scan left: a result that was not saved, or a crash.
 //! 2. It searches the folders and compares what it finds with the database. A moved file keeps its record and a
 //!    removed one loses it, with no child.
+//!    On macOS it also takes over the system's list of Audio Units, which says what each is, so none is opened.
 //! 3. It opens what is new or changed, and what failed and may have been unlucky, each file in a child.
 //! 4. It puts each answer in the database, one step at a time, so that the app can save after each.
 //!
@@ -51,7 +52,7 @@
 //!
 //! [`Scanner::presets`] lists the presets installed for one plugin of the database. A CLAP plugin says itself where
 //! its presets are, so it is asked in a child process, as a file is scanned. VST 3 presets are `.vstpreset` files in
-//! fixed folders, which are read without loading the plugin.
+//! fixed folders, which are read without loading the plugin. Those of an Audio Unit are not listed.
 //!
 //! # What is on disk
 //!
@@ -62,7 +63,9 @@
 //!
 //! # Features
 //!
-//! `clap` and `vst3` (off by default): the plugin formats. At least one is required.
+//! `clap` and `vst3` (off by default): the formats of plugin files. At least one is required.
+//!
+//! `au` (off by default): the Audio Units of macOS, beside them. It does nothing elsewhere.
 
 // The unit tests make a `MainThreadMarker` on their own threads, which `describe` takes; the library has no
 // `unsafe`.
@@ -71,7 +74,7 @@
 
 #[cfg(not(any(feature = "clap", feature = "vst3")))]
 compile_error!(
-    "tutti-plugin-scan needs at least one plugin format: enable the `clap` or the `vst3` feature"
+    "tutti-plugin-scan needs a format of plugin files: enable the `clap` or the `vst3` feature"
 );
 
 mod cancel;
@@ -83,6 +86,7 @@ mod plugin_files;
 mod presets;
 mod prober;
 mod probes;
+mod registered;
 mod rules;
 mod scanner;
 mod sentinel;
@@ -110,6 +114,7 @@ use plugin_files::{
 };
 use prober::Prober;
 use probes::Probes;
+use registered::registered_plugins;
 use rules::{
     Attempt, ChildResult, DescribeError, Evidence, Exit, ExitStatus, FrameError, NotRecorded,
     Outcome, Phase, Policy, Reason, Retries, SCANNER_VERSION, ScanJob, Verdict, scan_jobs,

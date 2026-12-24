@@ -2,12 +2,15 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::{fmt, io, thread};
 
-use tutti_plugin_db::{Database, DiffEntry, FailureKind, Format, PluginInFile, Skipped, Status};
+use tutti_plugin_db::{
+    Database, DiffEntry, FailureKind, FileRecord, Format, FoundPlugin, Skipped, Status,
+};
 
 use crate::{
     CancelHandle, Crawl, Folder, Limits, NotRecorded, Pending, PresetFolder, Presets, PresetsError,
     Prober, Probes, Reason, ScanJob, SentinelDir, UnreadableKind, find_plugin_files,
-    installed_presets, now, recover, scan_jobs, standard_folders, standard_preset_folders,
+    installed_presets, now, recover, registered_plugins, scan_jobs, standard_folders,
+    standard_preset_folders,
 };
 
 /// Finds the plugins installed on the computer, and keeps a [`Database`] of them up to date.
@@ -18,6 +21,8 @@ use crate::{
 /// Scanning everything can take minutes. Save the database and pass it in again: the next scan then opens the files
 /// that are new or have changed, and leaves out nearly all others. It does open some again, such as one that crashed
 /// and may have been unlucky.
+///
+/// Audio Units are in no plugin file: macOS keeps a list of them, which every scan reads anew without opening one.
 ///
 /// # Examples
 ///
@@ -71,6 +76,8 @@ pub struct Scanner {
     prober: Prober,
     folders: Vec<Folder>,
     preset_folders: Vec<PresetFolder>,
+    /// Whether the system's own list of plugins is read.
+    registered: bool,
 }
 
 impl Scanner {
@@ -99,12 +106,15 @@ impl Scanner {
             prober,
             folders: Vec::new(),
             preset_folders: Vec::new(),
+            registered: false,
         })
     }
 
-    /// Searches the folders in which plugins are normally installed, and those in which VST 3 presets are.
+    /// Searches the folders in which plugins are normally installed, and those in which VST 3 presets are. On macOS, with
+    /// the `au` feature, it also reads the system's list of Audio Units.
     #[must_use]
     pub fn with_standard_folders(mut self) -> Scanner {
+        self.registered = true;
         self.folders.extend(standard_folders());
         self.preset_folders.extend(standard_preset_folders());
         self
@@ -183,6 +193,8 @@ impl Scanner {
     /// the folders are compared: exactly. The plugin is not loaded. A plugin that gives no vendor or no name has no
     /// such folder, and so no presets.
     ///
+    /// The presets of an Audio Unit are not listed: the answer is [`PresetsError::Failed`].
+    ///
     /// The list is bounded by [`Limits`]; [`Presets::limits_reached`] says when there is more. What could not be
     /// read is in [`Presets::skipped`]. The [`CancelHandle`] stops it.
     ///
@@ -207,7 +219,7 @@ impl Scanner {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn presets(&self, plugin: &PluginInFile<'_>) -> Result<Presets, PresetsError> {
+    pub fn presets(&self, plugin: &FoundPlugin<'_>) -> Result<Presets, PresetsError> {
         let limits = &self.prober.limits;
         let crawl = Crawl {
             plugin: plugin.plugin.id.clone(),
@@ -216,8 +228,8 @@ impl Scanner {
             presets: limits.max_presets,
             bytes: limits.max_preset_bytes,
         };
-        match plugin.plugin.id.format() {
-            Format::Vst3 => {
+        match (plugin.plugin.id.format(), plugin.record) {
+            (Format::Vst3, _) => {
                 let cancel = &self.prober.cancel;
                 let found = installed_presets(&self.preset_folders, plugin.plugin, &crawl, cancel);
                 if cancel.is_cancelled() {
@@ -228,14 +240,18 @@ impl Scanner {
                     message: Some("this build has no vst3 binding".to_owned()),
                 })
             }
-            _ => self.ask(plugin, crawl),
+            (_, Some(record)) => self.ask(record, crawl),
+            (_, None) => Err(PresetsError::Failed {
+                kind: FailureKind::Incompatible,
+                message: Some("the presets of an Audio Unit are not listed".to_owned()),
+            }),
         }
     }
 
     /// Lists a plugin's presets in a child process.
-    fn ask(&self, plugin: &PluginInFile<'_>, crawl: Crawl) -> Result<Presets, PresetsError> {
+    fn ask(&self, record: &FileRecord, crawl: Crawl) -> Result<Presets, PresetsError> {
         let job = ScanJob {
-            file: plugin.record.file.clone(),
+            file: record.file.clone(),
             reason: Reason::Presets,
             previous: None,
             alone: true,
@@ -306,7 +322,7 @@ pub struct Scan<'a> {
 pub enum Scanned {
     /// The folders have been searched. This is always the first step.
     ///
-    /// Files that were moved or removed are up to date in the database now.
+    /// Files that were moved or removed are up to date in the database now, and so are the Audio Units.
     Folders {
         /// How many files are going to be opened.
         files: usize,
@@ -392,6 +408,11 @@ impl Scan<'_> {
                 }
                 _ => {}
             }
+        }
+        if self.scanner.registered
+            && let Some(plugins) = registered_plugins()
+        {
+            self.database.set_registered(plugins);
         }
         let prober = &self.scanner.prober;
         let jobs: Vec<ScanJob> = scan_jobs(&entries, &prober.policy).collect();
