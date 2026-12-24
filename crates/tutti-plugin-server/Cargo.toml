@@ -29,6 +29,8 @@ rtkit = ["dep:zbus", "dep:zruntime"]
 clap = ["tutti-plugin-host/clap"]
 # Hosting VST 3 plugins.
 vst3 = ["tutti-plugin-host/vst3"]
+# Audio Units, on macOS. It does nothing on other systems.
+au = ["tutti-plugin-host/au"]
 
 [lib]
 name = "tutti_plugin_server"

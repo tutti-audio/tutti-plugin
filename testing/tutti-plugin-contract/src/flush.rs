@@ -205,20 +205,30 @@ fn reaches_the_plugin(ctx: &Ctx<'_>) {
 /// block; one set on the controller is the unit's already.
 fn leaves_values(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
-    set(&mut controller, id::MODE, 1.0);
-    assert_eq!(pending(&controller), []);
-    processor
-        .set_value(change(0, id::GAIN, 0.25).value)
-        .expect("room");
+    if ctx.sets_at_the_call() {
+        set(&mut controller, id::MODE, 1.0);
+        assert_eq!(pending(&controller), []);
+        processor
+            .set_value(change(0, id::GAIN, 0.25).value)
+            .expect("room");
+    } else {
+        set(&mut controller, id::GAIN, 0.25);
+    }
     let before = records(&mut controller).len();
     let out = flush(&mut processor);
     assert_eq!(written(&out), []);
-    assert!(processor.has_pending_values());
+    if ctx.sets_at_the_call() {
+        assert!(processor.has_pending_values());
+    } else {
+        // The request has carried it, and the unit has not taken it.
+        assert_eq!(pending(&controller), [(id::GAIN, 0.25)]);
+    }
     let flushed = records(&mut controller).split_off(before);
     assert_eq!(of(&flushed, Kind::Block), []);
     assert_eq!(param_changes(&mut controller), []);
     run(&mut processor);
     assert!(!processor.has_pending_values());
+    assert_eq!(pending(&controller), []);
     let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.25), 0);
     assert_eq!(param_changes(&mut controller), [gain]);
     end(controller, processor);
@@ -410,15 +420,15 @@ fn past_the_room(ctx: &Ctx<'_>) {
 /// A block of no frames is refused and counted, the plugin is not called and the value waits.
 fn no_frames(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
-    // An Audio Unit's controller sets at the call, so what waits for a block there is the processor's.
-    match ctx.format {
-        Format::Clap | Format::Vst3 => set(&mut controller, id::GAIN, 0.25),
-        Format::Au => processor
-            .set_value(ParamChange {
-                id: ParamId::new(id::GAIN),
-                value: n(0.25),
-            })
-            .expect("a value"),
+    // Where the controller sets at the call, what waits for a block there is the processor's.
+    if ctx.sets_at_the_call() {
+        let id = ParamId::new(id::GAIN);
+        let value = n(0.25);
+        processor
+            .set_value(ParamChange { id, value })
+            .expect("a value");
+    } else {
+        set(&mut controller, id::GAIN, 0.25);
     }
     let before = records(&mut controller).len();
     let mut outputs = [Audio::unwritten(2, 0)];
@@ -428,9 +438,9 @@ fn no_frames(ctx: &Ctx<'_>) {
     assert!(error.reason().contains("`flush`"), "{error}");
     assert_eq!(processor.counts().blocks_lost, Losses::refused(1));
     assert_eq!(calls(&mut controller, before), []);
-    match ctx.format {
-        Format::Clap | Format::Vst3 => assert_eq!(pending(&controller), [(id::GAIN, 0.25)]),
-        Format::Au => assert!(processor.has_pending_values()),
+    assert!(processor.has_pending_values());
+    if !ctx.sets_at_the_call() {
+        assert_eq!(pending(&controller), [(id::GAIN, 0.25)]);
     }
     end(controller, processor);
 }

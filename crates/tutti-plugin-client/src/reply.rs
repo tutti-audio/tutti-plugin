@@ -43,8 +43,10 @@ use crate::connection::Connection;
 /// - If you drop a reply, its answer is dropped too. A plugin nobody takes is closed.
 /// - The host's wake runs when an answer arrives. A call that fails at once already has its answer and runs no wake, so
 ///   check a new reply once before you wait for the wake.
-/// - Answers arrive in the order you asked, except for [`Controller::deactivate`](crate::Controller::deactivate) and
-///   [`Controller::close`](crate::Controller::close), which first wait for the audio to stop.
+/// - Answers arrive in the order you asked, with these exceptions.
+///   [`Controller::deactivate`](crate::Controller::deactivate) and [`Controller::close`](crate::Controller::close)
+///   first wait for the audio to stop. An Audio Unit takes a while to load and to open its editor, and calls you make
+///   after that may be answered first: wait for the editor to open before you ask for its size.
 /// - A reply keeps its server running.
 #[must_use = "what the server answers is only seen through the reply"]
 pub struct Reply<T, E = Error> {

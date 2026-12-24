@@ -6,7 +6,7 @@
 
 use crate::hosting::{Controller, Hosting, Processor};
 use tutti_plugin_host::Output;
-use tutti_plugin_types::{Capacity, EditKind, Notice, ParamId};
+use tutti_plugin_types::{Capacity, EditKind, Notice, ParamChange, ParamId};
 use tutti_units::Losses;
 
 use crate::cases::{Case, Ctx, load, trigger_controller, trigger_plugin};
@@ -95,6 +95,10 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             (
                 "a_value_set_after_an_edit_is_the_one_kept",
                 set_after_an_edit,
+            ),
+            (
+                "an_edit_replaces_a_value_that_waits_for_a_block",
+                edit_after_a_value,
             ),
             ("the_echo_of_a_set_value_is_no_edit", the_echo),
             ("edits_before_activation_are_not_lost", before_activation),
@@ -586,7 +590,7 @@ fn reaches_the_processor(ctx: &Ctx<'_>) {
     // A server reads the edit as it happens, and its client has it as pending before any take.
     let early = match ctx.hosting {
         Hosting::InProcess => vec![],
-        Hosting::Server(_) => vec![(id::GAIN, 0.125)],
+        Hosting::Server(_) => owed(ctx.format, vec![(id::GAIN, 0.125)]),
     };
     assert_eq!(pending(&controller), early, "before the take");
     assert_eq!(controller.take_notices(), [value(id::GAIN, 0.125)]);
@@ -626,15 +630,40 @@ fn set_after_an_edit(ctx: &Ctx<'_>) {
     controller
         .set(ParamId::new(id::GAIN), n(0.875))
         .expect("a value");
+    let given = match ctx.sets_at_the_call() {
+        true => vec![],
+        false => vec![(id::GAIN, 0.875)],
+    };
     assert_eq!(controller.take_notices(), [value(id::GAIN, 0.125)]);
-    assert_eq!(
-        pending(&controller),
-        owed(ctx.format, vec![(id::GAIN, 0.875)])
-    );
+    assert_eq!(pending(&controller), given);
     near(&mut controller, id::GAIN, 0.875);
     run(&mut processor);
-    let given = owed(ctx.format, vec![(id::GAIN, 0.875)]);
+    let given: Vec<_> = given
+        .iter()
+        .map(|&(id, value)| (id, spec::sent(ctx.format, id, value)))
+        .collect();
     assert_eq!(changes(&mut controller), given);
+    end(controller, processor);
+}
+
+/// The unit has its own edit: a value given to the processor before it does not follow it.
+fn edit_after_a_value(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    let gain = ParamId::new(id::GAIN);
+    if ctx.sets_at_the_call() {
+        let value = n(0.875);
+        processor
+            .set_value(ParamChange { id: gain, value })
+            .expect("a value");
+    } else {
+        controller.set(gain, n(0.875)).expect("a value");
+    }
+    trigger_controller(&mut controller, 0, trigger::EDIT_LONE, None);
+    assert_eq!(controller.take_notices(), [value(id::GAIN, 0.125)]);
+    assert!(!processor.has_pending_values());
+    run(&mut processor);
+    assert_eq!(changes(&mut controller), []);
+    near(&mut controller, id::GAIN, 0.125);
     end(controller, processor);
 }
 

@@ -20,12 +20,15 @@ const KEY_PATHS: [&str; 6] = [
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Ids {
     hashed: bool,
+    /// A state load whose values notice, which an Audio Unit has for each, no case is told of.
+    pub(crate) load_hidden: bool,
 }
 
 impl Ids {
     pub(crate) fn of(format: Format) -> Ids {
         Ids {
             hashed: format == Format::Au,
+            load_hidden: false,
         }
     }
 
@@ -84,7 +87,19 @@ impl Ids {
         list.map(|list| self.values(list))
     }
 
-    pub(crate) fn notices(self, mut notices: Vec<Notice>) -> Vec<Notice> {
+    /// `notices` with the parameters called by their numbers, less a [hidden](Self::load_hidden) load's.
+    pub(crate) fn notices(&mut self, mut notices: Vec<Notice>) -> Vec<Notice> {
+        if std::mem::take(&mut self.load_hidden) {
+            let mut told = false;
+            notices.retain_mut(|notice| {
+                let Notice::ParamsChanged { values, info } = notice else {
+                    return true;
+                };
+                told = std::mem::take(values);
+                *info
+            });
+            assert!(told, "a state load is told as a values change");
+        }
         for notice in &mut notices {
             if let Notice::Edit { id, .. } = notice {
                 *id = self.number_of(*id);

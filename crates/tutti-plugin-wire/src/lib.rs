@@ -150,7 +150,7 @@ pub enum Ask<'a> {
     Deactivate,
     /// The app dropped the controller of an active plugin.
     Abandon,
-    /// The app set a value: a VST 3 edit controller is told at once.
+    /// The app set a value: a VST 3 edit controller or an Audio Unit is told at once.
     Tell {
         id: ParamId,
         value: Normalized,

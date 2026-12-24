@@ -530,8 +530,8 @@ impl<F: Float> Processor<F> {
     /// Use it to pause automation while the user holds a knob. It is `false` after the plugin was deactivated or its
     /// server ended.
     ///
-    /// For a CLAP plugin the answer is as of the last block or flush you received. For a VST 3 plugin it is as of the
-    /// last message from the server.
+    /// For a CLAP plugin the answer is as of the last block or flush you received. For a VST 3 plugin or an Audio
+    /// Unit it is as of the last message from the server.
     #[must_use]
     pub fn in_gesture(&self, id: ParamId) -> bool {
         !self.ended.load(Ordering::Acquire) && self.gestures.get(id)

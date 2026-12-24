@@ -317,7 +317,8 @@ impl<F: Float> Processor<F> {
     /// # Format details
     ///
     /// A VST 3 edit controller learns of the value at the next [`take_notices`](crate::Controller::take_notices) after
-    /// the block. [`Controller::set_controller_value`](crate::Controller::set_controller_value) tells it at once.
+    /// the block. An Audio Unit's window is not told of it. For both,
+    /// [`Controller::set_controller_value`](crate::Controller::set_controller_value) has the window show it at once.
     pub fn set_value(&mut self, change: ParamChange) -> Result<(), PushError<ParamChange>> {
         let slot = self.input.settable_slot(change)?;
         self.binding.set(slot, change.value);

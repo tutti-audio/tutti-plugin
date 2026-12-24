@@ -44,6 +44,7 @@ fn merge(commands: Vec<HostEvent>, values: Vec<(ParamId, Normalized)>) -> Edits 
         notices,
         values,
         editor,
+        ..Edits::default()
     }
 }
 

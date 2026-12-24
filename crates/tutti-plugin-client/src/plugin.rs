@@ -72,7 +72,7 @@ impl Plugin {
         &self.connection
     }
 
-    /// Returns whether this is a CLAP or a VST 3 plugin.
+    /// Returns the plugin's format.
     #[must_use]
     pub fn format(&self) -> Format {
         self.identity.plugin_id.format()

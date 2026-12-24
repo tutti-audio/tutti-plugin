@@ -135,16 +135,32 @@ impl Set {
     }
 
     /// Drops every value set that the plugin has not taken: a CLAP plugin reported new values, which take effect at
-    /// once (`params.h`). While a restore is unanswered nothing is dropped: what was set since it was asked for comes
-    /// after the state.
-    pub(crate) fn replaced(&mut self) {
+    /// once (`params.h`), or an Audio Unit did, which has them already. While a restore is unanswered nothing is
+    /// dropped: what was set since it was asked for comes after the state. Returns whether the values were dropped.
+    pub(crate) fn replaced(&mut self) -> bool {
+        if !self.restores.is_empty() {
+            return false;
+        }
+        for slot in 0..self.values.len() {
+            self.drop_unsent(slot);
+        }
+        true
+    }
+
+    /// Drops the value set for `id` that the plugin has not taken: an Audio Unit's own edit, which it has already. As
+    /// with [`replaced`](Self::replaced), nothing is dropped while a restore is unanswered.
+    pub(crate) fn replaced_one(&mut self, id: ParamId) {
         if !self.restores.is_empty() {
             return;
         }
-        for slot in 0..self.values.len() {
-            if self.values[slot].take().is_some() {
-                self.carrier.write(slot, PLUGINS);
-            }
+        if let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id) {
+            self.drop_unsent(slot);
+        }
+    }
+
+    fn drop_unsent(&mut self, slot: usize) {
+        if self.values[slot].take().is_some() {
+            self.carrier.write(slot, PLUGINS);
         }
     }
 

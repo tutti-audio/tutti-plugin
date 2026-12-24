@@ -13,12 +13,12 @@ use std::cell::{Cell, RefCell};
 use std::io;
 use std::rc::Rc;
 
-use tutti_plugin_host::{Editor, EditorSize};
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, MenuAction, Notice};
+use tutti_plugin_host::{Editor, EditorSize, Reply};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId, MenuAction, Notice, TryRecvError};
 use tutti_plugin_wire::{Answer, Ask, Message, Parent};
 
 use crate::os::{self, Event, WindowId};
-use crate::plugins::{Instance, Plugins, State, answer_now, closed};
+use crate::plugins::{Instance, Plugins, State, closed};
 
 /// The window of one plugin's editor, as the server and the plugin's own resizes reach it.
 #[derive(Default)]
@@ -37,6 +37,14 @@ pub(super) enum Place<'a> {
     Own(&'a str),
     /// In a window inside the app's, at the app's scale.
     Inside(Parent, f64),
+}
+
+/// An editor that is being opened, in its window that is not shown yet. An Audio Unit's view is there only after the main
+/// loop has run.
+pub(super) struct Opening {
+    id: InstanceId,
+    call: u64,
+    reply: Reply<()>,
 }
 
 /// The most events of the windows taken in one pass.
@@ -117,11 +125,13 @@ impl Plugins {
         })
     }
 
+    /// Starts to open the editor of `id`, and answers `call` once it is open.
     pub(super) fn open_editor(
         &mut self,
         id: InstanceId,
+        call: u64,
         place: Place<'_>,
-    ) -> Result<Answer, Error> {
+    ) -> Result<(), Error> {
         let instance = self.plugins.get_mut(&id).ok_or_else(|| closed("open"))?;
         let slot = Rc::clone(&instance.window);
         let Some(mut editor) = instance.editor() else {
@@ -151,13 +161,13 @@ impl Plugins {
         // There before the plugin is called: it may resize from inside any call.
         *slot.window.borrow_mut() = Some(Rc::clone(&window));
         slot.asked.set(None);
-        let opened = window.within(|| {
+        let reply = window.within(|| {
             let scale = match place {
                 Place::Own(_) => window.scale(),
                 Place::Inside(_, scale) => scale,
             };
             let sized = Rc::clone(&window);
-            answer_now(editor.open_sized(
+            editor.open_sized(
                 Rc::clone(&window),
                 scale,
                 resize(Rc::clone(&slot)),
@@ -165,7 +175,49 @@ impl Plugins {
                     sized.set_resizable(resizable);
                     sized.resize(size);
                 },
-            ))?;
+            )
+        });
+        self.opening.push(Opening { id, call, reply });
+        // The window of an open that failed goes before the app is told.
+        drop(window);
+        self.take_opened();
+        Ok(())
+    }
+
+    /// Takes the editors that are open now, and answers their opens; true when there was one.
+    pub(super) fn take_opened(&mut self) -> bool {
+        let mut any = false;
+        for opening in std::mem::take(&mut self.opening) {
+            let id = opening.id;
+            let answer = match self.window(id) {
+                Some(window) => match window.within(|| opening.reply.try_recv()) {
+                    Err(TryRecvError::Empty) => {
+                        self.opening.push(opening);
+                        continue;
+                    }
+                    Ok(()) => self.opened(id, &window),
+                    Err(TryRecvError::Failed(error)) => Err(error),
+                },
+                None => Err(closed("open")),
+            };
+            any = true;
+            if answer.is_err()
+                && let Some(instance) = self.plugins.get(&id)
+            {
+                let left = instance.window.window.borrow_mut().take();
+                drop(left);
+                instance.window.asked.set(None);
+            }
+            self.notices(id);
+            self.send("open", opening.call, id, answer);
+        }
+        any
+    }
+
+    /// Lays out and shows the window of an editor that has opened.
+    fn opened(&mut self, id: InstanceId, window: &Rc<os::Window>) -> Result<Answer, Error> {
+        let mut editor = self.editor(id).ok_or_else(|| closed("open"))?;
+        let answer = window.within(|| {
             window.set_resizable(editor.can_resize());
             // What it is now, attached: a plugin without a size before has one, and one may have changed it.
             let size = editor.size();
@@ -173,20 +225,12 @@ impl Plugins {
                 window.resize(size);
             }
             // The app is to give its window the size, so it has to be told one.
-            match place {
-                Place::Own(_) => Ok(Answer::Done),
-                Place::Inside(..) => size.map(Answer::EditorSize).inspect_err(|_| editor.close()),
+            if window.inside() {
+                size.map(Answer::EditorSize).inspect_err(|_| editor.close())
+            } else {
+                Ok(Answer::Done)
             }
-        });
-        let answer = match opened {
-            Ok(answer) => answer,
-            Err(error) => {
-                let left = slot.window.borrow_mut().take();
-                drop(left);
-                slot.asked.set(None);
-                return Err(error);
-            }
-        };
+        })?;
         window.show();
         self.tell(&Message::Editor {
             plugin: id,
@@ -282,6 +326,18 @@ impl Plugins {
             window.within(|| editor.close());
         }
         drop(window);
+        // One that was still opening never was open.
+        if let Some(i) = self.opening.iter().position(|opening| opening.id == id) {
+            let opening = self.opening.remove(i);
+            let what = "open: the editor was closed before it was open";
+            self.send(
+                "open",
+                opening.call,
+                id,
+                Err(Error::new(ErrorKind::Gone, what)),
+            );
+            return;
+        }
         self.tell(&Message::Editor {
             plugin: id,
             open: false,

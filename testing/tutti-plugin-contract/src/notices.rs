@@ -374,8 +374,8 @@ fn waiting_values(ctx: &Ctx<'_>) {
     let _ = controller.take_notices();
     // The notice of a server arrived before the answer of `set_track`, so this value is known to be after it.
     let waiting = match (ctx.format, ctx.hosting) {
-        // An Audio Unit's value is set at the call.
-        (Format::Clap, Hosting::InProcess) | (Format::Au, _) => vec![],
+        // An Audio Unit's value is set at the call in process.
+        (Format::Clap | Format::Au, Hosting::InProcess) => vec![],
         _ => vec![(gain, n(0.5))],
     };
     assert_eq!(controller.pending(), waiting);

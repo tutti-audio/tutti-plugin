@@ -26,6 +26,14 @@ pub struct Ctx<'a> {
     pub hosting: Hosting<'a>,
 }
 
+impl Ctx<'_> {
+    /// Whether the plugin has a value when `set` returns. An Audio Unit in process does. A server's client sends every
+    /// format's values with the next block, and they are pending until then.
+    pub(crate) fn sets_at_the_call(&self) -> bool {
+        self.format == Format::Au && matches!(self.hosting, Hosting::InProcess)
+    }
+}
+
 /// One case.
 pub type Case = fn(&Ctx<'_>);
 
@@ -160,8 +168,9 @@ pub(crate) fn chain(error: &dyn std::error::Error) -> String {
 /// plugin; VST 3's component, then its controller. Until the layer has its own `save`, it is read through the binding's
 /// state call the hatches reach.
 pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
-    if matches!(plugin, Plugin::Remote(_)) {
-        return saved_transcripts(plugin.save(StatePurpose::Project));
+    if matches!(plugin, Plugin::Remote(..)) {
+        let au = plugin.is_au();
+        return saved_transcripts(au, plugin.save(StatePurpose::Project));
     }
     if let Some(transcripts) = crate::au::transcripts(plugin) {
         return transcripts;
@@ -174,8 +183,9 @@ pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
 
 /// [`transcripts`] of an activated plugin.
 pub(crate) fn controller_transcripts(controller: &mut Controller) -> Vec<Saved> {
-    if matches!(controller, Controller::Remote(_)) {
-        return saved_transcripts(controller.save(StatePurpose::Project));
+    if matches!(controller, Controller::Remote(..)) {
+        let au = controller.is_au();
+        return saved_transcripts(au, controller.save(StatePurpose::Project));
     }
     if let Some(transcripts) = crate::au::controller_transcripts(controller) {
         return transcripts;
@@ -187,26 +197,34 @@ pub(crate) fn controller_transcripts(controller: &mut Controller) -> Vec<Saved> 
 }
 
 /// The transcripts in a state a server saved: the component's, and the controller's where it has one of its own.
-fn saved_transcripts(state: Result<State, Error>) -> Vec<Saved> {
+fn saved_transcripts(au: bool, state: Result<State, Error>) -> Vec<Saved> {
     let state = state.unwrap_or_else(|e| panic!("the test plugin does not save: {e}"));
     [Some(state.component), state.controller]
         .into_iter()
         .flatten()
-        .map(|bytes| transcript::parse(&bytes).expect("the test plugin saves a transcript"))
+        .map(|bytes| match au {
+            true => crate::au::blob_of(&bytes),
+            false => bytes,
+        })
+        .map(|blob| transcript::parse(&blob).expect("the test plugin saves a transcript"))
         .collect()
 }
 
 /// A state with `blob` as the component's, to configure a plugin in a server with.
-fn scripted(blob: Vec<u8>) -> State {
+fn scripted(au: bool, blob: Vec<u8>) -> State {
     let mut state = State::default();
-    state.component = blob;
+    state.component = match au {
+        true => crate::au::property_list(&blob),
+        false => blob,
+    };
     state
 }
 
 fn configure_blob(plugin: &mut Plugin, blob: Vec<u8>) {
-    if matches!(plugin, Plugin::Remote(_)) {
+    if matches!(plugin, Plugin::Remote(..)) {
+        let state = scripted(plugin.is_au(), blob);
         return plugin
-            .restore(&scripted(blob), StatePurpose::Project)
+            .restore(&state, StatePurpose::Project)
             .expect("the test plugin takes its script");
     }
     if crate::au::configure(plugin, &blob) {
@@ -222,9 +240,10 @@ fn configure_blob(plugin: &mut Plugin, blob: Vec<u8>) {
 }
 
 fn configure_controller_blob(controller: &mut Controller, blob: Vec<u8>) {
-    if matches!(controller, Controller::Remote(_)) {
+    if matches!(controller, Controller::Remote(..)) {
+        let state = scripted(controller.is_au(), blob);
         controller
-            .restore(&scripted(blob), StatePurpose::Project)
+            .restore(&state, StatePurpose::Project)
             .expect("the test plugin takes its script");
         return;
     }
@@ -322,6 +341,18 @@ fn trigger_blob(before: &Saved, word: u32, trigger: u8, gain: Option<f64>) -> Ve
     })
 }
 
+/// Whether the test plugin says for `trigger` itself that its values changed: one notice, the load's or its own.
+fn tells_values(trigger: u8) -> bool {
+    matches!(
+        trigger,
+        spec::trigger::VALUES
+            | spec::trigger::EVERYTHING
+            | spec::trigger::TWICE
+            | spec::trigger::AT_ACTIVATION
+            | spec::trigger::VALUES_AT_TRACK
+    )
+}
+
 /// Restores into the inactive test plugin a state with the script `word` and the trigger `trigger`, which it tells its
 /// host of.
 pub(crate) fn trigger_plugin(plugin: &mut Plugin, word: u32, trigger: u8) {
@@ -334,6 +365,9 @@ pub(crate) fn trigger_plugin(plugin: &mut Plugin, word: u32, trigger: u8) {
     }
     let blob = trigger_blob(before, word, trigger, None);
     configure_blob(plugin, blob);
+    if plugin.is_au() {
+        plugin.hide_load(!tells_values(trigger));
+    }
 }
 
 /// [`trigger_plugin`] of an activated plugin, which `gain` also gives a `Gain` of its own.
@@ -345,7 +379,7 @@ pub(crate) fn trigger_controller(
 ) {
     let before = &controller_transcripts(controller)[0];
     let value = f64::from(trigger) / 255.0;
-    if gain.is_none() && controller.is_au() {
+    if gain.is_none() && controller.is_au() && matches!(controller, Controller::Local(..)) {
         if before.word != word {
             // The state load that brings the word is a values notice of its own, which the case is not about.
             configure_controller(controller, word);
@@ -356,6 +390,9 @@ pub(crate) fn trigger_controller(
     }
     let blob = trigger_blob(before, word, trigger, gain);
     configure_controller_blob(controller, blob);
+    if controller.is_au() {
+        controller.hide_load(gain.is_none() && !tells_values(trigger));
+    }
 }
 
 fn clap_configure<S: tutti_plugin_host::tutti_clap::Main>(

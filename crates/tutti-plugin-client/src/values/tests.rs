@@ -88,3 +88,16 @@ fn a_failed_restore_leaves_the_values_of_the_one_before() {
     values.set().answer_restore(None);
     assert_eq!(values.set().pending(), [(a, value(0.75)), (b, value(0.5))]);
 }
+
+/// An Audio Unit has its own edit: a value set before it is neither sent nor pending, and another parameter's stays.
+#[test]
+fn a_units_edit_drops_the_value_set_before_it() {
+    let (a, b) = (ParamId::new(1), ParamId::new(2));
+    let (values, mut waiting) = channel(vec![(a, None), (b, None)]);
+    values.set().store(a, value(0.25)).expect("a value");
+    values.set().store(b, value(0.5)).expect("a value");
+    values.set().replaced_one(a);
+    waiting.sweep();
+    assert_eq!(waiting.first(8).collect::<Vec<_>>(), [(b, value(0.5))]);
+    assert_eq!(values.set().pending(), [(b, value(0.5))]);
+}

@@ -13,10 +13,6 @@ use crate::cases::Case;
 ///
 /// When a skipped name is no case.
 pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
-    // A server refuses an Audio Unit.
-    if format == Format::Au {
-        return Vec::new();
-    }
     let mut list = Vec::new();
     list.extend(crate::lifecycle::cases(format));
     list.extend(crate::process::cases(format));
@@ -44,6 +40,9 @@ pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
         list.extend(crate::midi_mapping::cases());
         list.extend(crate::follow::cases());
         list.extend(crate::vstpreset::cases());
+    }
+    if format == Format::Au {
+        list.push(crate::values::pending_case());
     }
     let skips = server_skips(format);
     let editor = crate::editor::cases(format);
@@ -74,18 +73,11 @@ const WAKE: &str =
 
 /// The cases of those modules that do not run against a server, by name, with why.
 pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
-    if format == Format::Au {
-        return Vec::new();
-    }
     let mut skips = vec![
-        ("an_answer_that_panics_is_counted", ANSWER),
         (
             "sizes_and_scales_out_of_range_are_invalid",
             "a client gives no size and no scale",
         ),
-        ("a_block_on_the_plugins_main_thread_is_refused", MAIN_THREAD),
-        ("a_flush_on_the_plugins_main_thread_is_refused", MAIN_THREAD),
-        ("a_reset_on_the_plugins_main_thread_is_refused", MAIN_THREAD),
         (
             "a_block_that_does_not_fit_is_invalid_input",
             "the outputs are given with the receive, so wrong ones are found after the block has run",
@@ -97,10 +89,7 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
             "telling_the_edit_controller_gives_the_processor_nothing",
             TELL,
         ),
-        (
-            "a_block_says_what_it_left_for_the_take",
-            "`take_for_controller` is what the server asks its own processor",
-        ),
+        ("a_value_told_to_the_window_leaves_the_one_that_waits", TELL),
         ("the_processors_value_is_newer", SET_VALUE),
         (
             "the_processors_waiting_value_comes_back_at_the_deactivation",
@@ -108,8 +97,31 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
         ),
         ("a_load_that_fails_keeps_the_processors_value", SET_VALUE),
     ];
+    // An Audio Unit has no such case.
+    if format != Format::Au {
+        skips.extend([
+            ("an_answer_that_panics_is_counted", ANSWER),
+            ("a_block_on_the_plugins_main_thread_is_refused", MAIN_THREAD),
+            ("a_flush_on_the_plugins_main_thread_is_refused", MAIN_THREAD),
+            ("a_reset_on_the_plugins_main_thread_is_refused", MAIN_THREAD),
+            (
+                "a_block_says_what_it_left_for_the_take",
+                "`take_for_controller` is what the server asks its own processor",
+            ),
+        ]);
+    }
     match format {
-        Format::Au => {}
+        Format::Au => skips.extend([
+            (
+                "a_value_is_the_units_at_the_call",
+                "a server's client sends an Audio Unit's values with the next block, as it does every format's",
+            ),
+            (
+                "a_restore_drops_a_processors_value_waiting_for_room",
+                SET_VALUE,
+            ),
+            ("pushed_changes_go_before_a_processors_value", SET_VALUE),
+        ]),
         Format::Clap => skips.extend([
             (
                 "the_plugin_reads_the_track_it_is_given",

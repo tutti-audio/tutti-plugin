@@ -101,7 +101,8 @@ jobs:
       # The ARA test plugin the contract's ARA tests open. `--examples` (it has none) is what makes cargo's resolver
       # accept a dev-dependency to `-p`; `--all-targets` would build the package's own tests, which it cannot.
       - run: cargo build -p tutti-ara-test-shell --lib --examples --locked
-      - run: cargo nextest run --workspace --all-features --locked
+      # Every failure: the cases of an Audio Unit's window run nowhere else.
+      - run: cargo nextest run --workspace --all-features --locked --no-fail-fast
       - run: cargo nextest run --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --locked
       # One format alone, by package (see the check job).
       - run: cargo nextest run -p tutti-plugin-scan --features clap --locked

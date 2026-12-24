@@ -54,6 +54,7 @@
 //! # Features
 //!
 //! - `clap` and `vst3`, forwarded to `tutti-plugin-host`: neither is on by default, and you need at least one.
+//! - `au`, off by default: Audio Units, on macOS. It does nothing on other systems.
 //! - `ara`, off by default: ARA (below).
 //! - `rtkit`, on by default: on Linux, RealtimeKit (above).
 //!

@@ -206,11 +206,11 @@ fn own(format: Format, bytes: &[u8]) -> Vec<u8> {
     }
 }
 
-/// The values a host that is given no block still owes the plugin: an Audio Unit's parameter has a value at the call.
-fn owed(format: Format, values: &[(u32, f64)]) -> Vec<(u32, f64)> {
-    match format {
-        Format::Clap | Format::Vst3 => values.to_vec(),
-        Format::Au => Vec::new(),
+/// The values a host that is given no block still owes the plugin, see [`Ctx::sets_at_the_call`].
+fn owed(ctx: &Ctx<'_>, values: &[(u32, f64)]) -> Vec<(u32, f64)> {
+    match ctx.sets_at_the_call() {
+        true => Vec::new(),
+        false => values.to_vec(),
     }
 }
 
@@ -392,10 +392,10 @@ fn pending_saved(ctx: &Ctx<'_>) {
     let (mut first, first_processor) = start(ctx, 0);
     set(&mut first, id::GAIN, 0.25);
     let state = first.save(StatePurpose::Project).expect("a save");
-    let waiting = owed(ctx.format, &[(id::GAIN, 0.25)]);
+    let waiting = owed(ctx, &[(id::GAIN, 0.25)]);
     assert_eq!(state.pending, pairs(&waiting));
-    // What is not owed is in the plugin's bytes already.
-    let in_bytes = if waiting.is_empty() {
+    // An Audio Unit is told of the value at once, in a server too, where it is also owed.
+    let in_bytes = if ctx.format == Format::Au {
         0.25
     } else {
         DEFAULT_GAIN
@@ -426,8 +426,8 @@ fn pending_after_activation(ctx: &Ctx<'_>) {
     plugin
         .restore(&state, StatePurpose::Project)
         .expect("a restore");
-    let waiting = owed(ctx.format, &[(id::GAIN, 0.25)]);
-    let in_bytes = if waiting.is_empty() {
+    let waiting = owed(ctx, &[(id::GAIN, 0.25)]);
+    let in_bytes = if ctx.format == Format::Au {
         0.25
     } else {
         DEFAULT_GAIN
@@ -523,7 +523,7 @@ fn returned(ctx: &Ctx<'_>) {
         refused,
         [(99, ErrorKind::NotFound), (id::METER, ErrorKind::Refused)]
     );
-    assert_eq!(pending(&controller), owed(ctx.format, &[(id::GAIN, 0.125)]));
+    assert_eq!(pending(&controller), owed(ctx, &[(id::GAIN, 0.125)]));
     assert_value(&mut controller, id::GAIN, 0.125);
     end(controller, processor);
 }
@@ -702,7 +702,7 @@ fn ends_early(ctx: &Ctx<'_>) {
 }
 
 fn deactivated(ctx: &Ctx<'_>) {
-    let values = pairs(&owed(ctx.format, &[(id::GAIN, 0.25), (id::MODE, 1.0)]));
+    let values = pairs(&owed(ctx, &[(id::GAIN, 0.25), (id::MODE, 1.0)]));
     let (mut controller, processor) = start(ctx, 0);
     set(&mut controller, id::MODE, 1.0);
     set(&mut controller, id::GAIN, 0.25);
@@ -748,7 +748,7 @@ fn a_part_too_many(ctx: &Ctx<'_>) {
         ErrorKind::InvalidInput,
         "controller",
     );
-    assert_eq!(pending(&controller), owed(ctx.format, &[(id::GAIN, 0.875)]));
+    assert_eq!(pending(&controller), owed(ctx, &[(id::GAIN, 0.875)]));
     assert_eq!(loads(&controller_transcripts(&mut controller)), before);
     end(controller, processor);
 }

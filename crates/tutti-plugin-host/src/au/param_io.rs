@@ -249,7 +249,7 @@ impl ControllerBinding for AuControllerBinding {
     }
 
     fn take_edits(&mut self) -> Edits {
-        let edits = notices::edits(self.plugin.unit.take_edits(), &self.table);
+        let mut edits = notices::edits(self.plugin.unit.take_edits(), &self.table);
         for notice in &edits.notices {
             if let Notice::Edit { id, kind } = notice
                 && let Ok(slot) = self.table.0.binary_search_by_key(id, |p| p.id)
@@ -257,7 +257,7 @@ impl ControllerBinding for AuControllerBinding {
                 match kind {
                     EditKind::Begin => self.gestures[slot].store(true, Ordering::Release),
                     EditKind::End => self.gestures[slot].store(false, Ordering::Release),
-                    EditKind::Value(_) => {}
+                    EditKind::Value(value) => edits.taken.push((*id, *value)),
                 }
             }
         }

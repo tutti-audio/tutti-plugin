@@ -10,10 +10,11 @@ mod editor;
 mod run_loop;
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::sync::Arc;
 
 use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
-use tutti_plugin_host::tutti_plugin_db::Format;
+use tutti_plugin_host::tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_host::{Plugin, Reply};
 use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice, ParamId, Setup};
 use tutti_plugin_types::{Host, PluginSource, TryRecvError};
@@ -38,6 +39,14 @@ struct Instance {
     ara: ara::Extension,
 }
 
+/// A plugin that is being loaded. It answers when it is there, which for an Audio Unit is after the main loop has run.
+struct Loading {
+    id: InstanceId,
+    call: u64,
+    signal: Arc<Signal>,
+    reply: Reply<Plugin>,
+}
+
 enum State {
     Inactive(Plugin),
     Active(Box<Active>),
@@ -50,6 +59,9 @@ pub(crate) struct Plugins {
     waker: Waker,
     /// By the client's ids.
     plugins: HashMap<InstanceId, Instance>,
+    loading: Vec<Loading>,
+    /// The editors that are being opened.
+    opening: Vec<editor::Opening>,
     /// What the editors' windows are made by.
     windows: os::Windows,
     /// The editors their user or their plugin has closed, until [`finish`](Plugins::finish) ends them.
@@ -67,6 +79,8 @@ impl Plugins {
             channel,
             waker,
             plugins: HashMap::new(),
+            loading: Vec::new(),
+            opening: Vec::new(),
             windows: os::Windows::new(),
             closing: Vec::new(),
             workgroup: CurrentWorkgroup::new(),
@@ -113,6 +127,30 @@ impl Plugins {
                 Ok(()) => return true,
                 Err(error) => Err(error),
             },
+            // Answered once the plugin is there.
+            Ask::Load {
+                file,
+                id,
+                host_name,
+                host_version,
+            } => match source(file, id) {
+                Ok(source) => {
+                    self.load(plugin, call, source, (host_name, host_version));
+                    return true;
+                }
+                Err(error) => Err(error),
+            },
+            // Answered once the editor is open.
+            Ask::OpenEditor { title } => match self.open_editor(plugin, call, Place::Own(&title)) {
+                Ok(()) => return true,
+                Err(error) => Err(error),
+            },
+            Ask::OpenEditorIn { parent, scale } => {
+                match self.open_editor(plugin, call, Place::Inside(parent, scale)) {
+                    Ok(()) => return true,
+                    Err(error) => Err(error),
+                }
+            }
             ask => self.answer(plugin, ask, handles),
         };
         // As an app takes after each of its own calls: a notice raised on this thread runs no wake.
@@ -132,8 +170,11 @@ impl Plugins {
         for &id in &raised {
             self.notices(id);
         }
+        // After the signals are taken: one raised from here on is seen by the next look.
+        let loaded = self.take_loaded();
+        let opened = self.take_opened();
         let documents = self.ara_attend();
-        !raised.is_empty() || documents
+        !raised.is_empty() || loaded || opened || documents
     }
 
     /// Ends what is to end: the activations whose audio threads have let them go on, then the editors that were closed.
@@ -291,23 +332,6 @@ impl Plugins {
     ) -> Result<Answer, Error> {
         let name = ask.name();
         match ask {
-            Ask::Load {
-                file,
-                id: plugin,
-                host_name,
-                host_version,
-            } => {
-                let source = match (file.map(PluginSource::new), plugin) {
-                    (Some(source), Some(plugin)) => source.with_id(plugin),
-                    (Some(source), None) => source,
-                    (None, Some(plugin)) => PluginSource::from(plugin),
-                    (None, None) => {
-                        let what = "load: neither a file nor an id";
-                        return Err(Error::new(ErrorKind::Malformed, what));
-                    }
-                };
-                self.load(id, source, (host_name, host_version))
-            }
             Ask::SetWorkgroup(workgroup) => self.set_workgroup(workgroup.as_deref()),
             Ask::Abandon => {
                 self.active(name, id)?.abandoned = true;
@@ -316,10 +340,6 @@ impl Plugins {
             Ask::Tell { id: param, value } => self.tell_value(name, id, param, value),
             Ask::Activate { setup, wide, edits } => {
                 self.activate(name, id, setup, wide, &edits, handles)
-            }
-            Ask::OpenEditor { title } => self.open_editor(id, Place::Own(&title)),
-            Ask::OpenEditorIn { parent, scale } => {
-                self.open_editor(id, Place::Inside(parent, scale))
             }
             ask @ (Ask::EditorSize
             | Ask::EditorCanResize
@@ -338,40 +358,65 @@ impl Plugins {
         }
     }
 
+    /// Starts to load a plugin, and answers `call` once it is there.
     fn load(
         &mut self,
         id: InstanceId,
+        call: u64,
         source: PluginSource,
         (host_name, host_version): (String, String),
-    ) -> Result<Answer, Error> {
-        if source.format()? == Format::Au {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "load: an Audio Unit runs in the app's own process, not in a server",
-            ));
-        }
+    ) {
         let signal = Arc::new(Signal::new(self.waker.clone()));
         let raise = Arc::clone(&signal);
         let host = Host::new(host_name, host_version).with_wake(move || raise.raise());
-        let window = editor::Slot::default();
-        let mut loaded = answer_now(Plugin::load(source, &host, self.main))?;
-        // A CLAP plugin is asked, which is cheap. A VST 3 plugin answers only by making its view, which for many is
-        // their whole interface: it is taken to have one, and an open finds out.
+        let reply = Plugin::load(source, &host, self.main);
+        self.loading.push(Loading {
+            id,
+            call,
+            signal,
+            reply,
+        });
+        self.take_loaded();
+    }
+
+    /// Takes the plugins that are there, and answers their loads; true when there was one.
+    fn take_loaded(&mut self) -> bool {
+        let mut any = false;
+        for loading in std::mem::take(&mut self.loading) {
+            // Before the look: one raised after it wakes the main loop again.
+            loading.signal.take();
+            let answer = match loading.reply.try_recv() {
+                Ok(plugin) => Ok(self.add(loading.id, plugin, loading.signal)),
+                Err(TryRecvError::Empty) => {
+                    self.loading.push(loading);
+                    continue;
+                }
+                Err(TryRecvError::Failed(error)) => Err(error),
+            };
+            any = true;
+            self.notices(loading.id);
+            self.send("load", loading.call, loading.id, answer);
+        }
+        any
+    }
+
+    fn add(&mut self, id: InstanceId, mut loaded: Plugin, signal: Arc<Signal>) -> Answer {
+        // A CLAP plugin and an Audio Unit are asked, which is cheap. A VST 3 plugin answers only by making its view,
+        // which for many is their whole interface: it is taken to have one, and an open finds out.
         let editor = loaded.format() == Format::Vst3 || loaded.editor().is_some();
         let (plugin_id, name) = (loaded.plugin_id(), loaded.name().to_owned());
-        let state = State::Inactive(loaded);
         let instance = Instance {
             signal,
-            state,
-            window,
+            state: State::Inactive(loaded),
+            window: editor::Slot::default(),
             ara: ara::Extension::default(),
         };
         self.plugins.insert(id, instance);
-        Ok(Answer::Loaded {
+        Answer::Loaded {
             editor,
             plugin_id,
             name,
-        })
+        }
     }
 
     fn set_workgroup(&mut self, name: Option<&str>) -> Result<Answer, Error> {
@@ -382,7 +427,8 @@ impl Plugins {
         Ok(Answer::Done)
     }
 
-    /// Gives the plugin's controller a value its processor was told.
+    /// Gives the plugin's main side a value its processor gets with a block: a VST 3 edit controller, or an Audio Unit,
+    /// whose window is told of no value a block brings.
     fn tell_value(
         &mut self,
         name: &str,
@@ -569,10 +615,15 @@ fn closed(name: &str) -> Error {
     Error::new(ErrorKind::Gone, format!("{name}: the plugin is closed"))
 }
 
-/// The answer of a call that a plugin of this server's formats answers at once.
-fn answer_now<T>(reply: Reply<T>) -> Result<T, Error> {
-    reply.try_recv().map_err(|error| match error {
-        TryRecvError::Failed(error) => error,
-        TryRecvError::Empty => Error::new(ErrorKind::Busy, "the plugin did not answer at once"),
-    })
+/// What a load names: a file, a plugin's id or both.
+fn source(file: Option<OsString>, id: Option<PluginId>) -> Result<PluginSource, Error> {
+    match (file.map(PluginSource::new), id) {
+        (Some(source), Some(id)) => Ok(source.with_id(id)),
+        (Some(source), None) => Ok(source),
+        (None, Some(id)) => Ok(PluginSource::from(id)),
+        (None, None) => Err(Error::new(
+            ErrorKind::Malformed,
+            "load: neither a file nor an id",
+        )),
+    }
 }

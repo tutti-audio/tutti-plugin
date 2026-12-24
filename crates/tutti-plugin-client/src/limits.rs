@@ -3,7 +3,6 @@
 //! The server hosts plugins the same way an app does in its own process, so what cannot be done there cannot be done
 //! here either. In addition:
 //!
-//! - A server runs no Audio Units: loading one is [`Unsupported`](tutti_plugin_types::ErrorKind::Unsupported).
 //! - There is no access to a format's own interfaces. Nothing that only CLAP or only VST 3 has can be reached: remote
 //!   controls, key switches, units, a state for duplicating a plugin, MIDI learn and so on. Of the track, you can
 //!   set its name and colour alone.
@@ -23,8 +22,10 @@
 //! - A context menu a plugin asks for at a position in its window: for an editor in a window of the server's own, your
 //!   app does not know where on the screen that window is.
 //! - When a plugin reports that its values changed, the values you set that it has not received yet are treated
-//!   differently. For CLAP, those set before the report reached your app are dropped, and later ones are kept. For
-//!   VST 3, all of them are still sent.
+//!   differently. For a CLAP plugin or an Audio Unit, those set before the report reached your app are dropped, and
+//!   later ones are kept. For VST 3, all of them are still sent.
+//! - A value you set for an Audio Unit is [pending](crate::Controller::pending) until the next block, and a flush
+//!   does not deliver it. In your own process the unit takes it during the call.
 //! - The plugin's log arrives only when the plugin is closed.
 //!
 //! ARA works in a server.

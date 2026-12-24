@@ -66,12 +66,17 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
     let alive = Arc::new(());
     connection.watch(exchange.disconnect_handle(), Arc::downgrade(&alive));
     let link = Arc::downgrade(&connection);
-    // What the app has not taken: the activation satisfies some of it, and its processor is owed the edits.
+    // What the app has not taken: the activation satisfies some of it, and its processor is owed the edits, unless it
+    // is an Audio Unit's, which has them.
     let untaken = connection.take_notices(instance);
+    let edits = match identity.plugin_id.format() {
+        Format::Au => Vec::new(),
+        _ => edited(&untaken),
+    };
     let ask = Ask::Activate {
         setup,
         wide: F::WIDTH == <f64 as Float>::WIDTH,
-        edits: edited(&untaken),
+        edits,
     };
     connection.ask_as(instance, ask, handles, move |answer| {
         let connection = link.upgrade().ok_or_else(|| {
@@ -203,6 +208,12 @@ pub struct Controller {
     open: bool,
 }
 
+/// Whether the plugin's main side is told of a value as soon as it is set: a VST 3 edit controller has values of its
+/// own, and an Audio Unit tells its window nothing of a value that comes with a block.
+fn told_at_once(format: Format) -> bool {
+    matches!(format, Format::Vst3 | Format::Au)
+}
+
 impl Controller {
     fn format(&self) -> Format {
         self.identity.plugin_id.format()
@@ -274,6 +285,9 @@ impl Controller {
     /// Until then the value is [pending](Self::pending), and [`value`](Self::value) already returns it. If you also
     /// [push](crate::Processor::push_param) a change of the same parameter for that block, the pushed one wins.
     ///
+    /// The window of a VST 3 plugin or an Audio Unit shows the value at once, without a block. An Audio Unit takes no
+    /// value from a flush: it stays pending until the next block.
+    ///
     /// # Errors
     ///
     /// - [`ErrorKind::NotFound`]: the plugin had no parameter with this id when it was activated.
@@ -283,7 +297,7 @@ impl Controller {
     /// A VST 3 plugin can also reject the value later. You then get [`Notice::SetRefused`].
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         self.values.set().store(id, value)?;
-        if self.format() == Format::Vst3 {
+        if told_at_once(self.format()) {
             self.connection.set_value(self.id, id, value);
         }
         Ok(())
@@ -493,7 +507,7 @@ impl Controller {
         self.replace_values(Ask::Restore(state, purpose), pending, |refused| refused)
     }
 
-    /// Has a CLAP plugin load a preset while it is active, like [`Plugin::load_preset`](crate::Plugin::load_preset).
+    /// Has a CLAP plugin or an Audio Unit load a preset while it is active, like [`Plugin::load_preset`](crate::Plugin::load_preset).
     ///
     /// The preset replaces everything set before: values that were still [pending](Self::pending) are discarded. A
     /// value you set in the meantime wins over the preset's, and is sent after the answer.
@@ -549,7 +563,7 @@ impl Controller {
                 .set()
                 .answer_restore(replaced.is_ok().then_some(pending));
             if replaced.is_ok()
-                && format == Format::Vst3
+                && told_at_once(format)
                 && let Some(connection) = link.upgrade()
             {
                 for (id, value) in after.set {

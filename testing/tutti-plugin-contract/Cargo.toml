@@ -72,6 +72,7 @@ tutti-plugin-wire = { version = "0.1.0", path = "../../crates/tutti-plugin-wire"
 tutti-plugin-server = { path = "../../crates/tutti-plugin-server", features = [
     "clap",
     "vst3",
+    "au",
     "ara",
 ] }
 libtest-mimic = "0.8"

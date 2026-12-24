@@ -98,31 +98,33 @@ impl Controller {
             .collect()
     }
 
-    /// Sets the value a VST 3 plugin's edit controller has for a parameter, without giving it to the processor.
+    /// Sets the value the plugin's window shows for a parameter, without giving it to the processor.
     ///
     /// Use this when you give the processor the value yourself, with
     /// [`Processor::set_value`](crate::Processor::set_value) or [`Processor::push_param`](crate::Processor::push_param)
     /// on the audio thread, so that the plugin's window shows it at once. The value is not [pending](Self::pending). A
-    /// value set with [`set`](Self::set) that still waits for the processor stays waiting. A block that runs after this
-    /// call with an older value is told to the controller after it.
+    /// value that still waits for the processor, set with either, stays waiting.
     ///
-    /// A CLAP plugin or an Audio Unit has no controller apart from its processor, so for it this does nothing.
+    /// - A VST 3 plugin's edit controller gets the value. A block that runs after this call with an older value is told
+    ///   to the controller after it.
+    /// - An Audio Unit has one value for its window and its audio, so it plays with this one too. A value that waits for
+    ///   the processor replaces it with the next block.
+    /// - A CLAP plugin takes values from its processor alone, so for it this does nothing.
     ///
     /// # Errors
     ///
-    /// Those of [`set`](Self::set). For CLAP, only [`NotFound`](crate::ErrorKind::NotFound) and the refusal of a
-    /// read-only parameter.
+    /// Those of [`set`](Self::set).
     pub fn set_controller_value(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         let (slot, param) = self.writable("set_controller_value", id)?;
-        if !self.binding.separate_controller() {
-            return Ok(());
+        let separate = self.binding.separate_controller();
+        if separate {
+            // What the edits and blocks so far brought is older than this value.
+            self.sync_controller();
         }
-        // What the edits and blocks so far brought is older than this value.
-        self.sync_controller();
         self.binding.send(slot, param, value)?;
         // A controller may keep another value than the one told, a step for one. With no answer there is nothing to
         // recognize it by.
-        if let Ok(reading) = self.binding.reading(slot) {
+        if separate && let Ok(reading) = self.binding.reading(slot) {
             self.inner.sender.told(slot, reading.value);
         }
         Ok(())

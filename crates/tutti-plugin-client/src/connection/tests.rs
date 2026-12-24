@@ -93,3 +93,35 @@ fn an_edit_of_the_plugins_user_replaces_the_value_that_waits() {
     state.value_answered(PLUGIN, a, 1);
     assert_eq!(sent(&queued), [(1, a, 0.1)]);
 }
+
+/// A change of all the plugin's values is newer than a value that waits, unless that was set after a restore that has
+/// no answer yet.
+#[test]
+fn a_units_values_change_replaces_the_values_that_wait() {
+    for restoring in [false, true] {
+        let (mut state, queued) = state(PLUGIN);
+        let a = ParamId::new(1);
+        let (values, waiting) = crate::values::channel(vec![(a, None)]);
+        if restoring {
+            values.begin_restore();
+        }
+        state.plugins.get_mut(&PLUGIN).expect("added").tracker = Some(NoticeTracker {
+            format: tutti_plugin_db::Format::Au,
+            gestures: Arc::new(crate::gestures::Gestures::new(waiting.ids())),
+            values,
+        });
+        state.set_value(PLUGIN, a, value(0.1));
+        state.set_value(PLUGIN, a, value(0.2));
+        let changed = Notice::ParamsChanged {
+            values: true,
+            info: false,
+        };
+        state.notices(PLUGIN, vec![changed]);
+        state.value_answered(PLUGIN, a, 1);
+        let expected: &[_] = match restoring {
+            true => &[(1, a, 0.1), (2, a, 0.2)],
+            false => &[(1, a, 0.1)],
+        };
+        assert_eq!(sent(&queued), expected, "restoring: {restoring}");
+    }
+}

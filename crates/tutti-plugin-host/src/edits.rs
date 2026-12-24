@@ -10,6 +10,8 @@ pub(crate) struct Edits {
     pub(crate) notices: Vec<Notice>,
     /// The values the plugin's processor has not heard of, the latest per parameter.
     pub(crate) values: Vec<(ParamId, Normalized)>,
+    /// The values the plugin has already, the latest last: one set before and still waiting for it is older.
+    pub(crate) taken: Vec<(ParamId, Normalized)>,
     /// The plugin asked for its editor.
     pub(crate) editor: bool,
 }

@@ -235,12 +235,14 @@ fn preset_file(ctx: &Ctx<'_>) {
 fn replaces_waiting(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     let gain = tutti_plugin_types::ParamId::new(id::GAIN);
-    processor
-        .set_value(ParamChange {
-            id: gain,
-            value: n(0.25),
-        })
-        .expect("a value");
+    if ctx.sets_at_the_call() {
+        let value = n(0.25);
+        processor
+            .set_value(ParamChange { id: gain, value })
+            .expect("a value");
+    } else {
+        controller.set(gain, n(0.25)).expect("a value");
+    }
     controller
         .load_preset(PresetLocation::Plugin, Some("0"))
         .expect("loaded");

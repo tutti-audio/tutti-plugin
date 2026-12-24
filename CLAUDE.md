@@ -78,7 +78,7 @@ point an app to `tutti-plugin`.
    to try again) is in its private `rules` module, pure functions with no process, thread or file-system code; finding
    and opening plugin files (the one walk of the file system), the crash sentinel (files and a private `postcard` frame)
    and the processes are beside it. Presets are found beside them too: a CLAP plugin's by the crawl of its preset
-   discovery factory, in the child; VST 3's by reading the headers of the files in the preset folders, with no child.
+   discovery factory, in the child; an Audio Unit's factory presets by loading it, in the child; VST 3's by reading the headers of the files in the preset folders, with no child.
    Audio Units are in no file: with the `au` feature (beside one of the others) a scan of the standard folders reads the
    system's list of them anew each time, opens none, and gives it to `Database::set_registered`.
    Depends on child, db (with `serde`), types (with `serde`, for `PresetLocation`, the value `load_preset` takes), the
@@ -124,7 +124,7 @@ point an app to `tutti-plugin`.
    `Reply`'s waits and `Processor::recv_deadline`, and no drop waits for a hung one. A `Processor`'s methods never
    allocate, free, lock or touch the channel. `#![forbid(unsafe_code)]`.
 8. `tutti-plugin-server`: the server, a library and its one-line executable. Depends on wire, types, child, host (the
-   features `clap` and `vst3` forward to it, and `ara` to it and wire, with `tutti-ara` and `tutti-units`),
+   features `clap`, `vst3` and `au` forward to it, and `ara` to it and wire, with `tutti-ara` and `tutti-units`),
    `tutti-ipc-channel`, `tutti-ipc-exchange`, `tutti-rt-main-thread`, `tutti-rt-scope`, `tutti-rt-lock`, `bytemuck`,
    `arrayvec` and `raw-window-handle`; for its audio threads on `thread-priority` on unix but macOS, and on macOS on
    `mach2` (their time constraint) and `tutti-ipc-workgroup` (the workgroup they join); and for its main loop and editor windows on the OS bindings: `libc` and `rustix`
@@ -152,8 +152,8 @@ case against every format, over the test plugin, one `libtest-mimic` trial per (
 for its gap ratchet. A case calls the host through the wrappers of its `hosting` module, and the modules in
 `server_cases` run a second time against a plugin in a server (the crate's `contract-server` example), less those
 `server_skips` names with why. It has
-no features: it builds the host with `clap`, `vst3`, `au` and `ara`. The Audio Unit's cases run on macOS, in process, over a
-version 3 unit that `register_au` registers in the test's process; what only a version 2 unit does is in the host's own
+no features: it builds the host with `clap`, `vst3`, `au` and `ara`. The Audio Unit's cases run on macOS, over a
+version 3 unit that `register_au` registers in the process that loads it, the test's or the server's; what only a version 2 unit does is in the host's own
 tests, over Apple's units. `tests/ara` is a test binary of its own, over the ARA test
 plugin's CLAP and VST 3 shells (`tutti-ara-test-shell`, from `tutti-plugin-formats`), in process and in a server.
 

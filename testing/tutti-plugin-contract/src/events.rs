@@ -780,10 +780,10 @@ fn changes_as_the_format_reads_them(ctx: &Ctx<'_>) {
                 .map(|&(at, v)| (at, spec::sent(ctx.format, gain, v)))
                 .collect(),
             Format::Vst3 => vst3.to_vec(),
-            // Each change is a step, as CLAP's is; a set value is the unit's at once, and no change of a block.
+            // Each change is a step, as CLAP's is; a value set at the call is no change of a block.
             Format::Au => clap
                 .iter()
-                .filter(|&&change| change != SET)
+                .filter(|&&change| change != SET || !ctx.sets_at_the_call())
                 .map(|&(at, v)| (at, spec::sent(ctx.format, gain, v)))
                 .collect(),
         };

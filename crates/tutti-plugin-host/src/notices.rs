@@ -360,6 +360,11 @@ impl Controller {
                 self.inner.sender.store(slot, value);
             }
         }
+        for (id, value) in edits.taken {
+            if let Some(slot) = self.inner.sender.slot(id) {
+                self.inner.sender.sync(slot, value);
+            }
+        }
         self.inner.edits.extend(edits.notices);
         self.inner.notices.editor |= edits.editor;
     }

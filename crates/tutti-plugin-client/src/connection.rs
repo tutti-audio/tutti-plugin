@@ -162,8 +162,12 @@ impl State {
     fn notices(&mut self, plugin: InstanceId, notices: Vec<Notice>) -> Option<Wake> {
         let plugin = self.plugins.get_mut(&plugin)?;
         for notice in notices {
-            if let Some(tracker) = &plugin.tracker {
-                tracker.notice(&notice);
+            if let Some(tracker) = &plugin.tracker
+                && tracker.notice(&notice)
+            {
+                for sent in plugin.sets.values_mut() {
+                    sent.next = None;
+                }
             }
             // An edit of the plugin's user is newer than a value that waits to be sent.
             if let Notice::Edit {
@@ -447,10 +451,9 @@ impl Connection {
             tracker.gestures.close();
         }
         if let Some(plugin) = state.plugins.get_mut(&plugin) {
-            plugin
-                .notices
-                .iter()
-                .for_each(|notice| tracker.notice(notice));
+            plugin.notices.iter().for_each(|notice| {
+                tracker.notice(notice);
+            });
             plugin.tracker = Some(tracker);
         }
     }

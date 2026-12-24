@@ -96,8 +96,9 @@ impl Screen {
 /// The cases of the editor of `format` in a server.
 #[must_use]
 pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
+    // An Audio Unit's editor is a view it makes later, with none of the calls the other formats are checked for.
     if format == Format::Au {
-        return Vec::new();
+        return au_cases();
     }
     let mut list: Vec<(&'static str, EditorCase)> = vec![
         ("an_editor_is_called_in_the_headers_order", order_inactive),
@@ -149,7 +150,7 @@ pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
             ),
         ]),
         Format::Vst3 => list.push(("a_negative_rect_is_malformed", negative)),
-        Format::Au => unreachable!("a server does not host an Audio Unit"),
+        Format::Au => unreachable!("an Audio Unit has cases of its own"),
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     list.extend(x11::cases(format));
@@ -161,16 +162,103 @@ pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
     list
 }
 
+/// The cases of an Audio Unit's editor: those of the other formats that its interface can express, and its own, for a
+/// view that is made later.
+fn au_cases() -> Vec<(&'static str, EditorCase)> {
+    vec![
+        ("opening_an_open_editor_is_invalid", open_twice),
+        ("without_an_open_editor_nothing_is_called", not_open),
+        (
+            "closing_the_plugin_ends_the_editor_first",
+            closed_with_plugin,
+        ),
+        ("an_editor_stays_open_across_activation", across_activation),
+        ("an_editor_is_made_put_in_and_ended", view_in_order),
+        ("an_editor_closed_on_its_way_is_gone", closed_on_its_way),
+        ("a_plugin_that_asks_for_a_size_gets_it", view_resize),
+        ("a_size_that_overflows_is_malformed", overflow),
+        ("no_editor_from_a_plugin_without_one", none),
+        (
+            "a_window_of_the_servers_is_not_the_apps_to_lay_out",
+            own_window_layout,
+        ),
+        (
+            "a_window_of_a_system_without_embedding_is_unsupported",
+            no_embedding,
+        ),
+    ]
+}
+
+/// The view is made, put in the server's window at the plugin's size, and ended by the close, as often as it is opened.
+fn view_in_order(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    for _ in 0..2 {
+        open(editor(&mut plugin));
+        let made = unparented(calls.of(&mut plugin));
+        assert_eq!(
+            made.first(),
+            Some(&(Kind::EditorCreate, SYSTEM, 0.0)),
+            "{made:?}"
+        );
+        assert!(
+            made.contains(&(Kind::EditorParent, SYSTEM, 0.0)),
+            "{made:?}"
+        );
+        assert_eq!(shown_size(&mut plugin), START);
+        shut(editor(&mut plugin));
+        let ends = calls.of(&mut plugin);
+        assert_eq!(
+            ends.last(),
+            Some(&(Kind::EditorDestroy, 0, 0.0)),
+            "{ends:?}"
+        );
+    }
+    close(plugin);
+}
+
+fn shown_size(plugin: &mut Plugin) -> (u32, u32) {
+    let size = editor(plugin).size().recv_timeout(LIMIT).expect("a size");
+    (size.width, size.height)
+}
+
+/// Closed before the unit has handed its view over, the open answers `Gone`, and the editor can be opened again. The
+/// view may also have come first: then the open has succeeded.
+fn closed_on_its_way(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    let opened = editor(&mut plugin).open_window("contract");
+    let closed = editor(&mut plugin).close();
+    if let Err(error) = answer(opened) {
+        assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    }
+    answer(closed).expect("a close");
+    assert!(!editor(&mut plugin).is_open());
+    open(editor(&mut plugin));
+    close(plugin);
+}
+
+/// A unit's new preferred size: the server's window follows it, and the app is told nothing.
+fn view_resize(ctx: &Ctx<'_>, _: &Screen) {
+    let mut plugin = load(ctx);
+    open(editor(&mut plugin));
+    plugin.take_notices();
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_RESIZE);
+    assert_eq!(plugin.take_notices(), []);
+    assert_eq!(shown_size(&mut plugin), super::ASKED);
+    close(plugin);
+}
+
 fn editor(plugin: &mut Plugin) -> client::Editor<'_> {
     match plugin {
-        Plugin::Remote(plugin) => plugin.editor().expect("a server's plugin"),
+        Plugin::Remote(plugin, _) => plugin.editor().expect("a server's plugin"),
         Plugin::Local(_) => panic!("a case of the server's"),
     }
 }
 
 fn active_editor(controller: &mut Controller) -> client::Editor<'_> {
     match controller {
-        Controller::Remote(controller) => controller.editor().expect("a server's plugin"),
+        Controller::Remote(controller, _) => controller.editor().expect("a server's plugin"),
         Controller::Local(..) => panic!("a case of the server's"),
     }
 }
@@ -544,7 +632,7 @@ fn requested(ctx: &Ctx<'_>, _: &Screen) {
     let ways: &[u8] = match ctx.format {
         Format::Clap => &[trigger::OPEN_EDITOR, trigger::EDITOR_SHOW_THREAD],
         Format::Vst3 => &[trigger::OPEN_EDITOR],
-        Format::Au => unreachable!("a server does not host an Audio Unit"),
+        Format::Au => unreachable!("an Audio Unit does not ask for its editor"),
     };
     for &way in ways {
         let (mut controller, processor) = activate(ctx, load(ctx));
@@ -566,7 +654,13 @@ fn unsized_open(ctx: &Ctx<'_>, told: u8) {
     let error = answer(editor(&mut plugin).open_window("contract")).expect_err("no size");
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
     assert!(!editor(&mut plugin).is_open());
-    trigger_plugin(&mut plugin, 0, 0);
+    // An Audio Unit keeps the size it asked for until it asks for another.
+    let mended = if ctx.format == Format::Au {
+        trigger::EDITOR_RESIZE
+    } else {
+        0
+    };
+    trigger_plugin(&mut plugin, 0, mended);
     open(editor(&mut plugin));
     close(plugin);
 }
@@ -580,7 +674,9 @@ fn negative(ctx: &Ctx<'_>, _: &Screen) {
 }
 
 fn none(ctx: &Ctx<'_>, _: &Screen) {
-    for missing in [trigger::NO_EDITOR, trigger::EDITOR_OTHER_SYSTEM] {
+    // Apple's interface names no window system.
+    let other = (ctx.format != Format::Au).then_some(trigger::EDITOR_OTHER_SYSTEM);
+    for missing in [trigger::NO_EDITOR].into_iter().chain(other) {
         let mut plugin = load(ctx);
         trigger_plugin(&mut plugin, 0, missing);
         let error = answer(editor(&mut plugin).open_window("contract")).expect_err("no editor");

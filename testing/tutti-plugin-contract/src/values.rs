@@ -25,10 +25,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             "a_value_reaches_the_plugin_at_the_next_block",
             a_value_reaches_the_plugin,
         ),
-        (
-            "a_value_is_pending_until_the_plugin_has_it",
-            a_value_is_pending_until_delivered,
-        ),
+        pending_case(),
         (
             "a_stepped_value_is_sent_as_the_format_has_it",
             a_stepped_value,
@@ -49,6 +46,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         (
             "telling_the_edit_controller_gives_the_processor_nothing",
             telling_the_edit_controller,
+        ),
+        (
+            "a_value_told_to_the_window_leaves_the_one_that_waits",
+            telling_leaves_what_waits,
         ),
         (
             "a_value_that_cannot_be_set_is_an_error",
@@ -78,12 +79,21 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ),
     ];
     if format == Format::Au {
-        // An Audio Unit's parameter is set at the call: a value of the controller's is never pending.
-        list.retain(|(name, _)| *name != "a_value_is_pending_until_the_plugin_has_it");
+        // In process an Audio Unit's parameter is set at the call. A server adds the case it leaves out.
+        let (pending, _) = pending_case();
+        list.retain(|(name, _)| *name != pending);
         list.push(("a_value_is_the_units_at_the_call", set_at_the_call));
     }
     list.extend(format_cases(format));
     list
+}
+
+/// The case a server also has for an Audio Unit, see [`Ctx::sets_at_the_call`].
+pub(crate) fn pending_case() -> (&'static str, Case) {
+    (
+        "a_value_is_pending_until_the_plugin_has_it",
+        a_value_is_pending_until_delivered,
+    )
 }
 
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
@@ -173,8 +183,8 @@ fn assert_near(found: f64, expected: f64) {
     );
 }
 
-/// Sets `value` of parameter `param` so that it goes to the plugin with the next block: on the controller, and for an
-/// Audio Unit, whose controller sets at the call, on the processor.
+/// Sets `value` of parameter `param` so that it goes to the plugin with the next block: on the controller, or on the
+/// processor where the controller's own is [set at the call](Ctx::sets_at_the_call).
 fn give(
     ctx: &Ctx<'_>,
     controller: &mut Controller,
@@ -182,15 +192,14 @@ fn give(
     param: u32,
     value: f64,
 ) {
-    match ctx.format {
-        Format::Clap | Format::Vst3 => set(controller, param, value),
-        Format::Au => {
-            let change = ParamChange {
-                id: id(param),
-                value: n(value),
-            };
-            assert_no_alloc::assert_no_alloc(|| processor.set_value(change)).expect("a value");
-        }
+    if ctx.sets_at_the_call() {
+        let change = ParamChange {
+            id: id(param),
+            value: n(value),
+        };
+        assert_no_alloc::assert_no_alloc(|| processor.set_value(change)).expect("a value");
+    } else {
+        set(controller, param, value);
     }
 }
 
@@ -405,8 +414,8 @@ fn a_failed_load_keeps_the_processors_value(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// The VST 3 controller has the value told, and neither format's processor is given it or owed it; a CLAP plugin, with
-/// no controller apart, is left as it was. A value set after goes as any other.
+/// The VST 3 controller and the Audio Unit have the value told, and no format's processor is given it or owed it; a CLAP
+/// plugin is left as it was. A value set after goes as any other.
 fn telling_the_edit_controller(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     let gain = spec::id::GAIN;
@@ -414,7 +423,8 @@ fn telling_the_edit_controller(ctx: &Ctx<'_>) {
         .set_controller_value(id(gain), n(0.875))
         .expect("a value");
     let told = match ctx.format {
-        Format::Clap | Format::Au => 0.5,
+        Format::Clap => 0.5,
+        Format::Au => 0.875,
         Format::Vst3 => {
             assert_eq!(
                 records(
@@ -443,6 +453,23 @@ fn telling_the_edit_controller(ctx: &Ctx<'_>) {
         .set_controller_value(id(u32::MAX), n(0.0))
         .expect_err("no such parameter");
     assert_eq!(error.kind(), ErrorKind::NotFound);
+    end(controller, processor);
+}
+
+/// A value given to the processor before the controller is told another goes with the next block all the same.
+fn telling_leaves_what_waits(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    let gain = spec::id::GAIN;
+    set_on_the_processor(&mut processor, 0.25);
+    controller
+        .set_controller_value(id(gain), n(0.875))
+        .expect("a value");
+    assert!(processor.has_pending_values());
+    run(&mut processor);
+    assert_eq!(
+        processor_records(&mut controller, Kind::ParamIn),
+        [(gain, spec::sent(ctx.format, gain, 0.25))]
+    );
     end(controller, processor);
 }
 
@@ -532,9 +559,9 @@ fn values_past_capacity_follow(ctx: &Ctx<'_>) {
         give(ctx, &mut controller, &mut processor, param, value);
     }
     // A value given to the processor is no value of the controller's.
-    let pending_of = |values: &[(u32, f64)]| match ctx.format {
-        Format::Clap | Format::Vst3 => values.to_vec(),
-        Format::Au => Vec::new(),
+    let pending_of = |values: &[(u32, f64)]| match ctx.sets_at_the_call() {
+        true => Vec::new(),
+        false => values.to_vec(),
     };
     let [first, second, third] = values.map(|(param, _)| param);
     let sent = |controller: &mut Controller| {
@@ -561,9 +588,9 @@ fn a_failed_block_keeps_its_values(ctx: &Ctx<'_>) {
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect_err("a failing block");
-    let waiting = match ctx.format {
-        Format::Clap | Format::Vst3 => vec![(spec::id::GAIN, 0.25)],
-        Format::Au => vec![],
+    let waiting = match ctx.sets_at_the_call() {
+        true => vec![],
+        false => vec![(spec::id::GAIN, 0.25)],
     };
     assert_eq!(pending(&controller), waiting);
     assert!(processor.has_pending_values());
@@ -693,12 +720,15 @@ fn lists_its_parameters(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// As [`a_range_of_one_value`], for a unit, which takes the value at the call.
+/// As [`a_range_of_one_value`], for a unit, which says what it made of the value once it has it.
 fn a_units_range_of_one(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = start(ctx, spec::script::FLAT_HIDDEN);
+    let (mut controller, mut processor) = start(ctx, spec::script::FLAT_HIDDEN);
     set(&mut controller, spec::id::HIDDEN, 0.7);
     let plain = controller.to_plain(id(spec::id::HIDDEN), n(0.9));
     assert_near(plain.expect("plain"), 0.5);
+    if !ctx.sets_at_the_call() {
+        run(&mut processor);
+    }
     assert_near(value(&mut controller, spec::id::HIDDEN), 0.0);
     end(controller, processor);
 }

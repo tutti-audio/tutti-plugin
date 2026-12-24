@@ -115,8 +115,8 @@ the other process has all the rights of your user.
 ## Features
 
 - `clap` and `vst3` (both on by default): the plugin formats. You need at least one.
-- `au`: Audio Units, versions 2 and 3, on macOS, in your app's process. A scan lists them. Each is
-  known by an id, such as `au:aufx/dely/appl`, and has no file.
+- `au`: Audio Units, versions 2 and 3, on macOS. You need `clap` or `vst3` with it. An Audio Unit has no file: you load
+  it by its id, such as `au:aufx/dely/appl`, which a scan lists.
 - `ara`: Audio Random Access, for plugins such as pitch editors that read a whole recording.
 - `serde`: lets you save the plugin database and a plugin's state, in any format you like.
 

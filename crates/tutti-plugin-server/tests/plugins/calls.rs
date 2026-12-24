@@ -229,9 +229,22 @@ fn a_plugin_without_an_editor_gives_none() {
     assert!(back.editor().is_none(), "deactivated");
 }
 
+/// Apple's delay, a version 2 unit, asked for together with another plugin: each load gets its own answer.
 #[test]
-fn an_audio_unit_is_unsupported() {
+fn an_audio_unit_loads_where_there_are_any() {
+    let (rig, server) = (Rig::new(), server());
     let id: PluginId = "au:aufx/dely/appl".parse().expect("an id");
-    let error = answer(server().load(id, &host())).expect_err("no server runs one");
-    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+    let unit = server.load(id.clone(), &host());
+    let mut other = load(&server, &rig.shared(Format::Clap));
+    if cfg!(all(target_os = "macos", feature = "au")) {
+        let mut unit = answer(unit).unwrap_or_else(|e| panic!("load: {e}"));
+        assert_eq!(unit.plugin_id(), id);
+        assert_ne!(get(unit.params()).len(), 0);
+        assert_eq!(get(unit.ports()).audio_outputs.len(), 1);
+        get(unit.close());
+    } else {
+        let error = answer(unit).expect_err("no unit without the feature, or on another system");
+        assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+    }
+    assert_ne!(get(other.params()).len(), 0);
 }
