@@ -11,6 +11,13 @@ pub(crate) fn register() {}
 
 pub(crate) fn register_ara() {}
 
+pub(crate) fn keep(
+    _: &mut tutti_plugin_host::Plugin,
+    _: Box<dyn std::any::Any + Send>,
+) -> Result<(), String> {
+    unreachable!("no plugin here is an Audio Unit")
+}
+
 /// Nothing waits.
 pub(crate) fn waker() -> ((), Arc<dyn Fn() + Send + Sync>) {
     ((), Arc::new(|| {}))

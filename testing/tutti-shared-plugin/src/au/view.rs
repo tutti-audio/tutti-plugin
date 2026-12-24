@@ -19,8 +19,6 @@ pub(super) type Completion = DynBlock<dyn Fn(*mut NSViewController)>;
 
 pub(super) struct Ivars {
     shared: Arc<Shared>,
-    /// Whether the view is changing its own size, which the host did not ask.
-    resizing_itself: Cell<bool>,
     /// Whether the end of the view is recorded.
     ended: Cell<bool>,
 }
@@ -55,13 +53,11 @@ define_class!(
         fn set_frame_size(&self, size: NSSize) {
             // SAFETY: the superclass's own method.
             unsafe { msg_send![super(self), setFrameSize: size] }
-            if !self.ivars().resizing_itself.get() {
-                self.ivars().shared.core.note(
-                    Kind::EditorSetSize,
-                    size.width as u32,
-                    size.height,
-                );
-            }
+            self.ivars().shared.core.note(
+                Kind::EditorSetSize,
+                size.width as u32,
+                size.height,
+            );
         }
 
         #[unsafe(method(viewDidMoveToSuperview))]
@@ -93,7 +89,6 @@ pub(super) fn controller(
     shared.core.note(Kind::EditorCreate, system::COCOA, 0.0);
     let view = SharedView::alloc(main).set_ivars(Ivars {
         shared: Arc::clone(shared),
-        resizing_itself: Cell::new(false),
         ended: Cell::new(false),
     });
     // SAFETY: the designated initialiser of the superclass.
@@ -104,23 +99,6 @@ pub(super) fn controller(
     );
     let controller = NSViewController::new(main);
     controller.setView(&view);
-    state_size(&controller, size);
+    controller.setPreferredContentSize(size);
     controller
-}
-
-/// Says that the view is `size`, or wants to be. AppKit takes a preferred size on the main thread alone, so on another,
-/// which stands for it in a test, the view takes the size itself, as the host reads it when none is preferred.
-pub(super) fn state_size(controller: &NSViewController, size: NSSize) {
-    if MainThreadMarker::new().is_some() {
-        controller.setPreferredContentSize(size);
-        return;
-    }
-    match controller.view().downcast::<SharedView>() {
-        Ok(view) => {
-            view.ivars().resizing_itself.set(true);
-            view.setFrameSize(size);
-            view.ivars().resizing_itself.set(false);
-        }
-        Err(view) => view.setFrameSize(size),
-    }
 }

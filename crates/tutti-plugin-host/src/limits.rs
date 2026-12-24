@@ -76,6 +76,9 @@
 //! - The parameter values a unit changes itself are in the notices, as [`Notice::Edit`](crate::Notice::Edit), and not
 //!   in the block's output.
 //! - A block always answers [`ProcessStatus::Continue`](crate::ProcessStatus::Continue).
+//! - The system closes a version 2 unit a quarter of a second after you close it, while the main thread's run loop turns.
+//!   One that still waits when your app ends is never closed.
+//! - ARA is for version 2 units. One of version 3, or one the system runs in a process of its own, has no ARA factory.
 //!
 //! # What the plugin is not offered
 //!

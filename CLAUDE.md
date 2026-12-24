@@ -26,7 +26,7 @@ cargo clippy -p tutti-plugin --all-targets --no-default-features --features clap
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                         # the library the scanner's and server's tests open
 cargo build -p tutti-shared-plugin                        # the test plugin the host's contract, the scanner's and the server's tests open
-cargo build -p tutti-ara-test-shell --lib --examples         # the ARA plugin the contract's ARA tests open (not --all-targets)
+cargo build -p tutti-ara-test-shell --lib --examples         # the ARA plugin the contract's ARA tests open, and on macOS its server (not --all-targets)
 cargo nextest run --workspace --all-features              # not `cargo test`
 cargo nextest run --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server
 cargo nextest run -p tutti-plugin-scan --features clap   # and vst3
@@ -94,7 +94,7 @@ point an app to `tutti-plugin`.
 
 5. `tutti-plugin-host`: hosts a plugin in process, one module per format behind the features `clap`, `vst3` and `au` (no default;
    at least one is required, or the crate does not compile; `au` is on macOS alone and does nothing elsewhere), `ara` (off by default, no format of its own:
-   ARA on a loaded plugin through `tutti-ara`, with its `clap` and `vst3` glue for the formats that are on) and `serde`
+   ARA on a loaded plugin through `tutti-ara`, with its `clap`, `vst3` and `au` glue for the formats that are on) and `serde`
    forwarding to the value crates.
    Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, `tutti-au`, optional), on
    `tutti-plugin-ump` (`au`: an Audio Unit's events are packets), on `tutti-ara` (`ara`,
@@ -154,7 +154,7 @@ for its gap ratchet. A case calls the host through the wrappers of its `hosting`
 `server_skips` names with why. It has
 no features: it builds the host with `clap`, `vst3`, `au` and `ara`. The Audio Unit's cases run on macOS, over a
 version 3 unit that `register_au` registers in the process that loads it, the test's or the server's; what only a version 2 unit does is in the host's own
-tests, over Apple's units. `tests/ara` is a test binary of its own, over the ARA test
+tests, over Apple's units, and its ARA in `tests/ara`. `tests/ara` is a test binary of its own, over the ARA test
 plugin's CLAP and VST 3 shells and its version 2 Audio Unit (`tutti-ara-test-shell`, from `tutti-plugin-formats`), in
 process and in a server. A trial that has an Audio Unit in its process runs on the program's main thread.
 

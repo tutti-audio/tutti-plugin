@@ -111,12 +111,11 @@ impl Rig {
     }
 
     /// The library in `format`'s [`file`](Self::file): the file itself, or on macOS the binary inside a VST 3 bundle,
-    /// or for an Audio Unit the library the ARA test plugin's unit was registered from.
+    /// or for an Audio Unit the library of the ARA test plugin's, as the test plugin's has none.
     pub fn library(&self, format: Format) -> PathBuf {
         match format {
             Format::Clap => self.clap.clone(),
             Format::Vst3 => vst3_path(self.dir()),
-            // The test plugin's unit is in this binary.
             Format::Au => ara_library(),
         }
     }

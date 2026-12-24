@@ -147,7 +147,7 @@ The bindings to [CLAP](https://github.com/free-audio/clap), VST® 3 and Audio Un
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                                                # the library the scanner's and server's tests open
 cargo build -p tutti-shared-plugin                                               # the library the scanner's and server's tests open
-cargo build -p tutti-ara-test-shell --lib --examples                             # the ARA plugin the contract's ARA tests open
+cargo build -p tutti-ara-test-shell --lib --examples                             # the ARA plugin the contract's ARA tests open, and on macOS its server
 cargo nextest run --workspace --all-features   # not `cargo test`: nextest isolates each test
 cargo test --workspace --all-features --doc    # nextest does not run doctests
 ```

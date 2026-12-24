@@ -313,7 +313,7 @@ fn window(format: Format) -> (Parent, u64, Rc<Cell<bool>>) {
 }
 
 /// Opens the editor in a new window whose app answers every resize yes.
-fn open(format: Format, editor: &mut Editor<'_>) -> (u64, Rc<Cell<bool>>) {
+pub(crate) fn open(format: Format, editor: &mut Editor<'_>) -> (u64, Rc<Cell<bool>>) {
     open_answering(format, editor, |_| true)
 }
 

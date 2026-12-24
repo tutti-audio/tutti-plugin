@@ -28,8 +28,7 @@ pub(crate) trait AraPlugin {
 impl Plugin {
     /// The plugin's own ARA factory, read from its library; `None` for a plugin without ARA.
     ///
-    /// ARA reaches an Audio Unit of version 2 only: one of version 3, or that the system runs in a process of its own,
-    /// answers `None`.
+    /// Not every Audio Unit with ARA has a factory here: see [`limits`](crate::limits).
     ///
     /// The factory keeps the library loaded and may outlive the plugin. Reading it leaves the plugin able to be
     /// [bound](Self::bind_ara).
@@ -38,7 +37,7 @@ impl Plugin {
     ///
     /// [`tutti_ara::ErrorKind::Malformed`] for a factory ARA's headers do not allow or a VST 3 module whose classes
     /// cannot be read; [`Unsupported`](tutti_ara::ErrorKind::Unsupported) for a VST 3 ARA class that gives no factory
-    /// object.
+    /// object; [`Gone`](tutti_ara::ErrorKind::Gone) for an Audio Unit that has failed.
     pub fn ara_factory(&self, main: MainThreadMarker) -> Result<Option<Factory>, Error> {
         each_format!(&self.loaded, Loaded(plugin) => AraPlugin::ara_factory(plugin, main))
     }

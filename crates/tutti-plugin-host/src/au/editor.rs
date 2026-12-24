@@ -103,6 +103,13 @@ fn editor_size(call: &str, size: ViewSize) -> Result<EditorSize, Error> {
     plugin_size(call, size.width.ceil() as i64, size.height.ceil() as i64)
 }
 
+fn view_size(size: EditorSize) -> ViewSize {
+    ViewSize {
+        width: f64::from(size.width),
+        height: f64::from(size.height),
+    }
+}
+
 /// Puts a view in the app's window.
 fn attach(
     mut view: View,
@@ -115,6 +122,8 @@ fn attach(
     view.set_parent(&parent)
         .map_err(|e| error_map::au("open: the editor was not put in the window", e))?;
     let size = editor_size("open", view.size())?;
+    // The unit may only have stated the size it wants.
+    view.set_size(view_size(size));
     let open = OpenView {
         view,
         _parent: parent,
@@ -180,10 +189,7 @@ impl<S: State> EditorBinding for AuPlugin<S> {
                     "set_size: the editor has a fixed size",
                 ));
             }
-            view.set_size(ViewSize {
-                width: f64::from(size.width),
-                height: f64::from(size.height),
-            });
+            view.set_size(view_size(size));
             Ok(())
         })?
     }

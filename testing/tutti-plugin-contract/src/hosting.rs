@@ -82,9 +82,22 @@ pub fn load_in_process(
     host: Host,
     main: tutti_rt_main_thread::MainThreadMarker,
 ) -> Result<host::Plugin, Error> {
+    load_and_wake(source, host, main, || {})
+}
+
+fn load_and_wake(
+    source: PluginSource,
+    host: Host,
+    main: tutti_rt_main_thread::MainThreadMarker,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> Result<host::Plugin, Error> {
+    // An Audio Unit's load answers later, and says so through the wake.
     let (woken, waker) = crate::au::waker();
-    let reply = host::Plugin::load(source, &host.with_wake(move || waker()), main);
-    crate::au::answer(&reply, &woken)
+    let host = host.with_wake(move || {
+        waker();
+        wake();
+    });
+    crate::au::answer(&host::Plugin::load(source, &host, main), &woken)
 }
 
 /// Registers the Audio Units of the test plugin and of the ARA test plugin in this process, which a server that is to
@@ -129,26 +142,20 @@ impl Plugin {
         wake: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<Plugin, Error> {
         let source = PluginSource::new(path).with_id(id.clone());
-        let mut host = Host::new(name, version);
-        // An Audio Unit's load answers later, and says so through the wake.
-        let (woken, waker) = crate::au::waker();
-        if wake.is_some() || matches!(id, PluginId::Au(_)) {
-            host = host.with_wake(move || {
-                waker();
-                if let Some(wake) = &wake {
-                    wake();
-                }
-            });
-        }
-        match hosting {
-            Hosting::InProcess => {
-                let reply = host::Plugin::load(source, &host, main);
-                crate::au::answer(&reply, &woken).map(Plugin::Local)
+        let host = Host::new(name, version);
+        let wake = move || {
+            if let Some(wake) = &wake {
+                wake();
             }
-            Hosting::Server(server) => answer(&server.load(source, &host)).map(|plugin| {
-                let ids = ids_of(&plugin.plugin_id());
-                Plugin::Remote(plugin, ids)
-            }),
+        };
+        match hosting {
+            Hosting::InProcess => load_and_wake(source, host, main, wake).map(Plugin::Local),
+            Hosting::Server(server) => {
+                answer(&server.load(source, &host.with_wake(wake))).map(|plugin| {
+                    let ids = ids_of(&plugin.plugin_id());
+                    Plugin::Remote(plugin, ids)
+                })
+            }
         }
     }
 

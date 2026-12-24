@@ -6,7 +6,7 @@
 
 #![allow(
     unsafe_code,
-    reason = "the harness has no main thread: a trial makes the marker the host's main-thread calls take"
+    reason = "a trial opens a test plugin's library to call its exports"
 )]
 
 mod single_component;

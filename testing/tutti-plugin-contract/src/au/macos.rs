@@ -35,6 +35,15 @@ pub(crate) fn register_ara() {
     register();
 }
 
+/// Has the Audio Unit `plugin` keep `value`, or says why it does not.
+pub(crate) fn keep(
+    plugin: &mut tutti_plugin_host::Plugin,
+    value: Box<dyn std::any::Any + Send>,
+) -> Result<(), String> {
+    let unit = plugin.as_au_mut().expect("an Audio Unit");
+    unit.keep_until_destroyed(value).map_err(|e| e.to_string())
+}
+
 /// A wake that a waiting [`answer`] hears.
 pub(crate) fn waker() -> (Receiver<()>, Arc<dyn Fn() + Send + Sync>) {
     let (wake, woken) = sync_channel(1);

@@ -7,7 +7,6 @@
 
 use crate::hosting::Plugin;
 use tutti_plugin_types::StatePurpose;
-use tutti_shared_plugin::Window;
 
 use crate::cases::{Case, Ctx, close, deactivate, load};
 use crate::process::{layout, setup};
@@ -28,11 +27,14 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
 /// Whether the plugin still takes a bound value. This uses the slot up, so it is asked once per plugin.
 fn is_open(plugin: &mut Plugin) -> bool {
     let value = Box::new(());
+    if plugin.is_au() {
+        return answer(crate::au::keep(plugin.local().expect("in process"), value));
+    }
     let taken = match plugin.as_clap_mut() {
         Some(clap) => clap.keep_until_destroyed(value).map_err(|e| e.to_string()),
         None => plugin
             .as_vst3_mut()
-            .expect("a plugin is CLAP or VST 3")
+            .expect("a plugin is CLAP, VST 3 or an Audio Unit")
             .keep_until_destroyed(value)
             .map_err(|e| e.to_string()),
     };
@@ -105,10 +107,7 @@ fn after_editor(ctx: &Ctx<'_>) {
 
     let mut plugin = load(ctx);
     let mut editor = plugin.editor().expect("the test plugin has an editor");
-    editor
-        .open_in(Window::new(1, || {}), 1.0, |_| true)
-        .try_recv()
-        .expect("the editor opens");
+    crate::editor::open(ctx.format, &mut editor);
     editor.close();
     assert!(!is_open(&mut plugin), "after the editor was opened");
     close(plugin);

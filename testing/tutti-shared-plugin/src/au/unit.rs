@@ -527,10 +527,8 @@ impl SharedUnit {
             .as_ref()
             .and_then(Weak::load)
         {
-            view::state_size(
-                &controller,
-                NSSize::new(f64::from(width), f64::from(height)),
-            );
+            let size = NSSize::new(f64::from(width), f64::from(height));
+            controller.setPreferredContentSize(size);
         }
     }
 

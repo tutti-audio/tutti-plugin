@@ -60,10 +60,8 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
             controller_class_is_not_a_plugin,
         ));
     }
-    // An Audio Unit has no bind point: `tutti-au` keeps no value for it.
-    if format != Format::Au {
-        list.extend(crate::bind_point::cases());
-    } else {
+    list.extend(crate::bind_point::cases());
+    if format == Format::Au {
         // It is loaded by its id and not from a file, its load raises the wake with its answer, and Apple's interface
         // tells a unit no name of its host.
         list.retain(|(name, _)| {
