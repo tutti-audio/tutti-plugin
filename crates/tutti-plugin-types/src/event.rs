@@ -226,7 +226,8 @@ pub enum OutEvent<'a> {
         /// The id the plugin named, if any.
         id: Option<OutNoteId>,
     },
-    /// A MIDI 1.0 Channel Voice message.
+    /// A MIDI 1.0 Channel Voice message that is no note: a note the plugin writes as MIDI is a
+    /// [`NoteOn`](Self::NoteOn) or [`NoteOff`](Self::NoteOff) too, without an id.
     Midi {
         /// The event port.
         port: u16,
