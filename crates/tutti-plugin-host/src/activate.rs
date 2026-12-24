@@ -88,7 +88,7 @@ impl Plugin {
         let instance = plugin.id();
         let resize = Rc::clone(&plugin.resize);
         let menus = plugin.menus.clone();
-        let notices_lost = plugin.notices_lost;
+        let notices_lost = *plugin.notices_lost;
         // Taken before anything is read, so what is raised from here on is not lost.
         let mut notices = plugin.take_raised().before_activation();
         let ports = match plugin
@@ -106,7 +106,7 @@ impl Plugin {
             failed.map(|loaded| Plugin {
                 loaded,
                 instance,
-                notices_lost,
+                notices_lost: Box::new(notices_lost),
                 resize: Rc::clone(&resize),
                 menus: menus.clone(),
             })

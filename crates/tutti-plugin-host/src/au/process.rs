@@ -1,0 +1,196 @@
+//! An Audio Unit's block.
+
+use arrayvec::ArrayVec;
+use tutti_au::tutti_events::{Events, Timed};
+use tutti_au::{AudioBufferMut, Event, OutEvents, Process as Block, Processor};
+use tutti_buffers::{ChannelCount, Planes, PlanesMut};
+use tutti_plugin_types::{
+    ErrorKind, Layout, MAX_AUDIO_PORTS, Output, ParamId, Process, ProcessError, ProcessStatus,
+    Setup,
+};
+use tutti_units::{Frame, Losses, Normalized, SampleRate};
+
+use crate::au::error_map::au_kind;
+use crate::au::events_out::Receiver;
+use crate::au::param_io::ProcessorParams;
+use crate::au::transport::{self, Follower};
+use crate::input::BlockInput;
+use crate::processor::ProcessorBinding;
+
+/// The most bytes of a System Exclusive message one packet has.
+const SYSEX_PACKET_BYTES: usize = 6;
+
+/// The packets that `bytes` of System Exclusive messages take, beside one per message.
+pub(crate) fn sysex_packets(bytes: usize) -> usize {
+    bytes.div_ceil(SYSEX_PACKET_BYTES)
+}
+
+pub(crate) struct AuProcessorBinding {
+    processor: Processor,
+    params: ProcessorParams,
+    /// The buses that are on have a channel map.
+    layout: Layout,
+    max_block: usize,
+    rate: SampleRate,
+    /// The time of the next block, for an app that gives none.
+    next: Frame,
+    transport: Follower,
+    list: Vec<Timed<Event>>,
+    sent: OutEvents,
+    receiver: Receiver,
+}
+
+impl AuProcessorBinding {
+    /// `input_events` is the most events and values of a block, as packets.
+    pub(crate) fn new(
+        processor: Processor,
+        params: ProcessorParams,
+        input_events: usize,
+        midi_outputs: usize,
+        setup: &Setup,
+    ) -> AuProcessorBinding {
+        let capacity = setup.capacity;
+        let room = |n: std::num::NonZeroU32| usize::try_from(n.get()).unwrap_or(usize::MAX);
+        let sysex_bytes = room(capacity.out_sysex_bytes);
+        let packets = room(capacity.out_events).saturating_add(sysex_packets(sysex_bytes));
+        AuProcessorBinding {
+            processor,
+            params,
+            layout: setup.layout.clone(),
+            max_block: setup.max_block.get(),
+            rate: setup.rate,
+            next: Frame::ZERO,
+            transport: Follower::default(),
+            list: Vec::with_capacity(input_events),
+            sent: OutEvents::with_capacity(if midi_outputs == 0 { 0 } else { packets }),
+            receiver: Receiver::new(midi_outputs, sysex_bytes),
+        }
+    }
+}
+
+/// One view per port, those of the ports that are off with no channels. `views` has one per port that is on.
+fn per_port<T, V>(
+    entries: &[Option<T>],
+    views: impl ExactSizeIterator<Item = V>,
+    off: impl Fn() -> V,
+    unequal: &'static str,
+) -> Result<ArrayVec<V, MAX_AUDIO_PORTS>, ProcessError> {
+    if views.len() != entries.iter().flatten().count() {
+        return Err(invalid(unequal));
+    }
+    let mut views = views;
+    let mut ports = ArrayVec::new();
+    for entry in entries {
+        let view = entry.as_ref().and_then(|_| views.next());
+        ports
+            .try_push(view.unwrap_or_else(&off))
+            .map_err(|_| invalid("process: more ports than a block holds"))?;
+    }
+    Ok(ports)
+}
+
+impl ProcessorBinding<f32> for AuProcessorBinding {
+    fn process(
+        &mut self,
+        block: Process<'_, '_, '_, f32>,
+        input: &mut BlockInput,
+        output: &mut Output,
+    ) -> Result<ProcessStatus, ProcessError> {
+        let frames = block.frames;
+        if frames.get() > self.max_block {
+            return Err(invalid(
+                "process: the block is longer than the activation's largest block",
+            ));
+        }
+        let ins = per_port(
+            self.layout.inputs(),
+            block.audio_in.iter().copied(),
+            || Planes::new(&[], ChannelCount::EMPTY).expect("no samples are no channels"),
+            "process: the block does not have one view per active input port",
+        )?;
+        let mut outs = per_port(
+            self.layout.outputs(),
+            block
+                .audio_out
+                .iter_mut()
+                .map(|planes| AudioBufferMut::from(planes.reborrow())),
+            || {
+                let none = PlanesMut::new(&mut [], ChannelCount::EMPTY);
+                AudioBufferMut::from(none.expect("no samples are no channels"))
+            },
+            "process: the block does not have one view per active output port",
+        )?;
+        let musical_context = match &block.transport {
+            Some(at) => transport::musical_context(at, self.rate)?,
+            None => None,
+        };
+        let sample_time = block.steady_time.unwrap_or(self.next);
+        self.next = sample_time + frames;
+        self.list.clear();
+        let delivered = self.params.block(input, &mut self.list);
+        // Every offset is inside the block, and they are in order (`BlockInput::begin`).
+        let events = Events::new(&self.list, frames)
+            .map_err(|_| invalid("process: the events are not of this block"))?;
+        let mut call = Block::new(frames, sample_time)
+            .audio_inputs(&ins)
+            .audio_outputs(&mut outs)
+            .in_events(events)
+            .out_events(&mut self.sent);
+        if let Some(context) = musical_context {
+            call = call.musical_context(context);
+        }
+        if let Some(at) = &block.transport {
+            call = call.transport_state(self.transport.state(at, frames));
+        }
+        self.processor
+            .process(call)
+            .map_err(|e| failed(e, "process: the block was not processed"))?;
+        self.params.delivered(delivered);
+        self.receiver.take(&self.sent, output);
+        // The render call answers only whether the block ran.
+        Ok(ProcessStatus::Continue)
+    }
+
+    /// A unit takes a scheduled value only when it renders: the values wait for the next block.
+    fn flush(&mut self, _: &mut BlockInput, _: &mut Output) -> Result<(), ProcessError> {
+        Ok(())
+    }
+
+    fn counts(&self) -> (Losses, u64) {
+        (self.receiver.lost(), 0)
+    }
+
+    fn in_gesture(&self, id: ParamId) -> bool {
+        self.params.in_gesture(id)
+    }
+
+    fn set(&mut self, slot: usize, value: Normalized) {
+        self.params.put(slot, value);
+    }
+
+    fn untaken_values(&mut self) -> Vec<(ParamId, Normalized)> {
+        self.params.untaken_values()
+    }
+
+    fn has_pending_values(&mut self) -> bool {
+        self.params.has_pending_values()
+    }
+
+    fn take_for_controller(&mut self) -> bool {
+        false
+    }
+
+    fn reset(&mut self) -> Result<(), ProcessError> {
+        self.processor
+            .reset()
+            .map_err(|e| failed(e, "reset: the plugin was not reset"))
+    }
+}
+
+fn failed(error: tutti_au::Error, reason: &'static str) -> ProcessError {
+    ProcessError::new(au_kind(error.kind()), reason).with_source(error)
+}
+
+fn invalid(reason: &'static str) -> ProcessError {
+    ProcessError::new(ErrorKind::InvalidInput, reason)
+}

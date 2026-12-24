@@ -30,7 +30,7 @@ use crate::clap::presets;
 use crate::clap::process::FLUSH_FRAMES;
 use crate::clap::state;
 use crate::clap::track;
-use crate::controller::{ControllerBinding, Reading};
+use crate::controller::{ControllerBinding, Reading, Sent};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::input::BlockInput;
@@ -596,8 +596,8 @@ impl ControllerBinding for ClapControllerBinding {
     }
 
     /// CLAP hears of a value from the processor alone.
-    fn send(&mut self, slot: usize, _: Param, _: Normalized) -> Result<(), Error> {
-        range("set", &self.params[slot]).map(drop)
+    fn send(&mut self, slot: usize, _: Param, _: Normalized) -> Result<Sent, Error> {
+        range("set", &self.params[slot]).map(|_| Sent::WithNextBlock)
     }
 
     fn reading(&mut self, slot: usize) -> Result<Reading, Error> {

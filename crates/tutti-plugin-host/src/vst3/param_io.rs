@@ -23,7 +23,7 @@ use tutti_vst3::{
     Active, Inactive, Main as MainState, OutChanges, ParamQueue, Plugin, PluginParams,
 };
 
-use crate::controller::{ControllerBinding, Reading};
+use crate::controller::{ControllerBinding, Reading, Sent};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::input::{BlockInput, ValueChange};
@@ -617,10 +617,12 @@ impl ControllerBinding for Vst3ControllerBinding {
     }
 
     /// Tells the controller. A read-only or hidden parameter is refused before this call.
-    fn send(&mut self, slot: usize, param: Param, value: Normalized) -> Result<(), Error> {
+    fn send(&mut self, slot: usize, param: Param, value: Normalized) -> Result<Sent, Error> {
         let id = self.ids[slot];
         let mut view = view(&mut self.plugin, "set")?;
-        tell(&mut view, id, param.flags, value, true).map_err(|e| refused("set", id, e))
+        tell(&mut view, id, param.flags, value, true)
+            .map(|()| Sent::WithNextBlock)
+            .map_err(|e| refused("set", id, e))
     }
 
     /// The SDK's own wrapper gives its controller the values a processor writes the same way (`basewrapper.cpp`). The

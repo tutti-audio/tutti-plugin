@@ -5,7 +5,7 @@ use raw_window_handle::HasWindowHandle;
 use tutti_plugin_types::{EditorSize, Error};
 use tutti_vst3::{HostGui, InstanceId, Main, PlatformType, Plugin, PluginGui, ViewRect};
 
-use crate::editor::{BeforeAttach, EditorBinding, Resize, answer, not_open, plugin_size};
+use crate::editor::{BeforeAttach, EditorBinding, Opened, Resize, answer, not_open, plugin_size};
 use crate::vst3::error_map;
 
 /// The host's side of `IPlugFrame::resizeView`.
@@ -38,7 +38,7 @@ fn take_scale<S: Main>(gui: &mut PluginGui<'_, S>, scale: f64) {
 
 /// The size and `canResize` of a view not yet attached, as the SDK's sample host asks them to make its window
 /// (`editorhost.cpp`, `createViewAndShow`). A view that gives no size there is left until it is attached.
-fn before_attach<S: Main>(gui: &PluginGui<'_, S>, sized: BeforeAttach<'_>) -> Result<(), Error> {
+fn before_attach<S: Main>(gui: &PluginGui<'_, S>, mut sized: BeforeAttach) -> Result<(), Error> {
     let size = match gui.size() {
         Ok(size) => plugin_size("open", size.width(), size.height())?,
         Err(e) if e.kind() == tutti_vst3::ErrorKind::Refused => return Ok(()),
@@ -86,8 +86,8 @@ impl<S: Main> EditorBinding for Plugin<S> {
         &mut self,
         parent: Box<dyn HasWindowHandle>,
         scale: f64,
-        sized: Option<BeforeAttach<'_>>,
-    ) -> Result<(), Error> {
+        sized: Option<BeforeAttach>,
+    ) -> Result<Opened, Error> {
         let mut gui = self.gui().ok_or_else(|| not_open("open"))?;
         if gui.is_attached() {
             return Err(Error::new(
@@ -109,7 +109,7 @@ impl<S: Main> EditorBinding for Plugin<S> {
         if attached.is_err() {
             gui.destroy();
         }
-        attached
+        attached.map(|()| Opened::Open)
     }
 
     fn size(&mut self) -> Result<EditorSize, Error> {

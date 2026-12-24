@@ -1,0 +1,272 @@
+//! The host over the Audio Units that macOS has: a delay effect and a sampled synth, both of version 2.
+
+use std::sync::mpsc;
+use std::time::Duration;
+
+use tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
+use tutti_events::Timed;
+use tutti_plugin_db::{Format, PluginId};
+use tutti_plugin_host::tutti_midi1::channel_voice::NoteNumber;
+use tutti_plugin_host::tutti_units::{Normalized, SampleRate, Samples, Velocity};
+use tutti_plugin_host::{Controller, ErrorKind, Output, Plugin, Process, Processor, TryRecvError};
+use tutti_plugin_types::{
+    Capacity, Error, Event, Host, Layout, ParamChange, ParamId, ParamInfo, PresetLocation, Setup,
+    StatePurpose,
+};
+
+use crate::support::{failure, main_thread};
+
+const DELAY: &str = "au:aufx/dely/appl";
+const SYNTH: &str = "au:aumu/dls /appl";
+const FRAMES: usize = 256;
+
+fn id(text: &str) -> PluginId {
+    text.parse().expect("an id")
+}
+
+fn load(text: &str) -> Plugin {
+    let (wake, woken) = mpsc::channel();
+    let host = Host::new("host", "1").with_wake(move || {
+        let _ = wake.send(());
+    });
+    let reply = Plugin::load(id(text), &host, main_thread());
+    woken
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the host is woken");
+    reply.try_recv().expect("the unit loads")
+}
+
+/// AUDelay's parameters are known by their ranges (`AudioUnitParameters.h`), as the system translates their names: the
+/// wet mix is in percent, 50 at first.
+const MIX: (f64, f64) = (0.0, 100.0);
+
+fn param(plugin: &mut Plugin, range: (f64, f64)) -> ParamInfo {
+    let list = params(plugin.params());
+    let ranges: Vec<_> = list
+        .iter()
+        .map(|p| (p.range().start(), p.range().end()))
+        .collect();
+    let index = ranges.iter().position(|r| *r == range);
+    let index = index.unwrap_or_else(|| panic!("no parameter of {range:?}: {ranges:?}"));
+    list[index].clone()
+}
+
+fn params(list: Result<Vec<Result<ParamInfo, Error>>, Error>) -> Vec<ParamInfo> {
+    let list = list.expect("a list");
+    list.into_iter().map(|p| p.expect("a parameter")).collect()
+}
+
+fn activate(plugin: Plugin) -> (Controller, Processor<f32>) {
+    let setup = setup(plugin);
+    setup.0.activate(setup.1).expect("the unit activates")
+}
+
+fn setup(mut plugin: Plugin) -> (Plugin, Setup) {
+    let layout = Layout::default_for(&plugin.ports().expect("ports"));
+    let block = MaxBlock::new(Samples::new(FRAMES)).expect("a block");
+    (plugin, Setup::new(SampleRate::HZ_48000, block, layout))
+}
+
+/// A stereo block of `input` in every sample, or of no input port; the first channel of the output.
+fn block(processor: &mut Processor<f32>, input: Option<f32>) -> Vec<f32> {
+    let samples = [input.unwrap_or_default(); 2 * FRAMES];
+    let inputs: Vec<Planes<'_, f32>> = input
+        .map(|_| Planes::new(&samples, ChannelCount::STEREO).expect("planes"))
+        .into_iter()
+        .collect();
+    let mut out = vec![0.0; 2 * FRAMES];
+    let mut outputs = [PlanesMut::new(&mut out, ChannelCount::STEREO).expect("planes")];
+    let call = Process::new(Samples::new(FRAMES))
+        .audio_in(&inputs)
+        .audio_out(&mut outputs);
+    processor
+        .process(call, &mut Output::new(&Capacity::default()))
+        .expect("a block");
+    out.truncate(FRAMES);
+    out
+}
+
+fn change(id: ParamId, value: f64) -> ParamChange {
+    ParamChange {
+        id,
+        value: Normalized::new(value).expect("a value"),
+    }
+}
+
+fn near(a: Normalized, b: f64) {
+    assert!((a.get() - b).abs() < 1e-4, "{a:?} is not {b}");
+}
+
+#[test]
+fn a_unit_loads_by_its_id_and_the_host_is_woken() {
+    let plugin = load(DELAY);
+    assert_eq!(plugin.format(), Format::Au);
+    assert_eq!(plugin.plugin_id(), id(DELAY));
+    assert_eq!(plugin.name(), "AUDelay");
+}
+
+#[test]
+fn an_id_the_system_lacks_is_not_found() {
+    let reply = Plugin::load(id("au:aufx/none/appl"), &Host::new("h", "1"), main_thread());
+    assert_eq!(failure(reply.try_recv()).kind(), ErrorKind::NotFound);
+}
+
+#[test]
+fn a_reply_that_was_taken_is_gone() {
+    let (wake, woken) = mpsc::channel();
+    let host = Host::new("host", "1").with_wake(move || {
+        let _ = wake.send(());
+    });
+    let reply = Plugin::load(id(DELAY), &host, main_thread());
+    woken.recv_timeout(Duration::from_secs(20)).expect("a wake");
+    let _plugin = reply.try_recv().expect("the unit loads");
+    let Err(TryRecvError::Failed(error)) = reply.try_recv() else {
+        panic!("a second answer");
+    };
+    assert_eq!(error.kind(), ErrorKind::Gone);
+}
+
+#[test]
+fn a_delay_has_two_audio_ports_and_a_synth_an_event_input() {
+    let ports = load(DELAY).ports().expect("ports");
+    assert_eq!(
+        (ports.audio_inputs.len(), ports.audio_outputs.len()),
+        (1, 1)
+    );
+    assert!(ports.event_inputs.is_empty());
+
+    let ports = load(SYNTH).ports().expect("ports");
+    assert!(ports.audio_inputs.is_empty());
+    assert_eq!(ports.event_inputs.len(), 1);
+}
+
+#[test]
+fn a_parameter_starts_at_its_default() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX);
+    assert_eq!(mix.default_value(), 50.0);
+    near(plugin.value(mix.id()).expect("a value"), 0.5);
+}
+
+#[test]
+fn a_value_set_on_the_controller_is_applied_at_once() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, _processor) = activate(plugin);
+    controller
+        .set(mix, Normalized::new(0.25).unwrap())
+        .expect("a set");
+    near(controller.value(mix).expect("a value"), 0.25);
+    assert!(controller.pending().is_empty());
+}
+
+#[test]
+fn a_dry_delay_passes_its_input() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, mut processor) = activate(plugin);
+    controller.set(mix, Normalized::MIN).expect("a set");
+    let mut last = Vec::new();
+    // The unit smooths the mix.
+    for _ in 0..200 {
+        last = block(&mut processor, Some(0.5));
+    }
+    assert!(last.iter().all(|s| (s - 0.5).abs() < 1e-3), "{last:?}");
+}
+
+#[test]
+fn a_value_set_on_the_processor_goes_with_the_next_block() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, mut processor) = activate(plugin);
+    processor.set_value(change(mix, 0.75)).expect("room");
+    let mut out = Output::new(&Capacity::default());
+    processor.flush(&mut out).expect("a flush");
+    assert!(processor.has_pending_values());
+    near(controller.value(mix).expect("a value"), 0.5);
+
+    block(&mut processor, Some(0.0));
+    assert!(!processor.has_pending_values());
+    near(controller.value(mix).expect("a value"), 0.75);
+
+    let at = Timed::new(Samples::new(100), change(mix, 0.1));
+    processor.push_param(at).expect("room");
+    block(&mut processor, Some(0.0));
+    near(controller.value(mix).expect("a value"), 0.1);
+}
+
+#[test]
+fn a_note_sounds_until_its_release() {
+    let (_controller, mut processor) = activate(load(SYNTH));
+    let loudest = |out: &[f32]| out.iter().fold(0.0_f32, |a, b| a.max(b.abs()));
+    let silent = block(&mut processor, None);
+    assert_eq!(loudest(&silent), 0.0);
+
+    let (port, channel, key) = (0, 0, NoteNumber::new(60).unwrap());
+    let velocity = Velocity::new(1.0).unwrap();
+    let on = Event::NoteOn {
+        port,
+        channel,
+        key,
+        velocity,
+        id: None,
+    };
+    processor
+        .push_event(Timed::new(Samples::new(10), on))
+        .expect("room");
+    let mut sounding = 0.0_f32;
+    for _ in 0..20 {
+        sounding = sounding.max(loudest(&block(&mut processor, None)));
+    }
+    assert!(sounding > 0.01, "{sounding}");
+}
+
+#[test]
+fn a_state_brings_the_values_back() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, processor) = activate(plugin);
+    controller
+        .set(mix, Normalized::new(0.25).unwrap())
+        .expect("a set");
+    let state = controller.save(StatePurpose::Project).expect("a state");
+    controller
+        .set(mix, Normalized::new(0.9).unwrap())
+        .expect("a set");
+    let mut plugin = controller.deactivate(processor).expect("a stop").plugin;
+    plugin
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
+    near(plugin.value(mix).expect("a value"), 0.25);
+
+    let error = load(DELAY)
+        .restore(
+            &tutti_plugin_types::State::new(b"no state".to_vec()),
+            StatePurpose::Project,
+        )
+        .expect_err("no state");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+}
+
+#[test]
+fn a_preset_the_plugin_lacks_is_not_found() {
+    let mut plugin = load(DELAY);
+    let error = plugin
+        .load_preset(PresetLocation::Plugin, Some("77"))
+        .expect_err("no such preset");
+    assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
+    let error = plugin
+        .load_preset("/absent/x.aupreset", None)
+        .expect_err("no such file");
+    assert_eq!(error.kind(), ErrorKind::Io, "{error}");
+}
+
+#[test]
+fn a_plugin_that_has_no_f64_is_given_back() {
+    let (plugin, setup) = setup(load(DELAY));
+    let failed = plugin.activate::<f64>(setup).expect_err("32-bit only");
+    assert_eq!(failed.error().kind(), ErrorKind::Unsupported);
+    let (plugin, _) = failed.into_parts();
+    let (_controller, mut processor) = activate(plugin);
+    block(&mut processor, Some(0.0));
+}

@@ -178,7 +178,7 @@ impl Plugin {
         let mut raised = self.take_raised();
         let edits = each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut raised));
         raised.editor |= edits.editor;
-        self.notices_lost += raised.param_clears.lost();
+        *self.notices_lost += raised.param_clears.lost();
         if raised.editor_closed {
             self.forget_ended_editor();
         }

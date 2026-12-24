@@ -47,7 +47,8 @@ pub struct Plugin {
     pub(crate) loaded: Loaded,
     pub(crate) instance: InstanceId,
     /// The notices dropped for want of room since the plugin was loaded, which an activation's counts go on from.
-    pub(crate) notices_lost: Losses,
+    /// Boxed, as an error may carry the plugin.
+    pub(crate) notices_lost: Box<Losses>,
     /// The app's answer to the resizes the plugin's editor asks for, which an [open](crate::Editor::open_in) sets.
     pub(crate) resize: Resize,
     /// The plugin's context menus, which its binding's host hears of.
@@ -103,20 +104,22 @@ impl Plugin {
     ) -> Reply<Plugin> {
         let resize: Resize = Rc::new(RefCell::new(crate::editor::no_answer()));
         let menus = Menus::default();
-        let loaded = Loaded::load(
+        Loaded::load(
             &source.into(),
             host,
             Rc::clone(&resize),
             menus.clone(),
             main,
-        );
-        Reply::answered(loaded.map(|loaded| Plugin {
-            loaded,
-            instance: InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)),
-            notices_lost: Losses::ZERO,
-            resize,
-            menus,
-        }))
+        )
+        .then(|loaded| {
+            Ok(Plugin {
+                loaded: loaded?,
+                instance: InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)),
+                notices_lost: Box::new(Losses::ZERO),
+                resize,
+                menus,
+            })
+        })
     }
 
     /// Returns the id of this instance.
@@ -162,6 +165,15 @@ impl Plugin {
     #[cfg(feature = "vst3")]
     pub fn as_vst3_mut(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Inactive>> {
         each_format!(&mut self.loaded, Loaded(plugin) => (plugin as &mut dyn Any).downcast_mut())
+    }
+
+    /// Returns the underlying Audio Unit, or `None` if this is not an Audio Unit.
+    ///
+    /// Use it for features that only Audio Units have.
+    #[cfg(all(feature = "au", target_os = "macos"))]
+    pub fn as_au_mut(&mut self) -> Option<&mut tutti_au::Plugin<tutti_au::Inactive>> {
+        let plugin: Option<&mut crate::au::AuPlugin> = each_format!(&mut self.loaded, Loaded(plugin) => (plugin as &mut dyn Any).downcast_mut());
+        plugin.map(|plugin| &mut plugin.unit)
     }
 
     /// Returns the plugin's audio and event ports.

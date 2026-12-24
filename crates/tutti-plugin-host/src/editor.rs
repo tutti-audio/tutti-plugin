@@ -31,6 +31,12 @@ pub(crate) fn no_answer() -> Box<dyn FnMut(EditorSize) -> bool> {
     Box::new(|_| false)
 }
 
+/// Drops the app's answer of an editor that did not open.
+fn forget(resize: &Resize, menus: &Menus) {
+    *resize.borrow_mut() = no_answer();
+    menus.set_in_window(false);
+}
+
 /// Drops the app's answer and the plugin's menu of an editor that a take ended, as [`Editor::close`] does.
 fn forget_ended(binding: &mut dyn EditorBinding, resize: &Resize, menus: &Menus) {
     if !binding.is_open() {
@@ -40,13 +46,22 @@ fn forget_ended(binding: &mut dyn EditorBinding, resize: &Resize, menus: &Menus)
 }
 
 /// What an open tells the app before the editor is put in its window.
-pub(crate) type BeforeAttach<'a> = &'a mut dyn FnMut(EditorSize, bool);
+pub(crate) type BeforeAttach = Box<dyn FnMut(EditorSize, bool)>;
+
+/// How far an [`EditorBinding::open`] got.
+pub(crate) enum Opened {
+    /// The editor is in the window.
+    Open,
+    /// The plugin makes the editor while the event loop runs. The answer is the size it has in the window.
+    Opening(Reply<EditorSize>),
+}
 
 /// What a format does for an [`Editor`]. Each call that needs an open editor refuses without one.
 pub(crate) trait EditorBinding {
     /// Whether the plugin has an editor for this window system.
     fn available(&mut self) -> bool;
 
+    /// Whether an editor is in a window, or on its way there.
     fn is_open(&mut self) -> bool;
 
     /// Makes the editor in `parent`; a failure leaves none. `sized` is called before the editor is put in the window,
@@ -55,8 +70,8 @@ pub(crate) trait EditorBinding {
         &mut self,
         parent: Box<dyn HasWindowHandle>,
         scale: f64,
-        sized: Option<BeforeAttach<'_>>,
-    ) -> Result<(), Error>;
+        sized: Option<BeforeAttach>,
+    ) -> Result<Opened, Error>;
 
     /// Tells an attached editor it has the keyboard focus, or has lost it.
     fn set_focused(&mut self, _focused: bool) {}
@@ -187,8 +202,11 @@ impl<'a> Editor<'a> {
         scale: f64,
         resize: impl FnMut(EditorSize) -> bool + 'static,
     ) -> Reply<EditorSize> {
-        let opened = self.open_with(Box::new(parent), scale, Box::new(resize), None);
-        Reply::answered(opened.and_then(|()| self.size().inspect_err(|_| self.close())))
+        match self.open_with(Box::new(parent), scale, Box::new(resize), None) {
+            Ok(Opened::Open) => Reply::answered(self.size().inspect_err(|_| self.close())),
+            Ok(Opened::Opening(reply)) => reply,
+            Err(error) => Reply::answered(Err(error)),
+        }
     }
 
     fn open_with(
@@ -196,8 +214,8 @@ impl<'a> Editor<'a> {
         parent: Box<dyn HasWindowHandle>,
         scale: f64,
         resize: Box<dyn FnMut(EditorSize) -> bool>,
-        sized: Option<BeforeAttach<'_>>,
-    ) -> Result<(), Error> {
+        sized: Option<BeforeAttach>,
+    ) -> Result<Opened, Error> {
         check_scale("open", scale)?;
         if self.binding.is_open() {
             // The binding refuses it; the open editor keeps its answer.
@@ -206,12 +224,24 @@ impl<'a> Editor<'a> {
         *self.resize.borrow_mut() = resize;
         // Before the plugin is called: it may ask for a menu from inside.
         self.menus.set_in_window(true);
-        let opened = self.binding.open(parent, scale, sized);
-        if opened.is_err() {
-            *self.resize.borrow_mut() = no_answer();
-            self.menus.set_in_window(false);
+        match self.binding.open(parent, scale, sized) {
+            Ok(Opened::Open) => Ok(Opened::Open),
+            Ok(Opened::Opening(reply)) => {
+                let (resize, menus) = (Rc::clone(self.resize), self.menus.clone());
+                Ok(Opened::Opening(reply.then(move |opened| {
+                    // An editor closed on its way is `Gone`: the close put these back, and another may be open now.
+                    opened.inspect_err(|error| {
+                        if error.kind() != ErrorKind::Gone {
+                            forget(&resize, &menus);
+                        }
+                    })
+                })))
+            }
+            Err(error) => {
+                forget(self.resize, self.menus);
+                Err(error)
+            }
         }
-        opened
     }
 
     /// Opens the editor in a window that you size to the editor before it is put inside.
@@ -234,9 +264,14 @@ impl<'a> Editor<'a> {
         parent: impl HasWindowHandle + 'static,
         scale: f64,
         resize: impl FnMut(EditorSize) -> bool + 'static,
-        mut sized: impl FnMut(EditorSize, bool) + 'static,
+        sized: impl FnMut(EditorSize, bool) + 'static,
     ) -> Reply<()> {
-        Reply::answered(self.open_with(Box::new(parent), scale, Box::new(resize), Some(&mut sized)))
+        let sized: BeforeAttach = Box::new(sized);
+        match self.open_with(Box::new(parent), scale, Box::new(resize), Some(sized)) {
+            Ok(Opened::Open) => Reply::answered(Ok(())),
+            Ok(Opened::Opening(reply)) => reply.then(|opened| opened.map(drop)),
+            Err(error) => Reply::answered(Err(error)),
+        }
     }
 
     /// Tells the editor that its window gained or lost the keyboard focus.

@@ -30,18 +30,36 @@ use tutti_plugin_types::{Error, ErrorKind, TryRecvError};
 /// ```
 #[must_use = "what the plugin answers is only seen through the reply"]
 pub struct Reply<T> {
-    answer: Cell<Option<Result<T, Error>>>,
+    answer: Cell<Answer<T>>,
     /// An answer is made and taken on the main thread.
     _main_thread: PhantomData<*const ()>,
 }
 
+/// Gives the answer once it has arrived. It is not called again after that.
+type Poll<T> = Box<dyn FnMut() -> Option<Result<T, Error>>>;
+
+enum Answer<T> {
+    Ready(Result<T, Error>),
+    Pending(Poll<T>),
+    Taken,
+}
+
 impl<T> Reply<T> {
-    /// A reply that has its answer already.
-    pub(crate) fn answered(answer: Result<T, Error>) -> Reply<T> {
+    fn new(answer: Answer<T>) -> Reply<T> {
         Reply {
-            answer: Cell::new(Some(answer)),
+            answer: Cell::new(answer),
             _main_thread: PhantomData,
         }
+    }
+
+    /// A reply that has its answer already.
+    pub(crate) fn answered(answer: Result<T, Error>) -> Reply<T> {
+        Reply::new(Answer::Ready(answer))
+    }
+
+    /// A reply whose answer `poll` gives when it arrives.
+    pub(crate) fn pending(poll: impl FnMut() -> Option<Result<T, Error>> + 'static) -> Reply<T> {
+        Reply::new(Answer::Pending(Box::new(poll)))
     }
 
     /// Returns the answer if it has arrived.
@@ -51,16 +69,38 @@ impl<T> Reply<T> {
     /// - [`TryRecvError::Empty`]: there is no answer yet.
     /// - [`TryRecvError::Failed`]: the call failed. The error is [`ErrorKind::Gone`] if you already took the answer.
     pub fn try_recv(&self) -> Result<T, TryRecvError> {
-        let taken = || {
-            Err(Error::new(
+        let answer = match self.answer.replace(Answer::Taken) {
+            Answer::Ready(answer) => answer,
+            Answer::Pending(mut poll) => {
+                let Some(answer) = poll() else {
+                    self.answer.set(Answer::Pending(poll));
+                    return Err(TryRecvError::Empty);
+                };
+                answer
+            }
+            Answer::Taken => Err(Error::new(
                 ErrorKind::Gone,
                 "reply: the answer was taken already",
-            ))
+            )),
         };
-        self.answer
-            .take()
-            .unwrap_or_else(taken)
-            .map_err(TryRecvError::Failed)
+        answer.map_err(TryRecvError::Failed)
+    }
+}
+
+impl<T: 'static> Reply<T> {
+    /// A reply with what `change` makes of this one's answer.
+    pub(crate) fn then<U>(
+        self,
+        change: impl FnOnce(Result<T, Error>) -> Result<U, Error> + 'static,
+    ) -> Reply<U> {
+        match self.answer.into_inner() {
+            Answer::Ready(answer) => Reply::answered(change(answer)),
+            Answer::Pending(mut poll) => {
+                let mut change = Some(change);
+                Reply::pending(move || Some(change.take()?(poll()?)))
+            }
+            Answer::Taken => Reply::new(Answer::Taken),
+        }
     }
 }
 

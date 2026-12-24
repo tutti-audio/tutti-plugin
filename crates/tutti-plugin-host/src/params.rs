@@ -4,6 +4,7 @@ use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamId, ParamInfo};
 use tutti_units::Normalized;
 
 use crate::Controller;
+use crate::controller::Sent;
 use crate::param_sender::Param;
 
 impl Controller {
@@ -69,8 +70,9 @@ impl Controller {
         if self.binding.separate_controller() {
             self.collect_edits();
         }
-        self.binding.send(slot, param, value)?;
-        self.inner.sender.store(slot, value);
+        if self.binding.send(slot, param, value)? == Sent::WithNextBlock {
+            self.inner.sender.store(slot, value);
+        }
         Ok(())
     }
 

@@ -85,11 +85,17 @@ point an app to `tutti-plugin`.
    limit the caller sets; it owns and names the thread that waits for each child, and joins it on drop. It has no future
    and no poll form.
 
-4. `tutti-plugin-host`: hosts a plugin in process, one module per format behind the features `clap` and `vst3` (no default;
+4. `tutti-plugin-ump`: Universal MIDI Packets to the events a host pushes, one note id per note, and a plugin's
+   output events back to packets. Sans-IO: only `Converter::new` allocates. Depends on `tutti-ump` (from
+   `tutti-midi-spec`, its per-note state) and types, and their value crates (`tutti-midi1`, `tutti-units`); never on the
+   host, a format binding or scan. Only the host (`au`), `tutti-plugin` and the contract depend on it. `#![forbid(unsafe_code)]`.
+
+5. `tutti-plugin-host`: hosts a plugin in process, one module per format behind the features `clap` and `vst3` (no default;
    at least one is required, and with neither the crate does not compile), `ara` (off by default, no format of its own:
    ARA on a loaded plugin through `tutti-ara`, with its `clap` and `vst3` glue for the formats that are on) and `serde`
    forwarding to the value crates.
-   Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, optional), on `tutti-ara` (`ara`,
+   Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, `tutti-au`, optional), on
+   `tutti-plugin-ump` (`au`: an Audio Unit's events are packets), on `tutti-ara` (`ara`,
    from the bindings' repository at their revision), on `tutti-rt-main-thread`,
    for the audio path on `tutti-buffers`, `tutti-rt-metrics`, `tutti-rt-seqlock` (the parameter values' carrier),
    `tutti-events` (an event's place in a block), `tutti-midi1` (the MIDI messages a push tells apart), `tutti-music`
@@ -101,11 +107,6 @@ point an app to `tutti-plugin`.
    `assert_no_alloc`. A step that one call does (a value set, an editor
    opened) is also offered in its parts, as methods of the same types (`Processor::set_value`,
    `Controller::set_controller_value`, `Editor::open_sized`).
-
-5. `tutti-plugin-ump`: Universal MIDI Packets to the events a host pushes, one note id per note, and a plugin's
-   output events back to packets. Sans-IO: only `Converter::new` allocates. Depends on `tutti-ump` (from
-   `tutti-midi-spec`, its per-note state) and types, and their value crates (`tutti-midi1`, `tutti-units`); never on the
-   host, a format binding or scan. Only `tutti-plugin` and the contract depend on it. `#![forbid(unsafe_code)]`.
 
 6. `tutti-plugin-wire`: the messages the client and the server speak, and a block as it lies in shared memory
    (`block`). Values and their encoding only. Depends on db, types, `tutti-ipc-exchange` and the value crates, and behind `ara` on

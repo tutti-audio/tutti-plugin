@@ -5,7 +5,7 @@ use tutti_clap::{Embedding, GuiSize, HostGui, InstanceId, Main, Plugin, PluginGu
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
 use crate::clap::error_map;
-use crate::editor::{BeforeAttach, EditorBinding, Resize, answer, not_open, plugin_size};
+use crate::editor::{BeforeAttach, EditorBinding, Opened, Resize, answer, not_open, plugin_size};
 
 /// The window api of the platform, whose sizes [`EditorSize`] is in.
 const API: WindowApi = if cfg!(windows) {
@@ -46,10 +46,10 @@ fn attach<S: Main>(
     gui: &mut PluginGui<'_, S>,
     parent: Box<dyn HasWindowHandle>,
     scale: f64,
-    sized: Option<BeforeAttach<'_>>,
+    sized: Option<BeforeAttach>,
 ) -> Result<(), Error> {
     take_scale(gui, "open", scale)?;
-    if let Some(sized) = sized {
+    if let Some(mut sized) = sized {
         let resizable = gui.can_resize().unwrap_or(false);
         if let Some(size) = gui.size() {
             sized(
@@ -100,8 +100,8 @@ impl<S: Main> EditorBinding for Plugin<S> {
         &mut self,
         parent: Box<dyn HasWindowHandle>,
         scale: f64,
-        sized: Option<BeforeAttach<'_>>,
-    ) -> Result<(), Error> {
+        sized: Option<BeforeAttach>,
+    ) -> Result<Opened, Error> {
         let mut gui = gui(self, "open")?;
         gui.create(Some(API), Embedding::Embedded)
             .map_err(|e| error_map::clap("open: the editor was not made", e))?;
@@ -109,7 +109,7 @@ impl<S: Main> EditorBinding for Plugin<S> {
         if attached.is_err() {
             gui.destroy();
         }
-        attached
+        attached.map(|()| Opened::Open)
     }
 
     fn size(&mut self) -> Result<EditorSize, Error> {

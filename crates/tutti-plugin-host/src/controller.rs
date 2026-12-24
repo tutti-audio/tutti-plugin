@@ -27,6 +27,15 @@ pub(crate) struct Reading {
     pub(crate) clamped: bool,
 }
 
+/// Where a value that the main thread set is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sent {
+    /// The plugin has it.
+    Applied,
+    /// The plugin gets it with the next block or flush.
+    WithNextBlock,
+}
+
 /// What a format does on the main thread for one activation: its half of [`Controller`].
 pub(crate) trait ControllerBinding {
     /// Deactivates the plugin, or hands the binding back.
@@ -40,9 +49,8 @@ pub(crate) trait ControllerBinding {
     /// The parameters the plugin lists now.
     fn params(&mut self) -> Vec<Result<ParamInfo, Error>>;
 
-    /// Does what the main thread owes a value set in `slot`, before the carrier takes it. An error means the value is
-    /// not set.
-    fn send(&mut self, slot: usize, param: Param, value: Normalized) -> Result<(), Error>;
+    /// Does what the main thread owes a value set in `slot`. An error means the value is not set.
+    fn send(&mut self, slot: usize, param: Param, value: Normalized) -> Result<Sent, Error>;
 
     /// The error [`send`](Self::send) answers for the parameter in `slot` whatever the value.
     fn refusal(&mut self, _slot: usize) -> Result<(), Error> {
@@ -266,6 +274,14 @@ impl Controller {
     pub fn as_vst3_mut(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Active>> {
         self.binding.plugin().downcast_mut()
     }
+
+    /// Returns the underlying Audio Unit, or `None` if this is not an Audio Unit.
+    ///
+    /// Use it for features that only Audio Units have.
+    #[cfg(all(feature = "au", target_os = "macos"))]
+    pub fn as_au_mut(&mut self) -> Option<&mut tutti_au::Plugin<tutti_au::Active>> {
+        self.binding.plugin().downcast_mut()
+    }
 }
 
 impl Controller {
@@ -401,7 +417,7 @@ impl Controller {
                 let mut deactivated = deactivated.map(|loaded| Plugin {
                     loaded,
                     instance: inner.instance,
-                    notices_lost,
+                    notices_lost: Box::new(notices_lost),
                     resize,
                     menus,
                 });

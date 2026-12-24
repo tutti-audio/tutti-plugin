@@ -12,10 +12,12 @@ pub(crate) fn unsupported(call: &str, format: Format) -> Error {
         Format::Au => ("Audio Unit", "au"),
         _ => ("VST 3", "vst3"),
     };
-    Error::new(
-        ErrorKind::Unsupported,
-        format!("{call}: this build does not host {name} plugins (the `{feature}` feature is off)"),
-    )
+    let reason = if format == Format::Au && !cfg!(target_os = "macos") {
+        format!("{call}: Audio Units run on macOS only")
+    } else {
+        format!("{call}: this build does not host {name} plugins (the `{feature}` feature is off)")
+    };
+    Error::new(ErrorKind::Unsupported, reason)
 }
 
 #[cfg(test)]

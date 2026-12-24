@@ -1,0 +1,223 @@
+//! A loaded Audio Unit, and what it does as an inactive plugin.
+
+use std::fmt;
+
+use tutti_au::{Inactive, Plugin, State as Activity};
+use tutti_buffers::Float;
+use tutti_plugin_db::{AuId, Format, PluginId};
+use tutti_plugin_types::{
+    Closed, Error, ErrorKind, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo,
+    PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
+    TrackInfo,
+};
+use tutti_units::Normalized;
+
+use crate::activate::Activated;
+use crate::au::editor::EditorSlot;
+use crate::au::params::{Defaults, Table};
+use crate::au::{activate, notices, ports, presets, state};
+use crate::controller::Reading;
+use crate::edits::Edits;
+use crate::format::{FormatPlugin, Loaded};
+use crate::menu::Menus;
+use crate::notices::PendingNotices;
+
+/// An Audio Unit, with what is kept of it from its load to its close.
+pub(crate) struct AuPlugin<S: Activity = Inactive> {
+    pub(crate) unit: Plugin<S>,
+    pub(crate) about: Box<About>,
+}
+
+/// What the host knows of a unit beside the unit.
+#[derive(Debug)]
+pub(crate) struct About {
+    pub(crate) editor: EditorSlot,
+    pub(crate) id: AuId,
+    pub(crate) name: String,
+    pub(crate) defaults: Defaults,
+}
+
+impl<S: Activity> fmt::Debug for AuPlugin<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuPlugin")
+            .field("unit", &self.unit)
+            .field("about", &self.about)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AuPlugin {
+    /// A unit as the system made it: the values it has now are its defaults.
+    pub(crate) fn new(unit: Plugin<Inactive>) -> AuPlugin {
+        let component = unit.component();
+        let id = component.id();
+        let id = AuId {
+            kind: id.kind.to_bytes(),
+            subtype: id.subtype.to_bytes(),
+            manufacturer: id.manufacturer.to_bytes(),
+        };
+        // By convention `Manufacturer: Name`.
+        let name = component.name().unwrap_or_else(|| id.to_string());
+        let name = match name.split_once(": ") {
+            Some((_, name)) => name.to_owned(),
+            None => name,
+        };
+        AuPlugin {
+            about: Box::new(About {
+                editor: EditorSlot::default(),
+                id,
+                name,
+                defaults: Defaults::read(&unit.parameters()),
+            }),
+            unit,
+        }
+    }
+}
+
+impl<S: Activity> AuPlugin<S> {
+    /// The same plugin around the unit in another state.
+    pub(crate) fn with_unit<T: Activity>(
+        self,
+        change: impl FnOnce(Plugin<S>) -> Plugin<T>,
+    ) -> AuPlugin<T> {
+        AuPlugin {
+            unit: change(self.unit),
+            about: self.about,
+        }
+    }
+
+    /// The parameters as the unit lists them now.
+    pub(crate) fn table(&self) -> Table {
+        Table::read(&self.unit)
+    }
+
+    /// The unit is told the name alone: Apple's interface has no color for a track.
+    pub(crate) fn set_track(&mut self, track: &TrackInfo) {
+        self.unit.set_context_name(track.name.as_deref());
+    }
+}
+
+/// The error of a call that no Audio Unit has.
+pub(crate) fn unsupported(reason: &'static str) -> Error {
+    Error::new(ErrorKind::Unsupported, reason)
+}
+
+impl FormatPlugin for AuPlugin {
+    fn format(&self) -> Format {
+        Format::Au
+    }
+
+    fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
+        let Reading { value, .. } = self.table().find("value", id)?.reading()?;
+        Ok(value)
+    }
+
+    fn to_plain(&mut self, id: ParamId, value: Normalized) -> Result<f64, Error> {
+        self.table().find("to_plain", id)?.to_plain(value)
+    }
+
+    fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
+        self.table().find("to_normalized", id)?.to_normalized(plain)
+    }
+
+    fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Result<String, Error> {
+        self.table().find("value_to_text", id)?.value_to_text(value)
+    }
+
+    fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
+        self.table().find("text_to_value", id)?.text_to_value(text)
+    }
+
+    fn plugin_id(&self) -> PluginId {
+        PluginId::Au(self.about.id)
+    }
+
+    fn name(&self) -> &str {
+        &self.about.name
+    }
+
+    fn ports(&mut self) -> Result<Ports, Error> {
+        ports::ports(&self.unit)
+    }
+
+    fn params(&mut self) -> Vec<Result<ParamInfo, Error>> {
+        self.about.defaults.list(&self.unit)
+    }
+
+    fn request_layout(&mut self, ports: &Ports, layout: &Layout) -> Result<(), Error> {
+        ports::request_layout(&self.unit, ports, layout)
+    }
+
+    fn take_raised(&mut self) -> PendingNotices {
+        notices::take_raised(self)
+    }
+
+    fn finish_take(&mut self, _: &mut PendingNotices) -> Edits {
+        notices::edits(self.unit.take_edits(), &self.table())
+    }
+
+    fn port_configs(&mut self) -> Result<Vec<PortConfig>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn current_port_config(&mut self) -> Result<Option<PortConfigId>, Error> {
+        Ok(None)
+    }
+
+    fn select_port_config(&mut self, _: PortConfigId) -> Result<(), Error> {
+        Err(unsupported(
+            "select_port_config: an Audio Unit lists no port configurations",
+        ))
+    }
+
+    fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {
+        presets::load(&mut self.unit, location, key)
+    }
+
+    fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
+        AuPlugin::set_track(self, track);
+        Ok(())
+    }
+
+    fn menu_items(&mut self, _: Option<ParamId>, _: u64) -> Result<Vec<MenuItem>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn run_menu_item(&mut self, _: MenuAction, _: &Menus) -> Result<(), Error> {
+        Err(unsupported(
+            "run_menu_item: an Audio Unit has no menu items",
+        ))
+    }
+
+    fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error> {
+        state::save(&self.unit, purpose)
+    }
+
+    fn check_state(&mut self, state: &State) -> Result<(), Error> {
+        state::check(state)
+    }
+
+    fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
+        state::load(&mut self.unit, state, purpose)
+    }
+
+    fn close(self) -> Result<Closed, Failed<Loaded>> {
+        Ok(Closed::default())
+    }
+
+    fn activate<F: Float>(
+        self,
+        ports: &Ports,
+        setup: &Setup,
+    ) -> Result<Activated<F>, Failed<Loaded>> {
+        activate::activate::<F>(self, ports, setup)
+    }
+}

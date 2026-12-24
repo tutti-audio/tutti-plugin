@@ -1,0 +1,297 @@
+//! An active Audio Unit's two halves: the main thread's calls, and the parameter values of a block.
+//!
+//! A value the main thread sets goes to the unit at once, the way Apple's headers have a host do it. A value set on the
+//! audio thread goes with a block, as the unit takes a scheduled value only when it renders.
+
+use std::any::Any;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tutti_au::tutti_events::Timed;
+use tutti_au::{Active, Event, ParameterAddress, ParameterEvent};
+use tutti_plugin_db::PluginId;
+use tutti_plugin_types::{
+    Closed, ControllerCounts, Deactivated, EditKind, Error, Failed, MenuAction, MenuItem, NoteName,
+    Notice, ParamId, ParamInfo, ParamRange, PresetLocation, ProgramList, State, StatePurpose,
+    TrackInfo,
+};
+use tutti_units::{Normalized, SampleRate, Samples, Tail};
+
+use crate::au::params::Table;
+use crate::au::plugin::unsupported;
+use crate::au::{AuPlugin, activate, events_in, notices, presets, state};
+use crate::controller::{ControllerBinding, Reading, Sent};
+use crate::editor::EditorBinding;
+use crate::edits::Edits;
+use crate::format::Loaded;
+use crate::input::BlockInput;
+use crate::menu::Menus;
+use crate::notices::PendingNotices;
+use crate::param_receiver::ParamReceiver;
+use crate::param_sender::{self, Param, ParamSender};
+use crate::run_loop::RunLoopBinding;
+
+pub(crate) struct AuControllerBinding {
+    plugin: AuPlugin<Active>,
+    table: Table,
+    /// Which parameters the user has in hand, by slot. The processor reads it.
+    gestures: Arc<[AtomicBool]>,
+    rate: SampleRate,
+}
+
+/// What a block needs of one parameter.
+struct BlockParam {
+    id: ParamId,
+    address: ParameterAddress,
+    range: Option<ParamRange>,
+}
+
+pub(crate) struct ProcessorParams {
+    receiver: ParamReceiver,
+    params: Box<[BlockParam]>,
+    gestures: Arc<[AtomicBool]>,
+}
+
+/// The two halves of an activation.
+pub(crate) fn split(
+    plugin: AuPlugin<Active>,
+    table: Table,
+    rate: SampleRate,
+) -> (AuControllerBinding, ParamSender, ProcessorParams) {
+    let (sender, receiver) = param_sender::channel(table.listed());
+    let gestures: Arc<[AtomicBool]> = table.0.iter().map(|_| AtomicBool::new(false)).collect();
+    let params = table.0.iter().map(|p| BlockParam {
+        id: p.id,
+        address: p.address,
+        range: p.range,
+    });
+    let audio = ProcessorParams {
+        receiver,
+        params: params.collect(),
+        gestures: Arc::clone(&gestures),
+    };
+    let main = AuControllerBinding {
+        plugin,
+        table,
+        gestures,
+        rate,
+    };
+    (main, sender, audio)
+}
+
+impl ProcessorParams {
+    /// Lists the block's parameter changes and events by offset, a change before an event at the same one, and returns
+    /// how many waiting values are among them.
+    pub(crate) fn block(&mut self, input: &mut BlockInput, list: &mut Vec<Timed<Event>>) -> usize {
+        self.receiver.sweep(|_, _| {});
+        let mut count = 0;
+        for (slot, value) in self.receiver.waiting(input.params.value_room()) {
+            count += 1;
+            push_value(list, &self.params[slot], value, Samples::ZERO);
+        }
+        let mut lost = 0;
+        let mut changes = input.params.changes().iter().peekable();
+        let mut events = input.events().iter().peekable();
+        loop {
+            let event_at = events.peek().map(|t| t.offset);
+            if let Some(change) = changes.next_if(|p| event_at.is_none_or(|at| p.offset <= at)) {
+                let param = &self.params[change.value.slot];
+                push_value(list, param, change.value.value, change.offset);
+            } else if let Some(timed) = events.next() {
+                if !events_in::push(list, timed, input) {
+                    lost += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        input.drop_events(lost);
+        count
+    }
+
+    pub(crate) fn put(&mut self, slot: usize, value: Normalized) {
+        self.receiver.sweep(|_, _| {});
+        self.receiver.put(slot, value);
+    }
+
+    pub(crate) fn has_pending_values(&mut self) -> bool {
+        self.receiver.sweep(|_, _| {});
+        self.receiver.any_waiting()
+    }
+
+    pub(crate) fn untaken_values(&mut self) -> Vec<(ParamId, Normalized)> {
+        self.receiver.sweep(|_, _| {});
+        self.receiver
+            .untaken()
+            .map(|(slot, value)| (self.params[slot].id, value))
+            .collect()
+    }
+
+    pub(crate) fn delivered(&mut self, count: usize) {
+        self.receiver.delivered(count);
+    }
+
+    pub(crate) fn in_gesture(&self, id: ParamId) -> bool {
+        self.params
+            .binary_search_by_key(&id, |p| p.id)
+            .is_ok_and(|slot| self.gestures[slot].load(Ordering::Acquire))
+    }
+}
+
+fn push_value(
+    list: &mut Vec<Timed<Event>>,
+    param: &BlockParam,
+    value: Normalized,
+    offset: Samples,
+) {
+    // A value is never set, and a change never pushed, for a parameter with no range.
+    let Some(range) = param.range else {
+        return;
+    };
+    let event = ParameterEvent {
+        address: param.address,
+        value: range.unnormalize(value) as f32,
+        ramp: Samples::ZERO,
+    };
+    if list.len() < list.capacity() {
+        list.push(Timed::new(offset, event.into()));
+    }
+}
+
+impl AuControllerBinding {
+    pub(crate) fn into_plugin(self) -> AuPlugin<Active> {
+        self.plugin
+    }
+}
+
+impl ControllerBinding for AuControllerBinding {
+    fn deactivate(
+        self: Box<Self>,
+    ) -> Result<Deactivated<Loaded>, Failed<Box<dyn ControllerBinding>>> {
+        let plugin = self.plugin.with_unit(|unit| unit.deactivate());
+        Ok(Deactivated::new(Loaded::Au(plugin)))
+    }
+
+    fn close(self: Box<Self>) -> Result<Closed, Failed<Box<dyn ControllerBinding>>> {
+        Ok(Closed::default())
+    }
+
+    fn plugin(&mut self) -> &mut dyn Any {
+        &mut self.plugin.unit
+    }
+
+    fn plugin_id(&self) -> PluginId {
+        PluginId::Au(self.plugin.about.id)
+    }
+
+    fn name(&self) -> &str {
+        &self.plugin.about.name
+    }
+
+    fn editor(&mut self) -> &mut dyn EditorBinding {
+        &mut self.plugin
+    }
+
+    fn run_loop(&mut self) -> &mut dyn RunLoopBinding {
+        &mut self.plugin
+    }
+
+    fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {
+        presets::load(&mut self.plugin.unit, location, key)
+    }
+
+    fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
+        self.plugin.set_track(track);
+        Ok(())
+    }
+
+    fn menu_items(&mut self, _: Option<ParamId>, _: u64) -> Result<Vec<MenuItem>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn run_menu_item(&mut self, _: MenuAction, _: &Menus) -> Result<(), Error> {
+        Err(unsupported(
+            "run_menu_item: an Audio Unit has no menu items",
+        ))
+    }
+
+    fn save_state(&mut self, purpose: StatePurpose) -> Result<State, Error> {
+        state::save(&self.plugin.unit, purpose)
+    }
+
+    fn check_state(&mut self, state: &State) -> Result<(), Error> {
+        state::check(state)
+    }
+
+    fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
+        state::load(&mut self.plugin.unit, state, purpose)
+    }
+
+    fn take_raised(&mut self) -> PendingNotices {
+        notices::take_raised(&mut self.plugin)
+    }
+
+    fn take_edits(&mut self) -> Edits {
+        let edits = notices::edits(self.plugin.unit.take_edits(), &self.table);
+        for notice in &edits.notices {
+            if let Notice::Edit { id, kind } = notice
+                && let Ok(slot) = self.table.0.binary_search_by_key(id, |p| p.id)
+            {
+                match kind {
+                    EditKind::Begin => self.gestures[slot].store(true, Ordering::Release),
+                    EditKind::End => self.gestures[slot].store(false, Ordering::Release),
+                    EditKind::Value(_) => {}
+                }
+            }
+        }
+        edits
+    }
+
+    fn tail(&mut self) -> Tail {
+        activate::tail(&self.plugin.unit, self.rate)
+    }
+
+    fn counts(&self) -> ControllerCounts {
+        ControllerCounts::default()
+    }
+
+    fn params(&mut self) -> Vec<Result<ParamInfo, Error>> {
+        self.plugin.about.defaults.list(&self.plugin.unit)
+    }
+
+    fn refusal(&mut self, slot: usize) -> Result<(), Error> {
+        self.table.0[slot].range("set").map(drop)
+    }
+
+    fn send(&mut self, slot: usize, _: Param, value: Normalized) -> Result<Sent, Error> {
+        self.table.0[slot].set(value).map(|()| Sent::Applied)
+    }
+
+    fn reading(&mut self, slot: usize) -> Result<Reading, Error> {
+        self.table.0[slot].reading()
+    }
+
+    fn to_plain(&mut self, slot: usize, value: Normalized) -> Result<f64, Error> {
+        self.table.0[slot].to_plain(value)
+    }
+
+    fn to_normalized(&mut self, slot: usize, plain: f64) -> Result<Normalized, Error> {
+        self.table.0[slot].to_normalized(plain)
+    }
+
+    fn value_to_text(&mut self, slot: usize, value: Normalized) -> Result<String, Error> {
+        self.table.0[slot].value_to_text(value)
+    }
+
+    fn text_to_value(&mut self, slot: usize, text: &str) -> Result<Normalized, Error> {
+        self.table.0[slot].text_to_value(text)
+    }
+}

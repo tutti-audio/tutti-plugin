@@ -10,6 +10,7 @@ use tutti_plugin_types::{
 };
 use tutti_units::Normalized;
 
+use crate::Reply;
 use crate::activate::Activated;
 use tutti_rt_main_thread::MainThreadMarker;
 
@@ -31,23 +32,48 @@ macro_rules! each_format {
             $of::Clap($inner) => $body,
             #[cfg(feature = "vst3")]
             $of::Vst3($inner) => $body,
+            #[cfg(all(feature = "au", target_os = "macos"))]
+            $of::Au($inner) => $body,
         }
     };
 }
 pub(crate) use each_format;
 
-/// A loaded, inactive plugin of either format.
+/// A loaded, inactive plugin of any format.
 #[derive(Debug)]
 pub(crate) enum Loaded {
     #[cfg(feature = "clap")]
     Clap(tutti_clap::Plugin<tutti_clap::Inactive>),
     #[cfg(feature = "vst3")]
     Vst3(tutti_vst3::Plugin<tutti_vst3::Inactive>),
+    #[cfg(all(feature = "au", target_os = "macos"))]
+    Au(crate::au::AuPlugin),
 }
 
 impl Loaded {
     /// Loads the plugin `source` names. Without an id the file's extension says the format.
     pub(crate) fn load(
+        source: &PluginSource,
+        host: &Host,
+        resize: Resize,
+        menus: Menus,
+        main: MainThreadMarker,
+    ) -> Reply<Loaded> {
+        match source.id() {
+            #[cfg(all(feature = "au", target_os = "macos"))]
+            Some(PluginId::Au(id)) => {
+                crate::au::load(main, *id, host).then(|plugin| plugin.map(Loaded::Au))
+            }
+            _ => Reply::answered(Loaded::open(source, host, resize, menus, main)),
+        }
+    }
+
+    /// Loads a plugin of a format that opens a file, which answers at once.
+    #[cfg_attr(
+        not(any(feature = "clap", feature = "vst3")),
+        allow(unused_variables, reason = "the build has no format that opens a file")
+    )]
+    fn open(
         source: &PluginSource,
         host: &Host,
         resize: Resize,

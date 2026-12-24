@@ -92,12 +92,25 @@
 //! [`limits`].
 
 #![forbid(unsafe_code)]
-// A build with one format leaves unused what only the other needs; the build with both finds what nothing uses.
-#![cfg_attr(not(all(feature = "clap", feature = "vst3")), allow(dead_code))]
+// A build without a format leaves unused what only that one needs; the build with all of them, on macOS, finds what
+// nothing uses.
+#![cfg_attr(
+    not(all(
+        feature = "clap",
+        feature = "vst3",
+        feature = "au",
+        target_os = "macos"
+    )),
+    allow(dead_code)
+)]
 
-#[cfg(not(any(feature = "clap", feature = "vst3")))]
+#[cfg(not(any(
+    feature = "clap",
+    feature = "vst3",
+    all(feature = "au", target_os = "macos")
+)))]
 compile_error!(
-    "tutti-plugin-host needs at least one plugin format: enable the `clap` or the `vst3` feature"
+    "tutti-plugin-host needs at least one plugin format: enable the `clap` or the `vst3` feature, or `au` on macOS"
 );
 
 mod activate;
@@ -106,6 +119,8 @@ mod ara;
 #[cfg(not(feature = "ara"))]
 #[path = "no_ara.rs"]
 mod ara;
+#[cfg(all(feature = "au", target_os = "macos"))]
+mod au;
 #[cfg(feature = "clap")]
 mod clap;
 mod controller;
@@ -151,6 +166,8 @@ pub use run_loop::RunLoop;
 // pinning their revisions itself.
 #[cfg(feature = "ara")]
 pub use tutti_ara;
+#[cfg(all(feature = "au", target_os = "macos"))]
+pub use tutti_au;
 pub use tutti_buffers;
 #[cfg(feature = "clap")]
 pub use tutti_clap;

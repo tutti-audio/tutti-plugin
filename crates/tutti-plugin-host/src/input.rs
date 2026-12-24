@@ -568,6 +568,11 @@ impl BlockInput {
         Ok(())
     }
 
+    /// Counts events of the block that the format has no form of.
+    pub(crate) fn drop_events(&mut self, count: usize) {
+        self.counts.events_dropped += lost(count);
+    }
+
     /// Ends the block: what was pushed for it is gone, delivered or not.
     pub(crate) fn end(&mut self, ran: bool) {
         if ran {
