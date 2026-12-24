@@ -97,7 +97,10 @@ impl<T: 'static> Reply<T> {
             Answer::Ready(answer) => Reply::answered(change(answer)),
             Answer::Pending(mut poll) => {
                 let mut change = Some(change);
-                Reply::pending(move || Some(change.take()?(poll()?)))
+                Reply::pending(move || {
+                    let answer = poll()?;
+                    Some(change.take()?(answer))
+                })
             }
             Answer::Taken => Reply::new(Answer::Taken),
         }
@@ -107,5 +110,60 @@ impl<T: 'static> Reply<T> {
 impl<T> fmt::Debug for Reply<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Reply").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::*;
+
+    fn error(kind: ErrorKind) -> Error {
+        Error::new(kind, "test")
+    }
+
+    fn failed<T>(reply: &Reply<T>) -> ErrorKind {
+        match reply.try_recv() {
+            Err(TryRecvError::Failed(error)) => error.kind(),
+            Err(TryRecvError::Empty) => panic!("no answer"),
+            Ok(_) => panic!("an answer"),
+        }
+    }
+
+    #[test]
+    fn a_pending_reply_answers_once_when_its_answer_arrives() {
+        let arrived = Rc::new(Cell::new(None));
+        let source = Rc::clone(&arrived);
+        let reply = Reply::pending(move || source.take().map(Ok));
+        assert!(matches!(reply.try_recv(), Err(TryRecvError::Empty)));
+        arrived.set(Some(7));
+        assert_eq!(reply.try_recv().unwrap(), 7);
+        arrived.set(Some(8));
+        assert_eq!(failed(&reply), ErrorKind::Gone);
+    }
+
+    #[test]
+    fn a_change_is_made_when_the_answer_arrives() {
+        let arrived = Rc::new(Cell::new(None));
+        let source = Rc::clone(&arrived);
+        let changed = Rc::new(Cell::new(false));
+        let mark = Rc::clone(&changed);
+        let reply = Reply::pending(move || source.take()).then(move |answer: Result<i32, _>| {
+            mark.set(true);
+            answer.map(|n| n + 1)
+        });
+        assert!(matches!(reply.try_recv(), Err(TryRecvError::Empty)));
+        assert!(!changed.get());
+        arrived.set(Some(Ok(7)));
+        assert_eq!(reply.try_recv().unwrap(), 8);
+        assert_eq!(failed(&reply), ErrorKind::Gone);
+    }
+
+    #[test]
+    fn a_change_is_given_the_failure() {
+        let reply = Reply::<i32>::answered(Err(error(ErrorKind::Refused)))
+            .then(|answer| answer.map_err(|_| error(ErrorKind::Io)));
+        assert_eq!(failed(&reply), ErrorKind::Io);
     }
 }

@@ -1,15 +1,15 @@
 # tutti-plugin-host
 
-Runs CLAP and VST 3 plugins inside your app's process, with the same types for both formats. Turn on the features
-`clap`, `vst3` or both (at least one is needed). The feature `serde` saves and loads a plugin's state and the types of
+Runs CLAP and VST 3 plugins, and Audio Units on macOS, inside your app's process, with the same types for every format.
+Turn on the features `clap`, `vst3` and `au` that you want (at least one is needed). The feature `serde` saves and loads a plugin's state and the types of
 `tutti-plugin-types`.
 
 An app uses it through [`tutti-plugin`](../tutti-plugin), as its `in_process` module.
 
 - `Plugin::load(source, &host, main)`: loads a plugin on the main thread and answers in a `Reply`, which a CLAP or VST 3
-  plugin has filled when the call returns. The source is a path, a path with an id (for
-  a file with several plugins) or a row of the database.
-- `Plugin`: a loaded plugin; `id`, `close`, and `as_clap_mut` / `as_vst3_mut` for what only one format has.
+  plugin has filled when the call returns and an Audio Unit fills later. The source is a path, a path with an id (for
+  a file with several plugins), a row of the database or an Audio Unit's id.
+- `Plugin`: a loaded plugin; `id`, `close`, and `as_clap_mut`, `as_vst3_mut` and `as_au_mut` for what only one format has.
 - `Plugin::ports` and `Plugin::params`: what a plugin declares before it is activated. A port that cannot be read fails
   the call (an index is a position in its own list); `params` answers one `Result`
   per declared parameter, in the plugin's order, so one that cannot be read is an `Err` at its position.
@@ -32,7 +32,7 @@ An app uses it through [`tutti-plugin`](../tutti-plugin), as its `in_process` mo
   layer arbitrates nothing: what is pushed during a gesture is delivered.
 - `Controller::set` and `value`: parameter values, normalized. A value set is carried as the latest per parameter,
   given to the plugin at offset 0 of the processor's next block, and listed by `pending` until the plugin has taken
-  it. A VST 3 controller is told at the call; of pushed changes, mapped MIDI messages and the values the plugin wrote,
+  it. An Audio Unit takes it at the call. A VST 3 controller is told at the call; of pushed changes, mapped MIDI messages and the values the plugin wrote,
   at the next `take_notices` after their block. `to_plain`, `to_normalized`, `value_to_text` and `text_to_value` are
   the range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's.
 - `Output`: the events and parameter values the plugin wrote in the last block, a CLAP plugin's gestured values not
@@ -72,7 +72,7 @@ flight). The layer never changes the working directory.
 
 ## Limits
 
-Some things work only through `as_clap_mut` and `as_vst3_mut`, and some not at all. The `limits` module of the crate's docs
+Some things work only through `as_clap_mut`, `as_vst3_mut` and `as_au_mut`, and some not at all. The `limits` module of the crate's docs
 lists them.
 
 The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on

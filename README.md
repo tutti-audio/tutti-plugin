@@ -1,6 +1,6 @@
 # tutti-plugin
 
-Runs audio plugins in your app. It supports CLAP and VST 3.
+Runs audio plugins in your app. It supports CLAP, VST 3 and, on macOS, Audio Units.
 
 With this crate you can:
 
@@ -115,6 +115,8 @@ the other process has all the rights of your user.
 ## Features
 
 - `clap` and `vst3` (both on by default): the plugin formats. You need at least one.
+- `au`: Audio Units, versions 2 and 3, on macOS, in your app's process. A scan does not list them: load one by its id,
+  such as `au:aufx/dely/appl`.
 - `ara`: Audio Random Access, for plugins such as pitch editors that read a whole recording.
 - `serde`: lets you save the plugin database and a plugin's state, in any format you like.
 
@@ -136,7 +138,7 @@ Your app needs only `tutti-plugin`. It is made of smaller crates, which are in t
 | [`tutti-plugin-types`](crates/tutti-plugin-types) | events, parameters, ports and other types the crates share |
 | [`tutti-plugin-child`](crates/tutti-plugin-child) | a few Windows calls for child processes |
 
-The bindings to [CLAP](https://github.com/free-audio/clap) and VST® 3 are in
+The bindings to [CLAP](https://github.com/free-audio/clap), VST® 3 and Audio Units are in
 [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats).
 
 ## Testing

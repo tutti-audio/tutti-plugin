@@ -20,7 +20,7 @@ use crate::reply::Reply;
 /// The number of the next instance. Each format's crate counts its own plugins, so their ids can be equal.
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
-/// A loaded CLAP or VST 3 plugin that is not playing yet.
+/// A loaded plugin that is not playing yet.
 ///
 /// [Load](Self::load) a plugin, look at its [ports](Self::ports) and [parameters](Self::params), then
 /// [activate](Self::activate) it to play audio.
@@ -62,21 +62,24 @@ impl fmt::Debug for Plugin {
 }
 
 impl Plugin {
-    /// Loads a plugin from a file.
+    /// Loads a plugin.
     ///
     /// `source` is usually the path of a `.clap` or `.vst3` file. Some files hold several plugins: use
-    /// [`PluginSource::with_id`] to say which one you want. A plugin found by a scan can be passed directly.
+    /// [`PluginSource::with_id`] to say which one you want. A plugin found by a scan can be passed directly. An Audio Unit
+    /// is loaded by its [id](tutti_plugin_db::PluginId) alone, such as `au:aufx/dely/appl`: the system knows where it is.
     ///
     /// `host` tells the plugin the name and version of your app.
     ///
-    /// The plugin arrives in the [`Reply`]. A CLAP or VST 3 plugin is there when this returns.
+    /// The plugin arrives in the [`Reply`]. A CLAP or VST 3 plugin is there when this returns. An Audio Unit arrives
+    /// later, and the [wake](Host::with_wake) of `host` runs then.
     ///
     /// # Errors
     ///
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the file holds several plugins and `source` does not say
-    ///   which (the message lists their ids), `source` is an id alone and the format needs a file, the file name is not one of a known format, or the host's name or version
-    ///   contains a NUL byte.
-    /// - [`NotFound`](crate::ErrorKind::NotFound): the file is not a plugin, or has no plugin with that id.
+    ///   which (the message lists their ids), `source` is an id alone and the format needs a file, the file name is not
+    ///   one of a known format, or the host's name or version contains a NUL byte.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the file is not a plugin, or has no plugin with that id, or the system
+    ///   has no such Audio Unit.
     /// - [`Unsupported`](crate::ErrorKind::Unsupported): this build does not include the plugin's format.
     /// - [`Io`](crate::ErrorKind::Io): the file could not be opened.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin did not want to load.
@@ -200,6 +203,8 @@ impl Plugin {
     /// # Format details
     ///
     /// - CLAP does not say which audio ports are on by default, so all of them are. VST 3 does, and its answer is used.
+    ///   Of an Audio Unit's buses the first of each direction is on.
+    /// - An Audio Unit has an event input for each of its MIDI cables, and an event output for each MIDI output it names.
     /// - A channel arrangement with no variant in [`ChannelMap`](tutti_buffers::ChannelMap) is reported as `Discrete`
     ///   with the number of channels the plugin gave.
     /// - If you set values on the CLAP plugin that must come before anything else (`set_bound_value`), do so before
@@ -240,8 +245,13 @@ impl Plugin {
     ///   a negative step count or in a group that does not exist.
     /// - The range of a VST 3 parameter is what the plugin answers for the normalized values 0 and 1, the smaller
     ///   first.
-    /// - The number of steps is `max - min` for CLAP and `stepCount` for VST 3.
-    /// - The group is the module path for CLAP, and the names of the units the parameter is in for VST 3.
+    /// - The number of steps is `max - min` for CLAP and `stepCount` for VST 3. An Audio Unit's switches and lists have
+    ///   steps.
+    /// - The group is the module path for CLAP, the names of the units the parameter is in for VST 3, and the names of
+    ///   its groups for an Audio Unit.
+    /// - An Audio Unit's parameter gets its id from its key path, which Apple has a host keep: its address may change in
+    ///   a new version of the unit. Two parameters whose paths give one id are an error at the second.
+    /// - An Audio Unit declares no default values: the default is the value the parameter had when the unit was loaded.
     pub fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
         Ok(each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::params(plugin)))
     }
@@ -295,7 +305,7 @@ impl Plugin {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::text_to_value(plugin, id, text))
     }
 
-    /// Returns whether this is a CLAP or a VST 3 plugin.
+    /// Returns the plugin's format.
     #[must_use]
     pub fn format(&self) -> Format {
         each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::format(plugin))

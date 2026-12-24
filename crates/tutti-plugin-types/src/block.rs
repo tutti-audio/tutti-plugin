@@ -88,6 +88,8 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
     ///   and [`bar`](Transport::bar) are set. The time signature needs only the bar.
     /// - If the project time, the tempo and [`beat`](Transport::beat) are set, a CLAP plugin also gets the loop in
     ///   seconds, worked out with the tempo of this block. This is exact only if the tempo does not change.
+    /// - An Audio Unit is told the tempo, the time signature and the position in beats only if the tempo is set. The
+    ///   ones that are `None` are then 4/4 and the start of the song.
     /// - The block fails with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if a position is infinite or
     ///   NaN, or, for CLAP, beyond about 4.29 billion beats or seconds or a bar number that does not fit in an `i32`.
     #[must_use]

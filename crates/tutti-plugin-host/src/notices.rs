@@ -280,6 +280,14 @@ impl Controller {
     ///   [`Notice::ParamsChanged`].
     /// - Do not also read edits and commands through `as_vst3_mut`: this call takes them.
     /// - Some changes are [not reported](crate::limits).
+    ///
+    /// # Audio Units
+    ///
+    /// - The moves of one parameter are in order; the system does not keep the order between parameters.
+    /// - A version 2 unit that takes a state or a preset reports every parameter as an edit with its new value, a moment
+    ///   later. A version 3 unit reports changed values.
+    /// - A unit whose process ended asks for a restart with
+    ///   [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD).
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         // Asked again from inside the call: owed to the next take, so this one ends.

@@ -172,7 +172,8 @@ impl<'a> Editor<'a> {
 
     /// Opens the editor inside `parent` and shows it. The [`Reply`] holds its size: make your window that large.
     ///
-    /// A CLAP or VST 3 plugin's editor is open when this returns.
+    /// A CLAP or VST 3 plugin's editor is open when this returns. An Audio Unit makes its view while your event loop
+    /// runs, and `parent` is given to it then. Drop the reply, or [close](Self::close) the editor, to give up on it.
     ///
     /// `parent` is kept until the plugin no longer uses it. If your app needs the window too, pass an `Rc` of it.
     ///

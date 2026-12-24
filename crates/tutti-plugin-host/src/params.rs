@@ -64,6 +64,8 @@ impl Controller {
     /// - Values are not lost when a block fails. They go with the next one.
     /// - A VST 3 plugin's window is told of the new value right away (`setParamNormalized`). A hidden VST 3 parameter
     ///   counts as read-only.
+    /// - An Audio Unit takes the value during this call, so it is never [pending](Self::pending) and needs no block. The
+    ///   unit does not say whether it took it: read [`value`](Self::value) to know.
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         let (slot, param) = self.writable("set", id)?;
         // An edit the user made before this call is stored before this value, which is the newer.
@@ -101,7 +103,7 @@ impl Controller {
     /// value set with [`set`](Self::set) that still waits for the processor stays waiting. A block that runs after this
     /// call with an older value is told to the controller after it.
     ///
-    /// A CLAP plugin has no controller apart from its processor, so for it this does nothing.
+    /// A CLAP plugin or an Audio Unit has no controller apart from its processor, so for it this does nothing.
     ///
     /// # Errors
     ///

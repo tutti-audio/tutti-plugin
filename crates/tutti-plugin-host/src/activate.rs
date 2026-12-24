@@ -41,8 +41,8 @@ impl Plugin {
     ///
     /// The error holds the plugin, still inactive, so you can try another setup.
     ///
-    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin cannot use the sample type `F`, cannot switch off a
-    ///   port or change its channels as asked, or has more than 128 audio inputs or outputs.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin cannot use the sample type `F` (an Audio Unit
+    ///   takes `f32` alone), cannot switch off a port or change its channels as asked, or has more than 128 audio inputs or outputs.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin does not accept the channels or does not want to start, or
     ///   a CLAP plugin that only works in real time was asked to render
     ///   [offline](crate::ProcessMode::Offline).

@@ -65,6 +65,9 @@ jobs:
           done
       - run: cargo clippy --workspace --target aarch64-apple-darwin --all-targets --all-features --locked
       - run: cargo clippy --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --target aarch64-apple-darwin --all-targets --locked
+      # Audio Units alone, which only a macOS build has.
+      - run: cargo clippy -p tutti-plugin-host --target aarch64-apple-darwin --all-targets --features au --locked
+      - run: cargo clippy -p tutti-plugin-host --target aarch64-apple-darwin --all-targets --features au,ara --locked
       - run: cargo clippy --workspace --target x86_64-pc-windows-msvc --all-targets --all-features --locked
       - run: cargo clippy --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --target x86_64-pc-windows-msvc --all-targets --locked
 
@@ -107,6 +110,9 @@ jobs:
       - run: cargo nextest run -p tutti-plugin-host --features vst3 --locked
       - run: cargo nextest run -p tutti-plugin-host --features clap,ara --locked
       - run: cargo nextest run -p tutti-plugin-host --features vst3,ara --locked
+      # Audio Units alone, over Apple's own units.
+      - run: cargo nextest run -p tutti-plugin-host --features au --locked
+        if: runner.os == 'macOS'
       # The server without ARA, which `--all-features` builds in: what it answers an ARA request.
       - run: cargo nextest run -p tutti-plugin-server --features clap,vst3 --locked
       # nextest does not run doctests.

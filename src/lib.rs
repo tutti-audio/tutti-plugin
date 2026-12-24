@@ -1,4 +1,4 @@
-//! Runs audio plugins in your app. It supports [CLAP](https://cleveraudio.org) and VST 3.
+//! Runs audio plugins in your app. It supports [CLAP](https://cleveraudio.org), VST 3 and, on macOS, Audio Units.
 //!
 //! With this crate you can:
 //!
@@ -70,10 +70,12 @@
 //!
 //! # What only `in_process` can do
 //!
-//! What both formats have, such as parameters, state, audio and MIDI, and the editor, works in both places. What only
-//! CLAP or only VST 3 has is reached with `as_clap_mut` and `as_vst3_mut` on an [`in_process`] plugin, which a server
-//! does not have. Remote controls and VST 3 units are among them. If your app needs one of these, run that plugin in
+//! What the formats have in common, such as parameters, state, audio and MIDI, and the editor, works in both places.
+//! What only one of them has is reached with `as_clap_mut`, `as_vst3_mut` and `as_au_mut` on an [`in_process`] plugin,
+//! which a server does not have. Remote controls and VST 3 units are among them. If your app needs one of these, run that plugin in
 //! your process.
+//!
+//! Audio Units run in your process alone, and a scan does not list them: load one by its [id](AuId).
 //!
 //! See [`in_process::limits`] for the list and for what neither can do, and [`server::limits`] for what else a server
 //! leaves out.
@@ -81,6 +83,7 @@
 //! # Features
 //!
 //! - `clap` and `vst3` (both on by default): the plugin formats. You need at least one.
+//! - `au`: Audio Units, versions 2 and 3, on macOS. It does nothing on other systems.
 //! - `ara`: Audio Random Access, for plugins such as pitch editors that read a whole recording.
 //! - `serde`: lets you save the plugin database and a plugin's state.
 //! - `rtkit` (on by default): on Linux, a [`server`] that the system refuses real-time priority asks the RealtimeKit
@@ -99,6 +102,8 @@ use std::path::{Path, PathBuf};
 // `server::ara` take.
 #[cfg(feature = "ara")]
 pub use tutti_ara as ara;
+#[cfg(all(feature = "au", target_os = "macos"))]
+pub use tutti_au as au;
 pub use tutti_buffers as buffers;
 #[cfg(feature = "clap")]
 pub use tutti_clap as clap;

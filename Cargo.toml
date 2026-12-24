@@ -4,7 +4,7 @@ name = "tutti-plugin"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Host CLAP and VST 3 plugins: find them, load them in process or in a server process, play them, show their windows"
+description = "Host CLAP and VST 3 plugins and Audio Units: find them, load them in process or in a server process, play them, show their windows"
 license.workspace = true
 repository.workspace = true
 keywords = ["audio", "plugin", "clap", "vst3", "host"]
@@ -21,6 +21,8 @@ default = ["clap", "vst3", "rtkit"]
 rtkit = ["tutti-plugin-server/rtkit"]
 clap = ["dep:tutti-clap", "tutti-plugin-host/clap", "tutti-plugin-scan/clap", "tutti-plugin-server/clap"]
 vst3 = ["dep:tutti-vst3", "tutti-plugin-host/vst3", "tutti-plugin-scan/vst3", "tutti-plugin-server/vst3"]
+# Audio Units, in process, on macOS. It does nothing on other systems.
+au = ["dep:tutti-au", "tutti-plugin-host/au"]
 # ARA on the plugins of the formats that are on, in process and in a server.
 ara = ["dep:tutti-ara", "tutti-plugin-host/ara", "tutti-plugin-client/ara", "tutti-plugin-server/ara"]
 # `Serialize` and `Deserialize` for the plugin database, a plugin's state and the types of the format crates.
@@ -29,6 +31,7 @@ serde = [
     "tutti-plugin-types/serde",
     "tutti-clap?/serde",
     "tutti-vst3?/serde",
+    "tutti-au?/serde",
     "tutti-ara?/serde",
 ]
 
@@ -50,6 +53,9 @@ tutti-midi1.workspace = true
 tutti-rt-main-thread.workspace = true
 tutti-ump.workspace = true
 tutti-units.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tutti-au = { workspace = true, optional = true }
 
 [dev-dependencies]
 libtest-mimic = "0.8"

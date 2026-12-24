@@ -228,3 +228,10 @@ fn a_plugin_without_an_editor_gives_none() {
     let mut back = get(controller.deactivate(processor)).plugin;
     assert!(back.editor().is_none(), "deactivated");
 }
+
+#[test]
+fn an_audio_unit_is_unsupported() {
+    let id: PluginId = "au:aufx/dely/appl".parse().expect("an id");
+    let error = answer(server().load(id, &host())).expect_err("no server runs one");
+    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+}

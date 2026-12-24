@@ -192,3 +192,34 @@ impl<S: State> EditorBinding for AuPlugin<S> {
         drop(view);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_closed(slot: &EditorSlot) -> bool {
+        matches!(&*slot.0.borrow(), Slot::Closed)
+    }
+
+    #[test]
+    fn an_open_dropped_on_its_way_leaves_the_editor_closed() {
+        let slot = EditorSlot::default();
+        let opening = Opening::begin(&slot);
+        assert!(opening.is_current());
+        assert!(!is_closed(&slot));
+        drop(opening);
+        assert!(is_closed(&slot));
+    }
+
+    #[test]
+    fn a_close_ends_an_open_and_not_the_next_one() {
+        let slot = EditorSlot::default();
+        let first = Opening::begin(&slot);
+        *slot.0.borrow_mut() = Slot::Closed;
+        assert!(!first.is_current());
+        let second = Opening::begin(&slot);
+        assert!(!first.is_current());
+        drop(first);
+        assert!(second.is_current());
+    }
+}

@@ -42,6 +42,8 @@ impl Plugin {
     /// - CLAP: `state-context`, for a project or for a preset. A plugin without it saves one state for both.
     /// - VST 3: the stream's `StateType`, `Project` or `TrackPreset`. A preset needs a state type: the SDK's
     ///   `isProjectState` helper answers "from a preset" only when a state type other than `Project` is set.
+    /// - Audio Units: `fullStateForDocument` for a project and `fullState` for a preset, each a property list. That of a
+    ///   preset is what an `.aupreset` file holds.
     pub fn save(&mut self, purpose: StatePurpose) -> Result<State, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::save_state(plugin, purpose))
     }
@@ -59,7 +61,7 @@ impl Plugin {
     /// The plugin may have restored a part of the state before it failed.
     ///
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the state has a part for an edit controller, and this plugin
-    ///   has none. Nothing was restored.
+    ///   has none, or the bytes are not a state of an Audio Unit. Nothing was restored.
     /// - [`Unsupported`](crate::ErrorKind::Unsupported): the CLAP plugin cannot restore a state.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin did not accept the state. A plugin can also fail with
     ///   another kind.

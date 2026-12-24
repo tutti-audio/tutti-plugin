@@ -85,8 +85,8 @@ impl PluginSource {
     }
 }
 
-/// A plugin the system finds by its id. No CLAP or VST 3 plugin is found that way: those are in a file, whose path the
-/// source needs too.
+/// A plugin the system finds by its id: an Audio Unit. A CLAP or VST 3 plugin is in a file, whose path the source needs
+/// too.
 impl From<PluginId> for PluginSource {
     fn from(id: PluginId) -> PluginSource {
         PluginSource(Source::Id(id))

@@ -61,3 +61,53 @@ impl Follower {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tutti_units::Bpm;
+
+    use super::*;
+
+    const FRAMES: Samples = Samples::new(64);
+
+    fn at(playing: bool, position: i64) -> Transport {
+        Transport {
+            playing,
+            project_time: Some(tutti_units::FrameOffset::new(position)),
+            ..Transport::default()
+        }
+    }
+
+    #[test]
+    fn a_change_is_a_start_a_stop_or_a_jump() {
+        let mut follower = Follower::default();
+        let mut changed = |playing, position| {
+            let state = follower.state(&at(playing, position), FRAMES);
+            state.flags.contains(TransportFlags::CHANGED)
+        };
+        assert!(changed(true, 0), "the first block");
+        assert!(!changed(true, 64), "it goes on");
+        assert!(changed(true, 1000), "a jump");
+        assert!(changed(false, 1064), "a stop");
+        assert!(!changed(false, 1064), "it stays");
+        assert!(changed(true, 1064), "a start");
+    }
+
+    #[test]
+    fn a_context_needs_a_tempo_and_has_a_default_for_the_rest() {
+        let mut transport = at(true, 0);
+        let context = |at: &Transport| musical_context(at, SampleRate::HZ_48000).unwrap();
+        assert!(context(&transport).is_none());
+        transport.tempo = Some(Bpm::new(120.0).unwrap());
+        transport.beat = Some(Beat::new(2.75));
+        let context = context(&transport).unwrap();
+        assert_eq!(context.beat_position, Beat::new(2.75));
+        // A quarter of a beat is an eighth of a second.
+        assert_eq!(context.samples_to_next_beat, Samples::new(6000));
+        assert_eq!(context.time_signature, TimeSignature::default());
+        assert_eq!(context.measure_downbeat, Beat::ZERO);
+        transport.beat = Some(Beat::new(f64::NAN));
+        let error = musical_context(&transport, SampleRate::HZ_48000).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    }
+}

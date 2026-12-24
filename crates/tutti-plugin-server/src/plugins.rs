@@ -344,6 +344,12 @@ impl Plugins {
         source: PluginSource,
         (host_name, host_version): (String, String),
     ) -> Result<Answer, Error> {
+        if source.format()? == Format::Au {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "load: an Audio Unit runs in the app's own process, not in a server",
+            ));
+        }
         let signal = Arc::new(Signal::new(self.waker.clone()));
         let raise = Arc::clone(&signal);
         let host = Host::new(host_name, host_version).with_wake(move || raise.raise());

@@ -3,6 +3,7 @@
 //! The server hosts plugins the same way an app does in its own process, so what cannot be done there cannot be done
 //! here either. In addition:
 //!
+//! - A server runs no Audio Units: loading one is [`Unsupported`](tutti_plugin_types::ErrorKind::Unsupported).
 //! - There is no access to a format's own interfaces. Nothing that only CLAP or only VST 3 has can be reached: remote
 //!   controls, key switches, units, a state for duplicating a plugin, MIDI learn and so on. Of the track, you can
 //!   set its name and colour alone.

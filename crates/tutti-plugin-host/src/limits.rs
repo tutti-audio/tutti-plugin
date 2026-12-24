@@ -1,9 +1,9 @@
-//! What a plugin hosted here cannot do, or can do only through [`as_clap_mut`] and [`as_vst3_mut`].
+//! What a plugin hosted here cannot do, or can do only through the format's own plugin.
 //!
-//! # Through `as_clap_mut` or `as_vst3_mut` only
+//! # Through the format's own plugin only
 //!
-//! These have no method that works for both formats. Get the format's own plugin with [`as_clap_mut`] or
-//! [`as_vst3_mut`], on a [`Plugin`] or [`Controller`].
+//! These have no method that works for every format. Get the format's own plugin with [`as_clap_mut`],
+//! [`as_vst3_mut`] or, on macOS, `as_au_mut`, on a [`Plugin`] or [`Controller`].
 //!
 //! - CLAP: remote control pages, voice info, a state for duplicating a plugin,
 //!   what kind of track the plugin is on and its channels, parameter indication,
@@ -15,6 +15,8 @@
 //!   a `Default` state, a preset's name and file path in a state's stream, the XML of remote controls, MIDI learn, MIDI
 //!   2.0 controller mappings, routing information, knob mode, help and about boxes, presentation latency, the parameter
 //!   under the mouse, whether a sample type can be processed, and the mouse wheel in the editor.
+//! - Audio Units: the user's presets that the unit keeps, the channel counts it supports, the render quality, the
+//!   parameters for a small display, the names of a parameter's values, and the sizes of the view.
 //!
 //! A CLAP plugin that has only a floating editor window has no [`editor`](crate::Plugin::editor) here.
 //!
@@ -31,7 +33,7 @@
 //!
 //! # Events and audio
 //!
-//! In both formats:
+//! In every format:
 //!
 //! - Of what a plugin sends, you get note ons and offs, note expressions, MIDI 1.0 channel messages, System Exclusive
 //!   messages and parameter values. Everything else is lost and counted in
@@ -60,9 +62,18 @@
 //! - A plugin does not say whether it needs more blocks: the [`ProcessStatus`](crate::ProcessStatus) of a block is
 //!   always `Continue`.
 //!
+//! Audio Units:
+//!
+//! - Blocks are 32-bit: an activation for `f64` is [`Unsupported`](crate::ErrorKind::Unsupported).
+//! - Notes, note expressions, MIDI and SysEx arrive as MIDI 2.0. A note's id is not sent, so an expression reaches
+//!   the note by its channel and key.
+//! - A unit takes values only while it renders: [`Processor::flush`](crate::Processor::flush) leaves them for the next
+//!   block.
+//! - A block always answers [`ProcessStatus::Continue`](crate::ProcessStatus::Continue).
+//!
 //! # What the plugin is not offered
 //!
-//! `as_clap_mut` and `as_vst3_mut` cannot add to what your app offers the plugin. A plugin does without these:
+//! The format's own plugin cannot add to what your app offers the plugin. A plugin does without these:
 //!
 //! - CLAP: the thread pool (the plugin does that work itself), transport control, undo, triggers,
 //!   webview, tuning and resource folders.
@@ -72,6 +83,7 @@
 //! # Context menus
 //!
 //! - A plugin that draws its own menus gets no items of your app's in them.
+//! - Audio Units have no such menus.
 //! - VST 3: a plugin cannot be asked for its items, so [`menu_items`](crate::Plugin::menu_items) is empty. You get
 //!   them only in a menu the plugin asks for.
 //! - VST 3: an item of a menu the plugin asks for cannot be told from one that only marks something on: its
@@ -80,7 +92,8 @@
 //!
 //! # Presets
 //!
-//! - [`load_preset`](crate::Plugin::load_preset) is for CLAP alone. A VST 3 plugin loads no preset itself.
+//! - [`load_preset`](crate::Plugin::load_preset) is for CLAP plugins and Audio Units. A VST 3 plugin loads no preset
+//!   itself.
 //! - This crate does not list the presets installed for a plugin.
 //!
 //! # Note names
@@ -106,7 +119,7 @@
 //! - Program data beside a state, and what a file says about the preset (its category and such), is not read, and none
 //!   is written.
 //!
-//! If none of this is enough, the `tutti_clap` and `tutti_vst3` crates, re-exported here, host a plugin with everything
+//! If none of this is enough, the `tutti_clap`, `tutti_vst3` and `tutti_au` crates, re-exported here, host a plugin with everything
 //! the format has.
 //!
 //! [`as_clap_mut`]: crate::Plugin::as_clap_mut

@@ -1225,6 +1225,7 @@ dependencies = [
  "objc2-core-midi",
  "objc2-foundation",
  "raw-window-handle",
+ "serde",
  "tutti-buffers",
  "tutti-events",
  "tutti-music",
@@ -1412,6 +1413,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tutti-ara",
+ "tutti-au",
  "tutti-buffers",
  "tutti-clap",
  "tutti-events",
@@ -1758,6 +1760,7 @@ source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=9cfc21ef1b97b3d
 dependencies = [
  "bytemuck",
  "libm",
+ "serde",
  "thiserror",
  "tutti-midi-set",
  "tutti-midi1",

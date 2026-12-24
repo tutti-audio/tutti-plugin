@@ -14,8 +14,8 @@ bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct RestartReasons: u8 {
-        /// Close the plugin and load it again. Deactivating and activating it is not enough. Only VST 3 plugins ask for
-        /// this.
+        /// Close the plugin and load it again. Deactivating and activating it is not enough. A VST 3 plugin asks for
+        /// this, and an Audio Unit whose process ended.
         const RELOAD = 1 << 0;
         /// The ports changed. Deactivate the plugin, read its ports again, make a new setup and activate it.
         const PORTS = 1 << 1;

@@ -166,15 +166,15 @@ impl<F: Float> Processor<F> {
     ///
     /// # What each plugin accepts
     ///
-    /// | Event | CLAP | VST 3 |
-    /// |---|---|---|
-    /// | [`NoteOn`](Event::NoteOn), [`NoteOff`](Event::NoteOff) | ports that take CLAP notes; as MIDI, without an id, ports that take only MIDI ([counted](ProcessorCounts::notes_as_midi)) | every event port |
-    /// | [`NoteChoke`](Event::NoteChoke) | ports that take CLAP notes | no |
-    /// | [`NoteExpression`](Event::NoteExpression) | ports that take CLAP notes | every event port; pressure is sent as polyphonic key pressure |
-    /// | [`Midi`](Event::Midi) | ports that take MIDI, any message but notes | polyphonic key pressure; control change, channel pressure and pitch bend if the plugin has a parameter for them |
-    /// | [`SysEx`](Event::SysEx) | ports that take MIDI | every event port |
+    /// | Event | CLAP | VST 3 | Audio Unit |
+    /// |---|---|---|---|
+    /// | [`NoteOn`](Event::NoteOn), [`NoteOff`](Event::NoteOff) | ports that take CLAP notes; as MIDI, without an id, ports that take only MIDI ([counted](ProcessorCounts::notes_as_midi)) | every event port | every event port, without an id |
+    /// | [`NoteChoke`](Event::NoteChoke) | ports that take CLAP notes | no | no |
+    /// | [`NoteExpression`](Event::NoteExpression) | ports that take CLAP notes | every event port; pressure is sent as polyphonic key pressure | every event port |
+    /// | [`Midi`](Event::Midi) | ports that take MIDI, any message but notes | polyphonic key pressure; control change, channel pressure and pitch bend if the plugin has a parameter for them | every event port |
+    /// | [`SysEx`](Event::SysEx) | ports that take MIDI | every event port | every event port |
     ///
-    /// VST 3 has no MIDI controllers. A plugin can instead name a parameter for each one (`IMidiMapping`), and the
+    /// An Audio Unit is sent all of these as MIDI 2.0. VST 3 has no MIDI controllers. A plugin can instead name a parameter for each one (`IMidiMapping`), and the
     /// message then changes that parameter. It counts as a parameter change and not as an event, and changes even a
     /// hidden or read-only parameter.
     ///
@@ -426,6 +426,7 @@ impl<F: Float> Processor<F> {
     /// - The plugin is called even if no value is waiting, because it may have changes of its own to report.
     /// - For CLAP this is `clap_plugin_params.flush`. A plugin without parameters is not called. For VST 3 it is a
     ///   `process` call with no samples.
+    /// - An Audio Unit takes values only with a block: this returns `Ok`, and the values go with the next one.
     /// - A failed flush is not counted in [`blocks_lost`](ProcessorCounts::blocks_lost). What the plugin writes at an
     ///   offset other than 0 is dropped and counted in [`output_lost`](ProcessorCounts::output_lost).
     /// - Note-offs that a [`reset`](Self::reset) still has to send wait for the next block.

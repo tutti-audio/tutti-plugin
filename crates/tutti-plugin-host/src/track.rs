@@ -38,6 +38,7 @@ impl Plugin {
     ///
     /// - Each call replaces the one before. A CLAP plugin then sees no name or colour for a `None`. A VST 3 plugin is
     ///   not sent it, and may keep the one it had.
+    /// - An Audio Unit is told the name alone.
     /// - CLAP's track also says what kind of track it is and how many channels it has, and VST 3's channel context has
     ///   an index and more. Set those with `as_clap_mut` or `as_vst3_mut`, which this call then replaces.
     pub fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {

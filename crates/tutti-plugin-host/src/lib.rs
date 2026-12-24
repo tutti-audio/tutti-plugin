@@ -1,4 +1,4 @@
-//! Runs CLAP and VST 3 plugins inside your app's process.
+//! Runs CLAP and VST 3 plugins, and Audio Units on macOS, inside your app's process.
 //!
 //! Most apps should use the [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin) crate, which includes this
 //! one and can also scan for plugins and run them in a separate process.
@@ -7,7 +7,7 @@
 //!
 //! A plugin is first loaded, then activated to play:
 //!
-//! 1. [`Plugin::load`] opens the plugin file. The plugin is loaded but not playing.
+//! 1. [`Plugin::load`] loads the plugin. It is not playing yet.
 //! 2. [`Plugin::activate`] prepares it for a sample rate and block size, and gives you two halves: a [`Controller`] for
 //!    the main thread and a [`Processor`] for the audio thread.
 //! 3. [`Processor::process`] makes audio, one block at a time.
@@ -50,7 +50,7 @@
 //! | Automate a parameter | [`Processor::push_param`] |
 //! | Change a parameter from your app | [`Controller::set`] |
 //! | Save and restore the state | [`Controller::save`], [`Controller::restore`] |
-//! | Load a preset a CLAP plugin finds itself | [`Controller::load_preset`] |
+//! | Load a preset a CLAP plugin or an Audio Unit finds itself | [`Controller::load_preset`] |
 //! | Read and write VST 3's `.vstpreset` files (feature `vst3`) | the `vstpreset` module |
 //! | Tell the plugin its track's name and colour | [`Controller::set_track`] |
 //! | Switch a plugin to more outputs | [`Plugin::port_configs`], [`Plugin::select_port_config`] |
@@ -82,14 +82,15 @@
 //!
 //! # Features
 //!
-//! - `clap` and `vst3`: the plugin formats. Both are off by default, and you need at least one.
+//! - `clap`, `vst3` and `au`: the plugin formats. All are off by default, and you need at least one. `au` is Audio
+//!   Units, versions 2 and 3, and does nothing on other systems than macOS.
 //! - `ara`: Audio Random Access, for plugins such as pitch editors that read a whole recording. Bind the plugin to a
 //!   document right after loading it, before anything else.
 //!
 //! # Limits
 //!
-//! Some things work only through [`Plugin::as_clap_mut`] and [`Plugin::as_vst3_mut`], and some not at all: see
-//! [`limits`].
+//! Some things work only through the format's own plugin, which [`Plugin::as_clap_mut`], [`Plugin::as_vst3_mut`] and
+//! `Plugin::as_au_mut` give, and some not at all: see [`limits`].
 
 #![forbid(unsafe_code)]
 // A build without a format leaves unused what only that one needs; the build with all of them, on macOS, finds what

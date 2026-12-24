@@ -20,7 +20,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --all-targets -- -D warnings   # no feature
 cargo clippy -p tutti-plugin-scan --all-targets --features clap -- -D warnings   # and vst3
-cargo clippy -p tutti-plugin-host --all-targets --features clap -- -D warnings   # and vst3, clap,ara, vst3,ara
+cargo clippy -p tutti-plugin-host --all-targets --features clap -- -D warnings   # and vst3, clap,ara, vst3,ara; for macOS also au, au,ara
 cargo clippy -p tutti-plugin-server --all-targets --features clap -- -D warnings   # and vst3; its tests need both
 cargo clippy -p tutti-plugin --all-targets --no-default-features --features clap -- -D warnings   # and vst3
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
@@ -30,7 +30,7 @@ cargo build -p tutti-ara-test-shell --lib --examples         # the ARA plugin th
 cargo nextest run --workspace --all-features              # not `cargo test`
 cargo nextest run --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server
 cargo nextest run -p tutti-plugin-scan --features clap   # and vst3
-cargo nextest run -p tutti-plugin-host --features clap     # and vst3, clap,ara, vst3,ara
+cargo nextest run -p tutti-plugin-host --features clap     # and vst3, clap,ara, vst3,ara; on macOS also au
 cargo test --workspace --all-features --doc               # nextest does not run doctests
 cargo test --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --doc
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
@@ -90,8 +90,8 @@ point an app to `tutti-plugin`.
    `tutti-midi-spec`, its per-note state) and types, and their value crates (`tutti-midi1`, `tutti-units`); never on the
    host, a format binding or scan. Only the host (`au`), `tutti-plugin` and the contract depend on it. `#![forbid(unsafe_code)]`.
 
-5. `tutti-plugin-host`: hosts a plugin in process, one module per format behind the features `clap` and `vst3` (no default;
-   at least one is required, and with neither the crate does not compile), `ara` (off by default, no format of its own:
+5. `tutti-plugin-host`: hosts a plugin in process, one module per format behind the features `clap`, `vst3` and `au` (no default;
+   at least one is required, or the crate does not compile; `au` is on macOS alone and does nothing elsewhere), `ara` (off by default, no format of its own:
    ARA on a loaded plugin through `tutti-ara`, with its `clap` and `vst3` glue for the formats that are on) and `serde`
    forwarding to the value crates.
    Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, `tutti-au`, optional), on
