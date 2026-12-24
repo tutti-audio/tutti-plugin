@@ -2,9 +2,9 @@
 
 use tutti_clap::{EventBody, NoteAddress, NoteExpression, OutEvents};
 use tutti_events::Timed;
-use tutti_midi1::{Message, U7, channel_voice};
+use tutti_midi1::Message;
 use tutti_plugin_types::{NoteId, OutEvent, OutNoteId, Output};
-use tutti_units::{Losses, RoundFrom, Velocity};
+use tutti_units::{Losses, Velocity};
 
 use crate::clap::expression;
 use crate::clap::param_io::ProcessorParams;
@@ -42,7 +42,7 @@ pub(crate) fn take(
             },
             EventBody::Midi(midi) => match (midi.message(), u16::try_from(midi.port_index.get())) {
                 (Some(Message::ChannelVoice(channel, message)), Ok(port)) => {
-                    let event = midi_event(port, u16::from(channel.get()), message);
+                    let event = OutEvent::from_midi(port, u16::from(channel.get()), message);
                     output.push_event(Timed::new(timed.offset, event));
                 }
                 _ => output.add_lost(Losses::lost(1)),
@@ -130,44 +130,6 @@ fn note_expression(event: NoteExpression) -> Option<OutEvent<'static>> {
     })
 }
 
-/// The release velocity of a Note On of velocity 0, which says none (MIDI 1.0, "Note Off").
-const NO_RELEASE_VELOCITY: U7 = U7::new(64).unwrap();
-
-/// A MIDI message as an event: a note is one like any other, however the plugin writes it.
-fn midi_event(port: u16, channel: u16, message: channel_voice::Message) -> OutEvent<'static> {
-    match message {
-        channel_voice::Message::NoteOn { note, velocity } if velocity != U7::MIN => {
-            OutEvent::NoteOn {
-                port,
-                channel,
-                key: note,
-                velocity: Velocity::round_from(velocity),
-                id: None,
-            }
-        }
-        // A Note On of velocity 0 is a Note Off.
-        channel_voice::Message::NoteOn { note, .. } => OutEvent::NoteOff {
-            port,
-            channel,
-            key: note,
-            velocity: Velocity::round_from(NO_RELEASE_VELOCITY),
-            id: None,
-        },
-        channel_voice::Message::NoteOff { note, velocity } => OutEvent::NoteOff {
-            port,
-            channel,
-            key: note,
-            velocity: Velocity::round_from(velocity),
-            id: None,
-        },
-        message => OutEvent::Midi {
-            port,
-            channel,
-            message,
-        },
-    }
-}
-
 /// A note-off that names its port, channel and key; CLAP's `-1` in one of them names no single note.
 fn note_off(address: NoteAddress, velocity: Velocity) -> Option<OutEvent<'static>> {
     Some(OutEvent::NoteOff {
@@ -177,56 +139,4 @@ fn note_off(address: NoteAddress, velocity: Velocity) -> Option<OutEvent<'static
         velocity,
         id: address.note_id.and_then(|id| OutNoteId::new(id.get())),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use tutti_midi1::channel_voice::NoteNumber;
-
-    use super::*;
-
-    #[test]
-    fn a_note_written_as_midi_is_a_note() {
-        let key = NoteNumber::new(60).unwrap();
-        let velocity = U7::MAX;
-        let off = |velocity: U7| OutEvent::NoteOff {
-            port: 1,
-            channel: 2,
-            key,
-            velocity: Velocity::round_from(velocity),
-            id: None,
-        };
-        let on = channel_voice::Message::NoteOn {
-            note: key,
-            velocity,
-        };
-        assert_eq!(
-            midi_event(1, 2, on),
-            OutEvent::NoteOn {
-                port: 1,
-                channel: 2,
-                key,
-                velocity: Velocity::MAX,
-                id: None,
-            }
-        );
-        let message = channel_voice::Message::NoteOff {
-            note: key,
-            velocity,
-        };
-        assert_eq!(midi_event(1, 2, message), off(U7::MAX));
-        let message = channel_voice::Message::NoteOn {
-            note: key,
-            velocity: U7::MIN,
-        };
-        assert_eq!(midi_event(1, 2, message), off(U7::new(64).unwrap()));
-
-        let message = channel_voice::Message::ProgramChange(velocity);
-        let same = OutEvent::Midi {
-            port: 1,
-            channel: 2,
-            message,
-        };
-        assert_eq!(midi_event(1, 2, message), same);
-    }
 }

@@ -89,6 +89,7 @@ fn an_audio_units_type_is_its_role() {
         ("au:aumu/abcd/efgh", PluginRole::Instrument),
         ("au:aufx/abcd/efgh", PluginRole::Effect),
         ("au:aumf/abcd/efgh", PluginRole::Effect),
+        ("au:auol/abcd/efgh", PluginRole::Effect),
         ("au:aumi/abcd/efgh", PluginRole::NoteEffect),
         ("au:auou/abcd/efgh", PluginRole::Other),
     ] {

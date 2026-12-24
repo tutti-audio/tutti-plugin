@@ -31,7 +31,7 @@ use tutti_plugin_client::tutti_param::ParamId;
 use tutti_plugin_client::tutti_plugin_types::{Event, Layout, Notice, OutEvent, State};
 use tutti_plugin_client::tutti_units::{Losses, Normalized, Samples};
 use tutti_plugin_client::{
-    Controller, ErrorKind, Output, Process, Processor, Server, StatePurpose,
+    Controller, ErrorKind, Output, PresetLocation, Process, Processor, Server, StatePurpose,
 };
 use tutti_plugin_db::Format;
 use tutti_plugin_types::ProcessError;
@@ -417,6 +417,28 @@ fn a_value_the_edit_controller_refuses_is_a_notice() {
     controller
         .set(id, Normalized::new(0.5).expect("in range"))
         .expect("recorded");
+    // Answered after the value was told.
+    get(controller.save(StatePurpose::Project));
+    let notices = controller.take_notices();
+    assert!(notices.contains(&Notice::SetRefused { id }), "{notices:?}");
+    get(controller.close(processor));
+}
+
+/// The values of a restore wait for the call after it, and that call's failure has them told to the edit controller,
+/// which refuses this one.
+#[test]
+fn a_restored_value_is_told_when_the_call_after_it_fails() {
+    let (rig, server) = (Rig::new(), server());
+    let (mut controller, processor) = shared(&server, &rig, Format::Vst3);
+    let id = ParamId::new(GAIN);
+    let mut state = refusing(REFUSE_SET);
+    state.pending = vec![(id, Normalized::new(0.5).expect("in range"))];
+    let restored = controller.restore(&state, StatePurpose::Project);
+    let failed = controller.load_preset(PresetLocation::Plugin, None);
+    get(restored);
+    failed
+        .recv_timeout(LIMIT)
+        .expect_err("a VST 3 plugin loads no preset");
     // Answered after the value was told.
     get(controller.save(StatePurpose::Project));
     let notices = controller.take_notices();

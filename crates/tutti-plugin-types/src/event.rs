@@ -263,6 +263,45 @@ pub enum OutEvent<'a> {
     },
 }
 
+impl OutEvent<'_> {
+    /// Returns the event of a MIDI message a plugin sent: a [`NoteOn`](Self::NoteOn) or [`NoteOff`](Self::NoteOff)
+    /// without an id for a note, and [`Midi`](Self::Midi) for anything else.
+    ///
+    /// A Note On with velocity 0 is a [`NoteOff`](Self::NoteOff), as MIDI 1.0 says. Its release velocity is
+    /// [`Velocity::CENTER`].
+    #[must_use]
+    pub fn from_midi(port: u16, channel: u16, message: Message) -> Self {
+        match message {
+            Message::NoteOn { note, velocity } if velocity.get() != 0 => OutEvent::NoteOn {
+                port,
+                channel,
+                key: note,
+                velocity: Velocity::round_from(velocity),
+                id: None,
+            },
+            Message::NoteOn { note, .. } => OutEvent::NoteOff {
+                port,
+                channel,
+                key: note,
+                velocity: Velocity::CENTER,
+                id: None,
+            },
+            Message::NoteOff { note, velocity } => OutEvent::NoteOff {
+                port,
+                channel,
+                key: note,
+                velocity: Velocity::round_from(velocity),
+                id: None,
+            },
+            message => OutEvent::Midi {
+                port,
+                channel,
+                message,
+            },
+        }
+    }
+}
+
 /// The same event, as something to push to a plugin. The port, the channel and a SysEx message's bytes are the same,
 /// and a note's id is kept.
 ///
@@ -336,33 +375,13 @@ impl<'a> TryFrom<OutEvent<'a>> for Event<'a> {
                 port,
                 channel,
                 message,
-            } => match message {
-                Message::NoteOn { note, velocity } if velocity.get() != 0 => Event::NoteOn {
-                    port,
-                    channel,
-                    key: note,
-                    velocity: Velocity::round_from(velocity),
-                    id: None,
-                },
-                Message::NoteOn { note, .. } => Event::NoteOff {
-                    port,
-                    channel,
-                    key: note,
-                    velocity: Velocity::CENTER,
-                    id: None,
-                },
-                Message::NoteOff { note, velocity } => Event::NoteOff {
-                    port,
-                    channel,
-                    key: note,
-                    velocity: Velocity::round_from(velocity),
-                    id: None,
-                },
-                message => Event::Midi {
+            } => match OutEvent::from_midi(port, channel, message) {
+                OutEvent::Midi { .. } => Event::Midi {
                     port,
                     channel,
                     message,
                 },
+                note => return Event::try_from(note),
             },
             OutEvent::NoteExpression {
                 port,

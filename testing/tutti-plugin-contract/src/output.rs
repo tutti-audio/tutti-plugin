@@ -414,8 +414,7 @@ fn a_status(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// One plugin sends its notes as MIDI messages; converted to events and pushed to a second one, they are heard as
-/// notes, the Note On of velocity 0 as the end of its note.
+/// One plugin sends its notes as MIDI messages, which come out as notes; pushed to a second one, they are heard as such, the Note On of velocity 0 as the end of its note.
 fn midi_notes_reach_the_next_plugin(ctx: &Ctx<'_>) {
     let (sender_controller, mut sender) = start(ctx, spec::script::MIDI_NOTES);
     let mut sent = Output::new(&Capacity::default());
@@ -423,6 +422,13 @@ fn midi_notes_reach_the_next_plugin(ctx: &Ctx<'_>) {
 
     let (mut controller, mut receiver) = start(ctx, 0);
     for event in sent.events() {
+        assert!(
+            matches!(
+                event.value,
+                OutEvent::NoteOn { .. } | OutEvent::NoteOff { .. }
+            ),
+            "{event:?}"
+        );
         let next = Event::try_from(event.value).expect("an event");
         receiver
             .push_event(Timed::new(event.offset, next))

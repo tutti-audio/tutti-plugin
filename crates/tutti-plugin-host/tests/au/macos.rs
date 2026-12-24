@@ -1,7 +1,8 @@
 //! The host over the Audio Units that macOS has: a delay effect and a sampled synth, both of version 2.
 
 use std::sync::mpsc;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_events::Timed;
@@ -34,6 +35,8 @@ trials!(
     a_value_set_on_the_controller_is_newer_than_one_the_processor_still_has,
     a_restore_drops_a_value_the_processor_still_has_and_a_failed_one_keeps_it,
     an_editor_on_its_way_ends_with_its_plugin,
+    a_panic_of_the_apps_wake_is_counted,
+    a_preset_with_a_nul_is_refused,
 );
 
 fn main_thread() -> MainThreadMarker {
@@ -57,9 +60,15 @@ fn id(text: &str) -> PluginId {
 }
 
 fn load(text: &str) -> Plugin {
+    load_with(text, || {})
+}
+
+/// The unit, with a wake that runs `after` it has told of the unit.
+fn load_with(text: &str, after: fn()) -> Plugin {
     let (wake, woken) = mpsc::channel();
     let host = Host::new("host", "1").with_wake(move || {
         let _ = wake.send(());
+        after();
     });
     let reply = Plugin::load(id(text), &host, main_thread());
     woken
@@ -134,6 +143,27 @@ fn a_unit_loads_by_its_id_and_the_host_is_woken() {
     assert_eq!(plugin.format(), Format::Au);
     assert_eq!(plugin.plugin_id(), id(DELAY));
     assert_eq!(plugin.name(), "AUDelay");
+}
+
+fn a_panic_of_the_apps_wake_is_counted() {
+    let plugin = load_with(DELAY, || panic!("the app's wake"));
+    let (controller, processor) = activate(plugin);
+    let start = Instant::now();
+    // The load told of the unit before the wake's panic was caught.
+    while controller.counts().panics == 0 {
+        assert!(start.elapsed() < Duration::from_secs(20), "no panic");
+        thread::yield_now();
+    }
+    controller.close(processor).expect("closed");
+}
+
+fn a_preset_with_a_nul_is_refused() {
+    let mut plugin = load(DELAY);
+    let file = PresetLocation::File("/a\0b.aupreset".into());
+    for (location, key) in [(PresetLocation::Plugin, Some("0\0")), (file, None)] {
+        let error = plugin.load_preset(location, key).expect_err("a NUL");
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    }
 }
 
 fn an_id_the_system_lacks_is_not_found() {

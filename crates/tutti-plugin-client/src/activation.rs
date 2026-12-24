@@ -557,8 +557,9 @@ impl Controller {
             let after = values
                 .set()
                 .answer_restore(replaced.is_ok().then_some(pending));
-            if replaced.is_ok()
-                && told_at_once(format)
+            // Also after a failure: what stands again may be the values of a restore answered before this one, which the
+            // plugin has not been told.
+            if told_at_once(format)
                 && let Some(connection) = link.upgrade()
             {
                 for (id, value) in after.set {
