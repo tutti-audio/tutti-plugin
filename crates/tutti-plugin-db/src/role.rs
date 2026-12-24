@@ -32,8 +32,8 @@ impl PluginRecord {
     ///
     /// CLAP: its features, `instrument` before `audio-effect` before `note-effect` (and `note-detector`) before
     /// `analyzer`. VST 3: the first of its tags, which is the first part of the class's sub-categories: `Instrument`,
-    /// `Fx`, `Analyzer`, and `Spatial` and `Up-Downmix` (panners and mix converters) as effects. Anything else is
-    /// [`PluginRole::Other`].
+    /// `Fx`, `Analyzer`, and `Spatial` and `Up-Downmix` (panners and mix converters) as effects. Audio Units: the type
+    /// in the id, where mixers and panners are effects too. Anything else is [`PluginRole::Other`].
     pub fn role(&self) -> PluginRole {
         match self.id {
             PluginId::Clap(_) => CLAP_FEATURES
@@ -48,6 +48,12 @@ impl PluginRecord {
                 Some("Instrument") => PluginRole::Instrument,
                 Some("Fx" | "Spatial" | "Up-Downmix") => PluginRole::Effect,
                 Some("Analyzer") => PluginRole::Analyzer,
+                _ => PluginRole::Other,
+            },
+            PluginId::Au(id) => match &id.kind {
+                b"aumu" => PluginRole::Instrument,
+                b"aufx" | b"aumf" | b"aumx" | b"aupn" => PluginRole::Effect,
+                b"aumi" => PluginRole::NoteEffect,
                 _ => PluginRole::Other,
             },
         }

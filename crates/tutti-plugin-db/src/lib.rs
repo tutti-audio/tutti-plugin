@@ -90,7 +90,7 @@ pub use failure::{
     Crash, Failure, FailureKind, Interruption, IoKind, MalformedKind, Note, Observation,
 };
 pub use fingerprint::{FileStamp, Fingerprint};
-pub use id::{AttemptId, ClapId, ClassUid, Format, ParseIdError, PluginId};
+pub use id::{AttemptId, AuId, ClapId, ClassUid, Format, ParseIdError, PluginId};
 pub use record::{Contents, FileRecord, PluginFile, PluginRecord, SearchFolder, Status};
 pub use role::PluginRole;
 pub use search::{DiffEntry, SearchResult, Skipped, SkippedKind};

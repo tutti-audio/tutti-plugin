@@ -6,7 +6,7 @@ use std::str::FromStr;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-/// A plugin format. As text it is `clap` or `vst3`.
+/// A plugin format. As text it is `clap`, `vst3` or `au`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
@@ -16,6 +16,8 @@ pub enum Format {
     Clap,
     /// VST 3.
     Vst3,
+    /// Audio Unit, version 2 or 3.
+    Au,
 }
 
 impl fmt::Display for Format {
@@ -23,6 +25,7 @@ impl fmt::Display for Format {
         f.write_str(match self {
             Format::Clap => "clap",
             Format::Vst3 => "vst3",
+            Format::Au => "au",
         })
     }
 }
@@ -34,14 +37,15 @@ impl FromStr for Format {
         match s {
             "clap" => Ok(Format::Clap),
             "vst3" => Ok(Format::Vst3),
-            _ => Err(ParseIdError::new("format (`clap` or `vst3`)", s)),
+            "au" => Ok(Format::Au),
+            _ => Err(ParseIdError::new("format (`clap`, `vst3` or `au`)", s)),
         }
     }
 }
 
 /// Names a plugin. It stays the same when the plugin's file is moved or updated, so it is what to store in a project.
 ///
-/// As text it is `clap:` or `vst3:` and the id the plugin has in its format.
+/// As text it is `clap:`, `vst3:` or `au:` and the id the plugin has in its format.
 ///
 /// # Examples
 ///
@@ -61,10 +65,14 @@ pub enum PluginId {
     Clap(ClapId),
     /// A VST 3 plugin.
     Vst3(ClassUid),
+    /// An Audio Unit.
+    Au(AuId),
 }
 
 impl Format {
     /// Returns the format that a file name stands for: `.clap` or `.vst3`. It does not open the file.
+    ///
+    /// No name stands for [`Au`](Self::Au): the system finds an Audio Unit by its id.
     ///
     /// On Windows upper and lower case are the same. On other systems the extension has to be in lower case.
     pub fn from_path(path: &Path) -> Option<Format> {
@@ -85,6 +93,7 @@ impl PluginId {
         match self {
             PluginId::Clap(_) => Format::Clap,
             PluginId::Vst3(_) => Format::Vst3,
+            PluginId::Au(_) => Format::Au,
         }
     }
 }
@@ -94,6 +103,7 @@ impl fmt::Display for PluginId {
         match self {
             PluginId::Clap(id) => write!(f, "clap:{id}"),
             PluginId::Vst3(uid) => write!(f, "vst3:{uid}"),
+            PluginId::Au(id) => write!(f, "au:{id}"),
         }
     }
 }
@@ -106,9 +116,11 @@ impl FromStr for PluginId {
             id.parse().map(PluginId::Clap)
         } else if let Some(uid) = s.strip_prefix("vst3:") {
             uid.parse().map(PluginId::Vst3)
+        } else if let Some(id) = s.strip_prefix("au:") {
+            id.parse().map(PluginId::Au)
         } else {
             Err(ParseIdError::new(
-                "plugin id (`clap:<id>` or `vst3:<32 hex digits>`)",
+                "plugin id (`clap:<id>`, `vst3:<32 hex digits>` or `au:<type>/<subtype>/<manufacturer>`)",
                 s,
             ))
         }
@@ -124,6 +136,12 @@ impl From<ClapId> for PluginId {
 impl From<ClassUid> for PluginId {
     fn from(uid: ClassUid) -> Self {
         PluginId::Vst3(uid)
+    }
+}
+
+impl From<AuId> for PluginId {
+    fn from(id: AuId) -> Self {
+        PluginId::Au(id)
     }
 }
 
@@ -259,6 +277,99 @@ impl From<ClassUid> for String {
 }
 
 impl TryFrom<String> for ClassUid {
+    type Error = ParseIdError;
+
+    fn try_from(s: String) -> Result<Self, ParseIdError> {
+        s.parse()
+    }
+}
+
+/// The id of an Audio Unit: the three four-character codes it is registered under.
+///
+/// As text it is the codes with a slash between them. A code with a byte that is not printable ASCII is written as `0x`
+/// and eight hexadecimal digits.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_db::AuId;
+///
+/// let id: AuId = "aufx/dely/appl".parse()?;
+/// assert_eq!(id.manufacturer, *b"appl");
+/// assert_eq!(id.to_string(), "aufx/dely/appl");
+/// # Ok::<(), tutti_plugin_db::ParseIdError>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "String", into = "String"))]
+pub struct AuId {
+    /// What the unit is, such as `aufx` for an effect.
+    pub kind: [u8; 4],
+    /// The manufacturer's code for the unit.
+    pub subtype: [u8; 4],
+    /// The manufacturer's own code.
+    pub manufacturer: [u8; 4],
+}
+
+impl fmt::Display for AuId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, code) in [self.kind, self.subtype, self.manufacturer]
+            .iter()
+            .enumerate()
+        {
+            if index > 0 {
+                f.write_str("/")?;
+            }
+            match str::from_utf8(code) {
+                Ok(text) if code.iter().all(|c| matches!(c, b' '..=b'~')) => f.write_str(text)?,
+                _ => write!(f, "0x{:08X}", u32::from_be_bytes(*code))?,
+            }
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for AuId {
+    type Err = ParseIdError;
+
+    fn from_str(s: &str) -> Result<Self, ParseIdError> {
+        let parse = || {
+            let (kind, rest) = split_code(s.as_bytes())?;
+            let (subtype, rest) = split_code(rest.strip_prefix(b"/")?)?;
+            let (manufacturer, rest) = split_code(rest.strip_prefix(b"/")?)?;
+            rest.is_empty().then_some(AuId {
+                kind,
+                subtype,
+                manufacturer,
+            })
+        };
+        parse().ok_or_else(|| ParseIdError::new("Audio Unit id (`type/subtype/manufacturer`)", s))
+    }
+}
+
+/// The code at the start of `text`, and what follows it. A code may hold a slash, so it is cut by its length.
+fn split_code(text: &[u8]) -> Option<([u8; 4], &[u8])> {
+    if let Some((digits, rest)) = text
+        .strip_prefix(b"0x")
+        .and_then(|digits| digits.split_at_checked(8))
+        && digits.iter().all(u8::is_ascii_hexdigit)
+    {
+        let number = u32::from_str_radix(str::from_utf8(digits).ok()?, 16).ok()?;
+        return Some((number.to_be_bytes(), rest));
+    }
+    let (code, rest) = text.split_first_chunk::<4>()?;
+    code.iter()
+        .all(|c| matches!(c, b' '..=b'~'))
+        .then_some((*code, rest))
+}
+
+impl From<AuId> for String {
+    fn from(id: AuId) -> String {
+        id.to_string()
+    }
+}
+
+impl TryFrom<String> for AuId {
     type Error = ParseIdError;
 
     fn try_from(s: String) -> Result<Self, ParseIdError> {

@@ -1,4 +1,4 @@
-use tutti_plugin_db::{AttemptId, ClapId, ClassUid, Format, ParseIdError, PluginId};
+use tutti_plugin_db::{AttemptId, AuId, ClapId, ClassUid, Format, ParseIdError, PluginId};
 
 /// `inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802)` printed by Steinberg's `FUID::toString`, the text
 /// `moduleinfo.json` writes in `CID`.
@@ -61,7 +61,7 @@ fn clap_id_refuses_blank_and_nul_and_keeps_every_byte() {
 }
 
 #[test]
-fn plugin_id_text_round_trips_for_both_formats() {
+fn plugin_id_text_round_trips() {
     let clap = PluginId::Clap(ClapId::new("com.example.synth".to_owned()).unwrap());
     let vst3 = PluginId::Vst3(ClassUid::from(BYTES));
     assert_eq!(clap.to_string(), "clap:com.example.synth");
@@ -98,7 +98,11 @@ fn a_bad_plugin_id_is_a_parse_id_error_naming_the_input() {
     // The error names the part that failed: the whole text without a known prefix, the rest after one.
     for (text, named) in [
         ("", ""),
-        ("au:x", "au:x"),
+        ("au:x", "x"),
+        ("au:aufx/dely/app", "aufx/dely/app"),
+        ("au:aufx/dely/appl ", "aufx/dely/appl "),
+        ("au:aufx-dely-appl", "aufx-dely-appl"),
+        ("aax:x", "aax:x"),
         ("CLAP:x", "CLAP:x"),
         ("com.example.synth", "com.example.synth"),
         ("clap:", ""),
@@ -125,12 +129,16 @@ fn ids_order_by_format_then_value() {
 
 #[test]
 fn format_text_is_one_form_for_display_from_str_and_serde() {
-    for (format, text) in [(Format::Clap, "clap"), (Format::Vst3, "vst3")] {
+    for (format, text) in [
+        (Format::Clap, "clap"),
+        (Format::Vst3, "vst3"),
+        (Format::Au, "au"),
+    ] {
         assert_eq!(format.to_string(), text);
         assert_eq!(text.parse::<Format>().unwrap(), format);
     }
     assert!("Clap".parse::<Format>().is_err());
-    assert!("au".parse::<Format>().is_err());
+    assert!("aax".parse::<Format>().is_err());
 }
 
 #[test]
@@ -139,4 +147,26 @@ fn clap_id_is_a_str_and_a_moved_string_keeps_its_bytes() {
     assert_eq!(AsRef::<str>::as_ref(&id), "com.x.a");
     assert_eq!(ClapId::try_from("com.x.a".to_owned()).unwrap(), id);
     assert!(ClapId::try_from(" ".to_owned()).is_err());
+}
+
+#[test]
+fn an_audio_unit_id_round_trips_whatever_its_codes_hold() {
+    let id = |kind, subtype, manufacturer| AuId {
+        kind,
+        subtype,
+        manufacturer,
+    };
+    for (id, text) in [
+        (id(*b"aufx", *b"dely", *b"appl"), "au:aufx/dely/appl"),
+        (id(*b"aumu", *b"a/b ", *b"0x12"), "au:aumu/a/b /0x12"),
+        (
+            id(*b"aumf", *b"\0\0\x01\xFF", *b"/// "),
+            "au:aumf/0x000001FF//// ",
+        ),
+    ] {
+        let id = PluginId::from(id);
+        assert_eq!(id.to_string(), text);
+        assert_eq!(text.parse::<PluginId>().unwrap(), id);
+        assert_eq!(id.format(), Format::Au);
+    }
 }

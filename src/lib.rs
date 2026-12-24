@@ -135,7 +135,7 @@ pub use tutti_vst3 as vst3;
 #[cfg(feature = "vst3")]
 pub use tutti_plugin_host::vstpreset;
 
-pub use tutti_plugin_db::{ClapId, ClassUid, Format, ParseIdError, PluginId};
+pub use tutti_plugin_db::{AuId, ClapId, ClassUid, Format, ParseIdError, PluginId};
 pub use tutti_plugin_types::{
     Accepts, Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction,
     EditKind, EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId,

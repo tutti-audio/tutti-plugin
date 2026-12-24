@@ -9,6 +9,7 @@ use tutti_plugin_types::{Error, ErrorKind};
 pub(crate) fn unsupported(call: &str, format: Format) -> Error {
     let (name, feature) = match format {
         Format::Clap => ("CLAP", "clap"),
+        Format::Au => ("Audio Unit", "au"),
         _ => ("VST 3", "vst3"),
     };
     Error::new(

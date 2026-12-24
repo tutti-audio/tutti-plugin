@@ -82,3 +82,21 @@ fn a_clap_feature_name_means_nothing_to_a_vst3_plugin() {
     assert_eq!(vst3(&["audio-effect"]), PluginRole::Other);
     assert_eq!(clap(&["Fx"]), PluginRole::Other);
 }
+
+#[test]
+fn an_audio_units_type_is_its_role() {
+    for (id, role) in [
+        ("au:aumu/abcd/efgh", PluginRole::Instrument),
+        ("au:aufx/abcd/efgh", PluginRole::Effect),
+        ("au:aumf/abcd/efgh", PluginRole::Effect),
+        ("au:aumi/abcd/efgh", PluginRole::NoteEffect),
+        ("au:auou/abcd/efgh", PluginRole::Other),
+    ] {
+        // Its tags are not read.
+        assert_eq!(
+            plugin(id.parse().unwrap(), &["analyzer"]).role(),
+            role,
+            "{id}"
+        );
+    }
+}

@@ -177,6 +177,7 @@ fn a_bad_id_in_the_document_is_an_error() {
         "clap:",
         "clap:   ",
         "au:x",
+        "aax:x",
         "vst3:ZZ31FF31F2D54301928EBBEE25697802",
     ] {
         assert!(

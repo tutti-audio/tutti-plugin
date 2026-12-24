@@ -7,7 +7,7 @@ this crate alone.
 
 - A **record is a file**, keyed by its canonical path: a crash happens before any id is known. A record is listed (with its
   plugins), failed, or suspected, and a failure holds the observations that back it.
-- A plugin's **identity** is its format and the id the format gives (`clap:<id>`, `vst3:<32 HEX>`), never a path, so a
+- A plugin's **identity** is its format and the id the format gives (`clap:<id>`, `vst3:<32 HEX>`, `au:<type>/<subtype>/<manufacturer>`), never a path, so a
   plugin that moves keeps its id.
 - **Two writes**: `Database::insert` and `Database::remove`, as a map's. `SearchResult::diff` compares what a search found with the records;
   `Database::preferred` and `Database::copies` say which file an id is at.
