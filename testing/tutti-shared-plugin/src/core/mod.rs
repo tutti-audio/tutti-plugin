@@ -612,6 +612,9 @@ impl Core {
                 }
             }
             Mode::Silent | Mode::Emit | Mode::MidiNotes => {}
+            Mode::Hang => loop {
+                std::thread::park();
+            },
         }
     }
 
@@ -765,8 +768,8 @@ mod tests {
     fn a_refused_state_changes_nothing() {
         let core = Core::new();
         core.restore(&blob(0x01, [0.25; 6])).unwrap();
-        // Mode 8 and tail 3 are each unknown to the word.
-        for word in [0x08, 0x30, u32::MAX] {
+        // Mode 9 and tail 3 are each unknown to the word.
+        for word in [0x09, 0x30, u32::MAX] {
             assert!(
                 core.restore(&blob(word, [0.75; 6])).is_err(),
                 "word {word:#x}"
