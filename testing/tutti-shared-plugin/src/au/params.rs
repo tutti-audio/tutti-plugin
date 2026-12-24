@@ -2,12 +2,13 @@
 
 use std::ptr::NonNull;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2_audio_toolbox::{
-    AUParameter, AUParameterNode, AUParameterTree, AUValue, AudioUnitParameterOptions as Options,
-    AudioUnitParameterUnit as Unit,
+    AUParameter, AUParameterAutomationEventType as Event, AUParameterNode, AUParameterTree,
+    AUValue, AudioUnitParameterOptions as Options, AudioUnitParameterUnit as Unit,
 };
 use objc2_foundation::{NSArray, NSString, ns_string};
 
@@ -79,7 +80,11 @@ fn node(parameter: Retained<AUParameter>) -> Retained<AUParameterNode> {
 }
 
 /// The tree of the parameters in id order, `Tone` in the groups `Voices` and `Filter`, which reads and writes `shared`.
-pub(super) fn tree(shared: &Arc<Shared>, declared: Declared) -> Retained<AUParameterTree> {
+pub(super) fn tree(
+    shared: &Arc<Shared>,
+    declared: Declared,
+    script_set: impl Fn() + 'static,
+) -> Retained<AUParameterTree> {
     let mut children: Vec<Retained<AUParameterNode>> = (0..spec::TONE as usize)
         .map(|index| node(parameter(index, declared)))
         .collect();
@@ -102,7 +107,13 @@ pub(super) fn tree(shared: &Arc<Shared>, declared: Declared) -> Retained<AUParam
     let observe = RcBlock::new(move |parameter: NonNull<AUParameter>, value: AUValue| {
         // SAFETY: a live parameter of this tree.
         let address = unsafe { parameter.as_ref().address() };
-        observed.core.set_plain(address as u32, f64::from(value));
+        // What the unit publishes is the value it has, rounded to the parameter's 32 bits.
+        if !observed.publishing.load(Ordering::Relaxed) {
+            observed.core.set_plain(address as u32, f64::from(value));
+            if address as u32 == spec::SCRIPT {
+                script_set();
+            }
+        }
     });
     let provided = Arc::clone(shared);
     let provide = RcBlock::new(move |parameter: NonNull<AUParameter>| -> AUValue {
@@ -144,6 +155,37 @@ pub(super) fn tree(shared: &Arc<Shared>, declared: Declared) -> Retained<AUParam
         tree.setImplementorValueProvider(RcBlock::as_ptr(&provide));
         tree.setImplementorStringFromValueCallback(RcBlock::as_ptr(&to_text));
         tree.setImplementorValueFromStringCallback(RcBlock::as_ptr(&from_text));
+        publish(&tree, shared, || 0);
         tree
     }
+}
+
+/// Gives `tree` the values the unit has, each change stamped by `host_time`. An `AUParameter` answers with the last value set on it,
+/// and asks its provider only as one is set, so a value the unit changes by itself is set here.
+pub(super) fn publish(tree: &AUParameterTree, shared: &Shared, host_time: fn() -> u64) {
+    shared.publishing.store(true, Ordering::Relaxed);
+    // SAFETY: the unit's own parameters, read and written on the main thread.
+    unsafe {
+        for parameter in tree.allParameters().iter() {
+            let address = parameter.address() as u32;
+            // The script is a test's own control of the unit, which no control of a user's is: publishing it would tell
+            // the host of an edit at every state the test loads.
+            if address == spec::SCRIPT {
+                continue;
+            }
+            let Some(value) = shared.core.reported_plain(address) else {
+                continue;
+            };
+            let value = value as AUValue;
+            if parameter.value() != value {
+                parameter.setValue_originator_atHostTime_eventType(
+                    value,
+                    std::ptr::null_mut(),
+                    host_time(),
+                    Event::Value,
+                );
+            }
+        }
+    }
+    shared.publishing.store(false, Ordering::Relaxed);
 }

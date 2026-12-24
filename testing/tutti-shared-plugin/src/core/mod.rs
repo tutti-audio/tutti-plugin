@@ -430,6 +430,14 @@ impl Core {
         }
     }
 
+    /// The unit's own meter reads `normalized`, which a host cannot write.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn set_reading(&self, id: u32, normalized: f64) {
+        if spec::find(id).is_some_and(|p| p.read_only) {
+            self.lock().values[id as usize] = normalized;
+        }
+    }
+
     /// A host writes a plain value. A read-only or unknown parameter takes nothing; the others take the value
     /// clamped into range and, when stepped, snapped to a step.
     pub(crate) fn set_plain(&self, id: u32, plain: f64) {

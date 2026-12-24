@@ -77,6 +77,8 @@ pub(super) struct Shared {
     pub(super) input_channels: [AtomicU32; 2],
     /// Whether each render answers that the unit is invalidated, as a unit whose extension has died does.
     pub(super) invalidated: AtomicBool,
+    /// Whether the unit is setting its own values on its parameters.
+    pub(super) publishing: AtomicBool,
 }
 
 impl Shared {
@@ -147,6 +149,9 @@ pub(super) fn block(shared: Arc<Shared>) -> RcBlock<InternalRender> {
         copied: vec![0.0; 6 * PLANE],
         sysex: midi::SysEx::new(),
     });
+    // The standard library's mutex allocates at its first lock on macOS, which a render may not. The host counts the
+    // allocations of a unit in its own process, so the lock is taken here first.
+    drop(memory.lock());
     RcBlock::new(
         move |_flags: NonNull<AudioUnitRenderActionFlags>,
               time: NonNull<AudioTimeStamp>,

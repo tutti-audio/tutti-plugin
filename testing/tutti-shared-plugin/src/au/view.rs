@@ -1,5 +1,6 @@
 //! The editor: a view controller whose view records what the host does with it.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use block2::DynBlock;
@@ -18,12 +19,26 @@ pub(super) type Completion = DynBlock<dyn Fn(*mut NSViewController)>;
 
 pub(super) struct Ivars {
     shared: Arc<Shared>,
+    /// Whether the view is changing its own size, which the host did not ask.
+    resizing_itself: Cell<bool>,
+    /// Whether the end of the view is recorded.
+    ended: Cell<bool>,
+}
+
+impl Ivars {
+    /// Records the view's end, once: as it leaves its parent, which is all a host does to end it, or, for one that was
+    /// never put in a parent, as it goes. AppKit may keep a view it was done with for a while.
+    fn end(&self) {
+        if !self.ended.replace(true) {
+            self.shared.core.note(Kind::EditorDestroy, 0, 0.0);
+            self.shared.core.leave_window();
+        }
+    }
 }
 
 impl Drop for Ivars {
     fn drop(&mut self) {
-        self.shared.core.note(Kind::EditorDestroy, 0, 0.0);
-        self.shared.core.leave_window();
+        self.end();
     }
 }
 
@@ -40,11 +55,13 @@ define_class!(
         fn set_frame_size(&self, size: NSSize) {
             // SAFETY: the superclass's own method.
             unsafe { msg_send![super(self), setFrameSize: size] }
-            self.ivars().shared.core.note(
-                Kind::EditorSetSize,
-                size.width as u32,
-                size.height,
-            );
+            if !self.ivars().resizing_itself.get() {
+                self.ivars().shared.core.note(
+                    Kind::EditorSetSize,
+                    size.width as u32,
+                    size.height,
+                );
+            }
         }
 
         #[unsafe(method(viewDidMoveToSuperview))]
@@ -61,7 +78,7 @@ define_class!(
                         modal::start(move || super::unit::all_values_changed_later(&shared));
                     }
                 }
-                None => core.leave_window(),
+                None => self.ivars().end(),
             }
         }
     }
@@ -77,6 +94,8 @@ pub(super) fn controller(
     shared.core.note(Kind::EditorCreate, system::COCOA, 0.0);
     let view = SharedView::alloc(main).set_ivars(Ivars {
         shared: Arc::clone(shared),
+        resizing_itself: Cell::new(false),
+        ended: Cell::new(false),
     });
     // SAFETY: the designated initialiser of the superclass.
     let view: Retained<SharedView> =
@@ -86,6 +105,23 @@ pub(super) fn controller(
     );
     let controller = NSViewController::new(main);
     controller.setView(&view);
-    controller.setPreferredContentSize(size);
+    state_size(&controller, size);
     controller
+}
+
+/// Says that the view is `size`, or wants to be. AppKit takes a preferred size on the main thread alone, so on another,
+/// which stands for it in a test, the view takes the size itself, as the host reads it when none is preferred.
+pub(super) fn state_size(controller: &NSViewController, size: NSSize) {
+    if MainThreadMarker::new().is_some() {
+        controller.setPreferredContentSize(size);
+        return;
+    }
+    match controller.view().downcast::<SharedView>() {
+        Ok(view) => {
+            view.ivars().resizing_itself.set(true);
+            view.setFrameSize(size);
+            view.ivars().resizing_itself.set(false);
+        }
+        Err(view) => view.setFrameSize(size),
+    }
 }

@@ -49,18 +49,23 @@ define_class!(
         #[unsafe(method(setFormat:error:))]
         fn set_format(&self, format: &AVAudioFormat, error: *mut *mut NSError) -> Bool {
             let ivars = self.ivars();
-            // SAFETY: property reads.
-            let (asked, has) = unsafe { (format.channelCount(), format_of(self).channelCount()) };
-            if asked != has {
-                let core = &ivars.shared.core;
-                let before = core.main_channels(ivars.is_input);
-                if !core.request_layout(&[(ivars.is_input, ivars.port, asked)], &[has], true) {
-                    super::unit::refuse(error);
-                    return Bool::NO;
-                }
-                // The script can say yes and change nothing.
-                if ivars.port == 0 && core.main_channels(ivars.is_input) == before {
-                    return Bool::YES;
+            // SAFETY: a property read. The initialiser of the superclass sets the format through this method, before
+            // there is one.
+            let current: Option<Retained<AVAudioFormat>> = unsafe { msg_send![self, format] };
+            if let Some(current) = current {
+                // SAFETY: property reads.
+                let (asked, has) = unsafe { (format.channelCount(), current.channelCount()) };
+                if asked != has {
+                    let core = &ivars.shared.core;
+                    let before = core.main_channels(ivars.is_input);
+                    if !core.request_layout(&[(ivars.is_input, ivars.port, asked)], &[has], true) {
+                        super::unit::refuse(error);
+                        return Bool::NO;
+                    }
+                    // The script can say yes and change nothing.
+                    if ivars.port == 0 && core.main_channels(ivars.is_input) == before {
+                        return Bool::YES;
+                    }
                 }
             }
             // SAFETY: the superclass's own method, with the caller's error.

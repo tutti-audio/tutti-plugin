@@ -11,7 +11,7 @@ use objc2::runtime::{AnyObject, Bool};
 use objc2::{AllocAnyThread, ClassType, DefinedClass, MainThreadMarker, define_class, msg_send};
 use objc2_audio_toolbox::{
     AUAudioUnit, AUAudioUnitBusArray, AUAudioUnitPreset, AUParameterAutomationEventType as Event,
-    AudioComponentDescription, AudioComponentInstantiationOptions,
+    AUParameterTree, AudioComponentDescription, AudioComponentInstantiationOptions,
     kAudioComponentInstanceInvalidationNotification, kAudioUnitErr_FailedInitialization,
     kAudioUnitErr_FormatNotSupported,
 };
@@ -22,6 +22,7 @@ use objc2_foundation::{
 };
 
 use super::bus::{self, Aux};
+use super::delivery;
 use super::params::{self, Declared};
 use super::render::{self, HostBlocks, InternalRender, Shared};
 use super::state::{self, Dictionary};
@@ -91,7 +92,8 @@ pub(super) struct Ivars {
     allocated: Cell<bool>,
     preset: RefCell<Option<Retained<AUAudioUnitPreset>>>,
     context_name: RefCell<Option<Retained<NSString>>>,
-    controller: RefCell<Option<Retained<objc2_app_kit::NSViewController>>>,
+    /// The controller of the view made last, which the host keeps: a view the unit kept would outlive the editor.
+    controller: RefCell<Option<Weak<objc2_app_kit::NSViewController>>>,
 }
 
 impl Drop for Ivars {
@@ -257,6 +259,7 @@ define_class!(
             // SAFETY: a property read.
             if preset.is_some_and(|preset| unsafe { preset.number() } == 0) {
                 self.core().set_normalized(spec::GAIN, PRESET_GAIN);
+                self.publish();
                 *self.ivars().preset.borrow_mut() = Some(crate::au::unit::preset(0, "Quarter"));
             }
         }
@@ -290,7 +293,7 @@ define_class!(
             let main = unsafe { MainThreadMarker::new_unchecked() };
             let controller = view::controller(&self.ivars().shared, main);
             completion.call((Retained::as_ptr(&controller).cast_mut(),));
-            *self.ivars().controller.borrow_mut() = Some(controller);
+            *self.ivars().controller.borrow_mut() = Some(Weak::from_retained(&controller));
         }
     }
 );
@@ -325,6 +328,7 @@ impl SharedUnit {
             host: Mutex::new(HostBlocks::default()),
             input_channels: [AtomicU32::new(2), AtomicU32::new(1)],
             invalidated: AtomicBool::new(false),
+            publishing: AtomicBool::new(false),
         });
         let this = this.set_ivars(Ivars {
             shared: Arc::clone(&shared),
@@ -345,7 +349,7 @@ impl SharedUnit {
         let ivars = this.ivars();
         let _ = ivars.inputs.set(bus::buses(&this, &shared, true));
         let _ = ivars.outputs.set(bus::buses(&this, &shared, false));
-        let tree = params::tree(&shared, ivars.declared.get());
+        let tree = this.tree(&shared, ivars.declared.get());
         // SAFETY: the unit's own tree, made on the thread that makes the unit.
         unsafe { this.setParameterTree(Some(&tree)) };
         LAST.set(Some(Weak::from_retained(&this)));
@@ -406,9 +410,10 @@ impl SharedUnit {
             return;
         }
         core.loaded(loaded_for);
+        self.publish();
         let declared = Declared::of(&self.ivars().shared);
         if self.ivars().declared.replace(declared) != declared {
-            let tree = params::tree(&self.ivars().shared, declared);
+            let tree = self.tree(&self.ivars().shared, declared);
             // SAFETY: the unit's own tree, on the main thread.
             unsafe { self.setParameterTree(Some(&tree)) };
         }
@@ -429,8 +434,34 @@ impl SharedUnit {
         }
     }
 
+    /// The unit's parameters, whose `Script` tells the host what it names as it is set.
+    fn tree(&self, shared: &Arc<Shared>, declared: Declared) -> Retained<AUParameterTree> {
+        let unit = Weak::new(self);
+        params::tree(shared, declared, move || {
+            if let Some(unit) = unit.load() {
+                let told = unit.core().trigger();
+                if !trigger::at_activation(told) {
+                    unit.tell(told);
+                }
+            }
+        })
+    }
+
+    /// Sets the values the unit has on its parameters, as a unit does that changes them by itself.
+    fn publish(&self) {
+        // SAFETY: the unit's own tree, on the main thread.
+        if let Some(tree) = unsafe { self.parameterTree() } {
+            delivery::delivered(&tree, || {
+                params::publish(&tree, &self.ivars().shared, delivery::stamp);
+            });
+        }
+    }
+
     /// Says that `property` changed.
     fn announce(&self, property: &str) {
+        if property == "allParameterValues" {
+            self.publish();
+        }
         let property = NSString::from_str(property);
         // SAFETY: the calls that say that a property changes.
         unsafe {
@@ -476,8 +507,13 @@ impl SharedUnit {
             trigger::EDITOR_RESIZE => self.resize_view(editor::ASKED),
             trigger::EDITOR_OVERFLOW => self.resize_view((1 << 31, 300)),
             _ => {
-                for &edit in trigger::edits(told) {
-                    self.edit(edit);
+                // SAFETY: the unit's own tree, on the main thread.
+                if let Some(tree) = unsafe { self.parameterTree() } {
+                    delivery::delivered(&tree, || {
+                        for &edit in trigger::edits(told) {
+                            self.edit(edit);
+                        }
+                    });
                 }
             }
         }
@@ -485,8 +521,17 @@ impl SharedUnit {
 
     fn resize_view(&self, (width, height): (u32, u32)) {
         self.core().set_editor_size((width, height));
-        if let Some(controller) = &*self.ivars().controller.borrow() {
-            controller.setPreferredContentSize(NSSize::new(f64::from(width), f64::from(height)));
+        if let Some(controller) = self
+            .ivars()
+            .controller
+            .borrow()
+            .as_ref()
+            .and_then(Weak::load)
+        {
+            view::state_size(
+                &controller,
+                NSSize::new(f64::from(width), f64::from(height)),
+            );
         }
     }
 
@@ -498,6 +543,10 @@ impl SharedUnit {
             Edit::Value(id, value) => (id, Event::Value, Some(value)),
             Edit::StartGroup | Edit::FinishGroup | Edit::OpenEditor => return,
         };
+        // A read-only parameter is a meter, which answers with what the unit measures.
+        if let Some(n) = normalized {
+            self.core().set_reading(id, n);
+        }
         // SAFETY: property reads and writes on the unit's own tree, on the main thread.
         unsafe {
             let parameter = self
@@ -510,7 +559,12 @@ impl SharedUnit {
                 (Some(n), Some(p)) => (p.min + n * (p.max - p.min)) as f32,
                 _ => parameter.value(),
             };
-            parameter.setValue_originator_atHostTime_eventType(value, ptr::null_mut(), 0, event);
+            parameter.setValue_originator_atHostTime_eventType(
+                value,
+                ptr::null_mut(),
+                delivery::stamp(),
+                event,
+            );
         }
     }
 }
