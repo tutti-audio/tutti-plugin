@@ -107,6 +107,7 @@ fn after_editor(ctx: &Ctx<'_>) {
     let mut editor = plugin.editor().expect("the test plugin has an editor");
     editor
         .open_in(Window::new(1, || {}), 1.0, |_| true)
+        .try_recv()
         .expect("the editor opens");
     editor.close();
     assert!(!is_open(&mut plugin), "after the editor was opened");

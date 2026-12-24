@@ -15,6 +15,7 @@ use tutti_units::Normalized;
 use crate::editor::Resize;
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::menu::Menus;
+use crate::reply::Reply;
 
 /// The number of the next instance. Each format's crate counts its own plugins, so their ids can be equal.
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
@@ -35,7 +36,7 @@ static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
 /// let host = Host::new("my app", "1.0");
-/// let mut plugin = Plugin::load("Synth.clap", &host, main_thread)?;
+/// let mut plugin = Plugin::load("Synth.clap", &host, main_thread).try_recv()?;
 ///
 /// let ports = plugin.ports()?;
 /// println!("{} audio outputs", ports.audio_outputs.len());
@@ -67,10 +68,12 @@ impl Plugin {
     ///
     /// `host` tells the plugin the name and version of your app.
     ///
+    /// The plugin arrives in the [`Reply`]. A CLAP or VST 3 plugin is there when this returns.
+    ///
     /// # Errors
     ///
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the file holds several plugins and `source` does not say
-    ///   which (the message lists their ids), the file name is not one of a known format, or the host's name or version
+    ///   which (the message lists their ids), `source` is an id alone and the format needs a file, the file name is not one of a known format, or the host's name or version
     ///   contains a NUL byte.
     /// - [`NotFound`](crate::ErrorKind::NotFound): the file is not a plugin, or has no plugin with that id.
     /// - [`Unsupported`](crate::ErrorKind::Unsupported): this build does not include the plugin's format.
@@ -89,7 +92,7 @@ impl Plugin {
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
-    /// let plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread)?;
+    /// let plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread).try_recv()?;
     /// # Ok(())
     /// # }
     /// ```
@@ -97,18 +100,23 @@ impl Plugin {
         source: impl Into<PluginSource>,
         host: &Host,
         main: MainThreadMarker,
-    ) -> Result<Plugin, Error> {
-        let source = source.into();
+    ) -> Reply<Plugin> {
         let resize: Resize = Rc::new(RefCell::new(crate::editor::no_answer()));
         let menus = Menus::default();
-        let loaded = Loaded::load(&source, host, Rc::clone(&resize), menus.clone(), main)?;
-        Ok(Plugin {
+        let loaded = Loaded::load(
+            &source.into(),
+            host,
+            Rc::clone(&resize),
+            menus.clone(),
+            main,
+        );
+        Reply::answered(loaded.map(|loaded| Plugin {
             loaded,
             instance: InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)),
             notices_lost: Losses::ZERO,
             resize,
             menus,
-        })
+        }))
     }
 
     /// Returns the id of this instance.

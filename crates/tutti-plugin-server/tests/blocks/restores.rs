@@ -132,7 +132,7 @@ fn older_values_are_given_to_nobody(
     let file = rig.shared(format);
     let mut raw = Raw::spawn();
     let load = Ask::Load {
-        file: file.path.into_os_string(),
+        file: Some(file.path.into_os_string()),
         id: Some(file.id),
         host_name: "restores".to_owned(),
         host_version: "1.0".to_owned(),

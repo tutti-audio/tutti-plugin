@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use tutti_plugin_types::{Error, ErrorKind, Failed};
+use tutti_plugin_types::{Error, ErrorKind, Failed, TryRecvError};
 
 use crate::connection::Connection;
 
@@ -171,15 +171,6 @@ pub(crate) fn lost<T>(error: Error) -> Failed<Option<T>> {
     Failed::new(None, error)
 }
 
-/// Why [`Reply::try_recv`] gave no value.
-#[derive(Debug)]
-pub enum TryRecvError<E = Error> {
-    /// No answer yet.
-    Empty,
-    /// The call failed.
-    Failed(E),
-}
-
 /// Why [`Reply::recv_timeout`] and [`Reply::recv_deadline`] gave no value.
 #[derive(Debug)]
 pub enum RecvTimeoutError<E = Error> {
@@ -189,29 +180,11 @@ pub enum RecvTimeoutError<E = Error> {
     Failed(E),
 }
 
-impl<E: fmt::Display> fmt::Display for TryRecvError<E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            TryRecvError::Empty => f.write_str("reply: no answer yet"),
-            TryRecvError::Failed(error) => error.fmt(f),
-        }
-    }
-}
-
 impl<E: fmt::Display> fmt::Display for RecvTimeoutError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RecvTimeoutError::Timeout => f.write_str("reply: no answer in time"),
             RecvTimeoutError::Failed(error) => error.fmt(f),
-        }
-    }
-}
-
-impl<E: error::Error> error::Error for TryRecvError<E> {
-    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
-        match self {
-            TryRecvError::Empty => None,
-            TryRecvError::Failed(error) => error.source(),
         }
     }
 }

@@ -108,8 +108,9 @@ pub enum Parent {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Ask<'a> {
+    /// The plugin of a file, or without one, that the system finds by its id.
     Load {
-        file: OsString,
+        file: Option<OsString>,
         id: Option<PluginId>,
         host_name: String,
         host_version: String,

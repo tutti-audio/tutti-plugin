@@ -88,7 +88,7 @@ impl Server {
         let instance = next_id();
         self.connection.add(instance, host.wake());
         let ask = Ask::Load {
-            file: source.path().as_os_str().to_owned(),
+            file: source.path().map(|path| path.as_os_str().to_owned()),
             id: source.id().cloned(),
             host_name: host.name().to_owned(),
             host_version: host.version().to_owned(),

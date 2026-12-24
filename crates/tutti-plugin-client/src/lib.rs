@@ -104,7 +104,7 @@ pub use activation::{Activate, Close, Controller, Deactivate};
 pub use editor::Editor;
 pub use plugin::Plugin;
 pub use processor::Processor;
-pub use reply::{RecvTimeoutError, Reply, TryRecvError};
+pub use reply::{RecvTimeoutError, Reply};
 pub use server::Server;
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
 pub use raw_window_handle;
@@ -129,7 +129,7 @@ pub use tutti_plugin_types::{
     ParamModulation, ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId,
     PortRole, Ports, PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus,
     ProcessorCounts, Program, ProgramList, PushError, PushErrorKind, RangeError, RestartReasons,
-    Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError, Wake,
+    Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError, TryRecvError, Wake,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_units;

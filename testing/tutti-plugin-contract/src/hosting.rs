@@ -62,6 +62,14 @@ fn answered<T>(reply: &client::Reply<T>) -> T {
     answer(reply).unwrap_or_else(|e| panic!("the server did not answer: {e}"))
 }
 
+/// The answer of a plugin in this process, which every format here gives at once.
+pub(crate) fn answer_now<T>(reply: &host::Reply<T>) -> Result<T, Error> {
+    reply.try_recv().map_err(|error| match error {
+        host::TryRecvError::Failed(error) => error,
+        host::TryRecvError::Empty => panic!("no answer at once"),
+    })
+}
+
 fn in_process_only() -> ! {
     panic!("this call is in process only: list the case in `server_skips` with why")
 }
@@ -87,7 +95,9 @@ impl Plugin {
             host = host.with_wake(move || wake());
         }
         match hosting {
-            Hosting::InProcess => host::Plugin::load(source, &host, main).map(Plugin::Local),
+            Hosting::InProcess => {
+                answer_now(&host::Plugin::load(source, &host, main)).map(Plugin::Local)
+            }
             Hosting::Server(server) => answer(&server.load(source, &host)).map(Plugin::Remote),
         }
     }

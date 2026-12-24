@@ -23,7 +23,9 @@ fn load(rig: &Rig, class: [u8; 16]) -> (Plugin, Library) {
     // SAFETY: the test plugin, whose initialisers do nothing a caller has to uphold.
     let library = unsafe { Library::new(rig.single_component_library()) }.expect("the library");
     let host = Host::new("contract", "1");
-    let plugin = Plugin::load(source, &host, main).expect("the plugin");
+    let plugin = Plugin::load(source, &host, main)
+        .try_recv()
+        .expect("the plugin");
     (plugin, library)
 }
 

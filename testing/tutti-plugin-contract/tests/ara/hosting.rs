@@ -107,6 +107,7 @@ impl Hosting {
         match self {
             Hosting::InProcess => Plugin::Local(
                 host::Plugin::load(source, &host, main_thread())
+                    .try_recv()
                     .unwrap_or_else(|e| panic!("the plugin does not load: {e}")),
             ),
             Hosting::Server(server) => Plugin::Remote(answered(&server.load(source, &host))),

@@ -126,7 +126,7 @@ impl Client {
         let load = client.send(
             PLUGIN,
             Ask::Load {
-                file: rig.file(Format::Clap).into(),
+                file: Some(rig.file(Format::Clap).into()),
                 id: Some(shell_id(Format::Clap)),
                 host_name: "raw".to_owned(),
                 host_version: "1".to_owned(),

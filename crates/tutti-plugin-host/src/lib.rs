@@ -22,7 +22,7 @@
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! // Load the plugin.
 //! let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
-//! let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread)?;
+//! let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread).try_recv()?;
 //!
 //! // Activate it for 48 kHz and blocks of 512 samples.
 //! let block_size = Samples::new(512);
@@ -128,6 +128,7 @@ mod port_configs;
 mod presets;
 mod processor;
 mod programs;
+mod reply;
 mod run_loop;
 mod state;
 mod track;
@@ -142,6 +143,7 @@ pub use keyboard_types;
 pub use plugin::Plugin;
 pub use processor::Processor;
 pub use raw_window_handle;
+pub use reply::Reply;
 #[cfg(unix)]
 pub use run_loop::FdEvents;
 pub use run_loop::RunLoop;
@@ -168,7 +170,7 @@ pub use tutti_plugin_types::{
     ParamModulation, ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId,
     PortRole, Ports, PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus,
     ProcessorCounts, Program, ProgramList, PushError, PushErrorKind, RangeError, RestartReasons,
-    Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError, Wake,
+    Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError, TryRecvError, Wake,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_rt_main_thread::MainThreadMarker;

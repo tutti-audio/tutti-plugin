@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use crate::hosting::answer_now;
 use crate::hosting::{Controller, Plugin, Processor};
 use crate::menus::{action, ask, menus, ran, refused};
 use tutti_plugin_host::Editor;
@@ -193,6 +194,7 @@ fn open_answering(
     let (window, handle, dropped) = window();
     editor
         .open_in(window, 2.0, answer)
+        .try_recv()
         .unwrap_or_else(|e| panic!("open: {e}"));
     (handle, dropped)
 }
@@ -315,6 +317,7 @@ fn use_in_order<P>(
     let (window, handle, dropped) = window();
     let returned = editor(of(plugin))
         .open_in(window, 2.0, |_| true)
+        .try_recv()
         .unwrap_or_else(|e| panic!("open: {e}"));
     assert_eq!(returned, size(START));
     made.extend(opened(ctx.format, handle));
@@ -386,8 +389,7 @@ fn open_twice(ctx: &Ctx<'_>) {
     open(&mut shown);
     calls.of(&mut plugin);
     let (second, _, dropped) = window();
-    let error = editor(plugin.editor())
-        .open_in(second, 2.0, |_| true)
+    let error = answer_now(&editor(plugin.editor()).open_in(second, 2.0, |_| true))
         .expect_err("open already");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
     assert!(dropped.get());
@@ -429,9 +431,8 @@ fn refused_window(ctx: &Ctx<'_>) {
     let mut calls = Calls::new();
     calls.of(&mut plugin);
     let (window_, handle, dropped) = window();
-    let error = editor(plugin.editor())
-        .open_in(window_, 2.0, |_| true)
-        .expect_err("refused");
+    let error =
+        answer_now(&editor(plugin.editor()).open_in(window_, 2.0, |_| true)).expect_err("refused");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     assert!(error.reason().starts_with("open: "), "{error}");
     assert!(dropped.get());
@@ -452,9 +453,12 @@ fn refused_window(ctx: &Ctx<'_>) {
     let flag = Rc::new(Cell::new(false));
     let dropped = Rc::clone(&flag);
     // A handle of zero is none.
-    let error = editor(plugin.editor())
-        .open_in(Window::new(0, move || dropped.set(true)), 2.0, |_| true)
-        .expect_err("no handle");
+    let error = answer_now(&editor(plugin.editor()).open_in(
+        Window::new(0, move || dropped.set(true)),
+        2.0,
+        |_| true,
+    ))
+    .expect_err("no handle");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
     assert!(flag.get());
     assert!(!editor(plugin.editor()).is_open());
@@ -500,6 +504,7 @@ fn watched(ctx: &Ctx<'_>) -> (Window, u32, Rc<Cell<Option<bool>>>) {
     let window = Window::new(handle, move || {
         let source = PluginSource::new(&path).with_id(id.clone());
         let mut probe = tutti_plugin_host::Plugin::load(source, &Host::new("contract", "1"), main)
+            .try_recv()
             .map(Plugin::Local)
             .expect("the test plugin loads again");
         let saved = transcripts(&mut probe).pop().expect("a transcript");
@@ -536,6 +541,7 @@ fn closed_with_plugin(ctx: &Ctx<'_>) {
         let (window, handle, at_drop) = watched(ctx);
         editor(plugin.editor())
             .open_in(window, 2.0, |_| true)
+            .try_recv()
             .expect("open");
         assert!(in_use(ctx, handle), "{name}: the editor holds its window");
         let serial = serial(transcripts(&mut plugin));
@@ -703,7 +709,7 @@ fn impossible_size(ctx: &Ctx<'_>, told: u8, what: &str) {
     trigger_plugin(&mut plugin, 0, told);
     let mut shown = editor(plugin.editor());
     let (window, _, dropped) = window();
-    let error = shown.open_in(window, 2.0, |_| true).expect_err(what);
+    let error = answer_now(&shown.open_in(window, 2.0, |_| true)).expect_err(what);
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
     assert!(!shown.is_open(), "{what}: a failed open opens nothing");
     assert!(dropped.get(), "{what}: the window is let go of");
@@ -719,9 +725,7 @@ fn out_of_range(ctx: &Ctx<'_>) {
     let mut shown = editor(plugin.editor());
     for scale in bad {
         let (window, _, dropped) = window();
-        let error = shown
-            .open_in(window, scale, |_| true)
-            .expect_err("a bad scale");
+        let error = answer_now(&shown.open_in(window, scale, |_| true)).expect_err("a bad scale");
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{scale}: {error}");
         assert!(dropped.get());
     }
@@ -875,6 +879,7 @@ fn refused_show(ctx: &Ctx<'_>) {
     let (window, handle, dropped) = window();
     editor(plugin.editor())
         .open_in(window, 2.0, |_| true)
+        .try_recv()
         .expect("open");
     assert_eq!(calls.of(&mut plugin), opened(ctx.format, handle));
     assert!(editor(plugin.editor()).is_open());

@@ -83,7 +83,7 @@ impl Plugin {
     ///     audio: impl AudioAccess,
     ///     setup: impl FnOnce(&Ports) -> Setup,
     /// ) -> Result<(), Box<dyn std::error::Error>> {
-    ///     let mut plugin = Plugin::load("example.clap", host, main)?;
+    ///     let mut plugin = Plugin::load("example.clap", host, main).try_recv()?;
     ///     let Some(factory) = plugin.ara_factory(main)? else {
     ///         return Ok(()); // no ARA
     ///     };

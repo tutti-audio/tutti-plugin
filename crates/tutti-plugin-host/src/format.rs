@@ -54,7 +54,11 @@ impl Loaded {
         menus: Menus,
         main: MainThreadMarker,
     ) -> Result<Loaded, Error> {
-        let path = source.path();
+        let file = || {
+            let what = "load: a plugin of this format needs the path of its file";
+            let error = || Error::new(ErrorKind::InvalidInput, what);
+            source.path().ok_or_else(error)
+        };
         match (source.format()?, source.id()) {
             #[cfg(feature = "clap")]
             (Format::Clap, id) => {
@@ -62,7 +66,7 @@ impl Loaded {
                     PluginId::Clap(id) => Some(id),
                     _ => None,
                 });
-                crate::clap::load(main, path, id, host, resize, menus).map(Loaded::Clap)
+                crate::clap::load(main, file()?, id, host, resize, menus).map(Loaded::Clap)
             }
             #[cfg(feature = "vst3")]
             (Format::Vst3, id) => {
@@ -70,7 +74,7 @@ impl Loaded {
                     PluginId::Vst3(uid) => Some(uid),
                     _ => None,
                 });
-                crate::vst3::load(main, path, id, host, resize, menus).map(Loaded::Vst3)
+                crate::vst3::load(main, file()?, id, host, resize, menus).map(Loaded::Vst3)
             }
             #[allow(
                 unreachable_patterns,

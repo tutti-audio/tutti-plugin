@@ -24,7 +24,7 @@
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! // Plugins must be loaded on the main thread. The marker proves that this is it.
 //! let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
-//! let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread)?;
+//! let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread).try_recv()?;
 //!
 //! // Prepare it for 48 kHz and blocks of 512 samples.
 //! let block_size = Samples::new(512);
@@ -145,7 +145,7 @@ pub use tutti_plugin_types::{
     ParamModulation, ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId,
     PortRole, Ports, PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus,
     ProcessorCounts, Program, ProgramList, PushError, PushErrorKind, RangeError, RestartReasons,
-    Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError, Wake,
+    Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError, TryRecvError, Wake,
 };
 pub use tutti_rt_main_thread::MainThreadMarker;
 
@@ -165,7 +165,7 @@ pub use tutti_rt_main_thread::MainThreadMarker;
 ///
 /// fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///     let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
-///     let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread)?;
+///     let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread).try_recv()?;
 ///     println!("{}", plugin.name());
 ///     for parameter in plugin.params()? {
 ///         println!("{}", parameter?.name());
@@ -184,7 +184,7 @@ pub mod in_process {
     ///
     #[doc(inline)]
     pub use tutti_plugin_host::limits;
-    pub use tutti_plugin_host::{Controller, Editor, Plugin, Processor, RunLoop};
+    pub use tutti_plugin_host::{Controller, Editor, Plugin, Processor, Reply, RunLoop};
 }
 
 /// Runs plugins in a separate process, so that a crash does not take your app with it.
@@ -218,7 +218,7 @@ pub mod server {
     pub use tutti_plugin_client::Workgroup;
     pub use tutti_plugin_client::{
         Activate, Close, Controller, Deactivate, Editor, Plugin, Processor, RecvTimeoutError,
-        Reply, Server, TryRecvError,
+        Reply, Server,
     };
 
     #[doc(inline)]

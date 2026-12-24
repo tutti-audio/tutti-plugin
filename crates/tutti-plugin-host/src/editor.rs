@@ -10,6 +10,7 @@ use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
 use crate::format::{Loaded, each_format};
 use crate::menu::Menus;
+use crate::reply::Reply;
 use crate::{Controller, Plugin};
 
 thread_local! {
@@ -87,7 +88,7 @@ pub(crate) trait EditorBinding {
 ///
 /// 1. Create a window in your app.
 /// 2. Call [`open_in`](Self::open_in) with that window.
-/// 3. Make your window as large as the size it returns, and show it.
+/// 3. Make your window as large as the size it answers, and show it.
 ///
 /// The editor then needs your app's event loop to run:
 ///
@@ -117,7 +118,7 @@ pub(crate) trait EditorBinding {
 /// ) -> Result<(), Box<dyn std::error::Error>> {
 ///     let mut editor = plugin.editor().ok_or("this plugin has no window")?;
 ///     // At a scale of 1.0. The closure runs when the plugin asks for another size.
-///     let size = editor.open_in(Rc::clone(window), 1.0, |size| resize_window(size))?;
+///     let size = editor.open_in(Rc::clone(window), 1.0, |size| resize_window(size)).try_recv()?;
 ///     resize_window(size);
 ///     Ok(())
 /// }
@@ -154,7 +155,9 @@ impl<'a> Editor<'a> {
         })
     }
 
-    /// Opens the editor inside `parent`, shows it and returns its size. Make your window that large.
+    /// Opens the editor inside `parent` and shows it. The [`Reply`] holds its size: make your window that large.
+    ///
+    /// A CLAP or VST 3 plugin's editor is open when this returns.
     ///
     /// `parent` is kept until the plugin no longer uses it. If your app needs the window too, pass an `Rc` of it.
     ///
@@ -183,9 +186,9 @@ impl<'a> Editor<'a> {
         parent: impl HasWindowHandle + 'static,
         scale: f64,
         resize: impl FnMut(EditorSize) -> bool + 'static,
-    ) -> Result<EditorSize, Error> {
-        self.open_with(Box::new(parent), scale, Box::new(resize), None)?;
-        self.size().inspect_err(|_| self.close())
+    ) -> Reply<EditorSize> {
+        let opened = self.open_with(Box::new(parent), scale, Box::new(resize), None);
+        Reply::answered(opened.and_then(|()| self.size().inspect_err(|_| self.close())))
     }
 
     fn open_with(
@@ -231,9 +234,9 @@ impl<'a> Editor<'a> {
         parent: impl HasWindowHandle + 'static,
         scale: f64,
         resize: impl FnMut(EditorSize) -> bool + 'static,
-        mut sized: impl FnMut(EditorSize, bool),
-    ) -> Result<(), Error> {
-        self.open_with(Box::new(parent), scale, Box::new(resize), Some(&mut sized))
+        mut sized: impl FnMut(EditorSize, bool) + 'static,
+    ) -> Reply<()> {
+        Reply::answered(self.open_with(Box::new(parent), scale, Box::new(resize), Some(&mut sized)))
     }
 
     /// Tells the editor that its window gained or lost the keyboard focus.

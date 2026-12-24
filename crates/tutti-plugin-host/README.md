@@ -6,7 +6,8 @@ Runs CLAP and VST 3 plugins inside your app's process, with the same types for b
 
 An app uses it through [`tutti-plugin`](../tutti-plugin), as its `in_process` module.
 
-- `Plugin::load(source, &host, main)`: loads a plugin on the main thread. The source is a path, a path with an id (for
+- `Plugin::load(source, &host, main)`: loads a plugin on the main thread and answers in a `Reply`, which a CLAP or VST 3
+  plugin has filled when the call returns. The source is a path, a path with an id (for
   a file with several plugins) or a row of the database.
 - `Plugin`: a loaded plugin; `id`, `close`, and `as_clap_mut` / `as_vst3_mut` for what only one format has.
 - `Plugin::ports` and `Plugin::params`: what a plugin declares before it is activated. A port that cannot be read fails

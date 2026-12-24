@@ -142,7 +142,7 @@ fn in_process(path: &std::path::Path, frames: usize, plugins: usize) -> Result<F
     let mut controllers = Vec::new();
     let mut active = Vec::new();
     for _ in 0..plugins {
-        let mut plugin = tutti_plugin_host::Plugin::load(path, &host(), main)?;
+        let mut plugin = tutti_plugin_host::Plugin::load(path, &host(), main).try_recv()?;
         let layout = Layout::default_for(&plugin.ports()?);
         let (controller, processor) = plugin
             .activate::<f32>(setup(layout, frames)?)

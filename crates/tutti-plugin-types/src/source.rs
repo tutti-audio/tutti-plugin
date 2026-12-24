@@ -26,35 +26,45 @@ use crate::{Error, ErrorKind};
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PluginSource {
-    path: PathBuf,
-    id: Option<PluginId>,
+pub struct PluginSource(Source);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Source {
+    /// A plugin of a file: the one with the id, or the only one.
+    File(PathBuf, Option<PluginId>),
+    /// A plugin the system finds.
+    Id(PluginId),
 }
 
 impl PluginSource {
     /// Creates a source for the only plugin in a file.
     pub fn new(path: impl Into<PathBuf>) -> PluginSource {
-        PluginSource {
-            path: path.into(),
-            id: None,
-        }
+        PluginSource(Source::File(path.into(), None))
     }
 
     /// Says which plugin of the file to load.
     #[must_use]
-    pub fn with_id(mut self, id: PluginId) -> PluginSource {
-        self.id = Some(id);
-        self
+    pub fn with_id(self, id: PluginId) -> PluginSource {
+        PluginSource(match self.0 {
+            Source::File(path, _) => Source::File(path, Some(id)),
+            Source::Id(_) => Source::Id(id),
+        })
     }
 
-    /// Returns the path of the file.
-    pub fn path(&self) -> &Path {
-        &self.path
+    /// Returns the path of the file, or `None` for a source made of an id alone.
+    pub fn path(&self) -> Option<&Path> {
+        match &self.0 {
+            Source::File(path, _) => Some(path),
+            Source::Id(_) => None,
+        }
     }
 
-    /// Returns the id set with [`with_id`](Self::with_id).
+    /// Returns the id, if the source has one.
     pub fn id(&self) -> Option<&PluginId> {
-        self.id.as_ref()
+        match &self.0 {
+            Source::File(_, id) => id.as_ref(),
+            Source::Id(id) => Some(id),
+        }
     }
 
     /// Returns the format of the plugin: that of the id, or if there is none, the one the file's extension stands for.
@@ -63,18 +73,23 @@ impl PluginSource {
     ///
     /// [`ErrorKind::InvalidInput`] if there is no id and the extension is not that of a known format.
     pub fn format(&self) -> Result<Format, Error> {
-        match &self.id {
-            Some(id) => Ok(id.format()),
-            None => Format::from_path(&self.path).ok_or_else(|| {
+        match &self.0 {
+            Source::File(_, Some(id)) | Source::Id(id) => Ok(id.format()),
+            Source::File(path, None) => Format::from_path(path).ok_or_else(|| {
                 Error::new(
                     ErrorKind::InvalidInput,
-                    format!(
-                        "load: the name of {} says no plugin format",
-                        self.path.display()
-                    ),
+                    format!("load: the name of {} says no plugin format", path.display()),
                 )
             }),
         }
+    }
+}
+
+/// A plugin the system finds by its id. No CLAP or VST 3 plugin is found that way: those are in a file, whose path the
+/// source needs too.
+impl From<PluginId> for PluginSource {
+    fn from(id: PluginId) -> PluginSource {
+        PluginSource(Source::Id(id))
     }
 }
 

@@ -140,6 +140,7 @@ fn ends_with_the_editor(ctx: &Ctx<'_>) {
     let mut editor = controller.editor().expect("the test plugin has an editor");
     editor
         .open_in(Window::new(0x7000, || {}), 1.0, |_| true)
+        .try_recv()
         .unwrap_or_else(|e| panic!("open: {e}"));
     controller.tell(trigger::FRAME_RUN_LOOP);
     let now = late(deadline(&mut controller));

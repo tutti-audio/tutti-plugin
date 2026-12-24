@@ -130,7 +130,9 @@ fn in_process(plugin: &Path) -> Vec<(f64, f64)> {
     let library = unsafe { Library::new(plugin) }.expect("the library opens");
     // SAFETY: this thread is the one that loads and uses the plugin.
     let main = unsafe { tutti_plugin_host::MainThreadMarker::new_unchecked() };
-    let loaded = tutti_plugin_host::Plugin::load(source(plugin), &host(), main).expect("loads");
+    let loaded = tutti_plugin_host::Plugin::load(source(plugin), &host(), main)
+        .try_recv()
+        .expect("loads");
     let factory = loaded.ara_factory(main).expect("readable").expect("ARA");
     let initialized = factory
         .initialize(main, Generation::V2_3Final, AssertMode::Count)

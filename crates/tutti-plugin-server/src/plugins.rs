@@ -13,10 +13,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
-use tutti_plugin_host::Plugin;
-use tutti_plugin_host::tutti_plugin_db::{Format, PluginId};
+use tutti_plugin_host::tutti_plugin_db::Format;
+use tutti_plugin_host::{Plugin, Reply};
 use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice, ParamId, Setup};
-use tutti_plugin_types::{Host, PluginSource};
+use tutti_plugin_types::{Host, PluginSource, TryRecvError};
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{Answer, Ask, Hello, Message, PROTOCOL, Request, VERSION};
 use tutti_rt_main_thread::MainThreadMarker;
@@ -297,8 +297,16 @@ impl Plugins {
                 host_name,
                 host_version,
             } => {
-                let host = (host_name, host_version);
-                self.load(id, PluginSource::new(file), plugin, host)
+                let source = match (file.map(PluginSource::new), plugin) {
+                    (Some(source), Some(plugin)) => source.with_id(plugin),
+                    (Some(source), None) => source,
+                    (None, Some(plugin)) => PluginSource::from(plugin),
+                    (None, None) => {
+                        let what = "load: neither a file nor an id";
+                        return Err(Error::new(ErrorKind::Malformed, what));
+                    }
+                };
+                self.load(id, source, (host_name, host_version))
             }
             Ask::SetWorkgroup(workgroup) => self.set_workgroup(workgroup.as_deref()),
             Ask::Abandon => {
@@ -333,18 +341,14 @@ impl Plugins {
     fn load(
         &mut self,
         id: InstanceId,
-        mut source: PluginSource,
-        plugin: Option<PluginId>,
+        source: PluginSource,
         (host_name, host_version): (String, String),
     ) -> Result<Answer, Error> {
         let signal = Arc::new(Signal::new(self.waker.clone()));
         let raise = Arc::clone(&signal);
         let host = Host::new(host_name, host_version).with_wake(move || raise.raise());
         let window = editor::Slot::default();
-        if let Some(plugin) = plugin {
-            source = source.with_id(plugin);
-        }
-        let mut loaded = Plugin::load(source, &host, self.main)?;
+        let mut loaded = answer_now(Plugin::load(source, &host, self.main))?;
         // A CLAP plugin is asked, which is cheap. A VST 3 plugin answers only by making its view, which for many is
         // their whole interface: it is taken to have one, and an open finds out.
         let editor = loaded.format() == Format::Vst3 || loaded.editor().is_some();
@@ -557,4 +561,12 @@ impl Plugins {
 
 fn closed(name: &str) -> Error {
     Error::new(ErrorKind::Gone, format!("{name}: the plugin is closed"))
+}
+
+/// The answer of a call that a plugin of this server's formats answers at once.
+fn answer_now<T>(reply: Reply<T>) -> Result<T, Error> {
+    reply.try_recv().map_err(|error| match error {
+        TryRecvError::Failed(error) => error,
+        TryRecvError::Empty => Error::new(ErrorKind::Busy, "the plugin did not answer at once"),
+    })
 }
