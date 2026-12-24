@@ -196,7 +196,7 @@ fn seen(saved: &Saved) -> Vec<Seen> {
 
 /// The note id the plugin is given for the app's `id`: Apple's interface carries MIDI 2.0 packets, whose notes have
 /// none.
-fn told_id(format: Format, id: i32) -> i32 {
+pub(crate) fn told_id(format: Format, id: i32) -> i32 {
     match format {
         Format::Clap | Format::Vst3 => id,
         Format::Au => -1,

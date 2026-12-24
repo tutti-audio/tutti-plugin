@@ -83,6 +83,14 @@ pub(crate) enum Plugin {
 }
 
 impl Plugin {
+    /// The plugin, where it is in this process.
+    pub(crate) fn local(&mut self) -> Option<&mut host::Plugin> {
+        match self {
+            Plugin::Local(local) => Some(local),
+            Plugin::Remote(_) => None,
+        }
+    }
+
     pub(crate) fn load(
         hosting: Hosting<'_>,
         main: tutti_rt_main_thread::MainThreadMarker,
@@ -146,7 +154,10 @@ impl Plugin {
     #[expect(clippy::wrong_self_convention, reason = "the hostings' name")]
     pub(crate) fn to_plain(&mut self, id: ParamId, value: Normalized) -> Result<f64, Error> {
         match self {
-            Plugin::Local(plugin) => plugin.to_plain(id, value),
+            Plugin::Local(plugin) => {
+                let ids = ids_of(&plugin.plugin_id());
+                plugin.to_plain(ids.host_id(id), value)
+            }
             Plugin::Remote(plugin) => answer(&plugin.to_plain(id, value)),
         }
     }
@@ -154,7 +165,10 @@ impl Plugin {
     #[expect(clippy::wrong_self_convention, reason = "the hostings' name")]
     pub(crate) fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
         match self {
-            Plugin::Local(plugin) => plugin.to_normalized(id, plain),
+            Plugin::Local(plugin) => {
+                let ids = ids_of(&plugin.plugin_id());
+                plugin.to_normalized(ids.host_id(id), plain)
+            }
             Plugin::Remote(plugin) => answer(&plugin.to_normalized(id, plain)),
         }
     }
@@ -165,14 +179,20 @@ impl Plugin {
         value: Normalized,
     ) -> Result<String, Error> {
         match self {
-            Plugin::Local(plugin) => plugin.value_to_text(id, value),
+            Plugin::Local(plugin) => {
+                let ids = ids_of(&plugin.plugin_id());
+                plugin.value_to_text(ids.host_id(id), value)
+            }
             Plugin::Remote(plugin) => answer(&plugin.value_to_text(id, value)),
         }
     }
 
     pub(crate) fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
         match self {
-            Plugin::Local(plugin) => plugin.text_to_value(id, text),
+            Plugin::Local(plugin) => {
+                let ids = ids_of(&plugin.plugin_id());
+                plugin.text_to_value(ids.host_id(id), text)
+            }
             Plugin::Remote(plugin) => answer(&plugin.text_to_value(id, text)),
         }
     }
@@ -316,14 +336,20 @@ impl Plugin {
 
     pub(crate) fn save(&mut self, purpose: StatePurpose) -> Result<State, Error> {
         match self {
-            Plugin::Local(plugin) => plugin.save(purpose),
+            Plugin::Local(plugin) => {
+                let ids = ids_of(&plugin.plugin_id());
+                ids.numbered_state(plugin.save(purpose))
+            }
             Plugin::Remote(plugin) => answer(&plugin.save(purpose)),
         }
     }
 
     pub(crate) fn restore(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
         match self {
-            Plugin::Local(plugin) => plugin.restore(state, purpose),
+            Plugin::Local(plugin) => {
+                let ids = ids_of(&plugin.plugin_id());
+                plugin.restore(&ids.state_to_host(state), purpose)
+            }
             Plugin::Remote(plugin) => answer(&plugin.restore(state, purpose)),
         }
     }
@@ -345,6 +371,11 @@ pub(crate) enum Controller {
 }
 
 impl Controller {
+    /// Whether the plugin is an Audio Unit in this process.
+    pub(crate) fn is_au(&self) -> bool {
+        matches!(self, Controller::Local(_, ids) if ids.is_au())
+    }
+
     pub(crate) fn activation(&self) -> &Activation {
         match self {
             Controller::Local(controller, _) => controller.activation(),
@@ -445,6 +476,20 @@ impl Controller {
 
     /// In process, what the plugin told the host. From a server, the same after a call that the server answers once it
     /// has taken what the blocks before it raised: a save, the one call that changes nothing.
+    /// As the hosting's `set_controller_value`, in process only.
+    pub(crate) fn set_controller_value(
+        &mut self,
+        id: ParamId,
+        value: Normalized,
+    ) -> Result<(), Error> {
+        match self {
+            Controller::Local(controller, ids) => {
+                controller.set_controller_value(ids.host_id(id), value)
+            }
+            Controller::Remote(_) => in_process_only(),
+        }
+    }
+
     pub(crate) fn take_notices(&mut self) -> Vec<Notice> {
         match self {
             Controller::Local(controller, ids) => ids.notices(controller.take_notices()),
@@ -512,7 +557,7 @@ impl Controller {
 
     pub(crate) fn save(&mut self, purpose: StatePurpose) -> Result<State, Error> {
         match self {
-            Controller::Local(controller, _) => controller.save(purpose),
+            Controller::Local(controller, ids) => ids.numbered_state(controller.save(purpose)),
             Controller::Remote(controller) => answer(&controller.save(purpose)),
         }
     }
@@ -523,7 +568,10 @@ impl Controller {
         purpose: StatePurpose,
     ) -> Result<Vec<(ParamId, Error)>, Error> {
         match self {
-            Controller::Local(controller, ids) => ids.errors(controller.restore(state, purpose)),
+            Controller::Local(controller, ids) => {
+                let state = ids.state_to_host(state);
+                ids.errors(controller.restore(&state, purpose))
+            }
             Controller::Remote(controller) => answer(&controller.restore(state, purpose)),
         }
     }
@@ -671,7 +719,19 @@ impl<F: Float> Processor<F> {
         modulation: Timed<ParamModulation>,
     ) -> Result<(), PushError<Timed<ParamModulation>>> {
         match self {
-            Processor::Local(processor, _) => processor.push_modulation(modulation),
+            Processor::Local(processor, ids) => {
+                let called = |mut modulation: Timed<ParamModulation>, id| {
+                    modulation.value.id = id;
+                    modulation
+                };
+                let number = modulation.value.id;
+                processor
+                    .push_modulation(called(modulation, ids.host_id(number)))
+                    .map_err(|refused| {
+                        let kind = refused.kind();
+                        PushError::new(kind, called(refused.into_inner(), number))
+                    })
+            }
             Processor::Remote(processor) => processor.push_modulation(modulation),
         }
     }

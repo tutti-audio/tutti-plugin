@@ -79,7 +79,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     ];
     if format == Format::Au {
         // An Audio Unit's parameter is set at the call: a value of the controller's is never pending.
-        list.retain(|(name, _)| *name != "a_value_is_pending_until_delivered");
+        list.retain(|(name, _)| *name != "a_value_is_pending_until_the_plugin_has_it");
         list.push(("a_value_is_the_units_at_the_call", set_at_the_call));
     }
     list.extend(format_cases(format));
@@ -472,11 +472,12 @@ fn what_takes_no_value_is_listed(ctx: &Ctx<'_>) {
     expected.sort_by_key(|&(number, _)| ids.host_id(id(number)));
     assert_eq!(listed, expected);
     let accepts = processor.accepts();
+    let called = |number| crate::ids::Ids::of(ctx.format).host_id(id(number));
     assert_eq!(
-        accepts.check_change(id(spec::id::METER)),
+        accepts.check_change(called(spec::id::METER)),
         Err(PushErrorKind::ReadOnly)
     );
-    assert!(accepts.check_change(id(spec::id::GAIN)).is_ok());
+    assert!(accepts.check_change(called(spec::id::GAIN)).is_ok());
     end(controller, processor);
 }
 

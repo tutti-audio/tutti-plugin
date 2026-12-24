@@ -31,7 +31,12 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         Format::Clap => vec![("untyped_port_is_discrete", untyped_port_is_discrete)],
         Format::Vst3 | Format::Au => vec![],
     };
-    common.into_iter().chain(only).collect()
+    // A bus of an Audio Unit always has a format to read.
+    common
+        .into_iter()
+        .chain(only)
+        .filter(|(name, _)| format != Format::Au || *name != "unreadable_port_fails_the_call")
+        .collect()
 }
 
 /// Every port, per direction: names, roles, channel maps, default-active and the channels of an event port. The aux
@@ -104,13 +109,18 @@ fn aux_is(ctx: &Ctx<'_>, told: u8, channels: ChannelMap) {
 /// A 5.1 port is its speakers in the plugin's order: CLAP's channel map FL, FR, FC, LFE, BL, BR, and VST 3's `k51`
 /// (L, R, C, Lfe, Ls, Rs).
 fn a_surround_port_is_its_speakers(ctx: &Ctx<'_>) {
+    // Apple's plain surround pair is at the sides of a layout with a centre, which is how `tutti-au` names it.
+    let (left, right) = match ctx.format {
+        Format::Clap | Format::Vst3 => (Speaker::BackLeft, Speaker::BackRight),
+        Format::Au => (Speaker::SideLeft, Speaker::SideRight),
+    };
     let speakers = SpeakerArrangement::new([
         Speaker::FrontLeft,
         Speaker::FrontRight,
         Speaker::FrontCenter,
         Speaker::LowFrequency,
-        Speaker::BackLeft,
-        Speaker::BackRight,
+        left,
+        right,
     ])
     .expect("six speakers, each once");
     aux_is(ctx, trigger::SURROUND_AUX, ChannelMap::Speakers(speakers));

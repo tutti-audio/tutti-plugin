@@ -1006,7 +1006,7 @@ pub fn unreadable_param_cause(format: Format) -> &'static str {
     match format {
         Format::Clap => "not a whole number of steps",
         Format::Vst3 => "negative step count",
-        Format::Au => "invalid range",
+        Format::Au => "above the last end",
     }
 }
 

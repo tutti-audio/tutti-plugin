@@ -52,7 +52,22 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
             controller_class_is_not_a_plugin,
         ));
     }
-    list.extend(crate::bind_point::cases());
+    // An Audio Unit has no bind point: `tutti-au` keeps no value for it.
+    if format != Format::Au {
+        list.extend(crate::bind_point::cases());
+    } else {
+        // It is loaded by its id and not from a file, its load raises the wake with its answer, and Apple's interface
+        // tells a unit no name of its host.
+        list.retain(|(name, _)| {
+            !matches!(
+                *name,
+                "the_plugin_is_told_the_hosts_name"
+                    | "missing_library_is_io"
+                    | "not_a_library_is_refused"
+                    | "wake_is_not_raised_by_load"
+            )
+        });
+    }
     list.extend(crate::ports::cases(format));
     list.extend(crate::params::cases(format));
     list.extend(crate::lifecycle::cases(format));
@@ -310,7 +325,14 @@ fn trigger_blob(before: &Saved, word: u32, trigger: u8, gain: Option<f64>) -> Ve
 /// Restores into the inactive test plugin a state with the script `word` and the trigger `trigger`, which it tells its
 /// host of.
 pub(crate) fn trigger_plugin(plugin: &mut Plugin, word: u32, trigger: u8) {
-    let blob = trigger_blob(&transcripts(plugin)[0], word, trigger, None);
+    let before = &transcripts(plugin)[0];
+    // A state load is an Audio Unit's values notice, so its trigger alone is set on the parameter.
+    let value = f64::from(trigger) / 255.0;
+    let unit = plugin.local().filter(|_| before.word == word);
+    if unit.is_some_and(|plugin| crate::au::script(plugin, value)) {
+        return;
+    }
+    let blob = trigger_blob(before, word, trigger, None);
     configure_blob(plugin, blob);
 }
 
@@ -321,7 +343,18 @@ pub(crate) fn trigger_controller(
     trigger: u8,
     gain: Option<f64>,
 ) {
-    let blob = trigger_blob(&controller_transcripts(controller)[0], word, trigger, gain);
+    let before = &controller_transcripts(controller)[0];
+    let value = f64::from(trigger) / 255.0;
+    if gain.is_none() && controller.is_au() {
+        if before.word != word {
+            // The state load that brings the word is a values notice of its own, which the case is not about.
+            configure_controller(controller, word);
+            let _ = controller.take_notices();
+        }
+        crate::au::script_controller(controller, value);
+        return;
+    }
+    let blob = trigger_blob(before, word, trigger, gain);
     configure_controller_blob(controller, blob);
 }
 

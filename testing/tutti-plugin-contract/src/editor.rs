@@ -665,14 +665,17 @@ fn closed_with_plugin(ctx: &Ctx<'_>) {
         }),
     ];
     for (name, finish) in ends {
-        let mut plugin = plugin(ctx);
-        let (window, handle, at_drop) = watched(ctx);
-        settle(&editor(plugin.editor()).open_in(window, 2.0, |_| true)).expect("open");
-        assert!(in_use(ctx, handle), "{name}: the editor holds its window");
-        let serial = serial(transcripts(&mut plugin));
         // Loaded before the end, so that the library, and what it remembers of the ended object, stays.
         let mut probe = crate::cases::load(ctx);
-        finish(ctx, plugin);
+        let (serial, at_drop) = crate::au::pool(|| {
+            let mut plugin = plugin(ctx);
+            let (window, handle, at_drop) = watched(ctx);
+            settle(&editor(plugin.editor()).open_in(window, 2.0, |_| true)).expect("open");
+            assert!(in_use(ctx, handle), "{name}: the editor holds its window");
+            let serial = serial(transcripts(&mut plugin));
+            finish(ctx, plugin);
+            (serial, at_drop)
+        });
         assert_eq!(
             at_drop.get(),
             Some(false),

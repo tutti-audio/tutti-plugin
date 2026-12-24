@@ -2,7 +2,7 @@
 //! knows a parameter by the hash of its key path, so the wrappers of the `hosting` module translate in both directions.
 //! An id the host gives that is no such hash stays as it is, so that it equals no number and fails its case.
 
-use tutti_plugin_types::{Error, Notice, ParamId};
+use tutti_plugin_types::{Error, Notice, ParamId, State};
 
 use crate::Format;
 
@@ -29,6 +29,11 @@ impl Ids {
         }
     }
 
+    /// Whether the plugin is an Audio Unit, whose ids are hashes.
+    pub(crate) fn is_au(self) -> bool {
+        self.hashed
+    }
+
     /// The id the host knows parameter `number` by.
     pub(crate) fn host_id(self, number: ParamId) -> ParamId {
         let path = KEY_PATHS.get(number.get() as usize);
@@ -47,6 +52,23 @@ impl Ids {
             .iter()
             .position(|path| ParamId::from_name(path) == id);
         number.map_or(id, |number| ParamId::new(number as u32))
+    }
+
+    /// `state` with its pending values called as the host calls them.
+    pub(crate) fn state_to_host(self, state: &State) -> State {
+        let mut state = state.clone();
+        for (id, _) in &mut state.pending {
+            *id = self.host_id(*id);
+        }
+        state
+    }
+
+    /// `state`, of the host, with its pending values called by their numbers.
+    pub(crate) fn numbered_state(self, state: Result<State, Error>) -> Result<State, Error> {
+        state.map(|mut state| {
+            state.pending = self.values(std::mem::take(&mut state.pending));
+            state
+        })
     }
 
     pub(crate) fn values<T>(self, list: Vec<(ParamId, T)>) -> Vec<(ParamId, T)> {

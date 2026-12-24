@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::hosting::{Controller, Hosting, Plugin, Processor};
 use tutti_buffers::Float;
 use tutti_plugin_host::ControllerCounts;
-use tutti_plugin_types::{Notice, ParamId, RestartReasons, TrackInfo};
+use tutti_plugin_types::{EditKind, Notice, ParamId, RestartReasons, TrackInfo};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Latency, Losses, Normalized, Samples, Tail};
 
@@ -341,7 +341,18 @@ fn waiting_values(ctx: &Ctx<'_>) {
     };
 
     let (mut controller, mut processor) = changed();
-    assert_eq!(controller.take_notices(), [params(true, false)]);
+    let told = match ctx.format {
+        Format::Clap | Format::Vst3 => vec![params(true, false)],
+        // A unit that changes a value of its own sets it on its parameter, which is told as an edit too.
+        Format::Au => vec![
+            params(true, false),
+            Notice::Edit {
+                id: gain,
+                kind: EditKind::Value(n(0.25)),
+            },
+        ],
+    };
+    assert_eq!(controller.take_notices(), told);
     // A VST 3 value that waited becomes the controller's.
     let waiting = match ctx.format {
         Format::Clap | Format::Au => vec![],

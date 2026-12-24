@@ -314,6 +314,22 @@ fn interleaved(ctx: &Ctx<'_>) {
         &mut processor,
         trigger::EDIT_INTERLEAVED,
     );
+    if ctx.format == Format::Au {
+        // Apple's observers keep the order of one parameter's changes and none between parameters.
+        let notices = controller.take_notices();
+        for (param, at) in [(gain, 0.75), (tone, 0.25)] {
+            let of: Vec<_> = notices
+                .iter()
+                .filter(|n| matches!(n, Notice::Edit { id, .. } if id.get() == param))
+                .cloned()
+                .collect();
+            let gesture = [begin(param), value(param, at), done(param)];
+            assert_eq!(of, gesture, "{notices:?}");
+        }
+        assert_eq!(notices.len(), 6, "{notices:?}");
+        end(controller, processor);
+        return;
+    }
     let expected = if clap(ctx.format) {
         [
             begin(gain),

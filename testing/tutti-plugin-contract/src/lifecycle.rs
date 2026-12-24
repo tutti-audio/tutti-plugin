@@ -1,6 +1,6 @@
 //! The cases of the lifecycle: `Plugin::activate`, and `Controller::{deactivate, close}`.
 
-use crate::hosting::{Controller, Plugin, Processor};
+use crate::hosting::{Controller, Hosting, Plugin, Processor};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
 use tutti_plugin_host::Failed;
 use tutti_plugin_types::{ErrorKind, Layout, ProcessMode, Setup};
@@ -172,7 +172,14 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         // Apple's interface has no event bus to switch and no deactivation a unit refuses.
         Format::Au => vec![],
     };
-    common.into_iter().chain(only).collect()
+    // An Audio Unit declines 64-bit samples always, which `process` has a case of.
+    common
+        .into_iter()
+        .chain(only)
+        .filter(|(name, _)| {
+            format != Format::Au || *name != "f64_is_a_width_the_plugin_may_decline"
+        })
+        .collect()
 }
 
 const RATE: f64 = 44_100.0;
@@ -618,7 +625,12 @@ fn a_processor_of_another_plugin_is_handed_back(ctx: &Ctx<'_>) {
 
 /// The plugins of the two formats have ids of their own, so a processor of the other format is handed back too.
 fn a_processor_of_the_other_format_is_handed_back(ctx: &Ctx<'_>) {
-    for &format in Format::ALL.iter().filter(|&&format| format != ctx.format) {
+    // A server hosts no Audio Unit.
+    let hosted = |format| format != Format::Au || matches!(ctx.hosting, Hosting::InProcess);
+    for &format in Format::ALL
+        .iter()
+        .filter(|&&format| format != ctx.format && hosted(format))
+    {
         let (a, pa) = activated(ctx);
         let (b, pb) = activated(&Ctx { format, ..*ctx });
         let failed = a.close(pb).expect_err("another plugin's processor");

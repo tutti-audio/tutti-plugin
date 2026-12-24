@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, Instant};
 
 use core_foundation_sys::runloop::{CFRunLoopRunInMode, kCFRunLoopDefaultMode};
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -133,4 +133,41 @@ pub(crate) fn property_list(blob: &[u8]) -> Vec<u8> {
 /// The transcript in the state `bytes` of an Audio Unit.
 pub(crate) fn blob_of(bytes: &[u8]) -> Vec<u8> {
     tutti_shared_plugin::transcript_blob(bytes).expect("a state with a transcript")
+}
+
+/// Sets `Script` on an inactive unit to `value`, which tells its host what it names, as a control of the unit's view
+/// would. `false` for a plugin that is no Audio Unit.
+pub(crate) fn script(plugin: &mut tutti_plugin_host::Plugin, value: f64) -> bool {
+    let Some(unit) = plugin.as_au_mut() else {
+        return false;
+    };
+    set_script(unit.parameters(), value);
+    true
+}
+
+/// [`script`] of an active unit.
+pub(crate) fn script_controller(
+    controller: &mut tutti_plugin_host::Controller,
+    value: f64,
+) -> bool {
+    let Some(unit) = controller.as_au_mut() else {
+        return false;
+    };
+    set_script(unit.parameters(), value);
+    true
+}
+
+fn set_script(parameters: Vec<tutti_plugin_host::tutti_au::Parameter>, value: f64) {
+    let script = parameters
+        .into_iter()
+        .find(|parameter| parameter.key_path() == "script")
+        .expect("the test plugin has `Script`");
+    // The parameter's plain range is 0..=255.
+    script.set_value((value * 255.0) as f32);
+}
+
+/// Runs `body` in an autorelease pool, as a turn of an app's event loop is: a trial's thread has none, and what AppKit
+/// releases later would never go.
+pub(crate) fn pool<R>(body: impl FnOnce() -> R) -> R {
+    autoreleasepool(|_| body())
 }

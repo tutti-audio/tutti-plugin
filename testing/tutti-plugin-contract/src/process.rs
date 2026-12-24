@@ -456,9 +456,14 @@ fn each_block_tells_its_frames_time_and_ports(ctx: &Ctx<'_>) {
         let mut outputs = [Audio::unwritten(2, frames)];
         block(&mut processor, frames, time, &inputs, &mut outputs).expect("a block");
     }
+    // An Audio Unit is always given a sample time: the host's own count where the app gives none.
+    let untimed = match ctx.format {
+        Format::Clap | Format::Vst3 => -1.0,
+        Format::Au => 0.0,
+    };
     assert_eq!(
         controller_records(&mut controller, Kind::Block),
-        [(64, -1.0), (32, 48_000.0), (16, 48_032.0)]
+        [(64, untimed), (32, 48_000.0), (16, 48_032.0)]
     );
     let ports = controller_records(&mut controller, Kind::BusChannels);
     assert_eq!(ports, spec::block_ports(ctx.format).repeat(3));
@@ -736,7 +741,10 @@ fn output_lists_are_never_null(ctx: &Ctx<'_>) {
 /// is, and the caller's mode is as it was after.
 fn denormals_are_flushed(ctx: &Ctx<'_>) {
     denormals::<f32>(ctx, f32::MIN_POSITIVE);
-    denormals::<f64>(ctx, f64::MIN_POSITIVE);
+    // An Audio Unit processes 32-bit samples alone.
+    if ctx.format != Format::Au {
+        denormals::<f64>(ctx, f64::MIN_POSITIVE);
+    }
 }
 
 fn denormals<F: Float + PartialEq + std::fmt::Debug>(ctx: &Ctx<'_>, tiny: F) {

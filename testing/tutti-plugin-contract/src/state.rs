@@ -656,7 +656,8 @@ fn ends_early(ctx: &Ctx<'_>) {
     // Apple's interface has no refusal of a state: what the unit is not given is a list cut short.
     let kind = match ctx.format {
         Format::Clap | Format::Vst3 => ErrorKind::Refused,
-        Format::Au => ErrorKind::Malformed,
+        // Bytes that are no property list are the caller's mistake.
+        Format::Au => ErrorKind::InvalidInput,
     };
     assert_error(
         plugin.restore(&state, StatePurpose::Project),

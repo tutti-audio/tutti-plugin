@@ -339,13 +339,48 @@ fn a_full_output(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
+/// What the output has of a second block. An Audio Unit's notes are told by their keys, whose per-note controllers
+/// stay with the key (M2-104): the note at key 60 begins with what the first block left there, and the first block's
+/// note, which still sounds, is moved by each later controller of the key as the new one is, the older first.
+fn written_again(format: Format) -> Vec<Timed<OutEvent<'static>>> {
+    let events = written_events(format);
+    if format != Format::Au {
+        return events;
+    }
+    // Ids are named in the order they appear: this block's two notes, then the older one.
+    let of = |event: &Timed<OutEvent<'static>>, offset, note| {
+        let mut copy = *event;
+        copy.offset = offset;
+        if let OutEvent::NoteExpression { id, .. } = &mut copy.value {
+            *id = OutNoteId::new(note);
+        }
+        copy
+    };
+    let is_expression =
+        |e: &&Timed<OutEvent<'static>>| matches!(e.value, OutEvent::NoteExpression { .. });
+    let left: Vec<_> = events
+        .iter()
+        .filter(is_expression)
+        .map(|event| of(event, events[0].offset, 0))
+        .collect();
+    let mut again: Vec<_> = events
+        .iter()
+        .flat_map(|event| {
+            let older = is_expression(&event).then(|| of(event, event.offset, 2));
+            older.into_iter().chain([*event])
+        })
+        .collect();
+    again.splice(1..1, left);
+    again
+}
+
 /// Each block's lists are its own; the count is cumulative; a block that does not run leaves them empty.
 fn each_block_anew(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::EMIT);
     let mut out = Output::new(&Capacity::default());
     written(&mut processor, &mut out);
     written(&mut processor, &mut out);
-    assert_eq!(events_of(ctx.format, &out), written_events(ctx.format));
+    assert_eq!(events_of(ctx.format, &out), written_again(ctx.format));
     assert_eq!(out.params(), written_values(ctx.format));
     assert_eq!(out.lost(), Losses::lost(2 * not_carried(ctx.format)));
 

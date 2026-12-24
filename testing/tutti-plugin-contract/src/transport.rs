@@ -291,6 +291,8 @@ fn the_bar_is_told(ctx: &Ctx<'_>) {
             Transport {
                 bar: Some(bar_at(beats, note, beat)),
                 beat: Some(Beat::new(beat)),
+                // An Audio Unit is given a musical context only when a tempo is known.
+                tempo: (ctx.format == Format::Au).then(|| bpm(120.0)),
                 ..Transport::default()
             },
         );

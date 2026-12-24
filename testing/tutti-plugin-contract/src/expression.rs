@@ -201,7 +201,7 @@ fn au_expressions(
         let fraction = f64::from(second) / f64::from(u32::MAX);
         assert!((fraction - value).abs() < 1e-6, "{seen:?} is not {value}");
     }
-    assert_eq!(processor.counts().input_events_dropped, Losses::refused(3));
+    assert_eq!(processor.counts().input_events_dropped, Losses::lost(3));
 }
 
 /// A volume of zero is taken and reaches the plugin as silence: VST 3's 0 (`ivstnoteexpression.h`), and for CLAP,
@@ -416,7 +416,8 @@ fn midi_arrives(ctx: &Ctx<'_>) {
 }
 
 /// An Audio Unit is given each channel voice message as its MIDI 2.0 translation (M2-104 D.3), whose values are scaled
-/// up and keep their 7 or 14 bits at the top; a bank select has none, and goes as the MIDI 1.0 message it is.
+/// up and keep their 7 or 14 bits at the top. A bank select has no message of its own there: the Program Change that
+/// follows one carries the bank, with its Bank Valid bit set.
 fn au_midi_arrives(controller: &mut Controller, processor: &mut Processor<f32>) {
     let seven = |v| U7::new(v).expect("a data byte");
     let control = |number, value| Message::ControlChange {
@@ -436,6 +437,8 @@ fn au_midi_arrives(controller: &mut Controller, processor: &mut Processor<f32>) 
             },
         ),
         (0, control(0, 5)),
+        (0, control(32, 6)),
+        (0, Message::ProgramChange(seven(9))),
     ];
     for (at, (channel, message)) in (0..).zip(messages) {
         let event = Event::Midi {
@@ -455,7 +458,8 @@ fn au_midi_arrives(controller: &mut Controller, processor: &mut Processor<f32>) 
         (0x40A0_3C00, 25, 127),
     ];
     let all = heard(controller);
-    assert_eq!(all.len(), messages.len(), "{all:?}");
+    // The two controllers of the bank are no messages of the unit's own.
+    assert_eq!(all.len(), expected.len() + 1, "{all:?}");
     for (at, (seen, (word, shift, value))) in (0..).zip(all.iter().zip(expected)) {
         let Seen::Ump(first, second, offset) = *seen else {
             panic!("not a packet: {seen:?}");
@@ -466,7 +470,7 @@ fn au_midi_arrives(controller: &mut Controller, processor: &mut Processor<f32>) 
             "{all:?}"
         );
     }
-    assert_eq!(all[5], Seen::Midi(0, [0xB0, 0, 5], 5));
+    assert_eq!(all[5], Seen::Ump(0x40C0_0001, 0x0900_0506, 7), "{all:?}");
     assert_eq!(processor.counts().input_events_dropped, Losses::ZERO);
 }
 
@@ -501,7 +505,7 @@ fn sysex_arrives(ctx: &Ctx<'_>) {
     // A packet carries a whole message between its F0 and F7, which these two have; the others are counted.
     if ctx.format == Format::Au {
         expected.truncate(2);
-        assert_eq!(processor.counts().input_events_dropped, Losses::refused(2));
+        assert_eq!(processor.counts().input_events_dropped, Losses::lost(2));
     }
     assert_eq!(heard(&mut controller), expected);
     run(&mut processor);

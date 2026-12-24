@@ -70,3 +70,15 @@ pub(crate) fn property_list(_: &[u8]) -> Vec<u8> {
 pub(crate) fn blob_of(_: &[u8]) -> Vec<u8> {
     unreachable!("this platform has no Audio Units")
 }
+
+pub(crate) fn script(_: &mut tutti_plugin_host::Plugin, _: f64) -> bool {
+    false
+}
+
+pub(crate) fn script_controller(_: &mut tutti_plugin_host::Controller, _: f64) -> bool {
+    false
+}
+
+pub(crate) fn pool<R>(body: impl FnOnce() -> R) -> R {
+    body()
+}

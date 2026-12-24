@@ -29,7 +29,12 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         )],
         Format::Au => vec![],
     };
-    common.into_iter().chain(only).collect()
+    // Apple's interface has no bypass or periodic flag.
+    common
+        .into_iter()
+        .chain(only)
+        .filter(|(name, _)| format != Format::Au || *name != "bypass_enum_and_periodic_are_told")
+        .collect()
 }
 
 /// `info` is parameter `expected`: id, name, group, range ends and steps, flags, and the default to the digits a plain
@@ -48,8 +53,13 @@ fn assert_param(format: Format, info: &ParamInfo, expected: &Param) {
         "{name}: steps"
     );
     assert_eq!(info.flags(), spec::flags(format, expected), "{name}: flags");
+    // An Audio Unit's values are `f32`s.
+    let default = match format {
+        Format::Clap | Format::Vst3 => expected.default,
+        Format::Au => f64::from(expected.default as f32),
+    };
     assert!(
-        (info.default_value() - expected.default).abs() <= 1e-9 * expected.default.abs().max(1.0),
+        (info.default_value() - default).abs() <= 1e-9 * default.abs().max(1.0),
         "{name}: default {} is not {}",
         info.default_value(),
         expected.default

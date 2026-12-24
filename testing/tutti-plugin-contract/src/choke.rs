@@ -12,7 +12,7 @@ use tutti_units::{Losses, Samples};
 use crate::cases::{Case, Ctx, configure_controller};
 use crate::events::{
     Seen, address, assert_refused, count, event, heard, key, off, on, push, reset, run, start,
-    start_with,
+    start_with, told_id,
 };
 use crate::process::{Audio, block, end, main_signal, on_audio_thread};
 use crate::{Format, spec};
@@ -179,10 +179,16 @@ fn not_delivered(ctx: &Ctx<'_>) {
     );
     assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
     run(&mut processor);
-    assert_eq!(given(&mut controller, 0), [("on", address(60), 1, 0)]);
+    assert_eq!(
+        given(&mut controller, 0),
+        [("on", address(60), told_id(ctx.format, 1), 0)]
+    );
     reset(&mut processor);
     run(&mut processor);
-    assert_eq!(given(&mut controller, 1), [("off", address(60), 1, 0)]);
+    assert_eq!(
+        given(&mut controller, 1),
+        [("off", address(60), told_id(ctx.format, 1), 0)]
+    );
     end(controller, processor);
 }
 
