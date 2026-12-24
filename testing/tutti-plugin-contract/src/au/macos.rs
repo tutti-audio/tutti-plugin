@@ -49,6 +49,16 @@ pub(crate) fn answer<T>(reply: &Reply<T>, woken: &Receiver<()>) -> Result<T, Err
     }
 }
 
+/// Runs this thread's run loop until `ready`.
+pub(crate) fn pump_until(ready: impl Fn() -> bool) {
+    #[allow(clippy::disallowed_types, reason = "a bound against a hang")]
+    let deadline = Instant::now() + LIMIT;
+    while !ready() {
+        assert!(Instant::now() < deadline, "nothing happened");
+        pump();
+    }
+}
+
 /// The answer of `reply`, which no wake is heard for.
 pub(crate) fn settle<T>(reply: &Reply<T>) -> Result<T, Error> {
     let (woken, _waker) = waker();
@@ -105,7 +115,8 @@ pub(crate) struct View(Retained<NSView>);
 
 impl View {
     pub(crate) fn new() -> View {
-        // SAFETY: the harness has no main thread; a view in no window is made and used by one trial's thread alone.
+        // SAFETY: not so here, as the trials run on threads of their own. The view is in no window and one thread alone
+        // uses it, which AppKit bears but does not promise.
         let main = unsafe { MainThreadMarker::new_unchecked() };
         let size = NSSize::new(800.0, 600.0);
         let view = NSView::initWithFrame(NSView::alloc(main), NSRect::new(NSPoint::ZERO, size));

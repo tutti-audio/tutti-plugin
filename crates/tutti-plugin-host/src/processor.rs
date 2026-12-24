@@ -175,9 +175,11 @@ impl<F: Float> Processor<F> {
     /// | [`Midi`](Event::Midi) | ports that take MIDI, any message but notes | polyphonic key pressure; control change, channel pressure and pitch bend if the plugin has a parameter for them | every event port |
     /// | [`SysEx`](Event::SysEx) | ports that take MIDI | every event port | every event port |
     ///
-    /// An Audio Unit is sent all of these as MIDI 2.0 messages. A bank select goes with the next program change, and an
-    /// RPN or NRPN is one message with its value, as MIDI 2.0 has them. A volume expression above 1 has no message: it is dropped with the block and
-    /// counted in [`input_events_dropped`](ProcessorCounts::input_events_dropped).
+    /// An Audio Unit is sent all of these as MIDI 2.0 messages. A bank select goes with the next program change. A data
+    /// entry becomes a message with the RPN or NRPN that is selected and its value so far. These have no message, and are
+    /// counted in [`input_events_dropped`](ProcessorCounts::input_events_dropped): a volume expression above 1, a data
+    /// entry (controller 6) with no RPN or NRPN selected, and a velocity prefix (controller 88). The lower half of a data
+    /// entry (controller 38) with none selected changes nothing and is not counted.
     ///
     /// VST 3 has no MIDI controllers. A plugin can instead name a parameter for each one (`IMidiMapping`), and the
     /// message then changes that parameter. It counts as a parameter change and not as an event, and changes even a

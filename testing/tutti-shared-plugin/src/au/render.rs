@@ -268,7 +268,7 @@ unsafe fn render(
     let aux = (channels[1] > 0).then(|| &inputs[2 * PLANE..][..n]);
     for (c, spare) in spare.chunks_mut(PLANE).enumerate().take(out_channels) {
         // SAFETY: the list has `out_channels` buffers.
-        let buffer = unsafe { &mut (&mut (*out).buffers)[c] };
+        let buffer = unsafe { &mut *(&raw mut (*out).buffers).cast::<AudioBuffer>().add(c) };
         if buffer.mData.is_null() {
             buffer.mData = spare.as_mut_ptr().cast();
         }

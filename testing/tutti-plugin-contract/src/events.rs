@@ -65,8 +65,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("pushes_and_blocks_allocate_nothing", nothing_allocates),
     ];
     if format == Format::Au {
-        // Nothing tells two notes of one key apart in a packet, and a value the processor is not given goes to the
-        // unit at once, so it waits for no block.
+        // Nothing tells two notes of one key apart in a packet, and a value of the controller's goes to the unit at
+        // once, so only the processor's can wait.
         list.retain(|(name, _)| {
             !matches!(
                 *name,
@@ -95,7 +95,16 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             "a_change_starts_from_what_the_plugin_wrote",
             the_kept_value_follows_the_plugin,
         )],
-        Format::Au => vec![],
+        Format::Au => vec![
+            (
+                "a_parameter_with_no_range_is_refused",
+                a_parameter_with_no_range,
+            ),
+            (
+                "pushed_changes_go_before_a_processors_value",
+                changes_and_a_processors_value,
+            ),
+        ],
     }
 }
 
@@ -821,6 +830,28 @@ fn changes_as_the_format_reads_them(ctx: &Ctx<'_>) {
         &[(0, 0.5), (20, 0.0)],
         &[(0, 0.5), (19, 0.5), (20, 0.0)],
     );
+    end(controller, processor);
+}
+
+/// As [`changes_and_values_share_room`], with a value set on the processor.
+fn changes_and_a_processors_value(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
+        setup.capacity.param_changes = count(2);
+    });
+    let (gain, mode, tone) = (spec::id::GAIN, spec::id::MODE, spec::id::TONE);
+    let given = |controller: &mut Controller, processor: &mut Processor<f32>| -> Vec<u32> {
+        run(processor);
+        param_changes(controller).iter().map(|p| p.0).collect()
+    };
+    processor
+        .set_value(change(0, mode, 1.0).value)
+        .expect("a value");
+    push_value(&mut processor, 0, gain, 0.25);
+    push_value(&mut processor, 0, tone, 0.5);
+    assert_eq!(given(&mut controller, &mut processor), [gain, tone]);
+    assert!(processor.has_pending_values());
+    assert_eq!(given(&mut controller, &mut processor), [gain, tone, mode]);
+    assert!(!processor.has_pending_values());
     end(controller, processor);
 }
 

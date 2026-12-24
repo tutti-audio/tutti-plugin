@@ -18,6 +18,11 @@ pub(crate) fn answer<T>(reply: &Reply<T>, (): &()) -> Result<T, Error> {
     answer_now(reply)
 }
 
+/// Nothing waits.
+pub(crate) fn pump_until(ready: impl Fn() -> bool) {
+    assert!(ready(), "nothing happens later");
+}
+
 /// The answer of a plugin that gives it at once, as every format here does.
 fn answer_now<T>(reply: &Reply<T>) -> Result<T, Error> {
     reply.try_recv().map_err(|error| match error {

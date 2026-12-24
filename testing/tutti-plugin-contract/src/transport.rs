@@ -78,7 +78,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             "a_position_that_is_not_finite_refuses_the_block",
             positions_in_vst3 as Case,
         )]),
-        Format::Au => {}
+        Format::Au => list.push((
+            "a_position_that_is_not_finite_refuses_the_block",
+            not_a_number,
+        )),
     }
     list
 }
@@ -769,6 +772,17 @@ fn the_loop_in_seconds(ctx: &Ctx<'_>) {
     for told in &got {
         assert_eq!(told.flags.map(|f| f & clap::LOOP), Some(clap::LOOP));
     }
+}
+
+fn not_a_number(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = activated_at(ctx, SampleRate::HZ_48000);
+    refused(
+        &mut controller,
+        &mut processor,
+        at_beat(f64::NAN),
+        "a NaN beat",
+    );
+    end(controller, processor);
 }
 
 /// VST 3 carries quarter notes as doubles and samples as `int64`, so 2^32 beats is exact and only a position that is

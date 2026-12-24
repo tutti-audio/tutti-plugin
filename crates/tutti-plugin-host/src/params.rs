@@ -65,7 +65,8 @@ impl Controller {
     /// - A VST 3 plugin's window is told of the new value right away (`setParamNormalized`). A hidden VST 3 parameter
     ///   counts as read-only.
     /// - An Audio Unit takes the value during this call, so it is never [pending](Self::pending) and needs no block. The
-    ///   unit does not say whether it took it: read [`value`](Self::value) to know.
+    ///   unit does not say whether it took it: read [`value`](Self::value) to know. A block that is running during this
+    ///   call may still give the unit an older value of the processor's.
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         let (slot, param) = self.writable("set", id)?;
         // An edit the user made before this call is stored before this value, which is the newer.

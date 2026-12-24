@@ -74,8 +74,7 @@ define_class!(
                     core.note(Kind::EditorParent, system::COCOA, handle as f64);
                     core.take_window(handle);
                     if core.trigger() == trigger::EDITOR_MODAL {
-                        let shared = Arc::clone(&self.ivars().shared);
-                        modal::start(move || super::unit::all_values_changed_later(&shared));
+                        modal::start(super::unit::all_values_changed);
                     }
                 }
                 None => self.ivars().end(),

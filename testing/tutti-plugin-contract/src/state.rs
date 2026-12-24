@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::hosting::{Controller, Plugin, Processor};
-use tutti_plugin_types::{ErrorKind, Notice, ParamId, State, StatePurpose};
+use tutti_plugin_types::{ErrorKind, Notice, ParamChange, ParamId, State, StatePurpose};
 use tutti_shared_plugin::transcript::{self, Kind, Saved};
 
 use crate::cases::{
@@ -53,7 +53,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("the_plugin_is_told_what_a_state_is_for", told_the_purpose),
     ];
     if format == Format::Au {
-        // Apple's interface has no dirty state and no refusal of a load, and no value waits for a block.
+        // Apple's interface has no dirty state and no refusal of a load, and no value of the
+        // controller's waits for a block.
         list.retain(|(name, _)| {
             !matches!(
                 *name,
@@ -152,7 +153,13 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             ),
             ("a_plugin_with_no_state_cannot_be_saved", no_extension),
         ],
-        Format::Au => vec![("a_controllers_part_is_invalid_input", a_part_too_many)],
+        Format::Au => vec![
+            ("a_controllers_part_is_invalid_input", a_part_too_many),
+            (
+                "a_restore_drops_a_processors_value_waiting_for_room",
+                processor_waiting_before,
+            ),
+        ],
         Format::Vst3 => vec![
             (
                 "a_single_component_plugin_has_its_editors_state",
@@ -453,6 +460,33 @@ fn set_before(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(given(&mut controller), []);
     assert_value(&mut controller, id::GAIN, 0.25);
+    end(controller, processor);
+}
+
+/// As [`waiting_before`], with the values set on the processor.
+fn processor_waiting_before(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
+        setup.capacity.param_changes = NonZeroU32::new(1).expect("one");
+    });
+    for (id, value) in [(id::GAIN, 0.875), (id::MODE, 1.0)] {
+        let id = ParamId::new(id);
+        processor
+            .set_value(ParamChange {
+                id,
+                value: n(value),
+            })
+            .expect("a value");
+    }
+    run(&mut processor);
+    assert!(processor.has_pending_values());
+    restore(&mut controller, &saved(ctx.format, 0));
+    assert!(!processor.has_pending_values());
+    run(&mut processor);
+    assert_eq!(
+        given(&mut controller),
+        [(id::GAIN, spec::sent(ctx.format, id::GAIN, 0.875))]
+    );
+    assert_value(&mut controller, id::MODE, 2.0 / 3.0);
     end(controller, processor);
 }
 

@@ -53,8 +53,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ),
     ];
     if format == Format::Au {
-        // Packets carry no note id, so none is found; and the unit's assembler and list hold less than the bytes of
-        // the capacity case's unframed message.
+        // Packets carry no note id, so none is found, and they carry only a whole message.
         list.retain(|(name, _)| {
             !matches!(
                 *name,
@@ -62,6 +61,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
                     | "a_block_holds_sixty_four_kibibytes_of_sysex"
             )
         });
+        list.push((
+            "a_block_holds_sixty_four_kibibytes_of_whole_sysex",
+            whole_sysex_capacity,
+        ));
     }
     list
 }
@@ -510,6 +513,31 @@ fn sysex_arrives(ctx: &Ctx<'_>) {
     assert_eq!(heard(&mut controller), expected);
     run(&mut processor);
     assert_eq!(heard(&mut controller).len(), expected.len(), "sent once");
+    end(controller, processor);
+}
+
+/// As [`sysex_capacity`], with one whole message, which is all that packets carry.
+fn whole_sysex_capacity(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    let mut all = vec![0x55; 64 * 1024];
+    all[0] = 0xF0;
+    *all.last_mut().expect("a byte") = 0xF7;
+    let sysex = |data| event(0, Event::SysEx { port: 0, data });
+    let short = [0xF0, 0xF7];
+    processor.push_event(sysex(&all)).expect("a full block's");
+    assert_refused(
+        processor.push_event(sysex(&short)),
+        PushErrorKind::Full,
+        sysex(&short),
+    );
+    let refused = processor.counts().input_events_dropped;
+    run(&mut processor);
+    let heard = heard(&mut controller);
+    let [Seen::SysEx(0, 65536, ..)] = heard[..] else {
+        panic!("not the message whole: {heard:?}");
+    };
+    let dropped = processor.counts().input_events_dropped;
+    assert_eq!(dropped, refused, "the block dropped none");
     end(controller, processor);
 }
 

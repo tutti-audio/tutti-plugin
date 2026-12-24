@@ -435,6 +435,8 @@ fn the_wake(ctx: &Ctx<'_>) {
     run(&mut processor);
     // An Audio Unit's load is answered with a wake.
     let loaded = usize::from(ctx.format == Format::Au);
+    // The answer can be there before its wake has run.
+    crate::au::pump_until(|| wakes.load(Ordering::SeqCst) >= loaded);
     let seen = || wakes.load(Ordering::SeqCst) - loaded;
     assert_eq!(seen(), 0, "nothing was raised");
     raise(&mut controller, &mut processor);

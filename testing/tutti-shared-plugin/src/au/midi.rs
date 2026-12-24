@@ -12,7 +12,7 @@ use crate::core::{Core, NoteIn};
 use crate::transcript::Kind;
 
 /// The most bytes of a System Exclusive message the unit puts together.
-const SYSEX: usize = 4096;
+const SYSEX: usize = 1 << 16;
 
 /// The System Exclusive message being put together.
 #[derive(Debug)]

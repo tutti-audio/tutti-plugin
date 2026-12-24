@@ -474,8 +474,6 @@ impl Controller {
         }
     }
 
-    /// In process, what the plugin told the host. From a server, the same after a call that the server answers once it
-    /// has taken what the blocks before it raised: a save, the one call that changes nothing.
     /// As the hosting's `set_controller_value`, in process only.
     pub(crate) fn set_controller_value(
         &mut self,
@@ -490,6 +488,8 @@ impl Controller {
         }
     }
 
+    /// In process, what the plugin told the host. From a server, the same after a call that the server answers once it
+    /// has taken what the blocks before it raised: a save, the one call that changes nothing.
     pub(crate) fn take_notices(&mut self) -> Vec<Notice> {
         match self {
             Controller::Local(controller, ids) => ids.notices(controller.take_notices()),

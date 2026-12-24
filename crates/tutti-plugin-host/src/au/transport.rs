@@ -11,17 +11,18 @@ pub(crate) fn musical_context(
     at: &Transport,
     rate: SampleRate,
 ) -> Result<Option<MusicalContext>, ProcessError> {
-    let Some(tempo) = at.tempo else {
-        return Ok(None);
-    };
     let beat = at.beat.unwrap_or(Beat::ZERO);
     let bar_start = at.bar.map_or(Beat::ZERO, |bar| bar.bar_start);
+    // A wrong position is refused with a tempo or without.
     if !(beat.get().is_finite() && bar_start.get().is_finite()) {
         return Err(ProcessError::new(
             ErrorKind::InvalidInput,
             "process: a position of the transport is not finite",
         ));
     }
+    let Some(tempo) = at.tempo else {
+        return Ok(None);
+    };
     let to_next = BeatDuration::new(beat.get().ceil() - beat.get()).to_seconds(tempo);
     Ok(Some(MusicalContext {
         tempo,

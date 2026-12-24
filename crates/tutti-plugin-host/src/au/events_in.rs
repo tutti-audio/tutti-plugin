@@ -53,8 +53,11 @@ impl Sender {
             let (Some(translator), Some(channel)) = (translator, channel) else {
                 return false;
             };
-            // `None` is a part of a message that a later one completes.
-            return translate(translator, channel, message).is_none_or(|packet| push(port, packet));
+            return match translate(translator, channel, message) {
+                Translated::Packet(packet) => push(port, packet),
+                Translated::Part => true,
+                Translated::Nothing => false,
+            };
         }
         let Some((port, sent)) = out_event(&event.value, input) else {
             return false;
@@ -64,25 +67,41 @@ impl Sender {
     }
 }
 
+/// What a MIDI 1.0 message is in MIDI 2.0.
+enum Translated {
+    Packet(Ump),
+    /// A part of a message that a later one completes, such as a bank select.
+    Part,
+    /// MIDI 2.0 has no message for it.
+    Nothing,
+}
+
 /// `message` in MIDI 2.0, with what came before it on its channel.
 fn translate(
     translator: &mut Translator,
     channel: MidiChannel,
     message: channel_voice::Message,
-) -> Option<Ump> {
+) -> Translated {
     let address = Address {
         group: Group::MIN,
         channel,
     };
+    let controller = match message {
+        channel_voice::Message::ControlChange { controller, .. } => Some(controller),
+        _ => None,
+    };
+    // It is for the next note, which has its whole velocity in its own event.
+    if controller == Some(ControllerNumber::HIGH_RESOLUTION_VELOCITY_PREFIX) {
+        return Translated::Nothing;
+    }
     let packet = translator.push(Message::midi1(address, message).into());
-    let is_data_entry = matches!(
-        message,
-        channel_voice::Message::ControlChange { controller, .. }
-            if controller == ControllerNumber::DATA_ENTRY_MSB
-    );
-    // Many senders give no lower half, so the upper one takes effect at once, as in MIDI 1.0.
-    let data = is_data_entry.then(|| translator.flush_channel(address));
-    data.flatten().or(packet)
+    if controller == Some(ControllerNumber::DATA_ENTRY_MSB) {
+        // Many senders give no lower half, so the upper one takes effect at once, as in MIDI 1.0. With no parameter
+        // selected there is none to change.
+        let entry = translator.flush_channel(address).or(packet);
+        return entry.map_or(Translated::Nothing, Translated::Packet);
+    }
+    packet.map_or(Translated::Part, Translated::Packet)
 }
 
 /// `event` as the conversion takes it, with its port. A choke is none, as the ports take none, and a MIDI 1.0 message
@@ -136,4 +155,46 @@ fn out_event<'a>(event: &BlockEvent, input: &'a BlockInput) -> Option<(u16, OutE
             },
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use tutti_midi1::U7;
+
+    use super::*;
+
+    fn control(translator: &mut Translator, controller: u8, value: u8) -> Translated {
+        let message = channel_voice::Message::ControlChange {
+            controller: ControllerNumber::new(controller).expect("a controller"),
+            value: U7::new(value).expect("seven bits"),
+        };
+        translate(translator, MidiChannel::MIN, message)
+    }
+
+    #[test]
+    fn a_data_entry_needs_a_selected_parameter() {
+        let mut translator = Translator::new();
+        assert!(matches!(
+            control(&mut translator, 6, 12),
+            Translated::Nothing
+        ));
+        // RPN 0, the pitch bend range.
+        assert!(matches!(control(&mut translator, 101, 0), Translated::Part));
+        assert!(matches!(control(&mut translator, 100, 0), Translated::Part));
+        for (controller, value, word) in [(6, 12, 12 << 25), (38, 1, 12 << 25 | 1 << 18)] {
+            let Translated::Packet(packet) = control(&mut translator, controller, value) else {
+                panic!("controller {controller} has no packet");
+            };
+            assert_eq!(packet.words(), [0x4020_0000, word]);
+        }
+    }
+
+    #[test]
+    fn a_velocity_prefix_has_no_message() {
+        let mut translator = Translator::new();
+        assert!(matches!(
+            control(&mut translator, 88, 1),
+            Translated::Nothing
+        ));
+    }
 }

@@ -289,7 +289,8 @@ define_class!(
 
         #[unsafe(method(requestViewControllerWithCompletionHandler:))]
         fn request_view_controller(&self, completion: &Completion) {
-            // SAFETY: a host asks on its main thread, as AppKit's views are made there.
+            // SAFETY: not so in the contract, whose trials run on threads of their own. The view is then in no window,
+            // and one thread alone uses it, which AppKit bears but does not promise. A plugin that ships must check.
             let main = unsafe { MainThreadMarker::new_unchecked() };
             let controller = view::controller(&self.ivars().shared, main);
             completion.call((Retained::as_ptr(&controller).cast_mut(),));
@@ -310,7 +311,7 @@ pub(super) fn preset(number: isize, name: &str) -> Retained<AUAudioUnitPreset> {
 }
 
 /// Says that every value changed, of the unit made last on this thread.
-pub(super) fn all_values_changed_later(_shared: &Arc<Shared>) {
+pub(super) fn all_values_changed() {
     if let Some(unit) = LAST.with_borrow(|last| last.as_ref().and_then(Weak::load)) {
         unit.announce("allParameterValues");
     }

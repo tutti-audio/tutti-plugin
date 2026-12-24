@@ -28,6 +28,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     if format == Format::Au {
         return vec![
             ("a_flush_leaves_a_value_for_the_next_block", leaves_values),
+            ("a_flush_leaves_what_was_pushed", leaves_pushes),
+            ("a_flush_after_a_reset_owes_the_note_offs", after_a_reset),
             ("a_block_of_no_frames_is_refused", no_frames),
         ];
     }
@@ -234,6 +236,23 @@ fn after_a_block(ctx: &Ctx<'_>) {
     let mut expected = flush_call(ctx.format);
     expected.push(Kind::Block);
     assert_eq!(calls(&mut controller, before), expected);
+    end(controller, processor);
+}
+
+/// As [`leaves_what_was_pushed`], for a flush that gives the plugin nothing.
+fn leaves_pushes(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    push_value(&mut processor, 10, id::GAIN, 0.75);
+    push(&mut processor, 5, on(60, None));
+    flush(&mut processor);
+    assert_eq!(param_changes(&mut controller), []);
+    assert_eq!(notes(&mut controller), []);
+    run(&mut processor);
+    let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.75), 10);
+    assert_eq!(param_changes(&mut controller), [gain]);
+    let notes = notes(&mut controller);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!((notes[0].0, notes[0].3), (true, 5));
     end(controller, processor);
 }
 

@@ -88,7 +88,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
-        Format::Au => vec![],
+        Format::Au => vec![("a_range_of_one_value_is_set_and_read", a_units_range_of_one)],
         // VST 3 has no plain range that could have equal ends.
         Format::Clap => vec![("a_range_of_one_value_sends_it", a_range_of_one_value)],
         Format::Vst3 => vec![
@@ -690,6 +690,16 @@ fn lists_its_parameters(ctx: &Ctx<'_>) {
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     assert_eq!(listed(controller.params()), inactive);
     assert_eq!(inactive.len(), spec::PARAMS.len());
+    end(controller, processor);
+}
+
+/// As [`a_range_of_one_value`], for a unit, which takes the value at the call.
+fn a_units_range_of_one(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = start(ctx, spec::script::FLAT_HIDDEN);
+    set(&mut controller, spec::id::HIDDEN, 0.7);
+    let plain = controller.to_plain(id(spec::id::HIDDEN), n(0.9));
+    assert_near(plain.expect("plain"), 0.5);
+    assert_near(value(&mut controller, spec::id::HIDDEN), 0.0);
     end(controller, processor);
 }
 
