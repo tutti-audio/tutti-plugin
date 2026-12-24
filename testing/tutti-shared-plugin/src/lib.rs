@@ -11,7 +11,8 @@
 //!
 //! The test plugin records what the host sent before it clamps, rounds or orders anything, so the transcript shows the
 //! raw value. The CLAP entry is [`clap_entry`] and the plugin `tutti.shared`; the VST 3 module is [`GetPluginFactory`]
-//! with the module entry points of each OS, listing one effect class and its separate controller class. What the plugin
+//! with the module entry points of each OS, listing one effect class and its separate controller class. On macOS
+//! `register_au` registers the Audio Unit in the caller's process. What the plugin
 //! declares (ids, ranges, defaults, ports) is `core::spec`; the contract copies those figures by hand and never imports
 //! them.
 #![allow(
@@ -19,12 +20,16 @@
     reason = "a plugin is a C ABI: the library exports raw entry points and implements the host's callbacks"
 )]
 
+#[cfg(target_os = "macos")]
+mod au;
 mod clap;
 mod core;
 pub mod transcript;
 mod vst3;
 mod window;
 
+#[cfg(target_os = "macos")]
+pub use au::{register_au, state_property_list, transcript_blob};
 pub use clap::clap_entry;
 pub use core::spec::CLAP_ID;
 pub use vst3::GetPluginFactory;

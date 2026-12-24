@@ -1,0 +1,89 @@
+//! The editor: a view controller whose view records what the host does with it.
+
+use std::sync::Arc;
+
+use block2::DynBlock;
+use objc2::rc::Retained;
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSView, NSViewController};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+use super::render::Shared;
+use crate::core::editor::system;
+use crate::core::{modal, trigger};
+use crate::transcript::Kind;
+
+/// The completion handler of a request for the view controller.
+pub(super) type Completion = DynBlock<dyn Fn(*mut NSViewController)>;
+
+pub(super) struct Ivars {
+    shared: Arc<Shared>,
+}
+
+impl Drop for Ivars {
+    fn drop(&mut self) {
+        self.shared.core.note(Kind::EditorDestroy, 0, 0.0);
+        self.shared.core.leave_window();
+    }
+}
+
+define_class!(
+    // SAFETY: `NSView` is made to be subclassed, and `SharedView` has no `Drop` of its own.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "TuttiSharedView"]
+    #[ivars = Ivars]
+    pub(super) struct SharedView;
+
+    impl SharedView {
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: NSSize) {
+            // SAFETY: the superclass's own method.
+            unsafe { msg_send![super(self), setFrameSize: size] }
+            self.ivars().shared.core.note(
+                Kind::EditorSetSize,
+                size.width as u32,
+                size.height,
+            );
+        }
+
+        #[unsafe(method(viewDidMoveToSuperview))]
+        fn moved(&self) {
+            let core = &self.ivars().shared.core;
+            // SAFETY: a property read on the main thread.
+            match unsafe { self.superview() } {
+                Some(parent) => {
+                    let handle = Retained::as_ptr(&parent) as u64;
+                    core.note(Kind::EditorParent, system::COCOA, handle as f64);
+                    core.take_window(handle);
+                    if core.trigger() == trigger::EDITOR_MODAL {
+                        let shared = Arc::clone(&self.ivars().shared);
+                        modal::start(move || super::unit::all_values_changed_later(&shared));
+                    }
+                }
+                None => core.leave_window(),
+            }
+        }
+    }
+);
+
+/// A view controller with a view of the plugin's editor size, which follows the size of its window.
+pub(super) fn controller(shared: &Arc<Shared>, main: MainThreadMarker) -> Retained<NSViewController> {
+    let (width, height) = shared.core.editor_size();
+    let size = NSSize::new(f64::from(width), f64::from(height));
+    shared.core.note(Kind::EditorCreate, system::COCOA, 0.0);
+    let view = SharedView::alloc(main).set_ivars(Ivars {
+        shared: Arc::clone(shared),
+    });
+    // SAFETY: the designated initialiser of the superclass.
+    let view: Retained<SharedView> =
+        unsafe { msg_send![super(view), initWithFrame: NSRect::new(NSPoint::ZERO, size)] };
+    view.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    let controller = NSViewController::new(main);
+    controller.setView(&view);
+    controller.setPreferredContentSize(size);
+    controller
+}
+

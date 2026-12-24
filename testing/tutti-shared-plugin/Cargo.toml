@@ -29,4 +29,21 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
 core-foundation-sys.workspace = true
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = ["objc2-core-foundation", "NSViewController", "bitflags"] }
+objc2-audio-toolbox.workspace = true
+objc2-avf-audio.workspace = true
+objc2-core-audio-types.workspace = true
+objc2-core-midi.workspace = true
+objc2-foundation = { workspace = true, features = [
+    "NSArray",
+    "NSData",
+    "NSDictionary",
+    "NSError",
+    "NSIndexSet",
+    "NSKeyValueObserving",
+    "NSPropertyList",
+    "NSValue",
+] }

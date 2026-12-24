@@ -197,6 +197,10 @@ pub enum Kind {
     MenuPopulate,
     /// An entry of a context menu ran: the `id` is its action or tag, the `value` the parameter its menu was for.
     MenuRun,
+    /// Audio Units only: a MIDI 2.0 channel voice message other than a note on or off, as it arrived: the `id` is the
+    /// first word of its packet, which names the group and the channel, the `value` the second. [`Kind::EventFor`]
+    /// (the `id` the cable) and [`Kind::EventAt`] follow.
+    Ump,
 }
 
 /// What a [`Kind::TransportValue`] is of. The host's system time is not recorded: it is a clock's.
@@ -231,6 +235,8 @@ pub mod field {
     pub const PROJECT_SAMPLES: u32 = 13;
     /// VST 3 `continousTimeSamples`.
     pub const CONTINUOUS_SAMPLES: u32 = 14;
+    /// Audio Units' `sampleOffsetToNextBeat`.
+    pub const SAMPLES_TO_NEXT_BEAT: u32 = 15;
 }
 
 /// The most bytes of one System Exclusive message the transcript records.
@@ -242,7 +248,7 @@ pub fn note_address(port: u16, channel: u16, key: u16) -> u32 {
     u32::from(port) << 24 | u32::from(channel) << 8 | u32::from(key)
 }
 
-const KINDS: [Kind; 66] = [
+const KINDS: [Kind; 67] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -309,6 +315,7 @@ const KINDS: [Kind; 66] = [
     Kind::MenuPopup,
     Kind::MenuPopulate,
     Kind::MenuRun,
+    Kind::Ump,
 ];
 
 impl Kind {

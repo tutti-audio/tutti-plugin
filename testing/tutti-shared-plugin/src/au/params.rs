@@ -1,0 +1,147 @@
+//! The parameter tree.
+
+use std::ptr::NonNull;
+use std::sync::Arc;
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2_audio_toolbox::{
+    AUParameter, AUParameterNode, AUParameterTree, AUValue, AudioUnitParameterOptions as Options,
+    AudioUnitParameterUnit as Unit,
+};
+use objc2_foundation::{NSArray, NSString, ns_string};
+
+use super::render::Shared;
+use crate::core::spec::{self, PARAMS};
+
+/// What of the script changes how the parameters are declared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Declared {
+    malformed_param: bool,
+    manual_gain: bool,
+    flat_hidden: bool,
+}
+
+impl Declared {
+    pub(super) fn of(shared: &Shared) -> Declared {
+        let script = shared.core.script();
+        Declared {
+            malformed_param: script.malformed_param,
+            manual_gain: script.manual_gain,
+            flat_hidden: script.flat_hidden,
+        }
+    }
+}
+
+fn parameter(index: usize, declared: Declared) -> Retained<AUParameter> {
+    let p = &PARAMS[index];
+    let id = p.id;
+    let identifier = ["gain", "mode", "meter", "hidden", "script", "tone"][index];
+    let mut flags = Options::Flag_IsReadable;
+    if p.read_only {
+        flags |= Options::Flag_MeterReadOnly;
+    } else {
+        flags |= Options::Flag_IsWritable;
+    }
+    if id == spec::HIDDEN || (id == spec::GAIN && declared.manual_gain) {
+        flags |= Options::Flag_NonRealTime;
+    }
+    let unit = match id {
+        spec::MODE | spec::SCRIPT => Unit::Indexed,
+        spec::GAIN => Unit::Decibels,
+        _ => Unit::Generic,
+    };
+    let (min, max) = match id {
+        // Ends out of order, which no range holds.
+        spec::MODE if declared.malformed_param => (p.max, p.min),
+        spec::HIDDEN if declared.flat_hidden => (0.5, 0.5),
+        _ => (p.min, p.max),
+    };
+    // SAFETY: a new parameter with a value of each property's type.
+    unsafe {
+        AUParameterTree::createParameterWithIdentifier_name_address_min_max_unit_unitName_flags_valueStrings_dependentParameters(
+            &NSString::from_str(identifier),
+            &NSString::from_str(p.name),
+            u64::from(id),
+            min as AUValue,
+            max as AUValue,
+            unit,
+            None,
+            flags,
+            None,
+            None,
+        )
+    }
+}
+
+fn node(parameter: Retained<AUParameter>) -> Retained<AUParameterNode> {
+    Retained::into_super(parameter)
+}
+
+/// The tree of the parameters in id order, `Tone` in the groups `Voices` and `Filter`, which reads and writes `shared`.
+pub(super) fn tree(shared: &Arc<Shared>, declared: Declared) -> Retained<AUParameterTree> {
+    let mut children: Vec<Retained<AUParameterNode>> = (0..spec::TONE as usize)
+        .map(|index| node(parameter(index, declared)))
+        .collect();
+    // SAFETY: new nodes, each put in one place.
+    let voices = unsafe {
+        let filter = AUParameterTree::createGroupWithIdentifier_name_children(
+            ns_string!("filter"),
+            ns_string!("Filter"),
+            &NSArray::from_retained_slice(&[node(parameter(spec::TONE as usize, declared))]),
+        );
+        AUParameterTree::createGroupWithIdentifier_name_children(
+            ns_string!("voices"),
+            ns_string!("Voices"),
+            &NSArray::from_retained_slice(&[Retained::into_super(filter)]),
+        )
+    };
+    children.push(Retained::into_super(voices));
+
+    let observed = Arc::clone(shared);
+    let observe = RcBlock::new(move |parameter: NonNull<AUParameter>, value: AUValue| {
+        // SAFETY: a live parameter of this tree.
+        let address = unsafe { parameter.as_ref().address() };
+        observed.core.set_plain(address as u32, f64::from(value));
+    });
+    let provided = Arc::clone(shared);
+    let provide = RcBlock::new(move |parameter: NonNull<AUParameter>| -> AUValue {
+        // SAFETY: as above.
+        let address = unsafe { parameter.as_ref().address() };
+        provided
+            .core
+            .reported_plain(address as u32)
+            .unwrap_or_default() as AUValue
+    });
+    let to_text = RcBlock::new(|parameter: NonNull<AUParameter>, value: *const AUValue| {
+        // SAFETY: a live parameter, and a value or null for the current one.
+        let value = unsafe {
+            value
+                .as_ref()
+                .map_or_else(|| parameter.as_ref().value(), |v| *v)
+        };
+        let text = Retained::autorelease_ptr(NSString::from_str(&format!("{value:.3}")));
+        NonNull::new(text).expect("a string")
+    });
+    let read = Arc::clone(shared);
+    let from_text = RcBlock::new(
+        move |parameter: NonNull<AUParameter>, text: NonNull<NSString>| -> AUValue {
+            // SAFETY: a live parameter and string.
+            let (address, text) =
+                unsafe { (parameter.as_ref().address(), text.as_ref().to_string()) };
+            if address == u64::from(spec::TONE) && read.core.script().wild_tone {
+                return 40_000.0;
+            }
+            text.trim().parse().unwrap_or(-1.0)
+        },
+    );
+    // SAFETY: new nodes, and blocks of the types the properties state, which the tree copies.
+    unsafe {
+        let tree = AUParameterTree::createTreeWithChildren(&NSArray::from_retained_slice(&children));
+        tree.setImplementorValueObserver(RcBlock::as_ptr(&observe));
+        tree.setImplementorValueProvider(RcBlock::as_ptr(&provide));
+        tree.setImplementorStringFromValueCallback(RcBlock::as_ptr(&to_text));
+        tree.setImplementorValueFromStringCallback(RcBlock::as_ptr(&from_text));
+        tree
+    }
+}

@@ -154,6 +154,41 @@ serde_bytes = { version = "0.11", default-features = false }
 # The X11 protocol, for the plugin server's editor windows.
 x11rb = "0.13"
 # AppKit, for the plugin server's editor windows.
+block2 = "0.6.2"
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "bitflags",
+    "block2",
+    "objc2-core-audio-types",
+    "objc2-core-foundation",
+    "objc2-core-midi",
+    "AUAudioUnit",
+    "AUAudioUnitImplementation",
+    "AUComponent",
+    "AUParameters",
+    "AudioComponent",
+    "AudioFormat",
+    "AudioUnitProperties",
+    "AudioUnitUtilities",
+] }
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-audio-types",
+    "AVAudioChannelLayout",
+    "AVAudioFormat",
+    "AVAudioTypes",
+] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "bitflags",
+    "objc2",
+    "CoreAudioBaseTypes",
+] }
+objc2-core-midi = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2",
+    "MIDIServices",
+] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",

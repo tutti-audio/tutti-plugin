@@ -1475,9 +1475,14 @@ name = "tutti-plugin-contract"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "core-foundation-sys",
  "flush-denormals",
  "libloading",
  "libtest-mimic",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "raw-window-handle",
  "tempfile",
  "tutti-ara-test-shell",
  "tutti-buffers",
@@ -1736,9 +1741,17 @@ dependencies = [
 name = "tutti-shared-plugin"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "clap-sys",
  "core-foundation-sys",
  "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-audio-toolbox",
+ "objc2-avf-audio",
+ "objc2-core-audio-types",
+ "objc2-core-midi",
+ "objc2-foundation",
  "raw-window-handle",
  "tutti-vst3-sys",
  "windows-sys 0.61.2",
