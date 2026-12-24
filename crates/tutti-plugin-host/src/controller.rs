@@ -6,8 +6,8 @@ use tutti_buffers::Float;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Activation, Closed, ControllerCounts, Deactivated, Error, ErrorKind, Failed, InstanceId,
-    MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, PresetLocation, ProgramList, State,
-    StatePurpose, TrackInfo,
+    MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, ParamRange, PresetLocation,
+    ProgramList, State, StatePurpose, TrackInfo,
 };
 use tutti_units::{Losses, Normalized, Tail};
 
@@ -25,6 +25,23 @@ pub(crate) struct Reading {
     pub(crate) value: Normalized,
     /// The answer was outside the parameter's range.
     pub(crate) clamped: bool,
+}
+
+impl Reading {
+    /// The answer `plain`, brought to the nearer end of `range` when it is outside, and NaN to 0.
+    pub(crate) fn new(range: &ParamRange, plain: f64) -> Self {
+        let value = if plain.is_nan() {
+            Normalized::clamped(0.0)
+        } else {
+            range
+                .normalize(plain.clamp(range.start(), range.end()))
+                .expect("a value clamped to a range is in it")
+        };
+        Self {
+            value,
+            clamped: !range.contains(plain),
+        }
+    }
 }
 
 /// Where a value that the main thread set is.

@@ -120,18 +120,7 @@ pub(super) fn reading<S: MainState>(
             e,
         )
     })?;
-    // A value outside the range is brought to the nearer end, NaN to 0.
-    let value = if plain.is_nan() {
-        Normalized::clamped(0.0)
-    } else {
-        range
-            .normalize(plain.clamp(range.start(), range.end()))
-            .expect("a value clamped to a range is in it")
-    };
-    Ok(Reading {
-        value,
-        clamped: !range.contains(plain),
-    })
+    Ok(Reading::new(&range, plain))
 }
 
 pub(super) fn to_plain(param: &ClapParam, value: Normalized) -> Result<f64, Error> {

@@ -108,26 +108,12 @@ impl AuParam {
 
     /// `value` of the unit's, brought to the nearer end of the range when it is outside, and NaN to 0.
     pub(crate) fn clamped(&self, value: f32) -> Option<Reading> {
-        let range = self.range?;
-        let plain = f64::from(value);
-        let value = if plain.is_nan() {
-            Normalized::clamped(0.0)
-        } else {
-            range
-                .normalize(plain.clamp(range.start(), range.end()))
-                .expect("a value clamped to a range is in it")
-        };
-        Some(Reading {
-            value,
-            clamped: !range.contains(plain),
-        })
+        Some(Reading::new(&self.range?, f64::from(value)))
     }
 
     pub(crate) fn reading(&self) -> Result<Reading, Error> {
-        self.range("value")?;
-        Ok(self
-            .clamped(self.parameter.value())
-            .expect("the range was checked"))
+        let range = self.range("value")?;
+        Ok(Reading::new(&range, f64::from(self.parameter.value())))
     }
 
     pub(crate) fn set(&self, value: Normalized) -> Result<(), Error> {
