@@ -5,8 +5,8 @@ use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_plugin_db::{AuId, ClapId, ClassUid, PluginId};
 use tutti_plugin_types::{
-    AudioPort, ErrorKind, EventPort, Expression, Layout, OutEvent, OutNoteId, ParamFlags,
-    PortConfig, PortConfigId, PortRole, Ports, ProcessStatus,
+    AudioPort, ControlPage, ControlPageId, ErrorKind, EventPort, Expression, Layout, OutEvent,
+    OutNoteId, ParamFlags, ParamId, PortConfig, PortConfigId, PortRole, Ports, ProcessStatus,
 };
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Amplitude, Normalized, Pan, Semitones};
@@ -128,6 +128,31 @@ pub fn note_names(format: Format) -> [Named<'static>; 3] {
         ],
         Format::Au => unreachable!("Apple's interface has no note names"),
     }
+}
+
+/// The test plugin's control pages, without unused knobs at a page's end. CLAP alone says an id, a section and that a
+/// page is for the preset; an Audio Unit has one page, with no name.
+pub fn control_pages(format: Format) -> Vec<ControlPage> {
+    let page = |name: &str, params: &[Option<u32>]| ControlPage {
+        name: name.to_owned(),
+        params: params.iter().map(|id| id.map(ParamId::new)).collect(),
+        ..ControlPage::default()
+    };
+    if format == Format::Au {
+        return vec![page("", &[Some(id::TONE), Some(id::GAIN)])];
+    }
+    let mut pages = vec![
+        page("Levels & Tone", &[Some(id::GAIN), None, Some(id::TONE)]),
+        page("Modes", &[Some(id::MODE)]),
+    ];
+    if format == Format::Clap {
+        pages[0].id = Some(ControlPageId::new(7));
+        pages[0].section = "Main".to_owned();
+        pages[1].id = Some(ControlPageId::new(9));
+        pages[1].section = "Voices".to_owned();
+        pages[1].is_for_preset = true;
+    }
+    pages
 }
 
 /// What VST 3's unit of several programs names, on channel 10, with its first and its second program selected.
@@ -677,6 +702,20 @@ pub mod trigger {
     pub const PITCH_NAMES: u8 = 86;
     /// VST 3: the drums move to channel 11 of the event input, and the plugin says so.
     pub const BUS_UNITS: u8 = 87;
+    /// CLAP: the plugin says that its control pages changed, and suggests page 7 and then page 9.
+    pub const CONTROL_PAGES: u8 = 108;
+    /// From now on the plugin has no control pages.
+    pub const NO_CONTROL_PAGES: u8 = 109;
+    /// From now on the plugin's control pages cannot be read: CLAP's `get` answers false, VST 3's XML is cut off.
+    pub const CONTROL_PAGES_UNREADABLE: u8 = 110;
+    /// VST 3: the control pages are made from a template.
+    pub const CONTROL_PAGE_TEMPLATES: u8 = 111;
+    /// VST 3: the control pages are for "Quick Controls 8 Cells" alone.
+    pub const QUICK_CONTROLS: u8 = 112;
+    /// From now on the plugin has no `clap.param-indication`.
+    pub const NO_INDICATION: u8 = 113;
+    /// VST 3: from now on `setAutomationState` answers `kResultFalse`.
+    pub const REFUSE_AUTOMATION: u8 = 114;
     /// From now on the plugin has no `clap.note-name`.
     pub const NO_PITCH_NAMES: u8 = 88;
     /// VST 3: `Mode` becomes the program change parameter of the unit of several programs.

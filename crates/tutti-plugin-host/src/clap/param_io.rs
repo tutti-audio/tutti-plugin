@@ -3,7 +3,9 @@
 //! `CLAP_EVENT_PARAM_VALUE` events, and the pushed modulations as `CLAP_EVENT_PARAM_MOD` events, each with the cookie
 //! the plugin gave, in one list with the block's other events.
 
+use crate::clap::{automation, control_pages};
 use std::any::Any;
+use tutti_plugin_types::rgb::RGBA8;
 
 use tutti_clap::tutti_events::{Events, Timed};
 use tutti_clap::{
@@ -12,9 +14,10 @@ use tutti_clap::{
 };
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
-    Closed, ControllerCounts, EditKind, Error, ErrorKind, Failed, MenuAction, MenuItem, NoteName,
-    Notice, ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamRange, PresetLocation,
-    ProgramList, State, StatePurpose, TrackInfo,
+    AutomationState, Closed, ControlMapping, ControlPage, ControllerCounts, EditKind, Error,
+    ErrorKind, Failed, MenuAction, MenuItem, NoteName, Notice, ParamAccepts, ParamChange,
+    ParamFlags, ParamId, ParamInfo, ParamRange, PresetLocation, ProgramList, State, StatePurpose,
+    TrackInfo,
 };
 use tutti_units::{Bipolar, Normalized, Samples, Tail};
 
@@ -519,6 +522,23 @@ impl ControllerBinding for ClapControllerBinding {
 
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
         Ok(Vec::new())
+    }
+
+    fn control_pages(&mut self) -> Result<Vec<ControlPage>, Error> {
+        control_pages::control_pages(&mut self.plugin)
+    }
+
+    fn show_automation(
+        &mut self,
+        id: ParamId,
+        state: AutomationState,
+        color: Option<RGBA8>,
+    ) -> Result<(), Error> {
+        automation::show_automation(&mut self.plugin, id, state, color)
+    }
+
+    fn show_mapping(&mut self, id: ParamId, mapping: Option<&ControlMapping>) -> Result<(), Error> {
+        automation::show_mapping(&mut self.plugin, id, mapping)
     }
 
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {

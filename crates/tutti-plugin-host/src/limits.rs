@@ -5,19 +5,20 @@
 //! These have no method that works for every format. Get the format's own plugin with [`as_clap_mut`],
 //! [`as_vst3_mut`] or, on macOS, `as_au_mut`, on a [`Plugin`] or [`Controller`].
 //!
-//! - CLAP: remote control pages, voice info, a state for duplicating a plugin,
-//!   what kind of track the plugin is on and its channels, parameter indication,
+//! - CLAP: voice info, a state for duplicating a plugin,
+//!   what kind of track the plugin is on and its channels,
 //!   note port dialects, the 64-bit and in-place flags of audio ports, a floating editor window, and the plugin's log
 //!   while it runs.
 //! - VST 3: units, program data, note expression types and their physical controls, key
 //!   switches, parameter function names and ids of replaced parameters, the rest of the channel context (beside the
-//!   track's name and colour), automation state,
-//!   a `Default` state, a preset's name and file path in a state's stream, the XML of remote controls, MIDI learn, MIDI
+//!   track's name and colour),
+//!   a `Default` state, a preset's name and file path in a state's stream, the XML of a remote control other than the
+//!   generic one of eight cells or the quick controls, and what the XML says beside the parameters, MIDI learn, MIDI
 //!   2.0 controller mappings, routing information, knob mode, help and about boxes, presentation latency, the parameter
 //!   under the mouse, whether a sample type can be processed, and the mouse wheel in the editor.
 //! - Audio Units: the user's presets that the unit keeps, the current preset, the channel counts it supports, the
-//!   number of its buses and their names, the render quality, MPE support, context presentation latency, the parameters
-//!   for a small display, the sizes of the view, and of a parameter the names of its values, its unit name, its short
+//!   number of its buses and their names, the render quality, MPE support, context presentation latency, the sizes
+//!   of the view, and of a parameter the names of its values, its unit name, its short
 //!   name, its display scale and the parameters that depend on it.
 //!
 //! A CLAP plugin that has only a floating editor window has no [`editor`](crate::Plugin::editor) here.
@@ -122,6 +123,14 @@
 //! programs and that has no program change parameter to say which is selected, and of a unit other than the root that
 //! no channel of an event input leads to. Choosing another program is not reported.
 //!
+//! # Hardware controllers
+//!
+//! - [`control_pages`](crate::Plugin::control_pages) of a VST 3 plugin has one parameter for a cell, that of its first
+//!   control. A plugin that makes its pages from templates is [`Unsupported`](crate::ErrorKind::Unsupported): the SDK
+//!   names templates and does not say how they work.
+//! - [`show_automation`](crate::Controller::show_automation) reaches CLAP and VST 3 plugins, and
+//!   [`show_mapping`](crate::Controller::show_mapping) only CLAP plugins.
+//!
 //! # Replacing a plugin
 //!
 //! Only a VST 3 plugin says which plugins it replaces, and this crate asks it only of other VST 3 plugins: one that
@@ -132,10 +141,10 @@
 //! [`take_notices`](crate::Controller::take_notices) does not tell you about these, so read them again when you need
 //! them:
 //!
-//! - CLAP: voice info, remote controls, port configurations, and surround and ambisonic layouts.
-//! - VST 3: note expression types, key switches, routing, units, and the program the plugin selected, of which you
+//! - CLAP: voice info, port configurations, and surround and ambisonic layouts.
+//! - VST 3: note expression types, key switches, control pages, routing, units, and the program the plugin selected, of which you
 //!   hear only as a change of its parameter.
-//! - Audio Units: a state that changed since it was saved, changed note names and renamed ports.
+//! - Audio Units: a state that changed since it was saved, changed note names, control pages and renamed ports.
 //!
 //! # `.vstpreset` files
 //!

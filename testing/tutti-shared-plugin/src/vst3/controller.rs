@@ -8,12 +8,13 @@ use tutti_vst3_sys::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
     kCanAutomate, kIsBypass, kIsHidden, kIsList, kIsProgramChange, kIsReadOnly, kIsWrapAround,
 };
 use tutti_vst3_sys::Steinberg::Vst::{
-    BusDirections_, IAttributeList, IAttributeListTrait, IComponentHandler, IComponentHandlerTrait,
-    IConnectionPoint, IConnectionPointTrait, IEditController, IEditControllerHostEditing,
-    IEditControllerHostEditingTrait, IEditControllerTrait, IMessage, IMidiMapping,
-    IMidiMappingTrait, IRemapParamID, IRemapParamIDTrait, IUnitInfo, IUnitInfoTrait, MediaTypes_,
-    ParameterInfo, ProgramListInfo, String128, TChar, UnitInfo, kNoParentUnitId, kNoProgramListId,
-    kRootUnitId,
+    BusDirections_, IAttributeList, IAttributeListTrait, IAutomationState, IAutomationStateTrait,
+    IComponentHandler, IComponentHandlerTrait, IConnectionPoint, IConnectionPointTrait,
+    IEditController, IEditControllerHostEditing, IEditControllerHostEditingTrait,
+    IEditControllerTrait, IMessage, IMidiMapping, IMidiMappingTrait, IRemapParamID,
+    IRemapParamIDTrait, IUnitInfo, IUnitInfoTrait, IXmlRepresentationController,
+    IXmlRepresentationControllerTrait, MediaTypes_, ParameterInfo, ProgramListInfo,
+    RepresentationInfo, String128, TChar, UnitInfo, kNoParentUnitId, kNoProgramListId, kRootUnitId,
 };
 use tutti_vst3_sys::Steinberg::{
     FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, TUID, kInvalidArgument,
@@ -26,7 +27,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use super::run_loop::RunLoop;
 use super::state::{purpose, read_all, write_all};
 use super::view::{self, Window};
-use super::{fill_wide, menu, notices};
+use super::{fill_wide, menu, notices, representation};
 use crate::core::spec::{self, PARAMS, Param};
 use crate::core::trigger::{self, Edit};
 use crate::core::{Core, modal, names};
@@ -109,6 +110,8 @@ impl Class for Controller {
         IMidiMapping,
         IInfoListener,
         IRemapParamID,
+        IXmlRepresentationController,
+        IAutomationState,
     );
 }
 
@@ -553,6 +556,33 @@ impl IInfoListenerTrait for Controller {
             unsafe { notices::tell(self.handler.load(Ordering::Acquire), trigger::VALUES) };
         }
         kResultOk
+    }
+}
+
+impl IXmlRepresentationControllerTrait for Controller {
+    unsafe fn getXmlRepresentationStream(
+        &self,
+        info: *mut RepresentationInfo,
+        stream: *mut IBStream,
+    ) -> tresult {
+        // SAFETY: the host passes a live struct or null.
+        let Some(info) = (unsafe { info.as_ref() }) else {
+            return kInvalidArgument;
+        };
+        let told = self.core.trigger();
+        match representation::xml(info, told) {
+            // SAFETY: the host passes a live stream or null.
+            Some(xml) => tresult_of(unsafe { write_all(stream, xml.as_bytes()) }),
+            None if told == trigger::NO_CONTROL_PAGES => kNotImplemented,
+            None => kResultFalse,
+        }
+    }
+}
+
+impl IAutomationStateTrait for Controller {
+    unsafe fn setAutomationState(&self, state: i32) -> tresult {
+        self.core.note(Kind::Automation, u32::MAX, f64::from(state));
+        tresult_of(self.core.trigger() != trigger::REFUSE_AUTOMATION)
     }
 }
 

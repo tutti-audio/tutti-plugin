@@ -1,11 +1,12 @@
 //! VST 3's inactive plugin as the layer's [`Plugin`](crate::Plugin) asks of it.
 
+use crate::vst3::control_pages;
 use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
-    Closed, Error, ErrorKind, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo,
-    PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
-    TrackInfo,
+    Closed, ControlPage, Error, ErrorKind, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId,
+    ParamInfo, PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 use tutti_vst3::{ClassId, Direction, Inactive, Plugin as Binding};
@@ -131,6 +132,10 @@ impl FormatPlugin for Binding<Inactive> {
             .ok_or_else(not_said)?
             .compatible_param(&class, param)
             .map_err(|e| error_map::vst3("compatible_param", e))
+    }
+
+    fn control_pages(&mut self) -> Result<Vec<ControlPage>, Error> {
+        control_pages::control_pages(self)
     }
 
     fn load_preset(&mut self, _: &PresetLocation, _: Option<&str>) -> Result<(), Error> {

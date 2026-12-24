@@ -26,10 +26,12 @@
 #[cfg_attr(not(target_os = "macos"), path = "au/absent.rs")]
 #[allow(unsafe_code, reason = "the OS calls of an Audio Unit's host")]
 mod au;
+mod automation;
 mod bind_point;
 mod bypass;
 mod cases;
 mod choke;
+mod control_pages;
 mod editor;
 mod edits;
 mod events;

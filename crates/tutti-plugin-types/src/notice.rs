@@ -4,7 +4,7 @@ use bitflags::bitflags;
 use tutti_param::ParamId;
 use tutti_units::{Losses, Normalized, Tail};
 
-use crate::{EditorSize, MenuRequest, PresetLocation};
+use crate::{ControlPageId, EditorSize, MenuRequest, PresetLocation};
 
 bitflags! {
     /// Why a plugin asks to be restarted. It can be empty, if the plugin gives no reason.
@@ -98,6 +98,13 @@ pub enum Notice {
     NoteNamesChanged,
     /// The plugin's programs changed. Read them again with `programs`.
     ProgramsChanged,
+    /// The CLAP plugin's pages for a hardware controller changed. Read them again with `control_pages`.
+    ControlPagesChanged,
+    /// The CLAP plugin suggests showing this page on the hardware controller, because your user is editing its
+    /// parameters in the plugin's window. The id is one of `control_pages`.
+    ///
+    /// Of several before you take the notices, you get the last one.
+    ControlPageSuggested(ControlPageId),
     /// The CLAP plugin loaded a preset: one you asked for with `load_preset`, or one your user chose in the plugin's
     /// window. Show it as the current one, and read the values you show again.
     ///
@@ -370,21 +377,23 @@ fn place(notice: &Notice) -> u8 {
         Notice::PortsRenamed => 3,
         Notice::NoteNamesChanged => 4,
         Notice::ProgramsChanged => 5,
-        Notice::PresetLoaded { .. } => 6,
-        Notice::PresetFailed { .. } => 7,
-        Notice::MenuRequested(_) => 8,
-        Notice::TailChanged(_) => 9,
-        Notice::StateDirty => 10,
-        Notice::ProcessRequested => 11,
-        Notice::FlushRequested => 12,
-        Notice::EditorRequested => 13,
-        Notice::EditorResize(_) => 14,
-        Notice::EditorClosed => 15,
-        Notice::RunLoopChanged => 16,
+        Notice::ControlPagesChanged => 6,
+        Notice::ControlPageSuggested(_) => 7,
+        Notice::PresetLoaded { .. } => 8,
+        Notice::PresetFailed { .. } => 9,
+        Notice::MenuRequested(_) => 10,
+        Notice::TailChanged(_) => 11,
+        Notice::StateDirty => 12,
+        Notice::ProcessRequested => 13,
+        Notice::FlushRequested => 14,
+        Notice::EditorRequested => 15,
+        Notice::EditorResize(_) => 16,
+        Notice::EditorClosed => 17,
+        Notice::RunLoopChanged => 18,
         Notice::Edit { .. }
         | Notice::EditGroupBegin
         | Notice::EditGroupEnd
-        | Notice::SetRefused { .. } => 17,
+        | Notice::SetRefused { .. } => 19,
     }
 }
 

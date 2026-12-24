@@ -5,14 +5,15 @@ use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tutti_plugin_types::rgb::RGBA8;
 
 use tutti_buffers::Float;
 use tutti_ipc_exchange::{Layout as Slots, Requester};
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, Deactivated, EditKind, Error, ErrorKind, Failed,
-    InstanceId, MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, PresetLocation,
-    ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Activation, AutomationState, Closed, ControlMapping, ControlPage, ControllerCounts,
+    Deactivated, EditKind, Error, ErrorKind, Failed, InstanceId, MenuAction, MenuItem, NoteName,
+    Notice, ParamId, ParamInfo, PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -456,6 +457,71 @@ impl Controller {
     /// [set](Self::set) counts at once, one you push to a block after the block has run.
     pub fn note_names(&mut self) -> Reply<Vec<NoteName>> {
         self.connection.ask_for(self.id, Ask::NoteNames)
+    }
+
+    /// Asks for the pages of parameters the plugin puts on the eight knobs of a hardware controller, like
+    /// [`Plugin::control_pages`](crate::Plugin::control_pages).
+    pub fn control_pages(&mut self) -> Reply<Vec<ControlPage>> {
+        self.connection.ask_for(self.id, Ask::ControlPages)
+    }
+
+    /// Tells the plugin what your app does with the automation of a parameter, to show in its window. A `color` is the
+    /// one to show it in.
+    ///
+    /// Call it when it changes. The plugin does not save it, and may forget it when it is deactivated: say it again
+    /// after you activate the plugin.
+    ///
+    /// The reply fails with [`ErrorKind::NotFound`](tutti_plugin_types::ErrorKind::NotFound) if the plugin had no
+    /// parameter with this id when it was activated, and with
+    /// [`ErrorKind::Unsupported`](tutti_plugin_types::ErrorKind::Unsupported) if the plugin does not show automation,
+    /// as no Audio Unit does. A VST 3 plugin can also answer
+    /// [`ErrorKind::Refused`](tutti_plugin_types::ErrorKind::Refused). A VST 3 plugin is told of all its parameters together and of no colour: that automation
+    /// is read while one is [`Playing`](AutomationState::Playing), and written while one is
+    /// [`Recording`](AutomationState::Recording).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    /// use tutti_plugin_client::{AutomationState, Controller, ParamId};
+    ///
+    /// # fn example(controller: &mut Controller, id: ParamId) -> Result<(), Box<dyn std::error::Error>> {
+    /// controller
+    ///     .show_automation(id, AutomationState::Playing, None)
+    ///     .recv_timeout(Duration::from_secs(10))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn show_automation(
+        &mut self,
+        id: ParamId,
+        state: AutomationState,
+        color: Option<RGBA8>,
+    ) -> Reply<()> {
+        let ask = Ask::ShowAutomation {
+            param: id,
+            state,
+            color,
+        };
+        self.connection.ask_for(self.id, ask)
+    }
+
+    /// Tells the plugin which knob of a hardware controller changes a parameter, to show in its window. `None` is no
+    /// knob.
+    ///
+    /// Call it when it changes. The plugin does not save it.
+    ///
+    /// The reply fails with [`ErrorKind::NotFound`](tutti_plugin_types::ErrorKind::NotFound) if the plugin had no
+    /// parameter with this id when it was activated, with
+    /// [`ErrorKind::Unsupported`](tutti_plugin_types::ErrorKind::Unsupported) if the plugin does not show it, which
+    /// only a CLAP plugin can, and with [`ErrorKind::InvalidInput`](tutti_plugin_types::ErrorKind::InvalidInput) if a
+    /// text holds a NUL byte.
+    pub fn show_mapping(&mut self, id: ParamId, mapping: Option<&ControlMapping>) -> Reply<()> {
+        let ask = Ask::ShowMapping {
+            param: id,
+            mapping: mapping.map(Cow::Borrowed),
+        };
+        self.connection.ask_for(self.id, ask)
     }
 
     /// Asks for the programs you can choose among, like [`Plugin::programs`](crate::Plugin::programs).

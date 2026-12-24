@@ -1,8 +1,8 @@
 //! The values a reply has that are what the server's answer carries.
 
 use tutti_plugin_types::{
-    Closed, EditorSize, Error, MenuItem, NoteName, ParamId, ParamInfo, PortConfig, PortConfigId,
-    Ports, ProgramList, State,
+    Closed, ControlPage, EditorSize, Error, MenuItem, NoteName, ParamId, ParamInfo, PortConfig,
+    PortConfigId, Ports, ProgramList, State,
 };
 use tutti_plugin_wire::Answer;
 use tutti_units::Normalized;
@@ -68,6 +68,15 @@ impl FromAnswer for Vec<NoteName> {
     fn from_answer(answer: Answer) -> Option<Self> {
         match answer {
             Answer::NoteNames(names) => Some(names),
+            _ => None,
+        }
+    }
+}
+
+impl FromAnswer for Vec<ControlPage> {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        match answer {
+            Answer::ControlPages(pages) => Some(pages),
             _ => None,
         }
     }

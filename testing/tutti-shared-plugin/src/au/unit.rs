@@ -17,8 +17,8 @@ use objc2_audio_toolbox::{
 };
 use objc2_core_midi::MIDIProtocolID;
 use objc2_foundation::{
-    NSArray, NSCopying, NSError, NSInteger, NSNotificationCenter, NSSize, NSString, NSTimeInterval,
-    ns_string,
+    NSArray, NSCopying, NSError, NSInteger, NSNotificationCenter, NSNumber, NSSize, NSString,
+    NSTimeInterval, ns_string,
 };
 
 use super::bus::{self, Aux};
@@ -262,6 +262,19 @@ define_class!(
                 self.publish();
                 *self.ivars().preset.borrow_mut() = Some(crate::au::unit::preset(0, "Quarter"));
             }
+        }
+
+        /// `Tone` and `Gain`, after an address that is no parameter's.
+        #[unsafe(method_id(parametersForOverviewWithCount:))]
+        fn overview(&self, count: NSInteger) -> Retained<NSArray<NSNumber>> {
+            let has = self.core().trigger() != trigger::NO_CONTROL_PAGES;
+            let count = if has { usize::try_from(count).unwrap_or(0) } else { 0 };
+            let addresses: Vec<_> = [999, u64::from(spec::TONE), u64::from(spec::GAIN)]
+                .into_iter()
+                .take(count)
+                .map(NSNumber::new_u64)
+                .collect();
+            NSArray::from_retained_slice(&addresses)
         }
 
         #[unsafe(method_id(contextName))]

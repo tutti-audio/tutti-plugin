@@ -3,6 +3,7 @@
 //! A value the main thread sets goes to the unit at once, the way Apple's headers have a host do it. A value set on the
 //! audio thread goes with a block, as the unit takes a scheduled value only when it renders.
 
+use crate::au::control_pages;
 use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,9 +12,9 @@ use tutti_au::tutti_events::Timed;
 use tutti_au::{Active, Event, ParameterAddress, ParameterEvent};
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
-    Closed, ControllerCounts, Deactivated, EditKind, Error, Failed, MenuAction, MenuItem, NoteName,
-    Notice, ParamId, ParamInfo, ParamRange, PresetLocation, ProgramList, State, StatePurpose,
-    TrackInfo,
+    Closed, ControlPage, ControllerCounts, Deactivated, EditKind, Error, Failed, MenuAction,
+    MenuItem, NoteName, Notice, ParamId, ParamInfo, ParamRange, PresetLocation, ProgramList, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_units::{Losses, Normalized, SampleRate, Samples, Tail};
 
@@ -217,6 +218,10 @@ impl ControllerBinding for AuControllerBinding {
 
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
         Ok(Vec::new())
+    }
+
+    fn control_pages(&mut self) -> Result<Vec<ControlPage>, Error> {
+        Ok(control_pages::control_pages(&self.plugin.unit))
     }
 
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {

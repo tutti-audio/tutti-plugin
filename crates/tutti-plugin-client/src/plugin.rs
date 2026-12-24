@@ -5,9 +5,9 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
-    Closed, Error, InstanceId, MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo,
-    PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
-    TrackInfo,
+    Closed, ControlPage, Error, InstanceId, MenuAction, MenuItem, NoteName, Notice, ParamId,
+    ParamInfo, PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -215,6 +215,21 @@ impl Plugin {
     /// notice: ask again after you do.
     pub fn note_names(&mut self) -> Reply<Vec<NoteName>> {
         self.connection.ask_for(self.id, Ask::NoteNames)
+    }
+
+    /// Asks for the pages of parameters the plugin puts on the eight knobs of a hardware controller.
+    ///
+    /// The list is empty for a plugin that has none. A CLAP plugin says that they changed with
+    /// [`Notice::ControlPagesChanged`](tutti_plugin_types::Notice::ControlPagesChanged), and which one to show with
+    /// [`Notice::ControlPageSuggested`](tutti_plugin_types::Notice::ControlPageSuggested). What the formats list is as
+    /// for `control_pages` of a plugin in your own process.
+    ///
+    /// The reply fails with [`ErrorKind::Malformed`](tutti_plugin_types::ErrorKind::Malformed) if the plugin describes
+    /// a page in a way that makes no sense, and with
+    /// [`ErrorKind::Unsupported`](tutti_plugin_types::ErrorKind::Unsupported) if a VST 3 plugin makes its pages from
+    /// templates.
+    pub fn control_pages(&mut self) -> Reply<Vec<ControlPage>> {
+        self.connection.ask_for(self.id, Ask::ControlPages)
     }
 
     /// Asks for the parameter of this plugin that does what `param` did in the plugin `replaced`. It is `None` if the

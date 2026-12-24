@@ -3,7 +3,9 @@
 mod activate;
 #[cfg(feature = "ara")]
 mod ara;
+mod automation;
 mod closed;
+mod control_pages;
 mod edits;
 mod error_map;
 mod events;

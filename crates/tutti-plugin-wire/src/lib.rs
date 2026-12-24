@@ -13,10 +13,12 @@ use std::ffi::OsString;
 
 use serde::{Deserialize, Serialize};
 use tutti_plugin_db::PluginId;
+use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::{
-    Accepts, Activation, Closed, ControllerCounts, EditorSize, Error, ErrorKind, InstanceId,
-    MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, PortConfig, PortConfigId, Ports,
-    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Accepts, Activation, AutomationState, Closed, ControlMapping, ControlPage, ControllerCounts,
+    EditorSize, Error, ErrorKind, InstanceId, MenuAction, MenuItem, NoteName, Notice, ParamId,
+    ParamInfo, PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -70,7 +72,7 @@ pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 16;
+pub const PROTOCOL: u32 = 17;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -131,6 +133,16 @@ pub enum Ask<'a> {
         param: ParamId,
     },
     Programs,
+    ControlPages,
+    ShowAutomation {
+        param: ParamId,
+        state: AutomationState,
+        color: Option<RGBA8>,
+    },
+    ShowMapping {
+        param: ParamId,
+        mapping: Option<Cow<'a, ControlMapping>>,
+    },
     LoadPreset {
         location: Cow<'a, PresetLocation>,
         key: Option<Cow<'a, str>>,
@@ -230,6 +242,9 @@ impl Ask<'_> {
             Ask::NoteNames => "note_names",
             Ask::CompatibleParam { .. } => "compatible_param",
             Ask::Programs => "programs",
+            Ask::ControlPages => "control_pages",
+            Ask::ShowAutomation { .. } => "show_automation",
+            Ask::ShowMapping { .. } => "show_mapping",
             Ask::LoadPreset { .. } => "load_preset",
             Ask::MenuItems { .. } => "menu_items",
             Ask::RunMenuItem(_) => "run_menu_item",
@@ -300,6 +315,7 @@ pub enum Answer {
     NoteNames(Vec<NoteName>),
     CompatibleParam(Option<ParamId>),
     Programs(Vec<ProgramList>),
+    ControlPages(Vec<ControlPage>),
     MenuItems(Vec<MenuItem>),
     /// Of a request that answers nothing else.
     Done,

@@ -3,8 +3,8 @@
 //! The server hosts plugins the same way an app does in its own process, so what cannot be done there cannot be done
 //! here either. In addition:
 //!
-//! - There is no access to a format's own interfaces. Nothing that only one format has can be reached: remote
-//!   controls, key switches, units, a state for duplicating a plugin, MIDI learn and so on. Of the track, you can
+//! - There is no access to a format's own interfaces. Nothing that only one format has can be reached: key
+//!   switches, units, a state for duplicating a plugin, MIDI learn and so on. Of the track, you can
 //!   set its name and colour alone.
 //! - A CLAP plugin that has only a floating editor window has no editor.
 //! - [`editor`](crate::Plugin::editor) is `Some` for every VST 3 plugin: one without a window is found out when you

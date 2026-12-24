@@ -1,11 +1,13 @@
 //! CLAP's inactive plugin as the layer's [`Plugin`](crate::Plugin) asks of it.
 
+use crate::clap::control_pages;
 use tutti_buffers::Float;
 use tutti_clap::{Descriptor, Inactive, Plugin as Binding};
 use tutti_plugin_db::{ClapId, Format, PluginId};
 use tutti_plugin_types::{
-    Closed, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo, PortConfig,
-    PortConfigId, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Closed, ControlPage, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo,
+    PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
+    TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -115,6 +117,10 @@ impl FormatPlugin for Binding<Inactive> {
     /// CLAP has no programs: a plugin's sounds are its presets.
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
         Ok(Vec::new())
+    }
+
+    fn control_pages(&mut self) -> Result<Vec<ControlPage>, Error> {
+        control_pages::control_pages(self)
     }
 
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {

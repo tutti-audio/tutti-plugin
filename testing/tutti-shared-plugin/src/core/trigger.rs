@@ -22,6 +22,7 @@
 //! | [`TAIL`] | `tail.changed` | (the tail is the script word's) |
 //! | [`DIRTY`] | `state.mark_dirty` | `setDirty(true)` |
 //! | [`PITCH_NAMES`] | `note_name.changed`, the kick renamed | `notifyProgramListChange` of the drums' list, likewise |
+//! | [`CONTROL_PAGES`] | `remote_controls.changed`, then `suggest_page` of page 7 and page 9 | |
 //! | [`BUS_UNITS`] | | `notifyUnitByBusChange`, the drums moved from channel 9 to 11 |
 //! | [`PROCESS`] | `request_process` | |
 //! | [`FLUSH`] | `params.request_flush` | |
@@ -78,6 +79,12 @@
 //! | [`PROGRAM_PARAM`] | | `Mode` is the program change parameter of unit `Bank`, with a program per step |
 //! | [`NO_TRACK`] | the plugin has no `clap.track-info` | |
 //! | [`NO_PRESET_LOAD`] | the plugin has no `clap.preset-load` | |
+//! | [`NO_CONTROL_PAGES`] | the plugin has no `clap.remote-controls` | `getXmlRepresentationStream` answers `kNotImplemented` for every remote |
+//! | [`CONTROL_PAGES_UNREADABLE`] | `remote_controls.get` answers false | the representation is not whole XML |
+//! | [`CONTROL_PAGE_TEMPLATES`] | | the representation's page is made from a template |
+//! | [`QUICK_CONTROLS`] | | the representation is for "Quick Controls 8 Cells" and not for "Generic 8 Cells" |
+//! | [`NO_INDICATION`] | the plugin has no `clap.param-indication` | |
+//! | [`REFUSE_AUTOMATION`] | | `setAutomationState` answers `kResultFalse` |
 //! | [`PORT_CONFIGS`] | the plugin has `clap.audio-ports-config` and `clap.audio-ports-config-info` | |
 //! | [`PORT_CONFIGS_WITHOUT_INFO`] | the plugin has `clap.audio-ports-config` alone | |
 //! | [`PORT_CONFIGS_UNREADABLE`] | as [`PORT_CONFIGS_WITHOUT_INFO`], but the list counts one configuration more than it gives | |
@@ -260,6 +267,13 @@ pub(crate) const EDITOR_GROWS: u8 = 102;
 pub(crate) const PORT_CONFIGS: u8 = 103;
 pub(crate) const PORT_CONFIGS_WITHOUT_INFO: u8 = 104;
 pub(crate) const PORT_CONFIGS_UNREADABLE: u8 = 105;
+pub(crate) const CONTROL_PAGES: u8 = 108;
+pub(crate) const NO_CONTROL_PAGES: u8 = 109;
+pub(crate) const CONTROL_PAGES_UNREADABLE: u8 = 110;
+pub(crate) const CONTROL_PAGE_TEMPLATES: u8 = 111;
+pub(crate) const QUICK_CONTROLS: u8 = 112;
+pub(crate) const NO_INDICATION: u8 = 113;
+pub(crate) const REFUSE_AUTOMATION: u8 = 114;
 /// Audio Unit: each render answers that the unit is invalidated.
 #[cfg_attr(
     not(target_os = "macos"),

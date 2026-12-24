@@ -19,12 +19,13 @@ use tutti_events::Timed;
 use tutti_plugin_client as client;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_host as host;
+use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::{
-    Accepts, Activation, Closed, ControllerCounts, Error, Event, Failed, Host, InstanceId,
-    MenuAction, MenuItem, NoteName, Notice, Output, ParamChange, ParamId, ParamInfo,
-    ParamModulation, PluginSource, PortConfig, PortConfigId, Ports, PresetLocation, Process,
-    ProcessError, ProcessStatus, ProcessorCounts, ProgramList, PushError, Setup, State,
-    StatePurpose, TrackInfo,
+    Accepts, Activation, AutomationState, Closed, ControlMapping, ControlPage, ControllerCounts,
+    Error, Event, Failed, Host, InstanceId, MenuAction, MenuItem, NoteName, Notice, Output,
+    ParamChange, ParamId, ParamInfo, ParamModulation, PluginSource, PortConfig, PortConfigId,
+    Ports, PresetLocation, Process, ProcessError, ProcessStatus, ProcessorCounts, ProgramList,
+    PushError, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -388,6 +389,16 @@ impl Plugin {
         }
     }
 
+    pub(crate) fn control_pages(&mut self) -> Result<Vec<ControlPage>, Error> {
+        match self {
+            Plugin::Local(plugin) => {
+                let ids = ids_of(&plugin.plugin_id());
+                ids.pages(plugin.control_pages())
+            }
+            Plugin::Remote(plugin, ids) => ids.pages(answer(&plugin.control_pages())),
+        }
+    }
+
     pub(crate) fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
         match self {
             Plugin::Local(plugin) => plugin.set_track(track),
@@ -640,6 +651,42 @@ impl Controller {
         match self {
             Controller::Local(controller, _) => controller.load_preset(location, key),
             Controller::Remote(controller, _) => answer(&controller.load_preset(location, key)),
+        }
+    }
+
+    pub(crate) fn control_pages(&mut self) -> Result<Vec<ControlPage>, Error> {
+        match self {
+            Controller::Local(controller, ids) => ids.pages(controller.control_pages()),
+            Controller::Remote(controller, ids) => ids.pages(answer(&controller.control_pages())),
+        }
+    }
+
+    pub(crate) fn show_automation(
+        &mut self,
+        id: ParamId,
+        state: AutomationState,
+        color: Option<RGBA8>,
+    ) -> Result<(), Error> {
+        match self {
+            Controller::Local(controller, ids) => {
+                controller.show_automation(ids.host_id(id), state, color)
+            }
+            Controller::Remote(controller, ids) => {
+                answer(&controller.show_automation(ids.host_id(id), state, color))
+            }
+        }
+    }
+
+    pub(crate) fn show_mapping(
+        &mut self,
+        id: ParamId,
+        mapping: Option<&ControlMapping>,
+    ) -> Result<(), Error> {
+        match self {
+            Controller::Local(controller, ids) => controller.show_mapping(ids.host_id(id), mapping),
+            Controller::Remote(controller, ids) => {
+                answer(&controller.show_mapping(ids.host_id(id), mapping))
+            }
         }
     }
 

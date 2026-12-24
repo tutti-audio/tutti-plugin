@@ -43,6 +43,7 @@ pub(crate) fn load(
                 // The track the app sets, which the plugin reads.
                 | HostExtensions::TRACK_INFO
                 | HostExtensions::NOTE_NAME
+                | HostExtensions::REMOTE_CONTROLS
                 // How a preset load went, the app's or one the user chose in the plugin's window.
                 | HostExtensions::PRESET_LOAD
                 // The run loop's; the descriptors are unix only, and the binding offers nothing of them elsewhere.

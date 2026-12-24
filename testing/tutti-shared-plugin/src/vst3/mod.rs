@@ -18,6 +18,7 @@ mod controller;
 mod factory;
 mod menu;
 mod notices;
+mod representation;
 mod run_loop;
 mod state;
 mod view;

@@ -5,6 +5,7 @@ pub(crate) mod editor;
 pub(crate) mod menu;
 pub(crate) mod modal;
 pub(crate) mod names;
+pub(crate) mod pages;
 pub(crate) mod run_loop;
 pub(crate) mod script;
 pub(crate) mod spec;
@@ -159,6 +160,15 @@ struct Level {
 /// The `Gain` changes of one block that [`Mode::Level`] follows.
 const CHANGES: usize = 8;
 
+/// The first four bytes of `text`, the first lowest.
+fn head(text: &[u8]) -> u32 {
+    let mut head = [0; 4];
+    for (slot, byte) in head.iter_mut().zip(text) {
+        *slot = *byte;
+    }
+    u32::from_le_bytes(head)
+}
+
 impl Core {
     pub(crate) fn new() -> Core {
         Core {
@@ -310,14 +320,20 @@ impl Core {
         inner.keys.len = 0;
     }
 
+    /// The host gave a text to show on a parameter, or none.
+    pub(crate) fn indication_text(&self, text: Option<&[u8]>) {
+        let bytes = text.unwrap_or_default();
+        self.note(
+            Kind::IndicationText,
+            head(bytes),
+            text.map_or(-1.0, |text| text.len() as f64),
+        );
+    }
+
     /// The host gave the track the plugin is on: `flags` says what it names, as CLAP's `HAS_*` bits.
     pub(crate) fn track(&self, flags: u32, name: &[u8], color: u32, channels: f64) {
-        let mut head = [0; 4];
-        for (slot, byte) in head.iter_mut().zip(name) {
-            *slot = *byte;
-        }
         self.note(Kind::Track, flags, 1.0);
-        self.note(Kind::TrackName, u32::from_le_bytes(head), name.len() as f64);
+        self.note(Kind::TrackName, head(name), name.len() as f64);
         self.note(Kind::TrackColor, color, channels);
     }
 

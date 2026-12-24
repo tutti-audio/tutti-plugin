@@ -34,7 +34,7 @@ pub(crate) struct AuParam {
 /// The parameters in slot order.
 pub(crate) struct Table(pub(crate) Box<[AuParam]>);
 
-fn id(parameter: &Parameter) -> ParamId {
+pub(crate) fn id(parameter: &Parameter) -> ParamId {
     ParamId::from_name(&parameter.key_path())
 }
 

@@ -51,7 +51,9 @@ use clap_sys::process::{
 use super::configs;
 use super::menu;
 use super::note_names::NOTE_NAME;
+use super::param_indication::PARAM_INDICATION;
 use super::preset_load::PRESET_LOAD;
+use super::remote_controls::REMOTE_CONTROLS;
 use super::track::{self, TRACK_INFO};
 use super::{gui, is_id, notices, params, ports, run_loop, state};
 use crate::core::modal;
@@ -61,6 +63,8 @@ use crate::core::trigger::{self, Edit};
 use crate::core::{Core, NoteIn};
 use crate::transcript::{Kind, field, note_address};
 use clap_sys::ext::note_name::CLAP_EXT_NOTE_NAME;
+use clap_sys::ext::param_indication::CLAP_EXT_PARAM_INDICATION;
+use clap_sys::ext::remote_controls::CLAP_EXT_REMOTE_CONTROLS;
 use clap_sys::ext::state_context::CLAP_EXT_STATE_CONTEXT;
 
 /// What `create_plugin` hands the host: the `clap_plugin` first, so a pointer to one is a pointer to the other.
@@ -925,6 +929,16 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
             && Instance::of(plugin).core.trigger() != trigger::NO_PRESET_LOAD
         {
             return (&raw const PRESET_LOAD).cast();
+        }
+        if is_id(id, CLAP_EXT_REMOTE_CONTROLS)
+            && Instance::of(plugin).core.trigger() != trigger::NO_CONTROL_PAGES
+        {
+            return (&raw const REMOTE_CONTROLS).cast();
+        }
+        if is_id(id, CLAP_EXT_PARAM_INDICATION)
+            && Instance::of(plugin).core.trigger() != trigger::NO_INDICATION
+        {
+            return (&raw const PARAM_INDICATION).cast();
         }
         if is_id(id, CLAP_EXT_NOTE_NAME)
             && Instance::of(plugin).core.trigger() != trigger::NO_PITCH_NAMES

@@ -144,15 +144,16 @@ pub use tutti_plugin_host::vstpreset;
 
 pub use tutti_plugin_db::{AuId, ClapId, ClassUid, Format, ParseIdError, PluginId};
 pub use tutti_plugin_types::{
-    Accepts, Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction,
-    EditKind, EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId,
-    Layout, LayoutError, LogSeverity, MAX_SYSEX_BYTES, MenuAction, MenuItem, MenuPosition,
-    MenuRequest, MidiAccepts, NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange,
-    Output, ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError,
-    ParamModulation, ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId,
-    PortRole, Ports, PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus,
-    ProcessorCounts, Program, ProgramList, PushError, PushErrorKind, RangeError, RestartReasons,
-    Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError, TryRecvError, Wake,
+    Accepts, Activation, AudioPort, AutomationState, Capacity, Closed, ControlMapping, ControlPage,
+    ControlPageId, ControllerCounts, Deactivated, Direction, EditKind, EditorSize, Error,
+    ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout, LayoutError,
+    LogSeverity, MAX_SYSEX_BYTES, MenuAction, MenuItem, MenuPosition, MenuRequest, MidiAccepts,
+    NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange, Output, ParamAccepts,
+    ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange,
+    PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId, PortRole, Ports,
+    PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts, Program,
+    ProgramList, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, StatePurpose,
+    TrackInfo, Transport, TryFromOutEventError, TryRecvError, Wake,
 };
 pub use tutti_rt_main_thread::MainThreadMarker;
 

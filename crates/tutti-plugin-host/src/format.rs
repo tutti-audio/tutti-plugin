@@ -4,9 +4,9 @@
 use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
-    Closed, Error, ErrorKind, Failed, Host, Layout, MenuAction, MenuItem, NoteName, ParamId,
-    ParamInfo, PluginSource, PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup,
-    State, StatePurpose, TrackInfo,
+    Closed, ControlPage, Error, ErrorKind, Failed, Host, Layout, MenuAction, MenuItem, NoteName,
+    ParamId, ParamInfo, PluginSource, PortConfig, PortConfigId, Ports, PresetLocation, ProgramList,
+    Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -177,6 +177,8 @@ pub(crate) trait FormatPlugin: Sized {
     fn note_names(&mut self) -> Result<Vec<NoteName>, Error>;
 
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error>;
+
+    fn control_pages(&mut self) -> Result<Vec<ControlPage>, Error>;
 
     /// The parameter that does what `param` did in the plugin `replaced`.
     fn compatible_param(

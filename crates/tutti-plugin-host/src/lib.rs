@@ -63,6 +63,8 @@
 //! | Tell the plugin its track's name and colour | [`Controller::set_track`] |
 //! | Switch a plugin to more outputs | [`Plugin::port_configs`], [`Plugin::select_port_config`] |
 //! | Name the notes in your piano roll | [`Controller::note_names`] |
+//! | Put the plugin's parameters on the knobs of a hardware controller | [`Controller::control_pages`] |
+//! | Show in the plugin's window what is automated, and by which knob | [`Controller::show_automation`], [`Controller::show_mapping`] |
 //! | List and choose the plugin's programs | [`Controller::programs`], [`Controller::set`] |
 //! | Open a project with a plugin that replaces another | [`Plugin::compatible_param`] |
 //! | Show the plugin's window | [`Controller::editor`] |
@@ -133,9 +135,11 @@ mod ara;
 mod ara;
 #[cfg(all(feature = "au", target_os = "macos"))]
 mod au;
+mod automation;
 mod bypass;
 #[cfg(feature = "clap")]
 mod clap;
+mod control_pages;
 mod controller;
 mod convert;
 mod editor;
@@ -193,15 +197,16 @@ pub use tutti_param;
 pub use tutti_plugin_db;
 pub use tutti_plugin_types;
 pub use tutti_plugin_types::{
-    Accepts, Activation, AudioPort, Capacity, Closed, ControllerCounts, Deactivated, Direction,
-    EditKind, EditorSize, Error, ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId,
-    Layout, LayoutError, LogSeverity, MAX_SYSEX_BYTES, MenuAction, MenuItem, MenuPosition,
-    MenuRequest, MidiAccepts, NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange,
-    Output, ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError,
-    ParamModulation, ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId,
-    PortRole, Ports, PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus,
-    ProcessorCounts, Program, ProgramList, PushError, PushErrorKind, RangeError, RestartReasons,
-    Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError, TryRecvError, Wake,
+    Accepts, Activation, AudioPort, AutomationState, Capacity, Closed, ControlMapping, ControlPage,
+    ControlPageId, ControllerCounts, Deactivated, Direction, EditKind, EditorSize, Error,
+    ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout, LayoutError,
+    LogSeverity, MAX_SYSEX_BYTES, MenuAction, MenuItem, MenuPosition, MenuRequest, MidiAccepts,
+    NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange, Output, ParamAccepts,
+    ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange,
+    PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId, PortRole, Ports,
+    PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts, Program,
+    ProgramList, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, StatePurpose,
+    TrackInfo, Transport, TryFromOutEventError, TryRecvError, Wake,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_rt_main_thread::MainThreadMarker;

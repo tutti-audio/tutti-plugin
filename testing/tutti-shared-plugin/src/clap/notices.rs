@@ -17,10 +17,12 @@ use clap_sys::ext::params::{
     CLAP_PARAM_CLEAR_MODULATIONS, CLAP_PARAM_RESCAN_ALL, CLAP_PARAM_RESCAN_INFO,
     CLAP_PARAM_RESCAN_TEXT, CLAP_PARAM_RESCAN_VALUES, clap_host_params,
 };
+use clap_sys::ext::remote_controls::{CLAP_EXT_REMOTE_CONTROLS, clap_host_remote_controls};
 use clap_sys::ext::state::{CLAP_EXT_STATE, clap_host_state};
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_host_tail};
 use clap_sys::host::clap_host;
 
+use crate::core::pages::PAGES;
 use crate::core::{spec, trigger};
 
 /// Makes the calls `told` names. A call of an extension the host does not offer is not made.
@@ -68,6 +70,18 @@ pub(super) unsafe fn tell(host: *const clap_host, told: u8) {
             trigger::PITCH_NAMES => {
                 if let Some(t) = extension::<clap_host_note_name>(host, CLAP_EXT_NOTE_NAME) {
                     request(t.changed);
+                }
+            }
+            trigger::CONTROL_PAGES => {
+                if let Some(t) =
+                    extension::<clap_host_remote_controls>(host, CLAP_EXT_REMOTE_CONTROLS)
+                {
+                    request(t.changed);
+                    for page in &PAGES {
+                        if let Some(suggest) = t.suggest_page {
+                            suggest(host, page.id);
+                        }
+                    }
                 }
             }
             trigger::FLUSH | trigger::EDIT_AT_FLUSH => {

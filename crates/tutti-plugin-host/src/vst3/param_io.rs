@@ -6,16 +6,19 @@
 //! plugin wrote: the processor writes the latest value of each parameter that changed to a slot, and the main thread
 //! reads the slots at each take of the notices.
 
+use crate::vst3::automation::Automation;
+use crate::vst3::control_pages;
 use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tutti_plugin_types::rgb::RGBA8;
 
 use tutti_events::Timed;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
-    Closed, ControllerCounts, EditKind, Error, ErrorKind, EventPort, Failed, MenuAction, MenuItem,
-    NoteName, Notice, ParamAccepts, ParamFlags, ParamId, ParamInfo, PresetLocation, ProgramList,
-    Setup, State, StatePurpose, TrackInfo,
+    AutomationState, Closed, ControlPage, ControllerCounts, EditKind, Error, ErrorKind, EventPort,
+    Failed, MenuAction, MenuItem, NoteName, Notice, ParamAccepts, ParamFlags, ParamId, ParamInfo,
+    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, OutOfRange, Samples, Tail};
@@ -64,6 +67,7 @@ pub(crate) struct Vst3ControllerBinding {
     gestures: Arc<[AtomicBool]>,
     /// What the blocks did to the parameters, which the controller is to be told.
     changed: SeqSlotsReader<Change>,
+    automation: Automation,
 }
 
 /// One slot of what the blocks did to a parameter: the bits of its value, how far the processor had taken the pending
@@ -154,6 +158,7 @@ impl Table {
             event_inputs: event_inputs.into(),
             gestures,
             changed,
+            automation: Automation::default(),
         };
         (main, sender, audio)
     }
@@ -453,6 +458,7 @@ impl ControllerBinding for Vst3ControllerBinding {
             event_inputs,
             gestures,
             changed,
+            automation,
         } = *self;
         match plugin.deactivate() {
             Ok(deactivated) => {
@@ -475,6 +481,7 @@ impl ControllerBinding for Vst3ControllerBinding {
                         event_inputs,
                         gestures,
                         changed,
+                        automation,
                     }),
                     error_map::vst3("deactivate: the plugin was not deactivated", error),
                 ))
@@ -491,6 +498,7 @@ impl ControllerBinding for Vst3ControllerBinding {
             event_inputs,
             gestures,
             changed,
+            automation,
         } = *self;
         match plugin.close() {
             Ok(closed) => Ok(crate::vst3::closed_answer(closed)),
@@ -505,6 +513,7 @@ impl ControllerBinding for Vst3ControllerBinding {
                         event_inputs,
                         gestures,
                         changed,
+                        automation,
                     }),
                     error_map::vst3("close: the plugin was not closed", error),
                 ))
@@ -538,6 +547,19 @@ impl ControllerBinding for Vst3ControllerBinding {
 
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
         programs::programs(&mut self.plugin)
+    }
+
+    fn control_pages(&mut self) -> Result<Vec<ControlPage>, Error> {
+        control_pages::control_pages(&mut self.plugin)
+    }
+
+    fn show_automation(
+        &mut self,
+        id: ParamId,
+        state: AutomationState,
+        _: Option<RGBA8>,
+    ) -> Result<(), Error> {
+        self.automation.show(&mut self.plugin, id, state)
     }
 
     fn load_preset(&mut self, _: &PresetLocation, _: Option<&str>) -> Result<(), Error> {

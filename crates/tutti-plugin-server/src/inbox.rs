@@ -88,6 +88,9 @@ fn ends(event: &Event) -> bool {
         | Ask::NoteNames
         | Ask::CompatibleParam { .. }
         | Ask::Programs
+        | Ask::ControlPages
+        | Ask::ShowAutomation { .. }
+        | Ask::ShowMapping { .. }
         | Ask::LoadPreset { .. }
         | Ask::MenuItems { .. }
         | Ask::Tell { .. }

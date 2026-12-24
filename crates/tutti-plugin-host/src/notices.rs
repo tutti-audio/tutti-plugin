@@ -4,7 +4,7 @@
 //! [`Notice`]s. The layer keeps nothing but the flags an activation took and could not satisfy.
 
 use tutti_plugin_types::{
-    ControllerCounts, EditorSize, MenuRequest, Notice, Notices, RestartReasons,
+    ControlPageId, ControllerCounts, EditorSize, MenuRequest, Notice, Notices, RestartReasons,
 };
 use tutti_units::Tail;
 
@@ -20,6 +20,9 @@ pub(crate) struct PendingNotices {
     pub(crate) ports_renamed: bool,
     pub(crate) note_names: bool,
     pub(crate) programs: bool,
+    pub(crate) control_pages: bool,
+    /// The page the plugin suggested last.
+    pub(crate) control_page: Option<ControlPageId>,
     /// The last [`Notice::PresetLoaded`] and [`Notice::PresetFailed`]: one of each, however often the plugin says.
     pub(crate) preset_loaded: Option<Notice>,
     pub(crate) preset_failed: Option<Notice>,
@@ -53,6 +56,8 @@ impl PendingNotices {
         self.ports_renamed |= other.ports_renamed;
         self.note_names |= other.note_names;
         self.programs |= other.programs;
+        self.control_pages |= other.control_pages;
+        self.control_page = other.control_page.or(self.control_page);
         self.preset_loaded = other.preset_loaded.or(self.preset_loaded.take());
         self.preset_failed = other.preset_failed.or(self.preset_failed.take());
         self.menu = other.menu.or(self.menu.take());
@@ -78,6 +83,8 @@ impl PendingNotices {
             reasons: self.reasons & RestartReasons::RELOAD,
             note_names: self.note_names,
             programs: self.programs,
+            control_pages: self.control_pages,
+            control_page: self.control_page,
             param_clears: self.param_clears,
             preset_loaded: self.preset_loaded,
             preset_failed: self.preset_failed,
@@ -115,6 +122,8 @@ impl PendingNotices {
             self.ports_renamed.then_some(Notice::PortsRenamed),
             self.note_names.then_some(Notice::NoteNamesChanged),
             self.programs.then_some(Notice::ProgramsChanged),
+            self.control_pages.then_some(Notice::ControlPagesChanged),
+            self.control_page.map(Notice::ControlPageSuggested),
             self.preset_loaded,
             self.preset_failed,
             self.menu.map(Notice::MenuRequested),
@@ -239,8 +248,9 @@ impl Controller {
     /// Notices about the plugin come first, each at most once however often the plugin raised it. The edits follow. The
     /// notices about the plugin are in this order: [`Notice::Restart`], [`Notice::ParamsChanged`],
     /// [`Notice::ParamClearRequested`], [`Notice::PortsRenamed`], [`Notice::NoteNamesChanged`],
-    /// [`Notice::ProgramsChanged`], [`Notice::PresetLoaded`], [`Notice::PresetFailed`],
-    /// [`Notice::MenuRequested`], [`Notice::TailChanged`], [`Notice::StateDirty`], [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`],
+    /// [`Notice::ProgramsChanged`], [`Notice::ControlPagesChanged`], [`Notice::ControlPageSuggested`],
+    /// [`Notice::PresetLoaded`], [`Notice::PresetFailed`], [`Notice::MenuRequested`], [`Notice::TailChanged`],
+    /// [`Notice::StateDirty`], [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`],
     /// [`Notice::EditorResize`], [`Notice::EditorClosed`], [`Notice::RunLoopChanged`].
     ///
     /// # Activating and deactivating

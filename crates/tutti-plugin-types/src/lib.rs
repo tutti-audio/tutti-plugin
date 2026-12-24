@@ -22,6 +22,9 @@
 //!   calls a note, a [`ProgramList`] is the programs you can choose among, a [`PresetLocation`] says where a preset is
 //!   that the plugin loads itself, and a [`MenuItem`] is an item of its context menu, which a [`MenuRequest`] asks you
 //!   to show.
+//! - **Hardware controllers:** a [`ControlPage`] is the parameters the plugin puts on the knobs together. An
+//!   [`AutomationState`] and a [`ControlMapping`] are what the plugin shows of a parameter in its window: what your app
+//!   does with its automation, and which knob changes it.
 //! - **Saving:** [`State`] is a plugin's saved state.
 //! - **Ending:** [`Deactivated`] and [`Closed`] hold what was left over.
 //! - **Problems:** [`Error`] with its [`ErrorKind`], [`ProcessError`] on the audio thread, and [`PushError`] and
@@ -40,8 +43,10 @@
 
 mod accepts;
 mod activation;
+mod automation;
 mod block;
 mod closed;
+mod control_page;
 mod counts;
 mod deactivated;
 mod editor;
@@ -72,10 +77,12 @@ mod transport;
 
 pub use accepts::{Accepts, MidiAccepts, ParamAccepts, PortAccepts};
 pub use activation::Activation;
+pub use automation::{AutomationState, ControlMapping};
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
 pub use bitflags;
 pub use block::{OutEvents, Output, Process, ProcessStatus};
 pub use closed::{Closed, LogSeverity, PluginLog};
+pub use control_page::{ControlPage, ControlPageId};
 pub use counts::{ControllerCounts, ProcessorCounts};
 pub use deactivated::Deactivated;
 pub use dpi;

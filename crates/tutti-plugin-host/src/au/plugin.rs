@@ -1,14 +1,15 @@
 //! A loaded Audio Unit, and what it does as an inactive plugin.
 
+use crate::au::control_pages;
 use std::fmt;
 
 use tutti_au::{Inactive, Plugin, State as Activity};
 use tutti_buffers::Float;
 use tutti_plugin_db::{AuId, Format, PluginId};
 use tutti_plugin_types::{
-    Closed, Error, ErrorKind, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo,
-    PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
-    TrackInfo,
+    Closed, ControlPage, Error, ErrorKind, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId,
+    ParamInfo, PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -195,6 +196,10 @@ impl FormatPlugin for AuPlugin {
 
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
         Ok(Vec::new())
+    }
+
+    fn control_pages(&mut self) -> Result<Vec<ControlPage>, Error> {
+        Ok(control_pages::control_pages(&self.unit))
     }
 
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {

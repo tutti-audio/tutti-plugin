@@ -3,7 +3,7 @@
 use tutti_clap::{
     AudioPortsRescan, Changed, Main, NotePortsRescan, Notices, ParamRescan, Plugin, Requests,
 };
-use tutti_plugin_types::{Notices as Kept, RestartReasons};
+use tutti_plugin_types::{ControlPageId, Notices as Kept, RestartReasons};
 
 use crate::clap::events;
 use crate::editor::{destroy_is_deferred, editor_size};
@@ -46,6 +46,10 @@ fn raised(notices: Notices) -> PendingNotices {
             || notices.note_ports.contains(NotePortsRescan::NAMES),
         note_names: notices.changed.contains(Changed::NOTE_NAME),
         programs: false,
+        control_pages: notices.changed.contains(Changed::REMOTE_CONTROLS),
+        control_page: notices
+            .suggest_page
+            .map(|page| ControlPageId::new(page.get())),
         param_clears: Kept::default(),
         preset_loaded: None,
         preset_failed: None,

@@ -201,6 +201,19 @@ pub enum Kind {
     /// first word of its packet, which names the group and the channel, the `value` the second. [`Kind::EventFor`]
     /// (the `id` the cable) and [`Kind::EventAt`] follow.
     Ump,
+    /// What the host does with automation. CLAP `param_indication.set_automation`: the `id` is the parameter, the
+    /// `value` the state as received, and [`Kind::IndicationColor`] follows. VST 3 `setAutomationState`: the `id` is
+    /// `u32::MAX`, the `value` the state as received.
+    Automation,
+    /// CLAP `param_indication.set_mapping`: the `id` is the parameter, the `value` 1 when it has a mapping. Two
+    /// [`Kind::IndicationText`], the label and the description, and [`Kind::IndicationColor`] follow.
+    Mapping,
+    /// A text of the [`Kind::Mapping`] before it: the `id` is its first four bytes, the first lowest, the `value` its
+    /// length, or -1 for none.
+    IndicationText,
+    /// The colour of the [`Kind::Automation`] or [`Kind::Mapping`] before it: the `id` is `0xAARRGGBB`, the `value` 1,
+    /// or 0 for none.
+    IndicationColor,
 }
 
 /// What a [`Kind::TransportValue`] is of. The host's system time is not recorded: it is a clock's.
@@ -248,7 +261,7 @@ pub fn note_address(port: u16, channel: u16, key: u16) -> u32 {
     u32::from(port) << 24 | u32::from(channel) << 8 | u32::from(key)
 }
 
-const KINDS: [Kind; 67] = [
+const KINDS: [Kind; 71] = [
     Kind::Init,
     Kind::Activate,
     Kind::Deactivate,
@@ -316,6 +329,10 @@ const KINDS: [Kind; 67] = [
     Kind::MenuPopulate,
     Kind::MenuRun,
     Kind::Ump,
+    Kind::Automation,
+    Kind::Mapping,
+    Kind::IndicationText,
+    Kind::IndicationColor,
 ];
 
 impl Kind {

@@ -555,6 +555,28 @@ impl Plugins {
             (State::Active(active), Ask::Programs) => {
                 active.controller()?.programs().map(Answer::Programs)
             }
+            (State::Inactive(plugin), Ask::ControlPages) => {
+                plugin.control_pages().map(Answer::ControlPages)
+            }
+            (State::Active(active), Ask::ControlPages) => active
+                .controller()?
+                .control_pages()
+                .map(Answer::ControlPages),
+            (
+                State::Active(active),
+                Ask::ShowAutomation {
+                    param,
+                    state,
+                    color,
+                },
+            ) => active
+                .controller()?
+                .show_automation(param, state, color)
+                .map(|()| Answer::Done),
+            (State::Active(active), Ask::ShowMapping { param, mapping }) => active
+                .controller()?
+                .show_mapping(param, mapping.as_deref())
+                .map(|()| Answer::Done),
             (State::Inactive(plugin), Ask::LoadPreset { location, key }) => plugin
                 .load_preset(location.into_owned(), key.as_deref())
                 .map(|()| Answer::Done),

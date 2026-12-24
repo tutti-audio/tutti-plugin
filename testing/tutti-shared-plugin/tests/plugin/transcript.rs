@@ -227,10 +227,14 @@ fn a_kind_is_named_by_its_code() {
         (64, Kind::MenuPopulate),
         (65, Kind::MenuRun),
         (66, Kind::Ump),
+        (67, Kind::Automation),
+        (68, Kind::Mapping),
+        (69, Kind::IndicationText),
+        (70, Kind::IndicationColor),
     ] {
         assert_eq!(Kind::from_code(code), Some(kind));
     }
-    assert_eq!(Kind::from_code(67), None);
+    assert_eq!(Kind::from_code(71), None);
     assert_eq!(Kind::from_code(u32::MAX), None);
 }
 

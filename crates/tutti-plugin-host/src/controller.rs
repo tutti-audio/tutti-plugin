@@ -1,13 +1,15 @@
+use crate::automation::not_shown;
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
+use tutti_plugin_types::rgb::RGBA8;
 
 use tutti_buffers::Float;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
-    Activation, Closed, ControllerCounts, Deactivated, Error, ErrorKind, Failed, InstanceId,
-    MenuAction, MenuItem, NoteName, Notice, ParamId, ParamInfo, ParamRange, PresetLocation,
-    ProgramList, State, StatePurpose, TrackInfo,
+    Activation, AutomationState, Closed, ControlMapping, ControlPage, ControllerCounts,
+    Deactivated, Error, ErrorKind, Failed, InstanceId, MenuAction, MenuItem, NoteName, Notice,
+    ParamId, ParamInfo, ParamRange, PresetLocation, ProgramList, State, StatePurpose, TrackInfo,
 };
 use tutti_units::{Losses, Normalized, Tail};
 
@@ -101,6 +103,24 @@ pub(crate) trait ControllerBinding {
 
     /// The programs the plugin's parameters choose among.
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error>;
+
+    /// The plugin's pages for a hardware controller.
+    fn control_pages(&mut self) -> Result<Vec<ControlPage>, Error>;
+
+    /// Has the plugin show what the app does with the automation of `id`, one of its parameters.
+    fn show_automation(
+        &mut self,
+        _id: ParamId,
+        _state: AutomationState,
+        _color: Option<RGBA8>,
+    ) -> Result<(), Error> {
+        Err(not_shown("show_automation"))
+    }
+
+    /// Has the plugin show which hardware knob changes `id`, one of its parameters.
+    fn show_mapping(&mut self, _id: ParamId, _: Option<&ControlMapping>) -> Result<(), Error> {
+        Err(not_shown("show_mapping"))
+    }
 
     /// Has the plugin load the preset `key` of `location` itself.
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error>;
