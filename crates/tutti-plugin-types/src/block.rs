@@ -140,7 +140,7 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
 pub enum ProcessStatus {
     /// Keep processing.
     Continue,
-    /// Keep processing while the input is not silent.
+    /// Keep processing until the output is quiet.
     ContinueIfNotQuiet,
     /// The plugin is producing its tail: keep processing until the tail is over.
     Tail,
