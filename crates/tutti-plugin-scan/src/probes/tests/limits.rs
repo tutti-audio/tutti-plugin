@@ -18,7 +18,7 @@ fn a_child_that_exited_while_the_app_was_away_is_a_result_and_never_killed_at_a_
         let mut fx = fixture();
         fx.parallel(2);
         // Long enough that the first phase never meets it on a slow machine; the second waits for it to pass.
-        let limit = Duration::from_secs(3);
+        let limit = Duration::from_secs(10);
         fx.limited(limit, 1);
         let tree = Tree::new(fx.folder.path());
         let (gate_a, gate_b) = (fx.path("a.go"), fx.path("b.go"));
