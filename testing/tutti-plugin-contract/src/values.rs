@@ -221,10 +221,14 @@ fn a_value_reaches_the_plugin(ctx: &Ctx<'_>) {
 /// to 0.4 reads 0.4, then the step the plugin took, 1 of 3.
 fn a_value_is_pending_until_delivered(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
+    run(&mut processor);
+    assert!(!processor.has_pending_values());
     set(&mut controller, spec::id::MODE, 0.4);
     assert_near(value(&mut controller, spec::id::MODE), 0.4);
     assert_eq!(pending(&controller), [(spec::id::MODE, 0.4)]);
+    assert!(processor.has_pending_values());
     run(&mut processor);
+    assert!(!processor.has_pending_values());
     assert_eq!(pending(&controller), []);
     assert_near(value(&mut controller, spec::id::MODE), 1.0 / 3.0);
     assert_eq!(controller.counts().values_clamped, 0);
@@ -481,7 +485,9 @@ fn values_past_capacity_follow(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(sent(&mut controller), [spec::id::GAIN, spec::id::MODE]);
     assert_eq!(pending(&controller), values);
+    assert!(processor.has_pending_values());
     run(&mut processor);
+    assert!(!processor.has_pending_values());
     assert_eq!(
         sent(&mut controller),
         [spec::id::GAIN, spec::id::MODE, spec::id::TONE]
@@ -498,6 +504,7 @@ fn a_failed_block_keeps_its_values(ctx: &Ctx<'_>) {
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect_err("a failing block");
     assert_eq!(pending(&controller), [(spec::id::GAIN, 0.25)]);
+    assert!(processor.has_pending_values());
     configure_controller(&mut controller, 0);
     run(&mut processor);
     assert_eq!(pending(&controller), []);

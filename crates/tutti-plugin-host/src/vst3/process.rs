@@ -199,7 +199,7 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
         self.params.untaken_values()
     }
 
-    fn has_pending_values(&self) -> bool {
+    fn has_pending_values(&mut self) -> bool {
         self.params.has_pending_values()
     }
 

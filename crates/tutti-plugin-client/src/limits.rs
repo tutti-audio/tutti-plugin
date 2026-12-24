@@ -11,8 +11,8 @@
 //!   open it.
 //! - You cannot send keys or focus changes to an editor inside your window, and there is no `open_sized`: an editor
 //!   is opened with [`open_in`](crate::Editor::open_in), which takes the size from the plugin.
-//! - A value cannot be set on the audio thread: the processor has no `set_value` and no `has_pending_values`, and the
-//!   controller no `set_controller_value`. [`Controller::set`](crate::Controller::set) and
+//! - A value cannot be set on the audio thread: the processor has no `set_value` and the controller no
+//!   `set_controller_value`. [`Controller::set`](crate::Controller::set) and
 //!   [`Processor::push_param`](crate::Processor::push_param) are the two ways to change a parameter.
 //! - The processor has no `take_gestures` and no `take_for_controller`. Ask
 //!   [`in_gesture`](crate::Processor::in_gesture) about a parameter; what else the plugin has for your app comes with

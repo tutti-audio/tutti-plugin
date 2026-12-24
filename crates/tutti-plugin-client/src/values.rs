@@ -296,6 +296,11 @@ impl Waiting {
         self.epoch.get()
     }
 
+    /// Whether a value waits for a request.
+    pub(crate) fn any_waiting(&self) -> bool {
+        !self.order.is_empty()
+    }
+
     /// How many values the next request carries, `most` at most; none while a restore waits.
     pub(crate) fn sendable(&self, most: usize) -> usize {
         if self.restoring {

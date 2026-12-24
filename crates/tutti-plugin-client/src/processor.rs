@@ -156,6 +156,8 @@ pub struct Processor<F: Float> {
     /// What was pushed for the next block.
     input: BlockInput,
     values: Waiting,
+    /// Whether the plugin has taken every value the server was sent, as its last answer had it.
+    settled: bool,
     gestures: Arc<Gestures>,
     reset: bool,
     owed: Option<Owed>,
@@ -189,6 +191,7 @@ impl<F: Float> Processor<F> {
             reply: vec![0; shape.reply_len()].into_boxed_slice(),
             input: BlockInput::new(&shape, accepts),
             values,
+            settled: true,
             gestures,
             reset: false,
             owed: None,
@@ -509,6 +512,18 @@ impl<F: Float> Processor<F> {
         !self.ended.load(Ordering::Acquire) && self.gestures.get(id)
     }
 
+    /// Returns whether a value set with [`Controller::set`](crate::Controller::set) still waits for the plugin to take
+    /// it.
+    ///
+    /// Use it when you have stopped sending blocks to a plugin that needs none: while this is `true`, send the next one.
+    /// Like [`send`](Self::send) it never allocates, frees, locks or waits. It is `false` after the plugin was
+    /// deactivated.
+    #[must_use]
+    pub fn has_pending_values(&mut self) -> bool {
+        self.values.sweep();
+        !self.ended.load(Ordering::Acquire) && (!self.settled || self.values.any_waiting())
+    }
+
     /// Returns how many blocks, events and values were lost or refused so far, here and in the server.
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
@@ -585,6 +600,7 @@ impl<F: Float> Processor<F> {
             Some(out) => out.add_lost(lost),
             None => late.out.add_lost(lost),
         }
+        self.settled = head.settled;
         if let Some(values) = values.filter(|_| head.settled) {
             self.values.applied(values);
         }
@@ -657,6 +673,7 @@ impl<F: Float> Processor<F> {
             }
         };
         self.reset = false;
+        self.settled &= values == 0;
         self.owed = Some(Owed {
             seq,
             flush: header.flush,

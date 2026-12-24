@@ -414,7 +414,9 @@ impl ProcessorParams {
             .collect()
     }
 
-    pub(crate) fn has_pending_values(&self) -> bool {
+    /// Whether a value set waits for the plugin, one set since the last block included.
+    pub(crate) fn has_pending_values(&mut self) -> bool {
+        self.receiver.sweep(|_, _| {});
         self.receiver.any_waiting()
     }
 

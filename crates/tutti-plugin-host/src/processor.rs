@@ -36,7 +36,7 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
     fn set(&mut self, slot: usize, value: Normalized);
 
     /// Whether a recorded value has not been taken by the plugin yet.
-    fn has_pending_values(&self) -> bool;
+    fn has_pending_values(&mut self) -> bool;
 
     /// The events the binding lost and the panics it caught, on the audio side.
     fn counts(&self) -> (Losses, u64);
@@ -325,9 +325,10 @@ impl<F: Float> Processor<F> {
     /// Returns whether a value set with [`set_value`](Self::set_value) or [`Controller::set`](crate::Controller::set)
     /// still waits for the plugin to take it.
     ///
-    /// A value set on the controller counts from the first block or flush that reads it.
+    /// Use it when you have stopped sending blocks to a plugin that needs none: while this is `true`, send the next one.
+    /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
     #[must_use]
-    pub fn has_pending_values(&self) -> bool {
+    pub fn has_pending_values(&mut self) -> bool {
         self.binding.has_pending_values()
     }
 

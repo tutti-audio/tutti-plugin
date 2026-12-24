@@ -668,6 +668,14 @@ impl<F: Float> Processor<F> {
         }
     }
 
+    pub(crate) fn has_pending_values(&mut self) -> bool {
+        let _realtime = tutti_rt_scope::RealtimeScope::enter();
+        match self {
+            Processor::Local(processor) => processor.has_pending_values(),
+            Processor::Remote(processor) => processor.has_pending_values(),
+        }
+    }
+
     pub(crate) fn in_gesture(&self, id: ParamId) -> bool {
         match self {
             Processor::Local(processor) => processor.in_gesture(id),
