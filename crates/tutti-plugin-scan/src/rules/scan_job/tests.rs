@@ -260,6 +260,27 @@ fn a_failure_is_retried_while_it_is_under_its_kinds_budget() {
 }
 
 #[test]
+fn a_listing_interrupted_while_it_said_what_it_replaces_is_scanned_again() {
+    let f = file("a.vst3");
+    let with = |kind| {
+        let mut contents = contents();
+        contents.notes.push(Note::ReplacesUnread {
+            kind,
+            message: String::new(),
+        });
+        record(&f, Status::Listed(contents))
+    };
+    let interrupted = with(FailureKind::Interrupted(Interruption::Unknown));
+    assert_eq!(
+        pick_one(unchanged(interrupted)),
+        Some((Reason::Unfinished, false))
+    );
+    // The plugin's own failure would only happen again.
+    let crashed = with(FailureKind::Crashed(Crash::Signal(11)));
+    assert_eq!(pick_one(unchanged(crashed)), None);
+}
+
+#[test]
 fn a_moved_failure_is_retried_like_an_unchanged_one() {
     let f = file("a.clap");
     assert_eq!(

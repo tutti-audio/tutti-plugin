@@ -13,7 +13,8 @@
 //! 4. Mark the phase `loading`: the last act before plugin code runs. A failure before this leaves no phase, so the
 //!    parent blames nobody.
 //! 5. Do the task, write the result, mark `unloading` and only then unload the module. A plugin that hangs or
-//!    crashes there has delivered already.
+//!    crashes there has delivered already. A VST 3 file's result is written twice: the plugins, and then the plugins with
+//!    the ones they replace, which takes more plugin code to read.
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -90,8 +91,11 @@ fn deliver(
 ) -> Result<(), u8> {
     match &attempt.task {
         Task::Describe(file) => {
-            let described = describe(file, main_thread);
+            let mut described = describe(file, main_thread);
             write_result(sentinel, described.result())?;
+            if described.read_replaced(main_thread) {
+                write_result(sentinel, described.result())?;
+            }
             sentinel.mark_unloading().map_err(|_| NOT_DELIVERED)?;
             described.unload(main_thread);
         }

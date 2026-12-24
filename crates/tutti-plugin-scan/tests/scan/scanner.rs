@@ -244,6 +244,7 @@ fn with_a_unit() -> Database {
         url: None,
         description: None,
         tags: Vec::new(),
+        replaces: Vec::new(),
     }]);
     database
 }

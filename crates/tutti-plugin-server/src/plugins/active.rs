@@ -108,6 +108,7 @@ pub(super) fn activate<F: Width>(
     let answer = Answer::Activated {
         activation: controller.activation().clone(),
         params,
+        bypass_param: controller.bypass_param(),
         realtime,
         accepts,
     };

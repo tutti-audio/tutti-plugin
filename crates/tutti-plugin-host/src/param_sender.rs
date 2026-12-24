@@ -98,6 +98,14 @@ impl ParamSender {
         self.params.binary_search_by_key(&id, |p| p.id).ok()
     }
 
+    /// The first parameter the plugin declared with `flag`.
+    pub(crate) fn flagged(&self, flag: ParamFlags) -> Option<ParamId> {
+        self.params
+            .iter()
+            .find(|p| p.flags.contains(flag))
+            .map(|p| p.id)
+    }
+
     /// Sets `value` in `slot`, and sends it.
     pub(crate) fn store(&mut self, slot: usize, value: Normalized) {
         self.carrier.write(slot, [value.get().to_bits(), TO_GIVE]);

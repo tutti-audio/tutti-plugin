@@ -136,6 +136,7 @@ mod tests {
             url: Some("https://example.com".to_owned()),
             description: Some(String::new()),
             tags: vec!["Fx".to_owned(), "Reverb".to_owned()],
+            replaces: Vec::new(),
         }
     }
 

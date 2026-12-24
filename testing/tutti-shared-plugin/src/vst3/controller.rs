@@ -11,12 +11,13 @@ use tutti_vst3_sys::Steinberg::Vst::{
     BusDirections_, IAttributeList, IAttributeListTrait, IComponentHandler, IComponentHandlerTrait,
     IConnectionPoint, IConnectionPointTrait, IEditController, IEditControllerHostEditing,
     IEditControllerHostEditingTrait, IEditControllerTrait, IMessage, IMidiMapping,
-    IMidiMappingTrait, IUnitInfo, IUnitInfoTrait, MediaTypes_, ParameterInfo, ProgramListInfo,
-    String128, TChar, UnitInfo, kNoParentUnitId, kNoProgramListId, kRootUnitId,
+    IMidiMappingTrait, IRemapParamID, IRemapParamIDTrait, IUnitInfo, IUnitInfoTrait, MediaTypes_,
+    ParameterInfo, ProgramListInfo, String128, TChar, UnitInfo, kNoParentUnitId, kNoProgramListId,
+    kRootUnitId,
 };
 use tutti_vst3_sys::Steinberg::{
-    FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kNotImplemented,
-    kResultFalse, kResultOk, tresult,
+    FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, TUID, kInvalidArgument,
+    kNotImplemented, kResultFalse, kResultOk, tresult,
 };
 
 use std::sync::Arc;
@@ -107,12 +108,23 @@ impl Class for Controller {
         IConnectionPoint,
         IMidiMapping,
         IInfoListener,
+        IRemapParamID,
     );
 }
 
 fn tresult_of(ok: bool) -> tresult {
     if ok { kResultOk } else { kResultFalse }
 }
+
+/// The class the plugin says it replaces, printed as the bytes of `tutti-older-plug`: a `TUID` holds the first three
+/// fields little-endian on Windows (`COM_COMPATIBLE`).
+const REPLACED_CID: [u8; 16] = if cfg!(windows) {
+    *b"ttut-iloder-plug"
+} else {
+    *b"tutti-older-plug"
+};
+/// The parameter of that class that `spec::GAIN` takes over from.
+const REPLACED_PARAM: u32 = 900;
 
 /// The unit of the drums, and the id of its program list.
 pub(super) const DRUMS: i32 = 100;
@@ -541,6 +553,27 @@ impl IInfoListenerTrait for Controller {
             unsafe { notices::tell(self.handler.load(Ordering::Acquire), trigger::VALUES) };
         }
         kResultOk
+    }
+}
+
+impl IRemapParamIDTrait for Controller {
+    unsafe fn getCompatibleParamID(
+        &self,
+        replaced: *const TUID,
+        old: u32,
+        new: *mut u32,
+    ) -> tresult {
+        // SAFETY: the host passes an id of sixteen bytes and a writable slot, or null.
+        let (Some(replaced), Some(new)) = (unsafe { replaced.as_ref() }, unsafe { new.as_mut() })
+        else {
+            return kInvalidArgument;
+        };
+        if replaced.map(|byte| byte as u8) == REPLACED_CID && old == REPLACED_PARAM {
+            *new = spec::GAIN;
+            kResultOk
+        } else {
+            kResultFalse
+        }
     }
 }
 

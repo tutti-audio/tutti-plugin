@@ -164,6 +164,40 @@ fn an_unload_note_is_added_to_the_findings_own_notes() {
     assert_eq!(notes(&record), [own, Note::UnloadHung { attempt: id(1) }]);
 }
 
+/// The listing a child writes before it asks a plugin what it replaces.
+#[test]
+fn a_listing_whose_plugins_never_said_what_they_replace_says_why() {
+    let interrupted = FailureKind::Interrupted(Interruption::Unknown);
+    let crashed = FailureKind::Crashed(Crash::Signal(11));
+    let unread = |kind: &FailureKind| Note::ReplacesUnread {
+        kind: kind.clone(),
+        message: kind.to_string(),
+    };
+    let segfault = Exit::Exited(ExitStatus::Signal(11));
+    let abort = Exit::Exited(ExitStatus::Signal(6));
+    let timed_out = FailureKind::TimedOut {
+        limit: not_alone(1).limit,
+    };
+    for (phase, exit, kind) in [
+        (Phase::Loading, segfault, &crashed),
+        (Phase::Loading, Exit::KilledAtLimit, &timed_out),
+        (Phase::Expired, abort, &timed_out),
+        (Phase::Loading, Exit::Cancelled, &interrupted),
+        (Phase::Loading, Exit::Unknown, &interrupted),
+        (Phase::Abandoned, abort, &interrupted),
+    ] {
+        let mut listing = contents();
+        listing.notes.push(unread(&interrupted));
+        let result = Evidence {
+            phase: Some(phase),
+            exit,
+            ..with_result(not_alone(1), Ok(listing))
+        };
+        let (record, _) = recorded(result.outcome(&file("a.clap"), None, &policy()));
+        assert_eq!(notes(&record), [unread(kind)], "{phase:?} {exit:?}");
+    }
+}
+
 #[test]
 fn a_cancelled_attempt_with_no_result_blames_nobody() {
     for phase in [

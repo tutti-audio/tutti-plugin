@@ -76,6 +76,7 @@ pub(crate) fn plugin(id: PluginId, tags: &[&str]) -> PluginRecord {
         url: None,
         description: None,
         tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+        replaces: Vec::new(),
     }
 }
 

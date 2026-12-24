@@ -22,7 +22,7 @@ workspace = true
 # Finding and opening CLAP plugin files, through `tutti-clap`.
 clap = ["dep:tutti-clap"]
 # Finding and opening VST 3 plugin files, through `tutti-vst3`.
-vst3 = ["dep:tutti-vst3"]
+vst3 = ["dep:tutti-vst3", "tutti-vst3/moduleinfo"]
 # Listing the Audio Units of macOS, through `tutti-au`. It does nothing elsewhere.
 au = ["dep:tutti-au", "dep:objc2-foundation"]
 

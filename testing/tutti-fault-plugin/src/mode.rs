@@ -44,6 +44,10 @@ pub enum Mode {
     HangInDeinit,
     /// Writes through an invalid address at the exit.
     CrashInDeinit,
+    /// Lists a class that says what the plugin replaces, and blocks for ever when it is made (VST 3).
+    HangInCompat,
+    /// Lists a class that says what the plugin replaces, and writes through an invalid address when it is made (VST 3).
+    CrashInCompat,
     /// Enters, and makes an instance that writes through an invalid address in `process` (CLAP).
     SegfaultInProcess,
     /// Enters, and makes an instance whose `process` blocks until the file exists, then writes one note on and ones to
@@ -79,6 +83,8 @@ impl Mode {
             "empty" => Mode::Empty,
             "hang-in-deinit" => Mode::HangInDeinit,
             "crash-in-deinit" => Mode::CrashInDeinit,
+            "hang-in-compat" => Mode::HangInCompat,
+            "crash-in-compat" => Mode::CrashInCompat,
             "segfault-in-process" => Mode::SegfaultInProcess,
             "workgroup-in-process" => Mode::WorkgroupInProcess,
             _ if text.starts_with("wait-in-process(") => {
@@ -141,6 +147,8 @@ impl Mode {
             | Mode::Empty
             | Mode::HangInDeinit
             | Mode::CrashInDeinit
+            | Mode::HangInCompat
+            | Mode::CrashInCompat
             | Mode::SegfaultInProcess
             | Mode::WorkgroupInProcess
             | Mode::WaitInProcess(_) => {}
@@ -153,6 +161,20 @@ impl Mode {
         match self {
             Mode::HangInDeinit => crate::os::hang(),
             Mode::CrashInDeinit => crate::os::segfault(),
+            _ => {}
+        }
+    }
+
+    /// Whether the VST 3 factory has a class that says what the plugin replaces.
+    pub(crate) fn lists_compat(&self) -> bool {
+        matches!(self, Mode::HangInCompat | Mode::CrashInCompat)
+    }
+
+    /// Does what the mode does when that class is made.
+    pub(crate) fn make_compat(&self) {
+        match self {
+            Mode::HangInCompat => crate::os::hang(),
+            Mode::CrashInCompat => crate::os::segfault(),
             _ => {}
         }
     }
@@ -194,6 +216,8 @@ mod tests {
             ("empty", Mode::Empty),
             ("hang-in-deinit", Mode::HangInDeinit),
             ("crash-in-deinit", Mode::CrashInDeinit),
+            ("hang-in-compat", Mode::HangInCompat),
+            ("crash-in-compat", Mode::CrashInCompat),
             ("segfault-in-process", Mode::SegfaultInProcess),
             ("workgroup-in-process", Mode::WorkgroupInProcess),
             ("wait-in-process(x)", Mode::WaitInProcess("x".into())),

@@ -196,6 +196,19 @@ mod bundles {
         assert!(!after.matches(&before));
     }
 
+    /// It says which plugins the file's plugins replace.
+    #[test]
+    fn a_new_moduleinfo_file_is_a_difference() {
+        let (_tmp, bundle, _module) = bundle();
+        let before = read_at(&bundle, Format::Vst3).unwrap().fingerprint;
+
+        write(&tutti_vst3::module_info_path(&bundle), b"{}");
+        let after = read_at(&bundle, Format::Vst3).unwrap().fingerprint;
+
+        assert_eq!(after.module, before.module);
+        assert!(!after.matches(&before));
+    }
+
     #[test]
     fn a_bundle_without_a_module_for_this_os_has_no_fingerprint() {
         let tmp = tempfile::tempdir().unwrap();

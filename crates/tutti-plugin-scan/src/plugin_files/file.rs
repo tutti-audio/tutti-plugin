@@ -10,10 +10,11 @@ use super::stamp;
 
 /// How a fingerprint is computed: the module file's stamp and the stamps of its companions. Bumped whenever that
 /// changes, so a stored fingerprint of another scheme never matches.
-const SCHEME: u8 = 1;
+const SCHEME: u8 = 2;
 
-/// The bundle file that names a macOS bundle's executable, and whose change means another listing.
-const INFO_PLIST: &str = "Info.plist";
+/// The files under a bundle's `Contents` whose change means another listing: the one that names a macOS bundle's
+/// executable, and the one that says which plugins a VST 3 file's plugins replace.
+const COMPANIONS: [&str; 2] = ["Info.plist", "Resources/moduleinfo.json"];
 
 /// Why one file is not a plugin file.
 #[derive(Debug)]
@@ -110,12 +111,15 @@ pub(crate) fn read_plugin_file(
     let module = module_of(format, load_path)?;
     let mut companions = BTreeMap::new();
     if load_path.is_dir() {
-        match stamp::read(&load_path.join("Contents").join(INFO_PLIST)) {
-            Ok(stamp) => {
-                companions.insert(INFO_PLIST.to_owned(), stamp);
+        for path in COMPANIONS {
+            let file = load_path.join("Contents").join(path);
+            match stamp::read(&file) {
+                Ok(stamp) => {
+                    companions.insert(path.to_owned(), stamp);
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
         }
     }
     Ok(PluginFile {

@@ -194,6 +194,19 @@ impl Database {
     pub fn preferred(&self, id: &PluginId) -> Option<FoundPlugin<'_>> {
         self.copies(id).next()
     }
+
+    /// Returns the installed plugins that say they can replace the plugin `id`, in the order of
+    /// [`plugins`](Self::plugins).
+    ///
+    /// Use it for a project whose plugin is not installed. Offer the replacement to your user, load it, and give it the
+    /// old plugin's state unchanged: the new plugin can read it. Your automation's parameters may have other ids in the
+    /// new plugin, which `Plugin::compatible_param` of `tutti-plugin-host` and `tutti-plugin-client` tells.
+    ///
+    /// Only VST 3 plugins say so, and only of other VST 3 plugins.
+    pub fn replacements(&self, id: &PluginId) -> impl Iterator<Item = FoundPlugin<'_>> + Clone {
+        self.plugins()
+            .filter(move |found| found.plugin.replaces.contains(id))
+    }
 }
 
 impl<'a> IntoIterator for &'a Database {

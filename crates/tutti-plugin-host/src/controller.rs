@@ -11,6 +11,7 @@ use tutti_plugin_types::{
 };
 use tutti_units::{Losses, Normalized, Tail};
 
+use crate::bypass::no_bypass;
 use crate::editor::{EditorBinding, Resize};
 use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded, each_format};
@@ -103,6 +104,16 @@ pub(crate) trait ControllerBinding {
 
     /// Has the plugin load the preset `key` of `location` itself.
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error>;
+
+    /// Bypasses a plugin that has no parameter for it.
+    fn set_bypass(&mut self, _bypass: bool) -> Result<(), Error> {
+        Err(no_bypass("set_bypass"))
+    }
+
+    /// Whether a plugin that has no parameter for it is bypassed.
+    fn is_bypassed(&mut self) -> Result<bool, Error> {
+        Err(no_bypass("is_bypassed"))
+    }
 
     /// Gives the plugin the track it is on.
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error>;

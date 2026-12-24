@@ -52,6 +52,7 @@ mod clap {
                 url: None,
                 description: Some("records what the host does".into()),
                 tags: vec!["instrument".into(), "stereo".into()],
+                replaces: Vec::new(),
             },
             PluginRecord {
                 id: id("tutti.test.effect"),
@@ -61,6 +62,7 @@ mod clap {
                 url: Some("https://example.invalid/effect".into()),
                 description: None,
                 tags: vec!["audio-effect".into(), "stereo".into()],
+                replaces: Vec::new(),
             },
             PluginRecord {
                 id: id("tutti.test.third"),
@@ -70,6 +72,7 @@ mod clap {
                 url: None,
                 description: None,
                 tags: Vec::new(),
+                replaces: Vec::new(),
             },
         ]
     }
@@ -207,7 +210,7 @@ mod clap {
 
 #[cfg(feature = "vst3")]
 mod vst3 {
-    use tutti_plugin_db::{ClassUid, Contents, PluginId, PluginRecord};
+    use tutti_plugin_db::{ClassUid, Contents, Note, PluginId, PluginRecord};
 
     use super::*;
 
@@ -227,13 +230,19 @@ mod vst3 {
             url: Some("https://example.invalid/tutti-test".into()),
             description: None,
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            replaces: Vec::new(),
         };
+        let gain = record(
+            "5455545449565433544553544741494E",
+            "Tutti Test Gain",
+            &["Fx"],
+        );
         vec![
-            record(
-                "5455545449565433544553544741494E",
-                "Tutti Test Gain",
-                &["Fx"],
-            ),
+            PluginRecord {
+                // As the module's compatibility class says.
+                replaces: vec![id("00000000000000000000000000000001")],
+                ..gain
+            },
             record(
                 "545554544956543354455354494E5354",
                 "Tutti Test Instrument",
@@ -248,7 +257,8 @@ mod vst3 {
         let bundle = plugins::vst3(&tmp.path().join("Test.vst3"));
         let file = read_at(&bundle, Format::Vst3).unwrap();
 
-        let loaded = describe(&file, main_thread());
+        let mut loaded = describe(&file, main_thread());
+        assert!(loaded.read_replaced(main_thread()));
 
         let expected = Contents {
             plugins: valid(),
@@ -257,6 +267,35 @@ mod vst3 {
             notes: Vec::new(),
         };
         assert_eq!(loaded.result(), &Ok(expected));
+        loaded.unload(main_thread());
+    }
+
+    #[test]
+    fn a_broken_moduleinfo_file_is_a_note_and_the_plugins_are_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle = plugins::vst3(&tmp.path().join("Test.vst3"));
+        let info = tutti_vst3::module_info_path(&bundle);
+        std::fs::create_dir_all(info.parent().unwrap()).unwrap();
+        std::fs::write(info, "{").unwrap();
+        let file = read_at(&bundle, Format::Vst3).unwrap();
+
+        let mut loaded = describe(&file, main_thread());
+        assert!(loaded.read_replaced(main_thread()));
+
+        let contents = loaded.result().as_ref().unwrap();
+        assert_eq!(contents.plugins.len(), 2);
+        assert!(contents.plugins.iter().all(|p| p.replaces.is_empty()));
+        assert!(
+            matches!(
+                contents.notes[..],
+                [Note::ReplacesUnread {
+                    kind: FailureKind::Malformed(_),
+                    ..
+                }]
+            ),
+            "{:?}",
+            contents.notes
+        );
         loaded.unload(main_thread());
     }
 
@@ -389,7 +428,8 @@ mod vst3 {
         let bundle = plugins::vst3(&tmp.path().join("bad-class.vst3"));
         let file = read_at(&bundle, Format::Vst3).unwrap();
 
-        let loaded = describe(&file, main_thread());
+        let mut loaded = describe(&file, main_thread());
+        assert!(loaded.read_replaced(main_thread()));
 
         let Ok(contents) = loaded.result() else {
             panic!("{loaded:?}")

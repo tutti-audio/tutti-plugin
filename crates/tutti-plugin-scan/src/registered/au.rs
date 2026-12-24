@@ -37,5 +37,6 @@ fn record(unit: &Component) -> PluginRecord {
         url: None,
         description: None,
         tags: Vec::new(),
+        replaces: Vec::new(),
     }
 }

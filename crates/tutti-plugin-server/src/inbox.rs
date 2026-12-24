@@ -79,11 +79,14 @@ fn ends(event: &Event) -> bool {
         | Ask::Params
         | Ask::Save(_)
         | Ask::Restore(..)
+        | Ask::SetBypass(_)
+        | Ask::IsBypassed
         | Ask::SetTrack(_)
         | Ask::PortConfigs
         | Ask::CurrentPortConfig
         | Ask::SelectPortConfig(_)
         | Ask::NoteNames
+        | Ask::CompatibleParam { .. }
         | Ask::Programs
         | Ask::LoadPreset { .. }
         | Ask::MenuItems { .. }

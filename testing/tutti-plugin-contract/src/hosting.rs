@@ -333,6 +333,17 @@ impl Plugin {
         }
     }
 
+    pub(crate) fn compatible_param(
+        &mut self,
+        replaced: &PluginId,
+        param: ParamId,
+    ) -> Result<Option<ParamId>, Error> {
+        match self {
+            Plugin::Local(plugin) => plugin.compatible_param(replaced, param),
+            Plugin::Remote(plugin, _) => answer(&plugin.compatible_param(replaced, param)),
+        }
+    }
+
     pub(crate) fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
         match self {
             Plugin::Local(plugin) => plugin.note_names(),
@@ -572,6 +583,20 @@ impl Controller {
         match self {
             Controller::Local(controller, _) => controller.counts(),
             Controller::Remote(controller, _) => controller.counts(),
+        }
+    }
+
+    pub(crate) fn set_bypass(&mut self, bypass: bool) -> Result<(), Error> {
+        match self {
+            Controller::Local(controller, _) => controller.set_bypass(bypass),
+            Controller::Remote(controller, _) => answer(&controller.set_bypass(bypass)),
+        }
+    }
+
+    pub(crate) fn is_bypassed(&mut self) -> Result<bool, Error> {
+        match self {
+            Controller::Local(controller, _) => controller.is_bypassed(),
+            Controller::Remote(controller, _) => answer(&controller.is_bypassed()),
         }
     }
 

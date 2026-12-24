@@ -20,6 +20,7 @@ use tutti_units::{Losses, Normalized, SampleRate, Samples, Tail};
 use crate::au::params::Table;
 use crate::au::plugin::unsupported;
 use crate::au::{AuPlugin, activate, events_in, notices, presets, state};
+use crate::bypass::no_bypass;
 use crate::controller::{ControllerBinding, Reading, Sent};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
@@ -220,6 +221,20 @@ impl ControllerBinding for AuControllerBinding {
 
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {
         presets::load(&mut self.plugin.unit, location, key)
+    }
+
+    fn set_bypass(&mut self, bypass: bool) -> Result<(), Error> {
+        let unit = &mut self.plugin.unit;
+        unit.set_should_bypass_effect(bypass);
+        // A unit without the property says nothing, and keeps its answer.
+        match unit.should_bypass_effect() == bypass {
+            true => Ok(()),
+            false => Err(no_bypass("set_bypass")),
+        }
+    }
+
+    fn is_bypassed(&mut self) -> Result<bool, Error> {
+        Ok(self.plugin.unit.should_bypass_effect())
     }
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {

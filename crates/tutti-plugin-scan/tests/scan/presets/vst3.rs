@@ -59,6 +59,7 @@ fn database(folder: &Path) -> Database {
                 url: None,
                 description: None,
                 tags: vec![],
+                replaces: Vec::new(),
             }],
             factory_flags: 0,
             notes: vec![],

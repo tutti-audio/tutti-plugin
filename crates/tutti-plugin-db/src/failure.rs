@@ -147,6 +147,16 @@ pub enum Note {
         /// A message for people.
         message: String,
     },
+    /// Which older plugins the file's plugins [replace](crate::PluginRecord::replaces) could not be read.
+    ///
+    /// If `kind` is [`FailureKind::Interrupted`], the next scan asks again. Otherwise the file is not asked again until
+    /// it changes.
+    ReplacesUnread {
+        /// What went wrong.
+        kind: FailureKind,
+        /// A message for people.
+        message: String,
+    },
 }
 
 impl fmt::Display for FailureKind {

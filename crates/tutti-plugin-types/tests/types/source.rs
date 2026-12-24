@@ -18,6 +18,7 @@ fn plugin(id: &str) -> PluginRecord {
         url: None,
         description: None,
         tags: Vec::new(),
+        replaces: Vec::new(),
     }
 }
 

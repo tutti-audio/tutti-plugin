@@ -14,6 +14,7 @@ fn plugin(id: PluginId, tags: &[&str]) -> PluginRecord {
         url: None,
         description: None,
         tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        replaces: Vec::new(),
     }
 }
 

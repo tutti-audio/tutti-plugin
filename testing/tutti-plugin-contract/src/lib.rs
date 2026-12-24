@@ -27,6 +27,7 @@
 #[allow(unsafe_code, reason = "the OS calls of an Audio Unit's host")]
 mod au;
 mod bind_point;
+mod bypass;
 mod cases;
 mod choke;
 mod editor;
@@ -54,6 +55,7 @@ mod ports;
 mod presets;
 mod process;
 mod programs;
+mod replacement;
 mod rig;
 mod run_loop;
 mod server;

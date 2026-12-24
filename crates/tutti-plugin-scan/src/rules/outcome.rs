@@ -102,8 +102,9 @@ impl Evidence {
             path: file.path.clone(),
             attempt: self.attempt.id,
             result: self.observe().map(|described| {
-                let described = described.map(|contents| {
-                    with_unload_note(contents, self.attempt.id, self.phase, self.exit)
+                let described = described.map(|mut contents| {
+                    self.note_what_followed(&mut contents);
+                    contents
                 });
                 fold(&self.attempt, file, described, previous, policy)
             }),
@@ -128,6 +129,46 @@ impl Evidence {
             };
         }
         outcome
+    }
+
+    /// Says in `contents` what went wrong after the plugins were listed: the listing stays.
+    fn note_what_followed(&self, contents: &mut Contents) {
+        let attempt = self.attempt.id;
+        let limit = self.attempt.limit;
+        // The child writes the listing with this note, and again without it once the plugin has said what it replaces.
+        let unread = contents.notes.iter_mut().find_map(|note| match note {
+            Note::ReplacesUnread { kind, message }
+                if matches!(kind, FailureKind::Interrupted(_)) =>
+            {
+                Some((kind, message))
+            }
+            _ => None,
+        });
+        if let Some((kind, message)) = unread {
+            *kind = match (self.phase, self.exit) {
+                (Some(Phase::Expired), _) | (Some(Phase::Loading), Exit::KilledAtLimit) => {
+                    FailureKind::TimedOut { limit }
+                }
+                (Some(Phase::Loading), Exit::Exited(status)) => kind_of_exit(status),
+                _ => return,
+            };
+            *message = kind.to_string();
+            return;
+        }
+        match (self.phase, self.exit) {
+            // The result is written before the unload: a backstop that ran out after it, or a kill at the limit
+            // during the unload, is a module that would not let go.
+            (Some(Phase::Unloading), Exit::KilledAtLimit) | (Some(Phase::Expired), _) => {
+                contents.notes.push(Note::UnloadHung { attempt });
+            }
+            (Some(Phase::Unloading), Exit::Exited(status))
+                if status != ExitStatus::Code(0)
+                    && matches!(kind_of_exit(status), FailureKind::Crashed(_)) =>
+            {
+                contents.notes.push(Note::UnloadCrashed { attempt });
+            }
+            _ => {}
+        }
     }
 }
 
@@ -160,30 +201,6 @@ impl<T: Clone> Evidence<T> {
             (ChildResult::Missing, Some(Phase::Unloading), _) => Err(NotRecorded::ResultLost),
         }
     }
-}
-
-/// The description with the note an unload that went wrong earns: the listing stays, the note says what happened after.
-fn with_unload_note(
-    mut contents: Contents,
-    attempt: AttemptId,
-    phase: Option<Phase>,
-    exit: Exit,
-) -> Contents {
-    match (phase, exit) {
-        // The result is written before the unload: a backstop that ran out after it, or a kill at the limit
-        // during the unload, is a module that would not let go.
-        (Some(Phase::Unloading), Exit::KilledAtLimit) | (Some(Phase::Expired), _) => {
-            contents.notes.push(Note::UnloadHung { attempt });
-        }
-        (Some(Phase::Unloading), Exit::Exited(status))
-            if status != ExitStatus::Code(0)
-                && matches!(kind_of_exit(status), FailureKind::Crashed(_)) =>
-        {
-            contents.notes.push(Note::UnloadCrashed { attempt });
-        }
-        _ => {}
-    }
-    contents
 }
 
 /// What an exit that nobody asked for means: a signal somebody else sent is an interruption, any other signal or exit

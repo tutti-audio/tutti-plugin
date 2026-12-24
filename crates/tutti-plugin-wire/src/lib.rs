@@ -125,6 +125,11 @@ pub enum Ask<'a> {
     CurrentPortConfig,
     SelectPortConfig(PortConfigId),
     NoteNames,
+    /// The parameter that does what `param` did in the plugin `replaced`.
+    CompatibleParam {
+        replaced: Cow<'a, PluginId>,
+        param: ParamId,
+    },
     Programs,
     LoadPreset {
         location: Cow<'a, PresetLocation>,
@@ -135,6 +140,9 @@ pub enum Ask<'a> {
         param: Option<ParamId>,
     },
     RunMenuItem(MenuAction),
+    /// Bypasses a plugin that has no parameter for it.
+    SetBypass(bool),
+    IsBypassed,
     /// The track the plugin is on.
     SetTrack(Cow<'a, TrackInfo>),
     /// Activates the plugin and runs its blocks on a thread of its own. The exchange's handles travel with this
@@ -213,11 +221,14 @@ impl Ask<'_> {
             Ask::Params => "params",
             Ask::Save(_) => "save",
             Ask::Restore(..) => "restore",
+            Ask::SetBypass(_) => "set_bypass",
+            Ask::IsBypassed => "is_bypassed",
             Ask::SetTrack(_) => "set_track",
             Ask::PortConfigs => "port_configs",
             Ask::CurrentPortConfig => "current_port_config",
             Ask::SelectPortConfig(_) => "select_port_config",
             Ask::NoteNames => "note_names",
+            Ask::CompatibleParam { .. } => "compatible_param",
             Ask::Programs => "programs",
             Ask::LoadPreset { .. } => "load_preset",
             Ask::MenuItems { .. } => "menu_items",
@@ -287,6 +298,7 @@ pub enum Answer {
     PortConfigs(Vec<PortConfig>),
     CurrentPortConfig(Option<PortConfigId>),
     NoteNames(Vec<NoteName>),
+    CompatibleParam(Option<ParamId>),
     Programs(Vec<ProgramList>),
     MenuItems(Vec<MenuItem>),
     /// Of a request that answers nothing else.
@@ -295,6 +307,8 @@ pub enum Answer {
         activation: Activation,
         /// Every parameter, with what `set` answers for it whatever the value.
         params: Vec<(ParamId, Option<Error>)>,
+        /// The parameter that bypasses the plugin.
+        bypass_param: Option<ParamId>,
         /// Why the audio thread does not have real-time priority.
         realtime: Option<Error>,
         /// What the processor accepts, for the client's pushes.
@@ -306,6 +320,7 @@ pub enum Answer {
     },
     /// Of [`Ask::Value`], [`Ask::TextToValue`] and [`Ask::ToNormalized`].
     Value(Normalized),
+    Bypassed(bool),
     Text(String),
     Plain(f64),
     /// Of [`Ask::OpenEditorIn`], [`Ask::EditorSize`] and [`Ask::EditorAdjustSize`].

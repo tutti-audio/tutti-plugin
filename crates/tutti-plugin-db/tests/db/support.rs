@@ -59,6 +59,7 @@ pub(crate) fn plugin(id: PluginId) -> PluginRecord {
         url: None,
         description: None,
         tags: Vec::new(),
+        replaces: Vec::new(),
     }
 }
 

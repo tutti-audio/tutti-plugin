@@ -7,12 +7,15 @@ use tutti_vst3_sys::Steinberg::{
     IPluginFactory3Trait, IPluginFactoryTrait, PClassInfo, PClassInfo2, PClassInfoW, PFactoryInfo,
     kInvalidArgument, kNotImplemented, kResultFalse, kResultOk, tresult,
 };
-use tutti_vst3_sys::{Class, ComWrapper, kVstAudioEffectClass};
+use tutti_vst3_sys::{Class, ComWrapper, kPluginCompatibilityClass, kVstAudioEffectClass};
 
 use crate::mode::Mode;
 
 /// The class id of the one class, as sixteen bytes in the order the SDK's `INLINE_UID` lays out on this OS.
 const CLASS: [u8; 16] = *b"tutti-fault-0001";
+
+/// The class id of the class that says what the plugin replaces.
+const COMPAT_CLASS: [u8; 16] = *b"tutti-fault-0002";
 
 const VENDOR: &str = "tutti";
 
@@ -46,19 +49,24 @@ fn fill_wide(dst: &mut [u16], text: &str) {
     }
 }
 
-fn category() -> &'static str {
-    // SAFETY: the generated category constant is a NUL-terminated static string.
-    unsafe { CStr::from_ptr(kVstAudioEffectClass) }
-        .to_str()
-        .unwrap_or("")
+/// The id and category of the class at `index`: the plugins, and then the one that says what they replace.
+fn class_at(index: i32) -> Option<([u8; 16], &'static str)> {
+    let index = usize::try_from(index).ok()?;
+    let mode = Mode::current();
+    let (id, category) = if index < mode.listed() {
+        (CLASS, kVstAudioEffectClass)
+    } else if index == mode.listed() && mode.lists_compat() {
+        (COMPAT_CLASS, kPluginCompatibilityClass)
+    } else {
+        return None;
+    };
+    // SAFETY: the generated category constants are NUL-terminated static strings.
+    let category = unsafe { CStr::from_ptr(category) };
+    Some((id, category.to_str().unwrap_or("")))
 }
 
-fn listed(index: i32) -> bool {
-    usize::try_from(index).is_ok_and(|index| index < Mode::current().listed())
-}
-
-fn tuid() -> tutti_vst3_sys::Steinberg::TUID {
-    CLASS.map(|byte| byte as c_char)
+fn tuid(id: [u8; 16]) -> tutti_vst3_sys::Steinberg::TUID {
+    id.map(|byte| byte as c_char)
 }
 
 impl IPluginFactoryTrait for Factory {
@@ -75,27 +83,31 @@ impl IPluginFactoryTrait for Factory {
     }
 
     unsafe fn countClasses(&self) -> i32 {
-        Mode::current().listed() as i32
+        (Mode::current().listed() + usize::from(Mode::current().lists_compat())) as i32
     }
 
     unsafe fn getClassInfo(&self, index: i32, info: *mut PClassInfo) -> tresult {
         // SAFETY: the host passes a writable `PClassInfo` or null.
-        let (true, Some(info)) = (listed(index), unsafe { info.as_mut() }) else {
+        let (Some((id, category)), Some(info)) = (class_at(index), unsafe { info.as_mut() }) else {
             return kInvalidArgument;
         };
-        info.cid = tuid();
+        info.cid = tuid(id);
         info.cardinality = MANY_INSTANCES;
-        fill(&mut info.category, category());
+        fill(&mut info.category, category);
         fill(&mut info.name, "Tutti Fault");
         kResultOk
     }
 
     unsafe fn createInstance(
         &self,
-        _cid: FIDString,
+        cid: FIDString,
         _iid: FIDString,
         obj: *mut *mut c_void,
     ) -> tresult {
+        // SAFETY: the host passes the sixteen bytes of a class id.
+        if unsafe { cid.cast::<[u8; 16]>().read_unaligned() } == COMPAT_CLASS {
+            Mode::current().make_compat();
+        }
         if !obj.is_null() {
             // SAFETY: the host passes a writable pointer slot or null.
             unsafe { *obj = std::ptr::null_mut() };
@@ -107,12 +119,12 @@ impl IPluginFactoryTrait for Factory {
 impl IPluginFactory2Trait for Factory {
     unsafe fn getClassInfo2(&self, index: i32, info: *mut PClassInfo2) -> tresult {
         // SAFETY: the host passes a writable `PClassInfo2` or null.
-        let (true, Some(info)) = (listed(index), unsafe { info.as_mut() }) else {
+        let (Some((id, category)), Some(info)) = (class_at(index), unsafe { info.as_mut() }) else {
             return kInvalidArgument;
         };
-        info.cid = tuid();
+        info.cid = tuid(id);
         info.cardinality = MANY_INSTANCES;
-        fill(&mut info.category, category());
+        fill(&mut info.category, category);
         fill(&mut info.name, "Tutti Fault");
         info.classFlags = 0;
         fill(&mut info.subCategories, "Fx");
@@ -126,12 +138,12 @@ impl IPluginFactory2Trait for Factory {
 impl IPluginFactory3Trait for Factory {
     unsafe fn getClassInfoUnicode(&self, index: i32, info: *mut PClassInfoW) -> tresult {
         // SAFETY: the host passes a writable `PClassInfoW` or null.
-        let (true, Some(info)) = (listed(index), unsafe { info.as_mut() }) else {
+        let (Some((id, category)), Some(info)) = (class_at(index), unsafe { info.as_mut() }) else {
             return kInvalidArgument;
         };
-        info.cid = tuid();
+        info.cid = tuid(id);
         info.cardinality = MANY_INSTANCES;
-        fill(&mut info.category, category());
+        fill(&mut info.category, category);
         fill_wide(&mut info.name, "Tutti Fault");
         info.classFlags = 0;
         fill(&mut info.subCategories, "Fx");

@@ -98,6 +98,7 @@
 //!   [`port_configs`](crate::Plugin::port_configs) and [`menu_items`](crate::Plugin::menu_items) are empty.
 //! - No parameter has [`HIDDEN`](crate::ParamFlags::HIDDEN), [`PERIODIC`](crate::ParamFlags::PERIODIC),
 //!   [`BYPASS`](crate::ParamFlags::BYPASS) or [`MODULATABLE`](crate::ParamFlags::MODULATABLE).
+//!   [`set_bypass`](crate::Controller::set_bypass) bypasses a unit all the same.
 //!
 //! # Context menus
 //!
@@ -120,6 +121,11 @@
 //! VST 3: [`note_names`](crate::Plugin::note_names) leaves out the pitch names of a unit whose program list has several
 //! programs and that has no program change parameter to say which is selected, and of a unit other than the root that
 //! no channel of an event input leads to. Choosing another program is not reported.
+//!
+//! # Replacing a plugin
+//!
+//! Only a VST 3 plugin says which plugins it replaces, and this crate asks it only of other VST 3 plugins: one that
+//! replaces a VST 2 plugin is asked through [`Plugin::as_vst3_mut`](crate::Plugin::as_vst3_mut).
 //!
 //! # Changes that are not reported
 //!

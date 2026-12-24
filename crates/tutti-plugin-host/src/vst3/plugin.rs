@@ -16,6 +16,7 @@ use crate::format::FormatPlugin;
 use crate::format::Loaded;
 use crate::menu::Menus;
 use crate::notices::PendingNotices;
+use crate::replacement::not_said;
 use crate::vst3::param_io;
 use crate::vst3::{
     activate, edits, error_map, layout, menu, note_names, notices, params, ports, presets,
@@ -112,6 +113,24 @@ impl FormatPlugin for Binding<Inactive> {
 
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
         programs::programs(self)
+    }
+
+    fn compatible_param(
+        &mut self,
+        replaced: &PluginId,
+        param: ParamId,
+    ) -> Result<Option<ParamId>, Error> {
+        let PluginId::Vst3(uid) = replaced else {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!("compatible_param: {replaced} is not a VST 3 plugin"),
+            ));
+        };
+        let class = ClassId::from_be_bytes(*uid.as_bytes());
+        self.remap_param()
+            .ok_or_else(not_said)?
+            .compatible_param(&class, param)
+            .map_err(|e| error_map::vst3("compatible_param", e))
     }
 
     fn load_preset(&mut self, _: &PresetLocation, _: Option<&str>) -> Result<(), Error> {

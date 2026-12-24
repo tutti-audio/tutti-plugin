@@ -232,3 +232,23 @@ fn the_path_tie_break_is_path_order_not_byte_order() {
         abs("a/z.vst3")
     );
 }
+
+#[test]
+fn the_plugins_that_replace_an_id_are_those_that_say_so() {
+    let (old, older, new) = (vst3_id(1), vst3_id(2), vst3_id(3));
+    let mut contents = contents(vec![plugin(new.clone()), plugin(vst3_id(4))]);
+    contents.plugins[0].replaces = vec![old.clone(), older.clone()];
+    let mut db = Database::new();
+    put(
+        &mut db,
+        record(
+            file("d/new.vst3", Format::Vst3, 1, 1),
+            Status::Listed(contents),
+        ),
+    );
+    for id in [&old, &older] {
+        let found: Vec<_> = db.replacements(id).map(|f| &f.plugin.id).collect();
+        assert_eq!(found, [&new]);
+    }
+    assert_eq!(db.replacements(&new).count(), 0);
+}

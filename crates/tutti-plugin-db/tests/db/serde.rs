@@ -17,6 +17,7 @@ fn full() -> Database {
     with_notes.factory_flags = 0b101;
     with_notes.plugins[0].vendor = Some("Vendor".to_owned());
     with_notes.plugins[0].tags = vec!["instrument".to_owned(), "stereo".to_owned()];
+    with_notes.plugins[0].replaces = vec![clap_id("com.example.old")];
     with_notes.notes = vec![
         Note::Suspect(vec![observation(
             2,
@@ -32,6 +33,10 @@ fn full() -> Database {
             index: 2,
             kind: FailureKind::Malformed(MalformedKind::Descriptor),
             message: "a name that is not text".to_owned(),
+        },
+        Note::ReplacesUnread {
+            kind: FailureKind::Malformed(MalformedKind::Descriptor),
+            message: "not a moduleinfo.json".to_owned(),
         },
     ];
     let mut with_companion = file("d/a.clap", Format::Clap, 1, 2);
@@ -316,4 +321,16 @@ fn a_format_is_its_lowercase_text_in_the_document() {
 fn a_document_with_one_path_twice_is_an_error() {
     let dup = read_with(|records| records.push(records[0].clone()));
     assert!(dup.unwrap_err().to_string().contains("same path"));
+}
+
+/// Files of an earlier version have no `replaces`.
+#[test]
+fn a_plugin_saved_without_what_it_replaces_replaces_nothing() {
+    let saved = plugin(clap_id("com.x.a"));
+    let mut json = serde_json::to_value(&saved).unwrap();
+    json.as_object_mut().unwrap().remove("replaces").unwrap();
+
+    let read: tutti_plugin_db::PluginRecord = serde_json::from_value(json).unwrap();
+
+    assert_eq!(read, saved);
 }

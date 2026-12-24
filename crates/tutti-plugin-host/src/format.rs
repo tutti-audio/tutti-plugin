@@ -12,6 +12,7 @@ use tutti_units::Normalized;
 
 use crate::Reply;
 use crate::activate::Activated;
+use crate::replacement::not_said;
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::editor::Resize;
@@ -176,6 +177,15 @@ pub(crate) trait FormatPlugin: Sized {
     fn note_names(&mut self) -> Result<Vec<NoteName>, Error>;
 
     fn programs(&mut self) -> Result<Vec<ProgramList>, Error>;
+
+    /// The parameter that does what `param` did in the plugin `replaced`.
+    fn compatible_param(
+        &mut self,
+        _replaced: &PluginId,
+        _param: ParamId,
+    ) -> Result<Option<ParamId>, Error> {
+        Err(not_said())
+    }
 
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error>;
 

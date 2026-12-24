@@ -60,7 +60,7 @@ pub(crate) struct Described<T = Contents> {
 
 /// A module of one of the formats.
 #[derive(Debug)]
-#[expect(
+#[allow(
     dead_code,
     reason = "a module is kept to stay loaded and dropped to be unloaded"
 )]
@@ -102,6 +102,24 @@ impl<T> Described<T> {
     pub(crate) fn unload(self, main: MainThreadMarker) {
         let _ = main;
         drop(ManuallyDrop::into_inner(self.library));
+    }
+}
+
+impl Described {
+    /// Reads which plugins the file's plugins replace into the result, where the format says so, and returns whether it
+    /// does. Until then the result of a VST 3 file has a [`Note::ReplacesUnread`].
+    ///
+    /// This may run more plugin code than the listing did, which may block or crash, so the result is written before.
+    pub(crate) fn read_replaced(&mut self, main: MainThreadMarker) -> bool {
+        let _ = main;
+        match (&*self.library, &mut self.result) {
+            #[cfg(feature = "vst3")]
+            (Some(Library::Vst3(module)), Ok(contents)) => {
+                vst3::read_replaced(contents, module, main);
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -413,6 +431,7 @@ mod tests {
             url: None,
             description: None,
             tags: Vec::new(),
+            replaces: Vec::new(),
         }
     }
 

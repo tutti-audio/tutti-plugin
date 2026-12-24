@@ -89,6 +89,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
             Ok(Answer::Activated {
                 activation,
                 params,
+                bypass_param,
                 realtime,
                 accepts,
             }) => {
@@ -120,6 +121,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                     id: instance,
                     identity,
                     activation,
+                    bypass_param,
                     values,
                     ended,
                     realtime,
@@ -197,6 +199,7 @@ pub struct Controller {
     id: InstanceId,
     identity: Arc<Identity>,
     activation: Activation,
+    bypass_param: Option<ParamId>,
     values: Arc<Values>,
     /// Tells the processor that the activation or the server has ended.
     ended: Arc<AtomicBool>,
@@ -299,6 +302,64 @@ impl Controller {
             self.connection.set_value(self.id, id, value);
         }
         Ok(())
+    }
+
+    /// Has the plugin pass its input to its output without processing it, or ends that.
+    ///
+    /// The plugin does this itself, so it can fade between the two and keep its latency. Keep sending it blocks while it
+    /// is bypassed.
+    ///
+    /// For a CLAP or VST 3 plugin this [sets](Self::set) the [`bypass_param`](Self::bypass_param), and the reply has
+    /// its answer already. An Audio Unit is asked to, and its saved state need not hold it: save it with your project
+    /// and set it again.
+    ///
+    /// The reply fails with [`ErrorKind::Unsupported`] if the plugin has no bypass, an Audio Unit only when `bypass` is
+    /// `true`. Your app can leave it out of the signal path instead. For a CLAP or VST 3 plugin it also fails as
+    /// [`set`](Self::set) does.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// # fn example(controller: &mut tutti_plugin_client::Controller) -> Result<(), Box<dyn std::error::Error>> {
+    /// controller.set_bypass(true).recv_timeout(Duration::from_secs(10))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn set_bypass(&mut self, bypass: bool) -> Reply<()> {
+        match self.bypass_param {
+            Some(id) => {
+                let value = if bypass {
+                    Normalized::MAX
+                } else {
+                    Normalized::MIN
+                };
+                Reply::answered(self.set(id, value), Arc::clone(&self.connection))
+            }
+            None => self.connection.ask_for(self.id, Ask::SetBypass(bypass)),
+        }
+    }
+
+    /// Asks whether the plugin is bypassed: what [`set_bypass`](Self::set_bypass) or your user in the plugin's window
+    /// chose.
+    ///
+    /// The reply fails with [`ErrorKind::Unsupported`] if the plugin has no bypass. An Audio Unit does not say so: one
+    /// without answers `false`.
+    pub fn is_bypassed(&mut self) -> Reply<bool> {
+        let pending = self
+            .bypass_param
+            .and_then(|id| self.values.set().pending_of(id));
+        match pending {
+            Some(value) => Reply::answered(Ok(value.get() >= 0.5), Arc::clone(&self.connection)),
+            None => self.connection.ask_for(self.id, Ask::IsBypassed),
+        }
+    }
+
+    /// Returns the parameter that bypasses a CLAP or VST 3 plugin, for your user to automate. An Audio Unit has none.
+    #[must_use]
+    pub fn bypass_param(&self) -> Option<ParamId> {
+        self.bypass_param
     }
 
     /// Returns every parameter, sorted by id, with what [`set`](Self::set) answers for it whatever the value: `Err` if

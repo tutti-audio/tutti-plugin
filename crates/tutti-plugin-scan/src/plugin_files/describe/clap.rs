@@ -79,6 +79,7 @@ fn record(descriptor: Descriptor) -> Option<PluginRecord> {
         url: descriptor.url.and_then(non_blank),
         description: descriptor.description.and_then(non_blank),
         tags: descriptor.features,
+        replaces: Vec::new(),
     })
 }
 

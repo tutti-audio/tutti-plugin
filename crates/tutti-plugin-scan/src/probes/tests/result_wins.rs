@@ -53,3 +53,24 @@ fn a_module_that_crashes_unloading_is_listed_with_a_note() {
         assert!(matches!(exit, Exit::Exited(_)), "{exit:?}");
     }
 }
+
+/// The plugins are written before the plugin is asked which others they replace.
+#[cfg(feature = "vst3")]
+#[test]
+fn a_plugin_that_fails_to_say_what_it_replaces_is_listed_with_a_note() {
+    use tutti_plugin_db::FailureKind;
+
+    let unread = |mode| {
+        let (record, _) = probe(mode).pop().unwrap();
+        assert_eq!(record.file.format, tutti_plugin_db::Format::Vst3);
+        match notes(&record) {
+            [Note::ReplacesUnread { kind, .. }] => kind.clone(),
+            other => panic!("{mode}: {other:?}"),
+        }
+    };
+    assert!(matches!(unread("crash-in-compat"), FailureKind::Crashed(_)));
+    assert!(matches!(
+        unread("hang-in-compat"),
+        FailureKind::TimedOut { .. }
+    ));
+}

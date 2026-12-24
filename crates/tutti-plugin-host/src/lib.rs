@@ -56,6 +56,7 @@
 //! | Read the notes, note expressions, MIDI and SysEx a plugin sends | [`Output::events`] |
 //! | Automate a parameter | [`Processor::push_param`] |
 //! | Change a parameter from your app | [`Controller::set`] |
+//! | Bypass a plugin | [`Controller::set_bypass`] |
 //! | Save and restore the state | [`Controller::save`], [`Controller::restore`] |
 //! | Load a preset a CLAP plugin or an Audio Unit finds itself | [`Controller::load_preset`] |
 //! | Read and write VST 3's `.vstpreset` files (feature `vst3`) | the `vstpreset` module |
@@ -63,6 +64,7 @@
 //! | Switch a plugin to more outputs | [`Plugin::port_configs`], [`Plugin::select_port_config`] |
 //! | Name the notes in your piano roll | [`Controller::note_names`] |
 //! | List and choose the plugin's programs | [`Controller::programs`], [`Controller::set`] |
+//! | Open a project with a plugin that replaces another | [`Plugin::compatible_param`] |
 //! | Show the plugin's window | [`Controller::editor`] |
 //! | Show a context menu the plugin asks for | [`Notice::MenuRequested`], [`Controller::run_menu_item`] |
 //! | Add the plugin's entries to a menu of yours | [`Controller::menu_items`], [`Controller::run_menu_item`] |
@@ -131,6 +133,7 @@ mod ara;
 mod ara;
 #[cfg(all(feature = "au", target_os = "macos"))]
 mod au;
+mod bypass;
 #[cfg(feature = "clap")]
 mod clap;
 mod controller;
@@ -153,6 +156,7 @@ mod port_configs;
 mod presets;
 mod processor;
 mod programs;
+mod replacement;
 mod reply;
 mod run_loop;
 mod state;

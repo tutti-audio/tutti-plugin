@@ -1,13 +1,13 @@
 use tutti_plugin_db::{
-    ClassUid, Crash, FailureKind, IoKind, MalformedKind, PluginFile, PluginId, PluginRecord,
+    ClassUid, Crash, FailureKind, Interruption, IoKind, MalformedKind, Note, PluginFile, PluginId,
+    PluginRecord,
 };
 use tutti_rt_main_thread::MainThreadMarker;
-use tutti_vst3::ClassId;
-use tutti_vst3::Module;
-use tutti_vst3::{Category, ClassInfo, FactoryInfo};
-use tutti_vst3::{Error, ErrorKind};
+use tutti_vst3::{
+    Category, ClassId, ClassInfo, Compatibility, Error, ErrorKind, FactoryInfo, Module,
+};
 
-use super::{Cause, Described, Entries, Library, failed, non_blank, open_failure};
+use super::{Cause, Described, Entries, Library, failed, non_blank, open_failure, text_of};
 use crate::DescribeError;
 use tutti_plugin_db::Contents;
 
@@ -53,7 +53,41 @@ fn read(module: &Module, main: MainThreadMarker) -> Result<Contents, DescribeErr
             ),
         }
     }
-    entries.finish(info.flags.bits())
+    let mut contents = entries.finish(info.flags.bits())?;
+    // Stays in a result that `read_replaced` never got to finish.
+    let kind = FailureKind::Interrupted(Interruption::Unknown);
+    contents.notes.push(Note::ReplacesUnread {
+        message: kind.to_string(),
+        kind,
+    });
+    Ok(contents)
+}
+
+/// Fills in which plugins those of `contents` replace, or notes why it could not be read, in place of the note that it
+/// was not. This may make an object of the plugin.
+pub(super) fn read_replaced(contents: &mut Contents, module: &Module, main: MainThreadMarker) {
+    contents
+        .notes
+        .retain(|note| !matches!(note, Note::ReplacesUnread { .. }));
+    match module.compatibility(main) {
+        Ok(entries) => add_replaced(&mut contents.plugins, &entries),
+        Err(error) => contents.notes.push(Note::ReplacesUnread {
+            kind: kind_of(error.kind(), Cause::new(&error)),
+            message: text_of(&error),
+        }),
+    }
+}
+
+/// Gives each plugin the ids it replaces. An entry for a class that is none of `plugins` has nothing to say of them.
+fn add_replaced(plugins: &mut [PluginRecord], entries: &[Compatibility]) {
+    for entry in entries {
+        let new = class_uid(entry.new_id).map(PluginId::Vst3);
+        let Some(plugin) = plugins.iter_mut().find(|p| Some(&p.id) == new.as_ref()) else {
+            continue;
+        };
+        let old = entry.old_ids.iter().copied().filter_map(class_uid);
+        plugin.replaces.extend(old.map(PluginId::Vst3));
+    }
 }
 
 /// What a class says of its plugin, copied; the factory's address stands for the plugin's. `None` for a class id
@@ -67,6 +101,7 @@ fn record(class: &ClassInfo, factory: &FactoryInfo) -> Option<PluginRecord> {
         url: non_blank(factory.url.clone()),
         description: None,
         tags: class.sub_categories().map(str::to_owned).collect(),
+        replaces: Vec::new(),
     })
 }
 

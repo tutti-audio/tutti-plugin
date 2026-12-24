@@ -217,6 +217,28 @@ impl Plugin {
         self.connection.ask_for(self.id, Ask::NoteNames)
     }
 
+    /// Asks for the parameter of this plugin that does what `param` did in the plugin `replaced`. It is `None` if the
+    /// plugin has no such parameter.
+    ///
+    /// Use it when a project's plugin is not installed and your user opens the project with one that replaces it, which
+    /// `Database::replacements` of `tutti-plugin-db` finds. [Restore](Self::restore) the old plugin's state in the new
+    /// one unchanged, and ask this for each parameter your project automates.
+    ///
+    /// The reply fails with [`ErrorKind::Unsupported`](tutti_plugin_types::ErrorKind::Unsupported) if the plugin does
+    /// not say, as many VST 3 plugins do not, and no CLAP plugin or Audio Unit does; and with
+    /// [`ErrorKind::InvalidInput`](tutti_plugin_types::ErrorKind::InvalidInput) if `replaced` is no VST 3 plugin.
+    pub fn compatible_param(
+        &mut self,
+        replaced: &PluginId,
+        param: ParamId,
+    ) -> Reply<Option<ParamId>> {
+        let ask = Ask::CompatibleParam {
+            replaced: Cow::Borrowed(replaced),
+            param,
+        };
+        self.connection.ask_for(self.id, ask)
+    }
+
     /// Asks for the programs you can choose among, one list for each parameter that chooses one.
     ///
     /// The list is empty for a plugin with none, and always for a CLAP plugin or an [Audio Unit](crate::limits).

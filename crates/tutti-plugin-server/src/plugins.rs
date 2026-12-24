@@ -114,7 +114,7 @@ impl Plugins {
         };
         // Before a value is read, the controller is told what the blocks gave the plugin, as a take tells it: an
         // answer to a block that the client has seen is then in the value.
-        if matches!(ask, Ask::Value { .. }) {
+        if matches!(ask, Ask::Value { .. } | Ask::IsBypassed) {
             self.notices(plugin);
         }
         let answer = match ask {
@@ -521,6 +521,13 @@ impl Plugins {
                 .controller()?
                 .set_track(&track)
                 .map(|()| Answer::Done),
+            (State::Active(active), Ask::SetBypass(bypass)) => active
+                .controller()?
+                .set_bypass(bypass)
+                .map(|()| Answer::Done),
+            (State::Active(active), Ask::IsBypassed) => {
+                active.controller()?.is_bypassed().map(Answer::Bypassed)
+            }
             (State::Inactive(plugin), Ask::MenuItems { param }) => {
                 plugin.menu_items(param).map(Answer::MenuItems)
             }
@@ -537,6 +544,9 @@ impl Plugins {
             (State::Inactive(plugin), Ask::SelectPortConfig(config)) => {
                 plugin.select_port_config(config).map(|()| Answer::Done)
             }
+            (State::Inactive(plugin), Ask::CompatibleParam { replaced, param }) => plugin
+                .compatible_param(&replaced, param)
+                .map(Answer::CompatibleParam),
             (State::Inactive(plugin), Ask::NoteNames) => plugin.note_names().map(Answer::NoteNames),
             (State::Active(active), Ask::NoteNames) => {
                 active.controller()?.note_names().map(Answer::NoteNames)

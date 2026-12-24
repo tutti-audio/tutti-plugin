@@ -1,8 +1,8 @@
 //! The values a reply has that are what the server's answer carries.
 
 use tutti_plugin_types::{
-    Closed, EditorSize, Error, MenuItem, NoteName, ParamInfo, PortConfig, PortConfigId, Ports,
-    ProgramList, State,
+    Closed, EditorSize, Error, MenuItem, NoteName, ParamId, ParamInfo, PortConfig, PortConfigId,
+    Ports, ProgramList, State,
 };
 use tutti_plugin_wire::Answer;
 use tutti_units::Normalized;
@@ -16,6 +16,15 @@ pub(crate) trait FromAnswer: Sized {
 impl FromAnswer for () {
     fn from_answer(answer: Answer) -> Option<()> {
         matches!(answer, Answer::Done).then_some(())
+    }
+}
+
+impl FromAnswer for Option<ParamId> {
+    fn from_answer(answer: Answer) -> Option<Option<ParamId>> {
+        match answer {
+            Answer::CompatibleParam(param) => Some(param),
+            _ => None,
+        }
     }
 }
 
@@ -130,7 +139,7 @@ impl FromAnswer for f64 {
 impl FromAnswer for bool {
     fn from_answer(answer: Answer) -> Option<bool> {
         match answer {
-            Answer::EditorCanResize(can) => Some(can),
+            Answer::EditorCanResize(answer) | Answer::Bypassed(answer) => Some(answer),
             _ => None,
         }
     }

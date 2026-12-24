@@ -28,6 +28,8 @@ pub(crate) enum Reason {
     Changed,
     /// Its listing may not be cached: it is probed on every scan.
     Uncacheable,
+    /// Listed, but the scan ended before the file's plugins said which others they replace.
+    Unfinished,
     /// Suspected of crashing or hanging: probed alone.
     Suspect,
     /// A failure that may be mended: the attempts so far.
@@ -60,6 +62,7 @@ impl ScanJob {
 /// | `Changed` | listed and [cacheable], or failed or suspected | [`Reason::Changed`] |
 /// | `Changed`, `Unchanged`, `Moved` | listed, not cacheable | [`Reason::Uncacheable`] |
 /// | `Unchanged`, `Moved` | listed with a suspect note, fewer than [`Policy::max_suspect_attempts`] observations | [`Reason::Suspect`], alone |
+/// | `Unchanged`, `Moved` | listed, interrupted while it said what it replaces | [`Reason::Unfinished`] |
 /// | `Unchanged`, `Moved` | failed or suspected by another [`SCANNER_VERSION`] revision | [`Reason::NewScanner`] |
 /// | `Unchanged`, `Moved` | failed, fewer attempts than its kind's [`Retries`] | [`Reason::Retry`] |
 /// | `Unchanged`, `Moved` | suspected, fewer than [`Policy::max_suspect_attempts`] | [`Reason::Suspect`], alone |
@@ -154,8 +157,17 @@ fn unchanged_record<'a>(
                 Note::Suspect(observations) => Some(observations.len()),
                 _ => None,
             });
+            let unfinished = contents.notes.iter().any(|note| {
+                matches!(
+                    note,
+                    Note::ReplacesUnread {
+                        kind: FailureKind::Interrupted(_),
+                        ..
+                    }
+                )
+            });
             match suspects {
-                None => None,
+                None => unfinished.then(|| scan(file, record, Reason::Unfinished, false)),
                 Some(observations) => {
                     let attempts = u32::try_from(observations).unwrap_or(u32::MAX);
                     (attempts < policy.max_suspect_attempts)

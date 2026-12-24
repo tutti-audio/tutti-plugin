@@ -103,6 +103,10 @@ pub struct PluginRecord {
     /// What kind of plugin it is, in the words of its format, such as `instrument` for CLAP or `Fx` for VST 3. A tag
     /// such as `stereo` does not tell you what ports the plugin has.
     pub tags: Vec<String>,
+    /// The older plugins this one can replace in a project, as a VST 3 file may say. Look a plugin's replacement up with
+    /// [`Database::replacements`](crate::Database::replacements).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub replaces: Vec<PluginId>,
 }
 
 impl FileRecord {
@@ -127,7 +131,7 @@ impl FileRecord {
                     Note::UnloadHung { attempt: a } | Note::UnloadCrashed { attempt: a } => {
                         *a == attempt
                     }
-                    Note::Skipped { .. } => false,
+                    Note::Skipped { .. } | Note::ReplacesUnread { .. } => false,
                 }),
                 Status::Failed(failure) | Status::Suspected(failure) => {
                     in_observations(&failure.observations)
