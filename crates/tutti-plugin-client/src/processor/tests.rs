@@ -1,13 +1,13 @@
 use std::time::Duration;
 
 use tutti_ipc_exchange::{Layout as Slots, Responder};
+use tutti_midi1::channel_voice::NoteNumber;
 use tutti_param::ParamId;
-use tutti_units::Normalized;
+use tutti_units::{Normalized, Velocity};
 
 use super::*;
 use crate::gestures::Gestures;
 use crate::values;
-use tutti_plugin_types::OutEvent;
 
 /// The count of restores a request's header has, and how many values follow it.
 fn read(server: &mut Responder, request: &mut [u8]) -> (u32, usize) {
@@ -368,4 +368,72 @@ fn a_block_with_an_unreadable_answer_is_counted_and_a_flush_is_not() {
         assert_eq!(recv(&mut processor), ErrorKind::Malformed);
         assert_eq!(processor.counts().blocks_lost, Losses::lost(1));
     }
+}
+
+/// A note that a late block started is over once the plugin was reset, and its later events are not.
+#[test]
+fn a_note_of_a_late_block_from_before_a_reset_does_not_come_after_it() {
+    let (mut processor, mut server) = processor();
+    let mut request = vec![0; processor.shape.request_len()];
+    let mut reply = vec![0; processor.shape.reply_len()];
+    // Answers a flush with a note on and a note off of `key`.
+    let mut answer = |key: u8| {
+        let received = server
+            .recv_timeout(Duration::from_secs(60), &mut request)
+            .expect("a request");
+        let mut put = Put::new(&mut reply);
+        Head {
+            failure: None,
+            status: None,
+            settled: true,
+            counts: ProcessorCounts::default(),
+            lost: Losses::ZERO,
+        }
+        .put(&mut put);
+        let mut written = Output::new(&Default::default());
+        let key = NoteNumber::new(key).expect("a key");
+        let (port, channel, velocity, id) = (0, 0, Velocity::MIN, None);
+        for event in [
+            OutEvent::NoteOn {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            },
+            OutEvent::NoteOff {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            },
+        ] {
+            written.push_event(Timed::new(Samples::ZERO, event));
+        }
+        block::put_output(&mut put, &written);
+        put.count(0);
+        let len = put.written().expect("it fits");
+        server.reply(received.seq, &reply[..len]).expect("replied");
+    };
+    let mut out = Output::new(&Default::default());
+    processor.flush().expect("sent");
+    let missed = processor.recv_deadline(Instant::now(), &mut [], &mut out);
+    assert_eq!(missed.expect_err("a miss").kind(), ErrorKind::TimedOut);
+    answer(60);
+    processor.reset();
+    processor.flush().expect("sent");
+    answer(61);
+    processor
+        .recv_deadline(Instant::now() + Duration::from_secs(60), &mut [], &mut out)
+        .expect("an answer");
+    let got: Vec<_> = out
+        .events()
+        .map(|event| match event.value {
+            OutEvent::NoteOn { key, .. } => ("on", key.get()),
+            OutEvent::NoteOff { key, .. } => ("off", key.get()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(got, [("off", 60), ("on", 61), ("off", 61)]);
 }

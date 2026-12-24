@@ -54,6 +54,8 @@ pub enum PushErrorKind {
     ReadOnly,
     /// The CLAP plugin gave the parameter an invalid range.
     InvalidRange,
+    /// The parameter cannot be automated. It can still be changed.
+    NotAutomatable,
     /// The parameter cannot be modulated. VST 3 parameters never can.
     NotModulatable,
     /// It is a note, sent as a MIDI message. Use [`Event::NoteOn`](crate::Event::NoteOn) and
@@ -76,6 +78,7 @@ impl PushErrorKind {
             PushErrorKind::NoSuchParam => "push: the plugin has no such parameter",
             PushErrorKind::ReadOnly => "push: the parameter is read-only",
             PushErrorKind::InvalidRange => "push: the parameter is declared with an invalid range",
+            PushErrorKind::NotAutomatable => "push: the parameter is not automatable",
             PushErrorKind::NotModulatable => "push: the parameter is not modulatable",
             PushErrorKind::NoteAsMidi => "push: a note is pushed as a note, not as a MIDI message",
             PushErrorKind::UnsupportedEvent => "push: this event is not delivered to this port",
@@ -98,9 +101,9 @@ impl PushErrorKind {
             | PushErrorKind::NoSuchParam => ErrorKind::NotFound,
             PushErrorKind::ReadOnly => ErrorKind::Refused,
             PushErrorKind::InvalidRange => ErrorKind::Malformed,
-            PushErrorKind::NotModulatable | PushErrorKind::UnsupportedEvent => {
-                ErrorKind::Unsupported
-            }
+            PushErrorKind::NotAutomatable
+            | PushErrorKind::NotModulatable
+            | PushErrorKind::UnsupportedEvent => ErrorKind::Unsupported,
         }
     }
 }
@@ -116,7 +119,7 @@ impl PushErrorKind {
 /// | `NoSuchPort`, `NoSuchChannel`, `NoSuchParam` | `NotFound` |
 /// | `ReadOnly` | `Refused` |
 /// | `InvalidRange` | `Malformed` |
-/// | `NotModulatable`, `UnsupportedEvent` | `Unsupported` |
+/// | `NotAutomatable`, `NotModulatable`, `UnsupportedEvent` | `Unsupported` |
 ///
 /// The conversion to a [`ProcessError`] does not allocate or free, so it is safe on the audio thread for an item that
 /// owns no memory, as none of the items a processor takes does. The one to an [`Error`] allocates.

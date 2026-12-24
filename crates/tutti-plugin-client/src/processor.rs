@@ -12,8 +12,8 @@ use tutti_buffers::{Float, PlanesMut};
 use tutti_events::Timed;
 use tutti_ipc_exchange::{RecvReplyTimeoutError, Requester, SendError, Seq, TryRecvReplyError};
 use tutti_plugin_types::{
-    Accepts, Capacity, ErrorKind, Event, InstanceId, Output, ParamChange, ParamId, ParamModulation,
-    Process, ProcessError, ProcessStatus, ProcessorCounts, PushError,
+    Accepts, Capacity, ErrorKind, Event, InstanceId, OutEvent, Output, ParamChange, ParamId,
+    ParamModulation, Process, ProcessError, ProcessStatus, ProcessorCounts, PushError,
 };
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Losses, Samples};
@@ -41,12 +41,16 @@ struct Owed {
     missed: bool,
     /// What is applied if the server says the plugin has taken every value.
     values: Option<Generation>,
+    /// It asked the plugin to reset.
+    reset: bool,
 }
 
 /// What late answers wrote, for the next [`Output`].
 struct Late {
     /// Their events and values, all at offset 0, in the room of one block's.
     out: Output,
+    /// How many of the events in `out`, from the first, are from before a reset: what they started is over.
+    before_reset: usize,
     /// What `out` had lost when it was last passed on.
     lost: Losses,
 }
@@ -197,6 +201,7 @@ impl<F: Float> Processor<F> {
             owed: None,
             late: Late {
                 out: Output::new(&late_capacity(&shape)),
+                before_reset: 0,
                 lost: Losses::ZERO,
             },
             counts: Counts::default(),
@@ -306,6 +311,9 @@ impl<F: Float> Processor<F> {
     ///
     /// Use it when playback jumps to another place, or after a failed [`send`](Self::send), which may have lost
     /// note-offs. If the plugin refuses, the next block or flush fails with a message that starts with `reset: `.
+    ///
+    /// The notes that the plugin itself had started are over too, and it sends no note-offs for them: end them where you
+    /// sent them. A note that a late block started before the reset does not reach you after it.
     pub fn reset(&mut self) {
         self.reset = true;
     }
@@ -471,12 +479,16 @@ impl<F: Float> Processor<F> {
                 ));
             }
         };
-        let values = self.owed.take().and_then(|owed| owed.values);
+        let values = self.take_owed();
         // What late answers wrote is older than this one.
         let late = &mut self.late;
-        for event in late.out.events() {
-            out.push_event(event);
+        for (nth, event) in late.out.events().enumerate() {
+            let is_over = nth < late.before_reset && matches!(event.value, OutEvent::NoteOn { .. });
+            if !is_over {
+                out.push_event(event);
+            }
         }
+        late.before_reset = 0;
         for change in late.out.params() {
             out.push_param(*change);
         }
@@ -555,6 +567,15 @@ impl<F: Float> Processor<F> {
         }
     }
 
+    /// Forgets the request whose answer is here, and returns what it applied. Every event kept so far is from before it.
+    fn take_owed(&mut self) -> Option<Generation> {
+        let owed = self.owed.take()?;
+        if owed.reset {
+            self.late.before_reset = self.late.out.events().count();
+        }
+        owed.values
+    }
+
     /// Takes the answer of a request that was given up, if it has arrived: its audio is dropped, its events and
     /// parameter values are kept for the next [`Output`].
     fn take_late(&mut self, call: Call) -> Result<(), ProcessError> {
@@ -570,7 +591,7 @@ impl<F: Float> Processor<F> {
                 return Ok(());
             }
         };
-        let values = self.owed.take().and_then(|owed| owed.values);
+        let values = self.take_owed();
         // One that cannot be read says nothing.
         let _ = self.read_reply(len, values, None);
         Ok(())
@@ -685,7 +706,7 @@ impl<F: Float> Processor<F> {
                 ));
             }
         };
-        self.reset = false;
+        let reset = std::mem::take(&mut self.reset);
         self.settled &= values == 0;
         self.owed = Some(Owed {
             seq,
@@ -693,6 +714,7 @@ impl<F: Float> Processor<F> {
             frames: usize::try_from(header.frames).unwrap_or(usize::MAX),
             missed: false,
             values: self.values.sent(values),
+            reset,
         });
         Ok(())
     }

@@ -61,6 +61,8 @@ pub struct ParamAccepts {
     pub id: ParamId,
     /// Why a change or a modulation of it is refused, when it is.
     pub refused: Option<PushErrorKind>,
+    /// Whether it can be automated.
+    pub automatable: bool,
     /// Whether it can be modulated.
     pub modulatable: bool,
 }
@@ -74,6 +76,7 @@ impl ParamAccepts {
             refused: flags
                 .contains(ParamFlags::READ_ONLY)
                 .then_some(PushErrorKind::ReadOnly),
+            automatable: flags.contains(ParamFlags::AUTOMATABLE),
             modulatable: flags.contains(ParamFlags::MODULATABLE),
         }
     }
@@ -167,6 +170,21 @@ impl Accepts {
             Some(kind) => Err(kind),
             None => Ok(at),
         }
+    }
+
+    /// Checks that the parameter `id` can be automated, and returns its place in [`params`](Self::params).
+    ///
+    /// A push does not check this. A parameter that cannot be automated can still be changed, as a user does with a knob.
+    ///
+    /// # Errors
+    ///
+    /// As [`check_change`](Self::check_change), and [`NotAutomatable`](PushErrorKind::NotAutomatable).
+    pub fn check_automation(&self, id: ParamId) -> Result<usize, PushErrorKind> {
+        let at = self.check_change(id)?;
+        if !self.params[at].automatable {
+            return Err(PushErrorKind::NotAutomatable);
+        }
+        Ok(at)
     }
 
     /// Checks that the parameter `id` can be modulated, and returns its place in [`params`](Self::params).

@@ -1,6 +1,9 @@
 use assert_no_alloc::assert_no_alloc;
 use tutti_events::Timed;
-use tutti_plugin_types::{Error, ErrorKind, Event, ProcessError, PushError, PushErrorKind};
+use tutti_plugin_types::{
+    Accepts, Error, ErrorKind, Event, ParamAccepts, ParamFlags, ParamId, ProcessError, PushError,
+    PushErrorKind,
+};
 use tutti_units::Samples;
 
 #[test]
@@ -16,6 +19,7 @@ fn a_refused_push_is_an_error_of_the_kind_its_reason_is() {
         (P::NoSuchParam, E::NotFound),
         (P::ReadOnly, E::Refused),
         (P::InvalidRange, E::Malformed),
+        (P::NotAutomatable, E::Unsupported),
         (P::NotModulatable, E::Unsupported),
         (P::NoteAsMidi, E::InvalidInput),
         (P::UnsupportedEvent, E::Unsupported),
@@ -46,4 +50,24 @@ fn a_refused_push_becomes_a_process_error_with_no_allocation_or_free() {
         ProcessError::from(refused).kind()
     });
     assert_eq!(kind, ErrorKind::Busy);
+}
+
+#[test]
+fn a_parameter_that_cannot_be_automated_can_be_changed() {
+    use PushErrorKind as P;
+    let id = ParamId::new;
+    let param = |raw, flags| ParamAccepts::new(id(raw), flags);
+    let accepts = Accepts {
+        params: vec![
+            param(0, ParamFlags::AUTOMATABLE),
+            param(1, ParamFlags::empty()),
+            param(2, ParamFlags::AUTOMATABLE | ParamFlags::READ_ONLY),
+        ],
+        ..Accepts::default()
+    };
+    assert_eq!(accepts.check_automation(id(0)), Ok(0));
+    assert_eq!(accepts.check_automation(id(1)), Err(P::NotAutomatable));
+    assert_eq!(accepts.check_change(id(1)), Ok(1));
+    assert_eq!(accepts.check_automation(id(2)), Err(P::ReadOnly));
+    assert_eq!(accepts.check_automation(id(3)), Err(P::NoSuchParam));
 }
