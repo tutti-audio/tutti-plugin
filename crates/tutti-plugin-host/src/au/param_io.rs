@@ -48,6 +48,8 @@ struct BlockParam {
 
 pub(crate) struct ProcessorParams {
     receiver: ParamReceiver,
+    /// The app set a value outside the audio, and no block has run with it.
+    has_unplayed_value: bool,
     params: Box<[BlockParam]>,
     gestures: Arc<[AtomicBool]>,
 }
@@ -76,6 +78,7 @@ pub(crate) fn split(
     });
     let audio = ProcessorParams {
         receiver,
+        has_unplayed_value: false,
         params: params.collect(),
         gestures: Arc::clone(&gestures),
     };
@@ -89,6 +92,10 @@ pub(crate) fn split(
 }
 
 impl ProcessorParams {
+    fn sweep(&mut self) {
+        self.has_unplayed_value |= self.receiver.sweep_applied();
+    }
+
     /// Lists the block's parameter changes and events by offset, a change before an event at the same one.
     pub(crate) fn block(
         &mut self,
@@ -96,7 +103,7 @@ impl ProcessorParams {
         events_in: &mut events_in::Sender,
         list: &mut Vec<Timed<Event>>,
     ) -> Listed {
-        self.receiver.sweep_applied();
+        self.sweep();
         let mut listed = Listed::default();
         for (slot, value) in self.receiver.waiting(input.params.value_room()) {
             listed.values += 1;
@@ -121,24 +128,26 @@ impl ProcessorParams {
     }
 
     pub(crate) fn put(&mut self, slot: usize, value: Normalized) {
-        self.receiver.sweep_applied();
+        self.sweep();
         self.receiver.put(slot, value);
     }
 
     pub(crate) fn has_pending_values(&mut self) -> bool {
-        self.receiver.sweep_applied();
-        self.receiver.any_waiting()
+        self.sweep();
+        self.has_unplayed_value || self.receiver.any_waiting()
     }
 
     pub(crate) fn untaken_values(&mut self) -> Vec<(ParamId, Normalized)> {
-        self.receiver.sweep_applied();
+        self.sweep();
         self.receiver
             .untaken()
             .map(|(slot, value)| (self.params[slot].id, value))
             .collect()
     }
 
+    /// A block ran, with the first `count` of the waiting values.
     pub(crate) fn delivered(&mut self, count: usize) {
+        self.has_unplayed_value = false;
         self.receiver.delivered(count);
     }
 

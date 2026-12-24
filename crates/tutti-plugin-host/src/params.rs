@@ -64,9 +64,10 @@ impl Controller {
     /// - Values are not lost when a block fails. They go with the next one.
     /// - A VST 3 plugin's window is told of the new value right away (`setParamNormalized`). A hidden VST 3 parameter
     ///   counts as read-only.
-    /// - An Audio Unit takes the value during this call, so it is never [pending](Self::pending) and needs no block. The
-    ///   unit does not say whether it took it: read [`value`](Self::value) to know. A block that is running during this
-    ///   call may still give the unit an older value of the processor's.
+    /// - An Audio Unit takes the value during this call, so it is never [pending](Self::pending). You hear it with the
+    ///   next block, and [`Processor::has_pending_values`](crate::Processor::has_pending_values) is `true` until then.
+    ///   The unit does not say whether it took it: read [`value`](Self::value) to know. A block that is running during
+    ///   this call may still give the unit an older value of the processor's.
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         let (slot, param) = self.writable("set", id)?;
         // An edit the user made before this call is stored before this value, which is the newer.
@@ -76,7 +77,7 @@ impl Controller {
         match self.binding.send(slot, param, value)? {
             Sent::WithNextBlock => self.inner.sender.store(slot, value),
             // The processor may have an older value waiting, which is not to follow this one.
-            Sent::Applied => self.inner.sender.sync(slot, value),
+            Sent::Applied => self.inner.sender.set_at_the_call(slot, value),
         }
         Ok(())
     }

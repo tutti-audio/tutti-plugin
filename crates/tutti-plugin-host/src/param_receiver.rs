@@ -8,7 +8,7 @@ use tutti_rt_metrics::GaugeWriter;
 use tutti_rt_seqlock::{Epoch, Generation, SeqSlotsReader, WriteGuards};
 use tutti_units::Normalized;
 
-use crate::param_sender::ParamWord;
+use crate::param_sender::{ParamWord, SET_AT_THE_CALL, TO_GIVE};
 
 pub(crate) struct ParamReceiver {
     carrier: SeqSlotsReader<ParamWord>,
@@ -78,26 +78,32 @@ impl ParamReceiver {
 
     /// Takes what was written since the last block. A value the plugin is not to be given goes to `synced`.
     pub(crate) fn sweep(&mut self, mut synced: impl FnMut(usize, Normalized)) {
-        self.drain(|_, slot, value| synced(slot, value));
+        self.drain(|_, slot, value, _| synced(slot, value));
     }
 
     /// [`sweep`](Self::sweep) for a plugin that has every synced value already: an older one that waits is dropped.
-    pub(crate) fn sweep_applied(&mut self) {
-        self.drain(|pending, slot, _| pending.remove(slot));
+    /// Returns whether the app [set](crate::param_sender::ParamSender::set_at_the_call) one of them.
+    pub(crate) fn sweep_applied(&mut self) -> bool {
+        let mut set = false;
+        self.drain(|pending, slot, _, what| {
+            pending.remove(slot);
+            set |= what == SET_AT_THE_CALL;
+        });
+        set
     }
 
-    fn drain(&mut self, mut synced: impl FnMut(&mut Pending, usize, Normalized)) {
+    fn drain(&mut self, mut synced: impl FnMut(&mut Pending, usize, Normalized, u64)) {
         let pending = &mut self.pending;
         self.loading = self
             .carrier
-            .drain_guarded(&self.loads, |slot, [bits, only_sync], epoch| {
+            .drain_guarded(&self.loads, |slot, [bits, what], epoch| {
                 pending.enter(epoch);
                 // The writer stores what a `Normalized` holds, so nothing is changed here.
                 let value = Normalized::clamped(f64::from_bits(bits));
-                if only_sync == 0 {
+                if what == TO_GIVE {
                     pending.put(slot, value);
                 } else {
-                    synced(pending, slot, value);
+                    synced(pending, slot, value, what);
                 }
             });
         // With nothing written since the epoch ended, the drain yields nothing that says so.

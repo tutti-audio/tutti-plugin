@@ -25,6 +25,7 @@ trials!(
     a_parameter_starts_at_its_default,
     a_value_set_on_the_controller_is_applied_at_once,
     a_dry_delay_passes_its_input,
+    a_value_set_on_the_controller_waits_for_a_block,
     a_value_set_on_the_processor_goes_with_the_next_block,
     a_note_sounds_until_its_release,
     a_state_brings_the_values_back,
@@ -198,6 +199,27 @@ fn a_dry_delay_passes_its_input() {
     assert!(last.iter().all(|s| (s - 0.5).abs() < 1e-3), "{last:?}");
 }
 
+/// The unit has the value at once, and is heard with it only in a block: an app that sends none has to send one.
+fn a_value_set_on_the_controller_waits_for_a_block() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, mut processor) = activate(plugin);
+    block(&mut processor, Some(0.0));
+    assert!(!processor.has_pending_values());
+    let value = Normalized::new(0.75).expect("in range");
+    controller
+        .set(mix, value)
+        .expect("the parameter is writable");
+    near(controller.value(mix).expect("a value"), 0.75);
+    for _ in 0..2 {
+        assert!(processor.has_pending_values());
+    }
+    block(&mut processor, Some(0.0));
+    assert!(!processor.has_pending_values());
+    let ended = controller.deactivate(processor).expect("it deactivates");
+    assert_eq!(ended.pending, []);
+}
+
 fn a_value_set_on_the_processor_goes_with_the_next_block() {
     let mut plugin = load(DELAY);
     let mix = param(&mut plugin, MIX).id();
@@ -305,8 +327,8 @@ fn a_value_set_on_the_controller_is_newer_than_one_the_processor_still_has() {
     controller
         .set(mix, newer)
         .expect("the parameter is writable");
-    assert!(!processor.has_pending_values());
     block(&mut processor, Some(0.0));
+    assert!(!processor.has_pending_values());
     near(controller.value(mix).expect("a value"), 0.25);
     let ended = controller.deactivate(processor).expect("it deactivates");
     assert_eq!(ended.pending, []);

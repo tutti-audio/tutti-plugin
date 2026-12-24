@@ -55,8 +55,16 @@ pub(crate) struct ParamSender {
     loads: WriteGuards,
 }
 
-/// One slot of the carrier: the bits of a normalized value, and 1 when it is only [synced](ParamSender::sync).
+/// One slot of the carrier: the bits of a normalized value, and what the value is to the plugin, [`TO_GIVE`],
+/// [`SYNCED`] or [`SET_AT_THE_CALL`].
 pub(crate) type ParamWord = [u64; 2];
+
+/// The plugin is to be given the value: [`ParamSender::store`].
+pub(crate) const TO_GIVE: u64 = 0;
+/// The value is the plugin's own: [`ParamSender::sync`].
+pub(crate) const SYNCED: u64 = 1;
+/// The app set the value, and the plugin has it already: [`ParamSender::set_at_the_call`].
+pub(crate) const SET_AT_THE_CALL: u64 = 2;
 
 /// The two ends of an activation's values: `params` is in slot order.
 pub(crate) fn channel(params: Box<[Param]>) -> (ParamSender, ParamReceiver) {
@@ -92,7 +100,7 @@ impl ParamSender {
 
     /// Sets `value` in `slot`, and sends it.
     pub(crate) fn store(&mut self, slot: usize, value: Normalized) {
-        self.carrier.write(slot, [value.get().to_bits(), 0]);
+        self.carrier.write(slot, [value.get().to_bits(), TO_GIVE]);
         self.set[slot] = Some((value, self.carrier.written()));
         self.told[slot] = None;
     }
@@ -125,7 +133,17 @@ impl ParamSender {
     /// Tells the processor that the parameter in `slot` has `value`, which the plugin is not to be given. The slot has
     /// no value [waiting](Self::pending_in), which this would replace.
     pub(crate) fn sync(&mut self, slot: usize, value: Normalized) {
-        self.carrier.write(slot, [value.get().to_bits(), 1]);
+        self.tell(slot, value, SYNCED);
+    }
+
+    /// Like [`sync`](Self::sync), for a value the app set and the plugin took at the call: a block is owed, which
+    /// plays it.
+    pub(crate) fn set_at_the_call(&mut self, slot: usize, value: Normalized) {
+        self.tell(slot, value, SET_AT_THE_CALL);
+    }
+
+    fn tell(&mut self, slot: usize, value: Normalized, what: u64) {
+        self.carrier.write(slot, [value.get().to_bits(), what]);
         self.synced = self.carrier.written();
     }
 

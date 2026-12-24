@@ -203,15 +203,16 @@ fn give(
     }
 }
 
-/// An Audio Unit has the value when the call returns: it reads it, nothing waits, no block brings it, and the next
-/// block renders with it.
+/// An Audio Unit has the value when the call returns: it reads it, and no block brings it. The processor asks for a
+/// block all the same, which renders with it.
 fn set_at_the_call(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::LEVEL);
     set(&mut controller, spec::id::GAIN, 0.25);
     assert_near(value(&mut controller, spec::id::GAIN), 0.25);
     assert_eq!(pending(&controller), []);
-    assert!(!processor.has_pending_values());
+    assert!(processor.has_pending_values());
     assert_eq!(run(&mut processor), vec![-9.0; FRAMES]);
+    assert!(!processor.has_pending_values());
     assert_eq!(processor_records(&mut controller, Kind::ParamIn), []);
     end(controller, processor);
 }

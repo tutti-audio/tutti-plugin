@@ -32,7 +32,8 @@ An app uses it through [`tutti-plugin`](../tutti-plugin), as its `in_process` mo
   layer arbitrates nothing: what is pushed during a gesture is delivered.
 - `Controller::set` and `value`: parameter values, normalized. A value set is carried as the latest per parameter,
   given to the plugin at offset 0 of the processor's next block, and listed by `pending` until the plugin has taken
-  it. An Audio Unit takes it at the call. A VST 3 controller is told at the call; of pushed changes, mapped MIDI messages and the values the plugin wrote,
+  it. An Audio Unit takes it at the call, and `Processor::has_pending_values` is `true` until a block has run with
+  it. A VST 3 controller is told at the call; of pushed changes, mapped MIDI messages and the values the plugin wrote,
   at the next `take_notices` after their block. `to_plain`, `to_normalized`, `value_to_text` and `text_to_value` are
   the range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's.
 - `Output`: the events and parameter values the plugin wrote in the last block, a CLAP plugin's gestured values not

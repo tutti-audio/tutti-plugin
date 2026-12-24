@@ -331,7 +331,8 @@ impl<F: Float> Processor<F> {
     }
 
     /// Returns whether a value set with [`set_value`](Self::set_value) or [`Controller::set`](crate::Controller::set)
-    /// still waits for the plugin to take it.
+    /// still waits for the plugin to take it. An Audio Unit takes a value of `Controller::set` at once; the value
+    /// counts as waiting until a block has run with it.
     ///
     /// Use it when you have stopped sending blocks to a plugin that needs none: while this is `true`, send the next one.
     /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
