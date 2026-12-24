@@ -72,30 +72,7 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
 /// A flush is no block: one that is given up loses none.
 #[test]
 fn a_missed_flush_counts_no_block() {
-    let shape = Shape {
-        max_block: 64,
-        inputs: Vec::new(),
-        outputs: Vec::new(),
-        events: 4,
-        param_changes: 4,
-        out_events: 4,
-        out_sysex_bytes: 8,
-        out_param_changes: 4,
-        sample: size_of::<f32>(),
-    };
-    let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
-    let (exchange, peer) = Requester::create(slots).expect("an exchange");
-    let _server = Responder::open_owned(peer.into(), slots).expect("the other end");
-    let mut processor = Processor::<f32>::new(
-        InstanceId(1),
-        exchange,
-        shape,
-        values::channel(Vec::new()).1,
-        Accepts::default(),
-        Arc::new(Gestures::new(std::iter::empty())),
-        Arc::default(),
-        Arc::new(()),
-    );
+    let (mut processor, _server) = processor();
     processor.flush().expect("sent");
     let out = &mut Output::new(&Default::default());
     // Nothing answers, so the deadline has passed.
@@ -325,4 +302,70 @@ fn a_spinning_wait_takes_an_answer_and_ends_at_its_deadline() {
             .recv_deadline(far, &mut [], &mut out)
             .expect("the answer");
     });
+}
+
+/// A processor without audio ports, and the server's end of its exchange.
+fn processor() -> (Processor<f32>, Responder) {
+    let shape = Shape {
+        max_block: 64,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        events: 4,
+        param_changes: 4,
+        out_events: 4,
+        out_sysex_bytes: 8,
+        out_param_changes: 4,
+        sample: size_of::<f32>(),
+    };
+    let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
+    let (exchange, peer) = Requester::create(slots).expect("an exchange");
+    let server = Responder::open_owned(peer.into(), slots).expect("the other end");
+    let processor = Processor::new(
+        InstanceId(1),
+        exchange,
+        shape,
+        values::channel(Vec::new()).1,
+        Accepts::default(),
+        Arc::new(Gestures::new(std::iter::empty())),
+        Arc::default(),
+        Arc::new(()),
+    );
+    (processor, server)
+}
+
+/// Receives with a limit that only a hang runs out.
+fn recv(processor: &mut Processor<f32>) -> ErrorKind {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let out = &mut Output::new(&Default::default());
+    let error = processor.recv_deadline(deadline, &mut [], out);
+    error.expect_err("no answer that can be read").kind()
+}
+
+#[test]
+fn a_block_the_server_ended_in_is_counted() {
+    let (mut processor, server) = processor();
+    processor
+        .send(Process::new(Samples::new(64)))
+        .expect("sent");
+    drop(server);
+    assert_eq!(recv(&mut processor), ErrorKind::Gone);
+    assert_eq!(processor.counts().blocks_lost, Losses::lost(1));
+}
+
+#[test]
+fn a_block_with_an_unreadable_answer_is_counted_and_a_flush_is_not() {
+    let (mut processor, mut server) = processor();
+    let mut request = vec![0; processor.shape.request_len()];
+    for flush in [false, true] {
+        if flush {
+            processor.flush().expect("sent");
+        } else {
+            processor
+                .send(Process::new(Samples::new(64)))
+                .expect("sent");
+        }
+        read(&mut server, &mut request);
+        assert_eq!(recv(&mut processor), ErrorKind::Malformed);
+        assert_eq!(processor.counts().blocks_lost, Losses::lost(1));
+    }
 }

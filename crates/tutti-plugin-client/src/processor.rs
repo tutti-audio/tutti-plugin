@@ -409,11 +409,11 @@ impl<F: Float> Processor<F> {
     ///
     /// # Errors
     ///
-    /// When this fails, fill your outputs with silence.
+    /// When this fails, fill your outputs with silence. The block is counted in
+    /// [`blocks_lost`](ProcessorCounts::blocks_lost), except where this says that you can call it again.
     ///
     /// - [`ErrorKind::TimedOut`]: the plugin was not done in time. You cannot wait for this block again: its audio is
-    ///   dropped with its [`ProcessStatus`], and it is counted in [`blocks_lost`](ProcessorCounts::blocks_lost). Its
-    ///   events, SysEx messages included, and parameter values come with a later block, at offset 0 and before that
+    ///   dropped with its [`ProcessStatus`]. Its events, SysEx messages included, and parameter values come with a later block, at offset 0 and before that
     ///   block's own. What late blocks made has the room of one block
     ///   ([`Capacity::out_events`](crate::Capacity::out_events) and the like); the rest is counted in
     ///   [`Output::lost`]. Until the plugin is done, [`send`](Self::send) fails with [`ErrorKind::Busy`].
@@ -454,17 +454,17 @@ impl<F: Float> Processor<F> {
                 if let Some(owed) = &mut self.owed {
                     owed.missed = true;
                 }
-                if !flush {
-                    self.counts.here.blocks_lost += Losses::late(1);
-                }
+                self.count_lost(flush, Losses::late(1));
                 return Err(ProcessError::new(ErrorKind::TimedOut, call.timed_out()));
             }
             Err(RecvReplyTimeoutError::Disconnected) => {
                 self.owed = None;
+                self.count_lost(flush, Losses::lost(1));
                 return Err(call.gone());
             }
             Err(_) => {
                 self.owed = None;
+                self.count_lost(flush, Losses::lost(1));
                 return Err(ProcessError::new(
                     ErrorKind::Malformed,
                     "recv: the answer was passed over",
@@ -483,21 +483,34 @@ impl<F: Float> Processor<F> {
         out.add_lost(late.out.lost().saturating_sub(late.lost));
         late.lost = late.out.lost();
         late.out.clear();
-        let malformed =
-            || ProcessError::new(ErrorKind::Malformed, "recv: an answer that cannot be read");
-        let (failure, status, rest) = self
-            .read_reply(len, values, Some(out))
-            .ok_or_else(malformed)?;
+        let Some((failure, status, rest)) = self.read_reply(len, values, Some(out)) else {
+            return Err(self.unreadable(flush));
+        };
+        // The server has counted this one.
         if let Some(failure) = failure {
             return Err(failure);
         }
         if flush {
             return Ok(None);
         }
-        // A block that did not fail has an answer.
-        let status = status.ok_or_else(malformed)?;
-        block::get_audio(rest, audio, frames).ok_or_else(malformed)?;
-        Ok(Some(status))
+        // A block that did not fail has a status and its audio.
+        match status.filter(|_| block::get_audio(rest, audio, frames).is_some()) {
+            Some(status) => Ok(Some(status)),
+            None => Err(self.unreadable(flush)),
+        }
+    }
+
+    /// Counts a block that has no answer; a flush is no block.
+    fn count_lost(&mut self, flush: bool, lost: Losses) {
+        if !flush {
+            self.counts.here.blocks_lost += lost;
+        }
+    }
+
+    /// The error of an answer that cannot be read, which is counted.
+    fn unreadable(&mut self, flush: bool) -> ProcessError {
+        self.count_lost(flush, Losses::lost(1));
+        ProcessError::new(ErrorKind::Malformed, "recv: an answer that cannot be read")
     }
 
     /// Returns whether your user is moving this parameter in the plugin's own window right now.
