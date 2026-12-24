@@ -264,7 +264,7 @@ impl<F: Float> Processor<F> {
     /// [`Controller::value`](crate::Controller::value) or of a saved state.
     ///
     /// Only parameters with [`ParamFlags::MODULATABLE`](crate::ParamFlags::MODULATABLE) can be modulated.
-    /// VST 3 parameters never can.
+    /// VST 3 and Audio Unit parameters never can.
     ///
     /// # Errors
     ///
@@ -363,7 +363,7 @@ impl<F: Float> Processor<F> {
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin reported a failure.
     /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped, or the process an Audio Unit runs in ended. You
     ///   then also get [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD).
-    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the plugin.
+    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the CLAP or VST 3 plugin.
     ///
     /// # Examples
     ///
@@ -391,8 +391,8 @@ impl<F: Float> Processor<F> {
         let reads = &mut self.counts.ara_reads_refused;
         let result = in_plugin(reads, move || {
             if block.frames == Samples::ZERO {
-                // Neither format is to be given an empty block: CLAP activates for one frame or more, and VST 3's
-                // flush is a call of its own, with no channels.
+                // No format is given an empty block: CLAP activates for one frame or more, and VST 3's flush is a call
+                // of its own, with no channels.
                 return Err(ProcessError::new(
                     ErrorKind::InvalidInput,
                     "process: the block has no frames (`flush` gives values without one)",
@@ -423,7 +423,7 @@ impl<F: Float> Processor<F> {
     /// The values are still waiting and `out` is empty, except in the last case.
     ///
     /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped.
-    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the plugin.
+    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the CLAP or VST 3 plugin.
     /// - [`Malformed`](crate::ErrorKind::Malformed): the CLAP plugin has parameters but no way to flush them.
     /// - [`Refused`](crate::ErrorKind::Refused): the VST 3 plugin reported a failure.
     /// - [`Refused`](crate::ErrorKind::Refused) with the message "flush: processing did not stop": the values were
@@ -460,7 +460,7 @@ impl<F: Float> Processor<F> {
     /// Nothing was cleared.
     ///
     /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped.
-    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the plugin.
+    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the CLAP or VST 3 plugin.
     /// - [`Refused`](crate::ErrorKind::Refused): the VST 3 plugin would not stop or start processing.
     ///
     /// # Format details

@@ -15,8 +15,10 @@
 //!   a `Default` state, a preset's name and file path in a state's stream, the XML of remote controls, MIDI learn, MIDI
 //!   2.0 controller mappings, routing information, knob mode, help and about boxes, presentation latency, the parameter
 //!   under the mouse, whether a sample type can be processed, and the mouse wheel in the editor.
-//! - Audio Units: the user's presets that the unit keeps, the channel counts it supports, the render quality, the
-//!   parameters for a small display, the names of a parameter's values, and the sizes of the view.
+//! - Audio Units: the user's presets that the unit keeps, the current preset, the channel counts it supports, the
+//!   number of its buses and their names, the render quality, MPE support, context presentation latency, the parameters
+//!   for a small display, the sizes of the view, and of a parameter the names of its values, its unit name, its short
+//!   name, its display scale and the parameters that depend on it.
 //!
 //! A CLAP plugin that has only a floating editor window has no [`editor`](crate::Plugin::editor) here.
 //!
@@ -88,6 +90,14 @@
 //!   webview, tuning and resource folders.
 //! - VST 3: data exchange (the plugin falls back to messages), progress, the system time, requests to
 //!   switch a bus on, the host context of the factory, and a choice of I/O mode.
+//! - Audio Units: MIDI-CI profiles, message channels and migration data.
+//!
+//! # What an Audio Unit does not list
+//!
+//! - [`note_names`](crate::Plugin::note_names), [`programs`](crate::Plugin::programs),
+//!   [`port_configs`](crate::Plugin::port_configs) and [`menu_items`](crate::Plugin::menu_items) are empty.
+//! - No parameter has [`HIDDEN`](crate::ParamFlags::HIDDEN), [`PERIODIC`](crate::ParamFlags::PERIODIC),
+//!   [`BYPASS`](crate::ParamFlags::BYPASS) or [`MODULATABLE`](crate::ParamFlags::MODULATABLE).
 //!
 //! # Context menus
 //!
@@ -119,6 +129,7 @@
 //! - CLAP: voice info, remote controls, port configurations, and surround and ambisonic layouts.
 //! - VST 3: note expression types, key switches, routing, units, and the program the plugin selected, of which you
 //!   hear only as a change of its parameter.
+//! - Audio Units: a state that changed since it was saved, changed note names and renamed ports.
 //!
 //! # `.vstpreset` files
 //!
@@ -128,8 +139,8 @@
 //! - Program data beside a state, and what a file says about the preset (its category and such), is not read, and none
 //!   is written.
 //!
-//! If none of this is enough, the `tutti_clap`, `tutti_vst3` and `tutti_au` crates, re-exported here, host a plugin with everything
-//! the format has.
+//! If none of this is enough, host the plugin with the `tutti_clap`, `tutti_vst3` or `tutti_au` crate, re-exported
+//! here. They cover more of each format than this crate, though not all of it.
 //!
 //! [`as_clap_mut`]: crate::Plugin::as_clap_mut
 //! [`as_vst3_mut`]: crate::Plugin::as_vst3_mut

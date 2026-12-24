@@ -119,6 +119,8 @@ the other process has all the rights of your user.
   it by its id, such as `au:aufx/dely/appl`, which a scan lists.
 - `ara`: Audio Random Access, for plugins such as pitch editors that read a whole recording.
 - `serde`: lets you save the plugin database and a plugin's state, in any format you like.
+- `rtkit` (on by default): on Linux, a plugin server that the system refuses real-time priority asks the RealtimeKit
+  service for it. The crate's docs say on what terms.
 
 The minimum Rust version is in `Cargo.toml` (`rust-version`).
 
@@ -153,7 +155,8 @@ cargo test --workspace --all-features --doc    # nextest does not run doctests
 ```
 
 A missing plugin library fails the tests; it never skips them. Run the same with and without `--all-features`, and with
-`--features clap` and `--features vst3` alone. `CLAUDE.md` has the full list CI runs.
+`--features clap` and `--features vst3` alone. [`ci.yml`](.github/workflows/ci.yml) has the full list CI
+runs.
 
 ## Status
 

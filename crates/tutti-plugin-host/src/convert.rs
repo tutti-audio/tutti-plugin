@@ -1,4 +1,4 @@
-//! What a format declares, as the layer's values: the conversions both formats share. Each is exact or refused, never
+//! What a format declares, as the layer's values: the conversions the formats share. Each is exact or refused, never
 //! rounded and never clamped; a value a format cannot say is an [`Error`] that names the call, the item and the
 //! reason, and the format modules answer it in the item's place.
 

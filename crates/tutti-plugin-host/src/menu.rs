@@ -219,8 +219,9 @@ impl Plugin {
     /// plugin as a whole. Show them among your own, and give the action of the one your user picks to
     /// [`run_menu_item`](Self::run_menu_item).
     ///
-    /// The list is empty for a plugin that has none, and always for a VST 3 plugin, which cannot be asked. The actions
-    /// work as long as the plugin is loaded. Ask each time you open a menu: the entries can change.
+    /// The list is empty for a plugin that has none, always for a VST 3 plugin, which cannot be asked, and always for
+    /// an [Audio Unit](crate::limits). The actions work as long as the plugin is loaded. Ask each time you open a menu:
+    /// the entries can change.
     ///
     /// This is for a menu your app opens. A menu the plugin asks for comes in
     /// [`Notice::MenuRequested`](crate::Notice::MenuRequested).

@@ -3,7 +3,7 @@
 //! The server hosts plugins the same way an app does in its own process, so what cannot be done there cannot be done
 //! here either. In addition:
 //!
-//! - There is no access to a format's own interfaces. Nothing that only CLAP or only VST 3 has can be reached: remote
+//! - There is no access to a format's own interfaces. Nothing that only one format has can be reached: remote
 //!   controls, key switches, units, a state for duplicating a plugin, MIDI learn and so on. Of the track, you can
 //!   set its name and colour alone.
 //! - A CLAP plugin that has only a floating editor window has no editor.

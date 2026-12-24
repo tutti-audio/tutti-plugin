@@ -9,8 +9,8 @@ impl Plugin {
     /// Returns the programs you can choose among, such as the sounds of a synthesizer, one list for each parameter
     /// that chooses one.
     ///
-    /// The list is empty for a plugin with none, and always for a CLAP plugin: use its presets instead. Read it again
-    /// after [`Notice::ProgramsChanged`](crate::Notice::ProgramsChanged).
+    /// The list is empty for a plugin with none, and always for a CLAP plugin or an [Audio Unit](crate::limits): use
+    /// its presets instead. Read it again after [`Notice::ProgramsChanged`](crate::Notice::ProgramsChanged).
     ///
     /// To choose a program, activate the plugin and [set](Controller::set) the list's parameter to the program's value.
     ///

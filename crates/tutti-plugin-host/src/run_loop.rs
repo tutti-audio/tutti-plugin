@@ -128,7 +128,7 @@ pub(crate) trait RunLoopBinding: Descriptors {
 /// - The files belong to the plugin, which may close them at any time. Only watch them, and read the list again after
 ///   each call into the plugin.
 /// - CLAP plugins can have timers on every platform and files on Unix. VST 3 plugins have both on Linux only; elsewhere
-///   their run loop is empty.
+///   their run loop is empty, as an Audio Unit's always is.
 pub struct RunLoop<'a> {
     binding: &'a mut dyn RunLoopBinding,
 }

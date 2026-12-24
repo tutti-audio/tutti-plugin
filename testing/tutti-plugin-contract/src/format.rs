@@ -7,7 +7,7 @@ pub enum Format {
     Clap,
     /// VST 3.
     Vst3,
-    /// Audio Units, in this process, on macOS alone.
+    /// Audio Units, on macOS alone.
     Au,
 }
 

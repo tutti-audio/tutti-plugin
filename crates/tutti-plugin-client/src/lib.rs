@@ -48,7 +48,7 @@
 //!
 //! # Limits
 //!
-//! A plugin in a server is reached only through the methods here, which are the ones both formats have. See [`limits`].
+//! A plugin in a server is reached only through the methods here, which are the ones every format has. See [`limits`].
 //!
 //! # What can wait
 //!

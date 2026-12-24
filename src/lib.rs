@@ -56,15 +56,19 @@
 //!
 //! | | [`in_process`] | [`server`] |
 //! |---|---|---|
-//! | A plugin crashes | your app crashes | you get an error |
+//! | A plugin crashes | your app crashes, but see below | you get an error |
 //! | Delay | none | none, if the plugin is done before your deadline |
-//! | Calls to the plugin | return the answer | return a [`Reply`](server::Reply) to wait for |
+//! | Calls to the plugin | return the answer; `load` and opening a window return a [`Reply`](in_process::Reply) | return a [`Reply`](server::Reply) to wait for |
 //! | The plugin's window | inside your window | in a window of its own, or inside yours on Windows and X11 |
 //!
 //! Both have a `Plugin`, `Controller`, `Processor` and `Editor`. A [`Plugin`](in_process::Plugin) is loaded but not
 //! playing, and [`activate`](in_process::Plugin::activate) splits it into a [`Controller`](in_process::Controller) and
 //! a [`Processor`](in_process::Processor). In a server a call returns a [`Reply`](server::Reply), a block takes two
 //! calls, `send` and `recv_deadline`, instead of `process`, and there are fewer things you can do.
+//!
+//! An Audio Unit version 3 that runs in a process of its own does not take your app with it when it crashes: in
+//! `in_process` too its blocks then fail with [`ErrorKind::Gone`], and you get [`RestartReasons::RELOAD`]. Loading an
+//! Audio Unit and opening its view need the main thread's run loop to turn, also in a command-line app.
 //!
 //! Scans and servers start another process. That can be your own app, started a second time: see [`ChildProgram`].
 //!
@@ -155,7 +159,11 @@ pub use tutti_rt_main_thread::MainThreadMarker;
 /// Runs plugins inside your app.
 ///
 /// This is the simplest way to use a plugin. If the plugin crashes, your app crashes too; to avoid that, use
-/// [`server`].
+/// [`server`]. An Audio Unit version 3 that runs in a process of its own does not take your app with it.
+///
+/// [`Plugin::load`](in_process::Plugin::load) and opening an editor return a [`Reply`](in_process::Reply); the other
+/// calls return the answer. Loading an Audio Unit and opening its view need the main thread's run loop to turn, also in
+/// a command-line app.
 ///
 /// Start with [`Plugin::load`](in_process::Plugin::load). For ARA, start with `Plugin::ara_factory` (feature `ara`).
 /// What it cannot do is in [`limits`](in_process::limits).

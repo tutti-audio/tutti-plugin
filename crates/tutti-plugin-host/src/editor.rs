@@ -1,4 +1,4 @@
-//! The plugin's own window: [`Editor`], and what the two formats share of it.
+//! The plugin's own window: [`Editor`], and what the formats share of it.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -286,7 +286,8 @@ impl<'a> Editor<'a> {
     /// Sends the editor a key that was pressed or released in your window.
     ///
     /// Returns `true` if the plugin used the key; your app should then ignore it. Only VST 3 plugins receive keys this
-    /// way, so this returns `false` for a CLAP plugin, for a key VST 3 does not know, and if the editor is not open.
+    /// way, so this returns `false` for a CLAP plugin or an Audio Unit, for a key VST 3 does not know, and if the
+    /// editor is not open.
     pub fn key(&mut self, event: &KeyboardEvent) -> bool {
         self.binding.key(event, event.state == KeyState::Down)
     }

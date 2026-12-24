@@ -132,7 +132,7 @@ impl Plugin {
     /// # Format details
     ///
     /// - CLAP: the plugin's `audio-ports-config` list.
-    /// - VST 3 has no such list, so it is always empty.
+    /// - VST 3 has no such list, so it is always empty, as for an [Audio Unit](crate::limits).
     pub fn port_configs(&mut self) -> Reply<Vec<PortConfig>> {
         self.connection.ask_for(self.id, Ask::PortConfigs)
     }
@@ -148,7 +148,7 @@ impl Plugin {
     /// # Format details
     ///
     /// - CLAP: what `audio-ports-config-info` says. A plugin without that optional extension does not say.
-    /// - VST 3 has no configurations, so it is always `None`.
+    /// - VST 3 has no configurations, so it is always `None`, as for an Audio Unit.
     pub fn current_port_config(&mut self) -> Reply<Option<PortConfigId>> {
         self.connection.ask_for(self.id, Ask::CurrentPortConfig)
     }
@@ -163,7 +163,7 @@ impl Plugin {
     /// - [`Refused`](tutti_plugin_types::ErrorKind::Refused): the plugin does not select it, as for an id it does not
     ///   have.
     /// - [`Unsupported`](tutti_plugin_types::ErrorKind::Unsupported): the plugin has no port configurations, as no
-    ///   VST 3 plugin has.
+    ///   VST 3 plugin or Audio Unit has.
     pub fn select_port_config(&mut self, id: PortConfigId) -> Reply<()> {
         self.connection.ask_for(self.id, Ask::SelectPortConfig(id))
     }
@@ -209,20 +209,20 @@ impl Plugin {
 
     /// Asks for the names the plugin gives to notes, such as the drums of a drum machine.
     ///
-    /// The list is empty for a plugin that names none. Ask again after
-    /// [`Notice::NoteNamesChanged`](tutti_plugin_types::Notice::NoteNamesChanged). What the formats name is as for
-    /// `note_names` of a plugin in your own process. For VST 3, choosing another program raises no notice: ask again
-    /// after you do.
+    /// The list is empty for a plugin that names none, and [always for an Audio Unit](crate::limits).
+    /// Ask again after [`Notice::NoteNamesChanged`](tutti_plugin_types::Notice::NoteNamesChanged). What the formats
+    /// name is as for `note_names` of a plugin in your own process. For VST 3, choosing another program raises no
+    /// notice: ask again after you do.
     pub fn note_names(&mut self) -> Reply<Vec<NoteName>> {
         self.connection.ask_for(self.id, Ask::NoteNames)
     }
 
     /// Asks for the programs you can choose among, one list for each parameter that chooses one.
     ///
-    /// The list is empty for a plugin with none, and always for a CLAP plugin. Ask again after
-    /// [`Notice::ProgramsChanged`](tutti_plugin_types::Notice::ProgramsChanged). To choose a program, activate the
-    /// plugin and [set](crate::Controller::set) the list's parameter to the program's value. What is listed is as for
-    /// `programs` of a plugin in your own process.
+    /// The list is empty for a plugin with none, and always for a CLAP plugin or an [Audio Unit](crate::limits).
+    /// Ask again after [`Notice::ProgramsChanged`](tutti_plugin_types::Notice::ProgramsChanged). To choose a program,
+    /// activate the plugin and [set](crate::Controller::set) the list's parameter to the program's value. What is
+    /// listed is as for `programs` of a plugin in your own process.
     ///
     /// # Examples
     ///
@@ -240,11 +240,11 @@ impl Plugin {
         self.connection.ask_for(self.id, Ask::Programs)
     }
 
-    /// Has a CLAP plugin load a preset from its own files, or one built into it, like `load_preset` of a plugin in
-    /// your own process.
+    /// Has a CLAP plugin or an Audio Unit load a preset from its own files, or one built into it, like
+    /// `load_preset` of a plugin in your own process.
     ///
-    /// The plugin also reports how it went, in [`Notice::PresetLoaded`] or [`Notice::PresetFailed`]. Read every value
-    /// you show again after the reply.
+    /// A CLAP plugin also reports how it went, in [`Notice::PresetLoaded`] or [`Notice::PresetFailed`]. Read every
+    /// value you show again after the reply.
     ///
     /// Fails with [`ErrorKind::Unsupported`](tutti_plugin_types::ErrorKind::Unsupported) for a VST 3 plugin, and a
     /// CLAP plugin that loads no preset itself. The other errors are those of a plugin in your own process.
@@ -274,9 +274,9 @@ impl Plugin {
     /// Asks for the plugin's own entries for a menu your app opens on one of its parameters, or, with `None`, on the
     /// plugin as a whole, like `menu_items` of a plugin in your own process.
     ///
-    /// The list is empty for a plugin that has none, and always for a VST 3 plugin. Give the action of the entry your
-    /// user picks to [`run_menu_item`](Self::run_menu_item). A menu the plugin asks for comes in
-    /// [`Notice::MenuRequested`].
+    /// The list is empty for a plugin that has none, and always for a VST 3 plugin or an [Audio Unit](crate::limits).
+    /// Give the action of the entry your user picks to [`run_menu_item`](Self::run_menu_item). A menu the plugin asks
+    /// for comes in [`Notice::MenuRequested`].
     ///
     /// # Examples
     ///
@@ -376,7 +376,8 @@ impl Plugin {
             .ask_for(self.id, Ask::Restore(Cow::Borrowed(state), purpose))
     }
 
-    /// Returns the plugin's editor, or `None` for a CLAP plugin that has no window for this platform.
+    /// Returns the plugin's editor, or `None` for a CLAP plugin that has no window for this platform and for an Audio
+    /// Unit that has no view.
     ///
     /// For a VST 3 plugin this is always `Some`, and opening the editor of one that has none fails with
     /// [`ErrorKind::Unsupported`](tutti_plugin_types::ErrorKind::Unsupported), because asking would build its window.

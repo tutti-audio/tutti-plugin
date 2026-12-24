@@ -1,7 +1,7 @@
 //! CLAP's note expressions, which take the units as they are but for a volume of zero.
 //!
 //! `clap/events.h` gives a volume the range `0 < x <= 4`, open at zero, and `Expression::Volume` of zero is silence in
-//! both formats, so a volume of zero goes as the smallest positive normal value: it is within the header's range, and
+//! every format, so a volume of zero goes as the smallest positive normal value: it is within the header's range, and
 //! no flush of denormals makes it zero.
 
 use tutti_clap::Expression as Clap;

@@ -36,7 +36,8 @@ impl Controller {
     ///
     /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
     /// - [`Refused`](crate::ErrorKind::Refused): the parameter is read-only.
-    /// - [`Malformed`](crate::ErrorKind::Malformed): the CLAP parameter has an invalid range.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter of a CLAP plugin or an Audio Unit has an invalid
+    ///   range.
     /// - For VST 3, any other error with which the plugin rejects the value.
     ///
     /// # Examples
@@ -56,8 +57,8 @@ impl Controller {
     ///
     /// # Details
     ///
-    /// - A block carries a limited number of values: [`Capacity::param_changes`](crate::Capacity::param_changes), and at
-    ///   most 128 parameters for VST 3. The rest go with the following blocks.
+    /// - A block carries a limited number of values: [`Capacity::param_changes`](crate::Capacity::param_changes), and
+    ///   at most 128 parameters for VST 3. The rest go with the following blocks.
     /// - Values the plugin has not received when you deactivate it are in
     ///   [`Deactivated::pending`](crate::Deactivated::pending). [`close`](Self::close) discards them, and
     ///   [`restore`](Self::restore) replaces them.
@@ -84,10 +85,11 @@ impl Controller {
 
     /// Returns, for every parameter listed at activation, whether [`set`](Self::set) takes a value for it.
     ///
-    /// The error is the one `set` returns whatever the value is: the parameter is read-only, or a CLAP one declares an
-    /// empty range. A VST 3 plugin may still refuse a value of a parameter that is writable here. Use this to check
-    /// values where you do not have the controller, such as before
-    /// [`Processor::set_value`](crate::Processor::set_value) on another thread.
+    /// The error is the one `set` returns whatever the value is: the parameter is read-only, or one of a CLAP plugin or
+    /// an Audio Unit declares an invalid range. A VST 3 plugin may still refuse a value of a parameter that is writable
+    /// here. Use this to check values where you do not have the controller, such as before
+    /// [`Processor::set_value`](crate::Processor::set_value) on another thread. A parameter an Audio Unit changes
+    /// outside the audio only is writable here, and `Processor::set_value` refuses it.
     pub fn check_writable(&mut self) -> Vec<(ParamId, Result<(), Error>)> {
         (0..self.inner.sender.len())
             .map(|slot| {
@@ -108,8 +110,8 @@ impl Controller {
     ///
     /// - A VST 3 plugin's edit controller gets the value. A block that runs after this call with an older value is told
     ///   to the controller after it.
-    /// - An Audio Unit has one value for its window and its audio, so it plays with this one too. A value that waits for
-    ///   the processor replaces it with the next block.
+    /// - An Audio Unit has one value for its window and its audio, so it plays with this one too. A value that waits
+    ///   for the processor replaces it with the next block.
     /// - A CLAP plugin takes values from its processor alone, so for it this does nothing.
     ///
     /// # Errors
@@ -147,7 +149,8 @@ impl Controller {
     ///
     /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
     /// - [`Refused`](crate::ErrorKind::Refused): the CLAP plugin does not give a value.
-    /// - [`Malformed`](crate::ErrorKind::Malformed): the CLAP parameter has an invalid range.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter of a CLAP plugin or an Audio Unit has an invalid
+    ///   range.
     ///
     /// # Details
     ///
@@ -190,13 +193,13 @@ impl Controller {
 
     /// Converts a value on the plugin's own scale to a normalized one, between 0 and 1.
     ///
-    /// For a stepped CLAP parameter this gives the nearest step.
+    /// For a stepped parameter of a CLAP plugin or an Audio Unit this gives the nearest step.
     ///
     /// # Errors
     ///
     /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
-    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): `plain` is outside the range of a CLAP parameter, or is
-    ///   infinite or NaN for a VST 3 one.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): `plain` is outside the range of a parameter of a CLAP plugin
+    ///   or an Audio Unit, or is infinite or NaN for a VST 3 one.
     /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter has an invalid range, or a VST 3 plugin gives a
     ///   value outside 0 to 1.
     pub fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
@@ -210,8 +213,8 @@ impl Controller {
     ///
     /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin has no text for this value.
-    /// - [`Malformed`](crate::ErrorKind::Malformed): what the plugin gave is not valid text, or the CLAP parameter has
-    ///   an invalid range.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): what the plugin gave is not valid text, or the parameter of a CLAP
+    ///   plugin or an Audio Unit has an invalid range.
     pub fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Result<String, Error> {
         let (slot, _) = self.inner.sender.find("value_to_text", id)?;
         self.binding.value_to_text(slot, value)
@@ -224,9 +227,12 @@ impl Controller {
     /// # Errors
     ///
     /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
-    /// - [`Refused`](crate::ErrorKind::Refused): the plugin does not understand the text.
-    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the text contains a NUL character.
-    /// - [`Malformed`](crate::ErrorKind::Malformed): the plugin's answer is outside the parameter's range.
+    /// - [`Refused`](crate::ErrorKind::Refused): the CLAP or VST 3 plugin does not understand the text. Apple gives an
+    ///   Audio Unit no way to refuse a text: it answers with a number of its choice.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the text for a CLAP or VST 3 plugin contains a NUL
+    ///   character.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the plugin's answer is outside the parameter's range, or the
+    ///   parameter of a CLAP plugin or an Audio Unit has an invalid range.
     pub fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
         let (slot, _) = self.inner.sender.find("text_to_value", id)?;
         self.binding.text_to_value(slot, text)

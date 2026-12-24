@@ -74,7 +74,8 @@ impl Server {
     /// Loads a plugin in the server.
     ///
     /// `source` is usually the path of a `.clap` or `.vst3` file. Some files hold several plugins: use
-    /// [`PluginSource::with_id`] to say which one you want. A plugin found by a scan can be passed directly.
+    /// [`PluginSource::with_id`] to say which one you want. A plugin found by a scan can be passed directly. An Audio
+    /// Unit is loaded by its id alone, such as `au:aufx/dely/appl`.
     ///
     /// The errors are those of `Plugin::load` for a plugin in your own process, and [`ErrorKind::Gone`] if the server
     /// has ended.

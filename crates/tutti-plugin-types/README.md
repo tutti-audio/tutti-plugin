@@ -1,7 +1,7 @@
 # tutti-plugin-types
 
-Events, parameters, ports, settings, state and errors for hosting CLAP and VST 3 plugins. It only describes them: it
-loads no plugin, touches no file and starts no thread or process. The feature `serde` saves and loads them.
+Events, parameters, ports, settings, state and errors for hosting CLAP and VST 3 plugins and Audio Units. It only
+describes them: it loads no plugin, touches no file and starts no thread or process. The feature `serde` saves and loads them.
 
 - `Error { kind, reason, source }` and `ErrorKind`: what a plugin call refused and why.
 - `InstanceId`: names one loaded plugin instance.
@@ -15,7 +15,8 @@ loads no plugin, touches no file and starts no thread or process. The feature `s
   fixed capacity, allocates nothing after `new`, and counts what does not fit.
 - `Transport`: where the app's timeline is at a block.
 - `Closed`, `PluginLog`, `LogSeverity`: what closing a plugin answers.
-- `PluginSource`: which plugin to load: a path, a path with an id, or a row of the database.
+- `PluginSource`: which plugin to load: a path, a path with an id, a row of the database, or an id alone (an Audio
+  Unit).
 - `Host`: who is hosting, and the wake a plugin or a server's answer raises.
 - `PushError`, `ProcessError`: a refused event or parameter change with the item given back, and why a block did not run.
 - `Deactivated`: what the end of an activation gave back.

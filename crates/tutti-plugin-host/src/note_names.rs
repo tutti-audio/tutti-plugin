@@ -8,8 +8,8 @@ use crate::{Controller, Plugin};
 impl Plugin {
     /// Returns the names the plugin gives to notes, such as the drums of a drum machine. Show them in your piano roll.
     ///
-    /// The list is empty for a plugin that names none. Read it again after
-    /// [`Notice::NoteNamesChanged`](crate::Notice::NoteNamesChanged).
+    /// The list is empty for a plugin that names none, and [always for an Audio Unit](crate::limits). Read it again
+    /// after [`Notice::NoteNamesChanged`](crate::Notice::NoteNamesChanged).
     ///
     /// # Errors
     ///

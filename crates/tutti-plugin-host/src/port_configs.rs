@@ -36,7 +36,7 @@ impl Plugin {
     /// # Format details
     ///
     /// - CLAP: the plugin's `audio-ports-config` list.
-    /// - VST 3 has no such list, so it is always empty.
+    /// - VST 3 has no such list, so it is always empty, as for an [Audio Unit](crate::limits).
     pub fn port_configs(&mut self) -> Result<Vec<PortConfig>, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::port_configs(plugin))
     }
@@ -52,7 +52,7 @@ impl Plugin {
     /// # Format details
     ///
     /// - CLAP: what `audio-ports-config-info` says. A plugin without that optional extension does not say.
-    /// - VST 3 has no configurations, so it is always `None`.
+    /// - VST 3 has no configurations, so it is always `None`, as for an Audio Unit.
     pub fn current_port_config(&mut self) -> Result<Option<PortConfigId>, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::current_port_config(plugin))
     }
@@ -65,7 +65,8 @@ impl Plugin {
     /// # Errors
     ///
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin does not select it, as for an id it does not have.
-    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin has no port configurations, as no VST 3 plugin has.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin has no port configurations, as no VST 3 plugin or
+    ///   Audio Unit has.
     pub fn select_port_config(&mut self, id: PortConfigId) -> Result<(), Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::select_port_config(plugin, id))
     }

@@ -13,6 +13,13 @@
 //! 3. [`Processor::process`] makes audio, one block at a time.
 //! 4. [`Controller::close`] takes both halves back and closes the plugin.
 //!
+//! [`Plugin::load`] and [opening the editor](Editor::open_in) return a [`Reply`], which an Audio Unit fills later. The
+//! other calls return the answer.
+//!
+//! A plugin that crashes takes your app with it. An Audio Unit version 3 that runs in a process of its own does not:
+//! its blocks then fail with [`Gone`](ErrorKind::Gone), and you get
+//! [`RestartReasons::RELOAD`].
+//!
 //! ```no_run
 //! use tutti_plugin_host::{MainThreadMarker, Output, Plugin, Process};
 //! use tutti_plugin_host::tutti_buffers::{ChannelCount, MaxBlock, PlanesMut};
@@ -69,6 +76,8 @@
 //! - **Serve the run loop.** Plugins have timers that your main loop has to run. See [`RunLoop`].
 //! - **Run an event loop for windows.** On Windows and macOS a plugin's window works only while your app runs the
 //!   platform's event loop on the main thread.
+//! - **Turn the main run loop for Audio Units.** Loading one and opening its view need it to turn, also in a
+//!   command-line app.
 //! - **Mind the working directory.** This crate never changes it, so a plugin that looks for files relative to it may
 //!   not find them.
 //! - **Stop the audio before closing.** Closing takes the [`Processor`] back, so stop your audio callback first.

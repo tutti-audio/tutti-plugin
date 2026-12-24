@@ -138,8 +138,9 @@ pub enum Notice {
     EditorRequested,
     /// The plugin wants its window to have this size. Resize your window, then call `Editor::set_size`.
     ///
-    /// You get this only when the plugin asks on another thread than the main one. Otherwise the function you gave to
-    /// `Editor::open_in` is called. For an Audio Unit and for a plugin in a server, this is the only way.
+    /// A CLAP or VST 3 plugin in your own process sends this only when it asks on another thread than the main one;
+    /// when it asks on the main thread, the function you gave to `Editor::open_in` is called instead. An Audio Unit and
+    /// a plugin in a server always send this.
     EditorResize(EditorSize),
     /// The plugin's window was closed. If `Editor::is_open` still returns `true`, call `Editor::close`.
     EditorClosed,

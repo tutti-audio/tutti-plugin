@@ -7,7 +7,7 @@ rust-version.workspace = true
 description = "Host CLAP and VST 3 plugins and Audio Units: find them, load them in process or in a server process, play them, show their windows"
 license.workspace = true
 repository.workspace = true
-keywords = ["audio", "plugin", "clap", "vst3", "host"]
+keywords = ["plugin", "clap", "vst3", "host", "audio-unit"]
 categories = ["multimedia::audio"]
 readme = "README.md"
 include = ["/src", "/examples", "/tests", "/README.md", "/LICENSE-*"]
@@ -236,11 +236,11 @@ tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-fo
 tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "28845bc7345647289ab67be392f1aaf0b1854c47" }
 # The ARA test plugin in its CLAP and VST 3 shells and its Audio Unit, which the contract's ARA tests load.
 tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "28845bc7345647289ab67be392f1aaf0b1854c47" }
-# The main-thread marker `describe` takes: the bindings' own, at the revision they pin.
 dpi = "0.1"
 raw-window-handle = { version = "0.6", features = ["std"] }
 # A key press, as VST 3's binding takes it.
 keyboard-types = "0.8"
+# The main-thread marker `describe` takes: the bindings' own, at the revision they pin.
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }
 # CLAP's C ABI and VST 3's COM ABI, which the fault plugin implements.
 clap-sys = "0.6"

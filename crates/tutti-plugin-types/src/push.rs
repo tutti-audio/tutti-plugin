@@ -56,7 +56,7 @@ pub enum PushErrorKind {
     InvalidRange,
     /// The parameter cannot be automated. It can still be changed.
     NotAutomatable,
-    /// The parameter cannot be modulated. VST 3 parameters never can.
+    /// The parameter cannot be modulated. VST 3 and Audio Unit parameters never can.
     NotModulatable,
     /// It is a note, sent as a MIDI message. Use [`Event::NoteOn`](crate::Event::NoteOn) and
     /// [`Event::NoteOff`](crate::Event::NoteOff).

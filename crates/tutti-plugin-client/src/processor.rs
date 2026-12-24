@@ -246,8 +246,8 @@ impl<F: Float> Processor<F> {
     /// The error holds the event, and its [`kind`](PushError::kind) says what was wrong: there was no room for it, it
     /// is out of order, its offset is past the largest block, or the plugin does not accept it.
     ///
-    /// A MIDI message to a VST 3 plugin can also be refused later, if it changes no parameter: the server finds that
-    /// out, and counts it in [`ProcessorCounts::input_events_dropped`].
+    /// A MIDI message to a VST 3 plugin can also be refused later, if it changes no parameter, and so can a message an
+    /// Audio Unit is not sent: the server finds that out, and counts it in [`ProcessorCounts::input_events_dropped`].
     pub fn push_event<'a>(
         &mut self,
         event: Timed<Event<'a>>,
@@ -288,7 +288,7 @@ impl<F: Float> Processor<F> {
     /// be gone.
     ///
     /// Only parameters with [`ParamFlags::MODULATABLE`](crate::ParamFlags::MODULATABLE) can be modulated.
-    /// VST 3 parameters never can.
+    /// VST 3 and Audio Unit parameters never can.
     ///
     /// # Errors
     ///

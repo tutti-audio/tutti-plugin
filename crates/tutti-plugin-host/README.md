@@ -15,7 +15,7 @@ An app uses it through [`tutti-plugin`](../tutti-plugin), as its `in_process` mo
   per declared parameter, in the plugin's order, so one that cannot be read is an `Err` at its position.
 - `Plugin::activate::<F>(Setup)`: a `Controller` (main thread, `!Send`) and a `Processor<F>` (`Send`; the width is its
   type); a refused activation hands the plugin back. `Controller::deactivate` and `close` take the processor back and
-  answer what the plugin's end did (`Deactivated`; `Closed::refused` and, for CLAP, `Closed::plugin_logs`: a refused
+  answer what the plugin's end did (`Deactivated`; `Closed::stop_error` and, for CLAP, `Closed::plugin_logs`: a refused
   `setActive(false)`, the last log messages); a
   restart is a deactivate and then an activate. A layout that asks a port for other channels is offered to the
   plugin and read back: a plugin that does not grant them is `Refused`.
@@ -35,7 +35,7 @@ An app uses it through [`tutti-plugin`](../tutti-plugin), as its `in_process` mo
   it. An Audio Unit takes it at the call, and `Processor::has_pending_values` is `true` until a block has run with
   it. A VST 3 controller is told at the call; of pushed changes, mapped MIDI messages and the values the plugin wrote,
   at the next `take_notices` after their block. `to_plain`, `to_normalized`, `value_to_text` and `text_to_value` are
-  the range's for CLAP's plain values and the plugin's for VST 3's and for text; `params` lists an active plugin's.
+  the range's for CLAP's plain values and an Audio Unit's, and the plugin's for VST 3's and for text; `params` lists an active plugin's.
 - `Output`: the events and parameter values the plugin wrote in the last block, a CLAP plugin's gestured values not
   among them.
 - `Plugin::take_notices` and `Controller::take_notices`: what the plugin told the host (a restart, changed parameters or ports' names, its tail, a
@@ -76,6 +76,6 @@ flight). The layer never changes the working directory.
 Some things work only through `as_clap_mut`, `as_vst3_mut` and `as_au_mut`, and some not at all. The `limits` module of the crate's docs
 lists them.
 
-The crate depends on the db (identity) and the types (values) and on neither scan nor probe, and the layer stands on
+The crate depends on the db (identity) and the types (values) and not on the scan, and the layer stands on
 its own: it assumes no graph, session or executor. The contract that runs every case against every format is
 `testing/tutti-plugin-contract`.
