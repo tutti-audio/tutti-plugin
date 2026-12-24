@@ -29,7 +29,7 @@ pub(crate) fn ports(unit: &Plugin<Inactive>) -> Result<Ports, Error> {
 
 /// One port per virtual cable; a unit that takes MIDI has one at least.
 fn event_inputs<S: State>(unit: &Plugin<S>) -> usize {
-    if unit.is_music_device_or_effect() {
+    if unit.takes_midi() {
         unit.virtual_midi_cable_count().max(1)
     } else {
         0

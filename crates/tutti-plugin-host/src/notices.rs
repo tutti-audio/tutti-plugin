@@ -283,9 +283,13 @@ impl Controller {
     ///
     /// # Audio Units
     ///
-    /// - The moves of one parameter are in order; the system does not keep the order between parameters.
+    /// - Edits come from the unit as they are made, not with the audio. The moves of one parameter are in order; the system does not keep the order between parameters.
     /// - A version 2 unit that takes a state or a preset reports every parameter as an edit with its new value, a moment
     ///   later. A version 3 unit reports changed values.
+    /// - When the unit reports that its values changed, for example after loading a preset, values set with
+    ///   [`Processor::set_value`](crate::Processor::set_value) that it has not taken are dropped.
+    /// - When its view changes size you get [`Notice::EditorResize`], and the function you gave to
+    ///   [`Editor::open_in`](crate::Editor::open_in) is not called.
     /// - A unit whose process ended asks for a restart with
     ///   [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD).
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
@@ -339,7 +343,8 @@ impl Controller {
             if self.binding.separate_controller() {
                 self.follow_controller();
             } else {
-                // CLAP's new values take effect at once (`params.h`): a value set before and not yet taken is older.
+                // The new values took effect at once (for CLAP, `params.h`): a value set before and not yet taken is
+                // older.
                 self.inner.sender.new_epoch();
             }
         }

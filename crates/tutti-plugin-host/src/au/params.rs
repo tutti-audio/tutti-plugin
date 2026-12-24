@@ -174,6 +174,15 @@ impl Table {
         Table(param_sender::slot_order(params, |p: &AuParam| p.id))
     }
 
+    /// Takes the objects the unit has now for the same parameters. One it lists no more keeps the old one.
+    pub(crate) fn follow<S: Activity>(&mut self, unit: &Plugin<S>) {
+        for now in Table::read(unit).0 {
+            if let Ok(slot) = self.0.binary_search_by_key(&now.id, |p| p.id) {
+                self.0[slot].parameter = now.parameter;
+            }
+        }
+    }
+
     pub(crate) fn find(&self, call: &str, id: ParamId) -> Result<&AuParam, Error> {
         self.0
             .binary_search_by_key(&id, |p| p.id)

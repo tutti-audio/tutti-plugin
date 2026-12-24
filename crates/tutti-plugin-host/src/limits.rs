@@ -65,10 +65,12 @@
 //! Audio Units:
 //!
 //! - Blocks are 32-bit: an activation for `f64` is [`Unsupported`](crate::ErrorKind::Unsupported).
-//! - Notes, note expressions, MIDI and SysEx arrive as MIDI 2.0. A note's id is not sent, so an expression reaches
+//! - Notes, note expressions, MIDI and SysEx arrive as MIDI messages. A note's id is not sent, so an expression reaches
 //!   the note by its channel and key.
 //! - A unit takes values only while it renders: [`Processor::flush`](crate::Processor::flush) leaves them for the next
 //!   block.
+//! - The parameter values a unit changes itself are in the notices, as [`Notice::Edit`](crate::Notice::Edit), and not
+//!   in the block's output.
 //! - A block always answers [`ProcessStatus::Continue`](crate::ProcessStatus::Continue).
 //!
 //! # What the plugin is not offered

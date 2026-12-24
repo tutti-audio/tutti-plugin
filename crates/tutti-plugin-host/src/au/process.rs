@@ -127,7 +127,8 @@ impl ProcessorBinding<f32> for AuProcessorBinding {
         let sample_time = block.steady_time.unwrap_or(self.next);
         self.next = sample_time + frames;
         self.list.clear();
-        let delivered = self.params.block(input, &mut self.list);
+        let listed = self.params.block(input, &mut self.list);
+        let midi_lost = self.processor.midi_lost();
         // Every offset is inside the block, and they are in order (`BlockInput::begin`).
         let events = Events::new(&self.list, frames)
             .map_err(|_| invalid("process: the events are not of this block"))?;
@@ -145,7 +146,10 @@ impl ProcessorBinding<f32> for AuProcessorBinding {
         self.processor
             .process(call)
             .map_err(|e| failed(e, "process: the block was not processed"))?;
-        self.params.delivered(delivered);
+        self.params.delivered(listed.values);
+        // Counted once the block ran: of one that failed, every event is lost.
+        input.drop_events(listed.events_lost);
+        input.drop_events(self.processor.midi_lost().saturating_sub(midi_lost));
         self.receiver.take(&self.sent, output);
         // The render call answers only whether the block ran.
         Ok(ProcessStatus::Continue)

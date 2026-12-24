@@ -61,7 +61,8 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
 /// [`process`](Self::process). You get a processor, together with its [`Controller`](crate::Controller), from
 /// [`Plugin::activate`](crate::Plugin::activate).
 ///
-/// Its methods are safe to call in an audio callback: they never allocate, lock or wait.
+/// Its methods are safe to call in an audio callback: they never allocate, lock or wait. What a plugin does inside is
+/// its own; see [`reset`](Self::reset) for Audio Units.
 ///
 /// When you are done, stop the callback and give the processor back to
 /// [`Controller::deactivate`](crate::Controller::deactivate) or [`Controller::close`](crate::Controller::close). If you
@@ -88,8 +89,8 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
 ///
 /// # Details
 ///
-/// [`process`](Self::process), [`flush`](Self::flush) and [`reset`](Self::reset) fail on the thread that loaded the
-/// plugin. They treat denormal numbers as zero while the plugin runs, and restore your thread's setting afterwards.
+/// [`process`](Self::process), [`flush`](Self::flush) and [`reset`](Self::reset) of a CLAP or VST 3 plugin fail on the
+/// thread that loaded it. They treat denormal numbers as zero while the plugin runs, and restore your thread's setting afterwards.
 pub struct Processor<F: Float> {
     binding: Box<dyn ProcessorBinding<F>>,
     /// Boxed so that a [`Processor`] moves and is handed back at a small size.
@@ -174,7 +175,11 @@ impl<F: Float> Processor<F> {
     /// | [`Midi`](Event::Midi) | ports that take MIDI, any message but notes | polyphonic key pressure; control change, channel pressure and pitch bend if the plugin has a parameter for them | every event port |
     /// | [`SysEx`](Event::SysEx) | ports that take MIDI | every event port | every event port |
     ///
-    /// An Audio Unit is sent all of these as MIDI 2.0. VST 3 has no MIDI controllers. A plugin can instead name a parameter for each one (`IMidiMapping`), and the
+    /// An Audio Unit is sent all of these as MIDI 2.0 messages, and as MIDI 1.0 the control changes MIDI 2.0 has no
+    /// message for, such as bank select. A volume expression above 1 has no message: it is dropped with the block and
+    /// counted in [`input_events_dropped`](ProcessorCounts::input_events_dropped).
+    ///
+    /// VST 3 has no MIDI controllers. A plugin can instead name a parameter for each one (`IMidiMapping`), and the
     /// message then changes that parameter. It counts as a parameter change and not as an event, and changes even a
     /// hidden or read-only parameter.
     ///
@@ -207,8 +212,8 @@ impl<F: Float> Processor<F> {
     /// # Errors
     ///
     /// The error holds the change, and its [`kind`](PushError::kind) says what was wrong: the plugin has no such
-    /// parameter, it is read-only, the offset is past the largest block, the change is out of order, or there is no
-    /// room left. A refused change is counted in [`input_params_dropped`](ProcessorCounts::input_params_dropped).
+    /// parameter, it is read-only, it is one an Audio Unit changes outside the audio only, the offset is past the
+    /// largest block, the change is out of order, or there is no room left. A refused change is counted in [`input_params_dropped`](ProcessorCounts::input_params_dropped).
     ///
     /// # Examples
     ///
@@ -305,7 +310,7 @@ impl<F: Float> Processor<F> {
     ///
     /// A [`PushError`] giving the change back, counted in
     /// [`input_params_dropped`](ProcessorCounts::input_params_dropped): the plugin has no such parameter, it is
-    /// read-only or its declared range is empty.
+    /// read-only, its declared range is empty, or it is one an Audio Unit changes outside the audio only.
     ///
     /// # Format details
     ///
@@ -352,7 +357,8 @@ impl<F: Float> Processor<F> {
     ///   the block, or the plugin's format cannot express the [transport](Process::transport). The plugin was not
     ///   called.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin reported a failure.
-    /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped.
+    /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped, or the process an Audio Unit runs in ended. You
+    ///   then also get [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD).
     /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the plugin.
     ///
     /// # Examples
@@ -426,7 +432,8 @@ impl<F: Float> Processor<F> {
     /// - The plugin is called even if no value is waiting, because it may have changes of its own to report.
     /// - For CLAP this is `clap_plugin_params.flush`. A plugin without parameters is not called. For VST 3 it is a
     ///   `process` call with no samples.
-    /// - An Audio Unit takes values only with a block: this returns `Ok`, and the values go with the next one.
+    /// - An Audio Unit takes values only with a block: this does nothing and returns `Ok`, and the values go with the
+    ///   next block.
     /// - A failed flush is not counted in [`blocks_lost`](ProcessorCounts::blocks_lost). What the plugin writes at an
     ///   offset other than 0 is dropped and counted in [`output_lost`](ProcessorCounts::output_lost).
     /// - Note-offs that a [`reset`](Self::reset) still has to send wait for the next block.
@@ -451,6 +458,11 @@ impl<F: Float> Processor<F> {
     /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped.
     /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the plugin.
     /// - [`Refused`](crate::ErrorKind::Refused): the VST 3 plugin would not stop or start processing.
+    ///
+    /// # Format details
+    ///
+    /// Apple does not say what an Audio Unit may do here, and one that runs in a process of its own is asked there: this
+    /// can take longer than a block.
     pub fn reset(&mut self) -> Result<(), ProcessError> {
         let binding = &mut *self.binding;
         in_plugin(&mut self.counts.ara_reads_refused, move || binding.reset())?;
@@ -465,8 +477,8 @@ impl<F: Float> Processor<F> {
     ///
     /// # Format details
     ///
-    /// For a CLAP plugin the answer is as of the last block or [`flush`](Self::flush). For a VST 3 plugin it is as of
-    /// the last [`Controller::take_notices`](crate::Controller::take_notices) or
+    /// For a CLAP plugin the answer is as of the last block or [`flush`](Self::flush). For an Audio Unit it is as of the
+    /// last [`Controller::take_notices`](crate::Controller::take_notices). For a VST 3 plugin it is as of the last [`Controller::take_notices`](crate::Controller::take_notices) or
     /// [`Controller::set`](crate::Controller::set), and it does not include a knob that was already held when the
     /// plugin was activated.
     #[must_use]
@@ -490,7 +502,7 @@ impl<F: Float> Processor<F> {
     ///
     /// # Format details
     ///
-    /// Only CLAP plugins report gestures through their blocks. A VST 3 plugin's gestures are
+    /// Only CLAP plugins report gestures through their blocks. A VST 3 plugin's or an Audio Unit's gestures are
     /// [`Notice::Edit`](crate::Notice::Edit)s from [`Controller::take_notices`](crate::Controller::take_notices),
     /// so this never calls `changed` for one.
     pub fn take_gestures(&mut self, mut changed: impl FnMut(ParamId, bool)) {

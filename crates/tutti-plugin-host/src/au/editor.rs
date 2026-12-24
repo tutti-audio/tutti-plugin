@@ -22,7 +22,13 @@ enum Slot {
     Closed,
     /// The unit makes the view for the open that has this token.
     Opening(Rc<()>),
-    Open(View),
+    Open(OpenView),
+}
+
+/// A view in the app's window, and the window: dropped in this order.
+struct OpenView {
+    view: View,
+    _parent: Box<dyn HasWindowHandle>,
 }
 
 impl fmt::Debug for EditorSlot {
@@ -34,9 +40,16 @@ impl fmt::Debug for EditorSlot {
 impl EditorSlot {
     fn with<R>(&self, call: &str, body: impl FnOnce(&mut View) -> R) -> Result<R, Error> {
         match &mut *self.0.borrow_mut() {
-            Slot::Open(view) => Ok(body(view)),
+            Slot::Open(open) => Ok(body(&mut open.view)),
             _ => Err(not_open(call)),
         }
+    }
+
+    /// Ends the editor, open or on its way.
+    pub(crate) fn close(&self) {
+        // Taken out first: a view may call back while it goes.
+        let slot = std::mem::take(&mut *self.0.borrow_mut());
+        drop(slot);
     }
 
     /// The size of the open view.
@@ -77,6 +90,13 @@ impl Drop for Opening {
     }
 }
 
+fn closed_on_its_way() -> Error {
+    Error::new(
+        ErrorKind::Gone,
+        "open: the editor was closed before it was there",
+    )
+}
+
 /// A size in points, brought up to whole ones.
 fn editor_size(call: &str, size: ViewSize) -> Result<EditorSize, Error> {
     // The cast brings a number outside the range to its end, which is refused.
@@ -88,14 +108,18 @@ fn attach(
     mut view: View,
     parent: Box<dyn HasWindowHandle>,
     sized: Option<BeforeAttach>,
-) -> Result<(View, EditorSize), Error> {
+) -> Result<(OpenView, EditorSize), Error> {
     if let Some(mut sized) = sized {
         sized(editor_size("open", view.size())?, view.can_resize());
     }
-    view.set_parent(parent)
+    view.set_parent(&parent)
         .map_err(|e| error_map::au("open: the editor was not put in the window", e))?;
     let size = editor_size("open", view.size())?;
-    Ok((view, size))
+    let open = OpenView {
+        view,
+        _parent: parent,
+    };
+    Ok((open, size))
 }
 
 impl<S: State> EditorBinding for AuPlugin<S> {
@@ -124,19 +148,20 @@ impl<S: State> EditorBinding for AuPlugin<S> {
         let mut window = Some((parent, sized));
         Ok(Opened::Opening(Reply::pending(move || {
             if !opening.is_current() {
-                return Some(Err(Error::new(
-                    ErrorKind::Gone,
-                    "open: the editor was closed before it was there",
-                )));
+                return Some(Err(closed_on_its_way()));
             }
             let answer = request.try_take()?;
             let (parent, sized) = window.take()?;
             let attached = answer
                 .map_err(|e| error_map::au("open: the editor was not made", e))
                 .and_then(|view| attach(view, parent, sized));
-            Some(attached.map(|(view, size)| {
-                *opening.slot.0.borrow_mut() = Slot::Open(view);
-                size
+            Some(attached.and_then(|(open, size)| {
+                // The app or the view may have closed it from inside.
+                if !opening.is_current() {
+                    return Err(closed_on_its_way());
+                }
+                *opening.slot.0.borrow_mut() = Slot::Open(open);
+                Ok(size)
             }))
         })))
     }
@@ -187,9 +212,7 @@ impl<S: State> EditorBinding for AuPlugin<S> {
     }
 
     fn close(&mut self) {
-        // Taken out first: a view may call back while it goes.
-        let view = std::mem::take(&mut *self.about.editor.0.borrow_mut());
-        drop(view);
+        self.about.editor.close();
     }
 }
 
@@ -215,7 +238,7 @@ mod tests {
     fn a_close_ends_an_open_and_not_the_next_one() {
         let slot = EditorSlot::default();
         let first = Opening::begin(&slot);
-        *slot.0.borrow_mut() = Slot::Closed;
+        slot.close();
         assert!(!first.is_current());
         let second = Opening::begin(&slot);
         assert!(!first.is_current());

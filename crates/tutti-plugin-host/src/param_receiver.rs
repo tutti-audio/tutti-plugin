@@ -42,6 +42,12 @@ impl Pending {
         }
     }
 
+    fn remove(&mut self, slot: usize) {
+        if self.values[slot].take().is_some() {
+            self.order.retain(|&other| other != slot);
+        }
+    }
+
     fn put(&mut self, slot: usize, value: Normalized) {
         if self.values[slot].replace(value).is_none() && self.order.len() < self.values.len() {
             self.order.push(slot);
@@ -72,6 +78,15 @@ impl ParamReceiver {
 
     /// Takes what was written since the last block. A value the plugin is not to be given goes to `synced`.
     pub(crate) fn sweep(&mut self, mut synced: impl FnMut(usize, Normalized)) {
+        self.drain(|_, slot, value| synced(slot, value));
+    }
+
+    /// [`sweep`](Self::sweep) for a plugin that has every synced value already: an older one that waits is dropped.
+    pub(crate) fn sweep_applied(&mut self) {
+        self.drain(|pending, slot, _| pending.remove(slot));
+    }
+
+    fn drain(&mut self, mut synced: impl FnMut(&mut Pending, usize, Normalized)) {
         let pending = &mut self.pending;
         self.loading = self
             .carrier
@@ -82,7 +97,7 @@ impl ParamReceiver {
                 if only_sync == 0 {
                     pending.put(slot, value);
                 } else {
-                    synced(slot, value);
+                    synced(pending, slot, value);
                 }
             });
         // With nothing written since the epoch ended, the drain yields nothing that says so.

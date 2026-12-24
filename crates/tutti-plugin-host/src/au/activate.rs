@@ -4,7 +4,7 @@ use std::any::Any;
 use std::num::NonZeroU32;
 
 use tutti_au::{Plugin, State};
-use tutti_buffers::Float;
+use tutti_buffers::{Float, FloatWidth};
 use tutti_plugin_types::{
     Activation, Error, ErrorKind, Failed, MAX_SYSEX_BYTES, Ports, ProcessMode, Setup,
 };
@@ -22,11 +22,20 @@ pub(crate) fn activate<F: Float>(
     ports: &Ports,
     setup: &Setup,
 ) -> Result<Activated<F>, Failed<Loaded>> {
+    // Apple's interface has 32-bit samples alone.
+    if F::WIDTH != FloatWidth::F32 {
+        return Err(Failed::new(
+            Loaded::Au(plugin),
+            Error::new(
+                ErrorKind::Unsupported,
+                "activate: an Audio Unit processes 32-bit samples only",
+            ),
+        ));
+    }
     ports::enable(&plugin.unit, &setup.layout);
     plugin
         .unit
         .set_rendering_offline(setup.mode == ProcessMode::Offline);
-    let table = plugin.table();
     let AuPlugin { unit, about } = plugin;
     let (unit, processor) = match unit.activate(setup.rate, setup.max_block) {
         Ok(halves) => halves,
@@ -41,6 +50,8 @@ pub(crate) fn activate<F: Float>(
     };
     let mut plugin = AuPlugin { unit, about };
     let raised = notices::take_raised(&mut plugin).during_activation();
+    // After the activation, which may give the unit new parameters.
+    let table = plugin.table();
     let activation = Activation::new(
         latency(&plugin.unit, setup.rate),
         tail(&plugin.unit, setup.rate),
@@ -58,24 +69,13 @@ pub(crate) fn activate<F: Float>(
         setup,
     ));
     let binding: Box<dyn Any> = Box::new(binding);
-    let processor = match binding.downcast::<Box<dyn ProcessorBinding<F>>>() {
-        Ok(processor) => *processor,
-        // Apple's interface has 32-bit samples alone.
-        Err(_) => {
-            let plugin = controller.into_plugin().with_unit(|unit| unit.deactivate());
-            return Err(Failed::new(
-                Loaded::Au(plugin),
-                Error::new(
-                    ErrorKind::Unsupported,
-                    "activate: an Audio Unit processes 32-bit samples only",
-                ),
-            ));
-        }
-    };
+    let processor = binding
+        .downcast::<Box<dyn ProcessorBinding<F>>>()
+        .expect("`F` has 32 bits, so it is `f32`");
     Ok(Activated {
         controller: Box::new(controller),
         sender,
-        processor,
+        processor: *processor,
         input: BlockInput::new(
             setup,
             &ports::note_ports(&ports.event_inputs),

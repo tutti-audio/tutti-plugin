@@ -191,14 +191,14 @@ libloading = "0.8"
 assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The format bindings and their test plugins, pinned by revision of their repository until they are on crates.io.
-tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "833b5b7b3b7431714bc87c31da7c338ccf3bcce4", version = "0.1.0" }
-tutti-au = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "833b5b7b3b7431714bc87c31da7c338ccf3bcce4", version = "0.1.0" }
-tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "833b5b7b3b7431714bc87c31da7c338ccf3bcce4", version = "0.1.0" }
-tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "833b5b7b3b7431714bc87c31da7c338ccf3bcce4", version = "0.1.0" }
-tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "833b5b7b3b7431714bc87c31da7c338ccf3bcce4" }
-tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "833b5b7b3b7431714bc87c31da7c338ccf3bcce4" }
+tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "8acb1c67fe04efd270ccbc5b6b94c57c19c58b33", version = "0.1.0" }
+tutti-au = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "8acb1c67fe04efd270ccbc5b6b94c57c19c58b33", version = "0.1.0" }
+tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "8acb1c67fe04efd270ccbc5b6b94c57c19c58b33", version = "0.1.0" }
+tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "8acb1c67fe04efd270ccbc5b6b94c57c19c58b33", version = "0.1.0" }
+tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "8acb1c67fe04efd270ccbc5b6b94c57c19c58b33" }
+tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "8acb1c67fe04efd270ccbc5b6b94c57c19c58b33" }
 # The ARA test plugin in its CLAP and VST 3 shells, which the host's ARA tests open.
-tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "833b5b7b3b7431714bc87c31da7c338ccf3bcce4" }
+tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "8acb1c67fe04efd270ccbc5b6b94c57c19c58b33" }
 # The main-thread marker `describe` takes: the bindings' own, at the revision they pin.
 dpi = "0.1"
 raw-window-handle = { version = "0.6", features = ["std"] }

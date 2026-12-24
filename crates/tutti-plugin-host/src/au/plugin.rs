@@ -37,6 +37,13 @@ pub(crate) struct About {
     pub(crate) defaults: Defaults,
 }
 
+/// An open on its way ends with the plugin, and answers that it is gone.
+impl Drop for About {
+    fn drop(&mut self) {
+        self.editor.close();
+    }
+}
+
 impl<S: Activity> fmt::Debug for AuPlugin<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AuPlugin")
@@ -153,7 +160,11 @@ impl FormatPlugin for AuPlugin {
     }
 
     fn finish_take(&mut self, _: &mut PendingNotices) -> Edits {
-        notices::edits(self.unit.take_edits(), &self.table())
+        let edits = self.unit.take_edits();
+        if edits.is_empty() {
+            return Edits::default();
+        }
+        notices::edits(edits, &self.table())
     }
 
     fn port_configs(&mut self) -> Result<Vec<PortConfig>, Error> {

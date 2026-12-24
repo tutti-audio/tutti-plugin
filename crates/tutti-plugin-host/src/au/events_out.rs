@@ -80,12 +80,10 @@ impl Receiver {
                 }
             }
         }
-        let lost = self
+        self.lost = self
             .cables
             .iter()
             .fold(sent.lost(), |lost, cable| lost + cable.sysex.dropped());
-        output.add_lost(lost.saturating_sub(self.lost));
-        self.lost = lost;
     }
 }
 

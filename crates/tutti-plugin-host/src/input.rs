@@ -568,9 +568,9 @@ impl BlockInput {
         Ok(())
     }
 
-    /// Counts events of the block that the format has no form of.
-    pub(crate) fn drop_events(&mut self, count: usize) {
-        self.counts.events_dropped += lost(count);
+    /// Counts events of the block that the format has no form of, or the plugin did not take.
+    pub(crate) fn drop_events(&mut self, events: Losses) {
+        self.counts.events_dropped += events;
     }
 
     /// Ends the block: what was pushed for it is gone, delivered or not.

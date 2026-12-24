@@ -116,7 +116,8 @@ pub(crate) trait EditorBinding {
 ///
 /// When your user drags the window, ask the plugin which size it would use with [`adjust_size`](Self::adjust_size),
 /// then apply that with [`set_size`](Self::set_size). When the plugin itself wants another size, it calls the closure
-/// you gave to `open_in`.
+/// you gave to `open_in`. An Audio Unit's view changes its size itself, and tells you with
+/// [`Notice::EditorResize`](crate::Notice::EditorResize).
 ///
 /// # Examples
 ///

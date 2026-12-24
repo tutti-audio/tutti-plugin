@@ -72,8 +72,10 @@ impl Controller {
         if self.binding.separate_controller() {
             self.collect_edits();
         }
-        if self.binding.send(slot, param, value)? == Sent::WithNextBlock {
-            self.inner.sender.store(slot, value);
+        match self.binding.send(slot, param, value)? {
+            Sent::WithNextBlock => self.inner.sender.store(slot, value),
+            // The processor may have an older value waiting, which is not to follow this one.
+            Sent::Applied => self.inner.sender.sync(slot, value),
         }
         Ok(())
     }

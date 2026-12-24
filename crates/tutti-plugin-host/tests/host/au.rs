@@ -6,6 +6,7 @@ use std::time::Duration;
 use tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_plugin_db::{Format, PluginId};
+use tutti_plugin_host::raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 use tutti_plugin_host::tutti_midi1::channel_voice::NoteNumber;
 use tutti_plugin_host::tutti_units::{Normalized, SampleRate, Samples, Velocity};
 use tutti_plugin_host::{Controller, ErrorKind, Output, Plugin, Process, Processor, TryRecvError};
@@ -269,4 +270,47 @@ fn a_plugin_that_has_no_f64_is_given_back() {
     let (plugin, _) = failed.into_parts();
     let (_controller, mut processor) = activate(plugin);
     block(&mut processor, Some(0.0));
+}
+
+#[test]
+fn a_value_set_on_the_controller_is_newer_than_one_the_processor_still_has() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, mut processor) = activate(plugin);
+    let older = Normalized::new(0.75).expect("in range");
+    processor
+        .set_value(ParamChange {
+            id: mix,
+            value: older,
+        })
+        .expect("the parameter is writable");
+    let newer = Normalized::new(0.25).expect("in range");
+    controller
+        .set(mix, newer)
+        .expect("the parameter is writable");
+    assert!(!processor.has_pending_values());
+    block(&mut processor, Some(0.0));
+    near(controller.value(mix).expect("a value"), 0.25);
+    let ended = controller.deactivate(processor).expect("it deactivates");
+    assert_eq!(ended.pending, []);
+}
+
+/// A window that no view gets into: the plugin is gone before it has one.
+struct NoWindow;
+
+impl HasWindowHandle for NoWindow {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        Err(HandleError::Unavailable)
+    }
+}
+
+#[test]
+fn an_editor_on_its_way_ends_with_its_plugin() {
+    let mut plugin = load(DELAY);
+    let mut editor = plugin.editor().expect("Apple's delay has a view");
+    let reply = editor.open_in(NoWindow, 1.0, |_| true);
+    assert!(editor.is_open());
+    drop(plugin);
+    let error = failure(reply.try_recv());
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
 }
