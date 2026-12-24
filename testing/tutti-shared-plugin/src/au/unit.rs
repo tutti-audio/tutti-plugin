@@ -501,6 +501,15 @@ impl SharedUnit {
                     self.tell(told);
                 }
             }
+            trigger::MISUSE => {
+                let unit = ptr::from_ref(self) as usize;
+                let _ = std::thread::spawn(move || {
+                    // SAFETY: the unit outlives this thread, which is joined below, and the main thread waits for it
+                    // and touches the unit no more meanwhile.
+                    unsafe { &*(unit as *const Self) }.announce("latency");
+                })
+                .join();
+            }
             trigger::SURROUND_AUX => self.set_aux(Aux::Surround),
             trigger::AMBISONIC_AUX => self.set_aux(Aux::Ambisonic),
             trigger::EDITOR_RESIZE => self.resize_view(editor::ASKED),

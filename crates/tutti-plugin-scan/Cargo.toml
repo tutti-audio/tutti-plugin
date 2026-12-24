@@ -44,7 +44,7 @@ tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types", featur
 # The sentinel's private frame.
 postcard.workspace = true
 walkdir = "2"
-web-time = "1"
+web-time.workspace = true
 # Waiting for a child on one thread and killing it from another.
 shared_child = { version = "1", default-features = false }
 tracing.workspace = true
@@ -60,7 +60,7 @@ objc2-foundation = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
-tempfile = "3"
+tempfile.workspace = true
 tutti-fault-plugin = { path = "../../testing/tutti-fault-plugin" }
 tutti-clap-test-plugin.workspace = true
 tutti-shared-plugin = { path = "../../testing/tutti-shared-plugin" }

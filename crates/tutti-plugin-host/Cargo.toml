@@ -46,12 +46,12 @@ tutti-units.workspace = true
 # The audio thread: a fixed-size list of port buffers, the denormal mode and the counts.
 dpi.workspace = true
 # The run loop: the instants of a plugin's timers, and the events of its file descriptors.
-web-time = "1"
+web-time.workspace = true
 bitflags.workspace = true
 raw-window-handle.workspace = true
 # The keys an editor is sent.
 keyboard-types.workspace = true
-arrayvec = { version = "0.7", optional = true }
+arrayvec = { workspace = true, optional = true }
 flush-denormals.workspace = true
 tutti-rt-metrics.workspace = true
 tutti-rt-seqlock.workspace = true
@@ -67,7 +67,7 @@ tutti-plugin-ump = { version = "0.1.0", path = "../tutti-plugin-ump", optional =
 
 [dev-dependencies]
 libtest-mimic.workspace = true
-trybuild = "1"
+trybuild.workspace = true
 
 # A unit wants the program's main thread, which libtest does not give a test.
 [[test]]

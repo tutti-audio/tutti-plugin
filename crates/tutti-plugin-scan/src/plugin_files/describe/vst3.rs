@@ -36,7 +36,7 @@ fn read(module: &Module, main: MainThreadMarker) -> Result<Contents, DescribeErr
         let class = match class {
             Ok(class) => class,
             Err(error) => {
-                entries.skip_error(index, kind_of(error.kind(), Cause::of(&error)), &error);
+                entries.skip_error(index, kind_of(error.kind(), Cause::new(&error)), &error);
                 continue;
             }
         };
@@ -78,12 +78,12 @@ fn class_uid(id: ClassId) -> Option<ClassUid> {
 
 /// The failed description of a failed open of `file`.
 fn open_failure_result(file: &PluginFile, error: &Error) -> Result<Contents, DescribeError> {
-    let kind = open_failure(file, kind_of(error.kind(), Cause::of(error)));
+    let kind = open_failure(file, kind_of(error.kind(), Cause::new(error)));
     failed(kind, error)
 }
 
 fn described_error(error: &Error) -> Result<Contents, DescribeError> {
-    failed(kind_of(error.kind(), Cause::of(error)), error)
+    failed(kind_of(error.kind(), Cause::new(error)), error)
 }
 
 /// What the file is when the binding fails with `kind`.

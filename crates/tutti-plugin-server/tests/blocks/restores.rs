@@ -138,7 +138,7 @@ fn older_values_are_given_to_nobody(
         host_version: "1.0".to_owned(),
     };
     raw.ask(load, Vec::new());
-    let shape = Shape::of::<f32>(&setup);
+    let shape = Shape::new::<f32>(&setup);
     let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
     let (mut exchange, peer) = Requester::create(slots).expect("an exchange");
     let activate = Ask::Activate {

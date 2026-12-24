@@ -31,7 +31,7 @@
 //! | [`TWICE`] | `mark_dirty` and `params.rescan(VALUES)`, each twice | likewise |
 //! | [`CLEAR`] | `params.clear` of several parameters and flags | |
 //! | [`CLEAR_MANY`], [`CLEAR_MORE`] | `params.clear` of 200 parameters it does not have, from 1000 and 1200 on | |
-//! | [`MISUSE`] | `params.clear` from a thread of its own | `setDirty` from a thread of its own |
+//! | [`MISUSE`] | `params.clear` from a thread of its own | `setDirty` from a thread of its own (Audio Unit: a new latency, which it may) |
 //! | [`FLOOD`] | [`FLOOD_COMMANDS`] calls of `params.clear` | as many of `requestOpenEditor` |
 //! | [`MENU`] | a context menu for `Gain`: `can_popup` and `popup` | likewise: `createContextMenu` and `popup` |
 //! | [`MENU_GLOBAL`] | a context menu about the plugin | likewise |

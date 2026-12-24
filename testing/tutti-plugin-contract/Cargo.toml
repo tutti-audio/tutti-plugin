@@ -39,7 +39,7 @@ tutti-plugin-ump = { version = "0.1.0", path = "../../crates/tutti-plugin-ump" }
 tutti-rt-main-thread.workspace = true
 # The transcript's reader, which the test plugin owns so the contract has no layout code of its own.
 tutti-shared-plugin = { path = "../tutti-shared-plugin" }
-tempfile = "3"
+tempfile.workspace = true
 assert_no_alloc.workspace = true
 # A case that wraps a block in the caller's own denormal mode.
 flush-denormals.workspace = true

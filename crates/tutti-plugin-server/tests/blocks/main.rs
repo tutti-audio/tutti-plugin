@@ -599,6 +599,10 @@ fn a_gesture_ends_with_its_activation_and_with_the_server() {
                 .expect("a flush's answer");
         });
         assert!(processor.in_gesture(ParamId::new(GAIN)));
+        controller
+            .set(ParamId::new(GAIN), Normalized::MAX)
+            .expect("a value");
+        assert!(processor.has_pending_values());
         if end_by_kill {
             server.kill();
             // The next call ends once the server is known to be gone.
@@ -609,7 +613,7 @@ fn a_gesture_ends_with_its_activation_and_with_the_server() {
             drop(controller);
         }
         assert!(
-            !processor.in_gesture(ParamId::new(GAIN)),
+            !processor.in_gesture(ParamId::new(GAIN)) && !processor.has_pending_values(),
             "killed: {end_by_kill}"
         );
     }

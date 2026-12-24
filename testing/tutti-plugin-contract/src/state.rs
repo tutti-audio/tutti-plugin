@@ -28,14 +28,9 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             pending_after_activation,
         ),
         (
-            "a_value_set_with_no_block_survives_a_save",
-            survives_a_deactivation,
-        ),
-        (
             "a_value_set_before_a_restore_is_not_given_after_it",
             set_before,
         ),
-        ("a_restore_drops_a_value_waiting_for_room", waiting_before),
         (
             "a_pending_value_the_plugin_cannot_take_is_returned",
             returned,
@@ -53,20 +48,31 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("the_plugin_is_told_what_a_state_is_for", told_the_purpose),
     ];
     if format == Format::Au {
-        // Apple's interface has no dirty state and no refusal of a load, and no value of the
-        // controller's waits for a block.
+        // Apple's interface has no dirty state and no refusal of a load, and in process no value of the controller's
+        // waits for a block: a server adds those cases.
         list.retain(|(name, _)| {
             !matches!(
                 *name,
-                "a_value_set_with_no_block_survives_a_save"
-                    | "a_state_marked_dirty_by_its_restore_says_so"
+                "a_state_marked_dirty_by_its_restore_says_so"
                     | "a_refused_restore_keeps_the_waiting_values"
-                    | "a_restore_drops_a_value_waiting_for_room"
             )
         });
+    } else {
+        list.extend(waiting_value_cases());
     }
     list.extend(format_cases(format));
     list
+}
+
+/// The cases over a value set for an active plugin that no block has given it.
+pub(crate) fn waiting_value_cases() -> Vec<(&'static str, Case)> {
+    vec![
+        (
+            "a_value_set_with_no_block_survives_a_save",
+            survives_a_deactivation,
+        ),
+        ("a_restore_drops_a_value_waiting_for_room", waiting_before),
+    ]
 }
 
 /// What each part of `state` says it was saved and last loaded for.

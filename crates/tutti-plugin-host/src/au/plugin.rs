@@ -96,14 +96,19 @@ impl<S: Activity> AuPlugin<S> {
     /// The unit is told the name alone: Apple's interface has no color for a track.
     pub(crate) fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
         let name = track.name.as_deref();
-        if name.is_some_and(|name| name.contains('\0')) {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "set_track: the name holds a NUL",
-            ));
+        if let Some(name) = name {
+            no_nul("set_track: the name holds a NUL", name)?;
         }
         self.unit.set_context_name(name);
         Ok(())
+    }
+}
+
+/// Refuses a text that holds a NUL, as the other formats' texts, which end at one, do.
+pub(crate) fn no_nul(reason: &'static str, text: &str) -> Result<(), Error> {
+    match text.contains('\0') {
+        true => Err(Error::new(ErrorKind::InvalidInput, reason)),
+        false => Ok(()),
     }
 }
 

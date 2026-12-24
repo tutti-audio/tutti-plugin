@@ -40,14 +40,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("commands_the_queue_cannot_take_are_counted", flood),
     ];
     if format == Format::Au {
-        // An Audio Unit calls its host from any thread, and nothing queues what it tells.
-        list.retain(|(name, _)| {
-            !matches!(
-                *name,
-                "a_call_from_a_thread_of_the_plugins_own"
-                    | "commands_the_queue_cannot_take_are_counted"
-            )
-        });
+        // Nothing queues what an Audio Unit tells.
+        list.retain(|(name, _)| *name != "commands_the_queue_cannot_take_are_counted");
     }
     list.extend(format_cases(format));
     list
@@ -451,14 +445,14 @@ fn the_wake(ctx: &Ctx<'_>) {
 }
 
 /// A `[main-thread]` call from another thread is refused in CLAP and counted. VST 3's component handler is taken from it,
-/// as plugins made with JUCE call it.
+/// as plugins made with JUCE call it, and an Audio Unit tells its host from any.
 fn own_thread(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
     tell(&mut controller, trigger::MISUSE);
     let (raised, refused) = match ctx.format {
         Format::Clap => (vec![], 1),
         Format::Vst3 => (vec![Notice::StateDirty], 0),
-        Format::Au => unreachable!("an Audio Unit calls its host from any thread"),
+        Format::Au => (vec![restart(RestartReasons::LATENCY)], 0),
     };
     assert_eq!(controller.take_notices(), raised);
     assert_eq!(controller.counts().wrong_thread_calls, refused);

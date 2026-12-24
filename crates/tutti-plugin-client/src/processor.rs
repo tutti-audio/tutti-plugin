@@ -542,7 +542,7 @@ impl<F: Float> Processor<F> {
     ///
     /// Use it when you have stopped sending blocks to a plugin that needs none: while this is `true`, send the next one.
     /// Like [`send`](Self::send) it never allocates, frees, locks or waits. It is `false` after the plugin was
-    /// deactivated.
+    /// deactivated or its server ended.
     #[must_use]
     pub fn has_pending_values(&mut self) -> bool {
         self.values.sweep();

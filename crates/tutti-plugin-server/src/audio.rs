@@ -22,7 +22,7 @@ use tutti_plugin_host::Processor;
 use tutti_plugin_types::MAX_AUDIO_PORTS;
 use tutti_plugin_types::ProcessError;
 use tutti_plugin_types::{Error, ErrorKind, Output, Process, ProcessStatus, Setup};
-use tutti_plugin_types::{ParamChange, ProcessMode};
+use tutti_plugin_types::{ParamChange, ProcessMode, PushErrorKind};
 use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
 use tutti_rt_scope::RealtimeScope;
 
@@ -121,7 +121,7 @@ pub(crate) fn open<F: Float>(handles: Vec<OwnedHandle>, setup: &Setup) -> Result
             "activate: the server did not get the blocks' memory",
         )
     };
-    let shape = Shape::of::<F>(setup);
+    let shape = Shape::new::<F>(setup);
     let slots = Slots::new(shape.request_len(), shape.reply_len(), 2)
         .map_err(|e| failed().with_source(e))?;
     Responder::open_owned(handles, slots).map_err(|e| failed().with_source(e))
@@ -192,7 +192,7 @@ struct BlockRunner<F: Float> {
 
 impl<F: Float> BlockRunner<F> {
     fn new(processor: Processor<F>, setup: &Setup, params: usize) -> BlockRunner<F> {
-        let shape = Shape::of::<F>(setup);
+        let shape = Shape::new::<F>(setup);
         let samples = |ports: &[usize]| {
             vec![F::SILENCE; ports.iter().sum::<usize>() * shape.max_block].into_boxed_slice()
         };
@@ -393,8 +393,11 @@ impl<F: Float> BlockRunner<F> {
         let mut get = Get::new(&request[..len.min(request.len())]);
         let header = Header::get(&mut get).ok_or(Failed::Request)?;
         values(&mut get, &header, restores, |value| {
-            // One the plugin does not take is counted by the processor.
-            let _ = processor.set_value(value);
+            // The unit already has a value that only its main thread can give it. Another that the plugin does not take
+            // is counted by the processor.
+            if processor.accepts().check_change(value.id) != Err(PushErrorKind::NotAutomatable) {
+                let _ = processor.set_value(value);
+            }
         })
         .ok_or(Failed::Request)?;
         let reset = match header.reset {

@@ -74,6 +74,7 @@ struct State {
 impl State {
     /// Tells what waits on the server, or reads of it with no lock, that it has ended.
     fn end(exchanges: Vec<(DisconnectHandle, Weak<()>)>, ended: Vec<Weak<AtomicBool>>) {
+        // First: a caller whose wait ends finds its flag set.
         for flag in ended.iter().filter_map(Weak::upgrade) {
             flag.store(true, Ordering::Release);
         }
@@ -442,14 +443,10 @@ impl Connection {
             .unwrap_or_default()
     }
 
-    /// Keeps `tracker` up with what the server says of `plugin` from here on, ending its gestures with the server. The
+    /// Keeps `tracker` up with what the server says of `plugin` from here on. The
     /// notices not yet taken, from before the plugin was activated and while it was, are given to it now.
     pub(crate) fn track(&self, plugin: InstanceId, tracker: NoticeTracker) {
         let mut state = self.shared.state();
-        // Under the lock the exit watcher takes after it has recorded the exit.
-        if self.shared.exit_status().is_some() {
-            tracker.gestures.close();
-        }
         if let Some(plugin) = state.plugins.get_mut(&plugin) {
             plugin.notices.iter().for_each(|notice| {
                 tracker.notice(notice);
@@ -459,7 +456,6 @@ impl Connection {
     }
 
     /// Sets `flag` when the server ends; at once if it has.
-    #[cfg(feature = "ara")]
     pub(crate) fn flag_gone(&self, flag: Weak<AtomicBool>) {
         let mut state = self.shared.state();
         // Under the lock the exit watcher takes after it has recorded the exit.
@@ -640,10 +636,6 @@ fn wait(shared: &Shared, mut leader: Leader, stop: &ShutdownHandle, exited: &Syn
     stop.shutdown();
     // Every processor that waits, however long its deadline, is told at once.
     let mut state = shared.state();
-    // First: a caller whose wait ends finds no gesture open.
-    for tracker in state.plugins.values().filter_map(|p| p.tracker.as_ref()) {
-        tracker.gestures.close();
-    }
     let (exchanges, ended) = (mem::take(&mut state.exchanges), mem::take(&mut state.ended));
     State::end(exchanges, ended);
     drop(state);

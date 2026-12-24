@@ -326,7 +326,7 @@ fn the_longest_block_fits_its_slots() {
     let four = NonZeroU32::new(4).unwrap();
     (setup.capacity.events, setup.capacity.param_changes) = (four, four);
     (setup.capacity.out_events, setup.capacity.out_param_changes) = (four, four);
-    let shape = Shape::of::<f64>(&setup);
+    let shape = Shape::new::<f64>(&setup);
 
     let longest = Event::NoteExpression {
         port: u16::MAX,

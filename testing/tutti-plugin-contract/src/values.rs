@@ -8,7 +8,7 @@ use tutti_plugin_types::{
     ErrorKind, ParamChange, ParamFlags, ParamId, PresetLocation, PushErrorKind, Setup, StatePurpose,
 };
 use tutti_shared_plugin::transcript::Kind;
-use tutti_units::Normalized;
+use tutti_units::{Losses, Normalized};
 
 use crate::cases::{
     Case, Ctx, configure, configure_controller, controller_transcripts, load, trigger_controller,
@@ -98,7 +98,13 @@ pub(crate) fn pending_case() -> (&'static str, Case) {
 
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
-        Format::Au => vec![("a_range_of_one_value_is_set_and_read", a_units_range_of_one)],
+        Format::Au => vec![
+            ("a_range_of_one_value_is_set_and_read", a_units_range_of_one),
+            (
+                "a_value_the_audio_cannot_change_is_set_and_not_lost",
+                set_outside_the_audio,
+            ),
+        ],
         // VST 3 has no plain range that could have equal ends.
         Format::Clap => vec![("a_range_of_one_value_sends_it", a_range_of_one_value)],
         Format::Vst3 => vec![
@@ -651,6 +657,8 @@ macro_rules! assert_converts {
         assert_near($c.to_normalized(tone, 20.0).expect("normalized").get(), low);
         assert_eq!($c.value_to_text(gain, n(0.25)).expect("text"), "-9.000");
         assert_near($c.text_to_value(gain, "-3").expect("a value").get(), 0.75);
+        let error = $c.text_to_value(gain, "-3\0").expect_err("a NUL");
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
         let error = $c.text_to_value(gain, "loud").expect_err("no number");
         // An Audio Unit answers every text with a number, so what it cannot read is one outside the range.
         let unread = match $format {
@@ -749,6 +757,17 @@ fn a_range_of_one_value(ctx: &Ctx<'_>) {
         [(spec::id::HIDDEN, 0.5)]
     );
     assert_near(value(&mut controller, spec::id::HIDDEN), 0.0);
+    end(controller, processor);
+}
+
+/// `Hidden` is one the unit takes on its main thread alone (`kAudioUnitParameterFlag_NonRealTime`).
+fn set_outside_the_audio(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    set(&mut controller, spec::id::HIDDEN, 0.25);
+    run(&mut processor);
+    assert_eq!(pending(&controller), []);
+    assert_near(value(&mut controller, spec::id::HIDDEN), 0.25);
+    assert_eq!(processor.counts().input_params_dropped, Losses::ZERO);
     end(controller, processor);
 }
 

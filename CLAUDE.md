@@ -21,8 +21,10 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --all-targets -- -D warnings   # no feature
 cargo clippy -p tutti-plugin-scan --all-targets --features clap -- -D warnings   # and vst3
 cargo clippy -p tutti-plugin-host --all-targets --features clap -- -D warnings   # and vst3, clap,ara, vst3,ara; for macOS also au, au,ara
-cargo clippy -p tutti-plugin-server --all-targets --features clap -- -D warnings   # and vst3; its tests need both
-cargo clippy -p tutti-plugin --all-targets --no-default-features --features clap -- -D warnings   # and vst3
+cargo clippy -p tutti-plugin-server --all-targets --features clap -- -D warnings   # and vst3, clap,ara, vst3,ara; its tests need clap,vst3
+cargo clippy -p tutti-plugin-server --all-targets --no-default-features --features clap,vst3 -- -D warnings   # without rtkit
+cargo clippy -p tutti-plugin-client --all-targets --features ara -- -D warnings
+cargo clippy -p tutti-plugin --all-targets --no-default-features --features clap -- -D warnings   # and vst3, and the defaults
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                         # the library the scanner's and server's tests open
 cargo build -p tutti-shared-plugin                        # the test plugin the host's contract, the scanner's and the server's tests open
@@ -82,7 +84,8 @@ point an app to `tutti-plugin`.
    Audio Units are in no file: with the `au` feature (beside one of the others) a scan of the standard folders reads the
    system's list of them anew each time, opens none, and gives it to `Database::set_registered`.
    Depends on child, db (with `serde`), types (with `serde`, for `PresetLocation`, the value `load_preset` takes), the
-   format bindings (`tutti-clap`, `tutti-vst3`, `tutti-au`, optional), `tutti-rt-main-thread`, `tutti-rt-lock`, on `tracing` for diagnostics, and on `shared_child` to wait for a
+   format bindings (`tutti-clap`, `tutti-vst3`, `tutti-au`, optional), `tutti-rt-main-thread`, `tutti-rt-lock`, `serde`, `walkdir`, `web-time`, on macOS `objc2-foundation` (`au`: the run
+   loop a unit is made on), on `tracing` for diagnostics, and on `shared_child` to wait for a
    child and kill it from two threads. It follows the I/O-crate rule: a call blocks only on a child's exit, up to the
    limit the caller sets; it owns and names the thread that waits for each child, and joins it on drop. It has no future
    and no poll form.
@@ -99,20 +102,20 @@ point an app to `tutti-plugin`.
    Depends on db and types, on the format bindings (`tutti-clap`, `tutti-vst3`, `tutti-au`, optional), on
    `tutti-plugin-ump` (`au`: an Audio Unit's events are packets), on `tutti-ara` (`ara`,
    from the bindings' repository at their revision), on `tutti-rt-main-thread`,
-   for the audio path on `tutti-buffers`, `tutti-rt-metrics`, `tutti-rt-seqlock` (the parameter values' carrier),
+   for the audio path on `tutti-buffers`, `tutti-units`, `tutti-param`, `tutti-rt-metrics`, `tutti-rt-seqlock` (the parameter values' carrier),
    `tutti-events` (an event's place in a block), `tutti-midi1` (the MIDI messages a push tells apart), `tutti-music`
    (a transport's bar position, which the crate re-exports with the other crates whose types its API has),
-   `dpi` and `raw-window-handle` (the editor's size and parent window), `web-time` and `bitflags` (the run loop's
+   `dpi`, `raw-window-handle` and `keyboard-types` (the editor's size, parent window and keys), `web-time` and `bitflags` (the run loop's
    instants and descriptor events), `flush-denormals` and `arrayvec`, and on `tracing`
-   (`vst3`) for diagnostics; never on scan. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.
+   (`clap` and `vst3`) for diagnostics; never on scan. `#![forbid(unsafe_code)]`: the bindings are the unsafe edge.
    `Processor::{process, flush, reset}` never allocate, free, lock, wait or log, and the contract runs them under
    `assert_no_alloc`. A step that one call does (a value set, an editor
    opened) is also offered in its parts, as methods of the same types (`Processor::set_value`,
    `Controller::set_controller_value`, `Editor::open_sized`).
 
 6. `tutti-plugin-wire`: the messages the client and the server speak, and a block as it lies in shared memory
-   (`block`). Values and their encoding only. Depends on db, types, `tutti-ipc-exchange` and the value crates, and behind `ara` on
-   `tutti-ara`; used by the client and the server alone. `#![forbid(unsafe_code)]`.
+   (`block`). Values and their encoding only. Depends on db, types, the value crates, `serde`, `postcard` and `bytemuck`, and behind `ara` on
+   `tutti-ara` and `tutti-ipc-exchange`; used by the client and the server alone. `#![forbid(unsafe_code)]`.
 7. `tutti-plugin-client`: the app's side of plugins hosted in a server process. Depends on wire, child,
    db and types, the value crates its API names, `tutti-ipc-channel` (with `serde` and `postcard`),
    `tutti-ipc-exchange` (an activation's blocks), `tutti-rt-seqlock` and `tutti-rt-metrics` (the values set for an
@@ -124,7 +127,7 @@ point an app to `tutti-plugin`.
    `Reply`'s waits and `Processor::recv_deadline`, and no drop waits for a hung one. A `Processor`'s methods never
    allocate, free, lock or touch the channel. `#![forbid(unsafe_code)]`.
 8. `tutti-plugin-server`: the server, a library and its one-line executable. Depends on wire, types, child, host (the
-   features `clap`, `vst3` and `au` forward to it, and `ara` to it and wire, with `tutti-ara` and `tutti-units`),
+   features `clap`, `vst3` and `au` forward to it, and `ara` to it and wire, with `tutti-ara`), `tutti-units`, `tutti-param`, `tutti-buffers`,
    `tutti-ipc-channel`, `tutti-ipc-exchange`, `tutti-rt-main-thread`, `tutti-rt-scope`, `tutti-rt-lock`, `bytemuck`,
    `arrayvec` and `raw-window-handle`; for its audio threads on `thread-priority` on unix but macOS, and on macOS on
    `mach2` (their time constraint) and `tutti-ipc-workgroup` (the workgroup they join); and for its main loop and editor windows on the OS bindings: `libc` and `rustix`
@@ -176,7 +179,8 @@ Every crate is `#![forbid(unsafe_code)]` (`tutti-plugin-scan` outside its unit t
 except three that are `#![deny(unsafe_code)]` and allow it in their OS calls
 alone: `tutti-plugin-child` (the crash-dialog switches and the foreground permission),
 `tutti-plugin-server`'s private `os` module (the main loop, thread priority, the immediate exit and the editor windows) and
-`testing/tutti-plugin-contract`'s (the editor cases' look at a server's windows); and the test plugins `testing/tutti-fault-plugin` and
+`testing/tutti-plugin-contract`'s and its `au` module (the editor cases' look at a server's windows, and the test unit's
+registration); and the test plugins `testing/tutti-fault-plugin` and
 `testing/tutti-shared-plugin` (never shipped), whose C ABI is `unsafe`. Each `unsafe` block states its contract in a
 `// SAFETY:` comment.
 

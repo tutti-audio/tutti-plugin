@@ -14,6 +14,7 @@ use tutti_plugin_types::{
 };
 use tutti_units::Normalized;
 
+use crate::au::plugin::no_nul;
 use crate::controller::Reading;
 use crate::convert;
 use crate::param_sender::{self, Param};
@@ -143,6 +144,7 @@ impl AuParam {
 
     pub(crate) fn text_to_value(&self, text: &str) -> Result<Normalized, Error> {
         let range = self.range("text_to_value")?;
+        no_nul("text_to_value: the text holds a NUL", text)?;
         let plain = f64::from(self.parameter.text_to_value(text));
         range.normalize(plain).map_err(|e| {
             Error::new(

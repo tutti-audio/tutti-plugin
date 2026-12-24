@@ -179,7 +179,7 @@ struct Cause {
 
 impl Cause {
     /// Reads the chain of `error`'s sources.
-    fn of(error: &(dyn Error + 'static)) -> Cause {
+    fn new(error: &(dyn Error + 'static)) -> Cause {
         let chain = chain(error);
         Cause {
             io: chain
@@ -340,7 +340,7 @@ mod tests {
     fn the_loaders_words_about_the_systems_policy_are_a_refusal_of_the_system() {
         let error = loader("dlopen: library load disallowed by system policy");
 
-        let cause = Cause::of(&error);
+        let cause = Cause::new(&error);
 
         assert!(cause.system_refused);
         assert_eq!(cause.load_failure(), FailureKind::SystemRefused);
@@ -351,7 +351,7 @@ mod tests {
         let error = loader("libgone.so: cannot open shared object file");
 
         assert_eq!(
-            Cause::of(&error).load_failure(),
+            Cause::new(&error).load_failure(),
             FailureKind::Io(IoKind::Other)
         );
     }
@@ -364,7 +364,7 @@ mod tests {
         );
 
         assert_eq!(
-            Cause::of(&error).load_failure(),
+            Cause::new(&error).load_failure(),
             FailureKind::Io(IoKind::NotFound)
         );
         let denied = layer(
@@ -372,7 +372,7 @@ mod tests {
             Some(Box::new(io::Error::from(io::ErrorKind::PermissionDenied))),
         );
         assert_eq!(
-            Cause::of(&denied).load_failure(),
+            Cause::new(&denied).load_failure(),
             FailureKind::Io(IoKind::PermissionDenied)
         );
     }

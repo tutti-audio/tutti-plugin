@@ -53,7 +53,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
             error,
         ))
     };
-    let shape = Shape::of::<F>(&setup);
+    let shape = Shape::new::<F>(&setup);
     let (exchange, handles) = match exchange(&shape) {
         Ok(made) => made,
         Err(error) => {
@@ -104,6 +104,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                 // After the notices not taken are back: their edits are pending, as are those of the activation.
                 connection.track(instance, tracker);
                 let ended = Arc::new(AtomicBool::new(false));
+                connection.flag_gone(Arc::downgrade(&ended));
                 let processor = Processor::new(
                     instance,
                     exchange,
@@ -129,10 +130,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
             }
             Ok(_) => {
                 connection.give_back(instance, untaken);
-                back(
-                    connection,
-                    Error::new(ErrorKind::Malformed, "activate: another call's answer"),
-                )
+                back(connection, another("activate"))
             }
             Err(error) if error.kind() == ErrorKind::Gone => {
                 connection.remove(instance);
@@ -200,7 +198,7 @@ pub struct Controller {
     identity: Arc<Identity>,
     activation: Activation,
     values: Arc<Values>,
-    /// Tells the processor that the activation has ended.
+    /// Tells the processor that the activation or the server has ended.
     ended: Arc<AtomicBool>,
     realtime: Option<Error>,
     /// Whether the plugin has an editor, as the server said.
@@ -471,10 +469,7 @@ impl Controller {
         self.connection
             .ask(self.id, Ask::Save(purpose), move |answer| {
                 let Answer::Saved(mut state) = answer? else {
-                    return Err(Error::new(
-                        ErrorKind::Malformed,
-                        "save: another call's answer",
-                    ));
+                    return Err(another("save"));
                 };
                 merge(&mut state.pending, pending);
                 Ok(state)

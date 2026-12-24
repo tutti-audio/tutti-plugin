@@ -522,7 +522,7 @@ struct Parts {
 impl Parts {
     fn join(self, connection: Arc<Connection>) -> DocumentController {
         DocumentController {
-            initialized: Initialized::of(self.initialized, Arc::clone(&connection)),
+            initialized: Initialized::new(self.initialized, Arc::clone(&connection)),
             connection,
             id: self.id,
             services: self.services,

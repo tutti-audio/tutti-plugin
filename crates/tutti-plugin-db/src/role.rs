@@ -52,7 +52,7 @@ impl PluginRecord {
             },
             PluginId::Au(id) => match &id.kind {
                 b"aumu" => PluginRole::Instrument,
-                b"aufx" | b"aumf" | b"aumx" | b"aupn" => PluginRole::Effect,
+                b"aufx" | b"aumf" | b"aumx" | b"auol" | b"aupn" => PluginRole::Effect,
                 b"aumi" => PluginRole::NoteEffect,
                 _ => PluginRole::Other,
             },

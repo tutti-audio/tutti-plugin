@@ -61,7 +61,7 @@ fn size(n: std::num::NonZeroU32) -> usize {
 }
 
 impl Shape {
-    pub fn of<F: Float>(setup: &Setup) -> Shape {
+    pub fn new<F: Float>(setup: &Setup) -> Shape {
         let active = |ports: &[Option<tutti_buffers::ChannelMap>]| {
             ports
                 .iter()

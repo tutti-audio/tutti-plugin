@@ -196,7 +196,7 @@ impl Initialized {
     }
 
     /// The handle again, of what a request kept.
-    pub(super) fn of(inner: Arc<Inner>, connection: Arc<Connection>) -> Initialized {
+    pub(super) fn new(inner: Arc<Inner>, connection: Arc<Connection>) -> Initialized {
         Initialized {
             inner,
             connection,
@@ -329,7 +329,7 @@ impl Initialized {
                         Ok(DocumentController::new(
                             Arc::clone(&connection),
                             id,
-                            Initialized::of(inner, connection),
+                            Initialized::new(inner, connection),
                             services,
                             mailbox,
                             lifetime,
@@ -380,7 +380,7 @@ impl Initialized {
                 // The server has it still, for a document that is not yet released.
                 Answer::Done => {
                     let connection = link.upgrade().ok_or_else(|| lost(dropped(CALL)))?;
-                    let again = Initialized::of(inner, connection).with_audio_threads(threads);
+                    let again = Initialized::new(inner, connection).with_audio_threads(threads);
                     Err(CloseError::new(Some(again), still_in_use(CALL)))
                 }
                 _ => Err(lost(another(CALL))),

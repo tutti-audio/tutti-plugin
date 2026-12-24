@@ -44,6 +44,11 @@ pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
     if format == Format::Au {
         list.push(crate::values::pending_case());
     }
+    if format == Format::Au {
+        // A value waits for a block here, as every format's does.
+        list.push(crate::events::changes_and_values_case());
+        list.extend(crate::state::waiting_value_cases());
+    }
     let skips = server_skips(format);
     let editor = crate::editor::cases(format);
     for (name, _) in &skips {

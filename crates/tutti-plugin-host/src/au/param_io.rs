@@ -278,7 +278,9 @@ impl ControllerBinding for AuControllerBinding {
     }
 
     fn counts(&self) -> ControllerCounts {
-        ControllerCounts::default()
+        let mut counts = ControllerCounts::default();
+        counts.panics = self.plugin.unit.counts().panics;
+        counts
     }
 
     fn params(&mut self) -> Vec<Result<ParamInfo, Error>> {

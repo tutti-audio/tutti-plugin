@@ -61,7 +61,7 @@ fn read(entry: &Entry) -> Result<Contents, DescribeError> {
                 }
             }
             Err(error) => {
-                entries.skip_error(index, kind_of(error.kind(), Cause::of(&error)), &error);
+                entries.skip_error(index, kind_of(error.kind(), Cause::new(&error)), &error);
             }
         }
     }
@@ -84,7 +84,7 @@ fn record(descriptor: Descriptor) -> Option<PluginRecord> {
 
 /// The failed description of a failed open of `file`.
 fn open_failure_result<T>(file: &PluginFile, error: &Error) -> Result<T, DescribeError> {
-    let kind = open_failure(file, kind_of(error.kind(), Cause::of(error)));
+    let kind = open_failure(file, kind_of(error.kind(), Cause::new(error)));
     failed(kind, error)
 }
 

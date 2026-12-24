@@ -6,15 +6,20 @@ use tutti_au::{Plugin, State};
 use tutti_plugin_types::{Error, ErrorKind, PresetLocation};
 
 use crate::au::error_map;
+use crate::au::plugin::no_nul;
 
 pub(crate) fn load<S: State>(
     unit: &mut Plugin<S>,
     location: &PresetLocation,
     key: Option<&str>,
 ) -> Result<(), Error> {
+    if let Some(key) = key {
+        no_nul("load_preset: the key holds a NUL", key)?;
+    }
     let not_loaded = |e| error_map::au("load_preset: the preset was not loaded", e);
     match location {
         PresetLocation::File(path) => {
+            no_nul("load_preset: the path holds a NUL", &path.to_string_lossy())?;
             let bytes = fs::read(path).map_err(|e| {
                 let path = path.display();
                 Error::new(ErrorKind::Io, format!("load_preset: {path} was not read"))

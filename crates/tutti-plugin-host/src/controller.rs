@@ -30,15 +30,8 @@ pub(crate) struct Reading {
 impl Reading {
     /// The answer `plain`, brought to the nearer end of `range` when it is outside, and NaN to 0.
     pub(crate) fn new(range: &ParamRange, plain: f64) -> Self {
-        let value = if plain.is_nan() {
-            Normalized::clamped(0.0)
-        } else {
-            range
-                .normalize(plain.clamp(range.start(), range.end()))
-                .expect("a value clamped to a range is in it")
-        };
         Self {
-            value,
+            value: range.normalize_clamped(plain),
             clamped: !range.contains(plain),
         }
     }

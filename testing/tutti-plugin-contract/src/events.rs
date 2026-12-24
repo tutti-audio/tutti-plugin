@@ -58,15 +58,12 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             "changes_are_given_as_the_format_reads_a_step",
             changes_as_the_format_reads_them,
         ),
-        (
-            "pushed_changes_go_before_set_values_wait",
-            changes_and_values_share_room,
-        ),
+        changes_and_values_case(),
         ("pushes_and_blocks_allocate_nothing", nothing_allocates),
     ];
     if format == Format::Au {
-        // Nothing tells two notes of one key apart in a packet, and a value of the controller's goes to the unit at
-        // once, so only the processor's can wait.
+        // Nothing tells two notes of one key apart in a packet, and in process a value of the controller's goes to the
+        // unit at once, so only the processor's can wait. A server adds the case it leaves out.
         list.retain(|(name, _)| {
             !matches!(
                 *name,
@@ -77,6 +74,13 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     }
     list.extend(format_cases(format));
     list
+}
+
+pub(crate) fn changes_and_values_case() -> (&'static str, Case) {
+    (
+        "pushed_changes_go_before_set_values_wait",
+        changes_and_values_share_room,
+    )
 }
 
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {

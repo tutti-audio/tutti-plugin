@@ -229,8 +229,7 @@ impl Controller {
     /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
     /// - [`Refused`](crate::ErrorKind::Refused): the CLAP or VST 3 plugin does not understand the text. Apple gives an
     ///   Audio Unit no way to refuse a text: it answers with a number of its choice.
-    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the text for a CLAP or VST 3 plugin contains a NUL
-    ///   character.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the text contains a NUL character.
     /// - [`Malformed`](crate::ErrorKind::Malformed): the plugin's answer is outside the parameter's range, or the
     ///   parameter of a CLAP plugin or an Audio Unit has an invalid range.
     pub fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {

@@ -13,8 +13,6 @@ use tutti_plugin_types::ParamId;
 pub(crate) struct Gestures {
     /// In id order.
     open: Box<[(ParamId, AtomicBool)]>,
-    /// The server has ended, and every gesture with it.
-    closed: AtomicBool,
 }
 
 impl Gestures {
@@ -22,7 +20,6 @@ impl Gestures {
     pub(crate) fn new(ids: impl Iterator<Item = ParamId>) -> Gestures {
         Gestures {
             open: ids.map(|id| (id, AtomicBool::new(false))).collect(),
-            closed: AtomicBool::new(false),
         }
     }
 
@@ -33,14 +30,8 @@ impl Gestures {
     }
 
     pub(crate) fn get(&self, id: ParamId) -> bool {
-        !self.closed.load(Ordering::Acquire)
-            && self
-                .open
-                .binary_search_by_key(&id, |(id, _)| *id)
-                .is_ok_and(|at| self.open[at].1.load(Ordering::Acquire))
-    }
-
-    pub(crate) fn close(&self) {
-        self.closed.store(true, Ordering::Release);
+        self.open
+            .binary_search_by_key(&id, |(id, _)| *id)
+            .is_ok_and(|at| self.open[at].1.load(Ordering::Acquire))
     }
 }

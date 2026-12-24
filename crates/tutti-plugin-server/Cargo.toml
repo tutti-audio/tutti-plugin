@@ -103,7 +103,7 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 tutti-midi1.workspace = true
-tempfile = "3"
+tempfile.workspace = true
 # With ARA calls, which a server built without ARA refuses.
 tutti-plugin-client = { version = "0.1.0", path = "../tutti-plugin-client", features = ["ara"] }
 # The fake server writes the channel as the real one does.
