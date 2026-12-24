@@ -123,6 +123,7 @@ fn au_cases() -> Vec<(&'static str, Case)> {
         ("an_editor_is_made_put_in_and_ended", view_in_order),
         ("an_editor_closed_on_its_way_is_gone", closed_on_its_way),
         ("a_plugin_that_asks_for_a_size_says_so", view_resize),
+        ("a_fixed_editor_takes_the_size_it_asked_for", fixed),
         ("a_size_that_overflows_is_malformed", overflow),
         ("sizes_and_scales_out_of_range_are_invalid", out_of_range),
         ("no_editor_from_a_plugin_without_one", none),
@@ -147,6 +148,10 @@ fn view_in_order(ctx: &Ctx<'_>) {
     );
     assert!(
         made.contains(&(Kind::EditorParent, SYSTEM, number as f64)),
+        "{made:?}"
+    );
+    assert!(
+        made.contains(&(Kind::EditorSetSize, START.0, f64::from(START.1))),
         "{made:?}"
     );
     let mut shown = editor(plugin.editor());
@@ -194,6 +199,29 @@ fn view_resize(ctx: &Ctx<'_>) {
     assert!(
         notices.contains(&Notice::EditorResize(size(ASKED))),
         "{notices:?}"
+    );
+    close(plugin);
+}
+
+fn fixed(ctx: &Ctx<'_>) {
+    let mut plugin = plugin(ctx);
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_FIXED);
+    open(ctx.format, &mut editor(plugin.editor()));
+    assert!(!editor(plugin.editor()).can_resize());
+    let error = editor(plugin.editor())
+        .set_size(size((500, 400)))
+        .expect_err("a fixed size");
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_RESIZE);
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    editor(plugin.editor())
+        .set_size(size(ASKED))
+        .expect("the size it asked for");
+    assert_eq!(
+        calls.of(&mut plugin),
+        [(Kind::EditorSetSize, ASKED.0, f64::from(ASKED.1))]
     );
     close(plugin);
 }

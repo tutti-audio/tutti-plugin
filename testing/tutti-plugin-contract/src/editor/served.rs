@@ -243,9 +243,17 @@ fn view_resize(ctx: &Ctx<'_>, _: &Screen) {
     let mut plugin = load(ctx);
     open(editor(&mut plugin));
     plugin.take_notices();
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
     trigger_plugin(&mut plugin, 0, trigger::EDITOR_RESIZE);
     assert_eq!(plugin.take_notices(), []);
     assert_eq!(shown_size(&mut plugin), super::ASKED);
+    let (width, height) = super::ASKED;
+    let given = calls.of(&mut plugin);
+    assert!(
+        given.contains(&(Kind::EditorSetSize, width, f64::from(height))),
+        "{given:?}"
+    );
     close(plugin);
 }
 

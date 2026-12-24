@@ -183,7 +183,8 @@ impl<S: State> EditorBinding for AuPlugin<S> {
 
     fn set_size(&mut self, size: EditorSize) -> Result<(), Error> {
         self.about.editor.with("set_size", |view| {
-            if !view.can_resize() {
+            // A fixed view that asked for a size is given it.
+            if !view.can_resize() && editor_size("set_size", view.size())? != size {
                 return Err(Error::new(
                     ErrorKind::Refused,
                     "set_size: the editor has a fixed size",

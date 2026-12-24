@@ -27,7 +27,7 @@
 //! | `EDIT_*` | `setValue:originator:atHostTime:eventType:` with no originator: a gesture's begin and end are a touch and a release |
 //! | `VALUES_AT_TRACK` | at the next context name, `Gain` is 0.25 and every value changed |
 //! | `REFUSE_SAVE` | the state is nil |
-//! | `EDITOR_RESIZE`, `EDITOR_OVERFLOW`, `EDITOR_MODAL`, `NO_EDITOR` | the view controller's preferred size, a loop of its own, no user interface |
+//! | `EDITOR_RESIZE`, `EDITOR_OVERFLOW`, `EDITOR_FIXED`, `EDITOR_MODAL`, `NO_EDITOR` | the view controller's preferred size, a view that does not follow its window, a loop of its own, no user interface |
 //! | `SURROUND_AUX`, `AMBISONIC_AUX` | the aux bus takes a 5.1 or first-order ambiX format |
 //!
 //! The others have no counterpart in Apple's interface.

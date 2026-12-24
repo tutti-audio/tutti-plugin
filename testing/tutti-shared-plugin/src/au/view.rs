@@ -79,7 +79,10 @@ define_class!(
     }
 );
 
-/// A view controller with a view of the plugin's editor size, which follows the size of its window.
+/// What the view is made with: the controller alone states the size it is to have.
+const UNSIZED: NSSize = NSSize::new(10.0, 10.0);
+
+/// A view controller that states the plugin's editor size, with a view that follows the size of its window.
 pub(super) fn controller(
     shared: &Arc<Shared>,
     main: MainThreadMarker,
@@ -93,10 +96,13 @@ pub(super) fn controller(
     });
     // SAFETY: the designated initialiser of the superclass.
     let view: Retained<SharedView> =
-        unsafe { msg_send![super(view), initWithFrame: NSRect::new(NSPoint::ZERO, size)] };
-    view.setAutoresizingMask(
-        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
-    );
+        unsafe { msg_send![super(view), initWithFrame: NSRect::new(NSPoint::ZERO, UNSIZED)] };
+    if shared.core.trigger() != trigger::EDITOR_FIXED {
+        view.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+    }
     let controller = NSViewController::new(main);
     controller.setView(&view);
     controller.setPreferredContentSize(size);

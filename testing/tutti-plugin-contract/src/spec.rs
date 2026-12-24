@@ -707,6 +707,8 @@ pub mod trigger {
     pub const EDITOR_X_ERROR: u8 = 81;
     /// From then on the editor's size is its first one times the scale it is given, and it asks for no resize.
     pub const EDITOR_GROWS: u8 = 102;
+    /// An Audio Unit's view, made with this, does not follow its window's size.
+    pub const EDITOR_FIXED: u8 = 107;
     /// A loop of the editor's own on the main thread, which marks the state dirty once it runs and ends by itself
     /// (Windows, macOS).
     pub const EDITOR_MODAL: u8 = 78;

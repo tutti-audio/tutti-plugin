@@ -23,7 +23,7 @@ pub(crate) fn take_raised<S: State>(plugin: &mut AuPlugin<S>) -> PendingNotices 
         values: notices.intersects(Notices::PARAMETER_VALUES | Notices::CURRENT_PRESET),
         info: notices.contains(Notices::PARAMETERS),
         tail: notices.contains(Notices::TAIL_TIME),
-        // The view has the size already; the app's window follows it.
+        // The view has the size, or asks for it: the app resizes its window and sets it.
         editor_resize: notices
             .contains(Notices::VIEW_SIZE)
             .then(|| plugin.about.editor.size())

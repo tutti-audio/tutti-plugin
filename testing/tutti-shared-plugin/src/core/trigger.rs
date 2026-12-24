@@ -266,6 +266,12 @@ pub(crate) const PORT_CONFIGS_UNREADABLE: u8 = 105;
     expect(dead_code, reason = "the Audio Unit's alone")
 )]
 pub(crate) const INVALIDATE: u8 = 106;
+/// An Audio Unit's view, made with this, does not follow its window's size.
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(dead_code, reason = "the Audio Unit's alone")
+)]
+pub(crate) const EDITOR_FIXED: u8 = 107;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]
