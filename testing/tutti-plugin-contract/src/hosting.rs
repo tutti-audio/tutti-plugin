@@ -72,6 +72,28 @@ fn ids_of(plugin: &PluginId) -> Ids {
     })
 }
 
+/// Loads a plugin in this process, and turns the run loop until it is there, as an Audio Unit takes a while.
+///
+/// # Errors
+///
+/// What the load answers.
+pub fn load_in_process(
+    source: PluginSource,
+    host: Host,
+    main: tutti_rt_main_thread::MainThreadMarker,
+) -> Result<host::Plugin, Error> {
+    let (woken, waker) = crate::au::waker();
+    let reply = host::Plugin::load(source, &host.with_wake(move || waker()), main);
+    crate::au::answer(&reply, &woken)
+}
+
+/// Registers the Audio Units of the test plugin and of the ARA test plugin in this process, which a server that is to
+/// load them has to do itself. It does nothing on another system than macOS.
+pub fn register_audio_units() {
+    crate::au::register();
+    crate::au::register_ara();
+}
+
 fn in_process_only() -> ! {
     panic!("this call is in process only: list the case in `server_skips` with why")
 }

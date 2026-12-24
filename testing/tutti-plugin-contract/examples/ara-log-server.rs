@@ -58,6 +58,7 @@ fn main() -> std::process::ExitCode {
     // Locked while this process runs: a case waits on the lock for the server's end.
     let alive = File::create(dir.join("alive")).expect("the file is made");
     alive.lock().expect("the file is locked");
+    tutti_plugin_contract::register_audio_units();
     let address = doors::serve();
     std::fs::write(dir.join("doors"), address.to_string()).expect("the address is written");
     thread::spawn(move || answer(dir));

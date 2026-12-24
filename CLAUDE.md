@@ -155,7 +155,8 @@ for its gap ratchet. A case calls the host through the wrappers of its `hosting`
 no features: it builds the host with `clap`, `vst3`, `au` and `ara`. The Audio Unit's cases run on macOS, over a
 version 3 unit that `register_au` registers in the process that loads it, the test's or the server's; what only a version 2 unit does is in the host's own
 tests, over Apple's units. `tests/ara` is a test binary of its own, over the ARA test
-plugin's CLAP and VST 3 shells (`tutti-ara-test-shell`, from `tutti-plugin-formats`), in process and in a server.
+plugin's CLAP and VST 3 shells and its version 2 Audio Unit (`tutti-ara-test-shell`, from `tutti-plugin-formats`), in
+process and in a server. A trial that has an Audio Unit in its process runs on the program's main thread.
 
 Types does not depend on scan, nor does the host. A tutti crate from another repository
 is named in `[workspace.dependencies]` at the revision the format bindings pin, and CI fails when a tutti crate appears

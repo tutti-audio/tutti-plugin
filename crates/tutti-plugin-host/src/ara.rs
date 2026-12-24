@@ -28,6 +28,9 @@ pub(crate) trait AraPlugin {
 impl Plugin {
     /// The plugin's own ARA factory, read from its library; `None` for a plugin without ARA.
     ///
+    /// ARA reaches an Audio Unit of version 2 only: one of version 3, or that the system runs in a process of its own,
+    /// answers `None`.
+    ///
     /// The factory keeps the library loaded and may outlive the plugin. Reading it leaves the plugin able to be
     /// [bound](Self::bind_ara).
     ///
@@ -41,17 +44,18 @@ impl Plugin {
     }
 
     /// Binds the plugin to an ARA document controller with the roles `assigned` among the `known` ones. A VST 3 plugin
-    /// with ARA's deprecated entry point alone gets every role, whatever is asked ([`ExtensionInstance::assigned`] says
-    /// what it got).
+    /// or an Audio Unit with ARA's deprecated bind alone gets every role, whatever is asked
+    /// ([`ExtensionInstance::assigned`] says what it got).
     ///
     /// **Bind right after [`Plugin::load`]**, before the first [`ports`](Self::ports),
     /// [`activate`](Self::activate), [`restore`](Self::restore) or [`editor`](Self::editor): ARA's header allows a
     /// CLAP bind only before any processing related extension is used, and the binding refuses a plugin past that
-    /// point. Reading a VST 3 plugin's ports leaves it open, but an app that serves both formats binds first.
-    /// [`params`](Self::params), [`take_notices`](Self::take_notices) and [`run_loop`](Self::run_loop) may come before.
+    /// point. Reading the ports of a VST 3 plugin or an Audio Unit leaves it open, but an app that serves every format
+    /// binds first. [`params`](Self::params), [`take_notices`](Self::take_notices) and [`run_loop`](Self::run_loop) may
+    /// come before.
     ///
     /// A plugin is bound once in its life. A refusal made before the bind point is used (roles that do not fit, a
-    /// controller of the other format, a plugin without ARA or past the point) leaves the plugin as it was. A failure
+    /// controller of another format, a plugin without ARA or past the point) leaves the plugin as it was. A failure
     /// after it (a factory that is not the controller's, a null or malformed answer) leaves the plugin keeping a value
     /// that never bound: it cannot be bound again, so close it and load another.
     ///
@@ -136,7 +140,7 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// [`tutti_ara::ErrorKind::InvalidInput`] when `assigned` is not inside `known`, the controller is of the other
+    /// [`tutti_ara::ErrorKind::InvalidInput`] when `assigned` is not inside `known`, the controller is of another
     /// format or the plugin is past its bind point or bound already; [`Unsupported`](tutti_ara::ErrorKind::Unsupported)
     /// for a plugin without ARA; [`Malformed`](tutti_ara::ErrorKind::Malformed) or
     /// [`Refused`](tutti_ara::ErrorKind::Refused) for a plugin that breaks ARA's rules or answers no.
@@ -157,7 +161,7 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// [`tutti_ara::ErrorKind::InvalidInput`] when `bound` was made for another plugin (one of the other format
+    /// [`tutti_ara::ErrorKind::InvalidInput`] when `bound` was made for another plugin (one of another format
     /// among them) or without [`Roles::PLAYBACK_RENDERER`].
     pub fn ara_playback_renderer<'a>(
         &'a mut self,

@@ -26,7 +26,7 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// - [`InvalidInput`](ErrorKind::InvalidInput): the document is in another server or of the other format,
+    /// - [`InvalidInput`](ErrorKind::InvalidInput): the document is in another server or of another format,
     ///   `assigned` is not inside `known`, or the plugin is bound already or was used before the bind.
     /// - [`Unsupported`](ErrorKind::Unsupported): the plugin has no ARA.
     /// - [`Malformed`](ErrorKind::Malformed) or [`Refused`](ErrorKind::Refused): the plugin breaks ARA's rules or says

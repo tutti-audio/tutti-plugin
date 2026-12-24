@@ -9,8 +9,10 @@ use tutti_plugin_host::tutti_ara::{
 use tutti_units::Seconds;
 
 use crate::doors::set_head_tail;
-use crate::hosting::Hosting;
+use crate::hosting::{Hosting, trials};
 use crate::support::{NoAudio, REGION, document_with, shell};
+
+trials!(in_process, server,);
 
 const RENDERER: Roles = Roles::PLAYBACK_RENDERER;
 
@@ -98,7 +100,6 @@ fn head_and_tail_times_follow_the_plugin(hosting: &Hosting, rig: &Rig, tell: &dy
     assert_eq!(again.get(), None, "the controller is gone");
 }
 
-#[test]
 fn in_process() {
     let rig = Rig::ara_shell();
     // SAFETY: the ARA test shell, whose loading runs no code that asks anything of its loader.
@@ -107,7 +108,6 @@ fn in_process() {
     head_and_tail_times_follow_the_plugin(&Hosting::InProcess, &rig, &tell);
 }
 
-#[test]
 fn server() {
     let rig = Rig::ara_shell();
     let (server, dir) = crate::server::logging_server();

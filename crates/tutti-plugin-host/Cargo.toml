@@ -24,7 +24,7 @@ clap = ["dep:tutti-clap", "dep:arrayvec", "tutti-ara?/clap", "dep:tracing"]
 # Hosting VST 3 plugins, through `tutti-vst3`.
 vst3 = ["dep:tutti-vst3", "dep:arrayvec", "dep:tracing", "tutti-ara?/vst3"]
 # Hosting Audio Units on macOS, through `tutti-au`. It does nothing elsewhere.
-au = ["dep:tutti-au", "dep:tutti-plugin-ump", "dep:arrayvec"]
+au = ["dep:tutti-au", "dep:tutti-plugin-ump", "dep:arrayvec", "tutti-ara?/au"]
 # ARA (Audio Random Access) for the plugins of the formats that are on, through `tutti-ara`. It hosts no format of its
 # own.
 ara = ["dep:tutti-ara"]
@@ -66,4 +66,10 @@ tutti-au = { workspace = true, optional = true }
 tutti-plugin-ump = { version = "0.1.0", path = "../tutti-plugin-ump", optional = true }
 
 [dev-dependencies]
+libtest-mimic.workspace = true
 trybuild = "1"
+
+# A unit wants the program's main thread, which libtest does not give a test.
+[[test]]
+name = "au"
+harness = false

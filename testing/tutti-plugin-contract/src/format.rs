@@ -19,9 +19,6 @@ impl Format {
         &[Format::Clap, Format::Vst3]
     };
 
-    /// The formats of the ARA cases, which have a shell of their own: an Audio Unit has none yet.
-    pub const WITH_ARA: &'static [Format] = &[Format::Clap, Format::Vst3];
-
     /// The db's name for the format.
     pub fn db(self) -> tutti_plugin_db::Format {
         match self {

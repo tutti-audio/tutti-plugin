@@ -15,9 +15,11 @@ use tutti_plugin_host::tutti_ara::{
 };
 use tutti_units::{Beat, Cents, Hz, Normalized, SampleRate, Samples, Seconds};
 
-use crate::hosting::{Document, Hosting, Initialized};
+use crate::hosting::{Document, Hosting, Initialized, trials};
 use crate::server::{log_of, logging_server, script};
 use crate::support::{NoAudio, REGION, shell};
+
+trials!(every_call_reaches_the_plugin_with_its_arguments_in_both_hostings,);
 
 const CONTEXT: MusicalContextId = MusicalContextId::new(1);
 const SEQUENCE: RegionSequenceId = RegionSequenceId::new(1);
@@ -547,7 +549,6 @@ fn assert_calls(log: &[String]) {
     assert_eq!(content, asked().iter().collect::<Vec<_>>());
 }
 
-#[test]
 fn every_call_reaches_the_plugin_with_its_arguments_in_both_hostings() {
     let (here, there) = (in_process(), in_a_server());
     assert_calls(&masked(&here.log));

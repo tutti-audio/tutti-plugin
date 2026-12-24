@@ -23,8 +23,32 @@ use tutti_plugin_db::{ClapId, PluginId};
 use tutti_plugin_types::{Host, PluginSource};
 use tutti_units::{Beat, FrameOffset, SampleRate, Samples, Seconds};
 
-use crate::hosting::example;
+use crate::hosting::{example, trials};
 use crate::support::{FACTORY_ID, NoAudio, REGION, shell_id};
+
+trials!(
+    errors_come_back_by_their_places,
+    a_dropped_edit_ends_its_cycle_and_its_errors_arrive_as_a_notice,
+    two_documents_and_their_plugins_share_a_server,
+    a_plugin_and_a_document_of_two_servers_are_refused,
+    the_plugin_is_called_in_the_order_the_app_called,
+    content_is_read_when_the_call_is_made_and_sent_with_it,
+    drops_in_every_order_leave_the_header_s_order_in_the_server,
+    a_killed_server_answers_gone,
+    an_archive_past_the_limit_is_refused_by_name,
+    an_open_edit_leaves_the_server_to_other_requests,
+    what_the_plugin_says_is_read_back,
+    a_killed_server_drops_the_app_s_readers,
+    a_server_killed_inside_the_app_s_open_answers_gone,
+    a_document_dropped_inside_the_app_s_open_does_not_wait_for_it,
+    a_server_waiting_for_the_app_s_audio_does_not_outlive_its_handles,
+    an_answer_that_ends_a_reader_comes_after_the_app_s_is_dropped,
+    a_document_reads_the_app_s_audio_with_as_many_threads_as_asked_for_up_to_a_limit,
+    an_initialization_with_a_document_is_not_closed,
+    an_initialization_whose_released_document_a_plugin_is_bound_to_is_not_closed,
+    what_a_plugin_tells_runs_the_wake_of_its_host,
+    a_request_waiting_for_a_hung_server_does_not_keep_it_running,
+);
 
 /// Only a hang runs this out.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -237,7 +261,6 @@ fn position(calls: &[&str], call: &str) -> usize {
         .unwrap_or_else(|| panic!("{call} was not called: {calls:?}"))
 }
 
-#[test]
 fn errors_come_back_by_their_places() {
     let (rig, server) = (Rig::ara_shell(), server());
     let plugin = load(&server, &rig, Format::Clap);
@@ -257,7 +280,6 @@ fn errors_come_back_by_their_places() {
     assert_eq!(places, [1, 3], "{:?}", outcome.errors);
 }
 
-#[test]
 fn a_dropped_edit_ends_its_cycle_and_its_errors_arrive_as_a_notice() {
     let rig = Rig::ara_shell();
     let (logged, plugin) = Logged::new(&rig);
@@ -280,7 +302,6 @@ fn a_dropped_edit_ends_its_cycle_and_its_errors_arrive_as_a_notice() {
     assert!(outcome.is_ok(), "{:?}", outcome.errors);
 }
 
-#[test]
 fn two_documents_and_their_plugins_share_a_server() {
     let (rig, server) = (Rig::ara_shell(), server());
     let mut first = load(&server, &rig, Format::Clap);
@@ -321,7 +342,6 @@ fn two_documents_and_their_plugins_share_a_server() {
     get(two.close());
 }
 
-#[test]
 fn a_plugin_and_a_document_of_two_servers_are_refused() {
     let rig = Rig::ara_shell();
     let (one, two) = (server(), server());
@@ -336,7 +356,6 @@ fn a_plugin_and_a_document_of_two_servers_are_refused() {
     assert!(error.to_string().contains("two servers"), "{error}");
 }
 
-#[test]
 fn the_plugin_is_called_in_the_order_the_app_called() {
     let rig = Rig::ara_shell();
     let (logged, mut plugin) = Logged::new(&rig);
@@ -413,7 +432,6 @@ fn tempo(log: &[String]) -> String {
         .collect()
 }
 
-#[test]
 fn content_is_read_when_the_call_is_made_and_sent_with_it() {
     let rig = Rig::ara_shell();
     let (logged, plugin) = Logged::new(&rig);
@@ -445,7 +463,6 @@ fn content_is_read_when_the_call_is_made_and_sent_with_it() {
     assert!(read.contains("quarter=3"), "{read}");
 }
 
-#[test]
 fn drops_in_every_order_leave_the_header_s_order_in_the_server() {
     // 0: the plugin, 1: its bound value, 2: the document, 3: the initialization.
     for order in [
@@ -484,7 +501,6 @@ fn drops_in_every_order_leave_the_header_s_order_in_the_server() {
     }
 }
 
-#[test]
 fn a_killed_server_answers_gone() {
     let (rig, server) = (Rig::ara_shell(), server());
     let mut plugin = load(&server, &rig, Format::Clap);
@@ -520,7 +536,6 @@ fn a_killed_server_answers_gone() {
     drop((document, bound, plugin, init));
 }
 
-#[test]
 fn an_archive_past_the_limit_is_refused_by_name() {
     let rig = Rig::ara_shell();
     let (logged, plugin) = Logged::new(&rig);
@@ -554,7 +569,6 @@ fn an_archive_past_the_limit_is_refused_by_name() {
     );
 }
 
-#[test]
 fn an_open_edit_leaves_the_server_to_other_requests() {
     let (rig, server) = (Rig::ara_shell(), server());
     let plugin = load(&server, &rig, Format::Clap);
@@ -592,7 +606,6 @@ fn told(
     document.events().find(pick)
 }
 
-#[test]
 fn what_the_plugin_says_is_read_back() {
     let (rig, server) = (Rig::ara_shell(), server());
     let plugin = load(&server, &rig, Format::Clap);
@@ -747,7 +760,6 @@ fn reading(initialized: &client::ara::Initialized, app: Slow) -> client::ara::Do
     document
 }
 
-#[test]
 fn a_killed_server_drops_the_app_s_readers() {
     let (rig, server) = (Rig::ara_shell(), server());
     let plugin = load(&server, &rig, Format::Clap);
@@ -760,7 +772,6 @@ fn a_killed_server_drops_the_app_s_readers() {
     watch.dropped.recv_timeout(LIMIT).expect("dropped");
 }
 
-#[test]
 fn a_server_killed_inside_the_app_s_open_answers_gone() {
     let (rig, server) = (Rig::ara_shell(), server());
     let plugin = load(&server, &rig, Format::Clap);
@@ -776,7 +787,6 @@ fn a_server_killed_inside_the_app_s_open_answers_gone() {
     watch.dropped.recv_timeout(LIMIT).expect("dropped");
 }
 
-#[test]
 fn a_document_dropped_inside_the_app_s_open_does_not_wait_for_it() {
     let (rig, server) = (Rig::ara_shell(), server());
     let plugin = load(&server, &rig, Format::Clap);
@@ -799,7 +809,6 @@ fn document_of(initialized: &client::ara::Initialized) -> client::ara::DocumentC
     document(initialized, &services())
 }
 
-#[test]
 fn a_server_waiting_for_the_app_s_audio_does_not_outlive_its_handles() {
     let rig = Rig::ara_shell();
     let (logged, plugin) = Logged::new(&rig);
@@ -817,7 +826,6 @@ fn a_server_waiting_for_the_app_s_audio_does_not_outlive_its_handles() {
 }
 
 /// The reader's drop is part of the call that ends it: the app is in it, and the answer has not come.
-#[test]
 fn an_answer_that_ends_a_reader_comes_after_the_app_s_is_dropped() {
     let (rig, server) = (Rig::ara_shell(), server());
     let plugin = load(&server, &rig, Format::Clap);
@@ -852,7 +860,6 @@ fn an_answer_that_ends_a_reader_comes_after_the_app_s_is_dropped() {
     }
 }
 
-#[test]
 fn a_document_reads_the_app_s_audio_with_as_many_threads_as_asked_for_up_to_a_limit() {
     let (rig, server) = (Rig::ara_shell(), server());
     let plugin = load(&server, &rig, Format::Clap);
@@ -886,7 +893,6 @@ fn still_in_use(
     failed.into_inner().expect("the initialization comes back")
 }
 
-#[test]
 fn an_initialization_with_a_document_is_not_closed() {
     let (rig, server) = (Rig::ara_shell(), server());
     let plugin = load(&server, &rig, Format::Clap);
@@ -899,7 +905,6 @@ fn an_initialization_with_a_document_is_not_closed() {
 }
 
 /// The app has let go of the document, and the server has it still for the plug-in bound to it.
-#[test]
 fn an_initialization_whose_released_document_a_plugin_is_bound_to_is_not_closed() {
     let (rig, server) = (Rig::ara_shell(), server());
     let mut plugin = load(&server, &rig, Format::Clap);
@@ -914,7 +919,6 @@ fn an_initialization_whose_released_document_a_plugin_is_bound_to_is_not_closed(
     assert!(get(init.close()).is_none());
 }
 
-#[test]
 fn what_a_plugin_tells_runs_the_wake_of_its_host() {
     let (rig, server) = (Rig::ara_shell(), server());
     let (woken, wakes) = mpsc::channel();
@@ -967,7 +971,6 @@ fn ended(dir: tempfile::TempDir, pending: &str) {
 }
 
 /// A request the server never answers is no handle of its own: with every handle dropped the server is killed.
-#[test]
 fn a_request_waiting_for_a_hung_server_does_not_keep_it_running() {
     let hangs = Rig::fault("hang");
     let fault = PluginId::Clap(ClapId::new("tutti.fault".to_owned()).expect("an id"));

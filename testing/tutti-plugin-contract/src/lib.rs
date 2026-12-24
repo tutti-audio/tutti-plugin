@@ -69,6 +69,6 @@ pub use cases::{Case, Ctx, cases};
 pub use editor::served::{EditorCase, Screen, server_editor_cases};
 pub use format::Format;
 pub use harness::{Gap, check_case, ratchet};
-pub use hosting::Hosting;
+pub use hosting::{Hosting, load_in_process, register_audio_units};
 pub use rig::Rig;
 pub use server::{server_cases, server_skips};

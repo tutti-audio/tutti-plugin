@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, Instant};
 
 use core_foundation_sys::runloop::{CFRunLoopRunInMode, kCFRunLoopDefaultMode};
+use libloading::{Library, Symbol};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::NSView;
@@ -21,6 +22,17 @@ const LIMIT: Duration = Duration::from_secs(60);
 
 pub(crate) fn register() {
     tutti_shared_plugin::register_au();
+}
+
+/// Registers the ARA test plugin's Audio Unit in this process, from the library it is in, which stays loaded.
+pub(crate) fn register_ara() {
+    // SAFETY: the ARA test plugin, whose loading runs no code that asks anything of its loader.
+    let library = unsafe { Library::new(crate::rig::ara_library()) }.expect("the library opens");
+    let library = Box::leak(Box::new(library));
+    // SAFETY: the library's own function, with its signature.
+    let register: Symbol<'_, extern "C" fn()> =
+        unsafe { library.get(b"ara_shell_register_au\0") }.expect("the function");
+    register();
 }
 
 /// A wake that a waiting [`answer`] hears.
@@ -115,9 +127,7 @@ pub(crate) struct View(Retained<NSView>);
 
 impl View {
     pub(crate) fn new() -> View {
-        // SAFETY: not so here, as the trials run on threads of their own. The view is in no window and one thread alone
-        // uses it, which AppKit bears but does not promise.
-        let main = unsafe { MainThreadMarker::new_unchecked() };
+        let main = MainThreadMarker::new().expect("a trial runs on the main thread");
         let size = NSSize::new(800.0, 600.0);
         let view = NSView::initWithFrame(NSView::alloc(main), NSRect::new(NSPoint::ZERO, size));
         View(view)

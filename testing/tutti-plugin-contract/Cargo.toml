@@ -63,6 +63,8 @@ windows-sys = { workspace = true, features = [
 # The main thread's run loop, which an Audio Unit's load and editor wait on, and a view for its editor to go in.
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation-sys.workspace = true
+# The ARA test plugin's library, which registers its Audio Unit.
+libloading.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
@@ -75,7 +77,7 @@ tutti-plugin-server = { path = "../../crates/tutti-plugin-server", features = [
     "au",
     "ara",
 ] }
-libtest-mimic = "0.8"
+libtest-mimic.workspace = true
 # The server the ARA order cases load into reads the test plugin's log, and a case speaks to a server itself.
 libloading.workspace = true
 tutti-ipc-channel.workspace = true
@@ -86,4 +88,9 @@ tutti-ara-test-shell.workspace = true
 # One trial per (format, case) and one per format's gap ratchet: a data-driven list, so the harness is libtest-mimic's.
 [[test]]
 name = "contract"
+harness = false
+
+# An Audio Unit in this process wants the program's main thread, which libtest does not give a test.
+[[test]]
+name = "ara"
 harness = false

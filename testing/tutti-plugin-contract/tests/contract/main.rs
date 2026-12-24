@@ -51,6 +51,10 @@ fn server_path() -> PathBuf {
         })
 }
 
+fn main_thread() -> MainThreadMarker {
+    MainThreadMarker::new().expect("a trial runs on the main thread")
+}
+
 /// Only a server that hangs as it starts runs this out.
 const LIMIT: Duration = Duration::from_secs(60);
 
@@ -75,9 +79,7 @@ fn main() {
         for (name, case) in cases(format) {
             trials.push(Trial::test(format!("{format}::{name}"), move || {
                 let rig = Rig::new();
-                // SAFETY: the harness has no main thread; the host takes the marker as proof only, and a test is the
-                // one place the repository makes it unchecked.
-                let main = unsafe { MainThreadMarker::new_unchecked() };
+                let main = main_thread();
                 let ctx = Ctx {
                     rig: &rig,
                     format,
@@ -92,8 +94,7 @@ fn main() {
                 format!("{format}::server::{name}"),
                 move || {
                     let rig = Rig::new();
-                    // SAFETY: as above. The plugins are the server's, whose main thread is its own.
-                    let main = unsafe { MainThreadMarker::new_unchecked() };
+                    let main = main_thread();
                     let server = Server::spawn(server_path(), LIMIT)
                         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
                     let ctx = Ctx {
@@ -111,8 +112,7 @@ fn main() {
                 format!("{format}::server::{name}"),
                 move || {
                     let rig = Rig::new();
-                    // SAFETY: as above.
-                    let main = unsafe { MainThreadMarker::new_unchecked() };
+                    let main = main_thread();
                     let screen = Screen::new(&server_path());
                     let server = Server::spawn(screen.server(), LIMIT)
                         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
@@ -132,5 +132,8 @@ fn main() {
                 .map_err(|problems| Failed::from(problems.join("\n")))
         }));
     }
-    libtest_mimic::run(&Arguments::from_args(), trials).exit();
+    let mut arguments = Arguments::from_args();
+    // On the main thread, which an Audio Unit in this process wants.
+    arguments.test_threads = Some(1);
+    libtest_mimic::run(&arguments, trials).exit();
 }

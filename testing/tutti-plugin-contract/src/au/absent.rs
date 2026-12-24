@@ -9,6 +9,8 @@ use tutti_shared_plugin::transcript::Saved;
 
 pub(crate) fn register() {}
 
+pub(crate) fn register_ara() {}
+
 /// Nothing waits.
 pub(crate) fn waker() -> ((), Arc<dyn Fn() + Send + Sync>) {
     ((), Arc::new(|| {}))

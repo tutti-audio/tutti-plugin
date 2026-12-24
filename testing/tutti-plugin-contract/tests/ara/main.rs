@@ -7,7 +7,7 @@
 
 #![allow(
     unsafe_code,
-    reason = "the harness has no main thread: a test makes the marker a load takes"
+    reason = "the tests open the ARA test plugin's library to call its doors"
 )]
 
 mod audio;
@@ -21,3 +21,20 @@ mod reads;
 mod server;
 mod support;
 mod wire;
+
+fn main() {
+    let trials = [
+        audio::trials(),
+        bind::trials(),
+        calls::trials(),
+        head_tail::trials(),
+        reads::both(),
+        reads::trials(),
+        server::trials(),
+        wire::trials(),
+    ];
+    let mut arguments = libtest_mimic::Arguments::from_args();
+    // On the main thread, which an Audio Unit in this process wants.
+    arguments.test_threads = Some(1);
+    libtest_mimic::run(&arguments, trials.into_iter().flatten().collect()).exit();
+}

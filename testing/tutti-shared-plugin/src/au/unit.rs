@@ -289,9 +289,7 @@ define_class!(
 
         #[unsafe(method(requestViewControllerWithCompletionHandler:))]
         fn request_view_controller(&self, completion: &Completion) {
-            // SAFETY: not so in the contract, whose trials run on threads of their own. The view is then in no window,
-            // and one thread alone uses it, which AppKit bears but does not promise. A plugin that ships must check.
-            let main = unsafe { MainThreadMarker::new_unchecked() };
+            let main = MainThreadMarker::new().expect("a view is asked for on the main thread");
             let controller = view::controller(&self.ivars().shared, main);
             completion.call((Retained::as_ptr(&controller).cast_mut(),));
             *self.ivars().controller.borrow_mut() = Some(Weak::from_retained(&controller));

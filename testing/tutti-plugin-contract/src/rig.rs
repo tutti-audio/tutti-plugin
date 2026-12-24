@@ -33,10 +33,8 @@ impl Rig {
     /// When the library is not built (`cargo build -p tutti-ara-test-shell --lib --examples`): absence is a failure,
     /// never a skip.
     pub fn ara_shell() -> Rig {
-        Rig::of(&built_library(
-            "tutti_ara_test_shell",
-            "cargo build -p tutti-ara-test-shell --lib --examples",
-        ))
+        crate::au::register_ara();
+        Rig::of(&ara_library())
     }
 
     /// The fault plugin (`tutti-fault-plugin`, id `tutti.fault`) scripted with `mode`, in place of the test plugin.
@@ -112,12 +110,14 @@ impl Rig {
         }
     }
 
-    /// The library in `format`'s [`file`](Self::file): the file itself, or on macOS the binary inside a VST 3 bundle.
+    /// The library in `format`'s [`file`](Self::file): the file itself, or on macOS the binary inside a VST 3 bundle,
+    /// or for an Audio Unit the library the ARA test plugin's unit was registered from.
     pub fn library(&self, format: Format) -> PathBuf {
         match format {
             Format::Clap => self.clap.clone(),
             Format::Vst3 => vst3_path(self.dir()),
-            Format::Au => unreachable!("an Audio Unit has no library file in the rig"),
+            // The test plugin's unit is in this binary.
+            Format::Au => ara_library(),
         }
     }
 }
@@ -136,12 +136,23 @@ fn built_library(name: &str, build: &str) -> PathBuf {
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
-    let exe = std::env::current_exe().expect("the running executable's path");
+    // A server is started through a link.
+    let exe = std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .expect("the running executable's path");
     exe.ancestors()
         .skip(1)
         .map(|dir| dir.join(&name))
         .find(|path| path.is_file())
         .unwrap_or_else(|| panic!("{name} was not found: build it first (`{build}`)"))
+}
+
+/// The ARA test plugin's cdylib.
+pub(crate) fn ara_library() -> PathBuf {
+    built_library(
+        "tutti_ara_test_shell",
+        "cargo build -p tutti-ara-test-shell --lib --examples",
+    )
 }
 
 /// The test plugin's cdylib, not older than the test plugin's sources.

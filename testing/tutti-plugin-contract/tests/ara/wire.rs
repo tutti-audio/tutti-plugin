@@ -20,9 +20,15 @@ use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{Answer, Ask, Hello, MAX_MESSAGE, Message, Request, ara};
 use tutti_units::{SampleRate, Samples};
 
-use crate::hosting::example;
+use crate::hosting::{example, trials};
 use crate::server::script;
 use crate::support::{NoAudio, shell_id};
+
+trials!(
+    what_comes_out_of_order_is_an_error_and_the_server_goes_on,
+    an_ara_request_that_cannot_be_read_ends_the_server,
+    a_client_that_goes_ends_the_server_s_wait_for_its_audio,
+);
 
 /// Only a hang runs this out.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -191,7 +197,6 @@ fn end(cycle: u64) -> ara::Ask<'static> {
     }
 }
 
-#[test]
 fn what_comes_out_of_order_is_an_error_and_the_server_goes_on() {
     let rig = Rig::ara_shell();
     let mut client = Client::with_a_document(&rig);
@@ -225,7 +230,6 @@ fn what_comes_out_of_order_is_an_error_and_the_server_goes_on() {
         .expect("the document works on");
 }
 
-#[test]
 fn an_ara_request_that_cannot_be_read_ends_the_server() {
     let mut client = Client::spawn();
     // An ARA request of no kind there is, after the fields before it.
@@ -254,7 +258,6 @@ fn an_ara_request_that_cannot_be_read_ends_the_server() {
 /// The plugin reads the app's audio on the server's main thread, which waits there for its client. A client that goes
 /// ends the wait, so that the server closes its plugins and ends by itself; one still in the wait after a grace is ended
 /// with none closed.
-#[test]
 fn a_client_that_goes_ends_the_server_s_wait_for_its_audio() {
     let rig = Rig::ara_shell();
     let mut client = Client::with_a_document(&rig);

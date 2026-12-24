@@ -9,13 +9,43 @@ use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_host::raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 use tutti_plugin_host::tutti_midi1::channel_voice::NoteNumber;
 use tutti_plugin_host::tutti_units::{Normalized, SampleRate, Samples, Velocity};
-use tutti_plugin_host::{Controller, ErrorKind, Output, Plugin, Process, Processor, TryRecvError};
+use tutti_plugin_host::{
+    Controller, ErrorKind, MainThreadMarker, Output, Plugin, Process, Processor, TryRecvError,
+};
 use tutti_plugin_types::{
     Capacity, Error, Event, Host, Layout, ParamChange, ParamId, ParamInfo, PresetLocation, Setup,
     State, StatePurpose,
 };
 
-use crate::support::{failure, main_thread};
+trials!(
+    a_unit_loads_by_its_id_and_the_host_is_woken,
+    an_id_the_system_lacks_is_not_found,
+    a_reply_that_was_taken_is_gone,
+    a_delay_has_two_audio_ports_and_a_synth_an_event_input,
+    a_parameter_starts_at_its_default,
+    a_value_set_on_the_controller_is_applied_at_once,
+    a_dry_delay_passes_its_input,
+    a_value_set_on_the_processor_goes_with_the_next_block,
+    a_note_sounds_until_its_release,
+    a_state_brings_the_values_back,
+    a_preset_the_plugin_lacks_is_not_found,
+    a_plugin_that_has_no_f64_is_given_back,
+    a_value_set_on_the_controller_is_newer_than_one_the_processor_still_has,
+    a_restore_drops_a_value_the_processor_still_has_and_a_failed_one_keeps_it,
+    an_editor_on_its_way_ends_with_its_plugin,
+);
+
+fn main_thread() -> MainThreadMarker {
+    MainThreadMarker::new().expect("a trial runs on the main thread")
+}
+
+/// The error of a call that failed.
+fn failure<T: std::fmt::Debug>(answer: Result<T, TryRecvError>) -> Error {
+    match answer.expect_err("the call failed") {
+        TryRecvError::Failed(error) => error,
+        TryRecvError::Empty => panic!("no answer at once"),
+    }
+}
 
 const DELAY: &str = "au:aufx/dely/appl";
 const SYNTH: &str = "au:aumu/dls /appl";
@@ -98,7 +128,6 @@ fn near(a: Normalized, b: f64) {
     assert!((a.get() - b).abs() < 1e-4, "{a:?} is not {b}");
 }
 
-#[test]
 fn a_unit_loads_by_its_id_and_the_host_is_woken() {
     let plugin = load(DELAY);
     assert_eq!(plugin.format(), Format::Au);
@@ -106,13 +135,11 @@ fn a_unit_loads_by_its_id_and_the_host_is_woken() {
     assert_eq!(plugin.name(), "AUDelay");
 }
 
-#[test]
 fn an_id_the_system_lacks_is_not_found() {
     let reply = Plugin::load(id("au:aufx/none/appl"), &Host::new("h", "1"), main_thread());
     assert_eq!(failure(reply.try_recv()).kind(), ErrorKind::NotFound);
 }
 
-#[test]
 fn a_reply_that_was_taken_is_gone() {
     let (wake, woken) = mpsc::channel();
     let host = Host::new("host", "1").with_wake(move || {
@@ -127,7 +154,6 @@ fn a_reply_that_was_taken_is_gone() {
     assert_eq!(error.kind(), ErrorKind::Gone);
 }
 
-#[test]
 fn a_delay_has_two_audio_ports_and_a_synth_an_event_input() {
     let ports = load(DELAY).ports().expect("ports");
     assert_eq!(
@@ -141,7 +167,6 @@ fn a_delay_has_two_audio_ports_and_a_synth_an_event_input() {
     assert_eq!(ports.event_inputs.len(), 1);
 }
 
-#[test]
 fn a_parameter_starts_at_its_default() {
     let mut plugin = load(DELAY);
     let mix = param(&mut plugin, MIX);
@@ -149,7 +174,6 @@ fn a_parameter_starts_at_its_default() {
     near(plugin.value(mix.id()).expect("a value"), 0.5);
 }
 
-#[test]
 fn a_value_set_on_the_controller_is_applied_at_once() {
     let mut plugin = load(DELAY);
     let mix = param(&mut plugin, MIX).id();
@@ -161,7 +185,6 @@ fn a_value_set_on_the_controller_is_applied_at_once() {
     assert!(controller.pending().is_empty());
 }
 
-#[test]
 fn a_dry_delay_passes_its_input() {
     let mut plugin = load(DELAY);
     let mix = param(&mut plugin, MIX).id();
@@ -175,7 +198,6 @@ fn a_dry_delay_passes_its_input() {
     assert!(last.iter().all(|s| (s - 0.5).abs() < 1e-3), "{last:?}");
 }
 
-#[test]
 fn a_value_set_on_the_processor_goes_with_the_next_block() {
     let mut plugin = load(DELAY);
     let mix = param(&mut plugin, MIX).id();
@@ -196,7 +218,6 @@ fn a_value_set_on_the_processor_goes_with_the_next_block() {
     near(controller.value(mix).expect("a value"), 0.1);
 }
 
-#[test]
 fn a_note_sounds_until_its_release() {
     let (_controller, mut processor) = activate(load(SYNTH));
     let loudest = |out: &[f32]| out.iter().fold(0.0_f32, |a, b| a.max(b.abs()));
@@ -222,7 +243,6 @@ fn a_note_sounds_until_its_release() {
     assert!(sounding > 0.01, "{sounding}");
 }
 
-#[test]
 fn a_state_brings_the_values_back() {
     let mut plugin = load(DELAY);
     let mix = param(&mut plugin, MIX).id();
@@ -249,7 +269,6 @@ fn a_state_brings_the_values_back() {
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
 }
 
-#[test]
 fn a_preset_the_plugin_lacks_is_not_found() {
     let mut plugin = load(DELAY);
     let error = plugin
@@ -262,7 +281,6 @@ fn a_preset_the_plugin_lacks_is_not_found() {
     assert_eq!(error.kind(), ErrorKind::Io, "{error}");
 }
 
-#[test]
 fn a_plugin_that_has_no_f64_is_given_back() {
     let (plugin, setup) = setup(load(DELAY));
     let failed = plugin.activate::<f64>(setup).expect_err("32-bit only");
@@ -272,7 +290,6 @@ fn a_plugin_that_has_no_f64_is_given_back() {
     block(&mut processor, Some(0.0));
 }
 
-#[test]
 fn a_value_set_on_the_controller_is_newer_than_one_the_processor_still_has() {
     let mut plugin = load(DELAY);
     let mix = param(&mut plugin, MIX).id();
@@ -295,7 +312,6 @@ fn a_value_set_on_the_controller_is_newer_than_one_the_processor_still_has() {
     assert_eq!(ended.pending, []);
 }
 
-#[test]
 fn a_restore_drops_a_value_the_processor_still_has_and_a_failed_one_keeps_it() {
     let mut plugin = load(DELAY);
     let mix = param(&mut plugin, MIX).id();
@@ -327,7 +343,6 @@ impl HasWindowHandle for NoWindow {
     }
 }
 
-#[test]
 fn an_editor_on_its_way_ends_with_its_plugin() {
     let mut plugin = load(DELAY);
     let mut editor = plugin.editor().expect("Apple's delay has a view");

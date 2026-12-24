@@ -6,7 +6,6 @@ use tutti_plugin_contract::{Rig, spec};
 use tutti_plugin_db::{ClassUid, PluginId};
 use tutti_plugin_host::{Host, Plugin, PluginSource};
 use tutti_plugin_types::{ErrorKind, State, StatePurpose};
-use tutti_rt_main_thread::MainThreadMarker;
 
 /// `blob::which::CONTROLLER`: what the controller's `setState` read.
 const CONTROLLER: u32 = 2;
@@ -18,8 +17,7 @@ const RESULT_FALSE: i32 = 1;
 fn load(rig: &Rig, class: [u8; 16]) -> (Plugin, Library) {
     let path = rig.single_component();
     let source = PluginSource::new(&path).with_id(PluginId::Vst3(ClassUid::from(class)));
-    // SAFETY: the harness has no main thread, and the host takes the marker as proof only.
-    let main = unsafe { MainThreadMarker::new_unchecked() };
+    let main = crate::main_thread();
     // SAFETY: the test plugin, whose initialisers do nothing a caller has to uphold.
     let library = unsafe { Library::new(rig.single_component_library()) }.expect("the library");
     let host = Host::new("contract", "1");

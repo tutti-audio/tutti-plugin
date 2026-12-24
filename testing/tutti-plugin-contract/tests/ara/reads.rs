@@ -20,30 +20,23 @@ use tutti_plugin_types::ProcessMode;
 use tutti_units::{FrameOffset, SampleRate, Samples};
 
 use crate::doors::{self, Read, Shape};
-use crate::hosting::{Document, Hosting, Plugin};
+use crate::hosting::{Document, Hosting, Plugin, trial, trials};
 use crate::support::shell;
 
-/// Each case as two tests, one per hosting.
+trials!(a_server_killed_inside_a_read_drops_the_app_s_readers,);
+
+/// Lists each case as two trials, one per hosting.
 macro_rules! both {
     ($($case:ident),* $(,)?) => {
-        mod in_process {
-            $(
-                #[test]
-                fn $case() {
-                    let (rig, hosting) = (super::Rig::ara_shell(), super::Hosting::InProcess);
-                    let doors = super::Doors::here(&rig);
-                    super::$case(&super::Bench { rig, hosting, doors });
-                }
-            )*
-        }
-
-        mod server {
-            $(
-                #[test]
-                fn $case() {
-                    super::$case(&super::Bench::server());
-                }
-            )*
+        pub(crate) fn both() -> Vec<libtest_mimic::Trial> {
+            vec![$(
+                trial(module_path!(), concat!("in_process::", stringify!($case)), || {
+                    $case(&Bench::in_process());
+                }),
+                trial(module_path!(), concat!("server::", stringify!($case)), || {
+                    $case(&Bench::server());
+                }),
+            )*]
         }
     };
 }
@@ -82,10 +75,6 @@ enum Doors {
 }
 
 impl Doors {
-    fn here(rig: &Rig) -> Doors {
-        Doors::of(rig.file(Format::Clap))
-    }
-
     fn of(path: &Path) -> Doors {
         // SAFETY: the ARA test shell, whose loading runs no code that asks anything of its loader.
         let library = unsafe { Library::new(path) }.expect("the library opens");
@@ -113,6 +102,16 @@ struct Bench {
 }
 
 impl Bench {
+    fn in_process() -> Bench {
+        let rig = Rig::ara_shell();
+        let doors = Doors::of(rig.file(Format::Clap));
+        Bench {
+            rig,
+            hosting: Hosting::InProcess,
+            doors,
+        }
+    }
+
     fn server() -> Bench {
         let rig = Rig::ara_shell();
         let (server, dir) = crate::server::logging_server();
@@ -517,7 +516,7 @@ fn a_playback_request_runs_the_wake_and_is_in_the_events(bench: &Bench) {
 
 /// The header lets a plugin read on a thread that renders offline, and on no realtime one.
 fn a_block_rendered_offline_reads_the_app_s_audio_and_a_realtime_one_does_not(bench: &Bench) {
-    for format in [Format::Clap, Format::Vst3] {
+    for &format in Format::ALL {
         for (mode, reads) in [(ProcessMode::Offline, 1), (ProcessMode::Realtime, 0)] {
             let mut case = Case::with(bench, format, 1, answers(), |services| services);
             let (id, _) = case.source(1, false);
@@ -553,7 +552,6 @@ fn a_read_refused_in_a_block_is_counted_for_the_plugin_that_made_it(bench: &Benc
     let _plugins = (controller.deactivate(reading), other.deactivate(quiet));
 }
 
-#[test]
 fn a_server_killed_inside_a_read_drops_the_app_s_readers() {
     let bench = Bench::server();
     let (entered, inside) = mpsc::channel();

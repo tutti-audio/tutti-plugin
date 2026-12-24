@@ -68,8 +68,6 @@ fn redisplay() {
 fn main() -> std::process::ExitCode {
     #[cfg(all(unix, not(target_os = "macos")))]
     redisplay();
-    // The Audio Unit is linked into this program, which registers it for itself.
-    #[cfg(target_os = "macos")]
-    tutti_shared_plugin::register_au();
+    tutti_plugin_contract::register_audio_units();
     tutti_plugin_server::run().into()
 }

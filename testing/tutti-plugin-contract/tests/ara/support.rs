@@ -21,8 +21,7 @@ pub(crate) const REGION: PlaybackRegionId = PlaybackRegionId::new(1);
 pub(crate) const FRAMES: usize = 64;
 
 pub(crate) fn main_thread() -> MainThreadMarker {
-    // SAFETY: each test runs its plugins on the one thread it loads them on.
-    unsafe { MainThreadMarker::new_unchecked() }
+    MainThreadMarker::new().expect("a trial runs on the main thread")
 }
 
 pub(crate) fn shell_id(format: Format) -> PluginId {
@@ -32,7 +31,7 @@ pub(crate) fn shell_id(format: Format) -> PluginId {
         ),
         // The shell's audio class, in the printed order.
         Format::Vst3 => PluginId::Vst3(ClassUid::from(*b"ARATESTV3AUDIO\0\x01")),
-        Format::Au => unreachable!("no ARA shell of an Audio Unit's"),
+        Format::Au => "au:aumf/araT/tuTT".parse().expect("an id"),
     }
 }
 

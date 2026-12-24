@@ -64,25 +64,42 @@ fn answered<T, E: std::fmt::Display>(reply: &client::Reply<T, E>) -> T {
         .unwrap_or_else(|e| panic!("the server did not answer: {e}"))
 }
 
-/// Each case as two tests, one per hosting.
+/// The trial `name` of the module `module`.
+pub(crate) fn trial(
+    module: &str,
+    name: &str,
+    test: impl FnOnce() + Send + 'static,
+) -> libtest_mimic::Trial {
+    let module = module.split_once("::").map_or(module, |(_, module)| module);
+    libtest_mimic::Trial::test(format!("{module}::{name}"), || {
+        test();
+        Ok(())
+    })
+}
+
+/// Lists the trials of a module.
+macro_rules! trials {
+    ($($test:ident),* $(,)?) => {
+        pub(crate) fn trials() -> Vec<libtest_mimic::Trial> {
+            vec![$(crate::hosting::trial(module_path!(), stringify!($test), $test)),*]
+        }
+    };
+}
+pub(crate) use trials;
+
+/// Lists each case of a module as two trials, one per hosting.
 macro_rules! both_hostings {
     ($($case:ident),* $(,)?) => {
-        mod in_process {
-            $(
-                #[test]
-                fn $case() {
-                    super::$case(&crate::hosting::Hosting::InProcess);
-                }
-            )*
-        }
-
-        mod server {
-            $(
-                #[test]
-                fn $case() {
-                    super::$case(&crate::hosting::Hosting::server());
-                }
-            )*
+        pub(crate) fn trials() -> Vec<libtest_mimic::Trial> {
+            use crate::hosting::{Hosting, trial};
+            vec![$(
+                trial(module_path!(), concat!("in_process::", stringify!($case)), || {
+                    $case(&Hosting::InProcess);
+                }),
+                trial(module_path!(), concat!("server::", stringify!($case)), || {
+                    $case(&Hosting::server());
+                }),
+            )*]
         }
     };
 }
@@ -106,8 +123,7 @@ impl Hosting {
         let host = Host::new("ara", "1");
         match self {
             Hosting::InProcess => Plugin::Local(
-                host::Plugin::load(source, &host, main_thread())
-                    .try_recv()
+                tutti_plugin_contract::load_in_process(source, host, main_thread())
                     .unwrap_or_else(|e| panic!("the plugin does not load: {e}")),
             ),
             Hosting::Server(server) => Plugin::Remote(answered(&server.load(source, &host))),

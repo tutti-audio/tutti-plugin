@@ -29,6 +29,8 @@ pub(super) type AssertCell = Arc<Mutex<Asserts>>;
 impl Plugin {
     /// Asks whether the plugin supports ARA. The answer is its [`Factory`], or `None` if it does not. Ask while the
     /// plugin is not active.
+    ///
+    /// Of the Audio Units, only those of version 2 can answer with a factory here.
     pub fn ara_factory(&self) -> Reply<Option<Factory>, Error> {
         const CALL: &str = "read the ARA factory";
         let connection = self.connection();
