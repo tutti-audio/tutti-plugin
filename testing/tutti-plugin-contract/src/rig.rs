@@ -59,6 +59,8 @@ impl Rig {
     }
 
     fn of(library: &Path) -> Rig {
+        // The Audio Unit is the test plugin linked into this binary, registered in it: no file is installed.
+        crate::au::register();
         let dir = tempfile::tempdir().expect("a temporary directory");
         let clap = install(dir.path(), library, Format::Clap);
         let vst3 = install(dir.path(), library, Format::Vst3);
@@ -105,6 +107,8 @@ impl Rig {
         match format {
             Format::Clap => &self.clap,
             Format::Vst3 => &self.vst3,
+            // A unit is loaded by its id alone.
+            Format::Au => self.dir(),
         }
     }
 
@@ -113,6 +117,7 @@ impl Rig {
         match format {
             Format::Clap => self.clap.clone(),
             Format::Vst3 => vst3_path(self.dir()),
+            Format::Au => unreachable!("an Audio Unit has no library file in the rig"),
         }
     }
 }
@@ -178,6 +183,7 @@ fn install(dir: &Path, library: &Path, format: Format) -> PathBuf {
     let path = match format {
         Format::Clap => dir.join("shared.clap"),
         Format::Vst3 => vst3_path(dir),
+        Format::Au => unreachable!("nothing is installed for an Audio Unit"),
     };
     fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
     fs::copy(library, &path).expect("a copy of the test plugin");

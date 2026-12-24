@@ -26,8 +26,8 @@ use crate::{Format, spec};
 const FRAMES: usize = 64;
 
 /// The cases of expressions, MIDI and SysEx.
-pub(crate) fn cases() -> Vec<(&'static str, Case)> {
-    vec![
+pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
+    let mut list: Vec<(&'static str, Case)> = vec![
         (
             "each_expression_arrives_in_the_formats_figures",
             each_expression,
@@ -51,7 +51,19 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
             "events_in_and_out_allocate_nothing",
             events_in_and_out_allocate_nothing,
         ),
-    ]
+    ];
+    if format == Format::Au {
+        // Packets carry no note id, so none is found; and the unit's assembler and list hold less than the bytes of
+        // the capacity case's unframed message.
+        list.retain(|(name, _)| {
+            !matches!(
+                *name,
+                "an_expression_without_an_id_takes_the_oldest_note"
+                    | "a_block_holds_sixty_four_kibibytes_of_sysex"
+            )
+        });
+    }
+    list
 }
 
 fn expression(raw: u8, id: Option<i32>, expression: Expression) -> Event<'static> {
@@ -78,6 +90,7 @@ fn given(ctx: &Ctx<'_>, expression: u32, value: f64, id: i32, at: u32) -> Seen {
     let address = match ctx.format {
         Format::Clap => address(60),
         Format::Vst3 => note_address(0, 0, 0),
+        Format::Au => unreachable!("an Audio Unit is given packets"),
     };
     Seen::Expression(expression, value, address, id, at)
 }
@@ -106,6 +119,11 @@ fn each_expression(ctx: &Ctx<'_>) {
         (Expression::Pressure(n(0.25)), 6, 0.25, 0.25),
     ];
     let (mut controller, mut processor) = start(ctx, 0);
+    if ctx.format == Format::Au {
+        au_expressions(&mut controller, &mut processor, &table.map(|row| row.0));
+        end(controller, processor);
+        return;
+    }
     push(&mut processor, 0, on(60, Some(1)));
     for (at, &(value, ..)) in (1..).zip(&table) {
         push(&mut processor, at, expression(60, Some(1), value));
@@ -115,6 +133,7 @@ fn each_expression(ctx: &Ctx<'_>) {
         .zip(table)
         .map(|(at, (value, id, clap, vst3))| match ctx.format {
             Format::Clap => given(ctx, id, clap, 1, at),
+            Format::Au => unreachable!("checked above"),
             Format::Vst3 => {
                 if matches!(value, Expression::Pressure(_)) {
                     Seen::Pressure(address(60), vst3, 1, at)
@@ -129,6 +148,62 @@ fn each_expression(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
+/// The first word of an Audio Unit's per-note packet for key 60 on channel 0: MIDI 2.0 channel voice (type 4), then
+/// the status, the note and the controller's index (M2-104 7.4).
+const fn per_note(status: u32, index: u32) -> u32 {
+    0x4000_3C00 | status << 20 | index
+}
+
+/// Each expression as the MIDI 2.0 message `tutti-plugin-ump` documents for it: Registered Per-Note Controller 7 the
+/// square root of a volume, 10 a pan, 3 a pitch in 7.25 fixed point, 77 vibrato, 11 expression, 74 brightness, and
+/// poly pressure. A volume above 1 and a pitch outside 0 to 128 have no message, and are counted.
+fn au_expressions(
+    controller: &mut Controller,
+    processor: &mut Processor<f32>,
+    values: &[Expression],
+) {
+    // `(word, the value as a fraction of the range)`, or nothing for one no message carries.
+    let sent: [Option<(u32, f64)>; 14] = [
+        Some((per_note(0, 7), 1.0)),
+        None,
+        Some((per_note(0, 7), 0.5_f64.sqrt())),
+        Some((per_note(0, 10), 0.0)),
+        Some((per_note(0, 10), 0.75)),
+        Some((per_note(0, 10), 1.0)),
+        Some((
+            per_note(0, 3),
+            f64::from(72_u32 << 25) / f64::from(u32::MAX),
+        )),
+        None,
+        None,
+        Some((per_note(0, 77), 0.3)),
+        Some((per_note(0, 11), 0.0)),
+        Some((per_note(0, 11), 1.0)),
+        Some((per_note(0, 74), 0.8)),
+        Some((per_note(0xA, 0), 0.25)),
+    ];
+    push(processor, 0, on(60, Some(1)));
+    for (at, &value) in (1..).zip(values) {
+        push(processor, at, expression(60, Some(1), value));
+    }
+    run(processor);
+    let given = others(controller);
+    let expected: Vec<(u32, u32, f64)> = (1..)
+        .zip(sent)
+        .filter_map(|(at, sent)| sent.map(|(word, value)| (at, word, value)))
+        .collect();
+    assert_eq!(given.len(), expected.len(), "{given:?}");
+    for (seen, (at, word, value)) in given.iter().zip(expected) {
+        let Seen::Ump(first, second, offset) = *seen else {
+            panic!("not a packet: {seen:?}");
+        };
+        assert_eq!((first, offset), (word, at), "{given:?}");
+        let fraction = f64::from(second) / f64::from(u32::MAX);
+        assert!((fraction - value).abs() < 1e-6, "{seen:?} is not {value}");
+    }
+    assert_eq!(processor.counts().input_events_dropped, Losses::refused(3));
+}
+
 /// A volume of zero is taken and reaches the plugin as silence: VST 3's 0 (`ivstnoteexpression.h`), and for CLAP,
 /// whose range is `0 < x <= 4` (`events.h`), the smallest positive normal value.
 fn a_volume_of_zero(ctx: &Ctx<'_>) {
@@ -137,11 +212,12 @@ fn a_volume_of_zero(ctx: &Ctx<'_>) {
     let silence = Expression::Volume(Amplitude::new(0.0).expect("an amplitude"));
     push(&mut processor, 1, expression(60, Some(1), silence));
     run(&mut processor);
-    let value = match ctx.format {
-        Format::Clap => f64::MIN_POSITIVE,
-        Format::Vst3 => 0.0,
+    let told = match ctx.format {
+        Format::Clap => given(ctx, 0, f64::MIN_POSITIVE, 1, 1),
+        Format::Vst3 => given(ctx, 0, 0.0, 1, 1),
+        Format::Au => Seen::Ump(per_note(0, 7), 0, 1),
     };
-    assert_eq!(others(&mut controller), [given(ctx, 0, value, 1, 1)]);
+    assert_eq!(others(&mut controller), [told]);
     assert_eq!(processor.counts().input_events_dropped, Losses::ZERO);
     end(controller, processor);
 }
@@ -193,7 +269,7 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
     push(&mut processor, 37, on(62, Some(2)));
     push(&mut processor, 37, off(60, Some(1)));
     push(&mut processor, 37, pressure);
-    if ctx.format == Format::Clap {
+    if matches!(ctx.format, Format::Clap | Format::Au) {
         let message = Message::ControlChange {
             controller: ControllerNumber::new(1).expect("a controller"),
             value: U7::new(2).expect("a data byte"),
@@ -240,6 +316,25 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
                 ]
             );
         }
+        // The same order, as packets: poly pressure and the controller in MIDI 2.0.
+        Format::Au => {
+            let all: Vec<Seen> = all
+                .into_iter()
+                .filter(|s| !matches!(s, Seen::Param(..)))
+                .collect();
+            assert_eq!(
+                all,
+                [
+                    sysex,
+                    Seen::Ump(0x40B0_0100, 2 << 25, 37),
+                    Seen::Note(false, address(60), -1, 37, 0.25),
+                    Seen::Note(true, address(62), -1, 37, 0.5),
+                    Seen::Ump(0x4000_3E4A, 0x8000_0000, 37),
+                    Seen::Ump(0x40A0_3E00, u32::MAX, 37),
+                    Seen::Note(false, address(62), -1, 37, 0.25),
+                ]
+            );
+        }
         Format::Vst3 => {
             let all: Vec<Seen> = all
                 .into_iter()
@@ -276,6 +371,11 @@ fn midi_arrives(ctx: &Ctx<'_>) {
         pressure: seven(value),
     };
     let expected = match ctx.format {
+        Format::Au => {
+            au_midi_arrives(&mut controller, &mut processor);
+            end(controller, processor);
+            return;
+        }
         Format::Clap => {
             let messages = [
                 midi(
@@ -315,6 +415,61 @@ fn midi_arrives(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
+/// An Audio Unit is given each channel voice message as its MIDI 2.0 translation (M2-104 D.3), whose values are scaled
+/// up and keep their 7 or 14 bits at the top; a bank select has none, and goes as the MIDI 1.0 message it is.
+fn au_midi_arrives(controller: &mut Controller, processor: &mut Processor<f32>) {
+    let seven = |v| U7::new(v).expect("a data byte");
+    let control = |number, value| Message::ControlChange {
+        controller: ControllerNumber::new(number).expect("a controller"),
+        value: seven(value),
+    };
+    let messages = [
+        (3, control(74, 100)),
+        (0, Message::PitchBend(U14::new(8192).expect("a bend"))),
+        (1, Message::ChannelPressure(seven(5))),
+        (2, Message::ProgramChange(seven(9))),
+        (
+            0,
+            Message::PolyphonicKeyPressure {
+                note: key(60),
+                pressure: seven(127),
+            },
+        ),
+        (0, control(0, 5)),
+    ];
+    for (at, (channel, message)) in (0..).zip(messages) {
+        let event = Event::Midi {
+            port: 0,
+            channel,
+            message,
+        };
+        push(processor, at, event);
+    }
+    run(processor);
+    // `(the first word, the bits of the second that hold the value, the value)`.
+    let expected = [
+        (0x40B3_4A00, 25, 100),
+        (0x40E0_0000, 18, 8192),
+        (0x40D1_0000, 25, 5),
+        (0x40C2_0000, 24, 9),
+        (0x40A0_3C00, 25, 127),
+    ];
+    let all = heard(controller);
+    assert_eq!(all.len(), messages.len(), "{all:?}");
+    for (at, (seen, (word, shift, value))) in (0..).zip(all.iter().zip(expected)) {
+        let Seen::Ump(first, second, offset) = *seen else {
+            panic!("not a packet: {seen:?}");
+        };
+        assert_eq!(
+            (first, second >> shift, offset),
+            (word, value, at),
+            "{all:?}"
+        );
+    }
+    assert_eq!(all[5], Seen::Midi(0, [0xB0, 0, 5], 5));
+    assert_eq!(processor.counts().input_events_dropped, Losses::ZERO);
+}
+
 /// Each message's bytes arrive as they were when pushed, whatever they are, at their offsets and in push order; the
 /// next block has none of them.
 fn sysex_arrives(ctx: &Ctx<'_>) {
@@ -343,6 +498,11 @@ fn sysex_arrives(ctx: &Ctx<'_>) {
         expected.push(Seen::SysEx(0, length, message.clone(), at));
     }
     run(&mut processor);
+    // A packet carries a whole message between its F0 and F7, which these two have; the others are counted.
+    if ctx.format == Format::Au {
+        expected.truncate(2);
+        assert_eq!(processor.counts().input_events_dropped, Losses::refused(2));
+    }
     assert_eq!(heard(&mut controller), expected);
     run(&mut processor);
     assert_eq!(heard(&mut controller).len(), expected.len(), "sent once");

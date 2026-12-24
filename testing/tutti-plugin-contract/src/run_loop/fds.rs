@@ -52,6 +52,7 @@ fn listing(format: Format) -> Vec<(i32, FdEvents)> {
             (figures::FIRST_FD, FdEvents::READ),
             (figures::SECOND_FD, FdEvents::READ),
         ],
+        Format::Au => unreachable!("an Audio Unit has no run loop of its host's"),
     }
 }
 
@@ -95,6 +96,7 @@ fn ready(ctx: &Ctx<'_>) {
                 (second, FdEvents::ERROR, &[4.0]),
                 (second, all, &[7.0]),
             ],
+            Format::Au => unreachable!("an Audio Unit has no run loop of its host's"),
             Format::Vst3 => &[
                 (first, FdEvents::READ, &[0.0, 1.0]),
                 (second, FdEvents::ERROR, &[1.0]),

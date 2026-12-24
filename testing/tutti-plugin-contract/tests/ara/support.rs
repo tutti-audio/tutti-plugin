@@ -32,6 +32,7 @@ pub(crate) fn shell_id(format: Format) -> PluginId {
         ),
         // The shell's audio class, in the printed order.
         Format::Vst3 => PluginId::Vst3(ClassUid::from(*b"ARATESTV3AUDIO\0\x01")),
+        Format::Au => unreachable!("no ARA shell of an Audio Unit's"),
     }
 }
 

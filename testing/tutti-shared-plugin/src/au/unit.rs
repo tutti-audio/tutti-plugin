@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Once};
 
 use block2::{DynBlock, RcBlock};
@@ -17,8 +17,8 @@ use objc2_audio_toolbox::{
 };
 use objc2_core_midi::MIDIProtocolID;
 use objc2_foundation::{
-    NSArray, NSCopying, NSError, NSInteger, NSNotificationCenter, NSSize, NSString,
-    NSTimeInterval, ns_string,
+    NSArray, NSCopying, NSError, NSInteger, NSNotificationCenter, NSSize, NSString, NSTimeInterval,
+    ns_string,
 };
 
 use super::bus::{self, Aux};
@@ -324,6 +324,7 @@ impl SharedUnit {
             core: Core::new(),
             host: Mutex::new(HostBlocks::default()),
             input_channels: [AtomicU32::new(2), AtomicU32::new(1)],
+            invalidated: AtomicBool::new(false),
         });
         let this = this.set_ivars(Ivars {
             shared: Arc::clone(&shared),
@@ -377,7 +378,8 @@ impl SharedUnit {
         }
         // SAFETY: the host's blocks, which are null or of these types.
         unsafe {
-            let midi: *mut DynBlock<super::midi::Output> = msg_send![self, MIDIOutputEventListBlock];
+            let midi: *mut DynBlock<super::midi::Output> =
+                msg_send![self, MIDIOutputEventListBlock];
             let context: *mut DynBlock<render::Context> = msg_send![self, musicalContextBlock];
             let transport: *mut DynBlock<render::Transport> = msg_send![self, transportStateBlock];
             *shared.host() = HostBlocks {
@@ -453,6 +455,11 @@ impl SharedUnit {
             trigger::TAIL => self.announce("tailTime"),
             trigger::AUDIO_PORTS => self.announce("outputBusses"),
             trigger::RELOAD => self.invalidate(),
+            trigger::INVALIDATE => self
+                .ivars()
+                .shared
+                .invalidated
+                .store(true, Ordering::Release),
             trigger::VALUES | trigger::AT_ACTIVATION => self.announce("allParameterValues"),
             trigger::INFO | trigger::ALL_PARAMS => self.announce("parameterTree"),
             trigger::TWICE => {

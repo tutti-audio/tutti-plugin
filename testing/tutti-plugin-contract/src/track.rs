@@ -27,6 +27,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             the_plugin_reads_the_track_it_is_given,
         ));
     }
+    if format == Format::Au {
+        // Every Audio Unit has a context name to set: there is none without a use for a track.
+        list.retain(|(name, _)| *name != "a_plugin_with_no_use_for_a_track_takes_it");
+    }
     list
 }
 
@@ -50,8 +54,16 @@ fn drums() -> TrackInfo {
     }
 }
 
-/// What the plugin records of [`drums`]: the colour is `0xAARRGGBB`, and no audio channel count is said.
-fn drums_read() -> [(Kind, u32, f64); 3] {
+/// What the plugin records of [`drums`]: the colour is `0xAARRGGBB`, and no audio channel count is said. An Audio
+/// Unit has a name for its track and no colour.
+fn drums_read(format: Format) -> [(Kind, u32, f64); 3] {
+    if format == Format::Au {
+        return [
+            (Kind::Track, NAME, 1.0),
+            (Kind::TrackName, u32::from_le_bytes(*b"Drum"), 5.0),
+            (Kind::TrackColor, 0, 0.0),
+        ];
+    }
     [
         (Kind::Track, NAME | COLOR, 1.0),
         (Kind::TrackName, u32::from_le_bytes(*b"Drum"), 5.0),
@@ -66,7 +78,7 @@ fn told(ctx: &Ctx<'_>) {
     let saved = transcripts(&mut plugin);
     assert_eq!(
         track(&saved.last().expect("a transcript").records),
-        drums_read()
+        drums_read(ctx.format)
     );
     close(plugin);
 }
@@ -81,9 +93,9 @@ fn holds(ctx: &Ctx<'_>) {
     let records = |saved: &[tutti_shared_plugin::transcript::Saved]| {
         track(&saved.last().expect("a transcript").records)
     };
-    let mut expected = drums_read().to_vec();
+    let mut expected = drums_read(ctx.format).to_vec();
     for _ in 0..spec::track_reads_at_activation(ctx.format) {
-        expected.extend(drums_read());
+        expected.extend(drums_read(ctx.format));
     }
     assert_eq!(records(&controller_transcripts(&mut controller)), expected);
 
@@ -104,7 +116,7 @@ fn holds(ctx: &Ctx<'_>) {
     let mut plugin = deactivate(controller, processor);
     assert_eq!(records(&transcripts(&mut plugin)), expected);
     plugin.set_track(&drums()).expect("a track");
-    expected.extend(drums_read());
+    expected.extend(drums_read(ctx.format));
     assert_eq!(records(&transcripts(&mut plugin)), expected);
     close(plugin);
 }
@@ -138,6 +150,7 @@ fn no_support(ctx: &Ctx<'_>) {
             plugin
         }
         Format::Vst3 => crate::cases::load_single_component(ctx),
+        Format::Au => unreachable!("no case of an Audio Unit's"),
     };
     plugin.set_track(&drums()).expect("not an error");
     if ctx.format == Format::Clap {

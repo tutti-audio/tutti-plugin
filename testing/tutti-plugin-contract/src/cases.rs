@@ -59,10 +59,10 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
     list.extend(crate::process::cases(format));
     list.extend(crate::transport::cases(format));
     list.extend(crate::events::cases(format));
-    list.extend(crate::expression::cases());
+    list.extend(crate::expression::cases(format));
     list.extend(crate::modulation::cases(format));
     list.extend(crate::choke::cases(format));
-    list.extend(crate::ump::cases());
+    list.extend(crate::ump::cases(format));
     list.extend(crate::track::cases(format));
     list.extend(crate::note_names::cases(format));
     list.extend(crate::port_configs::cases(format));
@@ -148,6 +148,9 @@ pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
     if matches!(plugin, Plugin::Remote(_)) {
         return saved_transcripts(plugin.save(StatePurpose::Project));
     }
+    if let Some(transcripts) = crate::au::transcripts(plugin) {
+        return transcripts;
+    }
     match plugin.as_clap_mut() {
         Some(clap) => clap_transcripts(clap),
         None => vst3_transcripts(plugin.as_vst3_mut().expect("a plugin is CLAP or VST 3")),
@@ -158,6 +161,9 @@ pub(crate) fn transcripts(plugin: &mut Plugin) -> Vec<Saved> {
 pub(crate) fn controller_transcripts(controller: &mut Controller) -> Vec<Saved> {
     if matches!(controller, Controller::Remote(_)) {
         return saved_transcripts(controller.save(StatePurpose::Project));
+    }
+    if let Some(transcripts) = crate::au::controller_transcripts(controller) {
+        return transcripts;
     }
     match controller.as_clap_mut() {
         Some(clap) => clap_transcripts(clap),
@@ -188,6 +194,9 @@ fn configure_blob(plugin: &mut Plugin, blob: Vec<u8>) {
             .restore(&scripted(blob), StatePurpose::Project)
             .expect("the test plugin takes its script");
     }
+    if crate::au::configure(plugin, &blob) {
+        return;
+    }
     match plugin.as_clap_mut() {
         Some(clap) => clap_configure(clap, &blob),
         None => vst3_configure(
@@ -202,6 +211,9 @@ fn configure_controller_blob(controller: &mut Controller, blob: Vec<u8>) {
         controller
             .restore(&scripted(blob), StatePurpose::Project)
             .expect("the test plugin takes its script");
+        return;
+    }
+    if crate::au::configure_controller(controller, &blob) {
         return;
     }
     match controller.as_clap_mut() {

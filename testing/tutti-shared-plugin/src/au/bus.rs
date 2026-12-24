@@ -80,11 +80,9 @@ fn format(channels: u32, layout: Option<u32>) -> Retained<AVAudioFormat> {
     unsafe {
         match layout {
             Some(tag) => {
-                let layout = AVAudioChannelLayout::initWithLayoutTag(
-                    AVAudioChannelLayout::alloc(),
-                    tag,
-                )
-                .expect("a layout of a known tag");
+                let layout =
+                    AVAudioChannelLayout::initWithLayoutTag(AVAudioChannelLayout::alloc(), tag)
+                        .expect("a layout of a known tag");
                 AVAudioFormat::initStandardFormatWithSampleRate_channelLayout(
                     AVAudioFormat::alloc(),
                     RATE,

@@ -3,7 +3,7 @@
 
 use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_plugin_db::{ClapId, ClassUid, PluginId};
+use tutti_plugin_db::{AuId, ClapId, ClassUid, PluginId};
 use tutti_plugin_types::{
     AudioPort, ErrorKind, EventPort, Expression, Layout, OutEvent, OutNoteId, ParamFlags,
     PortConfig, PortConfigId, PortRole, Ports, ProcessStatus,
@@ -49,6 +49,7 @@ pub fn host_version(format: Format, version: &str) -> &str {
     match format {
         Format::Clap => version,
         Format::Vst3 => "",
+        Format::Au => "",
     }
 }
 
@@ -58,6 +59,7 @@ pub fn gain_as_given(format: Format, normalized: f64) -> f64 {
     match format {
         Format::Clap => -12.0 + 12.0 * normalized,
         Format::Vst3 => normalized,
+        Format::Au => -12.0 + 12.0 * normalized,
     }
 }
 
@@ -68,6 +70,7 @@ pub fn ports_pass_the_bind_point(format: Format) -> bool {
     match format {
         Format::Clap => true,
         Format::Vst3 => false,
+        Format::Au => false,
     }
 }
 
@@ -77,6 +80,7 @@ pub fn asking_for_the_editor_passes_the_bind_point(format: Format) -> bool {
     match format {
         Format::Clap => false,
         Format::Vst3 => true,
+        Format::Au => false,
     }
 }
 
@@ -86,6 +90,7 @@ pub fn track_reads_at_activation(format: Format) -> usize {
     match format {
         Format::Clap => 1,
         Format::Vst3 => 0,
+        Format::Au => 0,
     }
 }
 
@@ -95,6 +100,7 @@ pub fn long_track_name(format: Format) -> Option<ErrorKind> {
     match format {
         Format::Clap => Some(ErrorKind::InvalidInput),
         Format::Vst3 => None,
+        Format::Au => None,
     }
 }
 
@@ -116,6 +122,7 @@ pub fn note_names(format: Format) -> [Named<'static>; 3] {
             ("Snare", Some(0), Some(9), Some(38)),
             ("Middle", None, None, Some(60)),
         ],
+        Format::Au => unreachable!("Apple's interface has no note names"),
     }
 }
 
@@ -159,6 +166,7 @@ pub fn state_parts(format: Format) -> usize {
     match format {
         Format::Clap => 1,
         Format::Vst3 => 2,
+        Format::Au => 1,
     }
 }
 
@@ -167,6 +175,7 @@ pub fn plugin_id(format: Format) -> PluginId {
     match format {
         Format::Clap => clap_id(CLAP_ID),
         Format::Vst3 => PluginId::Vst3(class_uid(VST3_COMPONENT)),
+        Format::Au => au_id(AU_SUBTYPE),
     }
 }
 
@@ -175,11 +184,25 @@ pub fn unknown_id(format: Format) -> PluginId {
     match format {
         Format::Clap => clap_id(CLAP_UNKNOWN),
         Format::Vst3 => PluginId::Vst3(class_uid(VST3_UNKNOWN)),
+        Format::Au => au_id(AU_UNKNOWN),
     }
 }
 
 fn clap_id(text: &str) -> PluginId {
     PluginId::Clap(ClapId::new(text.to_owned()).expect("a usable CLAP id"))
+}
+
+/// The subtype of the test plugin's Audio Unit, a music effect of the manufacturer `Ttti`.
+const AU_SUBTYPE: [u8; 4] = *b"shrd";
+/// A subtype no Audio Unit of that manufacturer has.
+const AU_UNKNOWN: [u8; 4] = *b"nope";
+
+fn au_id(subtype: [u8; 4]) -> PluginId {
+    PluginId::Au(AuId {
+        kind: *b"aumf",
+        subtype,
+        manufacturer: *b"Ttti",
+    })
 }
 
 /// The class a host must not load as a plugin: the test plugin's controller class. `None` where the format has no
@@ -188,6 +211,7 @@ pub fn controller_id(format: Format) -> Option<PluginId> {
     match format {
         Format::Clap => None,
         Format::Vst3 => Some(PluginId::Vst3(class_uid(VST3_CONTROLLER))),
+        Format::Au => None,
     }
 }
 
@@ -197,6 +221,7 @@ pub fn load_records(format: Format) -> &'static [Kind] {
     match format {
         Format::Clap => &[Kind::Init],
         Format::Vst3 => &[Kind::Init, Kind::Connect],
+        Format::Au => &[Kind::Init],
     }
 }
 
@@ -206,6 +231,7 @@ pub fn gaps(format: Format) -> &'static [Gap] {
     match format {
         Format::Clap => &[],
         Format::Vst3 => &[],
+        Format::Au => &[],
     }
 }
 
@@ -221,6 +247,7 @@ pub fn out_sysex_offsets(format: Format) -> [usize; 3] {
     match format {
         Format::Clap => [1, 2, 3],
         Format::Vst3 => [3, 3, 3],
+        Format::Au => [1, 2, 3],
     }
 }
 
@@ -244,6 +271,22 @@ pub fn out_expressions(format: Format) -> Vec<OutEvent<'static>> {
         Expression::Expression(normalized(0.75)),
     );
     let (channel, key, id, list) = match format {
+        // Registered per-note controllers 7, 10, 11 and 74, poly pressure and the per-note bend of MIDI 2.0
+        // (M2-104), as `tutti-plugin-ump` documents their events, on the note of key 60 that sounds, whose id is the
+        // host's to give.
+        Format::Au => (
+            Some(1),
+            NoteNumber::new(60),
+            OutNoteId::new(0),
+            vec![
+                Expression::Volume(Amplitude::new(0.25).expect("an amplitude")),
+                pan,
+                Expression::Expression(normalized(0.75)),
+                brightness,
+                Expression::Pressure(normalized(0.125)),
+                Expression::Tuning(Semitones::new(24.0)),
+            ],
+        ),
         Format::Clap => (
             Some(1),
             NoteNumber::new(60),
@@ -304,6 +347,7 @@ pub fn statuses(format: Format) -> [(u8, ProcessStatus); 4] {
     match format {
         Format::Clap => clap,
         Format::Vst3 => clap.map(|(told, _)| (told, ProcessStatus::Continue)),
+        Format::Au => clap.map(|(told, _)| (told, ProcessStatus::Continue)),
     }
 }
 
@@ -461,6 +505,8 @@ pub(crate) mod menu {
 /// The values of the test plugin's `Script` parameter that make it tell its host something, as the test plugin
 /// documents them.
 pub mod trigger {
+    /// Audio Unit: each render answers that the unit is invalidated.
+    pub const INVALIDATE: u8 = 106;
     /// CLAP: `process` answers `CLAP_PROCESS_CONTINUE_IF_NOT_QUIET` from then on.
     pub const STATUS_CONTINUE_IF_NOT_QUIET: u8 = 82;
     /// CLAP: `process` answers `CLAP_PROCESS_TAIL` from then on.
@@ -686,6 +732,8 @@ pub fn read_tone(format: Format, n: f64) -> f64 {
     match format {
         Format::Clap => (20_000.0 * 1000.0_f64.powf(-n) - 20.0) / 19_980.0,
         Format::Vst3 => n,
+        // The plain range is declared, as CLAP declares it.
+        Format::Au => (20_000.0 * 1000.0_f64.powf(-n) - 20.0) / 19_980.0,
     }
 }
 
@@ -784,6 +832,13 @@ pub fn ports(format: Format) -> Ports {
     let aux_active = match format {
         Format::Clap => true,
         Format::Vst3 => false,
+        // "Bus index 0 is enabled by default" (`AUAudioUnitBus.enabled`).
+        Format::Au => false,
+    };
+    let event_inputs = match format {
+        Format::Clap | Format::Vst3 => "Notes in",
+        // A virtual cable has no name to declare.
+        Format::Au => "MIDI 1",
     };
     Ports {
         audio_inputs: vec![
@@ -796,7 +851,7 @@ pub fn ports(format: Format) -> Ports {
             ChannelMap::STEREO,
             true,
         )],
-        event_inputs: note_port("Notes in"),
+        event_inputs: note_port(event_inputs),
         event_outputs: note_port("Notes out"),
     }
 }
@@ -810,7 +865,7 @@ pub fn ports(format: Format) -> Ports {
 pub fn default_layout(format: Format) -> Layout {
     let aux = match format {
         Format::Clap => Some(ChannelMap::MONO),
-        Format::Vst3 => None,
+        Format::Vst3 | Format::Au => None,
     };
     Layout::new(
         &ports(format),
@@ -827,6 +882,7 @@ pub fn setup_records(format: Format, max_block: u32, rate: f64) -> Vec<(Kind, u3
     match format {
         Format::Clap => vec![(Kind::MinBlock, 1, 0.0), (Kind::Activate, max_block, rate)],
         Format::Vst3 => vec![(Kind::Setup, max_block, rate), (Kind::Activate, 0, 0.0)],
+        Format::Au => vec![(Kind::Activate, max_block, rate)],
     }
 }
 
@@ -838,6 +894,8 @@ pub fn default_port_records(format: Format) -> Vec<(u32, f64)> {
     match format {
         Format::Clap => vec![(0, 1.0), (1, 1.0), (65536, 1.0)],
         Format::Vst3 => vec![(0, 1.0), (1, 0.0), (65536, 1.0)],
+        // A bus is switched by itself; the aux input is off unless the app asks for it.
+        Format::Au => vec![(0, 1.0), (1, 0.0), (65536, 1.0)],
     }
 }
 
@@ -848,6 +906,7 @@ pub fn layout_records(format: Format) -> Vec<(u32, f64)> {
     match format {
         Format::Clap => vec![(0, 1.0), (65536, 1.0)],
         Format::Vst3 => vec![(0, 1.0), (1, 1.0), (65536, 1.0)],
+        Format::Au => vec![(0, 1.0), (65536, 1.0)],
     }
 }
 
@@ -871,6 +930,7 @@ pub fn discrete_error(format: Format) -> ErrorKind {
     match format {
         Format::Clap => ErrorKind::Refused,
         Format::Vst3 => ErrorKind::Unsupported,
+        Format::Au => ErrorKind::Refused,
     }
 }
 
@@ -912,6 +972,16 @@ pub fn closing_records(format: Format) -> Vec<Vec<Kind>> {
                 Kind::Terminate,
             ],
         ],
+        Format::Au => vec![vec![
+            Kind::Init,
+            Kind::PortActive,
+            Kind::PortActive,
+            Kind::PortActive,
+            Kind::RenderMode,
+            Kind::Activate,
+            Kind::Deactivate,
+            Kind::Terminate,
+        ]],
     }
 }
 
@@ -926,6 +996,7 @@ pub fn unreadable_port(format: Format) -> ErrorKind {
     match format {
         Format::Clap => ErrorKind::Malformed,
         Format::Vst3 => ErrorKind::Refused,
+        Format::Au => unreachable!("Apple's interface has no unreadable bus"),
     }
 }
 
@@ -935,6 +1006,7 @@ pub fn unreadable_param_cause(format: Format) -> &'static str {
     match format {
         Format::Clap => "not a whole number of steps",
         Format::Vst3 => "negative step count",
+        Format::Au => "invalid range",
     }
 }
 
@@ -1039,6 +1111,7 @@ pub fn silent_input_mask(format: Format) -> f64 {
     match format {
         Format::Clap => 1.0,
         Format::Vst3 => 1.0,
+        Format::Au => 1.0,
     }
 }
 
@@ -1048,6 +1121,7 @@ pub fn block_ports(format: Format) -> Vec<(u32, f64)> {
     match format {
         Format::Clap => vec![(0, 2.0), (1, 1.0), (65536, 2.0)],
         Format::Vst3 => vec![(0, 2.0), (1, 1.0), (65536, 2.0)],
+        Format::Au => vec![(0, 2.0), (1, 1.0), (65536, 2.0)],
     }
 }
 
@@ -1057,6 +1131,7 @@ pub fn reset_records(format: Format) -> Vec<Kind> {
     match format {
         Format::Clap => vec![Kind::Reset],
         Format::Vst3 => vec![Kind::StopProcessing, Kind::StartProcessing],
+        Format::Au => vec![Kind::Reset],
     }
 }
 
@@ -1068,6 +1143,8 @@ pub fn narrow_output(format: Format) -> (u64, u64) {
     match format {
         Format::Clap => (1, 1),
         Format::Vst3 => (0, 2),
+        // An Audio Unit writes no parameter changes.
+        Format::Au => (0, 0),
     }
 }
 
@@ -1080,6 +1157,15 @@ pub fn flags(format: Format, param: &Param) -> ParamFlags {
             param.flags.difference(MODULATED) | ParamFlags::READ_ONLY
         }
         Format::Vst3 => param.flags.difference(MODULATED),
+        // `AudioUnitParameterOptions` hides a parameter from a person, which a host need not be told of; a stepped one
+        // is told as an indexed one, and there is no modulation. `Hidden` is one a host cannot automate.
+        Format::Au => {
+            let mut flags = param.flags.difference(MODULATED | ParamFlags::HIDDEN);
+            if param.steps.is_some() {
+                flags |= ParamFlags::ENUM;
+            }
+            flags
+        }
     }
 }
 
@@ -1088,6 +1174,7 @@ pub fn modulatable(format: Format) -> bool {
     match format {
         Format::Clap => true,
         Format::Vst3 => false,
+        Format::Au => false,
     }
 }
 
@@ -1096,6 +1183,7 @@ pub fn chokes(format: Format) -> bool {
     match format {
         Format::Clap => true,
         Format::Vst3 => false,
+        Format::Au => false,
     }
 }
 
@@ -1125,12 +1213,29 @@ pub fn sent(format: Format, id: u32, n: f64) -> f64 {
             _ => (3.0 * n).round(),
         },
         Format::Vst3 => n,
+        // Apple's interface takes plain values, as `AUValue`, an f32.
+        Format::Au => match id {
+            id::GAIN => f64::from((-12.0 + 12.0 * n) as f32),
+            _ => (3.0 * n).round(),
+        },
     }
 }
 
 /// The state flags of a transport, from the two headers: CLAP `clap_transport_flags`, VST 3
 /// `ProcessContext::StatesAndFlags`.
 pub mod transport {
+    /// Audio Unit's: `AUHostTransportStateFlags`.
+    pub mod au {
+        /// `AUHostTransportStateChanged`.
+        pub const CHANGED: u32 = 1 << 0;
+        /// `AUHostTransportStateMoving`.
+        pub const MOVING: u32 = 1 << 1;
+        /// `AUHostTransportStateRecording`.
+        pub const RECORDING: u32 = 1 << 2;
+        /// `AUHostTransportStateCycling`.
+        pub const CYCLING: u32 = 1 << 3;
+    }
+
     /// CLAP's.
     pub mod clap {
         /// `CLAP_TRANSPORT_HAS_TEMPO`.

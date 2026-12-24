@@ -78,6 +78,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             "a_position_that_is_not_finite_refuses_the_block",
             positions_in_vst3 as Case,
         )]),
+        Format::Au => {}
     }
     list
 }
@@ -253,6 +254,25 @@ fn a_transport_is_told(ctx: &Ctx<'_>) {
                 ],
             }
         }
+        // The musical context and the state, all of each.
+        Format::Au => {
+            use spec::transport::au;
+            Told {
+                flags: Some(au::CHANGED | au::MOVING),
+                values: vec![
+                    (field::TEMPO, 120.0),
+                    (field::SIGNATURE_NUMERATOR, 4.0),
+                    (field::SIGNATURE_DENOMINATOR, 4.0),
+                    (field::BEATS, 3.5),
+                    // Half a beat at 120 bpm and 48 kHz.
+                    (field::SAMPLES_TO_NEXT_BEAT, 12_000.0),
+                    (field::BAR_START, 0.0),
+                    (field::PROJECT_SAMPLES, 0.0),
+                    (field::LOOP_START_BEATS, 0.0),
+                    (field::LOOP_END_BEATS, 0.0),
+                ],
+            }
+        }
     };
     assert_eq!(got, expected);
 }
@@ -279,7 +299,7 @@ fn the_bar_is_told(ctx: &Ctx<'_>) {
         let place = got.values_of([field::BEATS, field::BAR_START, field::BAR_NUMBER]);
         let expected = match ctx.format {
             Format::Clap => [Some(beat * ONE), Some(start * ONE), Some(index)],
-            Format::Vst3 => [Some(beat), Some(start), None],
+            Format::Vst3 | Format::Au => [Some(beat), Some(start), None],
         };
         assert_eq!(place, expected, "{beats}/{note} at beat {beat}");
     }
@@ -305,6 +325,9 @@ fn the_project_time_is_told(ctx: &Ctx<'_>) {
             Format::Vst3 => {
                 assert_eq!(got.value(field::PROJECT_SAMPLES), Some(frames as f64));
                 assert_eq!(got.value(field::SAMPLE_RATE), Some(rate.get()));
+            }
+            Format::Au => {
+                assert_eq!(got.value(field::PROJECT_SAMPLES), Some(frames as f64));
             }
         }
     }
@@ -354,6 +377,13 @@ fn a_loop_is_told(ctx: &Ctx<'_>) {
             assert_eq!(got[1].flags.map(|f| f & cycle), Some(0));
             assert_eq!(loops(&got[1]), [None; 4]);
         }
+        Format::Au => {
+            let cycling = spec::transport::au::CYCLING;
+            assert_eq!(got[0].flags.map(|f| f & cycling), Some(cycling));
+            assert_eq!(loops(&got[0]), [Some(4.0), Some(12.0), None, None]);
+            assert_eq!(got[1].flags.map(|f| f & cycling), Some(0));
+            assert_eq!(loops(&got[1]), [Some(0.0), Some(0.0), None, None]);
+        }
     }
 }
 
@@ -383,6 +413,15 @@ fn playing_and_recording(ctx: &Ctx<'_>) {
                 vst3::SYSTEM_TIME,
                 vst3::SYSTEM_TIME | vst3::PLAYING,
                 vst3::SYSTEM_TIME | vst3::RECORDING,
+            )
+        }
+        // Each block starts or stops, which is a change.
+        Format::Au => {
+            use spec::transport::au;
+            (
+                au::CHANGED,
+                au::CHANGED | au::MOVING,
+                au::CHANGED | au::RECORDING,
             )
         }
     };
@@ -457,13 +496,37 @@ fn what_is_not_known_is_not_flagged(ctx: &Ctx<'_>) {
                 ],
             )
         }
+        // The tempo, the meter and the position are no flags of the state.
+        Format::Au => {
+            use spec::transport::au;
+            (
+                au::MOVING | au::RECORDING | au::CYCLING,
+                [au::MOVING, au::RECORDING, au::CYCLING, 0, 0, 0, 0],
+            )
+        }
     };
+    // Whether an Audio Unit's transport changed is the follower's to say, and is checked on its own.
+    let changed = match ctx.format {
+        Format::Clap | Format::Vst3 => 0,
+        Format::Au => spec::transport::au::CHANGED,
+    };
+    let got: Vec<Told> = got
+        .into_iter()
+        .map(|told| Told {
+            flags: told.flags.map(|flags| flags & !changed),
+            ..told
+        })
+        .collect();
     assert_eq!(got[0].flags, Some(all), "everything known");
     for ((name, _), (told, unset)) in table.iter().zip(got[1..].iter().zip(unset)) {
         assert_eq!(told.flags, Some(all & !unset), "without {name}");
     }
     if ctx.format == Format::Vst3 {
         assert_eq!(got[0].value(field::PROJECT_SAMPLES), Some(480_000.0));
+        assert_eq!(got[7].value(field::PROJECT_SAMPLES), Some(0.0));
+    }
+    if ctx.format == Format::Au {
+        assert_eq!(got[4].value(field::TEMPO), None, "no tempo, no context");
         assert_eq!(got[7].value(field::PROJECT_SAMPLES), Some(0.0));
     }
 }
@@ -483,6 +546,11 @@ fn a_block_without_a_transport(ctx: &Ctx<'_>) {
                 (field::SAMPLE_RATE, 48_000.0),
                 (field::PROJECT_SAMPLES, 0.0),
             ],
+        },
+        // The unit's asks are not answered.
+        Format::Au => Told {
+            flags: None,
+            values: Vec::new(),
         },
     };
     assert_eq!(got[0], expected());
@@ -517,6 +585,14 @@ fn the_steady_time_is_apart(ctx: &Ctx<'_>) {
                 times,
                 [[1000.0, -5.0], [1064.0, 96_000.0], [1128.0, 0.0]].map(|t| t.map(Some))
             );
+        }
+        // The steady time is the block's sample time, checked above.
+        Format::Au => {
+            let times: Vec<_> = got
+                .iter()
+                .map(|t| t.value(field::PROJECT_SAMPLES))
+                .collect();
+            assert_eq!(times, [-5.0, 96_000.0, 0.0].map(Some));
         }
     }
     end(controller, processor);

@@ -39,6 +39,16 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("a_block_says_what_it_left_for_the_take", left_for_the_take),
         ("an_inactive_plugin_is_flushed_for_its_edits", flushed),
     ];
+    if format == Format::Au {
+        // The unit's edits are its parameters' already: a block has nothing to leave for the take, and its tree
+        // declares every address an edit can have.
+        list.retain(|(name, _)| {
+            !matches!(
+                *name,
+                "a_block_says_what_it_left_for_the_take" | "an_edit_of_an_undeclared_parameter"
+            )
+        });
+    }
     list.extend(format_cases(format));
     list
 }
@@ -71,6 +81,26 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             ("a_group_of_gestures", a_group),
             ("a_group_of_values", a_group_of_values),
             ("a_request_for_the_editor_is_told_once", the_editor),
+        ],
+        // Apple's interface has no groups of edits and no call that asks for the editor.
+        Format::Au => vec![
+            (
+                "an_edited_value_reaches_the_processor",
+                reaches_the_processor,
+            ),
+            (
+                "an_edit_of_a_read_only_parameter_is_delivered",
+                hidden_and_read_only,
+            ),
+            (
+                "a_value_set_after_an_edit_is_the_one_kept",
+                set_after_an_edit,
+            ),
+            ("the_echo_of_a_set_value_is_no_edit", the_echo),
+            ("edits_before_activation_are_not_lost", before_activation),
+            ("edits_during_activation_are_not_lost", during_activation),
+            ("an_inactive_plugins_edits_are_taken", inactive),
+            ("deactivation_returns_the_edits_not_taken", not_taken),
         ],
     }
 }
@@ -125,7 +155,16 @@ fn edit_of(param: u32, kind: EditKind) -> Notice {
 fn clap(format: Format) -> bool {
     match format {
         Format::Clap => true,
-        Format::Vst3 => false,
+        Format::Vst3 | Format::Au => false,
+    }
+}
+
+/// Whether an edited value is one the host still has to give the processor: a VST 3 controller's is, and an Audio
+/// Unit's parameter has it already.
+fn owed(format: Format, values: Vec<(u32, f64)>) -> Vec<(u32, f64)> {
+    match format {
+        Format::Clap | Format::Vst3 => values,
+        Format::Au => Vec::new(),
     }
 }
 
@@ -160,6 +199,19 @@ fn script(controller: &mut Controller, told: u8) {
     controller
         .set(ParamId::new(id::SCRIPT), value)
         .expect("a value");
+}
+
+/// The values the processor gave the plugin, all at offset 0.
+fn changes(controller: &mut Controller) -> Vec<(u32, f64)> {
+    let changes = param_changes(controller);
+    assert!(changes.iter().all(|change| change.2 == 0), "{changes:?}");
+    changes.iter().map(|change| (change.0, change.1)).collect()
+}
+
+/// The plugin's value of parameter `param` is `at`, to what an f32 keeps of it.
+fn near(controller: &mut Controller, param: u32, at: f64) {
+    let value = controller.value(ParamId::new(param)).expect("a value");
+    assert!((value.get() - at).abs() < 1e-6, "{value:?} is not {at}");
 }
 
 fn pending(controller: &Controller) -> Vec<(u32, f64)> {
@@ -292,6 +344,11 @@ fn mixed(ctx: &Ctx<'_>) {
     let mut expected = vec![begin(gain), value(gain, 0.25), done(gain)];
     match out {
         Some(out) => assert_eq!(written(&out), [(gain, 0.125), (gain, 0.5)]),
+        // Each value is told, in the order of the unit's events.
+        None if ctx.format == Format::Au => {
+            expected.insert(0, value(gain, 0.125));
+            expected.push(value(gain, 0.5));
+        }
         // The binding keeps the latest value alone, which came after the gesture.
         None => expected.push(value(gain, 0.5)),
     }
@@ -379,15 +436,21 @@ fn after_the_levels(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     let gain = id::GAIN;
     edit(ctx, &mut controller, &mut processor, trigger::EDIT_GESTURE);
-    trigger_controller(&mut controller, 0, trigger::DIRTY, None);
+    // Apple's interface has no dirty state: the level is that every value changed.
+    let (told, level) = match ctx.format {
+        Format::Clap | Format::Vst3 => (trigger::DIRTY, Notice::StateDirty),
+        Format::Au => (
+            trigger::VALUES,
+            Notice::ParamsChanged {
+                values: true,
+                info: false,
+            },
+        ),
+    };
+    trigger_controller(&mut controller, 0, told, None);
     assert_eq!(
         controller.take_notices(),
-        [
-            Notice::StateDirty,
-            begin(gain),
-            value(gain, 0.5),
-            done(gain)
-        ]
+        [level, begin(gain), value(gain, 0.5), done(gain)]
     );
     end(controller, processor);
 }
@@ -511,9 +574,14 @@ fn reaches_the_processor(ctx: &Ctx<'_>) {
     };
     assert_eq!(pending(&controller), early, "before the take");
     assert_eq!(controller.take_notices(), [value(id::GAIN, 0.125)]);
-    assert_eq!(pending(&controller), [(id::GAIN, 0.125)]);
+    assert_eq!(
+        pending(&controller),
+        owed(ctx.format, vec![(id::GAIN, 0.125)])
+    );
+    near(&mut controller, id::GAIN, 0.125);
     run(&mut processor);
-    assert_eq!(param_changes(&mut controller), [(id::GAIN, 0.125, 0)]);
+    let given = owed(ctx.format, vec![(id::GAIN, 0.125)]);
+    assert_eq!(changes(&mut controller), given);
     assert_eq!(pending(&controller), []);
     end(controller, processor);
 }
@@ -526,11 +594,12 @@ fn hidden_and_read_only(ctx: &Ctx<'_>) {
         controller.take_notices(),
         [value(meter, 0.5), value(hidden, 1.0)]
     );
-    assert_eq!(pending(&controller), [(meter, 0.5), (hidden, 1.0)]);
+    let told = vec![(meter, 0.5), (hidden, 1.0)];
+    assert_eq!(pending(&controller), owed(ctx.format, told.clone()));
     run(&mut processor);
-    let mut given = param_changes(&mut controller);
+    let mut given = changes(&mut controller);
     given.sort_by_key(|p| p.0);
-    assert_eq!(given, [(meter, 0.5, 0), (hidden, 1.0, 0)]);
+    assert_eq!(given, owed(ctx.format, told));
     end(controller, processor);
 }
 
@@ -542,9 +611,14 @@ fn set_after_an_edit(ctx: &Ctx<'_>) {
         .set(ParamId::new(id::GAIN), n(0.875))
         .expect("a value");
     assert_eq!(controller.take_notices(), [value(id::GAIN, 0.125)]);
-    assert_eq!(pending(&controller), [(id::GAIN, 0.875)]);
+    assert_eq!(
+        pending(&controller),
+        owed(ctx.format, vec![(id::GAIN, 0.875)])
+    );
+    near(&mut controller, id::GAIN, 0.875);
     run(&mut processor);
-    assert_eq!(param_changes(&mut controller), [(id::GAIN, 0.875, 0)]);
+    let given = owed(ctx.format, vec![(id::GAIN, 0.875)]);
+    assert_eq!(changes(&mut controller), given);
     end(controller, processor);
 }
 
@@ -569,9 +643,11 @@ fn activated_with_trigger(ctx: &Ctx<'_>, told: u8) {
         controller.take_notices(),
         [begin(gain), value(gain, 0.5), done(gain)]
     );
-    assert_eq!(pending(&controller), [(gain, 0.5)]);
+    assert_eq!(pending(&controller), owed(ctx.format, vec![(gain, 0.5)]));
+    near(&mut controller, gain, 0.5);
     run(&mut processor);
-    assert_eq!(param_changes(&mut controller), [(gain, 0.5, 0)]);
+    let given = owed(ctx.format, vec![(gain, 0.5)]);
+    assert_eq!(changes(&mut controller), given);
     end(controller, processor);
 }
 
@@ -681,5 +757,9 @@ fn not_taken(ctx: &Ctx<'_>) {
         deactivated.notices,
         [begin(gain), value(gain, 0.5), done(gain)]
     );
-    assert_eq!(deactivated.pending, [(ParamId::new(gain), n(0.5))]);
+    let pending: &[_] = match ctx.format {
+        Format::Au => &[],
+        Format::Clap | Format::Vst3 => &[(ParamId::new(gain), n(0.5))],
+    };
+    assert_eq!(deactivated.pending, pending);
 }

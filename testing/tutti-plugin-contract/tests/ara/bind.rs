@@ -25,6 +25,7 @@ fn companion(format: Format) -> Companion {
     match format {
         Format::Clap => Companion::Clap,
         Format::Vst3 => Companion::Vst3,
+        Format::Au => unreachable!("no ARA shell of an Audio Unit's"),
     }
 }
 
@@ -33,6 +34,7 @@ pub(crate) fn ports(format: Format) -> usize {
     match format {
         Format::Clap => 0,
         Format::Vst3 => 1,
+        Format::Au => unreachable!("no ARA shell of an Audio Unit's"),
     }
 }
 
@@ -47,7 +49,7 @@ fn refused<T>(result: Result<T, tutti_ara::Error>, kind: ErrorKind, why: &str) {
 
 fn a_plugin_gives_its_own_factory(hosting: &Hosting) {
     let rig = Rig::ara_shell();
-    for &format in Format::ALL {
+    for &format in Format::WITH_ARA {
         let plugin = shell(hosting, &rig, format);
         let factory = plugin
             .ara_factory()
@@ -61,7 +63,7 @@ fn a_plugin_gives_its_own_factory(hosting: &Hosting) {
 
 fn a_plugin_without_ara_has_no_factory(hosting: &Hosting) {
     let rig = Rig::new();
-    for &format in Format::ALL {
+    for &format in Format::WITH_ARA {
         let plugin = test_plugin(hosting, &rig, format);
         let factory = plugin.ara_factory().expect("readable");
         assert!(factory.is_none(), "{format}");
@@ -71,7 +73,7 @@ fn a_plugin_without_ara_has_no_factory(hosting: &Hosting) {
 
 fn a_bound_plugin_renders_regions_across_an_activation(hosting: &Hosting) {
     let rig = Rig::ara_shell();
-    for &format in Format::ALL {
+    for &format in Format::WITH_ARA {
         let mut plugin = shell(hosting, &rig, format);
         let (init, document) = document(&plugin);
         let roles = RENDERER | Roles::EDITOR_RENDERER;
@@ -119,7 +121,7 @@ fn a_bound_plugin_renders_regions_across_an_activation(hosting: &Hosting) {
 
 fn a_plugin_is_bound_once(hosting: &Hosting) {
     let rig = Rig::ara_shell();
-    for &format in Format::ALL {
+    for &format in Format::WITH_ARA {
         let mut plugin = shell(hosting, &rig, format);
         let (_init, document) = document(&plugin);
         let _bound = plugin
@@ -136,7 +138,7 @@ fn a_plugin_is_bound_once(hosting: &Hosting) {
 
 fn a_bind_after_an_activation_is_refused(hosting: &Hosting) {
     let rig = Rig::ara_shell();
-    for &format in Format::ALL {
+    for &format in Format::WITH_ARA {
         let plugin = shell(hosting, &rig, format);
         let (_init, document) = document(&plugin);
         let (controller, processor) = plugin.activate();
@@ -173,13 +175,14 @@ fn a_bind_after_a_restore_or_an_editor_is_refused(hosting: &Hosting) {
 fn a_plugin_without_ara_is_not_bound(hosting: &Hosting) {
     let shells = Rig::ara_shell();
     let test_plugins = Rig::new();
-    for &format in Format::ALL {
+    for &format in Format::WITH_ARA {
         let of_the_format = shell(hosting, &shells, format);
         let (_init, document) = document(&of_the_format);
         let mut plugin = test_plugin(hosting, &test_plugins, format);
         let why = match format {
             Format::Clap => "no ARA plug-in extension",
             Format::Vst3 => "no IPlugInEntryPoint2",
+            Format::Au => unreachable!("no ARA shell of an Audio Unit's"),
         };
         refused(
             plugin.bind_ara(&document, RENDERER, RENDERER),

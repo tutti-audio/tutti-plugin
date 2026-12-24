@@ -17,6 +17,10 @@ use crate::spec::menu::{AT, items, outline};
 use crate::spec::{id, trigger};
 
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
+    // Apple's interface has no menus.
+    if format == Format::Au {
+        return Vec::new();
+    }
     let mut list: Vec<(&'static str, Case)> = vec![
         ("a_menu_the_plugin_asks_for_is_a_notice", requested),
         ("the_chosen_item_runs_and_no_other", chosen),
@@ -36,6 +40,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             ("listed_and_asked_for_items_live_side_by_side", side_by_side),
         ]),
         Format::Vst3 => list.push(("a_vst3_plugin_is_not_asked_for_items", not_listed)),
+        Format::Au => {}
     }
     list
 }
@@ -132,6 +137,7 @@ fn requested(ctx: &Ctx<'_>) {
     let position = match ctx.format {
         Format::Clap => MenuPosition::Screen { screen: 0, x, y },
         Format::Vst3 => MenuPosition::Window { x, y },
+        Format::Au => unreachable!("an Audio Unit has no menus"),
     };
     assert_eq!(request.position, position);
     assert_eq!(outline(&request.items), items(ctx.format, false));

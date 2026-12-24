@@ -151,7 +151,7 @@ impl Case {
 
 fn a_reader_is_opened_with_the_source_s_format_and_dropped_with_its_access(hosting: &Hosting) {
     let rig = Rig::ara_shell();
-    for &format in Format::ALL {
+    for &format in Format::WITH_ARA {
         let mut case = Case::new(hosting, &rig, format);
         for (id, channels, is_64_bit) in [(1, 2, false), (4, 6, true)] {
             let source = AudioSourceId::new(id);

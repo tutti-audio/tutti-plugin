@@ -115,7 +115,7 @@ fn message(core: &Core, sysex: &mut SysEx, cable: u8, offset: u32, first: u32, s
                 channel: u16::from(b1 & 0x0F),
                 key: u16::from(b2),
                 id: -1,
-                velocity: f64::from(second >> 16) / f64::from(u16::MAX),
+                velocity: velocity((second >> 16) as u16),
                 offset,
             }),
             _ => core.aimed(
@@ -126,6 +126,16 @@ fn message(core: &Core, sysex: &mut SysEx, cable: u8, offset: u32, first: u32, s
             ),
         },
         _ => {}
+    }
+}
+
+/// A MIDI 2.0 velocity from 0 to 1, with the centre of its range at one half (M2-115, Min-Center-Max scaling).
+fn velocity(raw: u16) -> f64 {
+    let centre = 0x8000_u16;
+    if raw <= centre {
+        f64::from(raw) / f64::from(centre) / 2.0
+    } else {
+        0.5 + f64::from(raw - centre) / f64::from(u16::MAX - centre) / 2.0
     }
 }
 

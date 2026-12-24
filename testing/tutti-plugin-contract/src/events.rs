@@ -64,6 +64,17 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ),
         ("pushes_and_blocks_allocate_nothing", nothing_allocates),
     ];
+    if format == Format::Au {
+        // Nothing tells two notes of one key apart in a packet, and a value the processor is not given goes to the
+        // unit at once, so it waits for no block.
+        list.retain(|(name, _)| {
+            !matches!(
+                *name,
+                "a_note_off_finds_a_note_without_an_id"
+                    | "pushed_changes_go_before_set_values_wait"
+            )
+        });
+    }
     list.extend(format_cases(format));
     list
 }
@@ -84,6 +95,7 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             "a_change_starts_from_what_the_plugin_wrote",
             the_kept_value_follows_the_plugin,
         )],
+        Format::Au => vec![],
     }
 }
 
@@ -106,6 +118,9 @@ pub(crate) enum Seen {
     Modulation(u32, f64, u32),
     /// The address, the note id (-1 for none) and the offset.
     Choke(u32, i32, u32),
+    /// An Audio Unit's MIDI 2.0 channel voice message other than a note's start or end: the two words of its packet,
+    /// and the offset.
+    Ump(u32, u32, u32),
 }
 
 /// The test plugin's events and values, in the order it was given them.
@@ -136,6 +151,11 @@ fn seen(saved: &Saved) -> Vec<Seen> {
             Kind::NoteChoke => {
                 let at = records.next().expect("the offset follows").value;
                 seen.push(Seen::Choke(record.id, record.value as i32, at as u32));
+            }
+            Kind::Ump => {
+                let _note = records.next().expect("the port follows");
+                let at = records.next().expect("the offset follows").value;
+                seen.push(Seen::Ump(record.id, record.value as u32, at as u32));
             }
             Kind::Midi => {
                 let at = records.next().expect("the offset follows").value;
@@ -172,6 +192,15 @@ fn seen(saved: &Saved) -> Vec<Seen> {
         }
     }
     seen
+}
+
+/// The note id the plugin is given for the app's `id`: Apple's interface carries MIDI 2.0 packets, whose notes have
+/// none.
+fn told_id(format: Format, id: i32) -> i32 {
+    match format {
+        Format::Clap | Format::Vst3 => id,
+        Format::Au => -1,
+    }
 }
 
 pub(crate) fn heard(controller: &mut Controller) -> Vec<Seen> {
@@ -330,8 +359,8 @@ fn notes_arrive(ctx: &Ctx<'_>) {
     assert_eq!(out, expected, "the key is down from 10 to 20");
     let at = note_address(0, 3, 60);
     let sent = [
-        Seen::Note(true, at, 7, 10, 0.5),
-        Seen::Note(false, at, 7, 20, 0.25),
+        Seen::Note(true, at, told_id(ctx.format, 7), 10, 0.5),
+        Seen::Note(false, at, told_id(ctx.format, 7), 20, 0.25),
     ];
     assert_eq!(heard(&mut controller), sent);
     run(&mut processor);
@@ -352,8 +381,8 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
     push_value(&mut processor, 37, spec::id::GAIN, 0.25);
     run(&mut processor);
     let at = address(60);
-    let note_off = Seen::Note(false, at, 1, 37, 0.25);
-    let note_on = Seen::Note(true, at, 2, 37, 0.5);
+    let note_off = Seen::Note(false, at, told_id(ctx.format, 1), 37, 0.25);
+    let note_on = Seen::Note(true, at, told_id(ctx.format, 2), 37, 0.5);
     let value = Seen::Param(
         spec::id::GAIN,
         spec::sent(ctx.format, spec::id::GAIN, 0.25),
@@ -362,7 +391,7 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
     let all = heard(&mut controller);
     match ctx.format {
         Format::Clap => assert_eq!(all[1..], [value, note_off, note_on]),
-        Format::Vst3 => {
+        Format::Vst3 | Format::Au => {
             let notes: Vec<_> = all[1..]
                 .iter()
                 .filter(|s| matches!(s, Seen::Note(..)))
@@ -383,7 +412,10 @@ fn a_note_of_no_length(ctx: &Ctx<'_>) {
     run(&mut processor);
     let all = notes(&mut controller);
     let id = all[0].2;
-    assert!(id >= 0, "the layer gave an id: {all:?}");
+    match ctx.format {
+        Format::Clap | Format::Vst3 => assert!(id >= 0, "the layer gave an id: {all:?}"),
+        Format::Au => assert_eq!(id, -1, "{all:?}"),
+    }
     assert_eq!(
         all,
         [(true, address(62), id, 5), (false, address(62), id, 5)]
@@ -429,7 +461,7 @@ fn a_full_note_table(ctx: &Ctx<'_>) {
     push(&mut processor, 1, on(61, None));
     run(&mut processor);
     let all = notes(&mut controller);
-    assert!(all[0].2 >= 0);
+    assert_eq!(all[0].2 >= 0, ctx.format != Format::Au);
     assert_eq!(all[1].2, -1, "{all:?}");
     assert_eq!(processor.counts().notes_untracked, 1);
     reset(&mut processor);
@@ -456,9 +488,9 @@ fn reset_stops_notes(ctx: &Ctx<'_>) {
     assert_eq!(
         after,
         [
-            Seen::Note(false, address(60), 1, 0, 0.0),
-            Seen::Note(false, address(64), 2, 0, 0.0),
-            Seen::Note(true, address(67), 3, 8, 0.5),
+            Seen::Note(false, address(60), told_id(ctx.format, 1), 0, 0.0),
+            Seen::Note(false, address(64), told_id(ctx.format, 2), 0, 0.0),
+            Seen::Note(true, address(67), told_id(ctx.format, 3), 8, 0.5),
         ]
     );
     run(&mut processor);
@@ -467,7 +499,10 @@ fn reset_stops_notes(ctx: &Ctx<'_>) {
     reset(&mut processor);
     reset(&mut processor);
     run(&mut processor);
-    assert_eq!(notes(&mut controller)[5..], [(false, address(67), 3, 0)]);
+    assert_eq!(
+        notes(&mut controller)[5..],
+        [(false, address(67), told_id(ctx.format, 3), 0)]
+    );
     end(controller, processor);
 }
 
@@ -492,7 +527,13 @@ fn a_failed_block_keeps_the_table(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(
         heard(&mut controller)[before..],
-        [Seen::Note(false, address(60), 1, 0, 0.0)]
+        [Seen::Note(
+            false,
+            address(60),
+            told_id(ctx.format, 1),
+            0,
+            0.0
+        )]
     );
     end(controller, processor);
 }
@@ -591,7 +632,7 @@ fn refused_pushes(ctx: &Ctx<'_>) {
     ];
     // VST 3 has no event for a controller or a program change, and the test plugin maps no parameter to this one.
     events.extend(match ctx.format {
-        Format::Clap => Vec::<(PushErrorKind, Timed<Event<'_>>)>::new(),
+        Format::Clap | Format::Au => Vec::<(PushErrorKind, Timed<Event<'_>>)>::new(),
         Format::Vst3 => {
             let other = [
                 Message::ControlChange {
@@ -624,7 +665,7 @@ fn refused_pushes(ctx: &Ctx<'_>) {
     ];
     // VST 3 reads a hidden parameter as read-only; CLAP says no such thing.
     let hidden: Option<(PushErrorKind, Timed<ParamChange>)> = match ctx.format {
-        Format::Clap => None,
+        Format::Clap | Format::Au => None,
         Format::Vst3 => Some((PushErrorKind::ReadOnly, change(10, spec::id::HIDDEN, 0.5))),
     };
     changes.extend(hidden);
@@ -640,7 +681,7 @@ fn refused_pushes(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(
         notes(&mut controller),
-        [(true, address(60), 1, 10)],
+        [(true, address(60), told_id(ctx.format, 1), 10)],
         "the block runs with what was taken"
     );
     let ids: Vec<u32> = param_changes(&mut controller).iter().map(|p| p.0).collect();
@@ -710,6 +751,9 @@ fn a_change_is_a_step(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
+/// The change a set value is in a block, of the changes [`changes_as_the_format_reads_them`] expects.
+const SET: (u32, f64) = (0, 0.5);
+
 /// CLAP's value event is a step, so each change is one event. VST 3 reads points as a line, so each change is the value
 /// before it one sample earlier and then its own, unless a point is there already or it is at offset 0; two at one
 /// offset are one point. `Gain` starts at 0.5 normalized.
@@ -727,6 +771,12 @@ fn changes_as_the_format_reads_them(ctx: &Ctx<'_>) {
                 .map(|&(at, v)| (at, spec::sent(ctx.format, gain, v)))
                 .collect(),
             Format::Vst3 => vst3.to_vec(),
+            // Each change is a step, as CLAP's is; a set value is the unit's at once, and no change of a block.
+            Format::Au => clap
+                .iter()
+                .filter(|&&change| change != SET)
+                .map(|&(at, v)| (at, spec::sent(ctx.format, gain, v)))
+                .collect(),
         };
         assert_eq!(new, expected);
     };

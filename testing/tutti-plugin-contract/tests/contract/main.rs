@@ -31,6 +31,7 @@ fn expected_gaps(format: Format) -> usize {
     match format {
         Format::Clap => 0,
         Format::Vst3 => 0,
+        Format::Au => 0,
     }
 }
 

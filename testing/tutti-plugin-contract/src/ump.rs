@@ -16,7 +16,11 @@ use crate::events::{Seen, address, heard, key, push, run, start};
 use crate::process::end;
 
 /// The cases of the converter.
-pub(crate) fn cases() -> Vec<(&'static str, Case)> {
+pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
+    // An Audio Unit is given packets, so there is nothing to convert for it: `events` checks them.
+    if format == Format::Au {
+        return Vec::new();
+    }
     vec![(
         "converted_packets_arrive_with_one_id_per_note",
         converted_packets_arrive,
@@ -59,6 +63,7 @@ fn converted_packets_arrive(ctx: &Ctx<'_>) {
             Format::Clap => (semitones, address(note)),
             // A VST 3 note expression names no channel or key.
             Format::Vst3 => (semitones / 240.0 + 0.5, note_address(0, 0, 0)),
+            Format::Au => unreachable!("no case of an Audio Unit's"),
         };
         Seen::Expression(2, value, to, id, at)
     };

@@ -5,12 +5,14 @@
 pub(crate) mod served;
 
 use std::cell::{Cell, RefCell};
+use std::fmt;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::hosting::answer_now;
+use crate::au::settle;
 use crate::hosting::{Controller, Plugin, Processor};
 use crate::menus::{action, ask, menus, ran, refused};
+use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 use tutti_plugin_host::Editor;
 use tutti_plugin_types::{EditorSize, ErrorKind, Host, MenuPosition, Notice, PluginSource};
 use tutti_shared_plugin::Window;
@@ -45,6 +47,10 @@ const LARGEST: u32 = 0x7fff_ffff;
 
 /// The cases of the editor.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
+    // An Audio Unit's editor is a view it makes later, with none of the calls the other formats are checked for.
+    if format == Format::Au {
+        return au_cases();
+    }
     let mut list: Vec<(&'static str, Case)> = vec![
         ("an_editor_is_called_in_the_headers_order", order_inactive),
         ("an_active_plugins_editor_is_called_in_order", order_active),
@@ -99,13 +105,103 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             ),
         ],
         Format::Vst3 => vec![("a_negative_rect_is_malformed", negative)],
+        Format::Au => vec![],
     }
+}
+
+/// The cases of an Audio Unit's editor: those of the other formats that its interface can express, and its own, for a
+/// view that is made later.
+fn au_cases() -> Vec<(&'static str, Case)> {
+    vec![
+        ("opening_an_open_editor_is_invalid", open_twice),
+        ("without_an_open_editor_nothing_is_called", not_open),
+        (
+            "closing_the_plugin_ends_the_editor_first",
+            closed_with_plugin,
+        ),
+        ("an_editor_stays_open_across_activation", across_activation),
+        ("an_editor_is_made_put_in_and_ended", view_in_order),
+        ("an_editor_closed_on_its_way_is_gone", closed_on_its_way),
+        ("a_plugin_that_asks_for_a_size_says_so", view_resize),
+        ("a_size_that_overflows_is_malformed", overflow),
+        ("sizes_and_scales_out_of_range_are_invalid", out_of_range),
+        ("no_editor_from_a_plugin_without_one", none),
+    ]
+}
+
+/// The view is made at the plugin's size, put in the app's view and, on a close, taken out and let go before the app's
+/// view is.
+fn view_in_order(ctx: &Ctx<'_>) {
+    let mut plugin = plugin(ctx);
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    let (window, number, dropped) = window(ctx.format);
+    let returned = settle(&editor(plugin.editor()).open_in(window, 2.0, |_| true))
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    assert_eq!(returned, size(START));
+    let made = calls.of(&mut plugin);
+    assert_eq!(
+        made.first(),
+        Some(&(Kind::EditorCreate, SYSTEM, 0.0)),
+        "{made:?}"
+    );
+    assert!(
+        made.contains(&(Kind::EditorParent, SYSTEM, number as f64)),
+        "{made:?}"
+    );
+    let mut shown = editor(plugin.editor());
+    assert_eq!(shown.size().expect("a size"), size(START));
+    assert!(shown.can_resize());
+    shown.set_size(size((500, 400))).expect("set_size");
+    assert_eq!(shown.size().expect("a size"), size((500, 400)));
+    assert!(!dropped.get(), "the plugin holds the window");
+    editor(plugin.editor()).close();
+    assert!(dropped.get(), "the window is let go");
+    assert!(!editor(plugin.editor()).is_open());
+    assert!(!in_use(ctx, number), "the view is out of the window");
+    close(plugin);
+}
+
+/// A view the unit has not handed over yet is the app's to close, by the editor's close or by the plugin's end: the open
+/// answers `Gone` and the window is let go.
+fn closed_on_its_way(ctx: &Ctx<'_>) {
+    let mut plugin = plugin(ctx);
+    let (window_, _, dropped) = window(ctx.format);
+    let reply = editor(plugin.editor()).open_in(window_, 2.0, |_| true);
+    editor(plugin.editor()).close();
+    let error = settle(&reply).expect_err("closed on its way");
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    drop(reply);
+    assert!(dropped.get(), "the window is let go");
+    assert!(!editor(plugin.editor()).is_open());
+
+    let (window_, _, dropped) = window(ctx.format);
+    let reply = editor(plugin.editor()).open_in(window_, 2.0, |_| true);
+    drop(plugin);
+    let error = settle(&reply).expect_err("the plugin is gone");
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    drop(reply);
+    assert!(dropped.get(), "the window is let go");
+}
+
+/// A unit's new preferred size is a notice: Apple's interface asks the app nothing.
+fn view_resize(ctx: &Ctx<'_>) {
+    let mut plugin = plugin(ctx);
+    open(ctx.format, &mut editor(plugin.editor()));
+    plugin.take_notices();
+    trigger_plugin(&mut plugin, 0, trigger::EDITOR_RESIZE);
+    let notices = plugin.take_notices();
+    assert!(
+        notices.contains(&Notice::EditorResize(size(ASKED))),
+        "{notices:?}"
+    );
+    close(plugin);
 }
 
 /// A menu the plugin asks for over its editor is at a position in that window, and goes with it.
 fn menu_closed(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
-    open(&mut editor(plugin.editor()));
+    open(ctx.format, &mut editor(plugin.editor()));
     let request = ask(&mut plugin, trigger::MENU);
     let (x, y) = spec::menu::AT;
     assert_eq!(request.position, MenuPosition::Window { x, y });
@@ -117,7 +213,7 @@ fn menu_closed(ctx: &Ctx<'_>) {
     );
     assert_eq!(ran(&mut plugin), []);
     // One not taken before the close is not told of after it.
-    open(&mut editor(plugin.editor()));
+    open(ctx.format, &mut editor(plugin.editor()));
     trigger_plugin(&mut plugin, 0, trigger::MENU);
     editor(plugin.editor()).close();
     assert_eq!(menus(plugin.take_notices()), []);
@@ -127,7 +223,7 @@ fn menu_closed(ctx: &Ctx<'_>) {
 /// The plugin says its window closed from inside an item, which ends the menu it asked for.
 fn menu_closes(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
-    open(&mut editor(plugin.editor()));
+    open(ctx.format, &mut editor(plugin.editor()));
     let request = ask(&mut plugin, trigger::MENU);
     let listed = plugin.menu_items(None).expect("listed");
     plugin.run_menu_item(action(&listed, "Close")).expect("run");
@@ -148,7 +244,7 @@ fn menu_closes(ctx: &Ctx<'_>) {
 fn is_clap(format: Format) -> bool {
     match format {
         Format::Clap => true,
-        Format::Vst3 => false,
+        Format::Vst3 | Format::Au => false,
     }
 }
 
@@ -173,29 +269,61 @@ fn editor<'a>(found: Option<Editor<'a>>) -> Editor<'a> {
     found.expect("the test plugin has an editor")
 }
 
-/// A window no case has used, and whether it has been dropped.
-fn window() -> (Window, u32, Rc<Cell<bool>>) {
+/// What a case gives a host to put an editor in: a made-up window, and for an Audio Unit a real view in place of its
+/// handle.
+pub(crate) struct Parent {
+    window: Window,
+    view: Option<crate::au::View>,
+}
+
+impl HasWindowHandle for Parent {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        match &self.view {
+            None => self.window.window_handle(),
+            Some(view) => view.window_handle(),
+        }
+    }
+}
+
+impl fmt::Debug for Parent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.window.fmt(f)
+    }
+}
+
+/// A parent no case has used and the number the test plugin records it by; `on_drop` runs as it is dropped, while its
+/// view is still there.
+fn parent(format: Format, on_drop: impl FnOnce() + 'static) -> (Parent, u64) {
     static NEXT: AtomicU32 = AtomicU32::new(0x1000);
     let handle = NEXT.fetch_add(1, Ordering::Relaxed);
+    let view = (format == Format::Au).then(crate::au::View::new);
+    let number = view
+        .as_ref()
+        .map_or(u64::from(handle), crate::au::View::number);
+    let window = Window::new(handle, on_drop);
+    (Parent { window, view }, number)
+}
+
+/// A parent and whether it has been dropped.
+fn window(format: Format) -> (Parent, u64, Rc<Cell<bool>>) {
     let dropped = Rc::new(Cell::new(false));
     let flag = Rc::clone(&dropped);
-    (Window::new(handle, move || flag.set(true)), handle, dropped)
+    let (parent, number) = parent(format, move || flag.set(true));
+    (parent, number, dropped)
 }
 
 /// Opens the editor in a new window whose app answers every resize yes.
-fn open(editor: &mut Editor<'_>) -> (u32, Rc<Cell<bool>>) {
-    open_answering(editor, |_| true)
+fn open(format: Format, editor: &mut Editor<'_>) -> (u64, Rc<Cell<bool>>) {
+    open_answering(format, editor, |_| true)
 }
 
 fn open_answering(
+    format: Format,
     editor: &mut Editor<'_>,
     answer: impl FnMut(EditorSize) -> bool + 'static,
-) -> (u32, Rc<Cell<bool>>) {
-    let (window, handle, dropped) = window();
-    editor
-        .open_in(window, 2.0, answer)
-        .try_recv()
-        .unwrap_or_else(|e| panic!("open: {e}"));
+) -> (u64, Rc<Cell<bool>>) {
+    let (window, handle, dropped) = window(format);
+    settle(&editor.open_in(window, 2.0, answer)).unwrap_or_else(|e| panic!("open: {e}"));
     (handle, dropped)
 }
 
@@ -254,10 +382,9 @@ impl Calls {
 
 /// What an ask whether the plugin has an editor makes of one: VST 3's view and frame; CLAP's nothing.
 fn asked_for(format: Format) -> Vec<(Kind, u32, f64)> {
-    if is_clap(format) {
-        vec![]
-    } else {
-        vec![(Kind::EditorCreate, 0, 0.0), (Kind::EditorFrame, 0, 1.0)]
+    match format {
+        Format::Clap | Format::Au => vec![],
+        Format::Vst3 => vec![(Kind::EditorCreate, 0, 0.0), (Kind::EditorFrame, 0, 1.0)],
     }
 }
 
@@ -271,8 +398,8 @@ fn scaled(scale: f64) -> Vec<(Kind, u32, f64)> {
 
 /// An open at scale 2 in the window `handle`, in the headers' order: CLAP `create` embedded, `set_scale`,
 /// `set_parent`, `show`; VST 3 `createView`, `setFrame` (made by the ask), the scale, `attached`.
-fn opened(format: Format, handle: u32) -> Vec<(Kind, u32, f64)> {
-    let parent = (Kind::EditorParent, SYSTEM, f64::from(handle));
+fn opened(format: Format, handle: u64) -> Vec<(Kind, u32, f64)> {
+    let parent = (Kind::EditorParent, SYSTEM, handle as f64);
     let mut calls = if is_clap(format) {
         vec![(Kind::EditorCreate, SYSTEM, 0.0)]
     } else {
@@ -314,10 +441,8 @@ fn use_in_order<P>(
     let mut calls = Calls::new();
     records(&mut calls, plugin);
     let mut made = asked_for(ctx.format);
-    let (window, handle, dropped) = window();
-    let returned = editor(of(plugin))
-        .open_in(window, 2.0, |_| true)
-        .try_recv()
+    let (window, handle, dropped) = window(ctx.format);
+    let returned = settle(&editor(of(plugin)).open_in(window, 2.0, |_| true))
         .unwrap_or_else(|e| panic!("open: {e}"));
     assert_eq!(returned, size(START));
     made.extend(opened(ctx.format, handle));
@@ -357,7 +482,7 @@ fn use_in_order<P>(
     assert_eq!(records(&mut calls, plugin), ended(ctx.format));
 
     let mut again = asked_for(ctx.format);
-    let (handle, _) = open(&mut editor(of(plugin)));
+    let (handle, _) = open(ctx.format, &mut editor(of(plugin)));
     again.extend(opened(ctx.format, handle));
     assert_eq!(records(&mut calls, plugin), again);
 }
@@ -386,11 +511,11 @@ fn open_twice(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
     let mut calls = Calls::new();
     let mut shown = editor(plugin.editor());
-    open(&mut shown);
+    open(ctx.format, &mut shown);
     calls.of(&mut plugin);
-    let (second, _, dropped) = window();
-    let error = answer_now(&editor(plugin.editor()).open_in(second, 2.0, |_| true))
-        .expect_err("open already");
+    let (second, _, dropped) = window(ctx.format);
+    let error =
+        settle(&editor(plugin.editor()).open_in(second, 2.0, |_| true)).expect_err("open already");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
     assert!(dropped.get());
     assert_eq!(calls.of(&mut plugin), []);
@@ -415,7 +540,7 @@ fn not_open(ctx: &Ctx<'_>) {
     }
     shown.close();
     let mut made = asked_for(ctx.format);
-    if !is_clap(ctx.format) {
+    if ctx.format == Format::Vst3 {
         // VST 3's close ends the view that was made to ask, which was never attached.
         made.extend([(Kind::EditorFrame, 0, 0.0), (Kind::EditorDestroy, 0, 0.0)]);
     }
@@ -430,9 +555,9 @@ fn refused_window(ctx: &Ctx<'_>) {
     trigger_plugin(&mut plugin, 0, trigger::EDITOR_REFUSE_PARENT);
     let mut calls = Calls::new();
     calls.of(&mut plugin);
-    let (window_, handle, dropped) = window();
+    let (window_, handle, dropped) = window(ctx.format);
     let error =
-        answer_now(&editor(plugin.editor()).open_in(window_, 2.0, |_| true)).expect_err("refused");
+        settle(&editor(plugin.editor()).open_in(window_, 2.0, |_| true)).expect_err("refused");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     assert!(error.reason().starts_with("open: "), "{error}");
     assert!(dropped.get());
@@ -453,7 +578,7 @@ fn refused_window(ctx: &Ctx<'_>) {
     let flag = Rc::new(Cell::new(false));
     let dropped = Rc::clone(&flag);
     // A handle of zero is none.
-    let error = answer_now(&editor(plugin.editor()).open_in(
+    let error = settle(&editor(plugin.editor()).open_in(
         Window::new(0, move || dropped.set(true)),
         2.0,
         |_| true,
@@ -464,7 +589,7 @@ fn refused_window(ctx: &Ctx<'_>) {
     assert!(!editor(plugin.editor()).is_open());
 
     let mut shown = editor(plugin.editor());
-    open(&mut shown);
+    open(ctx.format, &mut shown);
     assert!(shown.is_open());
     close(plugin);
 }
@@ -474,7 +599,7 @@ fn refused_scale(ctx: &Ctx<'_>) {
         let mut plugin = plugin(ctx);
         trigger_plugin(&mut plugin, 0, refusal);
         let mut shown = editor(plugin.editor());
-        open(&mut shown);
+        open(ctx.format, &mut shown);
         assert!(shown.is_open());
         shown.set_scale(1.5).expect("a refused scale is no error");
         close(plugin);
@@ -482,36 +607,39 @@ fn refused_scale(ctx: &Ctx<'_>) {
 }
 
 /// Loads the test plugin again and answers whether any of its editors holds `handle`.
-fn in_use(ctx: &Ctx<'_>, handle: u32) -> bool {
+fn in_use(ctx: &Ctx<'_>, handle: u64) -> bool {
     let mut probe = crate::cases::load(ctx);
     let in_use = transcripts(&mut probe)
         .last()
         .expect("a transcript")
         .parents
-        .contains(&u64::from(handle));
+        .contains(&handle);
     close(probe);
     in_use
 }
 
 /// A window that, when dropped, records whether the plugin still had its handle.
-fn watched(ctx: &Ctx<'_>) -> (Window, u32, Rc<Cell<Option<bool>>>) {
-    let (_, handle, _) = window();
+fn watched(ctx: &Ctx<'_>) -> (Parent, u64, Rc<Cell<Option<bool>>>) {
+    let number = Rc::new(Cell::new(0));
+    let recorded = Rc::clone(&number);
     let at_drop = Rc::new(Cell::new(None));
     let seen = Rc::clone(&at_drop);
     let path = ctx.rig.file(ctx.format).to_owned();
     let id = spec::plugin_id(ctx.format);
     let main = ctx.main;
-    let window = Window::new(handle, move || {
+    let (parent, handle) = parent(ctx.format, move || {
+        let handle = recorded.get();
         let source = PluginSource::new(&path).with_id(id.clone());
-        let mut probe = tutti_plugin_host::Plugin::load(source, &Host::new("contract", "1"), main)
-            .try_recv()
+        let reply = tutti_plugin_host::Plugin::load(source, &Host::new("contract", "1"), main);
+        let mut probe = settle(&reply)
             .map(Plugin::Local)
             .expect("the test plugin loads again");
         let saved = transcripts(&mut probe).pop().expect("a transcript");
-        seen.set(Some(saved.parents.contains(&u64::from(handle))));
+        seen.set(Some(saved.parents.contains(&handle)));
         close(probe);
     });
-    (window, handle, at_drop)
+    number.set(handle);
+    (parent, handle, at_drop)
 }
 
 /// The object that recorded the editor's calls, by its serial number.
@@ -539,10 +667,7 @@ fn closed_with_plugin(ctx: &Ctx<'_>) {
     for (name, finish) in ends {
         let mut plugin = plugin(ctx);
         let (window, handle, at_drop) = watched(ctx);
-        editor(plugin.editor())
-            .open_in(window, 2.0, |_| true)
-            .try_recv()
-            .expect("open");
+        settle(&editor(plugin.editor()).open_in(window, 2.0, |_| true)).expect("open");
         assert!(in_use(ctx, handle), "{name}: the editor holds its window");
         let serial = serial(transcripts(&mut plugin));
         // Loaded before the end, so that the library, and what it remembers of the ended object, stays.
@@ -569,7 +694,7 @@ fn closed_with_plugin(ctx: &Ctx<'_>) {
 fn across_activation(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
     let mut calls = Calls::new();
-    let (_, dropped) = open(&mut editor(plugin.editor()));
+    let (_, dropped) = open(ctx.format, &mut editor(plugin.editor()));
     calls.of(&mut plugin);
     let (mut controller, processor) = activate(ctx, plugin);
     assert_eq!(calls.active(&mut controller), []);
@@ -601,7 +726,7 @@ fn resize_asked(ctx: &Ctx<'_>) {
         let mut plugin = plugin(ctx);
         let asked = Asked::default();
         let log = Rc::clone(&asked);
-        open_answering(&mut editor(plugin.editor()), move |size| {
+        open_answering(ctx.format, &mut editor(plugin.editor()), move |size| {
             log.borrow_mut().push(size);
             yes
         });
@@ -622,7 +747,7 @@ fn resize_unanswered(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
     let answer = Rc::new(());
     let kept = Rc::clone(&answer);
-    open_answering(&mut editor(plugin.editor()), move |_| {
+    open_answering(ctx.format, &mut editor(plugin.editor()), move |_| {
         Rc::strong_count(&kept) > 0
     });
     assert_eq!(Rc::strong_count(&answer), 2);
@@ -646,7 +771,7 @@ fn resize_elsewhere(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
     let asked = Asked::default();
     let log = Rc::clone(&asked);
-    open_answering(&mut editor(plugin.editor()), move |size| {
+    open_answering(ctx.format, &mut editor(plugin.editor()), move |size| {
         log.borrow_mut().push(size);
         true
     });
@@ -668,6 +793,7 @@ fn requested(ctx: &Ctx<'_>) {
     let ways: &[u8] = match ctx.format {
         Format::Clap => &[trigger::OPEN_EDITOR, trigger::EDITOR_SHOW_THREAD],
         Format::Vst3 => &[trigger::OPEN_EDITOR],
+        Format::Au => &[],
     };
     for &way in ways {
         let mut plugin = plugin(ctx);
@@ -708,8 +834,8 @@ fn impossible_size(ctx: &Ctx<'_>, told: u8, what: &str) {
     let mut plugin = plugin(ctx);
     trigger_plugin(&mut plugin, 0, told);
     let mut shown = editor(plugin.editor());
-    let (window, _, dropped) = window();
-    let error = answer_now(&shown.open_in(window, 2.0, |_| true)).expect_err(what);
+    let (window, _, dropped) = window(ctx.format);
+    let error = settle(&shown.open_in(window, 2.0, |_| true)).expect_err(what);
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
     assert!(!shown.is_open(), "{what}: a failed open opens nothing");
     assert!(dropped.get(), "{what}: the window is let go of");
@@ -724,14 +850,14 @@ fn out_of_range(ctx: &Ctx<'_>) {
     let mut calls = Calls::new();
     let mut shown = editor(plugin.editor());
     for scale in bad {
-        let (window, _, dropped) = window();
-        let error = answer_now(&shown.open_in(window, scale, |_| true)).expect_err("a bad scale");
+        let (window, _, dropped) = window(ctx.format);
+        let error = settle(&shown.open_in(window, scale, |_| true)).expect_err("a bad scale");
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{scale}: {error}");
         assert!(dropped.get());
     }
     assert_eq!(calls.of(&mut plugin), asked_for(ctx.format));
     let mut shown = editor(plugin.editor());
-    open(&mut shown);
+    open(ctx.format, &mut shown);
     calls.of(&mut plugin);
     let mut shown = editor(plugin.editor());
     for scale in bad {
@@ -754,7 +880,9 @@ fn out_of_range(ctx: &Ctx<'_>) {
 
 /// No editor from a plugin that has none or none for this window system.
 fn none(ctx: &Ctx<'_>) {
-    for missing in [trigger::NO_EDITOR, trigger::EDITOR_OTHER_SYSTEM] {
+    // Apple's interface names no window system.
+    let other = (ctx.format != Format::Au).then_some(trigger::EDITOR_OTHER_SYSTEM);
+    for missing in [trigger::NO_EDITOR].into_iter().chain(other) {
         let mut plugin = plugin(ctx);
         trigger_plugin(&mut plugin, 0, missing);
         assert!(plugin.editor().is_none(), "trigger {missing}");
@@ -769,7 +897,7 @@ fn none(ctx: &Ctx<'_>) {
 
 fn hide(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
-    open(&mut editor(plugin.editor()));
+    open(ctx.format, &mut editor(plugin.editor()));
     let (mut controller, processor) = activate(ctx, plugin);
     trigger_controller(&mut controller, 0, trigger::EDITOR_HIDE, None);
     assert_eq!(
@@ -786,7 +914,7 @@ fn destroyed(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
     let answer = Rc::new(());
     let kept = Rc::clone(&answer);
-    let (_, dropped) = open_answering(&mut editor(plugin.editor()), move |_| {
+    let (_, dropped) = open_answering(ctx.format, &mut editor(plugin.editor()), move |_| {
         Rc::strong_count(&kept) > 0
     });
     let (mut controller, processor) = activate(ctx, plugin);
@@ -806,7 +934,7 @@ fn destroyed_then_deactivated(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
     let answer = Rc::new(());
     let kept = Rc::clone(&answer);
-    let (_, dropped) = open_answering(&mut editor(plugin.editor()), move |_| {
+    let (_, dropped) = open_answering(ctx.format, &mut editor(plugin.editor()), move |_| {
         Rc::strong_count(&kept) > 0
     });
     let (mut controller, processor) = activate(ctx, plugin);
@@ -823,7 +951,7 @@ fn destroyed_kept(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
     let answer = Rc::new(());
     let kept = Rc::clone(&answer);
-    let (_, dropped) = open_answering(&mut editor(plugin.editor()), move |_| {
+    let (_, dropped) = open_answering(ctx.format, &mut editor(plugin.editor()), move |_| {
         Rc::strong_count(&kept) > 0
     });
     let (mut controller, processor) = activate(ctx, plugin);
@@ -849,12 +977,12 @@ fn destroyed_kept(ctx: &Ctx<'_>) {
 /// The plugin said `closed(true)`, and the app closed the editor and opened it again before it read any notice.
 fn closed_before(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
-    open(&mut editor(plugin.editor()));
+    open(ctx.format, &mut editor(plugin.editor()));
     let (mut controller, processor) = activate(ctx, plugin);
     trigger_controller(&mut controller, 0, trigger::EDITOR_CLOSED, None);
     let mut shown = editor(controller.editor());
     shown.close();
-    let (_, dropped) = open(&mut shown);
+    let (_, dropped) = open(ctx.format, &mut shown);
     assert_eq!(controller.take_notices(), []);
     assert!(editor(controller.editor()).is_open());
     assert!(!dropped.get());
@@ -863,7 +991,7 @@ fn closed_before(ctx: &Ctx<'_>) {
 
 fn lost(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
-    let (_, dropped) = open(&mut editor(plugin.editor()));
+    let (_, dropped) = open(ctx.format, &mut editor(plugin.editor()));
     let (mut controller, processor) = activate(ctx, plugin);
     trigger_controller(&mut controller, 0, trigger::EDITOR_LOST, None);
     assert_eq!(controller.take_notices(), [Notice::EditorClosed]);
@@ -876,7 +1004,7 @@ fn refused_show(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
     trigger_plugin(&mut plugin, 0, trigger::EDITOR_REFUSE_SHOW);
     let mut calls = Calls::new();
-    let (window, handle, dropped) = window();
+    let (window, handle, dropped) = window(ctx.format);
     editor(plugin.editor())
         .open_in(window, 2.0, |_| true)
         .try_recv()
@@ -890,7 +1018,7 @@ fn refused_show(ctx: &Ctx<'_>) {
 /// A panic in the app's answer is caught, counted and answered no.
 fn panicking_answer(ctx: &Ctx<'_>) {
     let (mut controller, processor) = activate(ctx, plugin(ctx));
-    open_answering(&mut editor(controller.editor()), |_| {
+    open_answering(ctx.format, &mut editor(controller.editor()), |_| {
         panic!("an answer that panics")
     });
     assert_eq!(controller.counts().panics, 0);

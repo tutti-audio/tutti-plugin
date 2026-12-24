@@ -39,6 +39,16 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("a_call_from_a_thread_of_the_plugins_own", own_thread),
         ("commands_the_queue_cannot_take_are_counted", flood),
     ];
+    if format == Format::Au {
+        // An Audio Unit calls its host from any thread, and nothing queues what it tells.
+        list.retain(|(name, _)| {
+            !matches!(
+                *name,
+                "a_call_from_a_thread_of_the_plugins_own"
+                    | "commands_the_queue_cannot_take_are_counted"
+            )
+        });
+    }
     list.extend(format_cases(format));
     list
 }
@@ -72,7 +82,7 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             ("requests_to_clear_parameters_are_told", clears),
             ("requests_to_clear_past_the_bound_are_counted", many_clears),
         ],
-        Format::Vst3 => vec![],
+        Format::Vst3 | Format::Au => vec![],
     }
 }
 
@@ -119,6 +129,7 @@ fn expected(format: Format, told: u8) -> Vec<Notice> {
     let clap = match format {
         Format::Clap => true,
         Format::Vst3 => false,
+        Format::Au => return au_expected(told),
     };
     let only = |here: bool, notice: Notice| if here { vec![notice] } else { vec![] };
     match told {
@@ -134,6 +145,20 @@ fn expected(format: Format, told: u8) -> Vec<Notice> {
         trigger::PROCESS => only(clap, Notice::ProcessRequested),
         trigger::CALLBACK => only(clap, Notice::StateDirty),
         other => panic!("no expectation of the trigger {other}"),
+    }
+}
+
+/// What each trigger is told as by an Audio Unit: its latency, buses, invalidation, values, tree and tail, and nothing
+/// else its interface has.
+fn au_expected(told: u8) -> Vec<Notice> {
+    match told {
+        trigger::LATENCY => vec![restart(RestartReasons::LATENCY)],
+        trigger::AUDIO_PORTS => vec![restart(RestartReasons::PORTS)],
+        trigger::RELOAD => vec![restart(RestartReasons::RELOAD)],
+        trigger::VALUES => vec![params(true, false)],
+        trigger::INFO | trigger::ALL_PARAMS => vec![params(false, true)],
+        trigger::TAIL => vec![Notice::TailChanged(finite(spec::DEFAULT_TAIL))],
+        _ => Vec::new(),
     }
 }
 
@@ -190,6 +215,11 @@ fn in_order(ctx: &Ctx<'_>) {
             tail,
             Notice::StateDirty,
         ],
+        Format::Au => vec![
+            restart(RestartReasons::PORTS | RestartReasons::LATENCY | RestartReasons::RELOAD),
+            params(true, true),
+            tail,
+        ],
     };
     assert_eq!(controller.take_notices(), expected);
     assert_eq!(controller.take_notices(), []);
@@ -200,10 +230,12 @@ fn twice(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
     tell(&mut controller, trigger::TWICE);
     tell(&mut controller, trigger::TWICE);
-    assert_eq!(
-        controller.take_notices(),
-        [params(true, false), Notice::StateDirty]
-    );
+    let mut told = vec![params(true, false)];
+    // Apple's interface has no dirty state.
+    if ctx.format != Format::Au {
+        told.push(Notice::StateDirty);
+    }
+    assert_eq!(controller.take_notices(), told);
     end(controller, processor);
 }
 
@@ -229,7 +261,7 @@ fn a_restart(ctx: &Ctx<'_>) {
 fn a_tail_change(ctx: &Ctx<'_>) {
     let (mut controller, processor) = start(ctx);
     let told = match ctx.format {
-        Format::Clap => trigger::TAIL,
+        Format::Clap | Format::Au => trigger::TAIL,
         Format::Vst3 => 0,
     };
     trigger_controller(&mut controller, script::PAST_CAP_TAIL, told, None);
@@ -259,6 +291,7 @@ fn before_activation(ctx: &Ctx<'_>) {
     let expected = match ctx.format {
         Format::Clap => vec![Notice::StateDirty, Notice::ProcessRequested],
         Format::Vst3 => vec![restart(RestartReasons::RELOAD), Notice::StateDirty],
+        Format::Au => vec![restart(RestartReasons::RELOAD)],
     };
     assert_eq!(controller.take_notices(), expected);
     assert_eq!(controller.take_notices(), []);
@@ -271,14 +304,15 @@ fn during_activation(ctx: &Ctx<'_>) {
     let mut plugin = crate::cases::load(ctx);
     trigger_plugin(&mut plugin, 0, trigger::AT_ACTIVATION);
     let (mut controller, processor) = activate::<f32>(ctx, plugin);
-    assert_eq!(
-        controller.take_notices(),
-        [
+    let told = match ctx.format {
+        Format::Clap | Format::Vst3 => vec![
             restart(RestartReasons::empty()),
             params(true, false),
-            Notice::StateDirty
-        ]
-    );
+            Notice::StateDirty,
+        ],
+        Format::Au => vec![params(true, false)],
+    };
+    assert_eq!(controller.take_notices(), told);
     end(controller, processor);
 }
 
@@ -310,7 +344,7 @@ fn waiting_values(ctx: &Ctx<'_>) {
     assert_eq!(controller.take_notices(), [params(true, false)]);
     // A VST 3 value that waited becomes the controller's.
     let waiting = match ctx.format {
-        Format::Clap => vec![],
+        Format::Clap | Format::Au => vec![],
         Format::Vst3 => vec![(gain, n(0.25))],
     };
     assert_eq!(controller.pending(), waiting);
@@ -318,7 +352,7 @@ fn waiting_values(ctx: &Ctx<'_>) {
     let before = gains(&mut controller).len();
     run(&mut processor);
     let given = match ctx.format {
-        Format::Clap => vec![],
+        Format::Clap | Format::Au => vec![],
         Format::Vst3 => vec![spec::sent(ctx.format, id::GAIN, 0.25)],
     };
     assert_eq!(gains(&mut controller)[before..], given);
@@ -329,7 +363,8 @@ fn waiting_values(ctx: &Ctx<'_>) {
     let _ = controller.take_notices();
     // The notice of a server arrived before the answer of `set_track`, so this value is known to be after it.
     let waiting = match (ctx.format, ctx.hosting) {
-        (Format::Clap, Hosting::InProcess) => vec![],
+        // An Audio Unit's value is set at the call.
+        (Format::Clap, Hosting::InProcess) | (Format::Au, _) => vec![],
         _ => vec![(gain, n(0.5))],
     };
     assert_eq!(controller.pending(), waiting);
@@ -341,7 +376,7 @@ fn waiting_values(ctx: &Ctx<'_>) {
         .deactivate(processor)
         .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
     let waiting = match ctx.format {
-        Format::Clap => vec![],
+        Format::Clap | Format::Au => vec![],
         Format::Vst3 => vec![(gain, n(0.25))],
     };
     assert_eq!(deactivated.pending, waiting);
@@ -369,7 +404,6 @@ fn the_wake(ctx: &Ctx<'_>) {
     let (plugin, wakes) = load_counting_wakes(ctx);
     let (mut controller, mut processor) = activate::<f32>(ctx, plugin);
     let _ = controller.take_notices();
-    let seen = || wakes.load(Ordering::SeqCst);
     let raise = |controller: &mut Controller, processor: &mut Processor<f32>| match ctx.format {
         Format::Clap => {
             let value = Normalized::new(f64::from(trigger::PROCESS) / 255.0).expect("normalized");
@@ -382,8 +416,15 @@ fn the_wake(ctx: &Ctx<'_>) {
             tell(controller, trigger::DIRTY);
             run(processor);
         }
+        Format::Au => {
+            tell(controller, trigger::VALUES);
+            run(processor);
+        }
     };
     run(&mut processor);
+    // An Audio Unit's load is answered with a wake.
+    let loaded = usize::from(ctx.format == Format::Au);
+    let seen = || wakes.load(Ordering::SeqCst) - loaded;
     assert_eq!(seen(), 0, "nothing was raised");
     raise(&mut controller, &mut processor);
     assert_eq!(seen(), 1);
@@ -404,6 +445,7 @@ fn own_thread(ctx: &Ctx<'_>) {
     let (raised, refused) = match ctx.format {
         Format::Clap => (vec![], 1),
         Format::Vst3 => (vec![Notice::StateDirty], 0),
+        Format::Au => unreachable!("an Audio Unit calls its host from any thread"),
     };
     assert_eq!(controller.take_notices(), raised);
     assert_eq!(controller.counts().wrong_thread_calls, refused);
@@ -498,10 +540,13 @@ fn not_taken(ctx: &Ctx<'_>) {
     let mut deactivated = controller
         .deactivate(processor)
         .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
-    assert_eq!(
-        deactivated.notices,
-        [restart(RestartReasons::LATENCY), Notice::StateDirty]
-    );
+    let told = match ctx.format {
+        Format::Clap | Format::Vst3 => {
+            vec![restart(RestartReasons::LATENCY), Notice::StateDirty]
+        }
+        Format::Au => vec![restart(RestartReasons::LATENCY)],
+    };
+    assert_eq!(deactivated.notices, told);
     assert_eq!(deactivated.plugin.take_notices(), []);
 }
 

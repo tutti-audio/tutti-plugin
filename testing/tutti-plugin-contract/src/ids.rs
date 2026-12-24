@@ -1,0 +1,73 @@
+//! The test plugin's parameter numbers, as each format's host calls them. The cases speak numbers; an Audio Unit's host
+//! knows a parameter by the hash of its key path, so the wrappers of the `hosting` module translate in both directions.
+//! An id the host gives that is no such hash stays as it is, so that it equals no number and fails its case.
+
+use tutti_plugin_types::{Error, Notice, ParamId};
+
+use crate::Format;
+
+/// The key path of each parameter of the Audio Unit, at its number.
+const KEY_PATHS: [&str; 6] = [
+    "gain",
+    "mode",
+    "meter",
+    "hidden",
+    "script",
+    "voices.filter.tone",
+];
+
+/// How the parameters of one plugin are called.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ids {
+    hashed: bool,
+}
+
+impl Ids {
+    pub(crate) fn of(format: Format) -> Ids {
+        Ids {
+            hashed: format == Format::Au,
+        }
+    }
+
+    /// The id the host knows parameter `number` by.
+    pub(crate) fn host_id(self, number: ParamId) -> ParamId {
+        let path = KEY_PATHS.get(number.get() as usize);
+        match path {
+            Some(path) if self.hashed => ParamId::from_name(path),
+            _ => number,
+        }
+    }
+
+    /// The number of the parameter the host calls `id`.
+    pub(crate) fn number_of(self, id: ParamId) -> ParamId {
+        if !self.hashed {
+            return id;
+        }
+        let number = KEY_PATHS
+            .iter()
+            .position(|path| ParamId::from_name(path) == id);
+        number.map_or(id, |number| ParamId::new(number as u32))
+    }
+
+    pub(crate) fn values<T>(self, list: Vec<(ParamId, T)>) -> Vec<(ParamId, T)> {
+        list.into_iter()
+            .map(|(id, value)| (self.number_of(id), value))
+            .collect()
+    }
+
+    pub(crate) fn errors(
+        self,
+        list: Result<Vec<(ParamId, Error)>, Error>,
+    ) -> Result<Vec<(ParamId, Error)>, Error> {
+        list.map(|list| self.values(list))
+    }
+
+    pub(crate) fn notices(self, mut notices: Vec<Notice>) -> Vec<Notice> {
+        for notice in &mut notices {
+            if let Notice::Edit { id, .. } = notice {
+                *id = self.number_of(*id);
+            }
+        }
+        notices
+    }
+}

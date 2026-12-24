@@ -260,6 +260,12 @@ pub(crate) const EDITOR_GROWS: u8 = 102;
 pub(crate) const PORT_CONFIGS: u8 = 103;
 pub(crate) const PORT_CONFIGS_WITHOUT_INFO: u8 = 104;
 pub(crate) const PORT_CONFIGS_UNREADABLE: u8 = 105;
+/// Audio Unit: each render answers that the unit is invalidated.
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(dead_code, reason = "the Audio Unit's alone")
+)]
+pub(crate) const INVALIDATE: u8 = 106;
 
 /// One thing a plugin's own window does. A value is normalized.
 #[derive(Clone, Copy, Debug)]

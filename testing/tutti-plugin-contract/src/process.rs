@@ -14,13 +14,17 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut
 use tutti_events::Timed;
 use tutti_plugin_host::{Output, Process};
 use tutti_plugin_types::ProcessError;
-use tutti_plugin_types::{Capacity, ErrorKind, Layout, ParamChange, ParamId, ProcessStatus, Setup};
+use tutti_plugin_types::{
+    Capacity, ErrorKind, Layout, Notice, ParamChange, ParamId, ProcessStatus, RestartReasons, Setup,
+};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 use tutti_units::{Frame, Losses, Normalized, SampleRate, Samples};
 
 use crate::cases::{
     Case, Ctx, configure, configure_controller, controller_transcripts, load, transcripts,
+    trigger_controller,
 };
+use crate::spec::trigger;
 use crate::{Format, spec};
 
 /// The largest block of every case's activation.
@@ -99,6 +103,20 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             what_does_not_fit_the_output_lists_is_counted,
         ),
     ];
+    if format == Format::Au {
+        // An Audio Unit processes 32-bit samples alone, has no start or stop of processing and writes no parameters.
+        list.retain(|(name, _)| {
+            !matches!(
+                *name,
+                "a_block_runs_in_f64"
+                    | "processing_starts_with_the_first_block"
+                    | "deactivation_stops_processing"
+                    | "every_point_a_plugin_writes_arrives"
+                    | "what_does_not_fit_the_output_lists_is_counted"
+            )
+        });
+        list.push(("f64_gives_the_plugin_back", f64_gives_the_plugin_back));
+    }
     list.extend(audio_thread_calls(format));
     list.extend(refused_stop(format));
     list
@@ -112,6 +130,11 @@ fn refused_stop(format: Format) -> Vec<(&'static str, Case)> {
             "a_reset_the_plugin_refuses_is_an_error",
             a_reset_the_plugin_refuses_is_an_error,
         )],
+        // Apple's `reset` answers nothing; its render is what can fail.
+        Format::Au => vec![(
+            "an_invalidated_unit_is_gone_and_asks_for_a_reload",
+            an_invalidated_unit_is_gone,
+        )],
     }
 }
 
@@ -123,8 +146,39 @@ fn audio_thread_calls(format: Format) -> Vec<(&'static str, Case)> {
             "a_wake_that_panics_in_a_block_is_counted",
             a_wake_that_panics_in_a_block_is_counted,
         )],
-        Format::Vst3 => vec![],
+        Format::Vst3 | Format::Au => vec![],
     }
+}
+
+/// An activation in 64-bit samples is refused, the plugin comes back and activates in 32-bit ones.
+fn f64_gives_the_plugin_back(ctx: &Ctx<'_>) {
+    let plugin = load(ctx);
+    let failed = plugin
+        .activate::<f64>(setup(layout(ctx, false)))
+        .expect_err("64-bit samples");
+    let (plugin, error) = failed.into_parts();
+    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+    let (controller, processor) = plugin
+        .activate::<f32>(setup(layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("activate: {e:?}"));
+    end(controller, processor);
+}
+
+/// A unit whose render says it is invalidated is gone: the block fails and the app is told to load it again.
+fn an_invalidated_unit_is_gone(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = crate::events::start(ctx, 0);
+    trigger_controller(&mut controller, 0, trigger::INVALIDATE, None);
+    let inputs = [main_signal(2, FRAMES)];
+    let mut outputs = [Audio::unwritten(2, FRAMES)];
+    let error =
+        self::block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect_err("a dead unit");
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    let notices = controller.take_notices();
+    assert!(
+        notices.contains(&Notice::Restart(RestartReasons::RELOAD)),
+        "{notices:?}"
+    );
+    end(controller, processor);
 }
 
 /// A block's frames, its input views and its output room.

@@ -12,6 +12,10 @@ use crate::spec::{id, trigger};
 use crate::{Format, spec};
 
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
+    // Apple's interface has no note names.
+    if format == Format::Au {
+        return Vec::new();
+    }
     let mut list: Vec<(&'static str, Case)> = vec![
         ("the_plugin_names_its_notes", named),
         ("new_note_names_are_noticed", renamed),
@@ -129,6 +133,7 @@ fn none(ctx: &Ctx<'_>) {
             plugin
         }
         Format::Vst3 => load_single_component(ctx),
+        Format::Au => unreachable!("an Audio Unit has no note names"),
     };
     assert_eq!(plugin.note_names().expect("not an error"), []);
     close(plugin);

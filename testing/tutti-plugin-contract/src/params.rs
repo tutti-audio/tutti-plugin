@@ -1,9 +1,10 @@
 //! The cases of `Plugin::params`: what a plugin declares of its parameters before it is activated.
 
-use tutti_plugin_types::{ParamFlags, ParamInfo};
+use tutti_plugin_types::{ParamFlags, ParamId, ParamInfo};
 
 use crate::Format;
 use crate::cases::{Case, Ctx, chain, close, configure, load, trigger_plugin};
+use crate::ids::Ids;
 use crate::spec::{self, Param, trigger};
 
 /// The parameter cases that apply to `format`.
@@ -26,6 +27,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             "steps_are_the_step_count_not_the_conversion",
             steps_are_the_step_count_not_the_conversion,
         )],
+        Format::Au => vec![],
     };
     common.into_iter().chain(only).collect()
 }
@@ -34,7 +36,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 /// conversion through a plugin's own normalized default can keep.
 fn assert_param(format: Format, info: &ParamInfo, expected: &Param) {
     let name = expected.name;
-    assert_eq!(info.id().get(), expected.id, "{name}: id");
+    let id = Ids::of(format).host_id(ParamId::new(expected.id));
+    assert_eq!(info.id(), id, "{name}: id");
     assert_eq!(info.name(), expected.name, "{name}: name");
     assert_eq!(info.group(), expected.group, "{name}: group");
     let range = info.range();

@@ -169,6 +169,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
                 a_refused_deactivation_is_reported_by_close,
             ),
         ],
+        // Apple's interface has no event bus to switch and no deactivation a unit refuses.
+        Format::Au => vec![],
     };
     common.into_iter().chain(only).collect()
 }

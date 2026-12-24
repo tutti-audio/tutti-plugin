@@ -1,13 +1,14 @@
 //! A preset the plugin loads itself (`preset-load.h`): what `load_preset` does to the values, and the notices that say
 //! how it went. VST 3 has no such call.
 
-use tutti_plugin_types::{ErrorKind, Notice, PresetLocation};
+use tutti_plugin_types::{ErrorKind, Notice, ParamChange, PresetLocation};
+use tutti_shared_plugin::transcript::{self, Saved};
 
 use crate::Format;
 use crate::cases::{Case, Ctx, close, deactivate, load, trigger_plugin};
 use crate::events::{n, run, start};
 use crate::process::{end, layout, setup};
-use crate::spec::{id, preset, trigger};
+use crate::spec::{STATE_VALUES, id, preset, trigger};
 
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
@@ -22,6 +23,15 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             ("a_plugin_that_loads_no_preset_is_unsupported", no_extension),
         ],
         Format::Vst3 => vec![("a_vst3_plugin_loads_no_preset_itself", unsupported)],
+        Format::Au => vec![
+            ("a_factory_preset_is_loaded_active_or_not", factory),
+            ("a_preset_file_is_loaded_active_or_not", preset_file),
+            ("a_preset_replaces_a_waiting_value", replaces_waiting),
+            (
+                "a_preset_that_cannot_be_loaded_is_an_error_that_names_the_call",
+                not_loaded,
+            ),
+        ],
     }
 }
 
@@ -153,4 +163,107 @@ fn unsupported(ctx: &Ctx<'_>) {
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     assert_eq!(controller.pending(), [(gain, n(0.25))]);
     close(deactivate(controller, processor));
+}
+
+/// An `.aupreset` file is a unit's state: this one holds the test plugin's own, with `Gain` at the preset's value.
+fn aupreset() -> tempfile::NamedTempFile {
+    let mut values = STATE_VALUES;
+    values[id::GAIN as usize] = preset::GAIN;
+    let blob = transcript::encode(&Saved {
+        values,
+        ..Saved::default()
+    });
+    let file = tempfile::Builder::new()
+        .suffix(".aupreset")
+        .tempfile()
+        .expect("a temporary file");
+    std::fs::write(file.path(), crate::au::property_list(&blob)).expect("the preset is written");
+    file
+}
+
+/// The factory preset `0` sets `Gain`, before activation and on an active plugin, and the app is told that values
+/// changed.
+fn factory(ctx: &Ctx<'_>) {
+    let gain = tutti_plugin_types::ParamId::new(id::GAIN);
+    let mut plugin = load(ctx);
+    plugin
+        .load_preset(PresetLocation::Plugin, Some("0"))
+        .expect("loaded");
+    let (mut controller, processor) = plugin
+        .activate::<f32>(setup(layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("activate: {e:?}"));
+    assert_eq!(controller.value(gain).expect("a value"), n(preset::GAIN));
+    end(controller, processor);
+
+    let (mut controller, mut processor) = start(ctx, 0);
+    let _ = controller.take_notices();
+    controller
+        .load_preset(PresetLocation::Plugin, Some("0"))
+        .expect("loaded");
+    run(&mut processor);
+    assert_eq!(controller.value(gain).expect("a value"), n(preset::GAIN));
+    let notices = controller.take_notices();
+    assert!(
+        notices
+            .iter()
+            .any(|n| matches!(n, Notice::ParamsChanged { values: true, .. })),
+        "{notices:?}"
+    );
+    end(controller, processor);
+}
+
+fn preset_file(ctx: &Ctx<'_>) {
+    let file = aupreset();
+    let location = PresetLocation::File(file.path().into());
+    let gain = tutti_plugin_types::ParamId::new(id::GAIN);
+    let mut plugin = load(ctx);
+    plugin.load_preset(location.clone(), None).expect("loaded");
+    let (mut controller, processor) = plugin
+        .activate::<f32>(setup(layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("activate: {e:?}"));
+    assert_eq!(controller.value(gain).expect("a value"), n(preset::GAIN));
+    end(controller, processor);
+
+    let (mut controller, mut processor) = start(ctx, 0);
+    controller.load_preset(location, None).expect("loaded");
+    run(&mut processor);
+    assert_eq!(controller.value(gain).expect("a value"), n(preset::GAIN));
+    end(controller, processor);
+}
+
+/// A value the processor was given and no block has brought is older than the preset, and is not given after it.
+fn replaces_waiting(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    let gain = tutti_plugin_types::ParamId::new(id::GAIN);
+    processor
+        .set_value(ParamChange {
+            id: gain,
+            value: n(0.25),
+        })
+        .expect("a value");
+    controller
+        .load_preset(PresetLocation::Plugin, Some("0"))
+        .expect("loaded");
+    run(&mut processor);
+    assert_eq!(controller.value(gain).expect("a value"), n(preset::GAIN));
+    end(controller, processor);
+}
+
+fn not_loaded(ctx: &Ctx<'_>) {
+    let (mut controller, processor) = start(ctx, 0);
+    let gain = tutti_plugin_types::ParamId::new(id::GAIN);
+    let before = controller.value(gain).expect("a value");
+    let missing = PresetLocation::File("/presets/pad.aupreset".into());
+    for (location, key, kind) in [
+        (PresetLocation::Plugin, Some("7"), ErrorKind::NotFound),
+        (missing, None, ErrorKind::Io),
+    ] {
+        let error = controller
+            .load_preset(location, key)
+            .expect_err("no such preset");
+        assert_eq!(error.kind(), kind, "{error}");
+        assert!(error.reason().starts_with("load_preset: "), "{error}");
+    }
+    assert_eq!(controller.value(gain).expect("a value"), before);
+    end(controller, processor);
 }

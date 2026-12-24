@@ -68,7 +68,10 @@ define_class!(
 );
 
 /// A view controller with a view of the plugin's editor size, which follows the size of its window.
-pub(super) fn controller(shared: &Arc<Shared>, main: MainThreadMarker) -> Retained<NSViewController> {
+pub(super) fn controller(
+    shared: &Arc<Shared>,
+    main: MainThreadMarker,
+) -> Retained<NSViewController> {
     let (width, height) = shared.core.editor_size();
     let size = NSSize::new(f64::from(width), f64::from(height));
     shared.core.note(Kind::EditorCreate, system::COCOA, 0.0);
@@ -86,4 +89,3 @@ pub(super) fn controller(shared: &Arc<Shared>, main: MainThreadMarker) -> Retain
     controller.setPreferredContentSize(size);
     controller
 }
-

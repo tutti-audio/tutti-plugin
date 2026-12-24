@@ -70,6 +70,7 @@ pub(crate) fn has_run_loop(format: Format) -> bool {
     match format {
         Format::Clap => true,
         Format::Vst3 => cfg!(target_os = "linux"),
+        Format::Au => false,
     }
 }
 

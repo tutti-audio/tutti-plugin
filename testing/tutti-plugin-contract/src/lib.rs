@@ -22,6 +22,10 @@
 //! The crate has no features: it builds the host with every format and ARA.
 #![deny(unsafe_code)]
 
+#[cfg_attr(target_os = "macos", path = "au/macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "au/absent.rs")]
+#[allow(unsafe_code, reason = "the OS calls of an Audio Unit's host")]
+mod au;
 mod bind_point;
 mod cases;
 mod choke;
@@ -34,6 +38,7 @@ mod follow;
 mod format;
 mod harness;
 mod hosting;
+mod ids;
 mod lifecycle;
 mod menus;
 mod midi_mapping;

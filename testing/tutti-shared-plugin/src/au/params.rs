@@ -132,12 +132,14 @@ pub(super) fn tree(shared: &Arc<Shared>, declared: Declared) -> Retained<AUParam
             if address == u64::from(spec::TONE) && read.core.script().wild_tone {
                 return 40_000.0;
             }
-            text.trim().parse().unwrap_or(-1.0)
+            // A unit cannot refuse a text: what it cannot read is no number.
+            text.trim().parse().unwrap_or(f32::NAN)
         },
     );
     // SAFETY: new nodes, and blocks of the types the properties state, which the tree copies.
     unsafe {
-        let tree = AUParameterTree::createTreeWithChildren(&NSArray::from_retained_slice(&children));
+        let tree =
+            AUParameterTree::createTreeWithChildren(&NSArray::from_retained_slice(&children));
         tree.setImplementorValueObserver(RcBlock::as_ptr(&observe));
         tree.setImplementorValueProvider(RcBlock::as_ptr(&provide));
         tree.setImplementorStringFromValueCallback(RcBlock::as_ptr(&to_text));

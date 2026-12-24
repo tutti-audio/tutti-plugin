@@ -13,6 +13,10 @@ use crate::cases::Case;
 ///
 /// When a skipped name is no case.
 pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
+    // A server refuses an Audio Unit.
+    if format == Format::Au {
+        return Vec::new();
+    }
     let mut list = Vec::new();
     list.extend(crate::lifecycle::cases(format));
     list.extend(crate::process::cases(format));
@@ -25,10 +29,10 @@ pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
     list.extend(crate::notices::cases(format));
     list.extend(crate::edits::cases(format));
     list.extend(crate::state::cases(format));
-    list.extend(crate::expression::cases());
+    list.extend(crate::expression::cases(format));
     list.extend(crate::modulation::cases(format));
     list.extend(crate::choke::cases(format));
-    list.extend(crate::ump::cases());
+    list.extend(crate::ump::cases(format));
     list.extend(crate::track::cases(format));
     list.extend(crate::note_names::cases(format));
     list.extend(crate::port_configs::cases(format));
@@ -70,6 +74,9 @@ const WAKE: &str =
 
 /// The cases of those modules that do not run against a server, by name, with why.
 pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
+    if format == Format::Au {
+        return Vec::new();
+    }
     let mut skips = vec![
         ("an_answer_that_panics_is_counted", ANSWER),
         (
@@ -102,6 +109,7 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
         ("a_load_that_fails_keeps_the_processors_value", SET_VALUE),
     ];
     match format {
+        Format::Au => {}
         Format::Clap => skips.extend([
             (
                 "the_plugin_reads_the_track_it_is_given",

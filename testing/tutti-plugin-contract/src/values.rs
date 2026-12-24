@@ -77,12 +77,18 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             lists_its_parameters,
         ),
     ];
+    if format == Format::Au {
+        // An Audio Unit's parameter is set at the call: a value of the controller's is never pending.
+        list.retain(|(name, _)| *name != "a_value_is_pending_until_delivered");
+        list.push(("a_value_is_the_units_at_the_call", set_at_the_call));
+    }
     list.extend(format_cases(format));
     list
 }
 
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
+        Format::Au => vec![],
         // VST 3 has no plain range that could have equal ends.
         Format::Clap => vec![("a_range_of_one_value_sends_it", a_range_of_one_value)],
         Format::Vst3 => vec![
@@ -167,12 +173,46 @@ fn assert_near(found: f64, expected: f64) {
     );
 }
 
+/// Sets `value` of parameter `param` so that it goes to the plugin with the next block: on the controller, and for an
+/// Audio Unit, whose controller sets at the call, on the processor.
+fn give(
+    ctx: &Ctx<'_>,
+    controller: &mut Controller,
+    processor: &mut Processor<f32>,
+    param: u32,
+    value: f64,
+) {
+    match ctx.format {
+        Format::Clap | Format::Vst3 => set(controller, param, value),
+        Format::Au => {
+            let change = ParamChange {
+                id: id(param),
+                value: n(value),
+            };
+            assert_no_alloc::assert_no_alloc(|| processor.set_value(change)).expect("a value");
+        }
+    }
+}
+
+/// An Audio Unit has the value when the call returns: it reads it, nothing waits, no block brings it, and the next
+/// block renders with it.
+fn set_at_the_call(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, spec::script::LEVEL);
+    set(&mut controller, spec::id::GAIN, 0.25);
+    assert_near(value(&mut controller, spec::id::GAIN), 0.25);
+    assert_eq!(pending(&controller), []);
+    assert!(!processor.has_pending_values());
+    assert_eq!(run(&mut processor), vec![-9.0; FRAMES]);
+    assert_eq!(processor_records(&mut controller, Kind::ParamIn), []);
+    end(controller, processor);
+}
+
 /// A value set before any block is given to the processor in the first one, at offset 0 and as the format speaks it
 /// (CLAP plain -9 dB with the cookie the plugin gave; VST 3 the point 0.25), and the block renders with it from its
 /// first sample. A VST 3 controller is told at the call, apart from the processor.
 fn a_value_reaches_the_plugin(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::LEVEL);
-    set(&mut controller, spec::id::GAIN, 0.25);
+    give(ctx, &mut controller, &mut processor, spec::id::GAIN, 0.25);
     assert_eq!(
         processor_records(&mut controller, Kind::ParamIn),
         [],
@@ -207,6 +247,7 @@ fn a_value_reaches_the_plugin(ctx: &Ctx<'_>) {
             );
             assert_eq!(records(&transcripts[1], Kind::BeginEdit), [], "automatable");
         }
+        Format::Au => {}
     }
     run(&mut processor);
     assert_eq!(
@@ -240,7 +281,7 @@ fn a_value_is_pending_until_delivered(ctx: &Ctx<'_>) {
 fn a_stepped_value(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
     for value in [0.4, 0.5] {
-        set(&mut controller, spec::id::MODE, value);
+        give(ctx, &mut controller, &mut processor, spec::id::MODE, value);
         run(&mut processor);
     }
     let sent = |value| {
@@ -258,8 +299,8 @@ fn a_stepped_value(ctx: &Ctx<'_>) {
 
 fn only_the_latest_is_sent(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
-    set(&mut controller, spec::id::GAIN, 0.75);
-    set(&mut controller, spec::id::GAIN, 0.25);
+    give(ctx, &mut controller, &mut processor, spec::id::GAIN, 0.75);
+    give(ctx, &mut controller, &mut processor, spec::id::GAIN, 0.25);
     run(&mut processor);
     assert_eq!(
         processor_records(&mut controller, Kind::ParamIn),
@@ -310,7 +351,10 @@ fn the_processors_value_comes_back(ctx: &Ctx<'_>) {
     set(&mut controller, gain, 0.75);
     set_on_the_processor(&mut processor, 0.875);
     let deactivated = controller.deactivate(processor).expect("a deactivation");
-    let mut waiting = vec![(id(gain), n(0.875)), (id(spec::id::TONE), n(0.5))];
+    let mut waiting = vec![(id(gain), n(0.875))];
+    if ctx.format != Format::Au {
+        waiting.push((id(spec::id::TONE), n(0.5)));
+    }
     waiting.sort_by_key(|&(id, _)| id);
     assert_eq!(deactivated.pending, waiting);
     deactivated.plugin.close().expect("a close");
@@ -335,8 +379,13 @@ fn a_failed_load_keeps_the_processors_value(ctx: &Ctx<'_>) {
     let before = processor_records(&mut controller, Kind::ParamIn).len();
 
     set_on_the_processor(&mut processor, 0.25);
+    let mut unloadable = state.clone();
+    if ctx.format == Format::Au {
+        // Apple's interface has no refusal of a load: a property list cut short is what fails.
+        unloadable.component.pop();
+    }
     controller
-        .restore(&state, StatePurpose::Project)
+        .restore(&unloadable, StatePurpose::Project)
         .expect_err("a refused load");
     run(&mut processor);
     assert_eq!(
@@ -365,7 +414,7 @@ fn telling_the_edit_controller(ctx: &Ctx<'_>) {
         .set_controller_value(id(gain), n(0.875))
         .expect("a value");
     let told = match ctx.format {
-        Format::Clap => 0.5,
+        Format::Clap | Format::Au => 0.5,
         Format::Vst3 => {
             assert_eq!(
                 records(
@@ -383,7 +432,7 @@ fn telling_the_edit_controller(ctx: &Ctx<'_>) {
     let _ = controller.take_notices();
     run(&mut processor);
     assert_eq!(processor_records(&mut controller, Kind::ParamIn), []);
-    set(&mut controller, gain, 0.25);
+    give(ctx, &mut controller, &mut processor, gain, 0.25);
     run(&mut processor);
     assert_eq!(
         processor_records(&mut controller, Kind::ParamIn),
@@ -418,7 +467,9 @@ fn what_takes_no_value_is_listed(ctx: &Ctx<'_>) {
             (param.id, writable)
         })
         .collect();
-    expected.sort_by_key(|(id, _)| *id);
+    // The host lists them in the order of its own ids.
+    let ids = crate::ids::Ids::of(ctx.format);
+    expected.sort_by_key(|&(number, _)| ids.host_id(id(number)));
     assert_eq!(listed, expected);
     let accepts = processor.accepts();
     assert_eq!(
@@ -468,14 +519,23 @@ fn values_past_capacity_follow(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
         setup.capacity.param_changes = NonZeroU32::new(2).expect("two");
     });
-    let values = [
+    let mut values = [
         (spec::id::GAIN, 0.25),
         (spec::id::MODE, 1.0),
         (spec::id::TONE, 0.5),
     ];
+    // They go in the order of the host's own ids.
+    let ids = crate::ids::Ids::of(ctx.format);
+    values.sort_by_key(|&(param, _)| ids.host_id(id(param)));
     for (param, value) in values {
-        set(&mut controller, param, value);
+        give(ctx, &mut controller, &mut processor, param, value);
     }
+    // A value given to the processor is no value of the controller's.
+    let pending_of = |values: &[(u32, f64)]| match ctx.format {
+        Format::Clap | Format::Vst3 => values.to_vec(),
+        Format::Au => Vec::new(),
+    };
+    let [first, second, third] = values.map(|(param, _)| param);
     let sent = |controller: &mut Controller| {
         processor_records(controller, Kind::ParamIn)
             .iter()
@@ -483,15 +543,12 @@ fn values_past_capacity_follow(ctx: &Ctx<'_>) {
             .collect::<Vec<_>>()
     };
     run(&mut processor);
-    assert_eq!(sent(&mut controller), [spec::id::GAIN, spec::id::MODE]);
-    assert_eq!(pending(&controller), values);
+    assert_eq!(sent(&mut controller), [first, second]);
+    assert_eq!(pending(&controller), pending_of(&values));
     assert!(processor.has_pending_values());
     run(&mut processor);
     assert!(!processor.has_pending_values());
-    assert_eq!(
-        sent(&mut controller),
-        [spec::id::GAIN, spec::id::MODE, spec::id::TONE]
-    );
+    assert_eq!(sent(&mut controller), [first, second, third]);
     assert_eq!(pending(&controller), []);
     end(controller, processor);
 }
@@ -499,11 +556,15 @@ fn values_past_capacity_follow(ctx: &Ctx<'_>) {
 /// A block the plugin answers with an error leaves its values pending, and the next block sends them again.
 fn a_failed_block_keeps_its_values(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::REFUSE_PROCESS);
-    set(&mut controller, spec::id::GAIN, 0.25);
+    give(ctx, &mut controller, &mut processor, spec::id::GAIN, 0.25);
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect_err("a failing block");
-    assert_eq!(pending(&controller), [(spec::id::GAIN, 0.25)]);
+    let waiting = match ctx.format {
+        Format::Clap | Format::Vst3 => vec![(spec::id::GAIN, 0.25)],
+        Format::Au => vec![],
+    };
+    assert_eq!(pending(&controller), waiting);
     assert!(processor.has_pending_values());
     configure_controller(&mut controller, 0);
     run(&mut processor);
@@ -551,7 +612,8 @@ macro_rules! assert_converts {
             2.0 / 3.0,
         );
         let (middle, low) = match $format {
-            Format::Clap => (10_010.0, 0.0),
+            // Both declare the plain range 20..=20000.
+            Format::Clap | Format::Au => (10_010.0, 0.0),
             // sqrt(20 * 20000)
             Format::Vst3 => (400_000.0_f64.sqrt(), 1.0),
         };
@@ -561,9 +623,14 @@ macro_rules! assert_converts {
         assert_eq!($c.value_to_text(gain, n(0.25)).expect("text"), "-9.000");
         assert_near($c.text_to_value(gain, "-3").expect("a value").get(), 0.75);
         let error = $c.text_to_value(gain, "loud").expect_err("no number");
-        assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+        // An Audio Unit answers every text with a number, so what it cannot read is one outside the range.
+        let unread = match $format {
+            Format::Clap | Format::Vst3 => ErrorKind::Refused,
+            Format::Au => ErrorKind::Malformed,
+        };
+        assert_eq!(error.kind(), unread, "{error}");
         match $format {
-            Format::Clap => {
+            Format::Clap | Format::Au => {
                 let error = $c.to_normalized(gain, 5.0).expect_err("past the range");
                 assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
             }
@@ -592,8 +659,10 @@ fn wild_answers(ctx: &Ctx<'_>) {
         .expect_err("past the range");
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
     match ctx.format {
-        // CLAP's plain value is the range's, so the plugin is not asked.
-        Format::Clap => assert_near(controller.to_plain(tone, n(0.5)).expect("plain"), 10_010.0),
+        // CLAP's and an Audio Unit's plain values are the range's, so the plugin is not asked.
+        Format::Clap | Format::Au => {
+            assert_near(controller.to_plain(tone, n(0.5)).expect("plain"), 10_010.0)
+        }
         Format::Vst3 => {
             let error = controller
                 .to_plain(tone, n(0.5))

@@ -29,7 +29,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     let only: Vec<(&'static str, Case)> = match format {
         // CLAP names a port's type, and a port may name none; VST 3 has no such thing.
         Format::Clap => vec![("untyped_port_is_discrete", untyped_port_is_discrete)],
-        Format::Vst3 => vec![],
+        Format::Vst3 | Format::Au => vec![],
     };
     common.into_iter().chain(only).collect()
 }

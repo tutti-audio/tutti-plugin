@@ -15,7 +15,7 @@ use tutti_units::Losses;
 use crate::Format;
 use crate::cases::{Case, Ctx, chain, controller_transcripts, load, trigger_controller};
 use crate::events::{
-    count, n, notes, on, param_changes, push, push_value, reset, start, start_with,
+    change, count, n, notes, on, param_changes, push, push_value, reset, start, start_with,
 };
 use crate::process::{Audio, block, end, layout, main_signal, on_audio_thread, setup};
 use crate::spec::{id, script, sent, trigger};
@@ -24,6 +24,15 @@ const FRAMES: usize = 64;
 
 /// The cases of a flush.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
+    // Apple's interface takes a scheduled value only when it renders, so a flush gives the unit nothing.
+    if format == Format::Au {
+        return vec![
+            ("a_flush_leaves_a_value_for_the_next_block", leaves_values),
+            ("a_flush_without_a_controller_is_gone", gone),
+            ("a_flush_on_the_plugins_main_thread_is_refused", main_thread),
+            ("a_block_of_no_frames_is_refused", no_frames),
+        ];
+    }
     let mut list: Vec<(&'static str, Case)> = vec![
         (
             "a_value_set_while_no_block_runs_reaches_the_plugin",
@@ -61,6 +70,7 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             ("a_request_for_a_flush_is_told_once", requested),
             ("a_flush_without_parameters_calls_nothing", no_parameters),
         ],
+        Format::Au => vec![],
         Format::Vst3 => vec![
             ("a_refused_flush_keeps_its_values", a_refused_flush),
             ("a_refused_stop_after_a_flush_loses_nothing", a_refused_stop),
@@ -144,6 +154,7 @@ fn first_flush_calls(format: Format) -> Vec<Kind> {
     match format {
         Format::Clap => vec![Kind::Flush],
         Format::Vst3 => vec![Kind::StartProcessing, Kind::Block, Kind::StopProcessing],
+        Format::Au => vec![],
     }
 }
 
@@ -152,6 +163,7 @@ fn flush_call(format: Format) -> Vec<Kind> {
     match format {
         Format::Clap => vec![Kind::Flush],
         Format::Vst3 => vec![Kind::Block],
+        Format::Au => vec![],
     }
 }
 
@@ -172,6 +184,7 @@ fn reaches_the_plugin(ctx: &Ctx<'_>) {
     );
     let flushed = records(&mut controller).split_off(before);
     match ctx.format {
+        Format::Au => unreachable!("an Audio Unit has no flush"),
         Format::Clap => assert_eq!(of(&flushed, Kind::Flush), [(1, 1.0)]),
         Format::Vst3 => {
             assert_eq!(of(&flushed, Kind::Block), [(0, -1.0)]);
@@ -184,6 +197,29 @@ fn reaches_the_plugin(ctx: &Ctx<'_>) {
     }
     assert_eq!(processor.counts().blocks_lost, Losses::ZERO);
     run(&mut processor);
+    assert_eq!(param_changes(&mut controller), [gain]);
+    end(controller, processor);
+}
+
+/// A value given to the processor waits through a flush, which calls nothing of the unit's, and goes with the next
+/// block; one set on the controller is the unit's already.
+fn leaves_values(ctx: &Ctx<'_>) {
+    let (mut controller, mut processor) = start(ctx, 0);
+    set(&mut controller, id::MODE, 1.0);
+    assert_eq!(pending(&controller), []);
+    processor
+        .set_value(change(0, id::GAIN, 0.25).value)
+        .expect("room");
+    let before = records(&mut controller).len();
+    let out = flush(&mut processor);
+    assert_eq!(written(&out), []);
+    assert!(processor.has_pending_values());
+    let flushed = records(&mut controller).split_off(before);
+    assert_eq!(of(&flushed, Kind::Block), []);
+    assert_eq!(param_changes(&mut controller), []);
+    run(&mut processor);
+    assert!(!processor.has_pending_values());
+    let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.25), 0);
     assert_eq!(param_changes(&mut controller), [gain]);
     end(controller, processor);
 }
@@ -248,6 +284,7 @@ fn nothing_waiting(ctx: &Ctx<'_>) {
 /// 3; a flush takes the two changes at offset 0.
 fn what_the_plugin_writes(ctx: &Ctx<'_>) {
     match ctx.format {
+        Format::Au => unreachable!("an Audio Unit has no flush"),
         Format::Clap => {
             let (mut controller, mut processor) = start(ctx, 0);
             set(

@@ -9,10 +9,10 @@ use tutti_midi1::channel_voice::Message;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_plugin_host::Output;
 use tutti_plugin_types::{
-    Capacity, EditKind, Event, Notice, OutEvent, OutNoteId, ParamChange, ParamId,
+    Capacity, EditKind, Event, Expression, Notice, OutEvent, OutNoteId, ParamChange, ParamId,
 };
 use tutti_shared_plugin::transcript::note_address;
-use tutti_units::{Losses, Normalized, Samples, Velocity};
+use tutti_units::{Amplitude, Losses, Normalized, Pan, Samples, Semitones, Velocity};
 
 use crate::cases::{Case, Ctx, configure_controller, trigger_controller};
 use crate::events::{Seen, count, heard, key, start, start_with};
@@ -28,6 +28,8 @@ fn not_carried(format: Format) -> u64 {
     match format {
         Format::Clap => 5,
         Format::Vst3 => 2,
+        // A timing clock is no event.
+        Format::Au => 1,
     }
 }
 
@@ -50,6 +52,9 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ),
         ("a_block_says_whether_more_are_needed", a_status),
     ];
+    if format == Format::Au {
+        list.retain(|(name, _)| *name != "the_values_a_plugin_writes_arrive_in_offset_order");
+    }
     // Only CLAP has a MIDI message for a note.
     if format == Format::Clap {
         list.push((
@@ -112,6 +117,14 @@ fn values() -> [Timed<ParamChange>; 3] {
     ]
 }
 
+/// The values the output has: none of an Audio Unit, which writes none.
+fn written_values(format: Format) -> Vec<Timed<ParamChange>> {
+    match format {
+        Format::Clap | Format::Vst3 => values().to_vec(),
+        Format::Au => Vec::new(),
+    }
+}
+
 /// The SysEx message `n` of the three the test plugin writes, at its offset.
 fn sysex(format: Format, n: usize) -> Timed<OutEvent<'static>> {
     let data = spec::OUT_SYSEX[n];
@@ -147,6 +160,19 @@ fn written_events(format: Format) -> Vec<Timed<OutEvent<'static>>> {
             events.extend([sysex(format, 1), sysex(format, 2)]);
             events
         }
+        // As CLAP's, with the controller's value in its top 7 bits.
+        Format::Au => {
+            let mut events = vec![
+                at(0, note(true, 60, 0.5, Some(0))),
+                at(0, note(true, 61, 0.75, Some(1))),
+                at(1, au_controller_change()),
+                sysex(format, 0),
+                at(2, note(false, 61, 0.25, Some(1))),
+            ];
+            events.extend(expressions);
+            events.extend([sysex(format, 1), sysex(format, 2)]);
+            events
+        }
         // The key pressure is half of its range, which is 63.5 of MIDI's 127.
         Format::Vst3 => {
             let pressure = Message::PolyphonicKeyPressure {
@@ -167,6 +193,64 @@ fn written_events(format: Format) -> Vec<Timed<OutEvent<'static>>> {
     }
 }
 
+/// The controller change an Audio Unit writes: controller 74 at half its range on channel 2.
+fn au_controller_change() -> OutEvent<'static> {
+    OutEvent::Midi {
+        port: 0,
+        channel: 2,
+        message: Message::ControlChange {
+            controller: ControllerNumber::new(74).expect("a controller"),
+            value: U7::new(64).expect("a data byte"),
+        },
+    }
+}
+
+/// The events of `out`. An Audio Unit's notes have the ids the host gives them, which are named here in the order they
+/// first appear, and its values are the 32 bits of a packet, which are rounded to what they stand for.
+fn events_of<'a>(format: Format, out: &'a Output) -> Vec<Timed<OutEvent<'a>>> {
+    let mut events: Vec<_> = out.events().collect();
+    if format != Format::Au {
+        return events;
+    }
+    let mut ids: Vec<OutNoteId> = Vec::new();
+    let mut named = |id: &mut Option<OutNoteId>| {
+        if let Some(given) = id {
+            let index = ids.iter().position(|i| i == given).unwrap_or_else(|| {
+                ids.push(*given);
+                ids.len() - 1
+            });
+            *given = OutNoteId::new(index as i32).expect("an id");
+        }
+    };
+    let round = |x: f64| (x * 1e6).round() / 1e6;
+    let normalized = |x: Normalized| Normalized::new(round(x.get())).expect("a value");
+    for event in &mut events {
+        match &mut event.value {
+            OutEvent::NoteOn { velocity, id, .. } | OutEvent::NoteOff { velocity, id, .. } => {
+                *velocity =
+                    Velocity::new((velocity.get() * 1e4).round() / 1e4).expect("a velocity");
+                named(id);
+            }
+            OutEvent::NoteExpression { expression, id, .. } => {
+                named(id);
+                *expression = match *expression {
+                    Expression::Volume(v) => {
+                        Expression::Volume(Amplitude::new(round(v.get())).expect("an amplitude"))
+                    }
+                    Expression::Pan(v) => Expression::Pan(Pan::new(round(v.get())).expect("a pan")),
+                    Expression::Tuning(v) => Expression::Tuning(Semitones::new(round(v.get()))),
+                    Expression::Expression(v) => Expression::Expression(normalized(v)),
+                    Expression::Brightness(v) => Expression::Brightness(normalized(v)),
+                    Expression::Pressure(v) => Expression::Pressure(normalized(v)),
+                    other => other,
+                };
+            }
+            _ => {}
+        }
+    }
+    events
+}
+
 /// Notes with the ids the plugin gave them, its own range's included, channel voice messages, note expressions and
 /// SysEx messages, by offset.
 fn the_events_arrive(ctx: &Ctx<'_>) {
@@ -174,7 +258,7 @@ fn the_events_arrive(ctx: &Ctx<'_>) {
     let mut out = Output::new(&Capacity::default());
     written(&mut processor, &mut out);
     assert_eq!(
-        out.events().collect::<Vec<_>>(),
+        events_of(ctx.format, &out),
         written_events(ctx.format),
         "the events the plugin wrote"
     );
@@ -197,7 +281,7 @@ fn a_sysex_message_that_does_not_fit(ctx: &Ctx<'_>) {
     });
     let mut out = Output::new(&Capacity::default());
     written(&mut processor, &mut out);
-    assert_eq!(out.events().collect::<Vec<_>>(), fitted);
+    assert_eq!(events_of(ctx.format, &out), fitted);
     assert_eq!(out.lost(), Losses::lost(not_carried(ctx.format)));
     assert_eq!(processor.counts().output_lost, Losses::refused(1));
     end(controller, processor);
@@ -208,7 +292,7 @@ fn a_sysex_message_that_does_not_fit(ctx: &Ctx<'_>) {
         ..Capacity::default()
     });
     written(&mut processor, &mut out);
-    assert_eq!(out.events().collect::<Vec<_>>(), fitted);
+    assert_eq!(events_of(ctx.format, &out), fitted);
     assert_eq!(out.lost(), Losses::lost(not_carried(ctx.format) + 1));
     assert_eq!(processor.counts().output_lost, Losses::ZERO);
     end(controller, processor);
@@ -220,7 +304,7 @@ fn the_values_arrive(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, spec::script::EMIT);
     let mut out = Output::new(&Capacity::default());
     written(&mut processor, &mut out);
-    assert_eq!(out.params(), values());
+    assert_eq!(out.params(), written_values(ctx.format));
     assert_eq!(out.lost(), Losses::lost(not_carried(ctx.format)));
     assert_eq!(processor.counts().output_lost, Losses::ZERO);
     let gesture: Vec<Notice> = match ctx.format {
@@ -230,7 +314,7 @@ fn the_values_arrive(ctx: &Ctx<'_>) {
                 kind,
             })
             .to_vec(),
-        Format::Vst3 => Vec::new(),
+        Format::Vst3 | Format::Au => Vec::new(),
     };
     assert_eq!(controller.take_notices(), gesture);
     end(controller, processor);
@@ -246,9 +330,11 @@ fn a_full_output(ctx: &Ctx<'_>) {
     });
     written(&mut processor, &mut out);
     // Of the events, two are kept; of the three values, one.
-    let more = written_events(ctx.format).len() as u64 - 2 + 2;
+    let values_lost = written_values(ctx.format).len().saturating_sub(1) as u64;
+    let more = written_events(ctx.format).len() as u64 - 2 + values_lost;
     assert_eq!(out.events().len(), 2);
-    assert_eq!(out.params(), &values()[..1]);
+    let values = written_values(ctx.format);
+    assert_eq!(out.params(), &values[..values.len().min(1)]);
     assert_eq!(out.lost(), Losses::lost(not_carried(ctx.format) + more));
     end(controller, processor);
 }
@@ -259,8 +345,8 @@ fn each_block_anew(ctx: &Ctx<'_>) {
     let mut out = Output::new(&Capacity::default());
     written(&mut processor, &mut out);
     written(&mut processor, &mut out);
-    assert_eq!(out.events().collect::<Vec<_>>(), written_events(ctx.format));
-    assert_eq!(out.params(), values());
+    assert_eq!(events_of(ctx.format, &out), written_events(ctx.format));
+    assert_eq!(out.params(), written_values(ctx.format));
     assert_eq!(out.lost(), Losses::lost(2 * not_carried(ctx.format)));
 
     written(&mut processor, &mut out);

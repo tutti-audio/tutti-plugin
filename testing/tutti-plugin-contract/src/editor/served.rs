@@ -96,6 +96,9 @@ impl Screen {
 /// The cases of the editor of `format` in a server.
 #[must_use]
 pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
+    if format == Format::Au {
+        return Vec::new();
+    }
     let mut list: Vec<(&'static str, EditorCase)> = vec![
         ("an_editor_is_called_in_the_headers_order", order_inactive),
         ("an_active_plugins_editor_is_called_in_order", order_active),
@@ -146,6 +149,7 @@ pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
             ),
         ]),
         Format::Vst3 => list.push(("a_negative_rect_is_malformed", negative)),
+        Format::Au => unreachable!("a server does not host an Audio Unit"),
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     list.extend(x11::cases(format));
@@ -167,7 +171,7 @@ fn editor(plugin: &mut Plugin) -> client::Editor<'_> {
 fn active_editor(controller: &mut Controller) -> client::Editor<'_> {
     match controller {
         Controller::Remote(controller) => controller.editor().expect("a server's plugin"),
-        Controller::Local(_) => panic!("a case of the server's"),
+        Controller::Local(..) => panic!("a case of the server's"),
     }
 }
 
@@ -540,6 +544,7 @@ fn requested(ctx: &Ctx<'_>, _: &Screen) {
     let ways: &[u8] = match ctx.format {
         Format::Clap => &[trigger::OPEN_EDITOR, trigger::EDITOR_SHOW_THREAD],
         Format::Vst3 => &[trigger::OPEN_EDITOR],
+        Format::Au => unreachable!("a server does not host an Audio Unit"),
     };
     for &way in ways {
         let (mut controller, processor) = activate(ctx, load(ctx));

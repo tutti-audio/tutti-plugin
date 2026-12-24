@@ -3,14 +3,15 @@
 use std::cell::Cell;
 use std::ffi::{c_double, c_void};
 use std::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use block2::{DynBlock, RcBlock};
 use objc2::runtime::Bool;
 use objc2_audio_toolbox::{
     AUAudioUnitStatus, AUHostTransportStateFlags, AudioUnitRenderActionFlags,
-    kAudioUnitErr_CannotDoInCurrentContext, kAudioUnitErr_TooManyFramesToProcess,
+    kAudioComponentErr_InstanceInvalidated, kAudioUnitErr_CannotDoInCurrentContext,
+    kAudioUnitErr_TooManyFramesToProcess,
 };
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
 use objc2_core_midi::MIDIEventList;
@@ -74,6 +75,8 @@ pub(super) struct Shared {
     pub(super) host: Mutex<HostBlocks>,
     /// The channels of each input bus, as at the last allocation.
     pub(super) input_channels: [AtomicU32; 2],
+    /// Whether each render answers that the unit is invalidated, as a unit whose extension has died does.
+    pub(super) invalidated: AtomicBool,
 }
 
 impl Shared {
@@ -152,6 +155,9 @@ pub(super) fn block(shared: Arc<Shared>) -> RcBlock<InternalRender> {
               output: NonNull<AudioBufferList>,
               events: *const c_void,
               pull: *mut DynBlock<Pull>| {
+            if shared.invalidated.load(Ordering::Acquire) {
+                return kAudioComponentErr_InstanceInvalidated;
+            }
             if frames as usize > MAX_FRAMES {
                 return kAudioUnitErr_TooManyFramesToProcess;
             }
@@ -225,13 +231,13 @@ unsafe fn render(
         };
         let silent = status != 0
             || flags.0 & AudioUnitRenderActionFlags::UnitRenderAction_OutputIsSilence.0 != 0;
-        *has = if status == 0 { list.count.min(2) as usize } else { wanted as usize };
+        *has = if status == 0 {
+            list.count.min(2) as usize
+        } else {
+            wanted as usize
+        };
         core.note(Kind::BusChannels, index as u32, *has as f64);
-        core.note(
-            Kind::BusSilence,
-            index as u32,
-            f64::from(u8::from(silent)),
-        );
+        core.note(Kind::BusSilence, index as u32, f64::from(u8::from(silent)));
         for channel in 0..*has {
             let data = list.buffers[channel].mData.cast::<f32>();
             let to = &mut memory.copied[(index * 2 + channel) * PLANE..][..n];
@@ -319,7 +325,12 @@ fn transport(core: &Core, host: &HostBlocks) {
 /// # Safety
 ///
 /// `event` is the head of the list of a render call whose first sample time is `start`.
-unsafe fn take_events(core: &Core, sysex: &mut midi::SysEx, mut event: *const EventHeader, start: i64) {
+unsafe fn take_events(
+    core: &Core,
+    sysex: &mut midi::SysEx,
+    mut event: *const EventHeader,
+    start: i64,
+) {
     while !event.is_null() {
         // SAFETY: every event of the list starts with a header.
         let header = unsafe { event.read_unaligned() };
