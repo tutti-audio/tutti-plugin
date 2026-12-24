@@ -175,8 +175,8 @@ impl<F: Float> Processor<F> {
     /// | [`Midi`](Event::Midi) | ports that take MIDI, any message but notes | polyphonic key pressure; control change, channel pressure and pitch bend if the plugin has a parameter for them | every event port |
     /// | [`SysEx`](Event::SysEx) | ports that take MIDI | every event port | every event port |
     ///
-    /// An Audio Unit is sent all of these as MIDI 2.0 messages, and as MIDI 1.0 the control changes MIDI 2.0 has no
-    /// message for, such as bank select. A volume expression above 1 has no message: it is dropped with the block and
+    /// An Audio Unit is sent all of these as MIDI 2.0 messages. A bank select goes with the next program change, and an
+    /// RPN or NRPN is one message with its value, as MIDI 2.0 has them. A volume expression above 1 has no message: it is dropped with the block and
     /// counted in [`input_events_dropped`](ProcessorCounts::input_events_dropped).
     ///
     /// VST 3 has no MIDI controllers. A plugin can instead name a parameter for each one (`IMidiMapping`), and the
@@ -432,8 +432,8 @@ impl<F: Float> Processor<F> {
     /// - The plugin is called even if no value is waiting, because it may have changes of its own to report.
     /// - For CLAP this is `clap_plugin_params.flush`. A plugin without parameters is not called. For VST 3 it is a
     ///   `process` call with no samples.
-    /// - An Audio Unit takes values only with a block: this does nothing and returns `Ok`, and the values go with the
-    ///   next block.
+    /// - An Audio Unit takes values only with a block: this does nothing and returns `Ok`, also after the
+    ///   controller was dropped, and the values go with the next block.
     /// - A failed flush is not counted in [`blocks_lost`](ProcessorCounts::blocks_lost). What the plugin writes at an
     ///   offset other than 0 is dropped and counted in [`output_lost`](ProcessorCounts::output_lost).
     /// - Note-offs that a [`reset`](Self::reset) still has to send wait for the next block.

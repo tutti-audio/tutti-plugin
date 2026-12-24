@@ -12,7 +12,7 @@ use tutti_plugin_host::tutti_units::{Normalized, SampleRate, Samples, Velocity};
 use tutti_plugin_host::{Controller, ErrorKind, Output, Plugin, Process, Processor, TryRecvError};
 use tutti_plugin_types::{
     Capacity, Error, Event, Host, Layout, ParamChange, ParamId, ParamInfo, PresetLocation, Setup,
-    StatePurpose,
+    State, StatePurpose,
 };
 
 use crate::support::{failure, main_thread};
@@ -293,6 +293,29 @@ fn a_value_set_on_the_controller_is_newer_than_one_the_processor_still_has() {
     near(controller.value(mix).expect("a value"), 0.25);
     let ended = controller.deactivate(processor).expect("it deactivates");
     assert_eq!(ended.pending, []);
+}
+
+#[test]
+fn a_restore_drops_a_value_the_processor_still_has_and_a_failed_one_keeps_it() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, mut processor) = activate(plugin);
+    let state = controller.save(StatePurpose::Project).expect("a state");
+    let value = Normalized::new(0.75).expect("in range");
+    processor
+        .set_value(ParamChange { id: mix, value })
+        .expect("the parameter is writable");
+    let garbage = State::new(vec![1, 2, 3]);
+    controller
+        .restore(&garbage, StatePurpose::Project)
+        .expect_err("no state");
+    assert!(processor.has_pending_values());
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect("the unit's own state");
+    assert!(!processor.has_pending_values());
+    block(&mut processor, Some(0.0));
+    near(controller.value(mix).expect("a value"), 0.5);
 }
 
 /// A window that no view gets into: the plugin is gone before it has one.

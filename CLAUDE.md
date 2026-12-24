@@ -140,8 +140,8 @@ point an app to `tutti-plugin`.
 
 `testing/tutti-fault-plugin` (never shipped) is the plugin the scanner's and the server's tests load: a CLAP and VST 3
 library that crashes, hangs, exits, prints, reads its input or refuses as its sidecar file says.
-`testing/tutti-shared-plugin` (never shipped) is the test plugin the host's contract and the scanner's preset tests open: one library exporting CLAP (and, later,
-VST 3), depending on the format headers and `raw-window-handle` (the window of its fake editor) only and on no tutti crate, configured only through its state (a script word) and
+`testing/tutti-shared-plugin` (never shipped) is the test plugin the host's contract and the scanner's preset tests open: one library exporting CLAP and
+VST 3, and an Audio Unit on macOS, depending on the format headers and `raw-window-handle` (the window of its fake editor) only and on no tutti crate, configured only through its state (a script word) and
 read back through the transcript it saves (`tutti_shared_plugin::transcript`). Its preset discovery factory reads the
 folder beside the library, `<library path>.presets`.
 
@@ -150,7 +150,9 @@ case against every format, over the test plugin, one `libtest-mimic` trial per (
 for its gap ratchet. A case calls the host through the wrappers of its `hosting` module, and the modules in
 `server_cases` run a second time against a plugin in a server (the crate's `contract-server` example), less those
 `server_skips` names with why. It has
-no features: it builds the host with `clap`, `vst3` and `ara`. `tests/ara` is a test binary of its own, over the ARA test
+no features: it builds the host with `clap`, `vst3`, `au` and `ara`. The Audio Unit's cases run on macOS, in process, over a
+version 3 unit that `register_au` registers in the test's process; what only a version 2 unit does is in the host's own
+tests, over Apple's units. `tests/ara` is a test binary of its own, over the ARA test
 plugin's CLAP and VST 3 shells (`tutti-ara-test-shell`, from `tutti-plugin-formats`), in process and in a server.
 
 Types does not depend on scan, nor does the host. A tutti crate from another repository

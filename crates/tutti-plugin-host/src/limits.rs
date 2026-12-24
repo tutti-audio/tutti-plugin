@@ -69,6 +69,8 @@
 //!   the note by its channel and key.
 //! - A unit takes values only while it renders: [`Processor::flush`](crate::Processor::flush) leaves them for the next
 //!   block.
+//! - A SysEx message is sent only if it starts with `F0`, ends with `F7` and has 7-bit bytes between. Another is dropped
+//!   with its block and counted in [`input_events_dropped`](crate::ProcessorCounts::input_events_dropped).
 //! - The parameter values a unit changes itself are in the notices, as [`Notice::Edit`](crate::Notice::Edit), and not
 //!   in the block's output.
 //! - A block always answers [`ProcessStatus::Continue`](crate::ProcessStatus::Continue).

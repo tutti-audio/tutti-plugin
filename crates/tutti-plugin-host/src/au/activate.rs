@@ -65,7 +65,7 @@ pub(crate) fn activate<F: Float>(
         processor,
         params,
         input_events(setup),
-        ports.event_outputs.len(),
+        ports,
         setup,
     ));
     let binding: Box<dyn Any> = Box::new(binding);

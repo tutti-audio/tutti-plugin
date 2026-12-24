@@ -201,7 +201,7 @@ fn au_expressions(
         let fraction = f64::from(second) / f64::from(u32::MAX);
         assert!((fraction - value).abs() < 1e-6, "{seen:?} is not {value}");
     }
-    assert_eq!(processor.counts().input_events_dropped, Losses::lost(3));
+    assert_eq!(processor.counts().input_events_dropped, Losses::refused(3));
 }
 
 /// A volume of zero is taken and reaches the plugin as silence: VST 3's 0 (`ivstnoteexpression.h`), and for CLAP,
@@ -505,7 +505,7 @@ fn sysex_arrives(ctx: &Ctx<'_>) {
     // A packet carries a whole message between its F0 and F7, which these two have; the others are counted.
     if ctx.format == Format::Au {
         expected.truncate(2);
-        assert_eq!(processor.counts().input_events_dropped, Losses::lost(2));
+        assert_eq!(processor.counts().input_events_dropped, Losses::refused(2));
     }
     assert_eq!(heard(&mut controller), expected);
     run(&mut processor);

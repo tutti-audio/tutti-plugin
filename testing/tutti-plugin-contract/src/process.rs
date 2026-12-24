@@ -105,10 +105,13 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     ];
     if format == Format::Au {
         // An Audio Unit processes 32-bit samples alone, has no start or stop of processing and writes no parameters.
+        // Apple names no thread that must not render.
         list.retain(|(name, _)| {
             !matches!(
                 *name,
                 "a_block_runs_in_f64"
+                    | "a_block_on_the_plugins_main_thread_is_refused"
+                    | "a_reset_on_the_plugins_main_thread_is_refused"
                     | "processing_starts_with_the_first_block"
                     | "deactivation_stops_processing"
                     | "every_point_a_plugin_writes_arrives"

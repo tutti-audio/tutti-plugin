@@ -27,12 +27,16 @@ pub(crate) struct Receiver {
     cables: Box<[Cable]>,
     /// One System Exclusive message with the bytes around it. Never longer than it was made.
     message: Vec<u8>,
+    /// The most bytes of the messages of one block.
+    most_sysex: usize,
+    /// The messages that did not fit in it.
+    refused: Losses,
     /// What the unit's list and the assemblers had lost when the last block was read.
     lost: Losses,
 }
 
 impl Receiver {
-    /// Room for messages of `sysex_bytes` from each of `cables` outputs.
+    /// Room for `sysex_bytes` of messages in a block, from any of `cables` outputs.
     pub(crate) fn new(cables: usize, sysex_bytes: usize) -> Receiver {
         let cable = |_| Cable {
             notes: Converter::new(GroupsSpanned::MIN, BEND_RANGE),
@@ -41,17 +45,20 @@ impl Receiver {
         Receiver {
             cables: (0..cables).map(cable).collect(),
             message: Vec::with_capacity(sysex_bytes.saturating_add(2)),
+            most_sysex: sysex_bytes,
+            refused: Losses::ZERO,
             lost: Losses::ZERO,
         }
     }
 
     /// What was lost since the activation, for lack of room or in messages that broke off.
     pub(crate) fn lost(&self) -> Losses {
-        self.lost
+        self.lost + self.refused
     }
 
     /// Hands the app the events of a block. What has no event, or no room, is counted.
     pub(crate) fn take(&mut self, sent: &OutEvents, output: &mut Output) {
+        let mut sysex_room = self.most_sysex;
         for timed in &sent.events() {
             let port = u16::from(timed.value.cable);
             let Some(cable) = self.cables.get_mut(usize::from(timed.value.cable)) else {
@@ -67,6 +74,11 @@ impl Receiver {
                     self.message.extend_from_slice(payload.bytes());
                     self.message.push(SYSEX_END);
                     let data = &self.message;
+                    let Some(room) = sysex_room.checked_sub(data.len()) else {
+                        self.refused += Losses::refused(1);
+                        continue;
+                    };
+                    sysex_room = room;
                     output.push_event(Timed::new(timed.offset, OutEvent::SysEx { port, data }));
                 }
                 Step::Ignored => {

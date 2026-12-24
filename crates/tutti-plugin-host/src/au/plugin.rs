@@ -99,8 +99,16 @@ impl<S: Activity> AuPlugin<S> {
     }
 
     /// The unit is told the name alone: Apple's interface has no color for a track.
-    pub(crate) fn set_track(&mut self, track: &TrackInfo) {
-        self.unit.set_context_name(track.name.as_deref());
+    pub(crate) fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
+        let name = track.name.as_deref();
+        if name.is_some_and(|name| name.contains('\0')) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "set_track: the name holds a NUL",
+            ));
+        }
+        self.unit.set_context_name(name);
+        Ok(())
     }
 }
 
@@ -194,8 +202,7 @@ impl FormatPlugin for AuPlugin {
     }
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
-        AuPlugin::set_track(self, track);
-        Ok(())
+        AuPlugin::set_track(self, track)
     }
 
     fn menu_items(&mut self, _: Option<ParamId>, _: u64) -> Result<Vec<MenuItem>, Error> {

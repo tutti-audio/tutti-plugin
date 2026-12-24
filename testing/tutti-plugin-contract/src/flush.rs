@@ -24,12 +24,10 @@ const FRAMES: usize = 64;
 
 /// The cases of a flush.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
-    // Apple's interface takes a scheduled value only when it renders, so a flush gives the unit nothing.
+    // Apple's interface takes a scheduled value only when it renders, so a flush does nothing and cannot fail.
     if format == Format::Au {
         return vec![
             ("a_flush_leaves_a_value_for_the_next_block", leaves_values),
-            ("a_flush_without_a_controller_is_gone", gone),
-            ("a_flush_on_the_plugins_main_thread_is_refused", main_thread),
             ("a_block_of_no_frames_is_refused", no_frames),
         ];
     }

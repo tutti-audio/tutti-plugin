@@ -90,7 +90,12 @@ pub(crate) fn split(
 
 impl ProcessorParams {
     /// Lists the block's parameter changes and events by offset, a change before an event at the same one.
-    pub(crate) fn block(&mut self, input: &BlockInput, list: &mut Vec<Timed<Event>>) -> Listed {
+    pub(crate) fn block(
+        &mut self,
+        input: &BlockInput,
+        events_in: &mut events_in::Sender,
+        list: &mut Vec<Timed<Event>>,
+    ) -> Listed {
         self.receiver.sweep_applied();
         let mut listed = Listed::default();
         for (slot, value) in self.receiver.waiting(input.params.value_room()) {
@@ -105,8 +110,8 @@ impl ProcessorParams {
                 let param = &self.params[change.value.slot];
                 push_value(list, param, change.value.value, change.offset);
             } else if let Some(timed) = events.next() {
-                if !events_in::push(list, timed, input) {
-                    listed.events_lost += Losses::lost(1);
+                if !events_in.push(list, timed, input) {
+                    listed.events_lost += Losses::refused(1);
                 }
             } else {
                 break;
@@ -209,8 +214,7 @@ impl ControllerBinding for AuControllerBinding {
     }
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
-        self.plugin.set_track(track);
-        Ok(())
+        self.plugin.set_track(track)
     }
 
     fn menu_items(&mut self, _: Option<ParamId>, _: u64) -> Result<Vec<MenuItem>, Error> {

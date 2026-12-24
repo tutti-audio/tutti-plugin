@@ -5,12 +5,13 @@ use tutti_au::tutti_events::{Events, Timed};
 use tutti_au::{AudioBufferMut, Event, OutEvents, Process as Block, Processor};
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_plugin_types::{
-    ErrorKind, Layout, MAX_AUDIO_PORTS, Output, ParamId, Process, ProcessError, ProcessStatus,
-    Setup,
+    ErrorKind, Layout, MAX_AUDIO_PORTS, Output, ParamId, Ports, Process, ProcessError,
+    ProcessStatus, Setup,
 };
 use tutti_units::{Frame, Losses, Normalized, SampleRate};
 
 use crate::au::error_map::au_kind;
+use crate::au::events_in::Sender;
 use crate::au::events_out::Receiver;
 use crate::au::param_io::ProcessorParams;
 use crate::au::transport::{self, Follower};
@@ -28,6 +29,7 @@ pub(crate) fn sysex_packets(bytes: usize) -> usize {
 pub(crate) struct AuProcessorBinding {
     processor: Processor,
     params: ProcessorParams,
+    events_in: Sender,
     /// The buses that are on have a channel map.
     layout: Layout,
     max_block: usize,
@@ -46,16 +48,18 @@ impl AuProcessorBinding {
         processor: Processor,
         params: ProcessorParams,
         input_events: usize,
-        midi_outputs: usize,
+        ports: &Ports,
         setup: &Setup,
     ) -> AuProcessorBinding {
         let capacity = setup.capacity;
+        let midi_outputs = ports.event_outputs.len();
         let room = |n: std::num::NonZeroU32| usize::try_from(n.get()).unwrap_or(usize::MAX);
         let sysex_bytes = room(capacity.out_sysex_bytes);
         let packets = room(capacity.out_events).saturating_add(sysex_packets(sysex_bytes));
         AuProcessorBinding {
             processor,
             params,
+            events_in: Sender::new(ports.event_inputs.len()),
             layout: setup.layout.clone(),
             max_block: setup.max_block.get(),
             rate: setup.rate,
@@ -127,7 +131,9 @@ impl ProcessorBinding<f32> for AuProcessorBinding {
         let sample_time = block.steady_time.unwrap_or(self.next);
         self.next = sample_time + frames;
         self.list.clear();
-        let listed = self.params.block(input, &mut self.list);
+        let listed = self
+            .params
+            .block(input, &mut self.events_in, &mut self.list);
         let midi_lost = self.processor.midi_lost();
         // Every offset is inside the block, and they are in order (`BlockInput::begin`).
         let events = Events::new(&self.list, frames)
