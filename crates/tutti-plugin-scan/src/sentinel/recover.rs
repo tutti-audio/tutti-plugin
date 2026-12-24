@@ -6,13 +6,15 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
-use tutti_plugin_db::{AttemptId, Database, FileRecord, Timestamp};
+use tutti_plugin_db::{AttemptId, Database, FileRecord, PluginFile, Timestamp};
 
 use super::dir::SentinelDir;
 use super::files::{self, Part};
 use super::frame;
 use super::pending::{Claim, Pending};
-use crate::{Attempt, ChildResult, DescribeError, Evidence, Exit, FrameError, Policy, Verdict};
+use crate::{
+    Attempt, ChildResult, DescribeError, Evidence, Exit, FrameError, Policy, Task, Verdict,
+};
 
 /// A file with no lock beside it is deleted once it is this many seconds older than `now`: younger, it may belong to
 /// an attempt that has not spawned its child yet, or to a child between making its lock and publishing it.
@@ -132,18 +134,17 @@ pub(crate) fn recover(
             Err(kind) => unreadable.push(Unreadable { id: Some(id), kind }),
         }
     }
-    stale.sort_by_key(|(probe, _)| (probe.attempt.started, probe.attempt.id));
+    stale.sort_by_key(|(_, probe, _)| (probe.attempt.started, probe.attempt.id));
 
     // The record each file has after the attempts folded so far: the app applies them in this order.
     let mut records: BTreeMap<PathBuf, FileRecord> = BTreeMap::new();
     let pending = stale
         .into_iter()
-        .map(|(probe, claim)| {
-            let path = probe.attempt.file.path.clone();
-            let previous = records.get(&path).or_else(|| db.get(&path));
-            let outcome = probe.recovered_outcome(previous, policy);
+        .map(|(file, probe, claim)| {
+            let previous = records.get(&file.path).or_else(|| db.get(&file.path));
+            let outcome = probe.recovered_outcome(&file, previous, policy);
             if let Ok(Verdict { record, .. }) = &outcome.result {
-                records.insert(path, record.clone());
+                records.insert(file.path, record.clone());
             }
             Pending::new(outcome, Some(claim))
         })
@@ -234,7 +235,10 @@ fn is_locked_or_going(error: &io::Error, windows: bool) -> bool {
 
 /// Takes the lock of an attempt, if its holder is gone, and reads its input and files: `Ok(None)` for one to leave
 /// alone (its holder lives, or it was deleted but for its lock).
-fn claim(dir: &SentinelDir, id: AttemptId) -> Result<Option<(Evidence, Claim)>, UnreadableKind> {
+fn claim(
+    dir: &SentinelDir,
+    id: AttemptId,
+) -> Result<Option<(PluginFile, Evidence, Claim)>, UnreadableKind> {
     let Some(lock) = lock_of(dir, id)? else {
         return Ok(None);
     };
@@ -259,7 +263,7 @@ fn claim(dir: &SentinelDir, id: AttemptId) -> Result<Option<(Evidence, Claim)>, 
         }
         Err(error) => return Err(io_error(id, Part::Input, error)),
     };
-    if attempt.crawl.is_some() {
+    let Task::Describe(file) = &attempt.task else {
         // A list of presets that nobody waits for: it says nothing the database holds. Best effort, as above.
         if let Err(undeleted) = files::remove_all(dir.path(), id) {
             tracing::debug!(
@@ -269,14 +273,15 @@ fn claim(dir: &SentinelDir, id: AttemptId) -> Result<Option<(Evidence, Claim)>, 
             );
         }
         return Ok(None);
-    }
+    };
+    let file = file.clone();
     let exit = match dir.part(id, Part::Cancel).try_exists() {
         Ok(true) => Exit::Cancelled,
         Ok(false) => Exit::Unknown,
         Err(error) => return Err(io_error(id, Part::Cancel, error)),
     };
     let probe = read_files(dir, attempt, exit)?;
-    Ok(Some((probe, claim)))
+    Ok(Some((file, probe, claim)))
 }
 
 /// What the files of `attempt` hold after its process ended as `exit` says, with the attempt's lock where it can be

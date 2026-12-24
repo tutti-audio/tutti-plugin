@@ -75,7 +75,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{Attempt, DescribeError};
+    use crate::{Attempt, DescribeError, Task};
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp { secs, nanos: 500 }
@@ -120,11 +120,10 @@ mod tests {
     fn attempt() -> Attempt {
         Attempt {
             id: AttemptId::from([0xab; 16]),
-            file: file(),
+            task: Task::Describe(file()),
             started: ts(1_000),
             alone: true,
             limit: Duration::new(30, 7),
-            crawl: None,
         }
     }
 
@@ -267,7 +266,9 @@ mod tests {
         {
             use std::os::unix::ffi::OsStringExt;
             let mut bad = attempt();
-            bad.file.path = PathBuf::from(std::ffi::OsString::from_vec(vec![b'/', 0xff, 0xfe]));
+            let mut file = file();
+            file.path = PathBuf::from(std::ffi::OsString::from_vec(vec![b'/', 0xff, 0xfe]));
+            bad.task = Task::Describe(file);
             assert!(encode(&bad).is_err());
         }
     }

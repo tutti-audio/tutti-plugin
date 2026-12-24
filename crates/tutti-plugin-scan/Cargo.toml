@@ -24,7 +24,7 @@ clap = ["dep:tutti-clap"]
 # Finding and opening VST 3 plugin files, through `tutti-vst3`.
 vst3 = ["dep:tutti-vst3"]
 # Listing the Audio Units of macOS, through `tutti-au`. It does nothing elsewhere.
-au = ["dep:tutti-au"]
+au = ["dep:tutti-au", "dep:objc2-foundation"]
 
 [lib]
 name = "tutti_plugin_scan"
@@ -55,6 +55,8 @@ tutti-vst3 = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tutti-au = { workspace = true, optional = true }
+# The main run loop turns while the system makes a unit.
+objc2-foundation = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

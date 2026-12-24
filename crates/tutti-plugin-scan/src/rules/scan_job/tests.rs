@@ -127,7 +127,6 @@ fn a_new_file_is_scanned_shared() {
             reason: Reason::New,
             previous: None,
             alone: false,
-            crawl: None,
         }]
     );
 }

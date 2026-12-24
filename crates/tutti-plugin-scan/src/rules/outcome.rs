@@ -4,12 +4,12 @@ use std::path::PathBuf;
 
 use tutti_plugin_db::{
     AttemptId, Contents, Crash, Failure, FailureKind, FileRecord, Interruption, Note, Observation,
-    Status, Timestamp,
+    PluginFile, Status, Timestamp,
 };
 
 use crate::{
     Attempt, ChildResult, DescribeError, Evidence, Exit, ExitStatus, FrameError, Phase, Policy,
-    SCANNER_VERSION,
+    SCANNER_VERSION, Task,
 };
 
 /// What came of one attempt: the value a `Probes` or a recovery hands to the app.
@@ -78,7 +78,7 @@ impl Error for NotRecorded {
 }
 
 impl Evidence {
-    /// What one attempt came to, given the record the file had before it.
+    /// What one attempt to describe `file`, the one in its task, came to, given the record the file had before it.
     ///
     /// A pure function of its arguments: no clock, no file, no state. Step one reads what happened off the result,
     /// the phase and the way the process ended, and blames only on evidence: a description in the result file wins over
@@ -91,15 +91,21 @@ impl Evidence {
     /// holds ([`FileRecord::contains_attempt`]) gives that record back. The attempts' times are not compared: the wall
     /// clock may have been ahead when the record was made. A recovered attempt is folded with
     /// [`recovered_outcome`](Self::recovered_outcome).
-    pub(crate) fn outcome(&self, previous: Option<&FileRecord>, policy: &Policy) -> Outcome {
+    pub(crate) fn outcome(
+        &self,
+        file: &PluginFile,
+        previous: Option<&FileRecord>,
+        policy: &Policy,
+    ) -> Outcome {
+        debug_assert_eq!(self.attempt.task, Task::Describe(file.clone()));
         Outcome {
-            path: self.attempt.file.path.clone(),
+            path: file.path.clone(),
             attempt: self.attempt.id,
             result: self.observe().map(|described| {
                 let described = described.map(|contents| {
                     with_unload_note(contents, self.attempt.id, self.phase, self.exit)
                 });
-                fold(&self.attempt, described, previous, policy)
+                fold(&self.attempt, file, described, previous, policy)
             }),
         }
     }
@@ -109,10 +115,11 @@ impl Evidence {
     /// after later attempts does not overwrite them.
     pub(crate) fn recovered_outcome(
         &self,
+        file: &PluginFile,
         previous: Option<&FileRecord>,
         policy: &Policy,
     ) -> Outcome {
-        let mut outcome = self.outcome(previous, policy);
+        let mut outcome = self.outcome(file, previous, policy);
         let later = previous.filter(|record| self.attempt.started < newest(record));
         if let (Some(record), Ok(verdict)) = (later, &mut outcome.result) {
             *verdict = Verdict {
@@ -219,6 +226,7 @@ fn class(kind: &FailureKind) -> Option<Class> {
 /// Step two: the record the description makes with what the file had.
 fn fold(
     attempt: &Attempt,
+    file: &PluginFile,
     described: Result<Contents, DescribeError>,
     previous: Option<&FileRecord>,
     policy: &Policy,
@@ -232,12 +240,12 @@ fn fold(
     }
     match described {
         Ok(contents) => Verdict {
-            record: record(attempt, Status::Listed(contents)),
+            record: record(attempt, file, Status::Listed(contents)),
             retry_alone: false,
         },
         Err(DescribeError { kind, message }) => match class(&kind) {
-            None => deterministic(attempt, kind, message, previous, policy),
-            Some(class) => suspect(attempt, kind, class, message, previous, policy),
+            None => deterministic(attempt, file, kind, message, previous, policy),
+            Some(class) => suspect(attempt, file, kind, class, message, previous, policy),
         },
     }
 }
@@ -263,9 +271,9 @@ fn newest(record: &FileRecord) -> Timestamp {
         .fold(record.started, Timestamp::max)
 }
 
-fn record(attempt: &Attempt, status: Status) -> FileRecord {
+fn record(attempt: &Attempt, file: &PluginFile, status: Status) -> FileRecord {
     FileRecord {
-        file: attempt.file.clone(),
+        file: file.clone(),
         started: attempt.started,
         attempt: attempt.id,
         scanner_version: SCANNER_VERSION,
@@ -310,8 +318,8 @@ struct History<'a> {
     observations: Vec<Observation>,
 }
 
-fn history<'a>(attempt: &Attempt, previous: Option<&'a FileRecord>) -> Option<History<'a>> {
-    let record = previous.filter(|record| record.file.fingerprint == attempt.file.fingerprint)?;
+fn history<'a>(file: &PluginFile, previous: Option<&'a FileRecord>) -> Option<History<'a>> {
+    let record = previous.filter(|record| record.file.fingerprint == file.fingerprint)?;
     Some(match &record.status {
         Status::Listed(contents) => {
             let observations: Vec<Observation> = contents
@@ -343,6 +351,7 @@ fn history<'a>(attempt: &Attempt, previous: Option<&'a FileRecord>) -> Option<Hi
 /// count per kind and a changed file starts over.
 fn deterministic(
     attempt: &Attempt,
+    file: &PluginFile,
     kind: FailureKind,
     message: Option<String>,
     previous: Option<&FileRecord>,
@@ -350,7 +359,7 @@ fn deterministic(
 ) -> Verdict {
     let latest = observation(attempt, &kind);
     let same_kind = match previous.map(|record| &record.status) {
-        Some(Status::Failed(failure)) if failure.kind == kind => history(attempt, previous),
+        Some(Status::Failed(failure)) if failure.kind == kind => history(file, previous),
         _ => None,
     };
     let failure = match same_kind {
@@ -372,7 +381,7 @@ fn deterministic(
         },
     };
     Verdict {
-        record: record(attempt, Status::Failed(failure)),
+        record: record(attempt, file, Status::Failed(failure)),
         retry_alone: false,
     }
 }
@@ -381,13 +390,14 @@ fn deterministic(
 /// crash among parallel children can be a neighbour's doing, and an interruption is never confirmed.
 fn suspect(
     attempt: &Attempt,
+    file: &PluginFile,
     kind: FailureKind,
     class_of: Class,
     message: Option<String>,
     previous: Option<&FileRecord>,
     policy: &Policy,
 ) -> Verdict {
-    let prior = history(attempt, previous);
+    let prior = history(file, previous);
     let (listed, first, before, earlier) = match prior {
         Some(h) => (h.listed, h.first, h.attempts, h.observations),
         None => (None, attempt.started, 0, Vec::new()),
@@ -420,7 +430,7 @@ fn suspect(
     let confirmations = policy.confirmations_needed();
     if class_of != Class::Interrupt && solo >= confirmations {
         return Verdict {
-            record: record(attempt, Status::Failed(failure(observations))),
+            record: record(attempt, file, Status::Failed(failure(observations))),
             retry_alone: false,
         };
     }
@@ -439,7 +449,7 @@ fn suspect(
             }
             kept
         }
-        None => record(attempt, Status::Suspected(failure(observations))),
+        None => record(attempt, file, Status::Suspected(failure(observations))),
     };
     Verdict {
         record,

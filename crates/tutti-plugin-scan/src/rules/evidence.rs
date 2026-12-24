@@ -7,7 +7,7 @@ use tutti_plugin_db::{AttemptId, Contents, FailureKind, PluginFile, Timestamp};
 
 use crate::Crawl;
 
-/// What is read before one attempt at a file starts: the attempt's id and the file as it looked then.
+/// One child's run, as it is written down before the child starts: its id, and the task it is given.
 ///
 /// The fingerprint a record ends up with is this one, never one read after the attempt (a file replaced while a
 /// plugin loaded must not take the old listing's place).
@@ -15,16 +15,23 @@ use crate::Crawl;
 pub(crate) struct Attempt {
     /// The attempt.
     pub(crate) id: AttemptId,
-    /// The file, as read before the attempt.
-    pub(crate) file: PluginFile,
+    /// What the child is to do.
+    pub(crate) task: Task,
     /// When the attempt started.
     pub(crate) started: Timestamp,
     /// Whether it runs with no other attempt running.
     pub(crate) alone: bool,
     /// How long it may take.
     pub(crate) limit: Duration,
-    /// The presets to list, when the attempt is not to describe the file.
-    pub(crate) crawl: Option<Crawl>,
+}
+
+/// What a child is asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Task {
+    /// To say what is in a plugin file, as read before the attempt.
+    Describe(PluginFile),
+    /// To list the presets of a plugin.
+    ListPresets(Crawl),
 }
 
 /// What the child's result file held.

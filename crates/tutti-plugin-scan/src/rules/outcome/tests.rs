@@ -18,7 +18,7 @@ fn policy() -> Policy {
 
 /// The kind a single unconfirmed sighting recorded.
 fn sighted(result: &Evidence) -> FailureKind {
-    let (record, _) = recorded(result.outcome(None, &policy()));
+    let (record, _) = recorded(result.outcome(&file("a.clap"), None, &policy()));
     failure(&record).kind.clone()
 }
 
@@ -53,7 +53,7 @@ fn a_corrupt_result_is_the_probes_failure_whatever_else_was_seen() {
                     exit,
                 };
                 assert_eq!(
-                    not_recorded(result.outcome(None, &policy())),
+                    not_recorded(result.outcome(&file("a.clap"), None, &policy())),
                     NotRecorded::BadResult(error)
                 );
             }
@@ -77,7 +77,7 @@ fn a_described_result_wins_over_the_exit_and_the_clock() {
                 phase,
                 ..described(not_alone(1))
             };
-            let (record, retry) = recorded(result.outcome(None, &policy()));
+            let (record, retry) = recorded(result.outcome(&file("a.clap"), None, &policy()));
             assert!(
                 matches!(&record.status, Status::Listed(c) if c.notes.is_empty()),
                 "{exit:?} {phase:?}"
@@ -93,7 +93,7 @@ fn a_described_failure_is_the_childs_word_not_a_crash() {
         exit: Exit::Exited(ExitStatus::Signal(11)),
         ..failed(not_alone(1), FailureKind::Refused)
     };
-    let (record, retry) = recorded(result.outcome(None, &policy()));
+    let (record, retry) = recorded(result.outcome(&file("a.clap"), None, &policy()));
     assert!(is_failed(&record));
     assert_eq!(failure(&record).kind, FailureKind::Refused);
     assert_eq!(failure(&record).message.as_deref(), Some("why"));
@@ -107,7 +107,7 @@ fn an_unload_killed_at_the_limit_keeps_the_listing_with_a_hung_note() {
         exit: Exit::KilledAtLimit,
         ..described(not_alone(1))
     };
-    let (record, _) = recorded(result.outcome(None, &policy()));
+    let (record, _) = recorded(result.outcome(&file("a.clap"), None, &policy()));
     assert_eq!(notes(&record), [Note::UnloadHung { attempt: id(1) }]);
 }
 
@@ -123,7 +123,7 @@ fn an_unload_that_crashed_keeps_the_listing_with_a_crashed_note() {
             exit: Exit::Exited(status),
             ..described(not_alone(1))
         };
-        let (record, _) = recorded(result.outcome(None, &policy()));
+        let (record, _) = recorded(result.outcome(&file("a.clap"), None, &policy()));
         assert_eq!(
             notes(&record),
             [Note::UnloadCrashed { attempt: id(1) }],
@@ -145,7 +145,7 @@ fn an_unload_that_ended_cleanly_or_was_interrupted_has_no_note() {
             exit,
             ..described(not_alone(1))
         };
-        let (record, _) = recorded(result.outcome(None, &policy()));
+        let (record, _) = recorded(result.outcome(&file("a.clap"), None, &policy()));
         assert!(notes(&record).is_empty(), "{exit:?}");
     }
 }
@@ -160,7 +160,7 @@ fn an_unload_note_is_added_to_the_findings_own_notes() {
         exit: Exit::KilledAtLimit,
         ..with_result(not_alone(1), Ok(with_note))
     };
-    let (record, _) = recorded(result.outcome(None, &policy()));
+    let (record, _) = recorded(result.outcome(&file("a.clap"), None, &policy()));
     assert_eq!(notes(&record), [own, Note::UnloadHung { attempt: id(1) }]);
 }
 
@@ -175,7 +175,7 @@ fn a_cancelled_attempt_with_no_result_blames_nobody() {
     ] {
         let result = without_result(not_alone(1), phase, Exit::Cancelled);
         assert_eq!(
-            not_recorded(result.outcome(None, &policy())),
+            not_recorded(result.outcome(&file("a.clap"), None, &policy())),
             NotRecorded::Cancelled
         );
     }
@@ -194,7 +194,7 @@ fn no_phase_file_means_the_probe_never_started_for_every_ending() {
     ] {
         let result = without_result(not_alone(1), None, exit);
         assert_eq!(
-            not_recorded(result.outcome(None, &policy())),
+            not_recorded(result.outcome(&file("a.clap"), None, &policy())),
             NotRecorded::NeverStarted(exit)
         );
     }
@@ -208,7 +208,7 @@ fn a_child_that_lost_its_parent_blames_nobody() {
         Exit::Exited(ExitStatus::Signal(6)),
     );
     assert_eq!(
-        not_recorded(result.outcome(None, &policy())),
+        not_recorded(result.outcome(&file("a.clap"), None, &policy())),
         NotRecorded::Abandoned
     );
 }
@@ -253,7 +253,7 @@ fn an_unload_whose_result_vanished_is_lost_not_blamed() {
     ] {
         let result = without_result(not_alone(1), Some(Phase::Unloading), exit);
         assert_eq!(
-            not_recorded(result.outcome(None, &policy())),
+            not_recorded(result.outcome(&file("a.clap"), None, &policy())),
             NotRecorded::ResultLost
         );
     }
@@ -315,7 +315,7 @@ fn an_exit_code_is_a_crash_and_windows_ctrl_c_is_an_interruption() {
 
 #[test]
 fn the_outcome_names_the_file_and_the_attempt() {
-    let outcome = crash(not_alone(5)).outcome(None, &policy());
+    let outcome = crash(not_alone(5)).outcome(&file("a.clap"), None, &policy());
     assert_eq!(outcome.path, file("a.clap").path);
     assert_eq!(outcome.attempt, id(5));
 }
@@ -324,7 +324,7 @@ fn the_outcome_names_the_file_and_the_attempt() {
 fn a_described_file_is_listed_as_read_before_the_attempt() {
     let before = file_sized("a.clap", tutti_plugin_db::Format::Clap, 111);
     let result = described(attempt(3, &before, false));
-    let (record, retry) = recorded(result.outcome(None, &policy()));
+    let (record, retry) = recorded(result.outcome(&before, None, &policy()));
     assert_eq!(record.file, before);
     assert_eq!(record.started, ts(3));
     assert_eq!(record.attempt, id(3));
@@ -342,16 +342,11 @@ fn a_described_file_replaces_any_record_and_ends_the_streak() {
     assert!(notes(listed).is_empty() && !retry);
 
     // Also over a failure of another fingerprint, and over a listing with notes of its own.
-    let other = failed(
-        attempt(
-            1,
-            &file_sized("a.clap", tutti_plugin_db::Format::Clap, 1),
-            false,
-        ),
-        FailureKind::Refused,
-    );
-    let (failed_record, _) = recorded(other.outcome(None, &policy()));
-    let (relisted, _) = recorded(described(not_alone(2)).outcome(Some(&failed_record), &policy()));
+    let small = file_sized("a.clap", tutti_plugin_db::Format::Clap, 1);
+    let other = failed(attempt(1, &small, false), FailureKind::Refused);
+    let (failed_record, _) = recorded(other.outcome(&small, None, &policy()));
+    let (relisted, _) =
+        recorded(described(not_alone(2)).outcome(&file("a.clap"), Some(&failed_record), &policy()));
     assert!(matches!(relisted.status, Status::Listed(_)));
 }
 
@@ -382,16 +377,28 @@ fn a_deterministic_failure_counts_its_attempts_per_kind() {
 
 #[test]
 fn a_different_kind_or_a_replaced_file_starts_the_count_over() {
-    let (first, _) = recorded(failed(not_alone(1), FailureKind::Refused).outcome(None, &policy()));
+    let (first, _) = recorded(failed(not_alone(1), FailureKind::Refused).outcome(
+        &file("a.clap"),
+        None,
+        &policy(),
+    ));
     let (other_kind, _) = recorded(
-        failed(not_alone(2), FailureKind::Io(IoKind::NotFound)).outcome(Some(&first), &policy()),
+        failed(not_alone(2), FailureKind::Io(IoKind::NotFound)).outcome(
+            &file("a.clap"),
+            Some(&first),
+            &policy(),
+        ),
     );
     assert_eq!(failure(&other_kind).attempts, 1);
     assert_eq!(failure(&other_kind).first, ts(2));
 
     let replaced = file_sized("a.clap", tutti_plugin_db::Format::Clap, 9_999);
     let (again, _) = recorded(
-        failed(attempt(3, &replaced, false), FailureKind::Refused).outcome(Some(&first), &policy()),
+        failed(attempt(3, &replaced, false), FailureKind::Refused).outcome(
+            &replaced,
+            Some(&first),
+            &policy(),
+        ),
     );
     assert_eq!(failure(&again).attempts, 1);
     assert_eq!(failure(&again).first, ts(3));
@@ -399,13 +406,13 @@ fn a_different_kind_or_a_replaced_file_starts_the_count_over() {
 
 #[test]
 fn a_deterministic_failure_after_a_listing_is_a_failure_with_one_attempt() {
-    let (listed, _) = recorded(described(not_alone(1)).outcome(None, &policy()));
+    let (listed, _) = recorded(described(not_alone(1)).outcome(&file("a.clap"), None, &policy()));
     let (record, _) = recorded(
         failed(
             not_alone(2),
             FailureKind::Malformed(MalformedKind::Descriptor),
         )
-        .outcome(Some(&listed), &policy()),
+        .outcome(&file("a.clap"), Some(&listed), &policy()),
     );
     assert!(is_failed(&record));
     assert_eq!(failure(&record).attempts, 1);
@@ -413,7 +420,7 @@ fn a_deterministic_failure_after_a_listing_is_a_failure_with_one_attempt() {
 
 #[test]
 fn a_shared_crash_is_a_suspect_to_be_tried_alone() {
-    let (record, retry) = recorded(crash(not_alone(1)).outcome(None, &policy()));
+    let (record, retry) = recorded(crash(not_alone(1)).outcome(&file("a.clap"), None, &policy()));
     assert!(is_suspected(&record) && retry);
     let f = failure(&record);
     assert_eq!(f.kind, FailureKind::Crashed(Crash::Signal(11)));
@@ -596,7 +603,7 @@ fn no_policy_blames_a_shared_sighting() {
     let records = fold(&[crash(not_alone(1)), crash(alone(2))], &eager);
     assert!(is_suspected(&records[0].0) && records[0].1);
     assert!(is_failed(&records[1].0), "one alone crash confirms at 1");
-    let (record, _) = recorded(interrupted(not_alone(3)).outcome(None, &eager));
+    let (record, _) = recorded(interrupted(not_alone(3)).outcome(&file("a.clap"), None, &eager));
     assert!(is_suspected(&record));
 }
 
@@ -627,8 +634,9 @@ fn no_policy_asks_for_more_confirmations_than_attempts_can_give() {
 
 #[test]
 fn a_suspect_on_a_listing_of_the_same_file_keeps_the_listing_with_a_note() {
-    let (listed, _) = recorded(described(not_alone(1)).outcome(None, &policy()));
-    let (record, retry) = recorded(crash(not_alone(2)).outcome(Some(&listed), &policy()));
+    let (listed, _) = recorded(described(not_alone(1)).outcome(&file("a.clap"), None, &policy()));
+    let (record, retry) =
+        recorded(crash(not_alone(2)).outcome(&file("a.clap"), Some(&listed), &policy()));
     assert!(retry);
     assert_eq!(record.attempt, id(1), "the listing is kept as it was");
     let Status::Listed(kept) = &record.status else {
@@ -667,8 +675,9 @@ fn a_streak_on_a_listing_confirms_to_a_failure_and_keeps_its_other_notes() {
         exit: Exit::KilledAtLimit,
         ..described(not_alone(1))
     };
-    let (hung, _) = recorded(result.outcome(None, &policy()));
-    let (record, _) = recorded(crash(not_alone(2)).outcome(Some(&hung), &policy()));
+    let (hung, _) = recorded(result.outcome(&file("a.clap"), None, &policy()));
+    let (record, _) =
+        recorded(crash(not_alone(2)).outcome(&file("a.clap"), Some(&hung), &policy()));
     assert_eq!(notes(&record).len(), 2);
     assert!(notes(&record).contains(&Note::UnloadHung { attempt: id(1) }));
 }
@@ -676,8 +685,10 @@ fn a_streak_on_a_listing_confirms_to_a_failure_and_keeps_its_other_notes() {
 #[test]
 fn a_suspect_on_a_listing_of_another_file_replaces_it() {
     let before = file_sized("a.clap", tutti_plugin_db::Format::Clap, 1);
-    let (listed, _) = recorded(described(attempt(1, &before, false)).outcome(None, &policy()));
-    let (record, retry) = recorded(crash(not_alone(2)).outcome(Some(&listed), &policy()));
+    let (listed, _) =
+        recorded(described(attempt(1, &before, false)).outcome(&before, None, &policy()));
+    let (record, retry) =
+        recorded(crash(not_alone(2)).outcome(&file("a.clap"), Some(&listed), &policy()));
     assert!(is_suspected(&record) && retry);
     assert_eq!(failure(&record).attempts, 1);
     assert_eq!(failure(&record).first, ts(2));
@@ -686,8 +697,8 @@ fn a_suspect_on_a_listing_of_another_file_replaces_it() {
 #[test]
 fn a_streak_on_another_fingerprint_does_not_carry() {
     let before = file_sized("a.clap", tutti_plugin_db::Format::Clap, 1);
-    let (old, _) = recorded(crash(attempt(1, &before, true)).outcome(None, &policy()));
-    let (record, _) = recorded(crash(alone(2)).outcome(Some(&old), &policy()));
+    let (old, _) = recorded(crash(attempt(1, &before, true)).outcome(&before, None, &policy()));
+    let (record, _) = recorded(crash(alone(2)).outcome(&file("a.clap"), Some(&old), &policy()));
     assert!(
         is_suspected(&record),
         "one alone crash of the new file is one"
@@ -698,16 +709,18 @@ fn a_streak_on_another_fingerprint_does_not_carry() {
 #[test]
 fn an_updated_file_is_recorded_over_a_record_dated_ahead_of_the_clock() {
     let before = file_sized("a.clap", tutti_plugin_db::Format::Clap, 1);
-    let (ahead, _) = recorded(described(attempt(9, &before, false)).outcome(None, &policy()));
-    let (record, _) = recorded(described(not_alone(2)).outcome(Some(&ahead), &policy()));
+    let (ahead, _) =
+        recorded(described(attempt(9, &before, false)).outcome(&before, None, &policy()));
+    let (record, _) =
+        recorded(described(not_alone(2)).outcome(&file("a.clap"), Some(&ahead), &policy()));
     assert_eq!((record.attempt, record.started), (id(2), ts(2)));
-    assert_eq!(record.file, not_alone(2).file);
+    assert_eq!(record.file, file("a.clap"));
 }
 
 #[test]
 fn a_recovered_attempt_does_not_overwrite_what_a_later_one_recorded() {
-    let (later, _) = recorded(described(not_alone(9)).outcome(None, &policy()));
-    let recovered = crash(alone(2)).recovered_outcome(Some(&later), &policy());
+    let (later, _) = recorded(described(not_alone(9)).outcome(&file("a.clap"), None, &policy()));
+    let recovered = crash(alone(2)).recovered_outcome(&file("a.clap"), Some(&later), &policy());
     let (record, retry) = recorded(recovered);
     assert_eq!(record, later);
     assert!(!retry);
@@ -732,7 +745,10 @@ fn the_same_attempt_folded_twice_is_the_identity() {
     for results in cases {
         let records = fold(&results, &policy());
         let (last, _) = records.last().unwrap();
-        let again = results.last().unwrap().outcome(Some(last), &policy());
+        let again = results
+            .last()
+            .unwrap()
+            .outcome(&file("a.clap"), Some(last), &policy());
         let (replayed, retry) = recorded(again);
         assert_eq!(&replayed, last, "{results:?}");
         assert!(!retry);
@@ -743,18 +759,24 @@ fn the_same_attempt_folded_twice_is_the_identity() {
 fn an_attempt_already_in_the_record_is_the_identity_even_an_earlier_one() {
     let records = fold(&[crash(not_alone(1)), crash(alone(2))], &policy());
     let (record, _) = &records[1];
-    let (replayed, _) = recorded(crash(not_alone(1)).outcome(Some(record), &policy()));
+    let (replayed, _) =
+        recorded(crash(not_alone(1)).outcome(&file("a.clap"), Some(record), &policy()));
     assert_eq!(&replayed, record);
 }
 
 #[test]
 fn an_unrecorded_outcome_leaves_the_record_alone() {
-    let (record, _) = recorded(crash(not_alone(1)).outcome(None, &policy()));
+    let (record, _) = recorded(crash(not_alone(1)).outcome(&file("a.clap"), None, &policy()));
     for result in [
         without_result(not_alone(2), None, Exit::Unknown),
         without_result(not_alone(2), Some(Phase::Loading), Exit::Cancelled),
     ] {
-        assert!(result.outcome(Some(&record), &policy()).result.is_err());
+        assert!(
+            result
+                .outcome(&file("a.clap"), Some(&record), &policy())
+                .result
+                .is_err()
+        );
     }
 }
 
@@ -762,12 +784,18 @@ fn an_unrecorded_outcome_leaves_the_record_alone() {
 
 #[test]
 fn an_older_success_does_not_overwrite_a_newer_failure() {
-    let (listed, _) = recorded(described(not_alone(1)).outcome(None, &policy()));
-    let (failed_record, _) =
-        recorded(failed(not_alone(2), FailureKind::Refused).outcome(Some(&listed), &policy()));
+    let (listed, _) = recorded(described(not_alone(1)).outcome(&file("a.clap"), None, &policy()));
+    let (failed_record, _) = recorded(failed(not_alone(2), FailureKind::Refused).outcome(
+        &file("a.clap"),
+        Some(&listed),
+        &policy(),
+    ));
     assert!(is_failed(&failed_record));
-    let (replayed, retry) =
-        recorded(described(not_alone(1)).recovered_outcome(Some(&failed_record), &policy()));
+    let (replayed, retry) = recorded(described(not_alone(1)).recovered_outcome(
+        &file("a.clap"),
+        Some(&failed_record),
+        &policy(),
+    ));
     assert_eq!(replayed, failed_record);
     assert!(!retry);
 }
@@ -778,7 +806,7 @@ fn an_older_crash_does_not_leave_a_note_on_a_newer_listing() {
     let (listed, _) = &records[1];
     assert!(notes(listed).is_empty());
     let (replayed, retry) =
-        recorded(crash(not_alone(1)).recovered_outcome(Some(listed), &policy()));
+        recorded(crash(not_alone(1)).recovered_outcome(&file("a.clap"), Some(listed), &policy()));
     assert_eq!(&replayed, listed);
     assert!(!retry);
 }
@@ -789,10 +817,12 @@ fn an_older_attempt_is_older_than_the_observations_of_a_kept_listing() {
     let records = fold(&[described(not_alone(1)), crash(not_alone(5))], &policy());
     let (kept, _) = &records[1];
     assert_eq!(kept.started, ts(1));
-    let (replayed, _) = recorded(crash(not_alone(3)).recovered_outcome(Some(kept), &policy()));
+    let (replayed, _) =
+        recorded(crash(not_alone(3)).recovered_outcome(&file("a.clap"), Some(kept), &policy()));
     assert_eq!(&replayed, kept);
     // A newer one is folded.
-    let (folded, _) = recorded(crash(alone(6)).recovered_outcome(Some(kept), &policy()));
+    let (folded, _) =
+        recorded(crash(alone(6)).recovered_outcome(&file("a.clap"), Some(kept), &policy()));
     assert_ne!(&folded, kept);
 }
 
@@ -815,7 +845,7 @@ fn an_expired_child_that_delivered_is_noted_as_hung_and_an_abandoned_one_is_not(
             exit,
             ..described(not_alone(1))
         };
-        let (record, _) = recorded(result.outcome(None, &policy()));
+        let (record, _) = recorded(result.outcome(&file("a.clap"), None, &policy()));
         let expected: &[Note] = if note {
             &[Note::UnloadHung { attempt: id(1) }]
         } else {

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::sentinel::Recovered;
-use crate::{Attempt, DescribeError, Pending, Policy, Sentinel, SentinelDir, recover};
+use crate::{Attempt, DescribeError, Pending, Policy, Sentinel, SentinelDir, Task, recover};
 use tempfile::TempDir;
 use tutti_plugin_db::{Contents, Database, PluginFile};
 
@@ -47,7 +47,7 @@ impl Fixture {
     ) -> (Attempt, Sentinel) {
         let attempt = self
             .dir
-            .new_attempt(file, ts(started), alone, LIMIT, None)
+            .new_attempt(Task::Describe(file.clone()), ts(started), alone, LIMIT)
             .unwrap();
         let sentinel = self.dir.lock(&attempt).unwrap();
         (attempt, sentinel)

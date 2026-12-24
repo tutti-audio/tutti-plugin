@@ -1,5 +1,6 @@
 //! `SentinelDir::claim`: the parent that watched the process takes its attempt's lock before it reads the files.
 
+use crate::Task;
 use crate::{ChildResult, Exit, ExitStatus, NotRecorded, Pending, Phase, Policy};
 use tutti_plugin_db::Database;
 
@@ -24,7 +25,10 @@ fn a_claimed_attempt_is_read_and_cannot_be_adopted_by_a_second_recovery() {
     let recovered = fx.recover(&Database::new());
     assert!(recovered.pending.is_empty() && recovered.unreadable.is_empty());
 
-    let pending = Pending::new(probe.outcome(None, &Policy::default()), claim);
+    let pending = Pending::new(
+        probe.outcome(&file("a.clap"), None, &Policy::default()),
+        claim,
+    );
     assert!(pending.outcome().result.is_ok());
     pending.commit().unwrap();
     assert_eq!(fx.extensions(), Vec::<String>::new());
@@ -39,7 +43,10 @@ fn an_attempt_whose_lock_another_holder_keeps_is_read_without_a_sentinel_to_dele
     let (probe, claim) = fx.dir.claim(&attempt, CRASHED).unwrap();
     assert!(claim.is_none());
     assert_eq!(probe.phase, Some(Phase::Loading));
-    let pending = Pending::new(probe.outcome(None, &Policy::default()), claim);
+    let pending = Pending::new(
+        probe.outcome(&file("a.clap"), None, &Policy::default()),
+        claim,
+    );
     pending.commit().unwrap();
     assert_eq!(fx.extensions(), ["input", "lock", "state"]);
     drop(sentinel);
@@ -51,11 +58,10 @@ fn an_attempt_that_never_published_a_lock_reads_as_never_started() {
     let attempt = fx
         .dir
         .new_attempt(
-            &file("a.clap"),
+            Task::Describe(file("a.clap")),
             crate::test_support::ts(1),
             false,
             super::LIMIT,
-            None,
         )
         .unwrap();
     let (probe, claim) = fx
@@ -63,7 +69,10 @@ fn an_attempt_that_never_published_a_lock_reads_as_never_started() {
         .claim(&attempt, Exit::Exited(ExitStatus::Code(127)))
         .unwrap();
     assert!(claim.is_none());
-    let pending = Pending::new(probe.outcome(None, &Policy::default()), claim);
+    let pending = Pending::new(
+        probe.outcome(&file("a.clap"), None, &Policy::default()),
+        claim,
+    );
     assert!(matches!(
         pending.outcome().result,
         Err(NotRecorded::NeverStarted(Exit::Exited(ExitStatus::Code(
@@ -78,11 +87,10 @@ fn an_attempt_that_never_had_a_process_is_removed_with_its_input() {
     let attempt = fx
         .dir
         .new_attempt(
-            &file("a.clap"),
+            Task::Describe(file("a.clap")),
             crate::test_support::ts(1),
             false,
             super::LIMIT,
-            None,
         )
         .unwrap();
     assert_eq!(fx.extensions(), ["input"]);

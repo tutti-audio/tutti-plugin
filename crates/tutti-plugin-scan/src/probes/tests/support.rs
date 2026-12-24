@@ -175,7 +175,6 @@ impl Plugin {
             reason: Reason::New,
             previous: None,
             alone,
-            crawl: None,
         }
     }
 }
@@ -239,7 +238,6 @@ pub(crate) fn fake_item(name: &str) -> ScanJob {
         reason: Reason::New,
         previous: None,
         alone: false,
-        crawl: None,
     }
 }
 

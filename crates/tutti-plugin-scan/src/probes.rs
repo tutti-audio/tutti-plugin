@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
 use std::io;
 use std::iter::FusedIterator;
 use std::mem;
@@ -17,8 +18,8 @@ use web_time::Instant;
 use crate::limits::limit_reached;
 use crate::start::start;
 use crate::{
-    Attempt, DescribeError, Exit, ExitStatus, Finished, NotRecorded, Outcome, Pending, Presets,
-    Prober, ScanJob, Verdict,
+    Attempt, Crawl, DescribeError, Exit, ExitStatus, Finished, NotRecorded, Outcome, Pending,
+    Presets, Prober, ScanJob, Task, Verdict,
 };
 
 /// What the threads of a `Probes` tell it.
@@ -30,11 +31,46 @@ pub(crate) enum Event {
     Cancel,
 }
 
+/// What a child is started for.
+#[derive(Clone, Debug)]
+pub(crate) enum Job {
+    /// To describe a file for the database.
+    Scan(Box<ScanJob>),
+    /// To list the presets of a plugin, which the app waits for. It runs alone.
+    ListPresets(Box<Crawl>),
+}
+
+impl Job {
+    /// Whether it runs with no other child running.
+    pub(crate) fn is_alone(&self) -> bool {
+        match self {
+            Job::Scan(job) => job.alone,
+            Job::ListPresets(_) => true,
+        }
+    }
+
+    pub(crate) fn task(&self) -> Task {
+        match self {
+            Job::Scan(job) => Task::Describe(job.file.clone()),
+            Job::ListPresets(crawl) => Task::ListPresets((**crawl).clone()),
+        }
+    }
+}
+
+impl fmt::Display for Job {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Job::Scan(job) => write!(f, "{} ({:?})", job.file.path.display(), job.reason),
+            Job::ListPresets(crawl) => write!(f, "the presets of {}", crawl.plugin),
+        }
+    }
+}
+
 /// A child the `Probes` started and has not finished.
 #[derive(Debug)]
 pub(crate) struct Running {
     pub(crate) attempt: Attempt,
-    pub(crate) item: ScanJob,
+    pub(crate) job: Job,
     pub(crate) child: Arc<SharedChild>,
     /// Held so the child's watcher reads no end of file: it closes when the child is finished.
     pub(crate) stdin: Option<ChildStdin>,
@@ -77,14 +113,13 @@ pub(crate) struct Killed {
 #[derive(Debug)]
 pub(crate) struct Probes {
     prober: Prober,
-    /// The files not yet started that may run while others do.
-    together: VecDeque<ScanJob>,
-    /// The files not yet started that run by themselves, once `together` is empty.
-    alone: VecDeque<ScanJob>,
+    /// The jobs not yet started that may run while others do.
+    together: VecDeque<Job>,
+    /// The jobs not yet started that run by themselves, once `together` is empty.
+    alone: VecDeque<Job>,
     running: Vec<Running>,
     finished: VecDeque<Finished>,
-    /// The presets a probe was asked for, or why there are none, once its child ended. A probe that lists presets
-    /// yields no [`Finished`], unless it did not start.
+    /// The answer to a [`Job::ListPresets`], or why there is none, once it is over. It yields no [`Finished`].
     pub(crate) listed: Option<Result<Result<Presets, DescribeError>, NotRecorded>>,
     /// The record each file has after the probes finished so far: the next probe of the file folds against it.
     records: BTreeMap<PathBuf, FileRecord>,
@@ -96,12 +131,12 @@ pub(crate) struct Probes {
 }
 
 impl Probes {
-    pub(crate) fn new(prober: &Prober, items: Vec<ScanJob>) -> Probes {
+    pub(crate) fn new(prober: &Prober, items: Vec<Job>) -> Probes {
         let (event_sender, events) = mpsc::channel();
         let event_sender = Arc::new(event_sender);
         prober.cancel.listen(&event_sender);
         let (alone, together): (VecDeque<_>, VecDeque<_>) =
-            items.into_iter().partition(|item| item.alone);
+            items.into_iter().partition(Job::is_alone);
         Probes {
             prober: prober.clone(),
             together,
@@ -117,7 +152,7 @@ impl Probes {
     }
 
     /// Takes the next file there is room to start. A file that runs alone waits until every other file has ended.
-    fn next_allowed(&mut self) -> Option<ScanJob> {
+    fn next_allowed(&mut self) -> Option<Job> {
         if !self.together.is_empty() {
             // No file that runs alone has started while one of these waits.
             let room = self.running.len() < self.prober.parallel.get();
@@ -129,20 +164,25 @@ impl Probes {
 
     /// Starts every file there is room for.
     fn start_allowed(&mut self) {
-        while let Some(item) = self.next_allowed() {
-            let path = item.file.path.clone();
-            match start(&self.prober, item, &self.event_sender) {
+        while let Some(job) = self.next_allowed() {
+            match start(&self.prober, job.clone(), &self.event_sender) {
                 Ok(running) => self.running.push(running),
                 Err(error) => {
                     let attempt = error.attempt.unwrap_or_else(nil_attempt_id);
-                    self.finished.push_back(not_recorded(
-                        path,
-                        attempt,
-                        NotRecorded::NotSpawned(error.to_string()),
-                        Exit::Unknown,
-                    ));
+                    self.give_up(job, attempt, NotRecorded::NotSpawned(error.to_string()));
                 }
             }
+        }
+    }
+
+    /// Answers a job that never ran.
+    fn give_up(&mut self, job: Job, attempt: AttemptId, why: NotRecorded) {
+        match job {
+            Job::Scan(job) => {
+                let finished = not_recorded(job.file.path, attempt, why, Exit::Unknown);
+                self.finished.push_back(finished);
+            }
+            Job::ListPresets(_) => self.listed = Some(Err(why)),
         }
     }
 
@@ -196,7 +236,7 @@ impl Probes {
     fn finish(&mut self, running: Running, exit: Exit, child_end: ChildEnd) -> Option<Finished> {
         let Running {
             attempt,
-            item,
+            job,
             child,
             stdin,
             waiter,
@@ -213,15 +253,15 @@ impl Probes {
                 tracing::debug!(pid = child.id(), "the OS has not given a killed child back")
             }
         }
-        if attempt.crawl.is_some() {
+        let Job::Scan(job) = job else {
             self.listed = Some(self.take_presets(&attempt, exit, child_end));
             return None;
-        }
-        let path = item.file.path.clone();
+        };
+        let path = job.file.path.clone();
         let pending = match self.prober.dir.claim(&attempt, exit) {
             Ok((probe, claim)) => {
-                let previous = self.records.get(&path).or(item.previous.as_ref());
-                let outcome = probe.outcome(previous, &self.prober.policy);
+                let previous = self.records.get(&path).or(job.previous.as_ref());
+                let outcome = probe.outcome(&job.file, previous, &self.prober.policy);
                 // A child the OS has not given back may still write its state: nothing of the attempt is
                 // ours to delete, whether or not its lock happened to be free.
                 let claim = match child_end {
@@ -246,7 +286,8 @@ impl Probes {
         {
             self.records.insert(path, record.clone());
             if *retry_alone && self.confirm {
-                self.alone.push_back(item.retry_alone(record.clone()));
+                self.alone
+                    .push_back(Job::Scan(Box::new(job.retry_alone(record.clone()))));
             }
         }
         Some(Finished { pending, exit })
@@ -325,13 +366,8 @@ impl Probes {
             self.finished.extend(output);
         }
         let together = mem::take(&mut self.together);
-        for item in together.into_iter().chain(mem::take(&mut self.alone)) {
-            self.finished.push_back(not_recorded(
-                item.file.path,
-                nil_attempt_id(),
-                NotRecorded::Cancelled,
-                Exit::Unknown,
-            ));
+        for job in together.into_iter().chain(mem::take(&mut self.alone)) {
+            self.give_up(job, nil_attempt_id(), NotRecorded::Cancelled);
         }
     }
 

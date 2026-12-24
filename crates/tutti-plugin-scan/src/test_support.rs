@@ -1,5 +1,6 @@
 //! Builders the unit tests share: values, never processes.
 
+use crate::Task;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -92,11 +93,10 @@ pub(crate) const LIMIT: Duration = Duration::from_secs(15);
 pub(crate) fn attempt(n: u8, file: &PluginFile, alone: bool) -> Attempt {
     Attempt {
         id: id(n),
-        file: file.clone(),
+        task: Task::Describe(file.clone()),
         started: ts(i64::from(n)),
         alone,
         limit: LIMIT,
-        crawl: None,
     }
 }
 
@@ -176,9 +176,21 @@ pub(crate) fn fold(results: &[Evidence], policy: &Policy) -> Vec<(FileRecord, bo
     let mut records: Vec<(FileRecord, bool)> = Vec::new();
     for result in results {
         let previous = records.last().map(|(record, _)| record);
-        records.push(recorded(result.outcome(previous, policy)));
+        records.push(recorded(result.outcome(
+            file_of(&result.attempt),
+            previous,
+            policy,
+        )));
     }
     records
+}
+
+/// The file an attempt describes.
+pub(crate) fn file_of(attempt: &Attempt) -> &PluginFile {
+    match &attempt.task {
+        Task::Describe(file) => file,
+        other => panic!("not a file: {other:?}"),
+    }
 }
 
 /// The failure of a failed or suspected record.

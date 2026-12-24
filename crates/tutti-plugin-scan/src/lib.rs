@@ -53,7 +53,8 @@
 //!
 //! [`Scanner::presets`] lists the presets installed for one plugin of the database. A CLAP plugin says itself where
 //! its presets are, so it is asked in a child process, as a file is scanned. VST 3 presets are `.vstpreset` files in
-//! fixed folders, which are read without loading the plugin. Those of an Audio Unit are not listed.
+//! fixed folders, which are read without loading the plugin. An Audio Unit is loaded in a child process and
+//! asked for the ones it comes with.
 //!
 //! # What is on disk
 //!
@@ -114,10 +115,10 @@ use plugin_files::{
     standard_folders, standard_preset_folders,
 };
 use prober::Prober;
-use probes::Probes;
+use probes::{Job, Probes};
 use registered::registered_plugins;
 use rules::{
     Attempt, ChildResult, DescribeError, Evidence, Exit, ExitStatus, FrameError, NotRecorded,
-    Outcome, Phase, Policy, Reason, Retries, SCANNER_VERSION, ScanJob, Verdict, scan_jobs,
+    Outcome, Phase, Policy, Retries, SCANNER_VERSION, ScanJob, Task, Verdict, scan_jobs,
 };
 use sentinel::{Pending, PhaseWriter, Sentinel, SentinelDir, UnreadableKind, recover};

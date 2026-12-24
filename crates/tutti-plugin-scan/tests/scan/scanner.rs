@@ -7,8 +7,8 @@ use std::thread;
 use std::time::Duration;
 
 use tempfile::TempDir;
-use tutti_plugin_scan::tutti_plugin_db::{Database, FailureKind, FileRecord, Status};
-use tutti_plugin_scan::{CancelHandle, Limits, Scanned, Scanner};
+use tutti_plugin_scan::tutti_plugin_db::{Database, FailureKind, FileRecord, PluginRecord, Status};
+use tutti_plugin_scan::{CancelHandle, Limits, PresetsError, Scanned, Scanner};
 
 use crate::tree::{HANG_GUARD, Plugin, Tree, formats, until};
 
@@ -231,4 +231,50 @@ fn cancel_ends_a_scan_that_waits_for_a_plugin_and_blames_nobody() {
         // The handle stays cancelled: the scanner's next scan does nothing.
         assert_eq!(scanner.scan(&mut database).next(), None);
     }
+}
+
+/// A database with one Audio Unit that no system has.
+fn with_a_unit() -> Database {
+    let mut database = Database::new();
+    database.set_registered([PluginRecord {
+        id: "au:aufx/none/none".parse().unwrap(),
+        name: "None".to_owned(),
+        vendor: None,
+        version: None,
+        url: None,
+        description: None,
+        tags: Vec::new(),
+    }]);
+    database
+}
+
+#[test]
+fn the_presets_of_a_plugin_whose_child_does_not_start_are_not_its_failure() {
+    let fx = fixture();
+    let scanner = Scanner::new(fx.path("no-such-program"), fx.path("state")).unwrap();
+    let database = with_a_unit();
+    let answer = scanner.presets(&database.plugins().next().unwrap());
+    assert!(
+        matches!(answer, Err(PresetsError::NotScanned(_))),
+        "{answer:?}"
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_system_without_audio_units_cannot_ask_one_for_its_presets() {
+    let fx = fixture();
+    let scanner = Scanner::new(CHILD, fx.path("state")).unwrap();
+    let database = with_a_unit();
+    let answer = scanner.presets(&database.plugins().next().unwrap());
+    assert!(
+        matches!(
+            answer,
+            Err(PresetsError::Failed {
+                kind: FailureKind::Incompatible,
+                ..
+            })
+        ),
+        "{answer:?}"
+    );
 }

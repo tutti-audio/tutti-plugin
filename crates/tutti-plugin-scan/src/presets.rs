@@ -44,7 +44,7 @@ pub struct Presets {
 ///
 /// # Examples
 ///
-/// Load a preset of a CLAP plugin: pass its [`location`](Self::location) and [`key`](Self::key) to the plugin's
+/// Load a preset of a CLAP plugin or an Audio Unit: pass its [`location`](Self::location) and [`key`](Self::key) to the plugin's
 /// `load_preset`. A VST 3 preset is a `.vstpreset` file at the location, whose state your app reads and restores.
 ///
 /// ```

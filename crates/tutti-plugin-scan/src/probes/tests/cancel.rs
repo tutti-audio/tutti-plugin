@@ -1,5 +1,6 @@
 //! A `Probes` that is cancelled or dropped, and a parent that dies, leave evidence that blames nobody.
 
+use crate::Task;
 use std::io;
 use std::process::{Command, Stdio};
 
@@ -158,7 +159,12 @@ fn a_parent_that_vanishes_leaves_an_abandoned_attempt_that_blames_nobody() {
         // This test is the parent: it makes the attempt, starts the child on it with a pipe, and dies.
         let attempt = fx
             .dir
-            .new_attempt(&plugin.file, now(), false, fx.prober.limits.timeout, None)
+            .new_attempt(
+                Task::Describe(plugin.file.clone()),
+                now(),
+                false,
+                fx.prober.limits.timeout,
+            )
             .unwrap();
         let mut child = Command::new(child())
             .arg("--tutti-plugin-scan")

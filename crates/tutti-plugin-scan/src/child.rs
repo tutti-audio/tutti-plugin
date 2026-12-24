@@ -1,4 +1,4 @@
-//! The child process: describes one plugin file for its parent.
+//! The child process: describes one plugin file for its parent, or lists the presets of one plugin.
 //!
 //! `<program> --tutti-plugin-scan --dir <sentinel dir> --id <attempt id>`: everything else is the attempt in
 //! `<id>.input`. The steps are a straight line, and the tests cover each but the Windows dialog settings:
@@ -12,7 +12,7 @@
 //!    attempt's limit and five seconds have passed (the backstop for a parent that is stopped). Each records why.
 //! 4. Mark the phase `loading`: the last act before plugin code runs. A failure before this leaves no phase, so the
 //!    parent blames nobody.
-//! 5. Describe the file, write the result, mark `unloading` and only then unload the module. A plugin that hangs or
+//! 5. Do the task, write the result, mark `unloading` and only then unload the module. A plugin that hangs or
 //!    crashes there has delivered already.
 
 use std::ffi::OsString;
@@ -26,7 +26,9 @@ use serde::Serialize;
 use tutti_plugin_db::AttemptId;
 use tutti_rt_main_thread::MainThreadMarker;
 
-use crate::{Attempt, DescribeError, PhaseWriter, Sentinel, SentinelDir, describe, list_presets};
+use crate::{
+    Attempt, DescribeError, PhaseWriter, Sentinel, SentinelDir, Task, describe, list_presets,
+};
 
 /// The setup failed before plugin code could run.
 const SETUP_FAILED: u8 = 2;
@@ -39,7 +41,7 @@ const BACKSTOP_SLACK: Duration = Duration::from_secs(5);
 /// The first argument of a program the scanner starts as its child.
 pub(crate) const CHILD_FLAG: &str = "--tutti-plugin-scan";
 
-/// Returns whether a [`Scanner`](crate::Scanner) started this process to open one plugin file. If it did, call
+/// Returns whether a [`Scanner`](crate::Scanner) started this process to run plugin code. If it did, call
 /// [`run_child`] and end the process with its code.
 pub fn started_as_child() -> bool {
     std::env::args_os()
@@ -47,7 +49,8 @@ pub fn started_as_child() -> bool {
         .is_some_and(|first| first == CHILD_FLAG)
 }
 
-/// Opens the plugin file this process was started for, tells the scanner what it holds, and returns the code the
+/// Does the one task this process was started for, to say what is in a plugin file or to list a plugin's presets, tells
+/// the scanner the answer, and returns the code the
 /// process is to exit with.
 ///
 /// Call it on the main thread, before anything else, in a process that was [started as a child](started_as_child).
@@ -78,22 +81,22 @@ fn child() -> Result<(), u8> {
     deliver(main_thread, &attempt, &sentinel)
 }
 
-/// Describes the file, or lists the presets the attempt asks for, delivers the result and only then unloads the
+/// Does what the attempt asks for: describes a file, or lists presets. It delivers the result and only then unloads the
 /// module.
 fn deliver(
     main_thread: MainThreadMarker,
     attempt: &Attempt,
     sentinel: &Sentinel,
 ) -> Result<(), u8> {
-    match &attempt.crawl {
-        None => {
-            let described = describe(&attempt.file, main_thread);
+    match &attempt.task {
+        Task::Describe(file) => {
+            let described = describe(file, main_thread);
             write_result(sentinel, described.result())?;
             sentinel.mark_unloading().map_err(|_| NOT_DELIVERED)?;
             described.unload(main_thread);
         }
-        Some(crawl) => {
-            let listed = list_presets(&attempt.file, crawl, main_thread);
+        Task::ListPresets(crawl) => {
+            let listed = list_presets(crawl, main_thread);
             write_result(sentinel, listed.result())?;
             sentinel.mark_unloading().map_err(|_| NOT_DELIVERED)?;
             listed.unload(main_thread);

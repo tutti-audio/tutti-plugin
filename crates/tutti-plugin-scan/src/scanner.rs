@@ -2,15 +2,12 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::{fmt, io, thread};
 
-use tutti_plugin_db::{
-    Database, DiffEntry, FailureKind, FileRecord, Format, FoundPlugin, Skipped, Status,
-};
+use tutti_plugin_db::{Database, DiffEntry, FailureKind, Format, FoundPlugin, Skipped, Status};
 
 use crate::{
     CancelHandle, Crawl, Folder, Limits, NotRecorded, Pending, PresetFolder, Presets, PresetsError,
-    Prober, Probes, Reason, ScanJob, SentinelDir, UnreadableKind, find_plugin_files,
-    installed_presets, now, recover, registered_plugins, scan_jobs, standard_folders,
-    standard_preset_folders,
+    Prober, Probes, ScanJob, SentinelDir, UnreadableKind, find_plugin_files, installed_presets,
+    now, recover, registered_plugins, scan_jobs, standard_folders, standard_preset_folders,
 };
 
 /// Finds the plugins installed on the computer, and keeps a [`Database`] of them up to date.
@@ -194,14 +191,15 @@ impl Scanner {
     /// the folders are compared: exactly. The plugin is not loaded. A plugin that gives no vendor or no name has no
     /// such folder, and so no presets.
     ///
-    /// The presets of an Audio Unit are not listed: the answer is [`PresetsError::Failed`].
+    /// The presets of an Audio Unit are the ones it comes with. The unit is loaded in a child process and asked, in
+    /// the same time.
     ///
     /// The list is bounded by [`Limits`]; [`Presets::limits_reached`] says when there is more. What could not be
     /// read is in [`Presets::skipped`]. The [`CancelHandle`] stops it.
     ///
     /// # Errors
     ///
-    /// - [`PresetsError::Failed`]: the CLAP plugin crashed, took too long or could not be opened.
+    /// - [`PresetsError::Failed`]: the CLAP plugin or the Audio Unit crashed, took too long or could not be opened.
     /// - [`PresetsError::NotScanned`]: it was cancelled, or the child process did not start or answer.
     ///
     /// # Examples
@@ -224,54 +222,30 @@ impl Scanner {
         let limits = &self.prober.limits;
         let crawl = Crawl {
             plugin: plugin.plugin.id.clone(),
+            file: plugin.record.map(|record| record.file.clone()),
             files: limits.max_preset_files,
             depth: limits.max_preset_depth,
             presets: limits.max_presets,
             bytes: limits.max_preset_bytes,
         };
-        match (plugin.plugin.id.format(), plugin.record) {
-            (Format::Vst3, _) => {
-                let cancel = &self.prober.cancel;
-                let found = installed_presets(&self.preset_folders, plugin.plugin, &crawl, cancel);
-                if cancel.is_cancelled() {
-                    return Err(not_scanned(NotRecorded::Cancelled));
-                }
-                found.ok_or_else(|| PresetsError::Failed {
-                    kind: FailureKind::Incompatible,
-                    message: Some("this build has no vst3 binding".to_owned()),
-                })
+        if plugin.plugin.id.format() == Format::Vst3 {
+            let cancel = &self.prober.cancel;
+            let found = installed_presets(&self.preset_folders, plugin.plugin, &crawl, cancel);
+            if cancel.is_cancelled() {
+                return Err(not_scanned(NotRecorded::Cancelled));
             }
-            (_, Some(record)) => self.ask(record, crawl),
-            (_, None) => Err(PresetsError::Failed {
+            return found.ok_or_else(|| PresetsError::Failed {
                 kind: FailureKind::Incompatible,
-                message: Some("the presets of an Audio Unit are not listed".to_owned()),
-            }),
+                message: Some("this build has no vst3 binding".to_owned()),
+            });
         }
-    }
-
-    /// Lists a plugin's presets in a child process.
-    fn ask(&self, record: &FileRecord, crawl: Crawl) -> Result<Presets, PresetsError> {
-        let job = ScanJob {
-            file: record.file.clone(),
-            reason: Reason::Presets,
-            previous: None,
-            alone: true,
-            crawl: Some(crawl),
-        };
-        let mut probes = self.prober.probe_all([job]);
-        // A probe that lists presets yields a result here only when it never ran.
-        if let Some(finished) = probes.next() {
-            let why = finished.pending.outcome().result.clone().err();
-            return Err(not_scanned(why.unwrap_or(NotRecorded::ResultLost)));
-        }
-        match probes.listed.take() {
-            Some(Ok(Ok(presets))) => Ok(presets),
-            Some(Ok(Err(failure))) => Err(PresetsError::Failed {
+        match self.prober.list_presets(crawl) {
+            Ok(Ok(presets)) => Ok(presets),
+            Ok(Err(failure)) => Err(PresetsError::Failed {
                 kind: failure.kind,
                 message: failure.message,
             }),
-            Some(Err(why)) => Err(not_scanned(why)),
-            None => Err(not_scanned(NotRecorded::ResultLost)),
+            Err(why) => Err(not_scanned(why)),
         }
     }
 

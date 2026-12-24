@@ -11,8 +11,10 @@ mod policy;
 mod scan_job;
 
 pub(crate) use evidence::{
-    Attempt, ChildResult, DescribeError, Evidence, Exit, ExitStatus, FrameError, Phase,
+    Attempt, ChildResult, DescribeError, Evidence, Exit, ExitStatus, FrameError, Phase, Task,
 };
 pub(crate) use outcome::{NotRecorded, Outcome, Verdict};
 pub(crate) use policy::{Policy, Retries, SCANNER_VERSION};
-pub(crate) use scan_job::{Reason, ScanJob, scan_jobs};
+#[cfg(test)]
+pub(crate) use scan_job::Reason;
+pub(crate) use scan_job::{ScanJob, scan_jobs};

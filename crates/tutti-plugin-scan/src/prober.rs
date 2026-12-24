@@ -1,7 +1,10 @@
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use crate::{CancelHandle, Limits, Policy, Probes, ScanJob, SentinelDir};
+use crate::{
+    CancelHandle, Crawl, DescribeError, Job, Limits, NotRecorded, Policy, Presets, Probes, ScanJob,
+    SentinelDir,
+};
 
 /// What is needed to run the children, as `std::process::Command` is a value you configure and then run. Nothing
 /// runs until the first [`next`](Iterator::next) of a [`Probes`].
@@ -38,6 +41,24 @@ impl Prober {
     /// A [`Probes`] over `items`: a blocking iterator of the children's results in the order they end. It owns the
     /// list and what it needs of `self`, and starts nothing until its first `next`.
     pub(crate) fn probe_all(&self, items: impl IntoIterator<Item = ScanJob>) -> Probes {
-        Probes::new(self, items.into_iter().collect())
+        Probes::new(
+            self,
+            items
+                .into_iter()
+                .map(|job| Job::Scan(Box::new(job)))
+                .collect(),
+        )
+    }
+
+    /// Lists the presets `crawl` asks for in a child, and waits for them: the plugin's failure inside, and outside why
+    /// there is no answer.
+    pub(crate) fn list_presets(
+        &self,
+        crawl: Crawl,
+    ) -> Result<Result<Presets, DescribeError>, NotRecorded> {
+        let mut probes = Probes::new(self, vec![Job::ListPresets(Box::new(crawl))]);
+        // It yields nothing: `next` returns once the job is over.
+        let _ = probes.next();
+        probes.listed.take().unwrap_or(Err(NotRecorded::ResultLost))
     }
 }

@@ -1,5 +1,6 @@
 //! The limits are enforced on children that are still running, and the waiter threads end with their `Probes`.
 
+use crate::Task;
 use std::fs;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -83,7 +84,12 @@ fn a_child_whose_parent_never_ends_it_ends_itself_at_its_backstop_and_says_it_ti
         );
         let attempt = fx
             .dir
-            .new_attempt(&plugin.file, now(), false, Duration::ZERO, None)
+            .new_attempt(
+                Task::Describe(plugin.file.clone()),
+                now(),
+                false,
+                Duration::ZERO,
+            )
             .unwrap();
         let mut child = Command::new(child())
             .arg("--tutti-plugin-scan")

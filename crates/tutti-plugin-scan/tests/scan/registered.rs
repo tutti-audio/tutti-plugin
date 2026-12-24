@@ -1,7 +1,8 @@
 //! The Audio Units of the system's list, through a whole scan. The units are Apple's own, which every Mac has.
 
-use tutti_plugin_scan::tutti_plugin_db::{Database, PluginId, PluginRole};
-use tutti_plugin_scan::{PresetsError, Scanned, Scanner};
+use tutti_plugin_scan::tutti_plugin_db::{Database, FailureKind, PluginId, PluginRole};
+use tutti_plugin_scan::tutti_plugin_types::PresetLocation;
+use tutti_plugin_scan::{Limits, PresetLimit, PresetsError, Scanned, Scanner};
 
 const CHILD: &str = env!("CARGO_BIN_EXE_tutti-plugin-scan");
 
@@ -40,12 +41,6 @@ fn a_scan_of_the_standard_folders_lists_the_audio_units() {
         ];
         assert!(kinds.contains(&&id.kind), "{id} is no plugin");
     }
-
-    let presets = scanner.presets(&found);
-    assert!(
-        matches!(presets, Err(PresetsError::Failed { .. })),
-        "{presets:?}"
-    );
 }
 
 #[test]
@@ -79,4 +74,68 @@ fn a_scan_that_does_not_read_the_list_leaves_the_units() {
     search(&scanner, &mut database);
     assert_eq!(database, before);
     assert!(database.preferred(&delay()).is_some());
+}
+
+/// Apple's distortion, which comes with presets.
+fn distortion() -> PluginId {
+    "au:aufx/dist/appl".parse().expect("an id")
+}
+
+#[test]
+fn the_presets_of_an_audio_unit_are_the_ones_it_comes_with() {
+    let state = tempfile::tempdir().expect("a folder");
+    let scanner = Scanner::new(CHILD, state.path())
+        .expect("a scanner")
+        .with_standard_folders();
+    let mut database = Database::new();
+    search(&scanner, &mut database);
+    let unit = database.preferred(&distortion()).expect("Apple's unit");
+
+    let found = scanner.presets(&unit).expect("the list");
+    assert!(found.limits_reached.is_empty() && found.skipped.is_empty());
+    assert!(found.presets.len() > 1);
+    assert!(found.presets.iter().all(|preset| !preset.name.is_empty()));
+    let first = &found.presets[0];
+    assert_eq!(first.location, PresetLocation::Plugin);
+    assert_eq!(first.key.as_deref(), Some("0"));
+    assert_eq!(first.plugins, [distortion()]);
+    assert!(first.factory && !first.user);
+
+    let scanner = scanner.with_limits(Limits {
+        max_presets: 1,
+        ..Limits::default()
+    });
+    let bounded = scanner.presets(&unit).expect("the list");
+    assert_eq!(bounded.presets, found.presets[..1]);
+    assert_eq!(bounded.limits_reached, [PresetLimit::Presets]);
+}
+
+#[test]
+fn a_unit_that_is_gone_has_no_list_of_presets() {
+    let state = tempfile::tempdir().expect("a folder");
+    let scanner = Scanner::new(CHILD, state.path())
+        .expect("a scanner")
+        .with_standard_folders();
+    let mut database = Database::new();
+    search(&scanner, &mut database);
+    let mut unit = database
+        .preferred(&delay())
+        .expect("Apple's delay")
+        .plugin
+        .clone();
+    unit.id = "au:aufx/none/none".parse().expect("an id");
+    let id = unit.id.clone();
+    database.set_registered([unit]);
+    let gone = database.preferred(&id).expect("registered");
+    let answer = scanner.presets(&gone);
+    assert!(
+        matches!(
+            answer,
+            Err(PresetsError::Failed {
+                kind: FailureKind::Io(_),
+                ..
+            })
+        ),
+        "{answer:?}"
+    );
 }

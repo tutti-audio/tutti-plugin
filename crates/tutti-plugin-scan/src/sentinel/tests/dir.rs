@@ -1,5 +1,6 @@
 //! `SentinelDir`: opening, the input an attempt starts with, and the lock a holder takes.
 
+use crate::Task;
 use std::fs::{self, OpenOptions, TryLockError};
 use std::io;
 
@@ -50,9 +51,9 @@ fn a_new_attempt_is_read_back_whole() {
     let f = file("a.clap");
     let attempt = fx
         .dir
-        .new_attempt(&f, ts(7), true, LIMIT * 2, None)
+        .new_attempt(Task::Describe(f.clone()), ts(7), true, LIMIT * 2)
         .unwrap();
-    assert_eq!(attempt.file, f);
+    assert_eq!(attempt.task, Task::Describe(f));
     assert_eq!(
         (attempt.started, attempt.alone, attempt.limit),
         (ts(7), true, LIMIT * 2)
@@ -68,7 +69,7 @@ fn every_attempt_has_an_id_of_its_own() {
     let mut ids: Vec<_> = (0..20)
         .map(|_| {
             fx.dir
-                .new_attempt(&f, ts(1), false, LIMIT, None)
+                .new_attempt(Task::Describe(f.clone()), ts(1), false, LIMIT)
                 .unwrap()
                 .id
         })
@@ -84,7 +85,7 @@ fn an_input_that_is_missing_is_not_found() {
     let fx = fixture();
     let attempt = fx
         .dir
-        .new_attempt(&file("a.clap"), ts(1), false, LIMIT, None)
+        .new_attempt(Task::Describe(file("a.clap")), ts(1), false, LIMIT)
         .unwrap();
     fs::remove_file(fx.file(&attempt, "input")).unwrap();
     let error = fx.dir.read_attempt(attempt.id).unwrap_err();
@@ -96,7 +97,7 @@ fn an_input_that_does_not_decode_is_invalid_data_with_the_wire_error_as_its_sour
     let fx = fixture();
     let attempt = fx
         .dir
-        .new_attempt(&file("a.clap"), ts(1), false, LIMIT, None)
+        .new_attempt(Task::Describe(file("a.clap")), ts(1), false, LIMIT)
         .unwrap();
     fs::write(fx.file(&attempt, "input"), b"not a frame at all").unwrap();
     let error = fx.dir.read_attempt(attempt.id).unwrap_err();
@@ -110,11 +111,11 @@ fn an_input_of_another_attempt_is_not_this_ones() {
     let fx = fixture();
     let first = fx
         .dir
-        .new_attempt(&file("a.clap"), ts(1), false, LIMIT, None)
+        .new_attempt(Task::Describe(file("a.clap")), ts(1), false, LIMIT)
         .unwrap();
     let second = fx
         .dir
-        .new_attempt(&file("b.clap"), ts(2), false, LIMIT, None)
+        .new_attempt(Task::Describe(file("b.clap")), ts(2), false, LIMIT)
         .unwrap();
     fs::copy(fx.file(&second, "input"), fx.file(&first, "input")).unwrap();
     let error = fx.dir.read_attempt(first.id).unwrap_err();
@@ -169,7 +170,7 @@ fn a_lock_never_replaces_a_file_that_is_there() {
     let fx = fixture();
     let attempt = fx
         .dir
-        .new_attempt(&file("a.clap"), ts(1), false, LIMIT, None)
+        .new_attempt(Task::Describe(file("a.clap")), ts(1), false, LIMIT)
         .unwrap();
     // Another holder's published lock, or anything else at the name.
     fs::write(fx.file(&attempt, "lock"), b"theirs").unwrap();
@@ -236,7 +237,7 @@ fn marking_an_attempt_cancelled_twice_is_once() {
     let fx = fixture();
     let attempt = fx
         .dir
-        .new_attempt(&file("a.clap"), ts(1), false, LIMIT, None)
+        .new_attempt(Task::Describe(file("a.clap")), ts(1), false, LIMIT)
         .unwrap();
     fx.dir.mark_cancelled(attempt.id).unwrap();
     fx.dir.mark_cancelled(attempt.id).unwrap();

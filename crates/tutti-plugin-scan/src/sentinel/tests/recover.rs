@@ -1,5 +1,6 @@
 //! `recover` over directories built the way a dead process leaves them.
 
+use crate::Task;
 use std::fs::{self, File, OpenOptions};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -525,7 +526,7 @@ fn a_file_with_no_lock_is_deleted_only_when_more_than_an_hour_old() {
         let fx = fixture();
         let attempt = fx
             .dir
-            .new_attempt(&file("a.clap"), ts(1), false, super::LIMIT, None)
+            .new_attempt(Task::Describe(file("a.clap")), ts(1), false, super::LIMIT)
             .unwrap();
         // The attempt has no lock: the child never started.
         touch(&fx.file(&attempt, "input"), 1_000_000);
@@ -609,6 +610,7 @@ fn a_list_of_presets_that_was_interrupted_is_deleted_and_not_recorded() {
     let fx = fixture();
     let crawl = crate::Crawl {
         plugin: clap_id("a"),
+        file: Some(file("a.clap")),
         files: 1,
         depth: 1,
         presets: 1,
@@ -616,7 +618,7 @@ fn a_list_of_presets_that_was_interrupted_is_deleted_and_not_recorded() {
     };
     let attempt = fx
         .dir
-        .new_attempt(&file("a.clap"), ts(1), true, super::LIMIT, Some(crawl))
+        .new_attempt(Task::ListPresets(crawl), ts(1), true, super::LIMIT)
         .unwrap();
     let sentinel = fx.dir.lock(&attempt).unwrap();
     sentinel.mark_loading().unwrap();

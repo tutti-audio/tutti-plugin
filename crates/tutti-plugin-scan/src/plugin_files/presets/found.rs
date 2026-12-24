@@ -3,17 +3,19 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use tutti_plugin_db::PluginId;
+use tutti_plugin_db::{PluginFile, PluginId};
 use tutti_plugin_types::PresetLocation;
 use walkdir::{DirEntry, WalkDir};
 
 use crate::{Preset, PresetLimit, Presets, SkippedPreset};
 
-/// What a child is asked when it is to list presets and not to describe its file: the plugin, and the bounds.
+/// Whose presets a child is to list, and the bounds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Crawl {
     /// The plugin whose presets are listed.
     pub(crate) plugin: PluginId,
+    /// The file the plugin is in. An Audio Unit is in none.
+    pub(crate) file: Option<PluginFile>,
     /// [`Limits::max_preset_files`](crate::Limits::max_preset_files).
     pub(crate) files: usize,
     /// [`Limits::max_preset_depth`](crate::Limits::max_preset_depth).

@@ -15,7 +15,8 @@ app: the files of its state folder are read by the build that wrote them. An app
 `ChildProgram::init` of [`tutti-plugin`](../tutti-plugin) makes it; the `tutti-plugin-scan` binary is one too.
 
 `Scanner::presets` lists the presets installed for a plugin: a CLAP plugin is asked for them in a child process, and
-VST 3's `.vstpreset` files are read from their folders. Those of an Audio Unit are not listed.
+VST 3's `.vstpreset` files are read from their folders. An Audio Unit is loaded in a child process
+and asked for the ones it comes with.
 
 Features: `clap` and `vst3`, the formats of plugin files, of which at least one is required, and `au` for the Audio
 Units of macOS.

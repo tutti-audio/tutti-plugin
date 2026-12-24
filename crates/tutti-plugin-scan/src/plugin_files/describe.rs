@@ -13,6 +13,8 @@ use super::file::{io_kind, module_of};
 use super::image::{Arch, Image, classify, read_header};
 use crate::{DescribeError, Presets};
 
+#[cfg(all(feature = "au", target_os = "macos"))]
+mod au;
 #[cfg(feature = "clap")]
 mod clap;
 #[cfg(feature = "vst3")]
@@ -67,6 +69,8 @@ enum Library {
     Clap(tutti_clap::Entry),
     #[cfg(feature = "vst3")]
     Vst3(tutti_vst3::Module),
+    #[cfg(all(feature = "au", target_os = "macos"))]
+    Au(tutti_au::Plugin<tutti_au::Inactive>),
 }
 
 impl<T> Described<T> {
@@ -144,24 +148,23 @@ pub(crate) fn describe(file: &PluginFile, main: MainThreadMarker) -> Described {
     }
 }
 
-/// Asks the plugin file `file` for the presets of the plugin `crawl` names: loads its module and keeps it loaded, as
-/// [`describe`] does, with the same failures. VST 3 has no such question, and the format's module is not opened.
+/// Asks the plugin `crawl` names for its presets: loads its module and keeps it loaded, as [`describe`] does, with the
+/// same failures. An Audio Unit has no module here: the system makes the unit, which is kept. VST 3 has no such
+/// question, and the format's module is not opened.
 ///
 /// This runs plugin code and blocks as long as it takes, so the app runs it in a child process.
 #[must_use]
-pub(crate) fn list_presets(
-    file: &PluginFile,
-    crawl: &Crawl,
-    main: MainThreadMarker,
-) -> Described<Presets> {
-    match file.format {
+pub(crate) fn list_presets(crawl: &Crawl, main: MainThreadMarker) -> Described<Presets> {
+    match (&crawl.plugin, &crawl.file) {
         #[cfg(feature = "clap")]
-        Format::Clap => clap::list_presets(file, crawl, main),
-        other => {
-            let _ = (crawl, main);
+        (tutti_plugin_db::PluginId::Clap(_), Some(file)) => clap::list_presets(file, crawl, main),
+        #[cfg(all(feature = "au", target_os = "macos"))]
+        (tutti_plugin_db::PluginId::Au(id), _) => au::list_presets(*id, crawl, main),
+        (id, _) => {
+            let _ = main;
             Described::without_library(Err(DescribeError {
                 kind: FailureKind::Incompatible,
-                message: Some(format!("a {other} plugin is not asked for its presets")),
+                message: Some(format!("this build cannot ask `{id}` for its presets")),
             }))
         }
     }
@@ -223,7 +226,7 @@ fn failed<T>(kind: FailureKind, error: &(dyn Error + 'static)) -> Result<T, Desc
 }
 
 /// A failed description with a message of our own, cut at 1 KiB.
-fn failed_with_message(kind: FailureKind, message: &str) -> Result<Contents, DescribeError> {
+fn failed_with_message<T>(kind: FailureKind, message: &str) -> Result<T, DescribeError> {
     Err(DescribeError {
         kind,
         message: Some(truncate(message.to_owned())),
@@ -495,7 +498,7 @@ mod tests {
         };
         assert_eq!(message.len(), MESSAGE_LIMIT);
         let Err(DescribeError { message, .. }) =
-            failed_with_message(FailureKind::Refused, &"b".repeat(5000))
+            failed_with_message::<Contents>(FailureKind::Refused, &"b".repeat(5000))
         else {
             panic!("a failure")
         };

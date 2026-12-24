@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
-use tutti_plugin_db::{AttemptId, PluginFile, Timestamp};
+use tutti_plugin_db::{AttemptId, Timestamp};
 use tutti_rt_lock::Mutex;
 
 use super::files::{self, Part};
@@ -17,7 +17,7 @@ use super::frame;
 use super::holder::{Sentinel, SharedState};
 use super::pending::Claim;
 use super::recover::{self, Unreadable, UnreadableKind};
-use crate::{Attempt, Crawl, Evidence, Exit};
+use crate::{Attempt, Evidence, Exit, Task};
 
 /// The directory the sentinel's files live in: a value that exists only where file locks work.
 ///
@@ -133,20 +133,18 @@ impl SentinelDir {
     /// The file could not be written, or the file's path is not UTF-8 text.
     pub(crate) fn new_attempt(
         &self,
-        file: &PluginFile,
+        task: Task,
         started: Timestamp,
         alone: bool,
         limit: Duration,
-        crawl: Option<Crawl>,
     ) -> io::Result<Attempt> {
         loop {
             let attempt = Attempt {
                 id: random_id(),
-                file: file.clone(),
+                task: task.clone(),
                 started,
                 alone,
                 limit,
-                crawl: crawl.clone(),
             };
             let frame = frame::encode(&attempt)?;
             let path = self.part(attempt.id, Part::Input);

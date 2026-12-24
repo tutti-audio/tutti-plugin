@@ -1,6 +1,6 @@
 use tutti_plugin_db::{DiffEntry, FailureKind, FileRecord, Note, PluginFile, Status};
 
-use crate::{Crawl, Policy, Retries, SCANNER_VERSION};
+use crate::{Policy, Retries, SCANNER_VERSION};
 
 /// `kClassesDiscardable` of VST3's `PFactoryInfo::FactoryFlags`: the host does not cache the class information.
 const CLASSES_DISCARDABLE: u32 = 1 << 0;
@@ -16,8 +16,6 @@ pub(crate) struct ScanJob {
     pub(crate) previous: Option<FileRecord>,
     /// Whether to probe it with no other probe running.
     pub(crate) alone: bool,
-    /// The presets to list, when the file is not to be described.
-    pub(crate) crawl: Option<Crawl>,
 }
 
 /// Why a file is probed.
@@ -39,8 +37,6 @@ pub(crate) enum Reason {
     },
     /// Its record was written by another scanner revision.
     NewScanner,
-    /// The app asked for the presets of one of its plugins.
-    Presets,
 }
 
 impl ScanJob {
@@ -103,7 +99,6 @@ impl Pick<'_> {
             reason: self.reason,
             previous: self.previous.cloned(),
             alone: self.alone,
-            crawl: None,
         }
     }
 }

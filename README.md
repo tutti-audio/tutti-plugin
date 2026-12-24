@@ -101,7 +101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-To load a CLAP preset, pass its `location` and `key` to the plugin's `load_preset`. A VST 3 preset is a `.vstpreset`
+To load a preset of a CLAP plugin or an Audio Unit, pass its `location` and `key` to the plugin's `load_preset`. A VST 3 preset is a `.vstpreset`
 file: read its state with `vstpreset::read` and restore it.
 
 ## Running plugins in another process

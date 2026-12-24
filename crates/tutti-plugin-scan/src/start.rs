@@ -11,8 +11,8 @@ use tutti_plugin_db::AttemptId;
 use web_time::Instant;
 
 use crate::child::CHILD_FLAG;
-use crate::probes::{Event, Running};
-use crate::{Attempt, Prober, ScanJob};
+use crate::probes::{Event, Job, Running};
+use crate::{Attempt, Prober};
 
 /// `CREATE_NO_WINDOW`: the child of a GUI app opens no console.
 #[cfg(windows)]
@@ -42,33 +42,27 @@ impl Error for StartError {
 /// Writes the attempt's input and starts the probe on it, with a thread that waits for its exit.
 pub(crate) fn start(
     prober: &Prober,
-    item: ScanJob,
+    job: Job,
     events: &Sender<Event>,
 ) -> Result<Running, StartError> {
-    let limit = if item.alone {
+    let alone = job.is_alone();
+    let limit = if alone {
         prober.limits.alone_timeout()
     } else {
         prober.limits.timeout
     };
     let attempt = prober
         .dir
-        .new_attempt(
-            &item.file,
-            crate::now(),
-            item.alone,
-            limit,
-            item.crawl.clone(),
-        )
+        .new_attempt(job.task(), crate::now(), alone, limit)
         .map_err(|source| StartError {
             attempt: None,
             step: "the attempt's input could not be written",
             source,
         })?;
     tracing::debug!(
-        path = %attempt.file.path.display(),
-        reason = ?item.reason,
-        alone = item.alone,
-        "opening a plugin file"
+        job = %job,
+        alone,
+        "starting a child process"
     );
     let failed = |step, source| StartError {
         attempt: Some(attempt.id),
@@ -127,7 +121,7 @@ pub(crate) fn start(
     })?;
     Ok(Running {
         attempt,
-        item,
+        job,
         child,
         stdin,
         waiter,

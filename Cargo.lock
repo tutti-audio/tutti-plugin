@@ -1549,6 +1549,7 @@ dependencies = [
 name = "tutti-plugin-scan"
 version = "0.1.0"
 dependencies = [
+ "objc2-foundation",
  "postcard",
  "serde",
  "serde_json",

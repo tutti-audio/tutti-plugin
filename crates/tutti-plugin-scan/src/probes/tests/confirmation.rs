@@ -1,5 +1,6 @@
 //! A suspect is probed again alone until it is confirmed or it clears.
 
+use crate::test_support::file_of;
 use std::fs;
 use std::time::Duration;
 
@@ -161,20 +162,20 @@ fn a_file_alone_starts_after_every_other_file_and_by_itself() {
                         .count()
                         == 2
                 });
-                assert!(attempts(&dir).iter().all(|a| a.file.path != alone));
+                assert!(attempts(&dir).iter().all(|a| file_of(a).path != alone));
                 fs::write(&gate, b"").unwrap();
                 // The file alone runs, and nothing else does: every other attempt's lock is free.
                 until("the child of the file alone", || {
                     attempts(&dir)
                         .iter()
-                        .any(|a| a.file.path == alone && is_locked(&dir, a.id))
+                        .any(|a| file_of(a).path == alone && is_locked(&dir, a.id))
                 });
                 for attempt in attempts(&dir) {
                     assert_eq!(
                         is_locked(&dir, attempt.id),
-                        attempt.file.path == alone,
+                        file_of(&attempt).path == alone,
                         "{:?}",
-                        attempt.file.path
+                        file_of(&attempt).path
                     );
                 }
                 fs::write(&alone_gate, b"").unwrap();

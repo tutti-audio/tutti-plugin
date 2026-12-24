@@ -75,7 +75,7 @@
 //! which a server does not have. Remote controls and VST 3 units are among them. If your app needs one of these, run that plugin in
 //! your process.
 //!
-//! Audio Units run in your process alone. A scan lists them, but not their presets.
+//! Audio Units run in your process alone. A scan lists them, and the presets each comes with.
 //!
 //! See [`in_process::limits`] for the list and for what neither can do, and [`server::limits`] for what else a server
 //! leaves out.
