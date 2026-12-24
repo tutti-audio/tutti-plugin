@@ -44,6 +44,8 @@ impl InvalidRecord {
 pub enum InvalidKind {
     /// The path is not absolute.
     RelativePath,
+    /// The format has no plugin files: an Audio Unit is [registered](crate::Database::set_registered).
+    NoFileFormat,
     /// A plugin's id is of another format than the file.
     FormatMismatch,
     /// The same plugin id is in the file twice.
@@ -58,6 +60,7 @@ impl fmt::Display for InvalidRecord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let why = match self.kind {
             InvalidKind::RelativePath => "its path is not absolute",
+            InvalidKind::NoFileFormat => "its format has no plugin files",
             InvalidKind::FormatMismatch => "a plugin's id is of another format than the file's",
             InvalidKind::DuplicateId => "an id appears twice in its listing",
             InvalidKind::EmptyListing => "its listing holds no plugin",

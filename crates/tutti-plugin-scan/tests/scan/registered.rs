@@ -31,8 +31,15 @@ fn a_scan_of_the_standard_folders_lists_the_audio_units() {
     assert_eq!(found.plugin.name, "AUDelay");
     assert!(found.plugin.version.is_some());
     assert_eq!(found.plugin.role(), PluginRole::Effect);
-    let output: PluginId = "au:auou/def /appl".parse().expect("an id");
-    assert!(database.preferred(&output).is_none(), "the sound hardware");
+    for found in database.plugins() {
+        let PluginId::Au(id) = &found.plugin.id else {
+            panic!("no file was opened: {found:?}");
+        };
+        let kinds = [
+            b"aufx", b"aumf", b"aumu", b"augn", b"aumi", b"aumx", b"aupn", b"aufc", b"auol",
+        ];
+        assert!(kinds.contains(&&id.kind), "{id} is no plugin");
+    }
 
     let presets = scanner.presets(&found);
     assert!(
@@ -59,5 +66,17 @@ fn a_scan_forgets_a_unit_the_system_no_longer_lists() {
     database.set_registered([gone]);
     search(&scanner, &mut database);
     assert!(database.preferred(&gone_id).is_none());
+    assert!(database.preferred(&delay()).is_some());
+}
+
+#[test]
+fn a_scan_that_does_not_read_the_list_leaves_the_units() {
+    let state = tempfile::tempdir().expect("a folder");
+    let scanner = Scanner::new(CHILD, state.path()).expect("a scanner");
+    let mut database = Database::new();
+    search(&scanner.clone().with_standard_folders(), &mut database);
+    let before = database.clone();
+    search(&scanner, &mut database);
+    assert_eq!(database, before);
     assert!(database.preferred(&delay()).is_some());
 }

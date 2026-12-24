@@ -22,7 +22,8 @@ use crate::{
 /// that are new or have changed, and leaves out nearly all others. It does open some again, such as one that crashed
 /// and may have been unlucky.
 ///
-/// Audio Units are in no plugin file: macOS keeps a list of them, which every scan reads anew without opening one.
+/// Audio Units are in no plugin file: macOS keeps a list of them. A scan of the
+/// [standard folders](Self::with_standard_folders) reads it anew each time, with the `au` feature, and opens none.
 ///
 /// # Examples
 ///
@@ -279,6 +280,9 @@ impl Scanner {
     /// The scan is an iterator. Nothing happens until you call [`next`](Iterator::next), which waits until a file has
     /// been scanned. Use another thread than the one that draws your user interface.
     ///
+    /// What a scan does not look at stays in the database: the files of folders it does not search, and the Audio Units
+    /// when it does not read the system's list.
+    ///
     /// To scan a file again although it has not changed, [remove](Database::remove) it from the database first.
     pub fn scan<'a>(&self, database: &'a mut Database) -> Scan<'a> {
         Scan {
@@ -322,7 +326,8 @@ pub struct Scan<'a> {
 pub enum Scanned {
     /// The folders have been searched. This is always the first step.
     ///
-    /// Files that were moved or removed are up to date in the database now, and so are the Audio Units.
+    /// Files that were moved or removed are up to date in the database now, and so are the Audio Units if
+    /// [`with_standard_folders`](Scanner::with_standard_folders) was called.
     Folders {
         /// How many files are going to be opened.
         files: usize,

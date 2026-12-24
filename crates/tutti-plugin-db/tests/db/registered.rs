@@ -1,6 +1,6 @@
 //! The plugins the system lists itself, beside those in files.
 
-use tutti_plugin_db::{AuId, Database, Format, PluginId, PluginRecord};
+use tutti_plugin_db::{AuId, Database, Format, InvalidKind, PluginId, PluginRecord};
 
 use crate::support::{clap_id, file, listed, plugin};
 
@@ -49,6 +49,24 @@ fn registered_plugins_come_after_those_in_files() {
     assert_eq!(names(&database), ["plugin clap:synth", "Delay", "Filter"]);
     database.remove(path);
     assert_eq!(names(&database), ["Delay", "Filter"]);
+}
+
+#[test]
+fn a_plugin_of_a_file_format_is_not_registered() {
+    let mut database = Database::new();
+    database.set_registered([plugin(clap_id("synth")), unit(b"dely", "Delay")]);
+    assert_eq!(names(&database), ["Delay"]);
+}
+
+#[test]
+fn an_audio_unit_has_no_file_record() {
+    let delay = unit(b"dely", "Delay");
+    let record = listed(
+        file("d/a.component", Format::Au, 1, 1),
+        std::slice::from_ref(&delay.id),
+    );
+    let refused = Database::new().insert(record).expect_err("no such file");
+    assert_eq!(refused.kind(), InvalidKind::NoFileFormat);
 }
 
 #[test]

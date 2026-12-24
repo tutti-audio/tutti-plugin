@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::{Contents, FileRecord, InvalidKind, InvalidRecord, PluginId, PluginRecord, Status};
+use crate::{
+    Contents, FileRecord, Format, InvalidKind, InvalidRecord, PluginId, PluginRecord, Status,
+};
 
 /// What [`Database::copies`] orders by: `(group, index, path)` of the record's `folder`.
 type Rank = (u8, u16, PathBuf);
@@ -53,7 +55,7 @@ impl Database {
     /// Stores a record, replacing the record of the same path whole, as `BTreeMap::insert` does. Returns the record it
     /// replaced. A plugin id the replaced record had and the new one lacks is in the returned record.
     ///
-    /// The record's invariants are checked: its path is absolute, and a listing holds at least one plugin, every id of
+    /// The record's invariants are checked: its path is absolute, its format is one of plugin files, and a listing holds at least one plugin, every id of
     /// the file's format, none twice.
     ///
     /// # Errors
@@ -131,11 +133,14 @@ impl Database {
     /// Replaces the plugins that the operating system lists itself, which are in no file of the database.
     ///
     /// These are the Audio Units. The system's list says what each is, so none is opened to be listed, and there is no
-    /// record of a failure. If an id is in `plugins` twice, the first one counts.
+    /// record of a failure. If an id is in `plugins` twice, the first one counts. A plugin of another format is left out:
+    /// it is in a file, whose record goes in with [`insert`](Self::insert).
     pub fn set_registered(&mut self, plugins: impl IntoIterator<Item = PluginRecord>) {
         self.registered.clear();
         for plugin in plugins {
-            self.registered.entry(plugin.id.clone()).or_insert(plugin);
+            if plugin.id.format() == Format::Au {
+                self.registered.entry(plugin.id.clone()).or_insert(plugin);
+            }
         }
     }
 
@@ -260,6 +265,9 @@ impl<'de> Deserialize<'de> for Database {
 fn validate(record: &FileRecord) -> Result<(), InvalidKind> {
     if !record.file.path.is_absolute() {
         return Err(InvalidKind::RelativePath);
+    }
+    if record.file.format == Format::Au {
+        return Err(InvalidKind::NoFileFormat);
     }
     if let Status::Listed(contents) = &record.status {
         if contents.plugins.is_empty() {

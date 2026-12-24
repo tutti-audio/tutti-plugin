@@ -33,7 +33,8 @@
 //! 1. It takes up what an earlier scan left: a result that was not saved, or a crash.
 //! 2. It searches the folders and compares what it finds with the database. A moved file keeps its record and a
 //!    removed one loses it, with no child.
-//!    On macOS it also takes over the system's list of Audio Units, which says what each is, so none is opened.
+//!    With the `au` feature, a scan of the standard folders also takes over macOS's list of Audio Units, which says
+//!    what each is, so none is opened.
 //! 3. It opens what is new or changed, and what failed and may have been unlucky, each file in a child.
 //! 4. It puts each answer in the database, one step at a time, so that the app can save after each.
 //!

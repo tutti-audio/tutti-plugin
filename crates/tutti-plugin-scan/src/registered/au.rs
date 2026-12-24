@@ -1,25 +1,29 @@
-use tutti_au::{Component, ComponentId, component_type};
+use tutti_au::{Component, FourCc, component_type};
 use tutti_plugin_db::{AuId, PluginRecord};
 
-/// The installed units that process audio or notes. An output unit is a door to the sound hardware and not a plugin.
+/// The kinds of unit that are plugins. The system's list has others too, such as devices and speech.
+const PLUGINS: [FourCc; 9] = [
+    component_type::EFFECT,
+    component_type::MUSIC_EFFECT,
+    component_type::MUSIC_DEVICE,
+    component_type::GENERATOR,
+    component_type::MIDI_PROCESSOR,
+    component_type::MIXER,
+    component_type::PANNER,
+    component_type::FORMAT_CONVERTER,
+    component_type::OFFLINE_EFFECT,
+];
+
+/// The installed units, in the system's order.
 pub(super) fn plugins() -> Vec<PluginRecord> {
     Component::all()
-        .filter(|unit| unit.id().kind != component_type::OUTPUT)
-        .map(|unit| {
-            let version = unit.version().map(|version| version.to_string());
-            record(unit.id(), &unit.name().unwrap_or_default(), version)
-        })
+        .filter(|unit| PLUGINS.contains(&unit.id().kind))
+        .map(|unit| record(&unit))
         .collect()
 }
 
-/// `name` is by convention `Manufacturer: Name`. One without a manufacturer is the name whole.
-fn record(id: ComponentId, name: &str, version: Option<String>) -> PluginRecord {
-    let (vendor, name) = match name.split_once(':') {
-        Some((vendor, name)) if !vendor.trim().is_empty() && !name.trim().is_empty() => {
-            (Some(vendor.trim().to_owned()), name.trim())
-        }
-        _ => (None, name.trim()),
-    };
+fn record(unit: &Component) -> PluginRecord {
+    let id = unit.id();
     PluginRecord {
         id: AuId {
             kind: id.kind.to_bytes(),
@@ -27,39 +31,11 @@ fn record(id: ComponentId, name: &str, version: Option<String>) -> PluginRecord 
             manufacturer: id.manufacturer.to_bytes(),
         }
         .into(),
-        name: name.to_owned(),
-        vendor,
-        version,
+        name: unit.name().unwrap_or_default(),
+        vendor: unit.manufacturer_name(),
+        version: unit.version().map(|version| version.to_string()),
         url: None,
         description: None,
         tags: Vec::new(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use tutti_au::FourCc;
-
-    use super::*;
-
-    #[test]
-    fn a_name_gives_the_manufacturer_before_its_colon() {
-        let id = ComponentId {
-            kind: FourCc::new(*b"aufx"),
-            subtype: FourCc::new(*b"dely"),
-            manufacturer: FourCc::new(*b"appl"),
-        };
-        for (full, vendor, name) in [
-            ("Apple: AUDelay", Some("Apple"), "AUDelay"),
-            ("A: B: C", Some("A"), "B: C"),
-            ("AUDelay", None, "AUDelay"),
-            (": AUDelay", None, ": AUDelay"),
-            ("Apple:", None, "Apple:"),
-            ("", None, ""),
-        ] {
-            let record = record(id, full, None);
-            assert_eq!((record.vendor.as_deref(), &*record.name), (vendor, name));
-            assert_eq!(record.id.to_string(), "au:aufx/dely/appl");
-        }
     }
 }

@@ -1,6 +1,7 @@
 # tutti-plugin-db
 
-The plugin database: plain records of plugin files, what each file holds, and what failed to load. Pure data:
+The plugin database: plain records of plugin files, what each file holds, what failed to load, and the plugins
+that are in no file. Pure data:
 it loads no code, touches no file system, starts no thread, names no plugin format's binding and decides nothing. A
 scanner fills it; a host reads it, and a host that only reads depends on
 this crate alone.

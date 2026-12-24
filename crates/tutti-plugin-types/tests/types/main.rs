@@ -13,6 +13,7 @@ mod push;
 #[cfg(feature = "serde")]
 mod serde;
 mod setup;
+mod source;
 mod state;
 
 /// What a test runs inside `assert_no_alloc` aborts the process on an allocation or a free.

@@ -155,7 +155,6 @@ fn files_are_in_path_order_and_every_view_agrees() {
         .collect();
     assert_eq!(paths, [abs("a.vst3"), abs("b.vst3"), abs("c.vst3")]);
     assert_eq!(db.records().len(), 3);
-    assert_eq!(db.records().len(), 3);
     assert!(
         db.records()
             .next_back()

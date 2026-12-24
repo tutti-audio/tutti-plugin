@@ -63,12 +63,7 @@ impl AuPlugin {
             subtype: id.subtype.to_bytes(),
             manufacturer: id.manufacturer.to_bytes(),
         };
-        // By convention `Manufacturer: Name`.
         let name = component.name().unwrap_or_else(|| id.to_string());
-        let name = match name.split_once(": ") {
-            Some((_, name)) => name.to_owned(),
-            None => name,
-        };
         AuPlugin {
             about: Box::new(About {
                 editor: EditorSlot::default(),

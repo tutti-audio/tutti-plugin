@@ -14,7 +14,7 @@ use tutti_plugin::ChildProgram;
 use tutti_plugin::scan::{Database, Scanned, Scanner, Status};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    // Each plugin is opened in a separate process, which is this same program started again. In that process, `init`
+    // Each plugin file is opened in a separate process, which is this same program started again. In that process, `init`
     // does the work and never returns, so it must come first.
     let program = ChildProgram::init()?;
 
