@@ -2,12 +2,11 @@
 
 use crate::test_support::file_of;
 use std::fs;
-use std::time::Duration;
 
 use tutti_plugin_db::{Crash, FailureKind, Status};
 
 use crate::probes::tests::support::{
-    Tree, attempts, commit, fixture, formats, is_locked, recorded, until,
+    Tree, attempts, commit, fixture, formats, is_locked, limit_for, recorded, until,
 };
 
 #[test]
@@ -113,10 +112,12 @@ fn a_plugin_that_crashes_once_ends_listed() {
 fn a_plugin_slower_than_the_limit_and_faster_than_the_room_alone_ends_listed() {
     for format in formats() {
         let mut fx = fixture();
-        // The limit among others is under the plugin's sleep; the limit alone has a great deal more.
-        fx.limited(Duration::from_secs(1), 60);
+        // The limit among others is under the plugin's sleep and leaves the child time to start; the limit
+        // alone has a great deal more.
+        let limit = limit_for("hang");
+        fx.limited(limit, 60);
         let tree = Tree::new(fx.folder.path());
-        let plugin = tree.fault(format, "slow", "slow(2500)");
+        let plugin = tree.fault(format, "slow", "slow(6000)");
 
         let mut database = tutti_plugin_db::Database::new();
         let mut probes = fx.prober.probe_all(vec![plugin.item()]);
@@ -126,7 +127,7 @@ fn a_plugin_slower_than_the_limit_and_faster_than_the_room_alone_ends_listed() {
         assert!(matches!(
             &record.status,
             Status::Suspected(failure)
-                if failure.kind == FailureKind::TimedOut { limit: Duration::from_secs(1) }
+                if failure.kind == FailureKind::TimedOut { limit }
         ));
         commit(&mut database, first);
         commit(&mut database, probes.next().unwrap());
