@@ -18,7 +18,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             ("bypass_is_the_flagged_parameter", a_parameter),
             ("a_plugin_with_no_bypass_says_so", none),
         ],
-        Format::Au => vec![("bypass_is_the_units_property", a_property)],
+        Format::Au => vec![
+            ("bypass_is_the_units_property", a_property),
+            ("a_unit_that_keeps_no_bypass_says_so", no_property),
+        ],
     }
 }
 
@@ -66,6 +69,19 @@ fn none(ctx: &Ctx<'_>) {
     let read = controller.is_bypassed().expect_err("no bypass");
     assert_eq!(set.kind(), ErrorKind::Unsupported, "{set}");
     assert_eq!(read.kind(), ErrorKind::Unsupported, "{read}");
+    end(controller, processor);
+}
+
+/// Apple's setter answers nothing, so the host reads the value back. A unit that keeps none is never bypassed: to turn
+/// bypass on is `Unsupported`, and to turn it off succeeds.
+fn no_property(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, 0, trigger::NO_BYPASS);
+    let (mut controller, processor) = activate(ctx, plugin);
+    let error = controller.set_bypass(true).expect_err("no bypass");
+    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+    assert!(!controller.is_bypassed().expect("an answer"));
+    controller.set_bypass(false).expect("it is not bypassed");
     end(controller, processor);
 }
 

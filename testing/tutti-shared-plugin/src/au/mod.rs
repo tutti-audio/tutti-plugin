@@ -29,6 +29,9 @@
 //! | `REFUSE_SAVE` | the state is nil |
 //! | `EDITOR_RESIZE`, `EDITOR_OVERFLOW`, `EDITOR_FIXED`, `EDITOR_MODAL`, `NO_EDITOR` | the view controller's preferred size, a view that does not follow its window, a loop of its own, no user interface |
 //! | `SURROUND_AUX`, `AMBISONIC_AUX` | the aux bus takes a 5.1 or first-order ambiX format |
+//! | `INVALIDATE` | each render answers that the unit is invalidated |
+//! | `NO_BYPASS` | `shouldBypassEffect` keeps no value |
+//! | `REFUSE_CABLE` | `virtualMIDICableCount` is 2, and each message on the second is refused |
 //!
 //! The others have no counterpart in Apple's interface.
 //!

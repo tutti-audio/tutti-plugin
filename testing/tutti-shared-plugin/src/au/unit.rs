@@ -1,7 +1,7 @@
 //! The unit: the `AUAudioUnit` subclass, its registration and what it tells its host.
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::ptr;
+use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Once};
 
@@ -13,9 +13,9 @@ use objc2_audio_toolbox::{
     AUAudioUnit, AUAudioUnitBusArray, AUAudioUnitPreset, AUParameterAutomationEventType as Event,
     AUParameterTree, AudioComponentDescription, AudioComponentInstantiationOptions,
     kAudioComponentInstanceInvalidationNotification, kAudioUnitErr_FailedInitialization,
-    kAudioUnitErr_FormatNotSupported,
+    kAudioUnitErr_FormatNotSupported, kAudioUnitErr_InvalidElement,
 };
-use objc2_core_midi::MIDIProtocolID;
+use objc2_core_midi::{MIDIEventList, MIDIProtocolID};
 use objc2_foundation::{
     NSArray, NSCopying, NSError, NSInteger, NSNotificationCenter, NSNumber, NSSize, NSString,
     NSTimeInterval, ns_string,
@@ -23,6 +23,7 @@ use objc2_foundation::{
 
 use super::bus::{self, Aux};
 use super::delivery;
+use super::midi;
 use super::params::{self, Declared};
 use super::render::{self, HostBlocks, InternalRender, Shared};
 use super::state::{self, Dictionary};
@@ -88,6 +89,7 @@ pub(super) struct Ivars {
     inputs: OnceCell<Retained<AUAudioUnitBusArray>>,
     outputs: OnceCell<Retained<AUAudioUnitBusArray>>,
     render: OnceCell<RcBlock<InternalRender>>,
+    schedule_midi: OnceCell<RcBlock<midi::Output>>,
     declared: Cell<Declared>,
     allocated: Cell<bool>,
     preset: RefCell<Option<Retained<AUAudioUnitPreset>>>,
@@ -157,7 +159,35 @@ define_class!(
 
         #[unsafe(method(virtualMIDICableCount))]
         fn cable_count(&self) -> NSInteger {
-            1
+            if self.core().trigger() == trigger::REFUSE_CABLE { 2 } else { 1 }
+        }
+
+        /// Takes the messages on the first cable alone.
+        #[unsafe(method(scheduleMIDIEventListBlock))]
+        fn schedule_midi(&self) -> *mut DynBlock<midi::Output> {
+            let block = self.ivars().schedule_midi.get_or_init(|| {
+                // SAFETY: the superclass's property, a block of this type.
+                let schedule = unsafe {
+                    let block: *mut DynBlock<midi::Output> =
+                        msg_send![super(self), scheduleMIDIEventListBlock];
+                    RcBlock::copy(block).expect("a unit that takes MIDI")
+                };
+                RcBlock::new(move |time: i64, cable: u8, events: NonNull<MIDIEventList>| {
+                    if cable > 0 {
+                        return kAudioUnitErr_InvalidElement;
+                    }
+                    schedule.call((time, cable, events))
+                })
+            });
+            RcBlock::as_ptr(block)
+        }
+
+        #[unsafe(method(setShouldBypassEffect:))]
+        fn set_should_bypass_effect(&self, bypass: Bool) {
+            if self.core().trigger() != trigger::NO_BYPASS {
+                // SAFETY: the superclass's own method.
+                unsafe { msg_send![super(self), setShouldBypassEffect: bypass] }
+            }
         }
 
         #[unsafe(method_id(MIDIOutputNames))]
@@ -347,6 +377,7 @@ impl SharedUnit {
             inputs: OnceCell::new(),
             outputs: OnceCell::new(),
             render: OnceCell::from(render::block(Arc::clone(&shared))),
+            schedule_midi: OnceCell::new(),
             declared: Cell::default(),
             allocated: Cell::new(false),
             preset: RefCell::new(None),

@@ -538,6 +538,10 @@ pub(crate) mod menu {
 pub mod trigger {
     /// Audio Unit: each render answers that the unit is invalidated.
     pub const INVALIDATE: u8 = 106;
+    /// Audio Unit: the unit cannot be bypassed.
+    pub const NO_BYPASS: u8 = 120;
+    /// Audio Unit: the unit has two MIDI cables, and refuses every message on the second.
+    pub const REFUSE_CABLE: u8 = 121;
     /// CLAP: `process` answers `CLAP_PROCESS_CONTINUE_IF_NOT_QUIET` from then on.
     pub const STATUS_CONTINUE_IF_NOT_QUIET: u8 = 82;
     /// CLAP: `process` answers `CLAP_PROCESS_TAIL` from then on.

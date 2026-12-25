@@ -139,7 +139,7 @@ fn velocity(raw: u16) -> f64 {
     }
 }
 
-/// `MIDIOutputEventListBlock`.
+/// `AUMIDIEventListBlock`: the unit's output, and what the host schedules by.
 pub(super) type Output = dyn Fn(i64, u8, NonNull<MIDIEventList>) -> i32;
 
 /// An event list of one packet.

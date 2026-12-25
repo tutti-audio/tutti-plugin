@@ -19,8 +19,11 @@ use tutti_plugin_types::{
 use tutti_shared_plugin::transcript::{Kind, Saved, note_address};
 use tutti_units::{Amplitude, Losses, Normalized, Samples, Semitones, Velocity};
 
-use crate::cases::{Case, Ctx, configure, configure_controller, controller_transcripts, load};
+use crate::cases::{
+    Case, Ctx, configure, configure_controller, controller_transcripts, load, trigger_plugin,
+};
 use crate::process::{Audio, block, end, layout, main_signal, on_audio_thread, setup};
+use crate::spec::trigger;
 use crate::{Format, spec};
 
 const FRAMES: usize = 64;
@@ -107,6 +110,10 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             (
                 "pushed_changes_go_before_a_processors_value",
                 changes_and_a_processors_value,
+            ),
+            (
+                "a_message_the_unit_refuses_is_counted",
+                a_message_the_unit_refuses,
             ),
         ],
     }
@@ -731,6 +738,33 @@ fn full_lists(ctx: &Ctx<'_>) {
     push(&mut processor, 0, on(62, Some(3)));
     run(&mut processor);
     assert_eq!(notes(&mut controller).len(), 3);
+    end(controller, processor);
+}
+
+/// The unit gets the block's other events, and the next block counts its own alone.
+fn a_message_the_unit_refuses(ctx: &Ctx<'_>) {
+    let mut plugin = load(ctx);
+    trigger_plugin(&mut plugin, 0, trigger::REFUSE_CABLE);
+    let ports = plugin.ports().expect("ports");
+    assert_eq!(ports.event_inputs.len(), 2);
+    let (mut controller, mut processor) = plugin
+        .activate::<f32>(setup(layout(ctx, false)))
+        .unwrap_or_else(|e| panic!("activate: {e:?}"));
+    let refused = Event::NoteOn {
+        port: 1,
+        channel: 0,
+        key: key(60),
+        velocity: velocity(0.5),
+        id: None,
+    };
+    push(&mut processor, 0, refused);
+    push(&mut processor, 0, on(61, None));
+    run(&mut processor);
+    assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
+    assert_eq!(notes(&mut controller), [(true, 61, -1, 0)]);
+    push(&mut processor, 0, on(62, None));
+    run(&mut processor);
+    assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
     end(controller, processor);
 }
 
