@@ -269,6 +269,8 @@ unsafe fn read(
         .map(|r| {
             if r.port_index == 0 {
                 core.main_channels(r.is_input)
+            } else if r.is_input && core.script().odd_aux {
+                3
             } else if r.is_input {
                 1
             } else {

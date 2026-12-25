@@ -1,9 +1,9 @@
 //! The cases of the lifecycle: `Plugin::activate`, and `Controller::{deactivate, close}`.
 
 use crate::hosting::{Controller, Plugin, Processor};
-use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock, Speaker, SpeakerArrangement};
 use tutti_plugin_host::Failed;
-use tutti_plugin_types::{ErrorKind, Layout, ProcessMode, Setup};
+use tutti_plugin_types::{Direction, ErrorKind, Layout, Ports, ProcessMode, Setup};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 use tutti_units::{Latency, SampleRate, Samples, Tail};
 
@@ -15,7 +15,7 @@ use crate::{Format, spec};
 
 /// The lifecycle cases that apply to `format`: a case only a format can fail is listed for that format alone.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
-    let common: [(&'static str, Case); 23] = [
+    let common: [(&'static str, Case); 25] = [
         ("a_plugin_says_which_plugin_it_is", says_which_plugin_it_is),
         (
             "the_plugin_is_told_the_render_mode",
@@ -89,6 +89,14 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         (
             "a_layout_that_asks_for_nothing_asks_nothing",
             a_layout_that_asks_for_nothing_asks_nothing,
+        ),
+        (
+            "a_port_without_names_has_the_ones_the_layout_gives",
+            a_port_without_names_has_the_ones_the_layout_gives,
+        ),
+        (
+            "a_name_for_one_port_lets_the_others_change",
+            a_name_for_one_port_lets_the_others_change,
         ),
         (
             "a_refused_layout_returns_the_plugin",
@@ -815,6 +823,99 @@ fn a_layout_answered_yes_and_not_granted_is_refused(ctx: &Ctx<'_>) {
         "the plugin was not activated"
     );
     close(plugin);
+}
+
+const AUX: usize = 1;
+
+/// The aux input as left, right and centre.
+fn front() -> ChannelMap {
+    let front = [
+        Speaker::FrontLeft,
+        Speaker::FrontRight,
+        Speaker::FrontCenter,
+    ];
+    ChannelMap::Speakers(SpeakerArrangement::new(front).expect("each speaker once"))
+}
+
+/// The ports of the test plugin while its aux input has three channels, as they are once the layout has named those
+/// [`front`]: an Audio Unit's bus takes the names, and the other formats' port stays without.
+fn with_odd_aux(ctx: &Ctx<'_>, mut ports: Ports) -> Ports {
+    ports.audio_inputs[AUX].channels = match ctx.format {
+        Format::Au => front(),
+        Format::Clap | Format::Vst3 => spec::odd_aux(),
+    };
+    ports
+}
+
+/// An aux input of three channels the plugin has no names for has the names the layout gives it. The plugin is asked:
+/// a CLAP plugin agrees, refuses or has no way to be asked, a VST 3 plugin refuses, and an Audio Unit's bus agrees. A
+/// name of another number of channels is refused with the plugin.
+fn a_port_without_names_has_the_ones_the_layout_gives(ctx: &Ctx<'_>) {
+    let named = spec::default_layout(ctx.format)
+        .with(Direction::Input, AUX, Some(front()))
+        .expect("the aux input");
+    let setup = |layout| setup_with(layout, SampleRate::HZ_44100, BLOCK);
+    for answer in [0, spec::script::REFUSE_LAYOUT, spec::script::FIXED_LAYOUT] {
+        let mut plugin = load(ctx);
+        configure(&mut plugin, spec::script::ODD_AUX | answer);
+        assert_eq!(
+            plugin.ports().expect("ports").audio_inputs[AUX].channels,
+            spec::odd_aux()
+        );
+        let (mut controller, processor) = activate(plugin, setup(named.clone()));
+        assert_eq!(controller.activation().layout(), &named, "{answer}");
+        assert_eq!(
+            controller.activation().ports(),
+            &with_odd_aux(ctx, spec::ports(ctx.format)),
+            "{answer}"
+        );
+        if ctx.format == Format::Clap && answer == 0 {
+            let saved = controller_transcripts(&mut controller).swap_remove(0);
+            assert_eq!(asked(&saved), [(1, 3.0)], "the plugin is asked");
+        }
+        end(controller, processor);
+    }
+
+    let mut plugin = load(ctx);
+    configure(
+        &mut plugin,
+        spec::script::ODD_AUX | spec::script::REFUSE_LAYOUT,
+    );
+    let two = named
+        .with(Direction::Input, AUX, Some(ChannelMap::STEREO))
+        .expect("the aux input");
+    let (plugin, error) = refused(plugin.activate::<f32>(setup(two)));
+    assert!(error.reason().starts_with("activate: "), "{error}");
+    close(plugin);
+}
+
+/// A name for the aux input does not keep the main ports from becoming mono, where the plugin refuses the two
+/// together: a VST 3 plugin that takes no other arrangement for its aux bus, and a CLAP plugin none of whose
+/// configurations has the name.
+fn a_name_for_one_port_lets_the_others_change(ctx: &Ctx<'_>) {
+    let named = mono(ctx)
+        .with(Direction::Input, AUX, Some(front()))
+        .expect("the aux input");
+    let mut granted = with_odd_aux(ctx, spec::ports(ctx.format));
+    granted.audio_inputs[0].channels = ChannelMap::MONO;
+    granted.audio_outputs[0].channels = ChannelMap::MONO;
+    let mut plain = load(ctx);
+    configure(&mut plain, spec::script::ODD_AUX);
+    let mut plugins = vec![plain];
+    if ctx.format == Format::Clap {
+        plugins.push(load_with_configurations(
+            ctx,
+            spec::script::ODD_AUX,
+            spec::trigger::PORT_CONFIGS,
+        ));
+    }
+    for plugin in plugins {
+        let setup = setup_with(named.clone(), SampleRate::HZ_44100, BLOCK);
+        let (controller, processor) = activate(plugin, setup);
+        assert_eq!(controller.activation().ports(), &granted);
+        assert_eq!(controller.activation().layout(), &named);
+        end(controller, processor);
+    }
 }
 
 /// Three discrete channels on a main port: what each format makes of channels its ports do not carry.

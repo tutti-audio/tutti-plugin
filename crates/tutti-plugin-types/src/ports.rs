@@ -36,8 +36,8 @@ pub enum PortRole {
 
 /// An audio input or output of a plugin, such as its main output or a sidechain input. VST 3 calls this a bus.
 ///
-/// A channel arrangement that [`ChannelMap`] has no name for is a [`ChannelMap::Discrete`] with the right number of
-/// channels.
+/// Channels that the plugin or [`ChannelMap`] has no names for are a [`ChannelMap::Discrete`] of the right number. You
+/// can name them with [`Layout::with`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AudioPort {
@@ -287,6 +287,9 @@ impl Layout {
 
     /// Returns the layout with one port changed: `Some` switches it on with those channels, `None` switches it off.
     ///
+    /// Many plugins do not say what their channels are: a port of two is then [`ChannelMap::Discrete`], and not
+    /// [`ChannelMap::STEREO`]. Such a port takes the name you give it here, for the same number of channels.
+    ///
     /// # Errors
     ///
     /// - [`LayoutError::NoSuchPort`]: the layout has no port at `index`.
@@ -315,6 +318,32 @@ impl Layout {
     /// let layout = Layout::default_for(&ports)
     ///     .with(Direction::Input, SIDECHAIN, Some(ChannelMap::STEREO))?;
     /// assert_eq!(layout.get(Direction::Input, SIDECHAIN), Some(ChannelMap::STEREO));
+    /// # Ok::<(), tutti_plugin_types::LayoutError>(())
+    /// ```
+    ///
+    /// Take every output of two channels without names as stereo:
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelCount, ChannelMap};
+    /// use tutti_plugin_types::{AudioPort, Direction, Layout, PortRole, Ports};
+    ///
+    /// let ports = Ports {
+    ///     audio_outputs: vec![AudioPort {
+    ///         name: "Output".to_owned(),
+    ///         role: PortRole::Main,
+    ///         channels: ChannelMap::Discrete(ChannelCount::STEREO),
+    ///         default_active: true,
+    ///     }],
+    ///     ..Ports::default()
+    /// };
+    ///
+    /// let mut layout = Layout::default_for(&ports);
+    /// for index in 0..layout.outputs().len() {
+    ///     if layout.outputs()[index] == Some(ChannelMap::Discrete(ChannelCount::STEREO)) {
+    ///         layout = layout.with(Direction::Output, index, Some(ChannelMap::STEREO))?;
+    ///     }
+    /// }
+    /// assert_eq!(layout.outputs(), [Some(ChannelMap::STEREO)]);
     /// # Ok::<(), tutti_plugin_types::LayoutError>(())
     /// ```
     pub fn with(

@@ -152,8 +152,12 @@ impl Plugin {
         Ok(ports)
     }
 
-    /// Asks the plugin for the channels the layout names that it does not declare now, reads its ports again, and
-    /// refuses when what it grants is not what was asked. A layout that asks for nothing else asks the plugin nothing.
+    /// Asks the plugin for the channels the layout names that it does not declare now, and refuses when what it grants
+    /// is not what was asked. A layout that asks for nothing else asks the plugin nothing.
+    ///
+    /// A port whose channels the plugin has no names for has the names the layout gives them, also when the plugin
+    /// cannot be asked or says no. One name a plugin does not take can make it refuse the whole layout, so a plugin
+    /// that says no is asked again without those names.
     fn negotiate(
         &mut self,
         ports: Ports,
@@ -163,24 +167,63 @@ impl Plugin {
         if differing(&ports, &setup.layout).next().is_none() {
             return Ok(ports);
         }
-        each_format!(
+        let declared = without_names(&ports, &setup.layout);
+        let error = match self.request(&ports, &setup.layout, setup, notices) {
+            Ok(granted) => return Ok(granted),
+            Err(error) if declared == setup.layout => return Err(error),
+            Err(error) => error,
+        };
+        // A plugin that says no may have changed some ports all the same.
+        let Ok(ports) = self.fit(setup) else {
+            return Err(error);
+        };
+        self.request(&ports, &declared, setup, notices)
+    }
+
+    /// Asks the plugin for `asked`, reads its ports again, and returns them when they fit the layout of `setup`.
+    fn request(
+        &mut self,
+        ports: &Ports,
+        asked: &Layout,
+        setup: &Setup,
+        notices: &mut PendingNotices,
+    ) -> Result<Ports, Error> {
+        let answer = each_format!(
             &mut self.loaded,
-            Loaded(plugin) => FormatPlugin::request_layout(plugin, &ports, &setup.layout)
-        )?;
+            Loaded(plugin) => FormatPlugin::request_layout(plugin, ports, asked)
+        );
         // A plugin may say its ports changed because it was asked to change them: they are read next.
         notices.merge(self.take_raised().before_activation());
         let granted = self.fit(setup)?;
-        let refused = differing(&granted, &setup.layout).next();
-        match refused {
-            None => Ok(granted),
-            Some((direction, index, asked, has)) => Err(Error::new(
-                ErrorKind::Refused,
-                format!(
-                    "activate: audio {direction} port {index} is asked for {asked:?} and the plugin grants {has:?}"
-                ),
-            )),
-        }
+        let refused =
+            differing(&granted, &setup.layout).find(|&(.., asked, has)| !is_unnamed(has, asked));
+        let Some((direction, index, asked, has)) = refused else {
+            return Ok(granted);
+        };
+        answer?;
+        Err(Error::new(
+            ErrorKind::Refused,
+            format!(
+                "activate: audio {direction} port {index} is asked for {asked:?} and the plugin grants {has:?}"
+            ),
+        ))
     }
+}
+
+/// Whether `has` is the channels of `asked` without their names.
+fn is_unnamed(has: ChannelMap, asked: ChannelMap) -> bool {
+    has == ChannelMap::Discrete(asked.channels())
+}
+
+/// `layout` with the channels as the plugin declares them for each port it has no names for.
+fn without_names(ports: &Ports, layout: &Layout) -> Layout {
+    differing(ports, layout)
+        .filter(|&(.., asked, has)| is_unnamed(has, asked))
+        .fold(layout.clone(), |layout, (direction, index, _, has)| {
+            layout
+                .with(direction, index, Some(has))
+                .expect("a port of the layout, with as many channels as it had")
+        })
 }
 
 /// Whether a block's list of buffers holds `declared` ports of `direction`.
