@@ -235,7 +235,7 @@ impl DocumentController {
 
     /// Lets the plugin report what has changed (`notifyModelUpdates`). Call it regularly.
     ///
-    /// It does not wait. The news arrives later, and then the wake of the [`Host`](crate::Host) runs with
+    /// It does not wait. The news arrives later, and then the notify function of the [`Host`](crate::Host) runs with
     /// which you loaded the plugin that you got the factory from.
     pub fn notify_model_updates(&mut self) {
         // A server that has ended has nothing to tell.

@@ -161,8 +161,8 @@ fn a_reply_s_head_reads_back_as_written() {
     let mut counts = ProcessorCounts::default();
     counts.blocks_lost = Losses::refused(1);
     counts.output_lost = Losses::lost(2);
-    counts.input_events_dropped = Losses::refused(3);
-    counts.input_params_dropped = Losses::refused(4);
+    counts.input_events_lost = Losses::refused(3);
+    counts.input_params_lost = Losses::refused(4);
     counts.notes_untracked = 5;
     counts.notes_as_midi = 6;
     counts.panics = 7;

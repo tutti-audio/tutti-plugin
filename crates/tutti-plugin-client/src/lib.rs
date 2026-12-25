@@ -55,7 +55,7 @@
 //! Only [`Server::spawn`], the `recv` methods of a [`Reply`] and [`Processor::recv_deadline`] wait for the server.
 //! Everything else returns at once, with two exceptions:
 //!
-//! - Dropping the last handle of a server waits for the host's wake, if that is running. The wake must not wait for the
+//! - Dropping the last handle of a server waits for the host's notify function, if that is running. The function must not wait for the
 //!   thread that drops it.
 //! - On Windows, an editor [inside your own window](Editor::open_in) ties your window's thread to the plugin's.
 //!
@@ -72,7 +72,7 @@
 //!
 //! # Threads
 //!
-//! Each server uses three threads in your app: `tp-server-read` receives answers and runs the wake, `tp-server-write`
+//! Each server uses three threads in your app: `tp-server-read` receives answers and runs the notify function, `tp-server-write`
 //! sends requests, and `tp-server-wait` waits for the process to end.
 //!
 //! # Features
@@ -125,12 +125,12 @@ pub use tutti_plugin_types::{
     ControlPageId, ControllerCounts, Deactivated, Direction, EditKind, EditorSize, Error,
     ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout, LayoutError,
     LogSeverity, MAX_SYSEX_BYTES, MenuAction, MenuItem, MenuPosition, MenuRequest, MidiAccepts,
-    NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange, Output, ParamAccepts,
-    ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange,
-    PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId, PortRole, Ports,
+    NoteId, NoteName, Notice, Notify, OutEvent, OutEvents, OutNoteId, OutOfRange, Output,
+    ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
+    ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId, PortRole, Ports,
     PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts, Program,
     ProgramList, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, StatePurpose,
-    TrackInfo, Transport, TryFromOutEventError, TryRecvError, Wake,
+    TrackInfo, Transport, TryFromOutEventError, TryRecvError,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_units;

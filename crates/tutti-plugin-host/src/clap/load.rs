@@ -57,10 +57,10 @@ pub(crate) fn load(
         // The app shows the menus the plugin asks for, and lists none of its own.
         .with_context_menu(menu::Requests {
             menus,
-            wake: host.wake(),
+            notify: host.notify(),
         });
-    if let Some(wake) = host.wake() {
-        binding = binding.with_notify(move |_| wake());
+    if let Some(notify) = host.notify() {
+        binding = binding.with_notify(move |_| notify());
     }
     let entry = Entry::open(path)
         .map_err(|e| error_map::clap(format!("{call}: the library could not be opened"), e))?;

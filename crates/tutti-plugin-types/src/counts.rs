@@ -14,10 +14,10 @@ pub struct ProcessorCounts {
     /// [`Capacity::out_sysex_bytes`](crate::Capacity::out_sysex_bytes) is one.
     pub output_lost: Losses,
     /// Events you pushed that did not reach the plugin, because they were refused or their block failed.
-    pub input_events_dropped: Losses,
+    pub input_events_lost: Losses,
     /// Parameter changes and modulations you pushed that did not reach the plugin, because they were refused or their
     /// block failed.
-    pub input_params_dropped: Losses,
+    pub input_params_lost: Losses,
     /// Notes that started while [`Capacity::notes`](crate::Capacity::notes) notes were already sounding.
     ///
     /// The plugin plays them, but a note without an id is not given one, and `Processor::reset` does not end them.
@@ -26,7 +26,7 @@ pub struct ProcessorCounts {
     /// ids.
     pub notes_as_midi: u64,
     /// Panics that were caught during a block or a flush. In your own process, these are the ones in the
-    /// [wake](crate::Host::with_wake) you set.
+    /// [`with_notify`](crate::Host::with_notify) function you set.
     pub panics: u64,
     /// Times an ARA plugin tried to read audio on the audio thread while playing in real time, which ARA forbids.
     ///
@@ -46,7 +46,7 @@ pub struct ControllerCounts {
     /// a bug in the plugin.
     pub wrong_thread_calls: u64,
     /// Panics that were caught on the main-thread side since the plugin was loaded. In your own process, this includes
-    /// those in the [wake](crate::Host::with_wake) you set.
+    /// those in the [`with_notify`](crate::Host::with_notify) function you set.
     pub panics: u64,
     /// Requests of the plugin that were refused because they came in the middle of another one, or because your app was
     /// using what they would change, such as the run loop's timers. Counted since the plugin was loaded.

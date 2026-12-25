@@ -188,8 +188,8 @@ fn what_was_pushed_for_a_busy_send_is_dropped_and_counted() {
         let error = send(&mut processor).expect_err("not received");
         assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
     });
-    assert_eq!(processor.counts().input_params_dropped, Losses::refused(1));
-    assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_params_lost, Losses::refused(1));
+    assert_eq!(processor.counts().input_events_lost, Losses::refused(1));
     drop(controller);
 }
 
@@ -534,7 +534,7 @@ fn what_the_plugin_does_not_take_is_counted_by_the_server() {
             .expect("the client takes it");
     });
     run_block(&mut processor);
-    assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_events_lost, Losses::refused(1));
     drop(controller);
 }
 

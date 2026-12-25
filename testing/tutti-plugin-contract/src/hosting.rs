@@ -94,7 +94,7 @@ fn load_and_wake(
 ) -> Result<host::Plugin, Error> {
     // An Audio Unit's load answers later, and says so through the wake.
     let (woken, waker) = crate::au::waker();
-    let host = host.with_wake(move || {
+    let host = host.with_notify(move || {
         waker();
         wake();
     });
@@ -152,7 +152,7 @@ impl Plugin {
         match hosting {
             Hosting::InProcess => load_and_wake(source, host, main, wake).map(Plugin::Local),
             Hosting::Server(server) => {
-                answer(&server.load(source, &host.with_wake(wake))).map(|plugin| {
+                answer(&server.load(source, &host.with_notify(wake))).map(|plugin| {
                     let ids = ids_of(&plugin.plugin_id());
                     Plugin::Remote(plugin, ids)
                 })

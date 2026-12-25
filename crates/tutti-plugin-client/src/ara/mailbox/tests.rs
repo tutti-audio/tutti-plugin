@@ -17,27 +17,27 @@ fn request() -> ara::Notify {
 }
 
 #[test]
-fn the_wake_runs_for_a_queued_playback_request_with_nothing_locked() {
+fn notify_runs_for_a_queued_playback_request_with_nothing_locked() {
     let mailbox = mailbox(1);
     let runs = Arc::new(AtomicUsize::new(0));
     let (seen, within) = (Arc::clone(&runs), Arc::clone(&mailbox));
-    let wake = move || {
+    let notify = move || {
         assert!(within.try_lock().is_some(), "the mailbox is locked");
         seen.fetch_add(1, Ordering::Relaxed);
     };
-    hear(&mailbox, Some(&wake), request());
+    hear(&mailbox, Some(&notify), request());
     assert_eq!(runs.load(Ordering::Relaxed), 1);
     // The queue of one is full: nothing was queued, so there is nothing to wake for.
-    hear(&mailbox, Some(&wake), request());
+    hear(&mailbox, Some(&notify), request());
     assert_eq!(runs.load(Ordering::Relaxed), 1);
     let other = ara::Notify::Event(Event::DocumentDataChanged);
-    hear(&mailbox, Some(&wake), other);
+    hear(&mailbox, Some(&notify), other);
     assert_eq!(runs.load(Ordering::Relaxed), 1);
     assert_eq!(mailbox.lock().panics, 0);
 }
 
 #[test]
-fn a_wake_that_panics_is_counted() {
+fn a_notify_function_that_panics_is_counted() {
     let mailbox = mailbox(4);
     hear(&mailbox, Some(&|| panic!("a test's wake")), request());
     assert_eq!(mailbox.lock().panics, 1);

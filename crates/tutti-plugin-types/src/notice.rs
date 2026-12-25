@@ -225,7 +225,7 @@ impl Notices {
 
     /// Returns how many notices did not fit and were dropped.
     #[must_use]
-    pub fn lost(&self) -> Losses {
+    pub fn losses(&self) -> Losses {
         self.lost
     }
 
@@ -303,7 +303,7 @@ impl Notices {
         self.notices.len()
     }
 
-    /// Returns whether there is no notice. Notices that were [lost](Self::lost) are not counted.
+    /// Returns whether there is no notice. Notices that were [lost](Self::losses) are not counted.
     ///
     /// # Examples
     ///
@@ -443,7 +443,7 @@ mod tests {
         // One already kept is merged, and is no loss; other notices still fit.
         notices.push(clear(0));
         notices.push(Notice::StateDirty);
-        assert_eq!(notices.lost(), Losses::lost(3));
+        assert_eq!(notices.losses(), Losses::lost(3));
         let taken = notices.into_vec();
         assert_eq!(taken.len(), Notices::MAX_PARAM_CLEARS + 1);
         assert!(!taken.contains(&clear(kept)));

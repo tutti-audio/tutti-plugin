@@ -92,7 +92,7 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
             "the outputs are given with the receive, so wrong ones are found after the block has run",
         ),
         ("a_reset_without_a_controller_is_gone", RESET),
-        ("the_wake_runs_once_between_takes", WAKE),
+        ("notify_runs_once_between_takes", WAKE),
         ("a_block_the_plugin_fails_keeps_its_values", RESCRIPT),
         (
             "telling_the_edit_controller_gives_the_processor_nothing",
@@ -148,7 +148,7 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
             ("notices_raised_in_a_block_are_taken", TAKES),
             ("a_gesture_event_out_of_turn_is_counted", TAKES),
             (
-                "a_wake_that_panics_in_a_block_is_counted",
+                "a_notify_function_that_panics_in_a_block_is_counted",
                 "the app's wake runs on the client's reader thread, never in a block",
             ),
         ]),

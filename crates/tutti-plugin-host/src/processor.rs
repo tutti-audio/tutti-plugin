@@ -137,7 +137,7 @@ impl<F: Float> Processor<F> {
     ///
     /// The error holds the event, and its [`kind`](PushError::kind) says what was wrong: the port, the channel, the
     /// order, or an event the plugin does not accept, for example. A refused event is counted in
-    /// [`input_events_dropped`](ProcessorCounts::input_events_dropped).
+    /// [`input_events_lost`](ProcessorCounts::input_events_lost).
     ///
     /// # Examples
     ///
@@ -177,7 +177,7 @@ impl<F: Float> Processor<F> {
     ///
     /// An Audio Unit is sent all of these as MIDI 2.0 messages. A bank select goes with the next program change. A data
     /// entry becomes a message with the RPN or NRPN that is selected and its value so far. These have no message, and are
-    /// counted in [`input_events_dropped`](ProcessorCounts::input_events_dropped): a volume expression above 1, a data
+    /// counted in [`input_events_lost`](ProcessorCounts::input_events_lost): a volume expression above 1, a data
     /// entry (controller 6) with no RPN or NRPN selected, and a velocity prefix (controller 88). The lower half of a data
     /// entry (controller 38) with none selected changes nothing and is not counted.
     ///
@@ -215,7 +215,7 @@ impl<F: Float> Processor<F> {
     ///
     /// The error holds the change, and its [`kind`](PushError::kind) says what was wrong: the plugin has no such
     /// parameter, it is read-only, it is one an Audio Unit changes outside the audio only, the offset is past the
-    /// largest block, the change is out of order, or there is no room left. A refused change is counted in [`input_params_dropped`](ProcessorCounts::input_params_dropped).
+    /// largest block, the change is out of order, or there is no room left. A refused change is counted in [`input_params_lost`](ProcessorCounts::input_params_lost).
     ///
     /// # Examples
     ///
@@ -271,7 +271,7 @@ impl<F: Float> Processor<F> {
     /// The error holds the modulation, and its [`kind`](PushError::kind) says what was wrong: the plugin has no such
     /// parameter, it cannot be modulated, the offset is past the largest block, the modulation is out of order, or
     /// there is no room left. A refused modulation is counted in
-    /// [`input_params_dropped`](ProcessorCounts::input_params_dropped).
+    /// [`input_params_lost`](ProcessorCounts::input_params_lost).
     ///
     /// # Details
     ///
@@ -311,7 +311,7 @@ impl<F: Float> Processor<F> {
     /// # Errors
     ///
     /// A [`PushError`] giving the change back, counted in
-    /// [`input_params_dropped`](ProcessorCounts::input_params_dropped): the plugin has no such parameter, it is
+    /// [`input_params_lost`](ProcessorCounts::input_params_lost): the plugin has no such parameter, it is
     /// read-only, its declared range is empty, or it is one an Audio Unit changes outside the audio only.
     ///
     /// # Format details
@@ -497,7 +497,7 @@ impl<F: Float> Processor<F> {
 
     /// Whether blocks and flushes since the last call left something that only
     /// [`Controller::take_notices`](crate::Controller::take_notices) passes on: an edit of a CLAP plugin's user, or a
-    /// value a VST 3 edit controller is to be told. What a plugin raises itself runs the host's wake instead. Like
+    /// value a VST 3 edit controller is to be told. What a plugin raises itself runs the host's notify function instead. Like
     /// [`process`](Self::process) this never allocates, frees, locks or waits.
     pub fn take_for_controller(&mut self) -> bool {
         self.binding.take_for_controller()
@@ -525,8 +525,8 @@ impl<F: Float> Processor<F> {
         let input = self.input.counts();
         let mut counts = *self.counts;
         counts.output_lost = output_lost;
-        counts.input_events_dropped = input.events_dropped;
-        counts.input_params_dropped = input.params_dropped;
+        counts.input_events_lost = input.events_lost;
+        counts.input_params_lost = input.params_lost;
         counts.notes_untracked = input.untracked_notes;
         counts.notes_as_midi = input.notes_as_midi;
         counts.panics = panics;

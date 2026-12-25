@@ -237,7 +237,7 @@ fn a_gesture(ctx: &Ctx<'_>) {
     assert_eq!(controller.take_notices(), []);
     if let Some(out) = out {
         assert_eq!(out.params(), [], "a gestured value is an edit alone");
-        assert_eq!(out.lost(), Losses::ZERO);
+        assert_eq!(out.losses(), Losses::ZERO);
     }
     end(controller, processor);
 }
@@ -487,7 +487,7 @@ fn undeclared(ctx: &Ctx<'_>) {
     );
     match out {
         Some(out) => {
-            assert_eq!(out.lost(), Losses::lost(3));
+            assert_eq!(out.losses(), Losses::lost(3));
             assert_eq!(out.params(), []);
             assert_eq!(controller.take_notices(), []);
         }
@@ -573,7 +573,7 @@ fn out_of_turn(ctx: &Ctx<'_>) {
     let gain = id::GAIN;
     let mut lost = |controller: &mut Controller, told| {
         script(controller, told);
-        run(&mut processor).lost()
+        run(&mut processor).losses()
     };
     assert_eq!(lost(&mut controller, trigger::EDIT_OPEN), Losses::ZERO);
     assert_eq!(lost(&mut controller, trigger::EDIT_OPEN), Losses::lost(1));

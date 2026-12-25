@@ -47,11 +47,11 @@ fn an_output_holds_its_capacity_and_counts_the_rest() {
     };
     let first = fill(&mut out);
     assert_eq!((out.events().len(), out.params().len()), (2, 2));
-    assert_eq!(out.lost(), Losses::lost(2));
+    assert_eq!(out.losses(), Losses::lost(2));
     assert_eq!(fill(&mut out), first);
-    assert_eq!(out.lost(), Losses::lost(4), "cumulative over a clear");
+    assert_eq!(out.losses(), Losses::lost(4), "cumulative over a clear");
     out.add_lost(Losses::late(3));
-    assert_eq!(out.lost(), Losses::lost(4) + Losses::late(3));
+    assert_eq!(out.losses(), Losses::lost(4) + Losses::late(3));
     out.clear();
     assert!(out.events().len() == 0 && out.params().is_empty());
 }
@@ -98,11 +98,11 @@ fn a_sysex_message_that_does_not_fit_whole_is_dropped() {
     }
     assert_eq!(bytes(&out), [&first[..], &last]);
     assert_eq!(out.events().len(), 2);
-    assert_eq!(out.lost(), Losses::lost(1));
+    assert_eq!(out.losses(), Losses::lost(1));
     out.clear();
     out.push_event(Timed::new(Samples::ZERO, sysex(&long)));
     assert_eq!(bytes(&out), [&long[..]]);
-    assert_eq!(out.lost(), Losses::lost(1));
+    assert_eq!(out.losses(), Losses::lost(1));
 }
 
 /// The events are read from either end.

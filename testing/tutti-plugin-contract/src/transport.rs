@@ -131,7 +131,7 @@ fn activated_at(ctx: &Ctx<'_>, rate: SampleRate) -> (Controller, Processor<f32>)
     let mut plugin = load(ctx);
     configure(&mut plugin, 0);
     let mut setup = setup(layout(ctx, false));
-    setup.rate = rate;
+    setup.sample_rate = rate;
     plugin
         .activate::<f32>(setup)
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
@@ -632,8 +632,8 @@ fn refused(
     let lost = |count: Losses| count + Losses::refused(1);
     assert_eq!(after.blocks_lost, lost(counts.blocks_lost), "{why}");
     assert_eq!(
-        after.input_events_dropped,
-        lost(counts.input_events_dropped),
+        after.input_events_lost,
+        lost(counts.input_events_lost),
         "{why}"
     );
     // The next block runs, without the refused block's event.

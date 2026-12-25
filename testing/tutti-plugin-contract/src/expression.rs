@@ -153,7 +153,7 @@ fn each_expression(ctx: &Ctx<'_>) {
         })
         .collect();
     assert_eq!(others(&mut controller), expected);
-    assert_eq!(processor.counts().input_events_dropped, Losses::ZERO);
+    assert_eq!(processor.counts().input_events_lost, Losses::ZERO);
     end(controller, processor);
 }
 
@@ -238,7 +238,7 @@ fn au_expressions(
         let fraction = f64::from(second) / f64::from(u32::MAX);
         assert!((fraction - value).abs() < 1e-6, "{seen:?} is not {value}");
     }
-    assert_eq!(processor.counts().input_events_dropped, Losses::refused(3));
+    assert_eq!(processor.counts().input_events_lost, Losses::refused(3));
 }
 
 /// A volume of zero is taken and reaches the plugin as silence: VST 3's 0 (`ivstnoteexpression.h`), and for CLAP,
@@ -255,7 +255,7 @@ fn a_volume_of_zero(ctx: &Ctx<'_>) {
         Format::Au => Seen::Ump(per_note(0, 7), 0, 1),
     };
     assert_eq!(others(&mut controller), [told]);
-    assert_eq!(processor.counts().input_events_dropped, Losses::ZERO);
+    assert_eq!(processor.counts().input_events_lost, Losses::ZERO);
     end(controller, processor);
 }
 
@@ -508,7 +508,7 @@ fn au_midi_arrives(controller: &mut Controller, processor: &mut Processor<f32>) 
         );
     }
     assert_eq!(all[5], Seen::Ump(0x40C0_0001, 0x0900_0506, 7), "{all:?}");
-    assert_eq!(processor.counts().input_events_dropped, Losses::ZERO);
+    assert_eq!(processor.counts().input_events_lost, Losses::ZERO);
 }
 
 /// Each message's bytes arrive as they were when pushed, whatever they are, at their offsets and in push order; the
@@ -542,7 +542,7 @@ fn sysex_arrives(ctx: &Ctx<'_>) {
     // A packet carries a whole message between its F0 and F7, which these two have; the others are counted.
     if ctx.format == Format::Au {
         expected.truncate(2);
-        assert_eq!(processor.counts().input_events_dropped, Losses::refused(2));
+        assert_eq!(processor.counts().input_events_lost, Losses::refused(2));
     }
     assert_eq!(heard(&mut controller), expected);
     run(&mut processor);
@@ -564,13 +564,13 @@ fn whole_sysex_capacity(ctx: &Ctx<'_>) {
         PushErrorKind::Full,
         sysex(&short),
     );
-    let refused = processor.counts().input_events_dropped;
+    let refused = processor.counts().input_events_lost;
     run(&mut processor);
     let heard = heard(&mut controller);
     let [Seen::SysEx(0, 65536, ..)] = heard[..] else {
         panic!("not the message whole: {heard:?}");
     };
-    let dropped = processor.counts().input_events_dropped;
+    let dropped = processor.counts().input_events_lost;
     assert_eq!(dropped, refused, "the block dropped none");
     end(controller, processor);
 }

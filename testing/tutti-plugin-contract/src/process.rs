@@ -150,8 +150,8 @@ fn refused_stop(format: Format) -> Vec<(&'static str, Case)> {
 fn audio_thread_calls(format: Format) -> Vec<(&'static str, Case)> {
     match format {
         Format::Clap => vec![(
-            "a_wake_that_panics_in_a_block_is_counted",
-            a_wake_that_panics_in_a_block_is_counted,
+            "a_notify_function_that_panics_in_a_block_is_counted",
+            a_notify_function_that_panics_in_a_block_is_counted,
         )],
         Format::Vst3 | Format::Au => vec![],
     }
@@ -826,7 +826,7 @@ fn every_point_a_plugin_writes_arrives(ctx: &Ctx<'_>) {
             .expect("a block");
         assert_eq!(out.params(), [change_at(0), change_at(1), change_at(2)]);
         assert_eq!(out.events().len(), 0);
-        assert_eq!(out.lost(), Losses::ZERO);
+        assert_eq!(out.losses(), Losses::ZERO);
     }
     assert_eq!(processor.counts().output_lost, Losses::ZERO);
     end(controller, processor);
@@ -852,13 +852,13 @@ fn what_does_not_fit_the_output_lists_is_counted(ctx: &Ctx<'_>) {
         .expect("a block");
     let (lost, refused) = spec::narrow_output(ctx.format);
     assert_eq!(out.params().len(), 1);
-    assert_eq!(out.lost(), Losses::lost(lost));
+    assert_eq!(out.losses(), Losses::lost(lost));
     assert_eq!(processor.counts().output_lost, Losses::refused(refused));
     end(controller, processor);
 }
 
 /// A wake that panics when a block raises it is caught and counted; the block and the next one run.
-fn a_wake_that_panics_in_a_block_is_counted(ctx: &Ctx<'_>) {
+fn a_notify_function_that_panics_in_a_block_is_counted(ctx: &Ctx<'_>) {
     let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| panic!("a wake that panics"));
     let id = spec::plugin_id(ctx.format);
     let mut plugin = crate::cases::try_load(ctx, ctx.rig.file(ctx.format), &id, Some(wake))

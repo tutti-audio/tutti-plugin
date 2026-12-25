@@ -20,7 +20,7 @@ fn a_wake_may_call_back_into_the_client() {
             Arc::clone(&plugin),
             rig.shared(Format::Vst3),
         );
-        host().with_wake(move || {
+        host().with_notify(move || {
             // Every kind of call, from the thread that completes the replies; none of them is waited on.
             assert!(server.exit_status().is_none());
             drop(server.load(file.source(), &host()));
@@ -49,7 +49,7 @@ fn the_last_handle_may_be_dropped_inside_a_wake() {
     let (dropped, done) = mpsc::channel();
     let host = {
         let handles = Arc::clone(&handles);
-        host().with_wake(move || {
+        host().with_notify(move || {
             let last = handles.lock().unwrap().take();
             if last.is_some() {
                 drop(last);
@@ -69,10 +69,10 @@ fn the_last_handle_may_be_dropped_inside_a_wake() {
 }
 
 #[test]
-fn a_wake_that_panics_does_not_stop_the_replies() {
+fn a_notify_function_that_panics_does_not_stop_the_replies() {
     let (rig, server) = (Rig::new(), server());
     let file = rig.shared(Format::Clap);
-    let host = host().with_wake(|| panic!("a wake of the test's"));
+    let host = host().with_notify(|| panic!("a wake of the test's"));
     let mut plugin = get(server.load(file.source(), &host));
     get(plugin.save(StatePurpose::Project));
     get(plugin.save(StatePurpose::Project));
@@ -85,7 +85,7 @@ fn the_end_of_the_server_wakes_the_host() {
     let (woke, wakes) = mpsc::channel();
     let host = {
         let server = Arc::clone(&server);
-        host().with_wake(move || {
+        host().with_notify(move || {
             let _ = woke.send(server.exit_status().is_some());
         })
     };

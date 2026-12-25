@@ -46,7 +46,7 @@ trials!(
     a_document_reads_the_app_s_audio_with_as_many_threads_as_asked_for_up_to_a_limit,
     an_initialization_with_a_document_is_not_closed,
     an_initialization_whose_released_document_a_plugin_is_bound_to_is_not_closed,
-    what_a_plugin_tells_runs_the_wake_of_its_host,
+    what_a_plugin_tells_runs_the_notify_of_its_host,
     a_request_waiting_for_a_hung_server_does_not_keep_it_running,
 );
 
@@ -919,10 +919,10 @@ fn an_initialization_whose_released_document_a_plugin_is_bound_to_is_not_closed(
     assert!(get(init.close()).is_none());
 }
 
-fn what_a_plugin_tells_runs_the_wake_of_its_host() {
+fn what_a_plugin_tells_runs_the_notify_of_its_host() {
     let (rig, server) = (Rig::ara_shell(), server());
     let (woken, wakes) = mpsc::channel();
-    let host = Host::new("ara", "1").with_wake(move || {
+    let host = Host::new("ara", "1").with_notify(move || {
         let _ = woken.send(());
     });
     let plugin = get(server.load(

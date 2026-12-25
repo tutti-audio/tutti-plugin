@@ -449,7 +449,7 @@ impl Controller {
                 pending.extend(untaken);
                 deactivated.pending = pending.into_iter().collect();
                 // The next activation reads the tail.
-                let notices_lost = inner.notices_lost + inner.notices.param_clears.lost();
+                let notices_lost = inner.notices_lost + inner.notices.param_clears.losses();
                 // An inactive plugin's flush is the layer's to run, not the app's to answer.
                 let flush = std::mem::take(&mut inner.notices.flush);
                 deactivated.notices = inner.notices.notices(None);

@@ -78,8 +78,8 @@ impl Counts {
     fn total(&self) -> ProcessorCounts {
         let mut total = self.server;
         total.blocks_lost += self.here.blocks_lost;
-        total.input_events_dropped += self.here.input_events_dropped;
-        total.input_params_dropped += self.here.input_params_dropped;
+        total.input_events_lost += self.here.input_events_lost;
+        total.input_params_lost += self.here.input_params_lost;
         total
     }
 }
@@ -247,13 +247,13 @@ impl<F: Float> Processor<F> {
     /// is out of order, its offset is past the largest block, or the plugin does not accept it.
     ///
     /// A MIDI message to a VST 3 plugin can also be refused later, if it changes no parameter, and so can a message an
-    /// Audio Unit is not sent: the server finds that out, and counts it in [`ProcessorCounts::input_events_dropped`].
+    /// Audio Unit is not sent: the server finds that out, and counts it in [`ProcessorCounts::input_events_lost`].
     pub fn push_event<'a>(
         &mut self,
         event: Timed<Event<'a>>,
     ) -> Result<(), PushError<Timed<Event<'a>>>> {
         self.input.push_event(&self.shape, &event).map_err(|kind| {
-            self.counts.here.input_events_dropped += Losses::refused(1);
+            self.counts.here.input_events_lost += Losses::refused(1);
             PushError::new(kind, event)
         })
     }
@@ -273,7 +273,7 @@ impl<F: Float> Processor<F> {
         change: Timed<ParamChange>,
     ) -> Result<(), PushError<Timed<ParamChange>>> {
         self.input.push_param(&self.shape, &change).map_err(|kind| {
-            self.counts.here.input_params_dropped += Losses::refused(1);
+            self.counts.here.input_params_lost += Losses::refused(1);
             PushError::new(kind, change)
         })
     }
@@ -301,7 +301,7 @@ impl<F: Float> Processor<F> {
         self.input
             .push_modulation(&self.shape, &modulation)
             .map_err(|kind| {
-                self.counts.here.input_params_dropped += Losses::refused(1);
+                self.counts.here.input_params_lost += Losses::refused(1);
                 PushError::new(kind, modulation)
             })
     }
@@ -351,8 +351,8 @@ impl<F: Float> Processor<F> {
         });
         if sent.is_err() {
             self.counts.here.blocks_lost += Losses::refused(1);
-            self.counts.here.input_events_dropped += lost(self.input.events());
-            self.counts.here.input_params_dropped += lost(self.input.param_values());
+            self.counts.here.input_events_lost += lost(self.input.events());
+            self.counts.here.input_params_lost += lost(self.input.param_values());
         }
         self.input.clear();
         sent
@@ -424,7 +424,7 @@ impl<F: Float> Processor<F> {
     ///   dropped with its [`ProcessStatus`]. Its events, SysEx messages included, and parameter values come with a later block, at offset 0 and before that
     ///   block's own. What late blocks made has the room of one block
     ///   ([`Capacity::out_events`](crate::Capacity::out_events) and the like); the rest is counted in
-    ///   [`Output::lost`]. Until the plugin is done, [`send`](Self::send) fails with [`ErrorKind::Busy`].
+    ///   [`Output::losses`]. Until the plugin is done, [`send`](Self::send) fails with [`ErrorKind::Busy`].
     /// - [`ErrorKind::Gone`]: the server has ended. This does not wait for the deadline.
     /// - [`ErrorKind::InvalidInput`]: you have sent nothing, or `audio` does not match the block. In the second case
     ///   you can call this again.
@@ -492,8 +492,8 @@ impl<F: Float> Processor<F> {
         for change in late.out.params() {
             out.push_param(*change);
         }
-        out.add_lost(late.out.lost().saturating_sub(late.lost));
-        late.lost = late.out.lost();
+        out.add_lost(late.out.losses().saturating_sub(late.lost));
+        late.lost = late.out.losses();
         late.out.clear();
         let Some((failure, status, rest)) = self.read_reply(len, values, Some(out)) else {
             return Err(self.unreadable(flush));

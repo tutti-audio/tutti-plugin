@@ -78,6 +78,6 @@ fn converted_packets_arrive(ctx: &Ctx<'_>) {
             Seen::Note(false, address(64), 1, 4, 0.0),
         ]
     );
-    assert_eq!(processor.counts().input_events_dropped, Losses::ZERO);
+    assert_eq!(processor.counts().input_events_lost, Losses::ZERO);
     end(controller, processor);
 }

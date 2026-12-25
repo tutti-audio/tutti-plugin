@@ -368,7 +368,7 @@ impl Plugins {
     ) {
         let signal = Arc::new(Signal::new(self.waker.clone()));
         let raise = Arc::clone(&signal);
-        let host = Host::new(host_name, host_version).with_wake(move || raise.raise());
+        let host = Host::new(host_name, host_version).with_notify(move || raise.raise());
         let reply = Plugin::load(source, &host, self.main);
         self.loading.push(Loading {
             id,

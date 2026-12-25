@@ -767,7 +767,7 @@ fn set_outside_the_audio(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(pending(&controller), []);
     assert_near(value(&mut controller, spec::id::HIDDEN), 0.25);
-    assert_eq!(processor.counts().input_params_dropped, Losses::ZERO);
+    assert_eq!(processor.counts().input_params_lost, Losses::ZERO);
     end(controller, processor);
 }
 

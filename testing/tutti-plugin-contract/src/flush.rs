@@ -289,8 +289,8 @@ fn leaves_what_was_pushed(ctx: &Ctx<'_>) {
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert_eq!((notes[0].0, notes[0].3), (true, 5));
     let counts = processor.counts();
-    assert_eq!(counts.input_events_dropped, Losses::ZERO);
-    assert_eq!(counts.input_params_dropped, Losses::ZERO);
+    assert_eq!(counts.input_events_lost, Losses::ZERO);
+    assert_eq!(counts.input_params_lost, Losses::ZERO);
     end(controller, processor);
 }
 
@@ -321,7 +321,7 @@ fn what_the_plugin_writes(ctx: &Ctx<'_>) {
             );
             let out = flush(&mut processor);
             assert_eq!(written(&out), [(id::GAIN, 0.125, 0)]);
-            assert_eq!(out.lost(), Losses::ZERO);
+            assert_eq!(out.losses(), Losses::ZERO);
             assert_eq!(controller.take_notices(), []);
             end(controller, processor);
         }

@@ -67,7 +67,7 @@ An app uses it through [`tutti-plugin`](../tutti-plugin), as its `in_process` mo
 ## What an app does
 
 Load on the main thread; serve the run loop; on Windows and macOS also run the platform's event loop, or an editor is
-blank; take notices after calls and blocks and on the wake; run blocks from the audio callback (the layer flushes
+blank; take notices after calls and blocks and when the notify function runs; run blocks from the audio callback (the layer flushes
 denormals around the plugin's calls); stop the callback before `Controller::close` (a drop waits for a block in
 flight). The layer never changes the working directory.
 

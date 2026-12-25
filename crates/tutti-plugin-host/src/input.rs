@@ -274,9 +274,9 @@ impl BlockParams {
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct InputCounts {
     /// The events that did not reach the plugin.
-    pub(crate) events_dropped: Losses,
+    pub(crate) events_lost: Losses,
     /// The parameter changes and modulations that did not reach the plugin.
-    pub(crate) params_dropped: Losses,
+    pub(crate) params_lost: Losses,
     /// The note-ons the plugin was given with the note table full.
     pub(crate) untracked_notes: u64,
     /// The note events the plugin was given as MIDI.
@@ -370,7 +370,7 @@ impl BlockInput {
                 Ok(())
             }
             Err(kind) => {
-                self.counts.events_dropped += lost(1);
+                self.counts.events_lost += lost(1);
                 Err(PushError::new(kind, event))
             }
         }
@@ -486,7 +486,7 @@ impl BlockInput {
                 Ok(())
             }
             Err(kind) => {
-                self.counts.params_dropped += lost(1);
+                self.counts.params_lost += lost(1);
                 Err(PushError::new(kind, change))
             }
         }
@@ -519,7 +519,7 @@ impl BlockInput {
                 Ok(())
             }
             Err(kind) => {
-                self.counts.params_dropped += lost(1);
+                self.counts.params_lost += lost(1);
                 Err(PushError::new(kind, modulation))
             }
         }
@@ -547,7 +547,7 @@ impl BlockInput {
         change: ParamChange,
     ) -> Result<usize, PushError<ParamChange>> {
         self.accepts.check_change(change.id).map_err(|kind| {
-            self.counts.params_dropped += lost(1);
+            self.counts.params_lost += lost(1);
             PushError::new(kind, change)
         })
     }
@@ -570,7 +570,7 @@ impl BlockInput {
 
     /// Counts events of the block that the format has no form of, or the plugin did not take.
     pub(crate) fn drop_events(&mut self, events: Losses) {
-        self.counts.events_dropped += events;
+        self.counts.events_lost += events;
     }
 
     /// Ends the block: what was pushed for it is gone, delivered or not.
@@ -587,8 +587,8 @@ impl BlockInput {
         } else {
             self.table.roll_back();
             let controllers = self.params.controllers;
-            self.counts.events_dropped += lost(self.pushed.len() + controllers);
-            self.counts.params_dropped +=
+            self.counts.events_lost += lost(self.pushed.len() + controllers);
+            self.counts.params_lost +=
                 lost(self.params.changes.len() - controllers + self.params.modulations.len());
         }
         self.params.clear();

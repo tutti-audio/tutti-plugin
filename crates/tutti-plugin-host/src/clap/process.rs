@@ -60,7 +60,7 @@ impl ClapProcessorBinding {
             active_inputs: active(setup.layout.inputs()),
             active_outputs: active(setup.layout.outputs()),
             max_block: setup.max_block.get(),
-            sample_rate: setup.rate,
+            sample_rate: setup.sample_rate,
             params,
             list: Vec::with_capacity(input_events),
             out: OutEvents::with_capacity(EventCapacity::new(events, bytes)),

@@ -27,10 +27,11 @@ pub(crate) fn activate<F: Float>(
     ports: &Ports,
     setup: &Setup,
 ) -> Result<Activated<F>, Failed<Loaded>> {
-    let process = ProcessSetup::new(setup.max_block, setup.rate).with_mode(match setup.mode {
-        ProcessMode::Realtime => Mode::Realtime,
-        ProcessMode::Offline => Mode::Offline,
-    });
+    let process =
+        ProcessSetup::new(setup.max_block, setup.sample_rate).with_mode(match setup.mode {
+            ProcessMode::Realtime => Mode::Realtime,
+            ProcessMode::Offline => Mode::Offline,
+        });
     let params = param_io::table(&mut plugin);
     let slots = params.slots();
     let mapping = Mapping::new(&mut plugin, &ports.event_inputs, params.ids());

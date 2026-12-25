@@ -92,7 +92,7 @@ pub use event::{Event, OutEvent, ParamChange, ParamModulation, TryFromOutEventEr
 pub use expression::Expression;
 pub use failed::Failed;
 pub use flags::ParamFlags;
-pub use host::{Host, Wake};
+pub use host::{Host, Notify};
 pub use instance::InstanceId;
 pub use menu::{MenuAction, MenuItem, MenuPosition, MenuRequest};
 pub use note::{NoteId, OutNoteId};

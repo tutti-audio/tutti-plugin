@@ -71,7 +71,7 @@ impl Plugin {
     /// `host` tells the plugin the name and version of your app.
     ///
     /// The plugin arrives in the [`Reply`]. A CLAP or VST 3 plugin is there when this returns. An Audio Unit arrives
-    /// later, and the [wake](Host::with_wake) of `host` runs then.
+    /// later, and the [`with_notify`](Host::with_notify) function of `host` runs then.
     ///
     /// # Errors
     ///

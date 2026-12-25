@@ -23,8 +23,8 @@ pub(crate) fn load(main: MainThreadMarker, id: AuId, host: &Host) -> Reply<AuPlu
         )));
     };
     let mut binding = Binding::new(main);
-    if let Some(wake) = host.wake() {
-        binding = binding.with_notify(move |_| wake());
+    if let Some(notify) = host.notify() {
+        binding = binding.with_notify(move |_| notify());
     }
     let mut instantiation = component.instantiate(&binding);
     Reply::pending(move || {

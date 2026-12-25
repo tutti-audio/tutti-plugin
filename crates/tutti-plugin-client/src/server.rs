@@ -87,7 +87,7 @@ impl Server {
             return Reply::failed(error, Arc::clone(&self.connection));
         }
         let instance = next_id();
-        self.connection.add(instance, host.wake());
+        self.connection.add(instance, host.notify());
         let ask = Ask::Load {
             file: source.path().map(|path| path.as_os_str().to_owned()),
             id: source.id().cloned(),

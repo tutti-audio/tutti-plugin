@@ -34,7 +34,7 @@ pub(crate) fn activate<F: Float>(
     let params = param_io::table(&mut plugin);
     let slots = params.slots();
     let (mut active, processor) = match plugin.activate::<F>(
-        setup.rate,
+        setup.sample_rate,
         Samples::new(1),
         setup.max_block,
         EventCapacity::new(events, MAX_SYSEX_BYTES),

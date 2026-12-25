@@ -131,8 +131,8 @@ fn a_point_at_its_offset(ctx: &Ctx<'_>) {
     assert!(all.iter().all(|s| matches!(s, Seen::Param(..))), "{all:?}");
     run(&mut processor);
     assert_eq!(heard(&mut controller), all, "sent once");
-    assert_eq!(processor.counts().input_events_dropped, Losses::ZERO);
-    assert_eq!(processor.counts().input_params_dropped, Losses::ZERO);
+    assert_eq!(processor.counts().input_events_lost, Losses::ZERO);
+    assert_eq!(processor.counts().input_params_lost, Losses::ZERO);
     end(controller, processor);
 }
 
@@ -198,7 +198,7 @@ fn not_mapped(ctx: &Ctx<'_>) {
         assert_refused(processor.push_event(what), kind, what);
     }
     assert_eq!(
-        processor.counts().input_events_dropped,
+        processor.counts().input_events_lost,
         Losses::refused(refused.len() as u64)
     );
     run(&mut processor);
@@ -264,8 +264,8 @@ fn the_room_of_a_change(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(at(&mut controller, &[0]), [(0, gain, 1.0), (0, tone, 1.0)]);
     assert_eq!(controller.pending().len(), 1, "the value waits");
-    assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
-    assert_eq!(processor.counts().input_params_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_events_lost, Losses::refused(1));
+    assert_eq!(processor.counts().input_params_lost, Losses::refused(1));
     push(&mut processor, 0, midi(0, 0, pressure(127)));
     run(&mut processor);
     assert_eq!(controller.pending().len(), 0);
@@ -356,16 +356,16 @@ fn a_block_that_does_not_run(ctx: &Ctx<'_>) {
     let error = block(&mut processor, FRAMES, None, &inputs, &mut outputs)
         .expect_err("a controller past the block");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
-    assert_eq!(processor.counts().input_events_dropped, Losses::refused(1));
-    assert_eq!(processor.counts().input_params_dropped, Losses::refused(1));
+    assert_eq!(processor.counts().input_events_lost, Losses::refused(1));
+    assert_eq!(processor.counts().input_params_lost, Losses::refused(1));
 
     configure_controller(&mut controller, spec::script::REFUSE_PROCESS);
     push_value(&mut processor, 1, spec::id::GAIN, 0.25);
     push(&mut processor, 0, cc);
     push(&mut processor, 2, cc);
     block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect_err("a failing block");
-    assert_eq!(processor.counts().input_events_dropped, Losses::refused(3));
-    assert_eq!(processor.counts().input_params_dropped, Losses::refused(2));
+    assert_eq!(processor.counts().input_events_lost, Losses::refused(3));
+    assert_eq!(processor.counts().input_params_lost, Losses::refused(2));
     configure_controller(&mut controller, 0);
     let before = heard(&mut controller).len();
     run(&mut processor);
@@ -416,7 +416,7 @@ fn nothing_allocates(ctx: &Ctx<'_>) {
             }
         });
     });
-    assert_eq!(processor.counts().input_events_dropped, Losses::refused(3));
+    assert_eq!(processor.counts().input_events_lost, Losses::refused(3));
     reset(&mut processor);
     end(controller, processor);
 }

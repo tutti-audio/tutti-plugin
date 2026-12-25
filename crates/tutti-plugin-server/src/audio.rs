@@ -204,7 +204,7 @@ impl<F: Float> BlockRunner<F> {
             outputs: samples(&shape.outputs),
             out: Output::new(&setup.capacity),
             gestures: Gestures::new(params),
-            wakes: Wakes::new(setup.rate),
+            wakes: Wakes::new(setup.sample_rate),
             shape,
         }
     }
@@ -279,7 +279,7 @@ fn run<F: Width>(
 
 /// How long the longest block lasts: how often the app sends one of that length, and how soon it needs the answer.
 fn block_time(setup: &Setup) -> Duration {
-    Duration::from_secs_f64(setup.max_block.get() as f64 / setup.rate.get())
+    Duration::from_secs_f64(setup.max_block.get() as f64 / setup.sample_rate.get())
 }
 
 /// What the activation's answer says of a refused ask for real-time priority.
@@ -354,7 +354,7 @@ impl<F: Float> BlockRunner<F> {
             status,
             settled: !self.processor.has_pending_values(),
             counts: self.processor.counts(),
-            lost: self.out.lost(),
+            lost: self.out.losses(),
         };
         let mut put = Put::new(&mut self.reply);
         head.put(&mut put);

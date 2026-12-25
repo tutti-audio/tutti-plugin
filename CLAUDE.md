@@ -70,7 +70,7 @@ point an app to `tutti-plugin`.
    no decision about a scan (blame, retry and cacheability are scan's). Depends on std, and `serde` behind a feature.
 2. `tutti-plugin-types`: the values a host and its out-of-process twin exchange (`Error`, `ErrorKind`, `InstanceId`,
    the parameter, port, event, transport and state values, a block's `Process` and `Output`, `Closed` with the plugin's
-   log, `Failed` and the counts). Values only: no binding, no file system, no process, no thread, no `unsafe`. What to load (`PluginSource`), who hosts (`Host`, `Wake`) and
+   log, `Failed` and the counts). Values only: no binding, no file system, no process, no thread, no `unsafe`. What to load (`PluginSource`), who hosts (`Host`, `Notify`) and
    the refusals both hostings answer (`PushError`, `ProcessError`, `Deactivated`) are here, once. Depends
    on db, the value crates of the other repositories (`tutti-units`, `tutti-param`, `tutti-music`, `tutti-buffers`,
    `tutti-midi1`, and `tutti-events`, whose `Timed` times its events), all re-exported, `dpi`, `rgb`, `bitflags`, and `serde` (with `serde_bytes`) behind a feature; never on scan, host, a format binding, IPC, a graph or a UI toolkit.

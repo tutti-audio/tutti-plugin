@@ -40,7 +40,7 @@
 //!
 //! - Of what a plugin sends, you get note ons and offs, note expressions, MIDI 1.0 channel messages, System Exclusive
 //!   messages and parameter values. Everything else is lost and counted in
-//!   [`Output::lost`](crate::Output::lost): note chokes, other system messages, MIDI 2.0, chords and scales, parameter
+//!   [`Output::losses`](crate::Output::losses): note chokes, other system messages, MIDI 2.0, chords and scales, parameter
 //!   modulation, a parameter value for one note, and a note expression of a type that is not one of
 //!   [`Expression`](crate::Expression)'s.
 //! - SysEx messages have a room of their own, [`Capacity::out_sysex_bytes`](crate::Capacity::out_sysex_bytes) a block.
@@ -76,7 +76,7 @@
 //! - A unit takes values only while it renders: [`Processor::flush`](crate::Processor::flush) leaves them for the next
 //!   block.
 //! - A SysEx message is sent only if it starts with `F0`, ends with `F7` and has 7-bit bytes between. Another is dropped
-//!   with its block and counted in [`input_events_dropped`](crate::ProcessorCounts::input_events_dropped).
+//!   with its block and counted in [`input_events_lost`](crate::ProcessorCounts::input_events_lost).
 //! - MIDI messages the unit itself refuses are counted there too, a SysEx message once for each of its packets, which
 //!   have six bytes.
 //! - The parameter values a unit changes itself are in the notices, as [`Notice::Edit`](crate::Notice::Edit), and not
