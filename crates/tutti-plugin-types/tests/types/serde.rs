@@ -470,7 +470,7 @@ fn what_closing_answers_crosses() {
 #[test]
 fn counts_and_a_failed_call_cross() {
     let mut processor = ProcessorCounts::default();
-    processor.input_events_dropped = Losses::refused(3);
+    processor.input_events_lost = Losses::refused(3);
     processor.panics = 4;
     let json = serde_json::to_string(&processor).unwrap();
     assert_eq!(

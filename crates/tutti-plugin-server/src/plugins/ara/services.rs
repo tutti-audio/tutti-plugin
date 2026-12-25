@@ -100,7 +100,7 @@ pub(super) fn services_of(
         let news = Arc::clone(news);
         services = services
             .with_playback_requests(capacity)
-            .with_playback_wake(move || news.raise());
+            .with_playback_notify(move || news.raise());
     }
     services.build()
 }

@@ -37,7 +37,7 @@ pub(crate) fn activate<F: Float>(
         .unit
         .set_rendering_offline(setup.mode == ProcessMode::Offline);
     let AuPlugin { unit, about } = plugin;
-    let (unit, processor) = match unit.activate(setup.rate, setup.max_block) {
+    let (unit, processor) = match unit.activate(setup.sample_rate, setup.max_block) {
         Ok(halves) => halves,
         Err(failed) => {
             let (unit, error) = failed.into_parts();
@@ -53,14 +53,14 @@ pub(crate) fn activate<F: Float>(
     // After the activation, which may give the unit new parameters.
     let table = plugin.table();
     let activation = Activation::new(
-        latency(&plugin.unit, setup.rate),
-        tail(&plugin.unit, setup.rate),
+        latency(&plugin.unit, setup.sample_rate),
+        tail(&plugin.unit, setup.sample_rate),
         ports.clone(),
         setup.layout.clone(),
     )
     .expect("the layout was checked against these ports before activation, so it has one entry per audio port");
     let accepts = table.accepts();
-    let (controller, sender, params) = param_io::split(plugin, table, setup.rate);
+    let (controller, sender, params) = param_io::split(plugin, table, setup.sample_rate);
     let binding: Box<dyn ProcessorBinding<f32>> = Box::new(AuProcessorBinding::new(
         processor,
         params,

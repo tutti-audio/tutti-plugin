@@ -232,7 +232,7 @@ fn late_sysex_messages_come_with_the_next_block_or_are_counted() {
             (3, vec![0xF0, 3, 3, 3, 0xF7])
         ]
     );
-    assert_eq!(out.lost(), Losses::lost(1));
+    assert_eq!(out.losses(), Losses::lost(1));
 }
 
 /// With a spin longer than the wait, a wait still ends at its deadline, and an answer that is there is taken.

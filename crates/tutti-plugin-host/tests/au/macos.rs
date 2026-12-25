@@ -64,10 +64,10 @@ fn load(text: &str) -> Plugin {
     load_with(text, || {})
 }
 
-/// The unit, with a wake that runs `after` it has told of the unit.
+/// The unit, with a notify function that runs `after` it has told of the unit.
 fn load_with(text: &str, after: fn()) -> Plugin {
     let (wake, woken) = mpsc::channel();
-    let host = Host::new("host", "1").with_wake(move || {
+    let host = Host::new("host", "1").with_notify(move || {
         let _ = wake.send(());
         after();
     });
@@ -150,7 +150,7 @@ fn a_panic_of_the_apps_wake_is_counted() {
     let plugin = load_with(DELAY, || panic!("the app's wake"));
     let (controller, processor) = activate(plugin);
     let start = Instant::now();
-    // The load told of the unit before the wake's panic was caught.
+    // The load told of the unit before the panic of the notify function was caught.
     while controller.counts().panics == 0 {
         assert!(start.elapsed() < Duration::from_secs(20), "no panic");
         thread::yield_now();
@@ -174,7 +174,7 @@ fn an_id_the_system_lacks_is_not_found() {
 
 fn a_reply_that_was_taken_is_gone() {
     let (wake, woken) = mpsc::channel();
-    let host = Host::new("host", "1").with_wake(move || {
+    let host = Host::new("host", "1").with_notify(move || {
         let _ = wake.send(());
     });
     let reply = Plugin::load(id(DELAY), &host, main_thread());

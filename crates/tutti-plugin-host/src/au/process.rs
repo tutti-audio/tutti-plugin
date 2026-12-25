@@ -62,7 +62,7 @@ impl AuProcessorBinding {
             events_in: Sender::new(ports.event_inputs.len()),
             layout: setup.layout.clone(),
             max_block: setup.max_block.get(),
-            rate: setup.rate,
+            rate: setup.sample_rate,
             next: Frame::ZERO,
             transport: Follower::default(),
             list: Vec::with_capacity(input_events),
@@ -167,7 +167,7 @@ impl ProcessorBinding<f32> for AuProcessorBinding {
     }
 
     fn counts(&self) -> (Losses, u64) {
-        (self.receiver.lost(), 0)
+        (self.receiver.losses(), 0)
     }
 
     fn in_gesture(&self, id: ParamId) -> bool {

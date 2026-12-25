@@ -148,12 +148,12 @@ pub use tutti_plugin_types::{
     ControlPageId, ControllerCounts, Deactivated, Direction, EditKind, EditorSize, Error,
     ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout, LayoutError,
     LogSeverity, MAX_SYSEX_BYTES, MenuAction, MenuItem, MenuPosition, MenuRequest, MidiAccepts,
-    NoteId, NoteName, Notice, OutEvent, OutEvents, OutNoteId, OutOfRange, Output, ParamAccepts,
-    ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation, ParamRange,
-    PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId, PortRole, Ports,
+    NoteId, NoteName, Notice, Notify, OutEvent, OutEvents, OutNoteId, OutOfRange, Output,
+    ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
+    ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId, PortRole, Ports,
     PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts, Program,
     ProgramList, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, StatePurpose,
-    TrackInfo, Transport, TryFromOutEventError, TryRecvError, Wake,
+    TrackInfo, Transport, TryFromOutEventError, TryRecvError,
 };
 pub use tutti_rt_main_thread::MainThreadMarker;
 

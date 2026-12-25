@@ -12,17 +12,17 @@ use super::factory::AssertCell;
 use super::head_tail::Regions;
 use tutti_plugin_wire::ara;
 
-/// Takes one message of the server's into `mailbox`, and runs the app's playback wake for a playback request, with
+/// Takes one message of the server's into `mailbox`, and runs the app's playback notify function for a playback request, with
 /// nothing locked.
 pub(super) fn hear(
     mailbox: &Mutex<Mailbox>,
-    wake: Option<&(dyn Fn() + Send + Sync)>,
+    notify: Option<&(dyn Fn() + Send + Sync)>,
     news: ara::Notify,
 ) {
     let requested = mailbox.lock().arrived(news);
     if requested
-        && let Some(wake) = wake
-        && catch_unwind(AssertUnwindSafe(wake)).is_err()
+        && let Some(notify) = notify
+        && catch_unwind(AssertUnwindSafe(notify)).is_err()
     {
         mailbox.lock().panics += 1;
     }
@@ -35,7 +35,7 @@ pub(super) struct Mailbox {
     counts: Counts,
     /// The playback requests the queue had no room for.
     refused_requests: u64,
-    /// The calls of the app's code that panicked in this process: its content access, its playback wake and the
+    /// The calls of the app's code that panicked in this process: its content access, its playback notify function and the
     /// drop of an audio reader.
     pub(super) panics: u64,
     /// The dropped cycles with a call that failed.

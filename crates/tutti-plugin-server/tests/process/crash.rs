@@ -14,7 +14,7 @@ fn a_crash_answers_every_open_reply_and_every_later_call_with_gone() {
         let (rig, server) = (Rig::new(), server());
         let (woke, wakes) = mpsc::channel();
         let file = rig.shared(format);
-        let host = host().with_wake(move || {
+        let host = host().with_notify(move || {
             let _ = woke.send(());
         });
         let mut other = get(server.load(file.source(), &host));

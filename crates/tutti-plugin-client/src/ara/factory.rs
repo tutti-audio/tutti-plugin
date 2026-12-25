@@ -19,7 +19,7 @@ use super::{
 use crate::connection::Connection;
 use crate::server::next_id;
 use crate::{Plugin, Reply};
-use tutti_plugin_types::Wake;
+use tutti_plugin_types::Notify;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::ara::{Answer, Ask, Asserts};
 
@@ -35,7 +35,7 @@ impl Plugin {
         const CALL: &str = "read the ARA factory";
         let connection = self.connection();
         let id = next_id();
-        let wake = connection.wake_of(self.id());
+        let notify = connection.notify_of(self.id());
         let link = Arc::downgrade(connection);
         let ask = Ask::Factory { factory: id };
         request_with(connection, self.id(), CALL, NUMBER, ask, move |answer| {
@@ -51,7 +51,7 @@ impl Plugin {
                 connection,
                 id,
                 info: Arc::new(info),
-                wake,
+                notify,
             }))
         })
     }
@@ -70,8 +70,8 @@ pub struct Factory {
     connection: Arc<Connection>,
     id: InstanceId,
     info: Arc<FactoryInfo>,
-    /// The wake of the host of the plugin it was read from, which its documents' news raise.
-    wake: Option<Wake>,
+    /// The notify function of the host of the plugin it was read from, which its documents' news run.
+    notify: Option<Notify>,
 }
 
 impl Factory {
@@ -93,7 +93,7 @@ impl Factory {
         const CALL: &str = "initialize ARA";
         let id = next_id();
         let link = Arc::downgrade(&self.connection);
-        let (info, wake) = (Arc::clone(&self.info), self.wake.clone());
+        let (info, notify) = (Arc::clone(&self.info), self.notify.clone());
         let ask = Ask::Initialize {
             initialized: id,
             generation: max,
@@ -120,7 +120,7 @@ impl Factory {
                         id,
                         generation,
                         info,
-                        wake,
+                        notify,
                         asserts: Arc::new(Mutex::new(asserts)),
                     }),
                     connection,
@@ -176,7 +176,7 @@ pub(super) struct Inner {
     id: InstanceId,
     generation: Generation,
     info: Arc<FactoryInfo>,
-    wake: Option<Wake>,
+    notify: Option<Notify>,
     asserts: AssertCell,
 }
 
@@ -253,10 +253,11 @@ impl Initialized {
     /// `services` is what your app offers to the plugin, such as its audio. It stays in your app. If the call fails,
     /// the services are dropped, so clone them if you want to try again.
     ///
-    /// When there is news about the document, the wake of the [`Host`](crate::Host) runs with which you
-    /// loaded the plugin that you got the factory from. The wake of `HostServicesBuilder::with_playback_wake` runs when
-    /// the plugin asks your app to change its playback, for example to start it or to move the position. It runs on the
-    /// thread that reads the server's messages, so it must not wait for a [`Reply`].
+    /// When there is news about the document, the notify function of a [`Host`](crate::Host) runs: the one with which
+    /// you loaded the plugin that you got the factory from. The function given to
+    /// `HostServicesBuilder::with_playback_notify` runs when the plugin asks your app to change its playback, for
+    /// example to start it or to move the position. It runs on the thread that reads the server's messages, so it must
+    /// not wait for a [`Reply`].
     ///
     /// # Your app's audio
     ///
@@ -299,12 +300,12 @@ impl Initialized {
                 Err(error) => return Reply::failed(error, Arc::clone(connection)),
             };
         let news = Arc::clone(&mailbox);
-        let wake = services.playback_wake().cloned();
+        let notify = services.playback_notify().cloned();
         // Before the request, so that what the server says has a place.
         connection.add_sink(
             id,
-            self.inner.wake.clone(),
-            Arc::new(move |said| hear(&news, wake.as_deref(), said)),
+            self.inner.notify.clone(),
+            Arc::new(move |said| hear(&news, notify.as_deref(), said)),
         );
         let link = Arc::downgrade(connection);
         let inner = Arc::clone(&self.inner);

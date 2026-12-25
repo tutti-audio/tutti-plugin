@@ -47,7 +47,7 @@ pub struct Capacity {
     /// Bytes of System Exclusive messages the plugin sends back in one block, all messages together. The default is
     /// 64 KiB. A message that does not fit whole in what is left is dropped, never cut, and counted as lost: see
     /// [`ProcessorCounts::output_lost`](crate::ProcessorCounts::output_lost) and
-    /// [`Output::lost`](crate::Output::lost).
+    /// [`Output::losses`](crate::Output::losses).
     pub out_sysex_bytes: NonZeroU32,
     /// Parameter values the plugin sends back in one block.
     pub out_param_changes: NonZeroU32,
@@ -96,7 +96,7 @@ impl Default for Capacity {
 #[non_exhaustive]
 pub struct Setup {
     /// The sample rate.
-    pub rate: SampleRate,
+    pub sample_rate: SampleRate,
     /// The largest block you will send. Blocks may be shorter.
     pub max_block: MaxBlock,
     /// Whether the plugin plays in real time. This is the default.
@@ -112,7 +112,7 @@ impl Setup {
     #[must_use]
     pub fn new(rate: SampleRate, max_block: MaxBlock, layout: Layout) -> Self {
         Self {
-            rate,
+            sample_rate: rate,
             max_block,
             mode: ProcessMode::default(),
             layout,

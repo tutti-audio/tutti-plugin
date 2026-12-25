@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 
 /// A function that tells your app that a plugin has something for it. It can be called from any thread.
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
+pub type Notify = Arc<dyn Fn() + Send + Sync>;
 
 /// Your app, as plugins see it: its name and version.
 ///
@@ -20,7 +20,7 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub struct Host {
     name: String,
     version: String,
-    wake: Option<Wake>,
+    notify: Option<Notify>,
 }
 
 impl Host {
@@ -32,7 +32,7 @@ impl Host {
         Host {
             name: name.into(),
             version: version.into(),
-            wake: None,
+            notify: None,
         }
     }
 
@@ -47,7 +47,7 @@ impl Host {
     ///
     /// # When it does not run
     ///
-    /// Also take the notices after each call into a CLAP plugin and after blocks, because these cause no wake:
+    /// Also take the notices after each call into a CLAP plugin and after blocks, because these do not run it:
     ///
     /// - What a CLAP plugin reports on the thread that loaded it. The exception is a callback on the main thread that
     ///   it asks for during another such callback.
@@ -55,8 +55,8 @@ impl Host {
     ///
     /// A panic in the function is caught.
     #[must_use]
-    pub fn with_wake(mut self, wake: impl Fn() + Send + Sync + 'static) -> Host {
-        self.wake = Some(Arc::new(wake));
+    pub fn with_notify(mut self, notify: impl Fn() + Send + Sync + 'static) -> Host {
+        self.notify = Some(Arc::new(notify));
         self
     }
 
@@ -70,9 +70,9 @@ impl Host {
         &self.version
     }
 
-    /// Returns the function set with [`with_wake`](Self::with_wake).
-    pub fn wake(&self) -> Option<Wake> {
-        self.wake.clone()
+    /// Returns the function set with [`with_notify`](Self::with_notify).
+    pub fn notify(&self) -> Option<Notify> {
+        self.notify.clone()
     }
 }
 
@@ -81,7 +81,7 @@ impl fmt::Debug for Host {
         f.debug_struct("Host")
             .field("name", &self.name)
             .field("version", &self.version)
-            .field("wake", &self.wake.is_some())
+            .field("notify", &self.notify.is_some())
             .finish()
     }
 }

@@ -282,7 +282,7 @@ fn a_sysex_message_that_does_not_fit(ctx: &Ctx<'_>) {
     let mut out = Output::new(&Capacity::default());
     written(&mut processor, &mut out);
     assert_eq!(events_of(ctx.format, &out), fitted);
-    assert_eq!(out.lost(), Losses::lost(not_carried(ctx.format)));
+    assert_eq!(out.losses(), Losses::lost(not_carried(ctx.format)));
     assert_eq!(processor.counts().output_lost, Losses::refused(1));
     end(controller, processor);
 
@@ -293,7 +293,7 @@ fn a_sysex_message_that_does_not_fit(ctx: &Ctx<'_>) {
     });
     written(&mut processor, &mut out);
     assert_eq!(events_of(ctx.format, &out), fitted);
-    assert_eq!(out.lost(), Losses::lost(not_carried(ctx.format) + 1));
+    assert_eq!(out.losses(), Losses::lost(not_carried(ctx.format) + 1));
     assert_eq!(processor.counts().output_lost, Losses::ZERO);
     end(controller, processor);
 }
@@ -305,7 +305,7 @@ fn the_values_arrive(ctx: &Ctx<'_>) {
     let mut out = Output::new(&Capacity::default());
     written(&mut processor, &mut out);
     assert_eq!(out.params(), written_values(ctx.format));
-    assert_eq!(out.lost(), Losses::lost(not_carried(ctx.format)));
+    assert_eq!(out.losses(), Losses::lost(not_carried(ctx.format)));
     assert_eq!(processor.counts().output_lost, Losses::ZERO);
     let gesture: Vec<Notice> = match ctx.format {
         Format::Clap => [EditKind::Begin, EditKind::End]
@@ -335,7 +335,7 @@ fn a_full_output(ctx: &Ctx<'_>) {
     assert_eq!(out.events().len(), 2);
     let values = written_values(ctx.format);
     assert_eq!(out.params(), &values[..values.len().min(1)]);
-    assert_eq!(out.lost(), Losses::lost(not_carried(ctx.format) + more));
+    assert_eq!(out.losses(), Losses::lost(not_carried(ctx.format) + more));
     end(controller, processor);
 }
 
@@ -382,7 +382,7 @@ fn each_block_anew(ctx: &Ctx<'_>) {
     written(&mut processor, &mut out);
     assert_eq!(events_of(ctx.format, &out), written_again(ctx.format));
     assert_eq!(out.params(), written_values(ctx.format));
-    assert_eq!(out.lost(), Losses::lost(2 * not_carried(ctx.format)));
+    assert_eq!(out.losses(), Losses::lost(2 * not_carried(ctx.format)));
 
     written(&mut processor, &mut out);
     configure_controller(&mut controller, spec::script::REFUSE_PROCESS);

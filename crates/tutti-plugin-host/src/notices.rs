@@ -63,7 +63,7 @@ impl PendingNotices {
         self.menu = other.menu.or(self.menu.take());
         self.values |= other.values;
         self.info |= other.info;
-        self.param_clears.add_lost(other.param_clears.lost());
+        self.param_clears.add_lost(other.param_clears.losses());
         self.param_clears.extend(other.param_clears);
         self.tail |= other.tail;
         self.state_dirty |= other.state_dirty;
@@ -160,7 +160,7 @@ impl Plugin {
     /// Returns what the plugin told your app since the last call, while it is inactive.
     ///
     /// Call it after you load the plugin, [restore](Self::restore) its state, serve its [`RunLoop`](crate::RunLoop) or
-    /// deactivate it, and when the host's [wake](crate::Host::with_wake) runs. Notices you do not take are
+    /// deactivate it, and when the host's [`with_notify`](crate::Host::with_notify) function runs. Notices you do not take are
     /// kept: the first [`Controller::take_notices`] returns the ones that still matter after an activation.
     ///
     /// See [`Controller::take_notices`] for an example.
@@ -187,7 +187,7 @@ impl Plugin {
         let mut raised = self.take_raised();
         let edits = each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut raised));
         raised.editor |= edits.editor;
-        *self.notices_lost += raised.param_clears.lost();
+        *self.notices_lost += raised.param_clears.losses();
         if raised.editor_closed {
             self.forget_ended_editor();
         }
@@ -205,7 +205,7 @@ impl Controller {
     /// turned a knob in the plugin's window.
     ///
     /// Call it regularly on the main thread: after blocks, after other calls into the plugin, and when the host's
-    /// [wake](crate::Host::with_wake) runs. Do not rely on the wake alone, because some changes do not
+    /// [`with_notify`](crate::Host::with_notify) function runs. Do not rely on it alone, because some changes do not
     /// cause one. It never waits.
     ///
     /// # Examples
@@ -268,7 +268,7 @@ impl Controller {
     ///   and then a `Begin`. Parameters are sorted by id. A move that is still going on when the plugin is deactivated
     ///   gets no `End`.
     /// - An edit of a parameter that did not exist at activation is dropped, and counted in
-    ///   [`Output::lost`](crate::Output::lost). Values the plugin writes outside a move are in
+    ///   [`Output::losses`](crate::Output::losses). Values the plugin writes outside a move are in
     ///   [`Output::params`](crate::Output::params) and not here.
     /// - This call runs the plugin's main-thread callback (`on_main_thread`) if the plugin asked for it.
     /// - If the plugin says that its editor was destroyed, the editor is closed here. A plugin that asks to hide its
@@ -314,7 +314,7 @@ impl Controller {
         self.apply_notices();
         let raised = std::mem::take(&mut self.inner.notices);
         self.inner.notices.callback = raised.callback;
-        self.inner.notices_lost += raised.param_clears.lost();
+        self.inner.notices_lost += raised.param_clears.losses();
         if raised.editor_closed {
             self.forget_ended_editor();
         }
@@ -407,7 +407,7 @@ impl Controller {
         let mut counts = self.binding.counts();
         counts.values_clamped = self.inner.values_clamped;
         // Beside what the binding lost, what did not fit in the notices kept here.
-        counts.notices_lost += self.inner.notices_lost + self.inner.notices.param_clears.lost();
+        counts.notices_lost += self.inner.notices_lost + self.inner.notices.param_clears.losses();
         counts
     }
 }

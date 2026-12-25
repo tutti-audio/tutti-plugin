@@ -439,7 +439,7 @@ impl Controller {
     /// Returns what the plugin told your app since the last call, such as that it needs a restart or that your user
     /// turned a knob. It never waits.
     ///
-    /// Call it regularly, and when the host's wake runs.
+    /// Call it regularly, and when the host's notify function runs.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         self.connection.take_notices(self.id)

@@ -35,7 +35,7 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("an_inactive_plugins_notices_are_taken", inactive),
         ("deactivation_returns_the_notices_not_taken", not_taken),
         ("a_values_change_and_a_waiting_value", waiting_values),
-        ("the_wake_runs_once_between_takes", the_wake),
+        ("notify_runs_once_between_takes", the_wake),
         ("a_call_from_a_thread_of_the_plugins_own", own_thread),
         ("commands_the_queue_cannot_take_are_counted", flood),
     ];

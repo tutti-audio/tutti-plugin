@@ -48,7 +48,7 @@ both!(
     two_plugin_threads_are_inside_the_app_at_once,
     two_threads_of_a_plugin_s_read_two_readers_over_one_exchange,
     samples_access_is_off_once_the_reader_that_has_read_is_dropped,
-    a_playback_request_runs_the_wake_and_is_in_the_events,
+    a_playback_request_runs_notify_and_is_in_the_events,
     a_block_rendered_offline_reads_the_app_s_audio_and_a_realtime_one_does_not,
     a_read_refused_in_a_block_is_counted_for_the_plugin_that_made_it,
 );
@@ -498,12 +498,12 @@ fn samples_access_is_off_once_the_reader_that_has_read_is_dropped(bench: &Bench)
     assert_eq!(case.dropped.try_recv(), Ok(id.get()));
 }
 
-fn a_playback_request_runs_the_wake_and_is_in_the_events(bench: &Bench) {
+fn a_playback_request_runs_notify_and_is_in_the_events(bench: &Bench) {
     let (woken, wakes) = mpsc::channel();
     let mut case = Case::with(bench, Format::Clap, 1, answers(), |services| {
         services
             .with_playback_requests(8)
-            .with_playback_wake(move || {
+            .with_playback_notify(move || {
                 let _ = woken.send(());
             })
     });

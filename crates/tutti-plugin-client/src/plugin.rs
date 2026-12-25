@@ -426,7 +426,7 @@ impl Plugin {
 
     /// Returns what the plugin told your app since the last call, such as that it needs a restart. It never waits.
     ///
-    /// Call it regularly, and when the host's wake runs. When a [`Reply`] arrives, the notices that the call caused
+    /// Call it regularly, and when the host's notify function runs. When a [`Reply`] arrives, the notices that the call caused
     /// have arrived too.
     ///
     /// You get [`Notice::EditorResize`] only for an editor [inside your own window](crate::Editor::open_in). The server

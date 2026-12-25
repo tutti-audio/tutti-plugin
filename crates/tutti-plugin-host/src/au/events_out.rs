@@ -52,7 +52,7 @@ impl Receiver {
     }
 
     /// What was lost since the activation, for lack of room or in messages that broke off.
-    pub(crate) fn lost(&self) -> Losses {
+    pub(crate) fn losses(&self) -> Losses {
         self.lost + self.refused
     }
 
@@ -95,7 +95,7 @@ impl Receiver {
         self.lost = self
             .cables
             .iter()
-            .fold(sent.lost(), |lost, cable| lost + cable.sysex.dropped());
+            .fold(sent.losses(), |lost, cable| lost + cable.sysex.losses());
     }
 }
 

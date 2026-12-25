@@ -41,8 +41,8 @@ use crate::connection::Connection;
 ///
 /// - After a timeout you can wait again. The answer is not lost.
 /// - If you drop a reply, its answer is dropped too. A plugin nobody takes is closed.
-/// - The host's wake runs when an answer arrives. A call that fails at once already has its answer and runs no wake, so
-///   check a new reply once before you wait for the wake.
+/// - The host's notify function runs when an answer arrives. A call that fails at once already has its answer and does not run it, so
+///   check a new reply once before you wait for the notify function.
 /// - Answers arrive in the order you asked, with these exceptions.
 ///   [`Controller::deactivate`](crate::Controller::deactivate) and [`Controller::close`](crate::Controller::close)
 ///   first wait for the audio to stop. An Audio Unit takes a while to load and to open its editor, and calls you make

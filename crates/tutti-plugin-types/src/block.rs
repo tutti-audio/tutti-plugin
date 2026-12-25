@@ -154,7 +154,7 @@ pub enum ProcessStatus {
 /// The notes, note expressions, MIDI messages and parameter values a plugin sends back.
 ///
 /// Create one before the audio starts and pass it to every block. Each block replaces what is in it. It never allocates
-/// after it was created, so there is a limit to what fits; the rest is counted in [`lost`](Self::lost).
+/// after it was created, so there is a limit to what fits; the rest is counted in [`losses`](Self::losses).
 ///
 /// # Examples
 ///
@@ -181,7 +181,7 @@ pub enum ProcessStatus {
 ///
 /// - When your user moves a knob in the plugin's window, that is not in here. You get it from
 ///   `Controller::take_notices`.
-/// - These are never in the lists, and are counted in [`lost`](Self::lost): system messages other than SysEx, a value
+/// - These are never in the lists, and are counted in [`losses`](Self::losses): system messages other than SysEx, a value
 ///   for a single note, a value or knob movement of a parameter the plugin does not have, a value outside its range, a
 ///   knob movement that ends before it begins, a CLAP note-off that is not for one key, a CLAP note expression on no
 ///   one port, and a VST 3 note expression of a type that is not one of [`Expression`](crate::Expression)'s.
@@ -304,11 +304,11 @@ impl Output {
     /// What the processor itself had no room for is counted in [`output_lost`](crate::ProcessorCounts::output_lost)
     /// instead.
     #[must_use]
-    pub fn lost(&self) -> Losses {
+    pub fn losses(&self) -> Losses {
         self.lost
     }
 
-    /// Empties both lists. The room and the count of [`lost`](Self::lost) items stay. A host calls this before each
+    /// Empties both lists. The room and the count of [`losses`](Self::losses) items stay. A host calls this before each
     /// block.
     pub fn clear(&mut self) {
         self.events.clear();
@@ -321,7 +321,7 @@ impl Output {
     /// The bytes of a SysEx message are copied.
     ///
     /// If the list is full, or a SysEx message does not fit whole in the room that is left for bytes, the event is
-    /// counted in [`lost`](Self::lost). It does not allocate.
+    /// counted in [`losses`](Self::losses). It does not allocate.
     ///
     /// # Examples
     ///
@@ -408,7 +408,7 @@ impl Output {
     /// Adds a parameter value at `change.offset` samples into the block. A host calls this, in the order the changes
     /// happen, or calls [`sort_params`](Self::sort_params) at the end.
     ///
-    /// If the list is full, the value is counted in [`lost`](Self::lost).
+    /// If the list is full, the value is counted in [`losses`](Self::losses).
     ///
     /// # Examples
     ///
@@ -442,7 +442,7 @@ impl Output {
             .sort_unstable_by_key(|change| (change.offset, change.value.id));
     }
 
-    /// Adds to the count of [`lost`](Self::lost) items. A host calls this.
+    /// Adds to the count of [`losses`](Self::losses) items. A host calls this.
     pub fn add_lost(&mut self, losses: Losses) {
         self.lost += losses;
     }
@@ -453,7 +453,7 @@ impl fmt::Debug for Output {
         f.debug_struct("Output")
             .field("events", &self.events.len())
             .field("params", &self.params.len())
-            .field("lost", &self.lost())
+            .field("losses", &self.losses())
             .finish()
     }
 }

@@ -120,7 +120,7 @@ fn each_plugin_of_a_server_has_its_own_notices_and_wake() {
     let [mut quiet, mut told] = FORMATS.map(|format| {
         let (woke, wakes) = mpsc::channel();
         let file = rig.shared(format);
-        let host = host().with_wake(move || {
+        let host = host().with_notify(move || {
             let _ = woke.send(());
         });
         let plugin = get(server.load(file.source(), &host));
@@ -176,7 +176,7 @@ fn what_a_block_brought_is_told_with_no_call() {
     let file = rig.shared(Format::Clap);
     for (trigger, expected) in told {
         let (woke, wakes) = mpsc::channel();
-        let host = host().with_wake(move || {
+        let host = host().with_notify(move || {
             let _ = woke.send(());
         });
         let (mut controller, mut processor) = active(&server, &file, &host);

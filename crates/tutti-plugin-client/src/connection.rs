@@ -2,7 +2,7 @@
 //!
 //! The app's handles share a [`Connection`]; the threads share only [`Shared`], so the last handle's drop is the end of
 //! the server wherever it happens. The reader thread makes handles (a loaded plugin) from a `Weak`, and may be where
-//! the last one is dropped (by a wake, or with an answer nobody takes): the drop then leaves that thread to end by
+//! the last one is dropped (by a notify function, or with an answer nobody takes): the drop then leaves that thread to end by
 //! itself.
 
 use std::collections::{BTreeMap, HashMap};
@@ -32,7 +32,7 @@ use crate::answer::FromAnswer;
 use crate::group::{Group, Leader};
 use crate::notice_tracker::NoticeTracker;
 use crate::reply::{self, Taken};
-use tutti_plugin_types::Wake;
+use tutti_plugin_types::Notify;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{
     Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, Request, SERVER_FLAG, VERSION,
@@ -87,7 +87,7 @@ impl State {
 /// A request that has no answer yet.
 struct Call {
     name: &'static str,
-    wake: Option<Wake>,
+    notify: Option<Notify>,
     answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
     /// The parameter whose value an [`Ask::Tell`] carries.
     sets: Option<(InstanceId, ParamId)>,
@@ -104,9 +104,9 @@ struct Sent {
 /// nothing locked.
 pub(crate) type Sink = Arc<dyn Fn(wire::ara::Notify) + Send + Sync>;
 
-/// What has arrived for a plugin, or for another object of the server's that has a wake.
+/// What has arrived for a plugin, or for another object of the server's that has a notify function.
 struct Plugin {
-    wake: Option<Wake>,
+    notify: Option<Notify>,
     sink: Option<Sink>,
     notices: Notices,
     /// What the server last said of the active plugin.
@@ -151,7 +151,7 @@ impl State {
         entry.sets.insert(id, Sent { call, next: None });
         let waiting = Call {
             name: request.ask.name(),
-            wake: entry.wake.clone(),
+            notify: entry.notify.clone(),
             // Nothing waits for the answer: a refusal is a notice.
             answer: Box::new(|_| {}),
             sets: Some((plugin, id)),
@@ -159,8 +159,8 @@ impl State {
         self.calls.insert(call, waiting);
     }
 
-    /// Records what `plugin` told its host, and returns its wake.
-    fn notices(&mut self, plugin: InstanceId, notices: Vec<Notice>) -> Option<Wake> {
+    /// Records what `plugin` told its host, and returns its notify function.
+    fn notices(&mut self, plugin: InstanceId, notices: Vec<Notice>) -> Option<Notify> {
         let plugin = self.plugins.get_mut(&plugin)?;
         for notice in notices {
             if let Some(tracker) = &plugin.tracker
@@ -181,7 +181,7 @@ impl State {
             }
             plugin.notices.push(notice);
         }
-        plugin.wake.clone()
+        plugin.notify.clone()
     }
 
     /// Queues every value of `plugin`'s that waits.
@@ -328,9 +328,9 @@ impl Connection {
     }
 
     /// Records a plugin that is to be loaded, so that what arrives for it has a place.
-    pub(crate) fn add(&self, plugin: InstanceId, wake: Option<Wake>) {
+    pub(crate) fn add(&self, plugin: InstanceId, notify: Option<Notify>) {
         let added = Plugin {
-            wake,
+            notify,
             sink: None,
             notices: Notices::default(),
             counts: ControllerCounts::default(),
@@ -341,20 +341,20 @@ impl Connection {
         self.shared.state().plugins.insert(plugin, added);
     }
 
-    /// Records an object whose messages go to `sink`, after which `wake` runs.
+    /// Records an object whose messages go to `sink`, after which `notify` runs.
     #[cfg(feature = "ara")]
-    pub(crate) fn add_sink(&self, object: InstanceId, wake: Option<Wake>, sink: Sink) {
-        self.add(object, wake);
+    pub(crate) fn add_sink(&self, object: InstanceId, notify: Option<Notify>, sink: Sink) {
+        self.add(object, notify);
         if let Some(added) = self.shared.state().plugins.get_mut(&object) {
             added.sink = Some(sink);
         }
     }
 
-    /// The wake of `plugin`.
+    /// The notify function of `plugin`.
     #[cfg(feature = "ara")]
-    pub(crate) fn wake_of(&self, plugin: InstanceId) -> Option<Wake> {
+    pub(crate) fn notify_of(&self, plugin: InstanceId) -> Option<Notify> {
         let state = self.shared.state();
-        state.plugins.get(&plugin).and_then(|p| p.wake.clone())
+        state.plugins.get(&plugin).and_then(|p| p.notify.clone())
     }
 
     /// Queues a request that has no answer. What cannot be queued is for a server that has ended, or is longer than a
@@ -391,7 +391,7 @@ impl Connection {
 
     pub(crate) fn remove(&self, plugin: InstanceId) {
         let removed = self.shared.state().plugins.remove(&plugin);
-        // Dropped with the lock free: its wake is the app's.
+        // Dropped with the lock free: its notify function is the app's.
         drop(removed);
     }
 
@@ -402,7 +402,7 @@ impl Connection {
             .get_mut(&plugin)
             .map(|plugin| {
                 let taken = mem::take(&mut plugin.notices);
-                plugin.notices.add_lost(taken.lost());
+                plugin.notices.add_lost(taken.losses());
                 taken.into_vec()
             })
             .unwrap_or_default()
@@ -412,7 +412,7 @@ impl Connection {
     pub(crate) fn give_back(&self, plugin: InstanceId, older: Vec<Notice>) {
         if let Some(plugin) = self.shared.state().plugins.get_mut(&plugin) {
             let newer = mem::replace(&mut plugin.notices, older.into_iter().collect());
-            plugin.notices.add_lost(newer.lost());
+            plugin.notices.add_lost(newer.losses());
             plugin.notices.extend(newer);
         }
     }
@@ -437,7 +437,7 @@ impl Connection {
             .get(&plugin)
             .map(|plugin| {
                 let mut counts = plugin.counts;
-                counts.notices_lost += plugin.notices.lost();
+                counts.notices_lost += plugin.notices.losses();
                 counts
             })
             .unwrap_or_default()
@@ -557,14 +557,14 @@ impl Connection {
         let mut state = self.shared.state();
         // Ahead of this request, which may read them.
         state.send_waiting(plugin);
-        let wake = state.plugins.get(&plugin).and_then(|p| p.wake.clone());
+        let notify = state.plugins.get(&plugin).and_then(|p| p.notify.clone());
         match &state.queue {
             Some(queue) => {
                 // A writer that has stopped has ended the channel, and the reader then answers this call.
                 let _ = queue.send((message, handles));
                 let waiting = Call {
                     name,
-                    wake,
+                    notify,
                     answer,
                     sets: None,
                 };
@@ -583,7 +583,7 @@ impl Drop for Connection {
     fn drop(&mut self) {
         self.shared.group.kill();
         self.stop.shutdown();
-        // Nothing is left to answer: every reply keeps the connection. The wakes are not run.
+        // Nothing is left to answer: every reply keeps the connection. The notify functions are not run.
         let (left, exchanges, ended) = {
             let mut state = self.shared.state();
             (
@@ -605,7 +605,7 @@ impl Drop for Connection {
             .flatten()
         {
             if thread.thread().id() != this {
-                // Neither thread has a panic to report: a wake's is caught.
+                // Neither thread has a panic to report: a notify function's is caught.
                 let _ = thread.join();
             }
         }
@@ -692,21 +692,21 @@ fn read(
         // Only a process the OS does not give back runs this out, and no drop waits for one.
         let _ = on_exit.recv_timeout(EXIT_GRACE);
     }
-    let (calls, wakes) = {
+    let (calls, notifies) = {
         let mut state = shared.state();
         state.queue = None;
-        let wakes: Vec<Wake> = state
+        let notifies: Vec<Notify> = state
             .plugins
             .values()
-            .filter_map(|p| p.wake.clone())
+            .filter_map(|p| p.notify.clone())
             .collect();
-        (mem::take(&mut state.calls), wakes)
+        (mem::take(&mut state.calls), notifies)
     };
     for call in calls.into_values() {
         (call.answer)(Err(gone(call.name, shared.exit_status())));
-        raise(call.wake);
+        raise(call.notify);
     }
-    wakes.into_iter().for_each(|wake| raise(Some(wake)));
+    notifies.into_iter().for_each(|notify| raise(Some(notify)));
 }
 
 fn arrived(shared: &Shared, message: Message) {
@@ -723,24 +723,24 @@ fn arrived(shared: &Shared, message: Message) {
             // A call with no entry is one nothing waits for.
             if let Some(call) = call {
                 (call.answer)(answer);
-                raise(call.wake);
+                raise(call.notify);
             }
         }
         Message::Notices { plugin, notices } => {
-            let wake = shared.state().notices(plugin, notices);
-            raise(wake);
+            let notify = shared.state().notices(plugin, notices);
+            raise(notify);
         }
         Message::Ara { target, news } => {
             let to = shared
                 .state()
                 .plugins
                 .get(&target)
-                .map(|object| (object.sink.clone(), object.wake.clone()));
-            if let Some((sink, wake)) = to {
+                .map(|object| (object.sink.clone(), object.notify.clone()));
+            if let Some((sink, notify)) = to {
                 if let Some(sink) = sink {
                     sink(news);
                 }
-                raise(wake);
+                raise(notify);
             }
         }
         Message::Status { plugin, counts } => {
@@ -756,10 +756,10 @@ fn arrived(shared: &Shared, message: Message) {
     }
 }
 
-/// Runs a wake. A panic in it is the app's, and must not end the thread that completes the replies.
-fn raise(wake: Option<Wake>) {
-    if let Some(wake) = wake {
-        let _ = catch_unwind(AssertUnwindSafe(|| wake()));
+/// Runs a notify function. A panic in it is the app's, and must not end the thread that completes the replies.
+fn raise(notify: Option<Notify>) {
+    if let Some(notify) = notify {
+        let _ = catch_unwind(AssertUnwindSafe(|| notify()));
     }
 }
 

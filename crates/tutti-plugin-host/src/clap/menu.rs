@@ -5,7 +5,7 @@ use tutti_clap::{
     ContextMenuBuilder, ContextMenuItem, ContextMenuItemKind, ContextMenuTarget, HostContextMenu,
     Id, InstanceId, Main, Plugin,
 };
-use tutti_plugin_types::{Error, ErrorKind, MenuAction, MenuItem, ParamId, Wake};
+use tutti_plugin_types::{Error, ErrorKind, MenuAction, MenuItem, Notify, ParamId};
 
 use crate::clap::error_map;
 use crate::menu::{MAX_ITEMS, Menus, Tree};
@@ -14,7 +14,7 @@ use crate::menu::{MAX_ITEMS, Menus, Tree};
 /// records what was asked.
 pub(crate) struct Requests {
     pub(crate) menus: Menus,
-    pub(crate) wake: Option<Wake>,
+    pub(crate) notify: Option<Notify>,
 }
 
 impl HostContextMenu for Requests {
@@ -50,8 +50,8 @@ impl HostContextMenu for Requests {
             _ => None,
         };
         self.menus.ask(param, screen, x, y);
-        if let Some(wake) = &self.wake {
-            wake();
+        if let Some(notify) = &self.notify {
+            notify();
         }
         true
     }

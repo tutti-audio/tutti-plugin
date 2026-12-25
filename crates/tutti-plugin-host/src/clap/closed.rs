@@ -6,7 +6,7 @@ use tutti_plugin_types::{Closed, LogSeverity, PluginLog};
 pub(crate) fn closed_answer(closed: tutti_clap::PluginClosed) -> Closed {
     let mut answer = Closed::default();
     answer.plugin_logs = closed.logs.into_iter().map(log).collect();
-    answer.plugin_logs_lost = closed.logs_lost;
+    answer.plugin_logs_lost = closed.plugin_logs_lost;
     answer
 }
 

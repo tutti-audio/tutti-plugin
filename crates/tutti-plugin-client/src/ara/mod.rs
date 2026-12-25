@@ -168,12 +168,12 @@
 //! What the plugin says reaches your app a little later than in your own process. [`DocumentController::events`] and
 //! [`DocumentController::take_notices`] return what has arrived and never wait.
 //!
-//! - The wake of the [`Host`](crate::Host) runs when something has arrived. It is the host you loaded the
+//! - The notify function of the [`Host`](crate::Host) runs when something has arrived. It is the host you loaded the
 //!   plugin with that you got the factory from.
 //! - Failed reads and panics in your reader arrive with the reply to your next request. This is one reason to call
 //!   [`DocumentController::notify_model_updates`] regularly.
-//! - When the plugin asks your app to change its playback, such as to start it, the wake of
-//!   `HostServicesBuilder::with_playback_wake` runs, on the thread that reads the server's messages.
+//! - When the plugin asks your app to change its playback, such as to start it, the notify function of
+//!   `HostServicesBuilder::with_playback_notify` runs, on the thread that reads the server's messages.
 //!
 //! # Details
 //!

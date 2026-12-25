@@ -1,7 +1,7 @@
 //! VST 3's context menus (`ivstcontextmenu.h`): the menu the plugin fills and pops up is kept by the binding until the
 //! app chooses ([`Popup::Later`]).
 
-use tutti_plugin_types::{Error, MenuAction, MenuItem, ParamId, Wake};
+use tutti_plugin_types::{Error, MenuAction, MenuItem, Notify, ParamId};
 use tutti_vst3::{
     ContextMenuItem, HostContextMenu, HostMenu, InstanceId, ItemFlags, Main, Plugin, Popup,
 };
@@ -12,14 +12,14 @@ use crate::vst3::error_map;
 /// The host's side of `IComponentHandler3`.
 pub(crate) struct Requests {
     pub(crate) menus: Menus,
-    pub(crate) wake: Option<Wake>,
+    pub(crate) notify: Option<Notify>,
 }
 
 impl HostContextMenu for Requests {
     fn create_menu(&mut self, _: InstanceId, param: Option<ParamId>) -> Option<Box<dyn HostMenu>> {
         Some(Box::new(Menu {
             menus: self.menus.clone(),
-            wake: self.wake.clone(),
+            notify: self.notify.clone(),
             param,
             number: None,
         }))
@@ -29,7 +29,7 @@ impl HostContextMenu for Requests {
 /// One menu the plugin asked for. The binding drops it when the menu ends, with the view among other things.
 struct Menu {
     menus: Menus,
-    wake: Option<Wake>,
+    notify: Option<Notify>,
     param: Option<ParamId>,
     /// The number of the request its last popup made.
     number: Option<u64>,
@@ -46,8 +46,8 @@ impl HostMenu for Menu {
             .menus
             .request(self.param, x, y, |number| tree(items, number));
         self.number = Some(number);
-        if let Some(wake) = &self.wake {
-            wake();
+        if let Some(notify) = &self.notify {
+            notify();
         }
         Popup::Later
     }

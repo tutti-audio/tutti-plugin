@@ -17,7 +17,7 @@ describes them: it loads no plugin, touches no file and starts no thread or proc
 - `Closed`, `PluginLog`, `LogSeverity`: what closing a plugin answers.
 - `PluginSource`: which plugin to load: a path, a path with an id, a row of the database, or an id alone (an Audio
   Unit).
-- `Host`: who is hosting, and the wake a plugin or a server's answer raises.
+- `Host`: who is hosting, and the function that a plugin or a server's answer calls (`with_notify`).
 - `PushError`, `ProcessError`: a refused event or parameter change with the item given back, and why a block did not run.
 - `Deactivated`: what the end of an activation gave back.
 - `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.

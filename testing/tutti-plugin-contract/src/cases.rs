@@ -51,7 +51,10 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("unknown_id_is_not_found", unknown_id_is_not_found),
         ("missing_library_is_io", missing_library_is_io),
         ("not_a_library_is_refused", not_a_library_is_refused),
-        ("wake_is_not_raised_by_load", wake_is_not_raised_by_load),
+        (
+            "notify_does_not_run_for_a_load",
+            notify_does_not_run_for_a_load,
+        ),
         ("close_ends_the_plugin", close_ends_the_plugin),
     ];
     if spec::controller_id(format).is_some() {
@@ -70,7 +73,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
                 "the_plugin_is_told_the_hosts_name"
                     | "missing_library_is_io"
                     | "not_a_library_is_refused"
-                    | "wake_is_not_raised_by_load"
+                    | "notify_does_not_run_for_a_load"
             )
         });
     }
@@ -519,7 +522,7 @@ fn not_a_library_is_refused(ctx: &Ctx<'_>) {
 }
 
 /// A host's wake is the plugin's to raise: a load and a close raise none.
-fn wake_is_not_raised_by_load(ctx: &Ctx<'_>) {
+fn notify_does_not_run_for_a_load(ctx: &Ctx<'_>) {
     let woken = Arc::new(AtomicUsize::new(0));
     let wake = {
         let woken = Arc::clone(&woken);

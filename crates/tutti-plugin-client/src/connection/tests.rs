@@ -13,7 +13,7 @@ fn state(plugin: InstanceId) -> (State, Queued) {
         ..State::default()
     };
     let added = Plugin {
-        wake: None,
+        notify: None,
         sink: None,
         notices: Notices::default(),
         counts: ControllerCounts::default(),

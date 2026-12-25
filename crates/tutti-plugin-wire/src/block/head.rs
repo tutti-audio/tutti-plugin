@@ -62,8 +62,8 @@ impl Head {
         for losses in [
             counts.blocks_lost,
             counts.output_lost,
-            counts.input_events_dropped,
-            counts.input_params_dropped,
+            counts.input_events_lost,
+            counts.input_params_lost,
             self.lost,
         ] {
             put.losses(losses);
@@ -98,8 +98,8 @@ impl Head {
         let mut counts = ProcessorCounts::default();
         counts.blocks_lost = get.losses()?;
         counts.output_lost = get.losses()?;
-        counts.input_events_dropped = get.losses()?;
-        counts.input_params_dropped = get.losses()?;
+        counts.input_events_lost = get.losses()?;
+        counts.input_params_lost = get.losses()?;
         let lost = get.losses()?;
         counts.notes_untracked = get.u64()?;
         counts.notes_as_midi = get.u64()?;
