@@ -35,7 +35,7 @@ pub(crate) struct AuParam {
 pub(crate) struct Table(pub(crate) Box<[AuParam]>);
 
 pub(crate) fn id(parameter: &Parameter) -> ParamId {
-    ParamId::from_name(&parameter.key_path())
+    ParamId::from_name(parameter.key_path())
 }
 
 fn flags(parameter: &Parameter) -> ParamFlags {
@@ -229,7 +229,7 @@ impl Defaults {
             .iter()
             .enumerate()
             .map(|(index, parameter)| {
-                let path = parameter.key_path();
+                let path = parameter.key_path().to_owned();
                 let id = id(parameter);
                 if let Some(other) = paths.get(&id) {
                     return Err(Error::new(
