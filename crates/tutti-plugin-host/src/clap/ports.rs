@@ -47,6 +47,7 @@ fn note_port(channels: usize, dialects: NoteDialects) -> NotePort {
             notes: clap || midi,
             chokes: clap,
             expressions: clap,
+            pressure: clap,
             midi: if midi {
                 MidiAccepts::All
             } else {
@@ -142,7 +143,7 @@ mod tests {
             }
         );
         let clap = port(NoteDialects::CLAP).accepts;
-        assert!(clap.notes && clap.chokes && clap.expressions && !clap.sysex);
+        assert!(clap.notes && clap.chokes && clap.expressions && clap.pressure && !clap.sysex);
         assert_eq!(clap.midi, MidiAccepts::Nothing);
         for dialects in [NoteDialects::MIDI, NoteDialects::MIDI_MPE] {
             let midi = port(dialects);
@@ -151,7 +152,7 @@ mod tests {
                 (midi.accepts.midi, midi.accepts.sysex),
                 (MidiAccepts::All, true)
             );
-            assert!(!midi.accepts.chokes && !midi.accepts.expressions);
+            assert!(!midi.accepts.chokes && !midi.accepts.expressions && !midi.accepts.pressure);
         }
     }
 }

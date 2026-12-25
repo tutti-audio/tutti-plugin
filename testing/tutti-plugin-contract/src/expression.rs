@@ -11,16 +11,16 @@ use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{U7, U14};
 use tutti_plugin_host::{Output, Process};
 use tutti_plugin_types::PushErrorKind;
-use tutti_plugin_types::{Capacity, Event, Expression, NoteId};
+use tutti_plugin_types::{Capacity, Event, Expression, Layout, NoteId};
 use tutti_shared_plugin::transcript::note_address;
 use tutti_units::{Amplitude, Losses, Pan, Samples, Semitones};
 
-use crate::cases::{Case, Ctx};
+use crate::cases::{Case, Ctx, load_single_component};
 use crate::events::{
     Seen, address, assert_refused, count, event, heard, key, n, off, on, push, push_value, reset,
     run, start, start_with,
 };
-use crate::process::{Audio, end, main_signal, on_audio_thread};
+use crate::process::{Audio, end, main_signal, on_audio_thread, setup};
 use crate::{Format, spec};
 
 const FRAMES: usize = 64;
@@ -52,6 +52,12 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             events_in_and_out_allocate_nothing,
         ),
     ];
+    if format == Format::Vst3 {
+        list.push((
+            "a_plugin_without_note_expressions_refuses_all_but_pressure",
+            no_expressions,
+        ));
+    }
     if format == Format::Au {
         // Packets carry no note id, so none is found, and they carry only a whole message.
         list.retain(|(name, _)| {
@@ -148,6 +154,34 @@ fn each_expression(ctx: &Ctx<'_>) {
         .collect();
     assert_eq!(others(&mut controller), expected);
     assert_eq!(processor.counts().input_events_dropped, Losses::ZERO);
+    end(controller, processor);
+}
+
+/// The single-component instrument has no `INoteExpressionController`, so it is sent no note expression, and the push
+/// says so. Pressure is an event of its own.
+fn no_expressions(ctx: &Ctx<'_>) {
+    let mut plugin = load_single_component(ctx);
+    let layout = Layout::default_for(&plugin.ports().expect("ports"));
+    let (controller, mut processor) = plugin
+        .activate::<f32>(setup(layout))
+        .unwrap_or_else(|e| panic!("the instrument does not activate: {e:?}"));
+    let port = processor.accepts().event_inputs[0];
+    assert!(!port.expressions && port.pressure);
+    push(&mut processor, 0, on(60, Some(1)));
+    let tuning = event(
+        1,
+        expression(60, Some(1), Expression::Tuning(Semitones::new(1.0))),
+    );
+    assert_refused(
+        processor.push_event(tuning),
+        PushErrorKind::UnsupportedEvent,
+        tuning,
+    );
+    push(
+        &mut processor,
+        1,
+        expression(60, Some(1), Expression::Pressure(n(0.5))),
+    );
     end(controller, processor);
 }
 

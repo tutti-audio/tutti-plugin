@@ -58,6 +58,9 @@
 //! VST 3:
 //!
 //! - Only the predefined note expressions can be sent: no custom, text, phoneme or integer ones.
+//! - A plugin without `INoteExpressionController` supports no note expressions, so `push_event` refuses them all but
+//!   [`Pressure`](crate::Expression::Pressure), which is an event of its own. A plugin that has the interface may support
+//!   only some, and ignores the others.
 //! - Chord and scale events cannot be sent, and a note has no tuning or length.
 //! - A note expression a plugin sends names its note by id alone, with no channel or key.
 //! - The transport has no chord, no video frame rate and no MIDI clock.

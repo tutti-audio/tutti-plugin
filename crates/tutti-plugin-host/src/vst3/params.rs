@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use tutti_plugin_types::{Error, ParamFlags, ParamInfo};
 use tutti_vst3::ParamFlags as Flags;
 use tutti_vst3::{
-    Inactive, Main, ParamInfo as Declared, Plugin, PluginParams, PluginUnits, UnitTree,
+    Inactive, Main, ParamInfo as Declared, Plugin, PluginParams, PluginUnits, UnitInfo, UnitTree,
 };
 
 use crate::convert;
@@ -23,18 +23,18 @@ pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Vec<Result<ParamInfo, Err
 pub(super) fn units<S: Main>(view: Option<PluginUnits<'_, S>>) -> UnitTree {
     // A unit the controller cannot describe is left out, and a parameter in it cannot be placed. With no `IUnitInfo`
     // the tree is empty and only the root has a path.
-    view.map(|view| {
-        view.units()
-            .enumerate()
-            .filter_map(|(index, unit)| {
-                unit.inspect_err(|error| {
-                    tracing::debug!(unit_index = index, %error, "a unit could not be read");
-                })
-                .ok()
-            })
-            .collect()
+    view.map(|view| readable_units(&view).collect())
+        .unwrap_or_default()
+}
+
+/// The units the controller can describe, in the plugin's order.
+pub(super) fn readable_units<S: Main>(view: &PluginUnits<'_, S>) -> impl Iterator<Item = UnitInfo> {
+    view.units().enumerate().filter_map(|(index, unit)| {
+        unit.inspect_err(|error| {
+            tracing::debug!(unit_index = index, %error, "a unit could not be read");
+        })
+        .ok()
     })
-    .unwrap_or_default()
 }
 
 /// [`params`] of a plugin's view, whatever state it is in.

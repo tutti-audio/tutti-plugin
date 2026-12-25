@@ -49,6 +49,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ),
         ("a_mono_layout_processes_mono", a_mono_layout_processes_mono),
         (
+            "an_output_the_plugin_does_not_write_is_silent",
+            an_output_the_plugin_does_not_write_is_silent,
+        ),
+        (
             "delay_mode_delays_by_its_latency",
             delay_mode_delays_by_its_latency,
         ),
@@ -421,6 +425,23 @@ fn a_mono_layout_processes_mono(ctx: &Ctx<'_>) {
     )
     .expect("a block");
     assert_tagged(&outputs[0], FRAMES, false);
+    end(controller, processor);
+}
+
+/// The samples a plugin leaves are zero, not what the buffer had.
+fn an_output_the_plugin_does_not_write_is_silent(ctx: &Ctx<'_>) {
+    let (controller, mut processor) =
+        activated::<f32>(ctx, spec::script::SILENT, layout(ctx, false));
+    let mut outputs = [Audio::unwritten(2, FRAMES)];
+    block(
+        &mut processor,
+        FRAMES,
+        None,
+        &[main_signal(2, FRAMES)],
+        &mut outputs,
+    )
+    .expect("a block");
+    assert_eq!(outputs[0].data(), [0.0; 2 * FRAMES]);
     end(controller, processor);
 }
 

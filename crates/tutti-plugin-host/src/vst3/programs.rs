@@ -5,6 +5,7 @@ use tutti_plugin_types::{Error, ErrorKind, Program, ProgramList};
 use tutti_vst3::{Main, ParamFlags, ParamInfo, Plugin, PluginUnits, ProgramListInfo, UnitId};
 
 use crate::vst3::error_map;
+use crate::vst3::params::readable_units;
 
 /// The program change parameters that belong to a unit.
 pub(crate) fn program_params<S: Main>(plugin: &mut Plugin<S>) -> Vec<ParamInfo> {
@@ -19,21 +20,24 @@ pub(crate) fn program_params<S: Main>(plugin: &mut Plugin<S>) -> Vec<ParamInfo> 
         .collect()
 }
 
-/// The units that have a program list, each with its list, in the plugin's order. `call` starts an error's reason.
+/// The units that have a program list, each with its list, in the plugin's order. A unit the controller cannot describe
+/// is left out, as it is of the parameters' units, and so is one whose list the plugin does not have. `call` starts
+/// an error's reason.
 pub(crate) fn unit_lists<S: Main>(
     view: &PluginUnits<'_, S>,
     call: &str,
 ) -> Result<Vec<(UnitId, ProgramListInfo)>, Error> {
     let mut all = Vec::new();
-    for unit in view.units() {
-        let unit = unit.map_err(|e| failed(call, "a unit", e))?;
+    for unit in readable_units(view) {
         let Some(list) = unit.program_list else {
             continue;
         };
-        let info = view
-            .program_list(list)
-            .map_err(|e| failed(call, "a unit's program list", e))?;
-        all.push((unit.id, info));
+        match view.program_list(list) {
+            Ok(info) => all.push((unit.id, info)),
+            // The unit names a list the plugin does not have, as the SDK's mda effects do: it has no programs.
+            Err(e) if e.kind() == tutti_vst3::ErrorKind::NotFound => {}
+            Err(e) => return Err(failed(call, "a unit's program list", e)),
+        }
     }
     Ok(all)
 }

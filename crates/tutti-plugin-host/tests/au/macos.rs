@@ -24,6 +24,7 @@ trials!(
     a_reply_that_was_taken_is_gone,
     a_delay_has_two_audio_ports_and_a_synth_an_event_input,
     a_parameter_starts_at_its_default,
+    a_value_the_unit_has_no_text_for_is_refused,
     a_value_set_on_the_controller_is_applied_at_once,
     a_dry_delay_passes_its_input,
     a_value_set_on_the_controller_waits_for_a_block,
@@ -203,6 +204,15 @@ fn a_parameter_starts_at_its_default() {
     let mix = param(&mut plugin, MIX);
     assert_eq!(mix.default_value(), 50.0);
     near(plugin.value(mix.id()).expect("a value"), 0.5);
+}
+
+fn a_value_the_unit_has_no_text_for_is_refused() {
+    let mut plugin = load(DELAY);
+    let id = params(plugin.params())[0].id();
+    let error = plugin
+        .value_to_text(id, Normalized::new(0.5).unwrap())
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused);
 }
 
 fn a_value_set_on_the_controller_is_applied_at_once() {

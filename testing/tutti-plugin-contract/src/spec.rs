@@ -394,6 +394,8 @@ pub mod script {
     pub const IDENTITY_PLAIN: u32 = 1 << 11;
     /// The render mode `Delay`, which reports the latency [`LATENCY`](super::LATENCY).
     pub const DELAY: u32 = 1;
+    /// The render mode `Silent`, which writes no output sample.
+    pub const SILENT: u32 = 4;
     /// CLAP: the render mode `MidiNotes`, whose blocks send notes as MIDI messages.
     pub const MIDI_NOTES: u32 = 7;
     /// The tail is infinite.

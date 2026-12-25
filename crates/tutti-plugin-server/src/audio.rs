@@ -429,7 +429,6 @@ impl<F: Float> BlockRunner<F> {
         let taken = audio.len() / size_of::<F>();
         bytemuck::cast_slice_mut::<F, u8>(&mut inputs[..taken]).copy_from_slice(audio);
         let given = shape.outputs.iter().sum::<usize>() * frames;
-        outputs[..given].fill(F::SILENCE);
 
         let mut ins = ArrayVec::<Planes<'_, F>, MAX_AUDIO_PORTS>::new();
         let mut rest = &inputs[..taken];

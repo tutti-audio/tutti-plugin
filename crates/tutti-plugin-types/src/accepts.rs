@@ -31,8 +31,10 @@ pub struct PortAccepts {
     pub notes: bool,
     /// Whether it takes a note choke.
     pub chokes: bool,
-    /// Whether it takes note expressions.
+    /// Whether it takes note expressions, pressure apart.
     pub expressions: bool,
+    /// Whether it takes a note's pressure.
+    pub pressure: bool,
     /// The MIDI messages it takes, notes apart.
     pub midi: MidiAccepts,
     /// Whether it takes system exclusive messages.
@@ -120,7 +122,11 @@ impl Accepts {
                 expression,
                 ..
             } => {
-                let takes = port(at, Some(channel))?.expressions;
+                let port = port(at, Some(channel))?;
+                let takes = match expression {
+                    Expression::Pressure(_) => port.pressure,
+                    _ => port.expressions,
+                };
                 let fits = match expression {
                     Expression::Volume(volume) => (0.0..=MAX_VOLUME).contains(&volume.get()),
                     Expression::Tuning(tuning) => tuning.get().abs() <= MAX_TUNING,

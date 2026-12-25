@@ -344,6 +344,7 @@ impl<F: Float> Processor<F> {
     /// Processes one block of audio.
     ///
     /// The plugin gets everything you pushed since the last block, reads the inputs in `block` and fills its outputs.
+    /// Samples that it does not write are silent.
     /// The notes and parameter values that the plugin itself makes are in `out` afterwards.
     ///
     /// A block has at least one frame. If you have no audio to process, use [`flush`](Self::flush).
@@ -401,6 +402,10 @@ impl<F: Float> Processor<F> {
             input
                 .begin(block.frames)
                 .map_err(|reason| ProcessError::new(ErrorKind::InvalidInput, reason))?;
+            // The formats do not say what a plugin finds in its outputs, and some leave or read samples there.
+            for output in &mut *block.audio_out {
+                output.silence();
+            }
             binding.process(block, input, out)
         });
         self.input.end(result.is_ok());

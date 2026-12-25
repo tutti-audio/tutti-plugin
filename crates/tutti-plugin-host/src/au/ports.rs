@@ -66,6 +66,7 @@ pub(crate) fn note_ports(ports: &[EventPort]) -> Box<[NotePort]> {
             notes: true,
             chokes: false,
             expressions: true,
+            pressure: true,
             midi: MidiAccepts::All,
             sysex: true,
         },

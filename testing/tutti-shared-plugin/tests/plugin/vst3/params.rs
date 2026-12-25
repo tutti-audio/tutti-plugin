@@ -79,8 +79,8 @@ fn the_group_path_is_a_tree_of_units_with_tone_in_the_leaf() {
     let pair = Pair::new();
     // SAFETY: the unit info is live; a zeroed `UnitInfo` is valid to fill.
     let units: Vec<(i32, i32, String)> = unsafe {
-        assert_eq!(pair.units.getUnitCount(), 5);
-        (0..5)
+        assert_eq!(pair.units.getUnitCount(), 6);
+        (0..6)
             .map(|i| {
                 let mut u: UnitInfo = std::mem::zeroed();
                 assert_eq!(pair.units.getUnitInfo(i, &mut u), kResultOk);
@@ -95,13 +95,15 @@ fn the_group_path_is_a_tree_of_units_with_tone_in_the_leaf() {
             (1, kRootUnitId, "Voices".to_owned()),
             (2, 1, "Filter".to_owned()),
             (100, kRootUnitId, "Drums".to_owned()),
-            (101, kRootUnitId, "Bank".to_owned())
+            (101, kRootUnitId, "Bank".to_owned()),
+            // One no host can place, as its id is the root's.
+            (kRootUnitId, kRootUnitId, "Nameless".to_owned())
         ]
     );
     // SAFETY: as above.
     unsafe {
         let mut u: UnitInfo = std::mem::zeroed();
-        assert_eq!(pair.units.getUnitInfo(5, &mut u), kInvalidArgument);
+        assert_eq!(pair.units.getUnitInfo(6, &mut u), kInvalidArgument);
         assert_eq!(pair.units.getProgramListCount(), 3);
     }
 }

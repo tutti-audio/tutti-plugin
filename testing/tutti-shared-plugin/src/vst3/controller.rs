@@ -11,10 +11,11 @@ use tutti_vst3_sys::Steinberg::Vst::{
     BusDirections_, IAttributeList, IAttributeListTrait, IAutomationState, IAutomationStateTrait,
     IComponentHandler, IComponentHandlerTrait, IConnectionPoint, IConnectionPointTrait,
     IEditController, IEditControllerHostEditing, IEditControllerHostEditingTrait,
-    IEditControllerTrait, IMessage, IMidiMapping, IMidiMappingTrait, IRemapParamID,
-    IRemapParamIDTrait, IUnitInfo, IUnitInfoTrait, IXmlRepresentationController,
-    IXmlRepresentationControllerTrait, MediaTypes_, ParameterInfo, ProgramListInfo,
-    RepresentationInfo, String128, TChar, UnitInfo, kNoParentUnitId, kNoProgramListId, kRootUnitId,
+    IEditControllerTrait, IMessage, IMidiMapping, IMidiMappingTrait, INoteExpressionController,
+    INoteExpressionControllerTrait, IRemapParamID, IRemapParamIDTrait, IUnitInfo, IUnitInfoTrait,
+    IXmlRepresentationController, IXmlRepresentationControllerTrait, MediaTypes_,
+    NoteExpressionTypeInfo, ParameterInfo, ProgramListInfo, RepresentationInfo, String128, TChar,
+    UnitInfo, kNoParentUnitId, kNoProgramListId, kRootUnitId,
 };
 use tutti_vst3_sys::Steinberg::{
     FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, TUID, kInvalidArgument,
@@ -106,6 +107,7 @@ impl Class for Controller {
         IEditController,
         IEditControllerHostEditing,
         IUnitInfo,
+        INoteExpressionController,
         IConnectionPoint,
         IMidiMapping,
         IInfoListener,
@@ -144,14 +146,19 @@ fn has_program_param(told: u8) -> bool {
 }
 
 /// The root, `Voices` and `Voices/Filter`, which group paths name, and two units with pitch names, as
-/// `(id, parent, name)`.
-const UNITS: [(i32, i32, &str); 5] = [
+/// `(id, parent, name)`. The last is one no host can place, its id and parent both the root's: what JUCE gives a
+/// parameter group with an empty id.
+const UNITS: [(i32, i32, &str); 6] = [
     (kRootUnitId, kNoParentUnitId, "Root"),
     (1, kRootUnitId, "Voices"),
     (2, 1, "Filter"),
     (DRUMS, kRootUnitId, "Drums"),
     (BANK, kRootUnitId, "Bank"),
+    (kRootUnitId, kRootUnitId, "Nameless"),
 ];
+
+/// The list `Voices` names, which is none of [`LISTS`].
+const NO_SUCH_LIST: i32 = 999;
 
 /// The program lists, as `(id, unit, programs)`.
 const LISTS: [(i32, i32, i32); 3] = [(1, kRootUnitId, 1), (DRUMS, DRUMS, 1), (BANK, BANK, 2)];
@@ -382,6 +389,45 @@ impl IEditControllerHostEditingTrait for Controller {
     }
 }
 
+/// The plugin takes every predefined note expression, and its list is empty: a host sends by the interface alone.
+impl INoteExpressionControllerTrait for Controller {
+    unsafe fn getNoteExpressionCount(&self, _bus: i32, _channel: i16) -> i32 {
+        0
+    }
+
+    unsafe fn getNoteExpressionInfo(
+        &self,
+        _bus: i32,
+        _channel: i16,
+        _index: i32,
+        _info: *mut NoteExpressionTypeInfo,
+    ) -> tresult {
+        kInvalidArgument
+    }
+
+    unsafe fn getNoteExpressionStringByValue(
+        &self,
+        _bus: i32,
+        _channel: i16,
+        _id: u32,
+        _value: f64,
+        _string: *mut String128,
+    ) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn getNoteExpressionValueByString(
+        &self,
+        _bus: i32,
+        _channel: i16,
+        _id: u32,
+        _string: *const TChar,
+        _value: *mut f64,
+    ) -> tresult {
+        kResultFalse
+    }
+}
+
 impl IUnitInfoTrait for Controller {
     unsafe fn getUnitCount(&self) -> i32 {
         UNITS.len() as i32
@@ -400,6 +446,10 @@ impl IUnitInfoTrait for Controller {
             .iter()
             .find(|&&(_, unit, _)| unit == id)
             .map_or(kNoProgramListId, |&(list, _, _)| list);
+        // A unit that names a list the plugin does not have, as the SDK's mda effects do.
+        if name == "Voices" {
+            info.programListId = NO_SUCH_LIST;
+        }
         kResultOk
     }
 

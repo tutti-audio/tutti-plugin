@@ -34,6 +34,9 @@ pub(crate) fn activate<F: Float>(
     let params = param_io::table(&mut plugin);
     let slots = params.slots();
     let mapping = Mapping::new(&mut plugin, &ports.event_inputs, params.ids());
+    // `ivstnoteexpression.h`: a plugin tells which expressions it supports through `INoteExpressionController`. Which
+    // they are can change with a preset, so only having the interface is asked.
+    let expressions = plugin.note_expressions().is_some();
     let note_ports: Vec<NotePort> = ports
         .event_inputs
         .iter()
@@ -43,7 +46,9 @@ pub(crate) fn activate<F: Float>(
                 channels: port.channels.count(),
                 notes: true,
                 chokes: false,
-                expressions: true,
+                expressions,
+                // Pressure is an event of its own (`PolyPressureEvent`), not a note expression.
+                pressure: true,
                 midi: MidiAccepts::Mapped,
                 sysex: true,
             },

@@ -139,7 +139,12 @@ impl AuParam {
 
     pub(crate) fn value_to_text(&self, value: Normalized) -> Result<String, Error> {
         let plain = self.range("value_to_text")?.unnormalize(value);
-        Ok(self.parameter.value_to_text(plain as f32))
+        self.parameter.value_to_text(plain as f32).ok_or_else(|| {
+            Error::new(
+                ErrorKind::Refused,
+                format!("value_to_text: parameter {} has no texts", self.id.get()),
+            )
+        })
     }
 
     pub(crate) fn text_to_value(&self, text: &str) -> Result<Normalized, Error> {
