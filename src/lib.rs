@@ -1,15 +1,18 @@
-//! Runs audio plugins in your app. It supports [CLAP](https://cleveraudio.org), VST 3 and, on macOS, Audio Units.
+//! Runs audio plugins in your app. It supports [CLAP](https://cleveraudio.org), VST 3 and, on
+//! macOS, Audio Units.
 //!
 //! With this crate you can:
 //!
 //! - **find** the plugins installed on the computer, with [`scan`]
 //! - **list** the presets installed for a plugin, with [`Scanner::presets`](scan::Scanner::presets)
 //! - **run** a plugin inside your app, with [`in_process`]
-//! - **run** plugins in a separate process, so that a crash does not take your app with it, with [`server`]
+//! - **run** plugins in a separate process, so that a crash does not take your app with it, with
+//!   [`server`]
 //! - **send** MIDI 2.0 to a plugin, with [`ump`]
 //! - **read and write** VST 3's `.vstpreset` files, with `vstpreset` (feature `vst3`)
-//! - **use** ARA plugins, such as pitch editors, with the feature `ara`: `in_process::Plugin::ara_factory` in your
-//!   process or `server::ara` in a server, both with the values of the `ara` crate
+//! - **use** ARA plugins, such as pitch editors, with the feature `ara`:
+//!   `in_process::Plugin::ara_factory` in your process or `server::ara` in a server, both with the
+//!   values of the `ara` crate
 //!
 //! # Getting started
 //!
@@ -47,10 +50,11 @@
 //! The repository has complete programs in
 //! [`examples`](https://github.com/tutti-audio/tutti-plugin/tree/main/examples).
 //!
-//! The items below come from the crates this one is made of, and examples on their pages use those paths:
-//! `tutti_plugin_host::X` there is `tutti_plugin::in_process::X` or `tutti_plugin::X` here, `tutti_plugin_client::X` is
-//! `server::X`, `tutti_plugin_scan` and `tutti_plugin_db` are [`scan`], `tutti_plugin_ump` is [`ump`],
-//! `tutti_plugin_types::X` is `tutti_plugin::X`, and a crate such as `tutti_units` is the module without the prefix.
+//! The items below come from the crates this one is made of, and examples on their pages use those
+//! paths: `tutti_plugin_host::X` there is `tutti_plugin::in_process::X` or `tutti_plugin::X` here,
+//! `tutti_plugin_client::X` is `server::X`, `tutti_plugin_scan` and `tutti_plugin_db` are [`scan`],
+//! `tutti_plugin_ump` is [`ump`], `tutti_plugin_types::X` is `tutti_plugin::X`, and a crate such as
+//! `tutti_units` is the module without the prefix.
 //!
 //! # In your process or in a server?
 //!
@@ -61,39 +65,45 @@
 //! | Calls to the plugin | return the answer; `load` and opening a window return a [`Reply`](in_process::Reply) | return a [`Reply`](server::Reply) to wait for |
 //! | The plugin's window | inside your window | in a window of its own, or inside yours on Windows and X11 |
 //!
-//! Both have a `Plugin`, `Controller`, `Processor` and `Editor`. A [`Plugin`](in_process::Plugin) is loaded but not
-//! playing, and [`activate`](in_process::Plugin::activate) splits it into a [`Controller`](in_process::Controller) and
-//! a [`Processor`](in_process::Processor). In a server a call returns a [`Reply`](server::Reply), a block takes two
-//! calls, `send` and `recv_deadline`, instead of `process`, and there are fewer things you can do.
+//! Both have a `Plugin`, `Controller`, `Processor` and `Editor`. A [`Plugin`](in_process::Plugin)
+//! is loaded but not playing, and [`activate`](in_process::Plugin::activate) splits it into a
+//! [`Controller`](in_process::Controller) and a [`Processor`](in_process::Processor). In a server a
+//! call returns a [`Reply`](server::Reply), a block takes two calls, `send` and `recv_deadline`,
+//! instead of `process`, and there are fewer things you can do.
 //!
-//! An Audio Unit version 3 that runs in a process of its own does not take your app with it when it crashes: in
-//! `in_process` too its blocks then fail with [`ErrorKind::Gone`], and you get [`RestartReasons::RELOAD`]. Loading an
-//! Audio Unit and opening its view need the main thread's run loop to turn, also in a command-line app.
+//! An Audio Unit version 3 that runs in a process of its own does not take your app with it when it
+//! crashes: in `in_process` too its blocks then fail with [`ErrorKind::Gone`], and you get
+//! [`RestartReasons::RELOAD`]. Loading an Audio Unit and opening its view need the main thread's
+//! run loop to turn, also in a command-line app.
 //!
-//! Scans and servers start another process. That can be your own app, started a second time: see [`ChildProgram`].
+//! Scans and servers start another process. That can be your own app, started a second time: see
+//! [`ChildProgram`].
 //!
 //! # What only `in_process` can do
 //!
-//! What the formats have in common, such as parameters, state, audio and MIDI, and the editor, works in both places.
-//! What only one of them has is reached with `as_clap_mut`, `as_vst3_mut` and `as_au_mut` on an [`in_process`] plugin,
-//! which a server does not have. Remote controls and VST 3 units are among them. If your app needs one of these, run that plugin in
-//! your process.
+//! What the formats have in common, such as parameters, state, audio and MIDI, and the editor,
+//! works in both places. What only one of them has is reached with `as_clap_mut`, `as_vst3_mut` and
+//! `as_au_mut` on an [`in_process`] plugin, which a server does not have. Remote controls and VST 3
+//! units are among them. If your app needs one of these, run that plugin in your process.
 //!
-//! See [`in_process::limits`] for the list and for what neither can do, and [`server::limits`] for what else a server
-//! leaves out.
+//! See [`in_process::limits`] for the list and for what neither can do, and [`server::limits`] for
+//! what else a server leaves out.
 //!
 //! # Features
 //!
 //! - `clap` and `vst3` (both on by default): the plugin formats. You need at least one.
-//! - `au`: Audio Units, versions 2 and 3, on macOS. You need `clap` or `vst3` with it. It does nothing on other systems.
+//! - `au`: Audio Units, versions 2 and 3, on macOS. You need `clap` or `vst3` with it. It does
+//!   nothing on other systems.
 //! - `ara`: Audio Random Access, for plugins such as pitch editors that read a whole recording.
 //! - `serde`: lets you save the plugin database and a plugin's state.
-//! - `rtkit` (on by default): on Linux, a [`server`] that the system refuses real-time priority asks the RealtimeKit
-//!   system service for it. RealtimeKit ends a server, with every plugin in it, when a plugin runs for longer than 0.2 s
-//!   (its default) on an audio thread without pausing, and it gives one user a limited number of real-time threads, so a
-//!   large project can be refused some: [`Controller::realtime_error`](server::Controller::realtime_error) tells you, and
-//!   says how to allow your user real-time priority without it. It does nothing on other systems. Turn it off with
-//!   `default-features = false`, which turns `clap` and `vst3` off too: name the ones you want.
+//! - `rtkit` (on by default): on Linux, a [`server`] that the system refuses real-time priority
+//!   asks the RealtimeKit system service for it. RealtimeKit ends a server, with every plugin in
+//!   it, when a plugin runs for longer than 0.2 s (its default) on an audio thread without pausing,
+//!   and it gives one user a limited number of real-time threads, so a large project can be refused
+//!   some: [`Controller::realtime_error`](server::Controller::realtime_error) tells you, and says
+//!   how to allow your user real-time priority without it. It does nothing on other systems. Turn
+//!   it off with `default-features = false`, which turns `clap` and `vst3` off too: name the ones
+//!   you want.
 #![forbid(unsafe_code)]
 
 use std::io;
@@ -159,15 +169,16 @@ pub use tutti_rt_main_thread::MainThreadMarker;
 
 /// Runs plugins inside your app.
 ///
-/// This is the simplest way to use a plugin. If the plugin crashes, your app crashes too; to avoid that, use
-/// [`server`]. An Audio Unit version 3 that runs in a process of its own does not take your app with it.
+/// This is the simplest way to use a plugin. If the plugin crashes, your app crashes too; to avoid
+/// that, use [`server`]. An Audio Unit version 3 that runs in a process of its own does not take
+/// your app with it.
 ///
-/// [`Plugin::load`](in_process::Plugin::load) and opening an editor return a [`Reply`](in_process::Reply); the other
-/// calls return the answer. Loading an Audio Unit and opening its view need the main thread's run loop to turn, also in
-/// a command-line app.
+/// [`Plugin::load`](in_process::Plugin::load) and opening an editor return a
+/// [`Reply`](in_process::Reply); the other calls return the answer. Loading an Audio Unit and
+/// opening its view need the main thread's run loop to turn, also in a command-line app.
 ///
-/// Start with [`Plugin::load`](in_process::Plugin::load). For ARA, start with `Plugin::ara_factory` (feature `ara`).
-/// What it cannot do is in [`limits`](in_process::limits).
+/// Start with [`Plugin::load`](in_process::Plugin::load). For ARA, start with `Plugin::ara_factory`
+/// (feature `ara`). What it cannot do is in [`limits`](in_process::limits).
 ///
 /// # Examples
 ///
@@ -191,8 +202,9 @@ pub use tutti_rt_main_thread::MainThreadMarker;
 pub mod in_process {
     #[cfg(unix)]
     pub use tutti_plugin_host::FdEvents;
-    /// Here, [`ump`](crate::ump) converts MIDI 2.0, and [`Scanner::presets`](crate::scan::Scanner::presets) lists the
-    /// presets installed for a plugin.
+    /// Here, [`ump`](crate::ump) converts MIDI 2.0, and
+    /// [`Scanner::presets`](crate::scan::Scanner::presets) lists the presets installed for a
+    /// plugin.
     ///
     #[doc(inline)]
     pub use tutti_plugin_host::limits;
@@ -201,8 +213,9 @@ pub mod in_process {
 
 /// Runs plugins in a separate process, so that a crash does not take your app with it.
 ///
-/// Start with [`Server::spawn`](server::Server::spawn). For ARA, see `ara` below (feature `ara`). What a server cannot
-/// do is in [`limits`](server::limits), and what cannot be done in any host in [`in_process::limits`].
+/// Start with [`Server::spawn`](server::Server::spawn). For ARA, see `ara` below (feature `ara`).
+/// What a server cannot do is in [`limits`](server::limits), and what cannot be done in any host in
+/// [`in_process::limits`].
 ///
 /// # Examples
 ///
@@ -236,8 +249,9 @@ pub mod server {
     #[doc(inline)]
     pub use tutti_plugin_client::limits;
 
-    /// The guide below imports from `tutti_plugin_client`. From this crate, `Server` is in [`server`](crate::server),
-    /// `tutti_ara` is [`ara`](mod@crate::ara) and `tutti_units` is [`units`](crate::units).
+    /// The guide below imports from `tutti_plugin_client`. From this crate, `Server` is in
+    /// [`server`](crate::server), `tutti_ara` is [`ara`](mod@crate::ara) and `tutti_units` is
+    /// [`units`](crate::units).
     ///
     #[cfg(feature = "ara")]
     #[doc(inline)]
@@ -246,8 +260,8 @@ pub mod server {
 
 /// Finds the plugins installed on the computer, and their presets.
 ///
-/// A [`Scanner`](scan::Scanner) searches the plugin folders, and on macOS the system's list of Audio Units, and records what it finds in a
-/// [`Database`](scan::Database).
+/// A [`Scanner`](scan::Scanner) searches the plugin folders, and on macOS the system's list of
+/// Audio Units, and records what it finds in a [`Database`](scan::Database).
 ///
 /// # Examples
 ///
@@ -271,7 +285,8 @@ pub mod server {
 /// }
 /// ```
 ///
-/// A real app also saves the database, so that the next scan is faster. The `scan` example shows how.
+/// A real app also saves the database, so that the next scan is faster. The `scan` example shows
+/// how.
 ///
 /// List only the instruments of a database:
 ///
@@ -289,8 +304,9 @@ pub mod server {
 /// # list_instruments(&Database::new());
 /// ```
 ///
-/// List the presets of a plugin, to show in a preset browser. [`Scanner::presets`](scan::Scanner::presets) says
-/// where they come from, and [`Preset`](scan::Preset) how to load one.
+/// List the presets of a plugin, to show in a preset browser.
+/// [`Scanner::presets`](scan::Scanner::presets) says where they come from, and
+/// [`Preset`](scan::Preset) how to load one.
 ///
 /// ```no_run
 /// use tutti_plugin::scan::{Database, Scanner};
@@ -321,7 +337,8 @@ pub mod scan {
 /// Converts between MIDI 2.0 messages and plugin events.
 ///
 /// A [`Converter`](ump::Converter) turns the messages of a MIDI input into events for a plugin, and
-/// [`to_ump`](ump::to_ump) turns a plugin's events back into messages, SysEx messages and note expressions included.
+/// [`to_ump`](ump::to_ump) turns a plugin's events back into messages, SysEx messages and note
+/// expressions included.
 ///
 /// # Examples
 ///
@@ -361,9 +378,9 @@ pub mod ump {
 
 /// Your own app, used as the program that scans and servers start.
 ///
-/// Scans and servers run plugins in another process, and that process needs a program. Instead of shipping a second
-/// one, your app can start itself again: [`init`](Self::init) notices when that has happened and does the work of the
-/// child process.
+/// Scans and servers run plugins in another process, and that process needs a program. Instead of
+/// shipping a second one, your app can start itself again: [`init`](Self::init) notices when that
+/// has happened and does the work of the child process.
 ///
 /// # Examples
 ///
@@ -384,11 +401,12 @@ pub struct ChildProgram(PathBuf);
 impl ChildProgram {
     /// Does the work of a child process if this is one, and otherwise returns your app's program.
     ///
-    /// Call this first in `main`. In a child process it never returns, so anything before it also runs in every child.
+    /// Call this first in `main`. In a child process it never returns, so anything before it also
+    /// runs in every child.
     ///
-    /// If your app starts slowly, you can use a small program of your own instead, whose `main` only calls this
-    /// function. Give its path to scans and servers. You also need one to run plugins built for another processor than
-    /// your app.
+    /// If your app starts slowly, you can use a small program of your own instead, whose `main`
+    /// only calls this function. Give its path to scans and servers. You also need one to run
+    /// plugins built for another processor than your app.
     ///
     /// # Errors
     ///
@@ -409,3 +427,7 @@ impl AsRef<Path> for ChildProgram {
         &self.0
     }
 }
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

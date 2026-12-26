@@ -1,5 +1,9 @@
 # tutti-plugin
 
+[![CI](https://github.com/tutti-audio/tutti-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/tutti-audio/tutti-plugin/actions/workflows/ci.yml)
+![Rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange)
+![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue)
+
 Runs audio plugins in your app. It supports CLAP, VST 3 and, on macOS, Audio Units.
 
 With this crate you can:
@@ -140,23 +144,12 @@ Your app needs only `tutti-plugin`. It is made of smaller crates, which are in t
 | [`tutti-plugin-types`](crates/tutti-plugin-types) | events, parameters, ports and other types the crates share |
 | [`tutti-plugin-child`](crates/tutti-plugin-child) | a few Windows calls for child processes |
 
-The bindings to [CLAP](https://github.com/free-audio/clap), VST® 3 and Audio Units are in
-[tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats).
+The code that speaks each format, [CLAP](https://github.com/free-audio/clap), VST® 3 and Audio
+Units, is in [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats).
 
-## Testing
+## Contributing
 
-```bash
-cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
-cargo build -p tutti-fault-plugin                                                # the library the scanner's and server's tests open
-cargo build -p tutti-shared-plugin                                               # the library the scanner's and server's tests open
-cargo build -p tutti-ara-test-shell --lib --examples                             # the ARA plugin the contract's ARA tests open, and on macOS its server
-cargo nextest run --workspace --all-features   # not `cargo test`: nextest isolates each test
-cargo test --workspace --all-features --doc    # nextest does not run doctests
-```
-
-A missing plugin library fails the tests; it never skips them. Run the same with and without `--all-features`, and with
-`--features clap` and `--features vst3` alone. [`ci.yml`](.github/workflows/ci.yml) has the full list CI
-runs.
+[`CONTRIBUTING.md`](CONTRIBUTING.md) says how to check and test a change.
 
 ## Status
 
