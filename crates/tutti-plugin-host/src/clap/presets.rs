@@ -1,5 +1,5 @@
-//! CLAP's preset loading (`preset-load.h`): the plugin reads the preset itself, and says how it went through the
-//! host's `loaded` and `on_error`.
+//! CLAP's preset loading (`preset-load.h`): the plugin reads the preset itself, and says how it
+//! went through the host's `loaded` and `on_error`.
 
 use tutti_clap::{Main, Plugin, PresetLocation as Location};
 use tutti_plugin_types::{Error, ErrorKind, PresetLocation};

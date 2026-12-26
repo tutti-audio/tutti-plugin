@@ -2,7 +2,8 @@
 
 use tutti_plugin_types::{Error, ErrorKind};
 
-/// The layer's kind for VST 3's. `WrongState` (a call out of order) is `Refused`, as CLAP's out-of-order kinds are.
+/// The layer's kind for VST 3's. `WrongState` (a call out of order) is `Refused`, as CLAP's
+/// out-of-order kinds are.
 pub(crate) fn vst3_kind(kind: tutti_vst3::ErrorKind) -> ErrorKind {
     use tutti_vst3::ErrorKind as K;
     match kind {
@@ -21,7 +22,8 @@ pub(crate) fn vst3_kind(kind: tutti_vst3::ErrorKind) -> ErrorKind {
     }
 }
 
-/// VST 3's error, with `reason` (what the layer was doing, `"<call>: ..."`) and the binding's error as the cause.
+/// VST 3's error, with `reason` (what the layer was doing, `"<call>: ..."`) and the binding's error
+/// as the cause.
 pub(crate) fn vst3(reason: impl Into<String>, error: tutti_vst3::Error) -> Error {
     Error::new(vst3_kind(error.kind()), reason).with_source(error)
 }

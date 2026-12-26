@@ -1,5 +1,5 @@
-//! The VST 3 audio path: the binding's processor and the lists the plugin writes to. The binding gives an inactive bus
-//! its own silent buffers, so a block names the active ones.
+//! The VST 3 audio path: the binding's processor and the lists the plugin writes to. The binding
+//! gives an inactive bus its own silent buffers, so a block names the active ones.
 
 use std::mem;
 
@@ -31,11 +31,14 @@ pub(crate) struct Vst3ProcessorBinding {
     max_block: usize,
     /// The parameter values on their way to the plugin.
     params: ProcessorParams,
-    /// The list the block's events are written to, empty between blocks and with room for the most one carries.
+    /// The list the block's events are written to, empty between blocks and with room for the most
+    /// one carries.
     list: Vec<Timed<Event<'static>>>,
-    /// The list of the block's parameter queues, empty between blocks and with room for [`PARAM_QUEUES`].
+    /// The list of the block's parameter queues, empty between blocks and with room for
+    /// [`PARAM_QUEUES`].
     queues: Vec<ParamQueue<'static>>,
-    /// Where the plugin's events and parameter changes go: always passed, since some plugins break on a null list.
+    /// Where the plugin's events and parameter changes go: always passed, since some plugins break
+    /// on a null list.
     events: OutEvents,
     changes: OutChanges,
 }
@@ -181,7 +184,8 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
         result.and(stopped)
     }
 
-    /// The events and parameter changes the binding's lists refused, and the panics it caught on the audio side.
+    /// The events and parameter changes the binding's lists refused, and the panics it caught on
+    /// the audio side.
     fn counts(&self) -> (Losses, u64) {
         let counts = self.processor.counts();
         (counts.events_lost + counts.changes_lost, counts.panics)
@@ -232,7 +236,8 @@ fn invalid(reason: &'static str) -> ProcessError {
     ProcessError::new(ErrorKind::InvalidInput, reason)
 }
 
-/// The activation refuses a plugin with more ports than a block's list holds, so this is not reached.
+/// The activation refuses a plugin with more ports than a block's list holds, so this is not
+/// reached.
 fn too_many() -> ProcessError {
     invalid("process: more active ports than a block holds")
 }

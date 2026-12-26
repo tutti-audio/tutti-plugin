@@ -6,18 +6,20 @@ use tutti_plugin_types::{AutomationState, ControlMapping, Error, ErrorKind, Para
 use crate::Controller;
 
 impl Controller {
-    /// Tells the plugin what your app does with the automation of a parameter, to show in its window. A `color` is the
-    /// one to show it in.
+    /// Tells the plugin what your app does with the automation of a parameter, to show in its
+    /// window. A `color` is the one to show it in.
     ///
-    /// Call it when it changes. The plugin does not save it, and may forget it when it is deactivated: say it again
-    /// after you activate the plugin.
+    /// Call it when it changes. The plugin does not save it, and may forget it when it is
+    /// deactivated: say it again after you activate the plugin.
     ///
     /// # Errors
     ///
-    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
-    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin does not show automation. No Audio Unit does.
-    /// - [`Refused`](crate::ErrorKind::Refused): the VST 3 plugin did not accept it. A plugin can also fail with
-    ///   another kind.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it
+    ///   was activated.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin does not show automation. No
+    ///   Audio Unit does.
+    /// - [`Refused`](crate::ErrorKind::Refused): the VST 3 plugin did not accept it. A plugin can
+    ///   also fail with another kind.
     ///
     /// # Examples
     ///
@@ -33,9 +35,10 @@ impl Controller {
     /// # Format details
     ///
     /// - CLAP: `param-indication`, for the one parameter.
-    /// - VST 3: `IAutomationState`, which is for the whole plugin and has no colour. The plugin is told that your app
-    ///   reads automation while a parameter is [`Playing`](AutomationState::Playing), and that it writes automation
-    ///   while one is [`Recording`](AutomationState::Recording).
+    /// - VST 3: `IAutomationState`, which is for the whole plugin and has no colour. The plugin is
+    ///   told that your app reads automation while a parameter is
+    ///   [`Playing`](AutomationState::Playing), and that it writes automation while one is
+    ///   [`Recording`](AutomationState::Recording).
     pub fn show_automation(
         &mut self,
         id: ParamId,
@@ -46,15 +49,17 @@ impl Controller {
         self.binding.show_automation(id, state, color)
     }
 
-    /// Tells the plugin which knob of a hardware controller changes a parameter, to show in its window. `None` is no
-    /// knob.
+    /// Tells the plugin which knob of a hardware controller changes a parameter, to show in its
+    /// window. `None` is no knob.
     ///
     /// Call it when it changes. The plugin does not save it.
     ///
     /// # Errors
     ///
-    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
-    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin does not show it. Only a CLAP plugin can.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it
+    ///   was activated.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin does not show it. Only a CLAP
+    ///   plugin can.
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): a text holds a NUL byte.
     ///
     /// # Examples

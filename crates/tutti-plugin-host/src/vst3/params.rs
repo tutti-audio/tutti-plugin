@@ -9,11 +9,12 @@ use tutti_vst3::{
 use crate::convert;
 use crate::vst3::error_map;
 
-/// The plugin's parameters in the controller's order, one item per declared parameter: one that cannot be read is an
-/// error in its place.
+/// The plugin's parameters in the controller's order, one item per declared parameter: one that
+/// cannot be read is an error in its place.
 ///
-/// The plain range is what the controller answers for the normalized values 0 and 1, the lesser first, and the default
-/// is its plain value at the declared normalized default (the start of the range when the plugin declares none).
+/// The plain range is what the controller answers for the normalized values 0 and 1, the lesser
+/// first, and the default is its plain value at the declared normalized default (the start of the
+/// range when the plugin declares none).
 pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Vec<Result<ParamInfo, Error>> {
     let units = units(plugin.units());
     listed(plugin.params(), &units)
@@ -104,8 +105,9 @@ fn describe(
     )
 }
 
-/// The six flags both formats share. A program-change parameter has no flag of its own here. `kIsHidden` implies
-/// `kIsReadOnly` (`ivsteditcontroller.h`), so a hidden parameter is read-only whether or not the plugin says so.
+/// The six flags both formats share. A program-change parameter has no flag of its own here.
+/// `kIsHidden` implies `kIsReadOnly` (`ivsteditcontroller.h`), so a hidden parameter is read-only
+/// whether or not the plugin says so.
 pub(super) fn flags(flags: Flags) -> ParamFlags {
     [
         (Flags::CAN_AUTOMATE, ParamFlags::AUTOMATABLE),

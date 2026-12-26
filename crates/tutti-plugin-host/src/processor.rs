@@ -13,10 +13,11 @@ use crate::ara;
 use crate::input::BlockInput;
 use tutti_plugin_types::{ProcessError, PushError};
 
-/// What a format does on the audio thread for one activation: its half of [`Processor`], which keeps the rules on it
-/// (no allocation, free, lock, wait or log).
+/// What a format does on the audio thread for one activation: its half of [`Processor`], which
+/// keeps the rules on it (no allocation, free, lock, wait or log).
 pub(crate) trait ProcessorBinding<F: Float>: Send {
-    /// Runs one block with the events and parameter changes of `input`, and writes what the plugin wrote to `out`.
+    /// Runs one block with the events and parameter changes of `input`, and writes what the plugin
+    /// wrote to `out`.
     fn process(
         &mut self,
         block: Process<'_, '_, '_, F>,
@@ -24,15 +25,15 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
         out: &mut Output,
     ) -> Result<ProcessStatus, ProcessError>;
 
-    /// Gives the plugin the waiting values with no audio, and writes what it wrote to `out`. What `input` has pushed
-    /// for the next block is left alone.
+    /// Gives the plugin the waiting values with no audio, and writes what it wrote to `out`. What
+    /// `input` has pushed for the next block is left alone.
     fn flush(&mut self, input: &mut BlockInput, out: &mut Output) -> Result<(), ProcessError>;
 
     /// Clears the plugin's audio state.
     fn reset(&mut self) -> Result<(), ProcessError>;
 
-    /// Records `value` for the parameter in `slot`, to be given to the plugin as a value the controller set is, and as
-    /// a newer one than any the controller has set by now.
+    /// Records `value` for the parameter in `slot`, to be given to the plugin as a value the
+    /// controller set is, and as a newer one than any the controller has set by now.
     fn set(&mut self, slot: usize, value: Normalized);
 
     /// Whether a recorded value has not been taken by the plugin yet.
@@ -44,29 +45,31 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
     /// Whether the plugin's user has a gesture open on the parameter `id`.
     fn in_gesture(&self, id: ParamId) -> bool;
 
-    /// Whether blocks and flushes since the last call wrote something the controller's next take reads.
+    /// Whether blocks and flushes since the last call wrote something the controller's next take
+    /// reads.
     fn take_for_controller(&mut self) -> bool;
 
     /// Every value set that the plugin has not taken, in id order.
     fn untaken_values(&mut self) -> Vec<(ParamId, Normalized)>;
 
-    /// The gestures that blocks and flushes changed since the last call. A format whose gestures are the controller's
-    /// has none.
+    /// The gestures that blocks and flushes changed since the last call. A format whose gestures
+    /// are the controller's has none.
     fn take_gestures(&mut self, _changed: &mut dyn FnMut(ParamId, bool)) {}
 }
 
 /// The audio-thread half of an active plugin.
 ///
-/// Move it into your audio callback. For each block, push the notes and parameter changes, then call
-/// [`process`](Self::process). You get a processor, together with its [`Controller`](crate::Controller), from
-/// [`Plugin::activate`](crate::Plugin::activate).
+/// Move it into your audio callback. For each block, push the notes and parameter changes, then
+/// call [`process`](Self::process). You get a processor, together with its
+/// [`Controller`](crate::Controller), from [`Plugin::activate`](crate::Plugin::activate).
 ///
-/// Its methods are safe to call in an audio callback: they never allocate, lock or wait. What a plugin does inside is
-/// its own; see [`reset`](Self::reset) for Audio Units.
+/// Its methods are safe to call in an audio callback: they never allocate, lock or wait. What a
+/// plugin does inside is its own; see [`reset`](Self::reset) for Audio Units.
 ///
 /// When you are done, stop the callback and give the processor back to
-/// [`Controller::deactivate`](crate::Controller::deactivate) or [`Controller::close`](crate::Controller::close). If you
-/// drop it instead, do that outside the audio callback.
+/// [`Controller::deactivate`](crate::Controller::deactivate) or
+/// [`Controller::close`](crate::Controller::close). If you drop it instead, do that outside the
+/// audio callback.
 ///
 /// # Examples
 ///
@@ -89,14 +92,16 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
 ///
 /// # Details
 ///
-/// [`process`](Self::process), [`flush`](Self::flush) and [`reset`](Self::reset) of a CLAP or VST 3 plugin fail on the
-/// thread that loaded it. They treat denormal numbers as zero while the plugin runs, and restore your thread's setting afterwards.
+/// [`process`](Self::process), [`flush`](Self::flush) and [`reset`](Self::reset) of a CLAP or VST 3
+/// plugin fail on the thread that loaded it. They treat denormal numbers as zero while the plugin
+/// runs, and restore your thread's setting afterwards.
 pub struct Processor<F: Float> {
     binding: Box<dyn ProcessorBinding<F>>,
     /// Boxed so that a [`Processor`] moves and is handed back at a small size.
     input: Box<BlockInput>,
     instance: InstanceId,
-    /// The counts kept here; the others are the binding's and the input's. Boxed for the size, as `input`.
+    /// The counts kept here; the others are the binding's and the input's. Boxed for the size, as
+    /// `input`.
     counts: Box<ProcessorCounts>,
 }
 
@@ -127,17 +132,17 @@ impl<F: Float> Processor<F> {
 
     /// Sends a note or another event to the plugin with the next block.
     ///
-    /// `event.offset` says when it happens, counted in samples from the start of the block. Push events in the order
-    /// they happen.
+    /// `event.offset` says when it happens, counted in samples from the start of the block. Push
+    /// events in the order they happen.
     ///
-    /// A note-on without an id is given one. A note-off or note expression without an id is for the oldest note still
-    /// sounding with the same port, channel and key.
+    /// A note-on without an id is given one. A note-off or note expression without an id is for the
+    /// oldest note still sounding with the same port, channel and key.
     ///
     /// # Errors
     ///
-    /// The error holds the event, and its [`kind`](PushError::kind) says what was wrong: the port, the channel, the
-    /// order, or an event the plugin does not accept, for example. A refused event is counted in
-    /// [`input_events_lost`](ProcessorCounts::input_events_lost).
+    /// The error holds the event, and its [`kind`](PushError::kind) says what was wrong: the port,
+    /// the channel, the order, or an event the plugin does not accept, for example. A refused event
+    /// is counted in [`input_events_lost`](ProcessorCounts::input_events_lost).
     ///
     /// # Examples
     ///
@@ -175,25 +180,30 @@ impl<F: Float> Processor<F> {
     /// | [`Midi`](Event::Midi) | ports that take MIDI, any message but notes | polyphonic key pressure; control change, channel pressure and pitch bend if the plugin has a parameter for them | every event port |
     /// | [`SysEx`](Event::SysEx) | ports that take MIDI | every event port | every event port |
     ///
-    /// An Audio Unit is sent all of these as MIDI 2.0 messages. A bank select goes with the next program change. A data
-    /// entry becomes a message with the RPN or NRPN that is selected and its value so far. These have no message, and are
-    /// counted in [`input_events_lost`](ProcessorCounts::input_events_lost): a volume expression above 1, a data
-    /// entry (controller 6) with no RPN or NRPN selected, and a velocity prefix (controller 88). The lower half of a data
-    /// entry (controller 38) with none selected changes nothing and is not counted.
+    /// An Audio Unit is sent all of these as MIDI 2.0 messages. A bank select goes with the next
+    /// program change. A data entry becomes a message with the RPN or NRPN that is selected and its
+    /// value so far.
     ///
-    /// VST 3 has no MIDI controllers. A plugin can instead name a parameter for each one (`IMidiMapping`), and the
-    /// message then changes that parameter. It counts as a parameter change and not as an event, and changes even a
-    /// hidden or read-only parameter.
+    /// These have no message, and are counted in
+    /// [`input_events_lost`](ProcessorCounts::input_events_lost): a volume expression above 1, a
+    /// data entry (controller 6) with no RPN or NRPN selected, and a velocity prefix (controller
+    /// 88). The lower half of a data entry (controller 38) with none selected changes nothing and
+    /// is not counted.
+    ///
+    /// VST 3 has no MIDI controllers. A plugin can instead name a parameter for each one
+    /// (`IMidiMapping`), and the message then changes that parameter. It counts as a parameter
+    /// change and not as an event, and changes even a hidden or read-only parameter.
     ///
     /// # Details
     ///
-    /// - The next call to [`process`](Self::process) uses up what you pushed, even if it fails. [`flush`](Self::flush)
-    ///   does not.
-    /// - For events at the same offset, the plugin gets parameter changes first, then modulations, SysEx, MIDI messages
-    ///   that are not for one note, note-offs, note-ons and chokes (in the order you pushed them), and note expressions
-    ///   and key pressure. The note-off of a note that starts at the same offset comes last.
-    /// - If [`push_param`](Self::push_param) and a MIDI message change the same VST 3 parameter at the same offset,
-    ///   `push_param` wins.
+    /// - The next call to [`process`](Self::process) uses up what you pushed, even if it fails.
+    ///   [`flush`](Self::flush) does not.
+    /// - For events at the same offset, the plugin gets parameter changes first, then modulations,
+    ///   SysEx, MIDI messages that are not for one note, note-offs, note-ons and chokes (in the
+    ///   order you pushed them), and note expressions and key pressure. The note-off of a note that
+    ///   starts at the same offset comes last.
+    /// - If [`push_param`](Self::push_param) and a MIDI message change the same VST 3 parameter at
+    ///   the same offset, `push_param` wins.
     /// - A choked note is forgotten: [`reset`](Self::reset) sends no note-off for it.
     /// - The bytes of a [`SysEx`](Event::SysEx) event are copied.
     pub fn push_event<'a>(
@@ -205,17 +215,19 @@ impl<F: Float> Processor<F> {
 
     /// Changes a parameter at an exact point in the next block. Use it to play automation.
     ///
-    /// `change.offset` says when, counted in samples from the start of the block. Push changes in the order they
-    /// happen. The value jumps at that point; for a ramp, push several changes.
+    /// `change.offset` says when, counted in samples from the start of the block. Push changes in
+    /// the order they happen. The value jumps at that point; for a ramp, push several changes.
     ///
     /// For a change that needs no exact time, such as a knob your user turns, use
     /// [`Controller::set`](crate::Controller::set).
     ///
     /// # Errors
     ///
-    /// The error holds the change, and its [`kind`](PushError::kind) says what was wrong: the plugin has no such
-    /// parameter, it is read-only, it is one an Audio Unit changes outside the audio only, the offset is past the
-    /// largest block, the change is out of order, or there is no room left. A refused change is counted in [`input_params_lost`](ProcessorCounts::input_params_lost).
+    /// The error holds the change, and its [`kind`](PushError::kind) says what was wrong: the
+    /// plugin has no such parameter, it is read-only, it is one an Audio Unit changes outside the
+    /// audio only, the offset is past the largest block, the change is out of order, or there is no
+    /// room left. A refused change is counted in
+    /// [`input_params_lost`](ProcessorCounts::input_params_lost).
     ///
     /// # Examples
     ///
@@ -239,13 +251,14 @@ impl<F: Float> Processor<F> {
     ///
     /// # Details
     ///
-    /// - A value from [`Controller::set`](crate::Controller::set) arrives at the start of the block. If you also push a
-    ///   change at offset 0, the pushed one wins.
+    /// - A value from [`Controller::set`](crate::Controller::set) arrives at the start of the
+    ///   block. If you also push a change at offset 0, the pushed one wins.
     /// - [`flush`](Self::flush) does not deliver pushed changes; they stay for the next block.
-    /// - [`Controller::value`](crate::Controller::value) returns a pushed value once the plugin reports it. For a VST 3
-    ///   plugin that is after the block and the next [`Controller::take_notices`](crate::Controller::take_notices).
-    /// - VST 3 draws a line between the points of a parameter. To keep the jump, it is also given the old value one
-    ///   sample before the change.
+    /// - [`Controller::value`](crate::Controller::value) returns a pushed value once the plugin
+    ///   reports it. For a VST 3 plugin that is after the block and the next
+    ///   [`Controller::take_notices`](crate::Controller::take_notices).
+    /// - VST 3 draws a line between the points of a parameter. To keep the jump, it is also given
+    ///   the old value one sample before the change.
     pub fn push_param(
         &mut self,
         change: Timed<ParamChange>,
@@ -253,34 +266,35 @@ impl<F: Float> Processor<F> {
         self.input.push_param(change)
     }
 
-    /// Modulates a parameter from an exact point in the next block. The plugin adds the amount to the parameter's
-    /// value, as an LFO does.
+    /// Modulates a parameter from an exact point in the next block. The plugin adds the amount to
+    /// the parameter's value, as an LFO does.
     ///
-    /// The amount is a fraction of the parameter's range: 0.5 adds half of the range, and -0.25 takes away a quarter of
-    /// it.
+    /// The amount is a fraction of the parameter's range: 0.5 adds half of the range, and -0.25
+    /// takes away a quarter of it.
     ///
-    /// A modulation lasts until you push another one for the same parameter. Push an amount of 0 to end it. The
-    /// parameter's own value does not change, so a modulation is not part of
+    /// A modulation lasts until you push another one for the same parameter. Push an amount of 0 to
+    /// end it. The parameter's own value does not change, so a modulation is not part of
     /// [`Controller::value`](crate::Controller::value) or of a saved state.
     ///
-    /// Only parameters with [`ParamFlags::MODULATABLE`](crate::ParamFlags::MODULATABLE) can be modulated.
-    /// VST 3 and Audio Unit parameters never can.
+    /// Only parameters with [`ParamFlags::MODULATABLE`](crate::ParamFlags::MODULATABLE) can be
+    /// modulated. VST 3 and Audio Unit parameters never can.
     ///
     /// # Errors
     ///
-    /// The error holds the modulation, and its [`kind`](PushError::kind) says what was wrong: the plugin has no such
-    /// parameter, it cannot be modulated, the offset is past the largest block, the modulation is out of order, or
-    /// there is no room left. A refused modulation is counted in
+    /// The error holds the modulation, and its [`kind`](PushError::kind) says what was wrong: the
+    /// plugin has no such parameter, it cannot be modulated, the offset is past the largest block,
+    /// the modulation is out of order, or there is no room left. A refused modulation is counted in
     /// [`input_params_lost`](ProcessorCounts::input_params_lost).
     ///
     /// # Details
     ///
     /// - Modulations share their room with parameter changes
-    ///   ([`Capacity::param_changes`](crate::Capacity::param_changes)). At the same offset, the plugin gets the
-    ///   parameter's value first.
-    /// - If a block fails, the modulations pushed for it are lost, including an amount of 0 that would have ended one.
-    /// - CLAP does not say whether a modulation survives a [`reset`](Self::reset), a deactivation or a restored state.
-    ///   Push it again after any of these.
+    ///   ([`Capacity::param_changes`](crate::Capacity::param_changes)). At the same offset, the
+    ///   plugin gets the parameter's value first.
+    /// - If a block fails, the modulations pushed for it are lost, including an amount of 0 that
+    ///   would have ended one.
+    /// - CLAP does not say whether a modulation survives a [`reset`](Self::reset), a deactivation
+    ///   or a restored state. Push it again after any of these.
     /// - The modulation is for all notes, ports, channels and keys.
     pub fn push_modulation(
         &mut self,
@@ -291,34 +305,58 @@ impl<F: Float> Processor<F> {
 
     /// Sets a parameter to a value from the audio thread.
     ///
-    /// The plugin is given the value at the start of the next block or [`flush`](Self::flush), before the changes you
-    /// [pushed](Self::push_param), so that a change pushed for that block wins. A value the block has no room for, or
-    /// that was set for a block that does not run, waits for a later one.
-    /// [`has_pending_values`](Self::has_pending_values) says whether any still wait.
+    /// The plugin is given the value at the start of the next block or [`flush`](Self::flush),
+    /// before the changes you [pushed](Self::push_param), so that a change pushed for that block
+    /// wins. A value the block has no room for, or that was set for a block that does not run,
+    /// waits for a later one. [`has_pending_values`](Self::has_pending_values) says whether any
+    /// still wait.
     ///
-    /// The value is newer than every one [`Controller::set`](crate::Controller::set) or your user's edit in the
-    /// plugin's window recorded before this call.
+    /// The value is newer than every one [`Controller::set`](crate::Controller::set) or your user's
+    /// edit in the plugin's window recorded before this call.
     ///
     /// Until the plugin takes it, only the processor has it: it is not in the
-    /// [`State::pending`](crate::State::pending) of [`Controller::save`](crate::Controller::save), and
-    /// [`Controller::value`](crate::Controller::value) does not answer it.
+    /// [`State::pending`](crate::State::pending) of [`Controller::save`](crate::Controller::save),
+    /// and [`Controller::value`](crate::Controller::value) does not answer it.
     /// [`Controller::deactivate`](crate::Controller::deactivate) returns it in
-    /// [`Deactivated::pending`](crate::Deactivated::pending). A state or preset that loads replaces it, also one set
-    /// while the load runs; a load that fails keeps it.
+    /// [`Deactivated::pending`](crate::Deactivated::pending). A state or preset that loads replaces
+    /// it, also one set while the load runs; a load that fails keeps it.
     ///
     /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
     ///
     /// # Errors
     ///
     /// A [`PushError`] giving the change back, counted in
-    /// [`input_params_lost`](ProcessorCounts::input_params_lost): the plugin has no such parameter, it is
-    /// read-only, its declared range is empty, or it is one an Audio Unit changes outside the audio only.
+    /// [`input_params_lost`](ProcessorCounts::input_params_lost): the plugin has no such parameter,
+    /// it is read-only, its declared range is empty, or it is one an Audio Unit changes outside the
+    /// audio only.
     ///
     /// # Format details
     ///
-    /// A VST 3 edit controller learns of the value at the next [`take_notices`](crate::Controller::take_notices) after
-    /// the block. An Audio Unit's window is not told of it. For both,
-    /// [`Controller::set_controller_value`](crate::Controller::set_controller_value) has the window show it at once.
+    /// A VST 3 edit controller learns of the value at the next
+    /// [`take_notices`](crate::Controller::take_notices) after the block. An Audio Unit's window is
+    /// not told of it. For both,
+    /// [`Controller::set_controller_value`](crate::Controller::set_controller_value) has the window
+    /// show it at once.
+    ///
+    /// # Examples
+    ///
+    /// A knob of a hardware controller, read on the audio thread:
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::tutti_units::Normalized;
+    /// use tutti_plugin_host::{Controller, ParamChange, ParamId, Processor};
+    ///
+    /// /// On the audio thread.
+    /// fn knob_turned(processor: &mut Processor<f32>, id: ParamId, value: Normalized) {
+    ///     // A refused change is counted in `counts`.
+    ///     let _ = processor.set_value(ParamChange { id, value });
+    /// }
+    ///
+    /// /// On the main thread, with the same value, so that the plugin's window shows it.
+    /// fn show(controller: &mut Controller, id: ParamId, value: Normalized) {
+    ///     let _ = controller.set_controller_value(id, value);
+    /// }
+    /// ```
     pub fn set_value(&mut self, change: ParamChange) -> Result<(), PushError<ParamChange>> {
         let slot = self.input.settable_slot(change)?;
         self.binding.set(slot, change.value);
@@ -330,12 +368,14 @@ impl<F: Float> Processor<F> {
         self.binding.untaken_values()
     }
 
-    /// Returns whether a value set with [`set_value`](Self::set_value) or [`Controller::set`](crate::Controller::set)
-    /// still waits for the plugin to take it. An Audio Unit takes a value of `Controller::set` at once; the value
-    /// counts as waiting until a block has run with it.
+    /// Returns whether a value set with [`set_value`](Self::set_value) or
+    /// [`Controller::set`](crate::Controller::set) still waits for the plugin to take it. An Audio
+    /// Unit takes a value of `Controller::set` at once; the value counts as waiting until a block
+    /// has run with it.
     ///
-    /// Use it when you have stopped sending blocks to a plugin that needs none: while this is `true`, send the next one.
-    /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
+    /// Use it when you have stopped sending blocks to a plugin that needs none: while this is
+    /// `true`, send the next one. Like [`process`](Self::process) it never allocates, frees, locks
+    /// or waits.
     #[must_use]
     pub fn has_pending_values(&mut self) -> bool {
         self.binding.has_pending_values()
@@ -343,9 +383,9 @@ impl<F: Float> Processor<F> {
 
     /// Processes one block of audio.
     ///
-    /// The plugin gets everything you pushed since the last block, reads the inputs in `block` and fills its outputs.
-    /// Samples that it does not write are silent.
-    /// The notes and parameter values that the plugin itself makes are in `out` afterwards.
+    /// The plugin gets everything you pushed since the last block, reads the inputs in `block` and
+    /// fills its outputs. Samples that it does not write are silent. The notes and parameter values
+    /// that the plugin itself makes are in `out` afterwards.
     ///
     /// A block has at least one frame. If you have no audio to process, use [`flush`](Self::flush).
     ///
@@ -354,17 +394,19 @@ impl<F: Float> Processor<F> {
     /// # Errors
     ///
     /// When this fails, fill your outputs with silence. `out` is empty, and the block is counted in
-    /// [`blocks_lost`](ProcessorCounts::blocks_lost). Events and changes you pushed for the block are lost, but values
-    /// from [`Controller::set`](crate::Controller::set) go with the next one.
+    /// [`blocks_lost`](ProcessorCounts::blocks_lost). Events and changes you pushed for the block
+    /// are lost, but values from [`Controller::set`](crate::Controller::set) go with the next one.
     ///
-    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the block is empty or longer than the largest block of the
-    ///   [`Setup`](crate::Setup), its buffers do not match the active ports, an event is past the end of
-    ///   the block, or the plugin's format cannot express the [transport](Process::transport). The plugin was not
-    ///   called.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the block is empty or longer than the
+    ///   largest block of the [`Setup`](crate::Setup), its buffers do not match the active ports,
+    ///   an event is past the end of the block, or the plugin's format cannot express the
+    ///   [transport](Process::transport). The plugin was not called.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin reported a failure.
-    /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped, or the process an Audio Unit runs in ended. You
-    ///   then also get [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD).
-    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the CLAP or VST 3 plugin.
+    /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped, or the process an Audio Unit
+    ///   runs in ended. You then also get
+    ///   [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD).
+    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the CLAP or
+    ///   VST 3 plugin.
     ///
     /// # Examples
     ///
@@ -417,35 +459,61 @@ impl<F: Float> Processor<F> {
 
     /// Delivers parameter values to the plugin without processing audio.
     ///
-    /// Call it when your app is not playing audio and you have [set](crate::Controller::set) a parameter, or when you
-    /// get [`Notice::FlushRequested`](crate::Notice::FlushRequested). Afterwards call
-    /// [`Controller::take_notices`](crate::Controller::take_notices), as you do after a block.
+    /// Call it when your app is not playing audio and you have [set](crate::Controller::set) a
+    /// parameter, or when you get [`Notice::FlushRequested`](crate::Notice::FlushRequested).
+    /// Afterwards call [`Controller::take_notices`](crate::Controller::take_notices), as you do
+    /// after a block.
     ///
-    /// `out` then holds what the plugin wrote, all at offset 0. Events and changes you pushed stay for the next block.
+    /// `out` then holds what the plugin wrote, all at offset 0. Events and changes you pushed stay
+    /// for the next block.
     ///
     /// # Errors
     ///
     /// The values are still waiting and `out` is empty, except in the last case.
     ///
     /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped.
-    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the CLAP or VST 3 plugin.
-    /// - [`Malformed`](crate::ErrorKind::Malformed): the CLAP plugin has parameters but no way to flush them.
+    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the CLAP or
+    ///   VST 3 plugin.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the CLAP plugin has parameters but no way to
+    ///   flush them.
     /// - [`Refused`](crate::ErrorKind::Refused): the VST 3 plugin reported a failure.
-    /// - [`Refused`](crate::ErrorKind::Refused) with the message "flush: processing did not stop": the values were
-    ///   delivered and `out` holds what the plugin wrote, but the VST 3 plugin did not stop processing again.
+    /// - [`Refused`](crate::ErrorKind::Refused) with the message "flush: processing did not stop":
+    ///   the values were delivered and `out` holds what the plugin wrote, but the VST 3 plugin did
+    ///   not stop processing again.
     ///
     /// # Details
     ///
-    /// - One flush delivers a limited number of values: [`Capacity::param_changes`](crate::Capacity::param_changes), and
-    ///   at most 128 parameters for VST 3. The rest go with the next flush or block.
-    /// - The plugin is called even if no value is waiting, because it may have changes of its own to report.
-    /// - For CLAP this is `clap_plugin_params.flush`. A plugin without parameters is not called. For VST 3 it is a
-    ///   `process` call with no samples.
-    /// - An Audio Unit takes values only with a block: this does nothing and returns `Ok`, also after the
-    ///   controller was dropped, and the values go with the next block.
-    /// - A failed flush is not counted in [`blocks_lost`](ProcessorCounts::blocks_lost). What the plugin writes at an
-    ///   offset other than 0 is dropped and counted in [`output_lost`](ProcessorCounts::output_lost).
+    /// - One flush delivers a limited number of values:
+    ///   [`Capacity::param_changes`](crate::Capacity::param_changes), and at most 128 parameters
+    ///   for VST 3. The rest go with the next flush or block.
+    /// - The plugin is called even if no value is waiting, because it may have changes of its own
+    ///   to report.
+    /// - For CLAP this is `clap_plugin_params.flush`. A plugin without parameters is not called.
+    ///   For VST 3 it is a `process` call with no samples.
+    /// - An Audio Unit takes values only with a block: this does nothing and returns `Ok`, also
+    ///   after the controller was dropped, and the values go with the next block.
+    /// - A failed flush is not counted in [`blocks_lost`](ProcessorCounts::blocks_lost). What the
+    ///   plugin writes at an offset other than 0 is dropped and counted in
+    ///   [`output_lost`](ProcessorCounts::output_lost).
     /// - Note-offs that a [`reset`](Self::reset) still has to send wait for the next block.
+    ///
+    /// # Examples
+    ///
+    /// Deliver what was set while playback is stopped:
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::{Output, ProcessError, Processor};
+    ///
+    /// fn while_stopped(
+    ///     processor: &mut Processor<f32>,
+    ///     output: &mut Output,
+    /// ) -> Result<(), ProcessError> {
+    ///     if processor.has_pending_values() {
+    ///         processor.flush(output)?;
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn flush(&mut self, out: &mut Output) -> Result<(), ProcessError> {
         out.clear();
         let binding = &mut *self.binding;
@@ -457,21 +525,23 @@ impl<F: Float> Processor<F> {
 
     /// Asks the plugin to clear the sound it still has, such as reverb tails and delays.
     ///
-    /// Use it when playback jumps to another place. The next block starts with a note-off for every note that was
-    /// sounding. Events you already pushed for that block are kept.
+    /// Use it when playback jumps to another place. The next block starts with a note-off for every
+    /// note that was sounding. Events you already pushed for that block are kept.
     ///
     /// # Errors
     ///
     /// Nothing was cleared.
     ///
     /// - [`Gone`](crate::ErrorKind::Gone): the controller was dropped.
-    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the CLAP or VST 3 plugin.
-    /// - [`Refused`](crate::ErrorKind::Refused): the VST 3 plugin would not stop or start processing.
+    /// - [`WrongThread`](crate::ErrorKind::WrongThread): this is the thread that loaded the CLAP or
+    ///   VST 3 plugin.
+    /// - [`Refused`](crate::ErrorKind::Refused): the VST 3 plugin would not stop or start
+    ///   processing.
     ///
     /// # Format details
     ///
-    /// Apple does not say what an Audio Unit may do here, and one that runs in a process of its own is asked there: this
-    /// can take longer than a block.
+    /// Apple does not say what an Audio Unit may do here, and one that runs in a process of its own
+    /// is asked there: this can take longer than a block.
     pub fn reset(&mut self) -> Result<(), ProcessError> {
         let binding = &mut *self.binding;
         in_plugin(&mut self.counts.ara_reads_refused, move || binding.reset())?;
@@ -481,39 +551,66 @@ impl<F: Float> Processor<F> {
 
     /// Returns whether your user is moving this parameter in the plugin's own window right now.
     ///
-    /// Use it to pause automation while the user holds a knob. Nothing is paused for you: values you set or push are
-    /// still delivered. It returns `false` if the plugin has no such parameter.
+    /// Use it to pause automation while the user holds a knob. Nothing is paused for you: values
+    /// you set or push are still delivered. It returns `false` if the plugin has no such parameter.
     ///
     /// # Format details
     ///
-    /// For a CLAP plugin the answer is as of the last block or [`flush`](Self::flush). For an Audio Unit it is as of the
-    /// last [`Controller::take_notices`](crate::Controller::take_notices). For a VST 3 plugin it is as of the last [`Controller::take_notices`](crate::Controller::take_notices) or
-    /// [`Controller::set`](crate::Controller::set), and it does not include a knob that was already held when the
-    /// plugin was activated.
+    /// For a CLAP plugin the answer is as of the last block or [`flush`](Self::flush). For an Audio
+    /// Unit it is as of the last [`Controller::take_notices`](crate::Controller::take_notices).
+    ///
+    /// For a VST 3 plugin it is as of the last
+    /// [`Controller::take_notices`](crate::Controller::take_notices) or
+    /// [`Controller::set`](crate::Controller::set), and it does not include a knob that your user
+    /// already had hold of when the plugin was activated.
+    ///
+    /// See [`take_gestures`](Self::take_gestures) for an example.
     #[must_use]
     pub fn in_gesture(&self, id: ParamId) -> bool {
         self.binding.in_gesture(id)
     }
 
     /// Whether blocks and flushes since the last call left something that only
-    /// [`Controller::take_notices`](crate::Controller::take_notices) passes on: an edit of a CLAP plugin's user, or a
-    /// value a VST 3 edit controller is to be told. What a plugin raises itself runs the host's notify function instead. Like
-    /// [`process`](Self::process) this never allocates, frees, locks or waits.
+    /// [`Controller::take_notices`](crate::Controller::take_notices) passes on: an edit of a CLAP
+    /// plugin's user, or a value a VST 3 edit controller is to be told. What a plugin raises itself
+    /// runs the host's notify function instead. Like [`process`](Self::process) this never
+    /// allocates, frees, locks or waits.
     pub fn take_for_controller(&mut self) -> bool {
         self.binding.take_for_controller()
     }
 
-    /// Calls `changed` for each parameter whose gesture began or ended in a block or flush since the last call, with
-    /// whether one is open now, as [`in_gesture`](Self::in_gesture) answers.
+    /// Calls `changed` for each parameter whose gesture began or ended in a block or flush since
+    /// the last call, with whether one is open now, as [`in_gesture`](Self::in_gesture) answers.
     ///
-    /// A gesture is your user holding a knob in the plugin's window. Like [`process`](Self::process) this never
-    /// allocates, frees, locks or waits.
+    /// A gesture is your user holding a knob in the plugin's window. Like
+    /// [`process`](Self::process) this never allocates, frees, locks or waits.
     ///
     /// # Format details
     ///
-    /// Only CLAP plugins report gestures through their blocks. A VST 3 plugin's or an Audio Unit's gestures are
-    /// [`Notice::Edit`](crate::Notice::Edit)s from [`Controller::take_notices`](crate::Controller::take_notices),
-    /// so this never calls `changed` for one.
+    /// Only CLAP plugins report gestures through their blocks. A VST 3 plugin's or an Audio Unit's
+    /// gestures are [`Notice::Edit`](crate::Notice::Edit)s from
+    /// [`Controller::take_notices`](crate::Controller::take_notices), so this never calls `changed`
+    /// for one.
+    ///
+    /// # Examples
+    ///
+    /// Pause the automation of a knob while your user is moving it:
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::{ParamId, Processor};
+    ///
+    /// fn after_block(processor: &mut Processor<f32>, automated: ParamId, play: &mut bool) {
+    ///     processor.take_gestures(|id, is_open| {
+    ///         if id == automated {
+    ///             *play = !is_open;
+    ///         }
+    ///     });
+    ///     // Or ask, at any time between blocks.
+    ///     if processor.in_gesture(automated) {
+    ///         *play = false;
+    ///     }
+    /// }
+    /// ```
     pub fn take_gestures(&mut self, mut changed: impl FnMut(ParamId, bool)) {
         self.binding.take_gestures(&mut changed);
     }
@@ -534,8 +631,8 @@ impl<F: Float> Processor<F> {
     }
 }
 
-/// Runs `call`, which enters the plugin, with denormals flushed to zero, and adds the ARA reads refused in it to
-/// `reads`: it is all this thread does meanwhile, so they are the plugin's.
+/// Runs `call`, which enters the plugin, with denormals flushed to zero, and adds the ARA reads
+/// refused in it to `reads`: it is all this thread does meanwhile, so they are the plugin's.
 fn in_plugin<R>(reads: &mut u64, call: impl FnOnce() -> R) -> R {
     let before = ara::thread_realtime_reads();
     let answer = with_no_denormals(call);

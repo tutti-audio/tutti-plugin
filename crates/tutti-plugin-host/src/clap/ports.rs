@@ -8,8 +8,8 @@ use crate::input::NotePort;
 
 /// The plugin's ports, per direction, in the order the plugin lists them.
 ///
-/// A port the layer cannot read fails the call: an index is a position in its own list, so skipping one would move
-/// every port after it.
+/// A port the layer cannot read fails the call: an index is a position in its own list, so skipping
+/// one would move every port after it.
 pub(crate) fn ports(plugin: &mut Plugin<Inactive>) -> Result<Ports, Error> {
     Ok(Ports {
         audio_inputs: audio(plugin, Direction::Input)?,
@@ -19,8 +19,9 @@ pub(crate) fn ports(plugin: &mut Plugin<Inactive>) -> Result<Ports, Error> {
     })
 }
 
-/// What each note input port takes, in port order, `ports` being the ports as [`ports`] read them. A port that cannot
-/// be read takes nothing; the ports were read before this, and a read that fails there refuses the activation.
+/// What each note input port takes, in port order, `ports` being the ports as [`ports`] read them.
+/// A port that cannot be read takes nothing; the ports were read before this, and a read that fails
+/// there refuses the activation.
 pub(crate) fn note_ports(plugin: &mut Plugin<Inactive>, ports: &[EventPort]) -> Box<[NotePort]> {
     let dialects: Vec<NoteDialects> = match plugin.note_ports() {
         None => Vec::new(),
@@ -36,8 +37,9 @@ pub(crate) fn note_ports(plugin: &mut Plugin<Inactive>, ports: &[EventPort]) -> 
         .collect()
 }
 
-/// What a port of `channels` channels takes that supports `dialects` (`ext/note-ports.h`). CLAP's note events and note
-/// expressions are the CLAP dialect's; MIDI and SysEx events are the MIDI dialects'. MIDI 2.0 is not sent.
+/// What a port of `channels` channels takes that supports `dialects` (`ext/note-ports.h`). CLAP's
+/// note events and note expressions are the CLAP dialect's; MIDI and SysEx events are the MIDI
+/// dialects'. MIDI 2.0 is not sent.
 fn note_port(channels: usize, dialects: NoteDialects) -> NotePort {
     let clap = dialects.contains(NoteDialects::CLAP);
     let midi = dialects.intersects(NoteDialects::MIDI | NoteDialects::MIDI_MPE);
@@ -129,8 +131,8 @@ fn events(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<Eve
 mod tests {
     use super::*;
 
-    /// A port that supports neither the CLAP nor a MIDI dialect (MIDI 2.0 alone) takes nothing, and one that
-    /// supports no MIDI dialect takes no MIDI and no SysEx.
+    /// A port that supports neither the CLAP nor a MIDI dialect (MIDI 2.0 alone) takes nothing, and
+    /// one that supports no MIDI dialect takes no MIDI and no SysEx.
     #[test]
     fn a_port_takes_what_its_dialects_say() {
         let port = |dialects| note_port(16, dialects);

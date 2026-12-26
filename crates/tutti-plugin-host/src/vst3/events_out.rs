@@ -1,4 +1,5 @@
-//! What a VST 3 plugin wrote in a block: its events, and its parameter changes, a queue of points per parameter.
+//! What a VST 3 plugin wrote in a block: its events, and its parameter changes, a queue of points
+//! per parameter.
 
 use tutti_events::Timed;
 use tutti_midi1::U7;
@@ -10,7 +11,8 @@ use tutti_vst3::{DataKind, Event, EventBody, OutChanges, OutEvents};
 use crate::vst3::expression;
 use crate::vst3::param_io::ProcessorParams;
 
-/// Gives `output` what the plugin wrote: its events, and every point of the changes, merged into one list by offset.
+/// Gives `output` what the plugin wrote: its events, and every point of the changes, merged into
+/// one list by offset.
 pub(crate) fn take(
     events: &OutEvents,
     changes: &OutChanges,
@@ -26,7 +28,8 @@ pub(crate) fn take(
     take_params(changes, params, output);
 }
 
-/// Gives `output` every point of the changes, in offset order: all a flush has, its points all at offset 0.
+/// Gives `output` every point of the changes, in offset order: all a flush has, its points all at
+/// offset 0.
 pub(crate) fn take_params(changes: &OutChanges, params: &ProcessorParams, output: &mut Output) {
     for (id, points) in changes {
         let declared = params.declares(id);
@@ -45,8 +48,8 @@ pub(crate) fn take_params(changes: &OutChanges, params: &ProcessorParams, output
     output.sort_params();
 }
 
-/// The event as the layer says it; `None` for a kind it does not carry. Key pressure is the MIDI message, which has no
-/// note id and 128 values. A note expression names its note by id alone.
+/// The event as the layer says it; `None` for a kind it does not carry. Key pressure is the MIDI
+/// message, which has no note id and 128 values. A note expression names its note by id alone.
 fn event<'a>(event: &Event<'a>) -> Option<OutEvent<'a>> {
     let port = u16::try_from(event.bus).ok()?;
     Some(match event.body {

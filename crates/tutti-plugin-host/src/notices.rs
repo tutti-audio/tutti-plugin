@@ -1,7 +1,8 @@
 //! What a plugin told its host: the take of an active plugin, and the counts of its main side.
 //!
-//! A format answers a take as [`PendingNotices`], the same flags for both; the layer merges takes and turns them into
-//! [`Notice`]s. The layer keeps nothing but the flags an activation took and could not satisfy.
+//! A format answers a take as [`PendingNotices`], the same flags for both; the layer merges takes
+//! and turns them into [`Notice`]s. The layer keeps nothing but the flags an activation took and
+//! could not satisfy.
 
 use tutti_plugin_types::{
     ControlPageId, ControllerCounts, EditorSize, MenuRequest, Notice, Notices, RestartReasons,
@@ -23,7 +24,8 @@ pub(crate) struct PendingNotices {
     pub(crate) control_pages: bool,
     /// The page the plugin suggested last.
     pub(crate) control_page: Option<ControlPageId>,
-    /// The last [`Notice::PresetLoaded`] and [`Notice::PresetFailed`]: one of each, however often the plugin says.
+    /// The last [`Notice::PresetLoaded`] and [`Notice::PresetFailed`]: one of each, however often
+    /// the plugin says.
     pub(crate) preset_loaded: Option<Notice>,
     pub(crate) preset_failed: Option<Notice>,
     /// The last context menu asked for. The layer's own: the bindings' hosts hear it.
@@ -44,8 +46,8 @@ pub(crate) struct PendingNotices {
     pub(crate) editor_closed: bool,
     /// Timers or descriptors were registered or unregistered.
     pub(crate) run_loop: bool,
-    /// CLAP `request_callback`: a main-thread call is owed. It is no notice, and the binding says it at every take
-    /// until the call is made, so it is not kept.
+    /// CLAP `request_callback`: a main-thread call is due. It is no notice, and the binding says
+    /// it at every take until the call is made, so it is not kept.
     pub(crate) callback: bool,
 }
 
@@ -76,8 +78,8 @@ impl PendingNotices {
         self.callback |= other.callback;
     }
 
-    /// What is left of notices raised before an activation read the plugin: a reload, which no activation does, and
-    /// what an activation reads nothing of.
+    /// What is left of notices raised before an activation read the plugin: a reload, which no
+    /// activation does, and what an activation reads nothing of.
     pub(crate) fn before_activation(self) -> PendingNotices {
         PendingNotices {
             reasons: self.reasons & RestartReasons::RELOAD,
@@ -100,8 +102,8 @@ impl PendingNotices {
         }
     }
 
-    /// What is left of notices raised while the plugin was activated, before its latency and tail were read. The
-    /// ports and parameters were read earlier, so what was said of them stays.
+    /// What is left of notices raised while the plugin was activated, before its latency and tail
+    /// were read. The ports and parameters were read earlier, so what was said of them stays.
     pub(crate) fn during_activation(self) -> PendingNotices {
         PendingNotices {
             reasons: self.reasons - RestartReasons::LATENCY,
@@ -159,29 +161,31 @@ impl Plugin {
 
     /// Returns what the plugin told your app since the last call, while it is inactive.
     ///
-    /// Call it after you load the plugin, [restore](Self::restore) its state, serve its [`RunLoop`](crate::RunLoop) or
-    /// deactivate it, and when the host's [`with_notify`](crate::Host::with_notify) function runs. Notices you do not take are
-    /// kept: the first [`Controller::take_notices`] returns the ones that still matter after an activation.
+    /// Call it after you load the plugin, [restore](Self::restore) its state, serve its
+    /// [`RunLoop`](crate::RunLoop) or deactivate it, and when the host's
+    /// [`with_notify`](crate::Host::with_notify) function runs. Notices you do not take are kept:
+    /// the first [`Controller::take_notices`] returns the ones that still matter after an
+    /// activation.
     ///
     /// See [`Controller::take_notices`] for an example.
     ///
     /// # Details
     ///
-    /// - After [`Notice::Restart`], read the [ports](Self::ports) again. An inactive plugin does not have to be
-    ///   restarted, but if the reasons contain [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD),
-    ///   close it and load it again.
-    /// - If your user changed a parameter in the plugin's window ([`Notice::Edit`]), keep the value:
-    ///   [set](Controller::set) it after the next activation, and add it to
+    /// - After [`Notice::Restart`], read the [ports](Self::ports) again. An inactive plugin does
+    ///   not have to be restarted, but if the reasons contain
+    ///   [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD), close it and load it again.
+    /// - If your user changed a parameter in the plugin's window ([`Notice::Edit`]), keep the
+    ///   value: [set](Controller::set) it after the next activation, and add it to
     ///   [`State::pending`](crate::State::pending) of a state you save before that.
     /// - [`Notice::TailChanged`] is never returned, since an activation reads the tail anyway.
     /// - [`Notice::FlushRequested`] is never returned: see below.
     ///
     /// # CLAP
     ///
-    /// A plugin that is not active asks for a flush to hand over what your user changed in its window. This call runs
-    /// that flush, so the edits and gestures are [`Notice::Edit`]s here, as a VST 3 plugin's are. A value the plugin
-    /// gives outside a gesture is an edit too. A gesture still open when the plugin is activated has no
-    /// [`EditKind::End`](crate::EditKind::End).
+    /// A plugin that is not active asks for a flush to hand over what your user changed in its
+    /// window. This call runs that flush, so the edits and gestures are [`Notice::Edit`]s here, as
+    /// a VST 3 plugin's are. A value the plugin gives outside a gesture is an edit too. A gesture
+    /// still open when the plugin is activated has no [`EditKind::End`](crate::EditKind::End).
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         let mut raised = self.take_raised();
@@ -200,13 +204,13 @@ impl Plugin {
 impl Controller {
     /// Returns what the plugin told your app since the last call.
     ///
-    /// A plugin cannot call your app directly when something changes. It leaves a [`Notice`], and your app picks it up
-    /// here. This is how you learn that the plugin needs a restart, that its parameters changed, or that your user
-    /// turned a knob in the plugin's window.
+    /// A plugin cannot call your app directly when something changes. It leaves a [`Notice`], and
+    /// your app picks it up here. This is how you learn that the plugin needs a restart, that its
+    /// parameters changed, or that your user turned a knob in the plugin's window.
     ///
-    /// Call it regularly on the main thread: after blocks, after other calls into the plugin, and when the host's
-    /// [`with_notify`](crate::Host::with_notify) function runs. Do not rely on it alone, because some changes do not
-    /// cause one. It never waits.
+    /// Call it regularly on the main thread: after blocks, after other calls into the plugin, and
+    /// when the host's [`with_notify`](crate::Host::with_notify) function runs. Do not rely on it
+    /// alone, because some changes do not cause one. It never waits.
     ///
     /// # Examples
     ///
@@ -236,75 +240,86 @@ impl Controller {
     /// # Recording automation
     ///
     /// When your user moves a knob in the plugin's window, you get [`Notice::Edit`] with
-    /// [`EditKind::Begin`](crate::EditKind::Begin), then [`Value`](crate::EditKind::Value),
-    /// then [`End`](crate::EditKind::End). Start recording at `Begin` and stop at `End`. A `Value` can
+    /// [`EditKind::Begin`](crate::EditKind::Begin), then [`Value`](crate::EditKind::Value), then
+    /// [`End`](crate::EditKind::End). Start recording at `Begin` and stop at `End`. A `Value` can
     /// also come without a `Begin`.
     ///
-    /// Changes between [`Notice::EditGroupBegin`] and [`Notice::EditGroupEnd`] belong together: make them one undo
-    /// step.
+    /// Changes between [`Notice::EditGroupBegin`] and [`Notice::EditGroupEnd`] belong together:
+    /// make them one undo step.
     ///
     /// # Order
     ///
-    /// Notices about the plugin come first, each at most once however often the plugin raised it. The edits follow. The
-    /// notices about the plugin are in this order: [`Notice::Restart`], [`Notice::ParamsChanged`],
-    /// [`Notice::ParamClearRequested`], [`Notice::PortsRenamed`], [`Notice::NoteNamesChanged`],
-    /// [`Notice::ProgramsChanged`], [`Notice::ControlPagesChanged`], [`Notice::ControlPageSuggested`],
-    /// [`Notice::PresetLoaded`], [`Notice::PresetFailed`], [`Notice::MenuRequested`], [`Notice::TailChanged`],
-    /// [`Notice::StateDirty`], [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`],
+    /// Notices about the plugin come first, each at most once however often the plugin raised it.
+    /// The edits follow. The notices about the plugin are in this order: [`Notice::Restart`],
+    /// [`Notice::ParamsChanged`], [`Notice::ParamClearRequested`], [`Notice::PortsRenamed`],
+    /// [`Notice::NoteNamesChanged`], [`Notice::ProgramsChanged`], [`Notice::ControlPagesChanged`],
+    /// [`Notice::ControlPageSuggested`], [`Notice::PresetLoaded`], [`Notice::PresetFailed`],
+    /// [`Notice::MenuRequested`], [`Notice::TailChanged`], [`Notice::StateDirty`],
+    /// [`Notice::ProcessRequested`], [`Notice::FlushRequested`], [`Notice::EditorRequested`],
     /// [`Notice::EditorResize`], [`Notice::EditorClosed`], [`Notice::RunLoopChanged`].
     ///
     /// # Activating and deactivating
     ///
-    /// - An activation reads the ports, parameters, latency and tail again, so earlier changes of these are not
-    ///   reported. Everything else the plugin raised before is in the first call.
+    /// - An activation reads the ports, parameters, latency and tail again, so earlier changes of
+    ///   these are not reported. Everything else the plugin raised before is in the first call.
     /// - Notices you have not taken when you deactivate the plugin are in
     ///   [`Deactivated::notices`](crate::Deactivated::notices).
     ///
     /// # CLAP
     ///
-    /// - Edits arrive with the audio, so call this after blocks and flushes. Several moves of a parameter since the
-    ///   last call are reported as one, with only the latest `Value`, and without an `End` while the last move is still
-    ///   going on. If you already had the `Begin` of a move that has ended and a new one is going on, you get its `End`
-    ///   and then a `Begin`. Parameters are sorted by id. A move that is still going on when the plugin is deactivated
+    /// - Edits arrive with the audio, so call this after blocks and flushes. Several moves of a
+    ///   parameter since the last call are reported as one, with only the latest `Value`, and
+    ///   without an `End` while the last move is still going on.
+    ///
+    ///   If you already had the `Begin` of
+    ///   a move that has ended and a new one is going on, you get its `End` and then a `Begin`.
+    ///   Parameters are sorted by id.
+    ///
+    ///   A move that is still going on when the plugin is deactivated
     ///   gets no `End`.
     /// - An edit of a parameter that did not exist at activation is dropped, and counted in
     ///   [`Output::losses`](crate::Output::losses). Values the plugin writes outside a move are in
     ///   [`Output::params`](crate::Output::params) and not here.
-    /// - This call runs the plugin's main-thread callback (`on_main_thread`) if the plugin asked for it.
-    /// - If the plugin says that its editor was destroyed, the editor is closed here. A plugin that asks to hide its
-    ///   editor is refused, because the window is yours.
-    /// - When the plugin reports that its values changed, for example after loading a preset, its values take effect
-    ///   at once: values you set, on either half, that it has not taken are dropped. CLAP does not say when the change
-    ///   happened, so a value set after it and before this call is dropped too. Set it again after this call.
+    /// - This call runs the plugin's main-thread callback (`on_main_thread`) if the plugin asked
+    ///   for it.
+    /// - If the plugin says that its editor was destroyed, the editor is closed here. A plugin that
+    ///   asks to hide its editor is refused, because the window is yours.
+    /// - When the plugin reports that its values changed, for example after loading a preset, its
+    ///   values take effect at once: values you set, on either half, that it has not taken are
+    ///   dropped. CLAP does not say when the change happened, so a value set after it and before
+    ///   this call is dropped too. Set it again after this call.
     ///
     /// # VST 3
     ///
-    /// - `Begin` and `End` are in the order the plugin made them. Of the values, you get the latest one of each
-    ///   parameter, and the one at each `End`. Each new value is also sent to the plugin's audio side, like one you
-    ///   [set](Self::set), and is [pending](Self::pending) until it arrives there.
-    /// - This call tells the plugin's window about values that changed in the last blocks, so knobs follow your
-    ///   automation. A value you or your user set since then is not overwritten.
-    /// - When the plugin reports that its values changed, for example after loading a preset, values you set that were
-    ///   still [pending](Self::pending) are replaced by the plugin's own.
-    /// - When the plugin's MIDI mapping changes, the new one applies from the next message you push, and you also get
-    ///   [`Notice::ParamsChanged`].
+    /// - `Begin` and `End` are in the order the plugin made them. Of the values, you get the latest
+    ///   one of each parameter, and the one at each `End`. Each new value is also sent to the
+    ///   plugin's audio side, like one you [set](Self::set), and is [pending](Self::pending) until
+    ///   it arrives there.
+    /// - This call tells the plugin's window about values that changed in the last blocks, so knobs
+    ///   follow your automation. A value you or your user set since then is not overwritten.
+    /// - When the plugin reports that its values changed, for example after loading a preset,
+    ///   values you set that were still [pending](Self::pending) are replaced by the plugin's own.
+    /// - When the plugin's MIDI mapping changes, the new one applies from the next message you
+    ///   push, and you also get [`Notice::ParamsChanged`].
     /// - Do not also read edits and commands through `as_vst3_mut`: this call takes them.
     /// - Some changes are [not reported](crate::limits).
     ///
     /// # Audio Units
     ///
-    /// - Edits come from the unit as they are made, not with the audio. The moves of one parameter are in order; the system does not keep the order between parameters.
-    /// - A version 2 unit that takes a state or a preset reports every parameter as an edit with its new value, a moment
-    ///   later. A version 3 unit reports changed values.
-    /// - When the unit reports that its values changed, for example after loading a preset, values set with
-    ///   [`Processor::set_value`](crate::Processor::set_value) that it has not taken are dropped.
+    /// - Edits come from the unit as they are made, not with the audio. The moves of one parameter
+    ///   are in order; the system does not keep the order between parameters.
+    /// - A version 2 unit that takes a state or a preset reports every parameter as an edit with
+    ///   its new value, a moment later. A version 3 unit reports changed values.
+    /// - When the unit reports that its values changed, for example after loading a preset, values
+    ///   set with [`Processor::set_value`](crate::Processor::set_value) that it has not taken are
+    ///   dropped.
     /// - When its view changes size you get [`Notice::EditorResize`], and the function you gave to
     ///   [`Editor::open_in`](crate::Editor::open_in) is not called.
     /// - A unit whose process ended asks for a restart with
     ///   [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD).
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
-        // Asked again from inside the call: owed to the next take, so this one ends.
+        // Asked again from inside the call: left to the next take, so this one ends.
         self.collect_notices();
         if std::mem::take(&mut self.inner.notices.callback) {
             self.binding.on_main_thread();
@@ -324,7 +339,8 @@ impl Controller {
         notices
     }
 
-    /// Takes what the plugin raised and keeps it for the take, a request for a main-thread call among it.
+    /// Takes what the plugin raised and keeps it for the take, a request for a main-thread call
+    /// among it.
     fn collect_notices(&mut self) {
         let mut raised = self.binding.take_raised();
         let binding = &mut self.binding;
@@ -337,9 +353,9 @@ impl Controller {
         self.inner.notices.merge(raised);
     }
 
-    /// Reads what the plugin told so far, and keeps its notices for the take. A VST 3 edit controller that is an object
-    /// of its own is brought up to date: a values change it raised is followed, and the values of the last blocks are
-    /// told to it.
+    /// Reads what the plugin told so far, and keeps its notices for the take. A VST 3 edit
+    /// controller that is an object of its own is brought up to date: a values change it raised is
+    /// followed, and the values of the last blocks are told to it.
     pub(crate) fn sync_controller(&mut self) {
         self.collect_notices();
         self.apply_notices();
@@ -362,7 +378,8 @@ impl Controller {
         self.binding.tell_values(&self.inner.sender);
     }
 
-    /// Reads the edits, keeps their notices for the take and gives the processor the values it has not heard of.
+    /// Reads the edits, keeps their notices for the take and gives the processor the values it has
+    /// not heard of.
     pub(crate) fn collect_edits(&mut self) {
         let edits = self.binding.take_edits();
         for (id, value) in edits.values {
@@ -379,8 +396,9 @@ impl Controller {
         self.inner.notices.editor |= edits.editor;
     }
 
-    /// Takes the values the plugin's controller reports after it changed them: each value still waiting for the
-    /// processor is replaced, and the processor is told the others, which the plugin is not given.
+    /// Takes the values the plugin's controller reports after it changed them: each value still
+    /// waiting for the processor is replaced, and the processor is told the others, which the
+    /// plugin is not given.
     pub(crate) fn follow_controller(&mut self) {
         for slot in 0..self.inner.sender.len() {
             // A parameter the controller answers nothing for keeps the value it had.

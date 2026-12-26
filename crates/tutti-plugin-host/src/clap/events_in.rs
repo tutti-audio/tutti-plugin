@@ -1,5 +1,5 @@
-//! CLAP's one input list: the parameter values, the pushed changes and the block's events, merged by offset with the
-//! parameters first at one offset.
+//! CLAP's one input list: the parameter values, the pushed changes and the block's events, merged
+//! by offset with the parameters first at one offset.
 
 use tutti_clap::tutti_events::Timed;
 use tutti_clap::{
@@ -14,7 +14,8 @@ use crate::clap::expression;
 use crate::input::BlockInput;
 use crate::note_table::{BlockEvent, Note};
 
-/// Appends an event to a block's list, which has room for every value, change and event a block can have.
+/// Appends an event to a block's list, which has room for every value, change and event a block can
+/// have.
 pub(crate) fn push<'a>(list: &mut Vec<Timed<Event<'a>>>, offset: Samples, event: Event<'a>) {
     if list.len() < list.capacity() {
         list.push(Timed {
@@ -32,8 +33,8 @@ pub(crate) fn modulation(modulation: ParamMod) -> Event<'static> {
     Event::from(modulation)
 }
 
-/// An event of the block `input` as CLAP says it; `None` for a port or channel CLAP cannot name, which the push
-/// refuses.
+/// An event of the block `input` as CLAP says it; `None` for a port or channel CLAP cannot name,
+/// which the push refuses.
 pub(crate) fn event<'a>(event: &BlockEvent, input: &'a BlockInput) -> Option<Event<'a>> {
     let body = match *event {
         BlockEvent::Note(note) if input.sends_midi(note.port) => midi_note(&note)?,
@@ -124,8 +125,8 @@ fn midi_note(note: &Note) -> Option<EventBody<'static>> {
     midi(note.port, note.channel, message)
 }
 
-/// A note-on's velocity in MIDI: at least 1, since a note-on of velocity 0 is a note-off (MIDI 1.0 Detailed
-/// Specification, Note On).
+/// A note-on's velocity in MIDI: at least 1, since a note-on of velocity 0 is a note-off (MIDI 1.0
+/// Detailed Specification, Note On).
 fn note_on_velocity(velocity: Velocity) -> U7 {
     const ONE: U7 = U7::new(1).unwrap();
     U7::round_from(velocity).max(ONE)

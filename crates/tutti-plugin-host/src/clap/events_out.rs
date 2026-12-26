@@ -10,7 +10,8 @@ use crate::clap::expression;
 use crate::clap::param_io::ProcessorParams;
 use crate::note_table::NoteTable;
 
-/// Gives `output` what the plugin wrote, records its edits, and takes the notes it ended out of `table`.
+/// Gives `output` what the plugin wrote, records its edits, and takes the notes it ended out of
+/// `table`.
 pub(crate) fn take(
     out: &OutEvents,
     params: &mut ProcessorParams,
@@ -76,16 +77,17 @@ pub(crate) fn take(
     }
 }
 
-/// Records the edits of a block the plugin failed, whose other output is meaningless: an end of a gesture is not lost
-/// with the block.
+/// Records the edits of a block the plugin failed, whose other output is meaningless: an end of a
+/// gesture is not lost with the block.
 pub(crate) fn take_edits(out: &OutEvents, params: &mut ProcessorParams, output: &mut Output) {
     for timed in out {
         edit(timed.value.body, params, output);
     }
 }
 
-/// Whether `body` is an edit, which is then recorded: a gesture's start or end, or a value inside one. A gesture event
-/// of a parameter the plugin did not declare, a start with a gesture open and an end with none are counted as lost.
+/// Whether `body` is an edit, which is then recorded: a gesture's start or end, or a value inside
+/// one. A gesture event of a parameter the plugin did not declare, a start with a gesture open and
+/// an end with none are counted as lost.
 fn edit(body: EventBody<'_>, params: &mut ProcessorParams, output: &mut Output) -> bool {
     let (id, begins) = match body {
         EventBody::ParamGestureBegin(id) => (id, true),
@@ -118,7 +120,8 @@ fn edit(body: EventBody<'_>, params: &mut ProcessorParams, output: &mut Output) 
     true
 }
 
-/// A note expression on a port; a `-1` for the channel, key or id is kept as none, the wildcard it is.
+/// A note expression on a port; a `-1` for the channel, key or id is kept as none, the wildcard it
+/// is.
 fn note_expression(event: NoteExpression) -> Option<OutEvent<'static>> {
     let address = event.address;
     Some(OutEvent::NoteExpression {
@@ -130,7 +133,8 @@ fn note_expression(event: NoteExpression) -> Option<OutEvent<'static>> {
     })
 }
 
-/// A note-off that names its port, channel and key; CLAP's `-1` in one of them names no single note.
+/// A note-off that names its port, channel and key; CLAP's `-1` in one of them names no single
+/// note.
 fn note_off(address: NoteAddress, velocity: Velocity) -> Option<OutEvent<'static>> {
     Some(OutEvent::NoteOff {
         port: u16::try_from(address.port_index?.get()).ok()?,

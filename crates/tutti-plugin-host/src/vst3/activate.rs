@@ -21,7 +21,8 @@ use crate::vst3::notices::raised;
 use crate::vst3::param_io::{self, PARAM_QUEUES};
 use crate::vst3::process::Vst3ProcessorBinding;
 
-/// Activates the plugin for `F`: the plugin is set up for `F`, the buses are switched on or off, and it is activated.
+/// Activates the plugin for `F`: the plugin is set up for `F`, the buses are switched on or off,
+/// and it is activated.
 pub(crate) fn activate<F: Float>(
     mut plugin: Binding<Inactive>,
     ports: &Ports,
@@ -112,7 +113,8 @@ pub(crate) fn activate<F: Float>(
     })
 }
 
-/// The most events one block gives the plugin: every pushed event, and a note-off for every note a reset stopped.
+/// The most events one block gives the plugin: every pushed event, and a note-off for every note a
+/// reset stopped.
 fn input_events(setup: &Setup) -> usize {
     size(setup.capacity.events).saturating_add(size(setup.capacity.notes))
 }
@@ -140,7 +142,8 @@ fn size(n: NonZeroU32) -> usize {
     usize::try_from(n.get()).unwrap_or(usize::MAX)
 }
 
-/// A plugin that was set up and not activated, back as the inactive plugin a [`Plugin`] holds.
+/// A plugin that was set up and not activated, back as the inactive plugin a
+/// [`Plugin`](crate::Plugin) holds.
 fn inactive(plugin: Binding<SetUp>) -> Loaded {
     Loaded::Vst3(plugin.into_inactive())
 }

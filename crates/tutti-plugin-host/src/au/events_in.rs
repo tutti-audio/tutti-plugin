@@ -14,7 +14,8 @@ use crate::note_table::BlockEvent;
 
 /// Writes a block's events as packets.
 pub(crate) struct Sender {
-    /// One per port: a program change carries the bank selected before it, and an RPN or NRPN is several messages.
+    /// One per port: a program change carries the bank selected before it, and an RPN or NRPN is
+    /// several messages.
     translators: Box<[Translator]>,
 }
 
@@ -104,8 +105,8 @@ fn translate(
     packet.map_or(Translated::Part, Translated::Packet)
 }
 
-/// `event` as the conversion takes it, with its port. A choke is none, as the ports take none, and a MIDI 1.0 message
-/// has a way of its own.
+/// `event` as the conversion takes it, with its port. A choke is none, as the ports take none, and
+/// a MIDI 1.0 message has a way of its own.
 fn out_event<'a>(event: &BlockEvent, input: &'a BlockInput) -> Option<(u16, OutEvent<'a>)> {
     Some(match *event {
         BlockEvent::Note(note) => {

@@ -5,8 +5,9 @@ use tutti_music::TimeSignature;
 use tutti_plugin_types::{ErrorKind, ProcessError, Transport};
 use tutti_units::{Beat, BeatDuration, SampleRate, Samples};
 
-/// The musical context at a block's start, for a transport with a tempo. A unit is given all of it or nothing, and the
-/// tempo is what most ask for: a position the app does not tell is the start of a song, and a meter 4/4.
+/// The musical context at a block's start, for a transport with a tempo. A unit is given all of it
+/// or nothing, and the tempo is what most ask for: a position the app does not tell is the start of
+/// a song, and a meter 4/4.
 pub(crate) fn musical_context(
     at: &Transport,
     rate: SampleRate,

@@ -8,19 +8,24 @@ use crate::{Controller, Plugin};
 impl Plugin {
     /// Has a CLAP plugin or an Audio Unit load a preset from its own files, or one built into it.
     ///
-    /// `location` says where the preset is, and `key` which one it is in a location that holds several. A scan of the
-    /// plugin's presets gives both. The plugin reads the file: you do not open it.
+    /// `location` says where the preset is, and `key` which one it is in a location that holds
+    /// several. A scan of the plugin's presets gives both. The plugin reads the file: you do not
+    /// open it.
     ///
-    /// A CLAP plugin also reports how it went, in [`Notice::PresetLoaded`](crate::Notice::PresetLoaded) or
-    /// [`Notice::PresetFailed`](crate::Notice::PresetFailed). Read every value you show again after this call.
+    /// A CLAP plugin also reports how it went, in
+    /// [`Notice::PresetLoaded`](crate::Notice::PresetLoaded) or
+    /// [`Notice::PresetFailed`](crate::Notice::PresetFailed). Read every value you show again after
+    /// this call.
     ///
-    /// For a `.vstpreset` file of a VST 3 plugin, [restore](Self::restore) the state it holds instead.
+    /// For a `.vstpreset` file of a VST 3 plugin, [restore](Self::restore) the state it holds
+    /// instead.
     ///
     /// # Errors
     ///
-    /// - [`Unsupported`](crate::ErrorKind::Unsupported): a VST 3 plugin, or a CLAP plugin that loads no preset itself.
-    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the path or the key holds a NUL byte, or, on Windows, the
-    ///   path is not valid Unicode, or the file is no preset of an Audio Unit.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): a VST 3 plugin, or a CLAP plugin that
+    ///   loads no preset itself.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the path or the key holds a NUL byte,
+    ///   or, on Windows, the path is not valid Unicode, or the file is no preset of an Audio Unit.
     /// - [`NotFound`](crate::ErrorKind::NotFound): the Audio Unit has no preset with this number.
     /// - [`Io`](crate::ErrorKind::Io): the Audio Unit's file could not be read.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin could not load it.
@@ -41,7 +46,8 @@ impl Plugin {
     ///
     /// - CLAP: `preset-load`.
     /// - Audio Units: a file is an `.aupreset`, with no `key`. One built into the unit is
-    ///   [`PresetLocation::Plugin`](crate::PresetLocation::Plugin), and its `key` is its number, such as `"3"`.
+    ///   [`PresetLocation::Plugin`], and its `key` is its number,
+    ///   such as `"3"`.
     pub fn load_preset(
         &mut self,
         location: impl Into<PresetLocation>,
@@ -55,15 +61,17 @@ impl Plugin {
 }
 
 impl Controller {
-    /// Has the plugin load a preset while it is active, like [`Plugin::load_preset`](crate::Plugin::load_preset).
+    /// Has the plugin load a preset while it is active, like
+    /// [`Plugin::load_preset`](crate::Plugin::load_preset).
     ///
-    /// The preset replaces everything set before: values you set that were still [pending](Self::pending) are
-    /// discarded. [`value`](Self::value) returns the preset's values right away.
+    /// The preset replaces everything set before: values you set that were still
+    /// [pending](Self::pending) are discarded. [`value`](Self::value) returns the preset's values
+    /// right away.
     ///
     /// # Errors
     ///
-    /// The same as [`Plugin::load_preset`](crate::Plugin::load_preset). Values that were pending before are then still
-    /// pending.
+    /// The same as [`Plugin::load_preset`](crate::Plugin::load_preset). Values that were pending
+    /// before are then still pending.
     ///
     /// # Examples
     ///

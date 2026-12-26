@@ -81,8 +81,8 @@ pub(crate) trait ControllerBinding {
 
     fn text_to_value(&mut self, slot: usize, text: &str) -> Result<Normalized, Error>;
 
-    /// Takes what the plugin raised since the last take, as flags. The VST 3 tail is read here, and a change of it
-    /// is one of them.
+    /// Takes what the plugin raised since the last take, as flags. The VST 3 tail is read here, and
+    /// a change of it is one of them.
     fn take_raised(&mut self) -> PendingNotices;
 
     /// Takes the edits the plugin's user made since the last call.
@@ -90,10 +90,11 @@ pub(crate) trait ControllerBinding {
         Edits::default()
     }
 
-    /// Whether the plugin's controller is an object apart from its processor, as VST 3's edit controller is. Its
-    /// [edits](Self::take_edits) then carry values the processor is owed, so they are read before a value is set, and
-    /// the newer of the two is what the processor is given last. Its own value of a parameter includes what
-    /// [`send`](Self::send) told it, so after a values change it is newer than a value still waiting for the processor.
+    /// Whether the plugin's controller is an object apart from its processor, as VST 3's edit
+    /// controller is. Its [edits](Self::take_edits) then carry values the processor still needs, so
+    /// they are read before a value is set, and the newer of the two is what the processor is given
+    /// last. Its own value of a parameter includes what [`send`](Self::send) told it, so after a
+    /// values change it is newer than a value still waiting for the processor.
     fn separate_controller(&self) -> bool {
         false
     }
@@ -156,14 +157,16 @@ pub(crate) trait ControllerBinding {
     /// The main-thread call a CLAP plugin asks for with `request_callback`.
     fn on_main_thread(&mut self) {}
 
-    /// Tells the plugin's controller the values its processor was given or wrote in the blocks since the last call,
-    /// where the controller does not hear of them itself. One older than what `sender` has is not told.
+    /// Tells the plugin's controller the values its processor was given or wrote in the blocks
+    /// since the last call, where the controller does not hear of them itself. One older than what
+    /// `sender` has is not told.
     fn tell_values(&mut self, _sender: &ParamSender) {}
 
     /// The plugin's tail now.
     fn tail(&mut self) -> Tail;
 
-    /// The binding's counts of the main side. [`ControllerCounts::values_clamped`] is the layer's own.
+    /// The binding's counts of the main side. [`ControllerCounts::values_clamped`] is the layer's
+    /// own.
     fn counts(&self) -> ControllerCounts;
 
     /// What an [`Editor`](crate::Editor) calls.
@@ -182,12 +185,13 @@ pub(crate) trait ControllerBinding {
 
 /// The main-thread half of an active plugin.
 ///
-/// Use it to change parameters, save and restore the state, open the plugin's window, and find out what the plugin
-/// wants from your app. The other half, the [`Processor`](crate::Processor), makes the audio. You get both from
-/// [`Plugin::activate`](crate::Plugin::activate).
+/// Use it to change parameters, save and restore the state, open the plugin's window, and find out
+/// what the plugin wants from your app. The other half, the [`Processor`], makes
+/// the audio. You get both from [`Plugin::activate`](crate::Plugin::activate).
 ///
-/// When you are done, stop your audio callback and call [`close`](Self::close) with the processor. Dropping the
-/// controller also ends the plugin, but first waits for a block that is still being processed.
+/// When you are done, stop your audio callback and call [`close`](Self::close) with the processor.
+/// Dropping the controller also ends the plugin, but first waits for a block that is still being
+/// processed.
 ///
 /// A controller must stay on the thread that loaded the plugin, so this type is not `Send`.
 ///
@@ -213,7 +217,8 @@ pub(crate) trait ControllerBinding {
 /// # }
 /// ```
 pub struct Controller {
-    /// The trait object has no `Send` or `Sync` bound, so a [`Controller`] is neither, whatever format is on.
+    /// The trait object has no `Send` or `Sync` bound, so a [`Controller`] is neither, whatever
+    /// format is on.
     pub(crate) binding: Box<dyn ControllerBinding>,
     /// Boxed so that a [`Controller`] moves and is handed back at a small size.
     pub(crate) inner: Box<Inner>,
@@ -227,8 +232,8 @@ pub(crate) struct Inner {
     instance: InstanceId,
     pub(crate) sender: ParamSender,
     pub(crate) values_clamped: u64,
-    /// The notices dropped for want of room since the plugin was loaded, but for those still counted in
-    /// [`notices`](Self::notices).
+    /// The notices dropped for want of room since the plugin was loaded, but for those still
+    /// counted in [`notices`](Self::notices).
     pub(crate) notices_lost: Losses,
     /// The flags taken and not yet returned.
     pub(crate) notices: PendingNotices,
@@ -274,9 +279,10 @@ impl Controller {
 impl Controller {
     /// Returns what the plugin reported when it was activated, such as its latency.
     ///
-    /// This does not change while the plugin is active. If the plugin wants to change one of these values,
-    /// [`take_notices`](Self::take_notices) returns a [`Notice::Restart`](crate::Notice::Restart), and you
-    /// get the new value from the next activation.
+    /// This does not change while the plugin is active. If the plugin wants to change one of these
+    /// values, [`take_notices`](Self::take_notices) returns a
+    /// [`Notice::Restart`], and you get the new value from the next
+    /// activation.
     #[must_use]
     pub fn activation(&self) -> &Activation {
         &self.inner.activation
@@ -294,7 +300,8 @@ impl Controller {
         self.binding.name()
     }
 
-    /// Returns the id of this instance, the same as [`Plugin::id`](crate::Plugin::id) before it was activated.
+    /// Returns the id of this instance, the same as [`Plugin::id`](crate::Plugin::id) before it was
+    /// activated.
     #[must_use]
     pub fn id(&self) -> InstanceId {
         self.inner.instance
@@ -340,29 +347,30 @@ impl Controller {
 
     /// Stops the plugin but keeps it loaded.
     ///
-    /// You need this to change the sample rate, the block size or the ports: deactivate the plugin, then
-    /// [activate](crate::Plugin::activate) it with a new [`Setup`](crate::Setup). It is also how you
-    /// restart a plugin that asks for it, unless it asks to be [reloaded](crate::RestartReasons::RELOAD):
-    /// then close it and load it again.
+    /// You need this to change the sample rate, the block size or the ports: deactivate the plugin,
+    /// then [activate](crate::Plugin::activate) it with a new [`Setup`](crate::Setup). It is also
+    /// how you restart a plugin that asks for it, unless it asks to be
+    /// [reloaded](crate::RestartReasons::RELOAD): then close it and load it again.
     ///
-    /// This takes the processor back, so the plugin cannot be deactivated while your audio thread is still using it.
+    /// This takes the processor back, so the plugin cannot be deactivated while your audio thread
+    /// is still using it.
     ///
     /// The result holds the inactive plugin, and:
     ///
     /// - [`pending`](Deactivated::pending): parameter values you set, here or with
-    ///   [`Processor::set_value`](crate::Processor::set_value), that the plugin did not get to see. Set them again
-    ///   after the next activation, or add them to the state you save, as below.
+    ///   [`Processor::set_value`](crate::Processor::set_value), that the plugin did not get to see.
+    ///   Set them again after the next activation, or add them to the state you save, as below.
     /// - [`notices`](Deactivated::notices): what the plugin told your app since you last asked.
-    /// - [`stop_error`](Deactivated::stop_error): the error of a VST 3 plugin that did not want to stop. It is deactivated
-    ///   anyway.
+    /// - [`stop_error`](Deactivated::stop_error): the error of a VST 3 plugin that did not want to
+    ///   stop. It is deactivated anyway.
     ///
     /// # Errors
     ///
     /// The error holds the controller and the processor, unchanged.
     ///
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the processor belongs to another plugin.
-    /// - [`Busy`](crate::ErrorKind::Busy): another thread is using the plugin at this moment. This can only happen if
-    ///   you also use the plugin through `as_clap_mut` or `as_vst3_mut`.
+    /// - [`Busy`](crate::ErrorKind::Busy): another thread is using the plugin at this moment. This
+    ///   can only happen if you also use the plugin through `as_clap_mut` or `as_vst3_mut`.
     ///
     /// # Examples
     ///
@@ -404,15 +412,16 @@ impl Controller {
 
     /// Stops the plugin, closes it and frees its resources.
     ///
-    /// This takes the processor back, so the plugin cannot be closed while your audio thread is still using it. It
-    /// never waits.
+    /// This takes the processor back, so the plugin cannot be closed while your audio thread is
+    /// still using it. It never waits.
     ///
     /// # Errors
     ///
     /// The error holds the controller and the processor, unchanged.
     ///
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the processor belongs to another plugin.
-    /// - [`Busy`](crate::ErrorKind::Busy): another thread is using the plugin at this moment. Try again later.
+    /// - [`Busy`](crate::ErrorKind::Busy): another thread is using the plugin at this moment. Try
+    ///   again later.
     pub fn close<F: Float>(
         self,
         old: Processor<F>,

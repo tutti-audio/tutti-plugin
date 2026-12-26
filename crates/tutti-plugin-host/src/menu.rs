@@ -1,4 +1,5 @@
-//! The plugin's context menus: the one it asks the app to show, and its items for a menu the app opens.
+//! The plugin's context menus: the one it asks the app to show, and its items for a menu the app
+//! opens.
 
 use std::cell::{RefCell, RefMut};
 use std::collections::hash_map::RandomState;
@@ -20,18 +21,21 @@ fn number() -> u64 {
     RandomState::new().hash_one(COUNT.fetch_add(1, Ordering::Relaxed))
 }
 
-/// One plugin's menus, shared by its binding's host, which hears the plugin ask, and the handles the app calls.
+/// One plugin's menus, shared by its binding's host, which hears the plugin ask, and the handles
+/// the app calls.
 #[derive(Clone)]
 pub(crate) struct Menus(Rc<RefCell<State>>);
 
 struct State {
-    /// The menu number of the actions the plugin's `menu_items` gives, which last as long as the plugin.
+    /// The menu number of the actions the plugin's `menu_items` gives, which last as long as the
+    /// plugin.
     listed: u64,
     /// The number of the requested menu whose actions can run.
     current: Option<u64>,
     /// Whether the plugin's editor is inside the app's window.
     in_window: bool,
-    /// A request whose items are not read yet: CLAP's `popup`, after which the plugin is asked for them.
+    /// A request whose items are not read yet: CLAP's `popup`, after which the plugin is asked for
+    /// them.
     asked: Option<(Option<ParamId>, MenuPosition)>,
     /// A request that came with its items, not yet taken: VST 3's.
     ready: Option<MenuRequest>,
@@ -58,7 +62,8 @@ impl Menus {
         self.state().in_window = in_window;
     }
 
-    /// CLAP's `popup`: the plugin asks for a menu, whose items are read by the next [`take`](Self::take).
+    /// CLAP's `popup`: the plugin asks for a menu, whose items are read by the next
+    /// [`take`](Self::take).
     #[cfg(feature = "clap")]
     pub(crate) fn ask(&self, param: Option<ParamId>, screen: i32, x: i32, y: i32) {
         let mut state = self.state();
@@ -137,7 +142,8 @@ impl Menus {
         self.state().listed
     }
 
-    /// Refuses an action that is not of one of the plugin's menus of now, or is of a disabled entry.
+    /// Refuses an action that is not of one of the plugin's menus of now, or is of a disabled
+    /// entry.
     fn check(&self, action: MenuAction) -> Result<(), Error> {
         let state = self.state();
         if state.current != Some(action.menu()) && state.listed != action.menu() {
@@ -168,7 +174,8 @@ pub(crate) struct Tree {
     items: Vec<MenuItem>,
     /// Each open submenu, with what was around it.
     open: Vec<(String, bool, Vec<MenuItem>)>,
-    /// Whether each submenu past [`MenuItem::MAX_DEPTH`] is enabled; its items are in the one around it.
+    /// Whether each submenu past [`MenuItem::MAX_DEPTH`] is enabled; its items are in the one
+    /// around it.
     flat: Vec<bool>,
 }
 
@@ -215,13 +222,13 @@ impl Tree {
 }
 
 impl Plugin {
-    /// Returns the plugin's own entries for a menu your app opens on one of its parameters, or, with `None`, on the
-    /// plugin as a whole. Show them among your own, and give the action of the one your user picks to
-    /// [`run_menu_item`](Self::run_menu_item).
+    /// Returns the plugin's own entries for a menu your app opens on one of its parameters, or,
+    /// with `None`, on the plugin as a whole. Show them among your own, and give the action of the
+    /// one your user picks to [`run_menu_item`](Self::run_menu_item).
     ///
-    /// The list is empty for a plugin that has none, always for a VST 3 plugin, which cannot be asked, and always for
-    /// an [Audio Unit](crate::limits). The actions work as long as the plugin is loaded. Ask each time you open a menu:
-    /// the entries can change.
+    /// The list is empty for a plugin that has none, always for a VST 3 plugin, which cannot be
+    /// asked, and always for an [Audio Unit](crate::limits). The actions work as long as the plugin
+    /// is loaded. Ask each time you open a menu: the entries can change.
     ///
     /// This is for a menu your app opens. A menu the plugin asks for comes in
     /// [`Notice::MenuRequested`](crate::Notice::MenuRequested).
@@ -256,19 +263,22 @@ impl Plugin {
     }
 
     /// Does what an entry of one of the plugin's menus says: a menu it asked for
-    /// ([`Notice::MenuRequested`](crate::Notice::MenuRequested)), or the entries of [`menu_items`](Self::menu_items).
+    /// ([`Notice::MenuRequested`](crate::Notice::MenuRequested)), or the entries of
+    /// [`menu_items`](Self::menu_items).
     ///
-    /// A menu the plugin asked for takes one choice: after an item of it runs, its other actions fail too.
+    /// A menu the plugin asked for takes one choice: after an item of it runs, its other actions
+    /// fail too.
     ///
-    /// The plugin may do anything here, such as change its values, open a dialog of its own or ask for another menu,
-    /// so take its notices afterwards.
+    /// The plugin may do anything here, such as change its values, open a dialog of its own or ask
+    /// for another menu, so take its notices afterwards.
     ///
     /// # Errors
     ///
     /// Nothing is run in the first two cases.
     ///
-    /// - [`NotFound`](crate::ErrorKind::NotFound): the menu has gone, or the action is another plugin's. A menu the
-    ///   plugin asked for is gone once one of its items has run, the plugin asks for another, or its editor closes.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the menu has gone, or the action is another
+    ///   plugin's. A menu the plugin asked for is gone once one of its items has run, the plugin
+    ///   asks for another, or its editor closes.
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the entry is disabled.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin said it did not do it.
     ///

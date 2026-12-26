@@ -83,9 +83,10 @@ impl FormatPlugin for Binding<Inactive> {
         take_raised(self)
     }
 
-    /// A `request_callback` is answered here, and so is a `request_flush`: `clap.params` puts an inactive plugin's
-    /// flush on the main thread, and its output is where CLAP's edits are. What the plugin raises during that flush,
-    /// another request for one among it, is left for the next take.
+    /// A `request_callback` is answered here, and so is a `request_flush`: `clap.params` puts an
+    /// inactive plugin's flush on the main thread, and its output is where CLAP's edits are. What
+    /// the plugin raises during that flush, another request for one among it, is left for the next
+    /// take.
     fn finish_take(&mut self, raised: &mut PendingNotices) -> Edits {
         if raised.callback {
             self.on_main_thread();

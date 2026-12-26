@@ -8,17 +8,18 @@ use crate::Plugin;
 use crate::format::{FormatPlugin, Loaded, each_format};
 
 impl Plugin {
-    /// Returns the parameter of this plugin that does what `param` did in the plugin `replaced`, or `None` if it has no
-    /// such parameter.
+    /// Returns the parameter of this plugin that does what `param` did in the plugin `replaced`, or
+    /// `None` if it has no such parameter.
     ///
-    /// Use it when a project's plugin is not installed and your user opens the project with one that replaces it, which
-    /// `Database::replacements` of `tutti-plugin-db` finds. [Restore](Self::restore) the old plugin's state in the new
-    /// one unchanged, and ask this for each parameter your project automates.
+    /// Use it when a project's plugin is not installed and your user opens the project with one
+    /// that replaces it, which `Database::replacements` of `tutti-plugin-db` finds.
+    /// [Restore](Self::restore) the old plugin's state in the new one unchanged, and ask this for
+    /// each parameter your project automates.
     ///
     /// # Errors
     ///
-    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin does not say. That is so for many VST 3 plugins, and
-    ///   for every CLAP plugin and Audio Unit.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin does not say. That is so for
+    ///   many VST 3 plugins, and for every CLAP plugin and Audio Unit.
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): `replaced` is no VST 3 plugin.
     ///
     /// A plugin can also fail with another kind.

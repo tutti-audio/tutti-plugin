@@ -1,7 +1,8 @@
 //! An active Audio Unit's two halves: the main thread's calls, and the parameter values of a block.
 //!
-//! A value the main thread sets goes to the unit at once, the way Apple's headers have a host do it. A value set on the
-//! audio thread goes with a block, as the unit takes a scheduled value only when it renders.
+//! A value the main thread sets goes to the unit at once, the way Apple's headers have a host do
+//! it. A value set on the audio thread goes with a block, as the unit takes a scheduled value only
+//! when it renders.
 
 use crate::au::control_pages;
 use std::any::Any;
@@ -98,7 +99,8 @@ impl ProcessorParams {
         self.has_unplayed_value |= self.receiver.sweep_applied();
     }
 
-    /// Lists the block's parameter changes and events by offset, a change before an event at the same one.
+    /// Lists the block's parameter changes and events by offset, a change before an event at the
+    /// same one.
     pub(crate) fn block(
         &mut self,
         input: &BlockInput,

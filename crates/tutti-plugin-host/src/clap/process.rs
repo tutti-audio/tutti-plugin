@@ -1,5 +1,5 @@
-//! The CLAP audio path: the binding's processor and the list the plugin writes to. The binding gives an inactive port
-//! its own silent buffers, so a block names the active ones.
+//! The CLAP audio path: the binding's processor and the list the plugin writes to. The binding
+//! gives an inactive port its own silent buffers, so a block names the active ones.
 
 use std::mem;
 
@@ -20,8 +20,8 @@ use crate::input::{BlockInput, emptied};
 use crate::processor::ProcessorBinding;
 use tutti_plugin_types::ProcessError;
 
-/// The frames a flush's lists are made for. A flush has none, and the binding takes an event before its list's last
-/// frame: one frame is room for offset 0 alone.
+/// The frames a flush's lists are made for. A flush has none, and the binding takes an event before
+/// its list's last frame: one frame is room for offset 0 alone.
 pub(super) const FLUSH_FRAMES: Samples = Samples::new(1);
 
 /// The audio-thread half of a CLAP activation.
@@ -33,9 +33,11 @@ pub(crate) struct ClapProcessorBinding {
     sample_rate: SampleRate,
     /// The parameter values on their way to the plugin.
     params: ProcessorParams,
-    /// The list a block's input is merged into, empty between blocks and with room for the most one carries.
+    /// The list a block's input is merged into, empty between blocks and with room for the most one
+    /// carries.
     list: Vec<Timed<Event<'static>>>,
-    /// Where the plugin's events go, sized at activation. CLAP puts events and parameter values in one list.
+    /// Where the plugin's events go, sized at activation. CLAP puts events and parameter values in
+    /// one list.
     out: OutEvents,
 }
 
@@ -156,7 +158,8 @@ impl<F: Float> ProcessorBinding<F> for ClapProcessorBinding {
         Ok(status(answer))
     }
 
-    /// CLAP's `params.flush`: see [`Processor::flush`](crate::Processor::flush). Nothing here allocates.
+    /// CLAP's `params.flush`: see [`Processor::flush`](crate::Processor::flush). Nothing here
+    /// allocates.
     fn flush(&mut self, input: &mut BlockInput, output: &mut Output) -> Result<(), ProcessError> {
         let mut audio = self
             .processor
@@ -252,7 +255,8 @@ fn invalid(reason: &'static str) -> ProcessError {
     ProcessError::new(ErrorKind::InvalidInput, reason)
 }
 
-/// The activation refuses a plugin with more ports than a block's list holds, so this is not reached.
+/// The activation refuses a plugin with more ports than a block's list holds, so this is not
+/// reached.
 fn too_many() -> ProcessError {
     invalid("process: more active ports than a block holds")
 }

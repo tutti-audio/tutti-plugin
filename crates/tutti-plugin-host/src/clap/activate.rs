@@ -17,8 +17,8 @@ use crate::clap::process::ClapProcessorBinding;
 use crate::format::Loaded;
 use crate::input::BlockInput;
 
-/// Activates the plugin for `F`: the plugin is told the render mode, the layout is applied, the plugin is activated
-/// (the smallest block is always 1) and what it reports is read.
+/// Activates the plugin for `F`: the plugin is told the render mode, the layout is applied, the
+/// plugin is activated (the smallest block is always 1) and what it reports is read.
 pub(crate) fn activate<F: Float>(
     mut plugin: Binding<Inactive>,
     ports: &Ports,
@@ -67,9 +67,9 @@ pub(crate) fn activate<F: Float>(
     })
 }
 
-/// The most events one block's input list carries: every pushed event, every parameter change, modulation and value
-/// (which share [`Capacity::param_changes`](crate::Capacity::param_changes)), and a note-off for every note a reset
-/// stopped.
+/// The most events one block's input list carries: every pushed event, every parameter change,
+/// modulation and value (which share [`Capacity::param_changes`](crate::Capacity::param_changes)),
+/// and a note-off for every note a reset stopped.
 fn input_events(setup: &Setup) -> usize {
     let capacity = setup.capacity;
     [capacity.events, capacity.param_changes, capacity.notes]
@@ -78,7 +78,8 @@ fn input_events(setup: &Setup) -> usize {
         .fold(0, usize::saturating_add)
 }
 
-/// Tells a plugin with `clap.render` how it is processed. The plugin keeps the mode, so every activation says it.
+/// Tells a plugin with `clap.render` how it is processed. The plugin keeps the mode, so every
+/// activation says it.
 fn render(plugin: &mut Binding<Inactive>, mode: ProcessMode) -> Result<(), Error> {
     let Some(view) = plugin.render() else {
         return Ok(());
@@ -109,8 +110,8 @@ fn layout_entries(layout: &Layout, direction: Direction) -> &[Option<tutti_buffe
     }
 }
 
-/// Switches each audio port on or off, with the sample size the plugin will be given. A plugin with no
-/// `audio-ports-activation` has every port on, and cannot switch one off.
+/// Switches each audio port on or off, with the sample size the plugin will be given. A plugin with
+/// no `audio-ports-activation` has every port on, and cannot switch one off.
 fn switch<F: Float>(plugin: &mut Binding<Inactive>, layout: &Layout) -> Result<(), Error> {
     let size = match F::WIDTH {
         FloatWidth::F32 => SampleSize::F32,

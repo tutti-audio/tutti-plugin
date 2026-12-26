@@ -27,17 +27,18 @@ fn attached<'a, S: Main>(plugin: &'a mut Plugin<S>, call: &str) -> Result<Plugin
         .ok_or_else(|| not_open(call))
 }
 
-/// Tells the view the scale, which only platforms of physical sizes do (`iplugviewcontentscalesupport.h`). The view's
-/// answer says whether it handles one: any but `kResultTrue` leaves it as it is, and some views give an error until
-/// they are attached.
+/// Tells the view the scale, which only platforms of physical sizes do
+/// (`iplugviewcontentscalesupport.h`). The view's answer says whether it handles one: any but
+/// `kResultTrue` leaves it as it is, and some views give an error until they are attached.
 fn take_scale<S: Main>(gui: &mut PluginGui<'_, S>, scale: f64) {
     if !cfg!(target_os = "macos") {
         let _ = gui.set_scale(scale as f32);
     }
 }
 
-/// The size and `canResize` of a view not yet attached, as the SDK's sample host asks them to make its window
-/// (`editorhost.cpp`, `createViewAndShow`). A view that gives no size there is left until it is attached.
+/// The size and `canResize` of a view not yet attached, as the SDK's sample host asks them to make
+/// its window (`editorhost.cpp`, `createViewAndShow`). A view that gives no size there is left
+/// until it is attached.
 fn before_attach<S: Main>(gui: &PluginGui<'_, S>, mut sized: BeforeAttach) -> Result<(), Error> {
     let size = match gui.size() {
         Ok(size) => plugin_size("open", size.width(), size.height())?,
@@ -56,7 +57,8 @@ fn rect(size: EditorSize, call: &str) -> Result<ViewRect, Error> {
 }
 
 impl<S: Main> EditorBinding for Plugin<S> {
-    /// A view is the only way to ask, so it is made here and kept for [`open`](EditorBinding::open).
+    /// A view is the only way to ask, so it is made here and kept for
+    /// [`open`](EditorBinding::open).
     fn available(&mut self) -> bool {
         let Some(mut gui) = self.gui() else {
             return false;

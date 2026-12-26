@@ -9,8 +9,8 @@ use tutti_plugin_types::{Event, OutEvent, Output};
 use tutti_plugin_ump::Converter;
 use tutti_units::{Losses, Semitones};
 
-/// How far a full pitch bend of one note moves it until the unit says otherwise: MIDI Polyphonic Expression's figure,
-/// as MIDI 2.0 states none.
+/// How far a full pitch bend of one note moves it until the unit says otherwise: MIDI Polyphonic
+/// Expression's figure, as MIDI 2.0 states none.
 const BEND_RANGE: Semitones = Semitones::new(48.0);
 
 /// The bytes around a System Exclusive message.

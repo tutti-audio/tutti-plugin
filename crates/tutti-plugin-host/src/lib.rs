@@ -1,30 +1,20 @@
 //! Runs CLAP and VST 3 plugins, and Audio Units on macOS, inside your app's process.
 //!
-//! Most apps should use the [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin) crate, which includes this
-//! one and can also scan for plugins and run them in a separate process.
+//! A *plugin* is an instrument or effect, built by someone else, that your app loads at run time.
+//! Your app is then its *host*. CLAP, VST 3 and Audio Units are the *formats* a plugin comes in,
+//! and this crate gives them the same types.
 //!
-//! # Overview
+//! Most apps should use the [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin) crate,
+//! which includes this one and can also scan for plugins and run them in a separate process.
 //!
-//! A plugin is first loaded, then activated to play:
+//! # Examples
 //!
-//! 1. [`Plugin::load`] loads the plugin. It is not playing yet.
-//! 2. [`Plugin::activate`] prepares it for a sample rate and block size, and gives you two halves: a [`Controller`] for
-//!    the main thread and a [`Processor`] for the audio thread.
-//! 3. [`Processor::process`] makes audio, one block at a time.
-//! 4. [`Controller::close`] takes both halves back and closes the plugin.
-//!
-//! [`Plugin::load`] and [opening the editor](Editor::open_in) return a [`Reply`], which an Audio Unit fills later. The
-//! other calls return the answer.
-//!
-//! A plugin that crashes takes your app with it. An Audio Unit version 3 that runs in a process of its own does not:
-//! its blocks then fail with [`Gone`](ErrorKind::Gone), and you get
-//! [`RestartReasons::RELOAD`].
+//! Load an instrument, make one *block* of audio (a short stretch, here 512 samples) and close it:
 //!
 //! ```no_run
-//! use tutti_plugin_host::{MainThreadMarker, Output, Plugin, Process};
 //! use tutti_plugin_host::tutti_buffers::{ChannelCount, MaxBlock, PlanesMut};
-//! use tutti_plugin_host::{Host, Layout, Setup};
 //! use tutti_plugin_host::tutti_units::{SampleRate, Samples};
+//! use tutti_plugin_host::{Host, Layout, MainThreadMarker, Output, Plugin, Process, Setup};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! // Load the plugin.
@@ -48,7 +38,32 @@
 //! # }
 //! ```
 //!
-//! # What you can do with a plugin
+//! # The life of a plugin
+//!
+//! A plugin is first loaded, then activated to play:
+//!
+//! 1. [`Plugin::load`] loads the plugin. It is not playing yet.
+//! 2. [`Plugin::activate`] prepares it for a sample rate and block size, and gives you two halves:
+//!    a [`Controller`] for the main thread and a [`Processor`] for the audio thread.
+//! 3. [`Processor::process`] makes audio, one block at a time.
+//! 4. [`Controller::close`] takes both halves back and closes the plugin.
+//!
+//! [`Plugin::load`] and [opening the editor](Editor::open_in) return a [`Reply`], which an Audio
+//! Unit fills later. The other calls return the answer.
+//!
+//! # Threads
+//!
+//! The *main thread* is the one your program starts on. Load a plugin there, and make every call
+//! except the [`Processor`]'s there.
+//!
+//! The *audio thread* is the one your sound system calls to ask for audio. Give it the
+//! [`Processor`]. Its calls never allocate, lock or wait; what a plugin does inside is its own.
+//!
+//! # Which type?
+//!
+//! A *port* is one audio or note input or output of a plugin, a *parameter* one of its knobs or
+//! switches, and its *state* everything it needs to sound the same again. Its *editor* is its own
+//! window.
 //!
 //! | Task | Where |
 //! |---|---|
@@ -71,39 +86,52 @@
 //! | Show a context menu the plugin asks for | [`Notice::MenuRequested`], [`Controller::run_menu_item`] |
 //! | Add the plugin's entries to a menu of yours | [`Controller::menu_items`], [`Controller::run_menu_item`] |
 //! | Find out what the plugin wants | [`Controller::take_notices`] |
+//! | Keep your other tracks in time with a plugin that delays its audio | [`Controller::activation`] |
 //!
 //! # What your app has to do
 //!
-//! - **Use the main thread.** Load a plugin on the main thread, and make every call except the [`Processor`]'s there.
-//! - **Take the notices.** Call [`Controller::take_notices`] regularly. It is how a plugin asks for a restart or
-//!   reports a knob your user turned.
+//! - **Use the main thread**, as [above](#threads).
+//! - **Take the notices.** Call [`Controller::take_notices`] regularly. It is how a plugin asks for
+//!   a restart or reports a knob your user turned.
 //! - **Serve the run loop.** Plugins have timers that your main loop has to run. See [`RunLoop`].
-//! - **Run an event loop for windows.** On Windows and macOS a plugin's window works only while your app runs the
-//!   platform's event loop on the main thread.
-//! - **Turn the main run loop for Audio Units.** Loading one and opening its view need it to turn, also in a
-//!   command-line app.
-//! - **Mind the working directory.** This crate never changes it, so a plugin that looks for files relative to it may
-//!   not find them.
-//! - **Stop the audio before closing.** Closing takes the [`Processor`] back, so stop your audio callback first.
+//! - **Mind the working directory.** This crate never changes it, so a plugin that looks for files
+//!   relative to it may not find them.
+//! - **Stop the audio before closing.** Closing takes the [`Processor`] back, so stop your audio
+//!   callback first.
 //!
 //! # Errors
 //!
-//! Calls return an [`Error`] with a [`kind`](Error::kind) to act on. If the format's own error is the cause, it is the
-//! [`source`](std::error::Error::source). A call that takes a value and fails gives the value back in a [`Failed`]. On
-//! the audio thread, a failed block is a [`ProcessError`], and an event or change
-//! that is refused comes back in a [`PushError`]. Neither allocates.
+//! Calls return an [`Error`] with a [`kind`](Error::kind) to act on. If the format's own error is
+//! the cause, it is the [`source`](std::error::Error::source). A call that takes a value and fails
+//! gives the value back in a [`Failed`].
 //!
-//! # Features
+//! On the audio thread, a failed block is a [`ProcessError`], and an event or change that is
+//! refused comes back in a [`PushError`]. Neither allocates.
 //!
-//! - `clap`, `vst3` and `au`: the plugin formats. All are off by default, and you need at least one. `au` is Audio
-//!   Units, versions 2 and 3, and does nothing on other systems than macOS.
-//! - `ara`: Audio Random Access, for plugins such as pitch editors that read a whole recording. Bind the plugin to a
-//!   document right after loading it, before anything else.
+//! # Platform-specific behavior
+//!
+//! - **Windows and macOS:** a plugin's window works only while your app runs the platform's event
+//!   loop on the main thread.
+//! - **Linux:** most plugins draw their window from the [`RunLoop`], so serve it.
+//! - **Audio Units** exist on macOS only. Loading one and opening its view need the main run loop
+//!   to turn, also in a command-line app.
+//!
+//! A plugin that crashes takes your app with it. An Audio Unit version 3 that runs in a process of
+//! its own does not: its blocks then fail with [`Gone`](ErrorKind::Gone), and you get
+//! [`RestartReasons::RELOAD`].
+//!
+//! # Crate features
+//!
+//! - `clap`, `vst3` and `au`: the plugin formats. All are off by default, and you need at least
+//!   one. `au` is Audio Units, versions 2 and 3, and does nothing on other systems than macOS.
+//! - `ara`: Audio Random Access, for plugins such as pitch editors that read a whole recording.
+//!   Bind the plugin to a document right after loading it, before anything else.
+//! - `serde`: saves and loads a plugin's state and the other plain types.
 //!
 //! # Limits
 //!
-//! Some things work only through the format's own plugin, which [`Plugin::as_clap_mut`], [`Plugin::as_vst3_mut`] and
-//! `Plugin::as_au_mut` give, and some not at all: see [`limits`].
+//! Some things work only through the format's own plugin, which `Plugin::as_clap_mut`,
+//! `Plugin::as_vst3_mut` and `Plugin::as_au_mut` give, and some not at all: see [`limits`].
 
 #![forbid(unsafe_code)]
 // A build without a format leaves unused what only that one needs; the build with all of them, on macOS, finds what
@@ -214,3 +242,7 @@ pub use tutti_units;
 #[cfg(feature = "vst3")]
 pub use tutti_vst3;
 pub use web_time;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

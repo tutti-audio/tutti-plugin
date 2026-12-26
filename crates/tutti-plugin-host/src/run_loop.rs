@@ -16,6 +16,17 @@ mod os {
 
     bitflags::bitflags! {
         /// What can happen to a file descriptor.
+        ///
+        /// A *file descriptor* is Unix's number for an open file, pipe or socket. More than one
+        /// thing can have happened to one at once:
+        ///
+        /// ```
+        /// use tutti_plugin_host::FdEvents;
+        ///
+        /// let both = FdEvents::READ | FdEvents::ERROR;
+        /// assert!(both.contains(FdEvents::READ));
+        /// assert!(!both.contains(FdEvents::WRITE));
+        /// ```
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
         pub struct FdEvents: u32 {
             /// The descriptor is readable.
@@ -37,7 +48,8 @@ mod os {
     }
 
     impl RunLoop<'_> {
-        /// Returns the file descriptors the plugin wants to watch, and what it wants to know about each.
+        /// Returns the file descriptors the plugin wants you to wait on, and what it wants to know
+        /// about each.
         #[must_use]
         pub fn fds(&mut self) -> Vec<(RawFd, FdEvents)> {
             self.binding.fds()
@@ -45,8 +57,11 @@ mod os {
 
         /// Tells the plugin that a file descriptor is ready.
         ///
-        /// This does nothing if `events` is empty or the plugin no longer watches `fd`, so an outdated list does no
-        /// harm. VST 3 plugins are told only about [`FdEvents::READ`] and [`FdEvents::ERROR`].
+        /// This does nothing if `events` is empty or the plugin no longer watches `fd`, so an
+        /// outdated list does no harm. VST 3 plugins are told only about [`FdEvents::READ`] and
+        /// [`FdEvents::ERROR`].
+        ///
+        /// See [`RunLoop`] for an example.
         pub fn fd_ready(&mut self, fd: RawFd, events: FdEvents) {
             if !events.is_empty() {
                 self.binding.fd_ready(fd, events);
@@ -76,14 +91,17 @@ pub(crate) trait RunLoopBinding: Descriptors {
 
 /// A plugin's timers and file descriptors, which your app has to serve from its main loop.
 ///
-/// Plugins do not run a loop of their own. They ask the host to call them after some time, or when a file is ready to
-/// read. On Linux most plugins draw their window this way, so an [`Editor`](crate::Editor) stays blank if you do not
-/// serve the run loop.
+/// Plugins do not run a loop of their own, and this crate starts no thread and waits on nothing for
+/// them. They ask the host to call them after some time, or when
+/// a file is ready to read. On Linux most plugins draw their window this way, so an
+/// [`Editor`](crate::Editor) stays blank if you do not serve the run loop.
 ///
 /// In each round of your main loop:
 ///
-/// 1. Wait until [`deadline`](Self::deadline), or until one of the files in [`fds`](Self::fds) is ready.
-/// 2. Call [`poll`](Self::poll) to run the timers, and [`fd_ready`](Self::fd_ready) for each file that is ready.
+/// 1. Wait until [`deadline`](Self::deadline), or until one of the files in [`fds`](Self::fds) is
+///    ready.
+/// 2. Call [`poll`](Self::poll) to run the timers, and [`fd_ready`](Self::fd_ready) for each file
+///    that is ready.
 /// 3. Take the plugin's notices, since any call into the plugin can cause some.
 ///
 /// # Examples
@@ -125,10 +143,10 @@ pub(crate) trait RunLoopBinding: Descriptors {
 ///
 /// - If you register the timers and files with another event loop, read them again when you get
 ///   [`Notice::RunLoopChanged`](crate::Notice::RunLoopChanged).
-/// - The files belong to the plugin, which may close them at any time. Only watch them, and read the list again after
-///   each call into the plugin.
-/// - CLAP plugins can have timers on every platform and files on Unix. VST 3 plugins have both on Linux only; elsewhere
-///   their run loop is empty, as an Audio Unit's always is.
+/// - The files belong to the plugin, which may close them at any time. Only wait on them, and read
+///   the list again after each call into the plugin.
+/// - CLAP plugins can have timers on every platform and files on Unix. VST 3 plugins have both on
+///   Linux only; elsewhere their run loop is empty, as an Audio Unit's always is.
 pub struct RunLoop<'a> {
     binding: &'a mut dyn RunLoopBinding,
 }
@@ -148,8 +166,10 @@ impl RunLoop<'_> {
 
     /// Runs every timer that is due at `now`.
     ///
-    /// Each timer runs at most once per call, even if it is late by several periods. It is next due one period after
-    /// `now`.
+    /// Each timer runs at most once per call, even if it is late by several periods. It is next due
+    /// one period after `now`.
+    ///
+    /// See [`RunLoop`] for an example.
     pub fn poll(&mut self, now: Instant) {
         self.binding.poll(now);
     }

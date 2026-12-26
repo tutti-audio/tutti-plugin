@@ -1,12 +1,13 @@
-//! A block's transport as VST 3 takes it (`ProcessContext`): every field the app knows, whatever the plugin's
-//! `IProcessContextRequirements` asks for. A chord, an SMPTE time and a MIDI clock are not the app's to say here.
+//! A block's transport as VST 3 takes it (`ProcessContext`): every field the app knows, whatever
+//! the plugin's `IProcessContextRequirements` asks for. A chord, an SMPTE time and a MIDI clock are
+//! not the app's to say here.
 
 use tutti_plugin_types::Transport;
 use tutti_units::FrameOffset;
 use tutti_vst3::{LoopRange, SignatureNumber, TimeSignature};
 
-/// `at` for the binding, which refuses a position that is not finite. The project time in samples is always valid to a
-/// plugin, so an unknown one is 0.
+/// `at` for the binding, which refuses a position that is not finite. The project time in samples
+/// is always valid to a plugin, so an unknown one is 0.
 pub(crate) fn transport(at: &Transport) -> tutti_vst3::Transport {
     let number = |n: u32| i32::try_from(n).ok().and_then(SignatureNumber::new);
     let mut told = tutti_vst3::Transport::new();

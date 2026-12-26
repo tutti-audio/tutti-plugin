@@ -1,11 +1,12 @@
 //! Reads and writes `.vstpreset` files, the files VST 3 hosts and plugins exchange presets in.
 //!
-//! [`read`] gives the [`State`] a file holds, which you [restore](crate::Plugin::restore) like any other state, with
-//! [`StatePurpose::Preset`](crate::StatePurpose::Preset). [`write()`] puts a saved state in a file. Both take the class
-//! id of the plugin, which is the one in its [`PluginId::Vst3`](crate::tutti_plugin_db::PluginId::Vst3).
+//! [`read`] gives the [`State`] a file holds, which you [restore](crate::Plugin::restore) like any
+//! other state, with [`StatePurpose::Preset`](crate::StatePurpose::Preset). [`write()`] puts a
+//! saved state in a file. Both take the class id of the plugin, which is the one in its
+//! [`PluginId::Vst3`](crate::tutti_plugin_db::PluginId::Vst3).
 //!
-//! A file is read and written through the reader and writer you give, so you open it yourself. This needs no loaded
-//! plugin, and works for a plugin in a server too.
+//! A file is read and written through the reader and writer you give, so you open it yourself. This
+//! needs no loaded plugin, and works for a plugin in a server too.
 
 use std::io::{Read, Write};
 
@@ -21,11 +22,11 @@ use crate::vst3::error_map;
 ///
 /// # Errors
 ///
-/// - [`InvalidInput`](ErrorKind::InvalidInput): the preset is of another plugin, both of whose class ids the message
-///   names, or it is longer than 256 MiB.
+/// - [`InvalidInput`](ErrorKind::InvalidInput): the preset is of another plugin, both of whose
+///   class ids the message names, or it is longer than 256 MiB.
 /// - [`Malformed`](ErrorKind::Malformed): the data is not a preset, ends early, or has no state.
-/// - [`Unsupported`](ErrorKind::Unsupported): the preset holds the data of one program or unit and no state of the
-///   whole plugin, which a [`State`] cannot carry.
+/// - [`Unsupported`](ErrorKind::Unsupported): the preset holds the data of one program or unit and
+///   no state of the whole plugin, which a [`State`] cannot carry.
 /// - [`Io`](ErrorKind::Io): the reader failed.
 ///
 /// # Examples
@@ -45,9 +46,9 @@ use crate::vst3::error_map;
 ///
 /// # Details
 ///
-/// The component's chunk is [`State::component`] and the controller's [`State::controller`], which is `None` for a file
-/// without one and empty for a file with an empty one. Program data beside a component's state is left out, as the
-/// SDK's `PresetFile::loadPreset` leaves it.
+/// The component's chunk is [`State::component`] and the controller's [`State::controller`], which
+/// is `None` for a file without one and empty for a file with an empty one. Program data beside a
+/// component's state is left out, as the SDK's `PresetFile::loadPreset` leaves it.
 pub fn read(reader: impl Read, class: &ClassUid) -> Result<State, Error> {
     let preset = PresetFile::read(reader)
         .map_err(|e| error_map::vst3("read: the preset could not be read", e))?;
@@ -79,9 +80,9 @@ pub fn read(reader: impl Read, class: &ClassUid) -> Result<State, Error> {
 
 /// Writes `state` to `writer` as a preset of the plugin `class`.
 ///
-/// Save the state [for a preset](crate::StatePurpose::Preset). It must have no [pending](State::pending) values, since
-/// a file has no place for them: after you set values of an active plugin, run a block or
-/// [`flush`](crate::Processor::flush) before you save.
+/// Save the state [for a preset](crate::StatePurpose::Preset). It must have no
+/// [pending](State::pending) values, since a file has no place for them: after you set values of an
+/// active plugin, run a block or [`flush`](crate::Processor::flush) before you save.
 ///
 /// # Errors
 ///

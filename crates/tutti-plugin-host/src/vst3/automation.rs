@@ -17,7 +17,8 @@ pub(crate) struct Automation {
 }
 
 impl Automation {
-    /// Tells the plugin when the state of the whole changes. What it refused is told again with the next call.
+    /// Tells the plugin when the state of the whole changes. What it refused is told again with the
+    /// next call.
     pub(crate) fn show(
         &mut self,
         plugin: &mut Plugin<Active>,

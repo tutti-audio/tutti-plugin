@@ -6,8 +6,8 @@ use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamInfo};
 use crate::clap::error_map;
 use crate::convert;
 
-/// The plugin's parameters in its order, one item per declared parameter: one that cannot be read is an error in its
-/// place.
+/// The plugin's parameters in its order, one item per declared parameter: one that cannot be read
+/// is an error in its place.
 pub(crate) fn params(plugin: &mut Plugin<Inactive>) -> Vec<Result<ParamInfo, Error>> {
     listed(plugin.params())
 }
@@ -45,8 +45,8 @@ fn describe(index: usize, declared: &Declared) -> Result<ParamInfo, Error> {
     )
 }
 
-/// The steps of a stepped parameter; `None` for a continuous one or one of a single value. A stepped parameter whose
-/// ends are no integers (or whose step count does not fit) is malformed.
+/// The steps of a stepped parameter; `None` for a continuous one or one of a single value. A
+/// stepped parameter whose ends are no integers (or whose step count does not fit) is malformed.
 pub(super) fn steps(index: usize, declared: &Declared) -> Result<Option<NonZeroU32>, Error> {
     let Some(count) = declared.step_count() else {
         return Ok(None);

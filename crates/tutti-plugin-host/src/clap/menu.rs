@@ -1,5 +1,5 @@
-//! CLAP's context menus (`context-menu.h`): the host's side, which keeps what the plugin asks for, and the plugin's
-//! items and actions.
+//! CLAP's context menus (`context-menu.h`): the host's side, which keeps what the plugin asks for,
+//! and the plugin's items and actions.
 
 use tutti_clap::{
     ContextMenuBuilder, ContextMenuItem, ContextMenuItemKind, ContextMenuTarget, HostContextMenu,
@@ -10,8 +10,8 @@ use tutti_plugin_types::{Error, ErrorKind, MenuAction, MenuItem, Notify, ParamId
 use crate::clap::error_map;
 use crate::menu::{MAX_ITEMS, Menus, Tree};
 
-/// The host's side of `clap.context-menu`. The app shows the menus, so this adds no items to one, and `popup` only
-/// records what was asked.
+/// The host's side of `clap.context-menu`. The app shows the menus, so this adds no items to one,
+/// and `popup` only records what was asked.
 pub(crate) struct Requests {
     pub(crate) menus: Menus,
     pub(crate) notify: Option<Notify>,
@@ -32,7 +32,8 @@ impl HostContextMenu for Requests {
         false
     }
 
-    /// The app draws the menu, which it can at a window's position and at a screen's, whatever the window system.
+    /// The app draws the menu, which it can at a window's position and at a screen's, whatever the
+    /// window system.
     fn can_popup(&self, _: InstanceId) -> bool {
         true
     }
@@ -143,8 +144,8 @@ pub(crate) fn items<S: Main>(
     Ok(builder.tree.finish())
 }
 
-/// `perform`. The menu it is of, when the plugin asked for it, is used up first, so that one the plugin asks for from
-/// inside stays.
+/// `perform`. The menu it is of, when the plugin asked for it, is used up first, so that one the
+/// plugin asks for from inside stays.
 pub(crate) fn run<S: Main>(
     plugin: &mut Plugin<S>,
     action: MenuAction,

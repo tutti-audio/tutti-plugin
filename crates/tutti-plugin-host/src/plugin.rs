@@ -17,13 +17,14 @@ use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::menu::Menus;
 use crate::reply::Reply;
 
-/// The number of the next instance. Each format's crate counts its own plugins, so their ids can be equal.
+/// The number of the next instance. Each format's crate counts its own plugins, so their ids can be
+/// equal.
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
 /// A loaded plugin that is not playing yet.
 ///
-/// [Load](Self::load) a plugin, look at its [ports](Self::ports) and [parameters](Self::params), then
-/// [activate](Self::activate) it to play audio.
+/// [Load](Self::load) a plugin, look at its [ports](Self::ports) and [parameters](Self::params),
+/// then [activate](Self::activate) it to play audio.
 ///
 /// A plugin must stay on the thread that loaded it, so this type is not `Send`.
 ///
@@ -46,10 +47,11 @@ static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 pub struct Plugin {
     pub(crate) loaded: Loaded,
     pub(crate) instance: InstanceId,
-    /// The notices dropped for want of room since the plugin was loaded, which an activation's counts go on from.
-    /// Boxed, as an error may carry the plugin.
+    /// The notices dropped for want of room since the plugin was loaded, which an activation's
+    /// counts go on from. Boxed, as an error may carry the plugin.
     pub(crate) notices_lost: Box<Losses>,
-    /// The app's answer to the resizes the plugin's editor asks for, which an [open](crate::Editor::open_in) sets.
+    /// The app's answer to the resizes the plugin's editor asks for, which an
+    /// [open](crate::Editor::open_in) sets.
     pub(crate) resize: Resize,
     /// The plugin's context menus, which its binding's host hears of.
     pub(crate) menus: Menus,
@@ -64,23 +66,29 @@ impl fmt::Debug for Plugin {
 impl Plugin {
     /// Loads a plugin.
     ///
-    /// `source` is usually the path of a `.clap` or `.vst3` file. Some files hold several plugins: use
-    /// [`PluginSource::with_id`] to say which one you want. A plugin found by a scan can be passed directly. An Audio Unit
-    /// is loaded by its [id](tutti_plugin_db::PluginId) alone, such as `au:aufx/dely/appl`: the system knows where it is.
+    /// `source` is usually the path of a `.clap` or `.vst3` file. Some files hold several plugins:
+    /// use [`PluginSource::with_id`] to say which one you want. A plugin found by a scan can be
+    /// passed directly.
+    ///
+    /// An Audio Unit is loaded by its [id](tutti_plugin_db::PluginId) alone, such
+    /// as `au:aufx/dely/appl`: the system knows where it is.
     ///
     /// `host` tells the plugin the name and version of your app.
     ///
-    /// The plugin arrives in the [`Reply`]. A CLAP or VST 3 plugin is there when this returns. An Audio Unit arrives
-    /// later, and the [`with_notify`](Host::with_notify) function of `host` runs then.
+    /// The plugin arrives in the [`Reply`]. A CLAP or VST 3 plugin is there when this returns. An
+    /// Audio Unit arrives later, and the [`with_notify`](Host::with_notify) function of `host` runs
+    /// then.
     ///
     /// # Errors
     ///
-    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the file holds several plugins and `source` does not say
-    ///   which (the message lists their ids), `source` is an id alone and the format needs a file, the file name is not
-    ///   one of a known format, or the host's name or version contains a NUL byte.
-    /// - [`NotFound`](crate::ErrorKind::NotFound): the file is not a plugin, or has no plugin with that id, or the system
-    ///   has no such Audio Unit.
-    /// - [`Unsupported`](crate::ErrorKind::Unsupported): this build does not include the plugin's format.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the file holds several plugins and
+    ///   `source` does not say which (the message lists their ids), `source` is an id alone and the
+    ///   format needs a file, the file name is not one of a known format, or the host's name or
+    ///   version contains a NUL byte.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the file is not a plugin, or has no plugin with
+    ///   that id, or the system has no such Audio Unit.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): this build does not include the plugin's
+    ///   format.
     /// - [`Io`](crate::ErrorKind::Io): the file could not be opened.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin did not want to load.
     /// - [`Malformed`](crate::ErrorKind::Malformed): the plugin broke the rules of its format.
@@ -127,7 +135,8 @@ impl Plugin {
 
     /// Returns the id of this instance.
     ///
-    /// Two plugins loaded in this process never have the same id, even if they come from the same file.
+    /// Two plugins loaded in this process never have the same id, even if they come from the same
+    /// file.
     #[must_use]
     pub fn id(&self) -> InstanceId {
         self.instance
@@ -135,13 +144,26 @@ impl Plugin {
 
     /// Closes the plugin and frees its resources.
     ///
-    /// This never waits. Dropping the plugin closes it too, but `close` also returns the last messages the plugin
-    /// logged.
+    /// This never waits. Dropping the plugin closes it too, but `close` also returns the last
+    /// messages the plugin logged.
     ///
     /// # Errors
     ///
-    /// [`Busy`](crate::ErrorKind::Busy) if another thread is using the plugin at this moment. The error holds the
-    /// plugin, so you can try again.
+    /// [`Busy`](crate::ErrorKind::Busy) if another thread is using the plugin at this moment. The
+    /// error holds the plugin, so you can try again.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(plugin: tutti_plugin_host::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// match plugin.close() {
+    ///     Ok(closed) => println!("{} log messages", closed.plugin_logs.len()),
+    ///     // `failed` still holds the plugin, to close later.
+    ///     Err(failed) => println!("{}", failed.error()),
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn close(self) -> Result<Closed, Failed<Plugin>> {
         each_format!(self.loaded, Loaded(plugin) => FormatPlugin::close(plugin)).map_err(|failed| {
             failed.map(|loaded| Plugin {
@@ -181,13 +203,14 @@ impl Plugin {
 
     /// Returns the plugin's audio and event ports.
     ///
-    /// Inputs and outputs are separate lists, in the plugin's own order. A port is identified by its index in its list.
+    /// Inputs and outputs are separate lists, in the plugin's own order. A port is identified by
+    /// its index in its list.
     ///
     /// # Errors
     ///
-    /// [`Malformed`](crate::ErrorKind::Malformed) if the plugin describes a port in a way that makes no sense. The
-    /// message says which port. The whole call fails, because leaving out one port would change the index of the ones
-    /// after it.
+    /// [`Malformed`](crate::ErrorKind::Malformed) if the plugin describes a port in a way that
+    /// makes no sense. The message says which port. The whole call fails, because leaving out one
+    /// port would change the index of the ones after it.
     ///
     /// # Examples
     ///
@@ -202,27 +225,32 @@ impl Plugin {
     ///
     /// # Format details
     ///
-    /// - CLAP does not say which audio ports are on by default, so all of them are. VST 3 does, and its answer is used.
-    ///   Of an Audio Unit's buses the first of each direction is on.
-    /// - An Audio Unit has an event input for each of its MIDI cables, and an event output for each MIDI output it names.
-    /// - A channel arrangement with no variant in [`ChannelMap`](tutti_buffers::ChannelMap) is reported as `Discrete`
-    ///   with the number of channels the plugin gave.
-    /// - If you set values on the CLAP plugin that must come before anything else (`set_bound_value`), do so before
-    ///   this call. [`activate`](Self::activate) reads the ports too.
+    /// - CLAP does not say which audio ports are on by default, so all of them are. VST 3 does, and
+    ///   its answer is used. Of an Audio Unit's buses the first of each direction is on.
+    /// - An Audio Unit has an event input for each of its MIDI cables, and an event output for each
+    ///   MIDI output it names.
+    /// - A channel arrangement with no variant in [`ChannelMap`](tutti_buffers::ChannelMap) is
+    ///   reported as `Discrete` with the number of channels the plugin gave.
+    /// - If you set values on the CLAP plugin that must come before anything else
+    ///   (`set_bound_value`), do so before this call. [`activate`](Self::activate) reads the ports
+    ///   too.
     pub fn ports(&mut self) -> Result<Ports, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::ports(plugin))
     }
 
     /// Returns the plugin's parameters, in the plugin's own order.
     ///
-    /// Always refer to a parameter by its [`ParamId`](crate::ParamId), not by its position in this list.
+    /// Always refer to a parameter by its [`ParamId`], not by its position in this
+    /// list.
     ///
-    /// If one parameter cannot be read, its place in the list holds the error and the others are still returned.
+    /// If one parameter cannot be read, its place in the list holds the error and the others are
+    /// still returned.
     ///
     /// # Errors
     ///
-    /// The outer error is for a list that could not be read at all. That does not happen with a plugin in this process;
-    /// it can with a plugin in a server, and the return type is the same there.
+    /// The outer error is for a list that could not be read at all. That does not happen with a
+    /// plugin in this process; it can with a plugin in a server, and the return type is the same
+    /// there.
     ///
     /// # Examples
     ///
@@ -240,31 +268,37 @@ impl Plugin {
     ///
     /// # Format details
     ///
-    /// - A parameter is an error if its range is invalid, its default is outside the range, or its id was already used.
-    ///   So is a stepped CLAP parameter whose range does not start and end on whole numbers, and a VST 3 parameter with
-    ///   a negative step count or in a group that does not exist.
-    /// - The range of a VST 3 parameter is what the plugin answers for the normalized values 0 and 1, the smaller
-    ///   first.
-    /// - The number of steps is `max - min` for CLAP and `stepCount` for VST 3. An Audio Unit's switches and lists have
-    ///   steps.
-    /// - The group is the module path for CLAP, the names of the units the parameter is in for VST 3, and the names of
-    ///   its groups for an Audio Unit.
-    /// - An Audio Unit's parameter gets its id from its key path, which Apple has a host keep: its address may change in
-    ///   a new version of the unit. Two parameters whose paths give one id are an error at the second.
-    /// - An Audio Unit declares no default values: the default is the value the parameter had when the unit was loaded.
+    /// - A parameter is an error if its range is invalid, its default is outside the range, or its
+    ///   id was already used. So is a stepped CLAP parameter whose range does not start and end on
+    ///   whole numbers, and a VST 3 parameter with a negative step count or in a group that does
+    ///   not exist.
+    /// - The range of a VST 3 parameter is what the plugin answers for the normalized values 0 and
+    ///   1, the smaller first.
+    /// - The number of steps is `max - min` for CLAP and `stepCount` for VST 3. An Audio Unit's
+    ///   switches and lists have steps.
+    /// - The group is the module path for CLAP, the names of the units the parameter is in for VST
+    ///   3, and the names of its groups for an Audio Unit.
+    /// - An Audio Unit's parameter gets its id from its key path, which Apple has a host keep: its
+    ///   address may change in a new version of the unit. Two parameters whose paths give one id
+    ///   are an error at the second.
+    /// - An Audio Unit declares no default values: the default is the value the parameter had when
+    ///   the unit was loaded.
     pub fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
         Ok(each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::params(plugin)))
     }
 
-    /// Returns the plugin's value of a parameter, as [`Controller::value`](crate::Controller::value) does for a plugin that is active.
+    /// Returns the plugin's value of a parameter, as
+    /// [`Controller::value`](crate::Controller::value) does for a plugin that is active.
     ///
-    /// Nothing is pending on an inactive plugin: this is the plugin's own value. A value outside the parameter's range
-    /// is moved to the nearest end of it.
+    /// Nothing is pending on an inactive plugin: this is the plugin's own value. A value outside
+    /// the parameter's range is moved to the nearest end of it.
     ///
     /// # Errors
     ///
-    /// Those of [`Controller::value`](crate::Controller::value), and [`NotFound`](crate::ErrorKind::NotFound) for a parameter the plugin does not
-    /// list now.
+    /// Those of [`Controller::value`](crate::Controller::value), and
+    /// [`NotFound`](crate::ErrorKind::NotFound) for a parameter the plugin does not list now.
+    ///
+    /// See [`Controller::value`](crate::Controller::value) for an example.
     pub fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::value(plugin, id))
     }
@@ -274,6 +308,8 @@ impl Plugin {
     /// # Errors
     ///
     /// Those of [`value`](Self::value) and [`Controller::to_plain`](crate::Controller::to_plain).
+    ///
+    /// See [`Controller::value`](crate::Controller::value) for an example.
     pub fn to_plain(&mut self, id: ParamId, value: Normalized) -> Result<f64, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::to_plain(plugin, id, value))
     }
@@ -282,7 +318,10 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// Those of [`value`](Self::value) and [`Controller::to_normalized`](crate::Controller::to_normalized).
+    /// Those of [`value`](Self::value) and
+    /// [`Controller::to_normalized`](crate::Controller::to_normalized).
+    ///
+    /// See [`Controller::value`](crate::Controller::value) for an example.
     pub fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::to_normalized(plugin, id, plain))
     }
@@ -291,7 +330,10 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// Those of [`value`](Self::value) and [`Controller::value_to_text`](crate::Controller::value_to_text).
+    /// Those of [`value`](Self::value) and
+    /// [`Controller::value_to_text`](crate::Controller::value_to_text).
+    ///
+    /// See [`Controller::value`](crate::Controller::value) for an example.
     pub fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Result<String, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::value_to_text(plugin, id, value))
     }
@@ -300,7 +342,10 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// Those of [`value`](Self::value) and [`Controller::text_to_value`](crate::Controller::text_to_value).
+    /// Those of [`value`](Self::value) and
+    /// [`Controller::text_to_value`](crate::Controller::text_to_value).
+    ///
+    /// See [`Controller::value`](crate::Controller::value) for an example.
     pub fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::text_to_value(plugin, id, text))
     }
@@ -311,7 +356,8 @@ impl Plugin {
         each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::format(plugin))
     }
 
-    /// Returns which plugin this is: the id a scan lists it under and [`PluginSource::with_id`] loads it by.
+    /// Returns which plugin this is: the id a scan lists it under and [`PluginSource::with_id`]
+    /// loads it by.
     ///
     /// [`id`](Self::id) is the id of this instance, which two instances of one plugin do not share.
     ///

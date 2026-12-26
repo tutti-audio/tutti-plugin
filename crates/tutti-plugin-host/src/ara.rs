@@ -1,5 +1,5 @@
-//! ARA on a loaded plugin: its factory, the bind and the playback renderer, each the call of `tutti-ara`'s glue for
-//! the plugin's format.
+//! ARA on a loaded plugin: its factory, the bind and the playback renderer, each the call of
+//! `tutti-ara`'s glue for the plugin's format.
 
 pub(crate) use tutti_ara::thread_realtime_reads;
 use tutti_ara::{DocumentController, Error, ExtensionInstance, Factory, PlaybackRenderer, Roles};
@@ -30,41 +30,51 @@ impl Plugin {
     ///
     /// Not every Audio Unit with ARA has a factory here: see [`limits`](crate::limits).
     ///
-    /// The factory keeps the library loaded and may outlive the plugin. Reading it leaves the plugin able to be
-    /// [bound](Self::bind_ara).
+    /// The factory keeps the library loaded and may outlive the plugin. Reading it leaves the
+    /// plugin able to be [bound](Self::bind_ara).
     ///
     /// # Errors
     ///
-    /// [`tutti_ara::ErrorKind::Malformed`] for a factory ARA's headers do not allow or a VST 3 module whose classes
-    /// cannot be read; [`Unsupported`](tutti_ara::ErrorKind::Unsupported) for a VST 3 ARA class that gives no factory
-    /// object; [`Gone`](tutti_ara::ErrorKind::Gone) for an Audio Unit that has failed.
+    /// [`tutti_ara::ErrorKind::Malformed`] for a factory ARA's headers do not allow or a VST 3
+    /// module whose classes cannot be read; [`Unsupported`](tutti_ara::ErrorKind::Unsupported) for
+    /// a VST 3 ARA class that gives no factory object; [`Gone`](tutti_ara::ErrorKind::Gone) for an
+    /// Audio Unit that has failed.
+    ///
+    /// See [`Self::bind_ara`] for an example.
     pub fn ara_factory(&self, main: MainThreadMarker) -> Result<Option<Factory>, Error> {
         each_format!(&self.loaded, Loaded(plugin) => AraPlugin::ara_factory(plugin, main))
     }
 
-    /// Binds the plugin to an ARA document controller with the roles `assigned` among the `known` ones. A VST 3 plugin
-    /// or an Audio Unit with ARA's deprecated bind alone gets every role, whatever is asked
-    /// ([`ExtensionInstance::assigned`] says what it got).
+    /// Binds the plugin to an ARA document controller with the roles `assigned` among the `known`
+    /// ones. A VST 3 plugin or an Audio Unit with ARA's deprecated bind alone gets every role,
+    /// whatever is asked ([`ExtensionInstance::assigned`] says what it got).
     ///
     /// **Bind right after [`Plugin::load`]**, before the first [`ports`](Self::ports),
-    /// [`activate`](Self::activate), [`restore`](Self::restore) or [`editor`](Self::editor): ARA's header allows a
-    /// CLAP bind only before any processing related extension is used, and the binding refuses a plugin past that
-    /// point. Reading the ports of a VST 3 plugin or an Audio Unit leaves it open, but an app that serves every format
-    /// binds first. [`params`](Self::params), [`take_notices`](Self::take_notices) and [`run_loop`](Self::run_loop) may
-    /// come before.
+    /// [`activate`](Self::activate), [`restore`](Self::restore) or [`editor`](Self::editor): ARA's
+    /// header allows a CLAP bind only before any processing related extension is used, and the
+    /// binding refuses a plugin past that point.
     ///
-    /// A plugin is bound once in its life. A refusal made before the bind point is used (roles that do not fit, a
-    /// controller of another format, a plugin without ARA or past the point) leaves the plugin as it was. A failure
-    /// after it (a factory that is not the controller's, a null or malformed answer) leaves the plugin keeping a value
-    /// that never bound: it cannot be bound again, so close it and load another.
+    /// Reading the ports of a VST 3 plugin or an Audio
+    /// Unit leaves it open, but an app that serves every format binds first.
+    /// [`params`](Self::params), [`take_notices`](Self::take_notices) and
+    /// [`run_loop`](Self::run_loop) may come before.
+    ///
+    /// A plugin is bound once in its life. A refusal made before the bind point is used (roles that
+    /// do not fit, a controller of another format, a plugin without ARA or past the point) leaves
+    /// the plugin as it was.
+    ///
+    /// A failure after it (a factory that is not the controller's, a null or
+    /// malformed answer) leaves the plugin keeping a value that never bound: it cannot be bound
+    /// again, so close it and load another.
     ///
     /// The [`ExtensionInstance`] goes on working over [`activate`](Self::activate) and
-    /// [`Controller::deactivate`](crate::Controller::deactivate), and its editor renderer and editor view are usable
-    /// while the plugin is active. The document controller cannot be closed while the plugin lives, so close the
-    /// plugin first.
+    /// [`Controller::deactivate`](crate::Controller::deactivate), and its editor renderer and
+    /// editor view are usable while the plugin is active. The document controller cannot be closed
+    /// while the plugin lives, so close the plugin first.
     ///
-    /// An activation reads the plugin's latency. ARA has a host read it after the bind, which the order above gives,
-    /// and after the first region is added to a playback renderer: add the regions before activating.
+    /// An activation reads the plugin's latency. ARA has a host read it after the bind, which the
+    /// order above gives, and after the first region is added to a playback renderer: add the
+    /// regions before activating.
     ///
     /// The document, its edits, archives and audio access are [`tutti_ara`]'s, used directly.
     ///
@@ -139,10 +149,11 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// [`tutti_ara::ErrorKind::InvalidInput`] when `assigned` is not inside `known`, the controller is of another
-    /// format or the plugin is past its bind point or bound already; [`Unsupported`](tutti_ara::ErrorKind::Unsupported)
-    /// for a plugin without ARA; [`Malformed`](tutti_ara::ErrorKind::Malformed) or
-    /// [`Refused`](tutti_ara::ErrorKind::Refused) for a plugin that breaks ARA's rules or answers no.
+    /// [`tutti_ara::ErrorKind::InvalidInput`] when `assigned` is not inside `known`, the controller
+    /// is of another format or the plugin is past its bind point or bound already;
+    /// [`Unsupported`](tutti_ara::ErrorKind::Unsupported) for a plugin without ARA;
+    /// [`Malformed`](tutti_ara::ErrorKind::Malformed) or [`Refused`](tutti_ara::ErrorKind::Refused)
+    /// for a plugin that breaks ARA's rules or answers no.
     pub fn bind_ara(
         &mut self,
         document: &DocumentController,
@@ -155,13 +166,13 @@ impl Plugin {
 
     /// The playback renderer of `bound`: which playback regions the plugin renders.
     ///
-    /// ARA has the regions change only while the plugin is inactive. The view borrows the plugin, so it cannot be
-    /// activated while the view lives.
+    /// ARA has the regions change only while the plugin is inactive. The view borrows the plugin,
+    /// so it cannot be activated while the view lives.
     ///
     /// # Errors
     ///
-    /// [`tutti_ara::ErrorKind::InvalidInput`] when `bound` was made for another plugin (one of another format
-    /// among them) or without [`Roles::PLAYBACK_RENDERER`].
+    /// [`tutti_ara::ErrorKind::InvalidInput`] when `bound` was made for another plugin (one of
+    /// another format among them) or without [`Roles::PLAYBACK_RENDERER`].
     pub fn ara_playback_renderer<'a>(
         &'a mut self,
         bound: &'a mut ExtensionInstance,

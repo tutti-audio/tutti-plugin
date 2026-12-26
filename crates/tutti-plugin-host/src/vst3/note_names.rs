@@ -1,7 +1,8 @@
-//! VST 3's pitch names (`ivstunits.h`): a unit names the pitches of a program of its list, and `getUnitByBus` says
-//! which channels of the event inputs lead to the unit.
+//! VST 3's pitch names (`ivstunits.h`): a unit names the pitches of a program of its list, and
+//! `getUnitByBus` says which channels of the event inputs lead to the unit.
 //!
-//! Of a list with several programs, the one selected is read: the unit's program change parameter says which.
+//! Of a list with several programs, the one selected is read: the unit's program change parameter
+//! says which.
 
 use tutti_plugin_types::{Error, EventPort, NoteName};
 use tutti_vst3::tutti_midi1::channel_voice::NoteNumber;

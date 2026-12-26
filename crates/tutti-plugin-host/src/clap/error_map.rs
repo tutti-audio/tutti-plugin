@@ -20,7 +20,8 @@ pub(crate) fn clap_kind(kind: tutti_clap::ErrorKind) -> ErrorKind {
     }
 }
 
-/// CLAP's error, with `reason` (what the layer was doing, `"<call>: ..."`) and the binding's error as the cause.
+/// CLAP's error, with `reason` (what the layer was doing, `"<call>: ..."`) and the binding's error
+/// as the cause.
 pub(crate) fn clap(reason: impl Into<String>, error: tutti_clap::Error) -> Error {
     Error::new(clap_kind(error.kind()), reason).with_source(error)
 }

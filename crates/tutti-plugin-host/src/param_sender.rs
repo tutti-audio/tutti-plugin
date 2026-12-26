@@ -1,12 +1,14 @@
-//! The main thread's side of the parameter values: what the app set, the slots that take it to the processor, and how
-//! far the plugin has got.
+//! The main thread's side of the parameter values: what the app set, the slots that take it to the
+//! processor, and how far the plugin has got.
 //!
-//! A value is sent as a level, latest per parameter: [`seq_slots`] with one slot per parameter, in id order. The
-//! slot keeps the newest value; a value written over before the processor read it is never sent. The processor publishes
-//! the slots' generation once the plugin has taken everything up to it, and a value is pending until then.
+//! A value is sent as a level, latest per parameter: [`seq_slots`] with one slot per parameter, in
+//! id order. The slot keeps the newest value; a value written over before the processor read it is
+//! never sent. The processor publishes the slots' generation once the plugin has taken everything
+//! up to it, and a value is pending until then.
 //!
 //! The same slots carry the values a plugin's controller reports after it changed them
-//! ([`sync`](ParamSender::sync)): the processor learns what its parameters have, and gives the plugin none of them.
+//! ([`sync`](ParamSender::sync)): the processor learns what its parameters have, and gives the
+//! plugin none of them.
 
 use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamId};
 use tutti_rt_metrics::{Gauge, gauge};
@@ -48,15 +50,15 @@ pub(crate) struct ParamSender {
     applied: Gauge<Generation>,
     /// The carrier's generation that includes every value last [synced](ParamSender::sync).
     synced: Generation,
-    /// What the controller answered in each slot after it was [told](ParamSender::told) a value that the processor
-    /// gets from the caller.
+    /// What the controller answered in each slot after it was [told](ParamSender::told) a value
+    /// that the processor gets from the caller.
     told: Box<[Option<Normalized>]>,
     /// Shared with the processor, which takes no value while a guard is in force.
     loads: WriteGuards,
 }
 
-/// One slot of the carrier: the bits of a normalized value, and what the value is to the plugin, [`TO_GIVE`],
-/// [`SYNCED`] or [`SET_AT_THE_CALL`].
+/// One slot of the carrier: the bits of a normalized value, and what the value is to the plugin,
+/// [`TO_GIVE`], [`SYNCED`] or [`SET_AT_THE_CALL`].
 pub(crate) type ParamWord = [u64; 2];
 
 /// The plugin is to be given the value: [`ParamSender::store`].
@@ -113,39 +115,41 @@ impl ParamSender {
         self.told[slot] = None;
     }
 
-    /// Records that the controller, told a value the carrier is not to take, answers `value` in `slot`.
+    /// Records that the controller, told a value the carrier is not to take, answers `value` in
+    /// `slot`.
     pub(crate) fn told(&mut self, slot: usize, value: Normalized) {
         self.told[slot] = Some(value);
     }
 
-    /// Whether `value` of the controller in `slot` is only what it was [told](Self::told): the controller changed
-    /// nothing, so the processor is owed nothing of it.
+    /// Whether `value` of the controller in `slot` is only what it was [told](Self::told): the
+    /// controller changed nothing, so the processor needs nothing of it.
     pub(crate) fn is_told(&self, slot: usize, value: Normalized) -> bool {
         self.told[slot] == Some(value)
     }
 
-    /// Keeps every value from the plugin until the guard is dropped, for the length of a load. A load that replaces
-    /// the values [ends the epoch](Self::new_epoch) before the drop; one that fails only drops, and nothing is lost.
+    /// Keeps every value from the plugin until the guard is dropped, for the length of a load. A
+    /// load that replaces the values [ends the epoch](Self::new_epoch) before the drop; one that
+    /// fails only drops, and nothing is lost.
     pub(crate) fn loading(&self) -> WriteGuard {
         self.loads.begin()
     }
 
-    /// Ends the epoch: nothing set or [synced](Self::sync) before, here or by the processor, reaches a block or flush
-    /// that starts after this, and no value is waiting.
+    /// Ends the epoch: nothing set or [synced](Self::sync) before, here or by the processor,
+    /// reaches a block or flush that starts after this, and no value is waiting.
     pub(crate) fn new_epoch(&mut self) {
         self.carrier.new_epoch();
         self.set.fill(None);
         self.told.fill(None);
     }
 
-    /// Tells the processor that the parameter in `slot` has `value`, which the plugin is not to be given. The slot has
-    /// no value [waiting](Self::pending_in), which this would replace.
+    /// Tells the processor that the parameter in `slot` has `value`, which the plugin is not to be
+    /// given. The slot has no value [waiting](Self::pending_in), which this would replace.
     pub(crate) fn sync(&mut self, slot: usize, value: Normalized) {
         self.tell(slot, value, SYNCED);
     }
 
-    /// Like [`sync`](Self::sync), for a value the app set and the plugin took at the call: a block is owed, which
-    /// plays it.
+    /// Like [`sync`](Self::sync), for a value the app set and the plugin took at the call: a block
+    /// is still to run, which plays it.
     pub(crate) fn set_at_the_call(&mut self, slot: usize, value: Normalized) {
         self.tell(slot, value, SET_AT_THE_CALL);
     }
@@ -155,8 +159,9 @@ impl ParamSender {
         self.synced = self.carrier.written();
     }
 
-    /// Whether a processor that had swept the carrier up to `seen` had every value [set](Self::store) in `slot` and
-    /// every value [synced](Self::sync): what it says of the parameter is then not older than what this side has.
+    /// Whether a processor that had swept the carrier up to `seen` had every value
+    /// [set](Self::store) in `slot` and every value [synced](Self::sync): what it says of the
+    /// parameter is then not older than what this side has.
     pub(crate) fn is_current(&self, slot: usize, seen: Generation) -> bool {
         seen.has_reached(self.synced) && self.set[slot].is_none_or(|(_, at)| seen.has_reached(at))
     }

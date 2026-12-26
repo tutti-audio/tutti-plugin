@@ -6,20 +6,21 @@ use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::{Controller, Plugin};
 
 impl Plugin {
-    /// Saves the plugin's state, so that you can store it in a project or a preset. Say which of the two it is for:
-    /// a plugin may save them differently.
+    /// Saves the plugin's state, so that you can store it in a project or a preset. Say which of
+    /// the two it is for: a plugin may save them differently.
     ///
     /// [Restore](Self::restore) it later, in this plugin or in a new instance of it.
     ///
     /// The state may lack values that never reached the plugin. After a deactivation, copy
     /// [`Deactivated::pending`](crate::Deactivated::pending) into [`State::pending`], as shown at
-    /// [`Controller::deactivate`]. Also [take the notices](Self::take_notices) first, and add any edits your user made
-    /// in the plugin's window.
+    /// [`Controller::deactivate`]. Also [take the notices](Self::take_notices) first, and add any
+    /// edits your user made in the plugin's window.
     ///
     /// # Errors
     ///
     /// - [`Unsupported`](crate::ErrorKind::Unsupported): the CLAP plugin cannot save its state.
-    /// - [`Refused`](crate::ErrorKind::Refused): the plugin failed to save. A plugin can also fail with another kind.
+    /// - [`Refused`](crate::ErrorKind::Refused): the plugin failed to save. A plugin can also fail
+    ///   with another kind.
     ///
     /// # Examples
     ///
@@ -36,35 +37,41 @@ impl Plugin {
     ///
     /// # Format details
     ///
-    /// A VST 3 plugin with an edit controller has a second state, the controller's, which is saved too, also when the
-    /// plugin is one object that is both. The purpose reaches the plugin like this:
+    /// A VST 3 plugin with an edit controller has a second state, the controller's, which is saved
+    /// too, also when the plugin is one object that is both. The purpose reaches the plugin like
+    /// this:
     ///
-    /// - CLAP: `state-context`, for a project or for a preset. A plugin without it saves one state for both.
-    /// - VST 3: the stream's `StateType`, `Project` or `TrackPreset`. A preset needs a state type: the SDK's
-    ///   `isProjectState` helper answers "from a preset" only when a state type other than `Project` is set.
-    /// - Audio Units: `fullStateForDocument` for a project and `fullState` for a preset, each a property list. That of a
-    ///   preset is what an `.aupreset` file holds.
+    /// - CLAP: `state-context`, for a project or for a preset. A plugin without it saves one state
+    ///   for both.
+    /// - VST 3: the stream's `StateType`, `Project` or `TrackPreset`. A preset needs a state type:
+    ///   the SDK's `isProjectState` helper answers "from a preset" only when a state type other
+    ///   than `Project` is set.
+    /// - Audio Units: `fullStateForDocument` for a project and `fullState` for a preset, each a
+    ///   property list. That of a preset is what an `.aupreset` file holds.
     pub fn save(&mut self, purpose: StatePurpose) -> Result<State, Error> {
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::save_state(plugin, purpose))
     }
 
-    /// Restores a state that was saved earlier. Say what the state is for, as for [`save`](Self::save).
+    /// Restores a state that was saved earlier. Say what the state is for, as for
+    /// [`save`](Self::save).
     ///
-    /// Use it only with a state of the same plugin. A state from another one is usually not noticed here, and is given
-    /// to the plugin.
+    /// Use it only with a state of the same plugin. A state from another one is usually not noticed
+    /// here, and is given to the plugin.
     ///
-    /// An inactive plugin cannot take the values in [`State::pending`]. If there are any, set them after you activate
-    /// the plugin, as in the example. [`Controller::restore`] does this for you on an active plugin.
+    /// An inactive plugin cannot take the values in [`State::pending`]. If there are any, set them
+    /// after you activate the plugin, as in the example. [`Controller::restore`] does this for you
+    /// on an active plugin.
     ///
     /// # Errors
     ///
     /// The plugin may have restored a part of the state before it failed.
     ///
-    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the state has a part for an edit controller, and this plugin
-    ///   has none, or the bytes are not a state of an Audio Unit. Nothing was restored.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the state has a part for an edit
+    ///   controller, and this plugin has none, or the bytes are not a state of an Audio Unit.
+    ///   Nothing was restored.
     /// - [`Unsupported`](crate::ErrorKind::Unsupported): the CLAP plugin cannot restore a state.
-    /// - [`Refused`](crate::ErrorKind::Refused): the plugin did not accept the state. A plugin can also fail with
-    ///   another kind.
+    /// - [`Refused`](crate::ErrorKind::Refused): the plugin did not accept the state. A plugin can
+    ///   also fail with another kind.
     ///
     /// # Examples
     ///
@@ -97,14 +104,16 @@ impl Plugin {
 impl Controller {
     /// Saves the plugin's state. The plugin can keep playing.
     ///
-    /// Values [set](Self::set) on this controller that the plugin has not received yet are in [`State::pending`].
-    /// Values set with [`Processor::set_value`](crate::Processor::set_value) that wait for a block are not: only the
-    /// processor has them. [`deactivate`](Self::deactivate) returns those in
-    /// [`Deactivated::pending`](crate::Deactivated::pending).
+    /// Values [set](Self::set) on this controller that the plugin has not received yet are in
+    /// [`State::pending`]. Values set with [`Processor::set_value`](crate::Processor::set_value)
+    /// that wait for a block are not: only the processor has them. [`deactivate`](Self::deactivate)
+    /// returns those in [`Deactivated::pending`](crate::Deactivated::pending).
     ///
     /// # Errors
     ///
     /// The same as [`Plugin::save`].
+    ///
+    /// See [`Controller`] for an example.
     pub fn save(&mut self, purpose: StatePurpose) -> Result<State, Error> {
         // An edit of the user's not read yet is a value the plugin has not taken, and a VST 3 controller saves its own
         // values.
@@ -118,12 +127,13 @@ impl Controller {
 
     /// Restores a state that was saved earlier. The plugin can keep playing.
     ///
-    /// The state replaces everything set before: values you set that were still [pending](Self::pending) are discarded,
-    /// and the ones in [`State::pending`] are set instead. [`value`](Self::value) returns the restored values right
-    /// away.
+    /// The state replaces everything set before: values you set that were still
+    /// [pending](Self::pending) are discarded, and the ones in [`State::pending`] are set instead.
+    /// [`value`](Self::value) returns the restored values right away.
     ///
-    /// Returns the values of [`State::pending`] that could not be set, each with the reason, for example because the
-    /// plugin no longer has that parameter. The rest of the state is restored anyway.
+    /// Returns the values of [`State::pending`] that could not be set, each with the reason, for
+    /// example because the plugin no longer has that parameter. The rest of the state is restored
+    /// anyway.
     ///
     /// # Errors
     ///
@@ -132,8 +142,8 @@ impl Controller {
     /// # Details
     ///
     /// - A block that is being processed during this call may still use an old value.
-    /// - If your user is holding a knob in the plugin's window, that edit goes on. Edits made before this call are
-    ///   still returned by the next [`take_notices`](Self::take_notices).
+    /// - If your user is holding a knob in the plugin's window, that edit goes on. Edits made
+    ///   before this call are still returned by the next [`take_notices`](Self::take_notices).
     /// - What the plugin itself reports while it loads the state, such as
     ///   [`Notice::StateDirty`](crate::Notice::StateDirty), is in the next `take_notices` too.
     pub fn restore(

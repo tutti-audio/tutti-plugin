@@ -1,6 +1,6 @@
-//! The bindings' errors in the layer's vocabulary. A mapped error's reason says what the layer was doing
-//! (`"<call>: <what could not be done>"`) and the binding's error is only its `source()`, so a chain printer shows the
-//! binding's words once.
+//! The bindings' errors in the layer's vocabulary. A mapped error's reason says what the layer was
+//! doing (`"<call>: <what could not be done>"`) and the binding's error is only its `source()`, so
+//! a chain printer shows the binding's words once.
 
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{Error, ErrorKind};

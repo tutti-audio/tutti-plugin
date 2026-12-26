@@ -6,9 +6,9 @@ use tutti_vst3::{Direction as Wire, Inactive, Plugin, SpeakerMask};
 use crate::activate::differing;
 use crate::vst3::error_map;
 
-/// Offers the plugin the arrangement of each audio bus the layout gives other channels than it declares; the binding
-/// sends the others at the arrangement they have. What the plugin answers is not trusted: the caller reads the
-/// arrangements back.
+/// Offers the plugin the arrangement of each audio bus the layout gives other channels than it
+/// declares; the binding sends the others at the arrangement they have. What the plugin answers is
+/// not trusted: the caller reads the arrangements back.
 pub(crate) fn request_layout(
     plugin: &mut Plugin<Inactive>,
     ports: &Ports,

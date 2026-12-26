@@ -1,6 +1,6 @@
-//! What a format declares, as the layer's values: the conversions the formats share. Each is exact or refused, never
-//! rounded and never clamped; a value a format cannot say is an [`Error`] that names the call, the item and the
-//! reason, and the format modules answer it in the item's place.
+//! What a format declares, as the layer's values: the conversions the formats share. Each is exact
+//! or refused, never rounded and never clamped; a value a format cannot say is an [`Error`] that
+//! names the call, the item and the reason, and the format modules answer it in the item's place.
 
 use std::num::NonZeroU32;
 
@@ -23,10 +23,12 @@ pub(crate) struct Declared {
     pub(crate) flags: ParamFlags,
 }
 
-/// Describes the parameter `declared` of `call`'s list: the range over its ends with its steps, and its default.
+/// Describes the parameter `declared` of `call`'s list: the range over its ends with its steps, and
+/// its default.
 ///
-/// Nothing is rounded or clamped: a step count that does not divide the span and a default outside the range each
-/// refuse the item with [`ErrorKind::Malformed`], the range's or the info's own error as the cause.
+/// Nothing is rounded or clamped: a step count that does not divide the span and a default outside
+/// the range each refuse the item with [`ErrorKind::Malformed`], the range's or the info's own
+/// error as the cause.
 pub(crate) fn param_info(call: &str, declared: Declared) -> Result<ParamInfo, Error> {
     let Declared {
         index,

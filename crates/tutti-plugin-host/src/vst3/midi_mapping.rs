@@ -1,11 +1,12 @@
-//! VST 3's MIDI controller mapping (`IMidiMapping`, `IMidiMapping2`): the parameter each controller of an event input
-//! bus changes. VST 3 has no event for a control change, a channel pressure or a pitch bend: the host gives the plugin
-//! a change of the parameter the plugin names for it (`ivsteditcontroller.h`).
+//! VST 3's MIDI controller mapping (`IMidiMapping`, `IMidiMapping2`): the parameter each controller
+//! of an event input bus changes. VST 3 has no event for a control change, a channel pressure or a
+//! pitch bend: the host gives the plugin a change of the parameter the plugin names for it
+//! (`ivsteditcontroller.h`).
 //!
-//! The calls are the edit controller's (`[UI-thread & Connected]`), so the mapping is read on the main thread: at
-//! activation, and again when the plugin says it changed (`kMidiCCAssignmentChanged`). A plugin with `IMidiMapping2`
-//! is asked for its list of MIDI 1.0 assignments; one with `IMidiMapping` alone is asked each controller of each
-//! channel.
+//! The calls are the edit controller's (`[UI-thread & Connected]`), so the mapping is read on the
+//! main thread: at activation, and again when the plugin says it changed
+//! (`kMidiCCAssignmentChanged`). A plugin with `IMidiMapping2` is asked for its list of MIDI 1.0
+//! assignments; one with `IMidiMapping` alone is asked each controller of each channel.
 
 use tutti_plugin_types::{EventPort, ParamId};
 use tutti_vst3::{
@@ -32,7 +33,8 @@ pub(crate) struct Mapping {
 }
 
 impl Mapping {
-    /// The plugin's mapping of `ports`, its event input buses in order, to `params`, which are in id order.
+    /// The plugin's mapping of `ports`, its event input buses in order, to `params`, which are in
+    /// id order.
     pub(crate) fn new<S: Main>(
         plugin: &mut Plugin<S>,
         ports: &[EventPort],
@@ -52,7 +54,8 @@ impl Mapping {
         &self.maps
     }
 
-    /// Reads the plugin's mapping again when `raised` says it changed. The next message pushed goes by it.
+    /// Reads the plugin's mapping again when `raised` says it changed. The next message pushed goes
+    /// by it.
     pub(crate) fn follow<S: Main>(&self, plugin: &mut Plugin<S>, raised: RestartFlags) {
         if raised.contains(RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED) {
             self.read(plugin);
@@ -72,8 +75,8 @@ impl Mapping {
     }
 }
 
-/// Puts what the plugin assigns in `maps`, which map nothing yet. What it refuses, or names that it does not have, is
-/// no assignment.
+/// Puts what the plugin assigns in `maps`, which map nothing yet. What it refuses, or names that it
+/// does not have, is no assignment.
 fn assignments<S: Main>(plugin: &mut Plugin<S>, maps: &[ControllerMap], params: &[ParamId]) {
     let Some(mapping) = plugin.midi_mapping() else {
         return;
@@ -134,8 +137,9 @@ mod tests {
 
     use super::*;
 
-    /// An `IMidiMapping2` list: each entry goes to its bus and channel. One for a bus or a channel the plugin does
-    /// not have, or for an id it did not declare, is none, and the first of two for one controller stays.
+    /// An `IMidiMapping2` list: each entry goes to its bus and channel. One for a bus or a channel
+    /// the plugin does not have, or for an id it did not declare, is none, and the first of two for
+    /// one controller stays.
     #[test]
     fn a_listed_assignment_goes_to_its_bus_and_channel() {
         let params = [10, 20].map(ParamId::new);

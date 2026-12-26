@@ -8,13 +8,14 @@ use crate::Controller;
 impl Controller {
     /// Has the plugin pass its input to its output without processing it, or ends that.
     ///
-    /// The plugin does this itself, so it can fade between the two and keep its latency. Keep sending it blocks while it
-    /// is bypassed.
+    /// The plugin does this itself, so it can fade between the two and keep its latency. Keep
+    /// sending it blocks while it is bypassed.
     ///
     /// # Errors
     ///
-    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin has no bypass. Your app can leave it out of the
-    ///   signal path instead. An Audio Unit fails so only when `bypass` is `true`.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin has no bypass. Your app can
+    ///   leave it out of the signal path instead. An Audio Unit fails so only when `bypass` is
+    ///   `true`.
     /// - Those of [`set`](Self::set), for a CLAP or VST 3 plugin.
     ///
     /// # Examples
@@ -29,10 +30,10 @@ impl Controller {
     ///
     /// # Format details
     ///
-    /// - CLAP, VST 3: this [sets](Self::set) the [`bypass_param`](Self::bypass_param), with the next block. The plugin
-    ///   saves it with its state.
-    /// - Audio Units: `shouldBypassEffect`, set during this call. A unit's saved state need not hold it: save it with
-    ///   your project and set it again.
+    /// - CLAP, VST 3: this [sets](Self::set) the [`bypass_param`](Self::bypass_param), with the
+    ///   next block. The plugin saves it with its state.
+    /// - Audio Units: `shouldBypassEffect`, set during this call. A unit's saved state need not
+    ///   hold it: save it with your project and set it again.
     pub fn set_bypass(&mut self, bypass: bool) -> Result<(), Error> {
         match self.bypass_param() {
             Some(id) => self.set(
@@ -47,14 +48,15 @@ impl Controller {
         }
     }
 
-    /// Returns whether the plugin is bypassed: what [`set_bypass`](Self::set_bypass) or your user in the plugin's
-    /// window chose. As for [`value`](Self::value), call [`take_notices`](Self::take_notices) first to get the latest of
-    /// a VST 3 plugin whose bypass you automate.
+    /// Returns whether the plugin is bypassed: what [`set_bypass`](Self::set_bypass) or your user
+    /// in the plugin's window chose. As for [`value`](Self::value), call
+    /// [`take_notices`](Self::take_notices) first to get the latest of a VST 3 plugin whose bypass
+    /// you automate.
     ///
     /// # Errors
     ///
-    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin has no bypass. An Audio Unit does not say so: one
-    ///   without answers `false`.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin has no bypass. An Audio Unit
+    ///   does not say so: one without answers `false`.
     /// - Those of [`value`](Self::value), for a CLAP or VST 3 plugin.
     pub fn is_bypassed(&mut self) -> Result<bool, Error> {
         match self.bypass_param() {
@@ -63,7 +65,8 @@ impl Controller {
         }
     }
 
-    /// Returns the parameter that bypasses a CLAP or VST 3 plugin, for your user to automate. An Audio Unit has none.
+    /// Returns the parameter that bypasses a CLAP or VST 3 plugin, for your user to automate. An
+    /// Audio Unit has none.
     #[must_use]
     pub fn bypass_param(&self) -> Option<ParamId> {
         self.inner.sender.flagged(ParamFlags::BYPASS)

@@ -1,7 +1,7 @@
 //! The parameters an Audio Unit lists.
 //!
-//! Apple's headers tell a host to know a parameter by its key path, as its address may change between versions of the
-//! unit. The id is made from the path.
+//! Apple's headers tell a host to know a parameter by its key path, as its address may change
+//! between versions of the unit. The id is made from the path.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -107,7 +107,8 @@ impl AuParam {
         })
     }
 
-    /// `value` of the unit's, brought to the nearer end of the range when it is outside, and NaN to 0.
+    /// `value` of the unit's, brought to the nearer end of the range when it is outside, and NaN to
+    /// 0.
     pub(crate) fn clamped(&self, value: f32) -> Option<Reading> {
         Some(Reading::new(&self.range?, f64::from(value)))
     }
@@ -167,8 +168,8 @@ impl Table {
         Table(param_sender::slot_order(params, |p: &AuParam| p.id))
     }
 
-    /// Takes the parameters the unit has now in place of those with the same ids. One it lists no more stays as it was.
-    /// The processor keeps the addresses and ranges of the activation.
+    /// Takes the parameters the unit has now in place of those with the same ids. One it lists no
+    /// more stays as it was. The processor keeps the addresses and ranges of the activation.
     pub(crate) fn follow<S: Activity>(&mut self, unit: &Plugin<S>) {
         for now in Table::read(unit).0 {
             if let Ok(slot) = self.0.binary_search_by_key(&now.id, |p| p.id) {
@@ -222,7 +223,8 @@ impl Defaults {
         Defaults(parameters.iter().map(|p| (id(p), p.value())).collect())
     }
 
-    /// The parameters `unit` lists now. One it did not have when it was made has the value it has now as its default.
+    /// The parameters `unit` lists now. One it did not have when it was made has the value it has
+    /// now as its default.
     pub(crate) fn list<S: Activity>(&self, unit: &Plugin<S>) -> Vec<Result<ParamInfo, Error>> {
         let mut paths: BTreeMap<ParamId, String> = BTreeMap::new();
         unit.parameters()

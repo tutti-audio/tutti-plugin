@@ -13,10 +13,12 @@ use crate::vst3::error_map;
 use crate::vst3::menu;
 use tutti_plugin_types::Host;
 
-/// Opens the module, makes the binding's host and creates the effect class `uid` of the module's factory.
+/// Opens the module, makes the binding's host and creates the effect class `uid` of the module's
+/// factory.
 ///
-/// A VST 3 plugin is two classes (the processor and its controller): `uid` is the processor's, the "Audio Module
-/// Class", and the binding creates the controller itself. The plugin keeps the module loaded.
+/// A VST 3 plugin is two classes (the processor and its controller): `uid` is the processor's, the
+/// "Audio Module Class", and the binding creates the controller itself. The plugin keeps the module
+/// loaded.
 pub(crate) fn load(
     main: MainThreadMarker,
     path: &Path,

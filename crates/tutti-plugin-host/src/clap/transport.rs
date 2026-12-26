@@ -1,4 +1,5 @@
-//! A block's transport as CLAP takes it (`clap_event_transport`): a flag for each thing the app knows.
+//! A block's transport as CLAP takes it (`clap_event_transport`): a flag for each thing the app
+//! knows.
 
 use tutti_clap::{
     BeatsTimeline, LoopRange, SecondsTimeline, SignatureNumber, Tempo, TimeSignature,
@@ -8,8 +9,8 @@ use tutti_units::{Beat, SampleRate};
 
 use tutti_plugin_types::ProcessError;
 
-/// `at` for the binding, which refuses a time CLAP's fixed point cannot carry. No pre-roll is told and the tempo has no
-/// increment: the app says neither.
+/// `at` for the binding, which refuses a time CLAP's fixed point cannot carry. No pre-roll is told
+/// and the tempo has no increment: the app says neither.
 pub(crate) fn transport(
     at: &Transport,
     rate: SampleRate,

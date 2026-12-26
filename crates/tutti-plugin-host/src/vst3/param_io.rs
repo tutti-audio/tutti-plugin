@@ -1,10 +1,11 @@
-//! VST 3 parameter values. VST 3 speaks normalized values and keeps the plain domain and the text to itself, so every
-//! conversion is the edit controller's. A value set is told to the controller at the call, and the processor gives it
-//! to the plugin as a point at offset 0, with the pushed changes in the same queues.
+//! VST 3 parameter values. VST 3 speaks normalized values and keeps the plain domain and the text
+//! to itself, so every conversion is the edit controller's. A value set is told to the controller
+//! at the call, and the processor gives it to the plugin as a point at offset 0, with the pushed
+//! changes in the same queues.
 //!
-//! The controller does not hear from the processor, so the host tells it what each block gave the plugin and what the
-//! plugin wrote: the processor writes the latest value of each parameter that changed to a slot, and the main thread
-//! reads the slots at each take of the notices.
+//! The controller does not hear from the processor, so the host tells it what each block gave the
+//! plugin and what the plugin wrote: the processor writes the latest value of each parameter that
+//! changed to a slot, and the main thread reads the slots at each take of the notices.
 
 use crate::vst3::automation::Automation;
 use crate::vst3::control_pages;
@@ -63,15 +64,17 @@ pub(crate) struct Vst3ControllerBinding {
     mapping: Mapping,
     /// The event inputs, which only an inactive plugin lists.
     event_inputs: Box<[EventPort]>,
-    /// Whether a gesture is open on each parameter, in slot order, as of the last read of the edits.
+    /// Whether a gesture is open on each parameter, in slot order, as of the last read of the
+    /// edits.
     gestures: Arc<[AtomicBool]>,
     /// What the blocks did to the parameters, which the controller is to be told.
     changed: SeqSlotsReader<Change>,
     automation: Automation,
 }
 
-/// One slot of what the blocks did to a parameter: the bits of its value, how far the processor had taken the pending
-/// values ([`Generation`]), and 1 when the plugin wrote the value rather than being given it.
+/// One slot of what the blocks did to a parameter: the bits of its value, how far the processor had
+/// taken the pending values ([`Generation`]), and 1 when the plugin wrote the value rather than
+/// being given it.
 type Change = [u64; 3];
 
 /// The audio thread's half of the values.
@@ -79,8 +82,9 @@ pub(crate) struct ProcessorParams {
     receiver: ParamReceiver,
     /// In slot order.
     params: Box<[ParamId]>,
-    /// The value each parameter has at the start of the next block, as far as the processor has heard: what the
-    /// controller said at activation, then what each block gave the plugin and what the plugin wrote.
+    /// The value each parameter has at the start of the next block, as far as the processor has
+    /// heard: what the controller said at activation, then what each block gave the plugin and what
+    /// the plugin wrote.
     last: Box<[Option<Normalized>]>,
     queues: ParamQueues,
     gestures: Arc<[AtomicBool]>,
@@ -92,7 +96,8 @@ pub(crate) struct ProcessorParams {
 /// The parameters of an activation, read before the plugin is activated.
 pub(crate) struct Table(Box<[Param]>);
 
-/// The parameters the controller declares. One that cannot be read is left out, as its item in the listing says why.
+/// The parameters the controller declares. One that cannot be read is left out, as its item in the
+/// listing says why.
 pub(crate) fn table(plugin: &mut Plugin<Inactive>) -> Table {
     let Some(view) = plugin.params() else {
         return Table(Box::default());
@@ -165,9 +170,9 @@ impl Table {
 }
 
 impl ProcessorParams {
-    /// Adds the queues of one block to `list`, which is empty, and returns how many waiting values they stand for: give
-    /// that count to [`delivered`](Self::delivered) once the plugin has taken the block. `list` has room for
-    /// [`PARAM_QUEUES`].
+    /// Adds the queues of one block to `list`, which is empty, and returns how many waiting values
+    /// they stand for: give that count to [`delivered`](Self::delivered) once the plugin has taken
+    /// the block. `list` has room for [`PARAM_QUEUES`].
     ///
     /// The pushed changes have their queues first; the waiting values take the room they leave.
     pub(crate) fn block<'a>(
@@ -184,13 +189,14 @@ impl ProcessorParams {
         )
     }
 
-    /// The queues of a flush, the first `room` waiting values, as [`block`](Self::block) gives them.
+    /// The queues of a flush, the first `room` waiting values, as [`block`](Self::block) gives
+    /// them.
     pub(crate) fn flush<'a>(&'a mut self, room: usize, list: &mut Vec<ParamQueue<'a>>) -> usize {
         self.queued(list, &[], room, 0, |_| false)
     }
 
-    /// The queues of the `pushed` changes, which change `changed` parameters, those `changes` names, and of the first
-    /// `room` waiting values.
+    /// The queues of the `pushed` changes, which change `changed` parameters, those `changes`
+    /// names, and of the first `room` waiting values.
     fn queued<'a>(
         &'a mut self,
         list: &mut Vec<ParamQueue<'a>>,
@@ -312,9 +318,9 @@ fn change(value: Normalized, seen: Generation, written: bool) -> Change {
     ]
 }
 
-/// Tells the controller that the parameter `id` has `value`. With `by_host`, for a change the host made to a parameter
-/// that is neither automatable, read-only nor hidden, the header has it between `beginEditFromHost` and
-/// `endEditFromHost`, when the controller has that interface.
+/// Tells the controller that the parameter `id` has `value`. With `by_host`, for a change the host
+/// made to a parameter that is neither automatable, read-only nor hidden, the header has it between
+/// `beginEditFromHost` and `endEditFromHost`, when the controller has that interface.
 fn tell(
     view: &mut PluginParams<'_, Active>,
     id: ParamId,
@@ -446,7 +452,8 @@ fn refused(call: &str, id: ParamId, error: tutti_vst3::Error) -> Error {
 }
 
 impl ControllerBinding for Vst3ControllerBinding {
-    /// A plugin that refuses `setActive(false)` is deactivated all the same, and its refusal is beside the plugin.
+    /// A plugin that refuses `setActive(false)` is deactivated all the same, and its refusal is
+    /// beside the plugin.
     fn deactivate(
         self: Box<Self>,
     ) -> Result<Deactivated<crate::format::Loaded>, Failed<Box<dyn ControllerBinding>>> {
@@ -647,8 +654,8 @@ impl ControllerBinding for Vst3ControllerBinding {
             .map_err(|e| refused("set", id, e))
     }
 
-    /// The SDK's own wrapper gives its controller the values a processor writes the same way (`basewrapper.cpp`). The
-    /// binding drops the controller's echo.
+    /// The SDK's own wrapper gives its controller the values a processor writes the same way
+    /// (`basewrapper.cpp`). The binding drops the controller's echo.
     fn tell_values(&mut self, sender: &ParamSender) {
         let ids = &self.ids;
         let Some(mut view) = self.plugin.params() else {

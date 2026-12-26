@@ -1,5 +1,5 @@
-//! VST 3's units, their program lists and the program change parameters that choose from them (`ivstunits.h`), and the
-//! programs a host can choose.
+//! VST 3's units, their program lists and the program change parameters that choose from them
+//! (`ivstunits.h`), and the programs a host can choose.
 
 use tutti_plugin_types::{Error, ErrorKind, Program, ProgramList};
 use tutti_vst3::{Main, ParamFlags, ParamInfo, Plugin, PluginUnits, ProgramListInfo, UnitId};
@@ -20,9 +20,9 @@ pub(crate) fn program_params<S: Main>(plugin: &mut Plugin<S>) -> Vec<ParamInfo> 
         .collect()
 }
 
-/// The units that have a program list, each with its list, in the plugin's order. A unit the controller cannot describe
-/// is left out, as it is of the parameters' units, and so is one whose list the plugin does not have. `call` starts
-/// an error's reason.
+/// The units that have a program list, each with its list, in the plugin's order. A unit the
+/// controller cannot describe is left out, as it is of the parameters' units, and so is one whose
+/// list the plugin does not have. `call` starts an error's reason.
 pub(crate) fn unit_lists<S: Main>(
     view: &PluginUnits<'_, S>,
     call: &str,

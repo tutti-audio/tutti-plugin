@@ -72,7 +72,8 @@ impl AuProcessorBinding {
     }
 }
 
-/// One view per port, those of the ports that are off with no channels. `views` has one per port that is on.
+/// One view per port, those of the ports that are off with no channels. `views` has one per port
+/// that is on.
 fn per_port<T, V>(
     entries: &[Option<T>],
     views: impl ExactSizeIterator<Item = V>,

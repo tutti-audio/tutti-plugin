@@ -1,9 +1,9 @@
-//! CLAP's edits: the gesture events a block's output holds (`CLAP_EVENT_PARAM_GESTURE_BEGIN`, `_END`) and the values
-//! between them.
+//! CLAP's edits: the gesture events a block's output holds (`CLAP_EVENT_PARAM_GESTURE_BEGIN`,
+//! `_END`) and the values between them.
 //!
-//! The audio thread keeps one record per parameter and writes it to a latest-value slot when it changes; the main thread
-//! reads the slots at each take and compares each record with the one it read before. Nothing queues, so nothing fills
-//! and an end is never lost.
+//! The audio thread keeps one record per parameter and writes it to a latest-value slot when it
+//! changes; the main thread reads the slots at each take and compares each record with the one it
+//! read before. Nothing queues, so nothing fills and an end is never lost.
 
 use tutti_plugin_types::{EditKind, Notice, ParamId};
 use tutti_rt_seqlock::{SeqSlotsReader, SeqSlotsWriter, seq_slots};
@@ -82,8 +82,8 @@ pub(crate) struct Recorder {
     writer: SeqSlotsWriter<[u64; 3]>,
     /// A record was written since [`take_written`](Self::take_written).
     written: bool,
-    /// The slots a gesture began or ended on and [`take_changed`](Self::take_changed) has not told, each at most once,
-    /// so never longer than the room it was allocated with.
+    /// The slots a gesture began or ended on and [`take_changed`](Self::take_changed) has not told,
+    /// each at most once, so never longer than the room it was allocated with.
     changed: Vec<usize>,
     listed: Box<[bool]>,
 }

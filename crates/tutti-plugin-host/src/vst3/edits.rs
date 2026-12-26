@@ -1,6 +1,6 @@
-//! VST 3's edits: the component handler's `beginEdit`, `performEdit` and `endEdit`, its group edits and its request for
-//! the editor (`ivsteditcontroller.h`). The binding queues every call but `performEdit`, whose values it keeps the
-//! latest of per parameter, apart from the queue.
+//! VST 3's edits: the component handler's `beginEdit`, `performEdit` and `endEdit`, its group edits
+//! and its request for the editor (`ivsteditcontroller.h`). The binding queues every call but
+//! `performEdit`, whose values it keeps the latest of per parameter, apart from the queue.
 
 use tutti_plugin_types::{EditKind, Notice, ParamId};
 use tutti_units::Normalized;
@@ -8,8 +8,8 @@ use tutti_vst3::{HostEvent, Main, Plugin};
 
 use crate::edits::Edits;
 
-/// Takes the plugin's edits. The commands are read before the values, so a gesture's `beginEdit` is read before what it
-/// performed.
+/// Takes the plugin's edits. The commands are read before the values, so a gesture's `beginEdit` is
+/// read before what it performed.
 pub(crate) fn take<S: Main>(plugin: &mut Plugin<S>) -> Edits {
     let commands = plugin.host_events().collect();
     let values = plugin.take_edits().collect();
@@ -18,8 +18,9 @@ pub(crate) fn take<S: Main>(plugin: &mut Plugin<S>) -> Edits {
 
 /// The notices of the queued `commands` and the edited `values`, the latest per parameter.
 ///
-/// An `endEdit` carries the value at it, which stands before its `End`. A value no `End` gave stands after its
-/// parameter's `Begin` while that gesture is open, and else at the end of the list, inside a group that ends there.
+/// An `endEdit` carries the value at it, which stands before its `End`. A value no `End` gave
+/// stands after its parameter's `Begin` while that gesture is open, and else at the end of the
+/// list, inside a group that ends there.
 fn merge(commands: Vec<HostEvent>, values: Vec<(ParamId, Normalized)>) -> Edits {
     let mut notices = Vec::new();
     let mut editor = false;
@@ -52,7 +53,8 @@ fn edit(id: ParamId, kind: EditKind) -> Notice {
     Notice::Edit { id, kind }
 }
 
-/// Puts `id`'s latest `value` among the notices, unless the last `End` of it gave that value already.
+/// Puts `id`'s latest `value` among the notices, unless the last `End` of it gave that value
+/// already.
 fn place(notices: &mut Vec<Notice>, id: ParamId, value: Normalized) {
     let of_id = |notice: &Notice| match *notice {
         Notice::Edit { id: of, kind } if of == id => Some(kind),

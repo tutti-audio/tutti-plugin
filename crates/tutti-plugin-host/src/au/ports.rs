@@ -58,7 +58,8 @@ fn audio(buses: &Buses<'_, Inactive>) -> Vec<AudioPort> {
     buses.iter().enumerate().map(port).collect()
 }
 
-/// What the event inputs of an activation take. Everything goes in as packets, which carry no note id.
+/// What the event inputs of an activation take. Everything goes in as packets, which carry no note
+/// id.
 pub(crate) fn note_ports(ports: &[EventPort]) -> Box<[NotePort]> {
     let note_port = |port: &EventPort| NotePort {
         accepts: PortAccepts {

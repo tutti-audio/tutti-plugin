@@ -1,5 +1,5 @@
-//! VST 3's context menus (`ivstcontextmenu.h`): the menu the plugin fills and pops up is kept by the binding until the
-//! app chooses ([`Popup::Later`]).
+//! VST 3's context menus (`ivstcontextmenu.h`): the menu the plugin fills and pops up is kept by
+//! the binding until the app chooses ([`Popup::Later`]).
 
 use tutti_plugin_types::{Error, MenuAction, MenuItem, Notify, ParamId};
 use tutti_vst3::{
@@ -26,7 +26,8 @@ impl HostContextMenu for Requests {
     }
 }
 
-/// One menu the plugin asked for. The binding drops it when the menu ends, with the view among other things.
+/// One menu the plugin asked for. The binding drops it when the menu ends, with the view among
+/// other things.
 struct Menu {
     menus: Menus,
     notify: Option<Notify>,
@@ -61,7 +62,8 @@ impl Drop for Menu {
     }
 }
 
-/// The binding's flat list as a tree. An action's item is its index in the list, which `run_menu_item` takes.
+/// The binding's flat list as a tree. An action's item is its index in the list, which
+/// `run_menu_item` takes.
 fn tree(items: &[ContextMenuItem], number: u64) -> Vec<MenuItem> {
     let mut tree = Tree::default();
     // The binding's list is at most `MAX_ITEMS` long.

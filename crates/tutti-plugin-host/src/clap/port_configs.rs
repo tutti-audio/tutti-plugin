@@ -1,5 +1,5 @@
-//! A CLAP plugin's ready-made configurations (`audio-ports-config`): their list, the one selected, and the choice of
-//! one for a channel layout.
+//! A CLAP plugin's ready-made configurations (`audio-ports-config`): their list, the one selected,
+//! and the choice of one for a channel layout.
 
 use tutti_buffers::{ChannelCount, ChannelMap, MAX_CHANNELS};
 use tutti_clap::{
@@ -46,8 +46,8 @@ pub(crate) fn select(plugin: &mut Plugin<Inactive>, id: PortConfigId) -> Result<
         .map_err(|e| error_map::clap("select_port_config: the configuration was not selected", e))
 }
 
-/// Selects the first configuration, in the plugin's order, that fits `layout`. A configuration that cannot be read
-/// fails the call.
+/// Selects the first configuration, in the plugin's order, that fits `layout`. A configuration that
+/// cannot be read fails the call.
 pub(crate) fn select_for_layout(
     plugin: &mut Plugin<Inactive>,
     ports: &Ports,
@@ -73,8 +73,8 @@ pub(crate) fn select_for_layout(
         .map_err(|e| error_map::clap("activate: the layout could not be applied", e))
 }
 
-/// The list of configurations, or `None` for a plugin without `audio-ports-config`. One that cannot be read fails
-/// `call`.
+/// The list of configurations, or `None` for a plugin without `audio-ports-config`. One that cannot
+/// be read fails `call`.
 fn listed(
     plugin: &mut Plugin<Inactive>,
     call: &str,
@@ -101,8 +101,8 @@ fn port_config(config: AudioPortsConfig) -> PortConfig {
     }
 }
 
-/// The first of `configs` that fits `layout`: each port is compared when the plugin has `audio-ports-config-info`, and
-/// the main ports alone when it has not.
+/// The first of `configs` that fits `layout`: each port is compared when the plugin has
+/// `audio-ports-config-info`, and the main ports alone when it has not.
 fn first_fit(
     plugin: &mut Plugin<Inactive>,
     configs: &[AudioPortsConfig],
@@ -183,9 +183,9 @@ fn main_ports_fit(config: &AudioPortsConfig, ports: &Ports, layout: &Layout) -> 
     })
 }
 
-/// Whether a configuration's port carries `asked`. `has` is the port's map where its type and channel count say it.
-/// Where they do not (a surround or ambisonic port), the port carries `asked` when it has the type and the channel count
-/// a request for `asked` has.
+/// Whether a configuration's port carries `asked`. `has` is the port's map where its type and
+/// channel count say it. Where they do not (a surround or ambisonic port), the port carries `asked`
+/// when it has the type and the channel count a request for `asked` has.
 fn carries(
     has: Option<ChannelMap>,
     port_type: Option<&PortType>,
@@ -208,8 +208,8 @@ mod tests {
 
     use super::*;
 
-    /// A surround or ambisonic port, whose channels its type and count do not say, carries a map of that type and
-    /// count.
+    /// A surround or ambisonic port, whose channels its type and count do not say, carries a map of
+    /// that type and count.
     #[test]
     fn a_port_only_an_extension_describes_is_compared_by_type_and_count() {
         let five_one = ChannelMap::from(SoundSystem::Surround51);

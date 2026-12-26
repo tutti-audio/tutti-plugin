@@ -1,6 +1,7 @@
-//! VST 3's state: the component's stream, which the edit controller is shown too (`setComponentState`), and the
-//! controller's own. A plugin whose one object is both has the two states all the same
-//! (`vstsinglecomponenteffect.h`). A call the plugin answers `kNotImplemented` is an empty part and no error.
+//! VST 3's state: the component's stream, which the edit controller is shown too
+//! (`setComponentState`), and the controller's own. A plugin whose one object is both has the two
+//! states all the same (`vstsinglecomponenteffect.h`). A call the plugin answers `kNotImplemented`
+//! is an empty part and no error.
 
 use tutti_plugin_types::{Error, ErrorKind, State, StatePurpose};
 use tutti_vst3::{Main, Plugin, PluginState, StateContext, StateType};
@@ -42,8 +43,8 @@ pub(crate) fn check<S: Main>(plugin: &mut Plugin<S>, state: &State) -> Result<()
     Ok(())
 }
 
-/// The component's part is loaded and then the controller's, so that the controller's has the last word. An empty part
-/// calls nothing.
+/// The component's part is loaded and then the controller's, so that the controller's has the last
+/// word. An empty part calls nothing.
 pub(crate) fn load<S: Main>(
     plugin: &mut Plugin<S>,
     state: &State,

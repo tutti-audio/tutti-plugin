@@ -15,7 +15,8 @@ use crate::format::only;
 use crate::menu::Menus;
 use tutti_plugin_types::Host;
 
-/// Opens the library, makes the binding's host and creates the plugin `id` of the library's factory.
+/// Opens the library, makes the binding's host and creates the plugin `id` of the library's
+/// factory.
 ///
 /// The plugin keeps the library loaded; the entry is let go of on return.
 pub(crate) fn load(

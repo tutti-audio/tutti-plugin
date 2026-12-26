@@ -8,36 +8,40 @@ use crate::controller::Sent;
 use crate::param_sender::Param;
 
 impl Controller {
-    /// Returns the plugin's parameters as they are now, like [`Plugin::params`](crate::Plugin::params).
+    /// Returns the plugin's parameters as they are now, like
+    /// [`Plugin::params`](crate::Plugin::params).
     ///
-    /// Call it again when you get [`Notice::ParamsChanged`](crate::Notice::ParamsChanged). A parameter
-    /// that was added after the activation can be [set](Self::set) only after the next activation.
+    /// Call it again when you get [`Notice::ParamsChanged`](crate::Notice::ParamsChanged). A
+    /// parameter that was added after the activation can be [set](Self::set) only after the next
+    /// activation.
     ///
     /// # Errors
     ///
-    /// The outer error is for a list that could not be read at all, which does not happen with a plugin in this
-    /// process.
+    /// The outer error is for a list that could not be read at all, which does not happen with a
+    /// plugin in this process.
     pub fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
         Ok(self.binding.params())
     }
 
     /// Sets a parameter.
     ///
-    /// The plugin gets the new value at the start of the next block. If your app is not playing audio, call
-    /// [`Processor::flush`](crate::Processor::flush) to deliver it. Until then the value is [pending](Self::pending),
-    /// and [`value`](Self::value) already returns it.
+    /// The plugin gets the new value at the start of the next block. If your app is not playing
+    /// audio, call [`Processor::flush`](crate::Processor::flush) to deliver it. Until then the
+    /// value is [pending](Self::pending), and [`value`](Self::value) already returns it.
     ///
-    /// If you set the same parameter several times before the next block, the plugin gets only the last value. To
-    /// change a parameter at an exact point in the audio, use [`Processor::push_param`](crate::Processor::push_param).
+    /// If you set the same parameter several times before the next block, the plugin gets only the
+    /// last value. To change a parameter at an exact point in the audio, use
+    /// [`Processor::push_param`](crate::Processor::push_param).
     ///
     /// # Errors
     ///
     /// Nothing changes if this fails.
     ///
-    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it
+    ///   was activated.
     /// - [`Refused`](crate::ErrorKind::Refused): the parameter is read-only.
-    /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter of a CLAP plugin or an Audio Unit has an invalid
-    ///   range.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter of a CLAP plugin or an Audio
+    ///   Unit has an invalid range.
     /// - For VST 3, any other error with which the plugin rejects the value.
     ///
     /// # Examples
@@ -57,18 +61,23 @@ impl Controller {
     ///
     /// # Details
     ///
-    /// - A block carries a limited number of values: [`Capacity::param_changes`](crate::Capacity::param_changes), and
-    ///   at most 128 parameters for VST 3. The rest go with the following blocks.
+    /// - A block carries a limited number of values:
+    ///   [`Capacity::param_changes`](crate::Capacity::param_changes), and at most 128 parameters
+    ///   for VST 3. The rest go with the following blocks.
     /// - Values the plugin has not received when you deactivate it are in
-    ///   [`Deactivated::pending`](crate::Deactivated::pending). [`close`](Self::close) discards them, and
-    ///   [`restore`](Self::restore) replaces them.
+    ///   [`Deactivated::pending`](crate::Deactivated::pending). [`close`](Self::close) discards
+    ///   them, and [`restore`](Self::restore) replaces them.
     /// - Values are not lost when a block fails. They go with the next one.
-    /// - A VST 3 plugin's window is told of the new value right away (`setParamNormalized`). A hidden VST 3 parameter
-    ///   counts as read-only.
-    /// - An Audio Unit takes the value during this call, so it is never [pending](Self::pending). You hear it with the
-    ///   next block, and [`Processor::has_pending_values`](crate::Processor::has_pending_values) is `true` until then.
-    ///   The unit does not say whether it took it: read [`value`](Self::value) to know. A block that is running during
-    ///   this call may still give the unit an older value of the processor's.
+    /// - A VST 3 plugin's window is told of the new value right away (`setParamNormalized`). A
+    ///   hidden VST 3 parameter counts as read-only.
+    /// - An Audio Unit takes the value during this call, so it is never [pending](Self::pending).
+    ///   You hear it with the next block, and
+    ///   [`Processor::has_pending_values`](crate::Processor::has_pending_values) is `true` until
+    ///   then.
+    ///
+    ///   The unit does not say whether it took it: read [`value`](Self::value) to know. A
+    ///   block that is running during this call may still give the unit an older value of the
+    ///   processor's.
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         let (slot, param) = self.writable("set", id)?;
         // An edit the user made before this call is stored before this value, which is the newer.
@@ -83,13 +92,17 @@ impl Controller {
         Ok(())
     }
 
-    /// Returns, for every parameter listed at activation, whether [`set`](Self::set) takes a value for it.
+    /// Returns, for every parameter listed at activation, whether [`set`](Self::set) takes a value
+    /// for it.
     ///
-    /// The error is the one `set` returns whatever the value is: the parameter is read-only, or one of a CLAP plugin or
-    /// an Audio Unit declares an invalid range. A VST 3 plugin may still refuse a value of a parameter that is writable
-    /// here. Use this to check values where you do not have the controller, such as before
-    /// [`Processor::set_value`](crate::Processor::set_value) on another thread. A parameter an Audio Unit changes
-    /// outside the audio only is writable here, and `Processor::set_value` refuses it.
+    /// The error is the one `set` returns whatever the value is: the parameter is read-only, or one
+    /// of a CLAP plugin or an Audio Unit declares an invalid range. A VST 3 plugin may still refuse
+    /// a value of a parameter that is writable here.
+    ///
+    /// Use this to check values where you do not have
+    /// the controller, such as before [`Processor::set_value`](crate::Processor::set_value) on
+    /// another thread. A parameter an Audio Unit changes outside the audio only is writable here,
+    /// and `Processor::set_value` refuses it.
     pub fn check_writable(&mut self) -> Vec<(ParamId, Result<(), Error>)> {
         (0..self.inner.sender.len())
             .map(|slot| {
@@ -101,18 +114,22 @@ impl Controller {
             .collect()
     }
 
-    /// Sets the value the plugin's window shows for a parameter, without giving it to the processor.
+    /// Sets the value the plugin's window shows for a parameter, without giving it to the
+    /// processor.
     ///
     /// Use this when you give the processor the value yourself, with
-    /// [`Processor::set_value`](crate::Processor::set_value) or [`Processor::push_param`](crate::Processor::push_param)
-    /// on the audio thread, so that the plugin's window shows it at once. The value is not [pending](Self::pending). A
-    /// value that still waits for the processor, set with either, stays waiting.
+    /// [`Processor::set_value`](crate::Processor::set_value) or
+    /// [`Processor::push_param`](crate::Processor::push_param) on the audio thread, so that the
+    /// plugin's window shows it at once. The value is not [pending](Self::pending). A value that
+    /// still waits for the processor, set with either, stays waiting.
     ///
-    /// - A VST 3 plugin's edit controller gets the value. A block that runs after this call with an older value is told
-    ///   to the controller after it.
-    /// - An Audio Unit has one value for its window and its audio, so it plays with this one too. A value that waits
-    ///   for the processor replaces it with the next block.
+    /// - A VST 3 plugin's edit controller gets the value. A block that runs after this call with an
+    ///   older value is told to the controller after it.
+    /// - An Audio Unit has one value for its window and its audio, so it plays with this one too. A
+    ///   value that waits for the processor replaces it with the next block.
     /// - A CLAP plugin takes values from its processor alone, so for it this does nothing.
+    ///
+    /// See [`Processor::set_value`](crate::Processor::set_value) for an example.
     ///
     /// # Errors
     ///
@@ -142,15 +159,16 @@ impl Controller {
 
     /// Returns the current value of a parameter.
     ///
-    /// If you have [set](Self::set) a value that the plugin has not received yet, this returns that value. Otherwise it
-    /// asks the plugin.
+    /// If you have [set](Self::set) a value that the plugin has not received yet, this returns that
+    /// value. Otherwise it asks the plugin.
     ///
     /// # Errors
     ///
-    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it
+    ///   was activated.
     /// - [`Refused`](crate::ErrorKind::Refused): the CLAP plugin does not give a value.
-    /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter of a CLAP plugin or an Audio Unit has an invalid
-    ///   range.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter of a CLAP plugin or an Audio
+    ///   Unit has an invalid range.
     ///
     /// # Details
     ///
@@ -158,6 +176,34 @@ impl Controller {
     ///   [`take_notices`](Self::take_notices), so call that first to get the latest value.
     /// - A value outside the parameter's range is moved to the nearest end of it, and counted in
     ///   [`ControllerCounts::values_clamped`](crate::ControllerCounts::values_clamped).
+    ///
+    /// # Examples
+    ///
+    /// Show a parameter as your user knows it, and let them type a new value:
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::{Controller, ParamId};
+    ///
+    /// # fn example(
+    /// #     controller: &mut Controller,
+    /// #     volume: ParamId,
+    /// # ) -> Result<(), Box<dyn std::error::Error>> {
+    /// // From 0 to 1, as `set` takes it.
+    /// let value = controller.value(volume)?;
+    ///
+    /// // The same value on the plugin's own scale, such as decibels, and as its own text.
+    /// let plain = controller.to_plain(volume, value)?;
+    /// let text = controller.value_to_text(volume, value)?;
+    /// println!("{text} ({plain})");
+    ///
+    /// // Back again: from the plugin's scale, or from what your user typed.
+    /// let from_plain = controller.to_normalized(volume, plain)?;
+    /// let typed = controller.text_to_value(volume, "-6 dB")?;
+    /// controller.set(volume, typed)?;
+    /// # let _ = from_plain;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
         let (slot, _) = self.inner.sender.find("value", id)?;
         if let Some(value) = self.inner.sender.pending_in(slot) {
@@ -170,7 +216,8 @@ impl Controller {
         Ok(reading.value)
     }
 
-    /// Returns the values you have [set](Self::set) that the plugin has not received yet, sorted by id.
+    /// Returns the values you have [set](Self::set) that the plugin has not received yet, sorted by
+    /// id.
     #[must_use]
     pub fn pending(&self) -> Vec<(ParamId, Normalized)> {
         self.inner.sender.pending().collect()
@@ -183,9 +230,12 @@ impl Controller {
     ///
     /// # Errors
     ///
-    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
-    /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter has an invalid range, or a VST 3 plugin gives a
-    ///   value outside its own range.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it
+    ///   was activated.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter has an invalid range, or a VST 3
+    ///   plugin gives a value outside its own range.
+    ///
+    /// See [`Controller::value`](Self::value) for an example.
     pub fn to_plain(&mut self, id: ParamId, value: Normalized) -> Result<f64, Error> {
         let (slot, _) = self.inner.sender.find("to_plain", id)?;
         self.binding.to_plain(slot, value)
@@ -197,11 +247,14 @@ impl Controller {
     ///
     /// # Errors
     ///
-    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
-    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): `plain` is outside the range of a parameter of a CLAP plugin
-    ///   or an Audio Unit, or is infinite or NaN for a VST 3 one.
-    /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter has an invalid range, or a VST 3 plugin gives a
-    ///   value outside 0 to 1.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it
+    ///   was activated.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): `plain` is outside the range of a
+    ///   parameter of a CLAP plugin or an Audio Unit, or is infinite or NaN for a VST 3 one.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter has an invalid range, or a VST 3
+    ///   plugin gives a value outside 0 to 1.
+    ///
+    /// See [`Controller::value`](Self::value) for an example.
     pub fn to_normalized(&mut self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
         let (slot, _) = self.inner.sender.find("to_normalized", id)?;
         self.binding.to_normalized(slot, plain)
@@ -211,10 +264,13 @@ impl Controller {
     ///
     /// # Errors
     ///
-    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it
+    ///   was activated.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin has no text for this value.
-    /// - [`Malformed`](crate::ErrorKind::Malformed): what the plugin gave is not valid text, or the parameter of a CLAP
-    ///   plugin or an Audio Unit has an invalid range.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): what the plugin gave is not valid text, or the
+    ///   parameter of a CLAP plugin or an Audio Unit has an invalid range.
+    ///
+    /// See [`Controller::value`](Self::value) for an example.
     pub fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Result<String, Error> {
         let (slot, _) = self.inner.sender.find("value_to_text", id)?;
         self.binding.value_to_text(slot, value)
@@ -226,12 +282,16 @@ impl Controller {
     ///
     /// # Errors
     ///
-    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it was activated.
-    /// - [`Refused`](crate::ErrorKind::Refused): the CLAP or VST 3 plugin does not understand the text. Apple gives an
-    ///   Audio Unit no way to refuse a text: it answers with a number of its choice.
+    /// - [`NotFound`](crate::ErrorKind::NotFound): the plugin had no parameter with this id when it
+    ///   was activated.
+    /// - [`Refused`](crate::ErrorKind::Refused): the CLAP or VST 3 plugin does not understand the
+    ///   text. Apple gives an Audio Unit no way to refuse a text: it answers with a number of its
+    ///   choice.
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the text contains a NUL character.
-    /// - [`Malformed`](crate::ErrorKind::Malformed): the plugin's answer is outside the parameter's range, or the
-    ///   parameter of a CLAP plugin or an Audio Unit has an invalid range.
+    /// - [`Malformed`](crate::ErrorKind::Malformed): the plugin's answer is outside the parameter's
+    ///   range, or the parameter of a CLAP plugin or an Audio Unit has an invalid range.
+    ///
+    /// See [`Controller::value`](Self::value) for an example.
     pub fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
         let (slot, _) = self.inner.sender.find("text_to_value", id)?;
         self.binding.text_to_value(slot, text)

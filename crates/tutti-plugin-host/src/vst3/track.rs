@@ -1,4 +1,5 @@
-//! VST 3's channel context (`ivstchannelcontextinfo.h`): pushed to an edit controller that listens (`IInfoListener`).
+//! VST 3's channel context (`ivstchannelcontextinfo.h`): pushed to an edit controller that listens
+//! (`IInfoListener`).
 
 use tutti_plugin_types::{Error, TrackInfo};
 use tutti_vst3::{ChannelContext, Main, Plugin};

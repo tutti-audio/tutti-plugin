@@ -1,15 +1,17 @@
-//! The active-note table: which notes the plugin has been told to start and not yet to stop, and the order a block's
-//! notes go to it in.
+//! The active-note table: which notes the plugin has been told to start and not yet to stop, and
+//! the order a block's notes go to it in.
 //!
-//! A note the plugin is given without an id cannot be told from another on its key: VST 3 has only `noteId = -1` and
-//! CLAP's `-1` is a wildcard that names every note on the key. So a note-on with no id gets one here, and a note-off with
-//! no id takes the id of the oldest matching note.
+//! A note the plugin is given without an id cannot be told from another on its key: VST 3 has only
+//! `noteId = -1` and CLAP's `-1` is a wildcard that names every note on the key. So a note-on with
+//! no id gets one here, and a note-off with no id takes the id of the oldest matching note.
 //!
-//! A block's other events go through [`resolve`](NoteTable::resolve) with its notes: it puts everything a block has at
-//! one offset in the order the plugin is to hear it, and aims a note expression with no id at a note.
+//! A block's other events go through [`resolve`](NoteTable::resolve) with its notes: it puts
+//! everything a block has at one offset in the order the plugin is to hear it, and aims a note
+//! expression with no id at a note.
 //!
-//! The table changes only with a block that ran: [`resolve`](NoteTable::resolve) makes a block's changes,
-//! [`commit`](NoteTable::commit) keeps them and [`roll_back`](NoteTable::roll_back) undoes them. Nothing here allocates.
+//! The table changes only with a block that ran: [`resolve`](NoteTable::resolve) makes a block's
+//! changes, [`commit`](NoteTable::commit) keeps them and [`roll_back`](NoteTable::roll_back) undoes
+//! them. Nothing here allocates.
 
 use tutti_events::Timed;
 use tutti_midi1::channel_voice::{Message, NoteNumber};
@@ -103,11 +105,13 @@ impl ActiveNote {
 }
 
 pub(crate) struct NoteTable {
-    /// Oldest first. Its room is twice `most`: beside the playing notes, those the block stops or owes a note-off.
+    /// Oldest first. Its room is twice `most`: beside the playing notes, those the block stops or
+    /// owes a note-off.
     notes: Vec<ActiveNote>,
     /// The most playing notes.
     most: usize,
-    /// The next id to give, counting down so that it meets an app's own ids, which tend to count up, late.
+    /// The next id to give, counting down so that it meets an app's own ids, which tend to count
+    /// up, late.
     next_id: i32,
     /// The note-ons that went to the plugin with the table full.
     untracked: u64,
@@ -127,12 +131,14 @@ impl NoteTable {
         self.untracked
     }
 
-    /// Writes a block's events to `out` as the plugin is to hear them, which `out` has room for: a note-off at offset
-    /// 0 for every note a reset stopped, and then `pushed`, which is sorted by offset. At one offset come the system
-    /// exclusive messages, the channel messages that are for no one note, the note-offs of notes already playing, the
-    /// note-ons and chokes in the order they were pushed, what is for one note (expressions and key pressure), and then
-    /// the other note-offs. So a key struck again is released first, a choke cuts the notes pushed before it and none
-    /// after, a note's expression follows its note-on, and a note that starts and stops at one offset still stops.
+    /// Writes a block's events to `out` as the plugin is to hear them, which `out` has room for: a
+    /// note-off at offset 0 for every note a reset stopped, and then `pushed`, which is sorted by
+    /// offset. At one offset come the system exclusive messages, the channel messages that are for
+    /// no one note, the note-offs of notes already playing, the note-ons and chokes in the order
+    /// they were pushed, what is for one note (expressions and key pressure), and then the other
+    /// note-offs. So a key struck again is released first, a choke cuts the notes pushed before it
+    /// and none after, a note's expression follows its note-on, and a note that starts and stops at
+    /// one offset still stops.
     pub(crate) fn resolve(
         &mut self,
         pushed: &mut [Timed<BlockEvent>],
@@ -202,7 +208,8 @@ impl NoteTable {
         }
     }
 
-    /// An expression with no id takes that of the oldest playing note on its port, channel and key, when there is one.
+    /// An expression with no id takes that of the oldest playing note on its port, channel and key,
+    /// when there is one.
     fn resolve_note(&self, mut event: BlockEvent) -> BlockEvent {
         if let BlockEvent::Expression {
             port,
@@ -220,7 +227,8 @@ impl NoteTable {
         event
     }
 
-    /// Where the oldest playing note on `port`, `channel` and `key` is, with `id` when one is given.
+    /// Where the oldest playing note on `port`, `channel` and `key` is, with `id` when one is
+    /// given.
     fn oldest(
         &self,
         port: u16,
@@ -235,7 +243,8 @@ impl NoteTable {
         })
     }
 
-    /// Takes a note-on into the table, giving it an id when it has none. With the table full it goes as it is.
+    /// Takes a note-on into the table, giving it an id when it has none. With the table full it
+    /// goes as it is.
     fn start(&mut self, note: Note) -> Note {
         if self.notes.iter().filter(|n| n.playing()).count() >= self.most {
             self.untracked = self.untracked.saturating_add(1);
@@ -255,8 +264,8 @@ impl NoteTable {
         }
     }
 
-    /// The id of the oldest playing note `off` names, which the block now stops: the one with its id on its port,
-    /// channel and key, or the oldest there when it has no id.
+    /// The id of the oldest playing note `off` names, which the block now stops: the one with its
+    /// id on its port, channel and key, or the oldest there when it has no id.
     fn stop(&mut self, off: &Note) -> Option<NoteId> {
         let at = self.oldest(off.port, off.channel, off.key, off.id)?;
         let id = self.notes[at].id;
@@ -264,8 +273,8 @@ impl NoteTable {
         Some(id)
     }
 
-    /// The block now stops every playing note on `port`, `channel` and `key`, those with `id` when one is given. Each
-    /// turn takes one note out of the playing ones.
+    /// The block now stops every playing note on `port`, `channel` and `key`, those with `id` when
+    /// one is given. Each turn takes one note out of the playing ones.
     fn choke(&mut self, port: u16, channel: u16, key: NoteNumber, id: Option<NoteId>) {
         while let Some(at) = self.oldest(port, channel, key, id) {
             self.stop_at(at);

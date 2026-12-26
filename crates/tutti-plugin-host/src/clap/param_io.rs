@@ -1,7 +1,8 @@
-//! CLAP parameter values. CLAP speaks plain values, so the range each parameter declared at activation converts both
-//! ways; text is the plugin's (`clap.params`). The processor gives the plugin the values and the pushed changes as
-//! `CLAP_EVENT_PARAM_VALUE` events, and the pushed modulations as `CLAP_EVENT_PARAM_MOD` events, each with the cookie
-//! the plugin gave, in one list with the block's other events.
+//! CLAP parameter values. CLAP speaks plain values, so the range each parameter declared at
+//! activation converts both ways; text is the plugin's (`clap.params`). The processor gives the
+//! plugin the values and the pushed changes as `CLAP_EVENT_PARAM_VALUE` events, and the pushed
+//! modulations as `CLAP_EVENT_PARAM_MOD` events, each with the cookie the plugin gave, in one list
+//! with the block's other events.
 
 use crate::clap::{automation, control_pages};
 use std::any::Any;
@@ -179,9 +180,10 @@ pub(super) fn text_to_value<S: MainState>(
 /// The most events one flush of an inactive plugin takes; its `try_push` refuses the rest.
 const FLUSHED_EVENTS: usize = 1024;
 
-/// What an inactive plugin's user did in its window: the plugin is flushed on the main thread, and every value and
-/// gesture it gives is an edit, in the order it gave them. Of values of one parameter with no gesture event between
-/// them, the last is kept, as a take of an active plugin keeps it.
+/// What an inactive plugin's user did in its window: the plugin is flushed on the main thread, and
+/// every value and gesture it gives is an edit, in the order it gave them. Of values of one
+/// parameter with no gesture event between them, the last is kept, as a take of an active plugin
+/// keeps it.
 pub(super) fn flushed_edits(plugin: &mut Plugin<Inactive>) -> Vec<Notice> {
     let Table(params) = table(plugin);
     let Some(mut view) = plugin.params() else {
@@ -231,7 +233,8 @@ pub(super) fn flushed_edits(plugin: &mut Plugin<Inactive>) -> Vec<Notice> {
 /// The parameters of an activation, read before the plugin is activated.
 pub(crate) struct Table(Box<[ClapParam]>);
 
-/// The parameters the plugin declares. One that cannot be read is left out, as its item in the listing says why.
+/// The parameters the plugin declares. One that cannot be read is left out, as its item in the
+/// listing says why.
 pub(crate) fn table(plugin: &mut Plugin<Inactive>) -> Table {
     let Some(view) = plugin.params() else {
         return Table(Box::default());
@@ -306,12 +309,12 @@ impl Table {
 }
 
 impl ProcessorParams {
-    /// Fills `list`, which has room for a whole block, with the input of the block `input`, and answers how many
-    /// waiting values it stands for: give the count to [`delivered`](Self::delivered) once the plugin has taken the
-    /// block.
+    /// Fills `list`, which has room for a whole block, with the input of the block `input`, and
+    /// answers how many waiting values it stands for: give the count to
+    /// [`delivered`](Self::delivered) once the plugin has taken the block.
     ///
-    /// The waiting values come first, at offset 0, and then the pushed changes, modulations and events by offset, in
-    /// that order at one offset.
+    /// The waiting values come first, at offset 0, and then the pushed changes, modulations and
+    /// events by offset, in that order at one offset.
     pub(crate) fn block<'a>(
         &mut self,
         input: &'a BlockInput,
@@ -348,8 +351,8 @@ impl ProcessorParams {
         count
     }
 
-    /// Fills `list` with the input of a flush, the first `room` waiting values, and answers how many they are, as
-    /// [`block`](Self::block) does.
+    /// Fills `list` with the input of a flush, the first `room` waiting values, and answers how
+    /// many they are, as [`block`](Self::block) does.
     pub(crate) fn flush(&mut self, room: usize, list: &mut Vec<Timed<Event<'_>>>) -> usize {
         self.waiting(room, list)
     }
@@ -367,8 +370,8 @@ impl ProcessorParams {
         count
     }
 
-    /// The change a value the plugin wrote is: `None` for a parameter it did not declare, a value outside the declared
-    /// range, or a value for one note.
+    /// The change a value the plugin wrote is: `None` for a parameter it did not declare, a value
+    /// outside the declared range, or a value for one note.
     pub(crate) fn change(&self, value: &ParamValue) -> Option<ParamChange> {
         if value.address.note_id.is_some() || value.address.key.is_some() {
             return None;

@@ -28,12 +28,13 @@ pub(crate) struct Activated<F: Float> {
 impl Plugin {
     /// Gets the plugin ready to play, and splits it into two halves.
     ///
-    /// - The [`Controller`] stays on the main thread. It changes parameters, saves the state and opens the plugin's
-    ///   window.
+    /// - The [`Controller`] stays on the main thread. It changes parameters, saves the state and
+    ///   opens the plugin's window.
     /// - The [`Processor`] goes to your audio thread. It takes notes and makes audio.
     ///
-    /// `setup` holds the sample rate, the largest block size, and which audio ports to use. `F` is the sample type,
-    /// `f32` or `f64`. Samples are never converted: if the plugin does not support `F`, this fails.
+    /// `setup` holds the sample rate, the largest block size, and which audio ports to use. `F` is
+    /// the sample type, `f32` or `f64`. Samples are never converted: if the plugin does not support
+    /// `F`, this fails.
     ///
     /// To stop, give both halves to [`Controller::deactivate`] or [`Controller::close`].
     ///
@@ -41,13 +42,14 @@ impl Plugin {
     ///
     /// The error holds the plugin, still inactive, so you can try another setup.
     ///
-    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin cannot use the sample type `F` (an Audio Unit
-    ///   takes `f32` alone), cannot switch off a port or change its channels as asked, or has more than 128 audio inputs or outputs.
-    /// - [`Refused`](crate::ErrorKind::Refused): the plugin does not accept the channels or does not want to start, or
-    ///   a CLAP plugin that only works in real time was asked to render
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin cannot use the sample type `F`
+    ///   (an Audio Unit takes `f32` alone), cannot switch off a port or change its channels as
+    ///   asked, or has more than 128 audio inputs or outputs.
+    /// - [`Refused`](crate::ErrorKind::Refused): the plugin does not accept the channels or does
+    ///   not want to start, or a CLAP plugin that only works in real time was asked to render
     ///   [offline](crate::ProcessMode::Offline).
-    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the layout was made for a different plugin, or the plugin
-    ///   does not accept the block size.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the layout was made for a different
+    ///   plugin, or the plugin does not accept the block size.
     /// - [`Malformed`](crate::ErrorKind::Malformed): the plugin's ports cannot be read.
     ///
     /// A plugin can also fail with another kind.
@@ -75,11 +77,12 @@ impl Plugin {
     ///
     /// # Format details
     ///
-    /// A [`Layout`](crate::Layout) lists audio ports only. All event ports are always switched on.
+    /// A [`Layout`] lists audio ports only. All event ports are always switched on.
     ///
     /// A layout cannot change how many audio ports the plugin has:
-    /// [select a configuration](Self::select_port_config) for that. A CLAP plugin that changes its channels through
-    /// configurations alone has one selected for the layout, within the [limits](crate::limits).
+    /// [select a configuration](Self::select_port_config) for that. A CLAP plugin that changes its
+    /// channels through configurations alone has one selected for the layout, within the
+    /// [limits](crate::limits).
     pub fn activate<F: Float>(
         self,
         setup: Setup,
@@ -152,12 +155,13 @@ impl Plugin {
         Ok(ports)
     }
 
-    /// Asks the plugin for the channels the layout names that it does not declare now, and refuses when what it grants
-    /// is not what was asked. A layout that asks for nothing else asks the plugin nothing.
+    /// Asks the plugin for the channels the layout names that it does not declare now, and refuses
+    /// when what it grants is not what was asked. A layout that asks for nothing else asks the
+    /// plugin nothing.
     ///
-    /// A port whose channels the plugin has no names for has the names the layout gives them, also when the plugin
-    /// cannot be asked or says no. One name a plugin does not take can make it refuse the whole layout, so a plugin
-    /// that says no is asked again without those names.
+    /// A port whose channels the plugin has no names for has the names the layout gives them, also
+    /// when the plugin cannot be asked or says no. One name a plugin does not take can make it
+    /// refuse the whole layout, so a plugin that says no is asked again without those names.
     fn negotiate(
         &mut self,
         ports: Ports,
@@ -180,7 +184,8 @@ impl Plugin {
         self.request(&ports, &declared, setup, notices)
     }
 
-    /// Asks the plugin for `asked`, reads its ports again, and returns them when they fit the layout of `setup`.
+    /// Asks the plugin for `asked`, reads its ports again, and returns them when they fit the
+    /// layout of `setup`.
     fn request(
         &mut self,
         ports: &Ports,

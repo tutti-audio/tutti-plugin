@@ -1,8 +1,8 @@
-//! What the app gives a block beside its audio: the events and parameter changes pushed to a processor, checked at the
-//! push and kept until the next block takes them.
+//! What the app gives a block beside its audio: the events and parameter changes pushed to a
+//! processor, checked at the push and kept until the next block takes them.
 //!
-//! Every list here is sized at activation from [`Capacity`](crate::Capacity) and never grows: a push past
-//! it is refused. Nothing here allocates, frees, locks or waits.
+//! Every list here is sized at activation from [`Capacity`](crate::Capacity) and never grows: a
+//! push past it is refused. Nothing here allocates, frees, locks or waits.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -19,8 +19,8 @@ use tutti_units::{Bipolar, Losses, Normalized, RoundFrom, Samples};
 
 use crate::note_table::{BlockEvent, Note, NoteTable};
 
-/// The controllers of one channel that can be mapped to parameters: MIDI's 128, then the channel pressure and the
-/// pitch bend.
+/// The controllers of one channel that can be mapped to parameters: MIDI's 128, then the channel
+/// pressure and the pitch bend.
 pub(crate) const CONTROLLERS: usize = 130;
 /// The channel pressure's place among the [`CONTROLLERS`].
 pub(crate) const CHANNEL_PRESSURE: usize = 128;
@@ -29,8 +29,8 @@ pub(crate) const PITCH_BEND: usize = 129;
 
 /// The parameter each controller of each channel of one port changes, by slot.
 ///
-/// A clone is the same map: the main thread replaces what the audio thread reads. A controller is one atomic that
-/// stands for itself, so a read needs no order with any other.
+/// A clone is the same map: the main thread replaces what the audio thread reads. A controller is
+/// one atomic that stands for itself, so a read needs no order with any other.
 #[derive(Debug, Clone)]
 pub(crate) struct ControllerMap(Arc<[AtomicUsize]>);
 
@@ -59,8 +59,8 @@ impl ControllerMap {
         }
     }
 
-    /// Maps `controller` of `channel` to the parameter in `slot`. A controller that is mapped already keeps its
-    /// parameter, and a channel or controller the map does not have is none.
+    /// Maps `controller` of `channel` to the parameter in `slot`. A controller that is mapped
+    /// already keeps its parameter, and a channel or controller the map does not have is none.
     pub(crate) fn assign(&self, channel: usize, controller: usize, slot: usize) {
         if controller < CONTROLLERS
             && let Some(place) = self.0.get(channel * CONTROLLERS + controller)
@@ -82,7 +82,8 @@ impl ControllerMap {
     }
 }
 
-/// The controller `message` is of, and the value it gives it; `None` for a message of no controller.
+/// The controller `message` is of, and the value it gives it; `None` for a message of no
+/// controller.
 fn controller_value(message: Message) -> Option<(usize, Normalized)> {
     match message {
         Message::ControlChange { controller, value } => {
@@ -100,9 +101,11 @@ fn controller_value(message: Message) -> Option<(usize, Normalized)> {
 #[derive(Debug, Clone)]
 pub(crate) struct NotePort {
     pub(crate) accepts: PortAccepts,
-    /// Whether its notes go as MIDI messages, which carry no id (a CLAP port that takes MIDI alone).
+    /// Whether its notes go as MIDI messages, which carry no id (a CLAP port that takes MIDI
+    /// alone).
     pub(crate) notes_as_midi: bool,
-    /// The parameter each controller changes, for a port that takes [`MidiAccepts::Mapped`].
+    /// The parameter each controller changes, for a port that takes
+    /// [`MidiAccepts::Mapped`](tutti_plugin_types::MidiAccepts::Mapped).
     pub(crate) map: Option<ControllerMap>,
 }
 
@@ -200,8 +203,8 @@ impl BlockParams {
         }
     }
 
-    /// Whether there is room for a change of the parameter in `slot`, when changes are of `most_changed` parameters at
-    /// the most.
+    /// Whether there is room for a change of the parameter in `slot`, when changes are of
+    /// `most_changed` parameters at the most.
     fn change_room(&self, slot: usize, most_changed: usize) -> bool {
         self.value_room() > 0 && (self.changed.contains(slot) || self.changed.len < most_changed)
     }
@@ -218,8 +221,8 @@ impl BlockParams {
         self.changes.push(Timed::new(offset, change));
     }
 
-    /// Puts the changes in offset order: those of the controllers and those by name are each in order and not with one
-    /// another. The key is unique, and an unstable sort allocates nothing.
+    /// Puts the changes in offset order: those of the controllers and those by name are each in
+    /// order and not with one another. The key is unique, and an unstable sort allocates nothing.
     fn sort(&mut self) {
         if self.controllers > 0 {
             self.changes
@@ -249,7 +252,8 @@ impl BlockParams {
         &self.modulations
     }
 
-    /// How many parameter values the block has room for beside the parameter changes and modulations it has.
+    /// How many parameter values the block has room for beside the parameter changes and
+    /// modulations it has.
     pub(crate) fn value_room(&self) -> usize {
         self.most - self.changes.len() - self.modulations.len()
     }
@@ -297,7 +301,8 @@ pub(crate) struct BlockInput {
     last_event: Option<Samples>,
     pub(crate) params: BlockParams,
     table: NoteTable,
-    /// The pushed system exclusive bytes, one message after another. Never longer than [`MAX_SYSEX_BYTES`].
+    /// The pushed system exclusive bytes, one message after another. Never longer than
+    /// [`MAX_SYSEX_BYTES`].
     bytes: Vec<u8>,
     /// The block's events as the plugin is to hear them.
     events: Vec<Timed<BlockEvent>>,
@@ -314,7 +319,8 @@ fn lost(n: usize) -> Losses {
 }
 
 impl BlockInput {
-    /// The lists of an activation. `most_changed` is the most parameters the format changes in one block.
+    /// The lists of an activation. `most_changed` is the most parameters the format changes in one
+    /// block.
     pub(crate) fn new(
         setup: &Setup,
         ports: &[NotePort],
@@ -376,8 +382,8 @@ impl BlockInput {
         }
     }
 
-    /// What `event` is to the block, when the next one can take it. A system exclusive message's bytes are appended
-    /// once it is taken.
+    /// What `event` is to the block, when the next one can take it. A system exclusive message's
+    /// bytes are appended once it is taken.
     fn check_event(&self, event: &Timed<Event<'_>>) -> Result<Input, PushErrorKind> {
         self.accepts.check_event(&event.value)?;
         let mut room = self.pushed.len() < self.most_events;
@@ -541,7 +547,8 @@ impl BlockInput {
         Ok(slot)
     }
 
-    /// The slot of the parameter `change` is a value of, when it takes one; counted when it does not.
+    /// The slot of the parameter `change` is a value of, when it takes one; counted when it does
+    /// not.
     pub(crate) fn settable_slot(
         &mut self,
         change: ParamChange,
@@ -552,8 +559,8 @@ impl BlockInput {
         })
     }
 
-    /// Makes the block of `frames` frames: its events are put in order. On an error there is nothing to deliver, and
-    /// [`end`](Self::end) still ends the block.
+    /// Makes the block of `frames` frames: its events are put in order. On an error there is
+    /// nothing to deliver, and [`end`](Self::end) still ends the block.
     pub(crate) fn begin(&mut self, frames: Samples) -> Result<(), &'static str> {
         // Each call takes its items in offset order, so its last is its latest.
         let past = |offset: Option<Samples>| offset.is_some_and(|offset| offset >= frames);
@@ -630,9 +637,10 @@ impl BlockInput {
     }
 }
 
-/// Empties a list of events and gives it back for events of another lifetime, keeping its room: the standard library
-/// collects a `Vec`'s own iterator back into the allocation it came from when the two element types have one layout.
-/// The lists of a block borrow that block's system exclusive bytes, and this is how one list serves every block.
+/// Empties a list of events and gives it back for events of another lifetime, keeping its room: the
+/// standard library collects a `Vec`'s own iterator back into the allocation it came from when the
+/// two element types have one layout. The lists of a block borrow that block's system exclusive
+/// bytes, and this is how one list serves every block.
 pub(crate) fn emptied<T, U>(mut list: Vec<T>) -> Vec<U> {
     list.clear();
     list.into_iter().filter_map(|_| None).collect()
@@ -667,8 +675,8 @@ mod tests {
         )
     }
 
-    /// A port that takes nothing of a kind refuses it: a note, a note expression, a channel message and a SysEx
-    /// message.
+    /// A port that takes nothing of a kind refuses it: a note, a note expression, a channel message
+    /// and a SysEx message.
     #[test]
     fn a_port_refuses_what_it_does_not_take() {
         let port = NotePort {
@@ -730,8 +738,8 @@ mod tests {
         }
     }
 
-    /// A block's list of events is one allocation however often it is emptied for another lifetime: the audio thread
-    /// relies on it.
+    /// A block's list of events is one allocation however often it is emptied for another lifetime:
+    /// the audio thread relies on it.
     #[test]
     fn an_emptied_list_keeps_its_allocation() {
         let mut list: Vec<&[u8]> = Vec::with_capacity(100);
@@ -743,7 +751,8 @@ mod tests {
         assert_eq!(list.as_ptr().addr(), at);
     }
 
-    /// A mapped controller's parameter counts among those that change in a block, as a named change's does.
+    /// A mapped controller's parameter counts among those that change in a block, as a named
+    /// change's does.
     #[test]
     fn a_controller_of_one_parameter_too_many_is_refused() {
         let map = ControllerMap::new(1);
@@ -786,7 +795,8 @@ mod tests {
         input.push_event(control(3)).unwrap();
     }
 
-    /// VST 3 changes at most as many parameters a block as it has queues; a further change of one of them still fits.
+    /// VST 3 changes at most as many parameters a block as it has queues; a further change of one
+    /// of them still fits.
     #[test]
     fn a_change_of_one_parameter_too_many_is_refused() {
         let setup = setup();

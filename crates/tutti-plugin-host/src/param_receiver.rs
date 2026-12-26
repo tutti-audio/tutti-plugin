@@ -1,8 +1,10 @@
-//! The processor's side of the parameter values: what the carrier brought and the plugin has not yet taken.
+//! The processor's side of the parameter values: what the carrier brought and the plugin has not
+//! yet taken.
 //!
-//! A format sends what [`waiting`](ParamReceiver::waiting) gives at the start of the next block, or in a flush, and
-//! says how many the plugin took with [`delivered`](ParamReceiver::delivered). A block or flush the plugin did not take
-//! keeps them for the one after. Nothing here allocates: every list is sized at activation.
+//! A format sends what [`waiting`](ParamReceiver::waiting) gives at the start of the next block, or
+//! in a flush, and says how many the plugin took with [`delivered`](ParamReceiver::delivered). A
+//! block or flush the plugin did not take keeps them for the one after. Nothing here allocates:
+//! every list is sized at activation.
 
 use tutti_rt_metrics::GaugeWriter;
 use tutti_rt_seqlock::{Epoch, Generation, SeqSlotsReader, WriteGuards};
@@ -14,18 +16,19 @@ pub(crate) struct ParamReceiver {
     carrier: SeqSlotsReader<ParamWord>,
     applied: GaugeWriter<Generation>,
     pending: Pending,
-    /// In force while the main thread loads a state or a preset, which may replace every value here.
+    /// In force while the main thread loads a state or a preset, which may replace every value
+    /// here.
     loads: WriteGuards,
-    /// A load was running at the last [`sweep`](ParamReceiver::sweep): nothing is [waiting](ParamReceiver::waiting)
-    /// for a block until one finds it over.
+    /// A load was running at the last [`sweep`](ParamReceiver::sweep): nothing is
+    /// [waiting](ParamReceiver::waiting) for a block until one finds it over.
     loading: bool,
 }
 
 /// The values taken from the carrier and not yet given to the plugin, the latest per slot.
 struct Pending {
     values: Box<[Option<Normalized>]>,
-    /// The slots that have a value, oldest first: each at most once, so never longer than `values`, which is the room
-    /// it was allocated with.
+    /// The slots that have a value, oldest first: each at most once, so never longer than `values`,
+    /// which is the room it was allocated with.
     order: Vec<usize>,
     /// The carrier's epoch the values were set in.
     epoch: Epoch,
@@ -76,13 +79,15 @@ impl ParamReceiver {
         }
     }
 
-    /// Takes what was written since the last block. A value the plugin is not to be given goes to `synced`.
+    /// Takes what was written since the last block. A value the plugin is not to be given goes to
+    /// `synced`.
     pub(crate) fn sweep(&mut self, mut synced: impl FnMut(usize, Normalized)) {
         self.drain(|_, slot, value, _| synced(slot, value));
     }
 
-    /// [`sweep`](Self::sweep) for a plugin that has every synced value already: an older one that waits is dropped.
-    /// Returns whether the app [set](crate::param_sender::ParamSender::set_at_the_call) one of them.
+    /// [`sweep`](Self::sweep) for a plugin that has every synced value already: an older one that
+    /// waits is dropped. Returns whether the app
+    /// [set](crate::param_sender::ParamSender::set_at_the_call) one of them.
     pub(crate) fn sweep_applied(&mut self) -> bool {
         let mut set = false;
         self.drain(|pending, slot, _, what| {
@@ -131,7 +136,8 @@ impl ParamReceiver {
         self.pending.values[slot].is_some()
     }
 
-    /// The first `most` values the plugin is to be given now, as `(slot, value)`: none while a load runs.
+    /// The first `most` values the plugin is to be given now, as `(slot, value)`: none while a load
+    /// runs.
     pub(crate) fn waiting(&self, most: usize) -> impl Iterator<Item = (usize, Normalized)> + '_ {
         let most = if self.loading { 0 } else { most };
         self.pending
@@ -147,8 +153,8 @@ impl ParamReceiver {
         values.filter_map(|(slot, value)| Some((slot, (*value)?)))
     }
 
-    /// The plugin took the first `count` of what was waiting. With nothing left, everything the carrier was swept up to
-    /// is applied.
+    /// The plugin took the first `count` of what was waiting. With nothing left, everything the
+    /// carrier was swept up to is applied.
     pub(crate) fn delivered(&mut self, count: usize) {
         let count = count.min(self.pending.order.len());
         for slot in self.pending.order.drain(..count) {

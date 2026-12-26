@@ -6,11 +6,13 @@ use tutti_plugin_types::{Error, ErrorKind, TryRecvError};
 
 /// The answer to a call that some plugins cannot answer at once.
 ///
-/// A CLAP or a VST 3 plugin has answered when the call returns, so the first [`try_recv`](Self::try_recv) gives the
-/// answer. Other formats load a plugin while your event loop runs: write your app as if any plugin may take its time,
-/// by keeping the reply and checking it again.
+/// A CLAP or a VST 3 plugin has answered when the call returns, so the first
+/// [`try_recv`](Self::try_recv) gives the answer. Other formats load a plugin while your event loop
+/// runs: write your app as if any plugin may take its time, by keeping the reply and checking it
+/// again.
 ///
-/// There is no call that waits. The plugin may need the main thread to finish, and that is the thread that would wait.
+/// There is no call that waits. The plugin may need the main thread to finish, and that is the
+/// thread that would wait.
 ///
 /// # Examples
 ///
@@ -67,7 +69,8 @@ impl<T> Reply<T> {
     /// # Errors
     ///
     /// - [`TryRecvError::Empty`]: there is no answer yet.
-    /// - [`TryRecvError::Failed`]: the call failed. The error is [`ErrorKind::Gone`] if you already took the answer.
+    /// - [`TryRecvError::Failed`]: the call failed. The error is [`ErrorKind::Gone`] if you already
+    ///   took the answer.
     pub fn try_recv(&self) -> Result<T, TryRecvError> {
         let answer = match self.answer.replace(Answer::Taken) {
             Answer::Ready(answer) => answer,

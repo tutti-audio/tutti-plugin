@@ -1,12 +1,13 @@
-//! The binding's queue of main-thread events: how preset loads went (`preset-load.h`) and `params.clear`
-//! (`params.h`).
+//! The binding's queue of main-thread events: how preset loads went (`preset-load.h`) and
+//! `params.clear` (`params.h`).
 
 use tutti_clap::{HostEvent, Main, ParamClear, Plugin, PresetLocationOwned};
 use tutti_plugin_types::{Notice, ParamId, PresetLocation};
 
 use crate::notices::PendingNotices;
 
-/// Takes the queued events as notices: the last of each about presets, and one request to clear per parameter.
+/// Takes the queued events as notices: the last of each about presets, and one request to clear per
+/// parameter.
 pub(crate) fn read<S: Main>(plugin: &mut Plugin<S>, raised: &mut PendingNotices) {
     for event in plugin.host_events() {
         match event {
@@ -42,8 +43,9 @@ pub(crate) fn read<S: Main>(plugin: &mut Plugin<S>, raised: &mut PendingNotices)
     }
 }
 
-/// `CLAP_PARAM_CLEAR_ALL` is every reference to the parameter, so both of those a host has. A flag named after this
-/// was written is some other reference, which the notice cannot name: alone it asks for nothing here.
+/// `CLAP_PARAM_CLEAR_ALL` is every reference to the parameter, so both of those a host has. A flag
+/// named after this was written is some other reference, which the notice cannot name: alone it
+/// asks for nothing here.
 fn clear(id: ParamId, flags: ParamClear) -> Option<Notice> {
     let automation = flags.intersects(ParamClear::ALL | ParamClear::AUTOMATIONS);
     let modulation = flags.intersects(ParamClear::ALL | ParamClear::MODULATIONS);

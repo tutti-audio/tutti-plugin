@@ -1,9 +1,11 @@
-//! VST 3's input lists: the block's events, and each parameter's values and changes as one queue of points.
+//! VST 3's input lists: the block's events, and each parameter's values and changes as one queue of
+//! points.
 //!
-//! The SDK reads a queue's points as a line from one to the next, starting from the value the parameter had
-//! (`ivstparameterchanges.h`), and a jump is two points. A change here is a step, so it is written as the value before
-//! it one sample earlier and then the new value, unless a point is already there or it is at offset 0. Two changes of a
-//! parameter at one offset are one point, the last, as the SDK's `ParameterValueQueue::addPoint` keeps them.
+//! The SDK reads a queue's points as a line from one to the next, starting from the value the
+//! parameter had (`ivstparameterchanges.h`), and a jump is two points. A change here is a step, so
+//! it is written as the value before it one sample earlier and then the new value, unless a point
+//! is already there or it is at offset 0. Two changes of a parameter at one offset are one point,
+//! the last, as the SDK's `ParameterValueQueue::addPoint` keeps them.
 
 use tutti_buffers::MaxBlock;
 use tutti_midi1::channel_voice::Message;
@@ -104,8 +106,9 @@ struct Queue {
     items: usize,
 }
 
-/// The parameter queues of one block, in storage sized at activation. Each block: [`count`](Self::count) every value and
-/// change, [`place`](Self::place) the queues, then write each with [`step`](Self::step).
+/// The parameter queues of one block, in storage sized at activation. Each block:
+/// [`count`](Self::count) every value and change, [`place`](Self::place) the queues, then write
+/// each with [`step`](Self::step).
 pub(crate) struct ParamQueues {
     /// The queue of each slot, as an index into `queues`.
     of: Box<[Option<usize>]>,
@@ -142,7 +145,8 @@ impl ParamQueues {
         self.used = 0;
     }
 
-    /// Counts one item of the parameter in `slot`. The caller counts no more parameters than there are queues.
+    /// Counts one item of the parameter in `slot`. The caller counts no more parameters than there
+    /// are queues.
     pub(crate) fn count(&mut self, slot: usize) {
         let at = *self.of[slot].get_or_insert_with(|| {
             self.queues[self.used] = Queue {
@@ -164,8 +168,8 @@ impl ParamQueues {
         }
     }
 
-    /// Writes a counted item: `value` from `offset` on, for a parameter that had `before` when the block started.
-    /// A parameter's items come in offset order.
+    /// Writes a counted item: `value` from `offset` on, for a parameter that had `before` when the
+    /// block started. A parameter's items come in offset order.
     pub(crate) fn step(
         &mut self,
         slot: usize,
@@ -231,8 +235,8 @@ mod tests {
             .collect()
     }
 
-    /// A step at 5 and another at 9 of one parameter, one at 0 of another: the SDK's line through these points is flat
-    /// until each jump.
+    /// A step at 5 and another at 9 of one parameter, one at 0 of another: the SDK's line through
+    /// these points is flat until each jump.
     #[test]
     fn a_step_is_the_value_before_it_and_then_the_value() {
         let mut queues = ParamQueues::new(3, 2, 3);
@@ -252,8 +256,8 @@ mod tests {
         );
     }
 
-    /// Equal offsets are one point, the last; a change right after another needs no point between; a value that is not
-    /// known is not kept.
+    /// Equal offsets are one point, the last; a change right after another needs no point between;
+    /// a value that is not known is not kept.
     #[test]
     fn no_point_is_written_twice_or_made_up() {
         let mut queues = ParamQueues::new(2, 2, 6);

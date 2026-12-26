@@ -1,5 +1,6 @@
-//! What a [`Plugin`](crate::Plugin) asks of the format it is of: [`FormatPlugin`], which each format's inactive plugin
-//! implements, and [`each_format`], the one place a value with a variant per format is taken apart.
+//! What a [`Plugin`](crate::Plugin) asks of the format it is of: [`FormatPlugin`], which each
+//! format's inactive plugin implements, and [`each_format`], the one place a value with a variant
+//! per format is taken apart.
 
 use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
@@ -21,11 +22,11 @@ use crate::error_map;
 use crate::menu::Menus;
 use crate::notices::PendingNotices;
 
-/// Runs `$body` with `$inner` bound to what `$value` holds, whichever format's variant of `$of` it is. The body is
-/// compiled once per format that is on, each with that format's type.
+/// Runs `$body` with `$inner` bound to what `$value` holds, whichever format's variant of `$of` it
+/// is. The body is compiled once per format that is on, each with that format's type.
 ///
-/// A macro and not a method: the value is taken by reference, by mutable reference and by value, and the calls are
-/// generic.
+/// A macro and not a method: the value is taken by reference, by mutable reference and by value,
+/// and the calls are generic.
 macro_rules! each_format {
     ($value:expr, $of:ident($inner:ident) => $body:expr) => {
         match $value {
@@ -112,7 +113,8 @@ impl Loaded {
     }
 }
 
-/// The one of `ids`, the plugins of the file a source without an id names. `show` is the id as an app writes it.
+/// The one of `ids`, the plugins of the file a source without an id names. `show` is the id as an
+/// app writes it.
 pub(crate) fn only<T>(ids: Vec<T>, show: impl Fn(T) -> Option<PluginId>) -> Result<T, Error> {
     if ids.len() > 1 {
         let ids: Vec<_> = ids
@@ -164,8 +166,8 @@ pub(crate) trait FormatPlugin: Sized {
     /// Takes what the plugin raised since the last take, as flags.
     fn take_raised(&mut self) -> PendingNotices;
 
-    /// What a take of an inactive plugin does besides reading `raised`: makes the calls the plugin asked for, adding
-    /// what they raise, and reads the edits of the plugin's user.
+    /// What a take of an inactive plugin does besides reading `raised`: makes the calls the plugin
+    /// asked for, adding what they raise, and reads the edits of the plugin's user.
     fn finish_take(&mut self, raised: &mut PendingNotices) -> Edits;
 
     fn port_configs(&mut self) -> Result<Vec<PortConfig>, Error>;

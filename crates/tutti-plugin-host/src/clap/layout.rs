@@ -1,5 +1,5 @@
-//! A channel layout asked of a CLAP plugin: through `configurable-audio-ports`, or for a plugin without it through
-//! one of the ready-made configurations of `audio-ports-config`.
+//! A channel layout asked of a CLAP plugin: through `configurable-audio-ports`, or for a plugin
+//! without it through one of the ready-made configurations of `audio-ports-config`.
 
 use tutti_buffers::MAX_CHANNELS;
 use tutti_clap::{ConfigurationRequest, Direction as Wire, Inactive, Plugin};
@@ -8,8 +8,8 @@ use tutti_plugin_types::{Direction, Error, ErrorKind, Layout, Ports};
 use crate::activate::differing;
 use crate::clap::{error_map, port_configs};
 
-/// Asks the plugin for the channels of every port the layout gives channels it does not declare. The caller reads the
-/// ports again to see what it granted.
+/// Asks the plugin for the channels of every port the layout gives channels it does not declare.
+/// The caller reads the ports again to see what it granted.
 pub(crate) fn request_layout(
     plugin: &mut Plugin<Inactive>,
     ports: &Ports,

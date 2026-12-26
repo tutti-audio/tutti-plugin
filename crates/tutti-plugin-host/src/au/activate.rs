@@ -87,8 +87,8 @@ pub(crate) fn activate<F: Float>(
     })
 }
 
-/// The packets and values of a block: what the app pushes, the notes a reset stops, and the System Exclusive messages,
-/// whose packets have six bytes.
+/// The packets and values of a block: what the app pushes, the notes a reset stops, and the System
+/// Exclusive messages, whose packets have six bytes.
 fn input_events(setup: &Setup) -> usize {
     let room = |n: NonZeroU32| usize::try_from(n.get()).unwrap_or(usize::MAX);
     let capacity = setup.capacity;

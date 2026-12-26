@@ -21,8 +21,8 @@ mod linux {
     }
 
     impl<S: Main> Descriptors for Plugin<S> {
-        /// The binding lists one descriptor per handler; `IEventHandler` has `onFDIsSet` alone, which the SDK's sample
-        /// host calls for a descriptor that can be read.
+        /// The binding lists one descriptor per handler; `IEventHandler` has `onFDIsSet` alone,
+        /// which the SDK's sample host calls for a descriptor that can be read.
         fn fds(&mut self) -> Vec<(RawFd, FdEvents)> {
             let run_loop = self.run_loop();
             let mut fds: Vec<(RawFd, FdEvents)> = Vec::new();

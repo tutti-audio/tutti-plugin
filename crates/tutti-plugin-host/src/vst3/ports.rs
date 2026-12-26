@@ -6,8 +6,8 @@ use crate::vst3::error_map;
 
 /// The plugin's buses, per media type and direction, in the order the plugin lists them.
 ///
-/// A bus the layer cannot read fails the call: an index is a position in its own list, so skipping one would move every
-/// bus after it.
+/// A bus the layer cannot read fails the call: an index is a position in its own list, so skipping
+/// one would move every bus after it.
 pub(crate) fn ports(plugin: &mut Plugin<Inactive>) -> Result<Ports, Error> {
     Ok(Ports {
         audio_inputs: audio(plugin, Direction::Input)?,
@@ -55,9 +55,9 @@ fn audio(plugin: &mut Plugin<Inactive>, direction: Direction) -> Result<Vec<Audi
         .collect())
 }
 
-/// What a bus carries: the speakers of its arrangement, or `Discrete` with the count the bus declares when the
-/// plugin gives no arrangement or one of another count (a buffer is sized by the declared count, as the SDK's host
-/// sizes it).
+/// What a bus carries: the speakers of its arrangement, or `Discrete` with the count the bus
+/// declares when the plugin gives no arrangement or one of another count (a buffer is sized by the
+/// declared count, as the SDK's host sizes it).
 fn channel_map(arrangement: Option<SpeakerMask>, channels: ChannelCount) -> ChannelMap {
     arrangement
         .filter(|mask| mask.channels() == channels)
