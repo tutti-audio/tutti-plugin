@@ -15,7 +15,8 @@ pub(crate) fn tuning(key: NoteNumber, pitch: Pitch) -> Option<Expression> {
     (semitones.abs() <= MOST_TUNING).then(|| Expression::Tuning(Semitones::new(semitones)))
 }
 
-/// The expression a Registered Per-Note Controller other than #3 (the pitch) is; `None` for one that is none.
+/// The expression a Registered Per-Note Controller other than #3 (the pitch) is; `None` for one
+/// that is none.
 pub(crate) fn registered(
     controller: RegisteredPerNoteController,
     value: ControlValue,
@@ -35,8 +36,9 @@ pub(crate) fn registered(
     })
 }
 
-/// The Registered Per-Note Controller and value that [`registered`] and [`tuning`] read as `expression` on a note of
-/// `key`; `None` for a value the controller does not carry, and for pressure, which is no controller.
+/// The Registered Per-Note Controller and value that [`registered`] and [`tuning`] read as
+/// `expression` on a note of `key`; `None` for a value the controller does not carry, and for
+/// pressure, which is no controller.
 pub(crate) fn controller(
     key: NoteNumber,
     expression: Expression,

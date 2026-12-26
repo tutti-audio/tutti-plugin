@@ -17,6 +17,8 @@ use tutti_units::{Losses, Normalized, RoundFrom, Semitones, Velocity};
 use crate::expression;
 
 /// The most events [`Converter::convert`] can return for one packet.
+///
+/// Use it to reserve room for the events of a packet before the audio starts.
 pub const MAX_EVENTS: usize = per_note::MAX_EVENTS + 1;
 
 const CHANNELS: usize = 16;
@@ -25,17 +27,21 @@ const KEYS: usize = 128;
 /// The velocity of a `NoteOff` that a Channel Mode message causes: it has none of its own.
 const MODE_RELEASE: f64 = 0.5;
 
-/// How many messages, or parts of them, did not become an event. The numbers only go up.
+/// How many messages, or parts of them, did not become an event.
+///
+/// The numbers only go up. You get them from [`Converter::counts`], which has an example.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Counts {
-    /// Messages that are not for a channel, such as SysEx and clock messages, and packets that are not valid.
+    /// Messages that are not for a channel, such as SysEx and clock messages, and packets that are
+    /// not valid.
     pub not_channel_voice: Losses,
     /// Messages of a group that the converter does not cover.
     pub group: Losses,
     /// Controllers that plugins have no event for.
     pub controllers: Losses,
-    /// Attributes of a note-on other than a pitch, and all attributes of a note-off. The note itself is still sent.
+    /// Attributes of a note-on other than a pitch, and all attributes of a note-off. The note
+    /// itself is still sent.
     pub attributes: Losses,
     /// Tunings more than 120 semitones from the note's key.
     pub tunings: Losses,
@@ -45,8 +51,46 @@ pub struct Counts {
 
 /// Turns MIDI 2.0 messages into events for a plugin.
 ///
-/// Use one for each plugin, because it remembers which notes are sounding. See the [crate's front page](crate) for an
-/// example and for what each message becomes.
+/// Use one for each plugin, because it remembers which notes are sounding. See the
+/// [crate's front page](crate) for what each message becomes.
+///
+/// # Examples
+///
+/// Press and release middle C. Both events name the same note:
+///
+/// ```
+/// use tutti_plugin_ump::Converter;
+/// use tutti_plugin_ump::tutti_midi1::MidiChannel;
+/// use tutti_plugin_ump::tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_plugin_ump::tutti_plugin_types::{Event, NoteId};
+/// use tutti_plugin_ump::tutti_ump::function_block::GroupsSpanned;
+/// use tutti_plugin_ump::tutti_ump::midi2::{ChannelVoice, Velocity};
+/// use tutti_plugin_ump::tutti_ump::{Address, Group, Message, Ump};
+/// use tutti_plugin_ump::tutti_units::Semitones;
+///
+/// let mut converter = Converter::new(GroupsSpanned::MIN, Semitones::new(48.0));
+/// let address = Address {
+///     group: Group::MIN,
+///     channel: MidiChannel::new(0).unwrap(),
+/// };
+/// let packet = |voice| Ump::from(Message::midi2(address, voice));
+/// let middle_c = NoteNumber::new(60).unwrap();
+///
+/// let on = packet(ChannelVoice::note_on(middle_c, Velocity::MAX));
+/// let [Event::NoteOn { id: started, .. }] = converter.convert(0, on) else {
+///     panic!("one note-on");
+/// };
+/// let started = *started;
+///
+/// let off = packet(ChannelVoice::note_off(middle_c, Velocity::MIN));
+/// let [Event::NoteOff { id: stopped, .. }] = converter.convert(0, off) else {
+///     panic!("one note-off");
+/// };
+///
+/// // The first note's id is 0.
+/// assert_eq!(started, NoteId::new(0));
+/// assert_eq!(*stopped, started);
+/// ```
 #[derive(Debug)]
 pub struct Converter {
     groups: GroupsSpanned,
@@ -59,11 +103,15 @@ pub struct Converter {
 impl Converter {
     /// Creates a converter for the first `groups` MIDI groups.
     ///
-    /// `bend_range` is how far a full per-note pitch bend moves a note, until the MIDI device sets it. The
-    /// specification has no default for this.
+    /// A *group* is one of the 16 sets of 16 channels of a MIDI 2.0 connection.
     ///
-    /// This allocates a few hundred KiB for each group. Nothing else here allocates, so you can convert on the audio
-    /// thread.
+    /// `bend_range` is how far a full per-note pitch bend moves a note, until the MIDI device sets
+    /// it. The specification has no default for this.
+    ///
+    /// This allocates a few hundred KiB for each group. Nothing else here allocates, so you can
+    /// convert on the audio thread.
+    ///
+    /// See [`Converter`] for an example.
     #[must_use]
     pub fn new(groups: GroupsSpanned, bend_range: Semitones) -> Converter {
         Converter {
@@ -81,7 +129,11 @@ impl Converter {
 
     /// Converts one packet into events for the plugin's event port `port`.
     ///
-    /// Send the events in this order, all at the time of the packet. There can be none, or several.
+    /// Send the events in this order, all at the time of the packet. There can be none, or
+    /// several.
+    ///
+    /// The port is the plugin's, not MIDI's: see
+    /// [which port to use](crate#which-port-to-use). See [`Converter`] for an example.
     pub fn convert(&mut self, port: u16, ump: Ump) -> &[Event<'static>] {
         self.out.events.clear();
         match ump.decode() {
@@ -103,10 +155,39 @@ impl Converter {
         &self.out.events
     }
 
-    /// Forgets all notes, all per-note values and the bend ranges the MIDI device set, for example after you have reset
-    /// the plugin.
+    /// Forgets all notes, all per-note values and the bend ranges the MIDI device set.
     ///
-    /// It does not return note-offs for notes that are sounding. Note ids and counts go on.
+    /// Use it after you have reset the plugin. It does not return note-offs for notes that are
+    /// sounding. Note ids and counts go on.
+    ///
+    /// # Examples
+    ///
+    /// After a `clear`, a note-off no longer knows its note:
+    ///
+    /// ```
+    /// use tutti_plugin_ump::Converter;
+    /// use tutti_plugin_ump::tutti_midi1::MidiChannel;
+    /// use tutti_plugin_ump::tutti_midi1::channel_voice::NoteNumber;
+    /// use tutti_plugin_ump::tutti_plugin_types::Event;
+    /// use tutti_plugin_ump::tutti_ump::function_block::GroupsSpanned;
+    /// use tutti_plugin_ump::tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// use tutti_plugin_ump::tutti_ump::{Address, Group, Message, Ump};
+    /// use tutti_plugin_ump::tutti_units::Semitones;
+    ///
+    /// let mut converter = Converter::new(GroupsSpanned::MIN, Semitones::new(48.0));
+    /// let address = Address {
+    ///     group: Group::MIN,
+    ///     channel: MidiChannel::new(0).unwrap(),
+    /// };
+    /// let packet = |voice| Ump::from(Message::midi2(address, voice));
+    /// let middle_c = NoteNumber::new(60).unwrap();
+    ///
+    /// converter.convert(0, packet(ChannelVoice::note_on(middle_c, Velocity::MAX)));
+    /// converter.clear();
+    ///
+    /// let off = packet(ChannelVoice::note_off(middle_c, Velocity::MIN));
+    /// assert!(matches!(converter.convert(0, off), [Event::NoteOff { id: None, .. }]));
+    /// ```
     pub fn clear(&mut self) {
         self.notes.clear();
         self.out.events.clear();
@@ -114,6 +195,32 @@ impl Converter {
     }
 
     /// Returns how many messages did not become an event.
+    ///
+    /// # Examples
+    ///
+    /// A converter of one group refuses a message of the second:
+    ///
+    /// ```
+    /// use tutti_plugin_ump::Converter;
+    /// use tutti_plugin_ump::tutti_midi1::MidiChannel;
+    /// use tutti_plugin_ump::tutti_midi1::channel_voice::NoteNumber;
+    /// use tutti_plugin_ump::tutti_ump::function_block::GroupsSpanned;
+    /// use tutti_plugin_ump::tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// use tutti_plugin_ump::tutti_ump::{Address, Group, Message, Ump};
+    /// use tutti_plugin_ump::tutti_units::{Losses, Semitones};
+    ///
+    /// let mut converter = Converter::new(GroupsSpanned::MIN, Semitones::new(48.0));
+    /// let address = Address {
+    ///     group: Group::new(1).unwrap(),
+    ///     channel: MidiChannel::new(0).unwrap(),
+    /// };
+    /// let note = ChannelVoice::note_on(NoteNumber::new(60).unwrap(), Velocity::MAX);
+    ///
+    /// let events = converter.convert(0, Ump::from(Message::midi2(address, note)));
+    ///
+    /// assert!(events.is_empty());
+    /// assert_eq!(converter.counts().group, Losses::refused(1));
+    /// ```
     #[must_use]
     pub fn counts(&self) -> Counts {
         Counts {
@@ -264,7 +371,8 @@ impl Converter {
     }
 }
 
-/// Whether a Registered Per-Note Controller reaches a plugin: #3, the pitch, or one that is an expression.
+/// Whether a Registered Per-Note Controller reaches a plugin: #3, the pitch, or one that is an
+/// expression.
 fn is_expression(controller: RegisteredPerNoteController) -> bool {
     controller == RegisteredPerNoteController::Pitch7_25
         || expression::registered(controller, ControlValue::MIN).is_some()
@@ -343,7 +451,8 @@ impl Out {
         });
     }
 
-    /// The MIDI 1.0 messages `voice` translates to (M2-104 Appendix D.2). Every message given here has some.
+    /// The MIDI 1.0 messages `voice` translates to (M2-104 Appendix D.2). Every message given here
+    /// has some.
     fn down(&mut self, port: u16, address: Address, voice: ChannelVoice) {
         let message = Message::midi2(address, voice);
         for bytes in message.to_midi1(Translation::Default).into_iter().flatten() {

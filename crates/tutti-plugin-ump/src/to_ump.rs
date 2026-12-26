@@ -16,21 +16,46 @@ use tutti_units::RoundFrom;
 use crate::expression;
 
 /// Why an event cannot be turned into packets.
+///
+/// Printing it says which of these it was.
+///
+/// # Examples
+///
+/// MIDI has 16 channels, so an event on a 17th has no packet:
+///
+/// ```
+/// use tutti_plugin_ump::tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_plugin_ump::tutti_plugin_types::OutEvent;
+/// use tutti_plugin_ump::tutti_ump::Group;
+/// use tutti_plugin_ump::tutti_units::Velocity;
+/// use tutti_plugin_ump::{ToUmpError, to_ump};
+///
+/// let event = OutEvent::NoteOn {
+///     port: 0,
+///     channel: 16,
+///     key: NoteNumber::new(60).unwrap(),
+///     velocity: Velocity::CENTER,
+///     id: None,
+/// };
+/// assert_eq!(to_ump(&event, Group::MIN).err(), Some(ToUmpError::Channel(16)));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ToUmpError {
-    /// It is a control change that MIDI 2.0 only knows as part of a larger message: bank select, data entry, or the
-    /// selection of an RPN or NRPN. A MIDI 2.0 receiver ignores it on its own (M2-104, 7.4.6).
+    /// It is a control change that MIDI 2.0 only knows as part of a larger message: bank select,
+    /// data entry, or the selection of an RPN or NRPN. A MIDI 2.0 receiver ignores it on its own
+    /// (M2-104, 7.4.6).
     Controller(IgnoredInMidi2Error),
     /// Its channel is above 15.
     Channel(u16),
     /// The bytes of a SysEx message are no SysEx message: `0xF0`, then 7-bit bytes, then `0xF7`.
     SysEx(sysex7::Error),
-    /// A note expression names no channel or no key, and a per-note message has to name both. A VST 3 plugin names the
-    /// note's id alone: put in the channel and key of the note-on with that id first.
+    /// A note expression names no channel or no key, and a per-note message has to name both. A VST
+    /// 3 plugin names the note's id alone: put in the channel and key of the note-on with that id
+    /// first.
     NoNote,
-    /// A note expression's value is past what the per-note message carries: a volume above 1, or a tuning that puts
-    /// the note below key 0 or at or above 128 semitones.
+    /// A note expression's value is past what the per-note message carries: a volume above 1, or a
+    /// tuning that puts the note below key 0 or at or above 128 semitones.
     OutOfRange,
     /// This crate does not know the event.
     UnknownEvent,
@@ -66,8 +91,10 @@ impl std::error::Error for ToUmpError {
     }
 }
 
-/// The packets of one event, in order: see [`to_ump`]. Every event is one packet but a SysEx message, which is as many
-/// SysEx7 packets as its bytes take, six to each.
+/// The packets of one event, in order.
+///
+/// Every event is one packet but a SysEx message, which is as many SysEx7 packets as its bytes
+/// take, six to each. You get this from [`to_ump`], which has an example.
 #[derive(Debug, Clone)]
 pub struct Packets<'a>(Inner<'a>);
 
@@ -102,11 +129,18 @@ impl ExactSizeIterator for Packets<'_> {}
 
 impl FusedIterator for Packets<'_> {}
 
-/// Turns an event from a plugin into MIDI 2.0 packets of `group`. It does not allocate.
+/// Turns an event from a plugin into MIDI 2.0 packets of `group`.
 ///
-/// The event's port and note id are lost, since a message has no place for them. MIDI 1.0 messages are translated to
-/// MIDI 2.0 (M2-104, D.3), and a SysEx message becomes SysEx7 packets (7.7). A note expression becomes the per-note
-/// message that [`Converter`](crate::Converter) reads as that expression:
+/// Use it to send what a plugin makes, such as the notes of an arpeggiator, to a MIDI output. It
+/// does not allocate.
+///
+/// The event's port and note id are lost, since a message has no place for them.
+///
+/// # What each event becomes
+///
+/// MIDI 1.0 messages are translated to MIDI 2.0 (M2-104, D.3), and a SysEx message becomes SysEx7
+/// packets (7.7). A note expression becomes the per-note message that
+/// [`Converter`](crate::Converter) reads as that expression:
 ///
 /// | Expression | MIDI 2.0 message |
 /// |---|---|
@@ -123,6 +157,8 @@ impl FusedIterator for Packets<'_> {}
 /// The event has no MIDI 2.0 message: see [`ToUmpError`].
 ///
 /// # Examples
+///
+/// A SysEx message of seven bytes between `0xF0` and `0xF7` takes two packets:
 ///
 /// ```
 /// use tutti_plugin_ump::to_ump;
