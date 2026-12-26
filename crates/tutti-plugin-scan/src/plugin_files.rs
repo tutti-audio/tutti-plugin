@@ -1,5 +1,5 @@
-//! The plugin files on disk: finding them, reading their fingerprints and opening them. Opening one runs its code, so
-//! only a child process calls [`describe`](fn@describe).
+//! The plugin files on disk: finding them, reading their fingerprints and opening them. Opening one
+//! runs its code, so only a child process calls [`describe`](fn@describe).
 
 mod describe;
 mod file;

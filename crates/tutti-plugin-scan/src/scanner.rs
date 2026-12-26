@@ -12,15 +12,17 @@ use crate::{
 
 /// Finds the plugins installed on the computer, and keeps a [`Database`] of them up to date.
 ///
-/// To know what is in a plugin file, it has to be opened, and a broken plugin can crash or hang. A scanner therefore
-/// opens each file in a separate process. A plugin that crashes is recorded as failed, and your app keeps running.
+/// To know what is in a plugin file, it has to be opened, and a broken plugin can crash or hang. A
+/// scanner therefore opens each file in a separate process. A plugin that crashes is recorded as
+/// failed, and your app keeps running.
 ///
-/// Scanning everything can take minutes. Save the database and pass it in again: the next scan then opens the files
-/// that are new or have changed, and leaves out nearly all others. It does open some again, such as one that crashed
-/// and may have been unlucky.
+/// Scanning everything can take minutes. Save the database and pass it in again: the next scan then
+/// opens the files that are new or have changed, and leaves out nearly all others. It does open
+/// some again, such as one that crashed and may have been unlucky.
 ///
 /// Audio Units are in no plugin file: macOS keeps a list of them. A scan of the
-/// [standard folders](Self::with_standard_folders) reads it anew each time, with the `au` feature, and opens none.
+/// [standard folders](Self::with_standard_folders) reads it anew each time, with the `au` feature,
+/// and opens none.
 ///
 /// # Examples
 ///
@@ -80,19 +82,24 @@ pub struct Scanner {
 
 impl Scanner {
     /// Creates a scanner that searches no folders yet. Add some with
-    /// [`with_standard_folders`](Self::with_standard_folders) or [`with_folder`](Self::with_folder).
+    /// [`with_standard_folders`](Self::with_standard_folders) or
+    /// [`with_folder`](Self::with_folder).
     ///
-    /// `program` is the program that opens the plugins: one that calls [`run_child`](crate::run_child) when it was
-    /// [started as a child](crate::started_as_child). Your own app can be that program, or the `tutti-plugin-scan`
-    /// binary of this crate.
+    /// `program` is the program that opens the plugins: one that calls
+    /// [`run_child`](crate::run_child) when it was [started as a child](crate::started_as_child).
+    /// Your own app can be that program, or the `tutti-plugin-scan` binary of this crate.
     ///
-    /// `state_dir` is a folder in which the scanner remembers what it was doing, so that it can continue a scan that
-    /// was interrupted. It is created if it does not exist. Use a folder that only your scanner uses, and the same one
-    /// each time.
+    /// `state_dir` is a folder in which the scanner remembers what it was doing, so that it can
+    /// continue a scan that was interrupted. It is created if it does not exist. Use a folder that
+    /// only your scanner uses, and the same one each time.
     ///
     /// # Errors
     ///
     /// The folder cannot be created or opened.
+    ///
+    /// # Examples
+    ///
+    /// See [`Scanner`]'s [examples](Scanner#examples).
     pub fn new(program: impl AsRef<Path>, state_dir: impl AsRef<Path>) -> io::Result<Scanner> {
         std::fs::create_dir_all(&state_dir)?;
         let dir = SentinelDir::open(state_dir.as_ref()).map_err(io::Error::other)?;
@@ -108,8 +115,11 @@ impl Scanner {
         })
     }
 
-    /// Searches the folders in which plugins are normally installed, and those in which VST 3 presets are. On macOS, with
-    /// the `au` feature, it also reads the system's list of Audio Units.
+    /// Searches the folders in which plugins are normally installed, and those in which VST 3
+    /// presets are. On macOS, with the `au` feature, it also reads the system's list of Audio
+    /// Units.
+    ///
+    /// See [`Scanner`]'s [examples](Scanner#examples).
     #[must_use]
     pub fn with_standard_folders(mut self) -> Scanner {
         self.registered = true;
@@ -120,8 +130,25 @@ impl Scanner {
 
     /// Also searches `folder`.
     ///
-    /// If the same plugin is in several places, the one in a folder you added wins over the one in a standard folder,
-    /// and a folder you added earlier wins over a later one.
+    /// If the same plugin is in several places, the one in a folder you added wins over the one in
+    /// a standard folder, and a folder you added earlier wins over a later one.
+    ///
+    /// # Examples
+    ///
+    /// A folder of your own beside the standard ones, for plugins your app ships or your user
+    /// points at:
+    ///
+    /// ```no_run
+    /// use tutti_plugin_scan::Scanner;
+    ///
+    /// # fn example(program: &std::path::Path) -> std::io::Result<()> {
+    /// let scanner = Scanner::new(program, "scan-state")?
+    ///     .with_standard_folders()
+    ///     .with_folder("/home/me/plugins");
+    /// # let _ = scanner;
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn with_folder(mut self, folder: impl Into<PathBuf>) -> Scanner {
         let index = u16::try_from(self.folders.len()).unwrap_or(u16::MAX);
@@ -135,11 +162,25 @@ impl Scanner {
 
     /// Also searches `folder` for VST 3 presets, for example the folder your app saves them in.
     ///
-    /// It is laid out as VST 3's own preset folders are: the presets of a plugin are the `.vstpreset` files in
-    /// `folder/<company>/<plugin name>`, the two names spelled as
-    /// `tutti_vst3::preset_folder_name` spells them. [`presets`](Self::presets) lists those of added folders first.
+    /// It is laid out as VST 3's own preset folders are: the presets of a plugin are the
+    /// `.vstpreset` files in `folder/<company>/<plugin name>`, the two names spelled as
+    /// `tutti_vst3::preset_folder_name` spells them. [`presets`](Self::presets) lists those of
+    /// added folders first.
     ///
     /// A CLAP plugin says itself where its presets are, so this adds nothing for one.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_scan::Scanner;
+    ///
+    /// # fn example(program: &std::path::Path) -> std::io::Result<()> {
+    /// // Lists, for one synth, the files in `/home/me/presets/<company>/<plugin name>`.
+    /// let scanner = Scanner::new(program, "scan-state")?.with_preset_folder("/home/me/presets");
+    /// # let _ = scanner;
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn with_preset_folder(mut self, folder: impl Into<PathBuf>) -> Scanner {
         let standard = self.preset_folders.iter().position(|f| f.user || f.factory);
@@ -155,13 +196,48 @@ impl Scanner {
 
     /// Sets how long a plugin file may take before the scanner gives up on it, and the bounds of
     /// [`presets`](Self::presets).
+    ///
+    /// # Examples
+    ///
+    /// Giving slow plugins half a minute:
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    /// use tutti_plugin_scan::{Limits, Scanner};
+    ///
+    /// # fn example(program: &std::path::Path) -> std::io::Result<()> {
+    /// let limits = Limits {
+    ///     timeout: Duration::from_secs(30),
+    ///     ..Limits::default()
+    /// };
+    /// let scanner = Scanner::new(program, "scan-state")?.with_limits(limits);
+    /// # let _ = scanner;
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Scanner {
         self.prober.limits = limits;
         self
     }
 
-    /// Sets how many files are opened at the same time. The default is half the number of processors.
+    /// Sets how many files are opened at the same time. The default is half the number of
+    /// processors.
+    ///
+    /// # Examples
+    ///
+    /// One file at a time, which leaves the most of the computer to your app:
+    ///
+    /// ```no_run
+    /// use std::num::NonZeroUsize;
+    /// use tutti_plugin_scan::Scanner;
+    ///
+    /// # fn example(program: &std::path::Path) -> std::io::Result<()> {
+    /// let scanner = Scanner::new(program, "scan-state")?.with_parallel(NonZeroUsize::MIN);
+    /// # let _ = scanner;
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn with_parallel(mut self, files: NonZeroUsize) -> Scanner {
         self.prober.parallel = files;
@@ -169,6 +245,8 @@ impl Scanner {
     }
 
     /// Lets `cancel` stop the scans of this scanner.
+    ///
+    /// See [`Scanner`]'s [examples](Scanner#examples).
     #[must_use]
     pub fn with_cancel(mut self, cancel: CancelHandle) -> Scanner {
         self.prober.cancel = cancel;
@@ -177,30 +255,35 @@ impl Scanner {
 
     /// Returns the presets installed on this computer for a plugin of the database.
     ///
-    /// It waits until the list is complete, so call it on a thread of your own, as you do [`scan`](Self::scan).
+    /// It waits until the list is complete, so call it on a thread of your own, as you do
+    /// [`scan`](Self::scan).
     ///
-    /// A CLAP plugin says itself where its presets are and what each is, so its file is opened in a child process
-    /// and asked. It has the time a file opened by itself has, [`Limits::timeout`] times
-    /// [`Limits::alone_factor`]. A plugin file that holds several plugins lists the presets of all of them; you get
-    /// those that name `plugin`'s id, and those that name no plugin: the file gave them without saying which of its
-    /// plugins they are for, so their [`Preset::plugins`](crate::Preset::plugins) is empty.
+    /// A CLAP plugin says itself where its presets are and what each is, so its file is opened in a
+    /// child process and asked. It has the time a file opened by itself has, [`Limits::timeout`]
+    /// times [`Limits::alone_factor`]. A plugin file that holds several plugins lists the presets
+    /// of all of them; you get those that name `plugin`'s id, and those that name no plugin: the
+    /// file gave them without saying which of its plugins they are for, so their
+    /// [`Preset::plugins`](crate::Preset::plugins) is empty.
     ///
     /// VST 3 presets are the `.vstpreset` files of this plugin's class in the folders of
-    /// [`with_standard_folders`](Self::with_standard_folders) and [`with_preset_folder`](Self::with_preset_folder),
-    /// below `<company>/<plugin name>`, subfolders included. The names are the plugin's vendor and name, spelled as
-    /// the folders are compared: exactly. The plugin is not loaded. A plugin that gives no vendor or no name has no
+    /// [`with_standard_folders`](Self::with_standard_folders) and
+    /// [`with_preset_folder`](Self::with_preset_folder), below `<company>/<plugin name>`,
+    /// subfolders included. The names are the plugin's vendor and name, spelled as the folders are
+    /// compared: exactly. The plugin is not loaded. A plugin that gives no vendor or no name has no
     /// such folder, and so no presets.
     ///
-    /// The presets of an Audio Unit are the ones it comes with. The unit is loaded in a child process and asked, in
-    /// the same time.
+    /// The presets of an Audio Unit are the ones it comes with. The unit is loaded in a child
+    /// process and asked, in the same time.
     ///
-    /// The list is bounded by [`Limits`]; [`Presets::limits_reached`] says when there is more. What could not be
-    /// read is in [`Presets::skipped`]. The [`CancelHandle`] stops it.
+    /// The list is bounded by [`Limits`]; [`Presets::limits_reached`] says when there is more. What
+    /// could not be read is in [`Presets::skipped`]. The [`CancelHandle`] stops it.
     ///
     /// # Errors
     ///
-    /// - [`PresetsError::Failed`]: the CLAP plugin or the Audio Unit crashed, took too long or could not be opened.
-    /// - [`PresetsError::NotScanned`]: it was cancelled, or the child process did not start or answer.
+    /// - [`PresetsError::Failed`]: the CLAP plugin or the Audio Unit crashed, took too long or
+    ///   could not be opened.
+    /// - [`PresetsError::NotScanned`]: it was cancelled, or the child process did not start or
+    ///   answer.
     ///
     /// # Examples
     ///
@@ -251,13 +334,17 @@ impl Scanner {
 
     /// Starts a scan that brings `database` up to date.
     ///
-    /// The scan is an iterator. Nothing happens until you call [`next`](Iterator::next), which waits until a file has
-    /// been scanned. Use another thread than the one that draws your user interface.
+    /// The scan is an iterator. Nothing happens until you call [`next`](Iterator::next), which
+    /// waits until a file has been scanned. Use another thread than the one that draws your user
+    /// interface.
     ///
-    /// What a scan does not look at stays in the database: the files of folders it does not search, and the Audio Units
-    /// when it does not read the system's list.
+    /// What a scan does not look at stays in the database: the files of folders it does not search,
+    /// and the Audio Units when it does not read the system's list.
     ///
-    /// To scan a file again although it has not changed, [remove](Database::remove) it from the database first.
+    /// To scan a file again although it has not changed, [remove](Database::remove) it from the
+    /// database first.
+    ///
+    /// See [`Scanner`]'s [examples](Scanner#examples).
     pub fn scan<'a>(&self, database: &'a mut Database) -> Scan<'a> {
         Scan {
             scanner: self.clone(),
@@ -276,11 +363,12 @@ fn not_scanned(why: NotRecorded) -> PresetsError {
 
 /// A scan in progress, made by [`Scanner::scan`]. It is an iterator over the steps of the scan.
 ///
-/// Save the [`database`](Self::database) after each step, before you ask for the next one. Asking for the next step
-/// tells the scan that the last one is saved. If your app stops before that, the next scan puts the result into the
-/// database again in its first step.
+/// Save the [`database`](Self::database) after each step, before you ask for the next one. Asking
+/// for the next step tells the scan that the last one is saved. If your app stops before that, the
+/// next scan puts the result into the database again in its first step.
 ///
-/// A cancelled scan ends early, and [`remaining`](Self::remaining) says how many files it did not open. Dropping a scan stops it.
+/// A cancelled scan ends early, and [`remaining`](Self::remaining) says how many files it did not
+/// open. Dropping a scan stops it.
 #[derive(Debug)]
 #[must_use = "a scan does nothing until it is iterated"]
 pub struct Scan<'a> {
@@ -295,22 +383,39 @@ pub struct Scan<'a> {
 }
 
 /// One step of a [`Scan`].
+///
+/// # Examples
+///
+/// Showing progress:
+///
+/// ```
+/// use tutti_plugin_scan::Scanned;
+///
+/// fn show(step: &Scanned) {
+///     match step {
+///         Scanned::Folders { files } => println!("{files} files to open"),
+///         Scanned::File { path, result: Ok(status) } => println!("{}: {status:?}", path.display()),
+///         Scanned::File { path, result: Err(why) } => println!("{}: {why}", path.display()),
+///         _ => {}
+///     }
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Scanned {
     /// The folders have been searched. This is always the first step.
     ///
-    /// Files that were moved or removed are up to date in the database now, and so are the Audio Units if
-    /// [`with_standard_folders`](Scanner::with_standard_folders) was called.
+    /// Files that were moved or removed are up to date in the database now, and so are the Audio
+    /// Units if [`with_standard_folders`](Scanner::with_standard_folders) was called.
     Folders {
         /// How many files are going to be opened.
         files: usize,
     },
     /// A file was opened.
     ///
-    /// A file that crashed or took too long may be opened again by itself, because another plugin may have caused it.
-    /// Files opened by themselves come after all the others, so a plugin that hangs there does not delay the rest.
-    /// You get a step each time.
+    /// A file that crashed or took too long may be opened again by itself, because another plugin
+    /// may have caused it. Files opened by themselves come after all the others, so a plugin that
+    /// hangs there does not delay the rest. You get a step each time.
     File {
         /// The path of the file.
         path: PathBuf,
@@ -321,7 +426,8 @@ pub enum Scanned {
 
 /// Why a file could not be scanned, although the plugin is not to blame.
 ///
-/// The process that was to open the file did not start, for example. The next scan tries the file again.
+/// The process that was to open the file did not start, for example. The next scan tries the file
+/// again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotScanned(NotRecorded);
 
@@ -348,15 +454,16 @@ impl Scan<'_> {
         self.remaining
     }
 
-    /// Returns the folders and files that could not be searched, for example because your user may not read them.
+    /// Returns the folders and files that could not be searched, for example because your user may
+    /// not read them.
     ///
     /// The list is complete after the first step.
     pub fn skipped(&self) -> &[Skipped] {
         &self.skipped
     }
 
-    /// Searches the folders and takes up what an earlier scan left. `None` when the scan was cancelled during the
-    /// search, which then leaves the database as it was.
+    /// Searches the folders and takes up what an earlier scan left. `None` when the scan was
+    /// cancelled during the search, which then leaves the database as it was.
     fn search(&mut self) -> Option<Scanned> {
         let cancel = &self.scanner.prober.cancel;
         let result = find_plugin_files(&self.scanner.folders, &mut || cancel.is_cancelled())?;
@@ -452,6 +559,6 @@ impl Iterator for Scan<'_> {
     }
 }
 
-/// A scan that has ended stays ended: its [`CancelHandle`](crate::CancelHandle) stays cancelled, and its files are all
-/// opened.
+/// A scan that has ended stays ended: its [`CancelHandle`] stays cancelled,
+/// and its files are all opened.
 impl std::iter::FusedIterator for Scan<'_> {}

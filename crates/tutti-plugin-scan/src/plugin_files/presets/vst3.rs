@@ -1,5 +1,5 @@
-//! The `.vstpreset` files of a plugin: `<folder>/<company>/<plugin name>/` in each preset folder. Reading them runs no
-//! plugin code.
+//! The `.vstpreset` files of a plugin: `<folder>/<company>/<plugin name>/` in each preset folder.
+//! Reading them runs no plugin code.
 
 use std::fs::File;
 
@@ -11,7 +11,8 @@ use super::found::Found;
 use super::{PresetFolder, has_extension};
 use crate::{CancelHandle, Preset};
 
-/// The extension the portal's "Preset Format" page gives: "The file extension has to be .vstpreset".
+/// The extension the portal's "Preset Format" page gives: "The file extension has to be
+/// .vstpreset".
 const EXTENSION: &str = "vstpreset";
 
 /// The portal's preset folders of `env`, in its order.
@@ -31,8 +32,8 @@ pub(crate) fn folders(env: &SearchEnv) -> Vec<PresetFolder> {
         .collect()
 }
 
-/// Adds the presets of `plugin` that are in `folders`: the files whose header names its class. Stops early when
-/// `cancel` is cancelled.
+/// Adds the presets of `plugin` that are in `folders`: the files whose header names its class.
+/// Stops early when `cancel` is cancelled.
 pub(crate) fn search(
     folders: &[PresetFolder],
     plugin: &PluginRecord,

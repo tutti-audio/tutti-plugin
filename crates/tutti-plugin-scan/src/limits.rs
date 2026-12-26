@@ -3,7 +3,24 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-/// How long a scan waits for a plugin.
+/// How long a scan waits for a plugin, and how much a list of presets holds.
+///
+/// Start from the default and change what you need. Give the result to
+/// [`Scanner::with_limits`](crate::Scanner::with_limits).
+///
+/// # Examples
+///
+/// ```
+/// use std::time::Duration;
+/// use tutti_plugin_scan::Limits;
+///
+/// let limits = Limits {
+///     timeout: Duration::from_secs(30),
+///     ..Limits::default()
+/// };
+/// assert_eq!(limits.kill_timeout, Duration::from_secs(2));
+/// assert_eq!(limits.alone_factor.get(), 2);
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// How long a plugin file may take before its process is killed. The default is 15 seconds.
@@ -14,15 +31,16 @@ pub struct Limits {
     pub alone_factor: NonZeroU32,
     /// How long to wait for a process to end after it was killed. The default is 2 seconds.
     pub kill_timeout: Duration,
-    /// How many files and folders [`Scanner::presets`](crate::Scanner::presets) looks at, the parts of a CLAP plugin
-    /// that list presets among them. The default is 100 000.
+    /// How many files and folders [`Scanner::presets`](crate::Scanner::presets) looks at, the parts
+    /// of a CLAP plugin that list presets among them. The default is 100 000.
     pub max_preset_files: usize,
-    /// How many folders deep it searches below each folder of presets; 0 reads that folder's own files only. The
-    /// default is 16.
+    /// How many folders deep it searches below each folder of presets; 0 reads that folder's own
+    /// files only. The default is 16.
     pub max_preset_depth: usize,
     /// How many presets it lists. The default is 50 000.
     pub max_presets: usize,
-    /// How many bytes of text about presets it keeps: names, descriptions, paths and the like. The default is 16 MiB.
+    /// How many bytes of text about presets it keeps: names, descriptions, paths and the like. The
+    /// default is 16 MiB.
     pub max_preset_bytes: usize,
 }
 
@@ -41,15 +59,16 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// Returns how long a file may take when it is opened by itself: [`timeout`](Self::timeout) times
-    /// [`alone_factor`](Self::alone_factor).
+    /// Returns how long a file may take when it is opened by itself: [`timeout`](Self::timeout)
+    /// times [`alone_factor`](Self::alone_factor).
     #[must_use]
     pub(crate) fn alone_timeout(&self) -> Duration {
         self.timeout.saturating_mul(self.alone_factor.get())
     }
 }
 
-/// Whether `limit` has passed between `started` and `now`: the one time rule, over instants a test constructs.
+/// Whether `limit` has passed between `started` and `now`: the one time rule, over instants a test
+/// constructs.
 pub(crate) fn limit_reached(started: Instant, now: Instant, limit: Duration) -> bool {
     now.saturating_duration_since(started) >= limit
 }

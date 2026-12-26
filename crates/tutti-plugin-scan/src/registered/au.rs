@@ -1,7 +1,8 @@
 use tutti_au::{Component, FourCc, component_type};
 use tutti_plugin_db::{AuId, PluginRecord};
 
-/// The kinds of unit that are plugins. The system's list has others too, such as devices and speech.
+/// The kinds of unit that are plugins. The system's list has others too, such as devices and
+/// speech.
 const PLUGINS: [FourCc; 9] = [
     component_type::EFFECT,
     component_type::MUSIC_EFFECT,

@@ -1,11 +1,11 @@
-//! Writes the build id the sentinel's frames carry: a hash of this crate's version, manifest and sources and of
-//! the database and types crates', whose values the frames hold.
+//! Writes the build id the sentinel's frames carry: a hash of this crate's version, manifest and
+//! sources and of the database and types crates', whose values the frames hold.
 //!
-//! A frame written by another build (a stale child executable beside the app, a sentinel an earlier build left
-//! behind) carries another id and is refused: the payload is not self-describing, so it could not be read safely.
-//! Inside a workspace checkout those crates' manifests and sources sit beside this crate's. From a registry they do
-//! not, and they enter the id by the versions this crate's manifest asks for: a weaker id, which still tells apart
-//! releases.
+//! A frame written by another build (a stale child executable beside the app, a sentinel an earlier
+//! build left behind) carries another id and is refused: the payload is not self-describing, so it
+//! could not be read safely. Inside a workspace checkout those crates' manifests and sources sit
+//! beside this crate's. From a registry they do not, and they enter the id by the versions this
+//! crate's manifest asks for: a weaker id, which still tells apart releases.
 
 use std::fs;
 use std::io;

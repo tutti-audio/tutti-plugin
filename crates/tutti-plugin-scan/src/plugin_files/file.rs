@@ -8,12 +8,12 @@ use tutti_plugin_db::{Fingerprint, Format, IoKind, PluginFile, SearchFolder, Ski
 
 use super::stamp;
 
-/// How a fingerprint is computed: the module file's stamp and the stamps of its companions. Bumped whenever that
-/// changes, so a stored fingerprint of another scheme never matches.
+/// How a fingerprint is computed: the module file's stamp and the stamps of its companions. Bumped
+/// whenever that changes, so a stored fingerprint of another scheme never matches.
 const SCHEME: u8 = 2;
 
-/// The files under a bundle's `Contents` whose change means another listing: the one that names a macOS bundle's
-/// executable, and the one that says which plugins a VST 3 file's plugins replace.
+/// The files under a bundle's `Contents` whose change means another listing: the one that names a
+/// macOS bundle's executable, and the one that says which plugins a VST 3 file's plugins replace.
 const COMPANIONS: [&str; 2] = ["Info.plist", "Resources/moduleinfo.json"];
 
 /// Why one file is not a plugin file.
@@ -92,7 +92,8 @@ pub(crate) fn io_kind(kind: io::ErrorKind) -> IoKind {
     }
 }
 
-/// Reads the file at `load_path`: its canonical path, and the fingerprint of its module and companions.
+/// Reads the file at `load_path`: its canonical path, and the fingerprint of its module and
+/// companions.
 pub(crate) fn read_plugin_file(
     load_path: &Path,
     format: Format,
@@ -135,7 +136,8 @@ pub(crate) fn read_plugin_file(
     })
 }
 
-/// The file the OS loader opens for the plugin found at `load_path`: the file itself, or the binary of a bundle.
+/// The file the OS loader opens for the plugin found at `load_path`: the file itself, or the binary
+/// of a bundle.
 pub(crate) fn module_of(format: Format, load_path: &Path) -> Result<PathBuf, PluginFileError> {
     let module = match format {
         #[cfg(feature = "clap")]
@@ -155,9 +157,9 @@ pub(crate) fn module_of(format: Format, load_path: &Path) -> Result<PathBuf, Plu
     }
 }
 
-/// Windows' canonical paths carry the `\\?\` prefix, which a path is stored without: `\\?\C:\x` is `C:\x` and
-/// `\\?\UNC\srv\share\x` is `\\srv\share\x`; any other verbatim path is kept. Only Windows has canonical paths of that
-/// form, so elsewhere the path is returned as it is.
+/// Windows' canonical paths carry the `\\?\` prefix, which a path is stored without: `\\?\C:\x` is
+/// `C:\x` and `\\?\UNC\srv\share\x` is `\\srv\share\x`; any other verbatim path is kept. Only
+/// Windows has canonical paths of that form, so elsewhere the path is returned as it is.
 fn strip_verbatim(path: &str) -> String {
     if !cfg!(windows) {
         return path.to_owned();

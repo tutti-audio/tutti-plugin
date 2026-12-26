@@ -1,4 +1,5 @@
-//! Every value the scanner hands out moves between threads: a `Probes`'s worker hands records to the app's.
+//! Every value the scanner hands out moves between threads: a `Probes`'s worker hands records to
+//! the app's.
 
 use crate::rules::Reason;
 use crate::{

@@ -23,15 +23,17 @@ mod vst3;
 /// The most text of an error a description keeps.
 const MESSAGE_LIMIT: usize = 1024;
 
-/// What macOS's `dlopen` says when the OS's policy refuses a library, a quarantined or unapproved bundle: "library
-/// load disallowed by system policy". It is read from the loader's English text: no other OS has a reading, and a
-/// refusal by Windows policy (`ERROR_ACCESS_DISABLED_BY_POLICY`) is an `Io` failure.
+/// What macOS's `dlopen` says when the OS's policy refuses a library, a quarantined or unapproved
+/// bundle: "library load disallowed by system policy". It is read from the loader's English text:
+/// no other OS has a reading, and a refusal by Windows policy (`ERROR_ACCESS_DISABLED_BY_POLICY`)
+/// is an `Io` failure.
 const SYSTEM_POLICY: &str = "system policy";
 
-/// What a failed open of `file` is. `kind` is what the binding's error says; when the loader failed (`Io`) or the OS
-/// refused the library, the module file itself says more than the loader's words do: a file that is not an
-/// executable image is not a plugin, a library built for another architecture is one this host cannot use, and an
-/// image for this architecture keeps `kind`. A file that cannot be read keeps `kind` too.
+/// What a failed open of `file` is. `kind` is what the binding's error says; when the loader failed
+/// (`Io`) or the OS refused the library, the module file itself says more than the loader's words
+/// do: a file that is not an executable image is not a plugin, a library built for another
+/// architecture is one this host cannot use, and an image for this architecture keeps `kind`. A
+/// file that cannot be read keeps `kind` too.
 fn open_failure(file: &PluginFile, kind: FailureKind) -> FailureKind {
     if !matches!(kind, FailureKind::Io(_) | FailureKind::SystemRefused) {
         return kind;
@@ -48,10 +50,11 @@ fn open_failure(file: &PluginFile, kind: FailureKind) -> FailureKind {
 
 /// A plugin file described, and the module it was read from, still loaded.
 ///
-/// The module stays loaded until [`unload`](Described::unload); a `Described` that is dropped leaves it loaded, so a caller
-/// that ends its process without unloading ends it with the module in it. In a process that goes on, a leaked
-/// VST 3 `Described` keeps its module's place in the binding's table, and a later `describe` of the same file shares that
-/// module. A file that did not load holds nothing.
+/// The module stays loaded until [`unload`](Described::unload); a `Described` that is dropped
+/// leaves it loaded, so a caller that ends its process without unloading ends it with the module in
+/// it. In a process that goes on, a leaked VST 3 `Described` keeps its module's place in the
+/// binding's table, and a later `describe` of the same file shares that module. A file that did not
+/// load holds nothing.
 #[derive(Debug)]
 pub(crate) struct Described<T = Contents> {
     result: Result<T, DescribeError>,
@@ -94,11 +97,12 @@ impl<T> Described<T> {
         &self.result
     }
 
-    /// Unloads the module: the format's exit hook runs (CLAP's `deinit`, VST 3's `ModuleExit`) and the library is
-    /// let go of.
+    /// Unloads the module: the format's exit hook runs (CLAP's `deinit`, VST 3's `ModuleExit`) and
+    /// the library is let go of.
     ///
-    /// This runs plugin code, which may block or crash. A VST 3 module's exit hook runs on the main thread, which
-    /// `main` proves: dropped elsewhere, the binding parks the hook until its next main-thread call.
+    /// This runs plugin code, which may block or crash. A VST 3 module's exit hook runs on the main
+    /// thread, which `main` proves: dropped elsewhere, the binding parks the hook until its next
+    /// main-thread call.
     pub(crate) fn unload(self, main: MainThreadMarker) {
         let _ = main;
         drop(ManuallyDrop::into_inner(self.library));
@@ -106,10 +110,12 @@ impl<T> Described<T> {
 }
 
 impl Described {
-    /// Reads which plugins the file's plugins replace into the result, where the format says so, and returns whether it
-    /// does. Until then the result of a VST 3 file has a [`Note::ReplacesUnread`].
+    /// Reads which plugins the file's plugins replace into the result, where the format says so,
+    /// and returns whether it does. Until then the result of a VST 3 file has a
+    /// [`Note::ReplacesUnread`].
     ///
-    /// This may run more plugin code than the listing did, which may block or crash, so the result is written before.
+    /// This may run more plugin code than the listing did, which may block or crash, so the result
+    /// is written before.
     pub(crate) fn read_replaced(&mut self, main: MainThreadMarker) -> bool {
         let _ = main;
         match (&*self.library, &mut self.result) {
@@ -123,17 +129,19 @@ impl Described {
     }
 }
 
-/// Describes the plugin file `file`: loads its module, copies every string it holds and keeps the module loaded.
+/// Describes the plugin file `file`: loads its module, copies every string it holds and keeps the
+/// module loaded.
 ///
 /// It is infallible: a file that cannot be described is an `Err` in the result, with what the
-/// binding said as its message. It creates no audio component instance, so it needs no host. A CLAP library may be
-/// opened on any thread and ignores `main`; a VST 3 module is opened on the main thread.
+/// binding said as its message. It creates no audio component instance, so it needs no host. A CLAP
+/// library may be opened on any thread and ignores `main`; a VST 3 module is opened on the main
+/// thread.
 ///
 /// A descriptor or class the binding cannot read is left out of the listing and recorded as a
-/// [`Note::Skipped`], and the file's other plugins are listed; a VST 3 factory's classes that are not audio
-/// effects are not plugins and are never recorded. An id listed twice fails the file, and so does a file with no
-/// plugin to list. A format this build has no binding for fails it as incompatible. The path opened is the file's
-/// [`load_path`](PluginFile::load_path).
+/// [`Note::Skipped`], and the file's other plugins are listed; a VST 3 factory's classes that are
+/// not audio effects are not plugins and are never recorded. An id listed twice fails the file, and
+/// so does a file with no plugin to list. A format this build has no binding for fails it as
+/// incompatible. The path opened is the file's [`load_path`](PluginFile::load_path).
 ///
 /// The failures a load raises map to a [`FailureKind`] by what the binding's error is:
 ///
@@ -150,8 +158,8 @@ impl Described {
 /// | a CLAP version this host cannot use | `Incompatible` |
 /// | a panic in the binding's callbacks | `Crashed(Panic)` |
 ///
-/// This loads plugin code and blocks as long as it takes. Nothing here guards against a crash or a hang: the app
-/// runs it in a child process.
+/// This loads plugin code and blocks as long as it takes. Nothing here guards against a crash or a
+/// hang: the app runs it in a child process.
 #[must_use]
 pub(crate) fn describe(file: &PluginFile, main: MainThreadMarker) -> Described {
     match file.format {
@@ -166,9 +174,9 @@ pub(crate) fn describe(file: &PluginFile, main: MainThreadMarker) -> Described {
     }
 }
 
-/// Asks the plugin `crawl` names for its presets: loads its module and keeps it loaded, as [`describe`] does, with the
-/// same failures. An Audio Unit has no module here: the system makes the unit, which is kept. VST 3 has no such
-/// question, and the format's module is not opened.
+/// Asks the plugin `crawl` names for its presets: loads its module and keeps it loaded, as
+/// [`describe`] does, with the same failures. An Audio Unit has no module here: the system makes
+/// the unit, which is kept. VST 3 has no such question, and the format's module is not opened.
 ///
 /// This runs plugin code and blocks as long as it takes, so the app runs it in a child process.
 #[must_use]
@@ -188,7 +196,8 @@ pub(crate) fn list_presets(crawl: &Crawl, main: MainThreadMarker) -> Described<P
     }
 }
 
-/// What a binding's error says besides its kind: the I/O error under it and whether the OS refused the load.
+/// What a binding's error says besides its kind: the I/O error under it and whether the OS refused
+/// the load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Cause {
     io: IoKind,
@@ -210,7 +219,8 @@ impl Cause {
         }
     }
 
-    /// The kind of a load the loader or the file system answered: the OS's refusal, or an I/O error.
+    /// The kind of a load the loader or the file system answered: the OS's refusal, or an I/O
+    /// error.
     fn load_failure(self) -> FailureKind {
         if self.system_refused {
             FailureKind::SystemRefused
@@ -290,8 +300,9 @@ impl Entries {
         self.skip(index, kind, text_of(error));
     }
 
-    /// The description of a file with these entries: a listing, unless it lists nothing or an id twice. A file that
-    /// lists nothing fails as its first skipped entry did, or as empty when it had none.
+    /// The description of a file with these entries: a listing, unless it lists nothing or an id
+    /// twice. A file that lists nothing fails as its first skipped entry did, or as empty when it
+    /// had none.
     fn finish(self, factory_flags: u32) -> Result<Contents, DescribeError> {
         let Entries { plugins, skipped } = self;
         if plugins.is_empty() {

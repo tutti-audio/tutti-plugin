@@ -1,5 +1,5 @@
-//! Finding presets: the bounds and the walk of a folder both formats share, the crawl of what a CLAP plugin declares
-//! and the VST 3 preset folders.
+//! Finding presets: the bounds and the walk of a folder both formats share, the crawl of what a
+//! CLAP plugin declares and the VST 3 preset folders.
 
 #[cfg(feature = "clap")]
 pub(super) mod clap;
@@ -18,7 +18,8 @@ use tutti_plugin_db::PluginRecord;
 
 use crate::{CancelHandle, Presets};
 
-/// The presets of a VST 3 plugin in `folders`: nothing of the plugin is loaded. `None` in a build with no VST 3.
+/// The presets of a VST 3 plugin in `folders`: nothing of the plugin is loaded. `None` in a build
+/// with no VST 3.
 pub(crate) fn installed_presets(
     folders: &[PresetFolder],
     plugin: &PluginRecord,

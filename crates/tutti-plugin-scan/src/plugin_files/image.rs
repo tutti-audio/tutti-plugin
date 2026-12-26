@@ -1,12 +1,13 @@
-//! What a module file is, read from its first bytes: an executable image of this architecture, of another, or not
-//! an image at all. A loader's own words cannot say: Windows answers a text file and a library of another
-//! architecture alike with `ERROR_BAD_EXE_FORMAT`.
+//! What a module file is, read from its first bytes: an executable image of this architecture, of
+//! another, or not an image at all. A loader's own words cannot say: Windows answers a text file
+//! and a library of another architecture alike with `ERROR_BAD_EXE_FORMAT`.
 
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-/// How many bytes of a file are read: the headers below, and the first entries of a fat Mach-O file's table.
+/// How many bytes of a file are read: the headers below, and the first entries of a fat Mach-O
+/// file's table.
 const HEADER: u64 = 4096;
 
 /// A processor architecture, as an image header names it.
@@ -25,7 +26,8 @@ pub(crate) enum Arch {
 }
 
 impl Arch {
-    /// The architecture this build runs on, from `std::env::consts::ARCH`; `None` for one not named above.
+    /// The architecture this build runs on, from `std::env::consts::ARCH`; `None` for one not named
+    /// above.
     pub(crate) fn host() -> Option<Arch> {
         match std::env::consts::ARCH {
             "x86" => Some(Arch::X86),
@@ -48,7 +50,8 @@ pub(crate) enum Image {
     Unrecognized,
     /// An image for another architecture; for a fat Mach-O file, no slice is for this one.
     Foreign,
-    /// An image for this architecture, or one whose architecture cannot be compared with this host's.
+    /// An image for this architecture, or one whose architecture cannot be compared with this
+    /// host's.
     Native,
 }
 
@@ -59,8 +62,8 @@ pub(crate) fn read_header(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// What `header`, the first bytes of a file, says the file is for a host of architecture `host` (`None`: unknown, so
-/// no image is foreign).
+/// What `header`, the first bytes of a file, says the file is for a host of architecture `host`
+/// (`None`: unknown, so no image is foreign).
 pub(crate) fn classify(header: &[u8], host: Option<Arch>) -> Image {
     let archs = elf(header)
         .map(|arch| vec![arch])
@@ -93,9 +96,10 @@ fn u32_at(bytes: &[u8], at: usize, little: bool) -> Option<u32> {
     })
 }
 
-/// An ELF image's machine. Generic ABI, "ELF Header": `e_ident` is 16 bytes, starting with `0x7f 'E' 'L' 'F'`;
-/// `e_ident[EI_DATA]` (offset 5) is 1 for little-endian and 2 for big-endian fields; `e_machine`, a 16-bit field,
-/// is at offset 18 (after `e_type` at 16). The machine numbers are the registry's (`EM_*`).
+/// An ELF image's machine. Generic ABI, "ELF Header": `e_ident` is 16 bytes, starting with
+/// `0x7f 'E' 'L' 'F'`; `e_ident[EI_DATA]` (offset 5) is 1 for little-endian and 2 for big-endian
+/// fields; `e_machine`, a 16-bit field, is at offset 18 (after `e_type` at 16). The machine numbers
+/// are the registry's (`EM_*`).
 fn elf(header: &[u8]) -> Option<Arch> {
     if !header.starts_with(b"\x7fELF") {
         return None;
@@ -118,15 +122,17 @@ fn elf(header: &[u8]) -> Option<Arch> {
     })
 }
 
-/// A Mach-O file's architectures: one for a thin file, one per slice for a fat one. `<mach-o/loader.h>`: a thin
-/// header starts with `magic` (a `u32`) and `cputype` (a `u32` at offset 4); the magic is `0xfeedface`
-/// (`MH_MAGIC`, 32-bit) or `0xfeedfacf` (`MH_MAGIC_64`) in the byte order of the file's fields, so the bytes
-/// `CE FA ED FE` and `CF FA ED FE` are little-endian files and `FE ED FA CE` and `FE ED FA CF` big-endian ones.
-/// `<mach-o/fat.h>`: a fat file is big-endian, starts with `FAT_MAGIC` `0xcafebabe` (or `FAT_MAGIC_64`
-/// `0xcafebabf`) and `nfat_arch` at offset 4, followed by that many `fat_arch` records of 20 bytes (32 for the
-/// 64-bit form), each starting with its slice's `cputype`. A Java class file starts with the same `0xcafebabe`, with
-/// a version number where `nfat_arch` is: a count over 20 is not a fat file. `<mach/machine.h>`: `CPU_TYPE_X86` 7,
-/// `CPU_TYPE_ARM` 12, and `CPU_ARCH_ABI64` (`0x01000000`) is or-ed in for the 64-bit forms.
+/// A Mach-O file's architectures: one for a thin file, one per slice for a fat one.
+/// `<mach-o/loader.h>`: a thin header starts with `magic` (a `u32`) and `cputype` (a `u32` at
+/// offset 4); the magic is `0xfeedface` (`MH_MAGIC`, 32-bit) or `0xfeedfacf` (`MH_MAGIC_64`) in the
+/// byte order of the file's fields, so the bytes `CE FA ED FE` and `CF FA ED FE` are little-endian
+/// files and `FE ED FA CE` and `FE ED FA CF` big-endian ones. `<mach-o/fat.h>`: a fat file is
+/// big-endian, starts with `FAT_MAGIC` `0xcafebabe` (or `FAT_MAGIC_64` `0xcafebabf`) and
+/// `nfat_arch` at offset 4, followed by that many `fat_arch` records of 20 bytes (32 for the 64-bit
+/// form), each starting with its slice's `cputype`. A Java class file starts with the same
+/// `0xcafebabe`, with a version number where `nfat_arch` is: a count over 20 is not a fat file.
+/// `<mach/machine.h>`: `CPU_TYPE_X86` 7, `CPU_TYPE_ARM` 12, and `CPU_ARCH_ABI64` (`0x01000000`) is
+/// or-ed in for the 64-bit forms.
 fn mach_o(header: &[u8]) -> Option<Vec<Arch>> {
     let magic = header.get(..4)?;
     let thin = |little: bool| Some(vec![mach_cpu(u32_at(header, 4, little)?)]);
@@ -161,10 +167,11 @@ fn mach_cpu(cpu_type: u32) -> Arch {
     }
 }
 
-/// A PE image's machine. PE format, "MS-DOS Stub" and "COFF File Header": the file starts with `MZ`; the 32-bit
-/// little-endian offset of the PE header is at 0x3C (`e_lfanew`); there the signature `PE\0\0` is followed by the
-/// COFF header, whose first field is the 16-bit `Machine`. `IMAGE_FILE_MACHINE_I386` 0x14c, `_AMD64` 0x8664,
-/// `_ARMNT` 0x1c4, `_ARM64` 0xaa64, and `_ARM64X` 0xa64e, a library that loads as ARM64 or as ARM64EC, is read as ARM64.
+/// A PE image's machine. PE format, "MS-DOS Stub" and "COFF File Header": the file starts with
+/// `MZ`; the 32-bit little-endian offset of the PE header is at 0x3C (`e_lfanew`); there the
+/// signature `PE\0\0` is followed by the COFF header, whose first field is the 16-bit `Machine`.
+/// `IMAGE_FILE_MACHINE_I386` 0x14c, `_AMD64` 0x8664, `_ARMNT` 0x1c4, `_ARM64` 0xaa64, and `_ARM64X`
+/// 0xa64e, a library that loads as ARM64 or as ARM64EC, is read as ARM64.
 fn pe(header: &[u8]) -> Option<Arch> {
     if !header.starts_with(b"MZ") {
         return None;

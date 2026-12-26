@@ -26,7 +26,8 @@ pub(crate) struct Crawl {
     pub(crate) bytes: usize,
 }
 
-/// What a text costs in the result besides its own bytes, so that a great number of empty ones is bounded too.
+/// What a text costs in the result besides its own bytes, so that a great number of empty ones is
+/// bounded too.
 const TEXT_COST: usize = 16;
 
 /// The list being built, and how much of each bound it has used.
@@ -67,8 +68,8 @@ impl<'a> Found<'a> {
             .any(|limit| *limit != PresetLimit::Depth)
     }
 
-    /// Counts one more thing looked at (a file, a folder, a part of the plugin that lists presets). False when the
-    /// search is to end.
+    /// Counts one more thing looked at (a file, a folder, a part of the plugin that lists presets).
+    /// False when the search is to end.
     pub(crate) fn visit(&mut self) -> bool {
         if self.is_full() {
             return false;
@@ -81,7 +82,8 @@ impl<'a> Found<'a> {
         true
     }
 
-    /// Whether `count` more presets of `size` bytes in all would fit; records the bound they would break.
+    /// Whether `count` more presets of `size` bytes in all would fit; records the bound they would
+    /// break.
     pub(crate) fn fits(&mut self, count: usize, size: usize) -> bool {
         if count > self.crawl.presets.saturating_sub(self.list.presets.len()) {
             self.reach(PresetLimit::Presets);
@@ -112,8 +114,9 @@ impl<'a> Found<'a> {
         }
     }
 
-    /// Calls `file` with each regular file at or below `root`, in name order, within the bounds. A `root` that does
-    /// not exist holds nothing. Links are followed, and one that leads back to a folder above it is not entered.
+    /// Calls `file` with each regular file at or below `root`, in name order, within the bounds. A
+    /// `root` that does not exist holds nothing. Links are followed, and one that leads back to a
+    /// folder above it is not entered.
     pub(crate) fn walk(&mut self, root: &Path, mut file: impl FnMut(&mut Self, &DirEntry)) {
         // The root is depth 0 and its own entries depth 1; one level more is read to see that there is more.
         let deepest = self.crawl.depth.saturating_add(1);

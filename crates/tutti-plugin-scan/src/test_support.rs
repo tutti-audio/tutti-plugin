@@ -171,8 +171,8 @@ pub(crate) fn not_recorded(outcome: Outcome) -> NotRecorded {
     }
 }
 
-/// Folds each result in turn against the record the one before made, as an app applying them in order does, and
-/// returns every record with its `retry_alone`.
+/// Folds each result in turn against the record the one before made, as an app applying them in
+/// order does, and returns every record with its `retry_alone`.
 pub(crate) fn fold(results: &[Evidence], policy: &Policy) -> Vec<(FileRecord, bool)> {
     let mut records: Vec<(FileRecord, bool)> = Vec::new();
     for result in results {

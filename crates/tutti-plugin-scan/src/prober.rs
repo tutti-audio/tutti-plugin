@@ -6,8 +6,8 @@ use crate::{
     SentinelDir,
 };
 
-/// What is needed to run the children, as `std::process::Command` is a value you configure and then run. Nothing
-/// runs until the first [`next`](Iterator::next) of a [`Probes`].
+/// What is needed to run the children, as `std::process::Command` is a value you configure and then
+/// run. Nothing runs until the first [`next`](Iterator::next) of a [`Probes`].
 #[derive(Clone, Debug)]
 pub(crate) struct Prober {
     /// The program that runs as the child.
@@ -25,8 +25,8 @@ pub(crate) struct Prober {
 }
 
 impl Prober {
-    /// A prober that runs `program` over the sentinel directory `dir`, with the default limits and policy and one
-    /// probe at a time.
+    /// A prober that runs `program` over the sentinel directory `dir`, with the default limits and
+    /// policy and one probe at a time.
     pub(crate) fn new(program: impl Into<PathBuf>, dir: SentinelDir) -> Prober {
         Prober {
             program: program.into(),
@@ -38,8 +38,9 @@ impl Prober {
         }
     }
 
-    /// A [`Probes`] over `items`: a blocking iterator of the children's results in the order they end. It owns the
-    /// list and what it needs of `self`, and starts nothing until its first `next`.
+    /// A [`Probes`] over `items`: a blocking iterator of the children's results in the order they
+    /// end. It owns the list and what it needs of `self`, and starts nothing until its first
+    /// `next`.
     pub(crate) fn probe_all(&self, items: impl IntoIterator<Item = ScanJob>) -> Probes {
         Probes::new(
             self,
@@ -50,8 +51,8 @@ impl Prober {
         )
     }
 
-    /// Lists the presets `crawl` asks for in a child, and waits for them: the plugin's failure inside, and outside why
-    /// there is no answer.
+    /// Lists the presets `crawl` asks for in a child, and waits for them: the plugin's failure
+    /// inside, and outside why there is no answer.
     pub(crate) fn list_presets(
         &self,
         crawl: Crawl,

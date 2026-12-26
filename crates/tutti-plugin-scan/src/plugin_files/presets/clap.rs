@@ -1,6 +1,6 @@
-//! The crawl of `preset-discovery.h`: each provider of the library declares its file types and locations, and the
-//! host walks the locations and hands the provider each file for its presets. It runs plugin code, so only a child
-//! process calls it.
+//! The crawl of `preset-discovery.h`: each provider of the library declares its file types and
+//! locations, and the host walks the locations and hands the provider each file for its presets. It
+//! runs plugin code, so only a child process calls it.
 
 use std::path::Path;
 
@@ -79,7 +79,8 @@ fn read_declared(mut provider: Provider<Ready>, declared: &Declarations, found: 
     }
 }
 
-/// Asks the provider for the presets at `at` and adds those of the asked plugin and those that name no plugin.
+/// Asks the provider for the presets at `at` and adds those of the asked plugin and those that name
+/// no plugin.
 fn read(
     provider: &mut Provider<Ready>,
     at: At<'_>,
@@ -127,7 +128,8 @@ struct Current {
     asked: bool,
 }
 
-/// Collects what a provider says of one location, until it is known that the provider did not fail on it.
+/// Collects what a provider says of one location, until it is known that the provider did not fail
+/// on it.
 struct Receiver<'a, 'b> {
     found: &'a mut Found<'b>,
     /// The file, or `None` for the presets inside the plugin.

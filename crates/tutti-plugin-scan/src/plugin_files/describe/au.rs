@@ -36,8 +36,8 @@ pub(super) fn list_presets(id: AuId, crawl: &Crawl, main: MainThreadMarker) -> D
     }
 }
 
-/// Waits for the unit, turning the main thread's run loop, on which the system may make it. A unit that never comes is
-/// ended with this process, at the attempt's limit.
+/// Waits for the unit, turning the main thread's run loop, on which the system may make it. A unit
+/// that never comes is ended with this process, at the attempt's limit.
 fn instantiate(component: &Component, main: MainThreadMarker) -> Result<Plugin<Inactive>, Error> {
     let mut instantiation = component.instantiate(&Host::new(main));
     loop {

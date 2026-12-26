@@ -63,8 +63,8 @@ fn read(module: &Module, main: MainThreadMarker) -> Result<Contents, DescribeErr
     Ok(contents)
 }
 
-/// Fills in which plugins those of `contents` replace, or notes why it could not be read, in place of the note that it
-/// was not. This may make an object of the plugin.
+/// Fills in which plugins those of `contents` replace, or notes why it could not be read, in place
+/// of the note that it was not. This may make an object of the plugin.
 pub(super) fn read_replaced(contents: &mut Contents, module: &Module, main: MainThreadMarker) {
     contents
         .notes
@@ -78,7 +78,8 @@ pub(super) fn read_replaced(contents: &mut Contents, module: &Module, main: Main
     }
 }
 
-/// Gives each plugin the ids it replaces. An entry for a class that is none of `plugins` has nothing to say of them.
+/// Gives each plugin the ids it replaces. An entry for a class that is none of `plugins` has
+/// nothing to say of them.
 fn add_replaced(plugins: &mut [PluginRecord], entries: &[Compatibility]) {
     for entry in entries {
         let new = class_uid(entry.new_id).map(PluginId::Vst3);
@@ -90,8 +91,8 @@ fn add_replaced(plugins: &mut [PluginRecord], entries: &[Compatibility]) {
     }
 }
 
-/// What a class says of its plugin, copied; the factory's address stands for the plugin's. `None` for a class id
-/// the db refuses.
+/// What a class says of its plugin, copied; the factory's address stands for the plugin's. `None`
+/// for a class id the db refuses.
 fn record(class: &ClassInfo, factory: &FactoryInfo) -> Option<PluginRecord> {
     Some(PluginRecord {
         id: PluginId::Vst3(class_uid(class.id)?),
@@ -105,8 +106,8 @@ fn record(class: &ClassInfo, factory: &FactoryInfo) -> Option<PluginRecord> {
     })
 }
 
-/// The persisted id of a class: the 32 hexadecimal digits Steinberg prints, which the binding's `Display` writes in
-/// the same order on every OS, whatever order the `TUID`'s bytes are in memory.
+/// The persisted id of a class: the 32 hexadecimal digits Steinberg prints, which the binding's
+/// `Display` writes in the same order on every OS, whatever order the `TUID`'s bytes are in memory.
 fn class_uid(id: ClassId) -> Option<ClassUid> {
     id.to_string().parse().ok()
 }
@@ -148,9 +149,9 @@ mod tests {
         Cause { io, system_refused }
     }
 
-    /// The bytes of the `TUID` of `INLINE_UID(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802)` where the bytes lie
-    /// as they are printed (Linux and macOS), and where the first three fields are little-endian integers
-    /// (Windows, `COM_COMPATIBLE`).
+    /// The bytes of the `TUID` of `INLINE_UID(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802)`
+    /// where the bytes lie as they are printed (Linux and macOS), and where the first three fields
+    /// are little-endian integers (Windows, `COM_COMPATIBLE`).
     const UNIX_ORDER: [u8; 16] = [
         0xE8, 0x31, 0xFF, 0x31, 0xF2, 0xD5, 0x43, 0x01, 0x92, 0x8E, 0xBB, 0xEE, 0x25, 0x69, 0x78,
         0x02,

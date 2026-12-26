@@ -88,25 +88,29 @@ pub(crate) struct Killed {
 
 /// A blocking iterator over the children of a list of files, in the order they end.
 ///
-/// [`next`](Iterator::next) starts what there is room for, then blocks until a child ends: its exit, or its limit
-/// and the kill, and after a kill at most [`Limits::kill_timeout`](crate::Limits::kill_timeout) more. It returns
-/// `None` when nothing is left to start or wait for, and keeps returning `None`. The limits are judged inside `next`,
-/// so a child is killed at its limit while `next` waits, not while the app is away from it.
+/// [`next`](Iterator::next) starts what there is room for, then blocks until a child ends: its
+/// exit, or its limit and the kill, and after a kill at most
+/// [`Limits::kill_timeout`](crate::Limits::kill_timeout) more. It returns `None` when nothing is
+/// left to start or wait for, and keeps returning `None`. The limits are judged inside `next`, so a
+/// child is killed at its limit while `next` waits, not while the app is away from it.
 ///
-/// - **Order.** The files whose `alone` is false are all opened first, in list order, up to [`Prober::parallel`] at a
-///   time. The files whose `alone` is true are opened after them, one at a time, with nothing else running: a file
-///   that hangs while it is opened alone delays only the other files to be opened alone.
-/// - **Confirmation.** A result that asks for it (`retry_alone`) is yielded as any other, so the app can save the
-///   first sighting before the confirming child starts. The same file is then opened again alone, against the record
-///   that result made, after the files already waiting.
-/// - **Threads.** Each running child has a thread, owned by the `Probes` and named `tp-wait-<first 8 hex of the
-///   attempt>` (short, because Linux cuts a thread's name at 15 bytes), that blocks on the child's exit. The `Probes`
-///   joins it when it has the child's result, and a dropped `Probes` joins every one whose child the OS gave back.
-/// - **Cancel and drop.** [`CancelHandle::cancel`](crate::CancelHandle::cancel) and dropping the `Probes` give up on
-///   every running child the same way: write its `.cancel` marker, kill it, and wait for the OS to give it back for
-///   at most `Limits::kill_timeout`. The sentinel is left, so the next recovery reads [`Exit::Cancelled`] and nobody
-///   is blamed. A child the OS does not give back in time (stuck in uninterruptible I/O on a hung mount, say) keeps
-///   its waiter thread, which is detached and ends by itself when the OS lets the child go: a join could block for
+/// - **Order.** The files whose `alone` is false are all opened first, in list order, up to
+///   [`Prober::parallel`] at a time. The files whose `alone` is true are opened after them, one at
+///   a time, with nothing else running: a file that hangs while it is opened alone delays only the
+///   other files to be opened alone.
+/// - **Confirmation.** A result that asks for it (`retry_alone`) is yielded as any other, so the
+///   app can save the first sighting before the confirming child starts. The same file is then
+///   opened again alone, against the record that result made, after the files already waiting.
+/// - **Threads.** Each running child has a thread, owned by the `Probes` and named
+///   `tp-wait-<first 8 hex of the attempt>` (short, because Linux cuts a thread's name at 15
+///   bytes), that blocks on the child's exit. The `Probes` joins it when it has the child's result,
+///   and a dropped `Probes` joins every one whose child the OS gave back.
+/// - **Cancel and drop.** [`CancelHandle::cancel`](crate::CancelHandle::cancel) and dropping the
+///   `Probes` give up on every running child the same way: write its `.cancel` marker, kill it, and
+///   wait for the OS to give it back for at most `Limits::kill_timeout`. The sentinel is left, so
+///   the next recovery reads [`Exit::Cancelled`] and nobody is blamed. A child the OS does not give
+///   back in time (stuck in uninterruptible I/O on a hung mount, say) keeps its waiter thread,
+///   which is detached and ends by itself when the OS lets the child go: a join could block for
 ///   ever.
 ///
 /// A plugin's own grandchildren are not killed with it.
@@ -119,9 +123,11 @@ pub(crate) struct Probes {
     alone: VecDeque<Job>,
     running: Vec<Running>,
     finished: VecDeque<Finished>,
-    /// The answer to a [`Job::ListPresets`], or why there is none, once it is over. It yields no [`Finished`].
+    /// The answer to a [`Job::ListPresets`], or why there is none, once it is over. It yields no
+    /// [`Finished`].
     pub(crate) listed: Option<Result<Result<Presets, DescribeError>, NotRecorded>>,
-    /// The record each file has after the probes finished so far: the next probe of the file folds against it.
+    /// The record each file has after the probes finished so far: the next probe of the file folds
+    /// against it.
     records: BTreeMap<PathBuf, FileRecord>,
     /// Cleared by a cancel: nothing more is started to confirm.
     confirm: bool,
@@ -151,7 +157,8 @@ impl Probes {
         }
     }
 
-    /// Takes the next file there is room to start. A file that runs alone waits until every other file has ended.
+    /// Takes the next file there is room to start. A file that runs alone waits until every other
+    /// file has ended.
     fn next_allowed(&mut self) -> Option<Job> {
         if !self.together.is_empty() {
             // No file that runs alone has started while one of these waits.
@@ -186,8 +193,8 @@ impl Probes {
         }
     }
 
-    /// Kills the running children that reached their limit, and gives up on the killed ones the OS has not given
-    /// back within `reap`.
+    /// Kills the running children that reached their limit, and gives up on the killed ones the OS
+    /// has not given back within `reap`.
     fn enforce_limits(&mut self, now: Instant) {
         let reap = self.prober.limits.kill_timeout;
         for running in &mut self.running {
@@ -215,7 +222,8 @@ impl Probes {
         }
     }
 
-    /// How long until a running child's limit, or the end of the room a killed one has to be given back.
+    /// How long until a running child's limit, or the end of the room a killed one has to be given
+    /// back.
     fn next_deadline(&self, now: Instant) -> Duration {
         let reap = self.prober.limits.kill_timeout;
         self.running
@@ -231,8 +239,8 @@ impl Probes {
             .unwrap_or(Duration::ZERO)
     }
 
-    /// Turns a child that is done (or given up on) into its result: `None` for one that listed presets, whose
-    /// answer is in `listed`.
+    /// Turns a child that is done (or given up on) into its result: `None` for one that listed
+    /// presets, whose answer is in `listed`.
     fn finish(&mut self, running: Running, exit: Exit, child_end: ChildEnd) -> Option<Finished> {
         let Running {
             attempt,
@@ -293,8 +301,8 @@ impl Probes {
         Some(Finished { pending, exit })
     }
 
-    /// Reads the presets an attempt's child delivered, or why it delivered none, and deletes the attempt's files:
-    /// nothing is to be saved before that.
+    /// Reads the presets an attempt's child delivered, or why it delivered none, and deletes the
+    /// attempt's files: nothing is to be saved before that.
     fn take_presets(
         &self,
         attempt: &Attempt,
@@ -315,8 +323,8 @@ impl Probes {
         evidence.observe()
     }
 
-    /// Gives up on `running`: marks each attempt cancelled, kills each child and waits for the OS to give them back,
-    /// for at most `reap` in all. Returns each with its child_end.
+    /// Gives up on `running`: marks each attempt cancelled, kills each child and waits for the OS
+    /// to give them back, for at most `reap` in all. Returns each with its child_end.
     fn stop(&self, mut running: Vec<Running>) -> Vec<(Running, ChildEnd)> {
         let at = Instant::now();
         for r in &mut running {
@@ -455,7 +463,8 @@ enum ChildEnd {
     Stuck,
 }
 
-/// The `Exit` a child's exit is: `Unknown` when the wait failed or the status has neither a code nor a signal.
+/// The `Exit` a child's exit is: `Unknown` when the wait failed or the status has neither a code
+/// nor a signal.
 fn exit_of_wait(status: &io::Result<ProcessStatus>) -> Exit {
     status
         .as_ref()

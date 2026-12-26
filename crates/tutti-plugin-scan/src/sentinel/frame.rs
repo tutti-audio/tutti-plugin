@@ -1,10 +1,12 @@
 //! The frame the sentinel's records and a probe's result are written in.
 //!
-//! A frame is `magic (4) | build id (8, little endian) | version (1) | length (4, little endian) | payload`, the
-//! payload being the value in postcard. Postcard is not self-describing, so a frame names the build that wrote it
-//! and a reader of another build refuses it ([`FrameError::BuildMismatch`]) instead of misreading it. The format
-//! stops at this crate and the probe built from it: nothing here is stored in a cache. There is no checksum: the
-//! frames are written whole (a file is replaced by renaming a synced one over it) and read by the build that wrote them.
+//! A frame is
+//! `magic (4) | build id (8, little endian) | version (1) | length (4, little endian) | payload`,
+//! the payload being the value in postcard. Postcard is not self-describing, so a frame names the
+//! build that wrote it and a reader of another build refuses it ([`FrameError::BuildMismatch`])
+//! instead of misreading it. The format stops at this crate and the probe built from it: nothing
+//! here is stored in a cache. There is no checksum: the frames are written whole (a file is
+//! replaced by renaming a synced one over it) and read by the build that wrote them.
 
 use std::io;
 
@@ -19,7 +21,8 @@ pub(crate) const MAGIC: [u8; 4] = *b"tpw\0";
 /// The frame layout this code writes and reads.
 const VERSION: u8 = 1;
 
-/// The build that wrote the frame: a hash of the sources of the crates whose records it holds (`build.rs`).
+/// The build that wrote the frame: a hash of the sources of the crates whose records it holds
+/// (`build.rs`).
 const BUILD_ID: u64 = match u64::from_str_radix(env!("TUTTI_PLUGIN_SCAN_BUILD_ID"), 16) {
     Ok(id) => id,
     Err(_) => panic!("build.rs writes the build id as 16 hex digits"),

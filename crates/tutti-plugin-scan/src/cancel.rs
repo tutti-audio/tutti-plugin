@@ -8,8 +8,9 @@ use crate::probes::Event;
 
 /// Stops a scan from another thread, for example when your user clicks "Cancel".
 ///
-/// Give a clone to [`Scanner::with_cancel`](crate::Scanner::with_cancel), and call [`cancel`](Self::cancel) on the
-/// other. Once cancelled it stays so: use a new handle for the next scan.
+/// Give a clone to [`Scanner::with_cancel`](crate::Scanner::with_cancel), and call
+/// [`cancel`](Self::cancel) on the other. Once cancelled it stays so: use a new handle for the next
+/// scan.
 #[derive(Clone, Debug, Default)]
 pub struct CancelHandle(Arc<Shared>);
 
@@ -22,6 +23,21 @@ struct Shared {
 
 impl CancelHandle {
     /// Creates a handle.
+    ///
+    /// # Examples
+    ///
+    /// All clones are one handle:
+    ///
+    /// ```
+    /// use tutti_plugin_scan::CancelHandle;
+    ///
+    /// let cancel = CancelHandle::new();
+    /// let for_the_scanner = cancel.clone();
+    /// assert!(!for_the_scanner.is_cancelled());
+    ///
+    /// cancel.cancel();
+    /// assert!(for_the_scanner.is_cancelled());
+    /// ```
     pub fn new() -> CancelHandle {
         CancelHandle::default()
     }
@@ -30,8 +46,8 @@ impl CancelHandle {
     ///
     /// A search of the folders stops at the next entry it meets, and leaves the database as it was.
     ///
-    /// Files that are still being opened are given up. Nothing is recorded about them, so the next scan opens them
-    /// again. A file whose result has already arrived is recorded.
+    /// Files that are still being opened are given up. Nothing is recorded about them, so the next
+    /// scan opens them again. A file whose result has already arrived is recorded.
     pub fn cancel(&self) {
         self.0.cancelled.store(true, Ordering::SeqCst);
         for probes in self.lock().drain(..) {
@@ -47,8 +63,8 @@ impl CancelHandle {
         self.0.cancelled.load(Ordering::SeqCst)
     }
 
-    /// Has `cancel` send to `events` for as long as they are there. One that came before does not: the flag, which a
-    /// `Probes` reads before it waits, says it.
+    /// Has `cancel` send to `events` for as long as they are there. One that came before does not:
+    /// the flag, which a `Probes` reads before it waits, says it.
     pub(crate) fn listen(&self, events: &Arc<Sender<Event>>) {
         let mut probes = self.lock();
         probes.retain(|each| each.strong_count() > 0);

@@ -1,4 +1,5 @@
-//! Where each file of an attempt is and how it is written: the layout [`sentinel`](super) documents.
+//! Where each file of an attempt is and how it is written: the layout [`sentinel`](super)
+//! documents.
 
 use std::error::Error;
 use std::fmt;
@@ -33,7 +34,8 @@ impl Part {
         }
     }
 
-    /// The part a file name's extension names, with `tmp` as whether it is a replacement's temporary file.
+    /// The part a file name's extension names, with `tmp` as whether it is a replacement's
+    /// temporary file.
     pub(super) fn from_extension(extension: &str) -> Option<(Part, bool)> {
         let (name, tmp) = match extension.strip_suffix(".tmp") {
             Some(name) => (name, true),
@@ -53,9 +55,11 @@ impl Part {
     }
 }
 
-/// The attempt and the part a file name in the sentinel directory names, or `None` for any other file.
+/// The attempt and the part a file name in the sentinel directory names, or `None` for any other
+/// file.
 ///
-/// The id must be written as this crate writes it (lowercase), so a foreign file is never mistaken for ours.
+/// The id must be written as this crate writes it (lowercase), so a foreign file is never mistaken
+/// for ours.
 pub(super) fn parse_name(name: &str) -> Option<(AttemptId, Part, bool)> {
     let (id, extension) = name.split_once('.')?;
     let attempt: AttemptId = id.parse().ok()?;
@@ -95,12 +99,13 @@ pub(super) fn phase_from_byte(byte: u8) -> Option<Phase> {
     .find(|phase| phase_byte(*phase) == byte)
 }
 
-/// Writes `bytes` to a file named `name` in `dir`: to a temporary file beside it, synced, then renamed over any
-/// file there and the directory synced, so a reader sees the old file or the new one whole.
+/// Writes `bytes` to a file named `name` in `dir`: to a temporary file beside it, synced, then
+/// renamed over any file there and the directory synced, so a reader sees the old file or the new
+/// one whole.
 ///
-/// On Windows an antivirus scanner or an indexer may hold a file for a moment, and creating or renaming it is refused
-/// then; both steps are tried again for at most [`RETRY_FOR`], after which the error of the last try is returned
-/// (`PermissionDenied`, or the OS error 32 or 33).
+/// On Windows an antivirus scanner or an indexer may hold a file for a moment, and creating or
+/// renaming it is refused then; both steps are tried again for at most [`RETRY_FOR`], after which
+/// the error of the last try is returned (`PermissionDenied`, or the OS error 32 or 33).
 pub(super) fn replace(dir: &Path, name: &str, temp: &str, bytes: &[u8]) -> io::Result<()> {
     let temp = dir.join(temp);
     let written = retrying(|| File::create(&temp)).and_then(|mut file| {
@@ -122,13 +127,15 @@ pub(super) fn replace(dir: &Path, name: &str, temp: &str, bytes: &[u8]) -> io::R
 pub(super) const RETRY_FOR: Duration = Duration::from_millis(400);
 const RETRY_EVERY: Duration = Duration::from_millis(10);
 
-/// Whether a refusal is the kind a moment's wait mends: Windows' access denied (5), sharing violation (32) and lock
-/// violation (33). The kinds do not name the last two (std maps only 5), so the OS code is read.
+/// Whether a refusal is the kind a moment's wait mends: Windows' access denied (5), sharing
+/// violation (32) and lock violation (33). The kinds do not name the last two (std maps only 5), so
+/// the OS code is read.
 pub(super) fn is_transient(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(5 | 32 | 33))
 }
 
-/// Runs `operation`, and on Windows runs it again while it fails transiently, for at most [`RETRY_FOR`].
+/// Runs `operation`, and on Windows runs it again while it fails transiently, for at most
+/// [`RETRY_FOR`].
 pub(super) fn retrying<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let tries = if cfg!(windows) {
         RETRY_FOR.as_millis() / RETRY_EVERY.as_millis()
@@ -147,8 +154,9 @@ pub(super) fn retrying<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::R
     }
 }
 
-/// Syncs a directory, so a file made, renamed or deleted in it survives a power cut. On Windows there is nothing to
-/// sync: NTFS journals its metadata, and a directory cannot be opened as a file.
+/// Syncs a directory, so a file made, renamed or deleted in it survives a power cut. On Windows
+/// there is nothing to sync: NTFS journals its metadata, and a directory cannot be opened as a
+/// file.
 pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
     if cfg!(unix) {
         match File::open(dir).and_then(|dir| dir.sync_all()) {
@@ -191,11 +199,12 @@ impl Error for Undeleted {
     }
 }
 
-/// Deletes the files of an attempt: the input first, then result, state, cancel, and the lock last. A file that is not
-/// there is deleted already. With the input gone, a lock that is left says "saved, only the cleanup is unfinished",
-/// which recovery finishes without folding anything again; the lock is deleted last, and only if every other
-/// deletion went, so a deletion that failed is also left for the next recovery. Every file but the lock is tried; the
-/// first that could not be deleted is returned.
+/// Deletes the files of an attempt: the input first, then result, state, cancel, and the lock last.
+/// A file that is not there is deleted already. With the input gone, a lock that is left says
+/// "saved, only the cleanup is unfinished", which recovery finishes without folding anything again;
+/// the lock is deleted last, and only if every other deletion went, so a deletion that failed is
+/// also left for the next recovery. Every file but the lock is tried; the first that could not be
+/// deleted is returned.
 pub(super) fn remove_all(dir: &Path, id: AttemptId) -> Result<(), Undeleted> {
     let others = [
         file_name(id, Part::Input),

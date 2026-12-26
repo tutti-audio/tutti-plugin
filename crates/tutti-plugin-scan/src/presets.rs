@@ -35,8 +35,8 @@ pub struct Presets {
     pub presets: Vec<Preset>,
     /// What could not be read, and why. The rest is listed all the same.
     pub skipped: Vec<SkippedPreset>,
-    /// The bounds that were hit, so that presets may be missing. Empty when all of them are listed. The bounds are in
-    /// [`Limits`](crate::Limits).
+    /// The bounds that were hit, so that presets may be missing. Empty when all of them are listed.
+    /// The bounds are in [`Limits`](crate::Limits).
     pub limits_reached: Vec<PresetLimit>,
 }
 
@@ -44,8 +44,9 @@ pub struct Presets {
 ///
 /// # Examples
 ///
-/// Load a preset of a CLAP plugin or an Audio Unit: pass its [`location`](Self::location) and [`key`](Self::key) to the plugin's
-/// `load_preset`. A VST 3 preset is a `.vstpreset` file at the location, whose state your app reads and restores.
+/// Load a preset of a CLAP plugin or an Audio Unit: pass its [`location`](Self::location) and
+/// [`key`](Self::key) to the plugin's `load_preset`. A VST 3 preset is a `.vstpreset` file at the
+/// location, whose state your app reads and restores.
 ///
 /// ```
 /// use tutti_plugin_scan::Preset;
@@ -63,8 +64,8 @@ pub struct Preset {
     pub location: PresetLocation,
     /// Which preset of the location it is, when the location holds several.
     pub key: Option<String>,
-    /// The plugins it can be used with, the one you asked for among them. It is empty when the plugin's file gave the
-    /// preset without saying which of its plugins it is for.
+    /// The plugins it can be used with, the one you asked for among them. It is empty when the
+    /// plugin's file gave the preset without saying which of its plugins it is for.
     pub plugins: Vec<PluginId>,
     /// Who made it.
     pub creators: Vec<String>,
@@ -100,7 +101,8 @@ pub struct Preset {
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkippedPreset {
-    /// The file or folder, or the plugin itself. `None` when it is a part of the plugin that lists presets.
+    /// The file or folder, or the plugin itself. `None` when it is a part of the plugin that lists
+    /// presets.
     pub location: Option<PresetLocation>,
     /// Why, as a message for people.
     pub reason: String,
@@ -127,7 +129,8 @@ pub struct SkippedPreset {
 pub enum PresetLimit {
     /// [`max_preset_files`](crate::Limits::max_preset_files): there are more files to look at.
     Files,
-    /// [`max_preset_depth`](crate::Limits::max_preset_depth): there are folders deeper than were searched.
+    /// [`max_preset_depth`](crate::Limits::max_preset_depth): there are folders deeper than were
+    /// searched.
     Depth,
     /// [`max_presets`](crate::Limits::max_presets): there are more presets.
     Presets,
@@ -163,8 +166,8 @@ pub enum PresetsError {
         /// A message for people.
         message: Option<String>,
     },
-    /// The plugin is not to blame: the scan was cancelled, or the process that was to ask it did not start, for
-    /// example.
+    /// The plugin is not to blame: the scan was cancelled, or the process that was to ask it did
+    /// not start, for example.
     NotScanned(NotScanned),
 }
 

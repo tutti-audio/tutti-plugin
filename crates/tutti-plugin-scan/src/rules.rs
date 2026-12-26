@@ -1,9 +1,9 @@
-//! What a scan decides: which files to open, what an attempt's evidence means for a record, whose fault a crash is
-//! and when to try again.
+//! What a scan decides: which files to open, what an attempt's evidence means for a record, whose
+//! fault a crash is and when to try again.
 //!
-//! Everything here is a pure function over values. Nothing in this module starts a process or a thread, reads a clock
-//! or touches the file system, so a test builds the inputs and calls it. Keep it so: what reads the world is in the
-//! crate's other modules, and hands these rules what it saw.
+//! Everything here is a pure function over values. Nothing in this module starts a process or a
+//! thread, reads a clock or touches the file system, so a test builds the inputs and calls it. Keep
+//! it so: what reads the world is in the crate's other modules, and hands these rules what it saw.
 
 mod evidence;
 mod outcome;

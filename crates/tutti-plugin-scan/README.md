@@ -1,28 +1,52 @@
 # tutti-plugin-scan
 
-Finds the CLAP, VST 3 and Audio Unit plugins installed on a computer and keeps a database of them up to date. To know what is in a
-plugin file, it has to be opened, and a broken plugin can crash or hang: the `Scanner` opens each file in a child
-process under a time limit, so a plugin that crashes is recorded as failed and the app keeps running. Audio Units are
-in a list that macOS keeps, which is read without opening one.
+Finds the audio plugins installed on a computer: CLAP, VST 3 and, on macOS, Audio Units.
 
-A scan is a blocking iterator: it searches the folders, opens each new or changed file, and changes the database a step
-at a time, so that the app can save after each. A crash seen among other files is a suspect, opened again alone after the others, before
-it is blamed. `CancelHandle` stops a scan from another thread, and dropping a scan does the same; neither blames a
-plugin. There is no future and no async runtime: the app scans on a thread of its own.
+With it you can:
 
-The child is a program that calls `run_child()` when `started_as_child()` says so, and it must be the same build as the
-app: the files of its state folder are read by the build that wrote them. An app can be its own child, as
-`ChildProgram::init` of [`tutti-plugin`](../tutti-plugin) makes it; the `tutti-plugin-scan` binary is one too.
+- list the plugins in the standard folders and in your own
+- keep the list up to date, opening only what is new or has changed
+- list the presets installed for a plugin
+- survive a broken plugin: each file is opened in a second process, under a time limit
 
-`Scanner::presets` lists the presets installed for a plugin: a CLAP plugin is asked for them in a child process, and
-VST 3's `.vstpreset` files are read from their folders. An Audio Unit is loaded in a child process
-and asked for the ones it comes with.
+Most apps use this through [`tutti-plugin`](../tutti-plugin), as its `scan` module.
 
-Features: `clap` and `vst3`, the formats of plugin files, of which at least one is required, and `au` for the Audio
-Units of macOS.
+## Example
 
-Loading a plugin runs its code: scan plugins you trust. The crate documentation (`cargo doc -p tutti-plugin-scan
---open`) has the details.
+```rust,no_run
+use tutti_plugin_scan::Scanner;
+use tutti_plugin_scan::tutti_plugin_db::Database;
+
+fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
+    // Must come first: the scanner starts this same program to open a plugin file.
+    if tutti_plugin_scan::started_as_child() {
+        return Ok(tutti_plugin_scan::run_child().into());
+    }
+
+    let mut database = Database::new();
+    let scanner = Scanner::new(std::env::current_exe()?, "scan-state")?.with_standard_folders();
+    for step in scanner.scan(&mut database) {
+        println!("{step:?}");
+    }
+    Ok(std::process::ExitCode::SUCCESS)
+}
+```
+
+A scan is an iterator that blocks while a file is being opened, so run it on a thread of its own.
+`CancelHandle` stops it from another thread.
+
+The second process must be the same build as your app. You can also use the `tutti-plugin-scan`
+program of this crate for it.
+
+Loading a plugin runs its code, with all the rights of your user: scan plugins you trust.
+
+## Features
+
+`clap` and `vst3` are the formats of plugin files. Both are off by default, and you need at least
+one. `au` adds the Audio Units of macOS.
+
+The crate documentation (`cargo doc --open -p tutti-plugin-scan --features clap,vst3`) has the
+details.
 
 Part of [tutti-plugin](https://github.com/tutti-audio/tutti-plugin).
 
