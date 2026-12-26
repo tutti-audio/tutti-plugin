@@ -25,14 +25,15 @@ use tutti_plugin_wire::ara::{Answer, Ask};
 
 /// An ARA document in a server: the parts of your song that a plugin works on.
 ///
-/// It works like `tutti_ara::DocumentController`. You choose the ids of the objects in it, and change them through
-/// [`edit`](Self::edit).
+/// It works like `tutti_ara::DocumentController`. You choose the ids of the objects in it, and
+/// change them through [`edit`](Self::edit).
 ///
-/// The server handles your calls in the order you make them, so you do not have to wait for one reply before the next
-/// call. For example, [`store`](Self::store) includes every edit you finished before it.
+/// The server handles your calls in the order you make them, so you do not have to wait for one
+/// reply before the next call. For example, [`store`](Self::store) includes every edit you finished
+/// before it.
 ///
-/// Dropping it closes the document without waiting. If a plugin is still connected to it, the document stays until that
-/// plugin is closed.
+/// Dropping it closes the document without waiting. If a plugin is still connected to it, the
+/// document stays until that plugin is closed.
 pub struct DocumentController {
     pub(super) connection: Arc<Connection>,
     pub(super) id: InstanceId,
@@ -54,7 +55,8 @@ pub struct DocumentController {
 pub struct Content<E> {
     /// How reliable it is.
     pub grade: ContentGrade,
-    /// What was found, in the plugin's order. Something that could not be read is an error in its place.
+    /// What was found, in the plugin's order. Something that could not be read is an error in its
+    /// place.
     pub events: Vec<Result<E, Error>>,
 }
 
@@ -86,8 +88,8 @@ impl Notices {
     }
 }
 
-/// Why [`DocumentController::close`] or [`Initialized::close`] failed. It holds what was not closed, which is still
-/// open.
+/// Why [`DocumentController::close`] or [`Initialized::close`] failed. It holds what was not
+/// closed, which is still open.
 ///
 /// With `?`, it turns into its [`Error`] and what it holds is dropped.
 pub struct CloseError<T = DocumentController> {
@@ -101,13 +103,44 @@ impl<T> CloseError<T> {
         CloseError { value, error }
     }
 
-    /// Returns what was not closed, or `None` if the server was dropped or ended, or you already took the answer.
+    /// Returns what was not closed, or `None` if the server was dropped or ended, or you already
+    /// took the answer.
+    ///
+    /// # Examples
+    ///
+    /// Keep a document that could not be closed yet, to try again later:
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use tutti_plugin_client::RecvTimeoutError;
+    /// use tutti_plugin_client::ara::DocumentController;
+    ///
+    /// fn close(document: DocumentController) -> Option<DocumentController> {
+    ///     match document.close().recv_timeout(Duration::from_secs(10)) {
+    ///         Err(RecvTimeoutError::Failed(refused)) => refused.into_inner(),
+    ///         _ => None,
+    ///     }
+    /// }
+    /// ```
     #[must_use]
     pub fn into_inner(self) -> Option<T> {
         self.value
     }
 
     /// Returns what was not closed, as [`into_inner`](Self::into_inner) does, and the error.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_client::ara::{CloseError, DocumentController};
+    ///
+    /// fn report(refused: CloseError) -> Option<DocumentController> {
+    ///     let (document, error) = refused.into_parts();
+    ///     println!("not closed: {error}");
+    ///     document
+    /// }
+    /// ```
     #[must_use]
     pub fn into_parts(self) -> (Option<T>, Error) {
         (self.value, self.error)
@@ -152,7 +185,8 @@ impl<T> std::error::Error for CloseError<T> {
     }
 }
 
-/// What the plugin told your app about a document, oldest first. See [`DocumentController::events`].
+/// What the plugin told your app about a document, oldest first. See
+/// [`DocumentController::events`].
 pub struct Events<'c> {
     mailbox: &'c Mutex<Mailbox>,
 }
@@ -204,13 +238,29 @@ impl DocumentController {
         self.initialized.generation()
     }
 
-    /// Returns a handle for the audio thread, which says how much earlier and later than the region the plugin's sound
-    /// starts and ends.
+    /// Returns a handle for the audio thread, which says how much earlier and later than the region
+    /// the plugin's sound starts and ends.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) if there is no such region. If the plugin does not support this, the handle
-    /// always returns `None`.
+    /// [`NotFound`](ErrorKind::NotFound) if there is no such region. If the plugin does not support
+    /// this, the handle always returns `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_client::ara::DocumentController;
+    /// use tutti_plugin_client::tutti_ara::PlaybackRegionId;
+    ///
+    /// fn print(document: &DocumentController, region: PlaybackRegionId) -> Result<(), Box<dyn std::error::Error>> {
+    ///     let times = document.head_tail_times(region)?;
+    ///     // This is the call for the audio thread.
+    ///     if let Some(times) = times.get() {
+    ///         println!("{times:?}");
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn head_tail_times(&self, id: PlaybackRegionId) -> Result<HeadTailTimes, Error> {
         self.mailbox.lock().regions.handle(id).ok_or_else(|| {
             Error::new(
@@ -223,20 +273,21 @@ impl DocumentController {
         })
     }
 
-    /// Starts an edit (`beginEditing`). Make your changes on the result, then call [`Edit::finish`].
+    /// Starts an edit (`beginEditing`). Make your changes on the result, then call
+    /// [`Edit::finish`].
     ///
-    /// If you create or change a musical context or an audio source, or say that its content changed, your
-    /// [`ContentAccess`](tutti_ara::ContentAccess) is called right then. All of the object's content is read and sent
-    /// along, and the plugin sees that copy. So if the content changes later, say so in an edit, or the plugin will not
-    /// notice.
+    /// If you create or change a musical context or an audio source, or say that its content
+    /// changed, your [`ContentAccess`](tutti_ara::ContentAccess) is called right then. All of the
+    /// object's content is read and sent along, and the plugin sees that copy. So if the content
+    /// changes later, say so in an edit, or the plugin will not notice.
     pub fn edit(&mut self) -> Edit<'_> {
         Edit::new(self)
     }
 
     /// Lets the plugin report what has changed (`notifyModelUpdates`). Call it regularly.
     ///
-    /// It does not wait. The news arrives later, and then the notify function of the [`Host`](crate::Host) runs with
-    /// which you loaded the plugin that you got the factory from.
+    /// It does not wait. The news arrives later, and then the notify function of the
+    /// [`Host`](crate::Host) runs with which you loaded the plugin that you got the factory from.
     pub fn notify_model_updates(&mut self) {
         // A server that has ended has nothing to tell.
         let _ = tell(
@@ -248,10 +299,12 @@ impl DocumentController {
         );
     }
 
-    /// Returns what the plugin told your app about the document since the last call. It never waits.
+    /// Returns what the plugin told your app about the document since the last call. It never
+    /// waits.
     ///
-    /// Several changes to the same object become one event, and no change to an object that still exists is lost.
-    /// Playback requests that do not fit in their queue are lost, and [counted](Self::counts).
+    /// Several changes to the same object become one event, and no change to an object that still
+    /// exists is lost. Playback requests that do not fit in their queue are lost, and
+    /// [counted](Self::counts).
     pub fn events(&mut self) -> Events<'_> {
         Events {
             mailbox: &self.mailbox,
@@ -271,18 +324,21 @@ impl DocumentController {
         }
     }
 
-    /// Returns how often something went wrong with this document so far, as the server last said. This includes what
-    /// went wrong in your app: playback requests that did not fit, and panics in the code you gave to the document.
+    /// Returns how often something went wrong with this document so far, as the server last said.
+    /// This includes what went wrong in your app: playback requests that did not fit, and panics in
+    /// the code you gave to the document.
     #[must_use]
     pub fn counts(&self) -> Counts {
         self.mailbox.lock().counts()
     }
 
-    /// Saves the document (`storeObjectsToArchive`). The answer is the data to store in your project, and facts about
-    /// it.
+    /// Saves the document (`storeObjectsToArchive`). The answer is the data to store in your
+    /// project, and facts about it.
     ///
-    /// It first does what [`notify_model_updates`](Self::notify_model_updates) does. It fails if the data is too large
-    /// to send between the processes.
+    /// It first does what [`notify_model_updates`](Self::notify_model_updates) does. It fails if
+    /// the data is too large to send between the processes.
+    ///
+    /// See the [module's example](crate::ara#examples).
     pub fn store(&mut self, filter: Option<&StoreFilter>) -> Reply<(ArchiveInfo, Vec<u8>), Error> {
         let ask = Ask::Store {
             filter: filter.cloned(),
@@ -293,7 +349,8 @@ impl DocumentController {
         })
     }
 
-    /// Saves one audio source in the form that goes into an audio file (`storeAudioSourceToAudioFileChunk`).
+    /// Saves one audio source in the form that goes into an audio file
+    /// (`storeAudioSourceToAudioFileChunk`).
     pub fn store_audio_file_chunk(
         &mut self,
         source: AudioSourceId,
@@ -307,8 +364,8 @@ impl DocumentController {
 
     /// Asks what the plugin found in `target`, such as its notes or its tempo.
     ///
-    /// `E` is the kind of content. `range` limits it to a part; `None` is everything. The answer is `None` if the
-    /// plugin has nothing yet.
+    /// `E` is the kind of content. `range` limits it to a part; `None` is everything. The answer is
+    /// `None` if the plugin has nothing yet.
     pub fn content<E: ContentEvent, T: ContentTarget>(
         &self,
         target: T,
@@ -353,8 +410,23 @@ impl DocumentController {
         self.request("query whether the analysis is incomplete", ask, flag)
     }
 
-    /// Asks whether a modification leaves the sound as it is in the audio source. A plugin may answer `false` although
-    /// it does.
+    /// Asks whether a modification leaves the sound as it is in the audio source. A plugin may
+    /// answer `false` although it does.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use tutti_plugin_client::ara::DocumentController;
+    /// use tutti_plugin_client::tutti_ara::AudioModificationId;
+    ///
+    /// fn ask(document: &DocumentController, id: AudioModificationId) -> Result<(), Box<dyn std::error::Error>> {
+    ///     let answer = document.preserves_source_signal(id).recv_timeout(Duration::from_secs(10))?;
+    ///     println!("{answer:?}");
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn preserves_source_signal(&self, modification: AudioModificationId) -> Reply<bool, Error> {
         let ask = Ask::PreservesSourceSignal { modification };
         let call = "query whether the modification preserves the source signal";
@@ -387,6 +459,21 @@ impl DocumentController {
     }
 
     /// Asks which algorithm the plugin uses for an audio source.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use tutti_plugin_client::ara::DocumentController;
+    /// use tutti_plugin_client::tutti_ara::AudioSourceId;
+    ///
+    /// fn ask(document: &DocumentController, id: AudioSourceId) -> Result<(), Box<dyn std::error::Error>> {
+    ///     let answer = document.algorithm_for(id).recv_timeout(Duration::from_secs(10))?;
+    ///     println!("{answer:?}");
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn algorithm_for(&self, source: AudioSourceId) -> Reply<AlgorithmIndex, Error> {
         let ask = Ask::AlgorithmFor { source };
         let call = "get the processing algorithm of an audio source";
@@ -410,7 +497,8 @@ impl DocumentController {
         )
     }
 
-    /// Asks whether the user has a licence for these features, and lets the plugin show a window to get one.
+    /// Asks whether the user has a licence for these features, and lets the plugin show a window to
+    /// get one.
     ///
     /// The server answers no other ARA request until that window is closed.
     pub fn is_licensed_with_activation(
@@ -438,14 +526,18 @@ impl DocumentController {
     }
 
     /// Lets the plugin read the audio of a source (`enableAudioSourceSamplesAccess`).
+    ///
+    /// See the [module's example](crate::ara#examples).
     pub fn enable_samples_access(&mut self, id: AudioSourceId) -> Reply<(), Error> {
         self.samples_access(id, true)
     }
 
     /// Stops the plugin from reading the audio of a source (`enableAudioSourceSamplesAccess`).
     ///
-    /// Wait for the reply before you change or free the audio. When it has arrived, or failed with [`ErrorKind::Gone`],
-    /// the plugin no longer uses it.
+    /// Wait for the reply before you change or free the audio. When it has arrived, or failed with
+    /// [`ErrorKind::Gone`], the plugin no longer uses it.
+    ///
+    /// See the [module's example](crate::ara#examples).
     pub fn disable_samples_access(&mut self, id: AudioSourceId) -> Reply<(), Error> {
         self.samples_access(id, false)
     }
@@ -455,15 +547,15 @@ impl DocumentController {
         self.request("set the audio source's samples access", ask, done)
     }
 
-    /// Closes the document. The answer is the server's final counts. What went wrong in your own app is only in
-    /// [`counts`](Self::counts), so read that first.
+    /// Closes the document. The answer is the server's final counts. What went wrong in your own
+    /// app is only in [`counts`](Self::counts), so read that first.
     ///
     /// Close the plugins that are connected to it first.
     ///
     /// # Errors
     ///
-    /// [`CloseError`] gives the document back, with [`Busy`](tutti_ara::ErrorKind::Busy) while a plugin is connected
-    /// to it.
+    /// [`CloseError`] gives the document back, with [`Busy`](tutti_ara::ErrorKind::Busy) while a
+    /// plugin is connected to it.
     #[expect(
         clippy::result_large_err,
         reason = "the failure gives the document back"

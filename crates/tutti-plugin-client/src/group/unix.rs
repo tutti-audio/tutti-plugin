@@ -27,7 +27,8 @@ impl Leader {
 pub(crate) struct Group {
     /// The leader's process id, which is its group's.
     id: Pid,
-    /// Whether the leader has been reaped: from then on its id may name another process, and is not signalled.
+    /// Whether the leader has been reaped: from then on its id may name another process, and is not
+    /// signalled.
     reaped: Mutex<bool>,
 }
 

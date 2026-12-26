@@ -1,26 +1,28 @@
-//! ARA lets a plugin work on your whole song instead of only the audio that is playing. A pitch editor, for example,
-//! can show and change every note of a recording. With the `ara` feature, you can use such plugins in a
-//! [`Server`](crate::Server).
+//! ARA lets a plugin work on your whole song instead of only the audio that is playing. A pitch
+//! editor, for example, can show and change every note of a recording. With the `ara` feature, you
+//! can use such plugins in a [`Server`](crate::Server).
 //!
-//! You describe the song in a **document**: the recordings (audio sources), the tempo and chords (musical contexts),
-//! the tracks (region sequences), and where each part plays (playback regions). You then connect plugins to the
-//! document.
+//! You describe the song in a **document**: the recordings (audio sources), the tempo and chords
+//! (musical contexts), the tracks (region sequences), and where each part plays (playback regions).
+//! You then connect plugins to the document.
 //!
-//! The names are the same as in the `tutti-ara` crate, which is for plugins in your own process. ARA calls fail with a
-//! [`tutti_ara::Error`]. If the server was built without its `ara` feature, they fail with [`ErrorKind::Unsupported`].
+//! The names are the same as in the `tutti-ara` crate, which is for plugins in your own process.
+//! ARA calls fail with a [`tutti_ara::Error`]. If the server was built without its `ara` feature,
+//! they fail with [`ErrorKind::Unsupported`].
 //!
 //! # Overview
 //!
 //! 1. [`Plugin::ara_factory`](crate::Plugin::ara_factory) tells you whether a plugin supports ARA.
-//! 2. [`Factory::initialize`] starts ARA, and [`Initialized::create_controller`] creates a [`DocumentController`].
-//! 3. [`DocumentController::edit`] changes the document. Make your changes, then call [`Edit::finish`], which tells you
-//!    which of them failed.
-//! 4. [`Plugin::bind_ara`](crate::Plugin::bind_ara) connects a plugin of the same server to the document. Do this
-//!    **right after loading it**.
-//! 5. [`Plugin::ara_playback_renderer`](crate::Plugin::ara_playback_renderer) says which regions the plugin plays. Do
-//!    this before you activate it.
-//! 6. Call [`DocumentController::notify_model_updates`] regularly, and read what the plugin found with
-//!    [`DocumentController::events`] and [`DocumentController::take_notices`].
+//! 2. [`Factory::initialize`] starts ARA, and [`Initialized::create_controller`] creates a
+//!    [`DocumentController`].
+//! 3. [`DocumentController::edit`] changes the document. Make your changes, then call
+//!    [`Edit::finish`], which tells you which of them failed.
+//! 4. [`Plugin::bind_ara`](crate::Plugin::bind_ara) connects a plugin of the same server to the
+//!    document. Do this **right after loading it**.
+//! 5. [`Plugin::ara_playback_renderer`](crate::Plugin::ara_playback_renderer) says which regions
+//!    the plugin plays. Do this before you activate it.
+//! 6. Call [`DocumentController::notify_model_updates`] regularly, and read what the plugin found
+//!    with [`DocumentController::events`] and [`DocumentController::take_notices`].
 //!
 //! # Examples
 //!
@@ -136,53 +138,63 @@
 //!
 //! # Order of calls
 //!
-//! The server handles your calls in the order you make them, so you do not have to wait for one reply before the next
-//! call. For example, [`DocumentController::store`] includes every edit you finished before it.
+//! The server handles your calls in the order you make them, so you do not have to wait for one
+//! reply before the next call. For example, [`DocumentController::store`] includes every edit you
+//! finished before it.
 //!
-//! You can drop things in any order. The server keeps a document while a plugin is connected to it, and the
-//! initialization while there is a document. If something is still in use, [`DocumentController::close`] and
-//! [`Initialized::close`] say so.
+//! You can drop things in any order. The server keeps a document while a plugin is connected to it,
+//! and the initialization while there is a document. If something is still in use,
+//! [`DocumentController::close`] and [`Initialized::close`] say so.
 //!
 //! # Your app's audio
 //!
-//! The plugin reads your audio through your [`AudioAccess`](tutti_ara::AudioAccess), which is called in your app.
+//! The plugin reads your audio through your [`AudioAccess`](tutti_ara::AudioAccess), which is
+//! called in your app.
 //!
-//! **`AudioAccess` and `AudioReader` must never wait for a [`Reply`] of this server, or for a thread that does.** The
-//! server may be waiting for the audio before it can reply, so both would wait for ever.
+//! **`AudioAccess` and `AudioReader` must never wait for a [`Reply`] of this server, or for a
+//! thread that does.** The server may be waiting for the audio before it can reply, so both would
+//! wait for ever.
 //!
-//! - The calls come on threads that belong to the document. There is one, unless you ask for more with
-//!   [`Initialized::with_audio_threads`]. Each thread does one read at a time.
-//! - There is no time limit. If your app never answers a read, that thread of the plugin is stuck, and later perhaps
-//!   the whole server, until you kill the server or drop everything that belongs to it.
+//! - The calls come on threads that belong to the document. There is one, unless you ask for more
+//!   with [`Initialized::with_audio_threads`]. Each thread does one read at a time.
+//! - There is no time limit. If your app never answers a read, that thread of the plugin is stuck,
+//!   and later perhaps the whole server, until you kill the server or drop everything that belongs
+//!   to it.
 //! - A read of more than 1 MiB is split into several calls.
-//! - If a read fails, the plugin gets silence and you get a [`ReadFailure`](tutti_ara::ReadFailure). Only the text of
-//!   your error is kept. A panic is caught and counted.
-//! - Your reader is dropped when the plugin no longer needs it, when the document is closed, and when the server ends.
+//! - If a read fails, the plugin gets silence and you get a
+//!   [`ReadFailure`](tutti_ara::ReadFailure). Only the text of your error is kept. A panic is
+//!   caught and counted.
+//! - Your reader is dropped when the plugin no longer needs it, when the document is closed, and
+//!   when the server ends.
 //!
-//! Before you change or free audio, call [`DocumentController::disable_samples_access`] or remove the audio source, and
-//! wait for the reply. The plugin has then finished reading, and the readers it gave up are dropped. The exception is a
-//! plugin that breaks ARA's rules by giving up a reader that one of its own threads still reads from.
+//! Before you change or free audio, call [`DocumentController::disable_samples_access`] or remove
+//! the audio source, and wait for the reply. The plugin has then finished reading, and the readers
+//! it gave up are dropped. The exception is a plugin that breaks ARA's rules by giving up a reader
+//! that one of its own threads still reads from.
 //!
 //! # When news arrives
 //!
-//! What the plugin says reaches your app a little later than in your own process. [`DocumentController::events`] and
-//! [`DocumentController::take_notices`] return what has arrived and never wait.
+//! What the plugin says reaches your app a little later than in your own process.
+//! [`DocumentController::events`] and [`DocumentController::take_notices`] return what has arrived
+//! and never wait.
 //!
-//! - The notify function of the [`Host`](crate::Host) runs when something has arrived. It is the host you loaded the
-//!   plugin with that you got the factory from.
-//! - Failed reads and panics in your reader arrive with the reply to your next request. This is one reason to call
-//!   [`DocumentController::notify_model_updates`] regularly.
-//! - When the plugin asks your app to change its playback, such as to start it, the notify function of
-//!   `HostServicesBuilder::with_playback_notify` runs, on the thread that reads the server's messages.
+//! - The notify function of the [`Host`](crate::Host) runs when something has arrived. It is the
+//!   host you loaded the plugin with that you got the factory from.
+//! - Failed reads and panics in your reader arrive with the reply to your next request. This is one
+//!   reason to call [`DocumentController::notify_model_updates`] regularly.
+//! - When the plugin asks your app to change its playback, such as to start it, the notify function
+//!   of `HostServicesBuilder::with_playback_notify` runs, on the thread that reads the server's
+//!   messages.
 //!
 //! # Details
 //!
-//! - **Your content is copied.** When you create or change a musical context or an audio source, or say that its
-//!   content changed, all of its content is read and sent along. The plugin sees that copy, so it does not notice a
-//!   later change until you announce it.
-//! - **Head and tail times are copied too.** [`DocumentController::head_tail_times`] returns `None` for a new region
-//!   until the edit that made it has been answered. The times are updated after each edit and when the plugin reports a
-//!   change, for which you need `HostServicesBuilder::with_model_updates`.
+//! - **Your content is copied.** When you create or change a musical context or an audio source, or
+//!   say that its content changed, all of its content is read and sent along. The plugin sees that
+//!   copy, so it does not notice a later change until you announce it.
+//! - **Head and tail times are copied too.** [`DocumentController::head_tail_times`] returns `None`
+//!   for a new region until the edit that made it has been answered. The times are updated after
+//!   each edit and when the plugin reports a change, for which you need
+//!   `HostServicesBuilder::with_model_updates`.
 //! - **Data has a size limit** of 1 GiB. A larger archive is not sent, and storing one fails.
 
 mod audio;
@@ -251,8 +263,9 @@ fn another(call: &str) -> Error {
     from_server(reply::another(call))
 }
 
-/// Refuses here what the server could not take: a message too long, and a number it could not read, with `rule`, as
-/// `tutti-ara` refuses it in process. An archive, which holds no number, is not written out.
+/// Refuses here what the server could not take: a message too long, and a number it could not read,
+/// with `rule`, as `tutti-ara` refuses it in process. An archive, which holds no number, is not
+/// written out.
 fn check(call: &str, rule: &str, ask: &ara::Ask<'_>) -> Result<(), Error> {
     if let ara::Ask::Edit {
         call: ara::Call::Restore { .. },

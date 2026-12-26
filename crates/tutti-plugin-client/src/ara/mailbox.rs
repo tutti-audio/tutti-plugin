@@ -12,8 +12,8 @@ use super::factory::AssertCell;
 use super::head_tail::Regions;
 use tutti_plugin_wire::ara;
 
-/// Takes one message of the server's into `mailbox`, and runs the app's playback notify function for a playback request, with
-/// nothing locked.
+/// Takes one message of the server's into `mailbox`, and runs the app's playback notify function
+/// for a playback request, with nothing locked.
 pub(super) fn hear(
     mailbox: &Mutex<Mailbox>,
     notify: Option<&(dyn Fn() + Send + Sync)>,
@@ -35,14 +35,16 @@ pub(super) struct Mailbox {
     counts: Counts,
     /// The playback requests the queue had no room for.
     refused_requests: u64,
-    /// The calls of the app's code that panicked in this process: its content access, its playback notify function and the
-    /// drop of an audio reader.
+    /// The calls of the app's code that panicked in this process: its content access, its playback
+    /// notify function and the drop of an audio reader.
     pub(super) panics: u64,
     /// The dropped cycles with a call that failed.
     dropped: Vec<Vec<(u32, Error)>>,
-    /// The calls of each dropped cycle that failed before they were sent, until the server's say for it arrives.
+    /// The calls of each dropped cycle that failed before they were sent, until the server's say
+    /// for it arrives.
     unsent: HashMap<u64, Vec<(u32, Error)>>,
-    /// The destroys the server has not yet done, with the events of the object that came up meanwhile.
+    /// The destroys the server has not yet done, with the events of the object that came up
+    /// meanwhile.
     destroying: Vec<(ara::Object, Vec<Event>)>,
     asserts: AssertCell,
     /// The head and tail times of the document's regions.
@@ -120,7 +122,8 @@ impl Mailbox {
         queued
     }
 
-    /// Records a destroy that is on its way: until the server has done it, the object's events wait.
+    /// Records a destroy that is on its way: until the server has done it, the object's events
+    /// wait.
     pub(super) fn destroying(&mut self, object: ara::Object) {
         if let ara::Object::Region(id) = object {
             self.regions.destroying(id);

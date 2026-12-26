@@ -1,4 +1,5 @@
-//! What is pushed to a processor for its next block, checked at the push and written down as a request has it.
+//! What is pushed to a processor for its next block, checked at the push and written down as a
+//! request has it.
 
 use tutti_events::Timed;
 use tutti_plugin_types::{
@@ -84,7 +85,8 @@ impl ChangedParams {
     }
 }
 
-/// What is pushed for one block. The caller gives each push the activation's [`Shape`], whose limits these are.
+/// What is pushed for one block. The caller gives each push the activation's [`Shape`], whose
+/// limits these are.
 pub(super) struct BlockInput {
     accepts: Accepts,
     events: List,

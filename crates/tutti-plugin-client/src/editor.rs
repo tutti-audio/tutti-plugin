@@ -15,12 +15,12 @@ use tutti_plugin_wire::{Ask, Parent};
 ///
 /// There are two ways to show it:
 ///
-/// - [`open_window`](Self::open_window) opens it in a new window. This works on every platform, and your app does not
-///   need a window or an event loop.
+/// - [`open_window`](Self::open_window) opens it in a new window. This works on every platform, and
+///   your app does not need a window or an event loop.
 /// - [`open_in`](Self::open_in) puts it inside a window of your app. This works on Windows and X11.
 ///
-/// The editor stays open when you activate or deactivate the plugin. It closes when the plugin is closed or dropped, or
-/// when the server ends.
+/// The editor stays open when you activate or deactivate the plugin. It closes when the plugin is
+/// closed or dropped, or when the server ends.
 ///
 /// # Examples
 ///
@@ -34,35 +34,64 @@ use tutti_plugin_wire::{Ask, Parent};
 /// # }
 /// ```
 ///
+/// Open the editor inside a window of your app, and keep the two the same size:
+///
+/// ```no_run
+/// use std::time::Duration;
+///
+/// use tutti_plugin_client::raw_window_handle::HasWindowHandle;
+/// use tutti_plugin_client::{Editor, EditorSize};
+///
+/// fn embed(
+///     editor: &mut Editor<'_>,
+///     window: &impl HasWindowHandle,
+///     wanted: EditorSize,
+/// ) -> Result<(), Box<dyn std::error::Error>> {
+///     let timeout = Duration::from_secs(10);
+///     // Make your window as large as the editor. 1.0 is a display at 100 %.
+///     let size = editor.open_in(window, 1.0).recv_timeout(timeout)?;
+///     println!("the editor is {size:?}");
+///
+///     // Your user drags the window: ask what the plugin accepts, then set it.
+///     if editor.can_resize().recv_timeout(timeout)? {
+///         let accepted = editor.adjust_size(wanted).recv_timeout(timeout)?;
+///         editor.set_size(accepted).recv_timeout(timeout)?;
+///     }
+///     editor.close().recv_timeout(timeout)?;
+///     Ok(())
+/// }
+/// ```
+///
 /// # Notices
 ///
 /// Take the plugin's notices to follow its window:
 ///
-/// - [`Notice::EditorClosed`](crate::Notice::EditorClosed): the user or the plugin closed the editor, or your window
-///   was destroyed.
-/// - [`Notice::EditorRequested`](crate::Notice::EditorRequested): the plugin wants its editor to be shown. If it is
-///   open in its own window, that window comes to the front.
-/// - [`Notice::EditorResize`](crate::Notice::EditorResize): the plugin wants another size inside your window. Resize
-///   your window and call [`set_size`](Self::set_size), or ignore it. An editor in its own window is resized for you.
+/// - [`Notice::EditorClosed`](crate::Notice::EditorClosed): the user or the plugin closed the
+///   editor, or your window was destroyed.
+/// - [`Notice::EditorRequested`](crate::Notice::EditorRequested): the plugin wants its editor to be
+///   shown. If it is open in its own window, that window comes to the front.
+/// - [`Notice::EditorResize`](crate::Notice::EditorResize): the plugin wants another size inside
+///   your window. Resize your window and call [`set_size`](Self::set_size), or ignore it. An editor
+///   in its own window is resized for you.
 ///
 /// # In its own window
 ///
-/// On Windows the new window comes to the front if your app is in front when you call `open_window`; otherwise its
-/// button in the taskbar flashes. On macOS it may stay behind your app, without the keyboard, until the user clicks it.
-/// It is not kept above your app's windows.
+/// On Windows the new window comes to the front if your app is in front when you call
+/// `open_window`; otherwise its button in the taskbar flashes. On macOS it may stay behind your
+/// app, without the keyboard, until the user clicks it. It is not kept above your app's windows.
 ///
 /// # Inside your window
 ///
-/// Sizes are in physical pixels on X11, and also on Windows if your window is per-monitor DPI aware. The editor is at
-/// the top left of your window. Give each editor a window of its own.
+/// Sizes are in physical pixels on X11, and also on Windows if your window is per-monitor DPI
+/// aware. The editor is at the top left of your window. Give each editor a window of its own.
 ///
-/// Keep your window until [`close`](Self::close) has been answered. Some plugins do not cope with a window that
-/// disappears.
+/// Keep your window until [`close`](Self::close) has been answered. Some plugins do not cope with a
+/// window that disappears.
 ///
-/// **On Windows, never wait for a [`Reply`] on the thread that runs your window.** The plugin's window sends messages
-/// to that thread and waits for them, so both can wait for ever. Use [`Reply::try_recv`] there, or wait on another
-/// thread. For the same reason a plugin that hangs can freeze your window; [`Server::kill`](crate::Server::kill) frees
-/// it.
+/// **On Windows, never wait for a [`Reply`] on the thread that runs your window.** The plugin's
+/// window sends messages to that thread and waits for them, so both can wait for ever. Use
+/// [`Reply::try_recv`] there, or wait on another thread. For the same reason a plugin that hangs
+/// can freeze your window; [`Server::kill`](crate::Server::kill) frees it.
 pub struct Editor<'a> {
     connection: &'a Arc<Connection>,
     plugin: InstanceId,
@@ -82,9 +111,12 @@ impl<'a> Editor<'a> {
     /// The editor stays closed.
     ///
     /// - [`ErrorKind::InvalidInput`]: the editor is already open.
-    /// - [`ErrorKind::Unsupported`]: the plugin has no window for this platform, or there is no display, as on a server
-    ///   without a screen. The plugin can still play audio.
-    /// - [`ErrorKind::Refused`]: the plugin could not open its editor. A plugin can also fail with another kind.
+    /// - [`ErrorKind::Unsupported`]: the plugin has no window for this platform, or there is no
+    ///   display, as on a server without a screen. The plugin can still play audio.
+    /// - [`ErrorKind::Refused`]: the plugin could not open its editor. A plugin can also fail with
+    ///   another kind.
+    ///
+    /// See [`Editor`]'s [examples](Editor#examples).
     pub fn open_window(&mut self, title: &str) -> Reply<()> {
         let title = Cow::Borrowed(title);
         // Before the server is asked, so that it has the foreground to take when it shows the window.
@@ -93,21 +125,24 @@ impl<'a> Editor<'a> {
             .ask_for(self.plugin, Ask::OpenEditor { title })
     }
 
-    /// Opens the editor inside `parent`, a window of your app. The reply holds the size of the editor: make your window
-    /// this large.
+    /// Opens the editor inside `parent`, a window of your app. The reply holds the size of the
+    /// editor: make your window this large.
     ///
     /// `scale` is the scale of the display, where `2.0` means 200%.
     ///
-    /// `parent` is not kept, so make sure your window exists until [`close`](Self::close) has been answered. On X11 it
-    /// must be on the display the server was started on.
+    /// `parent` is not kept, so make sure your window exists until [`close`](Self::close) has been
+    /// answered. On X11 it must be on the display the server was started on.
     ///
     /// # Errors
     ///
     /// The editor stays closed. The errors are those of [`open_window`](Self::open_window), and:
     ///
-    /// - [`ErrorKind::Unsupported`]: this platform cannot show one app's window inside another (macOS and Wayland). Use
-    ///   [`open_window`](Self::open_window) there.
-    /// - [`ErrorKind::InvalidInput`]: `parent` is not a window of this platform, or `scale` is not a positive number.
+    /// - [`ErrorKind::Unsupported`]: this platform cannot show one app's window inside another
+    ///   (macOS and Wayland). Use [`open_window`](Self::open_window) there.
+    /// - [`ErrorKind::InvalidInput`]: `parent` is not a window of this platform, or `scale` is not
+    ///   a positive number.
+    ///
+    /// See [`Editor`]'s [examples](Editor#examples).
     pub fn open_in(&mut self, parent: &impl HasWindowHandle, scale: f64) -> Reply<EditorSize> {
         let parent = match window_id(parent) {
             Ok(parent) => parent,
@@ -122,12 +157,14 @@ impl<'a> Editor<'a> {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidInput`]: the editor is not open.
-    /// - [`ErrorKind::Refused`] or [`ErrorKind::Malformed`]: the plugin gives no size, or an impossible one.
+    /// - [`ErrorKind::Refused`] or [`ErrorKind::Malformed`]: the plugin gives no size, or an
+    ///   impossible one.
     pub fn size(&mut self) -> Reply<EditorSize> {
         self.connection.ask_for(self.plugin, Ask::EditorSize)
     }
 
-    /// Asks whether your user may resize the editor. The answer is `false` if the editor is not open.
+    /// Asks whether your user may resize the editor. The answer is `false` if the editor is not
+    /// open.
     ///
     /// # Errors
     ///
@@ -142,9 +179,12 @@ impl<'a> Editor<'a> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidInput`]: the editor is not open, `size` is larger than `i32::MAX`, or the editor is in its
-    ///   own window, where this happens for you.
-    /// - [`ErrorKind::Refused`] or [`ErrorKind::Malformed`]: the plugin gives no size, or an impossible one.
+    /// - [`ErrorKind::InvalidInput`]: the editor is not open, `size` is larger than `i32::MAX`, or
+    ///   the editor is in its own window, where this happens for you.
+    /// - [`ErrorKind::Refused`] or [`ErrorKind::Malformed`]: the plugin gives no size, or an
+    ///   impossible one.
+    ///
+    /// See [`Editor`]'s [examples](Editor#examples).
     pub fn adjust_size(&mut self, size: EditorSize) -> Reply<EditorSize> {
         let ask = Ask::EditorAdjustSize { size };
         self.connection.ask_for(self.plugin, ask)
@@ -154,22 +194,25 @@ impl<'a> Editor<'a> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidInput`]: the editor is not open, `size` is larger than `i32::MAX`, or the editor is in its
-    ///   own window, whose size the server sets.
+    /// - [`ErrorKind::InvalidInput`]: the editor is not open, `size` is larger than `i32::MAX`, or
+    ///   the editor is in its own window, whose size the server sets.
     /// - [`ErrorKind::Refused`]: the plugin does not accept the size.
+    ///
+    /// See [`Editor`]'s [examples](Editor#examples).
     pub fn set_size(&mut self, size: EditorSize) -> Reply<()> {
         let ask = Ask::EditorSetSize { size };
         self.connection.ask_for(self.plugin, ask)
     }
 
-    /// Tells the editor that the display's scale changed, for example because your window moved to another display.
+    /// Tells the editor that the display's scale changed, for example because your window moved to
+    /// another display.
     ///
     /// The plugin may then ask for another size.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] if the editor is not open, `scale` is not a positive number, or the editor is in its
-    /// own window, where this happens for you.
+    /// [`ErrorKind::InvalidInput`] if the editor is not open, `scale` is not a positive number, or
+    /// the editor is in its own window, where this happens for you.
     pub fn set_scale(&mut self, scale: f64) -> Reply<()> {
         let ask = Ask::EditorSetScale { scale };
         self.connection.ask_for(self.plugin, ask)
@@ -188,8 +231,9 @@ impl<'a> Editor<'a> {
 
     /// Returns whether the editor is open. It never waits.
     ///
-    /// It becomes `true` when the reply to [`open_window`](Self::open_window) or [`open_in`](Self::open_in) has
-    /// arrived, and `false` when the editor was closed by you, the user or the plugin, or when the server has ended.
+    /// It becomes `true` when the reply to [`open_window`](Self::open_window) or
+    /// [`open_in`](Self::open_in) has arrived, and `false` when the editor was closed by you, the
+    /// user or the plugin, or when the server has ended.
     #[must_use]
     pub fn is_open(&mut self) -> bool {
         self.connection.editor_open(self.plugin)
@@ -204,7 +248,8 @@ impl fmt::Debug for Editor<'_> {
     }
 }
 
-/// The id of `parent`, when it is of a window system with windows one process can put inside another's.
+/// The id of `parent`, when it is of a window system with windows one process can put inside
+/// another's.
 fn window_id(parent: &impl HasWindowHandle) -> Result<Parent, Error> {
     let none = |why: &str| Error::new(ErrorKind::InvalidInput, format!("open: {why}"));
     let handle = parent

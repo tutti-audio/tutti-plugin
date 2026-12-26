@@ -1,10 +1,11 @@
 //! Whether the plugin's user has a gesture open on each parameter of one activation, for
 //! [`Processor::in_gesture`](crate::Processor::in_gesture).
 //!
-//! It has one writer, which the format decides. A CLAP gesture begins and ends in a block or flush, so the processor
-//! writes what the answer to one says, as it takes that answer. A gesture of a VST 3 plugin or an Audio Unit begins and ends on the
-//! server's main thread, with or without blocks, so the connection's reader writes it from the edit notices, before it adds each to
-//! those a take returns.
+//! It has one writer, which the format decides. A CLAP gesture begins and ends in a block or flush,
+//! so the processor writes what the answer to one says, as it takes that answer. A gesture of a VST
+//! 3 plugin or an Audio Unit begins and ends on the server's main thread, with or without blocks,
+//! so the connection's reader writes it from the edit notices, before it adds each to those a take
+//! returns.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

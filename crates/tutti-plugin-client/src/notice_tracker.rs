@@ -1,7 +1,8 @@
-//! What the connection's reader thread keeps up of one activation as the server's notices arrive, before it adds each
-//! to those a take returns: the edits of a VST 3 plugin and an Audio Unit, which come from the server's main thread
-//! (what a CLAP plugin's blocks edit comes with their answers), and the values change of a CLAP plugin or an Audio Unit,
-//! which replaces the values not yet taken.
+//! What the connection's reader thread keeps up of one activation as the server's notices arrive,
+//! before it adds each to those a take returns: the edits of a VST 3 plugin and an Audio Unit,
+//! which come from the server's main thread (what a CLAP plugin's blocks edit comes with their
+//! answers), and the values change of a CLAP plugin or an Audio Unit, which replaces the values not
+//! yet taken.
 
 use std::sync::Arc;
 
@@ -19,7 +20,8 @@ pub(crate) struct NoticeTracker {
 }
 
 impl NoticeTracker {
-    /// Keeps up with `notice`. Returns whether every value set before it is older than the plugin's own.
+    /// Keeps up with `notice`. Returns whether every value set before it is older than the plugin's
+    /// own.
     pub(crate) fn notice(&self, notice: &Notice) -> bool {
         match (self.format, notice) {
             (Format::Clap | Format::Au, Notice::ParamsChanged { values: true, .. }) => {

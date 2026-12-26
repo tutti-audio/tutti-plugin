@@ -1,17 +1,20 @@
-//! Runs plugins in a separate process, so that a plugin that crashes or hangs does not take your app with it.
+//! Runs plugins in a separate process, so that a plugin that crashes or hangs does not take your
+//! app with it.
 //!
-//! Most apps should use the [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin) crate, which includes this
-//! one. It also turns your own app into the server program, so you do not have to ship a second one.
+//! Most apps should use the [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin) crate,
+//! which includes this one. It also turns your own app into the server program, so you do not have
+//! to ship a second one.
 //!
 //! # Overview
 //!
 //! 1. [`Server::spawn`] starts the other process.
 //! 2. [`Server::load`] loads a [`Plugin`] in it.
-//! 3. [`Plugin::activate`] prepares the plugin to play, and gives you a [`Controller`] for the main thread and a
-//!    [`Processor`] for the audio thread.
+//! 3. [`Plugin::activate`] prepares the plugin to play, and gives you a [`Controller`] for the main
+//!    thread and a [`Processor`] for the audio thread.
 //! 4. [`Processor::send`] and [`Processor::recv_deadline`] make audio, one block at a time.
 //!
-//! Whatever has to be answered by the other process returns a [`Reply`], which you can wait for or check later.
+//! Whatever has to be answered by the other process returns a [`Reply`], which you can wait for or
+//! check later.
 //!
 //! ```no_run
 //! use std::time::Duration;
@@ -35,50 +38,55 @@
 //!
 //! # When a server ends
 //!
-//! After a crash, every unanswered [`Reply`] fails with [`ErrorKind::Gone`], and so does everything new you ask of the
-//! server, including [`Processor::send`]. Calls that your app's side answers by itself, such as [`Controller::set`],
-//! still work but have no effect. Nothing restarts by itself. To recover, start a new server, load the plugin again and
-//! restore the last [`State`] you saved.
+//! After a crash, every unanswered [`Reply`] fails with [`ErrorKind::Gone`], and so does everything
+//! new you ask of the server, including [`Processor::send`]. Calls that your app's side answers by
+//! itself, such as [`Controller::set`], still work but have no effect. Nothing restarts by itself.
+//! To recover, start a new server, load the plugin again and restore the last [`State`] you saved.
 //!
-//! A server also ends when you have dropped the [`Server`], its [`Plugin`]s, their [`Controller`]s and every [`Reply`].
-//! The process is then killed, together with anything a plugin started. A [`Processor`] does not keep the server
-//! running.
+//! A server also ends when you have dropped the [`Server`], its [`Plugin`]s, their [`Controller`]s
+//! and every [`Reply`]. The process is then killed, together with anything a plugin started. A
+//! [`Processor`] does not keep the server running.
 //!
-//! A server protects your app from crashes, not from malicious plugins: it has all the rights of your user.
+//! A server protects your app from crashes, not from malicious plugins: it has all the rights of
+//! your user.
 //!
 //! # Limits
 //!
-//! A plugin in a server is reached only through the methods here, which are the ones every format has. See [`limits`].
+//! A plugin in a server is reached only through the methods here, which are the ones every format
+//! has. See [`limits`].
 //!
 //! # What can wait
 //!
-//! Only [`Server::spawn`], the `recv` methods of a [`Reply`] and [`Processor::recv_deadline`] wait for the server.
-//! Everything else returns at once, with two exceptions:
+//! Only [`Server::spawn`], the `recv` methods of a [`Reply`] and [`Processor::recv_deadline`] wait
+//! for the server. Everything else returns at once, with two exceptions:
 //!
-//! - Dropping the last handle of a server waits for the host's notify function, if that is running. The function must not wait for the
-//!   thread that drops it.
-//! - On Windows, an editor [inside your own window](Editor::open_in) ties your window's thread to the plugin's.
+//! - Dropping the last handle of a server waits for the host's notify function, if that is running.
+//!   The function must not wait for the thread that drops it.
+//! - On Windows, an editor [inside your own window](Editor::open_in) ties your window's thread to
+//!   the plugin's.
 //!
 //! # Audio on macOS
 //!
-//! On macOS, call `Server::set_workgroup` with the workgroup of your app's audio device after you start a server, and
-//! again when the device changes. macOS then schedules the server's audio threads together with your app's. Without it
-//! they can run late, and the audio drops out although the computer is not busy.
+//! On macOS, call `Server::set_workgroup` with the workgroup of your app's audio device after you
+//! start a server, and again when the device changes. macOS then schedules the server's audio
+//! threads together with your app's. Without it they can run late, and the audio drops out although
+//! the computer is not busy.
 //!
 //! # The server program
 //!
-//! The program has to call `tutti_plugin_server::run`, and must be built from the same source revision as this crate.
-//! Only the version number is checked.
+//! The program has to call `tutti_plugin_server::run`, and must be built from the same source
+//! revision as this crate. Only the version number is checked.
 //!
 //! # Threads
 //!
-//! Each server uses three threads in your app: `tp-server-read` receives answers and runs the notify function, `tp-server-write`
-//! sends requests, and `tp-server-wait` waits for the process to end.
+//! Each server uses three threads in your app: `tp-server-read` receives answers and runs the
+//! notify function, `tp-server-write` sends requests, and `tp-server-wait` waits for the process to
+//! end.
 //!
 //! # Features
 //!
-//! - `ara` (off by default): [ARA](https://github.com/Celemony/ARA_SDK), for plugins such as pitch editors that read a
-//!   whole recording. See the `ara` module, which appears with it.
+//! - `ara` (off by default): [ARA](https://github.com/Celemony/ARA_SDK), for plugins such as pitch
+//!   editors that read a whole recording. See the `ara` module, which appears with it.
 
 #![forbid(unsafe_code)]
 
@@ -145,3 +153,7 @@ const _: () = {
     send::<Processor<f32>>();
     send::<Processor<f64>>();
 };
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

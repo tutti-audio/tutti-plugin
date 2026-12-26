@@ -1,6 +1,7 @@
-//! The values set for an active plugin, from [`Controller::set`](crate::Controller::set) to the processor that puts
-//! them into its requests: the in-process host's carrier, a slot per parameter with the latest value, and the
-//! generation up to which the server said the plugin has taken everything.
+//! The values set for an active plugin, from [`Controller::set`](crate::Controller::set) to the
+//! processor that puts them into its requests: the in-process host's carrier, a slot per parameter
+//! with the latest value, and the generation up to which the server said the plugin has taken
+//! everything.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, MutexGuard};
@@ -17,13 +18,13 @@ use tutti_units::Normalized;
 /// What the main side, and the thread that completes a restore, share.
 pub(crate) struct Values {
     set: Mutex<Set>,
-    /// A guard for each restore the server has not answered. While there is one, no value is sent: one set after a
-    /// restore was asked for must reach the plugin after the state.
+    /// A guard for each restore the server has not answered. While there is one, no value is sent:
+    /// one set after a restore was asked for must reach the plugin after the state.
     restoring: WriteGuards,
 }
 
-/// In the carrier, a value of the plugin's own: the server's processor has it from the server, so no request carries
-/// it. No `Normalized` has these bits.
+/// In the carrier, a value of the plugin's own: the server's processor has it from the server, so
+/// no request carries it. No `Normalized` has these bits.
 const PLUGINS: u64 = u64::MAX;
 
 /// What `set` answers for a parameter whatever the value, if it refuses it.
@@ -36,8 +37,8 @@ pub(crate) struct Set {
     values: Box<[Option<(Normalized, Generation)>]>,
     carrier: SeqSlotsWriter<u64>,
     applied: Gauge<Generation>,
-    /// For each restore the server has not answered, oldest first, the values that stand again if it fails, and its
-    /// guard.
+    /// For each restore the server has not answered, oldest first, the values that stand again if
+    /// it fails, and its guard.
     restores: VecDeque<(Vec<(ParamId, Normalized)>, WriteGuard)>,
 }
 
@@ -124,9 +125,9 @@ impl Set {
         }
     }
 
-    /// Records a value the plugin's side gave a VST 3 parameter, an edit of its user's: it is pending, in place of an
-    /// earlier one, until an answer to a later request says the plugin has taken everything. An earlier one that no
-    /// request has carried yet is not sent.
+    /// Records a value the plugin's side gave a VST 3 parameter, an edit of its user's: it is
+    /// pending, in place of an earlier one, until an answer to a later request says the plugin has
+    /// taken everything. An earlier one that no request has carried yet is not sent.
     pub(crate) fn edited(&mut self, id: ParamId, value: Normalized) {
         if let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id) {
             self.carrier.write(slot, PLUGINS);
@@ -134,9 +135,10 @@ impl Set {
         }
     }
 
-    /// Drops every value set that the plugin has not taken: a CLAP plugin reported new values, which take effect at
-    /// once (`params.h`), or an Audio Unit did, which has them already. While a restore is unanswered nothing is
-    /// dropped: what was set since it was asked for comes after the state. Returns whether the values were dropped.
+    /// Drops every value set that the plugin has not taken: a CLAP plugin reported new values,
+    /// which take effect at once (`params.h`), or an Audio Unit did, which has them already. While
+    /// a restore is unanswered nothing is dropped: what was set since it was asked for comes after
+    /// the state. Returns whether the values were dropped.
     pub(crate) fn replaced(&mut self) -> bool {
         if !self.restores.is_empty() {
             return false;
@@ -147,8 +149,9 @@ impl Set {
         true
     }
 
-    /// Drops the value set for `id` that the plugin has not taken: an Audio Unit's own edit, which it has already. As
-    /// with [`replaced`](Self::replaced), nothing is dropped while a restore is unanswered.
+    /// Drops the value set for `id` that the plugin has not taken: an Audio Unit's own edit, which
+    /// it has already. As with [`replaced`](Self::replaced), nothing is dropped while a restore is
+    /// unanswered.
     pub(crate) fn replaced_one(&mut self, id: ParamId) {
         if !self.restores.is_empty() {
             return;
@@ -195,9 +198,10 @@ impl Set {
             .collect()
     }
 
-    /// The server answered the oldest unanswered restore: with `Some`, the plugin has the state, and these are the
-    /// values to set on top of it; with `None` it failed, and the values from before it stand again. A value set or
-    /// edited since the restore was asked for is newer, and stays.
+    /// The server answered the oldest unanswered restore: with `Some`, the plugin has the state,
+    /// and these are the values to set on top of it; with `None` it failed, and the values from
+    /// before it stand again. A value set or edited since the restore was asked for is newer, and
+    /// stays.
     pub(crate) fn answer_restore(
         &mut self,
         restored: Option<Vec<(ParamId, Normalized)>>,
@@ -237,20 +241,21 @@ pub(crate) struct AfterRestore {
     pub(crate) set: Vec<(ParamId, Normalized)>,
     /// Those the plugin takes no value for, each with why.
     pub(crate) refused: Vec<(ParamId, Error)>,
-    /// The answered restore's guard: no value is sent until it is dropped, so what the plugin's side is to be told
-    /// of them is told first.
+    /// The answered restore's guard: no value is sent until it is dropped, so what the plugin's
+    /// side is to be told of them is told first.
     pub(crate) restoring: Option<WriteGuard>,
 }
 
-/// The processor's side: the values no request has carried yet. Nothing here allocates, frees, locks or waits.
+/// The processor's side: the values no request has carried yet. Nothing here allocates, frees,
+/// locks or waits.
 pub(crate) struct Waiting {
     values: Arc<Values>,
     ids: Box<[ParamId]>,
     carrier: SeqSlotsReader<u64>,
     applied: GaugeWriter<Generation>,
     waiting: Box<[Option<Normalized>]>,
-    /// The slots that have a value, oldest first: each at most once, so never longer than `waiting`, which is the room
-    /// it was allocated with.
+    /// The slots that have a value, oldest first: each at most once, so never longer than
+    /// `waiting`, which is the room it was allocated with.
     order: Vec<usize>,
     epoch: Epoch,
     /// A restore was unanswered at the last [`sweep`](Self::sweep): what waits is kept, not sent.
@@ -267,7 +272,8 @@ impl Waiting {
         }
     }
 
-    /// Takes what was set since the last request, to send unless a restore is waiting for its answer.
+    /// Takes what was set since the last request, to send unless a restore is waiting for its
+    /// answer.
     pub(crate) fn sweep(&mut self) {
         let Waiting {
             values,
@@ -334,8 +340,9 @@ impl Waiting {
             .filter_map(|&slot| Some((self.ids[slot], self.waiting[slot]?)))
     }
 
-    /// A request carried the first `count`. With nothing left, answers how far the carrier is in the requests sent: what
-    /// is [applied](Self::applied) once the server says the plugin has taken everything.
+    /// A request carried the first `count`. With nothing left, answers how far the carrier is in
+    /// the requests sent: what is [applied](Self::applied) once the server says the plugin has
+    /// taken everything.
     pub(crate) fn sent(&mut self, count: usize) -> Option<Generation> {
         let count = count.min(self.order.len());
         for slot in self.order.drain(..count) {

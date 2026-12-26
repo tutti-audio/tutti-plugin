@@ -22,11 +22,12 @@ pub(crate) fn next_id() -> InstanceId {
 
 /// A process that runs plugins for your app.
 ///
-/// If a plugin crashes or hangs, only its server is lost and your app keeps running. One server can run many plugins,
-/// but they are lost together. To keep plugins apart, start a server for each.
+/// If a plugin crashes or hangs, only its server is lost and your app keeps running. One server can
+/// run many plugins, but they are lost together. To keep plugins apart, start a server for each.
 ///
-/// The server keeps running while you have the `Server`, one of its plugins (a [`Plugin`](crate::Plugin) or a
-/// [`Controller`](crate::Controller)) or a [`Reply`]. When the last of these is dropped, the process is killed.
+/// The server keeps running while you have the `Server`, one of its plugins (a
+/// [`Plugin`] or a [`Controller`](crate::Controller)) or a [`Reply`]. When the last
+/// of these is dropped, the process is killed.
 ///
 /// # Examples
 ///
@@ -53,8 +54,8 @@ pub struct Server {
 impl Server {
     /// Starts a server process, and waits until it is ready.
     ///
-    /// `program` is the program to run as the server. With the `tutti-plugin` crate, pass its `ChildProgram`, which
-    /// uses your own app. `timeout` is how long to wait at most.
+    /// `program` is the program to run as the server. With the `tutti-plugin` crate, pass its
+    /// `ChildProgram`, which uses your own app. `timeout` is how long to wait at most.
     ///
     /// What a plugin prints appears in your app's output.
     ///
@@ -63,7 +64,8 @@ impl Server {
     /// - [`ErrorKind::NotFound`]: `program` does not exist.
     /// - [`ErrorKind::TimedOut`]: the server was not ready in time. It is killed.
     /// - [`ErrorKind::Incompatible`]: the server was built from another version of this crate.
-    /// - [`ErrorKind::Gone`]: the process ended before it was ready, for example because `program` is not a server.
+    /// - [`ErrorKind::Gone`]: the process ended before it was ready, for example because `program`
+    ///   is not a server.
     /// - [`ErrorKind::Io`]: the system could not start the process.
     pub fn spawn(program: impl AsRef<Path>, timeout: Duration) -> Result<Server, Error> {
         Ok(Server {
@@ -73,14 +75,16 @@ impl Server {
 
     /// Loads a plugin in the server.
     ///
-    /// `source` is usually the path of a `.clap` or `.vst3` file. Some files hold several plugins: use
-    /// [`PluginSource::with_id`] to say which one you want. A plugin found by a scan can be passed directly. An Audio
-    /// Unit is loaded by its id alone, such as `au:aufx/dely/appl`.
+    /// `source` is usually the path of a `.clap` or `.vst3` file. Some files hold several plugins:
+    /// use [`PluginSource::with_id`] to say which one you want. A plugin found by a scan can be
+    /// passed directly. An Audio Unit is loaded by its id alone, such as `au:aufx/dely/appl`.
     ///
-    /// The errors are those of `Plugin::load` for a plugin in your own process, and [`ErrorKind::Gone`] if the server
-    /// has ended.
+    /// The errors are those of `Plugin::load` for a plugin in your own process, and
+    /// [`ErrorKind::Gone`] if the server has ended.
     ///
     /// A relative path starts from the folder your app was in when it started the server.
+    ///
+    /// See [`Server`]'s [examples](Server#examples).
     pub fn load(&self, source: impl Into<PluginSource>, host: &Host) -> Reply<Plugin> {
         let source = source.into();
         if let Err(error) = source.format() {
@@ -122,8 +126,8 @@ impl Server {
 
     /// Kills the server and everything it started. It does not wait.
     ///
-    /// Use it when a plugin hangs. Every unanswered [`Reply`] then fails with [`ErrorKind::Gone`], and so does
-    /// everything new you ask of the server.
+    /// Use it when a plugin hangs. Every unanswered [`Reply`] then fails with [`ErrorKind::Gone`],
+    /// and so does everything new you ask of the server.
     pub fn kill(&self) {
         self.connection.kill();
     }

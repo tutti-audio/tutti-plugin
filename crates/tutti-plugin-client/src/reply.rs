@@ -11,8 +11,8 @@ use crate::connection::Connection;
 /// An answer that has not arrived from the server yet.
 ///
 /// Wait for it with [`recv_timeout`](Self::recv_timeout), or check for it now and then with
-/// [`try_recv`](Self::try_recv). It works like the receiving end of a [channel](std::sync::mpsc) that carries one
-/// value.
+/// [`try_recv`](Self::try_recv). It works like the receiving end of a [channel](std::sync::mpsc)
+/// that carries one value.
 ///
 /// # Examples
 ///
@@ -41,12 +41,14 @@ use crate::connection::Connection;
 ///
 /// - After a timeout you can wait again. The answer is not lost.
 /// - If you drop a reply, its answer is dropped too. A plugin nobody takes is closed.
-/// - The host's notify function runs when an answer arrives. A call that fails at once already has its answer and does not run it, so
-///   check a new reply once before you wait for the notify function.
+/// - The host's notify function runs when an answer arrives. A call that fails at once already has
+///   its answer and does not run it, so check a new reply once before you wait for the notify
+///   function.
 /// - Answers arrive in the order you asked, with these exceptions.
-///   [`Controller::deactivate`](crate::Controller::deactivate) and [`Controller::close`](crate::Controller::close)
-///   first wait for the audio to stop. An Audio Unit takes a while to load and to open its editor, and calls you make
-///   after that may be answered first: wait for the editor to open before you ask for its size.
+///   [`Controller::deactivate`](crate::Controller::deactivate) and
+///   [`Controller::close`](crate::Controller::close) first wait for the audio to stop. An Audio
+///   Unit takes a while to load and to open its editor, and calls you make after that may be
+///   answered first: wait for the editor to open before you ask for its size.
 /// - A reply keeps its server running.
 #[must_use = "what the server answers is only seen through the reply"]
 pub struct Reply<T, E = Error> {
@@ -104,8 +106,8 @@ impl<T, E> Reply<T, E> {
     /// # Errors
     ///
     /// - [`TryRecvError::Empty`]: there is no answer yet.
-    /// - [`TryRecvError::Failed`]: the call failed. The error is [`ErrorKind::Gone`] if the server has ended or you
-    ///   already took the answer.
+    /// - [`TryRecvError::Failed`]: the call failed. The error is [`ErrorKind::Gone`] if the server
+    ///   has ended or you already took the answer.
     pub fn try_recv(&self) -> Result<T, TryRecvError<E>> {
         match self.answer.try_recv() {
             Ok(answer) => answer.map_err(TryRecvError::Failed),
@@ -120,6 +122,8 @@ impl<T, E> Reply<T, E> {
     ///
     /// - [`RecvTimeoutError::Timeout`]: there was no answer in time. You can wait again.
     /// - [`RecvTimeoutError::Failed`]: the call failed, as for [`try_recv`](Self::try_recv).
+    ///
+    /// See [`Reply`]'s [examples](Reply#examples).
     pub fn recv_timeout(&self, timeout: Duration) -> Result<T, RecvTimeoutError<E>> {
         match self.answer.recv_timeout(timeout) {
             Ok(answer) => answer.map_err(RecvTimeoutError::Failed),
@@ -137,6 +141,26 @@ impl<T, E> Reply<T, E> {
     /// # Errors
     ///
     /// The same as [`recv_timeout`](Self::recv_timeout).
+    ///
+    /// # Examples
+    ///
+    /// One deadline for several answers:
+    ///
+    /// ```no_run
+    /// use std::time::{Duration, Instant};
+    ///
+    /// use tutti_plugin_client::Plugin;
+    ///
+    /// fn ask(plugin: &mut Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    ///     let deadline = Instant::now() + Duration::from_secs(10);
+    ///     let ports = plugin.ports();
+    ///     let params = plugin.params();
+    ///     let ports = ports.recv_deadline(deadline)?;
+    ///     let params = params.recv_deadline(deadline)?;
+    ///     println!("{} outputs, {} parameters", ports.audio_outputs.len(), params.len());
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn recv_deadline(&self, deadline: Instant) -> Result<T, RecvTimeoutError<E>> {
         self.recv_timeout(deadline.saturating_duration_since(Instant::now()))
     }
@@ -200,8 +224,8 @@ impl<E: error::Error> error::Error for RecvTimeoutError<E> {
     }
 }
 
-/// The call's own error, or [`ErrorKind::TimedOut`] for a wait that ran out, so that `?` works where an [`Error`] is
-/// returned.
+/// The call's own error, or [`ErrorKind::TimedOut`] for a wait that ran out, so that `?` works
+/// where an [`Error`] is returned.
 impl From<RecvTimeoutError> for Error {
     fn from(error: RecvTimeoutError) -> Error {
         match error {

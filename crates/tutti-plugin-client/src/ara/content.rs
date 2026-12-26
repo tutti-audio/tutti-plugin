@@ -1,4 +1,5 @@
-//! The app's content access, read ahead of the calls the plugin may ask it in, and the typed content of a plugin.
+//! The app's content access, read ahead of the calls the plugin may ask it in, and the typed
+//! content of a plugin.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -19,7 +20,8 @@ const TYPES: [ContentTypeId; 6] = [
     ContentTypeId::SheetChords,
 ];
 
-/// Everything the app has of `subject`, when its services offer content, and how many of its calls panicked.
+/// Everything the app has of `subject`, when its services offer content, and how many of its calls
+/// panicked.
 pub(super) fn read(
     services: &HostServices,
     subject: HostContentSubject,
@@ -88,8 +90,8 @@ mod sealed {
     }
 }
 
-/// A kind of content that a plugin can find in audio: [`Note`], [`TempoEntry`], [`BarSignature`], [`Tuning`],
-/// [`KeySignature`] or [`Chord`].
+/// A kind of content that a plugin can find in audio: [`Note`], [`TempoEntry`], [`BarSignature`],
+/// [`Tuning`], [`KeySignature`] or [`Chord`].
 pub trait ContentEvent: sealed::Event + Send + 'static {}
 
 /// Something a plugin can find content in: an audio source, a modification or a playback region.

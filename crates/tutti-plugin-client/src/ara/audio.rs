@@ -1,8 +1,8 @@
-//! The app's audio, read for a document's plugins: threads of the client's own, each answering one exchange in which
-//! the server asks.
+//! The app's audio, read for a document's plugins: threads of the client's own, each answering one
+//! exchange in which the server asks.
 //!
-//! A thread ends when the server drops its end of the exchange (the document is gone there) or the server process
-//! ends. It keeps no handle on the server.
+//! A thread ends when the server drops its end of the exchange (the document is gone there) or the
+//! server process ends. It keeps no handle on the server.
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -39,8 +39,8 @@ impl Drop for Starting {
     }
 }
 
-/// Starts `threads` threads that answer for `access`. The handles are the server's ends of their exchanges, to go
-/// with the request that makes the document.
+/// Starts `threads` threads that answer for `access`. The handles are the server's ends of their
+/// exchanges, to go with the request that makes the document.
 pub(super) fn start(
     connection: &Connection,
     threads: usize,

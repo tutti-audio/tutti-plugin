@@ -1,5 +1,5 @@
-//! An activation's two ends on the app's side: how [`Plugin::activate`](crate::Plugin::activate) makes them, and the
-//! main thread's [`Controller`].
+//! An activation's two ends on the app's side: how [`Plugin::activate`](crate::Plugin::activate)
+//! makes them, and the main thread's [`Controller`].
 
 use std::borrow::Cow;
 use std::fmt;
@@ -190,11 +190,67 @@ fn merge(values: &mut Vec<(ParamId, Normalized)>, over: Vec<(ParamId, Normalized
 
 /// The main-thread half of an active plugin in a [`Server`](crate::Server).
 ///
-/// It works like the `Controller` of `tutti-plugin-host`, which runs in your own process, except that calls that need
-/// an answer from the plugin return a [`Reply`].
+/// It works like the `Controller` of `tutti-plugin-host`, which runs in your own process, except
+/// that calls that need an answer from the plugin return a [`Reply`].
 ///
-/// When you are done, stop your audio callback and call [`close`](Self::close) with the processor. Dropping the
-/// controller also ends the plugin, without waiting.
+/// When you are done, stop your audio callback and call [`close`](Self::close) with the processor.
+/// Dropping the controller also ends the plugin, without waiting.
+///
+/// # Examples
+///
+/// Turn the first parameter to the middle of its range, and read back what the plugin shows:
+///
+/// ```no_run
+/// use std::time::Duration;
+///
+/// use tutti_plugin_client::tutti_units::Normalized;
+/// use tutti_plugin_client::{Controller, StatePurpose};
+///
+/// fn turn_first(controller: &mut Controller) -> Result<(), Box<dyn std::error::Error>> {
+///     let timeout = Duration::from_secs(10);
+///     let params = controller.params().recv_timeout(timeout)?;
+///     let Some(Ok(param)) = params.first() else {
+///         return Ok(());
+///     };
+///     let middle = Normalized::new(0.5).ok_or("not between 0 and 1")?;
+///
+///     // `set` does not wait. The plugin gets the value with the next block.
+///     controller.set(param.id(), middle)?;
+///     let value = controller.value(param.id()).recv_timeout(timeout)?;
+///     let text = controller.value_to_text(param.id(), value).recv_timeout(timeout)?;
+///     println!("{} is now {text}", param.name());
+///
+///     // The same in the plugin's own unit, and from text.
+///     let plain = controller.to_plain(param.id(), value).recv_timeout(timeout)?;
+///     let again = controller.to_normalized(param.id(), plain).recv_timeout(timeout)?;
+///     let typed = controller.text_to_value(param.id(), &text).recv_timeout(timeout)?;
+///     println!("{again:?} {typed:?}");
+///
+///     // The state holds the value too.
+///     let state = controller.save(StatePurpose::Project).recv_timeout(timeout)?;
+///     controller.restore(&state, StatePurpose::Project).recv_timeout(timeout)?;
+///     Ok(())
+/// }
+/// ```
+///
+/// Stop playing. Both halves go in, so take the processor back from your audio thread first:
+///
+/// ```no_run
+/// use std::time::Duration;
+///
+/// use tutti_plugin_client::{Controller, Processor};
+///
+/// fn stop(
+///     controller: Controller,
+///     processor: Processor<f32>,
+/// ) -> Result<(), Box<dyn std::error::Error>> {
+///     let deactivated = controller.deactivate(processor).recv_timeout(Duration::from_secs(10))?;
+///     // The plugin is loaded still, and can be activated again.
+///     let plugin = deactivated.plugin;
+///     # let _ = plugin;
+///     Ok(())
+/// }
+/// ```
 pub struct Controller {
     connection: Arc<Connection>,
     id: InstanceId,
@@ -210,8 +266,9 @@ pub struct Controller {
     open: bool,
 }
 
-/// Whether the plugin's main side is told of a value as soon as it is set: a VST 3 edit controller has values of its
-/// own, and an Audio Unit tells its window nothing of a value that comes with a block.
+/// Whether the plugin's main side is told of a value as soon as it is set: a VST 3 edit controller
+/// has values of its own, and an Audio Unit tells its window nothing of a value that comes with a
+/// block.
 fn told_at_once(format: Format) -> bool {
     matches!(format, Format::Vst3 | Format::Au)
 }
@@ -235,9 +292,10 @@ impl Controller {
 
     /// Returns what the plugin reported when it was activated, such as its latency.
     ///
-    /// This does not change while the plugin is active. If the plugin wants to change one of these values,
-    /// [`take_notices`](Self::take_notices) returns a [`Notice::Restart`](tutti_plugin_types::Notice::Restart), and you
-    /// get the new value from the next activation.
+    /// This does not change while the plugin is active. If the plugin wants to change one of these
+    /// values, [`take_notices`](Self::take_notices) returns a
+    /// [`Notice::Restart`], and you get the new value from the
+    /// next activation.
     #[must_use]
     pub fn activation(&self) -> &Activation {
         &self.activation
@@ -249,28 +307,33 @@ impl Controller {
         self.id
     }
 
-    /// Returns why the server's audio thread could not get real-time priority, or `None` if it has it.
+    /// Returns why the server's audio thread could not get real-time priority, or `None` if it has
+    /// it.
     ///
-    /// Without real-time priority the audio is more likely to drop out when the computer is busy. This is also `None`
-    /// for a plugin that renders [offline](crate::ProcessMode::Offline), which does not need it.
+    /// Without real-time priority the audio is more likely to drop out when the computer is busy.
+    /// This is also `None` for a plugin that renders [offline](crate::ProcessMode::Offline), which
+    /// does not need it.
     ///
     /// # Details
     ///
-    /// On Linux, a server that the system refuses asks the RealtimeKit system service, unless it was built without that.
-    /// If neither gives the priority, the cause of this error says what each answered.
+    /// On Linux, a server that the system refuses asks the RealtimeKit system service, unless it
+    /// was built without that. If neither gives the priority, the cause of this error says what
+    /// each answered.
     ///
     /// RealtimeKit gives priority on its own terms:
     ///
-    /// - A real-time thread of the server may not run for longer than 0.2 s (its default) without pausing. If a plugin
-    ///   does, the system ends the server, and every plugin in that server ends with it, as if the server had crashed.
-    /// - By default one user has at most 25 real-time threads from it, in 15 processes, and 25 requests in 20 seconds,
-    ///   shared with other programs such as the sound server. Each active plugin takes one thread and one request, so in
-    ///   a large project some plugins can be refused. They run without priority.
+    /// - A real-time thread of the server may not run for longer than 0.2 s (its default) without
+    ///   pausing. If a plugin does, the system ends the server, and every plugin in that server
+    ///   ends with it, as if the server had crashed.
+    /// - By default one user has at most 25 real-time threads from it, in 15 processes, and 25
+    ///   requests in 20 seconds, shared with other programs such as the sound server. Each active
+    ///   plugin takes one thread and one request, so in a large project some plugins can be
+    ///   refused. They run without priority.
     /// - It usually refuses a session that is not at the computer, such as one over SSH.
     ///
-    /// To give your user the priority from the system instead, so that RealtimeKit is not asked, allow an `rtprio` of 70
-    /// or more, for example with the line `@audio - rtprio 70` in a file in `/etc/security/limits.d/`, with the user in
-    /// the `audio` group, and log in again.
+    /// To give your user the priority from the system instead, so that RealtimeKit is not asked,
+    /// allow an `rtprio` of 70 or more, for example with the line `@audio - rtprio 70` in a file in
+    /// `/etc/security/limits.d/`, with the user in the `audio` group, and log in again.
     #[must_use]
     pub fn realtime_error(&self) -> Option<&Error> {
         self.realtime.as_ref()
@@ -283,12 +346,14 @@ impl Controller {
 
     /// Sets a parameter. It never waits.
     ///
-    /// The plugin gets the new value with the next block or [`Processor::flush`](crate::Processor::flush) you send.
-    /// Until then the value is [pending](Self::pending), and [`value`](Self::value) already returns it. If you also
-    /// [push](crate::Processor::push_param) a change of the same parameter for that block, the pushed one wins.
+    /// The plugin gets the new value with the next block or
+    /// [`Processor::flush`](crate::Processor::flush) you send. Until then the value is
+    /// [pending](Self::pending), and [`value`](Self::value) already returns it. If you also
+    /// [push](crate::Processor::push_param) a change of the same parameter for that block, the
+    /// pushed one wins.
     ///
-    /// The window of a VST 3 plugin or an Audio Unit shows the value at once, without a block. An Audio Unit takes no
-    /// value from a flush: it stays pending until the next block.
+    /// The window of a VST 3 plugin or an Audio Unit shows the value at once, without a block. An
+    /// Audio Unit takes no value from a flush: it stays pending until the next block.
     ///
     /// # Errors
     ///
@@ -297,6 +362,8 @@ impl Controller {
     /// - [`ErrorKind::Malformed`]: the parameter has an invalid range.
     ///
     /// A VST 3 plugin can also reject the value later. You then get [`Notice::SetRefused`].
+    ///
+    /// See [`Controller`]'s [examples](Controller#examples).
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         self.values.set().store(id, value)?;
         if told_at_once(self.format()) {
@@ -307,16 +374,16 @@ impl Controller {
 
     /// Has the plugin pass its input to its output without processing it, or ends that.
     ///
-    /// The plugin does this itself, so it can fade between the two and keep its latency. Keep sending it blocks while it
-    /// is bypassed.
+    /// The plugin does this itself, so it can fade between the two and keep its latency. Keep
+    /// sending it blocks while it is bypassed.
     ///
-    /// For a CLAP or VST 3 plugin this [sets](Self::set) the [`bypass_param`](Self::bypass_param), and the reply has
-    /// its answer already. An Audio Unit is asked to, and its saved state need not hold it: save it with your project
-    /// and set it again.
+    /// For a CLAP or VST 3 plugin this [sets](Self::set) the [`bypass_param`](Self::bypass_param),
+    /// and the reply has its answer already. An Audio Unit is asked to, and its saved state need
+    /// not hold it: save it with your project and set it again.
     ///
-    /// The reply fails with [`ErrorKind::Unsupported`] if the plugin has no bypass, an Audio Unit only when `bypass` is
-    /// `true`. Your app can leave it out of the signal path instead. For a CLAP or VST 3 plugin it also fails as
-    /// [`set`](Self::set) does.
+    /// The reply fails with [`ErrorKind::Unsupported`] if the plugin has no bypass, an Audio Unit
+    /// only when `bypass` is `true`. Your app can leave it out of the signal path instead. For a
+    /// CLAP or VST 3 plugin it also fails as [`set`](Self::set) does.
     ///
     /// # Examples
     ///
@@ -342,11 +409,11 @@ impl Controller {
         }
     }
 
-    /// Asks whether the plugin is bypassed: what [`set_bypass`](Self::set_bypass) or your user in the plugin's window
-    /// chose.
+    /// Asks whether the plugin is bypassed: what [`set_bypass`](Self::set_bypass) or your user in
+    /// the plugin's window chose.
     ///
-    /// The reply fails with [`ErrorKind::Unsupported`] if the plugin has no bypass. An Audio Unit does not say so: one
-    /// without answers `false`.
+    /// The reply fails with [`ErrorKind::Unsupported`] if the plugin has no bypass. An Audio Unit
+    /// does not say so: one without answers `false`.
     pub fn is_bypassed(&mut self) -> Reply<bool> {
         let pending = self
             .bypass_param
@@ -357,17 +424,18 @@ impl Controller {
         }
     }
 
-    /// Returns the parameter that bypasses a CLAP or VST 3 plugin, for your user to automate. An Audio Unit has none.
+    /// Returns the parameter that bypasses a CLAP or VST 3 plugin, for your user to automate. An
+    /// Audio Unit has none.
     #[must_use]
     pub fn bypass_param(&self) -> Option<ParamId> {
         self.bypass_param
     }
 
-    /// Returns every parameter, sorted by id, with what [`set`](Self::set) answers for it whatever the value: `Err` if
-    /// it takes none.
+    /// Returns every parameter, sorted by id, with what [`set`](Self::set) answers for it whatever
+    /// the value: `Err` if it takes none.
     ///
-    /// The refusals are those of the parameters the plugin had when it was activated. A VST 3 plugin may still refuse a
-    /// value of a parameter that is writable here.
+    /// The refusals are those of the parameters the plugin had when it was activated. A VST 3
+    /// plugin may still refuse a value of a parameter that is writable here.
     ///
     /// # Examples
     ///
@@ -384,7 +452,8 @@ impl Controller {
         self.values.set().writable()
     }
 
-    /// Returns the values you have [set](Self::set) that the plugin has not received yet, sorted by id.
+    /// Returns the values you have [set](Self::set) that the plugin has not received yet, sorted by
+    /// id.
     ///
     /// A value leaves this list when you receive the block or flush that delivered it.
     ///
@@ -396,8 +465,10 @@ impl Controller {
 
     /// Asks for the current value of a parameter.
     ///
-    /// If you have [set](Self::set) a value that the plugin has not received yet, the reply holds that value right
-    /// away.
+    /// If you have [set](Self::set) a value that the plugin has not received yet, the reply holds
+    /// that value right away.
+    ///
+    /// See [`Controller`]'s [examples](Controller#examples).
     pub fn value(&mut self, id: ParamId) -> Reply<Normalized> {
         let pending = self.values.set().pending_of(id);
         match pending {
@@ -406,18 +477,23 @@ impl Controller {
         }
     }
 
-    /// Asks for the plugin's parameters as they are now, like [`Plugin::params`](crate::Plugin::params).
+    /// Asks for the plugin's parameters as they are now, like
+    /// [`Plugin::params`](crate::Plugin::params).
     pub fn params(&mut self) -> Reply<Vec<Result<ParamInfo, Error>>> {
         self.connection.ask_for(self.id, Ask::Params)
     }
 
     /// Asks for the text the plugin shows for a value, such as `-6.0 dB`.
+    ///
+    /// See [`Controller`]'s [examples](Controller#examples).
     pub fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Reply<String> {
         let ask = Ask::ValueToText { id, value };
         self.connection.ask_for(self.id, ask)
     }
 
     /// Asks the plugin what value a text such as `-6.0 dB` stands for.
+    ///
+    /// See [`Controller`]'s [examples](Controller#examples).
     pub fn text_to_value(&mut self, id: ParamId, text: &str) -> Reply<Normalized> {
         let text = Cow::Borrowed(text);
         let ask = Ask::TextToValue { id, text };
@@ -425,19 +501,23 @@ impl Controller {
     }
 
     /// Converts a normalized value to the plugin's own scale, such as decibels or hertz.
+    ///
+    /// See [`Controller`]'s [examples](Controller#examples).
     pub fn to_plain(&mut self, id: ParamId, value: Normalized) -> Reply<f64> {
         let ask = Ask::ToPlain { id, value };
         self.connection.ask_for(self.id, ask)
     }
 
     /// Converts a value on the plugin's own scale to a normalized one, between 0 and 1.
+    ///
+    /// See [`Controller`]'s [examples](Controller#examples).
     pub fn to_normalized(&mut self, id: ParamId, plain: f64) -> Reply<Normalized> {
         let ask = Ask::ToNormalized { id, plain };
         self.connection.ask_for(self.id, ask)
     }
 
-    /// Returns what the plugin told your app since the last call, such as that it needs a restart or that your user
-    /// turned a knob. It never waits.
+    /// Returns what the plugin told your app since the last call, such as that it needs a restart
+    /// or that your user turned a knob. It never waits.
     ///
     /// Call it regularly, and when the host's notify function runs.
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
@@ -445,13 +525,15 @@ impl Controller {
         self.connection.take_notices(self.id)
     }
 
-    /// Returns how often something went wrong on the plugin's main thread, as the server last reported.
+    /// Returns how often something went wrong on the plugin's main thread, as the server last
+    /// reported.
     #[must_use]
     pub fn counts(&self) -> ControllerCounts {
         self.connection.counts(self.id)
     }
 
-    /// Asks for the names the plugin gives to notes, like [`Plugin::note_names`](crate::Plugin::note_names).
+    /// Asks for the names the plugin gives to notes, like
+    /// [`Plugin::note_names`](crate::Plugin::note_names).
     ///
     /// For VST 3, choosing another program raises no notice: ask again after you do. A program you
     /// [set](Self::set) counts at once, one you push to a block after the block has run.
@@ -459,24 +541,25 @@ impl Controller {
         self.connection.ask_for(self.id, Ask::NoteNames)
     }
 
-    /// Asks for the pages of parameters the plugin puts on the eight knobs of a hardware controller, like
-    /// [`Plugin::control_pages`](crate::Plugin::control_pages).
+    /// Asks for the pages of parameters the plugin puts on the eight knobs of a hardware
+    /// controller, like [`Plugin::control_pages`](crate::Plugin::control_pages).
     pub fn control_pages(&mut self) -> Reply<Vec<ControlPage>> {
         self.connection.ask_for(self.id, Ask::ControlPages)
     }
 
-    /// Tells the plugin what your app does with the automation of a parameter, to show in its window. A `color` is the
-    /// one to show it in.
+    /// Tells the plugin what your app does with the automation of a parameter, to show in its
+    /// window. A `color` is the one to show it in.
     ///
-    /// Call it when it changes. The plugin does not save it, and may forget it when it is deactivated: say it again
-    /// after you activate the plugin.
+    /// Call it when it changes. The plugin does not save it, and may forget it when it is
+    /// deactivated: say it again after you activate the plugin.
     ///
-    /// The reply fails with [`ErrorKind::NotFound`](tutti_plugin_types::ErrorKind::NotFound) if the plugin had no
-    /// parameter with this id when it was activated, and with
-    /// [`ErrorKind::Unsupported`](tutti_plugin_types::ErrorKind::Unsupported) if the plugin does not show automation,
-    /// as no Audio Unit does. A VST 3 plugin can also answer
-    /// [`ErrorKind::Refused`](tutti_plugin_types::ErrorKind::Refused). A VST 3 plugin is told of all its parameters together and of no colour: that automation
-    /// is read while one is [`Playing`](AutomationState::Playing), and written while one is
+    /// The reply fails with [`ErrorKind::NotFound`] if the
+    /// plugin had no parameter with this id when it was activated, and with
+    /// [`ErrorKind::Unsupported`] if the plugin does
+    /// not show automation, as no Audio Unit does. A VST 3 plugin can also answer
+    /// [`ErrorKind::Refused`]. A VST 3 plugin is told of
+    /// all its parameters together and of no colour: that automation is read while one is
+    /// [`Playing`](AutomationState::Playing), and written while one is
     /// [`Recording`](AutomationState::Recording).
     ///
     /// # Examples
@@ -506,16 +589,36 @@ impl Controller {
         self.connection.ask_for(self.id, ask)
     }
 
-    /// Tells the plugin which knob of a hardware controller changes a parameter, to show in its window. `None` is no
-    /// knob.
+    /// Tells the plugin which knob of a hardware controller changes a parameter, to show in its
+    /// window. `None` is no knob.
     ///
     /// Call it when it changes. The plugin does not save it.
     ///
-    /// The reply fails with [`ErrorKind::NotFound`](tutti_plugin_types::ErrorKind::NotFound) if the plugin had no
-    /// parameter with this id when it was activated, with
-    /// [`ErrorKind::Unsupported`](tutti_plugin_types::ErrorKind::Unsupported) if the plugin does not show it, which
-    /// only a CLAP plugin can, and with [`ErrorKind::InvalidInput`](tutti_plugin_types::ErrorKind::InvalidInput) if a
-    /// text holds a NUL byte.
+    /// The reply fails with [`ErrorKind::NotFound`] if the
+    /// plugin had no parameter with this id when it was activated, with
+    /// [`ErrorKind::Unsupported`] if the plugin does
+    /// not show it, which only a CLAP plugin can, and with
+    /// [`ErrorKind::InvalidInput`] if a text holds a
+    /// NUL byte.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    /// use tutti_plugin_client::{ControlMapping, Controller, ParamId};
+    ///
+    /// # fn example(controller: &mut Controller, id: ParamId) -> Result<(), Box<dyn std::error::Error>> {
+    /// let mapping = ControlMapping {
+    ///     label: Some("K1".into()),
+    ///     description: Some("Knob 1".into()),
+    ///     color: None,
+    /// };
+    /// controller
+    ///     .show_mapping(id, Some(&mapping))
+    ///     .recv_timeout(Duration::from_secs(10))?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn show_mapping(&mut self, id: ParamId, mapping: Option<&ControlMapping>) -> Reply<()> {
         let ask = Ask::ShowMapping {
             param: id,
@@ -524,7 +627,8 @@ impl Controller {
         self.connection.ask_for(self.id, ask)
     }
 
-    /// Asks for the programs you can choose among, like [`Plugin::programs`](crate::Plugin::programs).
+    /// Asks for the programs you can choose among, like
+    /// [`Plugin::programs`](crate::Plugin::programs).
     ///
     /// # Examples
     ///
@@ -543,7 +647,8 @@ impl Controller {
         self.connection.ask_for(self.id, Ask::Programs)
     }
 
-    /// Asks for the plugin's entries for a menu your app opens, like [`Plugin::menu_items`](crate::Plugin::menu_items).
+    /// Asks for the plugin's entries for a menu your app opens, like
+    /// [`Plugin::menu_items`](crate::Plugin::menu_items).
     ///
     /// # Examples
     ///
@@ -583,6 +688,8 @@ impl Controller {
 
     /// Tells the plugin the name and colour of the track it is on, like
     /// [`Plugin::set_track`](crate::Plugin::set_track).
+    ///
+    /// See [`Plugin::set_track`](crate::Plugin::set_track) for an example.
     pub fn set_track(&mut self, track: &TrackInfo) -> Reply<()> {
         self.connection
             .ask_for(self.id, Ask::SetTrack(Cow::Borrowed(track)))
@@ -591,6 +698,8 @@ impl Controller {
     /// Asks for the plugin's state. The plugin can keep playing.
     ///
     /// Values that are [pending](Self::pending) at this moment are in [`State::pending`].
+    ///
+    /// See [`Controller`]'s [examples](Controller#examples).
     pub fn save(&mut self, purpose: StatePurpose) -> Reply<State> {
         let pending = self.pending();
         self.connection
@@ -605,13 +714,16 @@ impl Controller {
 
     /// Restores a state that was saved earlier. The plugin can keep playing.
     ///
-    /// The state replaces everything set before: values that were still [pending](Self::pending) are discarded, and the
-    /// ones in [`State::pending`] are set when the answer arrives. A value you set in the meantime wins over the
-    /// restored one, and is sent after the answer.
+    /// The state replaces everything set before: values that were still [pending](Self::pending)
+    /// are discarded, and the ones in [`State::pending`] are set when the answer arrives. A value
+    /// you set in the meantime wins over the restored one, and is sent after the answer.
     ///
-    /// The reply holds the values of [`State::pending`] that could not be set, each with the reason.
+    /// The reply holds the values of [`State::pending`] that could not be set, each with the
+    /// reason.
     ///
     /// If this fails, the values that were pending before still are.
+    ///
+    /// See [`Controller`]'s [examples](Controller#examples).
     pub fn restore(
         &mut self,
         state: &State,
@@ -629,10 +741,12 @@ impl Controller {
         self.replace_values(Ask::Restore(state, purpose), pending, |refused| refused)
     }
 
-    /// Has a CLAP plugin or an Audio Unit load a preset while it is active, like [`Plugin::load_preset`](crate::Plugin::load_preset).
+    /// Has a CLAP plugin or an Audio Unit load a preset while it is active, like
+    /// [`Plugin::load_preset`](crate::Plugin::load_preset).
     ///
-    /// The preset replaces everything set before: values that were still [pending](Self::pending) are discarded. A
-    /// value you set in the meantime wins over the preset's, and is sent after the answer.
+    /// The preset replaces everything set before: values that were still [pending](Self::pending)
+    /// are discarded. A value you set in the meantime wins over the preset's, and is sent after the
+    /// answer.
     ///
     /// If this fails, the values that were pending before still are.
     ///
@@ -662,9 +776,9 @@ impl Controller {
         self.replace_values(ask, Vec::new(), |_| ())
     }
 
-    /// Asks for a call that replaces the plugin's values: those set before it are dropped, and `pending` are set when
-    /// it has succeeded. `done` is given those of them the plugin takes no value for. If the call fails, the values
-    /// from before it stand again.
+    /// Asks for a call that replaces the plugin's values: those set before it are dropped, and
+    /// `pending` are set when it has succeeded. `done` is given those of them the plugin takes no
+    /// value for. If the call fails, the values from before it stand again.
     fn replace_values<T: Send + 'static>(
         &mut self,
         ask: Ask<'_>,
@@ -699,17 +813,21 @@ impl Controller {
         })
     }
 
-    /// Stops the plugin but keeps it loaded, for example to activate it again with another sample rate.
+    /// Stops the plugin but keeps it loaded, for example to activate it again with another sample
+    /// rate.
     ///
-    /// This takes the processor back, so the plugin cannot be deactivated while your audio thread is still using it.
-    /// The reply holds the inactive plugin, and any parameter values and notices that were still waiting.
+    /// This takes the processor back, so the plugin cannot be deactivated while your audio thread
+    /// is still using it. The reply holds the inactive plugin, and any parameter values and notices
+    /// that were still waiting.
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidInput`]: the processor belongs to another plugin. The error holds both halves, and is
-    ///   there at once.
+    /// - [`ErrorKind::InvalidInput`]: the processor belongs to another plugin. The error holds both
+    ///   halves, and is there at once.
     /// - [`ErrorKind::Gone`]: the server or the plugin has ended, so there is nothing to give back.
     ///   [`Server::exit_status`](crate::Server::exit_status) says whether it was the server.
+    ///
+    /// See [`Controller`]'s [examples](Controller#examples).
     #[expect(
         clippy::result_large_err,
         reason = "the failure gives both halves back"
@@ -758,12 +876,14 @@ impl Controller {
 
     /// Stops the plugin, closes it and frees its resources.
     ///
-    /// This takes the processor back, so the plugin cannot be closed while your audio thread is still using it. You do
-    /// not have to wait for the reply: the plugin is closed anyway.
+    /// This takes the processor back, so the plugin cannot be closed while your audio thread is
+    /// still using it. You do not have to wait for the reply: the plugin is closed anyway.
     ///
     /// # Errors
     ///
     /// The same as [`deactivate`](Self::deactivate).
+    ///
+    /// See [`Controller`]'s [examples](Controller#examples).
     #[expect(
         clippy::result_large_err,
         reason = "the failure gives both halves back"

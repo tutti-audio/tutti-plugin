@@ -10,22 +10,25 @@ use crate::server::next_id;
 use crate::{Reply, Server};
 
 impl Server {
-    /// Has the server's audio threads join the audio workgroup of your app's device, or leave it with `None`. macOS only.
+    /// Has the server's audio threads join the audio workgroup of your app's device, or leave it
+    /// with `None`. macOS only.
     ///
-    /// macOS schedules the threads of one workgroup together. Your app's audio thread is in its device's workgroup, and
-    /// it waits for the server's threads in every block. If they are not in it too, macOS can run them late, and the
-    /// audio drops out although the computer is not busy.
+    /// macOS schedules the threads of one workgroup together. Your app's audio thread is in its
+    /// device's workgroup, and it waits for the server's threads in every block. If they are not in
+    /// it too, macOS can run them late, and the audio drops out although the computer is not busy.
     ///
-    /// Call it once after [`spawn`](Server::spawn), and again when your app changes its audio device. It is for all
-    /// plugins of the server, also those you load or activate later. Each active plugin moves to the new workgroup with
-    /// its next block. A plugin that renders [offline](crate::ProcessMode::Offline) does not join.
+    /// Call it once after [`spawn`](Server::spawn), and again when your app changes its audio
+    /// device. It is for all plugins of the server, also those you load or activate later. Each
+    /// active plugin moves to the new workgroup with its next block. A plugin that renders
+    /// [offline](crate::ProcessMode::Offline) does not join.
     ///
     /// If your app has several servers, call it on each, with the same `Workgroup`.
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::Io`]: the system did not let your app give the workgroup to another process, which can happen to an
-    ///   app in a sandbox. The plugins still run, as if you had not called this.
+    /// - [`ErrorKind::Io`]: the system did not let your app give the workgroup to another process,
+    ///   which can happen to an app in a sandbox. The plugins still run, as if you had not called
+    ///   this.
     /// - [`ErrorKind::Gone`]: the server has ended.
     ///
     /// # Examples

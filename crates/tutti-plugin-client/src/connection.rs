@@ -1,9 +1,9 @@
 //! One server process and the three threads that serve it.
 //!
-//! The app's handles share a [`Connection`]; the threads share only [`Shared`], so the last handle's drop is the end of
-//! the server wherever it happens. The reader thread makes handles (a loaded plugin) from a `Weak`, and may be where
-//! the last one is dropped (by a notify function, or with an answer nobody takes): the drop then leaves that thread to end by
-//! itself.
+//! The app's handles share a [`Connection`]; the threads share only [`Shared`], so the last
+//! handle's drop is the end of the server wherever it happens. The reader thread makes handles (a
+//! loaded plugin) from a `Weak`, and may be where the last one is dropped (by a notify function, or
+//! with an answer nobody takes): the drop then leaves that thread to end by itself.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -64,8 +64,8 @@ struct State {
     last_call: u64,
     calls: HashMap<u64, Call>,
     plugins: HashMap<InstanceId, Plugin>,
-    /// What ends the waits of each processor, for when the server has ended. An entry whose processor is gone is
-    /// dropped with the next one added.
+    /// What ends the waits of each processor, for when the server has ended. An entry whose
+    /// processor is gone is dropped with the next one added.
     exchanges: Vec<(DisconnectHandle, Weak<()>)>,
     /// What is set once the server has ended, for what reads it with no lock.
     ended: Vec<Weak<AtomicBool>>,
@@ -100,8 +100,8 @@ struct Sent {
     next: Option<Normalized>,
 }
 
-/// Where the messages about an object of the server's that is no plugin go. It runs on the reader thread, with
-/// nothing locked.
+/// Where the messages about an object of the server's that is no plugin go. It runs on the reader
+/// thread, with nothing locked.
 pub(crate) type Sink = Arc<dyn Fn(wire::ara::Notify) + Send + Sync>;
 
 /// What has arrived for a plugin, or for another object of the server's that has a notify function.
@@ -119,9 +119,10 @@ struct Plugin {
     sets: BTreeMap<ParamId, Sent>,
 }
 
-/// The values of an active plugin's controller. At most one request is on its way for each parameter, and the latest
-/// value waits for its answer, so what waits is bounded by the number of parameters however long the server takes.
-/// Any other request about the plugin takes what waits ahead of it, since it may read those values.
+/// The values of an active plugin's controller. At most one request is on its way for each
+/// parameter, and the latest value waits for its answer, so what waits is bounded by the number of
+/// parameters however long the server takes. Any other request about the plugin takes what waits
+/// ahead of it, since it may read those values.
 impl State {
     fn set_value(&mut self, plugin: InstanceId, id: ParamId, value: Normalized) {
         let sent = self.plugins.get_mut(&plugin);
@@ -357,8 +358,8 @@ impl Connection {
         state.plugins.get(&plugin).and_then(|p| p.notify.clone())
     }
 
-    /// Queues a request that has no answer. What cannot be queued is for a server that has ended, or is longer than a
-    /// message may be.
+    /// Queues a request that has no answer. What cannot be queued is for a server that has ended,
+    /// or is longer than a message may be.
     #[cfg(feature = "ara")]
     pub(crate) fn tell(&self, target: InstanceId, ask: Ask<'_>) -> Result<(), Error> {
         let name = ask.name();
@@ -383,8 +384,8 @@ impl Connection {
         }
     }
 
-    /// Gives the controller of the active `plugin` a value, without waiting. A value that follows one not yet
-    /// answered replaces the one that waits.
+    /// Gives the controller of the active `plugin` a value, without waiting. A value that follows
+    /// one not yet answered replaces the one that waits.
     pub(crate) fn set_value(&self, plugin: InstanceId, id: ParamId, value: Normalized) {
         self.shared.state().set_value(plugin, id, value);
     }
@@ -443,8 +444,8 @@ impl Connection {
             .unwrap_or_default()
     }
 
-    /// Keeps `tracker` up with what the server says of `plugin` from here on. The
-    /// notices not yet taken, from before the plugin was activated and while it was, are given to it now.
+    /// Keeps `tracker` up with what the server says of `plugin` from here on. The notices not yet
+    /// taken, from before the plugin was activated and while it was, are given to it now.
     pub(crate) fn track(&self, plugin: InstanceId, tracker: NoticeTracker) {
         let mut state = self.shared.state();
         if let Some(plugin) = state.plugins.get_mut(&plugin) {
@@ -469,8 +470,8 @@ impl Connection {
         }
     }
 
-    /// Ends the waits of `exchange`'s end here, whose thread or processor has the other end of `alive`, when the
-    /// server ends; at once if it has.
+    /// Ends the waits of `exchange`'s end here, whose thread or processor has the other end of
+    /// `alive`, when the server ends; at once if it has.
     pub(crate) fn watch(&self, exchange: DisconnectHandle, alive: Weak<()>) {
         let mut state = self.shared.state();
         // Under the lock the exit watcher takes after it has recorded the exit.
@@ -494,8 +495,8 @@ impl Connection {
         Reply::failed(failed, Arc::clone(self))
     }
 
-    /// Queues `ask` about `plugin`. `take` makes the reply's value of the answer, on the reader thread, or here when
-    /// the request cannot be sent.
+    /// Queues `ask` about `plugin`. `take` makes the reply's value of the answer, on the reader
+    /// thread, or here when the request cannot be sent.
     pub(crate) fn ask<T: Send + 'static>(
         self: &Arc<Connection>,
         plugin: InstanceId,
@@ -517,7 +518,8 @@ impl Connection {
         })
     }
 
-    /// [`ask`](Self::ask) with OS handles that travel with the request, for a reply whose error is not [`Error`].
+    /// [`ask`](Self::ask) with OS handles that travel with the request, for a reply whose error is
+    /// not [`Error`].
     pub(crate) fn ask_as<T: Send + 'static, E: Taken + Send + 'static>(
         self: &Arc<Connection>,
         plugin: InstanceId,
@@ -628,7 +630,8 @@ fn gone(call: &str, exit: Option<ExitStatus>) -> Error {
     )
 }
 
-/// The exit watcher: end of file alone does not tell, as another process may keep the server's end of the channel open.
+/// The exit watcher: end of file alone does not tell, as another process may keep the server's end
+/// of the channel open.
 fn wait(shared: &Shared, mut leader: Leader, stop: &ShutdownHandle, exited: &SyncSender<()>) {
     if let Ok(status) = shared.group.wait(&mut leader) {
         let _ = shared.exit.set(status);
@@ -756,7 +759,8 @@ fn arrived(shared: &Shared, message: Message) {
     }
 }
 
-/// Runs a notify function. A panic in it is the app's, and must not end the thread that completes the replies.
+/// Runs a notify function. A panic in it is the app's, and must not end the thread that completes
+/// the replies.
 fn raise(notify: Option<Notify>) {
     if let Some(notify) = notify {
         let _ = catch_unwind(AssertUnwindSafe(|| notify()));

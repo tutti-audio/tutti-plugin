@@ -42,8 +42,9 @@ impl EditOutcome {
 
 /// A set of changes to a document. Call [`finish`](Self::finish) at the end.
 ///
-/// It works like `tutti_ara::Edit`, but the changes do not return a `Result`, because the server has not answered yet.
-/// You get all errors from `finish`. If a change fails, those after it are still made.
+/// It works like `tutti_ara::Edit`, but the changes do not return a `Result`, because the server
+/// has not answered yet. You get all errors from `finish`. If a change fails, those after it are
+/// still made.
 ///
 /// If you drop it instead, the changes are kept and the errors are in
 /// [`take_notices`](DocumentController::take_notices).
@@ -111,6 +112,24 @@ impl<'c> Edit<'c> {
     }
 
     /// Changes the document's properties (`updateDocumentProperties`).
+    ///
+    /// # Examples
+    ///
+    /// Rename the song:
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use tutti_plugin_client::ara::DocumentController;
+    /// use tutti_plugin_client::tutti_ara::DocumentProperties;
+    ///
+    /// fn rename(document: &mut DocumentController) -> Result<(), Box<dyn std::error::Error>> {
+    ///     let mut edit = document.edit();
+    ///     edit.update_document(&DocumentProperties::new().with_name("new name"));
+    ///     edit.finish().recv_timeout(Duration::from_secs(10))?;
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn update_document(&mut self, properties: &DocumentProperties<'_>) {
         let call = Call::UpdateDocument(properties.clone());
         self.send("update the document", NUMBER, call);
@@ -144,7 +163,8 @@ impl<'c> Edit<'c> {
         self.send("update a musical context", NUMBER, call);
     }
 
-    /// Says that a musical context's content, such as its tempo or chords, changed (`updateMusicalContextContent`).
+    /// Says that a musical context's content, such as its tempo or chords, changed
+    /// (`updateMusicalContextContent`).
     ///
     /// `range` is where it changed; `None` is everywhere.
     pub fn musical_context_content_changed(
@@ -163,6 +183,8 @@ impl<'c> Edit<'c> {
     }
 
     /// Removes a musical context (`destroyMusicalContext`).
+    ///
+    /// See the [module's example](crate::ara#examples).
     pub fn destroy_musical_context(&mut self, id: MusicalContextId) {
         let call = Call::DestroyMusicalContext(id);
         self.send("destroy a musical context", NUMBER, call);
@@ -195,6 +217,8 @@ impl<'c> Edit<'c> {
     }
 
     /// Removes a region sequence (`destroyRegionSequence`).
+    ///
+    /// See the [module's example](crate::ara#examples).
     pub fn destroy_region_sequence(&mut self, id: RegionSequenceId) {
         let call = Call::DestroyRegionSequence(id);
         self.send("destroy a region sequence", NUMBER, call);
@@ -246,20 +270,35 @@ impl<'c> Edit<'c> {
         self.send("update an audio source's content", RANGE, call);
     }
 
-    /// Switches off an audio source that only your undo history still needs, or switches it on again
-    /// (`deactivateAudioSourceForUndoHistory`).
+    /// Switches off an audio source that only your undo history still needs, or switches it on
+    /// again (`deactivateAudioSourceForUndoHistory`).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_client::ara::Edit;
+    /// use tutti_plugin_client::tutti_ara::AudioSourceId;
+    ///
+    /// /// The user deleted the recording; undo can bring it back.
+    /// fn delete(edit: &mut Edit<'_>, source: AudioSourceId) {
+    ///     edit.set_audio_source_deactivated(source, true);
+    /// }
+    /// ```
     pub fn set_audio_source_deactivated(&mut self, id: AudioSourceId, deactivated: bool) {
         let call = Call::SetAudioSourceDeactivated { id, deactivated };
         self.send("deactivate an audio source", NUMBER, call);
     }
 
     /// Removes an audio source (`destroyAudioSource`).
+    ///
+    /// See the [module's example](crate::ara#examples).
     pub fn destroy_audio_source(&mut self, id: AudioSourceId) {
         let call = Call::DestroyAudioSource(id);
         self.send("destroy an audio source", NUMBER, call);
     }
 
-    /// Creates a modification of `source`: a set of the plugin's edits to it (`createAudioModification`).
+    /// Creates a modification of `source`: a set of the plugin's edits to it
+    /// (`createAudioModification`).
     pub fn create_audio_modification(
         &mut self,
         id: AudioModificationId,
@@ -314,6 +353,8 @@ impl<'c> Edit<'c> {
     }
 
     /// Removes a modification (`destroyAudioModification`).
+    ///
+    /// See the [module's example](crate::ara#examples).
     pub fn destroy_audio_modification(&mut self, id: AudioModificationId) {
         let call = Call::DestroyAudioModification(id);
         self.send("destroy an audio modification", NUMBER, call);
@@ -353,16 +394,18 @@ impl<'c> Edit<'c> {
     }
 
     /// Removes a playback region (`destroyPlaybackRegion`).
+    ///
+    /// See the [module's example](crate::ara#examples).
     pub fn destroy_playback_region(&mut self, id: PlaybackRegionId) {
         let call = Call::DestroyPlaybackRegion(id);
         self.send("destroy a playback region", NUMBER, call);
     }
 
-    /// Restores objects from data that [`DocumentController::store`] or [`DocumentController::store_audio_file_chunk`]
-    /// returned (`restoreObjectsFromArchive`).
+    /// Restores objects from data that [`DocumentController::store`] or
+    /// [`DocumentController::store_audio_file_chunk`] returned (`restoreObjectsFromArchive`).
     ///
-    /// If the data is too large to send between the processes, nothing is sent, and the error is in the outcome like
-    /// any other.
+    /// If the data is too large to send between the processes, nothing is sent, and
+    /// [`Edit::finish`] lists the error like any other.
     pub fn restore(
         &mut self,
         archive: &[u8],
@@ -377,7 +420,29 @@ impl<'c> Edit<'c> {
         self.send("restore from the archive", NUMBER, call);
     }
 
-    /// Asks the plugin to use another algorithm for an audio source (`requestProcessingAlgorithmForAudioSource`).
+    /// Asks the plugin to use another algorithm for an audio source
+    /// (`requestProcessingAlgorithmForAudioSource`).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use tutti_plugin_client::ara::DocumentController;
+    /// use tutti_plugin_client::tutti_ara::AudioSourceId;
+    ///
+    /// // Use the last algorithm the plugin offers.
+    /// fn choose(document: &mut DocumentController, source: AudioSourceId) -> Result<(), Box<dyn std::error::Error>> {
+    ///     let timeout = Duration::from_secs(10);
+    ///     let algorithms = document.processing_algorithms().recv_timeout(timeout)?;
+    ///     if let Some(Ok((index, _))) = algorithms.last() {
+    ///         let mut edit = document.edit();
+    ///         edit.request_algorithm(source, *index);
+    ///         edit.finish().recv_timeout(timeout)?;
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn request_algorithm(&mut self, source: AudioSourceId, index: AlgorithmIndex) {
         let call = Call::RequestAlgorithm { source, index };
         self.send("request a processing algorithm", NUMBER, call);
@@ -385,7 +450,10 @@ impl<'c> Edit<'c> {
 
     /// Ends the edit (`endEditing`) and returns which changes failed.
     ///
-    /// It also does what [`DocumentController::notify_model_updates`] does, and that news arrives before the reply.
+    /// It also does what [`DocumentController::notify_model_updates`] does, and that news arrives
+    /// before the reply.
+    ///
+    /// See the [module's example](crate::ara#examples).
     pub fn finish(mut self) -> Reply<EditOutcome, Error> {
         const CALL: &str = "end editing";
         self.ended = true;

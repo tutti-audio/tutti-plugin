@@ -1,13 +1,48 @@
 # tutti-plugin-client
 
-Using CLAP and VST 3 plugins, and Audio Units on macOS, that run in a server process of their own (`tutti-plugin-server`), so that a plugin that
-crashes or hangs ends that process and not the app. It is not a security sandbox: the server has the user's rights.
+Runs audio plugins in a second process, so that a plugin that crashes or hangs does not take your
+app with it. It works with CLAP, VST 3 and, on macOS, Audio Units.
 
-An app uses it through [`tutti-plugin`](../tutti-plugin), as its `server` module.
+With it you can:
 
-A plugin is loaded, activated and runs blocks as in `tutti-plugin-host`: a `Controller` for the main thread and a
-`Processor` for the audio thread, whose block is sent with `send` and taken with `recv_deadline`.
+- load a plugin in the second process, play it and change its parameters
+- save and restore its state
+- show its window, on its own or, on Windows and X11, inside yours
 
-## Licence
+Most apps use this through [`tutti-plugin`](../tutti-plugin), as its `server` module. It also turns
+your own app into the program the second process runs.
+
+This protects your app from crashes, not from malicious plugins: the second process has all the
+rights of your user.
+
+## Example
+
+```rust,no_run
+use std::time::Duration;
+
+use tutti_plugin_client::{Host, Server};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let timeout = Duration::from_secs(10);
+    // A program that calls `tutti_plugin_server::run`.
+    let server = Server::spawn("tutti-plugin-server", timeout)?;
+
+    let host = Host::new("my app", "1.0");
+    let mut plugin = server.load("Synth.clap", &host).recv_timeout(timeout)?;
+    let ports = plugin.ports().recv_timeout(timeout)?;
+    println!("{} audio outputs", ports.audio_outputs.len());
+
+    plugin.close().recv_timeout(timeout)?;
+    Ok(())
+}
+```
+
+The crate documentation (`cargo doc --open -p tutti-plugin-client`) goes on to playing audio.
+
+## Features
+
+`ara` (off by default): ARA, for plugins such as pitch editors that read a whole recording.
+
+## License
 
 MIT or Apache-2.0, at your option.

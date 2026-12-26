@@ -1,4 +1,5 @@
-//! The client's copy of the playback regions' head and tail times, which the server sends as the plugin's change.
+//! The client's copy of the playback regions' head and tail times, which the server sends as the
+//! plugin's change.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -20,9 +21,11 @@ struct Shared {
     times: SeqLockReader<[f64; 2]>,
 }
 
-/// How much earlier and later than a playback region the plugin's sound starts and ends, for use on the audio thread.
+/// How much earlier and later than a playback region the plugin's sound starts and ends, for use on
+/// the audio thread.
 ///
-/// You get it from [`DocumentController::head_tail_times`](super::DocumentController::head_tail_times).
+/// You get it from
+/// [`DocumentController::head_tail_times`](super::DocumentController::head_tail_times).
 /// [`get`](Self::get) is safe to call in an audio callback: it never allocates, locks or waits.
 ///
 /// Create, clone and drop it outside the audio thread, and give the audio thread a reference.
@@ -43,11 +46,12 @@ impl HeadTailTimes {
     ///
     /// They are updated after each edit, and when the plugin reports a change.
     ///
-    /// Returns `None` if there are no times: before the reply to the edit that created the region, after the region was
-    /// removed, the document was closed or the server ended, and if the plugin's answer was not valid.
+    /// Returns `None` if there are no times: before the reply to the edit that created the region,
+    /// after the region was removed, the document was closed or the server ended, and if the
+    /// plugin's answer was not valid.
     ///
-    /// It can also return `None` once while the times are being updated. So if you get `None` for a region that still
-    /// exists, keep using the last times you had.
+    /// It can also return `None` once while the times are being updated. So if you get `None` for a
+    /// region that still exists, keep using the last times you had.
     #[must_use]
     pub fn get(&self) -> Option<HeadTail> {
         let shared = &self.shared;
@@ -79,8 +83,8 @@ struct Region {
     shared: Arc<Shared>,
 }
 
-/// One document's regions, by the numbers the client gave them. It has a region from the call that creates it until
-/// the server has destroyed it, or has refused to create it.
+/// One document's regions, by the numbers the client gave them. It has a region from the call that
+/// creates it until the server has destroyed it, or has refused to create it.
 pub(super) struct Regions {
     by_number: HashMap<u64, Region>,
     /// The numbers of each id, oldest first: more than one while a destroy is on its way.
@@ -99,8 +103,8 @@ impl Regions {
         }
     }
 
-    /// The number of a region that is being created. An id that is in use has two until the server has refused the
-    /// second.
+    /// The number of a region that is being created. An id that is in use has two until the server
+    /// has refused the second.
     pub(super) fn create(&mut self, id: PlaybackRegionId) -> u64 {
         self.last += 1;
         let writer = SeqLockWriter::new();
