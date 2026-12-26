@@ -346,9 +346,7 @@ impl Converter {
                     self.out.per_note(port, address, note, event);
                 }
             }
-        } else if controller == ControllerNumber::ALL_SOUND_OFF
-            || controller.get() >= ControllerNumber::ALL_NOTES_OFF.get()
-        {
+        } else if controller.ends_notes() {
             for key in (0..=u8::MAX).map_while(NoteNumber::new) {
                 while let Some(id) = self.notes.note_off(address, key) {
                     self.out.events.push(Event::NoteOff {

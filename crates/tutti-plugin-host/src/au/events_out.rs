@@ -5,6 +5,7 @@ use tutti_au::tutti_events::Timed;
 use tutti_au::tutti_ump::assembler::Step;
 use tutti_au::tutti_ump::function_block::GroupsSpanned;
 use tutti_au::tutti_ump::sysex7::Assembler;
+use tutti_midi1::data_format::system_exclusive;
 use tutti_plugin_types::{Event, OutEvent, Output};
 use tutti_plugin_ump::Converter;
 use tutti_units::{Losses, Semitones};
@@ -12,10 +13,6 @@ use tutti_units::{Losses, Semitones};
 /// How far a full pitch bend of one note moves it until the unit says otherwise: MIDI Polyphonic
 /// Expression's figure, as MIDI 2.0 states none.
 const BEND_RANGE: Semitones = Semitones::new(48.0);
-
-/// The bytes around a System Exclusive message.
-const SYSEX_START: u8 = 0xF0;
-const SYSEX_END: u8 = 0xF7;
 
 /// What is remembered of one MIDI output between packets.
 struct Cable {
@@ -70,9 +67,7 @@ impl Receiver {
                 Step::Complete(payload) => {
                     // The payload is no longer than the assembler's room, which this has and two more.
                     self.message.clear();
-                    self.message.push(SYSEX_START);
-                    self.message.extend_from_slice(payload.bytes());
-                    self.message.push(SYSEX_END);
+                    self.message.extend(system_exclusive(payload.bytes()));
                     let data = &self.message;
                     let Some(room) = sysex_room.checked_sub(data.len()) else {
                         self.refused += Losses::refused(1);
