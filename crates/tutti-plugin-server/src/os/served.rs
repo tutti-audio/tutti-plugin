@@ -1,9 +1,10 @@
-//! The server as the OS reaches it from inside its own calls, on Windows and macOS: a window procedure or a delegate
-//! runs while the main thread waits, and has to be answered there.
+//! The server as the OS reaches it from inside its own calls, on Windows and macOS: a window
+//! procedure or a delegate runs while the main thread waits, and has to be answered there.
 //!
-//! The server is lent for the length of a wait ([`during`]), on that thread. A call of the OS's finds it there and takes
-//! it for as long as it uses it, so that a call made meanwhile, from inside a plugin among them, finds none: what it
-//! says is queued, and the server reads it after ([`queued`]).
+//! The server is lent for the length of a wait ([`during`]), on that thread. A call of the OS's
+//! finds it there and takes it for as long as it uses it, so that a call made meanwhile, from
+//! inside a plugin among them, finds none: what it says is queued, and the server reads it after
+//! ([`queued`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;

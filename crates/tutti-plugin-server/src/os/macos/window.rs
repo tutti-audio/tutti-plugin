@@ -1,13 +1,15 @@
-//! The editor windows on macOS: `NSWindow`s of the server's `NSApplication`, which is made for the first of them as an
-//! accessory (no Dock icon, no menu bar).
+//! The editor windows on macOS: `NSWindow`s of the server's `NSApplication`, which is made for the
+//! first of them as an accessory (no Dock icon, no menu bar).
 //!
-//! The server runs no `[NSApp run]`: it takes the application's events after each wait and sends them on. While a user
-//! drags a window's edge or holds a menu open, AppKit runs the run loop itself, in its event-tracking or modal mode, so
-//! a timer in those modes gives the server a turn there. Sizes are in points, as `gui.h` and `iplugview.h` have them on
-//! macOS, so there is no scale.
+//! The server runs no `[NSApp run]`: it takes the application's events after each wait and sends
+//! them on. While a user drags a window's edge or holds a menu open, AppKit runs the run loop
+//! itself, in its event-tracking or modal mode, so a timer in those modes gives the server a turn
+//! there. Sizes are in points, as `gui.h` and `iplugview.h` have them on macOS, so there is no
+//! scale.
 //!
-//! What the VST 3 SDK's sample host does is followed (`editorhost`, `mac/window.mm`): the size a user drags to is asked
-//! of the plugin as it is dragged, the editor's parent is the content view, and a new size keeps the window's top left.
+//! What the VST 3 SDK's sample host does is followed (`editorhost`, `mac/window.mm`): the size a
+//! user drags to is asked of the plugin as it is dragged, the editor's parent is the content view,
+//! and a new size keeps the window's top left.
 
 use std::cell::{Cell, OnceCell};
 use std::ffi::c_void;
@@ -61,7 +63,8 @@ thread_local! {
     static APP: OnceCell<Retained<NSApplication>> = const { OnceCell::new() };
 }
 
-/// Takes the application's events and sends them on; true when there was one. Nothing before the first window.
+/// Takes the application's events and sends them on; true when there was one. Nothing before the
+/// first window.
 pub(super) fn pump() -> bool {
     let Some(app) = APP.with(|app| app.get().cloned()) else {
         return false;
@@ -396,7 +399,8 @@ impl Window {
         1.0
     }
 
-    /// Gives the content view `size`, keeping the window's top left; false for a size no window has.
+    /// Gives the content view `size`, keeping the window's top left; false for a size no window
+    /// has.
     pub(crate) fn resize(&self, size: EditorSize) -> bool {
         let sides = 1..=SIDE;
         if !sides.contains(&size.width) || !sides.contains(&size.height) {
@@ -440,9 +444,10 @@ impl Window {
         self.resize(EditorSize::new(width, height));
     }
 
-    /// Orders the window in front and asks to be the active application. The first time, it centres the window, which
-    /// has its size by then. From macOS 14 the OS decides whether a helper process is activated; the window is in front
-    /// either way, and takes the keyboard once its user clicks it.
+    /// Orders the window in front and asks to be the active application. The first time, it centres
+    /// the window, which has its size by then. From macOS 14 the OS decides whether a helper
+    /// process is activated; the window is in front either way, and takes the keyboard once its
+    /// user clicks it.
     pub(crate) fn show(&self) {
         let Ok((app, _)) = application() else { return };
         served::without(|| {

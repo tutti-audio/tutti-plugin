@@ -12,8 +12,8 @@ use windows_sys::w;
 
 /// The calling thread's real-time priority, to drop on that thread once it has done its work.
 pub(crate) struct Realtime {
-    /// The thread's registration with the multimedia scheduler; `None` where the thread has a priority of its own
-    /// instead, which ends with it.
+    /// The thread's registration with the multimedia scheduler; `None` where the thread has a
+    /// priority of its own instead, which ends with it.
     registration: Option<HANDLE>,
 }
 
@@ -27,9 +27,10 @@ impl Drop for Realtime {
     }
 }
 
-/// Registers the calling thread with the multimedia class scheduler as "Pro Audio", as Windows wants of audio threads.
-/// Where that is refused the thread gets the highest priority of its process's class: the scheduler takes 32 threads of
-/// a process, and may be off. The system asks no period of it.
+/// Registers the calling thread with the multimedia class scheduler as "Pro Audio", as Windows
+/// wants of audio threads. Where that is refused the thread gets the highest priority of its
+/// process's class: the scheduler takes 32 threads of a process, and may be off. The system asks no
+/// period of it.
 pub(crate) fn realtime(_period: Duration) -> io::Result<Realtime> {
     let mut group = 0;
     // SAFETY: a NUL-terminated name, and 0 to ask for a group of its own, whose number is written to a live local.

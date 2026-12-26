@@ -3,8 +3,8 @@
 use tutti_param::ParamId;
 use tutti_plugin_wire::block::{self, Put};
 
-/// Each parameter once, with whether a gesture is open on it now, so never longer than the number of parameters, which
-/// is the room it was allocated with.
+/// Each parameter once, with whether a gesture is open on it now, so never longer than the number
+/// of parameters, which is the room it was allocated with.
 pub(super) struct Gestures(Vec<(ParamId, bool)>);
 
 impl Gestures {
@@ -20,7 +20,8 @@ impl Gestures {
         }
     }
 
-    /// Writes `most` at most, behind their count; those a reply has no room for go with the next one.
+    /// Writes `most` at most, behind their count; those a reply has no room for go with the next
+    /// one.
     pub(super) fn put(&mut self, put: &mut Put<'_>, most: usize) {
         let said = self.0.len().min(most);
         put.count(said);

@@ -1,18 +1,20 @@
-//! The editor windows on X11, over a connection of the server's own, made for the first window: top-level ones, and
-//! ones inside a window of the app's.
+//! The editor windows on X11, over a connection of the server's own, made for the first window:
+//! top-level ones, and ones inside a window of the app's.
 //!
-//! `gui.h` and `iplugview.h` ask that the window an editor is put in speaks XEmbed: a window the plugin makes inside it
-//! and marks with `_XEMBED_INFO` is told it is embedded and mapped, hears of the window's focus, and gets the keys the
-//! window gets, as the VST 3 SDK's sample host does it. A plugin's window without the mark is its own to map.
+//! `gui.h` and `iplugview.h` ask that the window an editor is put in speaks XEmbed: a window the
+//! plugin makes inside it and marks with `_XEMBED_INFO` is told it is embedded and mapped, hears of
+//! the window's focus, and gets the keys the window gets, as the VST 3 SDK's sample host does it. A
+//! plugin's window without the mark is its own to map.
 //!
-//! The display's scale is `Xft.dpi` of the root window's resources over 96, which desktops set, and is read again
-//! when they change. A window inside the app's is told the app's scale instead.
+//! The display's scale is `Xft.dpi` of the root window's resources over 96, which desktops set, and
+//! is read again when they change. A window inside the app's is told the app's scale instead.
 //!
-//! Inside the app's window, the focus and the position are kept as yabridge keeps them. The window manager knows
-//! nothing of the server's window, so it takes the keyboard focus when the pointer enters it, while the app is the
-//! active window, and gives it back when the pointer leaves. A plugin's window learns where it is on the screen only
-//! from the events of its own parent, which does not move when the app's window does: it is sent a `ConfigureNotify`
-//! with its place on the root window, as ICCCM 4.1.5 has a window manager send one.
+//! Inside the app's window, the focus and the position are kept as yabridge keeps them. The window
+//! manager knows nothing of the server's window, so it takes the keyboard focus when the pointer
+//! enters it, while the app is the active window, and gives it back when the pointer leaves. A
+//! plugin's window learns where it is on the screen only from the events of its own parent, which
+//! does not move when the app's window does: it is sent a `ConfigureNotify` with its place on the
+//! root window, as ICCCM 4.1.5 has a window manager send one.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -60,17 +62,19 @@ struct State {
     id: u32,
     /// The size the server last gave or was last told.
     size: Cell<(u32, u32)>,
-    /// The request that gave the last size: what the server says of the window before it is of an earlier one.
+    /// The request that gave the last size: what the server says of the window before it is of an
+    /// earlier one.
     asked: Cell<u64>,
-    /// The size from outside that was last answered with another one, until the window has had a size asked of it. A
-    /// window manager that keeps its own size says that one again.
+    /// The size from outside that was last answered with another one, until the window has had a
+    /// size asked of it. A window manager that keeps its own size says that one again.
     corrected: Cell<Option<(u32, u32)>>,
     resizable: Cell<bool>,
     focused: Cell<bool>,
     /// The window the plugin made inside, 0 for none.
     child: Cell<u32>,
     embedded: Cell<bool>,
-    /// The last key that reached the window, for the plugin's window if the plugin does not take it.
+    /// The last key that reached the window, for the plugin's window if the plugin does not take
+    /// it.
     key: Cell<Option<(bool, KeyPressEvent)>>,
     /// The app's window this one is inside, for one that is not a top-level window.
     inside: Option<u32>,
@@ -408,14 +412,16 @@ impl State {
         let _ = connection.flush();
     }
 
-    /// The window with the keyboard focus. The display is asked: after a short visit of the pointer's, the event that
-    /// says the focus came is still to be read when the one that says the pointer left is.
+    /// The window with the keyboard focus. The display is asked: after a short visit of the
+    /// pointer's, the event that says the focus came is still to be read when the one that says the
+    /// pointer left is.
     fn focus_now(&self) -> Option<u32> {
         let asked = self.display.connection.get_input_focus().ok()?;
         asked.reply().ok().map(|now| now.focus)
     }
 
-    /// The pointer left: the keyboard goes back to where it was, unless something else has taken it since.
+    /// The pointer left: the keyboard goes back to where it was, unless something else has taken it
+    /// since.
     fn give_focus_back(&self) {
         // `focused` is also true while a window inside this one has it.
         if let Some(before) = self.before.take()
@@ -479,7 +485,8 @@ impl State {
             .send_event(false, child, EventMask::NO_EVENT, event);
     }
 
-    /// A window that does not resize says so to the window manager by holding its size at both ends.
+    /// A window that does not resize says so to the window manager by holding its size at both
+    /// ends.
     fn hint(&self) {
         let (width, height) = self.size.get();
         let mut hints = WmSizeHints::new();
@@ -531,8 +538,9 @@ impl Window {
         state.display.connection.sync().is_ok()
     }
 
-    /// Asks for `size` in answer to `outside`, a size the window was given. When the window is given `outside` again
-    /// without having had `size`, no [`Event::Resized`] says so, and the window is left as it is.
+    /// Asks for `size` in answer to `outside`, a size the window was given. When the window is
+    /// given `outside` again without having had `size`, no [`Event::Resized`] says so, and the
+    /// window is left as it is.
     pub(crate) fn correct_size(&self, outside: EditorSize, size: EditorSize) {
         if self.resize(size) {
             self.0.corrected.set(Some((outside.width, outside.height)));
@@ -548,7 +556,8 @@ impl Window {
         self.0.hint();
     }
 
-    /// Maps the window. A top-level one goes above the others, and the window manager is asked to activate it (EWMH).
+    /// Maps the window. A top-level one goes above the others, and the window manager is asked to
+    /// activate it (EWMH).
     pub(crate) fn show(&self) {
         let state = &self.0;
         let display = &state.display;

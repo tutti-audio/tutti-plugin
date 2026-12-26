@@ -1,8 +1,10 @@
-//! The app's audio, asked of the client: the server's side of the exchanges a document was made with.
+//! The app's audio, asked of the client: the server's side of the exchanges a document was made
+//! with.
 //!
-//! A plugin's thread takes a free exchange, waiting for one while all are busy, asks, and waits with no deadline: the
-//! wait ends with the client's answer, or when the client's end of the exchange is gone, which the channel's reader
-//! makes so when the client process ends. A read longer than a reply is made in parts.
+//! A plugin's thread takes a free exchange, waiting for one while all are busy, asks, and waits
+//! with no deadline: the wait ends with the client's answer, or when the client's end of the
+//! exchange is gone, which the channel's reader makes so when the client process ends. A read
+//! longer than a reply is made in parts.
 
 use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -136,8 +138,8 @@ fn unreadable() -> ReadError {
     ReadError::new("the app's answer cannot be read")
 }
 
-/// The app's panic goes on here, without the panic hook, so that `tutti-ara` does what it does with one in process:
-/// counts it, and for a read lets the reader read no more.
+/// The app's panic goes on here, without the panic hook, so that `tutti-ara` does what it does with
+/// one in process: counts it, and for a read lets the reader read no more.
 fn panicked() -> ! {
     resume_unwind(Box::new("the app's audio access panicked"))
 }
@@ -145,7 +147,8 @@ fn panicked() -> ! {
 /// The app's audio access, over the exchanges of one document.
 pub(super) struct AppAudio(Arc<Exchanges>);
 
-/// Opens the client's ends of a document's exchanges: `handles` are those of `count` of them, one after another.
+/// Opens the client's ends of a document's exchanges: `handles` are those of `count` of them, one
+/// after another.
 pub(super) fn open(count: u32, handles: Vec<OwnedHandle>, ends: &Ends) -> Result<AppAudio, Error> {
     let refused = |what: &str| {
         let what = format!("create the document controller: {what}");
@@ -214,7 +217,8 @@ impl AudioAccess for AppAudio {
     }
 }
 
-/// A reader the client has, by its number. Dropping it waits until the client has dropped the app's.
+/// A reader the client has, by its number. Dropping it waits until the client has dropped the
+/// app's.
 struct Remote {
     exchanges: Arc<Exchanges>,
     reader: u64,
@@ -274,8 +278,8 @@ impl Drop for Remote {
     }
 }
 
-/// Copies `part` frames of every channel out of `data`, planar, into `buffers` from frame `at`. A channel the plugin
-/// gave no buffer for is left out.
+/// Copies `part` frames of every channel out of `data`, planar, into `buffers` from frame `at`. A
+/// channel the plugin gave no buffer for is left out.
 fn place(buffers: &mut AudioBuffers<'_>, at: usize, part: usize, data: &[u8]) {
     for channel in 0..buffers.channels().count() {
         if buffers.is_64_bit() {

@@ -21,9 +21,9 @@ impl Instance {
 }
 
 impl Plugins {
-    /// What the plugins' run loops wait for: their descriptors, each with its plugin, and when the earliest timer is
-    /// due. Read before each wait, since any call into a plugin may change them. The editor windows' descriptor is
-    /// among them, under `None`.
+    /// What the plugins' run loops wait for: their descriptors, each with its plugin, and when the
+    /// earliest timer is due. Read before each wait, since any call into a plugin may change them.
+    /// The editor windows' descriptor is among them, under `None`.
     pub(crate) fn waits(&mut self) -> (Vec<(Option<InstanceId>, Descriptor)>, Option<Instant>) {
         let mut watch = Vec::new();
         let mut deadline: Option<Instant> = None;
@@ -40,8 +40,9 @@ impl Plugins {
         (watch, deadline)
     }
 
-    /// Calls the plugins for what a wait found, each once: its ready descriptors and its due timers. Then takes what
-    /// each plugin that was called raised, since what a plugin raises on this thread runs no wake.
+    /// Calls the plugins for what a wait found, each once: its ready descriptors and its due
+    /// timers. Then takes what each plugin that was called raised, since what a plugin raises on
+    /// this thread runs no wake.
     pub(crate) fn serve(&mut self, woken: Woken<Option<InstanceId>>) {
         let mut called = Vec::new();
         for (&id, instance) in &mut self.plugins {

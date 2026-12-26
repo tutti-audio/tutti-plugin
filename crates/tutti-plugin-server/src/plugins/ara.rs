@@ -1,8 +1,9 @@
-//! The ARA objects of this server, all on the main thread: the server runs `tutti-ara`'s own, and answers the plugin's
-//! questions itself, from what the client sent ahead.
+//! The ARA objects of this server, all on the main thread: the server runs `tutti-ara`'s own, and
+//! answers the plugin's questions itself, from what the client sent ahead.
 //!
-//! Every request here is taken by the main loop's pass alone, so no call of ARA's runs under a plugin's frames, also
-//! not under a licensing dialog's loop. What a document has to say after a request is sent ahead of its answer.
+//! Every request here is taken by the main loop's pass alone, so no call of ARA's runs under a
+//! plugin's frames, also not under a licensing dialog's loop. What a document has to say after a
+//! request is sent ahead of its answer.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,7 +31,8 @@ pub(crate) use samples::Ends;
 use document::{Document, asserts, content_of};
 use services::{Songs, services_of};
 
-/// What of ARA a plugin has: its bind. A field of the instance after the plugin, so that the plugin goes first.
+/// What of ARA a plugin has: its bind. A field of the instance after the plugin, so that the plugin
+/// goes first.
 pub(crate) type Extension = Option<ExtensionInstance>;
 
 /// The objects that are no plugin's, by the client's numbers.
@@ -76,7 +78,8 @@ impl Plugins {
         true
     }
 
-    /// Reads what the documents whose plugins raised their wake have to say; true when there was one.
+    /// Reads what the documents whose plugins raised their wake have to say; true when there was
+    /// one.
     pub(super) fn ara_attend(&mut self) -> bool {
         let raised = self
             .ara
@@ -300,7 +303,8 @@ impl Plugins {
         Ok(answer)
     }
 
-    /// Creates the document `document` of the initialization `initialized`, over `audio` exchanges from `handles`.
+    /// Creates the document `document` of the initialization `initialized`, over `audio` exchanges
+    /// from `handles`.
     fn ara_create(
         &mut self,
         initialized: InstanceId,

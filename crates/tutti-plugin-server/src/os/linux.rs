@@ -28,8 +28,8 @@ pub(crate) struct MainLoop {
 }
 
 impl MainLoop {
-    /// Also keeps the process alive when a plugin makes an X11 error, as the toolkit of a host's own windows does:
-    /// see [`ignore_x_errors`].
+    /// Also keeps the process alive when a plugin makes an X11 error, as the toolkit of a host's
+    /// own windows does: see [`ignore_x_errors`].
     pub(crate) fn new() -> io::Result<(MainLoop, Waker)> {
         ignore_x_errors();
         let event = File::from(eventfd(0, EventfdFlags::NONBLOCK | EventfdFlags::CLOEXEC)?);
@@ -76,11 +76,12 @@ impl MainLoop {
     }
 }
 
-/// Has Xlib ignore the errors the X server answers with. Its own handler ends the process, and JUCE's plugins, which make
-/// some for every window, leave the handler to the host: GTK and Qt each set one.
+/// Has Xlib ignore the errors the X server answers with. Its own handler ends the process, and
+/// JUCE's plugins, which make some for every window, leave the handler to the host: GTK and Qt each
+/// set one.
 ///
-/// Xlib has one handler for the process, whose plugins load the same `libX11.so.6` later. Without that library no
-/// plugin uses it.
+/// Xlib has one handler for the process, whose plugins load the same `libX11.so.6` later. Without
+/// that library no plugin uses it.
 fn ignore_x_errors() {
     type Handler = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
     unsafe extern "C" fn ignore(_display: *mut c_void, _error: *mut c_void) -> c_int {

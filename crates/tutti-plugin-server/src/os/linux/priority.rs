@@ -8,8 +8,8 @@ use thread_priority::unix::{
 };
 use thread_priority::{Error, ThreadPriority, ThreadPriorityValue};
 
-/// Where the thread stands among the real-time ones, of thread-priority's 0 to 99: high, and below the top, which
-/// audio systems keep for their drivers.
+/// Where the thread stands among the real-time ones, of thread-priority's 0 to 99: high, and below
+/// the top, which audio systems keep for their drivers.
 const PRIORITY: u8 = 70;
 
 // What is asked once the system has refused: `ask`, whose `Error` says why the thread has no priority.
@@ -26,8 +26,8 @@ mod fallback;
 /// The calling thread's real-time priority, which ends with the thread.
 pub(crate) struct Realtime;
 
-/// Gives the calling thread real-time priority: it takes an `rtprio` limit or `CAP_SYS_NICE`, or, with the `rtkit`
-/// feature, the RealtimeKit service. The system asks no period of it.
+/// Gives the calling thread real-time priority: it takes an `rtprio` limit or `CAP_SYS_NICE`, or,
+/// with the `rtkit` feature, the RealtimeKit service. The system asks no period of it.
 pub(crate) fn realtime(_period: Duration) -> Result<Realtime, fallback::Error> {
     system()
         .or_else(|refused| fallback::ask(refused, PRIORITY))

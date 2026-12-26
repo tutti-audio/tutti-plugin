@@ -1,8 +1,9 @@
-//! The app's audio workgroup, which the audio threads join so that macOS schedules them with the app's own audio thread.
+//! The app's audio workgroup, which the audio threads join so that macOS schedules them with the
+//! app's own audio thread.
 //!
-//! The main thread sets it and each audio thread follows. Every workgroup the app sets is linked to the one before it
-//! and kept until the server ends: an app sets one when its audio device changes, and an audio thread then never frees
-//! one, nor is in one that is gone.
+//! The main thread sets it and each audio thread follows. Every workgroup the app sets is linked to
+//! the one before it and kept until the server ends: an app sets one when its audio device changes,
+//! and an audio thread then never frees one, nor is in one that is gone.
 
 use std::io;
 use std::ptr;
@@ -36,8 +37,8 @@ impl CurrentWorkgroup {
         CurrentWorkgroup(Link::new(None))
     }
 
-    /// Opens the workgroup the app gave `name`, for every audio thread to join; with no name they leave. On an error
-    /// they stay in the one they have.
+    /// Opens the workgroup the app gave `name`, for every audio thread to join; with no name they
+    /// leave. On an error they stay in the one they have.
     pub(crate) fn set(&mut self, name: Option<&str>) -> io::Result<()> {
         let link = Link::new(name.map(Workgroup::open).transpose()?);
         // The main thread alone sets, always on the last link, so there is no other next one.
@@ -64,7 +65,8 @@ impl Membership {
         membership
     }
 
-    /// Moves to the workgroup the app has set since, if it has. It allocates, frees and waits for nothing.
+    /// Moves to the workgroup the app has set since, if it has. It allocates, frees and waits for
+    /// nothing.
     pub(crate) fn update(&mut self) {
         let mut last = self.link;
         while let Some(next) = last.next.get() {

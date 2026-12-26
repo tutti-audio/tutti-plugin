@@ -1,8 +1,9 @@
-//! RealtimeKit, the Linux system service that gives a thread of an ordinary process real-time priority, over D-Bus.
+//! RealtimeKit, the Linux system service that gives a thread of an ordinary process real-time
+//! priority, over D-Bus.
 //!
-//! The service has its own terms: it gives at most `MaxRealtimePriority`, and only to a process whose
-//! `RLIMIT_RTTIME` is at most `RTTimeUSecMax`. Under that limit a real-time thread that runs for that long without
-//! blocking has the kernel end the whole process.
+//! The service has its own terms: it gives at most `MaxRealtimePriority`, and only to a process
+//! whose `RLIMIT_RTTIME` is at most `RTTimeUSecMax`. Under that limit a real-time thread that runs
+//! for that long without blocking has the kernel end the whole process.
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -22,7 +23,8 @@ const WAIT: Duration = Duration::from_secs(1);
 
 type Cause = Box<dyn StdError + Send + Sync>;
 
-/// Why the thread has no real-time priority: what the system refused, and what kept RealtimeKit from giving it.
+/// Why the thread has no real-time priority: what the system refused, and what kept RealtimeKit
+/// from giving it.
 #[derive(Debug)]
 pub(crate) struct Error {
     system: thread_priority::Error,

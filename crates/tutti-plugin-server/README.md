@@ -1,17 +1,19 @@
 # tutti-plugin-server
 
-The process plugins run in for `tutti-plugin-client`, so that a plugin that crashes or hangs ends this process and not
-the app. It runs `tutti-plugin-host`; the formats are its features (`clap`, `vst3` and `au`, for Audio Units on macOS;
-none is on by default, and one is needed). On Linux, its audio threads take real-time priority from the system, or else from the RealtimeKit
-service (feature `rtkit`, on by default); the crate's docs say on what terms.
+The process that audio plugins run in when an app keeps them out of its own process. A plugin that
+crashes or hangs then ends this process, and the app keeps running.
 
-An app ships no server program: `ChildProgram::init` of [`tutti-plugin`](../tutti-plugin) makes the app its own. The
-server is `run()`, called on the main thread of the process the client started, and it must be built from the same
-revision as the client. The package's executable is that call alone.
+Most apps need nothing from this crate: use [`tutti-plugin`](../tutti-plugin), which turns your own
+app into the server program. `tutti-plugin-client` is what starts a server and speaks to it.
 
-The server's main thread is the plugins' main thread: their timers, descriptors and window messages are served there,
-as each OS has it, with no call of the app's.
+A server program of your own is one call, `tutti_plugin_server::run()`, on its main thread. It must
+be built from the same revision as the client.
 
-## Licence
+The plugin formats are features (`clap`, `vst3`, and `au` for Audio Units on macOS). None is on by
+default, and you need at least one. On Linux, audio threads get real-time priority from the system,
+or else from the RealtimeKit service (feature `rtkit`, on by default). The crate documentation
+(`cargo doc --open -p tutti-plugin-server --features clap,vst3`) says on what terms.
+
+## License
 
 MIT or Apache-2.0, at your option.

@@ -1,4 +1,5 @@
-//! The connection to the X display, and what is read of the display over it: its atoms, scale and keyboard.
+//! The connection to the X display, and what is read of the display over it: its atoms, scale and
+//! keyboard.
 
 use std::cell::Cell;
 use std::io;

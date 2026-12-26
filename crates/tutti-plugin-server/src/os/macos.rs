@@ -1,9 +1,10 @@
-//! The main loop over the thread's `CFRunLoop`, so that a plugin's own run-loop sources and timers and, on the main
-//! thread, the main dispatch queue run while the server waits.
+//! The main loop over the thread's `CFRunLoop`, so that a plugin's own run-loop sources and timers
+//! and, on the main thread, the main dispatch queue run while the server waits.
 //!
-//! The descriptors, the plugins' and the wake's, are in one kqueue, which the run loop watches through a
-//! `CFFileDescriptor`: Apple's way of putting a kqueue on a run loop. The wake is a write to a pipe in it rather than
-//! `CFRunLoopWakeUp`, which takes the run loop's lock and is so not for an audio thread.
+//! The descriptors, the plugins' and the wake's, are in one kqueue, which the run loop watches
+//! through a `CFFileDescriptor`: Apple's way of putting a kqueue on a run loop. The wake is a write
+//! to a pipe in it rather than `CFRunLoopWakeUp`, which takes the run loop's lock and is so not for
+//! an audio thread.
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -36,7 +37,8 @@ pub(crate) use priority::realtime;
 pub(crate) use window::{Window, Windows};
 pub(crate) use workgroup::{CurrentWorkgroup, Membership};
 
-/// Runs `pass` in an autorelease pool, which what AppKit and a plugin's Objective-C hand out unowned goes into.
+/// Runs `pass` in an autorelease pool, which what AppKit and a plugin's Objective-C hand out
+/// unowned goes into.
 pub(crate) fn pool<R>(pass: impl FnOnce() -> R) -> R {
     objc2::rc::autoreleasepool(|_| pass())
 }
@@ -45,8 +47,8 @@ pub(crate) fn pool<R>(pass: impl FnOnce() -> R) -> R {
 const FOREVER: f64 = 1e10;
 
 thread_local! {
-    /// How many runs of the default mode are on this thread's stack: more than one while a plugin runs the loop itself,
-    /// from a call inside ours.
+    /// How many runs of the default mode are on this thread's stack: more than one while a plugin
+    /// runs the loop itself, from a call inside ours.
     static DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -131,8 +133,8 @@ impl MainLoop {
         Ok((main_loop, waker))
     }
 
-    /// Runs the run loop once it has something to do, or until `until`: it ends after the first thing that woke it,
-    /// so that the caller reads again what that may have changed.
+    /// Runs the run loop once it has something to do, or until `until`: it ends after the first
+    /// thing that woke it, so that the caller reads again what that may have changed.
     pub(crate) fn wait<K: Copy>(
         &mut self,
         until: Option<Instant>,
@@ -286,8 +288,8 @@ fn change(queue: &OwnedFd, fd: RawFd, filter: i16, flags: u16) -> io::Result<()>
 /// The queue is readable: the run loop is awake, which is all that is needed.
 extern "C" fn ready(_: CFFileDescriptorRef, _: usize, _: *mut c_void) {}
 
-/// Ends a run of ours once it has woken: what it then does, a timer of a plugin's among it, may have changed what to
-/// wait for. A run a plugin starts inside ours is left alone.
+/// Ends a run of ours once it has woken: what it then does, a timer of a plugin's among it, may
+/// have changed what to wait for. A run a plugin starts inside ours is left alone.
 extern "C" fn observe(_: CFRunLoopObserverRef, activity: CFRunLoopActivity, _: *mut c_void) {
     DEPTH.with(|depth| {
         if activity == kCFRunLoopEntry {

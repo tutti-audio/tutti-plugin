@@ -53,8 +53,8 @@ pub(super) struct Ended {
     pub(super) plugin: Option<(Plugin, Vec<Notice>)>,
 }
 
-/// Activates `plugin` and starts its audio thread. Returns what the instance now is (nothing, for a plugin that was
-/// lost) and the answer.
+/// Activates `plugin` and starts its audio thread. Returns what the instance now is (nothing, for a
+/// plugin that was lost) and the answer.
 pub(super) fn activate<F: Width>(
     id: InstanceId,
     plugin: Plugin,

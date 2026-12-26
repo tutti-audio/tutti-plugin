@@ -1,5 +1,5 @@
-//! The services a document's plugin is answered by: the song's content, from what the client last sent of it, and the
-//! wake of its playback requests.
+//! The services a document's plugin is answered by: the song's content, from what the client last
+//! sent of it, and the wake of its playback requests.
 
 use std::collections::HashMap;
 use std::sync::Arc;

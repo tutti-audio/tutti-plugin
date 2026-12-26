@@ -47,7 +47,8 @@ impl Wakes {
         (Wakes { reader, channel }, waker)
     }
 
-    /// Takes the wake, once the descriptor is readable. What the wakers left is to be looked at after this.
+    /// Takes the wake, once the descriptor is readable. What the wakers left is to be looked at
+    /// after this.
     pub(super) fn clear(&self) {
         // Read first: a wake that writes after the flag is cleared then stays to be read.
         let mut bytes = [0; 64];

@@ -26,7 +26,8 @@ pub(crate) enum Taker {
 /// The queue, in the order the client sent.
 pub(crate) struct Inbox {
     events: Receiver<Event>,
-    /// Taken off the queue by a turn and left for the pass; all that the queue holds comes after it.
+    /// Taken off the queue by a turn and left for the pass; all that the queue holds comes after
+    /// it.
     left: Option<Event>,
 }
 
@@ -35,8 +36,8 @@ impl Inbox {
         Inbox { events, left: None }
     }
 
-    /// The next event for `taker`, without waiting; `None` when there is none it may take. A turn takes nothing that
-    /// ends something, and so nothing after it either.
+    /// The next event for `taker`, without waiting; `None` when there is none it may take. A turn
+    /// takes nothing that ends something, and so nothing after it either.
     pub(crate) fn next(&mut self, taker: Taker) -> Option<Event> {
         let event = match self.left.take() {
             Some(event) => event,

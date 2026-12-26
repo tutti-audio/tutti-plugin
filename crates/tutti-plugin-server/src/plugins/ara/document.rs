@@ -1,4 +1,5 @@
-//! One document of this server: its edit cycle, the times of its regions and the calls made of its controller.
+//! One document of this server: its edit cycle, the times of its regions and the calls made of its
+//! controller.
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -106,7 +107,8 @@ impl Document {
         }
     }
 
-    /// Makes one call of the cycle `number`, if that is the open one; what the client is to hear of it now.
+    /// Makes one call of the cycle `number`, if that is the open one; what the client is to hear of
+    /// it now.
     pub(super) fn edit(&mut self, number: u64, place: u32, call: Call<'_>) -> Option<Notify> {
         let destroys = call.destroys();
         let creates = match &call {
@@ -154,8 +156,8 @@ impl Document {
         })
     }
 
-    /// Asks the plugin for the head and tail time of every region after a cycle, else of those `events` report
-    /// changed; what differs from what the client has.
+    /// Asks the plugin for the head and tail time of every region after a cycle, else of those
+    /// `events` report changed; what differs from what the client has.
     pub(super) fn ask_times(&mut self, events: &[Event]) -> impl Iterator<Item = Notify> + use<> {
         let mut told = Vec::new();
         let mut ask = |timed: &mut Timed| {
@@ -182,7 +184,8 @@ impl Document {
         told.into_iter()
     }
 
-    /// Ends the cycle `number`, with `notifyModelUpdates` for `finish`; the calls of it that failed.
+    /// Ends the cycle `number`, with `notifyModelUpdates` for `finish`; the calls of it that
+    /// failed.
     pub(super) fn end(&mut self, number: u64, finish: bool) -> Result<Vec<(u32, Error)>, Error> {
         if let Some(cycle) = self.cycle.take_if(|cycle| cycle.number == number) {
             self.ask_all = true;

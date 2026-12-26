@@ -1,5 +1,5 @@
-//! How long an audio callback takes through a server against in process, and how many blocks miss a deadline of half
-//! their length. It runs for about a minute; run it on an idle machine:
+//! How long an audio callback takes through a server against in process, and how many blocks miss a
+//! deadline of half their length. It runs for about a minute; run it on an idle machine:
 //!
 //! ```sh
 //! cargo build --release -p tutti-shared-plugin
@@ -9,10 +9,11 @@
 //! A number after `measure` is the microseconds a wait for the server spins before it sleeps
 //! (`Processor::set_spin`).
 //!
-//! Each callback runs the host's test plugin (stereo and a mono side chain, next to no work of its own, so the figures
-//! are the cost of getting there and back) once per loaded instance: in process one after another, in the server all
-//! sent and then all received. Callbacks come at the block's period at 48 kHz, so the server's threads are woken from
-//! sleep as they are under a device. The server is this program, started by itself.
+//! Each callback runs the host's test plugin (stereo and a mono side chain, next to no work of its
+//! own, so the figures are the cost of getting there and back) once per loaded instance: in process
+//! one after another, in the server all sent and then all received. Callbacks come at the block's
+//! period at 48 kHz, so the server's threads are woken from sleep as they are under a device. The
+//! server is this program, started by itself.
 
 // The server's own: the measuring thread asks for the priority the server's audio threads do.
 #[cfg_attr(target_os = "macos", path = "../src/os/macos/priority.rs")]

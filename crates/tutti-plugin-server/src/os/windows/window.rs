@@ -1,21 +1,24 @@
-//! The editor windows on Windows, of one class, whose procedure tells the server what happens to them: top-level ones,
-//! and children of a window of the app's.
+//! The editor windows on Windows, of one class, whose procedure tells the server what happens to
+//! them: top-level ones, and children of a window of the app's.
 //!
-//! What the VST 3 SDK's sample host does is followed (`editorhost`, `win32/window.cpp`): the size a user drags to is
-//! asked of the plugin in `WM_SIZING`, a change of DPI is told as a new scale, and the window gives the focus on to the
-//! plugin's window inside it. Windows moves, sizes and tracks menus in loops of its own, inside the window procedure,
-//! so each window has a timer whose `WM_TIMER` gives the server a turn there.
+//! What the VST 3 SDK's sample host does is followed (`editorhost`, `win32/window.cpp`): the size a
+//! user drags to is asked of the plugin in `WM_SIZING`, a change of DPI is told as a new scale, and
+//! the window gives the focus on to the plugin's window inside it. Windows moves, sizes and tracks
+//! menus in loops of its own, inside the window procedure, so each window has a timer whose
+//! `WM_TIMER` gives the server a turn there.
 //!
-//! A child of another process's window shares its input with it: the system attaches the two threads' queues, and what
-//! is sent between them is waited for. So the child is made with `WS_EX_NOPARENTNOTIFY`, passes no notice of the
-//! plugin's windows or of a cursor up, and takes no activation. What is left goes to the app's thread: the system's own
-//! messages when a window is made or destroyed inside it and when the focus moves, and a click's `WM_MOUSEACTIVATE` or
-//! a wheel nothing took, which `DefWindowProc` passes to the parent.
+//! A child of another process's window shares its input with it: the system attaches the two
+//! threads' queues, and what is sent between them is waited for. So the child is made with
+//! `WS_EX_NOPARENTNOTIFY`, passes no notice of the plugin's windows or of a cursor up, and takes no
+//! activation. What is left goes to the app's thread: the system's own messages when a window is
+//! made or destroyed inside it and when the focus moves, and a click's `WM_MOUSEACTIVATE` or a
+//! wheel nothing took, which `DefWindowProc` passes to the parent.
 //!
-//! A window shares its parent's DPI awareness context, since a parent hosts no child of a higher one, also with mixed
-//! hosting (`SetThreadDpiHostingBehavior`, which is for the thread that made the parent, and lets it host lower ones
-//! only). The plugin is called with the thread in that context ([`Window::within`]), so its windows are made in it, and
-//! sizes are in the units of the app's window.
+//! A window shares its parent's DPI awareness context, since a parent hosts no child of a higher
+//! one, also with mixed hosting (`SetThreadDpiHostingBehavior`, which is for the thread that made
+//! the parent, and lets it host lower ones only). The plugin is called with the thread in that
+//! context ([`Window::within`]), so its windows are made in it, and sizes are in the units of the
+//! app's window.
 
 use std::cell::Cell;
 use std::io;
@@ -242,7 +245,8 @@ fn frame(window: HWND) -> (i32, i32) {
     )
 }
 
-/// `WM_SIZING`: puts in `rect`, the window the user drags to by `edge`, the size the plugin would have.
+/// `WM_SIZING`: puts in `rect`, the window the user drags to by `edge`, the size the plugin would
+/// have.
 fn constrain(state: &State, edge: u32, rect: &mut RECT) {
     let (wide, high) = frame(state.window.get());
     let asked = EditorSize::new(
@@ -269,7 +273,8 @@ fn constrain(state: &State, edge: u32, rect: &mut RECT) {
     }
 }
 
-/// The name of the virtual key `key`, and whether it is on the number pad. `extended` is the key's flag of that name.
+/// The name of the virtual key `key`, and whether it is on the number pad. `extended` is the key's
+/// flag of that name.
 fn name(key: u32, shift: bool, extended: bool) -> Option<(Key, bool)> {
     use NamedKey as N;
     let named = |key| Some((Key::Named(key), false));
@@ -370,7 +375,8 @@ fn resized(state: &State, lparam: LPARAM) {
 ///
 /// # Safety
 ///
-/// `wparam` and `lparam` are those of a `WM_DPICHANGED` the system sent `window`, during that message.
+/// `wparam` and `lparam` are those of a `WM_DPICHANGED` the system sent `window`, during that
+/// message.
 unsafe fn scale_changed(window: HWND, id: WindowId, wparam: WPARAM, lparam: LPARAM) {
     // SAFETY: the message's `lParam` is the rect Windows suggests.
     if let Some(rect) = unsafe { (lparam as *const RECT).as_ref() } {
@@ -608,8 +614,9 @@ impl Window {
         self.resize(EditorSize::new(width, height));
     }
 
-    /// Shows the window and asks for it to be in front. Windows lets a process that is not in front do that only when
-    /// the one that is allows it; otherwise the window is shown and its taskbar button flashes.
+    /// Shows the window and asks for it to be in front. Windows lets a process that is not in front
+    /// do that only when the one that is allows it; otherwise the window is shown and its taskbar
+    /// button flashes.
     ///
     /// One inside the app's window is shown without being activated.
     pub(crate) fn show(&self) {

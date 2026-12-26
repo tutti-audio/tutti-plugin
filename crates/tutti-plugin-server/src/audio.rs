@@ -1,12 +1,13 @@
-//! The audio thread of one active plugin: it takes each request from the activation's exchange, runs it through the
-//! plugin and replies. It ends when the client drops its end of the exchange, and gives the processor back.
+//! The audio thread of one active plugin: it takes each request from the activation's exchange,
+//! runs it through the plugin and replies. It ends when the client drops its end of the exchange,
+//! and gives the processor back.
 //!
-//! After the setup, what this thread does itself allocates nothing, locks nothing and waits only for the next request.
-//! What it does between a request and its reply is in a `RealtimeScope`, by which the allocator of the contract's
-//! server knows an allocation there.
+//! After the setup, what this thread does itself allocates nothing, locks nothing and waits only
+//! for the next request. What it does between a request and its reply is in a `RealtimeScope`, by
+//! which the allocator of the contract's server knows an allocation there.
 //!
-//! The audio thread of a plugin that renders offline has no real-time priority, no workgroup and no scope: the plugin runs without a
-//! pause, and may block.
+//! The audio thread of a plugin that renders offline has no real-time priority, no workgroup and no
+//! scope: the plugin runs without a pause, and may block.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -33,8 +34,8 @@ use crate::os::{CurrentWorkgroup, Membership, Waker};
 mod gestures;
 mod wakes;
 
-/// What the main thread and a plugin's audio thread tell each other. The audio thread's side allocates, locks and waits
-/// for nothing.
+/// What the main thread and a plugin's audio thread tell each other. The audio thread's side
+/// allocates, locks and waits for nothing.
 pub(crate) struct Signal {
     main: Waker,
     raised: AtomicBool,
@@ -59,9 +60,10 @@ impl Signal {
 
     /// Has the main thread attend to the plugin.
     ///
-    /// No raise is missed: what the caller wrote for the main thread is written before the flag is stored with
-    /// `Release`, and the thread is woken after that. The main thread clears the flag with `Acquire` before it reads,
-    /// so it either reads what was written, or the store comes after its clear and it attends again.
+    /// No raise is missed: what the caller wrote for the main thread is written before the flag is
+    /// stored with `Release`, and the thread is woken after that. The main thread clears the flag
+    /// with `Acquire` before it reads, so it either reads what was written, or the store comes
+    /// after its clear and it attends again.
     pub(crate) fn raise(&self) {
         self.raised.store(true, Ordering::Release);
         self.main.wake();
@@ -277,7 +279,8 @@ fn run<F: Width>(
     F::either(runner.processor)
 }
 
-/// How long the longest block lasts: how often the app sends one of that length, and how soon it needs the answer.
+/// How long the longest block lasts: how often the app sends one of that length, and how soon it
+/// needs the answer.
 fn block_time(setup: &Setup) -> Duration {
     Duration::from_secs_f64(setup.max_block.get() as f64 / setup.sample_rate.get())
 }
@@ -287,8 +290,8 @@ fn refusal(e: impl std::error::Error + Send + Sync + 'static) -> Error {
     Error::new(ErrorKind::Refused, "activate: no real-time priority").with_source(e)
 }
 
-/// Reads a request's values and gives each to `set`. Ones the client took before a restore that has run since are what
-/// the state replaced, and are given to nobody.
+/// Reads a request's values and gives each to `set`. Ones the client took before a restore that has
+/// run since are what the state replaced, and are given to nobody.
 fn values(
     get: &mut Get<'_>,
     header: &Header,
@@ -377,8 +380,8 @@ impl<F: Float> BlockRunner<F> {
         }
     }
 
-    /// Reads the request and runs it. Returns the frames of audio the reply carries, and what the plugin answered to
-    /// a block.
+    /// Reads the request and runs it. Returns the frames of audio the reply carries, and what the
+    /// plugin answered to a block.
     fn run(&mut self, len: usize, restores: u32) -> Result<(usize, Option<ProcessStatus>), Failed> {
         let BlockRunner {
             processor,
