@@ -1,12 +1,15 @@
-//! A block's request and reply as they lie in the exchange's slots: fixed-width fields, little-endian but for the
-//! audio, which both processes read as they lie in memory, being on one machine.
+//! A block's request and reply as they lie in the exchange's slots: fixed-width fields,
+//! little-endian but for the audio, which both processes read as they lie in memory, being on one
+//! machine.
 //!
-//! The client writes a request and reads a reply, the server the other way round. Every read checks its length and its
-//! values: what the other process wrote is refused, never trusted, and no read panics.
+//! The client writes a request and reads a reply, the server the other way round. Every read checks
+//! its length and its values: what the other process wrote is refused, never trusted, and no read
+//! panics.
 //!
-//! A request is a [`Header`], then the values, the parameter changes, the modulations and the events, each list behind
-//! its count, then the active inputs' planes. A reply is a [`Head`], then the events and the parameter changes the
-//! plugin wrote and the gestures that changed, each list behind its count, then the active outputs' planes.
+//! A request is a [`Header`], then the values, the parameter changes, the modulations and the
+//! events, each list behind its count, then the active inputs' planes. A reply is a [`Head`], then
+//! the events and the parameter changes the plugin wrote and the gestures that changed, each list
+//! behind its count, then the active outputs' planes.
 
 use std::mem::size_of;
 
@@ -171,7 +174,8 @@ pub fn get_value(get: &mut Get<'_>) -> Option<ParamChange> {
     Some(ParamChange { id, value })
 }
 
-/// Writes the first `frames` frames of each plane of `ports`. The views hold that many: the caller has checked.
+/// Writes the first `frames` frames of each plane of `ports`. The views hold that many: the caller
+/// has checked.
 pub fn put_audio<F: Float>(put: &mut Put<'_>, ports: &[Planes<'_, F>], frames: usize) {
     for port in ports {
         for plane in port.iter() {
@@ -180,7 +184,8 @@ pub fn put_audio<F: Float>(put: &mut Put<'_>, ports: &[Planes<'_, F>], frames: u
     }
 }
 
-/// Reads `frames` frames into each plane of `ports`; `None` when `audio` is not exactly what they take.
+/// Reads `frames` frames into each plane of `ports`; `None` when `audio` is not exactly what they
+/// take.
 pub fn get_audio<F: Float>(
     audio: &[u8],
     ports: &mut [PlanesMut<'_, F>],

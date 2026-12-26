@@ -14,8 +14,8 @@ pub struct Header {
     /// The plugin is reset first.
     pub reset: bool,
     pub frames: u32,
-    /// The restores the controller had been asked for when the values were taken: the server drops the values of a
-    /// request from before a restore it has run, which the state replaced.
+    /// The restores the controller had been asked for when the values were taken: the server drops
+    /// the values of a request from before a restore it has run, which the state replaced.
     pub restores: u32,
     pub steady_time: Option<Frame>,
     pub transport: Option<Transport>,

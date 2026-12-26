@@ -9,7 +9,8 @@ pub(super) fn flag(set: bool, bit: u8) -> u8 {
     if set { bit } else { 0 }
 }
 
-/// Writes fields into a buffer. One that does not fit is left out and marks the whole as not written.
+/// Writes fields into a buffer. One that does not fit is left out and marks the whole as not
+/// written.
 pub struct Put<'a> {
     buf: &'a mut [u8],
     at: usize,

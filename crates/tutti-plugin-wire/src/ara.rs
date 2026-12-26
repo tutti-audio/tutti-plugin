@@ -1,9 +1,9 @@
-//! The ARA messages: what travels inside [`Ask::Ara`](super::Ask::Ara), [`Answer::Ara`](super::Answer::Ara) and
-//! [`Message::Ara`](super::Message::Ara).
+//! The ARA messages: what travels inside [`Ask::Ara`](super::Ask::Ara),
+//! [`Answer::Ara`](super::Answer::Ara) and [`Message::Ara`](super::Message::Ara).
 //!
-//! Every object is named by a number the client chose: a plugin's [`InstanceId`], and for a factory, an
-//! initialization and a document one from the same counter. The request's `plugin` field has the number of the
-//! object an [`Ask`] is about.
+//! Every object is named by a number the client chose: a plugin's [`InstanceId`], and for a
+//! factory, an initialization and a document one from the same counter. The request's `plugin`
+//! field has the number of the object an [`Ask`] is about.
 
 use std::borrow::Cow;
 
@@ -40,7 +40,8 @@ pub enum Ask<'a> {
     Create {
         document: InstanceId,
         services: ServiceFacts,
-        /// How many exchanges travel with the request, for the app's audio ([`wire::audio`](super::audio)).
+        /// How many exchanges travel with the request, for the app's audio
+        /// ([`wire::audio`](super::audio)).
         audio: u32,
         #[serde(borrow)]
         properties: DocumentProperties<'a>,
@@ -77,8 +78,9 @@ pub enum Ask<'a> {
         #[serde(borrow)]
         call: Call<'a>,
     },
-    /// Of a document: the end of the cycle. With `finish`, `notifyModelUpdates` follows and the answer has the calls
-    /// that failed; without, there is no answer and they come as [`Notify::Dropped`].
+    /// Of a document: the end of the cycle. With `finish`, `notifyModelUpdates` follows and the
+    /// answer has the calls that failed; without, there is no answer and they come as
+    /// [`Notify::Dropped`].
     End {
         cycle: u64,
         finish: bool,
@@ -146,8 +148,9 @@ pub enum Object {
     Region(PlaybackRegionId),
 }
 
-/// One call of an edit cycle: the method of `tutti_ara::Edit` of the same name. A context or a source that is
-/// created, updated or said to have new content has with it what the app knows of it.
+/// One call of an edit cycle: the method of `tutti_ara::Edit` of the same name. A context or a
+/// source that is created, updated or said to have new content has with it what the app knows of
+/// it.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Call<'a> {
     UpdateDocument(#[serde(borrow)] DocumentProperties<'a>),
@@ -277,7 +280,8 @@ pub struct TypeContent {
     pub content: ContentTypeId,
     /// `None` when the app has none.
     pub grade: Option<ContentGrade>,
-    /// `None` when the app gives no reader. An event that is `None` is one the plugin is not to be given.
+    /// `None` when the app gives no reader. An event that is `None` is one the plugin is not to be
+    /// given.
     pub events: Option<Vec<Option<HostContentEvent>>>,
 }
 
@@ -313,7 +317,8 @@ pub struct Asserts {
     pub first: Option<Assertion>,
 }
 
-/// What the server says about a document, in the order it happened, ahead of the answer of the request that raised it.
+/// What the server says about a document, in the order it happened, ahead of the answer of the
+/// request that raised it.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Notify {
     Event(Event),
@@ -325,8 +330,8 @@ pub enum Notify {
         object: Object,
         destroyed: bool,
     },
-    /// The head and tail time of the region numbered `cell`, `None` for one the plugin answers nonsense for. Sent
-    /// ahead of the events of the same turn.
+    /// The head and tail time of the region numbered `cell`, `None` for one the plugin answers
+    /// nonsense for. Sent ahead of the events of the same turn.
     HeadTail {
         cell: u64,
         value: Option<HeadTail>,

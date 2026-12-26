@@ -1,7 +1,13 @@
-//! The messages between a client and its server: `postcard` over `tutti-ipc-channel`, one value per message.
+//! The messages that a plugin server and the app that started it send each other.
 //!
-//! It is `tutti-plugin-client`'s and `tutti-plugin-server`'s alone: the two are built from one revision, the server's
-//! first message says which, and no other is spoken with.
+//! It is for `tutti-plugin-client` (the app's side) and `tutti-plugin-server` (the other process)
+//! alone. An app has no need for it: use
+//! [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin).
+//!
+//! Each message is one value, encoded with `postcard` and sent over `tutti-ipc-channel`. The two
+//! crates are built from one revision. The server's first message says which [`PROTOCOL`] and
+//! [`VERSION`] it was built with, and no other is spoken with.
+
 #![forbid(unsafe_code)]
 #![allow(
     missing_docs,
@@ -50,8 +56,8 @@ pub mod ara {
         use super::*;
         use crate::{Request, decode, encode};
 
-        /// A server built without ARA reads the request of a client built with it, whatever follows the call's number,
-        /// and so can answer it.
+        /// A server built without ARA reads the request of a client built with it, whatever follows
+        /// the call's number, and so can answer it.
         #[test]
         fn a_request_is_read_without_its_content() {
             let request = Request {
@@ -80,10 +86,12 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The first argument of a program the client starts as its server.
 pub const SERVER_FLAG: &str = "--tutti-plugin-server";
 
-/// The longest message either side sends or takes, in bytes. A plugin's state is the one thing that comes near it.
+/// The longest message either side sends or takes, in bytes. A plugin's state is the one thing that
+/// comes near it.
 pub const MAX_MESSAGE: usize = 1 << 30;
 
-/// The server's first message. Its form never changes, so that any client can read what any server speaks.
+/// The server's first message. Its form never changes, so that any client can read what any server
+/// speaks.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Hello {
     pub protocol: u32,
@@ -117,7 +125,8 @@ pub enum Ask<'a> {
         host_name: String,
         host_version: String,
     },
-    /// The audio threads of every plugin join the workgroup of this name (macOS), or leave the one they are in.
+    /// The audio threads of every plugin join the workgroup of this name (macOS), or leave the one
+    /// they are in.
     SetWorkgroup(Option<Cow<'a, str>>),
     Ports,
     Params,
@@ -157,8 +166,9 @@ pub enum Ask<'a> {
     IsBypassed,
     /// The track the plugin is on.
     SetTrack(Cow<'a, TrackInfo>),
-    /// Activates the plugin and runs its blocks on a thread of its own. The exchange's handles travel with this
-    /// message; its slots are those of [`block::Shape`] for `setup` and the sample width.
+    /// Activates the plugin and runs its blocks on a thread of its own. The exchange's handles
+    /// travel with this message; its slots are those of [`block::Shape`] for `setup` and the sample
+    /// width.
     Activate {
         setup: Setup,
         /// `f64` samples, or `f32`.
@@ -218,8 +228,9 @@ pub enum Ask<'a> {
         scale: f64,
     },
     Close,
-    /// An ARA request about the object `Request::plugin` numbers. A server built without ARA answers that it was. The
-    /// exchanges of a document's audio travel with the request that makes it.
+    /// An ARA request about the object `Request::plugin` numbers. A server built without ARA
+    /// answers that it was. The exchanges of a document's audio travel with the request that makes
+    /// it.
     Ara(#[serde(borrow)] ara::Ask<'a>),
 }
 
@@ -300,7 +311,8 @@ pub enum Message {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Answer {
     Loaded {
-        /// Whether the plugin has an editor, as far as that is known without making one: true for VST 3.
+        /// Whether the plugin has an editor, as far as that is known without making one: true for
+        /// VST 3.
         editor: bool,
         /// Which plugin was loaded.
         plugin_id: PluginId,
@@ -374,8 +386,9 @@ mod tests {
 ///
 /// # Errors
 ///
-/// [`ErrorKind::InvalidInput`] for a message longer than [`MAX_MESSAGE`], found before any of it is written out, with
-/// a reason that starts with `call`. [`ErrorKind::Malformed`] for a value that has no encoding.
+/// [`ErrorKind::InvalidInput`] for a message longer than [`MAX_MESSAGE`], found before any of it is
+/// written out, with a reason that starts with `call`. [`ErrorKind::Malformed`] for a value that
+/// has no encoding.
 pub fn encode(call: &str, message: &impl Serialize) -> Result<Vec<u8>, Error> {
     check_len(call, message)?;
     postcard::to_stdvec(message).map_err(|e| not_encoded(call, e))
