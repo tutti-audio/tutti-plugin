@@ -51,7 +51,8 @@ pub enum SkippedKind {
     FolderMissing,
     /// It could not be read.
     Unreadable(IoKind),
-    /// It is a symbolic link to something that does not exist. That may be on a drive that is not connected.
+    /// It is a symbolic link to something that does not exist. That may be on a drive that is not
+    /// connected.
     Dangling,
     /// Its name is not valid UTF-8.
     NotUtf8,
@@ -79,8 +80,9 @@ impl fmt::Display for SkippedKind {
 }
 
 impl SkippedKind {
-    /// Whether a file at `path` was left unseen because `skipped` was skipped for this reason, so its record may still
-    /// stand. A dangling link hides what was below it, and says that a file at the link itself is gone.
+    /// Whether a file at `path` was left unseen because `skipped` was skipped for this reason, so
+    /// its record may still stand. A dangling link hides what was below it, and says that a file at
+    /// the link itself is gone.
     fn hides(self, skipped: &Path, path: &Path) -> bool {
         match self {
             SkippedKind::FolderMissing | SkippedKind::Unreadable(_) | SkippedKind::TooDeep => {
@@ -123,8 +125,8 @@ pub enum DiffEntry {
     Removed(FileRecord),
     /// The file was not found, but its folder was not searched.
     NotSearched(FileRecord),
-    /// The file was not found, but the search could not look where it was, for example because the drive is not
-    /// connected.
+    /// The file was not found, but the search could not look where it was, for example because the
+    /// drive is not connected.
     InSkippedFolder(FileRecord),
 }
 
@@ -144,12 +146,14 @@ impl DiffEntry {
 }
 
 impl SearchResult {
-    /// Compares what the search found with the database. Returns one entry for each file, sorted by path.
+    /// Compares what the search found with the database. Returns one entry for each file, sorted by
+    /// path.
     ///
-    /// It reads no files. A file that was not found is [`Removed`](DiffEntry::Removed) only if the search could look
-    /// where it was. If its folder was not searched, is missing, could not be read or is too deep, you get
-    /// [`NotSearched`](DiffEntry::NotSearched) or [`InSkippedFolder`](DiffEntry::InSkippedFolder) instead. The same
-    /// goes for a folder that is a link to something that does not exist, but not for a file that is such a link.
+    /// It reads no files. A file that was not found is [`Removed`](DiffEntry::Removed) only if the
+    /// search could look where it was. If its folder was not searched, is missing, could not be
+    /// read or is too deep, you get [`NotSearched`](DiffEntry::NotSearched) or
+    /// [`InSkippedFolder`](DiffEntry::InSkippedFolder) instead. The same goes for a folder that is
+    /// a link to something that does not exist, but not for a file that is such a link.
     ///
     /// If `files` holds a path twice, the later one counts.
     ///

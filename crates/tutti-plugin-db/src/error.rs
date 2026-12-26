@@ -33,6 +33,24 @@ impl InvalidRecord {
     }
 
     /// Returns the refused record by value.
+    ///
+    /// # Examples
+    ///
+    /// Take the record back, to fix it or report it:
+    ///
+    /// ```
+    /// use tutti_plugin_db::{Database, FileRecord};
+    ///
+    /// fn add(database: &mut Database, record: FileRecord) -> Option<FileRecord> {
+    ///     match database.insert(record) {
+    ///         Ok(_) => None,
+    ///         Err(refused) => {
+    ///             println!("{refused}");
+    ///             Some(refused.into_record())
+    ///         }
+    ///     }
+    /// }
+    /// ```
     pub fn into_record(self) -> FileRecord {
         self.record
     }
@@ -44,7 +62,8 @@ impl InvalidRecord {
 pub enum InvalidKind {
     /// The path is not absolute.
     RelativePath,
-    /// The format has no plugin files: an Audio Unit is [registered](crate::Database::set_registered).
+    /// The format has no plugin files: an Audio Unit is
+    /// [registered](crate::Database::set_registered).
     NoFileFormat,
     /// A plugin's id is of another format than the file.
     FormatMismatch,

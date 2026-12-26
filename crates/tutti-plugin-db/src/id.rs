@@ -43,7 +43,8 @@ impl FromStr for Format {
     }
 }
 
-/// Names a plugin. It stays the same when the plugin's file is moved or updated, so it is what to store in a project.
+/// Names a plugin. It stays the same when the plugin's file is moved or updated, so it is what to
+/// store in a project.
 ///
 /// As text it is `clap:`, `vst3:` or `au:` and the id the plugin has in its format.
 ///
@@ -70,11 +71,24 @@ pub enum PluginId {
 }
 
 impl Format {
-    /// Returns the format that a file name stands for: `.clap` or `.vst3`. It does not open the file.
+    /// Returns the format that a file name stands for: `.clap` or `.vst3`. It does not open the
+    /// file.
     ///
     /// No name stands for [`Au`](Self::Au): the system finds an Audio Unit by its id.
     ///
-    /// On Windows upper and lower case are the same. On other systems the extension has to be in lower case.
+    /// On Windows upper and lower case are the same. On other systems the extension has to be in
+    /// lower case.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use tutti_plugin_db::Format;
+    ///
+    /// assert_eq!(Format::from_path(Path::new("Synth.clap")), Some(Format::Clap));
+    /// assert_eq!(Format::from_path(Path::new("Synth.vst3")), Some(Format::Vst3));
+    /// assert_eq!(Format::from_path(Path::new("Synth.dll")), None);
+    /// ```
     pub fn from_path(path: &Path) -> Option<Format> {
         let extension = path.extension()?;
         let is = |text: &str| match cfg!(windows) {
@@ -234,8 +248,8 @@ impl TryFrom<String> for ClapId {
 
 /// The id of a VST 3 plugin: 16 bytes, written as 32 hexadecimal digits.
 ///
-/// The digits are in the order that Steinberg's own tools print them, on every operating system. They are printed in
-/// upper case, and read in either.
+/// The digits are in the order that Steinberg's own tools print them, on every operating system.
+/// They are printed in upper case, and read in either.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "String", into = "String"))]
@@ -286,8 +300,8 @@ impl TryFrom<String> for ClassUid {
 
 /// The id of an Audio Unit: the three four-character codes it is registered under.
 ///
-/// As text it is the codes with a slash between them. A code with a byte that is not printable ASCII is written as `0x`
-/// and eight hexadecimal digits.
+/// As text it is the codes with a slash between them. A code with a byte that is not printable
+/// ASCII is written as `0x` and eight hexadecimal digits.
 ///
 /// # Examples
 ///
@@ -347,7 +361,8 @@ impl FromStr for AuId {
     }
 }
 
-/// The code at the start of `text`, and what follows it. A code may hold a slash, so it is cut by its length.
+/// The code at the start of `text`, and what follows it. A code may hold a slash, so it is cut by
+/// its length.
 fn split_code(text: &[u8]) -> Option<([u8; 4], &[u8])> {
     if let Some((digits, rest)) = text
         .strip_prefix(b"0x")

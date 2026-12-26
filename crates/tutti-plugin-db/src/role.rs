@@ -18,8 +18,8 @@ pub enum PluginRole {
     Other,
 }
 
-/// CLAP's features and the role each gives, in the order a plugin that has several is read: an instrument that also
-/// says it is an effect is an instrument.
+/// CLAP's features and the role each gives, in the order a plugin that has several is read: an
+/// instrument that also says it is an effect is an instrument.
 const CLAP_FEATURES: [(PluginRole, &[&str]); 4] = [
     (PluginRole::Instrument, &["instrument"]),
     (PluginRole::Effect, &["audio-effect"]),
@@ -30,10 +30,11 @@ const CLAP_FEATURES: [(PluginRole, &[&str]); 4] = [
 impl PluginRecord {
     /// Returns what the plugin is for, as its [`tags`](Self::tags) say.
     ///
-    /// CLAP: its features, `instrument` before `audio-effect` before `note-effect` (and `note-detector`) before
-    /// `analyzer`. VST 3: the first of its tags, which is the first part of the class's sub-categories: `Instrument`,
-    /// `Fx`, `Analyzer`, and `Spatial` and `Up-Downmix` (panners and mix converters) as effects. Audio Units: the type
-    /// in the id, where mixers and panners are effects too. Anything else is [`PluginRole::Other`].
+    /// CLAP: its features, `instrument` before `audio-effect` before `note-effect` (and
+    /// `note-detector`) before `analyzer`. VST 3: the first of its tags, which is the first part of
+    /// the class's sub-categories: `Instrument`, `Fx`, `Analyzer`, and `Spatial` and `Up-Downmix`
+    /// (panners and mix converters) as effects. Audio Units: the type in the id, where mixers and
+    /// panners are effects too. Anything else is [`PluginRole::Other`].
     pub fn role(&self) -> PluginRole {
         match self.id {
             PluginId::Clap(_) => CLAP_FEATURES

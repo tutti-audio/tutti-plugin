@@ -38,8 +38,8 @@ impl TryFrom<RawTimestamp> for Timestamp {
     }
 }
 
-/// The time as the OS's `SystemTime` holds it, so the resolution is the OS's: 100 ns on Windows, 1 ns on Linux, 1 µs
-/// or finer on macOS.
+/// The time as the OS's `SystemTime` holds it, so the resolution is the OS's: 100 ns on Windows, 1
+/// ns on Linux, 1 µs or finer on macOS.
 impl From<SystemTime> for Timestamp {
     fn from(time: SystemTime) -> Self {
         match time.duration_since(UNIX_EPOCH) {

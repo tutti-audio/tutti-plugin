@@ -26,8 +26,8 @@ pub struct Observation {
 pub struct Failure {
     /// What went wrong.
     pub kind: FailureKind,
-    /// When it was first tried. This starts again when the file changes, and in most cases when it fails in another
-    /// way.
+    /// When it was first tried. This starts again when the file changes, and in most cases when it
+    /// fails in another way.
     pub first: Timestamp,
     /// When it was last tried.
     pub last: Timestamp,
@@ -55,12 +55,13 @@ pub enum FailureKind {
     Interrupted(Interruption),
     /// The plugin said that it cannot start.
     Refused,
-    /// The operating system does not allow the plugin to be loaded, for example because the user has not approved it on
-    /// macOS. This is not the plugin's fault.
+    /// The operating system does not allow the plugin to be loaded, for example because the user
+    /// has not approved it on macOS. This is not the plugin's fault.
     SystemRefused,
     /// The file breaks the rules of its plugin format.
     Malformed(MalformedKind),
-    /// The plugin is fine but cannot be used here, for example because it needs a newer version of CLAP.
+    /// The plugin is fine but cannot be used here, for example because it needs a newer version of
+    /// CLAP.
     Incompatible,
     /// The operating system could not open the file.
     Io(IoKind),
@@ -84,7 +85,8 @@ pub enum Crash {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum Interruption {
-    /// It got this signal, which users, other programs and the operating system send to stop a program.
+    /// It got this signal, which users, other programs and the operating system send to stop a
+    /// program.
     Signal(i32),
     /// It is not known, for example after a power failure or when your app crashed.
     Unknown,
@@ -125,8 +127,8 @@ pub enum IoKind {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum Note {
-    /// A later attempt to open it crashed, took too long or was interrupted. It is not certain yet that the plugin is
-    /// to blame.
+    /// A later attempt to open it crashed, took too long or was interrupted. It is not certain yet
+    /// that the plugin is to blame.
     Suspect(Vec<Observation>),
     /// The plugin did not finish unloading.
     UnloadHung {
@@ -140,17 +142,19 @@ pub enum Note {
     },
     /// One of the plugins in the file could not be read and is not in the list.
     Skipped {
-        /// Its position in the file: the index of the CLAP descriptor, or of the VST 3 class among all classes.
+        /// Its position in the file: the index of the CLAP descriptor, or of the VST 3 class among
+        /// all classes.
         index: u32,
         /// What went wrong.
         kind: FailureKind,
         /// A message for people.
         message: String,
     },
-    /// Which older plugins the file's plugins [replace](crate::PluginRecord::replaces) could not be read.
+    /// Which older plugins the file's plugins [replace](crate::PluginRecord::replaces) could not be
+    /// read.
     ///
-    /// If `kind` is [`FailureKind::Interrupted`], the next scan asks again. Otherwise the file is not asked again until
-    /// it changes.
+    /// If `kind` is [`FailureKind::Interrupted`], the next scan asks again. Otherwise the file is
+    /// not asked again until it changes.
     ReplacesUnread {
         /// What went wrong.
         kind: FailureKind,

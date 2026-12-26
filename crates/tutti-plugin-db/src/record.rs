@@ -15,7 +15,8 @@ pub struct PluginFile {
     ///
     /// On Windows `\\?\` at the start is removed where that is possible.
     pub path: PathBuf,
-    /// The path to load the plugin from: the one the search found, which may contain symbolic links.
+    /// The path to load the plugin from: the one the search found, which may contain symbolic
+    /// links.
     ///
     /// This matters because some plugins only load under the name they were installed with.
     pub load_path: PathBuf,
@@ -29,15 +30,15 @@ pub struct PluginFile {
 
 /// A folder that was searched for plugins, and how important it is.
 ///
-/// If a plugin is in several folders, the one with the smaller [`group`](Self::group) wins, and then the one with the
-/// smaller [`index`](Self::index).
+/// If a plugin is in several folders, the one with the smaller [`group`](Self::group) wins, and
+/// then the one with the smaller [`index`](Self::index).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct SearchFolder {
     /// The path of the folder.
     pub path: PathBuf,
-    /// What kind of folder it is. Folders your app added come first, then those of the plugin format, in the format's
-    /// order.
+    /// What kind of folder it is. Folders your app added come first, then those of the plugin
+    /// format, in the format's order.
     pub group: u8,
     /// Its position among the folders of the same kind.
     pub index: u16,
@@ -68,7 +69,8 @@ pub enum Status {
     Listed(Contents),
     /// The file does not work.
     Failed(Failure),
-    /// Something went wrong, but it may have been bad luck. The next scans try it again, a few times.
+    /// Something went wrong, but it may have been bad luck. The next scans try it again, a few
+    /// times.
     Suspected(Failure),
 }
 
@@ -76,7 +78,8 @@ pub enum Status {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Contents {
-    /// The plugins, in the order the file lists them. There is at least one, and no id is in here twice.
+    /// The plugins, in the order the file lists them. There is at least one, and no id is in here
+    /// twice.
     pub plugins: Vec<PluginRecord>,
     /// The flags of the file's plugin factory, as the format defines them.
     pub factory_flags: u32,
@@ -100,18 +103,31 @@ pub struct PluginRecord {
     pub url: Option<String>,
     /// A description.
     pub description: Option<String>,
-    /// What kind of plugin it is, in the words of its format, such as `instrument` for CLAP or `Fx` for VST 3. A tag
-    /// such as `stereo` does not tell you what ports the plugin has.
+    /// What kind of plugin it is, in the words of its format, such as `instrument` for CLAP or `Fx`
+    /// for VST 3. A tag such as `stereo` does not tell you what ports the plugin has.
     pub tags: Vec<String>,
-    /// The older plugins this one can replace in a project, as a VST 3 file may say. Look a plugin's replacement up with
-    /// [`Database::replacements`](crate::Database::replacements).
+    /// The older plugins this one can replace in a project, as a VST 3 file may say. Look a
+    /// plugin's replacement up with [`Database::replacements`](crate::Database::replacements).
     #[cfg_attr(feature = "serde", serde(default))]
     pub replaces: Vec<PluginId>,
 }
 
 impl FileRecord {
-    /// Returns this record with the folder and load path of `file`. A scanner uses it when the same file is now found
-    /// through another folder or link.
+    /// Returns this record with the folder and load path of `file`. A scanner uses it when the same
+    /// file is now found through another folder or link.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_db::{FileRecord, PluginFile};
+    ///
+    /// fn found_again(record: &FileRecord, file: &PluginFile) -> FileRecord {
+    ///     let moved = record.moved_to(file);
+    ///     // The folder and load path are the new ones, the plugins are the same.
+    ///     assert_eq!(moved.status, record.status);
+    ///     moved
+    /// }
+    /// ```
     #[must_use]
     pub fn moved_to(&self, file: &PluginFile) -> FileRecord {
         let mut record = self.clone();
@@ -120,7 +136,18 @@ impl FileRecord {
         record
     }
 
-    /// Returns whether the result of `attempt` is already in this record, so that a scanner does not add it twice.
+    /// Returns whether the result of `attempt` is already in this record, so that a scanner does
+    /// not add it twice.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_db::{AttemptId, FileRecord};
+    ///
+    /// fn is_new(record: &FileRecord, attempt: AttemptId) -> bool {
+    ///     !record.contains_attempt(attempt)
+    /// }
+    /// ```
     pub fn contains_attempt(&self, attempt: AttemptId) -> bool {
         let in_observations =
             |observations: &[crate::Observation]| observations.iter().any(|o| o.attempt == attempt);
