@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 /// Where a preset is that a plugin loads itself, as `load_preset` takes it and a
 /// [`Notice`](crate::Notice) says it.
 ///
-/// You can pass a path wherever a `load_preset` takes a location, as text or as a path, owned or borrowed: it is a
-/// [`File`](Self::File).
+/// You can pass a path wherever a `load_preset` takes a location, as text or as a path, owned or
+/// borrowed: it is a [`File`](Self::File).
 ///
 /// # Examples
 ///
@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 pub enum PresetLocation {
     /// A preset in a file, or in a directory, of this computer.
     ///
-    /// With the `serde` feature the path is a string in a text format, which a path that is not UTF-8 cannot be saved
-    /// in. A binary format keeps every path, as the system encodes it.
+    /// With the `serde` feature the path is a string in a text format, which a path that is not
+    /// UTF-8 cannot be saved in. A binary format keeps every path, as the system encodes it.
     File(#[cfg_attr(feature = "serde", serde(with = "path"))] PathBuf),
     /// A preset inside the plugin itself.
     Plugin,

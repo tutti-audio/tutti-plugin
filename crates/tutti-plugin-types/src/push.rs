@@ -4,12 +4,28 @@ use tutti_units::Samples;
 
 use crate::{Error, ErrorKind, ProcessError};
 
-/// Checks that an item at `offset` can follow one at `last` in the list of a block of `max_block` frames that has
-/// `room` for it or not.
+/// Checks that an item at `offset` can follow one at `last` in the list of a block of `max_block`
+/// frames that has `room` for it or not.
 ///
 /// # Errors
 ///
-/// [`PastBlock`](PushErrorKind::PastBlock), [`Unsorted`](PushErrorKind::Unsorted) or [`Full`](PushErrorKind::Full).
+/// [`PastBlock`](PushErrorKind::PastBlock), [`Unsorted`](PushErrorKind::Unsorted) or
+/// [`Full`](PushErrorKind::Full), checked in that order.
+///
+/// # Examples
+///
+/// Items pushed into a block of 512 samples, after one at sample 100:
+///
+/// ```
+/// use tutti_plugin_types::{PushErrorKind, check_place};
+/// use tutti_units::Samples;
+///
+/// let check = |offset, room| check_place(Samples::new(offset), Some(Samples::new(100)), 512, room);
+/// assert_eq!(check(100, true), Ok(()));
+/// assert_eq!(check(99, true), Err(PushErrorKind::Unsorted));
+/// assert_eq!(check(512, true), Err(PushErrorKind::PastBlock));
+/// assert_eq!(check(200, false), Err(PushErrorKind::Full));
+/// ```
 pub fn check_place(
     offset: Samples,
     last: Option<Samples>,
@@ -34,9 +50,10 @@ pub fn check_place(
 pub enum PushErrorKind {
     /// There is no room left in this block.
     ///
-    /// The limits are [`Capacity::events`](crate::Capacity::events) events with at most 64 KiB of SysEx data, and
-    /// [`Capacity::param_changes`](crate::Capacity::param_changes) parameter changes and modulations. VST 3 also allows
-    /// changes of at most 128 different parameters, and MIDI messages that change a parameter count as changes.
+    /// The limits are [`Capacity::events`](crate::Capacity::events) events with at most 64 KiB of
+    /// SysEx data, and [`Capacity::param_changes`](crate::Capacity::param_changes) parameter
+    /// changes and modulations. VST 3 also allows changes of at most 128 different parameters, and
+    /// MIDI messages that change a parameter count as changes.
     Full,
     /// It happens before the last one you pushed. Push things in the order they happen.
     ///
@@ -61,9 +78,11 @@ pub enum PushErrorKind {
     /// It is a note, sent as a MIDI message. Use [`Event::NoteOn`](crate::Event::NoteOn) and
     /// [`Event::NoteOff`](crate::Event::NoteOff).
     NoteAsMidi,
-    /// The port does not accept this kind of event. `Processor::push_event` lists what each kind of port accepts.
+    /// The port does not accept this kind of event. `Processor::push_event` lists what each kind of
+    /// port accepts.
     UnsupportedEvent,
-    /// The value of a note expression is too large: a volume above 4, or a tuning of more than 120 semitones.
+    /// The value of a note expression is too large: a volume above 4, or a tuning of more than 120
+    /// semitones.
     OutOfRange,
 }
 
@@ -110,7 +129,8 @@ impl PushErrorKind {
 
 /// An event or a parameter change that was refused. It holds what you pushed, so nothing is lost.
 ///
-/// With `?`, it turns into a [`ProcessError`] or an [`Error`], and what you pushed is dropped. Its kind is:
+/// With `?`, it turns into a [`ProcessError`] or an [`Error`], and what you pushed is dropped. Its
+/// kind is:
 ///
 /// | [`PushErrorKind`] | [`ErrorKind`] |
 /// |---|---|
@@ -121,8 +141,9 @@ impl PushErrorKind {
 /// | `InvalidRange` | `Malformed` |
 /// | `NotAutomatable`, `NotModulatable`, `UnsupportedEvent` | `Unsupported` |
 ///
-/// The conversion to a [`ProcessError`] does not allocate or free, so it is safe on the audio thread for an item that
-/// owns no memory, as none of the items a processor takes does. The one to an [`Error`] allocates.
+/// The conversion to a [`ProcessError`] does not allocate or free, so it is safe on the audio
+/// thread for an item that owns no memory, as none of the items a processor takes does. The one to
+/// an [`Error`] allocates.
 ///
 /// # Examples
 ///
@@ -138,6 +159,9 @@ impl PushErrorKind {
 ///     Ok(())
 /// }
 /// assert_eq!(audio_callback().unwrap_err().kind(), ErrorKind::Busy);
+///
+/// // Take back what was refused, to push it with the next block.
+/// assert_eq!(push().unwrap_err().into_inner(), 7);
 /// ```
 pub struct PushError<T> {
     kind: PushErrorKind,
@@ -146,6 +170,8 @@ pub struct PushError<T> {
 
 impl<T> PushError<T> {
     /// Creates an error that holds `item`.
+    ///
+    /// See [`PushError`] for an example.
     pub fn new(kind: PushErrorKind, item: T) -> PushError<T> {
         PushError { kind, item }
     }
@@ -157,6 +183,8 @@ impl<T> PushError<T> {
     }
 
     /// Returns what you pushed.
+    ///
+    /// See [`PushError`] for an example.
     pub fn into_inner(self) -> T {
         self.item
     }
@@ -179,7 +207,8 @@ impl<T> fmt::Display for PushError<T> {
 
 impl<T: fmt::Debug> std::error::Error for PushError<T> {}
 
-/// Drops what was refused (`?` in a function that returns [`ProcessError`], as an audio callback does).
+/// Drops what was refused (`?` in a function that returns [`ProcessError`], as an audio callback
+/// does).
 impl<T> From<PushError<T>> for ProcessError {
     fn from(refused: PushError<T>) -> ProcessError {
         ProcessError::new(refused.kind.error_kind(), refused.kind.reason())

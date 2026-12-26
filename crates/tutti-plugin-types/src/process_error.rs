@@ -7,11 +7,26 @@ const TEXT: usize = 124;
 
 /// Why a block, a flush or a reset failed.
 ///
-/// It works like an [`Error`], but creating and dropping it does not allocate, so it is safe on the audio thread. For
-/// that, the message and its cause are cut to 124 bytes together. With `?` it turns into an [`Error`], which does
-/// allocate.
+/// It works like an [`Error`], but creating and dropping it does not allocate, so it is safe on the
+/// audio thread. For that, the message and its cause are cut to 124 bytes together. With `?` it
+/// turns into an [`Error`], which does allocate.
 ///
 /// When a block fails, fill your outputs with silence.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::{Error, ErrorKind, ProcessError};
+///
+/// let error = ProcessError::new(ErrorKind::Refused, "process: the plugin reported a failure")
+///     .with_source("status 3");
+/// assert_eq!(error.kind(), ErrorKind::Refused);
+/// assert_eq!(error.source_text(), Some("status 3"));
+///
+/// // Keeps the kind, the message and the cause, but allocates: not for the audio thread.
+/// let error = Error::from(error);
+/// assert_eq!(error.to_string(), "process: the plugin reported a failure");
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ProcessError {
     kind: ErrorKind,
@@ -23,6 +38,8 @@ const _: () = assert!(size_of::<ProcessError>() < 128);
 
 impl ProcessError {
     /// Creates an error with a message.
+    ///
+    /// See [`ProcessError`] for an example.
     pub fn new(kind: ErrorKind, reason: impl fmt::Display) -> ProcessError {
         let mut text = Text {
             bytes: [0; TEXT],
@@ -36,6 +53,8 @@ impl ProcessError {
     }
 
     /// Adds the text of what caused this error, as far as it fits.
+    ///
+    /// See [`ProcessError`] for an example.
     #[must_use]
     pub fn with_source(mut self, source: impl fmt::Display) -> ProcessError {
         self.text.len = self.text.source_at;
@@ -48,9 +67,9 @@ impl ProcessError {
         self.kind
     }
 
-    /// Returns the message, the same text that printing the error gives. It starts with `process:`, `flush:` or
-    /// `reset:`, or `send:` or `recv:` for a plugin in a server, or `push:` for one made from a
-    /// [`PushError`](crate::PushError).
+    /// Returns the message, the same text that printing the error gives. It starts with `process:`,
+    /// `flush:` or `reset:`, or `send:` or `recv:` for a plugin in a server, or `push:` for one
+    /// made from a [`PushError`](crate::PushError).
     pub fn reason(&self) -> &str {
         self.text.reason()
     }

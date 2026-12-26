@@ -2,18 +2,20 @@
 
 use tutti_param::ParamId;
 
-/// A plugin's request that your app show a context menu, in [`Notice::MenuRequested`](crate::Notice::MenuRequested).
+/// A plugin's request that your app show a context menu, in
+/// [`Notice::MenuRequested`](crate::Notice::MenuRequested).
 ///
-/// The plugin does not wait for the menu: its call has returned before you get this. Show the menu when you like,
-/// and give the [`action`](MenuItem::Entry::action) of the entry your user picks to `run_menu_item`. There is
-/// nothing to call if your user picks none. You may add entries of your own, such as ones about [`param`](Self::param).
+/// The plugin does not wait for the menu: its call has returned before you get this. Show the menu
+/// when you like, and give the [`action`](MenuItem::Entry::action) of the entry your user picks to
+/// `run_menu_item`. There is nothing to call if your user picks none. You may add entries of your
+/// own, such as ones about [`param`](Self::param).
 ///
-/// A plugin has one such menu at a time. Its actions work until the first of these: an item of it is run, the plugin
-/// asks for another menu, its editor closes, or the plugin is closed. After that they fail with
-/// [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) and run nothing.
+/// A plugin has one such menu at a time. Its actions work until the first of these: an item of it
+/// is run, the plugin asks for another menu, its editor closes, or the plugin is closed. After that
+/// they fail with [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) and run nothing.
 ///
-/// A plugin's window is a native window, which covers what your app draws at the same place. Show the menu in a window
-/// of its own, or as a native menu.
+/// A plugin's window is a native window, which covers what your app draws at the same place. Show
+/// the menu in a window of its own, or as a native menu.
 ///
 /// # Examples
 ///
@@ -42,7 +44,8 @@ pub struct MenuRequest {
     pub param: Option<ParamId>,
     /// Where the plugin wants the menu.
     pub position: MenuPosition,
-    /// The plugin's own entries. It can be empty: the plugin then wants only what your app puts in such a menu.
+    /// The plugin's own entries. It can be empty: the plugin then wants only what your app puts in
+    /// such a menu.
     pub items: Vec<MenuItem>,
 }
 
@@ -72,8 +75,8 @@ pub enum MenuPosition {
         /// Down.
         y: i32,
     },
-    /// On a screen. Only a CLAP plugin asks for this, when its editor is not open: its menu comes from a window of its
-    /// own.
+    /// On a screen. Only a CLAP plugin asks for this, when its editor is not open: its menu comes
+    /// from a window of its own.
     Screen {
         /// The index of the screen, as the plugin gives it.
         screen: i32,
@@ -121,10 +124,11 @@ pub enum MenuItem {
     Entry {
         /// Its text.
         label: String,
-        /// Whether your user can pick it: false also inside a disabled submenu. Show a disabled one greyed out.
+        /// Whether your user can pick it: false also inside a disabled submenu. Show a disabled one
+        /// greyed out.
         enabled: bool,
-        /// `Some` for an entry that shows whether something is on, with whether it is. VST 3 marks only what is on, so
-        /// its entries are `Some(true)` or `None`.
+        /// `Some` for an entry that shows whether something is on, with whether it is. VST 3 marks
+        /// only what is on, so its entries are `Some(true)` or `None`.
         checked: Option<bool>,
         /// What `run_menu_item` takes to do what the entry says.
         action: MenuAction,
@@ -150,15 +154,15 @@ pub enum MenuItem {
 }
 
 impl MenuItem {
-    /// How deep submenus go. A plugin's submenu that would be deeper is given as a [`Title`](Self::Title) followed by
-    /// its items.
+    /// How deep submenus go. A plugin's submenu that would be deeper is given as a
+    /// [`Title`](Self::Title) followed by its items.
     pub const MAX_DEPTH: usize = 8;
 }
 
 /// What picking a [`MenuItem::Entry`] does. Give it to `run_menu_item` of the plugin it came from.
 ///
-/// It names that plugin and the menu it is from, so it can do nothing but what its entry says: given to another plugin,
-/// or once its menu has gone, it fails.
+/// It names that plugin and the menu it is from, so it can do nothing but what its entry says:
+/// given to another plugin, or once its menu has gone, it fails.
 ///
 /// # Examples
 ///
@@ -186,8 +190,18 @@ pub struct MenuAction {
 impl MenuAction {
     /// Creates an action. A host uses this; your app gets actions from a plugin's menus.
     ///
-    /// `menu` is a number no other menu of any plugin has, `param` is what the menu is about, `item` is the number the
-    /// format picks the entry by, and `enabled` is whether it can be run.
+    /// `menu` is a number no other menu of any plugin has, `param` is what the menu is about,
+    /// `item` is the number the format picks the entry by, and `enabled` is whether it can be run.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_types::{MenuAction, ParamId};
+    ///
+    /// let action = MenuAction::new(41, Some(ParamId::new(7)), 2, true);
+    /// assert_eq!(action.item(), 2);
+    /// assert!(action.is_enabled());
+    /// ```
     #[must_use]
     pub fn new(menu: u64, param: Option<ParamId>, item: u32, enabled: bool) -> MenuAction {
         MenuAction {
@@ -216,7 +230,8 @@ impl MenuAction {
         self.item
     }
 
-    /// Whether it can be run: false for a disabled entry, and one in a disabled submenu. A host uses this.
+    /// Whether it can be run: false for a disabled entry, and one in a disabled submenu. A host
+    /// uses this.
     #[must_use]
     pub fn is_enabled(&self) -> bool {
         self.enabled

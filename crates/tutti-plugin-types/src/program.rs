@@ -1,10 +1,11 @@
 use tutti_param::ParamId;
 use tutti_units::Normalized;
 
-/// The programs one parameter of a plugin chooses among, such as the sounds of a synthesizer. You get these from
-/// `programs`.
+/// The programs one parameter of a plugin chooses among, such as the sounds of a synthesizer. You
+/// get these from `programs`.
 ///
-/// To choose a program, set the parameter [`param`](Self::param) to the program's [`value`](Program::value).
+/// To choose a program, set the parameter [`param`](Self::param) to the program's
+/// [`value`](Program::value).
 ///
 /// # Examples
 ///

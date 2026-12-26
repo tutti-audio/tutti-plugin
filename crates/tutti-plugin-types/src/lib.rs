@@ -1,43 +1,94 @@
-//! The types that describe a plugin and what your app exchanges with it: events, parameters, ports, settings and
-//! errors.
+//! The types that describe a plugin and what your app exchanges with it: events, parameters,
+//! ports, settings and errors.
 //!
-//! Most apps should use the [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin) crate, which includes these
-//! types.
+//! A *plugin* is an instrument or effect that your app loads, and the app that loads it is its
+//! *host*. These types are the same for CLAP, VST 3 and Audio Units. Nothing here loads a plugin,
+//! touches a file or starts a thread.
 //!
-//! # Overview
+//! Most apps should use the [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin) crate,
+//! which includes these types.
 //!
-//! - **Loading:** [`Host`] describes your app, [`PluginSource`] says which plugin to load, and [`InstanceId`] names a
-//!   loaded one.
-//! - **Activating:** [`Ports`] lists what a plugin has, [`Layout`] says which ports to use, and [`Setup`] adds the
-//!   sample rate and block size. [`Activation`] is what the plugin reports back, and [`Accepts`] what it takes of what
-//!   is pushed to it. A [`PortConfig`] is a set of audio ports the plugin offers ready-made, which you select by its
-//!   [`PortConfigId`].
-//! - **Playing:** [`Process`] is one block of audio, [`Event`] a note or MIDI message for the plugin, and [`Output`]
-//!   what the plugin sends back, which [`Event::try_from`] turns into events for another one, unless it says a
-//!   [`TryFromOutEventError`]. [`ProcessStatus`] says whether it needs more blocks. [`Transport`] tells the plugin
-//!   where the playback position is.
-//! - **Parameters:** [`ParamInfo`] describes one, [`ParamChange`] sets it and [`ParamModulation`] modulates it.
-//! - **Talking to the app:** a [`Notice`] is something the plugin tells your app.
-//! - **Talking to the plugin:** [`TrackInfo`] is the name and colour of the track it is on, a [`NoteName`] is what it
-//!   calls a note, a [`ProgramList`] is the programs you can choose among, a [`PresetLocation`] says where a preset is
-//!   that the plugin loads itself, and a [`MenuItem`] is an item of its context menu, which a [`MenuRequest`] asks you
-//!   to show.
-//! - **Hardware controllers:** a [`ControlPage`] is the parameters the plugin puts on the knobs together. An
-//!   [`AutomationState`] and a [`ControlMapping`] are what the plugin shows of a parameter in its window: what your app
-//!   does with its automation, and which knob changes it.
-//! - **Saving:** [`State`] is a plugin's saved state.
-//! - **Ending:** [`Deactivated`] and [`Closed`] hold what was left over.
-//! - **Problems:** [`Error`] with its [`ErrorKind`], [`ProcessError`] on the audio thread, and [`PushError`] and
-//!   [`Failed`], which give back what you passed in. [`ProcessorCounts`] and [`ControllerCounts`] count what was lost.
+//! # Examples
+//!
+//! A *parameter* is a knob or switch of the plugin. Describe one, and say how to set it:
+//!
+//! ```
+//! use tutti_plugin_types::{ParamChange, ParamFlags, ParamId, ParamInfo, ParamRange};
+//! use tutti_units::Normalized;
+//!
+//! // A gain in decibels, from -12 to 0. A host reads this from the plugin.
+//! let gain = ParamInfo::new(
+//!     ParamId::new(7),
+//!     "Gain",
+//!     Vec::new(),
+//!     ParamRange::new(-12.0..=0.0)?,
+//!     -6.0,
+//!     ParamFlags::AUTOMATABLE,
+//! )?;
+//!
+//! // Values you set go from 0 to 1. A quarter of the way up is -9 dB.
+//! let quarter = Normalized::new(0.25).unwrap();
+//! assert_eq!(gain.range().unnormalize(quarter), -9.0);
+//! let change = ParamChange { id: gain.id(), value: quarter };
+//! # let _ = change;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Which type?
+//!
+//! ## Loading and activating
+//!
+//! - [`Host`] describes your app, and [`PluginSource`] says which plugin to load.
+//! - [`InstanceId`] names a loaded one.
+//! - [`Ports`] lists the audio and event inputs and outputs a plugin has. [`Layout`] says which to
+//!   use.
+//! - [`Setup`] adds the sample rate and the block size. A *block* is the stretch of audio a plugin
+//!   processes at once.
+//! - [`Activation`] is what the plugin reports back, and [`Accepts`] what it takes of what you
+//!   push.
+//! - A [`PortConfig`] is a set of audio ports the plugin offers ready-made.
+//!
+//! ## Playing
+//!
+//! - [`Process`] is one block of audio, and [`Transport`] the playback position.
+//! - [`Event`] is a note or MIDI message for the plugin.
+//! - [`Output`] is what it sends back. [`Event::try_from`] turns that into events for another
+//!   plugin, or says why not with a [`TryFromOutEventError`].
+//! - [`ProcessStatus`] says whether the plugin needs more blocks.
+//! - [`ParamInfo`] describes a parameter, [`ParamChange`] sets it and [`ParamModulation`]
+//!   modulates it.
 //!
 //! To say when in a block something happens, events are wrapped in a [`tutti_events::Timed`].
 //!
-//! The crates whose types appear here, such as [`tutti_units`] and [`tutti_midi1`], are re-exported.
+//! ## Talking to the plugin and the app
+//!
+//! - A [`Notice`] is something the plugin tells your app.
+//! - [`TrackInfo`] is the name and colour of the track it is on.
+//! - A [`NoteName`] is what it calls a note, and a [`ProgramList`] the programs you can choose.
+//! - A [`PresetLocation`] says where a preset is that the plugin loads itself.
+//! - A [`MenuItem`] is an item of its context menu, which a [`MenuRequest`] asks you to show.
+//! - A [`ControlPage`] is the parameters it puts on the knobs of a hardware controller together.
+//!   [`AutomationState`] and [`ControlMapping`] are what it shows of a parameter in its window.
+//!
+//! ## Saving and ending
+//!
+//! - [`State`] is a plugin's saved state.
+//! - [`Deactivated`] and [`Closed`] hold what was left over.
+//!
+//! ## Problems
+//!
+//! - [`Error`], with its [`ErrorKind`], is why a call failed.
+//! - [`ProcessError`] is why a block failed, on the audio thread.
+//! - [`PushError`] and [`Failed`] give back what you passed in.
+//! - [`ProcessorCounts`] and [`ControllerCounts`] count what was lost.
+//!
+//! The crates whose types appear here, such as [`tutti_units`] and [`tutti_midi1`], are
+//! re-exported.
 //!
 //! # Features
 //!
-//! `serde` (off by default) lets you save and load the types that hold plain data, such as [`State`], [`Setup`],
-//! [`Ports`] and [`Notice`], in any format you like.
+//! `serde` (off by default) lets you save and load the types that hold plain data, such as
+//! [`State`], [`Setup`], [`Ports`] and [`Notice`], in any format you like.
 
 #![forbid(unsafe_code)]
 
@@ -122,3 +173,7 @@ pub use tutti_param;
 pub use tutti_param::{OutOfRange, ParamId, ParamRange, RangeError};
 pub use tutti_plugin_db;
 pub use tutti_units;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

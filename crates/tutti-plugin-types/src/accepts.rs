@@ -10,6 +10,55 @@ const MAX_VOLUME: f64 = 4.0;
 const MAX_TUNING: f64 = 120.0;
 
 /// What an active plugin accepts, fixed for the activation.
+///
+/// Use it to check an event or a change before you push it, for example on a thread that does not
+/// hold the processor.
+///
+/// # Examples
+///
+/// A synth with one note input of 16 channels, a volume knob and a level meter:
+///
+/// ```
+/// use tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_plugin_types::{
+///     Accepts, Event, ParamAccepts, ParamFlags, ParamId, PortAccepts, PushErrorKind,
+/// };
+/// use tutti_units::Velocity;
+///
+/// let volume = ParamId::new(1);
+/// let meter = ParamId::new(2);
+/// let accepts = Accepts {
+///     event_inputs: vec![PortAccepts {
+///         channels: 16,
+///         notes: true,
+///         ..PortAccepts::default()
+///     }],
+///     // Sorted by id.
+///     params: vec![
+///         ParamAccepts::new(volume, ParamFlags::AUTOMATABLE),
+///         ParamAccepts::new(meter, ParamFlags::READ_ONLY),
+///     ],
+///     most_params_changed: 2,
+/// };
+///
+/// let note = |port| Event::NoteOn {
+///     port,
+///     channel: 0,
+///     key: NoteNumber::new(60).unwrap(),
+///     velocity: Velocity::CENTER,
+///     id: None,
+/// };
+/// assert_eq!(accepts.check_event(&note(0)), Ok(()));
+/// assert_eq!(accepts.check_event(&note(1)), Err(PushErrorKind::NoSuchPort));
+///
+/// // The answer is the parameter's place in `params`.
+/// assert_eq!(accepts.check_change(volume), Ok(0));
+/// assert_eq!(accepts.check_change(meter), Err(PushErrorKind::ReadOnly));
+/// assert_eq!(accepts.check_change(ParamId::new(3)), Err(PushErrorKind::NoSuchParam));
+///
+/// assert_eq!(accepts.check_automation(volume), Ok(0));
+/// assert_eq!(accepts.check_modulation(volume), Err(PushErrorKind::NotModulatable));
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Accepts {
@@ -47,8 +96,9 @@ pub struct PortAccepts {
 pub enum MidiAccepts {
     /// Every one.
     All,
-    /// Polyphonic key pressure, and a control change, channel pressure or pitch bend that the plugin has given a
-    /// parameter. Which those are the plugin says, and can change while it is active.
+    /// Polyphonic key pressure, and a control change, channel pressure or pitch bend that the
+    /// plugin has given a parameter. Which those are the plugin says, and can change while it is
+    /// active.
     Mapped,
     /// None.
     #[default]
@@ -71,6 +121,8 @@ pub struct ParamAccepts {
 
 impl ParamAccepts {
     /// What a parameter with `flags` accepts.
+    ///
+    /// See [`Accepts`] for an example.
     #[must_use]
     pub fn new(id: ParamId, flags: ParamFlags) -> ParamAccepts {
         ParamAccepts {
@@ -85,16 +137,19 @@ impl ParamAccepts {
 }
 
 impl Accepts {
-    /// Checks that `event` is one the plugin accepts. Where it falls in the block and whether there is room are not
-    /// checked.
+    /// Checks that `event` is one the plugin accepts. Where it falls in the block and whether there
+    /// is room are not checked.
     ///
-    /// A message of a [`Mapped`](MidiAccepts::Mapped) input passes if it is of a kind a parameter can be given.
+    /// A message of a [`Mapped`](MidiAccepts::Mapped) input passes if it is of a kind a parameter
+    /// can be given.
     ///
     /// # Errors
     ///
     /// [`NoSuchPort`](PushErrorKind::NoSuchPort), [`NoSuchChannel`](PushErrorKind::NoSuchChannel),
-    /// [`UnsupportedEvent`](PushErrorKind::UnsupportedEvent), [`NoteAsMidi`](PushErrorKind::NoteAsMidi) or
-    /// [`OutOfRange`](PushErrorKind::OutOfRange).
+    /// [`UnsupportedEvent`](PushErrorKind::UnsupportedEvent),
+    /// [`NoteAsMidi`](PushErrorKind::NoteAsMidi) or [`OutOfRange`](PushErrorKind::OutOfRange).
+    ///
+    /// See [`Accepts`] for an example.
     pub fn check_event(&self, event: &Event<'_>) -> Result<(), PushErrorKind> {
         let port = |port: u16, channel: Option<u16>| {
             let takes = self
@@ -165,11 +220,15 @@ impl Accepts {
             .ok_or(PushErrorKind::UnsupportedEvent)
     }
 
-    /// Checks that the parameter `id` can be changed, and returns its place in [`params`](Self::params).
+    /// Checks that the parameter `id` can be changed, and returns its place in
+    /// [`params`](Self::params).
     ///
     /// # Errors
     ///
-    /// [`NoSuchParam`](PushErrorKind::NoSuchParam), or why the parameter is [refused](ParamAccepts::refused).
+    /// [`NoSuchParam`](PushErrorKind::NoSuchParam), or why the parameter is
+    /// [refused](ParamAccepts::refused).
+    ///
+    /// See [`Accepts`] for an example.
     pub fn check_change(&self, id: ParamId) -> Result<usize, PushErrorKind> {
         let at = self.param(id)?;
         match self.params[at].refused {
@@ -178,13 +237,18 @@ impl Accepts {
         }
     }
 
-    /// Checks that the parameter `id` can be automated, and returns its place in [`params`](Self::params).
+    /// Checks that the parameter `id` can be automated, and returns its place in
+    /// [`params`](Self::params).
     ///
-    /// A push does not check this. A parameter that cannot be automated can still be changed, as a user does with a knob.
+    /// A push does not check this. A parameter that cannot be automated can still be changed, as a
+    /// user does with a knob.
     ///
     /// # Errors
     ///
-    /// As [`check_change`](Self::check_change), and [`NotAutomatable`](PushErrorKind::NotAutomatable).
+    /// As [`check_change`](Self::check_change), and
+    /// [`NotAutomatable`](PushErrorKind::NotAutomatable).
+    ///
+    /// See [`Accepts`] for an example.
     pub fn check_automation(&self, id: ParamId) -> Result<usize, PushErrorKind> {
         let at = self.check_change(id)?;
         if !self.params[at].automatable {
@@ -193,11 +257,15 @@ impl Accepts {
         Ok(at)
     }
 
-    /// Checks that the parameter `id` can be modulated, and returns its place in [`params`](Self::params).
+    /// Checks that the parameter `id` can be modulated, and returns its place in
+    /// [`params`](Self::params).
     ///
     /// # Errors
     ///
-    /// As [`check_change`](Self::check_change), and [`NotModulatable`](PushErrorKind::NotModulatable).
+    /// As [`check_change`](Self::check_change), and
+    /// [`NotModulatable`](PushErrorKind::NotModulatable).
+    ///
+    /// See [`Accepts`] for an example.
     pub fn check_modulation(&self, id: ParamId) -> Result<usize, PushErrorKind> {
         let at = self.param(id)?;
         if !self.params[at].modulatable {

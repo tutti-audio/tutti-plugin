@@ -9,15 +9,16 @@ use crate::{ControlPageId, EditorSize, MenuRequest, PresetLocation};
 bitflags! {
     /// Why a plugin asks to be restarted. It can be empty, if the plugin gives no reason.
     ///
-    /// With the `serde` feature, the flags are saved as their names joined by ` | ` in a text format, and as a `u8` in
-    /// a binary one.
+    /// With the `serde` feature, the flags are saved as their names joined by ` | ` in a text
+    /// format, and as a `u8` in a binary one.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct RestartReasons: u8 {
-        /// Close the plugin and load it again. Deactivating and activating it is not enough. A VST 3 plugin asks for
-        /// this, and an Audio Unit whose process ended.
+        /// Close the plugin and load it again. Deactivating and activating it is not enough. A VST
+        /// 3 plugin asks for this, and an Audio Unit whose process ended.
         const RELOAD = 1 << 0;
-        /// The ports changed. Deactivate the plugin, read its ports again, make a new setup and activate it.
+        /// The ports changed. Deactivate the plugin, read its ports again, make a new setup and
+        /// activate it.
         const PORTS = 1 << 1;
         /// The latency changed. Deactivate and activate the plugin to get the new one.
         const LATENCY = 1 << 2;
@@ -39,11 +40,13 @@ pub enum EditKind {
 // A `Normalized` is never NaN, so equality is reflexive.
 impl Eq for EditKind {}
 
-/// Something a plugin tells your app. You get these from `Controller::take_notices` and `Plugin::take_notices`.
+/// Something a plugin tells your app. You get these from `Controller::take_notices` and
+/// `Plugin::take_notices`.
 ///
-/// If a plugin says the same thing several times before you take the notices, you get one notice with the latest value.
-/// The exceptions are the edits ([`Edit`](Self::Edit), [`EditGroupBegin`](Self::EditGroupBegin) and
-/// [`EditGroupEnd`](Self::EditGroupEnd)), which are a sequence whose order matters.
+/// If a plugin says the same thing several times before you take the notices, you get one notice
+/// with the latest value. The exceptions are the edits ([`Edit`](Self::Edit),
+/// [`EditGroupBegin`](Self::EditGroupBegin) and [`EditGroupEnd`](Self::EditGroupEnd)), which are a
+/// sequence whose order matters.
 ///
 /// # Examples
 ///
@@ -62,26 +65,27 @@ impl Eq for EditKind {}
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Notice {
-    /// The plugin asks for a restart. Deactivate and activate it. If the reasons contain [`RestartReasons::RELOAD`],
-    /// close it and load it again instead.
+    /// The plugin asks for a restart. Deactivate and activate it. If the reasons contain
+    /// [`RestartReasons::RELOAD`], close it and load it again instead.
     Restart(RestartReasons),
     /// The plugin changed its parameters.
     ParamsChanged {
         /// Values changed, for example because a preset was loaded. Read the values you show again.
         values: bool,
-        /// Anything else about the parameters changed, such as names or the list itself. Read the list again, and the
-        /// values.
+        /// Anything else about the parameters changed, such as names or the list itself. Read the
+        /// list again, and the values.
         info: bool,
     },
-    /// The CLAP plugin asks you to remove what you keep for one of its parameters: its automation, its modulation, or
-    /// both. A plugin asks this when a parameter no longer means what it did.
+    /// The CLAP plugin asks you to remove what you keep for one of its parameters: its automation,
+    /// its modulation, or both. A plugin asks this when a parameter no longer means what it did.
     ///
-    /// The parameter can be one the plugin no longer has: a plugin asks this about a parameter it has removed, so look
-    /// the id up in what you keep and not in the plugin's parameters.
+    /// The parameter can be one the plugin no longer has: a plugin asks this about a parameter it
+    /// has removed, so look the id up in what you keep and not in the plugin's parameters.
     ///
-    /// Of several about one parameter before you take the notices, you get one, with everything they asked for. Before
-    /// you take them, requests are kept for [`Notices::MAX_PARAM_CLEARS`] parameters; one about a further parameter
-    /// is lost, and counted in [`ControllerCounts::notices_lost`](crate::ControllerCounts::notices_lost).
+    /// Of several about one parameter before you take the notices, you get one, with everything
+    /// they asked for. Before you take them, requests are kept for [`Notices::MAX_PARAM_CLEARS`]
+    /// parameters; one about a further parameter is lost, and counted in
+    /// [`ControllerCounts::notices_lost`](crate::ControllerCounts::notices_lost).
     ///
     /// VST 3 has no such request. CLAP: `params.clear`.
     ParamClearRequested {
@@ -92,21 +96,24 @@ pub enum Notice {
         /// Remove the parameter's modulation.
         modulation: bool,
     },
-    /// Ports have new names. If more than the names changed, you also get a [`Restart`](Self::Restart).
+    /// Ports have new names. If more than the names changed, you also get a
+    /// [`Restart`](Self::Restart).
     PortsRenamed,
     /// The plugin's names for its notes changed. Read them again with `note_names`.
     NoteNamesChanged,
     /// The plugin's programs changed. Read them again with `programs`.
     ProgramsChanged,
-    /// The CLAP plugin's pages for a hardware controller changed. Read them again with `control_pages`.
+    /// The CLAP plugin's pages for a hardware controller changed. Read them again with
+    /// `control_pages`.
     ControlPagesChanged,
-    /// The CLAP plugin suggests showing this page on the hardware controller, because your user is editing its
-    /// parameters in the plugin's window. The id is one of `control_pages`.
+    /// The CLAP plugin suggests showing this page on the hardware controller, because your user is
+    /// editing its parameters in the plugin's window. The id is one of `control_pages`.
     ///
     /// Of several before you take the notices, you get the last one.
     ControlPageSuggested(ControlPageId),
-    /// The CLAP plugin loaded a preset: one you asked for with `load_preset`, or one your user chose in the plugin's
-    /// window. Show it as the current one, and read the values you show again.
+    /// The CLAP plugin loaded a preset: one you asked for with `load_preset`, or one your user
+    /// chose in the plugin's window. Show it as the current one, and read the values you show
+    /// again.
     ///
     /// Of several before you take the notices, you get the last one.
     PresetLoaded {
@@ -115,8 +122,8 @@ pub enum Notice {
         /// Which preset of the location it is, for one that holds several.
         key: Option<String>,
     },
-    /// The CLAP plugin could not load a preset. Some values may have changed all the same, so read the values you show
-    /// again.
+    /// The CLAP plugin could not load a preset. Some values may have changed all the same, so read
+    /// the values you show again.
     ///
     /// Of several before you take the notices, you get the last one.
     PresetFailed {
@@ -139,20 +146,24 @@ pub enum Notice {
     StateDirty,
     /// The plugin wants to process audio. If your app stopped sending it blocks, start again.
     ProcessRequested,
-    /// The CLAP plugin has parameter values to report. If your app is not sending it blocks, call `Processor::flush`.
+    /// The CLAP plugin has parameter values to report. If your app is not sending it blocks, call
+    /// `Processor::flush`.
     FlushRequested,
     /// The plugin wants its window to be opened.
     EditorRequested,
-    /// The plugin wants its window to have this size. Resize your window, then call `Editor::set_size`.
+    /// The plugin wants its window to have this size. Resize your window, then call
+    /// `Editor::set_size`.
     ///
-    /// A CLAP or VST 3 plugin in your own process sends this only when it asks on another thread than the main one;
-    /// when it asks on the main thread, the function you gave to `Editor::open_in` is called instead. An Audio Unit and
-    /// a plugin in a server always send this.
+    /// A CLAP or VST 3 plugin in your own process sends this only when it asks on another thread
+    /// than the main one; when it asks on the main thread, the function you gave to
+    /// `Editor::open_in` is called instead. An Audio Unit and a plugin in a server always send
+    /// this.
     EditorResize(EditorSize),
-    /// The plugin's window was closed. If `Editor::is_open` still returns `true`, call `Editor::close`.
+    /// The plugin's window was closed. If `Editor::is_open` still returns `true`, call
+    /// `Editor::close`.
     EditorClosed,
-    /// The plugin added or removed a timer or a file descriptor. You can ignore this if your main loop reads the
-    /// `RunLoop` again before each wait.
+    /// The plugin added or removed a timer or a file descriptor. You can ignore this if your main
+    /// loop reads the `RunLoop` again before each wait.
     RunLoopChanged,
     /// Your user changed a parameter in the plugin's window.
     Edit {
@@ -161,12 +172,13 @@ pub enum Notice {
         /// What your user did.
         kind: EditKind,
     },
-    /// The edits from here to [`EditGroupEnd`](Self::EditGroupEnd) belong together. Make them one undo step.
+    /// The edits from here to [`EditGroupEnd`](Self::EditGroupEnd) belong together. Make them one
+    /// undo step.
     EditGroupBegin,
     /// Ends a group of edits.
     EditGroupEnd,
-    /// The VST 3 plugin rejected a value you set, after `Controller::set` had already returned. Only a plugin in a
-    /// server reports this; in your own process `set` fails instead.
+    /// The VST 3 plugin rejected a value you set, after `Controller::set` had already returned.
+    /// Only a plugin in a server reports this; in your own process `set` fails instead.
     SetRefused {
         /// The parameter.
         id: ParamId,
@@ -174,10 +186,11 @@ pub enum Notice {
 }
 
 impl Notice {
-    /// Returns what is left of a notice when the plugin is activated, or `None` if nothing is. A host uses this.
+    /// Returns what is left of a notice when the plugin is activated, or `None` if nothing is. A
+    /// host uses this.
     ///
-    /// An activation reads the ports, parameters, latency and tail again, so notices about those are done. Of a
-    /// restart, only the request to reload is left.
+    /// An activation reads the ports, parameters, latency and tail again, so notices about those
+    /// are done. Of a restart, only the request to reload is left.
     #[must_use]
     pub fn before_activation(&self) -> Option<Notice> {
         match self {
@@ -192,9 +205,9 @@ impl Notice {
 
 /// Notices not yet taken, merged as one take gives them.
 ///
-/// A notice said several times is there once, with what each time said of it. The edits are kept in the order they
-/// happened, a refused value is there once per parameter, and so is a request to clear one, for at most
-/// [`MAX_PARAM_CLEARS`](Self::MAX_PARAM_CLEARS) parameters.
+/// A notice said several times is there once, with what each time said of it. The edits are kept in
+/// the order they happened, a refused value is there once per parameter, and so is a request to
+/// clear one, for at most [`MAX_PARAM_CLEARS`](Self::MAX_PARAM_CLEARS) parameters.
 ///
 /// # Examples
 ///
@@ -220,7 +233,8 @@ pub struct Notices {
 }
 
 impl Notices {
-    /// The most parameters a [`Notice::ParamClearRequested`] is kept for, since a plugin can name any number.
+    /// The most parameters a [`Notice::ParamClearRequested`] is kept for, since a plugin can name
+    /// any number.
     pub const MAX_PARAM_CLEARS: usize = 256;
 
     /// Returns how many notices did not fit and were dropped.
@@ -230,11 +244,25 @@ impl Notices {
     }
 
     /// Counts notices that were lost before they reached these.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_types::Notices;
+    /// use tutti_units::Losses;
+    ///
+    /// let mut notices = Notices::default();
+    /// notices.add_lost(Losses::lost(2));
+    /// assert_eq!(notices.losses(), Losses::lost(2));
+    /// assert!(notices.is_empty());
+    /// ```
     pub fn add_lost(&mut self, losses: Losses) {
         self.lost += losses;
     }
 
     /// Adds `notice`, merged with what is there.
+    ///
+    /// See [`Notices`] for an example.
     pub fn push(&mut self, notice: Notice) {
         let in_order = matches!(
             notice,
@@ -322,8 +350,11 @@ impl Notices {
         self.notices.iter()
     }
 
-    /// Returns the notices as a take gives them: those about the plugin in the order of [`Notice`]'s variants, then
-    /// what its user did and what was refused, in the order it happened.
+    /// Returns the notices as a take gives them: those about the plugin in the order of
+    /// [`Notice`]'s variants, then what its user did and what was refused, in the order it
+    /// happened.
+    ///
+    /// See [`Notices`] for an example.
     #[must_use]
     pub fn into_vec(mut self) -> Vec<Notice> {
         // Stable.

@@ -3,6 +3,22 @@ use tutti_units::Normalized;
 use crate::{Error, Notice, ParamId};
 
 /// A plugin that was just deactivated, and what was left over.
+///
+/// You get this from `Controller::deactivate`.
+///
+/// # Examples
+///
+/// Change the plugin inside and keep the leftovers:
+///
+/// ```
+/// use tutti_plugin_types::Deactivated;
+///
+/// let deactivated = Deactivated::new("synth");
+/// assert!(deactivated.pending.is_empty());
+///
+/// let named = deactivated.map(str::to_uppercase);
+/// assert_eq!(named.plugin, "SYNTH");
+/// ```
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Deactivated<P> {
@@ -22,6 +38,8 @@ pub struct Deactivated<P> {
 
 impl<P> Deactivated<P> {
     /// Creates a value with `plugin` and nothing left over. A host does this.
+    ///
+    /// See [`Deactivated`] for an example.
     pub fn new(plugin: P) -> Deactivated<P> {
         Deactivated {
             plugin,
@@ -30,7 +48,10 @@ impl<P> Deactivated<P> {
             notices: Vec::new(),
         }
     }
+
     /// Changes the plugin with a function, and keeps the rest.
+    ///
+    /// See [`Deactivated`] for an example.
     pub fn map<Q>(self, change: impl FnOnce(P) -> Q) -> Deactivated<Q> {
         Deactivated {
             plugin: change(self.plugin),

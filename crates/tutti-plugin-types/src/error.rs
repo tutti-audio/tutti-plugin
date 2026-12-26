@@ -75,9 +75,9 @@ impl fmt::Display for ErrorKind {
 
 /// Why a call to a plugin failed.
 ///
-/// [`kind`](Self::kind) tells your code what to do. Printing the error gives a message for people, such as `close: the
-/// processor belongs to another plugin`. If another error caused this one, it is the
-/// [`source`](std::error::Error::source).
+/// [`kind`](Self::kind) tells your code what to do. Printing the error gives a message for people,
+/// such as `close: the processor belongs to another plugin`. If another error caused this one, it
+/// is the [`source`](std::error::Error::source).
 ///
 /// # Examples
 ///
@@ -97,6 +97,8 @@ pub struct Error {
 
 impl Error {
     /// Creates an error with a message.
+    ///
+    /// See [`Error`] for an example.
     pub fn new(kind: ErrorKind, reason: impl Into<String>) -> Self {
         Self {
             kind,
@@ -106,6 +108,17 @@ impl Error {
     }
 
     /// Sets the error that caused this one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::error::Error as _;
+    /// use tutti_plugin_types::{Error, ErrorKind};
+    ///
+    /// let cause = std::io::Error::other("the disk is full");
+    /// let error = Error::new(ErrorKind::Io, "save: the state was not written").with_source(cause);
+    /// assert_eq!(error.source().unwrap().to_string(), "the disk is full");
+    /// ```
     #[must_use]
     pub fn with_source(
         mut self,
@@ -140,7 +153,8 @@ impl std::error::Error for Error {
     }
 }
 
-/// The wire form is the kind, the reason and the cause chain flattened to text; a received cause is a text error.
+/// The wire form is the kind, the reason and the cause chain flattened to text; a received cause is
+/// a text error.
 #[cfg(feature = "serde")]
 mod wire {
     use super::{Error, ErrorKind};

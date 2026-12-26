@@ -11,9 +11,10 @@ use crate::{Capacity, OutEvent, ParamChange, Transport};
 
 /// One block of audio for a plugin to process: how long it is, and the buffers to read and write.
 ///
-/// Pass one buffer for each **active** port, in the order the plugin lists its ports. Leave out inactive ports. Each
-/// buffer has exactly `frames` samples per channel, and the channels the [`Layout`](crate::Layout) gives its port. For
-/// a plugin in a server, set only the inputs here, and pass the outputs to `Processor::recv_deadline`.
+/// Pass one buffer for each **active** port, in the order the plugin lists its ports. Leave out
+/// inactive ports. Each buffer has exactly `frames` samples per channel, and the channels the
+/// [`Layout`](crate::Layout) gives its port. For a plugin in a server, set only the inputs here,
+/// and pass the outputs to `Processor::recv_deadline`.
 ///
 /// # Examples
 ///
@@ -38,6 +39,25 @@ use crate::{Capacity, OutEvent, ParamChange, Transport};
 /// # let _ = block;
 /// # Ok::<(), tutti_buffers::BufferError>(())
 /// ```
+///
+/// Tell the plugin the time and the tempo too, so that it stays in time with your song:
+///
+/// ```
+/// use tutti_plugin_types::{Process, Transport};
+/// use tutti_units::{Bpm, Frame, Samples};
+///
+/// let transport = Transport {
+///     playing: true,
+///     tempo: Bpm::new(120.0),
+///     ..Transport::default()
+/// };
+/// let block: Process<f32> = Process::new(Samples::new(64))
+///     // Your app has processed 48000 samples before this block.
+///     .steady_time(Frame::new(48_000))
+///     .transport(transport);
+/// assert_eq!(block.frames, Samples::new(64));
+/// assert_eq!(block.transport, Some(transport));
+/// ```
 #[non_exhaustive]
 pub struct Process<'a, 'b, 'c, F: Float> {
     /// The length of the block, in samples per channel.
@@ -54,6 +74,8 @@ pub struct Process<'a, 'b, 'c, F: Float> {
 
 impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
     /// Creates a block of `frames` samples per channel, with no buffers.
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn new(frames: Samples) -> Self {
         Process {
@@ -67,8 +89,11 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
 
     /// Sets how many samples your app has processed so far.
     ///
-    /// Unlike the position in the song, this only goes forward: it does not stop or jump back when playback does. A
-    /// CLAP plugin refuses a time that goes backward, unless you reset the processor first.
+    /// Unlike the position in the song, this only goes forward: it does not stop or jump back when
+    /// playback does. A CLAP plugin refuses a time that goes backward, unless you reset the
+    /// processor first.
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn steady_time(mut self, time: Frame) -> Self {
         self.steady_time = Some(time);
@@ -77,21 +102,25 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
 
     /// Tells the plugin where the playback position is at the start of this block, and the tempo.
     ///
-    /// Plugins use it to stay in time with your song. It is only for this block, so pass it with every one.
+    /// Plugins use it to stay in time with your song. It is only for this block, so pass it with
+    /// every one. See [`Process`] for an example.
     ///
     /// # Format details
     ///
-    /// - Without a transport, a CLAP plugin assumes that the app has no timeline, and a VST 3 plugin that playback is
-    ///   stopped at 0.
+    /// - Without a transport, a CLAP plugin assumes that the app has no timeline, and a VST 3
+    ///   plugin that playback is stopped at 0.
     /// - A field that is `None` is left out. VST 3 cannot leave out the project time, so it gets 0.
-    /// - A CLAP plugin gets the position in beats, the loop in beats and the bar only if both [`beat`](Transport::beat)
-    ///   and [`bar`](Transport::bar) are set. The time signature needs only the bar.
-    /// - If the project time, the tempo and [`beat`](Transport::beat) are set, a CLAP plugin also gets the loop in
-    ///   seconds, worked out with the tempo of this block. This is exact only if the tempo does not change.
-    /// - An Audio Unit is told the tempo, the time signature and the position in beats only if the tempo is set. The
-    ///   ones that are `None` are then 4/4 and the start of the song.
-    /// - The block fails with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if a position is infinite or
-    ///   NaN, or, for CLAP, beyond about 4.29 billion beats or seconds or a bar number that does not fit in an `i32`.
+    /// - A CLAP plugin gets the position in beats, the loop in beats and the bar only if both
+    ///   [`beat`](Transport::beat) and [`bar`](Transport::bar) are set. The time signature needs
+    ///   only the bar.
+    /// - If the project time, the tempo and [`beat`](Transport::beat) are set, a CLAP plugin also
+    ///   gets the loop in seconds, worked out with the tempo of this block. This is exact only if
+    ///   the tempo does not change.
+    /// - An Audio Unit is told the tempo, the time signature and the position in beats only if the
+    ///   tempo is set. The ones that are `None` are then 4/4 and the start of the song.
+    /// - The block fails with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if a
+    ///   position is infinite or NaN, or, for CLAP, beyond about 4.29 billion beats or seconds or a
+    ///   bar number that does not fit in an `i32`.
     #[must_use]
     pub fn transport(mut self, transport: Transport) -> Self {
         self.transport = Some(transport);
@@ -99,6 +128,8 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
     }
 
     /// Sets the audio the plugin reads: one buffer for each active input port.
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn audio_in(mut self, inputs: &'a [Planes<'c, F>]) -> Self {
         self.audio_in = inputs;
@@ -108,6 +139,8 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
     /// Sets where the plugin writes its audio: one buffer for each active output port.
     ///
     /// If the block fails, the contents are meaningless: fill the buffers with silence.
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn audio_out(mut self, outputs: &'b mut [PlanesMut<'c, F>]) -> Self {
         self.audio_out = outputs;
@@ -129,13 +162,14 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
 
 /// What a plugin says after a block about whether it needs more blocks.
 ///
-/// A plugin that needs no more blocks can be left out of your processing until it has something to do again. You can
-/// also keep processing it.
+/// A plugin that needs no more blocks can be left out of your processing until it has something to
+/// do again. You can also keep processing it.
 ///
 /// # Format details
 ///
-/// These are CLAP's four answers. A VST 3 plugin has none, so its answer is always [`Continue`](Self::Continue): to
-/// leave one out, look at its tail and at whether its input is silent.
+/// These are CLAP's four answers. A VST 3 plugin has none, so its answer is always
+/// [`Continue`](Self::Continue): to leave one out, look at its tail and at whether its input is
+/// silent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -153,8 +187,9 @@ pub enum ProcessStatus {
 
 /// The notes, note expressions, MIDI messages and parameter values a plugin sends back.
 ///
-/// Create one before the audio starts and pass it to every block. Each block replaces what is in it. It never allocates
-/// after it was created, so there is a limit to what fits; the rest is counted in [`losses`](Self::losses).
+/// Create one before the audio starts and pass it to every block. Each block replaces what is in
+/// it. It never allocates after it was created, so there is a limit to what fits; the rest is
+/// counted in [`losses`](Self::losses).
 ///
 /// # Examples
 ///
@@ -181,16 +216,21 @@ pub enum ProcessStatus {
 ///
 /// - When your user moves a knob in the plugin's window, that is not in here. You get it from
 ///   `Controller::take_notices`.
-/// - These are never in the lists, and are counted in [`losses`](Self::losses): system messages other than SysEx, a value
-///   for a single note, a value or knob movement of a parameter the plugin does not have, a value outside its range, a
-///   knob movement that ends before it begins, a CLAP note-off that is not for one key, a CLAP note expression on no
-///   one port, and a VST 3 note expression of a type that is not one of [`Expression`](crate::Expression)'s.
+/// - These are never in the lists, and are counted in [`losses`](Self::losses):
+///   - system messages other than SysEx
+///   - a value for a single note
+///   - a value or knob movement of a parameter the plugin does not have
+///   - a value outside its range
+///   - a knob movement that ends before it begins
+///   - a CLAP note-off that is not for one key, or a CLAP note expression on no one port
+///   - a VST 3 note expression of a type that is not one of [`Expression`](crate::Expression)'s
 /// - VST 3 key pressure and controller events are MIDI messages here.
 pub struct Output {
     /// Never longer than `most_events`.
     events: Vec<Timed<Stored>>,
     most_events: usize,
-    /// The bytes of the SysEx messages in `events`, one after another. Never longer than `most_sysex`.
+    /// The bytes of the SysEx messages in `events`, one after another. Never longer than
+    /// `most_sysex`.
     sysex: Vec<u8>,
     most_sysex: usize,
     /// Never longer than `most_params`.
@@ -265,8 +305,10 @@ impl fmt::Debug for OutEvents<'_> {
 
 impl Output {
     /// Creates an empty output with the room `capacity` asks for: [`Capacity::out_events`] events,
-    /// [`Capacity::out_sysex_bytes`] bytes of SysEx messages and [`Capacity::out_param_changes`] parameter values for
-    /// each block.
+    /// [`Capacity::out_sysex_bytes`] bytes of SysEx messages and [`Capacity::out_param_changes`]
+    /// parameter values for each block.
+    ///
+    /// See [`Output`] for an example.
     #[must_use]
     pub fn new(capacity: &Capacity) -> Output {
         let size = |n: NonZeroU32| usize::try_from(n.get()).unwrap_or(usize::MAX);
@@ -284,7 +326,8 @@ impl Output {
         }
     }
 
-    /// Returns the notes, note expressions and MIDI messages of the last block, in the order they happen.
+    /// Returns the notes, note expressions and MIDI messages of the last block, in the order they
+    /// happen.
     #[must_use]
     pub fn events(&self) -> OutEvents<'_> {
         OutEvents {
@@ -301,27 +344,28 @@ impl Output {
 
     /// Returns how many events and values did not end up in this output, since it was created.
     ///
-    /// What the processor itself had no room for is counted in [`output_lost`](crate::ProcessorCounts::output_lost)
-    /// instead.
+    /// What the processor itself had no room for is counted in
+    /// [`output_lost`](crate::ProcessorCounts::output_lost) instead.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.lost
     }
 
-    /// Empties both lists. The room and the count of [`losses`](Self::losses) items stay. A host calls this before each
-    /// block.
+    /// Empties both lists. The room and the count of [`losses`](Self::losses) items stay. A host
+    /// calls this before each block.
     pub fn clear(&mut self) {
         self.events.clear();
         self.sysex.clear();
         self.params.clear();
     }
 
-    /// Adds an event at `event.offset` samples into the block. A host calls this, in the order the events happen.
+    /// Adds an event at `event.offset` samples into the block. A host calls this, in the order the
+    /// events happen.
     ///
     /// The bytes of a SysEx message are copied.
     ///
-    /// If the list is full, or a SysEx message does not fit whole in the room that is left for bytes, the event is
-    /// counted in [`losses`](Self::losses). It does not allocate.
+    /// If the list is full, or a SysEx message does not fit whole in the room that is left for
+    /// bytes, the event is counted in [`losses`](Self::losses). It does not allocate.
     ///
     /// # Examples
     ///
@@ -405,8 +449,8 @@ impl Output {
         self.events.push(Timed::new(offset, stored));
     }
 
-    /// Adds a parameter value at `change.offset` samples into the block. A host calls this, in the order the changes
-    /// happen, or calls [`sort_params`](Self::sort_params) at the end.
+    /// Adds a parameter value at `change.offset` samples into the block. A host calls this, in the
+    /// order the changes happen, or calls [`sort_params`](Self::sort_params) at the end.
     ///
     /// If the list is full, the value is counted in [`losses`](Self::losses).
     ///
@@ -434,7 +478,8 @@ impl Output {
         }
     }
 
-    /// Sorts the values by when they happen, and those at the same time by id. It does not allocate.
+    /// Sorts the values by when they happen, and those at the same time by id. It does not
+    /// allocate.
     ///
     /// Values of the same parameter at the same offset may end up in any order.
     pub fn sort_params(&mut self) {
@@ -443,6 +488,18 @@ impl Output {
     }
 
     /// Adds to the count of [`losses`](Self::losses) items. A host calls this.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_types::{Capacity, Output};
+    /// use tutti_units::Losses;
+    ///
+    /// let mut output = Output::new(&Capacity::default());
+    /// output.add_lost(Losses::lost(2));
+    /// output.add_lost(Losses::lost(1));
+    /// assert_eq!(output.losses(), Losses::lost(3));
+    /// ```
     pub fn add_lost(&mut self, losses: Losses) {
         self.lost += losses;
     }

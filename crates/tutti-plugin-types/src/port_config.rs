@@ -1,9 +1,17 @@
 use tutti_buffers::ChannelCount;
 
-/// The id a plugin gives one of its port configurations. You get it from a [`PortConfig`] and give it to
-/// `select_port_config`.
+/// The id a plugin gives one of its port configurations. You get it from a [`PortConfig`] and give
+/// it to `select_port_config`.
 ///
 /// The number has no meaning outside the plugin that gave it.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::PortConfigId;
+///
+/// assert_eq!(PortConfigId::new(2).get(), 2);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(
     feature = "serde",
@@ -14,6 +22,8 @@ pub struct PortConfigId(u32);
 
 impl PortConfigId {
     /// Creates a `PortConfigId` from the number a plugin uses for a configuration.
+    ///
+    /// See [`PortConfigId`] for an example.
     #[must_use]
     pub const fn new(id: u32) -> Self {
         Self(id)
@@ -26,11 +36,11 @@ impl PortConfigId {
     }
 }
 
-/// A set of audio ports a plugin offers ready-made, such as "Stereo" or "16 outputs". You get these from
-/// `port_configs`.
+/// A set of audio ports a plugin offers ready-made, such as "Stereo" or "16 outputs". You get these
+/// from `port_configs`.
 ///
-/// It says how many ports there are and how many channels the main ones have. The plugin's other ports are read after
-/// you select it.
+/// It says how many ports there are and how many channels the main ones have. The plugin's other
+/// ports are read after you select it.
 ///
 /// # Examples
 ///

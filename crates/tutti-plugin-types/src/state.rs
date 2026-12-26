@@ -1,8 +1,8 @@
 use tutti_param::ParamId;
 use tutti_units::Normalized;
 
-/// What a state is for, which a plugin may save and restore differently: a preset often leaves out what belongs to one
-/// song.
+/// What a state is for, which a plugin may save and restore differently: a preset often leaves out
+/// what belongs to one song.
 ///
 /// # Examples
 ///
@@ -27,10 +27,11 @@ pub enum StatePurpose {
     Preset,
 }
 
-/// The saved state of a plugin: the data the plugin wrote, and any parameter values it had not received yet.
+/// The saved state of a plugin: the data the plugin wrote, and any parameter values it had not
+/// received yet.
 ///
-/// Store all of it in a project or a preset. It does not say which plugin it is for, so store the plugin's id beside
-/// it. With the `serde` feature you can save it in any format you like.
+/// Store all of it in a project or a preset. It does not say which plugin it is for, so store the
+/// plugin's id beside it. With the `serde` feature you can save it in any format you like.
 ///
 /// # Examples
 ///
@@ -48,17 +49,20 @@ pub struct State {
     /// The plugin's own data. Do not change it.
     #[cfg_attr(feature = "serde", serde(with = "serde_bytes"))]
     pub component: Vec<u8>,
-    /// The data of a VST 3 plugin's edit controller, the part that goes with its window. It is `None` for a plugin with
-    /// no edit controller, and empty if the controller has nothing to save.
+    /// The data of a VST 3 plugin's edit controller, the part that goes with its window. It is
+    /// `None` for a plugin with no edit controller, and empty if the controller has nothing to
+    /// save.
     #[cfg_attr(feature = "serde", serde(with = "serde_bytes"))]
     pub controller: Option<Vec<u8>>,
-    /// Parameter values that the plugin may not have received yet when it was saved, so that they may be missing from
-    /// [`component`](Self::component).
+    /// Parameter values that the plugin may not have received yet when it was saved, so that they
+    /// may be missing from [`component`](Self::component).
     pub pending: Vec<(ParamId, Normalized)>,
 }
 
 impl State {
     /// Creates a state from a plugin's own data.
+    ///
+    /// See [`State`] for an example.
     #[must_use]
     pub fn new(component: Vec<u8>) -> State {
         State {

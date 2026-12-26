@@ -3,7 +3,8 @@ use std::fmt;
 
 use crate::Error;
 
-/// Why a reply gave no value: the error of `Reply::try_recv` for a plugin in your process and for one in a server.
+/// Why a reply gave no value: the error of `Reply::try_recv` for a plugin in your process and for
+/// one in a server.
 #[derive(Debug)]
 pub enum TryRecvError<E = Error> {
     /// No answer yet.

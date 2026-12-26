@@ -5,8 +5,8 @@ use tutti_units::SampleRate;
 
 use crate::Layout;
 
-/// The most bytes of system exclusive data you can give a plugin in one block. What it sends back has its own limit,
-/// [`Capacity::out_sysex_bytes`].
+/// The most bytes of system exclusive data you can give a plugin in one block. What it sends back
+/// has its own limit, [`Capacity::out_sysex_bytes`].
 pub const MAX_SYSEX_BYTES: usize = 64 * 1024;
 
 /// Whether a plugin plays in real time or renders to a file.
@@ -22,8 +22,9 @@ pub enum ProcessMode {
 
 /// How many events and parameter changes fit in one block.
 ///
-/// The room is reserved when the plugin is activated, because the audio thread must not allocate. What does not fit is
-/// refused or counted as lost, and the block is still processed. The defaults are enough for most apps.
+/// The room is reserved when the plugin is activated, because the audio thread must not allocate.
+/// What does not fit is refused or counted as lost, and the block is still processed. The defaults
+/// are enough for most apps.
 ///
 /// # Examples
 ///
@@ -40,12 +41,14 @@ pub enum ProcessMode {
 pub struct Capacity {
     /// Events you send to the plugin in one block. The default is 2048.
     pub events: NonZeroU32,
-    /// Parameter changes you send in one block. MIDI messages that change a parameter of a VST 3 plugin count too.
+    /// Parameter changes you send in one block. MIDI messages that change a parameter of a VST 3
+    /// plugin count too.
     pub param_changes: NonZeroU32,
     /// Events the plugin sends back in one block.
     pub out_events: NonZeroU32,
-    /// Bytes of System Exclusive messages the plugin sends back in one block, all messages together. The default is
-    /// 64 KiB. A message that does not fit whole in what is left is dropped, never cut, and counted as lost: see
+    /// Bytes of System Exclusive messages the plugin sends back in one block, all messages
+    /// together. The default is 64 KiB. A message that does not fit whole in what is left is
+    /// dropped, never cut, and counted as lost: see
     /// [`ProcessorCounts::output_lost`](crate::ProcessorCounts::output_lost) and
     /// [`Output::losses`](crate::Output::losses).
     pub out_sysex_bytes: NonZeroU32,
@@ -109,6 +112,8 @@ pub struct Setup {
 
 impl Setup {
     /// Creates a setup for playing in real time, with the default capacity.
+    ///
+    /// See [`Setup`] for an example.
     #[must_use]
     pub fn new(rate: SampleRate, max_block: MaxBlock, layout: Layout) -> Self {
         Self {

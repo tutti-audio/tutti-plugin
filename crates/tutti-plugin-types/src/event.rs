@@ -8,7 +8,8 @@ use crate::{Expression, NoteId, OutNoteId};
 
 /// Something you send to a plugin while it plays: a note, a change to a note, or a MIDI message.
 ///
-/// To say when it happens, wrap it in a `tutti_events::Timed` with an offset in samples from the start of the block.
+/// To say when it happens, wrap it in a `tutti_events::Timed` with an offset in samples from the
+/// start of the block.
 ///
 /// `port` is the index of one of the plugin's event input ports. `channel` counts from 0.
 ///
@@ -35,8 +36,8 @@ use crate::{Expression, NoteId, OutNoteId};
 ///
 /// # Serde
 ///
-/// [`SysEx`](Self::SysEx) borrows its bytes, so events can only be read from data in memory, and SysEx events only from
-/// a format that stores bytes as they are (not JSON).
+/// [`SysEx`](Self::SysEx) borrows its bytes, so events can only be read from data in memory, and
+/// SysEx events only from a format that stores bytes as they are (not JSON).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -69,11 +70,12 @@ pub enum Event<'a> {
     },
     /// Stops a note at once, without letting it fade out. Only CLAP plugins support this.
     ///
-    /// With an `id`, it stops that note. Without one it stops all notes of the key, unlike [`NoteOff`](Self::NoteOff),
-    /// which then releases only the oldest.
+    /// With an `id`, it stops that note. Without one it stops all notes of the key, unlike
+    /// [`NoteOff`](Self::NoteOff), which then releases only the oldest.
     ///
-    /// If you push a choke and a note-on for the same key at the same offset, the order matters. A choke pushed first
-    /// stops the old notes and lets the new one sound. A choke pushed last stops the new one too.
+    /// If you push a choke and a note-on for the same key at the same offset, the order matters. A
+    /// choke pushed first stops the old notes and lets the new one sound. A choke pushed last stops
+    /// the new one too.
     NoteChoke {
         /// The event port.
         port: u16,
@@ -99,7 +101,8 @@ pub enum Event<'a> {
     },
     /// A MIDI 1.0 message for a channel, such as a control change or pitch bend.
     ///
-    /// Use [`NoteOn`](Self::NoteOn) and [`NoteOff`](Self::NoteOff) for notes: MIDI notes are refused.
+    /// Use [`NoteOn`](Self::NoteOn) and [`NoteOff`](Self::NoteOff) for notes: MIDI notes are
+    /// refused.
     Midi {
         /// The event port.
         port: u16,
@@ -154,10 +157,11 @@ impl From<(ParamId, Normalized)> for ParamChange {
 
 /// Moves a parameter away from its value, as an LFO does, without changing the value itself.
 ///
-/// The plugin uses the sum of the value and the modulation. The modulation stays until the next one for the same
-/// parameter; an amount of 0 ends it. It is not part of a saved state.
+/// The plugin uses the sum of the value and the modulation. The modulation stays until the next one
+/// for the same parameter; an amount of 0 ends it. It is not part of a saved state.
 ///
-/// Only parameters with [`ParamFlags::MODULATABLE`](crate::ParamFlags::MODULATABLE) can be modulated.
+/// Only parameters with [`ParamFlags::MODULATABLE`](crate::ParamFlags::MODULATABLE) can be
+/// modulated.
 ///
 /// # Examples
 ///
@@ -186,7 +190,8 @@ pub struct ParamModulation {
 ///
 /// `port` is the index of one of the plugin's event output ports. `channel` counts from 0.
 ///
-/// The bytes of a [`SysEx`](Self::SysEx) message are borrowed from the [`Output`](crate::Output) it was read from.
+/// The bytes of a [`SysEx`](Self::SysEx) message are borrowed from the [`Output`](crate::Output) it
+/// was read from.
 ///
 /// # Feeding another plugin
 ///
@@ -194,8 +199,8 @@ pub struct ParamModulation {
 ///
 /// # Serde
 ///
-/// As [`Event`]: a [`SysEx`](Self::SysEx) event can only be read from data in memory, and only from a format that
-/// stores bytes as they are.
+/// As [`Event`]: a [`SysEx`](Self::SysEx) event can only be read from data in memory, and only from
+/// a format that stores bytes as they are.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -238,9 +243,9 @@ pub enum OutEvent<'a> {
     },
     /// A change to a note that is sounding, such as its pitch or volume.
     ///
-    /// The plugin names the note by its channel and key, its id, or both. A CLAP plugin may leave any of the three out,
-    /// which means every value of it. A VST 3 plugin names the id alone: take the channel and key from the
-    /// [`NoteOn`](Self::NoteOn) with that id.
+    /// The plugin names the note by its channel and key, its id, or both. A CLAP plugin may leave
+    /// any of the three out, which means every value of it. A VST 3 plugin names the id alone: take
+    /// the channel and key from the [`NoteOn`](Self::NoteOn) with that id.
     NoteExpression {
         /// The event port.
         port: u16,
@@ -264,11 +269,33 @@ pub enum OutEvent<'a> {
 }
 
 impl OutEvent<'_> {
-    /// Returns the event of a MIDI message a plugin sent: a [`NoteOn`](Self::NoteOn) or [`NoteOff`](Self::NoteOff)
-    /// without an id for a note, and [`Midi`](Self::Midi) for anything else.
+    /// Returns the event of a MIDI message a plugin sent: a [`NoteOn`](Self::NoteOn) or
+    /// [`NoteOff`](Self::NoteOff) without an id for a note, and [`Midi`](Self::Midi) for anything
+    /// else.
     ///
-    /// A Note On with velocity 0 is a [`NoteOff`](Self::NoteOff), as MIDI 1.0 says. Its release velocity is
-    /// [`Velocity::CENTER`].
+    /// A Note On with velocity 0 is a [`NoteOff`](Self::NoteOff), as MIDI 1.0 says. Its release
+    /// velocity is [`Velocity::CENTER`].
+    ///
+    /// # Examples
+    ///
+    /// The two ways a plugin can release middle C:
+    ///
+    /// ```
+    /// use tutti_midi1::U7;
+    /// use tutti_midi1::channel_voice::{Message, NoteNumber};
+    /// use tutti_plugin_types::OutEvent;
+    /// use tutti_units::Velocity;
+    ///
+    /// let key = NoteNumber::new(60).unwrap();
+    /// let silent = Message::NoteOn {
+    ///     note: key,
+    ///     velocity: U7::new(0).unwrap(),
+    /// };
+    /// assert!(matches!(
+    ///     OutEvent::from_midi(0, 0, silent),
+    ///     OutEvent::NoteOff { velocity: Velocity::CENTER, id: None, .. }
+    /// ));
+    /// ```
     #[must_use]
     pub fn from_midi(port: u16, channel: u16, message: Message) -> Self {
         match message {
@@ -302,23 +329,23 @@ impl OutEvent<'_> {
     }
 }
 
-/// The same event, as something to push to a plugin. The port, the channel and a SysEx message's bytes are the same,
-/// and a note's id is kept.
+/// The same event, as something to push to a plugin. The port, the channel and a SysEx message's
+/// bytes are the same, and a note's id is kept.
 ///
-/// A plugin may send its notes as MIDI messages, which a processor does not take as MIDI. So they become notes, with no
-/// id, and their velocity of 0 to 127 as a [`Velocity`]:
+/// A plugin may send its notes as MIDI messages, which a processor does not take as MIDI. So they
+/// become notes, with no id, and their velocity of 0 to 127 as a [`Velocity`]:
 ///
 /// - a MIDI Note On is a [`NoteOn`](Event::NoteOn);
 /// - a MIDI Note Off is a [`NoteOff`](Event::NoteOff);
-/// - a MIDI Note On with velocity 0 is a [`NoteOff`](Event::NoteOff), as MIDI 1.0 says. Its release velocity is
-///   [`Velocity::CENTER`], which MIDI 2.0 gives a note released this way.
+/// - a MIDI Note On with velocity 0 is a [`NoteOff`](Event::NoteOff), as MIDI 1.0 says. Its release
+///   velocity is [`Velocity::CENTER`], which MIDI 2.0 gives a note released this way.
 ///
 /// Every other MIDI message stays a [`Midi`](Event::Midi) message.
 ///
 /// # Errors
 ///
-/// A [`TryFromOutEventError`] if the event names something an [`Event`] cannot leave out or hold: a note expression
-/// with no channel or no key, or a negative note id.
+/// A [`TryFromOutEventError`] if the event names something an [`Event`] cannot leave out or hold: a
+/// note expression with no channel or no key, or a negative note id.
 ///
 /// # Examples
 ///

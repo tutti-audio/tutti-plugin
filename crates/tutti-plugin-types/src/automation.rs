@@ -1,6 +1,7 @@
 use rgb::RGBA8;
 
-/// What your app does with the automation of a parameter, which you tell the plugin with `show_automation`.
+/// What your app does with the automation of a parameter, which you tell the plugin with
+/// `show_automation`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AutomationState {
@@ -17,8 +18,8 @@ pub enum AutomationState {
     Overriding,
 }
 
-/// The knob, fader or button of a hardware controller that changes a parameter, which you tell the plugin with
-/// `show_mapping`.
+/// The knob, fader or button of a hardware controller that changes a parameter, which you tell the
+/// plugin with `show_mapping`.
 ///
 /// # Examples
 ///

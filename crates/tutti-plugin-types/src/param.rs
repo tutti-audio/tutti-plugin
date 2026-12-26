@@ -34,9 +34,10 @@ impl std::error::Error for ParamInfoError {}
 
 /// What a plugin says about one of its parameters: its name, range and default value.
 ///
-/// The range and the default are on the plugin's own scale, such as decibels or hertz. The values you set and read go
-/// from 0 to 1 instead. To convert between the two, use `Controller::to_plain` and `Controller::to_normalized`. Do not
-/// calculate it from the range: that is right for CLAP plugins but not for VST 3 ones.
+/// The range and the default are on the plugin's own scale, such as decibels or hertz. The values
+/// you set and read go from 0 to 1 instead. To convert between the two, use `Controller::to_plain`
+/// and `Controller::to_normalized`. Do not calculate it from the range: that is right for CLAP
+/// plugins but not for VST 3 ones.
 ///
 /// # Examples
 ///
@@ -106,8 +107,8 @@ impl<'de> serde::Deserialize<'de> for ParamInfo {
 impl ParamInfo {
     /// Creates the description of a parameter. A host does this; your app only reads it.
     ///
-    /// `group` is the names of the groups the parameter is in, starting with the outermost. It is empty if there are
-    /// none.
+    /// `group` is the names of the groups the parameter is in, starting with the outermost. It is
+    /// empty if there are none.
     ///
     /// # Errors
     ///

@@ -2,7 +2,8 @@ use tutti_units::{Latency, Tail};
 
 use crate::{Layout, LayoutError, Ports};
 
-/// What a plugin reported when it was activated: its latency, its tail, its ports and the channels it uses.
+/// What a plugin reported when it was activated: its latency, its tail, its ports and the channels
+/// it uses.
 ///
 /// These only change when the plugin is activated again.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,7 +83,8 @@ impl Activation {
         self.latency
     }
 
-    /// Returns how long the plugin may still make sound after its input has stopped, such as a reverb.
+    /// Returns how long the plugin may still make sound after its input has stopped, such as a
+    /// reverb.
     #[must_use]
     pub fn tail(&self) -> Tail {
         self.tail

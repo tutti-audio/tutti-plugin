@@ -1,28 +1,63 @@
 # tutti-plugin-types
 
-Events, parameters, ports, settings, state and errors for hosting CLAP and VST 3 plugins and Audio Units. It only
-describes them: it loads no plugin, touches no file and starts no thread or process. The feature `serde` saves and loads them.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-plugin/blob/main/Cargo.toml)
+[![CI](https://github.com/tutti-audio/tutti-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/tutti-audio/tutti-plugin/actions/workflows/ci.yml)
 
-- `Error { kind, reason, source }` and `ErrorKind`: what a plugin call refused and why.
-- `InstanceId`: names one loaded plugin instance.
-- `ParamInfo { id, name, group, range, default, flags }` and `ParamFlags`: what a plugin says of one parameter.
-- `Ports`, `AudioPort`, `EventPort`, `Layout`: the ports a plugin declares, per direction, and the active layout.
-- `PortConfig`, `PortConfigId`: a set of audio ports a plugin offers ready-made.
-- `Setup`, `Capacity`, `ProcessMode`, `Activation`: what a plugin is activated with and what it reports.
-- `Event`, `Expression`, `NoteId`, `ParamChange`, `ParamModulation`, `OutEvent`: what a plugin is given and writes in a block
-  (notes, note expressions, MIDI and SysEx messages, both ways), timed by `tutti_events::Timed`.
-- `Process` and `Output`: the block a processor is handed, and where what the plugin writes goes. An `Output` has a
-  fixed capacity, allocates nothing after `new`, and counts what does not fit.
-- `Transport`: where the app's timeline is at a block.
-- `Closed`, `PluginLog`, `LogSeverity`: what closing a plugin answers.
-- `PluginSource`: which plugin to load: a path, a path with an id, a row of the database, or an id alone (an Audio
-  Unit).
-- `Host`: who is hosting, and the function that a plugin or a server's answer calls (`with_notify`).
-- `PushError`, `ProcessError`: a refused event or parameter change with the item given back, and why a block did not run.
-- `Deactivated`: what the end of an activation gave back.
-- `Failed<T>`: a call that consumed a value and did not happen, with the value and the cause.
-- `ProcessorCounts`, `ControllerCounts`: what a host counted on each side.
-- `Notice`, `RestartReasons`: what a plugin tells its host.
-- `State`: a plugin's saved state.
+The words your app and an audio plugin use to talk to each other: notes, knobs, ports, settings,
+saved state and errors.
 
-The crate is part of a layer that stands on its own: it assumes no graph, session or executor.
+A *plugin* is an instrument or effect that your app loads, and a *host* is the app that loads it.
+This crate only describes what the two exchange, for CLAP, VST 3 and Audio Units. It loads
+nothing and starts no thread or process.
+
+- Describe a plugin's audio and event ports, and choose which to use.
+- Give it notes, note expressions and MIDI, and read what it sends back.
+- Read its parameters (its knobs and switches), and keep its saved state.
+- Save and load these with the `serde` feature.
+
+To load and run plugins, use [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin), which
+includes this crate.
+
+## Example
+
+```toml
+[dependencies]
+tutti-plugin-types = { git = "https://github.com/tutti-audio/tutti-plugin" }
+```
+
+Set up a plugin with one stereo output to play at 48 kHz:
+
+```rust
+use tutti_plugin_types::tutti_buffers::{ChannelMap, MaxBlock};
+use tutti_plugin_types::tutti_units::{SampleRate, Samples};
+use tutti_plugin_types::{AudioPort, Layout, PortRole, Ports, Setup};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // A host reads this from the plugin.
+    let ports = Ports {
+        audio_outputs: vec![AudioPort {
+            name: "Output".to_owned(),
+            role: PortRole::Main,
+            channels: ChannelMap::STEREO,
+            default_active: true,
+        }],
+        ..Ports::default()
+    };
+
+    // Use the ports the plugin has on by default, in blocks of up to 512 samples.
+    let max_block = MaxBlock::new(Samples::new(512)).ok_or("no room in a block")?;
+    let setup = Setup::new(SampleRate::HZ_48000, max_block, Layout::default_for(&ports));
+
+    println!("{:?}", setup.layout.outputs());
+    Ok(())
+}
+```
+
+`cargo doc --open -p tutti-plugin-types` lists every type by what you use it for.
+
+The minimum Rust version is 1.100.
+
+## License
+
+MIT or Apache-2.0, at your option.

@@ -34,10 +34,11 @@ pub enum PortRole {
     Aux,
 }
 
-/// An audio input or output of a plugin, such as its main output or a sidechain input. VST 3 calls this a bus.
+/// An audio input or output of a plugin, such as its main output or a sidechain input. VST 3 calls
+/// this a bus.
 ///
-/// Channels that the plugin or [`ChannelMap`] has no names for are a [`ChannelMap::Discrete`] of the right number. You
-/// can name them with [`Layout::with`].
+/// Channels that the plugin or [`ChannelMap`] has no names for are a [`ChannelMap::Discrete`] of
+/// the right number. You can name them with [`Layout::with`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AudioPort {
@@ -81,7 +82,8 @@ pub struct Ports {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LayoutError {
-    /// The layout has entries for a different number of audio ports of a direction than the plugin declares.
+    /// The layout has entries for a different number of audio ports of a direction than the plugin
+    /// declares.
     PortCount {
         /// The direction whose count differs.
         direction: Direction,
@@ -134,9 +136,10 @@ impl std::error::Error for LayoutError {}
 
 /// Which of a plugin's audio ports to use, and with which channels.
 ///
-/// [`default_for`](Self::default_for) uses the ports the plugin has on by default, which is right for most apps. With
-/// [`new`](Self::new) you choose yourself: for each port, `None` switches it off and `Some` switches it on with those
-/// channels. [`with`](Self::with) changes one port of a layout you have.
+/// [`default_for`](Self::default_for) uses the ports the plugin has on by default, which is right
+/// for most apps. With [`new`](Self::new) you choose yourself: for each port, `None` switches it
+/// off and `Some` switches it on with those channels. [`with`](Self::with) changes one port of a
+/// layout you have.
 ///
 /// # Examples
 ///
@@ -144,7 +147,7 @@ impl std::error::Error for LayoutError {}
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_plugin_types::{AudioPort, Layout, Ports, PortRole};
+/// use tutti_plugin_types::{AudioPort, Direction, Layout, PortRole, Ports};
 ///
 /// let port = |name: &str, role| AudioPort {
 ///     name: name.to_owned(),
@@ -160,7 +163,17 @@ impl std::error::Error for LayoutError {}
 ///
 /// let mono = ChannelMap::MONO;
 /// let layout = Layout::new(&ports, vec![Some(mono), None], vec![Some(mono)])?;
-/// # let _ = layout;
+/// assert_eq!(layout.get(Direction::Input, 0), Some(mono));
+/// // The sidechain is off.
+/// assert_eq!(layout.get(Direction::Input, 1), None);
+///
+/// // By default, every port that is on is used, in the plugin's own channels.
+/// let default = Layout::default_for(&ports);
+/// assert_eq!(default.inputs(), [Some(ChannelMap::STEREO), Some(ChannelMap::STEREO)]);
+/// assert!(default.check(&ports).is_ok());
+///
+/// // A layout saved for this plugin does not fit one without ports.
+/// assert!(default.check(&Ports::default()).is_err());
 /// # Ok::<(), tutti_plugin_types::LayoutError>(())
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -227,7 +240,8 @@ impl Layout {
         Ok(Self { inputs, outputs })
     }
 
-    /// Creates a layout with one entry for each audio input and output in `ports`, in the same order.
+    /// Creates a layout with one entry for each audio input and output in `ports`, in the same
+    /// order.
     ///
     /// # Errors
     ///
@@ -243,9 +257,12 @@ impl Layout {
         Ok(layout)
     }
 
-    /// Creates the layout that uses the ports the plugin has on by default, with the channels it offers.
+    /// Creates the layout that uses the ports the plugin has on by default, with the channels it
+    /// offers.
     ///
     /// A port without channels stays off.
+    ///
+    /// See [`Layout`] for an example.
     #[must_use]
     pub fn default_for(ports: &Ports) -> Self {
         Self {
@@ -256,7 +273,7 @@ impl Layout {
 
     /// Checks that the layout has one entry for each audio port in `ports`.
     ///
-    /// Use it for a layout you saved earlier.
+    /// Use it for a layout you saved earlier. See [`Layout`] for an example.
     ///
     /// # Errors
     ///
@@ -285,10 +302,12 @@ impl Layout {
         Ok(())
     }
 
-    /// Returns the layout with one port changed: `Some` switches it on with those channels, `None` switches it off.
+    /// Returns the layout with one port changed: `Some` switches it on with those channels, `None`
+    /// switches it off.
     ///
-    /// Many plugins do not say what their channels are: a port of two is then [`ChannelMap::Discrete`], and not
-    /// [`ChannelMap::STEREO`]. Such a port takes the name you give it here, for the same number of channels.
+    /// Many plugins do not say what their channels are: a port of two is then
+    /// [`ChannelMap::Discrete`], and not [`ChannelMap::STEREO`]. Such a port takes the name you
+    /// give it here, for the same number of channels.
     ///
     /// # Errors
     ///
@@ -376,6 +395,8 @@ impl Layout {
     }
 
     /// Returns the channels of one port, or `None` if it is off or there is no such port.
+    ///
+    /// See [`Layout`] for an example.
     #[must_use]
     pub fn get(&self, direction: Direction, index: usize) -> Option<ChannelMap> {
         *match direction {

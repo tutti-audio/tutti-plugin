@@ -7,9 +7,10 @@ use crate::{Error, ErrorKind};
 
 /// Which plugin to load.
 ///
-/// This is usually the path of a plugin file, and you can pass a path wherever a `PluginSource` is expected, as text
-/// or as a path, owned or borrowed. If the file holds several plugins, add the id of the one you want with
-/// [`with_id`](Self::with_id). A plugin found by a scan can be converted into a source.
+/// This is usually the path of a plugin file, and you can pass a path wherever a `PluginSource` is
+/// expected, as text or as a path, owned or borrowed. If the file holds several plugins, add the id
+/// of the one you want with [`with_id`](Self::with_id). A plugin found by a scan can be converted
+/// into a source.
 ///
 /// # Examples
 ///
@@ -38,11 +39,15 @@ enum Source {
 
 impl PluginSource {
     /// Creates a source for the only plugin in a file.
+    ///
+    /// See [`PluginSource`] for an example.
     pub fn new(path: impl Into<PathBuf>) -> PluginSource {
         PluginSource(Source::File(path.into(), None))
     }
 
     /// Says which plugin of the file to load.
+    ///
+    /// See [`PluginSource`] for an example.
     #[must_use]
     pub fn with_id(self, id: PluginId) -> PluginSource {
         PluginSource(match self.0 {
@@ -67,11 +72,13 @@ impl PluginSource {
         }
     }
 
-    /// Returns the format of the plugin: that of the id, or if there is none, the one the file's extension stands for.
+    /// Returns the format of the plugin: that of the id, or if there is none, the one the file's
+    /// extension stands for.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] if there is no id and the extension is not that of a known format.
+    /// [`ErrorKind::InvalidInput`] if there is no id and the extension is not that of a known
+    /// format.
     pub fn format(&self) -> Result<Format, Error> {
         match &self.0 {
             Source::File(_, Some(id)) | Source::Id(id) => Ok(id.format()),
@@ -85,8 +92,8 @@ impl PluginSource {
     }
 }
 
-/// A plugin the system finds by its id: an Audio Unit. A CLAP or VST 3 plugin is in a file, whose path the source needs
-/// too.
+/// A plugin the system finds by its id: an Audio Unit. A CLAP or VST 3 plugin is in a file, whose
+/// path the source needs too.
 impl From<PluginId> for PluginSource {
     fn from(id: PluginId) -> PluginSource {
         PluginSource(Source::Id(id))

@@ -3,13 +3,14 @@ use bitflags::bitflags;
 bitflags! {
     /// What kind of parameter this is.
     ///
-    /// Whether a parameter has steps is not a flag: see [`ParamRange::steps`](tutti_param::ParamRange::steps).
+    /// Whether a parameter has steps is not a flag: see
+    /// [`ParamRange::steps`](tutti_param::ParamRange::steps).
     ///
-    /// An Audio Unit's parameters never have [`HIDDEN`](Self::HIDDEN), [`PERIODIC`](Self::PERIODIC) or
-    /// [`BYPASS`](Self::BYPASS).
+    /// An Audio Unit's parameters never have [`HIDDEN`](Self::HIDDEN), [`PERIODIC`](Self::PERIODIC)
+    /// or [`BYPASS`](Self::BYPASS).
     ///
-    /// With the `serde` feature, the flags are saved as their names joined by ` | ` in a text format, and as a `u8` in
-    /// a binary one.
+    /// With the `serde` feature, the flags are saved as their names joined by ` | ` in a text
+    /// format, and as a `u8` in a binary one.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ParamFlags: u8 {
@@ -25,8 +26,8 @@ bitflags! {
         const ENUM = 1 << 4;
         /// The end of the range is next to its start, as for an angle.
         const PERIODIC = 1 << 5;
-        /// The parameter can be [modulated](crate::ParamModulation). VST 3 and Audio Unit parameters never have
-        /// this flag.
+        /// The parameter can be [modulated](crate::ParamModulation). VST 3 and Audio Unit
+        /// parameters never have this flag.
         const MODULATABLE = 1 << 6;
     }
 }

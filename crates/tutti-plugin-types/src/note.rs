@@ -1,6 +1,7 @@
 use tutti_units::Unit;
 
-/// An id your app gives to a note, so that later events can refer to that note alone. It is not negative.
+/// An id your app gives to a note, so that later events can refer to that note alone. It is not
+/// negative.
 ///
 /// # Examples
 ///
@@ -18,8 +19,8 @@ pub struct NoteId(i32);
 
 /// An id a plugin gives to a note that it sends to your app.
 ///
-/// It can be the [`NoteId`] of one of your notes, or an id the plugin made up, which may be negative. It is never -1,
-/// which means that there is no id.
+/// It can be the [`NoteId`] of one of your notes, or an id the plugin made up, which may be
+/// negative. It is never -1, which means that there is no id.
 ///
 /// # Examples
 ///
