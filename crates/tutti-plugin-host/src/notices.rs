@@ -341,7 +341,7 @@ impl Controller {
 
     /// Takes what the plugin raised and keeps it for the take, a request for a main-thread call
     /// among it.
-    fn collect_notices(&mut self) {
+    pub(crate) fn collect_notices(&mut self) {
         let mut raised = self.binding.take_raised();
         let binding = &mut self.binding;
         // A plugin that fails to list its items still asks for the menu.

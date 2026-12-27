@@ -27,7 +27,7 @@ use tutti_plugin_types::{
     Ports, PresetLocation, Process, ProcessError, ProcessStatus, ProcessorCounts, ProgramList,
     PushError, Setup, State, StatePurpose, TrackInfo,
 };
-use tutti_units::Normalized;
+use tutti_units::{Normalized, Tail};
 
 use crate::Format;
 use crate::ids::Ids;
@@ -493,6 +493,14 @@ impl Controller {
     pub(crate) fn is_au(&self) -> bool {
         match self {
             Controller::Local(_, ids) | Controller::Remote(_, ids) => ids.is_au(),
+        }
+    }
+
+    /// The tail now. From a server, as of the reports taken so far.
+    pub(crate) fn tail(&mut self) -> Tail {
+        match self {
+            Controller::Local(controller, _) => controller.tail(),
+            Controller::Remote(controller, _) => controller.tail(),
         }
     }
 

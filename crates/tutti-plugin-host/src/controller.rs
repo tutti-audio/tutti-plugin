@@ -288,6 +288,25 @@ impl Controller {
         &self.inner.activation
     }
 
+    /// Returns the plugin's tail now.
+    ///
+    /// [`activation`](Self::activation) has the tail it had when it was activated, which a plugin
+    /// may change while it is active. [`take_notices`](Self::take_notices) then says so with
+    /// [`Notice::TailChanged`], and still does after you read it here. No block has to run.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(controller: &mut tutti_plugin_host::Controller) {
+    /// println!("rings on for {:?}", controller.tail());
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn tail(&mut self) -> Tail {
+        self.collect_notices();
+        self.binding.tail()
+    }
+
     /// Returns which plugin this is, the same as [`Plugin::plugin_id`](crate::Plugin::plugin_id).
     #[must_use]
     pub fn plugin_id(&self) -> PluginId {
