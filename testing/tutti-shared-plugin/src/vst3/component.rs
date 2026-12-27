@@ -364,6 +364,10 @@ impl IAudioProcessorTrait for Component {
             // SAFETY: the host's lists, valid for this call.
             unsafe { emit_events(data.outputEvents, data.outputParameterChanges) };
         }
+        if self.core.script().mode == Mode::Echo {
+            // SAFETY: both lists are the host's, valid for this call, or null.
+            unsafe { echo_notes(data.inputEvents, data.outputEvents) };
+        }
         if self.core.script().emit_output {
             // SAFETY: the change list is the host's, valid for this call, or null.
             unsafe { emit(data.outputParameterChanges) };
@@ -422,6 +426,39 @@ fn note_context(core: &Core, context: Option<&ProcessContext>) {
     if valid(kCycleValid as u32) {
         value(field::LOOP_START_BEATS, c.cycleStartMusic);
         value(field::LOOP_END_BEATS, c.cycleEndMusic);
+    }
+}
+
+/// Adds each note on and off of the input an octave up: the notes of [`Mode::Echo`].
+///
+/// # Safety
+///
+/// `input` and `output` are each null or a live `IEventList`.
+unsafe fn echo_notes(input: *mut IEventList, output: *mut IEventList) {
+    // SAFETY: null or live per the caller.
+    let lists = unsafe { (ComRef::from_raw(input), ComRef::from_raw(output)) };
+    let (Some(input), Some(output)) = lists else {
+        return;
+    };
+    // SAFETY: `input` is live.
+    for index in 0..unsafe { input.getEventCount() } {
+        // SAFETY: an all-zero `Event` is a value of the C struct.
+        let mut event: Event = unsafe { std::mem::zeroed() };
+        // SAFETY: `input` is live and `event` is writable.
+        if unsafe { input.getEvent(index, &mut event) } != kResultOk {
+            continue;
+        }
+        if event.r#type == kNoteOnEvent as u16 {
+            // SAFETY: the type says which field is set.
+            unsafe { event.__field0.noteOn.pitch += 12 };
+        } else if event.r#type == kNoteOffEvent as u16 {
+            // SAFETY: as above.
+            unsafe { event.__field0.noteOff.pitch += 12 };
+        } else {
+            continue;
+        }
+        // SAFETY: `output` is live and copies the event.
+        unsafe { output.addEvent(&mut event) };
     }
 }
 

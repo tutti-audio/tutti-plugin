@@ -192,6 +192,7 @@ mod processor;
 mod programs;
 mod replacement;
 mod reply;
+pub use reply::then_on_this_thread;
 mod run_loop;
 mod state;
 mod track;

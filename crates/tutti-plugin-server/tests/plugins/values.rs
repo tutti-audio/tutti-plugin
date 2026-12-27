@@ -1,12 +1,16 @@
 //! Values given to an active plugin, and how what it says is ordered with them.
 
+use std::num::NonZeroU32;
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::Instant;
 
-use tutti_plugin_client::tutti_buffers::MaxBlock;
+use tutti_plugin_client::Timed;
+use tutti_plugin_client::tutti_buffers::{MaxBlock, Planes, PlanesMut};
 use tutti_plugin_client::tutti_param::ParamId;
-use tutti_plugin_client::tutti_plugin_types::{Capacity, EditKind, PresetLocation, TrackInfo};
+use tutti_plugin_client::tutti_plugin_types::{
+    Capacity, EditKind, ParamChange, PresetLocation, Process, TrackInfo,
+};
 use tutti_plugin_client::tutti_plugin_types::{Layout, Setup};
 use tutti_plugin_client::tutti_units::{Normalized, SampleRate, Samples};
 use tutti_plugin_client::{
@@ -28,6 +32,14 @@ fn value(of: f64) -> Normalized {
 }
 
 fn active(format: Format, rig: &Rig) -> (tutti_plugin_client::Server, Active) {
+    active_with(format, rig, Capacity::default())
+}
+
+fn active_with(
+    format: Format,
+    rig: &Rig,
+    capacity: Capacity,
+) -> (tutti_plugin_client::Server, Active) {
     let server = server();
     let (mut plugin, reports) = reported(&server, &rig.shared(format), &host());
     let ports = get(plugin.ports());
@@ -35,7 +47,8 @@ fn active(format: Format, rig: &Rig) -> (tutti_plugin_client::Server, Active) {
         SampleRate::HZ_44100,
         MaxBlock::new(Samples::new(64)).expect("a block size"),
         Layout::default_for(&ports),
-    );
+    )
+    .with_capacity(capacity);
     let (controller, processor) = get(plugin.activate::<f32>(setup));
     let active = Active {
         controller,
@@ -54,6 +67,43 @@ struct Active {
 }
 
 impl Active {
+    /// Runs a block of silence, with `change` pushed at its start.
+    fn push_and_run(&mut self, change: Option<(ParamId, Normalized)>) {
+        if let Some((id, value)) = change {
+            let change = ParamChange { id, value };
+            self.processor
+                .push_param(Timed::new(Samples::ZERO, change))
+                .expect("pushed");
+        }
+        let layout = self.controller.activation().layout().clone();
+        let silence = [0.0_f32; 64 * 8];
+        let inputs: Vec<_> = layout
+            .inputs()
+            .iter()
+            .flatten()
+            .map(|map| {
+                let channels = map.channels();
+                Planes::new(&silence[..64 * channels.count()], channels).expect("planes")
+            })
+            .collect();
+        let mut out = Output::new(&Capacity::default());
+        let mut audio: Vec<_> = layout
+            .outputs()
+            .iter()
+            .flatten()
+            .map(|map| (vec![0.0_f32; 64 * map.channels().count()], map.channels()))
+            .collect();
+        let mut outputs: Vec<_> = audio
+            .iter_mut()
+            .map(|(samples, channels)| PlanesMut::new(samples, *channels).expect("planes"))
+            .collect();
+        let block = Process::new(Samples::new(64)).audio_in(&inputs);
+        self.processor.send(block).expect("sent");
+        self.processor
+            .recv_deadline(Instant::now() + LIMIT, &mut outputs, &mut out)
+            .expect("a reply");
+    }
+
     fn flush(&mut self) {
         let mut out = Output::new(&Capacity::default());
         self.processor.flush().expect("sent");
@@ -139,6 +189,90 @@ fn values_given_at_once_reach_the_plugin_and_the_mark_says_so() {
         active.until_reached(given);
         assert_eq!(active.read_of(GAIN), 1.0, "{format}");
         assert_eq!(active.processors(GAIN), 1.0, "{format}");
+    }
+}
+
+/// A mark with no value: reached once a block sent after it has run, with the value pushed to the
+/// block before it in the plugin, and not by that block.
+#[test]
+fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let (_server, mut active) = active(format, &rig);
+        let is_reached = |report: &Report, given: Mark| matches!(report, Report::Reached(mark) if *mark >= given);
+        active.push_and_run(Some((GAIN, value(0.25))));
+        let given = active.controller.mark().expect("a mark");
+        get(active.controller.save(StatePurpose::Project));
+        while let Some(report) = active.reports.try_next() {
+            assert!(!is_reached(&report, given), "{format}: no block since");
+        }
+        active.push_and_run(None);
+        active.until_reached(given);
+        assert_eq!(active.processors(GAIN), 0.25, "{format}");
+        assert_eq!(active.controller.pending(), [], "{format}");
+
+        // A flush carries a mark as a block does.
+        let given = active.controller.mark().expect("a mark");
+        active.flush();
+        active.until_reached(given);
+    }
+}
+
+/// With more values than a flush carries, a mark is reached only after several.
+#[test]
+fn a_mark_is_reached_once_everything_before_it_has_been_carried() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let capacity = Capacity {
+            param_changes: NonZeroU32::new(1).expect("one"),
+            ..Capacity::default()
+        };
+        let (_server, mut active) = active_with(format, &rig, capacity);
+        let values: Vec<_> = active
+            .controller
+            .check_writable()
+            .into_iter()
+            .filter_map(|(id, writable)| writable.is_ok().then(|| (id, value(0.25))))
+            .take(3)
+            .collect();
+        assert_eq!(values.len(), 3, "{format}");
+        active.controller.set_all(&values).expect("values");
+        let given = active.controller.mark().expect("a mark");
+        let is_reached =
+            |report: &Report| matches!(report, Report::Reached(mark) if *mark >= given);
+        for _ in 1..values.len() {
+            active.flush();
+            get(active.controller.save(StatePurpose::Project));
+            while let Some(report) = active.reports.try_next() {
+                assert!(!is_reached(&report), "{format}: values still wait");
+            }
+        }
+        active.flush();
+        active.until_reached(given);
+    }
+}
+
+#[test]
+fn a_server_that_has_ended_takes_no_value() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let (server, mut active) = active(format, &rig);
+        let setter = active.controller.setter();
+        server.killer().kill();
+        active.until(|report| matches!(report, Report::Ended(_)).then_some(()));
+        let values = [(GAIN, value(0.5))];
+        let answers = [
+            active.controller.set(GAIN, value(0.5)),
+            active.controller.set_all(&values),
+            active.controller.set_all(&[]),
+            setter.set_all(&values),
+            active.controller.mark(),
+            active.controller.read_values(),
+        ];
+        for answer in answers {
+            let kind = answer.expect_err("the server has ended").kind();
+            assert_eq!(kind, ErrorKind::Gone, "{format}");
+        }
     }
 }
 

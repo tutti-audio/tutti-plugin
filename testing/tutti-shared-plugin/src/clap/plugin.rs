@@ -428,6 +428,10 @@ unsafe extern "C" fn process(
         // SAFETY: the host's list, valid for this call.
         unsafe { emit_events(process.out_events) };
     }
+    if core.script().mode == Mode::Echo {
+        // SAFETY: both lists are the host's, valid for this call.
+        unsafe { echo_notes(process.in_events, process.out_events) };
+    }
     if core.script().mode == Mode::MidiNotes {
         // SAFETY: the host's list, valid for this call.
         unsafe { emit_midi_notes(process.out_events) };
@@ -480,6 +484,37 @@ unsafe fn end_notes(input: *const clap_input_events, output: *const clap_output_
             };
             // SAFETY: the event is valid for the call, which copies it.
             unsafe { try_push(output, &end.header) };
+        }
+    }
+}
+
+/// Pushes each note on and off of the input an octave up: the notes of [`Mode::Echo`].
+///
+/// # Safety
+///
+/// Each list is null or the host's, valid for the call.
+unsafe fn echo_notes(input: *const clap_input_events, output: *const clap_output_events) {
+    // SAFETY: valid per the caller.
+    let (Some(list), Some(out)) = (unsafe { input.as_ref() }, unsafe { output.as_ref() }) else {
+        return;
+    };
+    let (Some(size), Some(get), Some(try_push)) = (list.size, list.get, out.try_push) else {
+        return;
+    };
+    // SAFETY: `list` is valid.
+    for i in 0..unsafe { size(input) } {
+        // SAFETY: an index below the list's size names an event it owns for this call, or null.
+        let Some(header) = (unsafe { get(input, i).as_ref() }) else {
+            continue;
+        };
+        if header.space_id == CLAP_CORE_EVENT_SPACE_ID
+            && matches!(header.type_, CLAP_EVENT_NOTE_ON | CLAP_EVENT_NOTE_OFF)
+        {
+            // SAFETY: a note on or off is a `clap_event_note`.
+            let mut note = unsafe { *ptr::from_ref(header).cast::<clap_event_note>() };
+            note.key += 12;
+            // SAFETY: the event is valid for the call, which copies it.
+            unsafe { try_push(output, &note.header) };
         }
     }
 }

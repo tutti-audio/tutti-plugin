@@ -398,6 +398,9 @@ pub mod script {
     pub const SILENT: u32 = 4;
     /// CLAP: the render mode `MidiNotes`, whose blocks send notes as MIDI messages.
     pub const MIDI_NOTES: u32 = 7;
+    /// The render mode `Echo`, whose blocks give each note on and off they are given back an
+    /// octave up.
+    pub const ECHO: u32 = 9;
     /// The tail is infinite.
     pub const INFINITE_TAIL: u32 = 1 << 4;
     /// The tail is finite and 61 seconds at 48 kHz.

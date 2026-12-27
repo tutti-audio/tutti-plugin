@@ -100,12 +100,33 @@ pub(crate) fn on_main_thread<T: 'static>(
     })
 }
 
-/// `reply` with its answer changed by `change`, on the thread that calls this.
+/// Returns a reply that answers with what `change` makes of the answer of `reply`, on the thread
+/// that calls this.
 ///
-/// `reply` is not looked at before the new reply is: what an answer does, such as putting an Audio
-/// Unit's view in the app's window, happens when the app looks, so that what it did meanwhile, such
-/// as closing the editor, is seen.
-pub(crate) fn then<T: 'static, U: 'static>(
+/// Called off the main thread on a reply bound to it, `change` is handed an error of kind
+/// [`WrongThread`](crate::ErrorKind::WrongThread) as the answer.
+///
+/// Use it to go on after a reply of a plugin in your own process, such as that of
+/// [`Plugin::load`](crate::Plugin::load): what is done with the plugin stays on its main thread.
+/// Like the replies of [`hosting::on_this_thread`], the new one is answered on this thread only,
+/// and [`recv`](Reply::recv) does not block for it.
+///
+/// `change` runs when the new reply is first looked at after `reply` has its answer, and `reply`
+/// is not looked at before. Dropped before that, the new reply drops `reply` and `change`: on this
+/// thread at once, and else at a later call of this library on this thread.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_host::{Reply, then_on_this_thread};
+///
+/// let mut reply = then_on_this_thread(Reply::ready(Ok(440)), |answer| answer.map(|n| n * 2));
+/// assert_eq!(reply.try_recv()?, 880);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// [`hosting::on_this_thread`]: tutti_plugin_types::hosting::on_this_thread
+pub fn then_on_this_thread<T: 'static, U: 'static>(
     mut reply: Reply<T>,
     change: impl FnOnce(Result<T, Error>) -> Result<U, Error> + 'static,
 ) -> Reply<U> {
@@ -159,7 +180,7 @@ mod tests {
     #[test]
     fn a_change_is_made_when_the_answer_arrives() {
         let source = Rc::new(Cell::new(None));
-        let mut changed = then(arrives(&source), |answer| answer.map(|n| n + 1));
+        let mut changed = then_on_this_thread(arrives(&source), |answer| answer.map(|n| n + 1));
         assert!(matches!(changed.try_recv(), Err(TryRecvError::Empty)));
         source.set(Some(7));
         assert_eq!(changed.try_recv().unwrap(), 8);
@@ -182,7 +203,7 @@ mod tests {
                 })
             }
         });
-        let mut changed = then(open, |answer| answer);
+        let mut changed = then_on_this_thread(open, |answer| answer);
         assert!(!is_attached.get(), "nobody has looked");
         is_closed.set(true);
         assert_eq!(failed(&mut changed), ErrorKind::Gone);
@@ -212,7 +233,7 @@ mod tests {
     #[test]
     fn a_change_is_given_the_failure() {
         let failed_reply = Reply::<i32>::ready(Err(Error::new(ErrorKind::Refused, "refused")));
-        let mut reply = then(failed_reply, |answer| {
+        let mut reply = then_on_this_thread(failed_reply, |answer| {
             answer.map_err(|_| Error::new(ErrorKind::Io, "changed"))
         });
         assert_eq!(failed(&mut reply), ErrorKind::Io);
