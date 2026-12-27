@@ -140,8 +140,8 @@ impl Timeouts {
     }
 
     /// How often to look, if there is anything to look for.
-    pub(crate) fn tick(&self, is_starting: bool) -> Option<Duration> {
-        let spawn = self.spawn.filter(|_| is_starting);
+    pub(crate) fn tick(&self, is_awaiting_first_message: bool) -> Option<Duration> {
+        let spawn = self.spawn.filter(|_| is_awaiting_first_message);
         let least = [self.call, self.load, self.block, spawn]
             .into_iter()
             .flatten()

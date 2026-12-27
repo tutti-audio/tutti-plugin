@@ -104,7 +104,7 @@ pub(super) fn phase_from_byte(byte: u8) -> Option<Phase> {
 
 /// What `.exit` holds for how a process ended: a byte for the way and four for its number. `None`
 /// for the ends it does not record.
-pub(super) fn exit_bytes(exit: Exit) -> Option<[u8; 5]> {
+pub(super) fn encode_exit(exit: Exit) -> Option<[u8; 5]> {
     let (way, number) = match exit {
         Exit::Exited(ExitStatus::Code(code)) => (1, code),
         Exit::Exited(ExitStatus::Signal(signal)) => (2, signal),
@@ -116,7 +116,7 @@ pub(super) fn exit_bytes(exit: Exit) -> Option<[u8; 5]> {
     Some([way, a, b, c, d])
 }
 
-pub(super) fn exit_from_bytes(bytes: &[u8]) -> Option<Exit> {
+pub(super) fn decode_exit(bytes: &[u8]) -> Option<Exit> {
     let &[way, a, b, c, d] = bytes else {
         return None;
     };

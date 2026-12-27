@@ -88,7 +88,7 @@ impl Server {
             };
             Poll::Ready(match answer {
                 Ok(()) => Ok(Server { connection }),
-                Err(error) if error.kind() == ErrorKind::Gone => Err(connection.not_started()),
+                Err(error) if error.kind() == ErrorKind::Gone => Err(connection.start_error()),
                 Err(error) => Err(error),
             })
         })

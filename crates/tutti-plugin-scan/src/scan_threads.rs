@@ -24,7 +24,7 @@ use tutti_plugin_db::{Database, PluginRecord, SearchResult};
 use tutti_rt_lock::Mutex;
 
 #[cfg(test)]
-use crate::prober::Point;
+use crate::prober::HookPoint;
 use crate::probes::Event;
 use crate::{
     CancelHandle, Finished, Folder, Job, Pending, Prober, Probes, UnreadableKind,
@@ -33,45 +33,45 @@ use crate::{
 
 /// What the search of the folders found, and what it took up from an earlier scan.
 #[derive(Debug)]
-pub(crate) struct Search {
-    pub(crate) result: SearchResult,
-    pub(crate) registered: Option<Vec<PluginRecord>>,
-    pub(crate) recovered: Vec<Pending>,
+pub(crate) struct FolderSearch {
+    pub(crate) found_files: SearchResult,
+    pub(crate) registered_plugins: Option<Vec<PluginRecord>>,
+    pub(crate) recovered_results: Vec<Pending>,
 }
 
 /// What the scan and its threads hand each other.
 #[derive(Debug, Default)]
-pub(crate) struct Exchange {
+pub(crate) struct ScanMessages {
     /// The search's answer: `Some(None)` when it was cancelled before it was through.
-    pub(crate) search: Option<Option<Box<Search>>>,
-    /// The jobs the scan made of the search, for the driver.
-    pub(crate) jobs: Option<Vec<Job>>,
+    pub(crate) folder_search: Option<Option<Box<FolderSearch>>>,
+    /// The jobs the scan made of the search, for the thread that drives the probes.
+    pub(crate) new_jobs: Option<Vec<Job>>,
     /// The scan waits for a result: start what there is room for.
-    pub(crate) is_asked: bool,
+    pub(crate) is_result_wanted: bool,
     /// The results the app has saved, whose files are to be deleted.
-    pub(crate) saved: Vec<Pending>,
+    pub(crate) saved_results: Vec<Pending>,
     /// The results not yet taken, in the order their children ended.
-    pub(crate) finished: VecDeque<Finished>,
+    pub(crate) finished_results: VecDeque<Finished>,
     /// Asked, and there is nothing more to come.
-    pub(crate) is_ended: bool,
-    /// The scan is dropped, or done with the driver.
-    stop: bool,
+    pub(crate) is_scan_ended: bool,
+    /// The scan is dropped, or done with its threads.
+    is_stop_requested: bool,
     /// Who to wake when there is something.
-    pub(crate) waker: Option<Waker>,
+    pub(crate) scan_waker: Option<Waker>,
     /// What one of the threads panicked with.
-    pub(crate) panic: Option<Box<dyn Any + Send>>,
+    pub(crate) thread_panic: Option<Box<dyn Any + Send>>,
 }
 
 #[derive(Debug, Default)]
-struct Both {
-    exchange: Mutex<Exchange>,
+struct ScanShared {
+    messages: Mutex<ScanMessages>,
     /// The scan is dropped: the search stops at its next entry.
-    is_dropped: AtomicBool,
+    is_scan_dropped: AtomicBool,
 }
 
-impl Both {
-    fn wake(&self) {
-        let waker = self.exchange.lock().waker.take();
+impl ScanShared {
+    fn wake_scan(&self) {
+        let waker = self.messages.lock().scan_waker.take();
         // Out of the lock: a waker may poll the scan at once.
         if let Some(waker) = waker {
             waker.wake();
@@ -81,13 +81,13 @@ impl Both {
 
 /// The scan's end of its threads.
 #[derive(Debug)]
-pub(crate) struct Driver {
-    both: Arc<Both>,
-    events: Sender<Event>,
-    thread: Option<JoinHandle<()>>,
+pub(crate) struct ScanThreads {
+    shared: Arc<ScanShared>,
+    driver_events: Sender<Event>,
+    driver_thread: Option<JoinHandle<()>>,
 }
 
-impl Driver {
+impl ScanThreads {
     /// Starts the threads of a scan of `folders`, against `database` as it is now.
     ///
     /// # Panics
@@ -98,74 +98,75 @@ impl Driver {
         folders: Vec<Folder>,
         reads_registered: bool,
         database: Database,
-    ) -> Driver {
+    ) -> ScanThreads {
         // Made here, so that a cancel wakes it from this moment on.
         let probes = Probes::new(prober, Vec::new());
         let events = probes.events();
-        let both = Arc::new(Both::default());
+        let shared = Arc::new(ScanShared::default());
         let thread = {
-            let both = Arc::clone(&both);
+            let shared = Arc::clone(&shared);
             thread::Builder::new()
                 .name("tp-scan".to_owned())
-                .spawn(move || guarded(&both, || drive(probes, &both)))
+                .spawn(move || run_catching_panic(&shared, || drive_probes(probes, &shared)))
                 .expect("a thread for the scan")
         };
-        let driver = Driver {
-            both: Arc::clone(&both),
-            events,
-            thread: Some(thread),
+        let threads = ScanThreads {
+            shared: Arc::clone(&shared),
+            driver_events: events,
+            driver_thread: Some(thread),
         };
         let prober = prober.clone();
         thread::Builder::new()
             .name("tp-search".to_owned())
             .spawn(move || {
-                guarded(&both, || {
+                run_catching_panic(&shared, || {
                     #[cfg(test)]
-                    prober.reach(Point::Search);
-                    let search = search(&prober, &folders, reads_registered, &database, &both);
-                    both.exchange.lock().search = Some(search.map(Box::new));
-                    both.wake();
+                    prober.call_at(HookPoint::BeforeSearch);
+                    let search =
+                        search_folders(&prober, &folders, reads_registered, &database, &shared);
+                    shared.messages.lock().folder_search = Some(search.map(Box::new));
+                    shared.wake_scan();
                 });
             })
             .expect("a thread for the search");
-        driver
+        threads
     }
 
-    pub(crate) fn exchange(&self) -> MutexGuard<'_, Exchange> {
-        self.both.exchange.lock()
+    pub(crate) fn messages(&self) -> MutexGuard<'_, ScanMessages> {
+        self.shared.messages.lock()
     }
 
-    /// Has the driver look at the exchange.
-    pub(crate) fn nudge(&self) {
-        // A driver that has gone has nothing left to do.
-        let _ = self.events.send(Event::Wake);
+    /// Has `tp-scan` look at the messages.
+    pub(crate) fn wake_scan_thread(&self) {
+        // A thread that has ended has nothing left to do.
+        let _ = self.driver_events.send(Event::ScanMessage);
     }
 }
 
-impl Drop for Driver {
+impl Drop for ScanThreads {
     fn drop(&mut self) {
-        self.both.is_dropped.store(true, Ordering::Release);
-        self.both.exchange.lock().stop = true;
-        self.nudge();
+        self.shared.is_scan_dropped.store(true, Ordering::Release);
+        self.shared.messages.lock().is_stop_requested = true;
+        self.wake_scan_thread();
         // It ends once every child is given up, which takes `Limits::kill_timeout` at most.
-        if let Some(thread) = self.thread.take() {
+        if let Some(thread) = self.driver_thread.take() {
             // It catches its own panics.
             let _ = thread.join();
         }
     }
 }
 
-fn search(
+fn search_folders(
     prober: &Prober,
     folders: &[Folder],
     reads_registered: bool,
     database: &Database,
-    both: &Both,
-) -> Option<Search> {
+    shared: &ScanShared,
+) -> Option<FolderSearch> {
     let cancel: &CancelHandle = &prober.cancel;
-    let mut is_stopped = || cancel.is_cancelled() || both.is_dropped.load(Ordering::Acquire);
-    let result = find_plugin_files(folders, &mut is_stopped)?;
-    let registered = reads_registered.then(registered_plugins).flatten();
+    let mut is_stopped = || cancel.is_cancelled() || shared.is_scan_dropped.load(Ordering::Acquire);
+    let found_files = find_plugin_files(folders, &mut is_stopped)?;
+    let registered_records = reads_registered.then(registered_plugins).flatten();
     if is_stopped() {
         return None;
     }
@@ -179,83 +180,84 @@ fn search(
             let _ = prober.dir.remove_unreadable(&unreadable);
         }
     }
-    Some(Search {
-        result,
-        registered,
-        recovered: recovered.pending,
+    Some(FolderSearch {
+        found_files,
+        registered_plugins: registered_records,
+        recovered_results: recovered.pending,
     })
 }
 
 /// Runs a thread's work, and keeps what it panics with for the scan, so that nobody waits for it
 /// for ever or takes the scan for one that is over.
-fn guarded(both: &Both, work: impl FnOnce()) {
-    // Nothing of the work's is looked at after it unwound but the exchange, whose lock does not
+fn run_catching_panic(shared: &ScanShared, work: impl FnOnce()) {
+    // Nothing of the work's is looked at after it unwound but the messages, whose lock does not
     // poison.
     if let Err(panic) = panic::catch_unwind(AssertUnwindSafe(work)) {
-        both.exchange.lock().panic = Some(panic);
-        both.wake();
+        shared.messages.lock().thread_panic = Some(panic);
+        shared.wake_scan();
     }
 }
 
-fn drive(mut probes: Probes, both: &Both) {
+fn drive_probes(mut probes: Probes, shared: &ScanShared) {
     #[cfg(test)]
-    probes.prober().reach(Point::Drive);
+    probes.prober().call_at(HookPoint::BeforeDriving);
     let mut is_cancel_told = false;
     loop {
-        let (saved, jobs, is_asked, stop) = {
-            let mut exchange = both.exchange.lock();
+        let (saved, jobs, is_result_wanted, is_stop_requested) = {
+            let mut messages = shared.messages.lock();
             (
-                std::mem::take(&mut exchange.saved),
-                exchange.jobs.take(),
-                exchange.is_asked,
-                exchange.stop,
+                std::mem::take(&mut messages.saved_results),
+                messages.new_jobs.take(),
+                messages.is_result_wanted,
+                messages.is_stop_requested,
             )
         };
         for saved in saved {
             // Files that cannot be deleted are read again by the next scan, which then changes nothing.
             let _ = saved.commit();
         }
-        if stop {
+        if is_stop_requested {
             // Dropping the probes gives up every child that runs.
             return;
         }
         if let Some(jobs) = jobs {
             #[cfg(test)]
-            probes.prober().reach(Point::Jobs);
-            probes.add(jobs);
+            probes.prober().call_at(HookPoint::TakingJobs);
+            probes.add_jobs(jobs);
         }
         // Not while a result waits to be given out: that answers the ask, and what it showed is to
         // be saved before the file is opened again.
-        if is_asked && !probes.has_finished() && !probes.is_to_cancel() {
+        if is_result_wanted && !probes.has_finished_result() && !probes.is_to_cancel() {
             probes.start_allowed();
         }
-        probes.tend();
+        probes.check_running_children();
         let is_news = {
-            let mut exchange = both.exchange.lock();
+            let mut messages = shared.messages.lock();
             let mut is_news = false;
             // Taken before the end is judged, which asks that none is left.
-            let is_ended = is_asked && exchange.jobs.is_none() && probes.is_idle();
-            while let Some(finished) = probes.take_finished() {
-                exchange.finished.push_back(finished);
+            let is_ended =
+                is_result_wanted && messages.new_jobs.is_none() && probes.is_out_of_work();
+            while let Some(finished) = probes.take_finished_result() {
+                messages.finished_results.push_back(finished);
                 is_news = true;
             }
             if is_ended {
-                exchange.is_ended = true;
+                messages.is_scan_ended = true;
                 is_news = true;
             }
             if is_news {
-                exchange.is_asked = false;
+                messages.is_result_wanted = false;
             }
             is_news
         };
         if is_news {
-            both.wake();
+            shared.wake_scan();
         }
         // A scan that still searches ends on a cancel, whatever the search is stuck on. The flag
         // is read, not the event, which may have been taken before there was anything to give up.
         if !is_cancel_told && probes.prober().cancel.is_cancelled() {
             is_cancel_told = true;
-            both.wake();
+            shared.wake_scan();
         }
         probes.wait();
     }

@@ -30,27 +30,27 @@ pub(crate) struct Prober {
     pub(crate) cancel: CancelHandle,
     /// Run by a scan's threads where a test wants to hold them or make them panic.
     #[cfg(test)]
-    pub(crate) hook: Hook,
+    pub(crate) test_hook: TestHook,
 }
 
 /// Where a scan's thread calls the hook.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Point {
+pub(crate) enum HookPoint {
     /// `tp-search`, before it searches.
-    Search,
+    BeforeSearch,
     /// `tp-scan`, before it first looks at anything.
-    Drive,
+    BeforeDriving,
     /// `tp-scan`, as it takes the jobs.
-    Jobs,
+    TakingJobs,
 }
 
 #[cfg(test)]
 #[derive(Clone, Default)]
-pub(crate) struct Hook(pub(crate) Option<Arc<dyn Fn(Point) + Send + Sync>>);
+pub(crate) struct TestHook(pub(crate) Option<Arc<dyn Fn(HookPoint) + Send + Sync>>);
 
 #[cfg(test)]
-impl fmt::Debug for Hook {
+impl fmt::Debug for TestHook {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Hook")
     }
@@ -68,13 +68,13 @@ impl Prober {
             parallel: NonZeroUsize::MIN,
             cancel: CancelHandle::new(),
             #[cfg(test)]
-            hook: Hook::default(),
+            test_hook: TestHook::default(),
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn reach(&self, point: Point) {
-        if let Some(hook) = &self.hook.0 {
+    pub(crate) fn call_at(&self, point: HookPoint) {
+        if let Some(hook) = &self.test_hook.0 {
             hook(point);
         }
     }

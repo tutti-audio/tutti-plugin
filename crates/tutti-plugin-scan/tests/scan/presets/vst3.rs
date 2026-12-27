@@ -171,5 +171,5 @@ fn the_search_ends_at_the_time_limit() {
     };
     let presets = list(&folder, scanner(&folder).with_limits(limits)).unwrap();
     assert_eq!(presets.presets, []);
-    assert_eq!(presets.limits_reached, [PresetLimit::Time]);
+    assert_eq!(presets.limits_reached, [PresetLimit::SearchTime]);
 }

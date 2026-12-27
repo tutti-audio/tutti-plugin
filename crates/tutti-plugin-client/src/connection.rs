@@ -102,7 +102,7 @@ struct State {
     /// When it was last asked.
     asked: Instant,
     /// When the server was started, until its first message.
-    starting: Option<Instant>,
+    first_message_awaited_since: Option<Instant>,
     /// Set once the server has ended and every call has failed.
     exit: Option<Exit>,
     enders: Vec<Replier<Exit>>,
@@ -120,7 +120,7 @@ impl State {
             timeouts: Timeouts::new(),
             ping: None,
             asked: Instant::now(),
-            starting: None,
+            first_message_awaited_since: None,
             exit: None,
             enders: Vec::new(),
         }
@@ -269,7 +269,7 @@ impl State {
 
     /// Whether the oldest call of a kind is past its limit.
     fn is_overdue(&self, now: Instant) -> bool {
-        if let Some(since) = self.starting
+        if let Some(since) = self.first_message_awaited_since
             && let Some(limit) = self.timeouts.spawn
             && is_overdue(since, limit, now)
         {
@@ -327,7 +327,9 @@ impl Shared {
     /// how long until the next look, or `None` while there is nothing to look for.
     pub(crate) fn judge(&self) -> Option<Duration> {
         let mut state = self.state();
-        let tick = state.timeouts.tick(state.starting.is_some())?;
+        let tick = state
+            .timeouts
+            .tick(state.first_message_awaited_since.is_some())?;
         let queue = state.queue.clone()?;
         match state.look() {
             // Queued, never written here: the writer may be stuck.
@@ -383,7 +385,7 @@ impl Connection {
             state: Mutex::new({
                 let mut state = State::new(queue);
                 state.timeouts = timeouts;
-                state.starting = Some(Instant::now());
+                state.first_message_awaited_since = Some(Instant::now());
                 state
             }),
         });
@@ -446,7 +448,7 @@ impl Connection {
     }
 
     /// Why a server that sent no first message is gone.
-    pub(crate) fn not_started(&self) -> Error {
+    pub(crate) fn start_error(&self) -> Error {
         match self.shared.how_ended().cause {
             ExitCause::TimedOut => Error::new(
                 ErrorKind::TimedOut,
@@ -859,7 +861,7 @@ fn write(mut channel: HandleSender, queued: &Receiver<Outgoing>, stop: &Shutdown
 }
 
 /// Whether the server's first message is one of this build.
-fn speaks_ours(hello: &Hello) -> Result<(), Error> {
+fn check_hello_version(hello: &Hello) -> Result<(), Error> {
     if hello.protocol == PROTOCOL && hello.version == VERSION {
         return Ok(());
     }
@@ -880,9 +882,9 @@ fn read(shared: &Shared, mut channel: ChannelReceiver, hello: Replier<()>, on_ex
     // Dropped without an answer only when the process has ended, so that its status is there.
     let mut hello = Some(hello);
     if let Some(first) = first {
-        shared.state().starting = None;
+        shared.state().first_message_awaited_since = None;
         let greeted = match first {
-            Ok(first) => speaks_ours(&first),
+            Ok(first) => check_hello_version(&first),
             Err(error) => Err(Error::new(
                 ErrorKind::Incompatible,
                 "spawn: the server's first message is not one",

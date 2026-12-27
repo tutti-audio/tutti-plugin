@@ -120,7 +120,6 @@ compile_error!(
 mod cancel;
 mod child;
 mod clock;
-mod driver;
 mod finished;
 mod limits;
 mod plugin_files;
@@ -130,6 +129,7 @@ mod probes;
 mod registered;
 mod rules;
 mod scan;
+mod scan_threads;
 mod scanner;
 mod sentinel;
 mod start;

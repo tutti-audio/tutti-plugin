@@ -260,10 +260,10 @@ impl SentinelDir {
     /// # Errors
     ///
     /// The file could not be written.
-    pub(crate) fn record_exit(&self, id: AttemptId, exit: Exit) -> io::Result<()> {
+    pub(crate) fn record_child_exit(&self, id: AttemptId, exit: Exit) -> io::Result<()> {
         let is_clean = exit == Exit::Exited(ExitStatus::Code(0))
             && self.part(id, Part::Result).try_exists()?;
-        match files::exit_bytes(exit).filter(|_| !is_clean) {
+        match files::encode_exit(exit).filter(|_| !is_clean) {
             Some(bytes) => files::replace(
                 &self.path,
                 &files::file_name(id, Part::Exit),

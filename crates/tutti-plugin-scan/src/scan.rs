@@ -14,7 +14,7 @@ use futures_core::Stream;
 use futures_core::stream::FusedStream;
 use tutti_plugin_db::{Database, DiffEntry, Skipped, Status};
 
-use crate::driver::{Driver, Search};
+use crate::scan_threads::{FolderSearch, ScanThreads};
 use crate::{Job, NotRecorded, Pending, ScanJob, Scanner, scan_jobs};
 
 /// A scan in progress, made by [`Scanner::scan`]: a [`Stream`] of its steps.
@@ -97,19 +97,19 @@ use crate::{Job, NotRecorded, Pending, ScanJob, Scanner, scan_jobs};
 pub struct Scan<'a> {
     scanner: Scanner,
     database: &'a mut Database,
-    progress: Progress,
+    phase: ScanPhase,
     /// What the last step put in the database.
-    unsaved: Vec<Pending>,
+    unsaved_results: Vec<Pending>,
     skipped: Vec<Skipped>,
     remaining: usize,
 }
 
 /// How far a scan has got.
 #[derive(Debug)]
-enum Progress {
+enum ScanPhase {
     NotStarted,
-    Searching(Driver),
-    Scanning(Driver),
+    Searching(ScanThreads),
+    Scanning(ScanThreads),
     Ended,
 }
 
@@ -117,7 +117,7 @@ enum Progress {
 ///
 /// # Examples
 ///
-/// Showing progress:
+/// Showing phase:
 ///
 /// ```
 /// use tutti_plugin_scan::Scanned;
@@ -175,9 +175,9 @@ impl std::error::Error for NotScanned {
 }
 
 /// Wakes a thread that blocks for a step.
-struct Unpark(Thread);
+struct UnparkThread(Thread);
 
-impl Wake for Unpark {
+impl Wake for UnparkThread {
     fn wake(self: Arc<Self>) {
         self.0.unpark();
     }
@@ -188,8 +188,8 @@ impl<'a> Scan<'a> {
         Scan {
             scanner,
             database,
-            progress: Progress::NotStarted,
-            unsaved: Vec::new(),
+            phase: ScanPhase::NotStarted,
+            unsaved_results: Vec::new(),
             skipped: Vec::new(),
             remaining: 0,
         }
@@ -229,7 +229,7 @@ impl<'a> Scan<'a> {
     /// # }
     /// ```
     pub fn recv(&mut self) -> Option<Scanned> {
-        let waker = Waker::from(Arc::new(Unpark(thread::current())));
+        let waker = Waker::from(Arc::new(UnparkThread(thread::current())));
         loop {
             if let Poll::Ready(step) = self.poll_step(Some(&waker)) {
                 return step;
@@ -273,82 +273,82 @@ impl<'a> Scan<'a> {
     /// See [`try_next`](Self::try_next).
     #[must_use]
     pub fn is_finished(&self) -> bool {
-        matches!(self.progress, Progress::Ended)
+        matches!(self.phase, ScanPhase::Ended)
     }
 
-    fn end(&mut self) -> Poll<Option<Scanned>> {
-        self.progress = Progress::Ended;
+    fn end_scan(&mut self) -> Poll<Option<Scanned>> {
+        self.phase = ScanPhase::Ended;
         Poll::Ready(None)
     }
 
     /// Passes a thread's panic on. Nothing counts as saved by it.
-    fn unwind(&mut self, panic: Box<dyn Any + Send>) -> ! {
-        self.progress = Progress::Ended;
-        self.unsaved.clear();
+    fn resume_thread_panic(&mut self, panic: Box<dyn Any + Send>) -> ! {
+        self.phase = ScanPhase::Ended;
+        self.unsaved_results.clear();
         panic::resume_unwind(panic)
     }
 
     fn poll_step(&mut self, waker: Option<&Waker>) -> Poll<Option<Scanned>> {
         let cancel = &self.scanner.prober.cancel;
         loop {
-            match &self.progress {
-                Progress::NotStarted => {
+            match &self.phase {
+                ScanPhase::NotStarted => {
                     if cancel.is_cancelled() {
-                        return self.end();
+                        return self.end_scan();
                     }
-                    self.progress = Progress::Searching(Driver::start(
+                    self.phase = ScanPhase::Searching(ScanThreads::start(
                         &self.scanner.prober,
                         self.scanner.folders.clone(),
                         self.scanner.registered,
                         self.database.clone(),
                     ));
                 }
-                Progress::Searching(driver) => {
+                ScanPhase::Searching(threads) => {
                     let (panic, search) = {
-                        let mut exchange = driver.exchange();
+                        let mut messages = threads.messages();
                         // Before the flag is read: a cancel after that wakes this.
                         if let Some(waker) = waker {
-                            exchange.waker = Some(waker.clone());
+                            messages.scan_waker = Some(waker.clone());
                         }
-                        (exchange.panic.take(), exchange.search.take())
+                        (messages.thread_panic.take(), messages.folder_search.take())
                     };
                     if let Some(panic) = panic {
-                        self.unwind(panic);
+                        self.resume_thread_panic(panic);
                     }
                     let search = match search {
-                        _ if self.scanner.prober.cancel.is_cancelled() => return self.end(),
+                        _ if self.scanner.prober.cancel.is_cancelled() => return self.end_scan(),
                         None => return Poll::Pending,
-                        Some(None) => return self.end(),
+                        Some(None) => return self.end_scan(),
                         Some(Some(search)) => search,
                     };
-                    return Poll::Ready(Some(self.apply(*search)));
+                    return Poll::Ready(Some(self.apply_folder_search(*search)));
                 }
-                Progress::Scanning(driver) => {
+                ScanPhase::Scanning(threads) => {
                     let (panic, finished, is_ended) = {
-                        let mut exchange = driver.exchange();
-                        let finished = exchange.finished.pop_front();
+                        let mut messages = threads.messages();
+                        let finished = messages.finished_results.pop_front();
                         let is_step = finished.as_ref().is_some_and(|output| {
                             output.pending.outcome().result != Err(NotRecorded::Cancelled)
                         });
                         if is_step {
                             // The next step is handed out: the last is saved.
-                            exchange.saved.append(&mut self.unsaved);
+                            messages.saved_results.append(&mut self.unsaved_results);
                         }
-                        let is_ended = finished.is_none() && exchange.is_ended;
-                        if finished.is_none() && !exchange.is_ended {
-                            exchange.is_asked = true;
+                        let is_ended = finished.is_none() && messages.is_scan_ended;
+                        if finished.is_none() && !messages.is_scan_ended {
+                            messages.is_result_wanted = true;
                             if let Some(waker) = waker {
-                                exchange.waker = Some(waker.clone());
+                                messages.scan_waker = Some(waker.clone());
                             }
                         }
-                        (exchange.panic.take(), finished, is_ended)
+                        (messages.thread_panic.take(), finished, is_ended)
                     };
                     if let Some(panic) = panic {
-                        self.unwind(panic);
+                        self.resume_thread_panic(panic);
                     }
-                    driver.nudge();
+                    threads.wake_scan_thread();
                     if is_ended {
-                        return self.end();
+                        return self.end_scan();
                     }
                     let Some(output) = finished else {
                         return Poll::Pending;
@@ -360,18 +360,18 @@ impl<'a> Scan<'a> {
                     );
                     if output.pending.outcome().result == Err(NotRecorded::Cancelled) {
                         // Nothing was learned, so there is nothing to save first.
-                        driver.exchange().saved.push(output.pending);
+                        threads.messages().saved_results.push(output.pending);
                         continue;
                     }
-                    return Poll::Ready(Some(self.file(output.pending)));
+                    return Poll::Ready(Some(self.file_step(output.pending)));
                 }
-                Progress::Ended => return Poll::Ready(None),
+                ScanPhase::Ended => return Poll::Ready(None),
             }
         }
     }
 
     /// The step of a child's result.
-    fn file(&mut self, pending: Pending) -> Scanned {
+    fn file_step(&mut self, pending: Pending) -> Scanned {
         let outcome = pending.outcome();
         let path = outcome.path.clone();
         let again = matches!(&outcome.result, Ok(verdict) if verdict.retry_alone);
@@ -382,17 +382,17 @@ impl<'a> Scan<'a> {
         if !again {
             self.remaining = self.remaining.saturating_sub(1);
         }
-        self.fold(pending);
+        self.record_in_database(pending);
         Scanned::File { path, result }
     }
 
     /// The first step: what the search found, put in the database, and the jobs that follow.
-    fn apply(&mut self, search: Search) -> Scanned {
-        for pending in search.recovered {
-            self.fold(pending);
+    fn apply_folder_search(&mut self, search: FolderSearch) -> Scanned {
+        for pending in search.recovered_results {
+            self.record_in_database(pending);
         }
-        self.skipped.clone_from(&search.result.skipped);
-        let entries = search.result.diff(self.database);
+        self.skipped.clone_from(&search.found_files.skipped);
+        let entries = search.found_files.diff(self.database);
         for entry in &entries {
             match entry {
                 DiffEntry::Moved { file, record } => {
@@ -405,7 +405,7 @@ impl<'a> Scan<'a> {
                 _ => {}
             }
         }
-        if let Some(plugins) = search.registered {
+        if let Some(plugins) = search.registered_plugins {
             self.database.set_registered(plugins);
         }
         let jobs: Vec<ScanJob> = scan_jobs(&entries, &self.scanner.prober.policy).collect();
@@ -414,25 +414,25 @@ impl<'a> Scan<'a> {
             .into_iter()
             .map(|job| Job::Scan(Box::new(job)))
             .collect();
-        let Progress::Searching(driver) = std::mem::replace(&mut self.progress, Progress::Ended)
+        let ScanPhase::Searching(threads) = std::mem::replace(&mut self.phase, ScanPhase::Ended)
         else {
             unreachable!("only a search is applied");
         };
-        driver.exchange().jobs = Some(jobs);
-        driver.nudge();
-        self.progress = Progress::Scanning(driver);
+        threads.messages().new_jobs = Some(jobs);
+        threads.wake_scan_thread();
+        self.phase = ScanPhase::Scanning(threads);
         Scanned::Folders {
             files: self.remaining,
         }
     }
 
     /// Puts what `pending` says in the database.
-    fn fold(&mut self, pending: Pending) {
+    fn record_in_database(&mut self, pending: Pending) {
         if let Ok(verdict) = &pending.outcome().result {
             // A record the scan made is valid.
             let _ = self.database.insert(verdict.record.clone());
         }
-        self.unsaved.push(pending);
+        self.unsaved_results.push(pending);
     }
 }
 
@@ -450,7 +450,7 @@ impl Drop for Scan<'_> {
         if !self.is_finished() || thread::panicking() {
             return;
         }
-        for pending in self.unsaved.drain(..) {
+        for pending in self.unsaved_results.drain(..) {
             // Files that cannot be deleted are read again by the next scan, which then changes
             // nothing.
             let _ = pending.commit();
@@ -538,24 +538,27 @@ mod tests {
 
     use super::*;
     use crate::CancelHandle;
-    use crate::prober::{Hook, Point};
+    use crate::prober::{HookPoint, TestHook};
 
-    const LIMIT: Duration = Duration::from_secs(30);
+    const STEP_TIMEOUT: Duration = Duration::from_secs(30);
 
     /// A scanner of an empty folder, whose threads call `hook`.
-    fn scanner(folder: &TempDir, hook: impl Fn(Point) + Send + Sync + 'static) -> Scanner {
+    fn scanner_with_hook(
+        folder: &TempDir,
+        hook: impl Fn(HookPoint) + Send + Sync + 'static,
+    ) -> Scanner {
         let mut scanner = Scanner::new("no program", folder.path().join("state"))
             .unwrap()
             .with_folder(folder.path().join("plugins"));
-        scanner.prober.hook = Hook(Some(Arc::new(hook)));
+        scanner.prober.test_hook = TestHook(Some(Arc::new(hook)));
         scanner
     }
 
     #[test]
     fn a_panic_of_a_thread_of_the_scan_is_the_next_looks() {
-        for point in [Point::Search, Point::Jobs] {
+        for point in [HookPoint::BeforeSearch, HookPoint::TakingJobs] {
             let folder = tempfile::tempdir().unwrap();
-            let scanner = scanner(&folder, move |reached| {
+            let scanner = scanner_with_hook(&folder, move |reached| {
                 assert!(reached != point, "made to panic at {reached:?}");
             });
             let (done, caught) = mpsc::channel();
@@ -568,7 +571,7 @@ mod tests {
                 let _ = done.send(caught);
             });
             let panic = caught
-                .recv_timeout(LIMIT)
+                .recv_timeout(STEP_TIMEOUT)
                 .unwrap_or_else(|_| panic!("{point:?}: the look does not return"))
                 .expect_err("the look panics");
             let message = panic.downcast_ref::<String>().expect("a message");
@@ -576,9 +579,9 @@ mod tests {
         }
     }
 
-    struct Woken(AtomicBool);
+    struct WakeFlag(AtomicBool);
 
-    impl Wake for Woken {
+    impl Wake for WakeFlag {
         fn wake(self: Arc<Self>) {
             self.0.store(true, Ordering::Release);
         }
@@ -595,15 +598,15 @@ mod tests {
             let _ = gate.lock().unwrap_or_else(PoisonError::into_inner).recv();
         };
         let cancel = CancelHandle::new();
-        let scanner = scanner(&folder, move |point| match point {
-            Point::Drive => hold(&gate),
-            Point::Search => hold(&search_gate),
-            Point::Jobs => {}
+        let scanner = scanner_with_hook(&folder, move |point| match point {
+            HookPoint::BeforeDriving => hold(&gate),
+            HookPoint::BeforeSearch => hold(&search_gate),
+            HookPoint::TakingJobs => {}
         })
         .with_cancel(cancel.clone());
         let mut database = Database::new();
         let mut scan = scanner.scan(&mut database);
-        let woken = Arc::new(Woken(AtomicBool::new(false)));
+        let woken = Arc::new(WakeFlag(AtomicBool::new(false)));
         let waker = Waker::from(Arc::clone(&woken));
         let polled = Pin::new(&mut scan).poll_next(&mut Context::from_waker(&waker));
         assert!(polled.is_pending(), "{polled:?}");
@@ -612,7 +615,7 @@ mod tests {
         go.send(()).unwrap();
         let start = Instant::now();
         while !woken.0.load(Ordering::Acquire) {
-            assert!(start.elapsed() < LIMIT, "the task is never woken");
+            assert!(start.elapsed() < STEP_TIMEOUT, "the task is never woken");
             thread::sleep(Duration::from_millis(1));
         }
         let polled = Pin::new(&mut scan).poll_next(&mut Context::from_waker(&waker));

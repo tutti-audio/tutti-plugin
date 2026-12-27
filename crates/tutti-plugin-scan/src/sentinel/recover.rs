@@ -279,7 +279,7 @@ fn claim(
         Ok(true) => Exit::Cancelled,
         // What the parent that waited for it saw. A record that is cut short says nothing.
         Ok(false) => match fs::read(dir.part(id, Part::Exit)) {
-            Ok(bytes) => files::exit_from_bytes(&bytes).unwrap_or(Exit::Unknown),
+            Ok(bytes) => files::decode_exit(&bytes).unwrap_or(Exit::Unknown),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Exit::Unknown,
             Err(error) => return Err(io_error(id, Part::Exit, error)),
         },

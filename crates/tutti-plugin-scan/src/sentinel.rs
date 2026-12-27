@@ -15,7 +15,7 @@
 //! | `<id>.state` | one byte, the [`Phase`](crate::Phase): `1` loading, `2` unloading, `3` abandoned, `4` expired | the holder |
 //! | `<id>.result` | the child's description (`Result<Contents, `[`DescribeError`](crate::DescribeError)`>`), renamed into place after it is synced | the holder |
 //! | `<id>.cancel` | nothing: the parent's marker that it gave up on the attempt | [`SentinelDir::mark_cancelled`] |
-//! | `<id>.exit` | how the process ended, unless it ended as it should: five bytes | the parent that waited, [`SentinelDir::record_exit`] |
+//! | `<id>.exit` | how the process ended, unless it ended as it should: five bytes | the parent that waited, [`SentinelDir::record_child_exit`] |
 //!
 //! The first frame bytes are `tpw\0`, the build id (8 bytes), the layout version (1 byte), the payload length (4 bytes,
 //! little endian) and the payload.

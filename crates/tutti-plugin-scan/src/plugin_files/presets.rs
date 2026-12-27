@@ -26,17 +26,17 @@ pub(crate) fn installed_presets(
     plugin: &PluginRecord,
     crawl: &Crawl,
     cancel: &CancelHandle,
-    until: Option<Instant>,
+    search_deadline: Option<Instant>,
 ) -> Option<Presets> {
     #[cfg(feature = "vst3")]
     {
-        let mut found = Found::new(crawl).with_until(until);
+        let mut found = Found::new(crawl).with_search_deadline(search_deadline);
         vst3::search(folders, plugin, cancel, &mut found);
         Some(found.into_presets())
     }
     #[cfg(not(feature = "vst3"))]
     {
-        let _ = (folders, plugin, crawl, cancel, until);
+        let _ = (folders, plugin, crawl, cancel, search_deadline);
         None
     }
 }

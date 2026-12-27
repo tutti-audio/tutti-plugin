@@ -138,7 +138,7 @@ pub enum PresetLimit {
     /// [`max_preset_bytes`](crate::Limits::max_preset_bytes): the text about the presets is larger.
     Bytes,
     /// [`timeout`](crate::Limits::timeout): the search of the VST 3 preset folders took longer.
-    Time,
+    SearchTime,
 }
 
 /// Why [`Scanner::presets`](crate::Scanner::presets) has no list.
