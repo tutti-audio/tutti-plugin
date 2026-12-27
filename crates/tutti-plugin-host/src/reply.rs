@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::thread::{self, ThreadId};
 
-use tutti_plugin_types::{Error, ErrorKind, Reply, TryRecvError, hosting};
+use tutti_plugin_types::{Error, ErrorKind, Reply, hosting};
 
 thread_local! {
     static WAITING: RefCell<HashMap<u64, Box<dyn Any>>> = RefCell::new(HashMap::new());
@@ -100,17 +100,15 @@ pub(crate) fn on_main_thread<T: 'static>(
     })
 }
 
-/// `reply` with its answer changed by `change`, on the thread that calls this. An answer that is
-/// there already is changed now, so that the new reply may go to any thread.
+/// `reply` with its answer changed by `change`, on the thread that calls this.
+///
+/// `reply` is not looked at before the new reply is: what an answer does, such as putting an Audio
+/// Unit's view in the app's window, happens when the app looks, so that what it did meanwhile, such
+/// as closing the editor, is seen.
 pub(crate) fn then<T: 'static, U: 'static>(
     mut reply: Reply<T>,
     change: impl FnOnce(Result<T, Error>) -> Result<U, Error> + 'static,
 ) -> Reply<U> {
-    match reply.try_recv() {
-        Ok(value) => return Reply::ready(change(Ok(value))),
-        Err(TryRecvError::Failed(error)) => return Reply::ready(change(Err(error))),
-        Err(TryRecvError::Empty) => {}
-    }
     let mut change = Some(change);
     on_main_thread(move |cx| {
         Pin::new(&mut reply)
@@ -125,6 +123,8 @@ pub(crate) fn then<T: 'static, U: 'static>(
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
+
+    use tutti_plugin_types::TryRecvError;
 
     use super::*;
 
@@ -163,6 +163,30 @@ mod tests {
         assert!(matches!(changed.try_recv(), Err(TryRecvError::Empty)));
         source.set(Some(7));
         assert_eq!(changed.try_recv().unwrap(), 8);
+    }
+
+    /// An open of an editor, as the Audio Unit's: its view may be there from the start, and it goes
+    /// into the window when the app looks, unless the app has closed the editor by then.
+    #[test]
+    fn a_changed_reply_looks_at_its_answer_only_when_looked_at() {
+        let (is_closed, is_attached) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+        let open = on_main_thread({
+            let (is_closed, is_attached) = (Rc::clone(&is_closed), Rc::clone(&is_attached));
+            move |_| {
+                Poll::Ready(match is_closed.get() {
+                    true => Err(Error::new(ErrorKind::Gone, "closed on its way")),
+                    false => {
+                        is_attached.set(true);
+                        Ok(1)
+                    }
+                })
+            }
+        });
+        let mut changed = then(open, |answer| answer);
+        assert!(!is_attached.get(), "nobody has looked");
+        is_closed.set(true);
+        assert_eq!(failed(&mut changed), ErrorKind::Gone);
+        assert!(!is_attached.get());
     }
 
     #[test]
