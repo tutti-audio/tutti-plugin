@@ -360,6 +360,10 @@ impl Controller {
     ///
     /// Returns the [`Mark`] of the write, as [`set_all`](Self::set_all) does.
     ///
+    /// A CLAP plugin reports what your user turns in its window only with the next block or flush,
+    /// which first gives it the values that wait. So a value you set while no block ran wins over a
+    /// turn of the same knob made after it. Flush soon after setting to keep that window short.
+    ///
     /// # Errors
     ///
     /// - [`ErrorKind::NotFound`]: the plugin had no parameter with this id when it was activated.

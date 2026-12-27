@@ -300,7 +300,9 @@ fn run<F: Width>(
         });
         signal.block_began.store(0, Ordering::Release);
         signal.in_block.store(false, Ordering::SeqCst);
-        // What a plugin raises itself runs its wake, in the block or later.
+        // What a plugin raises itself runs its wake, in the block or later. A block with new values
+        // wakes too, for their mark: an atomic alone while the main loop has a wake to take, else
+        // one write that never blocks.
         if wake {
             signal.raise();
         }

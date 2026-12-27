@@ -424,6 +424,10 @@ fn unpack(packed: u64) -> Tail {
 /// [`Report::ValuesRead`], [`Report::Reached`] and every notice of the plugin's except gestures,
 /// groups and requests to clear are never dropped.
 ///
+/// A value of before a gesture or a group is kept beside one from within it, so unread the stream
+/// can hold one value of each parameter for each such stretch: fewer than 4096 stretches, times the
+/// number of parameters.
+///
 /// # Examples
 ///
 /// ```no_run
