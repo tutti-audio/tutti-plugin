@@ -54,6 +54,7 @@ impl<'a> Found<'a> {
     }
 
     /// The same list, whose search ends at `until`.
+    #[cfg(feature = "vst3")]
     pub(crate) fn with_until(mut self, until: Option<Instant>) -> Found<'a> {
         self.until = until;
         self
