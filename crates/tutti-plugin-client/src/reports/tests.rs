@@ -88,6 +88,19 @@ fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
     assert_eq!(reports.last(), Some(&Report::Ended(exit())));
 }
 
+/// The one count of what was lost stands after the latest loss, not where the first one was.
+#[test]
+fn a_loss_is_told_after_what_it_cut() {
+    let queue = Queue::default();
+    queue.push(Report::Lost(Losses::lost(1)));
+    queue.push(gesture(1, EditKind::Begin));
+    queue.push(Report::Lost(Losses::lost(2)));
+    assert_eq!(
+        all(&queue),
+        [gesture(1, EditKind::Begin), Report::Lost(Losses::lost(3))]
+    );
+}
+
 #[test]
 fn nothing_follows_the_close() {
     let queue = Queue::default();

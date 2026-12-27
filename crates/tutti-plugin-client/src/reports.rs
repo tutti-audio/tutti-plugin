@@ -178,16 +178,20 @@ impl Items {
         self.reports.push_back((self.next, report));
     }
 
-    fn lose(&mut self, losses: Losses) {
+    /// One [`Report::Lost`] counts all of them, at the place of the latest: after everything it
+    /// may have cut.
+    fn lose(&mut self, mut losses: Losses) {
         self.lost += losses;
-        let kept = self.reports.iter_mut().find_map(|report| match report {
-            (_, Report::Lost(lost)) => Some(lost),
-            _ => None,
-        });
-        match kept {
-            Some(lost) => *lost += losses,
-            None => self.add(Report::Lost(losses)),
+        let kept = self
+            .reports
+            .iter()
+            .position(|(_, report)| matches!(report, Report::Lost(_)));
+        if let Some(at) = kept
+            && let Some((_, Report::Lost(before))) = self.remove(at)
+        {
+            losses += before;
         }
+        self.add(Report::Lost(losses));
     }
 
     /// Takes the report at `at` out. Marks it leaves side by side are one, the later: nothing is
