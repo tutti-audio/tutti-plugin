@@ -22,7 +22,11 @@ pub(crate) struct Sender {
 impl Sender {
     pub(crate) fn new(ports: usize) -> Sender {
         Sender {
-            translators: (0..ports).map(|_| Translator::new()).collect(),
+            // Many senders give no lower half of a Data Entry, so the upper one takes effect at once,
+            // as in MIDI 1.0.
+            translators: (0..ports)
+                .map(|_| Translator::new().with_msb_at_once())
+                .collect(),
         }
     }
 
@@ -96,13 +100,14 @@ fn translate(
         return Translated::Nothing;
     }
     let packet = translator.push(Message::midi1(address, message).into());
-    if controller == Some(ControllerNumber::DATA_ENTRY_MSB) {
-        // Many senders give no lower half, so the upper one takes effect at once, as in MIDI 1.0. With no parameter
-        // selected there is none to change.
-        let entry = translator.flush_channel(address).or(packet);
-        return entry.map_or(Translated::Nothing, Translated::Packet);
-    }
-    packet.map_or(Translated::Part, Translated::Packet)
+    packet.map_or_else(
+        // A Data Entry that gives no message has no parameter selected, so there is none to change.
+        || match controller {
+            Some(ControllerNumber::DATA_ENTRY_MSB) => Translated::Nothing,
+            _ => Translated::Part,
+        },
+        Translated::Packet,
+    )
 }
 
 /// `event` as the conversion takes it, with its port. A choke is none, as the ports take none, and
@@ -174,7 +179,7 @@ mod tests {
 
     #[test]
     fn a_data_entry_needs_a_selected_parameter() {
-        let mut translator = Translator::new();
+        let mut translator = Sender::new(1).translators[0].clone();
         assert!(matches!(
             control(&mut translator, 6, 12),
             Translated::Nothing

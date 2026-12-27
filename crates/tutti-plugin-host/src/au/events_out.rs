@@ -5,14 +5,11 @@ use tutti_au::tutti_events::Timed;
 use tutti_au::tutti_ump::assembler::Step;
 use tutti_au::tutti_ump::function_block::GroupsSpanned;
 use tutti_au::tutti_ump::sysex7::Assembler;
+use tutti_midi_receiver::ChannelSettings;
 use tutti_midi1::data_format::system_exclusive;
 use tutti_plugin_types::{Event, OutEvent, Output};
 use tutti_plugin_ump::Converter;
 use tutti_units::{Losses, Semitones};
-
-/// How far a full pitch bend of one note moves it until the unit says otherwise: MIDI Polyphonic
-/// Expression's figure, as MIDI 2.0 states none.
-const BEND_RANGE: Semitones = Semitones::new(48.0);
 
 /// What is remembered of one MIDI output between packets.
 struct Cable {
@@ -35,6 +32,8 @@ pub(crate) struct Receiver {
 impl Receiver {
     /// Room for `sysex_bytes` of messages in a block, from any of `cables` outputs.
     pub(crate) fn new(cables: usize, sysex_bytes: usize) -> Receiver {
+        // How far a full pitch bend of one note moves it until the unit says otherwise.
+        const BEND_RANGE: Semitones = ChannelSettings::DEFAULT.per_note_pitch_bend_sensitivity();
         let cable = |_| Cable {
             notes: Converter::new(GroupsSpanned::MIN, BEND_RANGE),
             sysex: Assembler::with_single_message(vec![0; sysex_bytes].into_boxed_slice()),
