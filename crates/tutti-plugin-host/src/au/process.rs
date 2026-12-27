@@ -4,19 +4,23 @@ use arrayvec::ArrayVec;
 use tutti_au::tutti_events::{Events, Timed};
 use tutti_au::{AudioBufferMut, Event, OutEvents, Process as Block, Processor};
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
+use tutti_midi_receiver::ChannelSettings;
 use tutti_plugin_types::{
     ErrorKind, Layout, MAX_AUDIO_PORTS, Output, ParamId, Ports, Process, ProcessError,
     ProcessStatus, Setup,
 };
-use tutti_units::{Frame, Losses, Normalized, SampleRate};
+use tutti_units::{Frame, Losses, Normalized, SampleRate, Semitones};
 
 use crate::au::error_map::au_kind;
 use crate::au::events_in::Sender;
-use crate::au::events_out::Receiver;
 use crate::au::param_io::ProcessorParams;
 use crate::au::transport::{self, Follower};
 use crate::input::BlockInput;
+use crate::midi_out::Receiver;
 use crate::processor::ProcessorBinding;
+
+/// How far a full pitch bend of one note a unit sends moves it until the unit says otherwise.
+const BEND_RANGE: Semitones = ChannelSettings::DEFAULT.per_note_pitch_bend_sensitivity();
 
 /// The most bytes of a System Exclusive message one packet has.
 const SYSEX_PACKET_BYTES: usize = 6;
@@ -67,7 +71,7 @@ impl AuProcessorBinding {
             transport: Follower::default(),
             list: Vec::with_capacity(input_events),
             sent: OutEvents::with_capacity(if midi_outputs == 0 { 0 } else { packets }),
-            receiver: Receiver::new(midi_outputs, sysex_bytes),
+            receiver: Receiver::new(midi_outputs, sysex_bytes, BEND_RANGE),
         }
     }
 }
@@ -157,7 +161,11 @@ impl ProcessorBinding<f32> for AuProcessorBinding {
         // Counted once the block ran: of one that failed, every event is lost.
         input.drop_events(listed.events_lost);
         input.drop_events(self.processor.midi_lost().saturating_sub(midi_lost));
-        self.receiver.take(&self.sent, output);
+        let sent = self.sent.events();
+        let packets = sent
+            .iter()
+            .map(|timed| Timed::new(timed.offset, (timed.value.cable, timed.value.packet)));
+        self.receiver.take(packets, self.sent.losses(), output);
         // The render call answers only whether the block ran.
         Ok(ProcessStatus::Continue)
     }
