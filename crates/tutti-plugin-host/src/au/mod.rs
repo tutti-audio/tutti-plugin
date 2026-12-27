@@ -7,7 +7,6 @@ mod control_pages;
 mod editor;
 mod error_map;
 mod events_in;
-mod events_out;
 mod load;
 mod notices;
 mod param_io;

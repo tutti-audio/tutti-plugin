@@ -76,6 +76,8 @@ tutti-plugin-ump = { version = "0.1.0", path = "../tutti-plugin-ump", optional =
 tutti-midi-receiver = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The packets of an Audio Unit's outputs are read on every system, where their tests run.
+tutti-plugin-ump = { version = "0.1.0", path = "../tutti-plugin-ump" }
 libtest-mimic.workspace = true
 trybuild.workspace = true
 

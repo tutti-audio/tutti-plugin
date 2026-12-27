@@ -177,6 +177,8 @@ mod format;
 mod input;
 pub mod limits;
 mod menu;
+#[cfg(any(test, all(feature = "au", target_os = "macos")))]
+mod midi_out;
 mod note_names;
 mod note_table;
 mod notices;
