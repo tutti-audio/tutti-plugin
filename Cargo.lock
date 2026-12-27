@@ -1340,6 +1340,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-general-midi"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=6fd166b818c929f5840fb7d1404329d1b4075a0b#6fd166b818c929f5840fb7d1404329d1b4075a0b"
+dependencies = [
+ "libm",
+ "tutti-midi-set",
+ "tutti-midi1",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
+]
+
+[[package]]
 name = "tutti-ipc-channel"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-ipc?rev=8ddccee65b52245a41f4e8bbb9985014a86b27d0#8ddccee65b52245a41f4e8bbb9985014a86b27d0"
@@ -1394,6 +1407,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-midi-ci"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=6fd166b818c929f5840fb7d1404329d1b4075a0b#6fd166b818c929f5840fb7d1404329d1b4075a0b"
+dependencies = [
+ "bitflags",
+ "thiserror",
+ "tutti-midi-derive",
+ "tutti-midi-set",
+ "tutti-midi1",
+ "tutti-ump",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-midi-ci-profiles"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=6fd166b818c929f5840fb7d1404329d1b4075a0b#6fd166b818c929f5840fb7d1404329d1b4075a0b"
+dependencies = [
+ "thiserror",
+ "tutti-general-midi",
+ "tutti-midi-ci",
+ "tutti-midi-derive",
+ "tutti-midi-receiver",
+ "tutti-midi-set",
+ "tutti-midi1",
+ "tutti-mpe",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
+]
+
+[[package]]
+name = "tutti-midi-derive"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=6fd166b818c929f5840fb7d1404329d1b4075a0b#6fd166b818c929f5840fb7d1404329d1b4075a0b"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "tutti-midi-receiver"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=6fd166b818c929f5840fb7d1404329d1b4075a0b#6fd166b818c929f5840fb7d1404329d1b4075a0b"
@@ -1422,6 +1477,19 @@ dependencies = [
  "thiserror",
  "tutti-midi-set",
  "tutti-music",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-mpe"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=6fd166b818c929f5840fb7d1404329d1b4075a0b#6fd166b818c929f5840fb7d1404329d1b4075a0b"
+dependencies = [
+ "thiserror",
+ "tutti-midi-receiver",
+ "tutti-midi-set",
+ "tutti-midi1",
+ "tutti-ump",
  "tutti-units",
 ]
 
@@ -1686,6 +1754,7 @@ name = "tutti-plugin-ump"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "tutti-midi-ci-profiles",
  "tutti-midi-receiver",
  "tutti-midi1",
  "tutti-plugin-types",
@@ -1851,6 +1920,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "tutti-universal-sysex"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=6fd166b818c929f5840fb7d1404329d1b4075a0b#6fd166b818c929f5840fb7d1404329d1b4075a0b"
+dependencies = [
+ "bytemuck",
+ "thiserror",
+ "tutti-midi-derive",
+ "tutti-midi-set",
+ "tutti-midi1",
+ "tutti-music",
+ "tutti-ump",
+ "tutti-units",
 ]
 
 [[package]]

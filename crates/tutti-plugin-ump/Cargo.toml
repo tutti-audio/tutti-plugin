@@ -18,6 +18,8 @@ workspace = true
 tutti-ump.workspace = true
 # What each note of a key is told: its pitch, pressure and per-note controllers.
 tutti-midi-receiver.workspace = true
+# The curve of a note's volume.
+tutti-midi-ci-profiles.workspace = true
 tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types" }
 tutti-midi1.workspace = true
 tutti-units.workspace = true

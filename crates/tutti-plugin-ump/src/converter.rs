@@ -3,10 +3,8 @@
 use tutti_midi_receiver::{
     MAX_PER_NOTE_EVENTS, NoteControl, NoteEvent, PerNoteCapacity, PerNoteState,
 };
-use tutti_midi1::Message as Midi1Message;
 use tutti_midi1::channel_voice::{Message as Midi1, NoteNumber};
 use tutti_midi1::control_change::ControllerNumber;
-use tutti_midi1::data_format::parse_exact;
 use tutti_midi1::parameter_number::Rpn;
 use tutti_plugin_types::{Event, Expression, NoteId};
 use tutti_ump::function_block::GroupsSpanned;
@@ -480,12 +478,12 @@ impl Converter {
                 }
             }
         } else if controller.ends_notes() {
-            for key in (0..=u8::MAX).map_while(NoteNumber::new) {
-                while let Some(id) = self.notes.receive_note_off(address, key) {
+            for &event in self.notes.release_channel(address) {
+                if let NoteEvent::Released { id, note } = event {
                     self.out.events.push(Event::NoteOff {
                         port,
                         channel: channel(address),
-                        key,
+                        key: note,
                         velocity: Velocity::clamped(MODE_RELEASE),
                         id: Some(id),
                     });
@@ -594,9 +592,9 @@ impl Out {
     /// The MIDI 1.0 messages `voice` translates to (M2-104 Appendix D.2). Every message given here
     /// has some.
     fn down(&mut self, port: u16, address: Address, voice: ChannelVoice) {
-        let message = Message::midi2(address, voice);
-        for bytes in message.to_midi1(Translation::Default).into_iter().flatten() {
-            if let Some(Midi1Message::ChannelVoice(_, message)) = parse_exact(bytes.as_slice()) {
+        let messages = Message::midi2(address, voice).to_midi1_messages(Translation::Default);
+        for message in messages.into_iter().flatten() {
+            if let Message::Midi1ChannelVoice(_, message) = message {
                 self.midi(port, address, message);
             }
         }
