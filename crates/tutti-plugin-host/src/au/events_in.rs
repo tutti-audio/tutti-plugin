@@ -8,6 +8,7 @@ use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{MidiChannel, channel_voice};
 use tutti_plugin_types::OutEvent;
 use tutti_plugin_ump::to_ump;
+use tutti_units::Losses;
 
 use crate::input::BlockInput;
 use crate::note_table::BlockEvent;
@@ -28,6 +29,14 @@ impl Sender {
                 .map(|_| Translator::new().with_msb_at_once())
                 .collect(),
         }
+    }
+
+    /// What the translators took and then discarded: a Data Entry still waiting for its other
+    /// half when a Reset All Controllers came. The count only grows.
+    pub(crate) fn losses(&self) -> Losses {
+        self.translators
+            .iter()
+            .fold(Losses::ZERO, |lost, translator| lost + translator.losses())
     }
 
     /// Adds the packets of `event`, and says whether the unit gets it: it has a message, and room.
@@ -193,6 +202,18 @@ mod tests {
             };
             assert_eq!(packet.words(), [0x4020_0000, word]);
         }
+    }
+
+    /// A CC 38 ahead of its CC 6 waits for it, and a Reset All Controllers discards it.
+    #[test]
+    fn a_data_entry_a_reset_discards_is_counted() {
+        let mut sender = Sender::new(1);
+        for (controller, value) in [(101, 0), (100, 0), (38, 1)] {
+            control(&mut sender.translators[0], controller, value);
+        }
+        assert_eq!(sender.losses(), Losses::ZERO);
+        control(&mut sender.translators[0], 121, 0);
+        assert_eq!(sender.losses(), Losses::lost(1));
     }
 
     #[test]

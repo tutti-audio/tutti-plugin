@@ -134,6 +134,7 @@ impl ProcessorBinding<f32> for AuProcessorBinding {
         let sample_time = block.steady_time.unwrap_or(self.next);
         self.next = sample_time + frames;
         self.list.clear();
+        let discarded = self.events_in.losses();
         let listed = self
             .params
             .block(input, &mut self.events_in, &mut self.list);
@@ -159,6 +160,7 @@ impl ProcessorBinding<f32> for AuProcessorBinding {
         // Counted once the block ran: of one that failed, every event is lost.
         input.drop_events(listed.events_lost);
         input.drop_events(self.processor.midi_lost().saturating_sub(midi_lost));
+        input.drop_events(self.events_in.losses().saturating_sub(discarded));
         let sent = self.sent.events();
         let packets = sent
             .iter()
