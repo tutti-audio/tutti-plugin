@@ -524,7 +524,7 @@ impl Controller {
     pub(crate) fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         match self {
             Controller::Local(controller, ids) => controller.set(ids.host_id(id), value),
-            Controller::Remote(controller, ids) => controller.set(ids.host_id(id), value),
+            Controller::Remote(controller, ids) => controller.set(ids.host_id(id), value).map(drop),
         }
     }
 

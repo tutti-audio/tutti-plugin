@@ -358,6 +358,8 @@ impl Controller {
     /// The window of a VST 3 plugin or an Audio Unit shows the value at once, without a block. An
     /// Audio Unit takes no value from a flush: it stays pending until the next block.
     ///
+    /// Returns the [`Mark`] of the write, as [`set_all`](Self::set_all) does.
+    ///
     /// # Errors
     ///
     /// - [`ErrorKind::NotFound`]: the plugin had no parameter with this id when it was activated.
@@ -367,7 +369,7 @@ impl Controller {
     /// A VST 3 plugin can also reject the value later. You then get [`Notice::SetRefused`].
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
-    pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
+    pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<Mark, Error> {
         let is_told = told_at_once(self.format());
         self.connection.writing(self.id, |tell| {
             self.values.set().store(id, value)?;
@@ -375,7 +377,7 @@ impl Controller {
             if is_told {
                 tell(mark, &[(id, value)]);
             }
-            Ok(())
+            Ok(Mark(mark))
         })
     }
 
@@ -410,7 +412,7 @@ impl Controller {
                 } else {
                     Normalized::MIN
                 };
-                ready(self.set(id, value), Arc::clone(&self.connection))
+                ready(self.set(id, value).map(drop), Arc::clone(&self.connection))
             }
             None => self.connection.ask_for(self.id, Ask::SetBypass(bypass)),
         }

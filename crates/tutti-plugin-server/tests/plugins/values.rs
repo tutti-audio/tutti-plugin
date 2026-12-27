@@ -235,6 +235,20 @@ fn writes_from_two_threads_reach_the_plugin_in_their_order() {
 }
 
 #[test]
+fn a_single_write_has_a_mark_too() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let (_server, mut active) = active(format, &rig);
+        let first = active.controller.set(GAIN, value(0.25)).expect("set");
+        let second = active.controller.set(GAIN, value(0.75)).expect("set");
+        assert!(second > first, "{format}");
+        active.flush();
+        active.until_reached(second);
+        assert_eq!(active.read_of(GAIN), 0.75, "{format}");
+    }
+}
+
+#[test]
 fn a_value_written_from_another_thread_during_a_restore_stays() {
     for format in FORMATS {
         let rig = Rig::new();
