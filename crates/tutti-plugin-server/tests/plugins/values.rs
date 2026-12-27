@@ -275,11 +275,13 @@ fn a_value_written_from_another_thread_during_a_restore_stays() {
         while written.try_recv().is_ok() {}
         written.recv().expect("a write");
         written.recv().expect("a write");
+        // The writer ends before the answer is looked at, so that no later write hides what the
+        // restore did to the ones made while it was unanswered.
+        stop.send(()).expect("the writer");
+        let (given, last) = writer.join().expect("no panic");
         while restored.try_recv().is_err() {
             active.flush();
         }
-        stop.send(()).expect("the writer");
-        let (given, last) = writer.join().expect("no panic");
         active.flush();
         active.until_reached(given);
         assert_eq!(active.read_of(GAIN), last.get(), "{format}");
