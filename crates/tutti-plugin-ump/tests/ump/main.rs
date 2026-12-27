@@ -7,6 +7,7 @@ mod notes;
 mod per_note;
 mod refusals;
 mod support;
+mod system_exclusive;
 mod to_ump;
 
 #[global_allocator]

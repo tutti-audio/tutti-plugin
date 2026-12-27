@@ -2,7 +2,6 @@
 //! records it was given. The expression's figures are the formats' own: tuning is CLAP's semitones (`events.h`) and
 //! VST 3's semitones / 240 + 0.5 (`ivstnoteexpression.h`).
 
-use tutti_plugin_types::Event;
 use tutti_plugin_ump::Converter;
 use tutti_plugin_ump::tutti_ump::function_block::GroupsSpanned;
 use tutti_plugin_ump::tutti_ump::midi2::{Attribute, BendValue, ChannelVoice, Pitch, Velocity};
@@ -52,8 +51,7 @@ fn converted_packets_arrive(ctx: &Ctx<'_>) {
             group: Group::MIN,
             channel: tutti_midi1::MidiChannel::MIN,
         };
-        let events: &[Event<'_>] = converter.convert(0, Ump::from(Message::midi2(to, voice)));
-        for &event in events {
+        for event in converter.convert(0, Ump::from(Message::midi2(to, voice))) {
             push(&mut processor, at, event);
         }
     }

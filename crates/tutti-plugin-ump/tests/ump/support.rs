@@ -41,8 +41,8 @@ pub(crate) fn m1(message: Midi1) -> Ump {
 }
 
 /// The events of `packet` on port 0.
-pub(crate) fn convert(converter: &mut Converter, packet: Ump) -> Vec<Event<'static>> {
-    converter.convert(0, packet).to_vec()
+pub(crate) fn convert(converter: &mut Converter, packet: Ump) -> Vec<Event<'_>> {
+    converter.convert(0, packet).collect()
 }
 
 pub(crate) fn note_on(note: u8) -> Ump {
@@ -55,15 +55,15 @@ pub(crate) fn note_off(note: u8) -> Ump {
 
 /// Starts a note on `note` and returns its id.
 pub(crate) fn start(converter: &mut Converter, note: u8) -> NoteId {
-    match converter.convert(0, note_on(note))[0] {
-        Event::NoteOn { id: Some(id), .. } => id,
+    match converter.convert(0, note_on(note)).next() {
+        Some(Event::NoteOn { id: Some(id), .. }) => id,
         other => panic!("not a note on with an id: {other:?}"),
     }
 }
 
 /// Releases a note of `note` and returns the id its `NoteOff` names.
 pub(crate) fn stop(converter: &mut Converter, note: u8) -> Option<NoteId> {
-    match converter.convert(0, note_off(note))[..] {
+    match convert(converter, note_off(note))[..] {
         [Event::NoteOff { id, .. }] => id,
         ref other => panic!("not one note off: {other:?}"),
     }

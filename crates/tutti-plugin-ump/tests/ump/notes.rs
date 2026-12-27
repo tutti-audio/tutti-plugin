@@ -2,6 +2,7 @@
 
 use tutti_plugin_ump::Converter;
 use tutti_plugin_ump::tutti_midi1::channel_voice::Message as Midi1;
+use tutti_plugin_ump::tutti_midi1::control_change::ControllerNumber;
 use tutti_plugin_ump::tutti_midi1::parameter_number::Rpn;
 use tutti_plugin_ump::tutti_plugin_types::{Event, Expression, NoteId};
 use tutti_plugin_ump::tutti_ump::function_block::GroupsSpanned;
@@ -81,10 +82,10 @@ fn an_event_has_the_port_and_the_channel() {
         address(0, 9),
         ChannelVoice::note_on(key(60), Velocity::MAX),
     ));
-    let events = converter.convert(3, on);
+    let events: Vec<_> = converter.convert(3, on).collect();
     assert!(
         matches!(
-            events,
+            events[..],
             [Event::NoteOn {
                 port: 3,
                 channel: 9,
@@ -198,8 +199,8 @@ fn ids_go_on_across_ports_groups_and_clear() {
         other => panic!("not one note on: {other:?}"),
     };
     let mut ids = vec![
-        id(converter.convert(0, on(0, 60))),
-        id(converter.convert(1, on(1, 60))),
+        id(&convert(&mut converter, on(0, 60))),
+        id(&converter.convert(1, on(1, 60)).collect::<Vec<_>>()),
     ];
     let range = m2(ChannelVoice::RegisteredController {
         controller: Rpn::SENSITIVITY_OF_PER_NOTE_PITCH_BEND,
@@ -210,10 +211,64 @@ fn ids_go_on_across_ports_groups_and_clear() {
     converter.convert(0, Ump::masked([0x10F8_0000, 0, 0, 0]));
     converter.clear();
     assert_eq!(stop(&mut converter, 60), None, "the notes are forgotten");
-    ids.push(id(converter.convert(0, on(0, 60))));
-    ids.push(id(converter.convert(0, on(0, 61))));
+    ids.push(id(&convert(&mut converter, on(0, 60))));
+    ids.push(id(&convert(&mut converter, on(0, 61))));
     assert_eq!(ids, [0, 1, 2, 3]);
     let events = convert(&mut converter, bend(61, BendValue::MAX));
     assert_eq!(events, [tuning(61, NoteId::new(3).expect("an id"), 48.0)]);
     assert_eq!(converter.counts().not_channel_voice, Losses::refused(1));
+}
+
+/// Notes are counted and not keys: a key struck twice has a note down until both are released.
+#[test]
+fn a_note_is_down_until_its_note_off() {
+    let mut converter = converter();
+    assert!(!converter.has_notes_down());
+    start(&mut converter, 60);
+    start(&mut converter, 60);
+    stop(&mut converter, 60);
+    assert!(converter.has_notes_down());
+    stop(&mut converter, 60);
+    assert!(!converter.has_notes_down());
+}
+
+/// The fifth note of a key forgets the first, which then has no Note Off of its own to wait for.
+#[test]
+fn a_note_forgotten_for_room_is_not_left_down() {
+    let mut converter = converter();
+    for _ in 0..5 {
+        start(&mut converter, 60);
+    }
+    for _ in 0..4 {
+        assert!(converter.has_notes_down());
+        stop(&mut converter, 60);
+    }
+    assert!(!converter.has_notes_down());
+}
+
+/// A `clear` and the Channel Mode messages that release the notes leave none down, with the damper pedal (CC 64) down
+/// or not.
+#[test]
+fn no_note_is_down_after_a_clear_or_a_channel_mode_message() {
+    let change = |controller, value| {
+        m2(ChannelVoice::control_change(
+            ControllerNumber::new(controller).expect("a controller"),
+            ControlValue::new(value),
+        ))
+    };
+    for pedal in [0, u32::MAX] {
+        for controller in [120, 123, 124, 125, 126, 127] {
+            let mut converter = converter();
+            start(&mut converter, 60);
+            start(&mut converter, 72);
+            converter.convert(0, change(64, pedal));
+            converter.convert(0, change(controller, 0));
+            assert!(!converter.has_notes_down(), "CC {controller}");
+        }
+        let mut converter = converter();
+        start(&mut converter, 60);
+        converter.convert(0, change(64, pedal));
+        converter.clear();
+        assert!(!converter.has_notes_down());
+    }
 }

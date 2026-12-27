@@ -38,7 +38,7 @@
 //! let packet = Ump::from(Message::midi2(address, note_on));
 //!
 //! let events = converter.convert(0, packet);
-//! assert!(matches!(events, [Event::NoteOn { .. }]));
+//! assert!(matches!(events.collect::<Vec<_>>()[..], [Event::NoteOn { .. }]));
 //! ```
 //!
 //! An event does not say when it happens. Wrap it in a `Timed` with the time of the packet, and
@@ -60,10 +60,9 @@
 //!
 //! # What you have to handle yourself
 //!
-//! - **SysEx** (System Exclusive, a maker's own messages of any length): put the packets together
-//!   with `tutti_ump::sysex7::Assembler`, add `0xF0` and `0xF7` with
-//!   `tutti_midi1::data_format::system_exclusive`, and push the result as `Event::SysEx`. Plugins
-//!   have no events for SysEx8 and Mixed Data Sets.
+//! - **SysEx8 and Mixed Data Sets:** plugins have no events for them. System Exclusive (a maker's
+//!   own messages of any length) is put together for a converter made
+//!   [`with_system_exclusive`](Converter::with_system_exclusive).
 //! - **Clock, song position, tempo and time signature:** tell the plugin with the block's
 //!   [`Transport`](tutti_plugin_types::Transport).
 //! - **Utility and Stream messages:** these are between your app and the MIDI device.
@@ -73,7 +72,7 @@
 //! Each note gets an id of its own, so that messages for one note, such as a per-note pitch bend,
 //! reach only that note. Notes are told apart by group, channel and key.
 //!
-//! A key remembers up to [`LIVE_NOTES`](tutti_ump::per_note::LIVE_NOTES) notes, including released
+//! A key remembers up to [`LIVE_NOTES`](tutti_midi_receiver::LIVE_NOTES) notes, including released
 //! ones that may still sound. If there are more, the note-off of the forgotten note has no id, and
 //! the plugin releases the oldest note of the key instead. A Channel Mode message then gives no
 //! note-off for the forgotten one. Ids start again after 2^31 notes.
@@ -139,10 +138,13 @@
 #![forbid(unsafe_code)]
 
 mod converter;
+mod events;
 mod expression;
+mod system_exclusive;
 mod to_ump;
 
 pub use converter::{Converter, Counts, MAX_EVENTS};
+pub use events::Events;
 pub use to_ump::{Packets, ToUmpError, to_ump};
 pub use tutti_midi1;
 pub use tutti_plugin_types;
