@@ -1091,7 +1091,8 @@ impl fmt::Debug for Controller {
 
 /// Sets an active plugin's values from any thread, as [`Controller::set_all`] does.
 ///
-/// Made by [`Controller::setter`]. It does not keep the server running.
+/// Made by [`Controller::setter`]. It does not keep the server running. Its calls take a lock, so
+/// they are not for your audio thread.
 #[derive(Clone)]
 pub struct Setter {
     connection: Weak<Connection>,

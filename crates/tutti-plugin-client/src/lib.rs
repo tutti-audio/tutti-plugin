@@ -100,8 +100,10 @@
 //! # Threads
 //!
 //! Each server uses three threads in your app: `tp-server-read` receives answers and runs the
-//! notify function, `tp-server-write` sends requests and watches the [`Timeouts`], and
-//! `tp-server-wait` waits for the process to end.
+//! notify function, `tp-server-write` sends requests, and `tp-server-wait` waits for the process to
+//! end. One more thread serves them all: `tp-server-judge` holds them to their [`Timeouts`]. It
+//! starts with the first server, stays for as long as your app runs, and sleeps while there is no
+//! limit to watch.
 //!
 //! # Features
 //!

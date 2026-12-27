@@ -99,8 +99,6 @@ impl Values {
         self.set.lock()
     }
 
-    /// A restore is asked for: every value set so far is dropped, and none is sent until the
-    /// [`AfterRestore`] of its answer is dropped.
     /// Writes each of `values`, or none if one cannot be set, and returns their mark.
     pub(crate) fn store_all(&self, values: &[(ParamId, Normalized)]) -> Result<u64, Error> {
         let mut set = self.set();
@@ -121,6 +119,8 @@ impl Values {
         mark
     }
 
+    /// A restore is asked for: every value set so far is dropped, and none is sent until the
+    /// [`AfterRestore`] of its answer is dropped.
     pub(crate) fn begin_restore(&self) {
         // Before the writes it keeps back: a value set from here on is sent by no sweep that finds no guard.
         let guard = self.restoring.begin();
