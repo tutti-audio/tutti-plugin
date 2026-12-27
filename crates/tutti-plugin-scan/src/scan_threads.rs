@@ -47,7 +47,7 @@ pub(crate) struct ScanMessages {
     /// The jobs the scan made of the search, for the thread that drives the probes.
     pub(crate) new_jobs: Option<Vec<Job>>,
     /// The scan waits for a result: start what there is room for.
-    pub(crate) is_result_wanted: bool,
+    pub(crate) is_result_requested: bool,
     /// The results the app has saved, whose files are to be deleted.
     pub(crate) saved_results: Vec<Pending>,
     /// The results not yet taken, in the order their children ended.
@@ -203,12 +203,12 @@ fn drive_probes(mut probes: Probes, shared: &ScanShared) {
     probes.prober().call_at(HookPoint::BeforeDriving);
     let mut is_cancel_told = false;
     loop {
-        let (saved, jobs, is_result_wanted, is_stop_requested) = {
+        let (saved, jobs, is_result_requested, is_stop_requested) = {
             let mut messages = shared.messages.lock();
             (
                 std::mem::take(&mut messages.saved_results),
                 messages.new_jobs.take(),
-                messages.is_result_wanted,
+                messages.is_result_requested,
                 messages.is_stop_requested,
             )
         };
@@ -227,7 +227,7 @@ fn drive_probes(mut probes: Probes, shared: &ScanShared) {
         }
         // Not while a result waits to be given out: that answers the ask, and what it showed is to
         // be saved before the file is opened again.
-        if is_result_wanted && !probes.has_finished_result() && !probes.is_to_cancel() {
+        if is_result_requested && !probes.has_finished_result() && !probes.is_to_cancel() {
             probes.start_allowed();
         }
         probes.check_running_children();
@@ -236,7 +236,7 @@ fn drive_probes(mut probes: Probes, shared: &ScanShared) {
             let mut is_news = false;
             // Taken before the end is judged, which asks that none is left.
             let is_ended =
-                is_result_wanted && messages.new_jobs.is_none() && probes.is_out_of_work();
+                is_result_requested && messages.new_jobs.is_none() && probes.is_out_of_work();
             while let Some(finished) = probes.take_finished_result() {
                 messages.finished_results.push_back(finished);
                 is_news = true;
@@ -246,7 +246,7 @@ fn drive_probes(mut probes: Probes, shared: &ScanShared) {
                 is_news = true;
             }
             if is_news {
-                messages.is_result_wanted = false;
+                messages.is_result_requested = false;
             }
             is_news
         };

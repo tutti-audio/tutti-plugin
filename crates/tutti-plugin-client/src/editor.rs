@@ -46,7 +46,7 @@ use tutti_plugin_wire::{Ask, Parent};
 /// fn embed(
 ///     editor: &mut Editor<'_>,
 ///     window: &impl HasWindowHandle,
-///     wanted: EditorSize,
+///     requested_size: EditorSize,
 /// ) -> Result<(), Box<dyn std::error::Error>> {
 ///     let timeout = Duration::from_secs(10);
 ///     // Make your window as large as the editor. 1.0 is a display at 100 %.
@@ -55,7 +55,7 @@ use tutti_plugin_wire::{Ask, Parent};
 ///
 ///     // Your user drags the window: ask what the plugin accepts, then set it.
 ///     if editor.can_resize().recv_timeout(timeout)? {
-///         let accepted = editor.adjust_size(wanted).recv_timeout(timeout)?;
+///         let accepted = editor.adjust_size(requested_size).recv_timeout(timeout)?;
 ///         editor.set_size(accepted).recv_timeout(timeout)?;
 ///     }
 ///     editor.close().recv_timeout(timeout)?;

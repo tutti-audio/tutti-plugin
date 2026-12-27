@@ -336,7 +336,7 @@ impl<'a> Scan<'a> {
                         }
                         let is_ended = finished.is_none() && messages.is_scan_ended;
                         if finished.is_none() && !messages.is_scan_ended {
-                            messages.is_result_wanted = true;
+                            messages.is_result_requested = true;
                             if let Some(waker) = waker {
                                 messages.scan_waker = Some(waker.clone());
                             }
