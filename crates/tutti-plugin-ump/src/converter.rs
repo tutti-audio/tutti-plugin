@@ -23,9 +23,6 @@ use crate::system_exclusive::{SystemExclusive, Taken};
 /// Use it to reserve room for the events of a packet before the audio starts.
 pub const MAX_EVENTS: usize = MAX_PER_NOTE_EVENTS + 1;
 
-/// The velocity of a `NoteOff` that a Channel Mode message causes: it has none of its own.
-const MODE_RELEASE: f64 = 0.5;
-
 /// How many messages, or parts of them, did not become an event.
 ///
 /// The numbers only go up. You get them from [`Converter::counts`], which has an example.
@@ -531,7 +528,8 @@ impl Converter {
                         port,
                         channel: channel(address),
                         key: note,
-                        velocity: Velocity::clamped(MODE_RELEASE),
+                        // A Channel Mode message has no velocity of its own.
+                        velocity: Velocity::CENTER,
                         id: Some(id),
                     });
                 }
