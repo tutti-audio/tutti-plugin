@@ -1,75 +1,116 @@
 //! Replies whose answer is made on the plugin's main thread.
 //!
 //! A [`Reply`] may cross threads when its value may, so it cannot hold what stays on the main
-//! thread. That is kept in a table of the thread, and the reply holds its number.
+//! thread. That is kept in a table of the thread, and the reply holds its number. A reply dropped on
+//! another thread leaves the number for the main thread, which drops what it names at its next
+//! [`collect`].
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
+use std::thread::{self, ThreadId};
 
-use tutti_plugin_types::{Error, ErrorKind, Reply};
+use tutti_plugin_types::{Error, ErrorKind, Reply, TryRecvError, hosting};
 
 thread_local! {
     static WAITING: RefCell<HashMap<u64, Box<dyn Any>>> = RefCell::new(HashMap::new());
     static NEXT: Cell<u64> = const { Cell::new(0) };
+    /// The entries whose replies were dropped on other threads.
+    static DROPPED: Arc<Mutex<Vec<u64>>> = Arc::default();
 }
 
 type Poller<T> = Box<dyn FnMut(&mut Context<'_>) -> Poll<Result<T, Error>>>;
 
 /// The number of an entry of the table, which goes with the reply that holds it.
-struct Entry(u64);
+struct Entry {
+    number: u64,
+    home: ThreadId,
+    dropped: Arc<Mutex<Vec<u64>>>,
+}
 
 impl Drop for Entry {
     fn drop(&mut self) {
-        // Dropped on another thread, or as the thread ends, the entry is left to the thread.
-        let removed = WAITING
-            .try_with(|waiting| waiting.try_borrow_mut().ok()?.remove(&self.0))
-            .ok()
-            .flatten();
-        drop(removed);
+        match thread::current().id() == self.home {
+            true => remove(self.number),
+            false => self
+                .dropped
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(self.number),
+        }
     }
+}
+
+/// Drops the entry `number` of this thread's table. Out of the borrow: what it holds may drop
+/// entries of its own.
+fn remove(number: u64) {
+    let removed = WAITING
+        .try_with(|waiting| waiting.try_borrow_mut().ok()?.remove(&number))
+        .ok()
+        .flatten();
+    drop(removed);
+}
+
+/// Drops what the replies of this thread that were dropped on other threads left behind. Every
+/// call into the library that a main thread makes again and again does this.
+pub(crate) fn collect() {
+    let Ok(dropped) = DROPPED.try_with(|dropped| {
+        std::mem::take(&mut *dropped.lock().unwrap_or_else(PoisonError::into_inner))
+    }) else {
+        return;
+    };
+    dropped.into_iter().for_each(remove);
 }
 
 /// A reply that asks `poll` for its answer on the thread that calls this.
 pub(crate) fn on_main_thread<T: 'static>(
     poll: impl FnMut(&mut Context<'_>) -> Poll<Result<T, Error>> + 'static,
 ) -> Reply<T> {
+    collect();
     let number = NEXT.replace(NEXT.get() + 1);
     let poll: Poller<T> = Box::new(poll);
     WAITING.with_borrow_mut(|waiting| waiting.insert(number, Box::new(poll)));
-    let entry = Entry(number);
-    Reply::from_poll(move |cx| {
+    let entry = Entry {
+        number,
+        home: thread::current().id(),
+        dropped: DROPPED.with(Arc::clone),
+    };
+    hosting::on_this_thread(move |cx| {
         // The whole of it, so that it is dropped with the reply and not before.
         let entry = &entry;
+        collect();
+        let gone = || Error::new(ErrorKind::Gone, "reply: no answer will come");
         // Taken out while it runs: it may call into the plugin, which may make another reply.
-        let Some(mut poll) = WAITING.with_borrow_mut(|waiting| waiting.remove(&entry.0)) else {
-            return Poll::Ready(Err(Error::new(
-                ErrorKind::WrongThread,
-                "reply: it is answered on the plugin's main thread only",
-            )));
+        let Some(mut poll) = WAITING.with_borrow_mut(|waiting| waiting.remove(&entry.number))
+        else {
+            return Poll::Ready(Err(gone()));
         };
         let polled = match poll.downcast_mut::<Poller<T>>() {
             Some(poll) => poll(cx),
-            None => Poll::Ready(Err(Error::new(
-                ErrorKind::Gone,
-                "reply: no answer will come",
-            ))),
+            None => Poll::Ready(Err(gone())),
         };
         if polled.is_pending() {
-            WAITING.with_borrow_mut(|waiting| waiting.insert(entry.0, poll));
+            WAITING.with_borrow_mut(|waiting| waiting.insert(entry.number, poll));
         }
         polled
     })
 }
 
-/// `reply` with its answer changed by `change`, on the thread that calls this.
+/// `reply` with its answer changed by `change`, on the thread that calls this. An answer that is
+/// there already is changed now, so that the new reply may go to any thread.
 pub(crate) fn then<T: 'static, U: 'static>(
     mut reply: Reply<T>,
     change: impl FnOnce(Result<T, Error>) -> Result<U, Error> + 'static,
 ) -> Reply<U> {
+    match reply.try_recv() {
+        Ok(value) => return Reply::ready(change(Ok(value))),
+        Err(TryRecvError::Failed(error)) => return Reply::ready(change(Err(error))),
+        Err(TryRecvError::Empty) => {}
+    }
     let mut change = Some(change);
     on_main_thread(move |cx| {
         Pin::new(&mut reply)
@@ -85,11 +126,9 @@ pub(crate) fn then<T: 'static, U: 'static>(
 mod tests {
     use std::rc::Rc;
 
-    use tutti_plugin_types::TryRecvError;
-
     use super::*;
 
-    fn failed<T>(reply: &Reply<T>) -> ErrorKind {
+    fn failed<T>(reply: &mut Reply<T>) -> ErrorKind {
         match reply.try_recv() {
             Err(TryRecvError::Failed(error)) => error.kind(),
             Err(TryRecvError::Empty) => panic!("no answer"),
@@ -108,19 +147,19 @@ mod tests {
     #[test]
     fn a_reply_answers_once_when_its_answer_arrives() {
         let source = Rc::new(Cell::new(None));
-        let reply = arrives(&source);
+        let mut reply = arrives(&source);
         assert!(matches!(reply.try_recv(), Err(TryRecvError::Empty)));
         source.set(Some(7));
         assert_eq!(reply.try_recv().unwrap(), 7);
         source.set(Some(8));
-        assert_eq!(failed(&reply), ErrorKind::Gone);
+        assert_eq!(failed(&mut reply), ErrorKind::Gone);
         assert_eq!(Rc::strong_count(&source), 1, "nothing is left behind");
     }
 
     #[test]
     fn a_change_is_made_when_the_answer_arrives() {
         let source = Rc::new(Cell::new(None));
-        let changed = then(arrives(&source), |answer| answer.map(|n| n + 1));
+        let mut changed = then(arrives(&source), |answer| answer.map(|n| n + 1));
         assert!(matches!(changed.try_recv(), Err(TryRecvError::Empty)));
         source.set(Some(7));
         assert_eq!(changed.try_recv().unwrap(), 8);
@@ -135,17 +174,40 @@ mod tests {
 
     #[test]
     fn another_thread_is_told_it_is_the_wrong_one() {
-        let reply = on_main_thread::<i32>(|_| Poll::Pending);
-        let kind = std::thread::spawn(move || failed(&reply)).join().unwrap();
+        let source = Rc::new(Cell::new(None));
+        let mut reply = arrives(&source);
+        let (kind, mut reply) = std::thread::spawn(move || (failed(&mut reply), reply))
+            .join()
+            .unwrap();
         assert_eq!(kind, ErrorKind::WrongThread);
+        // It is as it was, here.
+        source.set(Some(7));
+        assert_eq!(reply.try_recv().unwrap(), 7);
     }
 
     #[test]
     fn a_change_is_given_the_failure() {
         let failed_reply = Reply::<i32>::ready(Err(Error::new(ErrorKind::Refused, "refused")));
-        let reply = then(failed_reply, |answer| {
+        let mut reply = then(failed_reply, |answer| {
             answer.map_err(|_| Error::new(ErrorKind::Io, "changed"))
         });
-        assert_eq!(failed(&reply), ErrorKind::Io);
+        assert_eq!(failed(&mut reply), ErrorKind::Io);
+    }
+
+    #[test]
+    fn a_reply_dropped_on_another_thread_is_cleaned_up_here() {
+        let source = Rc::new(Cell::new(None));
+        let reply = arrives(&source);
+        std::thread::spawn(move || drop(reply)).join().unwrap();
+        assert_eq!(Rc::strong_count(&source), 2, "not from that thread");
+        collect();
+        assert_eq!(Rc::strong_count(&source), 1);
+    }
+
+    #[test]
+    fn blocking_for_an_answer_of_this_threads_run_loop_fails_at_once() {
+        let source = Rc::new(Cell::new(None));
+        let kind = arrives(&source).recv().unwrap_err().kind();
+        assert_eq!(kind, ErrorKind::WrongThread);
     }
 }

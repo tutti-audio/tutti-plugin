@@ -143,6 +143,8 @@ bytemuck = "1"
 arrayvec = "0.7"
 # The trait of a stream of values, such as what a server says of a plugin.
 futures-core = "0.3"
+# The channel under `Reply`.
+futures-channel = { version = "0.3", default-features = false, features = ["std"] }
 web-time = "1"
 # Real-time priority for the server's audio threads.
 thread-priority = "3"

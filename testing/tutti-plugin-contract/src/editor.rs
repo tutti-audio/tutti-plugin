@@ -137,7 +137,7 @@ fn view_in_order(ctx: &Ctx<'_>) {
     let mut calls = Calls::new();
     calls.of(&mut plugin);
     let (window, number, dropped) = window(ctx.format);
-    let returned = settle(&editor(plugin.editor()).open_in(window, 2.0, |_| true))
+    let returned = settle(&mut editor(plugin.editor()).open_in(window, 2.0, |_| true))
         .unwrap_or_else(|e| panic!("open: {e}"));
     assert_eq!(returned, size(START));
     let made = calls.of(&mut plugin);
@@ -172,18 +172,18 @@ fn view_in_order(ctx: &Ctx<'_>) {
 fn closed_on_its_way(ctx: &Ctx<'_>) {
     let mut plugin = plugin(ctx);
     let (window_, _, dropped) = window(ctx.format);
-    let reply = editor(plugin.editor()).open_in(window_, 2.0, |_| true);
+    let mut reply = editor(plugin.editor()).open_in(window_, 2.0, |_| true);
     editor(plugin.editor()).close();
-    let error = settle(&reply).expect_err("closed on its way");
+    let error = settle(&mut reply).expect_err("closed on its way");
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
     drop(reply);
     assert!(dropped.get(), "the window is let go");
     assert!(!editor(plugin.editor()).is_open());
 
     let (window_, _, dropped) = window(ctx.format);
-    let reply = editor(plugin.editor()).open_in(window_, 2.0, |_| true);
+    let mut reply = editor(plugin.editor()).open_in(window_, 2.0, |_| true);
     drop(plugin);
-    let error = settle(&reply).expect_err("the plugin is gone");
+    let error = settle(&mut reply).expect_err("the plugin is gone");
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
     drop(reply);
     assert!(dropped.get(), "the window is let go");
@@ -351,7 +351,7 @@ fn open_answering(
     answer: impl FnMut(EditorSize) -> bool + 'static,
 ) -> (u64, Rc<Cell<bool>>) {
     let (window, handle, dropped) = window(format);
-    settle(&editor.open_in(window, 2.0, answer)).unwrap_or_else(|e| panic!("open: {e}"));
+    settle(&mut editor.open_in(window, 2.0, answer)).unwrap_or_else(|e| panic!("open: {e}"));
     (handle, dropped)
 }
 
@@ -470,7 +470,7 @@ fn use_in_order<P>(
     records(&mut calls, plugin);
     let mut made = asked_for(ctx.format);
     let (window, handle, dropped) = window(ctx.format);
-    let returned = settle(&editor(of(plugin)).open_in(window, 2.0, |_| true))
+    let returned = settle(&mut editor(of(plugin)).open_in(window, 2.0, |_| true))
         .unwrap_or_else(|e| panic!("open: {e}"));
     assert_eq!(returned, size(START));
     made.extend(opened(ctx.format, handle));
@@ -542,8 +542,8 @@ fn open_twice(ctx: &Ctx<'_>) {
     open(ctx.format, &mut shown);
     calls.of(&mut plugin);
     let (second, _, dropped) = window(ctx.format);
-    let error =
-        settle(&editor(plugin.editor()).open_in(second, 2.0, |_| true)).expect_err("open already");
+    let error = settle(&mut editor(plugin.editor()).open_in(second, 2.0, |_| true))
+        .expect_err("open already");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
     assert!(dropped.get());
     assert_eq!(calls.of(&mut plugin), []);
@@ -585,7 +585,7 @@ fn refused_window(ctx: &Ctx<'_>) {
     calls.of(&mut plugin);
     let (window_, handle, dropped) = window(ctx.format);
     let error =
-        settle(&editor(plugin.editor()).open_in(window_, 2.0, |_| true)).expect_err("refused");
+        settle(&mut editor(plugin.editor()).open_in(window_, 2.0, |_| true)).expect_err("refused");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     assert!(error.reason().starts_with("open: "), "{error}");
     assert!(dropped.get());
@@ -606,7 +606,7 @@ fn refused_window(ctx: &Ctx<'_>) {
     let flag = Rc::new(Cell::new(false));
     let dropped = Rc::clone(&flag);
     // A handle of zero is none.
-    let error = settle(&editor(plugin.editor()).open_in(
+    let error = settle(&mut editor(plugin.editor()).open_in(
         Window::new(0, move || dropped.set(true)),
         2.0,
         |_| true,
@@ -658,8 +658,8 @@ fn watched(ctx: &Ctx<'_>) -> (Parent, u64, Rc<Cell<Option<bool>>>) {
     let (parent, handle) = parent(ctx.format, move || {
         let handle = recorded.get();
         let source = PluginSource::new(&path).with_id(id.clone());
-        let reply = tutti_plugin_host::Plugin::load(source, &Host::new("contract", "1"), main);
-        let mut probe = settle(&reply)
+        let mut reply = tutti_plugin_host::Plugin::load(source, &Host::new("contract", "1"), main);
+        let mut probe = settle(&mut reply)
             .map(Plugin::Local)
             .expect("the test plugin loads again");
         let saved = transcripts(&mut probe).pop().expect("a transcript");
@@ -698,7 +698,7 @@ fn closed_with_plugin(ctx: &Ctx<'_>) {
         let (serial, at_drop) = crate::au::pool(|| {
             let mut plugin = plugin(ctx);
             let (window, handle, at_drop) = watched(ctx);
-            settle(&editor(plugin.editor()).open_in(window, 2.0, |_| true)).expect("open");
+            settle(&mut editor(plugin.editor()).open_in(window, 2.0, |_| true)).expect("open");
             assert!(in_use(ctx, handle), "{name}: the editor holds its window");
             let serial = serial(transcripts(&mut plugin));
             finish(ctx, plugin);
@@ -866,7 +866,7 @@ fn impossible_size(ctx: &Ctx<'_>, told: u8, what: &str) {
     trigger_plugin(&mut plugin, 0, told);
     let mut shown = editor(plugin.editor());
     let (window, _, dropped) = window(ctx.format);
-    let error = settle(&shown.open_in(window, 2.0, |_| true)).expect_err(what);
+    let error = settle(&mut shown.open_in(window, 2.0, |_| true)).expect_err(what);
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
     assert!(!shown.is_open(), "{what}: a failed open opens nothing");
     assert!(dropped.get(), "{what}: the window is let go of");
@@ -882,7 +882,7 @@ fn out_of_range(ctx: &Ctx<'_>) {
     let mut shown = editor(plugin.editor());
     for scale in bad {
         let (window, _, dropped) = window(ctx.format);
-        let error = settle(&shown.open_in(window, scale, |_| true)).expect_err("a bad scale");
+        let error = settle(&mut shown.open_in(window, scale, |_| true)).expect_err("a bad scale");
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{scale}: {error}");
         assert!(dropped.get());
     }

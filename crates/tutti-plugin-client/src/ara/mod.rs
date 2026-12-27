@@ -211,6 +211,7 @@ use std::sync::Arc;
 use tutti_ara::{Error, ErrorKind};
 use tutti_ipc_channel::OwnedHandle;
 use tutti_plugin_types::InstanceId;
+use tutti_plugin_types::hosting;
 
 pub use content::{ContentEvent, ContentTarget};
 pub use document::{CloseError, Content, DocumentController, Events, Notices};
@@ -254,14 +255,14 @@ fn from_server(error: tutti_plugin_types::Error) -> Error {
 
 /// The error of a reply that no answer will come to.
 fn gone() -> Error {
-    from_server(tutti_plugin_types::Gone::gone())
+    from_server(tutti_plugin_types::hosting::Gone::gone())
 }
 
 /// A reply that has failed already.
 fn failed<T: Send + 'static>(error: Error, connection: &Arc<Connection>) -> Reply<T, Error> {
-    let (replier, reply) = Reply::channel_or(gone);
+    let (replier, reply) = hosting::channel_or(gone);
     replier.send(Err(error));
-    reply.with_owner(Arc::clone(connection) as _)
+    hosting::with_owner(reply, Arc::clone(connection) as _)
 }
 
 /// The answer of another request than the one made.

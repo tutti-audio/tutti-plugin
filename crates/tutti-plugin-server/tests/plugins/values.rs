@@ -227,7 +227,7 @@ fn a_value_written_from_another_thread_during_a_restore_stays() {
             last.expect("a value")
         });
         written.recv().expect("a write");
-        let restored = active.controller.restore(&state, StatePurpose::Project);
+        let mut restored = active.controller.restore(&state, StatePurpose::Project);
         // The second write told from here on began after the restore was asked for, so it must stay.
         while written.try_recv().is_ok() {}
         written.recv().expect("a write");

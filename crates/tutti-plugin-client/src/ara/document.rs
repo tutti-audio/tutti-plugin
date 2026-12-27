@@ -20,7 +20,7 @@ use super::{
 };
 use crate::Reply;
 use crate::connection::Connection;
-use tutti_plugin_types::Gone;
+use tutti_plugin_types::hosting::Gone;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::ara::{Answer, Ask};
 

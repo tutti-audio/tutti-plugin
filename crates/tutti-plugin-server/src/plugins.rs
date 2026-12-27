@@ -408,7 +408,7 @@ impl Plugins {
     /// Takes the plugins that are there, and answers their loads; true when there was one.
     fn take_loaded(&mut self) -> bool {
         let mut any = false;
-        for loading in std::mem::take(&mut self.loading) {
+        for mut loading in std::mem::take(&mut self.loading) {
             // Before the look: one raised after it wakes the main loop again.
             loading.signal.take();
             let answer = match loading.reply.try_recv() {

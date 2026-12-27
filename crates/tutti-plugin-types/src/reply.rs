@@ -3,35 +3,36 @@ use std::error;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
-use std::thread::{self, Thread};
+use std::thread::{self, Thread, ThreadId};
 use std::time::{Duration, Instant};
 
+use futures_channel::oneshot;
+
+use crate::hosting::Gone;
 use crate::{Error, ErrorKind, Failed};
 
 /// An answer that has not arrived yet.
 ///
 /// A reply is a [`Future`], so you can await it in any executor. Without one, wait for it with
-/// [`recv_timeout`](Self::recv_timeout), or look for it now and then with
+/// [`recv`](Self::recv) or [`recv_timeout`](Self::recv_timeout), or look for it now and then with
 /// [`try_recv`](Self::try_recv). It works like the receiving end of a
 /// [channel](std::sync::mpsc) that carries one value.
 ///
 /// # Examples
 ///
-/// The other side sends one value:
-///
 /// ```
 /// use std::time::Duration;
 /// use tutti_plugin_types::Reply;
 ///
-/// let (replier, reply) = Reply::<u32>::channel();
-/// assert!(reply.try_recv().is_err()); // nothing yet
-///
-/// replier.send(Ok(440));
+/// let mut reply: Reply<u32> = Reply::ready(Ok(440));
 /// assert_eq!(reply.recv_timeout(Duration::from_secs(1))?, 440);
+/// assert!(reply.try_recv().is_err()); // taken
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// A host makes replies with [`hosting`](crate::hosting).
 ///
 /// # When no answer will come
 ///
@@ -43,86 +44,47 @@ use crate::{Error, ErrorKind, Failed};
 ///
 /// Dropping a reply is harmless and cancels nothing: the call still runs, and its answer is
 /// dropped when it comes. A plugin nobody takes is closed.
+///
+/// # Replies of one thread
+///
+/// Some replies of a plugin in your own process are answered on one thread only, the plugin's
+/// main thread, while its run loop turns: an Audio Unit that loads, or whose window opens. Looked
+/// at from another thread they fail with [`ErrorKind::WrongThread`] and stay as they were. On
+/// that thread, [`recv`](Self::recv) fails at once with the same kind, as blocking would keep the
+/// answer from coming: await the reply, or look with [`try_recv`](Self::try_recv).
+/// [`recv_timeout`](Self::recv_timeout) and [`recv_deadline`](Self::recv_deadline) block too, so
+/// they only ever time out.
 #[must_use = "what is answered is only seen through the reply"]
 pub struct Reply<T, E = Error> {
     source: Mutex<Source<T, E>>,
     /// The error when no answer will come.
     gone: fn() -> E,
-    /// What lives as long as the reply.
-    owner: Option<Arc<dyn Any + Send + Sync>>,
-}
-
-type PollAnswer<T, E> = Box<dyn FnMut(&mut Context<'_>) -> Poll<Result<T, E>> + Send>;
-
-enum Source<T, E> {
-    Ready(Result<T, E>),
-    Pending(PollAnswer<T, E>),
-    Taken,
-}
-
-/// The error of a [`Reply`] whose answer can no longer come.
-pub trait Gone {
-    /// That error.
-    fn gone() -> Self;
-}
-
-impl Gone for Error {
-    fn gone() -> Error {
-        Error::new(ErrorKind::Gone, "reply: no answer will come")
-    }
-}
-
-/// The value the call consumed is gone too.
-impl<T> Gone for Failed<Option<T>> {
-    fn gone() -> Failed<Option<T>> {
-        Failed::new(None, Error::gone())
-    }
-}
-
-/// What a [`Replier`] and its reply share.
-struct Mailbox<T, E> {
-    answer: Option<Result<T, E>>,
+    /// The waker of the last poll: what a look polls with, so as not to take its place.
     waker: Option<Waker>,
-    is_closed: bool,
+    /// The one thread it is answered on, if only one.
+    home: Option<Home<E>>,
+    /// What lives as long as the reply.
+    owners: Vec<Arc<dyn Any + Send + Sync>>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+/// The thread a reply is answered on, and its errors.
+#[derive(Clone, Copy)]
+struct Home<E> {
+    thread: ThreadId,
+    /// Looked at from another thread.
+    elsewhere: fn() -> E,
+    /// Waited for by blocking.
+    blocked: fn() -> E,
 }
 
-/// The sending end of a [`Reply`], made by [`Reply::channel`].
-///
-/// Dropped without a call to [`send`](Self::send), it fails its reply with
-/// [`ErrorKind::Gone`].
-pub struct Replier<T, E = Error> {
-    mailbox: Arc<Mutex<Mailbox<T, E>>>,
-}
+pub(crate) type PollAnswer<T, E> = Box<dyn FnMut(&mut Context<'_>) -> Poll<Result<T, E>> + Send>;
 
-impl<T, E> Replier<T, E> {
-    /// Gives the reply its answer. It is dropped if the reply was.
-    pub fn send(self, answer: Result<T, E>) {
-        lock(&self.mailbox).answer = Some(answer);
-        // The drop wakes.
-    }
-}
-
-impl<T, E> Drop for Replier<T, E> {
-    fn drop(&mut self) {
-        let waker = {
-            let mut mailbox = lock(&self.mailbox);
-            mailbox.is_closed = true;
-            mailbox.waker.take()
-        };
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-}
-
-impl<T, E> fmt::Debug for Replier<T, E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Replier").finish_non_exhaustive()
-    }
+pub(crate) enum Source<T, E> {
+    Ready(Result<T, E>),
+    /// The receiving end of a [`Replier`](crate::hosting::Replier).
+    Sent(oneshot::Receiver<Result<T, E>>),
+    Polled(PollAnswer<T, E>),
+    Taken,
 }
 
 /// Wakes the thread that waits in a `recv` method.
@@ -135,65 +97,27 @@ impl Wake for Unpark {
 }
 
 impl<T, E> Reply<T, E> {
-    /// Returns a reply whose answer is sent through the [`Replier`].
-    ///
-    /// See [`Reply`]'s [examples](Reply#examples).
-    pub fn channel() -> (Replier<T, E>, Reply<T, E>)
-    where
-        T: Send + 'static,
-        E: Gone + Send + 'static,
-    {
-        Reply::channel_or(E::gone)
-    }
-
-    /// Returns a reply as [`channel`](Self::channel) does, which fails with `gone` when no answer
-    /// will come: for an error that is not [`Gone`], such as one of another crate.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use tutti_plugin_types::Reply;
-    ///
-    /// let (replier, reply) = Reply::<u32, String>::channel_or(|| "nobody will say".to_owned());
-    /// drop(replier);
-    /// assert_eq!(reply.recv(), Err("nobody will say".to_owned()));
-    /// ```
-    pub fn channel_or(gone: fn() -> E) -> (Replier<T, E>, Reply<T, E>)
-    where
-        T: Send + 'static,
-        E: Send + 'static,
-    {
-        let mailbox = Arc::new(Mutex::new(Mailbox {
-            answer: None,
-            waker: None,
-            is_closed: false,
-        }));
-        let replier = Replier {
-            mailbox: Arc::clone(&mailbox),
-        };
-        let poll = move |cx: &mut Context<'_>| {
-            let mut mailbox = lock(&mailbox);
-            match mailbox.answer.take() {
-                Some(answer) => Poll::Ready(answer),
-                None if mailbox.is_closed => Poll::Ready(Err(gone())),
-                None => {
-                    mailbox.waker = Some(cx.waker().clone());
-                    Poll::Pending
-                }
-            }
-        };
-        (
-            replier,
-            Reply::with_source(Source::Pending(Box::new(poll)), gone),
-        )
-    }
-
-    fn with_source(source: Source<T, E>, gone: fn() -> E) -> Reply<T, E> {
+    pub(crate) fn with_source(source: Source<T, E>, gone: fn() -> E) -> Reply<T, E> {
         Reply {
             source: Mutex::new(source),
             gone,
-            owner: None,
+            waker: None,
+            home: None,
+            owners: Vec::new(),
         }
+    }
+
+    pub(crate) fn keep(&mut self, owner: Arc<dyn Any + Send + Sync>) {
+        self.owners.push(owner);
+    }
+
+    /// Answered on the thread that calls this, by a source that needs that thread's run loop.
+    pub(crate) fn bind_to_this_thread(&mut self, elsewhere: fn() -> E, blocked: fn() -> E) {
+        self.home = Some(Home {
+            thread: thread::current().id(),
+            elsewhere,
+            blocked,
+        });
     }
 
     /// Returns a reply that has its answer already.
@@ -203,7 +127,7 @@ impl<T, E> Reply<T, E> {
     /// ```
     /// use tutti_plugin_types::Reply;
     ///
-    /// let reply: Reply<u32> = Reply::ready(Ok(440));
+    /// let mut reply: Reply<u32> = Reply::ready(Ok(440));
     /// assert_eq!(reply.try_recv()?, 440);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -214,53 +138,31 @@ impl<T, E> Reply<T, E> {
         Reply::with_source(Source::Ready(answer), E::gone)
     }
 
-    /// Returns a reply that asks `poll` for its answer, as [`Future::poll`] does: `poll` keeps the
-    /// waker it is given and wakes it when there is something to look at.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::task::Poll;
-    /// use tutti_plugin_types::Reply;
-    ///
-    /// let mut left = 1;
-    /// let reply: Reply<u32> = Reply::from_poll(move |cx| {
-    ///     if left == 0 {
-    ///         return Poll::Ready(Ok(440));
-    ///     }
-    ///     left -= 1;
-    ///     cx.waker().wake_by_ref();
-    ///     Poll::Pending
-    /// });
-    /// assert_eq!(reply.recv()?, 440);
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn from_poll(
-        poll: impl FnMut(&mut Context<'_>) -> Poll<Result<T, E>> + Send + 'static,
-    ) -> Reply<T, E>
-    where
-        E: Gone,
-    {
-        Reply::with_source(Source::Pending(Box::new(poll)), E::gone)
-    }
-
-    /// Keeps `owner` alive as long as the reply, such as the connection the answer comes on.
-    pub fn with_owner(mut self, owner: Arc<dyn Any + Send + Sync>) -> Reply<T, E> {
-        self.owner = Some(owner);
-        self
-    }
-
-    fn poll_source(
-        source: &mut Source<T, E>,
-        gone: fn() -> E,
-        cx: &mut Context<'_>,
-    ) -> Poll<Result<T, E>> {
+    /// Takes the answer if it is there, and has `cx` woken when it may be.
+    fn poll_answer(&mut self, cx: &mut Context<'_>) -> Poll<Result<T, E>> {
+        if let Some(home) = &self.home
+            && home.thread != thread::current().id()
+        {
+            return Poll::Ready(Err((home.elsewhere)()));
+        }
+        let gone = self.gone;
+        let source = self
+            .source
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
         match std::mem::replace(source, Source::Taken) {
             Source::Ready(answer) => Poll::Ready(answer),
-            Source::Pending(mut poll) => {
+            Source::Sent(mut receiver) => match Pin::new(&mut receiver).poll(cx) {
+                Poll::Ready(answer) => Poll::Ready(answer.unwrap_or_else(|_| Err(gone()))),
+                Poll::Pending => {
+                    *source = Source::Sent(receiver);
+                    Poll::Pending
+                }
+            },
+            Source::Polled(mut poll) => {
                 let polled = poll(cx);
                 if polled.is_pending() {
-                    *source = Source::Pending(poll);
+                    *source = Source::Polled(poll);
                 }
                 polled
             }
@@ -268,29 +170,45 @@ impl<T, E> Reply<T, E> {
         }
     }
 
-    fn poll_now(&self, cx: &mut Context<'_>) -> Poll<Result<T, E>> {
-        Self::poll_source(&mut lock(&self.source), self.gone, cx)
-    }
-
-    /// Returns the answer if it has arrived. It never waits.
+    /// Returns the answer if it has arrived. It never waits, and the task that last polled the
+    /// reply is still the one woken.
     ///
     /// # Errors
     ///
     /// - [`TryRecvError::Empty`]: there is no answer yet.
     /// - [`TryRecvError::Failed`]: the call failed, or [no answer will
     ///   come](Self#when-no-answer-will-come).
-    pub fn try_recv(&self) -> Result<T, TryRecvError<E>> {
-        match self.poll_now(&mut Context::from_waker(Waker::noop())) {
+    pub fn try_recv(&mut self) -> Result<T, TryRecvError<E>> {
+        let is_here = match &self.home {
+            Some(home) => home.thread == thread::current().id(),
+            None => true,
+        };
+        let source = self
+            .source
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        // A look at a channel registers nothing.
+        if is_here && let Source::Sent(receiver) = source {
+            let answer = match receiver.try_recv() {
+                Ok(None) => return Err(TryRecvError::Empty),
+                Ok(Some(answer)) => answer,
+                Err(_) => Err((self.gone)()),
+            };
+            *source = Source::Taken;
+            return answer.map_err(TryRecvError::Failed);
+        }
+        let waker = self.waker.clone().unwrap_or_else(|| Waker::noop().clone());
+        match self.poll_answer(&mut Context::from_waker(&waker)) {
             Poll::Ready(answer) => answer.map_err(TryRecvError::Failed),
             Poll::Pending => Err(TryRecvError::Empty),
         }
     }
 
-    fn wait(&self, deadline: Option<Instant>) -> Option<Result<T, E>> {
+    fn wait(&mut self, deadline: Option<Instant>) -> Option<Result<T, E>> {
         let waker = Waker::from(Arc::new(Unpark(thread::current())));
         let mut cx = Context::from_waker(&waker);
         loop {
-            if let Poll::Ready(answer) = self.poll_now(&mut cx) {
+            if let Poll::Ready(answer) = self.poll_answer(&mut cx) {
                 return Some(answer);
             }
             match deadline {
@@ -298,6 +216,10 @@ impl<T, E> Reply<T, E> {
                 Some(deadline) => {
                     let left = deadline.saturating_duration_since(Instant::now());
                     if left.is_zero() {
+                        // This wait took a polling task's place: it polls again, and has it back.
+                        if let Some(task) = &self.waker {
+                            task.wake_by_ref();
+                        }
                         return None;
                     }
                     thread::park_timeout(left);
@@ -314,7 +236,7 @@ impl<T, E> Reply<T, E> {
     /// - [`RecvTimeoutError::Failed`]: as for [`try_recv`](Self::try_recv).
     ///
     /// See [`Reply`]'s [examples](Reply#examples).
-    pub fn recv_timeout(&self, timeout: Duration) -> Result<T, RecvTimeoutError<E>> {
+    pub fn recv_timeout(&mut self, timeout: Duration) -> Result<T, RecvTimeoutError<E>> {
         match self.wait(Instant::now().checked_add(timeout)) {
             Some(answer) => answer.map_err(RecvTimeoutError::Failed),
             None => Err(RecvTimeoutError::Timeout),
@@ -338,12 +260,12 @@ impl<T, E> Reply<T, E> {
     /// use tutti_plugin_types::{Error, Reply};
     ///
     /// let deadline = Instant::now() + Duration::from_secs(1);
-    /// let first: Reply<u32> = Reply::ready(Ok(1));
-    /// let second: Reply<u32> = Reply::ready(Ok(2));
+    /// let mut first: Reply<u32> = Reply::ready(Ok(1));
+    /// let mut second: Reply<u32> = Reply::ready(Ok(2));
     /// assert_eq!(first.recv_deadline(deadline)? + second.recv_deadline(deadline)?, 3);
     /// # Ok::<(), Error>(())
     /// ```
-    pub fn recv_deadline(&self, deadline: Instant) -> Result<T, RecvTimeoutError<E>> {
+    pub fn recv_deadline(&mut self, deadline: Instant) -> Result<T, RecvTimeoutError<E>> {
         match self.wait(Some(deadline)) {
             Some(answer) => answer.map_err(RecvTimeoutError::Failed),
             None => Err(RecvTimeoutError::Timeout),
@@ -354,8 +276,16 @@ impl<T, E> Reply<T, E> {
     ///
     /// # Errors
     ///
-    /// The call failed, or [no answer will come](Self#when-no-answer-will-come).
-    pub fn recv(&self) -> Result<T, E> {
+    /// The call failed, [no answer will come](Self#when-no-answer-will-come), or waiting would
+    /// keep the answer from coming: see [Replies of one thread](Self#replies-of-one-thread).
+    pub fn recv(mut self) -> Result<T, E> {
+        if let Some(home) = &self.home {
+            let blocked = home.blocked;
+            return match self.poll_answer(&mut Context::from_waker(Waker::noop())) {
+                Poll::Ready(answer) => answer,
+                Poll::Pending => Err(blocked()),
+            };
+        }
         match self.wait(None) {
             Some(answer) => answer,
             None => Err((self.gone)()),
@@ -369,13 +299,13 @@ impl<T, E> Unpin for Reply<T, E> {}
 impl<T, E> Future for Reply<T, E> {
     type Output = Result<T, E>;
 
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<T, E>> {
-        let gone = self.gone;
-        let source = self
-            .source
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
-        Self::poll_source(source, gone, cx)
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<T, E>> {
+        let reply = self.get_mut();
+        match &mut reply.waker {
+            Some(waker) => waker.clone_from(cx.waker()),
+            none => *none = Some(cx.waker().clone()),
+        }
+        reply.poll_answer(cx)
     }
 }
 

@@ -81,7 +81,7 @@ fn inside(app: &AppWindow) -> u64 {
     child
 }
 
-fn wait<T: Send + 'static>(reply: client::Reply<T>) -> Result<T, tutti_plugin_types::Error> {
+fn wait<T: Send + 'static>(mut reply: client::Reply<T>) -> Result<T, tutti_plugin_types::Error> {
     reply.recv_timeout(LIMIT).map_err(Into::into)
 }
 

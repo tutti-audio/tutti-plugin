@@ -22,7 +22,7 @@ use tutti_ipc_channel::{
 };
 use tutti_ipc_exchange::DisconnectHandle;
 use tutti_plugin_types::{
-    ControllerCounts, EditKind, Error, ErrorKind, Failed, Gone, InstanceId, Notice, ParamId, Reply,
+    ControllerCounts, EditKind, Error, ErrorKind, Failed, InstanceId, Notice, ParamId, Reply,
 };
 use tutti_rt_lock::Mutex;
 use tutti_units::Normalized;
@@ -34,7 +34,7 @@ use crate::reply;
 use crate::reports::{Exit, ExitCause, Mark, Queue, Report};
 use crate::watchdog::{Timeouts, is_overdue};
 use tutti_plugin_types::Notify;
-use tutti_plugin_types::Replier;
+use tutti_plugin_types::hosting::{self, Gone, Replier};
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{
     Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, Request, SERVER_FLAG, VERSION,
@@ -420,7 +420,7 @@ impl Connection {
     }
 
     pub(crate) fn ended(self: &Arc<Connection>) -> Reply<Exit> {
-        let (replier, reply) = Reply::channel();
+        let (replier, reply) = hosting::channel();
         let mut state = self.shared.state();
         match state.exit {
             Some(exit) => {
@@ -429,7 +429,7 @@ impl Connection {
             }
             None => state.enders.push(replier),
         }
-        reply.with_owner(Arc::clone(self) as _)
+        hosting::with_owner(reply, Arc::clone(self) as _)
     }
 
     pub(crate) fn set_timeouts(&self, timeouts: Timeouts) {
@@ -645,12 +645,12 @@ impl Connection {
         gone: fn() -> E,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, E> + Send + 'static,
     ) -> Reply<T, E> {
-        let (replier, reply) = Reply::channel_or(gone);
+        let (replier, reply) = hosting::channel_or(gone);
         let answer = move |answer| replier.send(take(answer));
         if let Err((answer, error)) = self.send(plugin, ask, handles, Box::new(answer)) {
             answer(Err(error));
         }
-        reply.with_owner(Arc::clone(self) as _)
+        hosting::with_owner(reply, Arc::clone(self) as _)
     }
 
     #[expect(clippy::type_complexity, reason = "the answer is handed back with why")]

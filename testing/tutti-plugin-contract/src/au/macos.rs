@@ -54,7 +54,7 @@ pub(crate) fn waker() -> (Receiver<()>, Arc<dyn Fn() + Send + Sync>) {
 }
 
 /// The answer of `reply`, waited for on the wake while this thread's run loop turns.
-pub(crate) fn answer<T>(reply: &Reply<T>, woken: &Receiver<()>) -> Result<T, Error> {
+pub(crate) fn answer<T>(reply: &mut Reply<T>, woken: &Receiver<()>) -> Result<T, Error> {
     #[allow(clippy::disallowed_types, reason = "a bound against a hang")]
     let deadline = Instant::now() + LIMIT;
     loop {
@@ -81,7 +81,7 @@ pub(crate) fn pump_until(ready: impl Fn() -> bool) {
 }
 
 /// The answer of `reply`, which no wake is heard for.
-pub(crate) fn settle<T>(reply: &Reply<T>) -> Result<T, Error> {
+pub(crate) fn settle<T>(reply: &mut Reply<T>) -> Result<T, Error> {
     let (woken, _waker) = waker();
     answer(reply, &woken)
 }

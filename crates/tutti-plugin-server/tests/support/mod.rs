@@ -25,7 +25,7 @@ pub(crate) fn get<T, E: std::error::Error>(reply: Reply<T, E>) -> T {
 
 /// What a reply answered, a value or an error.
 #[track_caller]
-pub(crate) fn answer<T, E: std::error::Error>(reply: Reply<T, E>) -> Result<T, E> {
+pub(crate) fn answer<T, E: std::error::Error>(mut reply: Reply<T, E>) -> Result<T, E> {
     reply.recv_timeout(LIMIT).map_err(|e| match e {
         RecvTimeoutError::Failed(error) => error,
         RecvTimeoutError::Timeout => panic!("the server did not answer"),

@@ -298,7 +298,7 @@ fn deactivation_waits_for_the_block_that_runs() {
     let (rig, server) = (Rig::new(), server());
     let (controller, mut processor, release) = waiting(&server, &rig, "deactivate");
     audio_thread(|| send(&mut processor)).expect("sent");
-    let deactivated = controller.deactivate(processor);
+    let mut deactivated = controller.deactivate(processor);
     // The server's main thread is free while its audio thread is in the plugin.
     let other = rig.shared(Format::Clap);
     drop(load(&server, &other));
@@ -445,7 +445,7 @@ fn a_restored_value_is_told_when_the_call_after_it_fails() {
     let mut state = refusing(REFUSE_SET);
     state.pending = vec![(id, Normalized::new(0.5).expect("in range"))];
     let restored = controller.restore(&state, StatePurpose::Project);
-    let failed = controller.load_preset(PresetLocation::Plugin, None);
+    let mut failed = controller.load_preset(PresetLocation::Plugin, None);
     get(restored);
     failed
         .recv_timeout(LIMIT)

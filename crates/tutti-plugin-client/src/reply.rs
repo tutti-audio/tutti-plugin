@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
-use tutti_plugin_types::{Error, ErrorKind, Failed, Gone, Reply};
+use tutti_plugin_types::hosting::{self, Gone};
+use tutti_plugin_types::{Error, ErrorKind, Failed, Reply};
 
 use crate::connection::Connection;
 
 /// A reply that has its answer already.
 pub(crate) fn ready<T, E: Gone>(answer: Result<T, E>, connection: Arc<Connection>) -> Reply<T, E> {
-    Reply::ready(answer).with_owner(connection)
+    hosting::with_owner(Reply::ready(answer), connection)
 }
 
 /// The error of an answer to another request than the one made.

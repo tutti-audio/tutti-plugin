@@ -23,7 +23,7 @@ pub(crate) fn waker() -> ((), Arc<dyn Fn() + Send + Sync>) {
     ((), Arc::new(|| {}))
 }
 
-pub(crate) fn answer<T>(reply: &Reply<T>, (): &()) -> Result<T, Error> {
+pub(crate) fn answer<T>(reply: &mut Reply<T>, (): &()) -> Result<T, Error> {
     answer_now(reply)
 }
 
@@ -33,7 +33,7 @@ pub(crate) fn pump_until(ready: impl Fn() -> bool) {
 }
 
 /// The answer of a plugin that gives it at once, as every format here does.
-fn answer_now<T>(reply: &Reply<T>) -> Result<T, Error> {
+fn answer_now<T>(reply: &mut Reply<T>) -> Result<T, Error> {
     reply.try_recv().map_err(|error| match error {
         TryRecvError::Failed(error) => error,
         TryRecvError::Empty => panic!("no answer at once"),
@@ -73,7 +73,7 @@ impl View {
     }
 }
 
-pub(crate) fn settle<T>(reply: &Reply<T>) -> Result<T, Error> {
+pub(crate) fn settle<T>(reply: &mut Reply<T>) -> Result<T, Error> {
     answer_now(reply)
 }
 

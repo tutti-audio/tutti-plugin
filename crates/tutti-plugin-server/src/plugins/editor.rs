@@ -191,7 +191,7 @@ impl Plugins {
     /// Takes the editors that are open now, and answers their opens; true when there was one.
     pub(super) fn take_opened(&mut self) -> bool {
         let mut any = false;
-        for opening in std::mem::take(&mut self.opening) {
+        for mut opening in std::mem::take(&mut self.opening) {
             let id = opening.id;
             let answer = match self.window(id) {
                 Some(window) => match window.within(|| opening.reply.try_recv()) {

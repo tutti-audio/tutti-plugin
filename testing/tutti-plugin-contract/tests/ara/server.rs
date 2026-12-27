@@ -58,7 +58,7 @@ const SOURCE: AudioSourceId = AudioSourceId::new(1);
 const MODIFICATION: AudioModificationId = AudioModificationId::new(1);
 const CONTEXT: MusicalContextId = MusicalContextId::new(1);
 
-fn answer<T, E: std::fmt::Display>(reply: client::Reply<T, E>) -> Result<T, E> {
+fn answer<T, E: std::fmt::Display>(mut reply: client::Reply<T, E>) -> Result<T, E> {
     reply.recv_timeout(LIMIT).map_err(|e| match e {
         client::RecvTimeoutError::Failed(error) => error,
         other => panic!("the server did not answer: {other}"),
@@ -365,7 +365,7 @@ fn the_plugin_is_called_in_the_order_the_app_called() {
     let before = logged.log().len();
     let mut edit = document.edit();
     edit.destroy_playback_region(REGION);
-    let finished = edit.finish();
+    let mut finished = edit.finish();
     let stored = document.store(None);
     let bound = plugin.bind_ara(&document, RENDERER, RENDERER);
     let ports = plugin.ports();
@@ -839,7 +839,7 @@ fn an_answer_that_ends_a_reader_comes_after_the_app_s_is_dropped() {
             edit.destroy_playback_region(REGION);
             edit.destroy_audio_modification(MODIFICATION);
             edit.destroy_audio_source(SOURCE);
-            let finished = edit.finish();
+            let mut finished = edit.finish();
             watch.entered.recv_timeout(LIMIT).expect("the drop begins");
             assert!(matches!(
                 finished.try_recv(),
@@ -847,7 +847,7 @@ fn an_answer_that_ends_a_reader_comes_after_the_app_s_is_dropped() {
             ));
             Box::new(move || assert!(get(finished).is_ok()))
         } else {
-            let disabled = document.disable_samples_access(SOURCE);
+            let mut disabled = document.disable_samples_access(SOURCE);
             watch.entered.recv_timeout(LIMIT).expect("the drop begins");
             assert!(matches!(
                 disabled.try_recv(),

@@ -86,7 +86,7 @@ fn shell_id() -> PluginId {
     PluginId::Clap(ClapId::new("org.example.ara-test.clap".to_owned()).expect("an id"))
 }
 
-fn get<T, E: std::fmt::Display>(reply: client::Reply<T, E>) -> T {
+fn get<T, E: std::fmt::Display>(mut reply: client::Reply<T, E>) -> T {
     reply.recv_timeout(LIMIT).unwrap_or_else(|e| panic!("{e}"))
 }
 

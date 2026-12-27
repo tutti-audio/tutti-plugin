@@ -271,7 +271,7 @@ fn active_editor(controller: &mut Controller) -> client::Editor<'_> {
     }
 }
 
-fn answer(reply: client::Reply<()>) -> Result<(), tutti_plugin_types::Error> {
+fn answer(mut reply: client::Reply<()>) -> Result<(), tutti_plugin_types::Error> {
     reply.recv_timeout(LIMIT).map_err(Into::into)
 }
 

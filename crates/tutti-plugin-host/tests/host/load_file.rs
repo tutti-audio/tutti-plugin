@@ -62,7 +62,7 @@ fn a_vst3_error_does_not_repeat_its_cause_in_its_reason() {
 
 /// Such a plugin is in a file, and the system does not find it by its id.
 fn needs_a_file(id: PluginId) {
-    let reply = Plugin::load(id, &Host::new("host", "1"), main_thread());
+    let mut reply = Plugin::load(id, &Host::new("host", "1"), main_thread());
     let error = failure(reply.try_recv());
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
 }

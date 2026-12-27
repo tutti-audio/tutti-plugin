@@ -36,7 +36,7 @@ fn a_timeout_leaves_the_reply_usable() {
             &format!("wait-for-file({})", release.display()),
         );
         let loading = server.load(fault.source(), &host());
-        let ports = other.ports();
+        let mut ports = other.ports();
         // The server's main thread waits for a file that is not there.
         assert!(matches!(
             ports.recv_timeout(Duration::from_millis(100)),
