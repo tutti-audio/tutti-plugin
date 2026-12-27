@@ -1,15 +1,13 @@
 //! System Exclusive messages put together from their packets.
 
 use tutti_midi1::data_format::system_exclusive;
+use tutti_midi1::sysex::FRAMING_BYTES;
 use tutti_plugin_types::Event;
 use tutti_ump::Ump;
 use tutti_ump::assembler::Step;
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::sysex7::Assembler;
 use tutti_units::Losses;
-
-/// The bytes a message has around its payload: `0xF0` and `0xF7`.
-const FRAMING: usize = 2;
 
 /// What one packet did for the messages being put together.
 pub(crate) enum Taken {
@@ -31,10 +29,10 @@ pub(crate) struct SystemExclusive {
 
 impl SystemExclusive {
     pub(crate) fn new(groups: GroupsSpanned, max_bytes: usize) -> SystemExclusive {
-        let max_payload = max_bytes.saturating_sub(FRAMING);
+        let max_payload = max_bytes.saturating_sub(FRAMING_BYTES);
         // With no room for the framing no message fits, an empty one included: the assembler,
         // with no room for any, counts each.
-        let simultaneous = if max_bytes < FRAMING {
+        let simultaneous = if max_bytes < FRAMING_BYTES {
             0
         } else {
             usize::from(groups.get())
@@ -42,7 +40,7 @@ impl SystemExclusive {
         SystemExclusive {
             assembler: Assembler::boxed(max_payload, simultaneous)
                 .expect("room for one message of each Group"),
-            message: Vec::with_capacity(max_payload.saturating_add(FRAMING)),
+            message: Vec::with_capacity(max_payload.saturating_add(FRAMING_BYTES)),
         }
     }
 

@@ -2,14 +2,12 @@
 //! builds wherever its tests run.
 
 use tutti_events::Timed;
+use tutti_midi1::sysex::FRAMING_BYTES;
 use tutti_plugin_types::{Event, OutEvent, Output};
 use tutti_plugin_ump::tutti_ump::Ump;
 use tutti_plugin_ump::tutti_ump::function_block::GroupsSpanned;
 use tutti_plugin_ump::tutti_units::{Losses, Semitones};
 use tutti_plugin_ump::{Converter, Counts};
-
-/// The `0xF0` and `0xF7` around a System Exclusive message.
-const FRAMING: usize = 2;
 
 pub(crate) struct Receiver {
     /// One per MIDI output: its notes, and a System Exclusive message on its way. A cable is the
@@ -29,7 +27,7 @@ impl Receiver {
     pub(crate) fn new(cables: usize, sysex_bytes: usize, bend_range: Semitones) -> Receiver {
         let cable = |_| {
             Converter::new(GroupsSpanned::MIN, bend_range)
-                .with_system_exclusive(sysex_bytes.saturating_add(FRAMING))
+                .with_system_exclusive(sysex_bytes.saturating_add(FRAMING_BYTES))
         };
         Receiver {
             cables: (0..cables).map(cable).collect(),

@@ -1,7 +1,7 @@
 //! The events of a block as the packets an Audio Unit is given.
 
 use tutti_au::tutti_events::Timed;
-use tutti_au::tutti_ump::translation::Translator;
+use tutti_au::tutti_ump::translation::{Pushed, Translator};
 use tutti_au::tutti_ump::{Address, Group, Message, Ump};
 use tutti_au::{Event, MidiEvent};
 use tutti_midi1::control_change::ControllerNumber;
@@ -68,9 +68,9 @@ impl Sender {
                 return false;
             };
             return match translate(translator, channel, message) {
-                Translated::Packet(packet) => push(port, packet),
-                Translated::Part => true,
-                Translated::Nothing => false,
+                Pushed::Packet(packet) => push(port, packet),
+                Pushed::Kept => true,
+                Pushed::Discarded => false,
             };
         }
         let Some((port, sent)) = out_event(&event.value, input) else {
@@ -81,42 +81,25 @@ impl Sender {
     }
 }
 
-/// What a MIDI 1.0 message is in MIDI 2.0.
-enum Translated {
-    Packet(Ump),
-    /// A part of a message that a later one completes, such as a bank select.
-    Part,
-    /// MIDI 2.0 has no message for it.
-    Nothing,
-}
-
 /// `message` in MIDI 2.0, with what came before it on its channel.
 fn translate(
     translator: &mut Translator,
     channel: MidiChannel,
     message: channel_voice::Message,
-) -> Translated {
+) -> Pushed {
+    // It is for the next note, which has its whole velocity in its own event.
+    if let channel_voice::Message::ControlChange {
+        controller: ControllerNumber::HIGH_RESOLUTION_VELOCITY_PREFIX,
+        ..
+    } = message
+    {
+        return Pushed::Discarded;
+    }
     let address = Address {
         group: Group::MIN,
         channel,
     };
-    let controller = match message {
-        channel_voice::Message::ControlChange { controller, .. } => Some(controller),
-        _ => None,
-    };
-    // It is for the next note, which has its whole velocity in its own event.
-    if controller == Some(ControllerNumber::HIGH_RESOLUTION_VELOCITY_PREFIX) {
-        return Translated::Nothing;
-    }
-    let packet = translator.push(Message::midi1(address, message).into());
-    packet.map_or_else(
-        // A Data Entry that gives no message has no parameter selected, so there is none to change.
-        || match controller {
-            Some(ControllerNumber::DATA_ENTRY_MSB) => Translated::Nothing,
-            _ => Translated::Part,
-        },
-        Translated::Packet,
-    )
+    translator.push(Message::midi1(address, message).into())
 }
 
 /// `event` as the conversion takes it, with its port. A choke is none, as the ports take none, and
@@ -174,11 +157,15 @@ fn out_event<'a>(event: &BlockEvent, input: &'a BlockInput) -> Option<(u16, OutE
 
 #[cfg(test)]
 mod tests {
+    use tutti_buffers::MaxBlock;
     use tutti_midi1::U7;
+    use tutti_plugin_types::{Layout, Ports};
+    use tutti_units::{SampleRate, Samples};
 
     use super::*;
+    use crate::Setup;
 
-    fn control(translator: &mut Translator, controller: u8, value: u8) -> Translated {
+    fn control(translator: &mut Translator, controller: u8, value: u8) -> Pushed {
         let message = channel_voice::Message::ControlChange {
             controller: ControllerNumber::new(controller).expect("a controller"),
             value: U7::new(value).expect("seven bits"),
@@ -189,15 +176,12 @@ mod tests {
     #[test]
     fn a_data_entry_needs_a_selected_parameter() {
         let mut translator = Sender::new(1).translators[0].clone();
-        assert!(matches!(
-            control(&mut translator, 6, 12),
-            Translated::Nothing
-        ));
+        assert_eq!(control(&mut translator, 6, 12), Pushed::Discarded);
         // RPN 0, the pitch bend range.
-        assert!(matches!(control(&mut translator, 101, 0), Translated::Part));
-        assert!(matches!(control(&mut translator, 100, 0), Translated::Part));
+        assert_eq!(control(&mut translator, 101, 0), Pushed::Kept);
+        assert_eq!(control(&mut translator, 100, 0), Pushed::Kept);
         for (controller, value, word) in [(6, 12, 12 << 25), (38, 1, 12 << 25 | 1 << 18)] {
-            let Translated::Packet(packet) = control(&mut translator, controller, value) else {
+            let Pushed::Packet(packet) = control(&mut translator, controller, value) else {
                 panic!("controller {controller} has no packet");
             };
             assert_eq!(packet.words(), [0x4020_0000, word]);
@@ -209,19 +193,43 @@ mod tests {
     fn a_data_entry_a_reset_discards_is_counted() {
         let mut sender = Sender::new(1);
         for (controller, value) in [(101, 0), (100, 0), (38, 1)] {
-            control(&mut sender.translators[0], controller, value);
+            let _ = control(&mut sender.translators[0], controller, value);
         }
         assert_eq!(sender.losses(), Losses::ZERO);
-        control(&mut sender.translators[0], 121, 0);
+        let _ = control(&mut sender.translators[0], 121, 0);
         assert_eq!(sender.losses(), Losses::lost(1));
     }
 
     #[test]
     fn a_velocity_prefix_has_no_message() {
         let mut translator = Translator::new();
-        assert!(matches!(
-            control(&mut translator, 88, 1),
-            Translated::Nothing
-        ));
+        assert_eq!(control(&mut translator, 88, 1), Pushed::Discarded);
+    }
+
+    /// CC 6 and CC 38 set the selected parameter; with none selected they do nothing
+    /// (M2-104 Appendix D.3.3), and the unit gets nothing of them.
+    #[test]
+    fn a_data_entry_with_no_parameter_selected_is_not_taken() {
+        let setup = Setup::new(
+            SampleRate::HZ_48000,
+            MaxBlock::new(Samples::new(64)).unwrap(),
+            Layout::default_for(&Ports::default()),
+        );
+        let input = BlockInput::new(&setup, &[], Box::default(), 0);
+        let mut sender = Sender::new(1);
+        let mut list = Vec::with_capacity(8);
+        for controller in [6, 38] {
+            let event = BlockEvent::Midi {
+                port: 0,
+                channel: 0,
+                message: channel_voice::Message::ControlChange {
+                    controller: ControllerNumber::new(controller).expect("a controller"),
+                    value: U7::new(1).expect("seven bits"),
+                },
+            };
+            let event = Timed::new(Samples::ZERO, event);
+            assert!(!sender.push(&mut list, &event, &input), "CC {controller}");
+        }
+        assert!(list.is_empty());
     }
 }
