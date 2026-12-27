@@ -561,6 +561,50 @@ impl Controller {
         })
     }
 
+    /// Returns a mark for everything given to the plugin so far, and gives it nothing.
+    ///
+    /// A [`Report::Reached`](crate::Report::Reached) with a mark at least as great follows once a
+    /// block or a [`flush`](Processor::flush) that was sent after this call has run: the plugin
+    /// then has every value set before the call and everything pushed to the blocks before that
+    /// one, and what it reported while it took them came before the `Reached`.
+    ///
+    /// Use it to learn when the plugin has caught up with values pushed with a block, with
+    /// [`Processor::push_param`](crate::Processor::push_param), which have no mark of their own.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Gone`] if the server has ended.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_plugin_client::{Controller, Error, Report, Reports};
+    /// # fn example(controller: &mut Controller, reports: &mut Reports) -> Result<(), Error> {
+    /// let after_the_blocks_sent = controller.mark()?;
+    /// // The next block carries the mark.
+    /// while let Some(report) = reports.try_next() {
+    ///     if let Report::Reached(mark) = report {
+    ///         let is_caught_up = mark >= after_the_blocks_sent;
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn mark(&mut self) -> Result<Mark, Error> {
+        if self.ended.load(Ordering::Acquire) || self.connection.exit_status().is_some() {
+            return Err(Error::new(ErrorKind::Gone, "mark: the server has ended"));
+        }
+        let is_told = told_at_once(self.format());
+        self.connection.writing(self.id, |tell| {
+            let mark = self.values.mark_written();
+            // A server that gives its own controller each value reports no mark it was not told.
+            if is_told {
+                tell(mark, &[]);
+            }
+            Ok(Mark(mark))
+        })
+    }
+
     /// Returns a [`Setter`], which sets values as this does, from any thread.
     ///
     /// It is for whoever has the values while no block runs: the values go to the plugin with a

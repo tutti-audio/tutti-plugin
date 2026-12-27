@@ -4,9 +4,12 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::Instant;
 
-use tutti_plugin_client::tutti_buffers::MaxBlock;
+use tutti_plugin_client::Timed;
+use tutti_plugin_client::tutti_buffers::{MaxBlock, Planes, PlanesMut};
 use tutti_plugin_client::tutti_param::ParamId;
-use tutti_plugin_client::tutti_plugin_types::{Capacity, EditKind, PresetLocation, TrackInfo};
+use tutti_plugin_client::tutti_plugin_types::{
+    Capacity, EditKind, ParamChange, PresetLocation, Process, TrackInfo,
+};
 use tutti_plugin_client::tutti_plugin_types::{Layout, Setup};
 use tutti_plugin_client::tutti_units::{Normalized, SampleRate, Samples};
 use tutti_plugin_client::{
@@ -54,6 +57,43 @@ struct Active {
 }
 
 impl Active {
+    /// Runs a block of silence, with `change` pushed at its start.
+    fn push_and_run(&mut self, change: Option<(ParamId, Normalized)>) {
+        if let Some((id, value)) = change {
+            let change = ParamChange { id, value };
+            self.processor
+                .push_param(Timed::new(Samples::ZERO, change))
+                .expect("pushed");
+        }
+        let layout = self.controller.activation().layout().clone();
+        let silence = [0.0_f32; 64 * 8];
+        let inputs: Vec<_> = layout
+            .inputs()
+            .iter()
+            .flatten()
+            .map(|map| {
+                let channels = map.channels();
+                Planes::new(&silence[..64 * channels.count()], channels).expect("planes")
+            })
+            .collect();
+        let mut out = Output::new(&Capacity::default());
+        let mut audio: Vec<_> = layout
+            .outputs()
+            .iter()
+            .flatten()
+            .map(|map| (vec![0.0_f32; 64 * map.channels().count()], map.channels()))
+            .collect();
+        let mut outputs: Vec<_> = audio
+            .iter_mut()
+            .map(|(samples, channels)| PlanesMut::new(samples, *channels).expect("planes"))
+            .collect();
+        let block = Process::new(Samples::new(64)).audio_in(&inputs);
+        self.processor.send(block).expect("sent");
+        self.processor
+            .recv_deadline(Instant::now() + LIMIT, &mut outputs, &mut out)
+            .expect("a reply");
+    }
+
     fn flush(&mut self) {
         let mut out = Output::new(&Capacity::default());
         self.processor.flush().expect("sent");
@@ -139,6 +179,32 @@ fn values_given_at_once_reach_the_plugin_and_the_mark_says_so() {
         active.until_reached(given);
         assert_eq!(active.read_of(GAIN), 1.0, "{format}");
         assert_eq!(active.processors(GAIN), 1.0, "{format}");
+    }
+}
+
+/// A mark with no value: reached once a block sent after it has run, with the value pushed to the
+/// block before it in the plugin, and not by that block.
+#[test]
+fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let (_server, mut active) = active(format, &rig);
+        let is_reached = |report: &Report, given: Mark| matches!(report, Report::Reached(mark) if *mark >= given);
+        active.push_and_run(Some((GAIN, value(0.25))));
+        let given = active.controller.mark().expect("a mark");
+        get(active.controller.save(StatePurpose::Project));
+        while let Some(report) = active.reports.try_next() {
+            assert!(!is_reached(&report, given), "{format}: no block since");
+        }
+        active.push_and_run(None);
+        active.until_reached(given);
+        assert_eq!(active.processors(GAIN), 0.25, "{format}");
+        assert_eq!(active.controller.pending(), [], "{format}");
+
+        // A flush carries a mark as a block does.
+        let given = active.controller.mark().expect("a mark");
+        active.flush();
+        active.until_reached(given);
     }
 }
 
