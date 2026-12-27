@@ -269,14 +269,17 @@ impl<'a> Editor<'a> {
             Ok(Opened::Open) => Ok(Opened::Open),
             Ok(Opened::Opening(reply)) => {
                 let (resize, menus) = (Rc::clone(self.resize), self.menus.clone());
-                Ok(Opened::Opening(crate::reply::then(reply, move |opened| {
-                    // An editor closed on its way is `Gone`: the close put these back, and another may be open now.
-                    opened.inspect_err(|error| {
-                        if error.kind() != ErrorKind::Gone {
-                            forget(&resize, &menus);
-                        }
-                    })
-                })))
+                Ok(Opened::Opening(crate::reply::then_on_this_thread(
+                    reply,
+                    move |opened| {
+                        // An editor closed on its way is `Gone`: the close put these back, and another may be open now.
+                        opened.inspect_err(|error| {
+                            if error.kind() != ErrorKind::Gone {
+                                forget(&resize, &menus);
+                            }
+                        })
+                    },
+                )))
             }
             Err(error) => {
                 forget(self.resize, self.menus);
@@ -312,7 +315,9 @@ impl<'a> Editor<'a> {
         let sized: BeforeAttach = Box::new(sized);
         match self.open_with(Box::new(parent), scale, Box::new(resize), Some(sized)) {
             Ok(Opened::Open) => Reply::ready(Ok(())),
-            Ok(Opened::Opening(reply)) => crate::reply::then(reply, |opened| opened.map(drop)),
+            Ok(Opened::Opening(reply)) => {
+                crate::reply::then_on_this_thread(reply, |opened| opened.map(drop))
+            }
             Err(error) => Reply::ready(Err(error)),
         }
     }

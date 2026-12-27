@@ -2,6 +2,7 @@
 //! its `Emit` mode. The list is in the test plugin's `emit_events`: notes, a channel voice message and parameter
 //! values, among items neither list carries.
 
+use crate::events::{off, on};
 use crate::hosting::Processor;
 use tutti_events::Timed;
 use tutti_midi1::U7;
@@ -54,6 +55,9 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     ];
     if format == Format::Au {
         list.retain(|(name, _)| *name != "the_values_a_plugin_writes_arrive_in_offset_order");
+    }
+    if format != Format::Au {
+        list.push(("a_plugin_that_echoes_plays_an_octave_up", notes_come_back));
     }
     // Only CLAP has a MIDI message for a note.
     if format == Format::Clap {
@@ -429,6 +433,29 @@ fn a_status(ctx: &Ctx<'_>) {
             on_audio_thread(|| run_block(&mut processor, &mut out, &inputs, &mut outputs));
         assert_eq!(answered.expect("a block"), status, "trigger {told}");
     }
+    end(controller, processor);
+}
+
+/// The test plugin's own notes: each note on and off it is given comes out an octave up, on its
+/// frame.
+fn notes_come_back(ctx: &Ctx<'_>) {
+    let (controller, mut processor) = start(ctx, spec::script::ECHO);
+    let mut out = Output::new(&Capacity::default());
+    for (offset, event) in [(3, on(60, None)), (9, off(60, None))] {
+        processor
+            .push_event(Timed::new(Samples::new(offset), event))
+            .unwrap_or_else(|e| panic!("push {event:?}: {e}"));
+    }
+    written(&mut processor, &mut out);
+    let notes: Vec<_> = out
+        .events()
+        .map(|event| match event.value {
+            OutEvent::NoteOn { key, .. } => (event.offset.get(), true, key),
+            OutEvent::NoteOff { key, .. } => (event.offset.get(), false, key),
+            other => panic!("not a note: {other:?}"),
+        })
+        .collect();
+    assert_eq!(notes, [(3, true, key(72)), (9, false, key(72))]);
     end(controller, processor);
 }
 

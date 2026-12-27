@@ -350,8 +350,8 @@ impl Controller {
     /// Sets a parameter. It never waits.
     ///
     /// The plugin gets the new value with the next block or
-    /// [`Processor::flush`](crate::Processor::flush) you send. Until then the value is
-    /// [pending](Self::pending), and [`value`](Self::value) already returns it. If you also
+    /// [`Processor::flush`](crate::Processor::flush) you send, or a later one if more values wait
+    /// than one carries. Until then the value is [pending](Self::pending), and [`value`](Self::value) already returns it. If you also
     /// [push](crate::Processor::push_param) a change of the same parameter for that block, the
     /// pushed one wins.
     ///
@@ -369,11 +369,13 @@ impl Controller {
     /// - [`ErrorKind::NotFound`]: the plugin had no parameter with this id when it was activated.
     /// - [`ErrorKind::Refused`]: the parameter is read-only.
     /// - [`ErrorKind::Malformed`]: the parameter has an invalid range.
+    /// - [`ErrorKind::Gone`]: the server has ended.
     ///
     /// A VST 3 plugin can also reject the value later. You then get [`Notice::SetRefused`].
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<Mark, Error> {
+        self.check_running("set")?;
         let is_told = told_at_once(self.format());
         self.connection.writing(self.id, |tell| {
             self.values.set().store(id, value)?;
@@ -532,8 +534,10 @@ impl Controller {
     /// Sets several values at once, in one message to the server: all of them, or none if one
     /// cannot be set.
     ///
-    /// The values reach the plugin with the next block or flush, in the order you give them, and a
-    /// [`Report::Reached`](crate::Report::Reached) with a mark at least as great follows.
+    /// The values reach the plugin in the order you give them, with the next block or flush: a
+    /// block or flush carries at most as many as the [`Capacity`](crate::Capacity) says, so more
+    /// take several. A [`Report::Reached`](crate::Report::Reached) with a mark at least as great
+    /// follows once the plugin has them all, as for [`mark`](Self::mark).
     ///
     /// # Errors
     ///
@@ -551,6 +555,7 @@ impl Controller {
     /// # }
     /// ```
     pub fn set_all(&mut self, values: &[(ParamId, Normalized)]) -> Result<Mark, Error> {
+        self.check_running("set_all")?;
         let is_told = told_at_once(self.format());
         self.connection.writing(self.id, |tell| {
             let mark = self.values.store_all(values)?;
@@ -559,6 +564,75 @@ impl Controller {
             }
             Ok(Mark(mark))
         })
+    }
+
+    /// Returns a mark for everything given to the plugin so far, and gives it nothing.
+    ///
+    /// A [`Report::Reached`](crate::Report::Reached) with a mark at least as great follows once
+    /// blocks or [flushes](Processor::flush) sent after this call have carried everything given
+    /// before it. One may not be enough: each carries at most as many values as the
+    /// [`Capacity`](crate::Capacity) says. So keep sending until the `Reached` comes. The plugin
+    /// then has what was pushed to the blocks sent before, and what it reported while it took
+    /// them came before the `Reached`.
+    ///
+    /// A [`restore`](Self::restore) is the exception. No `Reached` for a later mark comes until
+    /// its reply has arrived, however many blocks are sent, and it drops the values set before
+    /// it: the `Reached` then does not say that the plugin has those.
+    ///
+    /// Use it to learn when the plugin has caught up with values pushed with a block, with
+    /// [`Processor::push_param`](crate::Processor::push_param), which have no mark of their own.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Gone`] if the server has ended.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use std::time::{Duration, Instant};
+    /// # use tutti_plugin_client::{Controller, Output, Processor, Report, Reports};
+    /// # fn example(
+    /// #     controller: &mut Controller,
+    /// #     processor: &mut Processor<f32>,
+    /// #     reports: &mut Reports,
+    /// #     out: &mut Output,
+    /// # ) -> Result<(), Box<dyn std::error::Error>> {
+    /// let given = controller.mark()?;
+    /// let mut is_caught_up = false;
+    /// while !is_caught_up {
+    ///     // While no audio plays; a block does the same.
+    ///     processor.flush()?;
+    ///     let deadline = Instant::now() + Duration::from_secs(1);
+    ///     processor.recv_deadline(deadline, &mut [], out)?;
+    ///     while let Some(report) = reports.try_next() {
+    ///         is_caught_up |= matches!(report, Report::Reached(mark) if mark >= given);
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn mark(&mut self) -> Result<Mark, Error> {
+        self.check_running("mark")?;
+        let is_told = told_at_once(self.format());
+        self.connection.writing(self.id, |tell| {
+            let mark = self.values.mark_written();
+            // A server that gives its own controller each value reports no mark it was not told.
+            if is_told {
+                tell(mark, &[]);
+            }
+            Ok(Mark(mark))
+        })
+    }
+
+    /// Fails with [`ErrorKind::Gone`] once the server has ended.
+    fn check_running(&self, call: &str) -> Result<(), Error> {
+        if self.ended.load(Ordering::Acquire) || self.connection.exit_status().is_some() {
+            return Err(Error::new(
+                ErrorKind::Gone,
+                format!("{call}: the server has ended"),
+            ));
+        }
+        Ok(())
     }
 
     /// Returns a [`Setter`], which sets values as this does, from any thread.
@@ -615,12 +689,7 @@ impl Controller {
     /// # }
     /// ```
     pub fn read_values(&mut self) -> Result<Mark, Error> {
-        if self.ended.load(Ordering::Acquire) || self.connection.exit_status().is_some() {
-            return Err(Error::new(
-                ErrorKind::Gone,
-                "read_values: the server has ended",
-            ));
-        }
+        self.check_running("read_values")?;
         let mark = Mark(next_mark());
         let before = self.values.set().pending_marked();
         let values = Arc::clone(&self.values);
@@ -1113,7 +1182,10 @@ impl Setter {
     /// See [`Controller::setter`]'s [examples](Controller::setter).
     pub fn set_all(&self, values: &[(ParamId, Normalized)]) -> Result<Mark, Error> {
         let connection = self.connection.upgrade();
-        let Some(connection) = connection.filter(|_| !self.ended.load(Ordering::Acquire)) else {
+        let is_active = |connection: &Arc<Connection>| {
+            !self.ended.load(Ordering::Acquire) && connection.exit_status().is_none()
+        };
+        let Some(connection) = connection.filter(is_active) else {
             return Err(Error::new(
                 ErrorKind::Gone,
                 "set: the plugin is not active any more",

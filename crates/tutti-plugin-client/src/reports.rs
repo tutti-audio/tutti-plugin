@@ -53,8 +53,8 @@ pub enum Report {
         /// Each parameter that could be read, and its value.
         values: Vec<(ParamId, Normalized)>,
     },
-    /// The plugin has every value given up to this mark. What it reported before it had them came
-    /// before this.
+    /// The plugin has every value given up to this mark, but those a restore asked for since has
+    /// dropped. What it reported before it had them came before this.
     Reached(Mark),
     /// So many reports did not fit and were dropped. Only gestures, groups of edits and requests to
     /// clear a parameter are ever dropped: take a gesture you saw begin as ended, and read the
