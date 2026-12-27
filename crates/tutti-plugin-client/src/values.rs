@@ -40,6 +40,9 @@ pub(crate) struct Set {
     params: Box<[(ParamId, Refusal)]>,
     /// The last value set in each slot, with the carrier's generation that includes it.
     values: Box<[Option<(Normalized, Generation)>]>,
+    /// How often each slot's value was replaced by one of the plugin's: a value taken before is
+    /// stale.
+    replacements: Box<[u64]>,
     carrier: SeqSlotsWriter<u64>,
     applied: Gauge<Generation>,
     /// For each restore the server has not answered, oldest first, the values that stand again if
@@ -67,6 +70,7 @@ pub(crate) fn channel(mut refusals: Vec<(ParamId, Option<Error>)>) -> (Arc<Value
         set: Mutex::new(Set {
             params,
             values: vec![None; slots].into_boxed_slice(),
+            replacements: vec![0; slots].into_boxed_slice(),
             carrier,
             applied,
             restores: VecDeque::new(),
@@ -160,6 +164,7 @@ impl Set {
         if let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id) {
             self.carrier.write(slot, PLUGINS);
             self.values[slot] = Some((value, self.carrier.written()));
+            self.replacements[slot] += 1;
         }
     }
 
@@ -190,6 +195,7 @@ impl Set {
     }
 
     fn drop_unsent(&mut self, slot: usize) {
+        self.replacements[slot] += 1;
         if self.values[slot].take().is_some() {
             self.carrier.write(slot, PLUGINS);
         }
@@ -217,6 +223,24 @@ impl Set {
     pub(crate) fn pending_of(&self, id: ParamId) -> Option<Normalized> {
         let slot = self.params.binary_search_by_key(&id, |(id, _)| *id).ok()?;
         self.pending_in(slot)
+    }
+
+    /// The pending values, each with how often its parameter's value has been replaced by the
+    /// plugin's: give both to [`is_replaced_since`](Self::is_replaced_since).
+    pub(crate) fn pending_marked(&self) -> Vec<(ParamId, Normalized, u64)> {
+        (0..self.params.len())
+            .filter_map(|slot| {
+                let value = self.pending_in(slot)?;
+                Some((self.params[slot].0, value, self.replacements[slot]))
+            })
+            .collect()
+    }
+
+    /// Whether the plugin has replaced the value of `id` since it had been replaced `times`.
+    pub(crate) fn is_replaced_since(&self, id: ParamId, times: u64) -> bool {
+        self.params
+            .binary_search_by_key(&id, |(id, _)| *id)
+            .is_ok_and(|slot| self.replacements[slot] != times)
     }
 
     /// Every value the plugin is not known to have taken, in id order.

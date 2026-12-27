@@ -184,6 +184,27 @@ fn values_the_plugin_changed_itself_are_read_after_its_notice() {
     assert_eq!(active.read_of(GAIN), 0.625);
 }
 
+/// Read before the notice of the change is taken, the values are the plugin's: not one of the app's
+/// that the change replaced, and that was never given to it.
+#[test]
+fn a_value_the_plugin_replaced_is_not_read_back() {
+    for format in [Format::Clap] {
+        let rig = Rig::new();
+        let (_server, mut active) = active(format, &rig);
+        get(active
+            .controller
+            .restore(&telling(VALUES_AT_TRACK), StatePurpose::Project));
+        while active.reports.try_next().is_some() {}
+        active
+            .controller
+            .set_all(&[(GAIN, value(0.9))])
+            .expect("a value");
+        drop(active.controller.set_track(&TrackInfo::default()));
+        assert_eq!(active.read_of(GAIN), 0.25, "{format}");
+        assert_eq!(active.controller.pending(), [], "{format}");
+    }
+}
+
 #[test]
 fn a_value_written_from_another_thread_during_a_restore_stays() {
     for format in FORMATS {
@@ -207,6 +228,10 @@ fn a_value_written_from_another_thread_during_a_restore_stays() {
         });
         written.recv().expect("a write");
         let restored = active.controller.restore(&state, StatePurpose::Project);
+        // The second write told from here on began after the restore was asked for, so it must stay.
+        while written.try_recv().is_ok() {}
+        written.recv().expect("a write");
+        written.recv().expect("a write");
         while restored.try_recv().is_err() {
             active.flush();
         }

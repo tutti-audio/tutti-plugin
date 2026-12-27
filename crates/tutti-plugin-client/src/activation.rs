@@ -610,7 +610,7 @@ impl Controller {
             ));
         }
         let mark = Mark(next_mark());
-        let before = self.pending();
+        let before = self.values.set().pending_marked();
         let values = Arc::clone(&self.values);
         let reports = Arc::clone(&self.reports);
         let answered = move |answer: Result<Answer, Error>| {
@@ -618,8 +618,16 @@ impl Controller {
                 Answer::Values(read) => read,
                 _ => Vec::new(),
             };
+            let set = values.set();
+            // Not those the plugin has replaced meanwhile: a notice before this answer said so.
+            let before = before
+                .into_iter()
+                .filter(|&(id, _, times)| !set.is_replaced_since(id, times))
+                .map(|(id, value, _)| (id, value))
+                .collect();
             merge(&mut read, before);
-            merge(&mut read, values.set().pending());
+            merge(&mut read, set.pending());
+            drop(set);
             reports.push(Report::ValuesRead {
                 at: mark,
                 values: read,
