@@ -2,6 +2,7 @@
 
 use arrayvec::ArrayVec;
 use tutti_au::tutti_events::{Events, Timed};
+use tutti_au::tutti_ump::sysex7::Packet as SysEx7;
 use tutti_au::{AudioBufferMut, Event, OutEvents, Process as Block, Processor};
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_midi_receiver::ChannelSettings;
@@ -22,12 +23,9 @@ use crate::processor::ProcessorBinding;
 /// How far a full pitch bend of one note a unit sends moves it until the unit says otherwise.
 const BEND_RANGE: Semitones = ChannelSettings::DEFAULT.per_note_pitch_bend_sensitivity();
 
-/// The most bytes of a System Exclusive message one packet has.
-const SYSEX_PACKET_BYTES: usize = 6;
-
 /// The packets that `bytes` of System Exclusive messages take, beside one per message.
 pub(crate) fn sysex_packets(bytes: usize) -> usize {
-    bytes.div_ceil(SYSEX_PACKET_BYTES)
+    bytes.div_ceil(SysEx7::CAPACITY)
 }
 
 pub(crate) struct AuProcessorBinding {
