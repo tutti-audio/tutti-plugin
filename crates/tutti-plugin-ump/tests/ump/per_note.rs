@@ -34,11 +34,11 @@ fn a_value_told_before_a_note_follows_its_note_on() {
     let [Event::NoteOn { id: Some(id), .. }, first, second] = events[..] else {
         panic!("not a note on and two expressions: {events:?}");
     };
-    assert_eq!(first, expression(60, id, pan(1.0)));
     assert_eq!(
-        second,
+        first,
         expression(60, id, Expression::Pressure(Normalized::MAX))
     );
+    assert_eq!(second, expression(60, id, pan(1.0)));
 }
 
 /// The amplitude a Volume of the word `value` gives a note.
@@ -245,9 +245,9 @@ fn a_detached_note_hears_nothing() {
         };
         assert_ne!(new, old);
         let full = Expression::Pressure(Normalized::MAX);
-        let mut expected: Vec<_> = stored.iter().map(|&e| expression(60, new, e)).collect();
         // The pressure was told after the management, so it is the new note's either way.
-        expected.push(expression(60, new, full));
+        let mut expected = vec![expression(60, new, full)];
+        expected.extend(stored.iter().map(|&e| expression(60, new, e)));
         assert_eq!(events[1..], expected, "{management:?}");
         assert_eq!(
             convert(&mut converter, registered(60, Rpnc::Pan, CENTRE)),
