@@ -13,8 +13,11 @@ use std::time::{Duration, Instant};
 /// A plugin may rightly take long: to load a large sample library, or while its license dialog
 /// waits for your user. A server cannot tell that from a hang, so be generous.
 ///
-/// A server does one call at a time, so a limit is counted for the oldest call without an answer,
-/// from when it was made or from the last answer before it.
+/// A limit is counted for the oldest call of its kind without an answer, from when it was made or
+/// from the last answer to an earlier call. A server does one call at a time, so a call made while
+/// one of [the longer kind](Self::with_load) is unanswered waits behind it, and its own limit
+/// counts from that answer. Deactivating is the exception: the server answers others meanwhile, so
+/// theirs neither extend its limit nor wait for it.
 ///
 /// # Examples
 ///
@@ -80,13 +83,11 @@ impl Timeouts {
         self
     }
 
-    /// The limit of the call `name`.
-    pub(crate) fn of_call(&self, name: &str) -> Option<Duration> {
-        match name {
-            "load" | "activate" | "deactivate" | "abandon" | "close" | "save" | "restore"
-            | "load_preset" | "select_port_config" | "open" => self.load,
-            name if name.starts_with("ara") => self.load,
-            _ => self.call,
+    /// The limit of a call of `kind`.
+    pub(crate) fn of(&self, kind: Kind) -> Option<Duration> {
+        match kind {
+            Kind::Quick => self.call,
+            Kind::Busy | Kind::Deactivate => self.load,
         }
     }
 
@@ -100,7 +101,30 @@ impl Timeouts {
     }
 }
 
-/// When the call made at `sent` is past `limit`, with the last answer at `answered`.
-pub(crate) fn is_overdue(sent: Instant, answered: Instant, limit: Duration, now: Instant) -> bool {
-    now.saturating_duration_since(sent.max(answered)) >= limit
+/// How the server does a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Quick,
+    /// May rightly take long, and calls made after it may wait behind it.
+    Busy,
+    /// May rightly take long, while the server answers others.
+    Deactivate,
+}
+
+impl Kind {
+    /// The kind of the call `name`.
+    pub(crate) fn of(name: &str) -> Kind {
+        match name {
+            "deactivate" => Kind::Deactivate,
+            "load" | "activate" | "abandon" | "close" | "save" | "restore" | "load_preset"
+            | "select_port_config" | "open" => Kind::Busy,
+            name if name.starts_with("ara") => Kind::Busy,
+            _ => Kind::Quick,
+        }
+    }
+}
+
+/// Whether a call whose limit counts from `since` is past `limit`.
+pub(crate) fn is_overdue(since: Instant, limit: Duration, now: Instant) -> bool {
+    now.saturating_duration_since(since) >= limit
 }

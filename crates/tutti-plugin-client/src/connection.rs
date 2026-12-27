@@ -33,7 +33,7 @@ use crate::judge;
 use crate::notice_tracker::NoticeTracker;
 use crate::reply;
 use crate::reports::{Exit, ExitCause, Mark, Queue, Report};
-use crate::watchdog::{Timeouts, is_overdue};
+use crate::watchdog::{Kind, Timeouts, is_overdue};
 use tutti_plugin_types::Notify;
 use tutti_plugin_types::hosting::{self, Gone, Replier};
 use tutti_plugin_wire as wire;
@@ -97,8 +97,6 @@ struct State {
     exchanges: Vec<(DisconnectHandle, Weak<()>)>,
     ended: Vec<Weak<AtomicBool>>,
     timeouts: Timeouts,
-    /// When the server last answered a call.
-    answered: Instant,
     /// The call that asks how long a block is taking.
     ping: Option<u64>,
     /// When it was last asked.
@@ -118,7 +116,6 @@ impl State {
             exchanges: Vec::new(),
             ended: Vec::new(),
             timeouts: Timeouts::new(),
-            answered: Instant::now(),
             ping: None,
             asked: Instant::now(),
             exit: None,
@@ -142,7 +139,8 @@ struct Call {
     answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
     /// The plugin whose values the call carries.
     sets: Option<InstanceId>,
-    sent: Instant,
+    /// When its limit counts from: when it was made, or the last answer to an earlier call.
+    since: Instant,
 }
 
 /// The values on their way to the controller of one active VST 3 plugin or Audio Unit: one message
@@ -246,7 +244,7 @@ impl State {
             notify,
             answer: Box::new(|_| {}),
             sets: Some(plugin),
-            sent: Instant::now(),
+            since: Instant::now(),
         };
         self.calls.insert(call, waiting);
     }
@@ -266,19 +264,35 @@ impl State {
         self.last_call
     }
 
+    /// Whether the oldest call of a kind is past its limit.
+    fn is_overdue(&self, now: Instant) -> bool {
+        let oldest = |kind: Kind| {
+            self.calls
+                .iter()
+                .filter(|(_, call)| Kind::of(call.name) == kind)
+                .min_by_key(|&(&number, _)| number)
+        };
+        let busy = oldest(Kind::Busy);
+        // What waits behind a busy call is not counted while it does.
+        let quick = oldest(Kind::Quick)
+            .filter(|&(&number, _)| busy.is_none_or(|(&ahead, _)| number < ahead));
+        // A busy call may be what keeps the server from its answer, and has a limit of its own.
+        let deactivate = oldest(Kind::Deactivate).filter(|_| busy.is_none());
+        [busy, quick, deactivate]
+            .into_iter()
+            .flatten()
+            .any(|(_, call)| {
+                self.timeouts
+                    .of(Kind::of(call.name))
+                    .is_some_and(|limit| is_overdue(call.since, limit, now))
+            })
+    }
+
     /// Looks for what is past a limit; returns the limit's kill, or the message that asks after a
     /// block.
     fn look(&mut self) -> Result<Option<Vec<u8>>, ()> {
         let now = Instant::now();
-        let oldest = self
-            .calls
-            .iter()
-            .filter(|&(&call, _)| Some(call) != self.ping)
-            .min_by_key(|&(&call, _)| call);
-        if let Some((_, call)) = oldest
-            && let Some(limit) = self.timeouts.of_call(call.name)
-            && is_overdue(call.sent, self.answered, limit, now)
-        {
+        if self.is_overdue(now) {
             return Err(());
         }
         let Some(limit) = self.timeouts.block else {
@@ -456,7 +470,8 @@ impl Connection {
     pub(crate) fn set_timeouts(&self, timeouts: Timeouts) {
         let mut state = self.shared.state();
         state.timeouts = timeouts;
-        state.answered = Instant::now();
+        let now = Instant::now();
+        state.calls.values_mut().for_each(|call| call.since = now);
         drop(state);
         judge::nudge();
     }
@@ -701,7 +716,7 @@ impl Connection {
                     notify,
                     answer,
                     sets: None,
-                    sent: Instant::now(),
+                    since: Instant::now(),
                 };
                 state.calls.insert(call, waiting);
                 Ok(())
@@ -912,8 +927,12 @@ fn arrived(shared: &Shared, message: Message) {
                     }
                     return;
                 }
-                state.answered = Instant::now();
                 let answered = state.calls.remove(&call);
+                // Those made after it waited for it.
+                let now = Instant::now();
+                for (_, waiting) in state.calls.iter_mut().filter(|(number, _)| **number > call) {
+                    waiting.since = now;
+                }
                 if let Some(plugin) = answered.as_ref().and_then(|a| a.sets) {
                     state.values_answered(plugin, call);
                 }

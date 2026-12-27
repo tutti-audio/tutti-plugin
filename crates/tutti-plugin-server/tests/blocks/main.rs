@@ -19,7 +19,7 @@ mod restores;
 mod workgroup;
 
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_midi1::U7;
@@ -31,8 +31,8 @@ use tutti_plugin_client::tutti_param::ParamId;
 use tutti_plugin_client::tutti_plugin_types::{Event, Layout, Notice, OutEvent, State};
 use tutti_plugin_client::tutti_units::{Losses, Normalized, Samples};
 use tutti_plugin_client::{
-    Controller, ErrorKind, Output, PresetLocation, Process, Processor, Reports, Server,
-    StatePurpose,
+    Controller, ErrorKind, ExitCause, Output, PresetLocation, Process, Processor, Reports, Server,
+    StatePurpose, Timeouts,
 };
 use tutti_plugin_db::Format;
 use tutti_plugin_types::ProcessError;
@@ -309,6 +309,29 @@ fn deactivation_waits_for_the_block_that_runs() {
     let setup = crate::fault::setup_of(&mut plugin);
     let (again, processor) = get(plugin.activate::<f32>(setup));
     get(again.close(processor));
+}
+
+/// The server answers other calls while it waits to deactivate, and each would otherwise start
+/// the deactivation's limit again.
+#[test]
+fn a_stuck_deactivation_passes_its_limit_while_other_calls_are_answered() {
+    let (rig, server) = (Rig::new(), server());
+    let mut other = load(&server, &rig.shared(Format::Clap));
+    let (controller, mut processor, _release) = waiting(&server, &rig, "deactivate");
+    audio_thread(|| send(&mut processor)).expect("sent");
+    server.set_timeouts(Timeouts::new().with_load(Duration::from_millis(500)));
+    let _deactivated = controller.deactivate(processor);
+    let mut ended = server.ended();
+    let start = Instant::now();
+    let exit = loop {
+        if let Ok(exit) = ended.try_recv() {
+            break exit;
+        }
+        assert!(start.elapsed() < LIMIT, "never past its limit");
+        let _ = answer(other.ports());
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(exit.cause(), ExitCause::TimedOut);
 }
 
 #[test]
