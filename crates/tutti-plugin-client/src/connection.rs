@@ -193,7 +193,7 @@ impl Plugin {
             Notice::Edit {
                 id,
                 kind: EditKind::Value(_),
-            } => {
+            } if !is_older => {
                 self.telling.waiting.remove(&id);
             }
             Notice::TailChanged(tail) => self.reports.set_tail(tail),

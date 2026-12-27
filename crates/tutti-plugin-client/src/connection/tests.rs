@@ -81,9 +81,27 @@ fn what_waits_goes_ahead_of_another_request_and_an_older_answer_sends_nothing() 
     assert_eq!(sent(&queued), [(3, 3, vec![(a, 0.3)])]);
 }
 
-/// A value the plugin's own window set since is not sent over it, and its mark still is.
+/// An edit of a parameter whose value is not on its way is newer than the value that waits, which
+/// is not sent over it. Its mark still is.
 #[test]
 fn an_edit_of_the_plugins_drops_the_value_that_waits() {
+    let (mut state, queued) = state(PLUGIN);
+    let (a, b) = (ParamId::new(1), ParamId::new(2));
+    state.set_values(PLUGIN, 1, &[(b, value(0.1))]);
+    state.set_values(PLUGIN, 2, &[(a, value(0.2))]);
+    let entry = state.plugins.get_mut(&PLUGIN).expect("added");
+    entry.notice(&Notice::Edit {
+        id: a,
+        kind: EditKind::Value(value(0.9)),
+    });
+    state.values_answered(PLUGIN, 1);
+    assert_eq!(sent(&queued), [(1, 1, vec![(b, 0.1)]), (2, 2, Vec::new())]);
+}
+
+/// An edit that arrives while a value of its parameter is on its way was made before the controller
+/// had that value, and so before one that waits too: both stand.
+#[test]
+fn an_edit_older_than_a_value_on_its_way_keeps_what_waits() {
     let (mut state, queued) = state(PLUGIN);
     let a = ParamId::new(1);
     state.set_values(PLUGIN, 1, &[(a, value(0.1))]);
@@ -94,7 +112,10 @@ fn an_edit_of_the_plugins_drops_the_value_that_waits() {
         kind: EditKind::Value(value(0.9)),
     });
     state.values_answered(PLUGIN, 1);
-    assert_eq!(sent(&queued), [(1, 1, vec![(a, 0.1)]), (2, 2, Vec::new())]);
+    assert_eq!(
+        sent(&queued),
+        [(1, 1, vec![(a, 0.1)]), (2, 2, vec![(a, 0.2)])]
+    );
 }
 
 /// A change of all the plugin's values is newer than a value that waits, unless that was set after a
