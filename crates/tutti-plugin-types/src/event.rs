@@ -299,13 +299,15 @@ impl OutEvent<'_> {
     #[must_use]
     pub fn from_midi(port: u16, channel: u16, message: Message) -> Self {
         match message {
-            Message::NoteOn { note, velocity } if velocity.get() != 0 => OutEvent::NoteOn {
-                port,
-                channel,
-                key: note,
-                velocity: Velocity::round_from(velocity),
-                id: None,
-            },
+            Message::NoteOn { note, velocity } if message.ended_note().is_none() => {
+                OutEvent::NoteOn {
+                    port,
+                    channel,
+                    key: note,
+                    velocity: Velocity::round_from(velocity),
+                    id: None,
+                }
+            }
             Message::NoteOn { note, .. } => OutEvent::NoteOff {
                 port,
                 channel,
