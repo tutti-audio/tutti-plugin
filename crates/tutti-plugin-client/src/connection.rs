@@ -376,21 +376,30 @@ impl Connection {
             reader: None,
             writer: None,
         };
-        judge::add(&shared).map_err(|e| {
-            shared.group.kill();
-            failed("no thread to judge its limits", e)
-        })?;
         let (exited, on_exit) = mpsc::sync_channel(1);
+        // Given to the thread once it runs: a server whose thread does not start is reaped here.
+        let (give, given) = mpsc::sync_channel(1);
         let waiter = {
             let (shared, stop) = (Arc::clone(&shared), stop.clone());
             // Not joined: it ends when the OS gives the child back, which no drop waits for.
             thread::Builder::new()
                 .name("tp-server-wait".to_owned())
-                .spawn(move || wait(&shared, leader, &stop, &exited))
+                .spawn(move || {
+                    if let Ok(leader) = given.recv() {
+                        wait(&shared, leader, &stop, &exited);
+                    }
+                })
         };
-        waiter.map_err(|e| {
+        if let Err(e) = waiter {
             shared.group.kill();
-            failed("no thread to wait for the server", e)
+            let _ = shared.group.wait(&mut leader);
+            return Err(failed("no thread to wait for the server", e));
+        }
+        let _ = give.send(leader);
+        // After the wait has its thread, which reaps the server if this one does not start.
+        judge::add(&shared).map_err(|e| {
+            shared.group.kill();
+            failed("no thread to judge its limits", e)
         })?;
         let (hello, greeted) = mpsc::sync_channel(1);
         let reader = {
