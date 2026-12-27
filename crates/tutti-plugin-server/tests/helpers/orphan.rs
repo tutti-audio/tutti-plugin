@@ -6,7 +6,7 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tutti_plugin_client::{ErrorKind, Notice, Report, Server, State, StatePurpose};
+use tutti_plugin_client::{ErrorKind, Notice, Report, Server, State, StatePurpose, Timeouts};
 use tutti_plugin_db::{ClapId, ClassUid, PluginId};
 use tutti_plugin_types::{Host, PluginSource};
 use tutti_shared_plugin::transcript::{self, Saved};
@@ -14,7 +14,12 @@ use tutti_shared_plugin::transcript::{self, Saved};
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let what = args[0].to_str().expect("a word");
-    let server = Server::spawn(&args[1], Duration::from_secs(60)).expect("the server starts");
+    let server = Server::spawn(
+        &args[1],
+        Timeouts::new().with_spawn(Duration::from_secs(60)),
+    )
+    .recv()
+    .expect("the server starts");
     let id = match args[2].to_str() {
         Some("CLAP") => PluginId::Clap(ClapId::new("tutti.fault".to_owned()).expect("an id")),
         _ => {

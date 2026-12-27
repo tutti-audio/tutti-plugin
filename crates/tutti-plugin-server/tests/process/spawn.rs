@@ -1,8 +1,8 @@
 //! A server that does not start, or does not speak what the client does, is refused by name.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use tutti_plugin_client::{ErrorKind, Server};
+use tutti_plugin_client::{ErrorKind, Server, Timeouts, TryRecvError};
 use tutti_plugin_wire::PROTOCOL;
 
 use crate::fault::example;
@@ -12,7 +12,9 @@ use crate::support::*;
 fn spawn(rig: &Rig, name: &str, limit: Duration) -> (ErrorKind, String) {
     let path = rig.path(&format!("{name}{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(example("plugin-server-fake"), &path).unwrap();
-    let error = Server::spawn(path, limit).expect_err("not a server");
+    let error = Server::spawn(path, Timeouts::new().with_spawn(limit))
+        .recv()
+        .expect_err("not a server");
     (error.kind(), error.reason().to_owned())
 }
 
@@ -39,6 +41,45 @@ fn a_server_that_says_nothing_or_ends_is_refused() {
     let (kind, reason) = spawn(&rig, "fake-exits", LIMIT);
     assert_eq!(kind, ErrorKind::Gone, "{reason}");
     assert!(reason.contains('7'), "the exit status: {reason}");
-    let missing = Server::spawn(rig.path("nothing"), LIMIT).expect_err("no file");
+    let missing = Server::spawn(rig.path("nothing"), Timeouts::new().with_spawn(LIMIT))
+        .recv()
+        .expect_err("no file");
     assert_eq!(missing.kind(), ErrorKind::NotFound, "{missing}");
+}
+
+/// A program that never speaks is not waited for for ever: unless the app says otherwise, a start
+/// has 30 seconds.
+#[test]
+fn a_start_has_a_limit_unless_the_app_says_otherwise() {
+    let limited = Timeouts::new().with_spawn(Duration::from_secs(30));
+    assert_eq!(Timeouts::new(), limited);
+    assert_eq!(Timeouts::default(), limited);
+    assert_ne!(Timeouts::new().without_spawn(), limited);
+}
+
+/// Whether a running process holds the lock at `path`.
+fn is_locked(path: &std::path::Path) -> bool {
+    std::fs::File::open(path).is_ok_and(|lock| lock.try_lock().is_err())
+}
+
+fn until(what: &str, ready: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !ready() {
+        assert!(start.elapsed() < LIMIT, "waited for {what} for ever");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_server_is_started_without_waiting_and_ends_with_a_reply_dropped_unread() {
+    let rig = Rig::new();
+    let path = rig.path(&format!("fake-silent{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(example("plugin-server-fake"), &path).unwrap();
+    let lock = path.with_extension("lock");
+    // Without the limit on a start, so that only the drop can end the server.
+    let mut reply = Server::spawn(&path, Timeouts::new().without_spawn());
+    assert!(matches!(reply.try_recv(), Err(TryRecvError::Empty)));
+    until("the server", || is_locked(&lock));
+    drop(reply);
+    until("the server's end", || !is_locked(&lock));
 }

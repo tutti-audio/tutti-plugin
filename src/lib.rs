@@ -222,7 +222,7 @@ pub mod in_process {
 /// ```no_run
 /// use std::time::Duration;
 ///
-/// use tutti_plugin::server::Server;
+/// use tutti_plugin::server::{Server, Timeouts};
 /// use tutti_plugin::{ChildProgram, Host};
 ///
 /// fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -230,7 +230,7 @@ pub mod in_process {
 ///     let program = ChildProgram::init()?;
 ///
 ///     let timeout = Duration::from_secs(10);
-///     let server = Server::spawn(&program, timeout)?;
+///     let server = Server::spawn(&program, Timeouts::new().with_spawn(timeout)).recv()?;
 ///     let (plugin, _reports) = server
 ///         .load("Synth.clap", &Host::new("my app", "1.0"))
 ///         .recv_timeout(timeout)?;

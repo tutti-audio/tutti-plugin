@@ -20,12 +20,12 @@
 //! ```no_run
 //! use std::time::Duration;
 //!
-//! use tutti_plugin_client::Server;
+//! use tutti_plugin_client::{Server, Timeouts};
 //! use tutti_plugin_client::Host;
 //!
 //! # fn run(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 //! let timeout = Duration::from_secs(10);
-//! let server = Server::spawn(program, timeout)?;
+//! let server = Server::spawn(program, Timeouts::new().with_spawn(timeout)).recv()?;
 //!
 //! let host = Host::new("my app", "1.0");
 //! let (mut plugin, _reports) = server.load("Synth.clap", &host).recv_timeout(timeout)?;
@@ -64,8 +64,9 @@
 //! [`Processor`] does not keep the server running.
 //!
 //! A plugin that hangs takes its server with it only if you say how long is too long, with
-//! [`Server::set_timeouts`], or kill it, from any thread, with a [`Killer`]. By default a server is
-//! never killed for being slow.
+//! [`Server::set_timeouts`], or kill it, from any thread, with a [`Killer`]. By default a server
+//! that is not ready 30 seconds after its start is killed, and one that is ready never is for being
+//! slow.
 //!
 //! A server protects your app from crashes, not from malicious plugins: it has all the rights of
 //! your user.

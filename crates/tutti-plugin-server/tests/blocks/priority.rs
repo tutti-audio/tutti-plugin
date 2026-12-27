@@ -24,7 +24,9 @@ fn refused_server(rig: &Rig) -> Server {
     );
     fs::write(&program, script).expect("the script");
     fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("executable");
-    Server::spawn(&program, LIMIT).expect("the server starts")
+    Server::spawn(&program, Timeouts::new().with_spawn(LIMIT))
+        .recv()
+        .expect("the server starts")
 }
 
 /// A plugin that writes ones to its output, active in `mode`.

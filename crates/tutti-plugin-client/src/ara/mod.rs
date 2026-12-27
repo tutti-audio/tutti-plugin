@@ -37,7 +37,7 @@
 //! };
 //! use tutti_plugin_client::tutti_buffers::ChannelCount;
 //! use tutti_plugin_client::tutti_units::{SampleRate, Samples, Seconds};
-//! use tutti_plugin_client::Server;
+//! use tutti_plugin_client::{Server, Timeouts};
 //! use tutti_plugin_client::Host;
 //!
 //! /// Gives the plugin the audio of your app.
@@ -51,7 +51,7 @@
 //!
 //! # fn run(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 //! let limit = Duration::from_secs(10);
-//! let server = Server::spawn(program, limit)?;
+//! let server = Server::spawn(program, Timeouts::new().with_spawn(limit)).recv()?;
 //! let (mut plugin, _reports) = server
 //!     .load("/usr/lib/clap/example.clap", &Host::new("my host", "1.0"))
 //!     .recv_timeout(limit)?;

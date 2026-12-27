@@ -24,7 +24,15 @@ fn main() -> ExitCode {
     match name.as_str() {
         "fake-other-version" => hello.version.push_str("-other"),
         "fake-other-protocol" => hello.protocol += 1,
-        "fake-silent" => park(),
+        // Holds a lock for as long as it runs, for a test to see that it has ended.
+        "fake-silent" => {
+            let lock = std::env::current_exe()
+                .expect("a path")
+                .with_extension("lock");
+            let lock = std::fs::File::create(lock).expect("the lock file");
+            lock.lock().expect("locked");
+            park()
+        }
         "fake-exits" => return ExitCode::from(7),
         // Says hello as a server does, and reads nothing after.
         "fake-deaf" => {}

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use libtest_mimic::{Arguments, Failed, Trial};
 use tutti_plugin::scan::{Database, Scanned, Scanner, Status};
-use tutti_plugin::server::Server;
+use tutti_plugin::server::{Server, Timeouts};
 use tutti_plugin::{ChildProgram, Host};
 
 /// Only a hang runs this out.
@@ -31,7 +31,7 @@ fn main() {
 fn is_a_server(program: &ChildProgram) -> Result<(), Failed> {
     let folder = tempfile::tempdir()?;
     let file = install(folder.path());
-    let server = Server::spawn(program, LIMIT)?;
+    let server = Server::spawn(program, Timeouts::new().with_spawn(LIMIT)).recv()?;
     let (mut plugin, _reports) = server
         .load(&file, &Host::new("test", "1"))
         .recv_timeout(LIMIT)?;

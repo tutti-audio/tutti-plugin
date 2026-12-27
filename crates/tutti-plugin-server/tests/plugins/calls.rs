@@ -8,7 +8,7 @@ use tutti_plugin_client::tutti_plugin_types::{
     AudioPort, EventPort, Layout, ParamFlags, PortRole, Setup,
 };
 use tutti_plugin_client::tutti_units::{SampleRate, Samples};
-use tutti_plugin_client::{ErrorKind, Ports, Server, State, StatePurpose};
+use tutti_plugin_client::{ErrorKind, Ports, Server, State, StatePurpose, Timeouts};
 use tutti_plugin_db::{ClapId, Format, PluginId};
 use tutti_plugin_types::PluginSource;
 use tutti_shared_plugin::transcript::Kind;
@@ -156,7 +156,9 @@ fn a_state_longer_than_a_message_is_refused() {
 fn two_servers_never_give_two_plugins_one_id() {
     let rig = Rig::new();
     let first = server();
-    let second = Server::spawn(SERVER, LIMIT).unwrap();
+    let second = Server::spawn(SERVER, Timeouts::new().with_spawn(LIMIT))
+        .recv()
+        .unwrap();
     let file = rig.shared(Format::Clap);
     let ids = [
         load(&first, &file).id(),

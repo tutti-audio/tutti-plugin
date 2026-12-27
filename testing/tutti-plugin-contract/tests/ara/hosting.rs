@@ -113,8 +113,12 @@ pub(crate) enum Hosting {
 
 impl Hosting {
     pub(crate) fn server() -> Hosting {
-        let server = client::Server::spawn(example("contract-server"), LIMIT)
-            .unwrap_or_else(|e| panic!("the server does not start: {e}"));
+        let server = client::Server::spawn(
+            example("contract-server"),
+            client::Timeouts::new().with_spawn(LIMIT),
+        )
+        .recv()
+        .unwrap_or_else(|e| panic!("the server does not start: {e}"));
         Hosting::Server(server)
     }
 

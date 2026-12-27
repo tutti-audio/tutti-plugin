@@ -15,7 +15,7 @@ use libtest_mimic::{Arguments, Failed, Trial};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use tutti_plugin_client::Server;
+use tutti_plugin_client::{Server, Timeouts};
 use tutti_plugin_contract::{
     Ctx, Format, Hosting, Rig, Screen, cases, check_case, ratchet, server_cases,
     server_editor_cases, spec,
@@ -95,7 +95,8 @@ fn main() {
                 move || {
                     let rig = Rig::new();
                     let main = main_thread();
-                    let server = Server::spawn(server_path(), LIMIT)
+                    let server = Server::spawn(server_path(), Timeouts::new().with_spawn(LIMIT))
+                        .recv()
                         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
                     let ctx = Ctx {
                         rig: &rig,
@@ -114,7 +115,8 @@ fn main() {
                     let rig = Rig::new();
                     let main = main_thread();
                     let screen = Screen::new(&server_path());
-                    let server = Server::spawn(screen.server(), LIMIT)
+                    let server = Server::spawn(screen.server(), Timeouts::new().with_spawn(LIMIT))
+                        .recv()
                         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
                     let ctx = Ctx {
                         rig: &rig,

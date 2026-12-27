@@ -759,8 +759,12 @@ fn scale_grows(ctx: &Ctx<'_>, screen: &Screen) {
 /// A server with no `DISPLAY`: a plugin loads and runs as with one, and `open` says there is none.
 fn no_display(ctx: &Ctx<'_>, screen: &Screen) {
     let server = screen.x.link(&screen.server, "no-display");
-    let server = tutti_plugin_client::Server::spawn(server, LIMIT)
-        .unwrap_or_else(|e| panic!("the server does not start: {e}"));
+    let server = tutti_plugin_client::Server::spawn(
+        server,
+        tutti_plugin_client::Timeouts::new().with_spawn(LIMIT),
+    )
+    .recv()
+    .unwrap_or_else(|e| panic!("the server does not start: {e}"));
     let ctx = &Ctx {
         rig: ctx.rig,
         format: ctx.format,

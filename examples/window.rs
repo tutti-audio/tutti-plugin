@@ -11,7 +11,7 @@ use std::error::Error;
 use std::thread;
 use std::time::Duration;
 
-use tutti_plugin::server::Server;
+use tutti_plugin::server::{Server, Timeouts};
 use tutti_plugin::{ChildProgram, Host};
 
 /// How long to wait for the plugin before giving up.
@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args()
         .nth(1)
         .ok_or("usage: window <plugin file>")?;
-    let server = Server::spawn(&program, TIMEOUT)?;
+    let server = Server::spawn(&program, Timeouts::new().with_spawn(TIMEOUT)).recv()?;
     let host = Host::new("window example", "1.0");
     let (mut plugin, _reports) = server.load(path, &host).recv_timeout(TIMEOUT)?;
 
