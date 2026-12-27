@@ -16,11 +16,11 @@ pub(crate) enum Event {
 
 /// Who takes from the queue.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Taker {
+pub(crate) enum DrainKind {
     /// The main loop's pass, with no plugin on the stack.
-    Pass,
+    FullPass,
     /// A turn inside a wait, where a plugin may be on the stack ([`Served`](crate::os::Served)).
-    Turn,
+    RunLoopTurn,
 }
 
 /// The queue, in the order the client sent.
@@ -28,18 +28,21 @@ pub(crate) struct Inbox {
     events: Receiver<Event>,
     /// Taken off the queue by a turn and left for the pass; all that the queue holds comes after
     /// it.
-    left: Option<Event>,
+    held_back: Option<Event>,
 }
 
 impl Inbox {
     pub(crate) fn new(events: Receiver<Event>) -> Inbox {
-        Inbox { events, left: None }
+        Inbox {
+            events,
+            held_back: None,
+        }
     }
 
-    /// The next event for `taker`, without waiting; `None` when there is none it may take. A turn
-    /// takes nothing that ends something, and so nothing after it either.
-    pub(crate) fn next(&mut self, taker: Taker) -> Option<Event> {
-        let event = match self.left.take() {
+    /// The next event for `drain_kind`, without waiting; `None` when there is none it may take. A
+    /// turn takes nothing that ends something, and so nothing after it either.
+    pub(crate) fn next(&mut self, drain_kind: DrainKind) -> Option<Event> {
+        let event = match self.held_back.take() {
             Some(event) => event,
             None => match self.events.try_recv() {
                 Ok(event) => event,
@@ -47,8 +50,8 @@ impl Inbox {
                 Err(TryRecvError::Empty) => return None,
             },
         };
-        if taker == Taker::Turn && ends(&event) {
-            self.left = Some(event);
+        if drain_kind == DrainKind::RunLoopTurn && must_wait_for_pass(&event) {
+            self.held_back = Some(event);
             return None;
         }
         Some(event)
@@ -56,7 +59,7 @@ impl Inbox {
 }
 
 /// Whether doing `event` may end an editor, an activation or a plugin.
-fn ends(event: &Event) -> bool {
+fn must_wait_for_pass(event: &Event) -> bool {
     let Event::Message(message, _) = event else {
         return true;
     };

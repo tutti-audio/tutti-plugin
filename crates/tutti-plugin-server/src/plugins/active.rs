@@ -10,22 +10,22 @@ use tutti_plugin_types::{ControllerCounts, Error, ErrorKind, InstanceId, Notice,
 use tutti_plugin_wire::Answer;
 use tutti_units::Normalized;
 
-use crate::audio::{self, Either, Running, Signal, Width};
+use crate::audio::{self, AnyProcessor, AudioSignals, AudioThread, SampleWidth};
 use crate::os::CurrentWorkgroup;
 use crate::plugins::{State, closed};
 
 /// How an activation is to end.
 #[derive(Clone, Copy)]
-pub(super) enum End {
+pub(super) enum ActivationEnd {
     Deactivate,
     Close,
 }
 
-impl End {
+impl ActivationEnd {
     pub(super) fn name(self) -> &'static str {
         match self {
-            End::Deactivate => "deactivate",
-            End::Close => "close",
+            ActivationEnd::Deactivate => "deactivate",
+            ActivationEnd::Close => "close",
         }
     }
 }
@@ -34,26 +34,26 @@ pub(super) struct Active {
     /// `None` once the app dropped it.
     pub(super) controller: Option<Controller>,
     /// The audio thread, until it is joined.
-    thread: Option<std::thread::JoinHandle<Either>>,
+    thread: Option<std::thread::JoinHandle<AnyProcessor>>,
     /// The processor, once the thread has given it back.
-    pub(super) processor: Option<Either>,
+    pub(super) processor: Option<AnyProcessor>,
     /// The call that waits for the activation to end.
-    pub(super) ending: Option<(u64, End)>,
+    pub(super) requested_end: Option<(u64, ActivationEnd)>,
     /// The app dropped the controller.
-    pub(super) abandoned: bool,
+    pub(super) is_abandoned: bool,
     /// The counts the client was last told.
-    sent: ControllerCounts,
+    sent_counts: ControllerCounts,
     /// Whether the controller is told each value beside the processor (VST 3 and Audio Units).
-    is_told: bool,
+    takes_values_at_once: bool,
     /// The mark of the last values the controller was told.
-    pub(super) told_mark: u64,
+    pub(super) controller_mark: u64,
     sent_mark: u64,
 }
 
 /// An activation that has ended.
-pub(super) struct Ended {
+pub(super) struct FinishedActivation {
     pub(super) call: u64,
-    pub(super) how: End,
+    pub(super) end_kind: ActivationEnd,
     pub(super) answer: Result<Answer, Error>,
     /// The plugin, inactive again, with its last notices.
     pub(super) plugin: Option<(Plugin, Vec<Notice>)>,
@@ -61,16 +61,16 @@ pub(super) struct Ended {
 
 /// Activates `plugin` and starts its audio thread. Returns what the instance now is (nothing, for a
 /// plugin that was lost) and the answer.
-pub(super) fn activate<F: Width>(
+pub(super) fn activate<F: SampleWidth>(
     id: InstanceId,
     plugin: Plugin,
     setup: Setup,
     handles: Vec<OwnedHandle>,
     edits: &[(ParamId, Normalized)],
-    signal: &Arc<Signal>,
+    signal: &Arc<AudioSignals>,
     workgroup: CurrentWorkgroup,
 ) -> (Option<State>, Result<Answer, Error>) {
-    let responder = match audio::open::<F>(handles, &setup) {
+    let responder = match audio::open_responder::<F>(handles, &setup) {
         Ok(responder) => responder,
         Err(error) => return (Some(State::Inactive(plugin)), Err(error)),
     };
@@ -85,7 +85,7 @@ pub(super) fn activate<F: Width>(
         // A read-only parameter's is its controller's already, and no app could set it either.
         let _ = controller.set(param, value);
     }
-    signal.begin();
+    signal.reset_for_activation();
     let accepts = Box::new(processor.accepts().clone());
     let name = format!("tp-audio-{}", id.0);
     let params: Vec<_> = controller
@@ -94,7 +94,7 @@ pub(super) fn activate<F: Width>(
         .map(|(id, writable)| (id, writable.err()))
         .collect();
     let signal = Arc::clone(signal);
-    let Running { thread, realtime } = match audio::start(
+    let AudioThread { thread, realtime } = match audio::start_audio_thread(
         name,
         responder,
         processor,
@@ -111,7 +111,7 @@ pub(super) fn activate<F: Width>(
             return (plugin, Err(error));
         }
     };
-    let is_told = matches!(controller.plugin_id().format(), Format::Vst3 | Format::Au);
+    let takes_values_at_once = matches!(controller.plugin_id().format(), Format::Vst3 | Format::Au);
     let answer = Answer::Activated {
         activation: controller.activation().clone(),
         params,
@@ -123,11 +123,11 @@ pub(super) fn activate<F: Width>(
         controller: Some(controller),
         thread: Some(thread),
         processor: None,
-        ending: None,
-        abandoned: false,
-        sent: ControllerCounts::default(),
-        is_told,
-        told_mark: 0,
+        requested_end: None,
+        is_abandoned: false,
+        sent_counts: ControllerCounts::default(),
+        takes_values_at_once,
+        controller_mark: 0,
         sent_mark: 0,
     };
     (Some(State::Active(Box::new(active))), Ok(answer))
@@ -139,14 +139,14 @@ impl Active {
     }
 
     /// The notices, and the controller's counts when they have changed.
-    pub(super) fn take(&mut self) -> (Vec<Notice>, Option<ControllerCounts>) {
+    pub(super) fn take_notices_and_counts(&mut self) -> (Vec<Notice>, Option<ControllerCounts>) {
         let Some(controller) = &mut self.controller else {
             return (Vec::new(), None);
         };
         let notices = controller.take_notices();
         let now = controller.counts();
-        let changed = (now != self.sent).then(|| {
-            self.sent = now;
+        let changed = (now != self.sent_counts).then(|| {
+            self.sent_counts = now;
             now
         });
         (notices, changed)
@@ -155,10 +155,10 @@ impl Active {
     /// Takes the processor back from an audio thread that has stopped.
     /// The mark the client is now to hear of, if it is further than the last one. Asked before the
     /// notices are taken, so that it goes after all that was reported before it.
-    pub(super) fn further(&mut self, signal: &Signal) -> Option<u64> {
-        let mark = match self.is_told {
-            true => signal.reached().min(self.told_mark),
-            false => signal.reached(),
+    pub(super) fn newly_reached_mark(&mut self, signal: &AudioSignals) -> Option<u64> {
+        let mark = match self.takes_values_at_once {
+            true => signal.reached_mark().min(self.controller_mark),
+            false => signal.reached_mark(),
         };
         (mark > self.sent_mark).then(|| {
             self.sent_mark = mark;
@@ -166,8 +166,8 @@ impl Active {
         })
     }
 
-    pub(super) fn join(&mut self, signal: &Signal) {
-        if signal.stopped()
+    pub(super) fn join_if_stopped(&mut self, signal: &AudioSignals) {
+        if signal.is_stopped()
             && let Some(thread) = self.thread.take()
         {
             // A thread that panics ends this process, so a join gives the processor.
@@ -176,26 +176,31 @@ impl Active {
     }
 
     /// Deactivates or closes. The controller and the processor must be there.
-    pub(super) fn finish(mut self) -> Option<Ended> {
-        let (call, how) = self.ending.take()?;
+    pub(super) fn finish(mut self) -> Option<FinishedActivation> {
+        let (call, end_kind) = self.requested_end.take()?;
         let (controller, processor) = (self.controller.take()?, self.processor.take()?);
-        let failed = |error: Error| Ended {
+        let failed = |error: Error| FinishedActivation {
             call,
-            how,
+            end_kind,
             answer: Err(error),
             plugin: None,
         };
-        let refused = |why: &str| Error::new(ErrorKind::Busy, format!("{}: {why}", how.name()));
-        Some(match how {
-            End::Deactivate => {
+        let refused =
+            |why: &str| Error::new(ErrorKind::Busy, format!("{}: {why}", end_kind.name()));
+        Some(match end_kind {
+            ActivationEnd::Deactivate => {
                 let deactivated = match processor {
-                    Either::Single(processor) => controller.deactivate(processor).map_err(drop),
-                    Either::Double(processor) => controller.deactivate(processor).map_err(drop),
+                    AnyProcessor::Single(processor) => {
+                        controller.deactivate(processor).map_err(drop)
+                    }
+                    AnyProcessor::Double(processor) => {
+                        controller.deactivate(processor).map_err(drop)
+                    }
                 };
                 match deactivated {
-                    Ok(deactivated) => Ended {
+                    Ok(deactivated) => FinishedActivation {
                         call,
-                        how,
+                        end_kind,
                         answer: Ok(Answer::Deactivated {
                             stop_error: deactivated.stop_error,
                             pending: deactivated.pending,
@@ -205,15 +210,15 @@ impl Active {
                     Err(()) => failed(refused("the plugin was not deactivated")),
                 }
             }
-            End::Close => {
+            ActivationEnd::Close => {
                 let closed = match processor {
-                    Either::Single(processor) => controller.close(processor).map_err(drop),
-                    Either::Double(processor) => controller.close(processor).map_err(drop),
+                    AnyProcessor::Single(processor) => controller.close(processor).map_err(drop),
+                    AnyProcessor::Double(processor) => controller.close(processor).map_err(drop),
                 };
                 match closed {
-                    Ok(closed) => Ended {
+                    Ok(closed) => FinishedActivation {
                         call,
-                        how,
+                        end_kind,
                         answer: Ok(Answer::Closed(closed)),
                         plugin: None,
                     },

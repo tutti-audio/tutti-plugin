@@ -10,7 +10,7 @@ use tutti_rt_main_thread::MainThreadMarker;
 use crate::clap::Requests;
 use crate::clap::error_map;
 use crate::clap::menu;
-use crate::editor::Resize;
+use crate::editor::ResizeAnswer;
 use crate::format::only;
 use crate::menu::Menus;
 use tutti_plugin_types::Host;
@@ -24,7 +24,7 @@ pub(crate) fn load(
     path: &Path,
     id: Option<&ClapId>,
     host: &Host,
-    resize: Resize,
+    resize: ResizeAnswer,
     menus: Menus,
 ) -> Result<Plugin<Inactive>, Error> {
     let call = "load";

@@ -8,16 +8,16 @@ fn an_edit_replaces_a_value_not_yet_sent() {
     let (values, mut waiting) = channel(vec![(id, None)]);
     let edited = Normalized::new(0.25).expect("normalized");
     let set = Normalized::new(0.75).expect("normalized");
-    values.set().store(id, set).expect("a value");
-    waiting.sweep();
-    assert_eq!(waiting.sendable(8), 1);
-    values.set().edited(id, edited);
-    waiting.sweep();
-    assert_eq!(waiting.sendable(8), 0);
-    assert_eq!(values.set().pending(), [(id, edited)]);
-    let generation = waiting.sent(0).expect("nothing left to send");
-    waiting.applied(generation);
-    assert_eq!(values.set().pending(), []);
+    values.lock_table().store(id, set).expect("a value");
+    waiting.collect_written();
+    assert_eq!(waiting.sendable_count(8), 1);
+    values.lock_table().record_plugin_edit(id, edited);
+    waiting.collect_written();
+    assert_eq!(waiting.sendable_count(8), 0);
+    assert_eq!(values.lock_table().pending(), [(id, edited)]);
+    let generation = waiting.mark_sent(0).expect("nothing left to send");
+    waiting.set_applied(generation);
+    assert_eq!(values.lock_table().pending(), []);
 }
 
 fn value(value: f64) -> Normalized {
@@ -31,12 +31,15 @@ fn a_value_set_during_a_restore_stays() {
     let (a, b) = (ParamId::new(1), ParamId::new(2));
     let (values, _waiting) = channel(vec![(a, None), (b, None)]);
     values.begin_restore();
-    values.set().store(a, value(0.75)).expect("a value");
+    values.lock_table().store(a, value(0.75)).expect("a value");
     let after = values
-        .set()
-        .answer_restore(Some(vec![(a, value(0.25)), (b, value(0.5))]));
-    assert_eq!(after.set, [(b, value(0.5))]);
-    assert_eq!(values.set().pending(), [(a, value(0.75)), (b, value(0.5))]);
+        .lock_table()
+        .finish_restore(Some(vec![(a, value(0.25)), (b, value(0.5))]));
+    assert_eq!(after.set_values, [(b, value(0.5))]);
+    assert_eq!(
+        values.lock_table().pending(),
+        [(a, value(0.75)), (b, value(0.5))]
+    );
 }
 
 /// A value set while a restore is unanswered is not sent until the answer is dealt with.
@@ -46,19 +49,19 @@ fn no_value_is_sent_while_a_restore_is_unanswered() {
     let (values, mut waiting) = channel(vec![(id, None)]);
     values.begin_restore();
     values.begin_restore();
-    values.set().store(id, value(0.75)).expect("a value");
-    waiting.sweep();
-    assert_eq!(waiting.sendable(8), 0);
-    drop(values.set().answer_restore(Some(Vec::new())));
-    waiting.sweep();
-    assert_eq!(waiting.sendable(8), 0, "the second is unanswered");
-    let after = values.set().answer_restore(None);
-    waiting.sweep();
-    assert_eq!(waiting.sendable(8), 0, "its answer is not dealt with");
+    values.lock_table().store(id, value(0.75)).expect("a value");
+    waiting.collect_written();
+    assert_eq!(waiting.sendable_count(8), 0);
+    drop(values.lock_table().finish_restore(Some(Vec::new())));
+    waiting.collect_written();
+    assert_eq!(waiting.sendable_count(8), 0, "the second is unanswered");
+    let after = values.lock_table().finish_restore(None);
+    waiting.collect_written();
+    assert_eq!(waiting.sendable_count(8), 0, "its answer is not dealt with");
     drop(after);
-    waiting.sweep();
-    assert_eq!(waiting.sendable(8), 1);
-    assert_eq!(waiting.restores(), 2);
+    waiting.collect_written();
+    assert_eq!(waiting.sendable_count(8), 1);
+    assert_eq!(waiting.restore_count(), 2);
 }
 
 /// Of two restores on their way, the values of the first are gone when the second succeeds.
@@ -68,10 +71,12 @@ fn a_later_restore_replaces_the_values_of_an_earlier_one() {
     let (values, _waiting) = channel(vec![(id, None)]);
     values.begin_restore();
     values.begin_restore();
-    values.set().answer_restore(Some(vec![(id, value(0.25))]));
-    assert_eq!(values.set().pending(), []);
-    values.set().answer_restore(Some(Vec::new()));
-    assert_eq!(values.set().pending(), []);
+    values
+        .lock_table()
+        .finish_restore(Some(vec![(id, value(0.25))]));
+    assert_eq!(values.lock_table().pending(), []);
+    values.lock_table().finish_restore(Some(Vec::new()));
+    assert_eq!(values.lock_table().pending(), []);
 }
 
 /// Of two restores on their way, the values of the first stand when the second fails, less one set between them.
@@ -80,13 +85,16 @@ fn a_failed_restore_leaves_the_values_of_the_one_before() {
     let (a, b) = (ParamId::new(1), ParamId::new(2));
     let (values, _waiting) = channel(vec![(a, None), (b, None)]);
     values.begin_restore();
-    values.set().store(a, value(0.75)).expect("a value");
+    values.lock_table().store(a, value(0.75)).expect("a value");
     values.begin_restore();
     values
-        .set()
-        .answer_restore(Some(vec![(a, value(0.25)), (b, value(0.5))]));
-    values.set().answer_restore(None);
-    assert_eq!(values.set().pending(), [(a, value(0.75)), (b, value(0.5))]);
+        .lock_table()
+        .finish_restore(Some(vec![(a, value(0.25)), (b, value(0.5))]));
+    values.lock_table().finish_restore(None);
+    assert_eq!(
+        values.lock_table().pending(),
+        [(a, value(0.75)), (b, value(0.5))]
+    );
 }
 
 /// An Audio Unit has its own edit: a value set before it is neither sent nor pending, and another parameter's stays.
@@ -94,10 +102,13 @@ fn a_failed_restore_leaves_the_values_of_the_one_before() {
 fn a_units_edit_drops_the_value_set_before_it() {
     let (a, b) = (ParamId::new(1), ParamId::new(2));
     let (values, mut waiting) = channel(vec![(a, None), (b, None)]);
-    values.set().store(a, value(0.25)).expect("a value");
-    values.set().store(b, value(0.5)).expect("a value");
-    values.set().replaced_one(a);
-    waiting.sweep();
-    assert_eq!(waiting.first(8).collect::<Vec<_>>(), [(b, value(0.5))]);
-    assert_eq!(values.set().pending(), [(b, value(0.5))]);
+    values.lock_table().store(a, value(0.25)).expect("a value");
+    values.lock_table().store(b, value(0.5)).expect("a value");
+    values.lock_table().drop_unsent_value(a);
+    waiting.collect_written();
+    assert_eq!(
+        waiting.first_unsent(8).collect::<Vec<_>>(),
+        [(b, value(0.5))]
+    );
+    assert_eq!(values.lock_table().pending(), [(b, value(0.5))]);
 }

@@ -14,34 +14,34 @@ use crate::{Controller, Plugin};
 use tutti_plugin_types::Reply;
 
 thread_local! {
-    static DEFER_DESTROY: Cell<bool> = const { Cell::new(false) };
+    static IS_DESTROY_DEFERRED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether this thread is inside [`Editor::defer_destroy`].
 #[cfg(feature = "clap")]
 pub(crate) fn destroy_is_deferred() -> bool {
-    DEFER_DESTROY.get()
+    IS_DESTROY_DEFERRED.get()
 }
 
 /// The app's answer to a resize the plugin asks for, shared with the binding's host.
-pub(crate) type Resize = Rc<RefCell<Box<dyn FnMut(EditorSize) -> bool>>>;
+pub(crate) type ResizeAnswer = Rc<RefCell<Box<dyn FnMut(EditorSize) -> bool>>>;
 
 /// The answer while no editor is open.
-pub(crate) fn no_answer() -> Box<dyn FnMut(EditorSize) -> bool> {
+pub(crate) fn no_resize_answer() -> Box<dyn FnMut(EditorSize) -> bool> {
     Box::new(|_| false)
 }
 
 /// Drops the app's answer of an editor that did not open.
-fn forget(resize: &Resize, menus: &Menus) {
-    *resize.borrow_mut() = no_answer();
+fn drop_resize_answer(resize: &ResizeAnswer, menus: &Menus) {
+    *resize.borrow_mut() = no_resize_answer();
     menus.set_in_window(false);
 }
 
 /// Drops the app's answer and the plugin's menu of an editor that a take ended, as
 /// [`Editor::close`] does.
-fn forget_ended(binding: &mut dyn EditorBinding, resize: &Resize, menus: &Menus) {
+fn drop_ended_editor_answer(binding: &mut dyn EditorBinding, resize: &ResizeAnswer, menus: &Menus) {
     if !binding.is_open() {
-        *resize.borrow_mut() = no_answer();
+        *resize.borrow_mut() = no_resize_answer();
         menus.editor_closed();
     }
 }
@@ -50,7 +50,7 @@ fn forget_ended(binding: &mut dyn EditorBinding, resize: &Resize, menus: &Menus)
 pub(crate) type BeforeAttach = Box<dyn FnMut(EditorSize, bool)>;
 
 /// How far an [`EditorBinding::open`] got.
-pub(crate) enum Opened {
+pub(crate) enum OpenProgress {
     /// The editor is in the window.
     Open,
     /// The plugin makes the editor while the event loop runs. The answer is the size it has in the
@@ -61,7 +61,7 @@ pub(crate) enum Opened {
 /// What a format does for an [`Editor`]. Each call that needs an open editor refuses without one.
 pub(crate) trait EditorBinding {
     /// Whether the plugin has an editor for this window system.
-    fn available(&mut self) -> bool;
+    fn has_editor(&mut self) -> bool;
 
     /// Whether an editor is in a window, or on its way there.
     fn is_open(&mut self) -> bool;
@@ -74,7 +74,7 @@ pub(crate) trait EditorBinding {
         parent: Box<dyn HasWindowHandle>,
         scale: f64,
         sized: Option<BeforeAttach>,
-    ) -> Result<Opened, Error>;
+    ) -> Result<OpenProgress, Error>;
 
     /// Tells an attached editor it has the keyboard focus, or has lost it.
     fn set_focused(&mut self, _focused: bool) {}
@@ -184,7 +184,7 @@ pub(crate) trait EditorBinding {
 ///   cause X11 errors when they open, and Xlib's own handler ends your app.
 pub struct Editor<'a> {
     binding: &'a mut dyn EditorBinding,
-    resize: &'a Resize,
+    resize: &'a ResizeAnswer,
     menus: &'a Menus,
 }
 
@@ -197,10 +197,10 @@ impl fmt::Debug for Editor<'_> {
 impl<'a> Editor<'a> {
     fn new(
         binding: &'a mut dyn EditorBinding,
-        resize: &'a Resize,
+        resize: &'a ResizeAnswer,
         menus: &'a Menus,
     ) -> Option<Editor<'a>> {
-        binding.available().then_some(Editor {
+        binding.has_editor().then_some(Editor {
             binding,
             resize,
             menus,
@@ -244,8 +244,8 @@ impl<'a> Editor<'a> {
         resize: impl FnMut(EditorSize) -> bool + 'static,
     ) -> Reply<EditorSize> {
         match self.open_with(Box::new(parent), scale, Box::new(resize), None) {
-            Ok(Opened::Open) => Reply::ready(self.size().inspect_err(|_| self.close())),
-            Ok(Opened::Opening(reply)) => reply,
+            Ok(OpenProgress::Open) => Reply::ready(self.size().inspect_err(|_| self.close())),
+            Ok(OpenProgress::Opening(reply)) => reply,
             Err(error) => Reply::ready(Err(error)),
         }
     }
@@ -256,7 +256,7 @@ impl<'a> Editor<'a> {
         scale: f64,
         resize: Box<dyn FnMut(EditorSize) -> bool>,
         sized: Option<BeforeAttach>,
-    ) -> Result<Opened, Error> {
+    ) -> Result<OpenProgress, Error> {
         check_scale("open", scale)?;
         if self.binding.is_open() {
             // The binding refuses it; the open editor keeps its answer.
@@ -266,23 +266,23 @@ impl<'a> Editor<'a> {
         // Before the plugin is called: it may ask for a menu from inside.
         self.menus.set_in_window(true);
         match self.binding.open(parent, scale, sized) {
-            Ok(Opened::Open) => Ok(Opened::Open),
-            Ok(Opened::Opening(reply)) => {
+            Ok(OpenProgress::Open) => Ok(OpenProgress::Open),
+            Ok(OpenProgress::Opening(reply)) => {
                 let (resize, menus) = (Rc::clone(self.resize), self.menus.clone());
-                Ok(Opened::Opening(crate::reply::then_on_this_thread(
+                Ok(OpenProgress::Opening(crate::reply::then_on_this_thread(
                     reply,
                     move |opened| {
                         // An editor closed on its way is `Gone`: the close put these back, and another may be open now.
                         opened.inspect_err(|error| {
                             if error.kind() != ErrorKind::Gone {
-                                forget(&resize, &menus);
+                                drop_resize_answer(&resize, &menus);
                             }
                         })
                     },
                 )))
             }
             Err(error) => {
-                forget(self.resize, self.menus);
+                drop_resize_answer(self.resize, self.menus);
                 Err(error)
             }
         }
@@ -314,8 +314,8 @@ impl<'a> Editor<'a> {
     ) -> Reply<()> {
         let sized: BeforeAttach = Box::new(sized);
         match self.open_with(Box::new(parent), scale, Box::new(resize), Some(sized)) {
-            Ok(Opened::Open) => Reply::ready(Ok(())),
-            Ok(Opened::Opening(reply)) => {
+            Ok(OpenProgress::Open) => Reply::ready(Ok(())),
+            Ok(OpenProgress::Opening(reply)) => {
                 crate::reply::then_on_this_thread(reply, |opened| opened.map(drop))
             }
             Err(error) => Reply::ready(Err(error)),
@@ -426,15 +426,15 @@ impl<'a> Editor<'a> {
     /// ```
     pub fn defer_destroy<R>(body: impl FnOnce() -> R) -> R {
         /// Puts back what was there, also past a panic.
-        struct Restore(bool);
+        struct DeferDestroyReset(bool);
 
-        impl Drop for Restore {
+        impl Drop for DeferDestroyReset {
             fn drop(&mut self) {
-                DEFER_DESTROY.set(self.0);
+                IS_DESTROY_DEFERRED.set(self.0);
             }
         }
 
-        let _restore = Restore(DEFER_DESTROY.replace(true));
+        let _restore = DeferDestroyReset(IS_DESTROY_DEFERRED.replace(true));
         body()
     }
 
@@ -447,7 +447,7 @@ impl<'a> Editor<'a> {
             self.menus.editor_closed();
         }
         self.binding.close();
-        *self.resize.borrow_mut() = no_answer();
+        *self.resize.borrow_mut() = no_resize_answer();
     }
 }
 
@@ -492,13 +492,13 @@ pub(crate) fn plugin_size(call: &str, width: i64, height: i64) -> Result<EditorS
 
 /// Asks the app whether its window takes the size the plugin wants. No size, or an app already
 /// answering, is no.
-pub(crate) fn answer(resize: &Resize, width: i64, height: i64) -> bool {
+pub(crate) fn answer(resize: &ResizeAnswer, width: i64, height: i64) -> bool {
     editor_size(width, height)
         .is_some_and(|size| resize.try_borrow_mut().is_ok_and(|mut resize| resize(size)))
 }
 
 /// What a call that needs an open editor answers without one.
-pub(crate) fn not_open(call: &str) -> Error {
+pub(crate) fn editor_not_open_error(call: &str) -> Error {
     Error::new(
         ErrorKind::InvalidInput,
         format!("{call}: no editor is open"),
@@ -507,8 +507,8 @@ pub(crate) fn not_open(call: &str) -> Error {
 
 impl Plugin {
     /// Drops the app's answer when no editor is open any more.
-    pub(crate) fn forget_ended_editor(&mut self) {
-        each_format!(&mut self.loaded, Loaded(plugin) => forget_ended(plugin, &self.resize, &self.menus));
+    pub(crate) fn drop_answer_if_editor_closed(&mut self) {
+        each_format!(&mut self.loaded, Loaded(plugin) => drop_ended_editor_answer(plugin, &self.resize, &self.menus));
     }
 
     /// Returns the plugin's editor, or `None` if the plugin has no window for this platform.
@@ -521,8 +521,8 @@ impl Plugin {
 
 impl Controller {
     /// Drops the app's answer when no editor is open any more.
-    pub(crate) fn forget_ended_editor(&mut self) {
-        forget_ended(self.binding.editor(), &self.resize, &self.inner.menus);
+    pub(crate) fn drop_answer_if_editor_closed(&mut self) {
+        drop_ended_editor_answer(self.binding.editor(), &self.resize, &self.inner.menus);
     }
 
     /// Returns the plugin's editor, like [`Plugin::editor`].
@@ -541,7 +541,7 @@ mod tests {
     fn a_resize_to_no_size_is_refused_without_asking_the_app() {
         let asked = Rc::new(Cell::new(0));
         let count = Rc::clone(&asked);
-        let resize: Resize = Rc::new(RefCell::new(Box::new(move |_| {
+        let resize: ResizeAnswer = Rc::new(RefCell::new(Box::new(move |_| {
             count.set(count.get() + 1);
             true
         })));
@@ -556,7 +556,7 @@ mod tests {
 
     #[test]
     fn a_resize_during_the_answer_is_refused_without_asking_the_app_again() {
-        let resize: Resize = Rc::new(RefCell::new(no_answer()));
+        let resize: ResizeAnswer = Rc::new(RefCell::new(no_resize_answer()));
         let asked = Rc::new(Cell::new(0));
         let (again, count) = (Rc::clone(&resize), Rc::clone(&asked));
         *resize.borrow_mut() = Box::new(move |_| {
@@ -566,6 +566,6 @@ mod tests {
         });
         assert!(answer(&resize, 1, 1));
         assert_eq!(asked.get(), 1);
-        *resize.borrow_mut() = no_answer();
+        *resize.borrow_mut() = no_resize_answer();
     }
 }

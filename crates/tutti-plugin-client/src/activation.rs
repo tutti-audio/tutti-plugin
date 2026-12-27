@@ -22,8 +22,8 @@ use crate::gestures::Gestures;
 use crate::notice_tracker::NoticeTracker;
 use crate::plugin::Identity;
 use crate::reply::{another, lost, ready};
-use crate::reports::{Mark, Queue, Report, next_mark};
-use crate::values::{self, Values};
+use crate::reports::{Mark, Report, ReportQueue, next_mark};
+use crate::values::{self, SharedValues};
 use crate::{Editor, Plugin, Processor, Reply};
 use tutti_plugin_wire::block::Shape;
 use tutti_plugin_wire::{Answer, Ask};
@@ -44,14 +44,19 @@ pub type Deactivate<F> = Reply<Deactivated<Plugin>, Failed<Option<(Controller, P
 pub type Close<F> = Reply<Closed, Failed<Option<(Controller, Processor<F>)>>>;
 
 /// The slots of an activation's exchange. Two: the request that is out and the one after a miss.
-const DEPTH: usize = 2;
+const EXCHANGE_DEPTH: usize = 2;
 
 pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
-    let (connection, instance, identity, editor) = plugin.pass_on();
-    let of_failed = Arc::clone(&identity);
-    let back = move |connection, error: Error| {
+    let (connection, instance, identity, has_editor) = plugin.into_parts();
+    let identity_for_failure = Arc::clone(&identity);
+    let give_plugin_back = move |connection, error: Error| {
         Err(Failed::new(
-            Some(Plugin::new(connection, instance, of_failed, editor)),
+            Some(Plugin::new(
+                connection,
+                instance,
+                identity_for_failure,
+                has_editor,
+            )),
             error,
         ))
     };
@@ -59,35 +64,35 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
     let (exchange, handles) = match exchange(&shape) {
         Ok(made) => made,
         Err(error) => {
-            return connection.refused(
-                Plugin::new(Arc::clone(&connection), instance, identity, editor),
+            return connection.refused_reply(
+                Plugin::new(Arc::clone(&connection), instance, identity, has_editor),
                 error,
             );
         }
     };
     let alive = Arc::new(());
-    connection.watch(exchange.disconnect_handle(), Arc::downgrade(&alive));
-    let link = Arc::downgrade(&connection);
+    connection.disconnect_at_exit(exchange.disconnect_handle(), Arc::downgrade(&alive));
+    let weak_connection = Arc::downgrade(&connection);
     let Some(reports) = connection.reports(instance) else {
-        return connection.refused(
-            Plugin::new(Arc::clone(&connection), instance, identity, editor),
+        return connection.refused_reply(
+            Plugin::new(Arc::clone(&connection), instance, identity, has_editor),
             Error::new(ErrorKind::Gone, "activate: the plugin was closed"),
         );
     };
     // What the app has not taken: the activation satisfies some of it, and its processor is owed
     // the edits, unless it is an Audio Unit's, which has them.
-    let untaken = reports.position();
+    let report_position = reports.last_report_number();
     let edits = match identity.plugin_id.format() {
         Format::Au => Vec::new(),
-        _ => edited(&reports.edits()),
+        _ => edited_values(&reports.queued_edits()),
     };
     let ask = Ask::Activate {
         setup,
         wide: F::WIDTH == <f64 as Float>::WIDTH,
         edits,
     };
-    connection.ask_as(instance, ask, handles, move |answer| {
-        let connection = link.upgrade().ok_or_else(|| {
+    connection.ask_with_handles(instance, ask, handles, move |answer| {
+        let connection = weak_connection.upgrade().ok_or_else(|| {
             lost(Error::new(
                 ErrorKind::Gone,
                 "activate: the server was dropped",
@@ -102,7 +107,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                 accepts,
             }) => {
                 // The activation read the ports, parameters, latency and tail again.
-                reports.retain_before(untaken, Notice::before_activation);
+                reports.rewrite_notices_until(report_position, Notice::before_activation);
                 reports.set_tail(activation.tail());
                 let (values, waiting) = values::channel(params);
                 let gestures = Arc::new(Gestures::new(waiting.ids()));
@@ -111,9 +116,9 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                     gestures: Arc::clone(&gestures),
                     values: Arc::clone(&values),
                 };
-                connection.track(instance, tracker);
-                let ended = Arc::new(AtomicBool::new(false));
-                connection.flag_gone(Arc::downgrade(&ended));
+                connection.set_tracker(instance, tracker);
+                let has_ended = Arc::new(AtomicBool::new(false));
+                connection.flag_at_exit(Arc::downgrade(&has_ended));
                 let processor = Processor::new(
                     instance,
                     exchange,
@@ -121,7 +126,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                     waiting,
                     *accepts,
                     gestures,
-                    Arc::clone(&ended),
+                    Arc::clone(&has_ended),
                     alive,
                     Arc::clone(&reports),
                 );
@@ -132,45 +137,46 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                     activation,
                     bypass_param,
                     values,
-                    ended,
+                    has_ended,
                     realtime,
-                    editor,
+                    has_editor,
                     open: true,
                     reports,
                 };
                 Ok((controller, processor))
             }
-            Ok(_) => back(connection, another("activate")),
+            Ok(_) => give_plugin_back(connection, another("activate")),
             Err(error) if error.kind() == ErrorKind::Gone => {
                 connection.remove(instance);
                 Err(lost(error))
             }
-            Err(error) => back(connection, error),
+            Err(error) => give_plugin_back(connection, error),
         }
     })
 }
 
 /// An exchange of `shape`'s slots, and the handles of the server's end.
 fn exchange(shape: &Shape) -> Result<(Requester, Vec<tutti_ipc_channel::OwnedHandle>), Error> {
-    let slots = Slots::new(shape.request_len(), shape.reply_len(), DEPTH).map_err(|e| {
-        Error::new(
-            ErrorKind::Unsupported,
-            "activate: the blocks of this setup are too large to carry to the server",
-        )
-        .with_source(e)
-    })?;
+    let slots =
+        Slots::new(shape.request_len(), shape.reply_len(), EXCHANGE_DEPTH).map_err(|e| {
+            Error::new(
+                ErrorKind::Unsupported,
+                "activate: the blocks of this setup are too large to carry to the server",
+            )
+            .with_source(e)
+        })?;
     let failed = || {
         Error::new(
             ErrorKind::Io,
             "activate: no shared memory for the plugin's blocks",
         )
     };
-    let (exchange, peer) = Requester::create(slots).map_err(|e| failed().with_source(e))?;
-    Ok((exchange, peer.into()))
+    let (exchange, peer_handles) = Requester::create(slots).map_err(|e| failed().with_source(e))?;
+    Ok((exchange, peer_handles.into()))
 }
 
 /// The last value the user set of each parameter among `notices`, which are edits.
-fn edited(notices: &[Notice]) -> Vec<(ParamId, Normalized)> {
+fn edited_values(notices: &[Notice]) -> Vec<(ParamId, Normalized)> {
     let mut values = Vec::new();
     for notice in notices {
         if let &Notice::Edit {
@@ -178,14 +184,14 @@ fn edited(notices: &[Notice]) -> Vec<(ParamId, Normalized)> {
             kind: EditKind::Value(value),
         } = notice
         {
-            merge(&mut values, vec![(id, value)]);
+            merge_values(&mut values, vec![(id, value)]);
         }
     }
     values
 }
 
 /// `values`, with those of `over` in place of their parameter's, in id order.
-fn merge(values: &mut Vec<(ParamId, Normalized)>, over: Vec<(ParamId, Normalized)>) {
+fn merge_values(values: &mut Vec<(ParamId, Normalized)>, over: Vec<(ParamId, Normalized)>) {
     values.retain(|(id, _)| over.binary_search_by_key(id, |(id, _)| *id).is_err());
     values.extend(over);
     values.sort_by_key(|(id, _)| *id);
@@ -260,20 +266,20 @@ pub struct Controller {
     identity: Arc<Identity>,
     activation: Activation,
     bypass_param: Option<ParamId>,
-    values: Arc<Values>,
+    values: Arc<SharedValues>,
     /// Tells the processor that the activation or the server has ended.
-    ended: Arc<AtomicBool>,
+    has_ended: Arc<AtomicBool>,
     realtime: Option<Error>,
     /// Whether the plugin has an editor, as the server said.
-    editor: bool,
+    has_editor: bool,
     open: bool,
-    reports: Arc<Queue>,
+    reports: Arc<ReportQueue>,
 }
 
 /// Whether the plugin's main side is told of a value as soon as it is set: a VST 3 edit controller
 /// has values of its own, and an Audio Unit tells its window nothing of a value that comes with a
 /// block.
-fn told_at_once(format: Format) -> bool {
+fn takes_values_at_once(format: Format) -> bool {
     matches!(format, Format::Vst3 | Format::Au)
 }
 
@@ -344,7 +350,8 @@ impl Controller {
 
     /// Returns the plugin's editor, like [`Plugin::editor`](crate::Plugin::editor).
     pub fn editor(&mut self) -> Option<Editor<'_>> {
-        self.editor.then(|| Editor::new(&self.connection, self.id))
+        self.has_editor
+            .then(|| Editor::new(&self.connection, self.id))
     }
 
     /// Sets a parameter. It never waits.
@@ -375,16 +382,17 @@ impl Controller {
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<Mark, Error> {
-        self.check_running("set")?;
-        let is_told = told_at_once(self.format());
-        self.connection.writing(self.id, |tell| {
-            self.values.set().store(id, value)?;
-            let mark = self.values.mark_written();
-            if is_told {
-                tell(mark, &[(id, value)]);
-            }
-            Ok(Mark(mark))
-        })
+        self.check_server_running("set")?;
+        let takes_values_at_once = takes_values_at_once(self.format());
+        self.connection
+            .record_values(self.id, |send_to_controller| {
+                self.values.lock_table().store(id, value)?;
+                let mark = self.values.new_written_mark();
+                if takes_values_at_once {
+                    send_to_controller(mark, &[(id, value)]);
+                }
+                Ok(Mark(mark))
+            })
     }
 
     /// Has the plugin pass its input to its output without processing it, or ends that.
@@ -432,7 +440,7 @@ impl Controller {
     pub fn is_bypassed(&mut self) -> Reply<bool> {
         let pending = self
             .bypass_param
-            .and_then(|id| self.values.set().pending_of(id));
+            .and_then(|id| self.values.lock_table().pending_of(id));
         match pending {
             Some(value) => ready(Ok(value.get() >= 0.5), Arc::clone(&self.connection)),
             None => self.connection.ask_for(self.id, Ask::IsBypassed),
@@ -464,7 +472,7 @@ impl Controller {
     /// # }
     /// ```
     pub fn check_writable(&mut self) -> Vec<(ParamId, Result<(), Error>)> {
-        self.values.set().writable()
+        self.values.lock_table().writable()
     }
 
     /// Returns the values you have [set](Self::set) that the plugin has not received yet, sorted by
@@ -475,7 +483,7 @@ impl Controller {
     /// For a VST 3 plugin this includes values your user changed in the plugin's window.
     #[must_use]
     pub fn pending(&self) -> Vec<(ParamId, Normalized)> {
-        self.values.set().pending()
+        self.values.lock_table().pending()
     }
 
     /// Asks for the current value of a parameter.
@@ -485,7 +493,7 @@ impl Controller {
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
     pub fn value(&mut self, id: ParamId) -> Reply<Normalized> {
-        let pending = self.values.set().pending_of(id);
+        let pending = self.values.lock_table().pending_of(id);
         match pending {
             Some(value) => ready(Ok(value), Arc::clone(&self.connection)),
             None => self.connection.ask_for(self.id, Ask::Value { id }),
@@ -555,15 +563,16 @@ impl Controller {
     /// # }
     /// ```
     pub fn set_all(&mut self, values: &[(ParamId, Normalized)]) -> Result<Mark, Error> {
-        self.check_running("set_all")?;
-        let is_told = told_at_once(self.format());
-        self.connection.writing(self.id, |tell| {
-            let mark = self.values.store_all(values)?;
-            if is_told {
-                tell(mark, values);
-            }
-            Ok(Mark(mark))
-        })
+        self.check_server_running("set_all")?;
+        let takes_values_at_once = takes_values_at_once(self.format());
+        self.connection
+            .record_values(self.id, |send_to_controller| {
+                let mark = self.values.store_values(values)?;
+                if takes_values_at_once {
+                    send_to_controller(mark, values);
+                }
+                Ok(Mark(mark))
+            })
     }
 
     /// Returns a mark for everything given to the plugin so far, and gives it nothing.
@@ -612,21 +621,22 @@ impl Controller {
     /// # }
     /// ```
     pub fn mark(&mut self) -> Result<Mark, Error> {
-        self.check_running("mark")?;
-        let is_told = told_at_once(self.format());
-        self.connection.writing(self.id, |tell| {
-            let mark = self.values.mark_written();
-            // A server that gives its own controller each value reports no mark it was not told.
-            if is_told {
-                tell(mark, &[]);
-            }
-            Ok(Mark(mark))
-        })
+        self.check_server_running("mark")?;
+        let takes_values_at_once = takes_values_at_once(self.format());
+        self.connection
+            .record_values(self.id, |send_to_controller| {
+                let mark = self.values.new_written_mark();
+                // A server that gives its own controller each value reports no mark it was not told.
+                if takes_values_at_once {
+                    send_to_controller(mark, &[]);
+                }
+                Ok(Mark(mark))
+            })
     }
 
     /// Fails with [`ErrorKind::Gone`] once the server has ended.
-    fn check_running(&self, call: &str) -> Result<(), Error> {
-        if self.ended.load(Ordering::Acquire) || self.connection.exit_status().is_some() {
+    fn check_server_running(&self, call: &str) -> Result<(), Error> {
+        if self.has_ended.load(Ordering::Acquire) || self.connection.exit_status().is_some() {
             return Err(Error::new(
                 ErrorKind::Gone,
                 format!("{call}: the server has ended"),
@@ -655,9 +665,9 @@ impl Controller {
         Setter {
             connection: Arc::downgrade(&self.connection),
             id: self.id,
-            is_told: told_at_once(self.format()),
+            takes_values_at_once: takes_values_at_once(self.format()),
             values: Arc::clone(&self.values),
-            ended: Arc::clone(&self.ended),
+            has_ended: Arc::clone(&self.has_ended),
         }
     }
 
@@ -689,9 +699,9 @@ impl Controller {
     /// # }
     /// ```
     pub fn read_values(&mut self) -> Result<Mark, Error> {
-        self.check_running("read_values")?;
+        self.check_server_running("read_values")?;
         let mark = Mark(next_mark());
-        let before = self.values.set().pending_marked();
+        let before = self.values.lock_table().pending_with_replacement_counts();
         let values = Arc::clone(&self.values);
         let reports = Arc::clone(&self.reports);
         let answered = move |answer: Result<Answer, Error>| {
@@ -699,15 +709,15 @@ impl Controller {
                 Answer::Values(read) => read,
                 _ => Vec::new(),
             };
-            let set = values.set();
+            let set = values.lock_table();
             // Not those the plugin has replaced meanwhile: a notice before this answer said so.
             let before = before
                 .into_iter()
                 .filter(|&(id, _, times)| !set.is_replaced_since(id, times))
                 .map(|(id, value, _)| (id, value))
                 .collect();
-            merge(&mut read, before);
-            merge(&mut read, set.pending());
+            merge_values(&mut read, before);
+            merge_values(&mut read, set.pending());
             drop(set);
             reports.push(Report::ValuesRead {
                 at: mark,
@@ -916,7 +926,7 @@ impl Controller {
                 let Answer::Saved(mut state) = answer? else {
                     return Err(another("save"));
                 };
-                merge(&mut state.pending, pending);
+                merge_values(&mut state.pending, pending);
                 Ok(state)
             })
     }
@@ -996,7 +1006,7 @@ impl Controller {
     ) -> Reply<T> {
         self.values.begin_restore();
         let values = Arc::clone(&self.values);
-        let link = Arc::downgrade(&self.connection);
+        let weak_connection = Arc::downgrade(&self.connection);
         let (instance, format, name) = (self.id, self.format(), ask.name());
         self.connection.ask(self.id, ask, move |answer| {
             let replaced = match answer {
@@ -1004,31 +1014,34 @@ impl Controller {
                 Ok(_) => Err(another(name)),
                 Err(error) => Err(error),
             };
-            let answer_restore = || {
+            let finish_restore = || {
                 values
-                    .set()
-                    .answer_restore(replaced.is_ok().then_some(pending))
+                    .lock_table()
+                    .finish_restore(replaced.is_ok().then_some(pending))
             };
             // Also after a failure: what stands again may be the values of a restore answered before
             // this one, which the plugin has not been told.
-            let after = match link.upgrade().filter(|_| told_at_once(format)) {
-                Some(connection) => connection.writing(instance, |tell| {
-                    let after = answer_restore();
-                    if !after.set.is_empty() {
-                        tell(values.mark_written(), &after.set);
+            let restore_result = match weak_connection
+                .upgrade()
+                .filter(|_| takes_values_at_once(format))
+            {
+                Some(connection) => connection.record_values(instance, |send_to_controller| {
+                    let restore_result = finish_restore();
+                    if !restore_result.set_values.is_empty() {
+                        send_to_controller(values.new_written_mark(), &restore_result.set_values);
                     }
-                    after
+                    restore_result
                 }),
                 None => {
-                    let after = answer_restore();
-                    if !after.set.is_empty() {
-                        values.mark_written();
+                    let restore_result = finish_restore();
+                    if !restore_result.set_values.is_empty() {
+                        values.new_written_mark();
                     }
-                    after
+                    restore_result
                 }
             };
-            drop(after.restoring);
-            replaced.map(|()| done(after.refused))
+            drop(restore_result.restore_guard);
+            replaced.map(|()| done(restore_result.refused))
         })
     }
 
@@ -1058,19 +1071,19 @@ impl Controller {
                 ErrorKind::InvalidInput,
                 "deactivate: the processor belongs to another plugin",
             );
-            return connection.refused((self, processor), error);
+            return connection.refused_reply((self, processor), error);
         }
         // A late answer that has arrived may say a value was taken.
         processor.end();
         let values = Arc::clone(&self.values);
-        let (id, identity, editor) = (self.id, Arc::clone(&self.identity), self.editor);
-        self.end();
-        connection.untrack(id);
-        self.reports.retain_before(u64::MAX, |notice| {
+        let (id, identity, editor) = (self.id, Arc::clone(&self.identity), self.has_editor);
+        self.mark_ended();
+        connection.remove_tracker(id);
+        self.reports.rewrite_notices_until(u64::MAX, |notice| {
             (!matches!(notice, Notice::TailChanged(_))).then(|| notice.clone())
         });
-        let link = Arc::downgrade(&connection);
-        connection.ask_as(id, Ask::Deactivate, Vec::new(), move |answer| {
+        let weak_connection = Arc::downgrade(&connection);
+        connection.ask_with_handles(id, Ask::Deactivate, Vec::new(), move |answer| {
             let Answer::Deactivated {
                 stop_error,
                 pending: mut theirs,
@@ -1078,14 +1091,14 @@ impl Controller {
             else {
                 return Err(lost(another("deactivate")));
             };
-            let connection = link.upgrade().ok_or_else(|| {
+            let connection = weak_connection.upgrade().ok_or_else(|| {
                 lost(Error::new(
                     ErrorKind::Gone,
                     "deactivate: the server was dropped",
                 ))
             })?;
             // Read here, after the answers to the restores asked for before.
-            merge(&mut theirs, values.set().pending());
+            merge_values(&mut theirs, values.lock_table().pending());
             let mut deactivated = Deactivated::new(Plugin::new(connection, id, identity, editor));
             deactivated.stop_error = stop_error;
             deactivated.pending = theirs;
@@ -1114,24 +1127,24 @@ impl Controller {
                 ErrorKind::InvalidInput,
                 "close: the processor belongs to another plugin",
             );
-            return connection.refused((self, processor), error);
+            return connection.refused_reply((self, processor), error);
         }
         drop(processor);
         let id = self.id;
-        self.end();
-        let reply = connection.ask_as(id, Ask::Close, Vec::new(), |answer| {
-            match answer.map_err(lost)? {
-                Answer::Closed(closed) => Ok(closed),
-                _ => Err(lost(another("close"))),
-            }
+        self.mark_ended();
+        let reply = connection.ask_with_handles(id, Ask::Close, Vec::new(), |answer| match answer
+            .map_err(lost)?
+        {
+            Answer::Closed(closed) => Ok(closed),
+            _ => Err(lost(another("close"))),
         });
         connection.remove(id);
         reply
     }
 
     /// The activation is over: the processor answers `Gone`, and the drop has nothing left to do.
-    fn end(&mut self) {
-        self.ended.store(true, Ordering::Release);
+    fn mark_ended(&mut self) {
+        self.has_ended.store(true, Ordering::Release);
         self.open = false;
     }
 }
@@ -1139,7 +1152,7 @@ impl Controller {
 impl Drop for Controller {
     fn drop(&mut self) {
         if self.open {
-            self.end();
+            self.mark_ended();
             drop(
                 self.connection
                     .ask(self.id, Ask::Abandon, |answer| answer.map(drop)),
@@ -1166,9 +1179,9 @@ impl fmt::Debug for Controller {
 pub struct Setter {
     connection: Weak<Connection>,
     id: InstanceId,
-    is_told: bool,
-    values: Arc<Values>,
-    ended: Arc<AtomicBool>,
+    takes_values_at_once: bool,
+    values: Arc<SharedValues>,
+    has_ended: Arc<AtomicBool>,
 }
 
 impl Setter {
@@ -1183,7 +1196,7 @@ impl Setter {
     pub fn set_all(&self, values: &[(ParamId, Normalized)]) -> Result<Mark, Error> {
         let connection = self.connection.upgrade();
         let is_active = |connection: &Arc<Connection>| {
-            !self.ended.load(Ordering::Acquire) && connection.exit_status().is_none()
+            !self.has_ended.load(Ordering::Acquire) && connection.exit_status().is_none()
         };
         let Some(connection) = connection.filter(is_active) else {
             return Err(Error::new(
@@ -1191,10 +1204,10 @@ impl Setter {
                 "set: the plugin is not active any more",
             ));
         };
-        connection.writing(self.id, |tell| {
-            let mark = self.values.store_all(values)?;
-            if self.is_told {
-                tell(mark, values);
+        connection.record_values(self.id, |send_to_controller| {
+            let mark = self.values.store_values(values)?;
+            if self.takes_values_at_once {
+                send_to_controller(mark, values);
             }
             Ok(Mark(mark))
         })

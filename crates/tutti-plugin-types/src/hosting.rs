@@ -22,7 +22,7 @@ use std::task::{Context, Poll};
 
 use futures_channel::oneshot;
 
-use crate::reply::Source;
+use crate::reply::AnswerSource;
 use crate::{Error, ErrorKind, Failed, Reply};
 
 /// The error of a [`Reply`] whose answer can no longer come.
@@ -98,7 +98,7 @@ pub fn channel_or<T, E>(gone: fn() -> E) -> (Replier<T, E>, Reply<T, E>) {
     let (sender, receiver) = oneshot::channel();
     (
         Replier { sender },
-        Reply::with_source(Source::Sent(receiver), gone),
+        Reply::with_source(AnswerSource::Channel(receiver), gone),
     )
 }
 
@@ -131,7 +131,7 @@ pub fn from_poll<T, E>(
 where
     E: Gone,
 {
-    Reply::with_source(Source::Polled(Box::new(poll)), E::gone)
+    Reply::with_source(AnswerSource::PollFn(Box::new(poll)), E::gone)
 }
 
 /// Returns a reply as [`from_poll`] does, for an answer that comes on the thread that calls this
@@ -184,6 +184,6 @@ pub fn on_this_thread<T>(
 /// assert_eq!(Arc::strong_count(&connection), 1);
 /// ```
 pub fn with_owner<T, E>(mut reply: Reply<T, E>, owner: Arc<dyn Any + Send + Sync>) -> Reply<T, E> {
-    reply.keep(owner);
+    reply.add_owner(owner);
     reply
 }

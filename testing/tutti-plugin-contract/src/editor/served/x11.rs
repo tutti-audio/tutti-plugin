@@ -24,7 +24,8 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 use super::{
-    EditorCase, LIMIT, Screen, activate, active_editor, answer, editor, open, parent, shut, woken,
+    EditorCase, LIMIT, Screen, activate, active_editor, answer, editor, open, parent,
+    plugin_with_wake, shut,
 };
 use crate::Format;
 use crate::cases::{Ctx, close, load, transcripts, trigger_plugin};
@@ -511,7 +512,7 @@ fn until<T>(what: &str, mut find: impl FnMut() -> Option<T>) -> T {
 /// the app is told, with no call to the server.
 fn user_closes(ctx: &Ctx<'_>, screen: &Screen) {
     let x = &screen.x;
-    let mut loaded = woken(ctx);
+    let mut loaded = plugin_with_wake(ctx);
     open(editor(&mut loaded.plugin));
     let handle = parent(transcripts(&mut loaded.plugin));
     let window = u32::try_from(handle).expect("an X window");
@@ -824,7 +825,7 @@ fn server_ends(ctx: &Ctx<'_>, screen: &Screen) {
 /// The display ends under the server: the editor is ended and told as closed, and the plugin goes on. No open is tried
 /// after: the display's number is free again, for another case's to take.
 fn display_goes(ctx: &Ctx<'_>, screen: &Screen) {
-    let mut loaded = woken(ctx);
+    let mut loaded = plugin_with_wake(ctx);
     open(editor(&mut loaded.plugin));
     let mut calls = Calls::new();
     calls.of(&mut loaded.plugin);

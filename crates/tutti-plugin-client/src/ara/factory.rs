@@ -292,7 +292,7 @@ impl Initialized {
         let id = next_id();
         let facts = services.facts();
         let gone = Arc::new(AtomicBool::new(false));
-        connection.flag_gone(Arc::downgrade(&gone));
+        connection.flag_at_exit(Arc::downgrade(&gone));
         let lifetime = Arc::new(Lifetime(Arc::clone(&gone)));
         let mailbox = Arc::new(Mutex::new(Mailbox::new(
             facts.playback_requests(),
@@ -307,7 +307,7 @@ impl Initialized {
         let news = Arc::clone(&mailbox);
         let notify = services.playback_notify().cloned();
         // Before the request, so that what the server says has a place.
-        connection.add_sink(
+        connection.add_ara_object(
             id,
             self.inner.notify.clone(),
             Arc::new(move |said| hear(&news, notify.as_deref(), said)),
@@ -378,7 +378,7 @@ impl Initialized {
         let link = Arc::downgrade(&connection);
         let inner = self.inner;
         let ask = wire::Ask::Ara(Ask::CloseInitialized);
-        connection.ask_as(id, ask, Vec::new(), move |answer| {
+        connection.ask_with_handles(id, ask, Vec::new(), move |answer| {
             let lost = |error| CloseError::new(None, error);
             let answer = match answer.map_err(|error| lost(from_server(error)))? {
                 wire::Answer::Ara(answer) => answer.map_err(lost)?,

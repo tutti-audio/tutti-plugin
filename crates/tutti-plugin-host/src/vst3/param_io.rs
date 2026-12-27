@@ -27,7 +27,7 @@ use tutti_vst3::{
     Active, Inactive, Main as MainState, OutChanges, ParamQueue, Plugin, PluginParams,
 };
 
-use crate::controller::{ControllerBinding, Reading, Sent};
+use crate::controller::{ControllerBinding, ValueDelivery, ValueReading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::input::{BlockInput, ValueChange};
@@ -371,9 +371,12 @@ pub(super) fn declared(
 }
 
 /// The edit controller's value of `id`.
-pub(super) fn reading<S: MainState>(plugin: &mut Plugin<S>, id: ParamId) -> Result<Reading, Error> {
+pub(super) fn reading<S: MainState>(
+    plugin: &mut Plugin<S>,
+    id: ParamId,
+) -> Result<ValueReading, Error> {
     match view(plugin, "value")?.value(id) {
-        Ok(value) => Ok(Reading {
+        Ok(value) => Ok(ValueReading {
             value,
             clamped: false,
         }),
@@ -381,7 +384,7 @@ pub(super) fn reading<S: MainState>(plugin: &mut Plugin<S>, id: ParamId) -> Resu
         Err(error) => match std::error::Error::source(&error)
             .and_then(|e| e.downcast_ref::<OutOfRange<Normalized>>())
         {
-            Some(out) => Ok(Reading {
+            Some(out) => Ok(ValueReading {
                 value: Normalized::clamped(out.0),
                 clamped: true,
             }),
@@ -646,17 +649,22 @@ impl ControllerBinding for Vst3ControllerBinding {
     }
 
     /// Tells the controller. A read-only or hidden parameter is refused before this call.
-    fn send(&mut self, slot: usize, param: Param, value: Normalized) -> Result<Sent, Error> {
+    fn send(
+        &mut self,
+        slot: usize,
+        param: Param,
+        value: Normalized,
+    ) -> Result<ValueDelivery, Error> {
         let id = self.ids[slot];
         let mut view = view(&mut self.plugin, "set")?;
         tell(&mut view, id, param.flags, value, true)
-            .map(|()| Sent::WithNextBlock)
+            .map(|()| ValueDelivery::WithNextBlock)
             .map_err(|e| refused("set", id, e))
     }
 
     /// The SDK's own wrapper gives its controller the values a processor writes the same way
     /// (`basewrapper.cpp`). The binding drops the controller's echo.
-    fn tell_values(&mut self, sender: &ParamSender) {
+    fn send_values_to_controller(&mut self, sender: &ParamSender) {
         let ids = &self.ids;
         let Some(mut view) = self.plugin.params() else {
             return;
@@ -676,7 +684,7 @@ impl ControllerBinding for Vst3ControllerBinding {
         });
     }
 
-    fn reading(&mut self, slot: usize) -> Result<Reading, Error> {
+    fn reading(&mut self, slot: usize) -> Result<ValueReading, Error> {
         reading(&mut self.plugin, self.ids[slot])
     }
 

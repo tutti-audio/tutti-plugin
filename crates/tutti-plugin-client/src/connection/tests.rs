@@ -2,17 +2,17 @@ use std::sync::mpsc::{self, Receiver};
 
 use super::*;
 
-fn state(plugin: InstanceId) -> (State, Receiver<Outgoing>) {
+fn state(plugin: InstanceId) -> (State, Receiver<OutgoingMessage>) {
     let (queue, queued) = mpsc::channel();
     let mut state = State::new(queue);
     let added = Plugin {
         notify: None,
-        sink: None,
-        reports: Arc::new(Queue::default()),
+        ara_sink: None,
+        reports: Arc::new(ReportQueue::default()),
         counts: ControllerCounts::default(),
         tracker: None,
-        editor_open: false,
-        telling: Telling::default(),
+        is_editor_open: false,
+        value_sends: ValueSends::default(),
     };
     state.plugins.insert(plugin, added);
     (state, queued)
@@ -21,11 +21,11 @@ fn state(plugin: InstanceId) -> (State, Receiver<Outgoing>) {
 /// A call, its mark and its values.
 type Sent = (u64, u64, Vec<(ParamId, f64)>);
 
-fn sent(queued: &Receiver<Outgoing>) -> Vec<Sent> {
+fn sent(queued: &Receiver<OutgoingMessage>) -> Vec<Sent> {
     queued
         .try_iter()
         .map(|outgoing| {
-            let Outgoing(message, _) = outgoing;
+            let OutgoingMessage(message, _) = outgoing;
             let request: Request<'_> = wire::decode(&message).expect("a request");
             let Ask::SetValues { mark, values } = request.ask else {
                 panic!("not values")
@@ -54,10 +54,10 @@ fn one_message_is_on_its_way_and_what_is_set_meanwhile_follows_its_answer() {
     assert_eq!(state.calls.len(), 1);
 
     state.calls.remove(&1);
-    state.values_answered(PLUGIN, 1);
+    state.finish_value_call(PLUGIN, 1);
     assert_eq!(sent(&queued), [(2, 101, vec![(a, 1.0), (b, 0.5)])]);
     state.calls.remove(&2);
-    state.values_answered(PLUGIN, 2);
+    state.finish_value_call(PLUGIN, 2);
     assert_eq!(sent(&queued), [], "nothing is left to send");
     state.set_values(PLUGIN, 102, &[(a, value(0.25))]);
     assert_eq!(sent(&queued), [(3, 102, vec![(a, 0.25)])]);
@@ -69,15 +69,15 @@ fn what_waits_goes_ahead_of_another_request_and_an_older_answer_sends_nothing() 
     let a = ParamId::new(1);
     state.set_values(PLUGIN, 1, &[(a, value(0.1))]);
     state.set_values(PLUGIN, 2, &[(a, value(0.2))]);
-    state.send_waiting(PLUGIN);
+    state.send_unsent_values(PLUGIN);
     assert_eq!(
         sent(&queued),
         [(1, 1, vec![(a, 0.1)]), (2, 2, vec![(a, 0.2)])]
     );
     state.set_values(PLUGIN, 3, &[(a, value(0.3))]);
-    state.values_answered(PLUGIN, 1);
+    state.finish_value_call(PLUGIN, 1);
     assert_eq!(sent(&queued), [], "the second is still on its way");
-    state.values_answered(PLUGIN, 2);
+    state.finish_value_call(PLUGIN, 2);
     assert_eq!(sent(&queued), [(3, 3, vec![(a, 0.3)])]);
 }
 
@@ -90,11 +90,11 @@ fn an_edit_of_the_plugins_drops_the_value_that_waits() {
     state.set_values(PLUGIN, 1, &[(b, value(0.1))]);
     state.set_values(PLUGIN, 2, &[(a, value(0.2))]);
     let entry = state.plugins.get_mut(&PLUGIN).expect("added");
-    entry.notice(&Notice::Edit {
+    entry.handle_notice(&Notice::Edit {
         id: a,
         kind: EditKind::Value(value(0.9)),
     });
-    state.values_answered(PLUGIN, 1);
+    state.finish_value_call(PLUGIN, 1);
     assert_eq!(sent(&queued), [(1, 1, vec![(b, 0.1)]), (2, 2, Vec::new())]);
 }
 
@@ -107,11 +107,11 @@ fn an_edit_older_than_a_value_on_its_way_keeps_what_waits() {
     state.set_values(PLUGIN, 1, &[(a, value(0.1))]);
     state.set_values(PLUGIN, 2, &[(a, value(0.2))]);
     let entry = state.plugins.get_mut(&PLUGIN).expect("added");
-    entry.notice(&Notice::Edit {
+    entry.handle_notice(&Notice::Edit {
         id: a,
         kind: EditKind::Value(value(0.9)),
     });
-    state.values_answered(PLUGIN, 1);
+    state.finish_value_call(PLUGIN, 1);
     assert_eq!(
         sent(&queued),
         [(1, 1, vec![(a, 0.1)]), (2, 2, vec![(a, 0.2)])]
@@ -138,11 +138,11 @@ fn a_units_values_change_replaces_the_values_that_wait() {
         state.set_values(PLUGIN, 1, &[(a, value(0.1))]);
         state.set_values(PLUGIN, 2, &[(a, value(0.2))]);
         let entry = state.plugins.get_mut(&PLUGIN).expect("added");
-        entry.notice(&Notice::ParamsChanged {
+        entry.handle_notice(&Notice::ParamsChanged {
             values: true,
             info: false,
         });
-        state.values_answered(PLUGIN, 1);
+        state.finish_value_call(PLUGIN, 1);
         let kept = match restoring {
             true => vec![(a, 0.2)],
             false => Vec::new(),

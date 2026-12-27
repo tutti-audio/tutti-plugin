@@ -569,7 +569,7 @@ impl Plugin {
     }
 
     /// Gives up this handle for another of the same instance.
-    pub(crate) fn pass_on(mut self) -> (Arc<Connection>, InstanceId, Arc<Identity>, bool) {
+    pub(crate) fn into_parts(mut self) -> (Arc<Connection>, InstanceId, Arc<Identity>, bool) {
         self.moved = true;
         (
             Arc::clone(&self.connection),

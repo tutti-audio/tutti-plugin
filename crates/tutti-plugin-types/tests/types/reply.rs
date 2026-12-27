@@ -19,17 +19,17 @@ fn gone(reply: &mut Reply<u32>) -> bool {
 }
 
 /// Says each time it is woken.
-struct Told(mpsc::Sender<&'static str>, &'static str);
+struct SendsOnWake(mpsc::Sender<&'static str>, &'static str);
 
-impl Wake for Told {
+impl Wake for SendsOnWake {
     fn wake(self: Arc<Self>) {
         let _ = self.0.send(self.1);
     }
 }
 
-fn told(name: &'static str) -> (Waker, mpsc::Receiver<&'static str>) {
+fn waker_that_sends(name: &'static str) -> (Waker, mpsc::Receiver<&'static str>) {
     let (sender, woken) = mpsc::channel();
-    (Waker::from(Arc::new(Told(sender, name))), woken)
+    (Waker::from(Arc::new(SendsOnWake(sender, name))), woken)
 }
 
 fn poll(reply: &mut Reply<u32>, waker: &Waker) -> Poll<Option<u32>> {
@@ -58,8 +58,8 @@ fn an_answer_is_given_once() {
 fn only_the_last_waker_is_woken_and_a_dropped_replier_wakes_it() {
     for answer in [true, false] {
         let (sender, woken) = mpsc::channel();
-        let first = Waker::from(Arc::new(Told(sender.clone(), "first")));
-        let second = Waker::from(Arc::new(Told(sender, "second")));
+        let first = Waker::from(Arc::new(SendsOnWake(sender.clone(), "first")));
+        let second = Waker::from(Arc::new(SendsOnWake(sender, "second")));
         let (replier, mut reply) = hosting::channel::<u32, Error>();
         assert!(poll(&mut reply, &first).is_pending());
         assert!(poll(&mut reply, &second).is_pending());
@@ -74,7 +74,7 @@ fn only_the_last_waker_is_woken_and_a_dropped_replier_wakes_it() {
 /// A look, and a wait that timed out, leave the task that polled to be woken.
 #[test]
 fn a_look_between_two_polls_leaves_the_task_to_be_woken() {
-    let (waker, woken) = told("task");
+    let (waker, woken) = waker_that_sends("task");
     let (replier, mut reply) = hosting::channel::<u32, Error>();
     assert!(poll(&mut reply, &waker).is_pending());
     assert_eq!(reply.try_recv().ok(), None);
@@ -97,7 +97,7 @@ fn a_look_between_two_polls_leaves_the_task_to_be_woken() {
 /// The same of a reply that asks a function.
 #[test]
 fn a_look_asks_with_the_waker_of_the_task() {
-    let (waker, woken) = told("task");
+    let (waker, woken) = waker_that_sends("task");
     let kept: Arc<Mutex<Option<Waker>>> = Arc::default();
     let mut reply: Reply<u32> = hosting::from_poll({
         let kept = Arc::clone(&kept);

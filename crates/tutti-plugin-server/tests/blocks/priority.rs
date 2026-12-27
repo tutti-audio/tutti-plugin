@@ -16,8 +16,8 @@ mod os;
 ///
 /// Its `rtprio` limit is zero, as an app or a system would set it. The system bus is out of its reach too, so no system
 /// service can give what the limit refuses. A process with `CAP_SYS_NICE` is not held to the limit.
-fn refused_server(rig: &Rig) -> Server {
-    let program = rig.path("server-without-rtprio");
+fn refused_server(plugin_files: &PluginFiles) -> Server {
+    let program = plugin_files.path("server-without-rtprio");
     let script = format!(
         "#!/bin/sh\nulimit -r 0 || exit 1\nexport DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent\n\
          exec '{SERVER}' \"$@\"\n"
@@ -30,11 +30,15 @@ fn refused_server(rig: &Rig) -> Server {
 }
 
 /// A plugin that writes ones to its output, active in `mode`.
-fn active(server: &Server, rig: &Rig, mode: ProcessMode) -> (Controller, Processor<f32>) {
-    let release = rig.path("release");
+fn active(
+    server: &Server,
+    plugin_files: &PluginFiles,
+    mode: ProcessMode,
+) -> (Controller, Processor<f32>) {
+    let release = plugin_files.path("release");
     Release(release.clone()).now();
     let wait = format!("wait-in-process({})", release.display());
-    let mut plugin = load(server, &rig.fault(Format::Clap, "priority", &wait));
+    let mut plugin = load(server, &plugin_files.fault(Format::Clap, "priority", &wait));
     let mut setup = crate::fault::setup_of(&mut plugin);
     setup.mode = mode;
     get(plugin.activate::<f32>(setup))
@@ -42,9 +46,9 @@ fn active(server: &Server, rig: &Rig, mode: ProcessMode) -> (Controller, Process
 
 #[test]
 fn a_refused_priority_is_said_with_its_cause_and_the_plugin_still_runs() {
-    let rig = Rig::new();
-    let server = refused_server(&rig);
-    let (controller, mut processor) = active(&server, &rig, ProcessMode::Realtime);
+    let plugin_files = PluginFiles::new();
+    let server = refused_server(&plugin_files);
+    let (controller, mut processor) = active(&server, &plugin_files, ProcessMode::Realtime);
     let error = controller.realtime_error().expect("refused");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     let cause = std::error::Error::source(error).expect("why").to_string();
@@ -69,9 +73,9 @@ fn a_refused_priority_is_said_with_its_cause_and_the_plugin_still_runs() {
 /// Offline rendering does not ask for the priority, so there is nothing to refuse.
 #[test]
 fn an_offline_activation_has_no_refusal() {
-    let rig = Rig::new();
-    let server = refused_server(&rig);
-    let (controller, processor) = active(&server, &rig, ProcessMode::Offline);
+    let plugin_files = PluginFiles::new();
+    let server = refused_server(&plugin_files);
+    let (controller, processor) = active(&server, &plugin_files, ProcessMode::Offline);
     assert!(controller.realtime_error().is_none());
     get(controller.close(processor));
 }
@@ -82,8 +86,8 @@ fn a_server_that_may_have_the_priority_says_no_refusal() {
     let may = thread::spawn(|| os::realtime(Duration::from_millis(10)).is_ok())
         .join()
         .expect("the probe does not panic");
-    let (rig, server) = (Rig::new(), server());
-    let (controller, processor) = active(&server, &rig, ProcessMode::Realtime);
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (controller, processor) = active(&server, &plugin_files, ProcessMode::Realtime);
     let refused = controller.realtime_error();
     if may {
         assert!(refused.is_none(), "{refused:?}");

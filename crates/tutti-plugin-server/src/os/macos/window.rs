@@ -49,7 +49,7 @@ use crate::os::{Event, WindowId, key_event, served};
 /// How often, in seconds, the server gets a turn while AppKit runs the loop.
 const TURN_EVERY: f64 = 0.01;
 /// The most events taken at once, so that a flood does not keep the loop from its requests.
-const EVENTS: usize = 100;
+const MAX_WINDOW_EVENTS: usize = 100;
 /// The largest side given to a window.
 const SIDE: u32 = 32767;
 
@@ -71,7 +71,7 @@ pub(super) fn pump() -> bool {
     };
     let past = NSDate::distantPast();
     let mut any = false;
-    for _ in 0..EVENTS {
+    for _ in 0..MAX_WINDOW_EVENTS {
         // SAFETY: a mode AppKit defines.
         let mode = unsafe { NSDefaultRunLoopMode };
         let event = app.nextEventMatchingMask_untilDate_inMode_dequeue(

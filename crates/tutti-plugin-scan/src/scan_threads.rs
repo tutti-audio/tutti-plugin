@@ -7,8 +7,8 @@
 //!
 //! `tp-scan` drives the [`Probes`]: it starts children when the scan asks for a result, finishes
 //! them as they exit, kills those past their limits whether or not anyone asks, and deletes the
-//! files of what the app has saved. Dropping the [`Driver`] joins it, which gives every running
-//! child up.
+//! files of what the app has saved. Dropping the [`ScanThreads`] joins it, which gives every
+//! running child up.
 
 use std::any::Any;
 use std::collections::VecDeque;

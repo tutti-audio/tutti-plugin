@@ -16,10 +16,10 @@ use tutti_plugin_types::{
 use tutti_units::Normalized;
 
 use crate::activate::Activated;
-use crate::au::editor::EditorSlot;
+use crate::au::editor::AuEditorSlot;
 use crate::au::params::{Defaults, Table};
 use crate::au::{activate, notices, ports, presets, state};
-use crate::controller::Reading;
+use crate::controller::ValueReading;
 use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded};
 use crate::menu::Menus;
@@ -34,20 +34,20 @@ pub(crate) struct AuPlugin<S: Activity = Inactive> {
 /// What the host knows of a unit beside the unit.
 #[derive(Debug)]
 pub(crate) struct About {
-    pub(crate) editor: EditorSlot,
+    pub(crate) editor: AuEditorSlot,
     pub(crate) id: AuId,
     pub(crate) name: String,
     pub(crate) defaults: Defaults,
     /// Wakes the reply that waits for the unit.
-    pub(crate) waker: Completion,
+    pub(crate) waker: CompletionWaker,
 }
 
 /// The waker of the reply that waits for a completion of the system's, which the unit's notify
 /// function wakes. One waits at a time: a load, then an editor.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Completion(Arc<Mutex<Option<Waker>>>);
+pub(crate) struct CompletionWaker(Arc<Mutex<Option<Waker>>>);
 
-impl Completion {
+impl CompletionWaker {
     pub(crate) fn register(&self, waker: &Waker) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker.clone());
     }
@@ -78,7 +78,7 @@ impl<S: Activity> fmt::Debug for AuPlugin<S> {
 
 impl AuPlugin {
     /// A unit as the system made it: the values it has now are its defaults.
-    pub(crate) fn new(unit: Plugin<Inactive>, waker: Completion) -> AuPlugin {
+    pub(crate) fn new(unit: Plugin<Inactive>, waker: CompletionWaker) -> AuPlugin {
         let component = unit.component();
         let id = component.id();
         let id = AuId {
@@ -89,7 +89,7 @@ impl AuPlugin {
         let name = component.name().unwrap_or_else(|| id.to_string());
         AuPlugin {
             about: Box::new(About {
-                editor: EditorSlot::default(),
+                editor: AuEditorSlot::default(),
                 id,
                 name,
                 defaults: Defaults::read(&unit.parameters()),
@@ -147,7 +147,7 @@ impl FormatPlugin for AuPlugin {
     }
 
     fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
-        let Reading { value, .. } = self.table().find("value", id)?.reading()?;
+        let ValueReading { value, .. } = self.table().find("value", id)?.reading()?;
         Ok(value)
     }
 

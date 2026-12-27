@@ -15,7 +15,7 @@ use tutti_plugin_types::{
 use tutti_units::Normalized;
 
 use crate::au::plugin::no_nul;
-use crate::controller::Reading;
+use crate::controller::ValueReading;
 use crate::convert;
 use crate::param_sender::{self, Param};
 
@@ -109,13 +109,13 @@ impl AuParam {
 
     /// `value` of the unit's, brought to the nearer end of the range when it is outside, and NaN to
     /// 0.
-    pub(crate) fn clamped(&self, value: f32) -> Option<Reading> {
-        Some(Reading::new(&self.range?, f64::from(value)))
+    pub(crate) fn clamped(&self, value: f32) -> Option<ValueReading> {
+        Some(ValueReading::new(&self.range?, f64::from(value)))
     }
 
-    pub(crate) fn reading(&self) -> Result<Reading, Error> {
+    pub(crate) fn reading(&self) -> Result<ValueReading, Error> {
         let range = self.range("value")?;
-        Ok(Reading::new(&range, f64::from(self.parameter.value())))
+        Ok(ValueReading::new(&range, f64::from(self.parameter.value())))
     }
 
     pub(crate) fn set(&self, value: Normalized) -> Result<(), Error> {

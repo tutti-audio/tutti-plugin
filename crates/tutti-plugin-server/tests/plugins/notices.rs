@@ -41,9 +41,9 @@ const CALLBACK_AGAIN: u8 = 16;
 /// first said, however the server's takes brought it.
 #[test]
 fn what_a_call_raised_is_there_with_its_reply() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     for format in FORMATS {
-        let (mut plugin, mut reports) = reported(&server, &rig.shared(format), &host());
+        let (mut plugin, mut reports) = reported(&server, &plugin_files.shared(format), &host());
         let _ = taken(&mut reports);
         get(plugin.restore(&telling(DIRTY), StatePurpose::Project));
         get(plugin.restore(&telling(DIRTY), StatePurpose::Project));
@@ -72,8 +72,8 @@ fn what_a_call_raised_is_there_with_its_reply() {
 /// What the plugin's user did is there in the order made, each time.
 #[test]
 fn edits_cross_in_the_order_made() {
-    let (rig, server) = (Rig::new(), server());
-    let (mut plugin, mut reports) = reported(&server, &rig.shared(Format::Vst3), &host());
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (mut plugin, mut reports) = reported(&server, &plugin_files.shared(Format::Vst3), &host());
     let _ = taken(&mut reports);
     get(plugin.restore(&telling(EDIT_GESTURE), StatePurpose::Project));
     get(plugin.restore(&telling(EDIT_GESTURE), StatePurpose::Project));
@@ -93,8 +93,8 @@ fn edits_cross_in_the_order_made() {
 /// The server takes as an app does, which is when a CLAP plugin gets the main-thread call it asked for.
 #[test]
 fn a_plugin_gets_the_main_thread_call_it_asked_for() {
-    let (rig, server) = (Rig::new(), server());
-    let (mut plugin, mut reports) = reported(&server, &rig.shared(Format::Clap), &host());
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (mut plugin, mut reports) = reported(&server, &plugin_files.shared(Format::Clap), &host());
     get(plugin.restore(&telling(CALLBACK), StatePurpose::Project));
     assert_eq!(taken(&mut reports), [Notice::StateDirty]);
 }
@@ -103,8 +103,8 @@ fn a_plugin_gets_the_main_thread_call_it_asked_for() {
 /// each request, so more calls than requests are the server's own.
 #[test]
 fn a_plugin_that_asks_again_inside_its_main_thread_call_gets_another() {
-    let (rig, server) = (Rig::new(), server());
-    let mut plugin = load(&server, &rig.shared(Format::Clap));
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let mut plugin = load(&server, &plugin_files.shared(Format::Clap));
     get(plugin.restore(&telling(CALLBACK_AGAIN), StatePurpose::Project));
     let hung = Instant::now() + LIMIT;
     for requests in 1.. {
@@ -118,10 +118,10 @@ fn a_plugin_that_asks_again_inside_its_main_thread_call_gets_another() {
 /// Two plugins of one server each have their own notices, state and wake.
 #[test]
 fn each_plugin_of_a_server_has_its_own_notices_and_wake() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     let [mut quiet, mut told] = FORMATS.map(|format| {
         let (woke, wakes) = mpsc::channel();
-        let file = rig.shared(format);
+        let file = plugin_files.shared(format);
         let host = host().with_notify(move || {
             let _ = woke.send(());
         });
@@ -162,7 +162,7 @@ fn told_in_a_block(processor: &mut Processor<f32>, trigger: u8) {
 /// what the plugin asked of its host from it, a main-thread call included.
 #[test]
 fn what_a_block_brought_is_told_with_no_call() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     let told: [(u8, Notice); 3] = [
         (
             EDIT_GESTURE,
@@ -175,7 +175,7 @@ fn what_a_block_brought_is_told_with_no_call() {
         (CALLBACK, Notice::StateDirty),
     ];
     // Installed once: a library copied over while the server has it open would be another one under its feet.
-    let file = rig.shared(Format::Clap);
+    let file = plugin_files.shared(Format::Clap);
     for (trigger, expected) in told {
         let (woke, wakes) = mpsc::channel();
         let host = host().with_notify(move || {
@@ -199,8 +199,9 @@ fn what_a_block_brought_is_told_with_no_call() {
 /// blocks have stopped.
 #[test]
 fn a_count_a_block_left_is_told_with_no_call() {
-    let (rig, server) = (Rig::new(), server());
-    let (controller, mut processor, _reports) = active(&server, &rig.shared(Format::Clap), &host());
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (controller, mut processor, _reports) =
+        active(&server, &plugin_files.shared(Format::Clap), &host());
     told_in_a_block(&mut processor, MISUSE);
     let hung = Instant::now() + LIMIT;
     while controller.counts().wrong_thread_calls == 0 {

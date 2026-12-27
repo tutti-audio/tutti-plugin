@@ -569,7 +569,7 @@ impl DocumentController {
         // the wait for an answer must not keep it running.
         let parts = self.into_parts();
         let ask = wire::Ask::Ara(Ask::Close);
-        connection.ask_as(id, ask, Vec::new(), move |answer| {
+        connection.ask_with_handles(id, ask, Vec::new(), move |answer| {
             let Some(connection) = link.upgrade() else {
                 return Err(CloseError::new(None, dropped(CALL)));
             };

@@ -61,7 +61,7 @@ pub(super) fn start(
         handles.extend(Vec::from(peer));
         let stop = responder.disconnect_handle();
         let alive = Arc::new(());
-        connection.watch(responder.disconnect_handle(), Arc::downgrade(&alive));
+        connection.disconnect_at_exit(responder.disconnect_handle(), Arc::downgrade(&alive));
         let served = Served {
             access: Arc::clone(access),
             readers: Arc::clone(&readers),

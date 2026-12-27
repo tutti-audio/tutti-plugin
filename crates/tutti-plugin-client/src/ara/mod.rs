@@ -318,7 +318,7 @@ fn request_carrying<T: Send + 'static>(
         return failed(error, connection);
     }
     let ask = Ask::Ara(ask);
-    connection.ask_with(target, ask, handles, gone, move |answer| {
+    connection.ask_with_gone_error(target, ask, handles, gone, move |answer| {
         take(match answer {
             Ok(Answer::Ara(answer)) => answer,
             Ok(_) => Err(another(call)),

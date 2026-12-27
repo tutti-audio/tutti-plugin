@@ -14,8 +14,8 @@ fn gesture(id: u32, kind: EditKind) -> Report {
     })
 }
 
-fn all(queue: &Queue) -> Vec<Report> {
-    std::iter::from_fn(|| queue.items().take()).collect()
+fn all(queue: &ReportQueue) -> Vec<Report> {
+    std::iter::from_fn(|| queue.lock_queued().pop_report()).collect()
 }
 
 fn exit() -> Exit {
@@ -27,7 +27,7 @@ fn exit() -> Exit {
 
 #[test]
 fn a_later_value_replaces_the_one_before_it_within_its_gesture() {
-    let queue = Queue::default();
+    let queue = ReportQueue::default();
     for report in [
         value(1, 0.1),
         value(2, 0.2),
@@ -57,7 +57,7 @@ fn a_later_value_replaces_the_one_before_it_within_its_gesture() {
 /// requests to clear are dropped.
 #[test]
 fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
-    let queue = Queue::default();
+    let queue = ReportQueue::default();
     queue.push(Report::Notice(Notice::PortsRenamed));
     for step in 0..10_000_u32 {
         queue.push(gesture(1, EditKind::Begin));
@@ -76,7 +76,7 @@ fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
     let lost = queue.losses();
     assert!(lost.total() > 0);
     let reports = all(&queue);
-    assert!(reports.len() < 3 * MAX_MARKERS, "{}", reports.len());
+    assert!(reports.len() < 3 * MAX_MARKER_REPORTS, "{}", reports.len());
     let count = |is: fn(&Report) -> bool| reports.iter().filter(|r| is(r)).count();
     // One where the losses began, and one after the latest of them.
     assert_eq!(count(|r| matches!(r, Report::Lost(_))), 2);
@@ -92,7 +92,7 @@ fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
 /// A loss is counted after what it cut, not where an earlier one is counted.
 #[test]
 fn a_loss_is_told_after_what_it_cut() {
-    let queue = Queue::default();
+    let queue = ReportQueue::default();
     queue.push(Report::Lost(Losses::lost(1)));
     queue.push(gesture(1, EditKind::Begin));
     queue.push(Report::Lost(Losses::lost(2)));
@@ -108,7 +108,7 @@ fn a_loss_is_told_after_what_it_cut() {
 
 #[test]
 fn losses_that_do_not_stop_leave_the_first_of_them_where_it_is() {
-    let queue = Queue::default();
+    let queue = ReportQueue::default();
     queue.push(Report::Lost(Losses::lost(1)));
     queue.push(gesture(1, EditKind::Begin));
     queue.push(Report::Lost(Losses::lost(2)));
@@ -127,7 +127,7 @@ fn losses_that_do_not_stop_leave_the_first_of_them_where_it_is() {
 
 #[test]
 fn nothing_follows_the_close() {
-    let queue = Queue::default();
+    let queue = ReportQueue::default();
     queue.push(Report::Reached(Mark(1)));
     queue.close();
     queue.push(Report::Reached(Mark(2)));
@@ -143,13 +143,13 @@ fn every_tail_comes_back_from_its_number() {
         Tail::Finite(Samples::new(0)),
         Tail::Finite(Samples::new(48_000)),
     ] {
-        assert_eq!(unpack(pack(tail)), tail);
+        assert_eq!(decode_tail(encode_tail(tail)), tail);
     }
 }
 
 #[test]
 fn a_value_before_a_group_of_edits_is_not_replaced_by_one_in_it() {
-    let queue = Queue::default();
+    let queue = ReportQueue::default();
     let group = |notice| Report::Notice(notice);
     for report in [
         value(1, 0.1),

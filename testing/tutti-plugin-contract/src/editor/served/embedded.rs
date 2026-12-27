@@ -12,7 +12,7 @@ use tutti_shared_plugin::transcript::Kind;
 use super::x11::AppWindow;
 use super::{
     EditorCase, LIMIT, Screen, activate, active_editor, answers, editor, ends_with_plugin,
-    loop_until, opened_at, unparented, woken,
+    loop_until, opened_at, plugin_with_wake, unparented,
 };
 use crate::Format;
 use crate::cases::{Ctx, close, deactivate, load, transcripts, trigger_plugin};
@@ -195,7 +195,7 @@ fn resize_refused(ctx: &Ctx<'_>, screen: &Screen) {
 /// to open in another window.
 fn destroyed(ctx: &Ctx<'_>, screen: &Screen) {
     let app = AppWindow::new(screen);
-    let mut loaded = woken(ctx);
+    let mut loaded = plugin_with_wake(ctx);
     open_in(editor(&mut loaded.plugin), &app, 1.0);
     let child = inside(&app);
     let mut calls = Calls::new();
@@ -245,7 +245,11 @@ fn bad_parent(ctx: &Ctx<'_>, screen: &Screen) {
 /// destroyed closes both.
 fn two_inside(ctx: &Ctx<'_>, screen: &Screen) {
     let app = AppWindow::new(screen);
-    let (mut first, mut second, mut third) = (woken(ctx), woken(ctx), woken(ctx));
+    let (mut first, mut second, mut third) = (
+        plugin_with_wake(ctx),
+        plugin_with_wake(ctx),
+        plugin_with_wake(ctx),
+    );
     open_in(editor(&mut first.plugin), &app, 1.0);
     let of_first = inside(&app);
     open_in(editor(&mut second.plugin), &app, 1.0);

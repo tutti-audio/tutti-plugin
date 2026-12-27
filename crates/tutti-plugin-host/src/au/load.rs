@@ -9,7 +9,7 @@ use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::au::AuPlugin;
 use crate::au::error_map;
-use crate::au::plugin::Completion;
+use crate::au::plugin::CompletionWaker;
 
 /// Asks the system for the unit `id`. The answer comes while the main thread's run loop turns.
 pub(crate) fn load(main: MainThreadMarker, id: AuId, host: &Host) -> Reply<AuPlugin> {
@@ -25,7 +25,7 @@ pub(crate) fn load(main: MainThreadMarker, id: AuId, host: &Host) -> Reply<AuPlu
         )));
     };
     // The system's completions raise the notify function, from whichever thread they run on.
-    let completion = Completion::default();
+    let completion = CompletionWaker::default();
     let completed = completion.clone();
     let notify = host.notify();
     let binding = Binding::new(main).with_notify(move |_| {

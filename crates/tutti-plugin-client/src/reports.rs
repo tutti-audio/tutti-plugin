@@ -127,31 +127,31 @@ pub(crate) fn next_mark() -> u64 {
 }
 
 /// The most gesture and group markers kept.
-const MAX_MARKERS: usize = 4096;
+const MAX_MARKER_REPORTS: usize = 4096;
 
 /// The reports not yet taken, and who waits for one.
 #[derive(Debug, Default)]
-pub(crate) struct Queue {
-    items: Mutex<Items>,
-    /// The tail, as [`pack`] writes it.
-    tail: AtomicU64,
+pub(crate) struct ReportQueue {
+    queued: Mutex<QueuedReports>,
+    /// The tail, as [`encode_tail`] writes it.
+    encoded_tail: AtomicU64,
 }
 
 #[derive(Default)]
-struct Items {
+struct QueuedReports {
     /// Each with its number, which only grows.
     reports: VecDeque<(u64, Report)>,
-    next: u64,
+    last_number: u64,
     waker: Option<Waker>,
     notifier: Option<Notifier>,
-    markers: usize,
-    clears: usize,
+    marker_count: usize,
+    param_clear_count: usize,
     is_closed: bool,
     /// Every report dropped since the plugin was loaded.
-    lost: Losses,
+    total_losses: Losses,
 }
 
-impl fmt::Debug for Items {
+impl fmt::Debug for QueuedReports {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Items")
             .field("reports", &self.reports)
@@ -160,7 +160,7 @@ impl fmt::Debug for Items {
     }
 }
 
-fn is_marker(notice: &Notice) -> bool {
+fn is_marker_notice(notice: &Notice) -> bool {
     matches!(
         notice,
         Notice::EditGroupBegin
@@ -172,17 +172,17 @@ fn is_marker(notice: &Notice) -> bool {
     )
 }
 
-impl Items {
-    fn add(&mut self, report: Report) {
-        self.next += 1;
-        self.reports.push_back((self.next, report));
+impl QueuedReports {
+    fn append(&mut self, report: Report) {
+        self.last_number += 1;
+        self.reports.push_back((self.last_number, report));
     }
 
     /// A loss is told after everything it may have cut. At most two [`Report::Lost`] wait: one with
     /// reports behind it stays where it is, so that losses that do not stop cannot keep it from the
     /// reader, and the later ones are counted in a second, which moves to the end as it grows.
-    fn lose(&mut self, mut losses: Losses) {
-        self.lost += losses;
+    fn add_loss_report(&mut self, mut losses: Losses) {
+        self.total_losses += losses;
         let is_lost = |(_, report): &(u64, Report)| matches!(report, Report::Lost(_));
         let first = self.reports.iter().position(is_lost);
         let last = self.reports.iter().rposition(is_lost);
@@ -192,56 +192,57 @@ impl Items {
         {
             losses += before;
         }
-        self.add(Report::Lost(losses));
+        self.append(Report::Lost(losses));
     }
 
     /// Takes the report at `at` out. Marks it leaves side by side are one, the later: nothing is
     /// between them any more.
     fn remove(&mut self, at: usize) -> Option<(u64, Report)> {
         let removed = self.reports.remove(at);
-        let is_mark = |at: usize| matches!(self.reports.get(at), Some((_, Report::Reached(_))));
-        if at > 0 && is_mark(at - 1) && is_mark(at) {
+        let is_reached_report =
+            |at: usize| matches!(self.reports.get(at), Some((_, Report::Reached(_))));
+        if at > 0 && is_reached_report(at - 1) && is_reached_report(at) {
             self.reports.remove(at - 1);
         }
         removed
     }
 
     /// Removes the report `is_old` finds, which `new` replaces at the end.
-    fn replace(&mut self, is_old: impl Fn(&Report) -> bool, new: Report) {
+    fn append_replacing(&mut self, is_old: impl Fn(&Report) -> bool, new: Report) {
         if let Some(at) = self.reports.iter().rposition(|(_, old)| is_old(old)) {
             self.remove(at);
         }
-        self.add(new);
+        self.append(new);
     }
 
     fn push(&mut self, report: Report) {
         match report {
-            Report::Notice(notice) => self.notice(notice),
+            Report::Notice(notice) => self.push_notice(notice),
             // Adjacent ones say the same as the later.
             Report::Reached(mark) => match self.reports.back_mut() {
                 Some((_, Report::Reached(last))) => *last = mark.max(*last),
-                _ => self.add(Report::Reached(mark)),
+                _ => self.append(Report::Reached(mark)),
             },
             Report::ValuesRead { .. } => {
-                self.replace(|old| matches!(old, Report::ValuesRead { .. }), report)
+                self.append_replacing(|old| matches!(old, Report::ValuesRead { .. }), report)
             }
-            Report::Lost(lost) => self.lose(lost),
-            Report::Ended(_) => self.add(report),
+            Report::Lost(lost) => self.add_loss_report(lost),
+            Report::Ended(_) => self.append(report),
         }
     }
 
-    fn notice(&mut self, notice: Notice) {
-        if is_marker(&notice) {
-            if self.markers == MAX_MARKERS {
-                self.lose(Losses::lost(1));
+    fn push_notice(&mut self, notice: Notice) {
+        if is_marker_notice(&notice) {
+            if self.marker_count == MAX_MARKER_REPORTS {
+                self.add_loss_report(Losses::lost(1));
             } else {
-                self.markers += 1;
-                self.add(Report::Notice(notice));
+                self.marker_count += 1;
+                self.append(Report::Notice(notice));
             }
             return;
         }
         if let Notice::Edit { id, .. } = notice {
-            self.edit(id, notice);
+            self.push_edit(id, notice);
             return;
         }
         let same = self.reports.iter().rposition(|(_, report)| {
@@ -259,11 +260,11 @@ impl Items {
         });
         let old = same.and_then(|at| self.remove(at));
         if old.is_none() && matches!(notice, Notice::ParamClearRequested { .. }) {
-            if self.clears == Notices::MAX_PARAM_CLEARS {
-                self.lose(Losses::lost(1));
+            if self.param_clear_count == Notices::MAX_PARAM_CLEARS {
+                self.add_loss_report(Losses::lost(1));
                 return;
             }
-            self.clears += 1;
+            self.param_clear_count += 1;
         }
         // Merged by the rule of a take of notices.
         let mut merged = Notices::default();
@@ -272,13 +273,13 @@ impl Items {
         }
         merged.push(notice);
         for notice in merged {
-            self.add(Report::Notice(notice));
+            self.append(Report::Notice(notice));
         }
     }
 
     /// A value the user set replaces the one of the same parameter before it, within one gesture
     /// and one group.
-    fn edit(&mut self, id: ParamId, notice: Notice) {
+    fn push_edit(&mut self, id: ParamId, notice: Notice) {
         for at in (0..self.reports.len()).rev() {
             let Report::Notice(old) = &self.reports[at].1 else {
                 continue;
@@ -294,36 +295,36 @@ impl Items {
                 _ => {}
             }
         }
-        self.add(Report::Notice(notice));
+        self.append(Report::Notice(notice));
     }
 
-    fn take(&mut self) -> Option<Report> {
+    fn pop_report(&mut self) -> Option<Report> {
         let (_, report) = self.reports.pop_front()?;
         if let Report::Notice(notice) = &report {
-            if is_marker(notice) {
-                self.markers -= 1;
+            if is_marker_notice(notice) {
+                self.marker_count -= 1;
             } else if matches!(notice, Notice::ParamClearRequested { .. }) {
-                self.clears -= 1;
+                self.param_clear_count -= 1;
             }
         }
         Some(report)
     }
 }
 
-impl Queue {
-    fn items(&self) -> MutexGuard<'_, Items> {
-        self.items.lock().unwrap_or_else(PoisonError::into_inner)
+impl ReportQueue {
+    fn lock_queued(&self) -> MutexGuard<'_, QueuedReports> {
+        self.queued.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Wakes whoever waits, after `change`. Nothing of theirs runs under the lock.
-    fn change(&self, change: impl FnOnce(&mut Items)) {
+    fn update_and_wake(&self, change: impl FnOnce(&mut QueuedReports)) {
         let (waker, notifier) = {
-            let mut items = self.items();
-            if items.is_closed {
+            let mut queued_reports = self.lock_queued();
+            if queued_reports.is_closed {
                 return;
             }
-            change(&mut items);
-            (items.waker.take(), items.notifier.clone())
+            change(&mut queued_reports);
+            (queued_reports.waker.take(), queued_reports.notifier.clone())
         };
         if let Some(waker) = waker {
             waker.wake();
@@ -334,34 +335,41 @@ impl Queue {
     }
 
     pub(crate) fn push(&self, report: Report) {
-        self.change(|items| items.push(report));
+        self.update_and_wake(|queued_reports| queued_reports.push(report));
     }
 
     /// No more will come.
     pub(crate) fn close(&self) {
-        self.change(|items| items.is_closed = true);
+        self.update_and_wake(|queued_reports| queued_reports.is_closed = true);
     }
 
     /// The number of the last report so far.
-    pub(crate) fn position(&self) -> u64 {
-        self.items().next
+    pub(crate) fn last_report_number(&self) -> u64 {
+        self.lock_queued().last_number
     }
 
     /// The edits not yet taken.
-    pub(crate) fn edits(&self) -> Vec<Notice> {
-        let items = self.items();
-        let edits = items.reports.iter().filter_map(|(_, report)| match report {
-            Report::Notice(notice @ Notice::Edit { .. }) => Some(notice.clone()),
-            _ => None,
-        });
+    pub(crate) fn queued_edits(&self) -> Vec<Notice> {
+        let queued_reports = self.lock_queued();
+        let edits = queued_reports
+            .reports
+            .iter()
+            .filter_map(|(_, report)| match report {
+                Report::Notice(notice @ Notice::Edit { .. }) => Some(notice.clone()),
+                _ => None,
+            });
         edits.collect()
     }
 
     /// Changes or drops each notice not yet taken that came by `position`, as `change` says.
-    pub(crate) fn retain_before(&self, position: u64, change: impl Fn(&Notice) -> Option<Notice>) {
-        let mut items = self.items();
-        let reports = mem::take(&mut items.reports);
-        items.reports = reports
+    pub(crate) fn rewrite_notices_until(
+        &self,
+        position: u64,
+        change: impl Fn(&Notice) -> Option<Notice>,
+    ) {
+        let mut queued_reports = self.lock_queued();
+        let reports = mem::take(&mut queued_reports.reports);
+        queued_reports.reports = reports
             .into_iter()
             .filter_map(|(number, report)| match report {
                 Report::Notice(notice) if number <= position => {
@@ -373,20 +381,21 @@ impl Queue {
     }
 
     pub(crate) fn losses(&self) -> Losses {
-        self.items().lost
+        self.lock_queued().total_losses
     }
 
     pub(crate) fn set_tail(&self, tail: Tail) {
-        self.tail.store(pack(tail), Ordering::Release);
+        self.encoded_tail
+            .store(encode_tail(tail), Ordering::Release);
     }
 
     pub(crate) fn tail(&self) -> Tail {
-        unpack(self.tail.load(Ordering::Acquire))
+        decode_tail(self.encoded_tail.load(Ordering::Acquire))
     }
 }
 
 /// A tail as one number: the three without a length are the three greatest, and 0 is unknown.
-fn pack(tail: Tail) -> u64 {
+fn encode_tail(tail: Tail) -> u64 {
     match tail {
         Tail::Unbounded => u64::MAX,
         Tail::None => u64::MAX - 1,
@@ -400,12 +409,12 @@ fn pack(tail: Tail) -> u64 {
     }
 }
 
-fn unpack(packed: u64) -> Tail {
-    const NONE: u64 = u64::MAX - 1;
-    match packed {
+fn decode_tail(encoded: u64) -> Tail {
+    const ENCODED_NO_TAIL: u64 = u64::MAX - 1;
+    match encoded {
         0 => Tail::Unknown,
         u64::MAX => Tail::Unbounded,
-        NONE => Tail::None,
+        ENCODED_NO_TAIL => Tail::None,
         frames => Tail::Finite(Samples::new(
             usize::try_from(frames - 1).unwrap_or(usize::MAX),
         )),
@@ -448,11 +457,11 @@ fn unpack(packed: u64) -> Tail {
 /// ```
 #[derive(Debug)]
 pub struct Reports {
-    queue: Arc<Queue>,
+    queue: Arc<ReportQueue>,
 }
 
 impl Reports {
-    pub(crate) fn new(queue: Arc<Queue>) -> Reports {
+    pub(crate) fn new(queue: Arc<ReportQueue>) -> Reports {
         Reports { queue }
     }
 
@@ -460,7 +469,7 @@ impl Reports {
     ///
     /// See [`Reports`]'s [examples](Reports#examples).
     pub fn try_next(&mut self) -> Option<Report> {
-        self.queue.items().take()
+        self.queue.lock_queued().pop_report()
     }
 
     /// Returns whether no more reports will come. Those that came before can still be read.
@@ -477,7 +486,7 @@ impl Reports {
     /// ```
     #[must_use]
     pub fn is_closed(&self) -> bool {
-        self.queue.items().is_closed
+        self.queue.lock_queued().is_closed
     }
 
     /// Wakes `notifier` whenever a report comes, for a consumer that waits on its listener in place
@@ -501,11 +510,11 @@ impl Reports {
     /// # }
     /// ```
     pub fn set_notifier(&mut self, notifier: Notifier) {
-        let mut items = self.queue.items();
-        if !items.reports.is_empty() || items.is_closed {
+        let mut queued_reports = self.queue.lock_queued();
+        if !queued_reports.reports.is_empty() || queued_reports.is_closed {
             notifier.notify();
         }
-        items.notifier = Some(notifier);
+        queued_reports.notifier = Some(notifier);
     }
 }
 
@@ -513,12 +522,12 @@ impl Stream for Reports {
     type Item = Report;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Report>> {
-        let mut items = self.queue.items();
-        match items.take() {
+        let mut queued_reports = self.queue.lock_queued();
+        match queued_reports.pop_report() {
             Some(report) => Poll::Ready(Some(report)),
-            None if items.is_closed => Poll::Ready(None),
+            None if queued_reports.is_closed => Poll::Ready(None),
             None => {
-                items.waker = Some(cx.waker().clone());
+                queued_reports.waker = Some(cx.waker().clone());
                 Poll::Pending
             }
         }

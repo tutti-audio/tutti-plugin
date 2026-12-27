@@ -8,13 +8,13 @@ use super::*;
 
 fn active(
     server: &Server,
-    rig: &Rig,
+    plugin_files: &PluginFiles,
     name: &str,
     mode: ProcessMode,
 ) -> (Controller, Processor<f32>) {
     let mut plugin = load(
         server,
-        &rig.fault(Format::Clap, name, "workgroup-in-process"),
+        &plugin_files.fault(Format::Clap, name, "workgroup-in-process"),
     );
     let mut setup = crate::fault::setup_of(&mut plugin);
     setup.mode = mode;
@@ -39,8 +39,9 @@ fn is_joined(processor: &mut Processor<f32>) -> bool {
 
 #[test]
 fn an_active_plugin_follows_the_apps_workgroup() {
-    let (rig, server) = (Rig::new(), server());
-    let (controller, mut processor) = active(&server, &rig, "follows", ProcessMode::Realtime);
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (controller, mut processor) =
+        active(&server, &plugin_files, "follows", ProcessMode::Realtime);
     assert!(!is_joined(&mut processor), "the app has set none");
 
     get(server.set_workgroup(Some(&new_workgroup())));
@@ -55,18 +56,20 @@ fn an_active_plugin_follows_the_apps_workgroup() {
 
 #[test]
 fn a_plugin_activated_later_joins() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     get(server.set_workgroup(Some(&new_workgroup())));
-    let (controller, mut processor) = active(&server, &rig, "later", ProcessMode::Realtime);
+    let (controller, mut processor) =
+        active(&server, &plugin_files, "later", ProcessMode::Realtime);
     assert!(is_joined(&mut processor));
     get(controller.close(processor));
 }
 
 #[test]
 fn an_offline_plugin_does_not_join() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     get(server.set_workgroup(Some(&new_workgroup())));
-    let (controller, mut processor) = active(&server, &rig, "offline", ProcessMode::Offline);
+    let (controller, mut processor) =
+        active(&server, &plugin_files, "offline", ProcessMode::Offline);
     assert!(!is_joined(&mut processor));
     get(controller.close(processor));
 }

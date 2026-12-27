@@ -16,7 +16,7 @@ use crate::activate::Activated;
 use crate::replacement::not_said;
 use tutti_rt_main_thread::MainThreadMarker;
 
-use crate::editor::Resize;
+use crate::editor::ResizeAnswer;
 use crate::edits::Edits;
 use crate::error_map;
 use crate::menu::Menus;
@@ -57,7 +57,7 @@ impl Loaded {
     pub(crate) fn load(
         source: &PluginSource,
         host: &Host,
-        resize: Resize,
+        resize: ResizeAnswer,
         menus: Menus,
         main: MainThreadMarker,
     ) -> Reply<Loaded> {
@@ -80,7 +80,7 @@ impl Loaded {
     fn open(
         source: &PluginSource,
         host: &Host,
-        resize: Resize,
+        resize: ResizeAnswer,
         menus: Menus,
         main: MainThreadMarker,
     ) -> Result<Loaded, Error> {

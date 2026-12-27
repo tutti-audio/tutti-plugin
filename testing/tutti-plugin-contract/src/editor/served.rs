@@ -329,12 +329,12 @@ fn menu_closes(ctx: &Ctx<'_>, _: &Screen) {
 }
 
 /// A server's plugin, with what its host's wake says.
-struct Woken {
+struct PluginWithWake {
     plugin: Plugin,
     wake: Receiver<()>,
 }
 
-fn woken(ctx: &Ctx<'_>) -> Woken {
+fn plugin_with_wake(ctx: &Ctx<'_>) -> PluginWithWake {
     let (wake, woken) = mpsc::channel();
     let wake = Arc::new(move || {
         let _ = wake.send(());
@@ -342,13 +342,13 @@ fn woken(ctx: &Ctx<'_>) -> Woken {
     let id = spec::plugin_id(ctx.format);
     let plugin = try_load(ctx, ctx.rig.file(ctx.format), &id, Some(wake))
         .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
-    Woken {
+    PluginWithWake {
         plugin,
         wake: woken,
     }
 }
 
-impl Woken {
+impl PluginWithWake {
     /// Waits until `notice` has arrived, with no call to the server.
     fn hear(&mut self, notice: &Notice) {
         while !self.plugin.arrived_notices().contains(notice) {
@@ -703,7 +703,7 @@ fn timer(ctx: &Ctx<'_>, _: &Screen) {
             .filter(|r| r.kind == Kind::TimerCalled)
             .count()
     };
-    let mut loaded = woken(ctx);
+    let mut loaded = plugin_with_wake(ctx);
     open(editor(&mut loaded.plugin));
     trigger_plugin(&mut loaded.plugin, 0, trigger::TIMER_DIRTY);
     loaded.hear(&Notice::StateDirty);
@@ -725,7 +725,7 @@ fn timer(ctx: &Ctx<'_>, _: &Screen) {
 /// code: the server ends it once the loop has returned. The test plugin ends the process when ended inside its loop.
 #[cfg(any(windows, target_os = "macos"))]
 fn closed_in_a_loop(ctx: &Ctx<'_>, _: &Screen) {
-    let mut loaded = woken(ctx);
+    let mut loaded = plugin_with_wake(ctx);
     open(editor(&mut loaded.plugin));
     trigger_plugin(&mut loaded.plugin, 0, trigger::EDITOR_MODAL);
     // Told from inside the loop.

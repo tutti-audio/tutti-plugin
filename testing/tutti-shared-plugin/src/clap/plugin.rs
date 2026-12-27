@@ -329,7 +329,7 @@ pub(super) unsafe fn apply_events(core: &Core, events: *const clap_input_events)
                 u16::try_from(event.key).unwrap_or(u16::MAX),
             );
             let id = u32::try_from(event.expression_id).unwrap_or(u32::MAX);
-            core.aimed(
+            core.record_note_event(
                 Kind::Expression,
                 (id, event.value),
                 (address, event.note_id),

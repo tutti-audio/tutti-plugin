@@ -10,15 +10,15 @@ use crate::support::*;
 
 #[test]
 fn a_wake_may_call_back_into_the_client() {
-    let (rig, server) = (Rig::new(), Arc::new(server()));
-    let file = rig.shared(Format::Clap);
+    let (plugin_files, server) = (PluginFiles::new(), Arc::new(server()));
+    let file = plugin_files.shared(Format::Clap);
     let plugin: Arc<Mutex<Option<Plugin>>> = Arc::default();
     let (woke, wakes) = mpsc::channel();
     let host = {
         let (server, plugin, file) = (
             Arc::clone(&server),
             Arc::clone(&plugin),
-            rig.shared(Format::Vst3),
+            plugin_files.shared(Format::Vst3),
         );
         host().with_notify(move || {
             // Every kind of call, from the thread that completes the replies; none of them is waited on.
@@ -41,9 +41,9 @@ fn a_wake_may_call_back_into_the_client() {
 #[test]
 fn the_last_handle_may_be_dropped_inside_a_wake() {
     type Handles = (Server, Plugin, Reply<State>);
-    let rig = Rig::new();
+    let plugin_files = PluginFiles::new();
     let server = server();
-    let file = rig.shared(Format::Clap);
+    let file = plugin_files.shared(Format::Clap);
     let handles: Arc<Mutex<Option<Handles>>> = Arc::default();
     let (dropped, done) = mpsc::channel();
     let host = {
@@ -69,8 +69,8 @@ fn the_last_handle_may_be_dropped_inside_a_wake() {
 
 #[test]
 fn a_notify_function_that_panics_does_not_stop_the_replies() {
-    let (rig, server) = (Rig::new(), server());
-    let file = rig.shared(Format::Clap);
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let file = plugin_files.shared(Format::Clap);
     let host = host().with_notify(|| panic!("a wake of the test's"));
     let mut plugin = get(server.load(file.source(), &host)).0;
     get(plugin.save(StatePurpose::Project));
@@ -80,7 +80,7 @@ fn a_notify_function_that_panics_does_not_stop_the_replies() {
 /// An app that reads only when it is woken learns that its server is gone.
 #[test]
 fn the_end_of_the_server_wakes_the_host() {
-    let (rig, server) = (Rig::new(), Arc::new(server()));
+    let (plugin_files, server) = (PluginFiles::new(), Arc::new(server()));
     let (woke, wakes) = mpsc::channel();
     let host = {
         let server = Arc::clone(&server);
@@ -88,7 +88,7 @@ fn the_end_of_the_server_wakes_the_host() {
             let _ = woke.send(server.exit_status().is_some());
         })
     };
-    let mut plugin = get(server.load(rig.shared(Format::Clap).source(), &host)).0;
+    let mut plugin = get(server.load(plugin_files.shared(Format::Clap).source(), &host)).0;
     get(plugin.params());
     // With no call out, so that no answer wakes.
     server.kill();
