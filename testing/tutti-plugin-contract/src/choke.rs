@@ -9,7 +9,7 @@ use tutti_plugin_types::PushErrorKind;
 use tutti_plugin_types::{Capacity, Event, NoteId};
 use tutti_units::{Losses, Samples};
 
-use crate::cases::{Case, Ctx, configure_controller};
+use crate::cases::{Case, CaseContext, configure_controller};
 use crate::events::{
     Seen, address, assert_refused, count, event, heard, key, off, on, push, reset, run, start,
     start_with, told_id,
@@ -63,8 +63,8 @@ fn given(controller: &mut Controller, skip: usize) -> Vec<(&'static str, u32, i3
 }
 
 /// Of two notes on one key, the one named is choked, and a reset stops only the other.
-fn of_an_id(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn of_an_id(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let k = address(60);
     push(&mut processor, 0, on(60, Some(1)));
     push(&mut processor, 0, on(60, Some(2)));
@@ -79,8 +79,8 @@ fn of_an_id(ctx: &Ctx<'_>) {
 
 /// A choke with no id is one event with CLAP's wildcard, for every note of its key, sounding since this block or an
 /// earlier one: none of them is owed a note-off, and another key's note is.
-fn of_a_key(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, spec::script::NOTES);
+fn of_a_key(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, spec::script::NOTES);
     push(&mut processor, 0, on(61, Some(1)));
     push(&mut processor, 0, on(60, Some(3)));
     run(&mut processor);
@@ -98,8 +98,8 @@ fn of_a_key(ctx: &Ctx<'_>) {
 
 /// A choke pushed before a note-on at its offset comes before it, so the new note sounds, whether the key had a note
 /// down or only a release tail; one pushed after it chokes it too.
-fn at_one_offset(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn at_one_offset(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let (k, other) = (address(60), address(62));
     push(&mut processor, 0, on(60, Some(1)));
     run(&mut processor);
@@ -149,8 +149,8 @@ fn at_one_offset(ctx: &Ctx<'_>) {
 }
 
 /// A choke of a block the plugin fails is counted, and the note it named still sounds: a reset stops it.
-fn of_a_failed_block(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn of_a_failed_block(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push(&mut processor, 0, on(60, Some(1)));
     run(&mut processor);
     configure_controller(&mut controller, spec::script::REFUSE_PROCESS);
@@ -168,8 +168,8 @@ fn of_a_failed_block(ctx: &Ctx<'_>) {
 }
 
 /// VST 3 has no choke: it is refused, no note-off stands in for it, and the note sounds on.
-fn not_delivered(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn not_delivered(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push(&mut processor, 0, on(60, Some(1)));
     let item = event(0, choke(60, Some(1)));
     assert_refused(
@@ -181,20 +181,20 @@ fn not_delivered(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(
         given(&mut controller, 0),
-        [("on", address(60), told_id(ctx.format, 1), 0)]
+        [("on", address(60), told_id(context.format, 1), 0)]
     );
     reset(&mut processor);
     run(&mut processor);
     assert_eq!(
         given(&mut controller, 1),
-        [("off", address(60), told_id(ctx.format, 1), 0)]
+        [("off", address(60), told_id(context.format, 1), 0)]
     );
     end(controller, processor);
 }
 
 /// MIDI has no choke either, so a port that takes MIDI alone refuses it.
-fn not_delivered_as_midi(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, spec::script::MIDI_NOTES_ONLY);
+fn not_delivered_as_midi(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, spec::script::MIDI_NOTES_ONLY);
     let item = event(0, choke(60, None));
     assert_refused(
         processor.push_event(item),
@@ -207,8 +207,8 @@ fn not_delivered_as_midi(ctx: &Ctx<'_>) {
 }
 
 /// Chokes of a full note table, and the blocks that deliver them, allocate and free nothing.
-fn nothing_allocates(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = start_with(ctx, 0, |setup| {
+fn nothing_allocates(context: &CaseContext<'_>) {
+    let (controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity.notes = count(4);
     });
     let inputs = main_signal::<f32>(2, FRAMES);

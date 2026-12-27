@@ -27,7 +27,8 @@ pub(crate) fn register() {
 /// Registers the ARA test plugin's Audio Unit in this process, from the library it is in, which stays loaded.
 pub(crate) fn register_ara() {
     // SAFETY: the ARA test plugin, whose loading runs no code that asks anything of its loader.
-    let library = unsafe { Library::new(crate::rig::ara_library()) }.expect("the library opens");
+    let library =
+        unsafe { Library::new(crate::plugin_files::ara_library()) }.expect("the library opens");
     let library = Box::leak(Box::new(library));
     // SAFETY: the library's own function, with its signature.
     let register: Symbol<'_, extern "C" fn()> =

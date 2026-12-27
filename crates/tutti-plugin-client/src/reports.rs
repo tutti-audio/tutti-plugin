@@ -17,23 +17,23 @@ use tutti_units::{Losses, Normalized, Samples, Tail};
 /// A place in the order of what you give a plugin and what it says.
 ///
 /// [`Controller::set_all`](crate::Controller::set_all),
-/// [`Setter::set_all`](crate::Setter::set_all) and
+/// [`ValueSetter::set_all`](crate::ValueSetter::set_all) and
 /// [`Controller::read_values`](crate::Controller::read_values) return one, and a later one is
 /// greater.
 ///
 /// # Examples
 ///
 /// ```no_run
-/// use tutti_plugin_client::{Mark, Report, Reports};
+/// use tutti_plugin_client::{ValueMark, Report, Reports};
 ///
 /// /// Returns whether the plugin has what was given at `given`.
-/// fn has_arrived(reports: &mut Reports, given: Mark) -> bool {
+/// fn has_arrived(reports: &mut Reports, given: ValueMark) -> bool {
 ///     std::iter::from_fn(|| reports.try_next())
-///         .any(|report| matches!(report, Report::Reached(mark) if mark >= given))
+///         .any(|report| matches!(report, Report::ValuesTaken(mark) if mark >= given))
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Mark(pub(crate) u64);
+pub struct ValueMark(pub(crate) u64);
 
 /// One thing a server says of a plugin.
 ///
@@ -49,13 +49,13 @@ pub enum Report {
     /// Of several you have not taken, only the last comes.
     ValuesRead {
         /// What `read_values` returned.
-        at: Mark,
+        at: ValueMark,
         /// Each parameter that could be read, and its value.
         values: Vec<(ParamId, Normalized)>,
     },
     /// The plugin has every value given up to this mark, but those a restore asked for since has
     /// dropped. What it reported before it had them came before this.
-    Reached(Mark),
+    ValuesTaken(ValueMark),
     /// So many reports did not fit and were dropped. Only gestures, groups of edits and requests to
     /// clear a parameter are ever dropped: take a gesture you saw begin as ended, and read the
     /// values again.
@@ -199,9 +199,9 @@ impl QueuedReports {
     /// between them any more.
     fn remove(&mut self, at: usize) -> Option<(u64, Report)> {
         let removed = self.reports.remove(at);
-        let is_reached_report =
-            |at: usize| matches!(self.reports.get(at), Some((_, Report::Reached(_))));
-        if at > 0 && is_reached_report(at - 1) && is_reached_report(at) {
+        let is_values_taken_report =
+            |at: usize| matches!(self.reports.get(at), Some((_, Report::ValuesTaken(_))));
+        if at > 0 && is_values_taken_report(at - 1) && is_values_taken_report(at) {
             self.reports.remove(at - 1);
         }
         removed
@@ -219,9 +219,9 @@ impl QueuedReports {
         match report {
             Report::Notice(notice) => self.push_notice(notice),
             // Adjacent ones say the same as the later.
-            Report::Reached(mark) => match self.reports.back_mut() {
-                Some((_, Report::Reached(last))) => *last = mark.max(*last),
-                _ => self.append(Report::Reached(mark)),
+            Report::ValuesTaken(mark) => match self.reports.back_mut() {
+                Some((_, Report::ValuesTaken(last))) => *last = mark.max(*last),
+                _ => self.append(Report::ValuesTaken(mark)),
             },
             Report::ValuesRead { .. } => {
                 self.append_replacing(|old| matches!(old, Report::ValuesRead { .. }), report)
@@ -431,8 +431,8 @@ fn decode_tail(encoded: u64) -> Tail {
 /// Reports that say the same are merged while you have not taken them, so the stream stays small
 /// however seldom you read it. A value your user set is replaced by a later one of the same
 /// parameter, so the last value of each parameter is never lost. [`Report::Ended`],
-/// [`Report::ValuesRead`], [`Report::Reached`] and every notice of the plugin's except gestures,
-/// groups and requests to clear are never dropped.
+/// [`Report::ValuesRead`], [`Report::ValuesTaken`] and every notice of the plugin's except
+/// gestures, groups and requests to clear are never dropped.
 ///
 /// A value of before a gesture or a group is kept beside one from within it, so unread the stream
 /// can hold one value of each parameter for each such stretch: fewer than 4096 stretches, times the

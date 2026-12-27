@@ -22,7 +22,7 @@ use crate::gestures::Gestures;
 use crate::notice_tracker::NoticeTracker;
 use crate::plugin::Identity;
 use crate::reply::{another, lost, ready};
-use crate::reports::{Mark, Report, ReportQueue, next_mark};
+use crate::reports::{Report, ReportQueue, ValueMark, next_mark};
 use crate::values::{self, SharedValues};
 use crate::{Editor, Plugin, Processor, Reply};
 use tutti_plugin_wire::block::Shape;
@@ -365,7 +365,7 @@ impl Controller {
     /// The window of a VST 3 plugin or an Audio Unit shows the value at once, without a block. An
     /// Audio Unit takes no value from a flush: it stays pending until the next block.
     ///
-    /// Returns the [`Mark`] of the write, as [`set_all`](Self::set_all) does.
+    /// Returns the [`ValueMark`] of the write, as [`set_all`](Self::set_all) does.
     ///
     /// A CLAP plugin reports what your user turns in its window only with the next block or flush,
     /// which first gives it the values that wait. So a value you set while no block ran wins over a
@@ -381,7 +381,7 @@ impl Controller {
     /// A VST 3 plugin can also reject the value later. You then get [`Notice::SetRefused`].
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
-    pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<Mark, Error> {
+    pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<ValueMark, Error> {
         self.check_server_running("set")?;
         let takes_values_at_once = takes_values_at_once(self.format());
         self.connection
@@ -391,7 +391,7 @@ impl Controller {
                 if takes_values_at_once {
                     send_to_controller(mark, &[(id, value)]);
                 }
-                Ok(Mark(mark))
+                Ok(ValueMark(mark))
             })
     }
 
@@ -544,8 +544,8 @@ impl Controller {
     ///
     /// The values reach the plugin in the order you give them, with the next block or flush: a
     /// block or flush carries at most as many as the [`Capacity`](crate::Capacity) says, so more
-    /// take several. A [`Report::Reached`](crate::Report::Reached) with a mark at least as great
-    /// follows once the plugin has them all, as for [`mark`](Self::mark).
+    /// take several. A [`Report::ValuesTaken`](crate::Report::ValuesTaken) with a mark at least as
+    /// great follows once the plugin has them all, as for [`value_mark`](Self::value_mark).
     ///
     /// # Errors
     ///
@@ -562,7 +562,7 @@ impl Controller {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn set_all(&mut self, values: &[(ParamId, Normalized)]) -> Result<Mark, Error> {
+    pub fn set_all(&mut self, values: &[(ParamId, Normalized)]) -> Result<ValueMark, Error> {
         self.check_server_running("set_all")?;
         let takes_values_at_once = takes_values_at_once(self.format());
         self.connection
@@ -571,22 +571,22 @@ impl Controller {
                 if takes_values_at_once {
                     send_to_controller(mark, values);
                 }
-                Ok(Mark(mark))
+                Ok(ValueMark(mark))
             })
     }
 
     /// Returns a mark for everything given to the plugin so far, and gives it nothing.
     ///
-    /// A [`Report::Reached`](crate::Report::Reached) with a mark at least as great follows once
-    /// blocks or [flushes](Processor::flush) sent after this call have carried everything given
-    /// before it. One may not be enough: each carries at most as many values as the
-    /// [`Capacity`](crate::Capacity) says. So keep sending until the `Reached` comes. The plugin
-    /// then has what was pushed to the blocks sent before, and what it reported while it took
-    /// them came before the `Reached`.
+    /// A [`Report::ValuesTaken`](crate::Report::ValuesTaken) with a mark at least as great follows
+    /// once blocks or [flushes](Processor::flush) sent after this call have carried everything
+    /// given before it. One may not be enough: each carries at most as many values as the
+    /// [`Capacity`](crate::Capacity) says. So keep sending until the `ValuesTaken` comes. The
+    /// plugin then has what was pushed to the blocks sent before, and what it reported while it
+    /// took them came before the `ValuesTaken`.
     ///
-    /// A [`restore`](Self::restore) is the exception. No `Reached` for a later mark comes until
+    /// A [`restore`](Self::restore) is the exception. No `ValuesTaken` for a later mark comes until
     /// its reply has arrived, however many blocks are sent, and it drops the values set before
-    /// it: the `Reached` then does not say that the plugin has those.
+    /// it: the `ValuesTaken` then does not say that the plugin has those.
     ///
     /// Use it to learn when the plugin has caught up with values pushed with a block, with
     /// [`Processor::push_param`](crate::Processor::push_param), which have no mark of their own.
@@ -606,7 +606,7 @@ impl Controller {
     /// #     reports: &mut Reports,
     /// #     out: &mut Output,
     /// # ) -> Result<(), Box<dyn std::error::Error>> {
-    /// let given = controller.mark()?;
+    /// let given = controller.value_mark()?;
     /// let mut is_caught_up = false;
     /// while !is_caught_up {
     ///     // While no audio plays; a block does the same.
@@ -614,14 +614,14 @@ impl Controller {
     ///     let deadline = Instant::now() + Duration::from_secs(1);
     ///     processor.recv_deadline(deadline, &mut [], out)?;
     ///     while let Some(report) = reports.try_next() {
-    ///         is_caught_up |= matches!(report, Report::Reached(mark) if mark >= given);
+    ///         is_caught_up |= matches!(report, Report::ValuesTaken(mark) if mark >= given);
     ///     }
     /// }
     /// # Ok(())
     /// # }
     /// ```
-    pub fn mark(&mut self) -> Result<Mark, Error> {
-        self.check_server_running("mark")?;
+    pub fn value_mark(&mut self) -> Result<ValueMark, Error> {
+        self.check_server_running("value_mark")?;
         let takes_values_at_once = takes_values_at_once(self.format());
         self.connection
             .record_values(self.id, |send_to_controller| {
@@ -630,7 +630,7 @@ impl Controller {
                 if takes_values_at_once {
                     send_to_controller(mark, &[]);
                 }
-                Ok(Mark(mark))
+                Ok(ValueMark(mark))
             })
     }
 
@@ -645,7 +645,7 @@ impl Controller {
         Ok(())
     }
 
-    /// Returns a [`Setter`], which sets values as this does, from any thread.
+    /// Returns a [`ValueSetter`], which sets values as this does, from any thread.
     ///
     /// It is for whoever has the values while no block runs: the values go to the plugin with a
     /// [`flush`](Processor::flush) of its processor's.
@@ -661,8 +661,8 @@ impl Controller {
     /// # }
     /// ```
     #[must_use]
-    pub fn setter(&self) -> Setter {
-        Setter {
+    pub fn setter(&self) -> ValueSetter {
+        ValueSetter {
             connection: Arc::downgrade(&self.connection),
             id: self.id,
             takes_values_at_once: takes_values_at_once(self.format()),
@@ -698,9 +698,9 @@ impl Controller {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn read_values(&mut self) -> Result<Mark, Error> {
+    pub fn read_values(&mut self) -> Result<ValueMark, Error> {
         self.check_server_running("read_values")?;
-        let mark = Mark(next_mark());
+        let mark = ValueMark(next_mark());
         let before = self.values.lock_table().pending_with_replacement_counts();
         let values = Arc::clone(&self.values);
         let reports = Arc::clone(&self.reports);
@@ -1176,7 +1176,7 @@ impl fmt::Debug for Controller {
 /// Made by [`Controller::setter`]. It does not keep the server running. Its calls take a lock, so
 /// they are not for your audio thread.
 #[derive(Clone)]
-pub struct Setter {
+pub struct ValueSetter {
     connection: Weak<Connection>,
     id: InstanceId,
     takes_values_at_once: bool,
@@ -1184,7 +1184,7 @@ pub struct Setter {
     has_ended: Arc<AtomicBool>,
 }
 
-impl Setter {
+impl ValueSetter {
     /// Sets several values at once: all of them, or none if one cannot be set.
     ///
     /// # Errors
@@ -1193,7 +1193,7 @@ impl Setter {
     /// its server has ended.
     ///
     /// See [`Controller::setter`]'s [examples](Controller::setter).
-    pub fn set_all(&self, values: &[(ParamId, Normalized)]) -> Result<Mark, Error> {
+    pub fn set_all(&self, values: &[(ParamId, Normalized)]) -> Result<ValueMark, Error> {
         let connection = self.connection.upgrade();
         let is_active = |connection: &Arc<Connection>| {
             !self.has_ended.load(Ordering::Acquire) && connection.exit_status().is_none()
@@ -1209,14 +1209,14 @@ impl Setter {
             if self.takes_values_at_once {
                 send_to_controller(mark, values);
             }
-            Ok(Mark(mark))
+            Ok(ValueMark(mark))
         })
     }
 }
 
-impl fmt::Debug for Setter {
+impl fmt::Debug for ValueSetter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Setter")
+        f.debug_struct("ValueSetter")
             .field("id", &self.id)
             .finish_non_exhaustive()
     }

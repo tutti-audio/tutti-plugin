@@ -1,8 +1,8 @@
 //! Every case against every format: one trial per (format, case), named `<format>::<case>`, and one per
 //! format named `<format>::gaps` that holds the gap list to its count.
 //!
-//! `cargo build -p tutti-shared-plugin` first: the rig opens the test plugin's library, and a missing or stale one
-//! fails.
+//! `cargo build -p tutti-shared-plugin` first: the cases open the test plugin's library, and a
+//! missing or stale one fails.
 
 #![allow(
     unsafe_code,
@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use tutti_plugin_client::{Server, Timeouts};
 use tutti_plugin_contract::{
-    Ctx, Format, Hosting, Rig, Screen, cases, check_case, ratchet, server_cases,
+    CaseContext, Format, Hosting, PluginFiles, Screen, cases, check_case, ratchet, server_cases,
     server_editor_cases, spec,
 };
 use tutti_rt_main_thread::MainThreadMarker;
@@ -78,33 +78,33 @@ fn main() {
     for &format in Format::ALL {
         for (name, case) in cases(format) {
             trials.push(Trial::test(format!("{format}::{name}"), move || {
-                let rig = Rig::new();
+                let plugin_files = PluginFiles::new();
                 let main = main_thread();
-                let ctx = Ctx {
-                    rig: &rig,
+                let context = CaseContext {
+                    plugin_files: &plugin_files,
                     format,
                     main,
                     hosting: Hosting::InProcess,
                 };
-                check_case(spec::gaps(format), name, || case(&ctx)).map_err(Failed::from)
+                check_case(spec::gaps(format), name, || case(&context)).map_err(Failed::from)
             }));
         }
         for (name, case) in server_cases(format) {
             trials.push(Trial::test(
                 format!("{format}::server::{name}"),
                 move || {
-                    let rig = Rig::new();
+                    let plugin_files = PluginFiles::new();
                     let main = main_thread();
                     let server = Server::spawn(server_path(), Timeouts::new().with_spawn(LIMIT))
                         .recv()
                         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
-                    let ctx = Ctx {
-                        rig: &rig,
+                    let context = CaseContext {
+                        plugin_files: &plugin_files,
                         format,
                         main,
                         hosting: Hosting::Server(&server),
                     };
-                    check_case(spec::gaps(format), name, || case(&ctx)).map_err(Failed::from)
+                    check_case(spec::gaps(format), name, || case(&context)).map_err(Failed::from)
                 },
             ));
         }
@@ -112,19 +112,19 @@ fn main() {
             trials.push(Trial::test(
                 format!("{format}::server::{name}"),
                 move || {
-                    let rig = Rig::new();
+                    let plugin_files = PluginFiles::new();
                     let main = main_thread();
                     let screen = Screen::new(&server_path());
                     let server = Server::spawn(screen.server(), Timeouts::new().with_spawn(LIMIT))
                         .recv()
                         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
-                    let ctx = Ctx {
-                        rig: &rig,
+                    let context = CaseContext {
+                        plugin_files: &plugin_files,
                         format,
                         main,
                         hosting: Hosting::Server(&server),
                     };
-                    check_case(spec::gaps(format), name, || case(&ctx, &screen))
+                    check_case(spec::gaps(format), name, || case(&context, &screen))
                         .map_err(Failed::from)
                 },
             ));

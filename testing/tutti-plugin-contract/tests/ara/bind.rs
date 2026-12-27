@@ -1,6 +1,6 @@
 //! The factory, the bind, its refusals and the playback renderer, each case in both hostings.
 
-use tutti_plugin_contract::{Format, Rig};
+use tutti_plugin_contract::{Format, PluginFiles};
 use tutti_plugin_host::State;
 use tutti_plugin_host::tutti_ara::{self, Companion, ErrorKind, Roles};
 use tutti_plugin_types::StatePurpose;
@@ -48,9 +48,9 @@ fn refused<T>(result: Result<T, tutti_ara::Error>, kind: ErrorKind, why: &str) {
 }
 
 fn a_plugin_gives_its_own_factory(hosting: &Hosting) {
-    let rig = Rig::ara_shell();
+    let plugin_files = PluginFiles::ara_shell();
     for &format in Format::ALL {
-        let plugin = shell(hosting, &rig, format);
+        let plugin = shell(hosting, &plugin_files, format);
         let factory = plugin
             .ara_factory()
             .expect("readable")
@@ -62,9 +62,9 @@ fn a_plugin_gives_its_own_factory(hosting: &Hosting) {
 }
 
 fn a_plugin_without_ara_has_no_factory(hosting: &Hosting) {
-    let rig = Rig::new();
+    let plugin_files = PluginFiles::new();
     for &format in Format::ALL {
-        let plugin = test_plugin(hosting, &rig, format);
+        let plugin = test_plugin(hosting, &plugin_files, format);
         let factory = plugin.ara_factory().expect("readable");
         assert!(factory.is_none(), "{format}");
         plugin.close();
@@ -72,9 +72,9 @@ fn a_plugin_without_ara_has_no_factory(hosting: &Hosting) {
 }
 
 fn a_bound_plugin_renders_regions_across_an_activation(hosting: &Hosting) {
-    let rig = Rig::ara_shell();
+    let plugin_files = PluginFiles::ara_shell();
     for &format in Format::ALL {
-        let mut plugin = shell(hosting, &rig, format);
+        let mut plugin = shell(hosting, &plugin_files, format);
         let (init, document) = document(&plugin);
         let roles = RENDERER | Roles::EDITOR_RENDERER;
         let mut bound = plugin
@@ -120,9 +120,9 @@ fn a_bound_plugin_renders_regions_across_an_activation(hosting: &Hosting) {
 }
 
 fn a_plugin_is_bound_once(hosting: &Hosting) {
-    let rig = Rig::ara_shell();
+    let plugin_files = PluginFiles::ara_shell();
     for &format in Format::ALL {
-        let mut plugin = shell(hosting, &rig, format);
+        let mut plugin = shell(hosting, &plugin_files, format);
         let (_init, document) = document(&plugin);
         let _bound = plugin
             .bind_ara(&document, RENDERER, RENDERER)
@@ -137,9 +137,9 @@ fn a_plugin_is_bound_once(hosting: &Hosting) {
 }
 
 fn a_bind_after_an_activation_is_refused(hosting: &Hosting) {
-    let rig = Rig::ara_shell();
+    let plugin_files = PluginFiles::ara_shell();
     for &format in Format::ALL {
-        let plugin = shell(hosting, &rig, format);
+        let plugin = shell(hosting, &plugin_files, format);
         let (_init, document) = document(&plugin);
         let (controller, processor) = plugin.activate();
         let mut plugin = controller.deactivate(processor);
@@ -155,9 +155,9 @@ fn a_bind_after_an_activation_is_refused(hosting: &Hosting) {
 /// The CLAP shell has no state and no editor, so these two are VST 3's here; the contract's `bind_point` cases have
 /// every format.
 fn a_bind_after_a_restore_or_an_editor_is_refused(hosting: &Hosting) {
-    let rig = Rig::ara_shell();
+    let plugin_files = PluginFiles::ara_shell();
     let after = |use_it: fn(&mut Plugin)| {
-        let mut plugin = shell(hosting, &rig, Format::Vst3);
+        let mut plugin = shell(hosting, &plugin_files, Format::Vst3);
         let (_init, document) = document(&plugin);
         use_it(&mut plugin);
         refused(
@@ -173,8 +173,8 @@ fn a_bind_after_a_restore_or_an_editor_is_refused(hosting: &Hosting) {
 }
 
 fn a_plugin_without_ara_is_not_bound(hosting: &Hosting) {
-    let shells = Rig::ara_shell();
-    let test_plugins = Rig::new();
+    let shells = PluginFiles::ara_shell();
+    let test_plugins = PluginFiles::new();
     for &format in Format::ALL {
         let of_the_format = shell(hosting, &shells, format);
         let (_init, document) = document(&of_the_format);
@@ -195,11 +195,11 @@ fn a_plugin_without_ara_is_not_bound(hosting: &Hosting) {
 }
 
 fn a_bound_value_is_refused_by_the_other_formats_plugin(hosting: &Hosting) {
-    let rig = Rig::ara_shell();
+    let plugin_files = PluginFiles::ara_shell();
     let others = Format::ALL.iter().cycle().skip(1);
     for (&bound_to, &other) in Format::ALL.iter().zip(others) {
-        let mut plugin = shell(hosting, &rig, bound_to);
-        let mut other = shell(hosting, &rig, other);
+        let mut plugin = shell(hosting, &plugin_files, bound_to);
+        let mut other = shell(hosting, &plugin_files, other);
         let (_init, document) = document(&plugin);
         let mut bound = plugin
             .bind_ara(&document, RENDERER, RENDERER)

@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
         while let Some(report) = reports.try_next() {
             match report {
-                Report::Reached(mark) if mark >= given => println!("the plugin has the values"),
+                Report::ValuesTaken(mark) if mark >= given => println!("the plugin has the values"),
                 // A preset loaded in its window, say: read the values again.
                 Report::Notice(Notice::ParamsChanged { values: true, .. }) | Report::Lost(_) => {
                     controller.read_values()?;

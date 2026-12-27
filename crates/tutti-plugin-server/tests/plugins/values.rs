@@ -14,7 +14,7 @@ use tutti_plugin_client::tutti_plugin_types::{
 use tutti_plugin_client::tutti_plugin_types::{Layout, Setup};
 use tutti_plugin_client::tutti_units::{Normalized, SampleRate, Samples};
 use tutti_plugin_client::{
-    Controller, ErrorKind, Mark, Notice, Output, Processor, Report, Reports, StatePurpose,
+    Controller, ErrorKind, Notice, Output, Processor, Report, Reports, StatePurpose, ValueMark,
 };
 use tutti_plugin_db::Format;
 use tutti_shared_plugin::transcript;
@@ -129,9 +129,9 @@ impl Active {
         }
     }
 
-    fn until_reached(&mut self, given: Mark) {
+    fn until_reached(&mut self, given: ValueMark) {
         self.until(|report| {
-            matches!(report, Report::Reached(mark) if *mark >= given).then_some(())
+            matches!(report, Report::ValuesTaken(mark) if *mark >= given).then_some(())
         });
     }
 
@@ -175,17 +175,17 @@ fn values_given_at_once_reach_the_plugin_and_the_mark_says_so() {
         // Answered after what the server had to say of the values.
         get(active.controller.save(StatePurpose::Project));
         let is_reached =
-            |report: &Report| matches!(report, Report::Reached(mark) if *mark >= given);
+            |report: &Report| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
         while let Some(report) = active.reports.try_next() {
             assert!(!is_reached(&report), "{format}: reached with no block");
         }
-        assert!(active.processor.mark() < Some(given), "{format}");
+        assert!(active.processor.value_mark() < Some(given), "{format}");
         // Read before the plugin has them, they are there all the same.
         assert_eq!(active.read_of(GAIN), 1.0, "{format}");
         assert!(!active.seen.iter().any(is_reached), "{format}");
 
         active.flush();
-        assert!(active.processor.mark() >= Some(given), "{format}");
+        assert!(active.processor.value_mark() >= Some(given), "{format}");
         active.until_reached(given);
         assert_eq!(active.read_of(GAIN), 1.0, "{format}");
         assert_eq!(active.processors(GAIN), 1.0, "{format}");
@@ -199,9 +199,9 @@ fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
     for format in FORMATS {
         let plugin_files = PluginFiles::new();
         let (_server, mut active) = active(format, &plugin_files);
-        let is_reached = |report: &Report, given: Mark| matches!(report, Report::Reached(mark) if *mark >= given);
+        let is_reached = |report: &Report, given: ValueMark| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
         active.push_and_run(Some((GAIN, value(0.25))));
-        let given = active.controller.mark().expect("a mark");
+        let given = active.controller.value_mark().expect("a mark");
         get(active.controller.save(StatePurpose::Project));
         while let Some(report) = active.reports.try_next() {
             assert!(!is_reached(&report, given), "{format}: no block since");
@@ -212,7 +212,7 @@ fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
         assert_eq!(active.controller.pending(), [], "{format}");
 
         // A flush carries a mark as a block does.
-        let given = active.controller.mark().expect("a mark");
+        let given = active.controller.value_mark().expect("a mark");
         active.flush();
         active.until_reached(given);
     }
@@ -237,9 +237,9 @@ fn a_mark_is_reached_once_everything_before_it_has_been_carried() {
             .collect();
         assert_eq!(values.len(), 3, "{format}");
         active.controller.set_all(&values).expect("values");
-        let given = active.controller.mark().expect("a mark");
+        let given = active.controller.value_mark().expect("a mark");
         let is_reached =
-            |report: &Report| matches!(report, Report::Reached(mark) if *mark >= given);
+            |report: &Report| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
         for _ in 1..values.len() {
             active.flush();
             get(active.controller.save(StatePurpose::Project));
@@ -266,7 +266,7 @@ fn a_server_that_has_ended_takes_no_value() {
             active.controller.set_all(&values),
             active.controller.set_all(&[]),
             setter.set_all(&values),
-            active.controller.mark(),
+            active.controller.value_mark(),
             active.controller.read_values(),
         ];
         for answer in answers {
@@ -466,7 +466,7 @@ fn an_edit_that_crossed_a_value_is_refused_and_both_sides_agree() {
     let (mut caught_up, mut refused, mut heard) = (0, false, false);
     active.until(|report| {
         match report {
-            Report::Reached(mark) if *mark >= given => caught_up = 1,
+            Report::ValuesTaken(mark) if *mark >= given => caught_up = 1,
             Report::Notice(Notice::Edit {
                 id: GAIN,
                 kind: EditKind::Value(said),

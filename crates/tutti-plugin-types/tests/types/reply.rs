@@ -8,7 +8,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
 use std::time::Duration;
 
-use tutti_plugin_types::hosting::{self, Replier};
+use tutti_plugin_types::hosting::{self, ReplySender};
 use tutti_plugin_types::{Error, ErrorKind, RecvTimeoutError, Reply, TryRecvError};
 
 /// A bound that only guards a hang.
@@ -40,15 +40,15 @@ fn poll(reply: &mut Reply<u32>, waker: &Waker) -> Poll<Option<u32>> {
 
 #[test]
 fn a_dropped_replier_answers_gone() {
-    let (replier, mut reply) = hosting::channel::<u32, Error>();
-    drop(replier);
+    let (reply_sender, mut reply) = hosting::channel::<u32, Error>();
+    drop(reply_sender);
     assert!(gone(&mut reply));
 }
 
 #[test]
 fn an_answer_is_given_once() {
-    let (replier, mut reply) = hosting::channel::<u32, Error>();
-    replier.send(Ok(1));
+    let (reply_sender, mut reply) = hosting::channel::<u32, Error>();
+    reply_sender.send(Ok(1));
     assert_eq!(poll(&mut reply, Waker::noop()), Poll::Ready(Some(1)));
     assert!(gone(&mut reply));
     assert_eq!(poll(&mut reply, Waker::noop()), Poll::Ready(None));
@@ -60,12 +60,12 @@ fn only_the_last_waker_is_woken_and_a_dropped_replier_wakes_it() {
         let (sender, woken) = mpsc::channel();
         let first = Waker::from(Arc::new(SendsOnWake(sender.clone(), "first")));
         let second = Waker::from(Arc::new(SendsOnWake(sender, "second")));
-        let (replier, mut reply) = hosting::channel::<u32, Error>();
+        let (reply_sender, mut reply) = hosting::channel::<u32, Error>();
         assert!(poll(&mut reply, &first).is_pending());
         assert!(poll(&mut reply, &second).is_pending());
         match answer {
-            true => replier.send(Ok(1)),
-            false => drop(replier),
+            true => reply_sender.send(Ok(1)),
+            false => drop(reply_sender),
         }
         assert_eq!(woken.try_iter().collect::<Vec<_>>(), ["second"]);
     }
@@ -75,13 +75,13 @@ fn only_the_last_waker_is_woken_and_a_dropped_replier_wakes_it() {
 #[test]
 fn a_look_between_two_polls_leaves_the_task_to_be_woken() {
     let (waker, woken) = waker_that_sends("task");
-    let (replier, mut reply) = hosting::channel::<u32, Error>();
+    let (reply_sender, mut reply) = hosting::channel::<u32, Error>();
     assert!(poll(&mut reply, &waker).is_pending());
     assert_eq!(reply.try_recv().ok(), None);
-    replier.send(Ok(1));
+    reply_sender.send(Ok(1));
     assert_eq!(woken.try_iter().collect::<Vec<_>>(), ["task"]);
 
-    let (replier, mut reply) = hosting::channel::<u32, Error>();
+    let (reply_sender, mut reply) = hosting::channel::<u32, Error>();
     assert!(poll(&mut reply, &waker).is_pending());
     assert!(matches!(
         reply.recv_timeout(Duration::from_millis(1)),
@@ -90,7 +90,7 @@ fn a_look_between_two_polls_leaves_the_task_to_be_woken() {
     // The wait took the task's place for a while, so the task is woken to poll again.
     assert_eq!(woken.try_iter().collect::<Vec<_>>(), ["task"]);
     assert!(poll(&mut reply, &waker).is_pending());
-    replier.send(Ok(1));
+    reply_sender.send(Ok(1));
     assert_eq!(woken.try_iter().collect::<Vec<_>>(), ["task"]);
 }
 
@@ -118,10 +118,10 @@ fn a_look_asks_with_the_waker_of_the_task() {
 
 #[test]
 fn a_wait_returns_what_another_thread_sends() {
-    let (replier, reply) = hosting::channel::<u32, Error>();
+    let (reply_sender, reply) = hosting::channel::<u32, Error>();
     let (sender, answer) = mpsc::channel();
     let waits = thread::spawn(move || sender.send(reply.recv().ok()));
-    replier.send(Ok(1));
+    reply_sender.send(Ok(1));
     assert_eq!(answer.recv_timeout(HANG_GUARD), Ok(Some(1)));
     waits.join().expect("no panic").expect("received");
 }
@@ -131,13 +131,13 @@ fn a_wait_returns_what_another_thread_sends() {
 #[test]
 fn a_waker_that_sends_and_looks_in_its_wake_does_not_hang() {
     struct Answers(
-        Mutex<Option<(Replier<u32>, Reply<u32>)>>,
+        Mutex<Option<(ReplySender<u32>, Reply<u32>)>>,
         mpsc::Sender<Option<u32>>,
     );
     impl Wake for Answers {
         fn wake(self: Arc<Self>) {
-            if let Some((replier, mut reply)) = self.0.lock().expect("unpoisoned").take() {
-                replier.send(Ok(2));
+            if let Some((reply_sender, mut reply)) = self.0.lock().expect("unpoisoned").take() {
+                reply_sender.send(Ok(2));
                 let _ = self.1.send(reply.try_recv().ok());
             }
         }
@@ -207,7 +207,7 @@ fn a_reply_of_one_thread_stays_as_it_was_on_another() {
 fn the_ends_keep_their_auto_traits() {
     fn crosses<T: Send + Sync + Unpin>() {}
     fn unwinds<T: std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
-    crosses::<Replier<u32>>();
+    crosses::<ReplySender<u32>>();
     crosses::<Reply<u32>>();
-    unwinds::<Replier<u32>>();
+    unwinds::<ReplySender<u32>>();
 }

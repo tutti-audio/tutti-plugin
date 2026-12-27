@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tutti_buffers::ChannelCount;
-use tutti_plugin_contract::{Format, Rig};
+use tutti_plugin_contract::{Format, PluginFiles};
 use tutti_plugin_host::tutti_ara::{
     AudioAccess, AudioReader, AudioSourceId, AudioSourceProperties, DocumentProperties,
     HostServices, PersistentId, ReadError, ReaderFormat,
@@ -105,8 +105,8 @@ struct Case {
 }
 
 impl Case {
-    fn new(hosting: &Hosting, rig: &Rig, format: Format) -> Case {
-        let plugin = shell(hosting, rig, format);
+    fn new(hosting: &Hosting, plugin_files: &PluginFiles, format: Format) -> Case {
+        let plugin = shell(hosting, plugin_files, format);
         let init = plugin
             .ara_factory()
             .expect("readable")
@@ -150,9 +150,9 @@ impl Case {
 }
 
 fn a_reader_is_opened_with_the_source_s_format_and_dropped_with_its_access(hosting: &Hosting) {
-    let rig = Rig::ara_shell();
+    let plugin_files = PluginFiles::ara_shell();
     for &format in Format::ALL {
-        let mut case = Case::new(hosting, &rig, format);
+        let mut case = Case::new(hosting, &plugin_files, format);
         for (id, channels, is_64_bit) in [(1, 2, false), (4, 6, true)] {
             let source = AudioSourceId::new(id);
             case.source(source, channels, is_64_bit);
@@ -178,8 +178,8 @@ fn a_reader_is_opened_with_the_source_s_format_and_dropped_with_its_access(hosti
 }
 
 fn a_destroyed_source_s_reader_is_dropped_by_the_end_of_the_cycle(hosting: &Hosting) {
-    let rig = Rig::ara_shell();
-    let mut case = Case::new(hosting, &rig, Format::Clap);
+    let plugin_files = PluginFiles::ara_shell();
+    let mut case = Case::new(hosting, &plugin_files, Format::Clap);
     case.source(SOURCE, 2, false);
     case.document.samples_access(SOURCE, true);
     let mut edit = case.document.edit();
@@ -189,8 +189,8 @@ fn a_destroyed_source_s_reader_is_dropped_by_the_end_of_the_cycle(hosting: &Host
 }
 
 fn a_closed_document_s_readers_are_dropped(hosting: &Hosting) {
-    let rig = Rig::ara_shell();
-    let mut case = Case::new(hosting, &rig, Format::Clap);
+    let plugin_files = PluginFiles::ara_shell();
+    let mut case = Case::new(hosting, &plugin_files, Format::Clap);
     case.source(SOURCE, 2, false);
     case.document.samples_access(SOURCE, true);
     assert!(case.document.close().is_ok());
@@ -198,8 +198,8 @@ fn a_closed_document_s_readers_are_dropped(hosting: &Hosting) {
 }
 
 fn a_dropped_document_s_readers_are_dropped(hosting: &Hosting) {
-    let rig = Rig::ara_shell();
-    let mut case = Case::new(hosting, &rig, Format::Clap);
+    let plugin_files = PluginFiles::ara_shell();
+    let mut case = Case::new(hosting, &plugin_files, Format::Clap);
     case.source(SOURCE, 2, false);
     case.document.samples_access(SOURCE, true);
     drop(case.document);
@@ -207,8 +207,8 @@ fn a_dropped_document_s_readers_are_dropped(hosting: &Hosting) {
 }
 
 fn the_app_s_error_is_a_read_failure(hosting: &Hosting) {
-    let rig = Rig::ara_shell();
-    let mut case = Case::new(hosting, &rig, Format::Clap);
+    let plugin_files = PluginFiles::ara_shell();
+    let mut case = Case::new(hosting, &plugin_files, Format::Clap);
     case.source(MISSING, 2, false);
     case.document.samples_access(MISSING, true);
     let failures = case.document.read_failures();
@@ -221,8 +221,8 @@ fn the_app_s_error_is_a_read_failure(hosting: &Hosting) {
 }
 
 fn a_panic_of_the_app_s_open_is_counted(hosting: &Hosting) {
-    let rig = Rig::ara_shell();
-    let mut case = Case::new(hosting, &rig, Format::Clap);
+    let plugin_files = PluginFiles::ara_shell();
+    let mut case = Case::new(hosting, &plugin_files, Format::Clap);
     case.source(BROKEN, 2, false);
     assert_eq!(case.document.counts().panics, 0);
     case.document.samples_access(BROKEN, true);

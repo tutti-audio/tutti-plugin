@@ -6,7 +6,7 @@ use tutti_plugin_types::{Direction, ErrorKind, Layout, PortConfigId};
 use tutti_shared_plugin::transcript::Kind;
 
 use crate::cases::{
-    Case, Ctx, close, controller_transcripts, deactivate, load, transcripts, trigger_plugin,
+    Case, CaseContext, close, controller_transcripts, deactivate, load, transcripts, trigger_plugin,
 };
 use crate::hosting::Plugin;
 use crate::process::{Audio, block, main_signal, setup};
@@ -46,8 +46,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 }
 
 /// The test plugin with the script `word` and the configuration extensions `trigger` gives it.
-fn with_configurations(ctx: &Ctx<'_>, word: u32, trigger: u8) -> Plugin {
-    let mut plugin = load(ctx);
+fn with_configurations(context: &CaseContext<'_>, word: u32, trigger: u8) -> Plugin {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, word, trigger);
     plugin
 }
@@ -63,17 +63,17 @@ fn current_of(plugin: &mut Plugin) -> Option<u32> {
     current.map(PortConfigId::get)
 }
 
-fn listed(ctx: &Ctx<'_>) {
+fn listed(context: &CaseContext<'_>) {
     for trigger in [trigger::PORT_CONFIGS, trigger::PORT_CONFIGS_WITHOUT_INFO] {
-        let mut plugin = with_configurations(ctx, 0, trigger);
+        let mut plugin = with_configurations(context, 0, trigger);
         let configs = plugin.port_configs().expect("configurations");
         assert_eq!(configs, spec::port_configs(), "{trigger}");
         close(plugin);
     }
 }
 
-fn selected(ctx: &Ctx<'_>) {
-    let mut plugin = with_configurations(ctx, 0, trigger::PORT_CONFIGS);
+fn selected(context: &CaseContext<'_>) {
+    let mut plugin = with_configurations(context, 0, trigger::PORT_CONFIGS);
     select(&mut plugin, spec::TWO_OUTPUTS);
     let ports = plugin.ports().expect("ports");
     assert_eq!(ports, spec::two_output_ports());
@@ -94,13 +94,13 @@ fn selected(ctx: &Ctx<'_>) {
     assert_eq!(outputs[1].plane(1), plane(&|i| i as f32 - 2.0));
     let mut plugin = deactivate(controller, processor);
     select(&mut plugin, spec::STEREO_CONFIG);
-    assert_eq!(plugin.ports().expect("ports"), spec::ports(ctx.format));
+    assert_eq!(plugin.ports().expect("ports"), spec::ports(context.format));
     close(plugin);
 }
 
 /// With `audio-ports-config-info` the selected configuration is told; without it, none is.
-fn current(ctx: &Ctx<'_>) {
-    let mut plugin = with_configurations(ctx, 0, trigger::PORT_CONFIGS);
+fn current(context: &CaseContext<'_>) {
+    let mut plugin = with_configurations(context, 0, trigger::PORT_CONFIGS);
     assert_eq!(current_of(&mut plugin), Some(spec::STEREO_CONFIG));
     for id in [spec::TWO_OUTPUTS, spec::MONO_CONFIG] {
         select(&mut plugin, id);
@@ -108,7 +108,7 @@ fn current(ctx: &Ctx<'_>) {
     }
     close(plugin);
     // A mono main input and a stereo main output, asked through `configurable-audio-ports`, are no configuration.
-    let mut plugin = with_configurations(ctx, 0, trigger::PORT_CONFIGS);
+    let mut plugin = with_configurations(context, 0, trigger::PORT_CONFIGS);
     let ports = plugin.ports().expect("ports");
     let mixed = Layout::default_for(&ports)
         .with(Direction::Input, 0, Some(ChannelMap::MONO))
@@ -119,7 +119,7 @@ fn current(ctx: &Ctx<'_>) {
     let mut plugin = deactivate(controller, processor);
     assert_eq!(current_of(&mut plugin), None);
     close(plugin);
-    let mut plugin = with_configurations(ctx, 0, trigger::PORT_CONFIGS_WITHOUT_INFO);
+    let mut plugin = with_configurations(context, 0, trigger::PORT_CONFIGS_WITHOUT_INFO);
     assert_eq!(current_of(&mut plugin), None);
     select(&mut plugin, spec::TWO_OUTPUTS);
     assert_eq!(current_of(&mut plugin), None);
@@ -127,14 +127,14 @@ fn current(ctx: &Ctx<'_>) {
 }
 
 /// A selection the plugin refuses, and an id it has no configuration for, are `Refused`, with the ports as they were.
-fn refused(ctx: &Ctx<'_>) {
+fn refused(context: &CaseContext<'_>) {
     for (word, id) in [
         (script::REFUSE_LAYOUT, spec::TWO_OUTPUTS),
         (0, 99),
         // CLAP's invalid id.
         (0, u32::MAX),
     ] {
-        let mut plugin = with_configurations(ctx, word, trigger::PORT_CONFIGS);
+        let mut plugin = with_configurations(context, word, trigger::PORT_CONFIGS);
         let error = plugin
             .select_port_config(PortConfigId::new(id))
             .expect_err("not selected");
@@ -143,7 +143,7 @@ fn refused(ctx: &Ctx<'_>) {
             error.reason().starts_with("select_port_config: "),
             "{error}"
         );
-        assert_eq!(plugin.ports().expect("ports"), spec::ports(ctx.format));
+        assert_eq!(plugin.ports().expect("ports"), spec::ports(context.format));
         assert_eq!(current_of(&mut plugin), Some(spec::STEREO_CONFIG));
         close(plugin);
     }
@@ -151,8 +151,8 @@ fn refused(ctx: &Ctx<'_>) {
 
 /// An activation with a layout made from the selected ports selects nothing again. The plugin changes its channels
 /// through configurations alone, so anything it was asked is a selection, which it records.
-fn kept(ctx: &Ctx<'_>) {
-    let mut plugin = with_configurations(ctx, script::FIXED_LAYOUT, trigger::PORT_CONFIGS);
+fn kept(context: &CaseContext<'_>) {
+    let mut plugin = with_configurations(context, script::FIXED_LAYOUT, trigger::PORT_CONFIGS);
     select(&mut plugin, spec::TWO_OUTPUTS);
     let ports = plugin.ports().expect("ports");
     let (mut controller, processor) = plugin
@@ -172,9 +172,12 @@ fn kept(ctx: &Ctx<'_>) {
 }
 
 /// A list with a configuration that cannot be read fails the list, and an activation that needs it.
-fn unreadable(ctx: &Ctx<'_>) {
-    let mut plugin =
-        with_configurations(ctx, script::FIXED_LAYOUT, trigger::PORT_CONFIGS_UNREADABLE);
+fn unreadable(context: &CaseContext<'_>) {
+    let mut plugin = with_configurations(
+        context,
+        script::FIXED_LAYOUT,
+        trigger::PORT_CONFIGS_UNREADABLE,
+    );
     let error = plugin.port_configs().expect_err("one cannot be read");
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
     assert!(error.reason().starts_with("port_configs: "), "{error}");
@@ -197,8 +200,8 @@ fn unreadable(ctx: &Ctx<'_>) {
 }
 
 /// A CLAP plugin without `audio-ports-config`, and any VST 3 plugin, has no configurations.
-fn lists_none(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn lists_none(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     assert_eq!(plugin.port_configs().expect("not an error"), []);
     assert_eq!(current_of(&mut plugin), None);
     let error = plugin

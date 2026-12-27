@@ -2,7 +2,7 @@
 //! in process alone. Each trial is a process of its own under nextest, and the exports' state is the process's.
 
 use libloading::Library;
-use tutti_plugin_contract::{Rig, spec};
+use tutti_plugin_contract::{PluginFiles, spec};
 use tutti_plugin_db::{ClassUid, PluginId};
 use tutti_plugin_host::{Host, Plugin, PluginSource};
 use tutti_plugin_types::{ErrorKind, State, StatePurpose};
@@ -14,12 +14,13 @@ const GET_CONTROLLER_CLASS_ID: u32 = 3;
 /// `kResultFalse`, the same on every system.
 const RESULT_FALSE: i32 = 1;
 
-fn load(rig: &Rig, class: [u8; 16]) -> (Plugin, Library) {
-    let path = rig.single_component();
+fn load(plugin_files: &PluginFiles, class: [u8; 16]) -> (Plugin, Library) {
+    let path = plugin_files.single_component();
     let source = PluginSource::new(&path).with_id(PluginId::Vst3(ClassUid::from(class)));
     let main = crate::main_thread();
     // SAFETY: the test plugin, whose initialisers do nothing a caller has to uphold.
-    let library = unsafe { Library::new(rig.single_component_library()) }.expect("the library");
+    let library =
+        unsafe { Library::new(plugin_files.single_component_library()) }.expect("the library");
     let host = Host::new("contract", "1");
     let plugin = Plugin::load(source, &host, main)
         .try_recv()
@@ -28,8 +29,8 @@ fn load(rig: &Rig, class: [u8; 16]) -> (Plugin, Library) {
 }
 
 pub(crate) fn reaches_the_controller() {
-    let rig = Rig::new();
-    let (mut plugin, library) = load(&rig, spec::SINGLE_COMPONENT);
+    let plugin_files = PluginFiles::new();
+    let (mut plugin, library) = load(&plugin_files, spec::SINGLE_COMPONENT);
     let mut state = State::new(0.25_f32.to_le_bytes().to_vec());
     state.controller = Some(b"editor".to_vec());
     plugin
@@ -52,14 +53,15 @@ pub(crate) fn reaches_the_controller() {
 
 /// The gain, whose component names no controller's class here.
 pub(crate) fn no_edit_controller() {
-    let rig = Rig::new();
+    let plugin_files = PluginFiles::new();
     // SAFETY: as above.
-    let library = unsafe { Library::new(rig.single_component_library()) }.expect("the library");
+    let library =
+        unsafe { Library::new(plugin_files.single_component_library()) }.expect("the library");
     // SAFETY: the export's signature.
     let set_result = unsafe { library.get::<extern "C" fn(u32, i32)>(b"tutti_test_set_result") }
         .expect("export");
     set_result(GET_CONTROLLER_CLASS_ID, RESULT_FALSE);
-    let (mut plugin, _library) = load(&rig, *b"TUTTIVT3TESTGAIN");
+    let (mut plugin, _library) = load(&plugin_files, *b"TUTTIVT3TESTGAIN");
     let mut state = plugin.save(StatePurpose::Project).expect("a save");
     assert_eq!(state.controller, None);
     state.controller = Some(Vec::new());

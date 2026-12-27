@@ -21,7 +21,7 @@ use tutti_plugin_client::tutti_ara::{
     AssertMode, AudioAccess, AudioBuffers, AudioReader, AudioSourceId, AudioSourceProperties,
     DocumentProperties, Generation, HostServices, PersistentId, ReadError, ReaderFormat,
 };
-use tutti_plugin_contract::{Format, Rig};
+use tutti_plugin_contract::{Format, PluginFiles};
 use tutti_plugin_db::{ClapId, PluginId};
 use tutti_plugin_types::{Host, PluginSource};
 use tutti_units::{FrameOffset, SampleRate, Samples};
@@ -195,8 +195,8 @@ fn through_a_server(dir: &Path, plugin: &Path) -> Vec<(f64, f64)> {
 }
 
 fn main() {
-    let rig = Rig::ara_shell();
-    let plugin = rig.file(Format::Clap);
+    let plugin_files = PluginFiles::ara_shell();
+    let plugin = plugin_files.file(Format::Clap);
     let dir = tempfile::tempdir().expect("a folder");
     let near = in_process(plugin);
     let far = through_a_server(dir.path(), plugin);

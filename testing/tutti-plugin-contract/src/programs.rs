@@ -3,7 +3,9 @@
 
 use tutti_plugin_types::{ErrorKind, Notice, ParamId};
 
-use crate::cases::{Case, Ctx, close, deactivate, load, trigger_controller, trigger_plugin};
+use crate::cases::{
+    Case, CaseContext, close, deactivate, load, trigger_controller, trigger_plugin,
+};
 use crate::process::{layout, setup};
 use crate::spec::{id, trigger};
 use crate::{Format, spec};
@@ -23,10 +25,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 }
 
 /// The test plugin's lists have no parameter that chooses from them, so none is given.
-fn none(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn none(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     assert_eq!(plugin.programs().expect("not an error"), []);
-    let layout = layout(ctx, false);
+    let layout = layout(context, false);
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(layout))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
@@ -49,12 +51,12 @@ fn read(lists: &[tutti_plugin_types::ProgramList]) -> Vec<spec::Listed<'_>> {
         .collect()
 }
 
-fn listed(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn listed(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::PROGRAM_PARAM);
     let expected = [spec::program_list()];
     assert_eq!(read(&plugin.programs().expect("programs")), expected);
-    let layout = layout(ctx, false);
+    let layout = layout(context, false);
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(layout))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
@@ -63,10 +65,10 @@ fn listed(ctx: &Ctx<'_>) {
 }
 
 /// The pitch name of the unit's selected program says which program the plugin has.
-fn chosen(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn chosen(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::PROGRAM_PARAM);
-    let layout = layout(ctx, false);
+    let layout = layout(context, false);
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(layout))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
@@ -85,12 +87,12 @@ fn chosen(ctx: &Ctx<'_>) {
 }
 
 /// A program list's change says so; the units moving to other channels does not.
-fn changed(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn changed(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     plugin.take_notices();
     trigger_plugin(&mut plugin, 0, trigger::BUS_UNITS);
     assert!(!plugin.take_notices().contains(&Notice::ProgramsChanged));
-    let layout = layout(ctx, false);
+    let layout = layout(context, false);
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(layout))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
@@ -102,8 +104,8 @@ fn changed(ctx: &Ctx<'_>) {
     close(deactivate(controller, processor));
 }
 
-fn too_long(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn too_long(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::HUGE_PROGRAM_LIST);
     let error = plugin.programs().expect_err("2^20 + 1 programs");
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");

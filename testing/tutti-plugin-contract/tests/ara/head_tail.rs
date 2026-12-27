@@ -1,7 +1,7 @@
 //! A playback region's head and tail time, the same case in both hostings.
 
 use libloading::Library;
-use tutti_plugin_contract::{Format, Rig};
+use tutti_plugin_contract::{Format, PluginFiles};
 use tutti_plugin_host::tutti_ara::{
     AudioModificationId, ErrorKind, HostServices, PlaybackRegionId, PlaybackRegionProperties,
     RegionSequenceId, Roles, TimeRange, TransformationFlags,
@@ -25,8 +25,12 @@ fn properties(seconds: f64) -> PlaybackRegionProperties<'static> {
 }
 
 /// `tell` sets what the plugin answers from then on.
-fn head_and_tail_times_follow_the_plugin(hosting: &Hosting, rig: &Rig, tell: &dyn Fn(f64, f64)) {
-    let mut plugin = shell(hosting, rig, Format::Clap);
+fn head_and_tail_times_follow_the_plugin(
+    hosting: &Hosting,
+    plugin_files: &PluginFiles,
+    tell: &dyn Fn(f64, f64),
+) {
+    let mut plugin = shell(hosting, plugin_files, Format::Clap);
     tell(0.25, 0.5);
     let services = HostServices::builder(NoAudio).with_model_updates();
     let (_init, mut document) = document_with(&plugin, services.build());
@@ -101,23 +105,24 @@ fn head_and_tail_times_follow_the_plugin(hosting: &Hosting, rig: &Rig, tell: &dy
 }
 
 fn in_process() {
-    let rig = Rig::ara_shell();
+    let plugin_files = PluginFiles::ara_shell();
     // SAFETY: the ARA test shell, whose loading runs no code that asks anything of its loader.
-    let library = unsafe { Library::new(rig.file(Format::Clap)) }.expect("the library opens");
+    let library =
+        unsafe { Library::new(plugin_files.file(Format::Clap)) }.expect("the library opens");
     let tell = |head, tail| set_head_tail(&library, head, tail);
-    head_and_tail_times_follow_the_plugin(&Hosting::InProcess, &rig, &tell);
+    head_and_tail_times_follow_the_plugin(&Hosting::InProcess, &plugin_files, &tell);
 }
 
 fn server() {
-    let rig = Rig::ara_shell();
+    let plugin_files = PluginFiles::ara_shell();
     let (server, dir) = crate::server::logging_server();
     let hosting = Hosting::Server(server);
-    let library = rig.file(Format::Clap);
+    let library = plugin_files.file(Format::Clap);
     let tell = |head, tail| {
         let Hosting::Server(server) = &hosting else {
             unreachable!("made above");
         };
         crate::server::set_head_tail(server, dir.path(), library, head, tail);
     };
-    head_and_tail_times_follow_the_plugin(&hosting, &rig, &tell);
+    head_and_tail_times_follow_the_plugin(&hosting, &plugin_files, &tell);
 }

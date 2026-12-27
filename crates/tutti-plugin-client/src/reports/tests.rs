@@ -63,9 +63,9 @@ fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
         queue.push(gesture(1, EditKind::Begin));
         queue.push(value(1, f64::from(step % 100) / 100.0));
         queue.push(gesture(1, EditKind::End));
-        queue.push(Report::Reached(Mark(u64::from(step))));
+        queue.push(Report::ValuesTaken(ValueMark(u64::from(step))));
         queue.push(Report::ValuesRead {
-            at: Mark(u64::from(step)),
+            at: ValueMark(u64::from(step)),
             values: Vec::new(),
         });
     }
@@ -83,7 +83,7 @@ fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
     assert_eq!(count(|r| matches!(r, Report::ValuesRead { .. })), 1);
     assert!(reports.contains(&Report::Notice(Notice::PortsRenamed)));
     assert!(reports.contains(&Report::Notice(Notice::Restart(why))));
-    assert!(reports.contains(&Report::Reached(Mark(9_999))));
+    assert!(reports.contains(&Report::ValuesTaken(ValueMark(9_999))));
     // The last value, whose gesture's markers were dropped.
     assert!(reports.contains(&value(1, 0.99)), "{reports:?}");
     assert_eq!(reports.last(), Some(&Report::Ended(exit())));
@@ -128,10 +128,10 @@ fn losses_that_do_not_stop_leave_the_first_of_them_where_it_is() {
 #[test]
 fn nothing_follows_the_close() {
     let queue = ReportQueue::default();
-    queue.push(Report::Reached(Mark(1)));
+    queue.push(Report::ValuesTaken(ValueMark(1)));
     queue.close();
-    queue.push(Report::Reached(Mark(2)));
-    assert_eq!(all(&queue), [Report::Reached(Mark(1))]);
+    queue.push(Report::ValuesTaken(ValueMark(2)));
+    assert_eq!(all(&queue), [Report::ValuesTaken(ValueMark(1))]);
 }
 
 #[test]

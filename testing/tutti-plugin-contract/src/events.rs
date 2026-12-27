@@ -20,7 +20,8 @@ use tutti_shared_plugin::transcript::{Kind, Saved, note_address};
 use tutti_units::{Amplitude, Losses, Normalized, Samples, Semitones, Velocity};
 
 use crate::cases::{
-    Case, Ctx, configure, configure_controller, controller_transcripts, load, trigger_plugin,
+    Case, CaseContext, configure, configure_controller, controller_transcripts, load,
+    trigger_plugin,
 };
 use crate::process::{Audio, block, end, layout, main_signal, on_audio_thread, setup};
 use crate::spec::trigger;
@@ -307,21 +308,21 @@ pub(crate) fn push_value(processor: &mut Processor<f32>, at: usize, id: u32, val
 
 /// The test plugin scripted with `word` and activated, with `change` made to the setup.
 pub(crate) fn start_with(
-    ctx: &Ctx<'_>,
+    context: &CaseContext<'_>,
     word: u32,
     change: impl FnOnce(&mut Setup),
 ) -> (Controller, Processor<f32>) {
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     configure(&mut plugin, word);
-    let mut setup = setup(layout(ctx, false));
+    let mut setup = setup(layout(context, false));
     change(&mut setup);
     plugin
         .activate::<f32>(setup)
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
 }
 
-pub(crate) fn start(ctx: &Ctx<'_>, word: u32) -> (Controller, Processor<f32>) {
-    start_with(ctx, word, |_| {})
+pub(crate) fn start(context: &CaseContext<'_>, word: u32) -> (Controller, Processor<f32>) {
+    start_with(context, word, |_| {})
 }
 
 /// One block; the first output channel.
@@ -347,8 +348,8 @@ pub(crate) fn address(raw: u8) -> u32 {
 
 /// A note on channel 3 sounds from its note-on's offset to its note-off's, with its id and velocities, and nothing of
 /// it is sent again with the next block.
-fn notes_arrive(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, spec::script::NOTES);
+fn notes_arrive(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, spec::script::NOTES);
     let on_channel = |on: bool, velocity: Velocity| {
         let id = NoteId::new(7);
         let (port, channel, key) = (0, 3, key(60));
@@ -379,8 +380,8 @@ fn notes_arrive(ctx: &Ctx<'_>) {
     assert_eq!(out, expected, "the key is down from 10 to 20");
     let at = note_address(0, 3, 60);
     let sent = [
-        Seen::Note(true, at, told_id(ctx.format, 7), 10, 0.5),
-        Seen::Note(false, at, told_id(ctx.format, 7), 20, 0.25),
+        Seen::Note(true, at, told_id(context.format, 7), 10, 0.5),
+        Seen::Note(false, at, told_id(context.format, 7), 20, 0.25),
     ];
     assert_eq!(heard(&mut controller), sent);
     run(&mut processor);
@@ -392,8 +393,8 @@ fn notes_arrive(ctx: &Ctx<'_>) {
 /// A change at an offset comes before the notes there, and a note-off of a sounding note before a note-on, however they
 /// were pushed: the layer's stated order. VST 3 gives values and events in separate lists, so only CLAP's one list
 /// shows where a value falls among the notes.
-fn the_order_at_one_offset(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn the_order_at_one_offset(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push(&mut processor, 0, on(60, Some(1)));
     run(&mut processor);
     push(&mut processor, 37, on(60, Some(2)));
@@ -401,15 +402,15 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
     push_value(&mut processor, 37, spec::id::GAIN, 0.25);
     run(&mut processor);
     let at = address(60);
-    let note_off = Seen::Note(false, at, told_id(ctx.format, 1), 37, 0.25);
-    let note_on = Seen::Note(true, at, told_id(ctx.format, 2), 37, 0.5);
+    let note_off = Seen::Note(false, at, told_id(context.format, 1), 37, 0.25);
+    let note_on = Seen::Note(true, at, told_id(context.format, 2), 37, 0.5);
     let value = Seen::Param(
         spec::id::GAIN,
-        spec::sent(ctx.format, spec::id::GAIN, 0.25),
+        spec::sent(context.format, spec::id::GAIN, 0.25),
         37,
     );
     let all = heard(&mut controller);
-    match ctx.format {
+    match context.format {
         Format::Clap => assert_eq!(all[1..], [value, note_off, note_on]),
         Format::Vst3 | Format::Au => {
             let notes: Vec<_> = all[1..]
@@ -425,14 +426,14 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
 }
 
 /// A note pushed to start and stop at one offset is started first: sent the other way round it would sound forever.
-fn a_note_of_no_length(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn a_note_of_no_length(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push(&mut processor, 5, on(62, None));
     push(&mut processor, 5, off(62, None));
     run(&mut processor);
     let all = notes(&mut controller);
     let id = all[0].2;
-    match ctx.format {
+    match context.format {
         Format::Clap | Format::Vst3 => assert!(id >= 0, "the layer gave an id: {all:?}"),
         Format::Au => assert_eq!(id, -1, "{all:?}"),
     }
@@ -448,8 +449,8 @@ fn a_note_of_no_length(ctx: &Ctx<'_>) {
 
 /// Two notes on one key are told apart: each note-on with no id gets its own, a note-off with none takes the oldest's,
 /// and a note-off with an id stops that one.
-fn ids_are_given_and_found(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn ids_are_given_and_found(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push(&mut processor, 0, on(60, None));
     push(&mut processor, 1, on(60, None));
     push(&mut processor, 2, off(60, None));
@@ -473,15 +474,15 @@ fn ids_are_given_and_found(ctx: &Ctx<'_>) {
 }
 
 /// With room for one note, the second goes with no id, is counted, and a reset stops only the first.
-fn a_full_note_table(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
+fn a_full_note_table(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity.notes = count(1);
     });
     push(&mut processor, 0, on(60, None));
     push(&mut processor, 1, on(61, None));
     run(&mut processor);
     let all = notes(&mut controller);
-    assert_eq!(all[0].2 >= 0, ctx.format != Format::Au);
+    assert_eq!(all[0].2 >= 0, context.format != Format::Au);
     assert_eq!(all[1].2, -1, "{all:?}");
     assert_eq!(processor.counts().notes_untracked, 1);
     reset(&mut processor);
@@ -495,8 +496,8 @@ fn a_full_note_table(ctx: &Ctx<'_>) {
 
 /// The next block after a reset begins with a note-off for each sounding note, at offset 0 and velocity 0, before what
 /// was pushed for it; the block after sends none.
-fn reset_stops_notes(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, spec::script::NOTES);
+fn reset_stops_notes(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, spec::script::NOTES);
     push(&mut processor, 0, on(60, Some(1)));
     push(&mut processor, 0, on(64, Some(2)));
     assert_eq!(run(&mut processor)[0], 64.0);
@@ -508,9 +509,9 @@ fn reset_stops_notes(ctx: &Ctx<'_>) {
     assert_eq!(
         after,
         [
-            Seen::Note(false, address(60), told_id(ctx.format, 1), 0, 0.0),
-            Seen::Note(false, address(64), told_id(ctx.format, 2), 0, 0.0),
-            Seen::Note(true, address(67), told_id(ctx.format, 3), 8, 0.5),
+            Seen::Note(false, address(60), told_id(context.format, 1), 0, 0.0),
+            Seen::Note(false, address(64), told_id(context.format, 2), 0, 0.0),
+            Seen::Note(true, address(67), told_id(context.format, 3), 8, 0.5),
         ]
     );
     run(&mut processor);
@@ -521,15 +522,15 @@ fn reset_stops_notes(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(
         notes(&mut controller)[5..],
-        [(false, address(67), told_id(ctx.format, 3), 0)]
+        [(false, address(67), told_id(context.format, 3), 0)]
     );
     end(controller, processor);
 }
 
 /// A block the plugin fails takes what was pushed for it, counted, and leaves the table as it was: a note it was to
 /// stop still sounds and one it was to start was never tracked. A reset then stops exactly the first.
-fn a_failed_block_keeps_the_table(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn a_failed_block_keeps_the_table(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push(&mut processor, 0, on(60, Some(1)));
     run(&mut processor);
     configure_controller(&mut controller, spec::script::REFUSE_PROCESS);
@@ -550,7 +551,7 @@ fn a_failed_block_keeps_the_table(ctx: &Ctx<'_>) {
         [Seen::Note(
             false,
             address(60),
-            told_id(ctx.format, 1),
+            told_id(context.format, 1),
             0,
             0.0
         )]
@@ -569,8 +570,8 @@ pub(crate) fn assert_refused<T: PartialEq + std::fmt::Debug>(
     assert_eq!(refused.into_inner(), item);
 }
 
-fn refused_pushes(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn refused_pushes(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let p = &mut processor;
     let note = |port: u16, channel: u16| Event::NoteOn {
         port,
@@ -651,7 +652,7 @@ fn refused_pushes(ctx: &Ctx<'_>) {
         (PushErrorKind::Unsorted, event(9, sysex(0))),
     ];
     // VST 3 has no event for a controller or a program change, and the test plugin maps no parameter to this one.
-    events.extend(match ctx.format {
+    events.extend(match context.format {
         Format::Clap | Format::Au => Vec::<(PushErrorKind, Timed<Event<'_>>)>::new(),
         Format::Vst3 => {
             let other = [
@@ -684,7 +685,7 @@ fn refused_pushes(ctx: &Ctx<'_>) {
         (PushErrorKind::Unsorted, change(9, spec::id::GAIN, 0.5)),
     ];
     // VST 3 reads a hidden parameter as read-only; CLAP says no such thing.
-    let hidden: Option<(PushErrorKind, Timed<ParamChange>)> = match ctx.format {
+    let hidden: Option<(PushErrorKind, Timed<ParamChange>)> = match context.format {
         Format::Clap | Format::Au => None,
         Format::Vst3 => Some((PushErrorKind::ReadOnly, change(10, spec::id::HIDDEN, 0.5))),
     };
@@ -701,7 +702,7 @@ fn refused_pushes(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert_eq!(
         notes(&mut controller),
-        [(true, address(60), told_id(ctx.format, 1), 10)],
+        [(true, address(60), told_id(context.format, 1), 10)],
         "the block runs with what was taken"
     );
     let ids: Vec<u32> = param_changes(&mut controller).iter().map(|p| p.0).collect();
@@ -712,8 +713,8 @@ fn refused_pushes(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn full_lists(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
+fn full_lists(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity = Capacity {
             events: count(2),
             param_changes: count(2),
@@ -742,13 +743,13 @@ fn full_lists(ctx: &Ctx<'_>) {
 }
 
 /// The unit gets the block's other events, and the next block counts its own alone.
-fn a_message_the_unit_refuses(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn a_message_the_unit_refuses(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::REFUSE_CABLE);
     let ports = plugin.ports().expect("ports");
     assert_eq!(ports.event_inputs.len(), 2);
     let (mut controller, mut processor) = plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
     let refused = Event::NoteOn {
         port: 1,
@@ -768,8 +769,8 @@ fn a_message_the_unit_refuses(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn past_the_frames(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn past_the_frames(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push(&mut processor, FRAMES, on(60, Some(1)));
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
@@ -787,8 +788,8 @@ fn past_the_frames(ctx: &Ctx<'_>) {
 }
 
 /// A change pushed at 37 holds from sample 37 on: `Gain` renders its -6 dB default before it and -9 dB from it.
-fn a_change_is_a_step(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = start(ctx, spec::script::LEVEL);
+fn a_change_is_a_step(context: &CaseContext<'_>) {
+    let (controller, mut processor) = start(context, spec::script::LEVEL);
     push_value(&mut processor, 37, spec::id::GAIN, 0.25);
     let out = run(&mut processor);
     let expected: Vec<f32> = (0..FRAMES)
@@ -804,25 +805,25 @@ const SET: (u32, f64) = (0, 0.5);
 /// CLAP's value event is a step, so each change is one event. VST 3 reads points as a line, so each change is the value
 /// before it one sample earlier and then its own, unless a point is there already or it is at offset 0; two at one
 /// offset are one point. `Gain` starts at 0.5 normalized.
-fn changes_as_the_format_reads_them(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn changes_as_the_format_reads_them(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = spec::id::GAIN;
     let mut before = 0;
     let mut given = |controller: &mut Controller, clap: &[(u32, f64)], vst3: &[(u32, f64)]| {
         let all = param_changes(controller);
         let new: Vec<(u32, f64)> = all[before..].iter().map(|p| (p.2, p.1)).collect();
         before = all.len();
-        let expected: Vec<(u32, f64)> = match ctx.format {
+        let expected: Vec<(u32, f64)> = match context.format {
             Format::Clap => clap
                 .iter()
-                .map(|&(at, v)| (at, spec::sent(ctx.format, gain, v)))
+                .map(|&(at, v)| (at, spec::sent(context.format, gain, v)))
                 .collect(),
             Format::Vst3 => vst3.to_vec(),
             // Each change is a step, as CLAP's is; a value set at the call is no change of a block.
             Format::Au => clap
                 .iter()
-                .filter(|&&change| change != SET || !ctx.sets_at_the_call())
-                .map(|&(at, v)| (at, spec::sent(ctx.format, gain, v)))
+                .filter(|&&change| change != SET || !context.sets_at_the_call())
+                .map(|&(at, v)| (at, spec::sent(context.format, gain, v)))
                 .collect(),
         };
         assert_eq!(new, expected);
@@ -872,8 +873,8 @@ fn changes_as_the_format_reads_them(ctx: &Ctx<'_>) {
 }
 
 /// As [`changes_and_values_share_room`], with a value set on the processor.
-fn changes_and_a_processors_value(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
+fn changes_and_a_processors_value(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity.param_changes = count(2);
     });
     let (gain, mode, tone) = (spec::id::GAIN, spec::id::MODE, spec::id::TONE);
@@ -895,8 +896,8 @@ fn changes_and_a_processors_value(ctx: &Ctx<'_>) {
 
 /// With room for two parameter changes a block and two changes pushed, a set value waits for the next block. A change
 /// pushed at offset 0 for the parameter a set value is of wins.
-fn changes_and_values_share_room(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
+fn changes_and_values_share_room(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity.param_changes = count(2);
     });
     let (gain, mode, tone) = (spec::id::GAIN, spec::id::MODE, spec::id::TONE);
@@ -922,15 +923,15 @@ fn changes_and_values_share_room(ctx: &Ctx<'_>) {
     let last = *param_changes(&mut controller).last().expect("a change");
     assert_eq!(
         last,
-        (gain, spec::sent(ctx.format, gain, 0.0), 0),
+        (gain, spec::sent(context.format, gain, 0.0), 0),
         "the pushed change is what the plugin has"
     );
     end(controller, processor);
 }
 
 /// Pushes, a reset and blocks with the note table and the lists full allocate and free nothing.
-fn nothing_allocates(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = start_with(ctx, 0, |setup| {
+fn nothing_allocates(context: &CaseContext<'_>) {
+    let (controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity = Capacity {
             events: count(8),
             param_changes: count(8),
@@ -973,8 +974,8 @@ fn nothing_allocates(ctx: &Ctx<'_>) {
 
 /// A note the plugin ended (`CLAP_EVENT_NOTE_END`) is no longer in the table: a reset sends it no note-off, a note-off
 /// with no id finds nothing, and the end is not counted as lost output.
-fn a_note_end(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, spec::script::END_NOTES);
+fn a_note_end(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, spec::script::END_NOTES);
     push(&mut processor, 3, on(60, None));
     let inputs = main_signal::<f32>(2, FRAMES);
     let mut outputs = Audio::<f32>::unwritten(2, FRAMES);
@@ -999,8 +1000,8 @@ fn a_note_end(ctx: &Ctx<'_>) {
 }
 
 /// The test plugin declares `Mode` with a span that is no whole number of steps, so no value of it has a plain one.
-fn a_parameter_with_no_range(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, spec::script::MALFORMED_PARAM);
+fn a_parameter_with_no_range(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, spec::script::MALFORMED_PARAM);
     let mode = change(0, spec::id::MODE, 0.5);
     assert_refused(
         processor.push_param(mode),
@@ -1015,8 +1016,8 @@ fn a_parameter_with_no_range(ctx: &Ctx<'_>) {
 /// A CLAP port that takes MIDI alone is given notes as MIDI messages, which have no id: velocity 0.5 is 64 of 127,
 /// 0.25 is 32, and a note-on of velocity 0 is sent as 1, since 0 would be a note-off. A reset stops them as MIDI too.
 /// It takes no note expression.
-fn a_midi_only_port(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, spec::script::MIDI_NOTES_ONLY);
+fn a_midi_only_port(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, spec::script::MIDI_NOTES_ONLY);
     let note = |on, velocity: f64| {
         let (port, channel, key, id) = (0, 2, key(60), NoteId::new(1));
         let velocity = Velocity::new(velocity).expect("a velocity");
@@ -1074,8 +1075,8 @@ fn a_midi_only_port(ctx: &Ctx<'_>) {
 
 /// The test plugin writes `Gain` = 0.5 in a block that was given 0.25; the value kept before the next change is the
 /// 0.5.
-fn the_kept_value_follows_the_plugin(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, spec::script::EMIT_OUTPUT);
+fn the_kept_value_follows_the_plugin(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, spec::script::EMIT_OUTPUT);
     push_value(&mut processor, 0, spec::id::GAIN, 0.25);
     run(&mut processor);
     push_value(&mut processor, 10, spec::id::GAIN, 0.75);

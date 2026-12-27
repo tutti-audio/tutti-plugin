@@ -7,7 +7,7 @@ use tutti_shared_plugin::transcript::{Kind, Record};
 
 use crate::Format;
 use crate::cases::{
-    Case, Ctx, controller_transcripts, load, load_single_component, trigger_plugin,
+    Case, CaseContext, controller_transcripts, load, load_single_component, trigger_plugin,
 };
 use crate::hosting::{Controller, Plugin, Processor};
 use crate::process::{end, layout, setup};
@@ -38,9 +38,9 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     list
 }
 
-fn activate(ctx: &Ctx<'_>, plugin: Plugin) -> (Controller, Processor<f32>) {
+fn activate(context: &CaseContext<'_>, plugin: Plugin) -> (Controller, Processor<f32>) {
     plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
 }
 
@@ -64,8 +64,8 @@ fn told(controller: &mut Controller) -> Vec<(Kind, u32, f64)> {
 }
 
 /// `CLAP_PARAM_INDICATION_AUTOMATION_*`.
-fn each(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = activate(ctx, load(ctx));
+fn each(context: &CaseContext<'_>) {
+    let (mut controller, processor) = activate(context, load(context));
     let orange = Some(RGBA8::new(0x11, 0x22, 0x33, 0x44));
     for (state, color) in [
         (AutomationState::Present, None),
@@ -98,8 +98,8 @@ fn each(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn mapping(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = activate(ctx, load(ctx));
+fn mapping(context: &CaseContext<'_>) {
+    let (mut controller, processor) = activate(context, load(context));
     let knob = ControlMapping {
         label: Some("Knob".into()),
         description: None,
@@ -137,9 +137,9 @@ fn mapping(ctx: &Ctx<'_>) {
 }
 
 /// `kReadState` is 1 and `kWriteState` 2. The plugin hears of a change alone, and first of all where it starts.
-fn whole(ctx: &Ctx<'_>) {
+fn whole(context: &CaseContext<'_>) {
     use AutomationState::{None, Overriding, Playing, Present, Recording};
-    let (mut controller, processor) = activate(ctx, load(ctx));
+    let (mut controller, processor) = activate(context, load(context));
     for (id, state) in [
         (GAIN, Present),
         (GAIN, Playing),
@@ -161,10 +161,10 @@ fn whole(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn refused(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn refused(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::REFUSE_AUTOMATION);
-    let (mut controller, processor) = activate(ctx, plugin);
+    let (mut controller, processor) = activate(context, plugin);
     for _ in 0..2 {
         let error = controller
             .show_automation(GAIN, AutomationState::Playing, None)
@@ -176,8 +176,8 @@ fn refused(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn unknown(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = activate(ctx, load(ctx));
+fn unknown(context: &CaseContext<'_>) {
+    let (mut controller, processor) = activate(context, load(context));
     let id = ParamId::new(4000);
     let automation = controller.show_automation(id, AutomationState::Playing, None);
     let mapping = controller.show_mapping(id, None);
@@ -193,12 +193,12 @@ fn unknown(ctx: &Ctx<'_>) {
 
 /// CLAP's plugin without `clap.param-indication`; for VST 3, the single-component instrument, which has no
 /// `IAutomationState`; an Audio Unit, whose interface has neither.
-fn unsupported(ctx: &Ctx<'_>) {
-    let mut plugin = match ctx.format {
-        Format::Vst3 => load_single_component(ctx),
-        Format::Clap | Format::Au => load(ctx),
+fn unsupported(context: &CaseContext<'_>) {
+    let mut plugin = match context.format {
+        Format::Vst3 => load_single_component(context),
+        Format::Clap | Format::Au => load(context),
     };
-    if ctx.format == Format::Clap {
+    if context.format == Format::Clap {
         trigger_plugin(&mut plugin, 0, trigger::NO_INDICATION);
     }
     let id = plugin

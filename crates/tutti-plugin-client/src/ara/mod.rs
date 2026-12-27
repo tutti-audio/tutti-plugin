@@ -255,13 +255,13 @@ fn from_server(error: tutti_plugin_types::Error) -> Error {
 
 /// The error of a reply that no answer will come to.
 fn gone() -> Error {
-    from_server(tutti_plugin_types::hosting::Gone::gone())
+    from_server(tutti_plugin_types::hosting::NoAnswer::no_answer())
 }
 
 /// A reply that has failed already.
 fn failed<T: Send + 'static>(error: Error, connection: &Arc<Connection>) -> Reply<T, Error> {
-    let (replier, reply) = hosting::channel_or(gone);
-    replier.send(Err(error));
+    let (reply_sender, reply) = hosting::channel_or(gone);
+    reply_sender.send(Err(error));
     hosting::with_owner(reply, Arc::clone(connection) as _)
 }
 
@@ -318,7 +318,7 @@ fn request_carrying<T: Send + 'static>(
         return failed(error, connection);
     }
     let ask = Ask::Ara(ask);
-    connection.ask_with_gone_error(target, ask, handles, gone, move |answer| {
+    connection.ask_with_no_answer_error(target, ask, handles, gone, move |answer| {
         take(match answer {
             Ok(Answer::Ara(answer)) => answer,
             Ok(_) => Err(another(call)),

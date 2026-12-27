@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use futures_channel::oneshot;
 
-use crate::hosting::Gone;
+use crate::hosting::NoAnswer;
 use crate::{Error, ErrorKind, Failed};
 
 /// An answer that has not arrived yet.
@@ -59,7 +59,7 @@ use crate::{Error, ErrorKind, Failed};
 pub struct Reply<T, E = Error> {
     source: Mutex<AnswerSource<T, E>>,
     /// The error when no answer will come.
-    gone_error: fn() -> E,
+    no_answer_error: fn() -> E,
     /// The waker of the last poll: what a look polls with, so as not to take its place.
     waker: Option<Waker>,
     /// The one thread it is answered on, if only one.
@@ -82,7 +82,7 @@ pub(crate) type PollFn<T, E> = Box<dyn FnMut(&mut Context<'_>) -> Poll<Result<T,
 
 pub(crate) enum AnswerSource<T, E> {
     Ready(Result<T, E>),
-    /// The receiving end of a [`Replier`](crate::hosting::Replier).
+    /// The receiving end of a [`ReplySender`](crate::hosting::ReplySender).
     Channel(oneshot::Receiver<Result<T, E>>),
     PollFn(PollFn<T, E>),
     AlreadyTaken,
@@ -98,10 +98,13 @@ impl Wake for UnparkThread {
 }
 
 impl<T, E> Reply<T, E> {
-    pub(crate) fn with_source(source: AnswerSource<T, E>, gone_error: fn() -> E) -> Reply<T, E> {
+    pub(crate) fn with_source(
+        source: AnswerSource<T, E>,
+        no_answer_error: fn() -> E,
+    ) -> Reply<T, E> {
         Reply {
             source: Mutex::new(source),
-            gone_error,
+            no_answer_error,
             waker: None,
             thread_binding: None,
             owners: Vec::new(),
@@ -138,9 +141,9 @@ impl<T, E> Reply<T, E> {
     /// ```
     pub fn ready(answer: Result<T, E>) -> Reply<T, E>
     where
-        E: Gone,
+        E: NoAnswer,
     {
-        Reply::with_source(AnswerSource::Ready(answer), E::gone)
+        Reply::with_source(AnswerSource::Ready(answer), E::no_answer)
     }
 
     /// Takes the answer if it is there, and has `cx` woken when it may be.
@@ -150,7 +153,7 @@ impl<T, E> Reply<T, E> {
         {
             return Poll::Ready(Err((thread_binding.wrong_thread_error)()));
         }
-        let gone_error = self.gone_error;
+        let no_answer_error = self.no_answer_error;
         let source = self
             .source
             .get_mut()
@@ -158,7 +161,9 @@ impl<T, E> Reply<T, E> {
         match std::mem::replace(source, AnswerSource::AlreadyTaken) {
             AnswerSource::Ready(answer) => Poll::Ready(answer),
             AnswerSource::Channel(mut receiver) => match Pin::new(&mut receiver).poll(cx) {
-                Poll::Ready(answer) => Poll::Ready(answer.unwrap_or_else(|_| Err(gone_error()))),
+                Poll::Ready(answer) => {
+                    Poll::Ready(answer.unwrap_or_else(|_| Err(no_answer_error())))
+                }
                 Poll::Pending => {
                     *source = AnswerSource::Channel(receiver);
                     Poll::Pending
@@ -171,7 +176,7 @@ impl<T, E> Reply<T, E> {
                 }
                 polled
             }
-            AnswerSource::AlreadyTaken => Poll::Ready(Err(gone_error())),
+            AnswerSource::AlreadyTaken => Poll::Ready(Err(no_answer_error())),
         }
     }
 
@@ -197,7 +202,7 @@ impl<T, E> Reply<T, E> {
             let answer = match receiver.try_recv() {
                 Ok(None) => return Err(TryRecvError::Empty),
                 Ok(Some(answer)) => answer,
-                Err(_) => Err((self.gone_error)()),
+                Err(_) => Err((self.no_answer_error)()),
             };
             *source = AnswerSource::AlreadyTaken;
             return answer.map_err(TryRecvError::Failed);
@@ -293,7 +298,7 @@ impl<T, E> Reply<T, E> {
         }
         match self.block_until(None) {
             Some(answer) => answer,
-            None => Err((self.gone_error)()),
+            None => Err((self.no_answer_error)()),
         }
     }
 }

@@ -45,9 +45,9 @@
 //! [`Notifier`](tutti_rt_notify::Notifier).
 //!
 //! The values you give reach the plugin in the order you give them, with the next block or flush.
-//! [`Controller::set_all`] and [`Setter::set_all`] return a [`Mark`] for them, and
-//! [`Report::Reached`] follows once the plugin has them. So a change the plugin reports before that
-//! mark was made before it had your values: this is what `ParamWrites::stamp` of `tutti-param`
+//! [`Controller::set_all`] and [`ValueSetter::set_all`] return a [`ValueMark`] for them, and
+//! [`Report::ValuesTaken`] follows once the plugin has them. So a change the plugin reports before
+//! that mark was made before it had your values: this is what `ParamWrites::stamp` of `tutti-param`
 //! needs to refuse a value that crossed one of yours.
 //!
 //! # When a server ends
@@ -64,9 +64,9 @@
 //! [`Processor`] does not keep the server running.
 //!
 //! A plugin that hangs takes its server with it only if you say how long is too long, with
-//! [`Server::set_timeouts`], or kill it, from any thread, with a [`Killer`]. By default a server
-//! that is not ready 30 seconds after its start is killed, and one that is ready never is for being
-//! slow.
+//! [`Server::set_timeouts`], or kill it, from any thread, with a [`ServerKiller`]. By default a
+//! server that is not ready 30 seconds after its start is killed, and one that is ready never is
+//! for being slow.
 //!
 //! A server protects your app from crashes, not from malicious plugins: it has all the rights of
 //! your user.
@@ -102,7 +102,7 @@
 //!
 //! Each server uses three threads in your app: `tp-server-read` receives answers and runs the
 //! notify function, `tp-server-write` sends requests, and `tp-server-wait` waits for the process to
-//! end. One more thread serves them all: `tp-server-judge` holds them to their [`Timeouts`]. It
+//! end. One more thread serves them all: `tp-server-limits` holds them to their [`Timeouts`]. It
 //! starts with the first server, stays for as long as your app runs, and sleeps while there is no
 //! limit to watch.
 //!
@@ -134,12 +134,12 @@ mod watchdog;
 #[cfg(target_os = "macos")]
 mod workgroup;
 
-pub use activation::{Activate, Close, Controller, Deactivate, Setter};
-pub use connection::Killer;
+pub use activation::{Activate, Close, Controller, Deactivate, ValueSetter};
+pub use connection::ServerKiller;
 pub use editor::Editor;
 pub use plugin::Plugin;
 pub use processor::Processor;
-pub use reports::{Exit, ExitCause, Mark, Report, Reports};
+pub use reports::{Exit, ExitCause, Report, Reports, ValueMark};
 pub use server::Server;
 pub use watchdog::Timeouts;
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
@@ -177,8 +177,8 @@ pub use tutti_units;
 const _: () = {
     const fn send<T: Send>() {}
     send::<Server>();
-    send::<Killer>();
-    send::<Setter>();
+    send::<ServerKiller>();
+    send::<ValueSetter>();
     send::<Reports>();
     send::<Plugin>();
     send::<Reply<Plugin>>();

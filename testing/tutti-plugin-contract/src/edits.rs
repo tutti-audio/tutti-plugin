@@ -9,7 +9,7 @@ use tutti_plugin_host::Output;
 use tutti_plugin_types::{Capacity, EditKind, Notice, ParamChange, ParamId};
 use tutti_units::Losses;
 
-use crate::cases::{Case, Ctx, load, trigger_controller, trigger_plugin};
+use crate::cases::{Case, CaseContext, load, trigger_controller, trigger_plugin};
 use crate::events::{n, param_changes, push_value, reset, start};
 use crate::process::{Audio, end, layout, main_signal, on_audio_thread, run_block, setup};
 use crate::spec::{id, trigger};
@@ -111,22 +111,27 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
 
 /// An empty block leaves nothing. A CLAP plugin's edit in a block is read by the take; so is a value a VST 3 block was
 /// given, whether pushed or set, which the controller is to be told.
-fn left_for_the_take(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn left_for_the_take(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     run(&mut processor);
     let _ = controller.take_notices();
     let _ = processor.take_for_controller();
     run(&mut processor);
     assert!(!processor.take_for_controller(), "an empty block");
-    if clap(ctx.format) {
-        edit(ctx, &mut controller, &mut processor, trigger::EDIT_GESTURE);
+    if clap(context.format) {
+        edit(
+            context,
+            &mut controller,
+            &mut processor,
+            trigger::EDIT_GESTURE,
+        );
     } else {
         push_value(&mut processor, 0, id::GAIN, 0.25);
         run(&mut processor);
     }
     assert!(processor.take_for_controller());
     assert!(!processor.take_for_controller(), "told once");
-    if !clap(ctx.format) {
+    if !clap(context.format) {
         controller
             .set(ParamId::new(id::GAIN), n(0.75))
             .expect("a value");
@@ -183,12 +188,12 @@ fn run(processor: &mut Processor<f32>) -> Output {
 
 /// Makes the test plugin edit what `told` names: VST 3 at once, CLAP in a block, whose output this answers.
 fn edit(
-    ctx: &Ctx<'_>,
+    context: &CaseContext<'_>,
     controller: &mut Controller,
     processor: &mut Processor<f32>,
     told: u8,
 ) -> Option<Output> {
-    if clap(ctx.format) {
+    if clap(context.format) {
         script(controller, told);
         Some(run(processor))
     } else {
@@ -226,9 +231,14 @@ fn pending(controller: &Controller) -> Vec<(u32, f64)> {
         .collect()
 }
 
-fn a_gesture(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
-    let out = edit(ctx, &mut controller, &mut processor, trigger::EDIT_GESTURE);
+fn a_gesture(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
+    let out = edit(
+        context,
+        &mut controller,
+        &mut processor,
+        trigger::EDIT_GESTURE,
+    );
     let gain = id::GAIN;
     assert_eq!(
         controller.take_notices(),
@@ -242,22 +252,27 @@ fn a_gesture(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn open_then_end(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn open_then_end(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = id::GAIN;
-    edit(ctx, &mut controller, &mut processor, trigger::EDIT_OPEN);
+    edit(context, &mut controller, &mut processor, trigger::EDIT_OPEN);
     assert_eq!(controller.take_notices(), [begin(gain), value(gain, 0.75)]);
-    edit(ctx, &mut controller, &mut processor, trigger::EDIT_END);
+    edit(context, &mut controller, &mut processor, trigger::EDIT_END);
     assert_eq!(controller.take_notices(), [done(gain)]);
     end(controller, processor);
 }
 
-fn ended_and_open(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn ended_and_open(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = id::GAIN;
-    edit(ctx, &mut controller, &mut processor, trigger::EDIT_OPEN);
+    edit(context, &mut controller, &mut processor, trigger::EDIT_OPEN);
     assert_eq!(controller.take_notices().len(), 2);
-    edit(ctx, &mut controller, &mut processor, trigger::EDIT_AGAIN);
+    edit(
+        context,
+        &mut controller,
+        &mut processor,
+        trigger::EDIT_AGAIN,
+    );
     assert_eq!(
         controller.take_notices(),
         [done(gain), begin(gain), value(gain, 0.125)]
@@ -266,10 +281,10 @@ fn ended_and_open(ctx: &Ctx<'_>) {
 }
 
 /// A CLAP value outside a gesture stays in the block's output; VST 3's `performEdit` alone is an edit.
-fn a_lone_value(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn a_lone_value(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = id::GAIN;
-    let out = edit(ctx, &mut controller, &mut processor, trigger::EDIT_LONE);
+    let out = edit(context, &mut controller, &mut processor, trigger::EDIT_LONE);
     match out {
         Some(out) => {
             assert_eq!(written(&out), [(gain, 0.125)]);
@@ -288,11 +303,16 @@ fn written(out: &Output) -> Vec<(u32, f64)> {
 }
 
 /// VST 3 tells each gesture; CLAP's gestures of one parameter between two takes are one.
-fn two_gestures(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn two_gestures(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = id::GAIN;
-    edit(ctx, &mut controller, &mut processor, trigger::EDIT_TWICE);
-    let expected = if clap(ctx.format) {
+    edit(
+        context,
+        &mut controller,
+        &mut processor,
+        trigger::EDIT_TWICE,
+    );
+    let expected = if clap(context.format) {
         vec![begin(gain), value(gain, 0.5), done(gain)]
     } else {
         vec![
@@ -309,16 +329,16 @@ fn two_gestures(ctx: &Ctx<'_>) {
 }
 
 /// VST 3 keeps the order of the calls; CLAP's parameters are in id order.
-fn interleaved(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn interleaved(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let (gain, tone) = (id::GAIN, id::TONE);
     edit(
-        ctx,
+        context,
         &mut controller,
         &mut processor,
         trigger::EDIT_INTERLEAVED,
     );
-    if ctx.format == Format::Au {
+    if context.format == Format::Au {
         // Apple's observers keep the order of one parameter's changes and none between parameters.
         let notices = controller.take_notices();
         for (param, at) in [(gain, 0.75), (tone, 0.25)] {
@@ -334,7 +354,7 @@ fn interleaved(ctx: &Ctx<'_>) {
         end(controller, processor);
         return;
     }
-    let expected = if clap(ctx.format) {
+    let expected = if clap(context.format) {
         [
             begin(gain),
             value(gain, 0.75),
@@ -357,15 +377,20 @@ fn interleaved(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn mixed(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn mixed(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = id::GAIN;
-    let out = edit(ctx, &mut controller, &mut processor, trigger::EDIT_MIXED);
+    let out = edit(
+        context,
+        &mut controller,
+        &mut processor,
+        trigger::EDIT_MIXED,
+    );
     let mut expected = vec![begin(gain), value(gain, 0.25), done(gain)];
     match out {
         Some(out) => assert_eq!(written(&out), [(gain, 0.125), (gain, 0.5)]),
         // Each value is told, in the order of the unit's events.
-        None if ctx.format == Format::Au => {
+        None if context.format == Format::Au => {
             expected.insert(0, value(gain, 0.125));
             expected.push(value(gain, 0.5));
         }
@@ -378,21 +403,21 @@ fn mixed(ctx: &Ctx<'_>) {
 
 /// A CLAP gesture is known to the processor when its block has run, a VST 3 one when the edits are read: a take in
 /// process, and in a server as they happen, before any take of the app's.
-fn in_gesture(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn in_gesture(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let (gain, tone) = (ParamId::new(id::GAIN), ParamId::new(id::TONE));
-    let known_at_once = clap(ctx.format) || matches!(ctx.hosting, Hosting::Server(_));
+    let known_at_once = clap(context.format) || matches!(context.hosting, Hosting::Server(_));
     assert!(!processor.in_gesture(gain));
-    edit(ctx, &mut controller, &mut processor, trigger::EDIT_OPEN);
+    edit(context, &mut controller, &mut processor, trigger::EDIT_OPEN);
     assert_eq!(processor.in_gesture(gain), known_at_once);
-    assert_gestures(ctx, &mut processor, &[(gain, true)]);
+    assert_gestures(context, &mut processor, &[(gain, true)]);
     let _ = controller.take_notices();
     assert!(processor.in_gesture(gain));
     assert!(!processor.in_gesture(tone));
     assert!(!processor.in_gesture(ParamId::new(1234)));
-    edit(ctx, &mut controller, &mut processor, trigger::EDIT_END);
+    edit(context, &mut controller, &mut processor, trigger::EDIT_END);
     assert_eq!(processor.in_gesture(gain), !known_at_once);
-    assert_gestures(ctx, &mut processor, &[(gain, false)]);
+    assert_gestures(context, &mut processor, &[(gain, false)]);
     let _ = controller.take_notices();
     assert!(!processor.in_gesture(gain));
     end(controller, processor);
@@ -400,8 +425,12 @@ fn in_gesture(ctx: &Ctx<'_>) {
 
 /// Takes the processor's gestures, which allocates nothing: a CLAP plugin's blocks report `changed`, and a VST 3
 /// plugin's none. A server's processor has no such call.
-fn assert_gestures(ctx: &Ctx<'_>, processor: &mut Processor<f32>, changed: &[(ParamId, bool)]) {
-    if matches!(ctx.hosting, Hosting::Server(_)) {
+fn assert_gestures(
+    context: &CaseContext<'_>,
+    processor: &mut Processor<f32>,
+    changed: &[(ParamId, bool)],
+) {
+    if matches!(context.hosting, Hosting::Server(_)) {
         return;
     }
     let mut taken = [(ParamId::new(0), false); 4];
@@ -412,13 +441,13 @@ fn assert_gestures(ctx: &Ctx<'_>, processor: &mut Processor<f32>, changed: &[(Pa
             count += 1;
         });
     });
-    let expected: &[_] = if clap(ctx.format) { changed } else { &[] };
+    let expected: &[_] = if clap(context.format) { changed } else { &[] };
     assert_eq!(&taken[..count], expected);
 }
 
-fn pushed_during_a_gesture(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
-    edit(ctx, &mut controller, &mut processor, trigger::EDIT_OPEN);
+fn pushed_during_a_gesture(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
+    edit(context, &mut controller, &mut processor, trigger::EDIT_OPEN);
     let _ = controller.take_notices();
     // What the edit owes the processor goes first.
     run(&mut processor);
@@ -432,32 +461,37 @@ fn pushed_during_a_gesture(ctx: &Ctx<'_>) {
         .collect();
     assert_eq!(
         at_five,
-        [(id::GAIN, spec::sent(ctx.format, id::GAIN, 0.375))]
+        [(id::GAIN, spec::sent(context.format, id::GAIN, 0.375))]
     );
     end(controller, processor);
 }
 
 /// CLAP's reset clears the processing state and says nothing of gestures; VST 3 has no reset call at all.
-fn reset_keeps_a_gesture(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn reset_keeps_a_gesture(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = ParamId::new(id::GAIN);
-    edit(ctx, &mut controller, &mut processor, trigger::EDIT_OPEN);
+    edit(context, &mut controller, &mut processor, trigger::EDIT_OPEN);
     let _ = controller.take_notices();
     run(&mut processor);
     reset(&mut processor);
     assert!(processor.in_gesture(gain));
-    edit(ctx, &mut controller, &mut processor, trigger::EDIT_END);
+    edit(context, &mut controller, &mut processor, trigger::EDIT_END);
     assert_eq!(controller.take_notices(), [done(id::GAIN)]);
     end(controller, processor);
 }
 
 /// An edit made before a level was raised still stands after it.
-fn after_the_levels(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn after_the_levels(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = id::GAIN;
-    edit(ctx, &mut controller, &mut processor, trigger::EDIT_GESTURE);
+    edit(
+        context,
+        &mut controller,
+        &mut processor,
+        trigger::EDIT_GESTURE,
+    );
     // Apple's interface has no dirty state: the level is that every value changed.
-    let (told, level) = match ctx.format {
+    let (told, level) = match context.format {
         Format::Clap | Format::Vst3 => (trigger::DIRTY, Notice::StateDirty),
         Format::Au => (
             trigger::VALUES,
@@ -477,10 +511,10 @@ fn after_the_levels(ctx: &Ctx<'_>) {
 
 /// CLAP has a record for each declared parameter alone, so the three events are refused. VST 3's are told as they came,
 /// and the value goes no further.
-fn undeclared(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn undeclared(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let out = edit(
-        ctx,
+        context,
         &mut controller,
         &mut processor,
         trigger::EDIT_UNDECLARED,
@@ -502,8 +536,8 @@ fn undeclared(ctx: &Ctx<'_>) {
 }
 
 /// Blocks that edit, a query of the gesture and a reset between them: nothing is allocated.
-fn nothing_allocates(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn nothing_allocates(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let inputs = [main_signal::<f32>(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     let mut out = Output::new(&Capacity::default());
@@ -517,7 +551,7 @@ fn nothing_allocates(ctx: &Ctx<'_>) {
     for told in told {
         // The block gives a CLAP test plugin the trigger, and it writes its edits in it; a VST 3 one has edited
         // already, and the block gives its processor the values.
-        if clap(ctx.format) {
+        if clap(context.format) {
             script(&mut controller, told);
         } else {
             trigger_controller(&mut controller, 0, told, None);
@@ -531,14 +565,14 @@ fn nothing_allocates(ctx: &Ctx<'_>) {
             });
         });
     }
-    if clap(ctx.format) {
+    if clap(context.format) {
         assert!(!controller.take_notices().is_empty(), "no block edited");
     }
     end(controller, processor);
 }
 
-fn a_failed_block(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn a_failed_block(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     crate::cases::configure_controller(&mut controller, spec::script::REFUSE_PROCESS);
     script(&mut controller, trigger::EDIT_GESTURE);
     let inputs = [main_signal(2, FRAMES)];
@@ -555,9 +589,9 @@ fn a_failed_block(ctx: &Ctx<'_>) {
 }
 
 /// A steady time that goes back is refused before the plugin runs: the last block's edits are not read again.
-fn a_refused_block(ctx: &Ctx<'_>) {
+fn a_refused_block(context: &CaseContext<'_>) {
     use crate::process::block;
-    let (mut controller, mut processor) = start(ctx, 0);
+    let (mut controller, mut processor) = start(context, 0);
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     script(&mut controller, trigger::EDIT_OPEN);
@@ -568,8 +602,8 @@ fn a_refused_block(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn out_of_turn(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn out_of_turn(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = id::GAIN;
     let mut lost = |controller: &mut Controller, told| {
         script(controller, told);
@@ -584,30 +618,30 @@ fn out_of_turn(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn reaches_the_processor(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn reaches_the_processor(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_LONE, None);
     // A server reads the edit as it happens, and its client has it as pending before any take.
-    let early = match ctx.hosting {
+    let early = match context.hosting {
         Hosting::InProcess => vec![],
-        Hosting::Server(_) => owed(ctx.format, vec![(id::GAIN, 0.125)]),
+        Hosting::Server(_) => owed(context.format, vec![(id::GAIN, 0.125)]),
     };
     assert_eq!(pending(&controller), early, "before the take");
     assert_eq!(controller.take_notices(), [value(id::GAIN, 0.125)]);
     assert_eq!(
         pending(&controller),
-        owed(ctx.format, vec![(id::GAIN, 0.125)])
+        owed(context.format, vec![(id::GAIN, 0.125)])
     );
     near(&mut controller, id::GAIN, 0.125);
     run(&mut processor);
-    let given = owed(ctx.format, vec![(id::GAIN, 0.125)]);
+    let given = owed(context.format, vec![(id::GAIN, 0.125)]);
     assert_eq!(changes(&mut controller), given);
     assert_eq!(pending(&controller), []);
     end(controller, processor);
 }
 
-fn hidden_and_read_only(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn hidden_and_read_only(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let (hidden, meter) = (id::HIDDEN, id::METER);
     trigger_controller(&mut controller, 0, trigger::EDIT_HIDDEN, None);
     assert_eq!(
@@ -615,22 +649,22 @@ fn hidden_and_read_only(ctx: &Ctx<'_>) {
         [value(meter, 0.5), value(hidden, 1.0)]
     );
     let told = vec![(meter, 0.5), (hidden, 1.0)];
-    assert_eq!(pending(&controller), owed(ctx.format, told.clone()));
+    assert_eq!(pending(&controller), owed(context.format, told.clone()));
     run(&mut processor);
     let mut given = changes(&mut controller);
     given.sort_by_key(|p| p.0);
-    assert_eq!(given, owed(ctx.format, told));
+    assert_eq!(given, owed(context.format, told));
     end(controller, processor);
 }
 
 /// The edit is older than the value set, so the processor is given the value set, although the edit is read later.
-fn set_after_an_edit(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn set_after_an_edit(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_LONE, None);
     controller
         .set(ParamId::new(id::GAIN), n(0.875))
         .expect("a value");
-    let given = match ctx.sets_at_the_call() {
+    let given = match context.sets_at_the_call() {
         true => vec![],
         false => vec![(id::GAIN, 0.875)],
     };
@@ -640,17 +674,17 @@ fn set_after_an_edit(ctx: &Ctx<'_>) {
     run(&mut processor);
     let given: Vec<_> = given
         .iter()
-        .map(|&(id, value)| (id, spec::sent(ctx.format, id, value)))
+        .map(|&(id, value)| (id, spec::sent(context.format, id, value)))
         .collect();
     assert_eq!(changes(&mut controller), given);
     end(controller, processor);
 }
 
 /// The unit has its own edit: a value given to the processor before it does not follow it.
-fn edit_after_a_value(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn edit_after_a_value(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = ParamId::new(id::GAIN);
-    if ctx.sets_at_the_call() {
+    if context.sets_at_the_call() {
         let value = n(0.875);
         processor
             .set_value(ParamChange { id: gain, value })
@@ -667,8 +701,8 @@ fn edit_after_a_value(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn the_echo(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = start(ctx, 0);
+fn the_echo(context: &CaseContext<'_>) {
+    let (mut controller, processor) = start(context, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_ECHO, None);
     controller
         .set(ParamId::new(id::GAIN), n(0.875))
@@ -677,35 +711,38 @@ fn the_echo(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn activated_with_trigger(ctx: &Ctx<'_>, told: u8) {
-    let mut plugin = load(ctx);
+fn activated_with_trigger(context: &CaseContext<'_>, told: u8) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, told);
     let (mut controller, mut processor) = plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     let gain = id::GAIN;
     assert_eq!(
         controller.take_notices(),
         [begin(gain), value(gain, 0.5), done(gain)]
     );
-    assert_eq!(pending(&controller), owed(ctx.format, vec![(gain, 0.5)]));
+    assert_eq!(
+        pending(&controller),
+        owed(context.format, vec![(gain, 0.5)])
+    );
     near(&mut controller, gain, 0.5);
     run(&mut processor);
-    let given = owed(ctx.format, vec![(gain, 0.5)]);
+    let given = owed(context.format, vec![(gain, 0.5)]);
     assert_eq!(changes(&mut controller), given);
     end(controller, processor);
 }
 
-fn before_activation(ctx: &Ctx<'_>) {
-    activated_with_trigger(ctx, trigger::EDIT_GESTURE);
+fn before_activation(context: &CaseContext<'_>) {
+    activated_with_trigger(context, trigger::EDIT_GESTURE);
 }
 
-fn during_activation(ctx: &Ctx<'_>) {
-    activated_with_trigger(ctx, trigger::EDIT_AT_ACTIVATION);
+fn during_activation(context: &CaseContext<'_>) {
+    activated_with_trigger(context, trigger::EDIT_AT_ACTIVATION);
 }
 
-fn a_group(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = start(ctx, 0);
+fn a_group(context: &CaseContext<'_>) {
+    let (mut controller, processor) = start(context, 0);
     let (gain, tone) = (id::GAIN, id::TONE);
     trigger_controller(&mut controller, 0, trigger::EDIT_GROUP, None);
     assert_eq!(
@@ -724,8 +761,8 @@ fn a_group(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn a_group_of_values(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = start(ctx, 0);
+fn a_group_of_values(context: &CaseContext<'_>) {
+    let (mut controller, processor) = start(context, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_GROUP_VALUES, None);
     assert_eq!(
         controller.take_notices(),
@@ -739,8 +776,8 @@ fn a_group_of_values(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn the_editor(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = start(ctx, 0);
+fn the_editor(context: &CaseContext<'_>) {
+    let (mut controller, processor) = start(context, 0);
     trigger_controller(&mut controller, 0, trigger::OPEN_EDITOR, None);
     assert_eq!(controller.take_notices(), [Notice::EditorRequested]);
     assert_eq!(controller.take_notices(), []);
@@ -750,20 +787,20 @@ fn the_editor(ctx: &Ctx<'_>) {
 /// A CLAP plugin that is not active asks for a flush to hand over its user's edit: the take runs it, or the
 /// deactivation when the request was not answered before, and no flush is left for the app. VST 3 performs the edit at
 /// once.
-fn flushed(ctx: &Ctx<'_>) {
+fn flushed(context: &CaseContext<'_>) {
     let gain = id::GAIN;
     let edit = [begin(gain), value(gain, 0.5), done(gain)];
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::EDIT_AT_FLUSH);
     assert_eq!(plugin.take_notices(), edit);
     assert_eq!(plugin.take_notices(), []);
     plugin.close().expect("a close");
 
     // A server takes what an active plugin asks as it asks it, so its request was the app's while it was active.
-    if matches!(ctx.hosting, Hosting::Server(_)) {
+    if matches!(context.hosting, Hosting::Server(_)) {
         return;
     }
-    let (mut controller, processor) = start(ctx, 0);
+    let (mut controller, processor) = start(context, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_AT_FLUSH, None);
     let deactivated = controller
         .deactivate(processor)
@@ -773,8 +810,8 @@ fn flushed(ctx: &Ctx<'_>) {
 }
 
 /// The edits of an inactive plugin's user are taken with their values, and an activation is not given them again.
-fn inactive(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn inactive(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::EDIT_GESTURE);
     let gain = id::GAIN;
     assert_eq!(
@@ -783,7 +820,7 @@ fn inactive(ctx: &Ctx<'_>) {
     );
     assert_eq!(plugin.take_notices(), []);
     let (mut controller, processor) = plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     assert_eq!(controller.take_notices(), []);
     assert_eq!(pending(&controller), []);
@@ -791,8 +828,8 @@ fn inactive(ctx: &Ctx<'_>) {
 }
 
 /// An edit no take returned comes back from the deactivation, its value among those the processor was not given.
-fn not_taken(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = start(ctx, 0);
+fn not_taken(context: &CaseContext<'_>) {
+    let (mut controller, processor) = start(context, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_GESTURE, None);
     let deactivated = controller
         .deactivate(processor)
@@ -802,7 +839,7 @@ fn not_taken(ctx: &Ctx<'_>) {
         deactivated.notices,
         [begin(gain), value(gain, 0.5), done(gain)]
     );
-    let pending: &[_] = match ctx.format {
+    let pending: &[_] = match context.format {
         Format::Au => &[],
         Format::Clap | Format::Vst3 => &[(ParamId::new(gain), n(0.5))],
     };

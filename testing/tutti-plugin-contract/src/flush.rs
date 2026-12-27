@@ -13,7 +13,7 @@ use tutti_shared_plugin::transcript::{Kind, Record};
 use tutti_units::Losses;
 
 use crate::Format;
-use crate::cases::{Case, Ctx, chain, controller_transcripts, load, trigger_controller};
+use crate::cases::{Case, CaseContext, chain, controller_transcripts, load, trigger_controller};
 use crate::events::{
     change, count, n, notes, on, param_changes, push, push_value, reset, start, start_with,
 };
@@ -169,21 +169,21 @@ fn flush_call(format: Format) -> Vec<Kind> {
 
 /// The value arrives once, at offset 0: in the flush, and not again with the next block. VST 3 is given no samples and
 /// no channels.
-fn reaches_the_plugin(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn reaches_the_plugin(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     set(&mut controller, id::GAIN, 0.25);
     let before = records(&mut controller).len();
     let out = flush(&mut processor);
     assert_eq!(written(&out), []);
     assert_eq!(pending(&controller), []);
-    let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.25), 0);
+    let gain = (id::GAIN, sent(context.format, id::GAIN, 0.25), 0);
     assert_eq!(param_changes(&mut controller), [gain]);
     assert_eq!(
         calls(&mut controller, before),
-        first_flush_calls(ctx.format)
+        first_flush_calls(context.format)
     );
     let flushed = records(&mut controller).split_off(before);
-    match ctx.format {
+    match context.format {
         Format::Au => unreachable!("an Audio Unit has no flush"),
         Format::Clap => assert_eq!(of(&flushed, Kind::Flush), [(1, 1.0)]),
         Format::Vst3 => {
@@ -203,9 +203,9 @@ fn reaches_the_plugin(ctx: &Ctx<'_>) {
 
 /// A value given to the processor waits through a flush, which calls nothing of the unit's, and goes with the next
 /// block; one set on the controller is the unit's already.
-fn leaves_values(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
-    if ctx.sets_at_the_call() {
+fn leaves_values(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
+    if context.sets_at_the_call() {
         set(&mut controller, id::MODE, 1.0);
         assert_eq!(pending(&controller), []);
         processor
@@ -217,7 +217,7 @@ fn leaves_values(ctx: &Ctx<'_>) {
     let before = records(&mut controller).len();
     let out = flush(&mut processor);
     assert_eq!(written(&out), []);
-    if ctx.sets_at_the_call() {
+    if context.sets_at_the_call() {
         assert!(processor.has_pending_values());
     } else {
         // The request has carried it, and the unit has not taken it.
@@ -229,36 +229,36 @@ fn leaves_values(ctx: &Ctx<'_>) {
     run(&mut processor);
     assert!(!processor.has_pending_values());
     assert_eq!(pending(&controller), []);
-    let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.25), 0);
+    let gain = (id::GAIN, sent(context.format, id::GAIN, 0.25), 0);
     assert_eq!(param_changes(&mut controller), [gain]);
     end(controller, processor);
 }
 
-fn after_a_block(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn after_a_block(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     run(&mut processor);
     set(&mut controller, id::GAIN, 0.25);
     let before = records(&mut controller).len();
     flush(&mut processor);
     assert_eq!(pending(&controller), []);
-    assert_eq!(calls(&mut controller, before), flush_call(ctx.format));
+    assert_eq!(calls(&mut controller, before), flush_call(context.format));
     run(&mut processor);
-    let mut expected = flush_call(ctx.format);
+    let mut expected = flush_call(context.format);
     expected.push(Kind::Block);
     assert_eq!(calls(&mut controller, before), expected);
     end(controller, processor);
 }
 
 /// As [`leaves_what_was_pushed`], for a flush that gives the plugin nothing.
-fn leaves_pushes(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn leaves_pushes(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push_value(&mut processor, 10, id::GAIN, 0.75);
     push(&mut processor, 5, on(60, None));
     flush(&mut processor);
     assert_eq!(param_changes(&mut controller), []);
     assert_eq!(notes(&mut controller), []);
     run(&mut processor);
-    let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.75), 10);
+    let gain = (id::GAIN, sent(context.format, id::GAIN, 0.75), 10);
     assert_eq!(param_changes(&mut controller), [gain]);
     let notes = notes(&mut controller);
     assert_eq!(notes.len(), 1, "{notes:?}");
@@ -267,17 +267,17 @@ fn leaves_pushes(ctx: &Ctx<'_>) {
 }
 
 /// A pushed change and note wait for the next block and arrive at their offsets; neither is counted as dropped.
-fn leaves_what_was_pushed(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn leaves_what_was_pushed(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push_value(&mut processor, 10, id::GAIN, 0.75);
     push(&mut processor, 5, on(60, None));
     set(&mut controller, id::MODE, 1.0);
     flush(&mut processor);
-    let mode = (id::MODE, sent(ctx.format, id::MODE, 1.0), 0);
+    let mode = (id::MODE, sent(context.format, id::MODE, 1.0), 0);
     assert_eq!(param_changes(&mut controller), [mode]);
     assert_eq!(notes(&mut controller), []);
     run(&mut processor);
-    let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.75), 10);
+    let gain = (id::GAIN, sent(context.format, id::GAIN, 0.75), 10);
     let given = param_changes(&mut controller);
     assert_eq!(given.last(), Some(&gain), "{given:?}");
     assert_eq!(
@@ -294,13 +294,13 @@ fn leaves_what_was_pushed(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn nothing_waiting(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn nothing_waiting(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let before = records(&mut controller).len();
     flush(&mut processor);
     assert_eq!(
         calls(&mut controller, before),
-        first_flush_calls(ctx.format)
+        first_flush_calls(context.format)
     );
     assert_eq!(param_changes(&mut controller), []);
     end(controller, processor);
@@ -309,11 +309,11 @@ fn nothing_waiting(ctx: &Ctx<'_>) {
 /// CLAP: the value of the script the flush delivers makes the test plugin write `Gain` with no gesture. VST 3: the test
 /// plugin writes in any call fifteen events, `Gain` at offsets 0 and 1, `Tone` at 0 and a parameter it did not declare at
 /// 3; a flush takes the two changes at offset 0.
-fn what_the_plugin_writes(ctx: &Ctx<'_>) {
-    match ctx.format {
+fn what_the_plugin_writes(context: &CaseContext<'_>) {
+    match context.format {
         Format::Au => unreachable!("an Audio Unit has no flush"),
         Format::Clap => {
-            let (mut controller, mut processor) = start(ctx, 0);
+            let (mut controller, mut processor) = start(context, 0);
             set(
                 &mut controller,
                 id::SCRIPT,
@@ -326,7 +326,7 @@ fn what_the_plugin_writes(ctx: &Ctx<'_>) {
             end(controller, processor);
         }
         Format::Vst3 => {
-            let (mut controller, mut processor) = start(ctx, script::EMIT);
+            let (mut controller, mut processor) = start(context, script::EMIT);
             let mut out = flush(&mut processor);
             let expected = [(id::GAIN, 0.25, 0), (id::TONE, 0.5, 0)];
             assert_eq!(written(&out), expected);
@@ -346,8 +346,8 @@ fn what_the_plugin_writes(ctx: &Ctx<'_>) {
     }
 }
 
-fn after_a_reset(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, script::NOTES);
+fn after_a_reset(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, script::NOTES);
     push(&mut processor, 3, on(60, None));
     run(&mut processor);
     reset(&mut processor);
@@ -361,8 +361,8 @@ fn after_a_reset(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn after_a_restore(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn after_a_restore(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let state = controller.save(StatePurpose::Project).expect("a save");
     set(&mut controller, id::GAIN, 0.25);
     controller
@@ -375,8 +375,8 @@ fn after_a_restore(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn gone(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn gone(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     set(&mut controller, id::GAIN, 0.25);
     drop(controller);
     let mut out = Output::new(&Capacity::default());
@@ -386,8 +386,8 @@ fn gone(ctx: &Ctx<'_>) {
     assert_eq!(processor.counts().blocks_lost, Losses::ZERO);
 }
 
-fn main_thread(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn main_thread(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     set(&mut controller, id::GAIN, 0.25);
     let before = records(&mut controller).len();
     let mut out = Output::new(&Capacity::default());
@@ -399,8 +399,8 @@ fn main_thread(ctx: &Ctx<'_>) {
 }
 
 /// With room for two values a call, three go in two flushes, each once, and all are pending until the last has gone.
-fn past_the_room(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
+fn past_the_room(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity.param_changes = count(2);
     });
     let set_values = [(id::GAIN, 0.25), (id::MODE, 1.0), (id::TONE, 0.5)];
@@ -418,10 +418,10 @@ fn past_the_room(ctx: &Ctx<'_>) {
 }
 
 /// A block of no frames is refused and counted, the plugin is not called and the value waits.
-fn no_frames(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn no_frames(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     // Where the controller sets at the call, what waits for a block there is the processor's.
-    if ctx.sets_at_the_call() {
+    if context.sets_at_the_call() {
         let id = ParamId::new(id::GAIN);
         let value = n(0.25);
         processor
@@ -439,15 +439,15 @@ fn no_frames(ctx: &Ctx<'_>) {
     assert_eq!(processor.counts().blocks_lost, Losses::refused(1));
     assert_eq!(calls(&mut controller, before), []);
     assert!(processor.has_pending_values());
-    if !ctx.sets_at_the_call() {
+    if !context.sets_at_the_call() {
         assert_eq!(pending(&controller), [(id::GAIN, 0.25)]);
     }
     end(controller, processor);
 }
 
-fn in_f64(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = load(ctx)
-        .activate::<f64>(setup(layout(ctx, false)))
+fn in_f64(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = load(context)
+        .activate::<f64>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     set(&mut controller, id::GAIN, 0.25);
     let mut out = Output::new(&Capacity::default());
@@ -456,16 +456,16 @@ fn in_f64(ctx: &Ctx<'_>) {
         panic!("a flush: {}", chain(&error));
     }
     assert_eq!(pending(&controller), []);
-    let gain = (id::GAIN, sent(ctx.format, id::GAIN, 0.25), 0);
+    let gain = (id::GAIN, sent(context.format, id::GAIN, 0.25), 0);
     assert_eq!(param_changes(&mut controller), [gain]);
     end(controller, processor);
 }
 
 /// A CLAP gesture begun in one flush and ended in the next is told as edits and seen by `in_gesture`.
-fn a_gesture(ctx: &Ctx<'_>) {
+fn a_gesture(context: &CaseContext<'_>) {
     use tutti_plugin_types::{EditKind, Notice};
 
-    let (mut controller, mut processor) = start(ctx, 0);
+    let (mut controller, mut processor) = start(context, 0);
     let gain = ParamId::new(id::GAIN);
     let edit = |kind| Notice::Edit { id: gain, kind };
     set(
@@ -491,10 +491,10 @@ fn a_gesture(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn requested(ctx: &Ctx<'_>) {
+fn requested(context: &CaseContext<'_>) {
     use tutti_plugin_types::Notice;
 
-    let (mut controller, mut processor) = start(ctx, 0);
+    let (mut controller, mut processor) = start(context, 0);
     assert_eq!(controller.take_notices(), []);
     trigger_controller(&mut controller, 0, trigger::FLUSH, None);
     assert_eq!(controller.take_notices(), [Notice::FlushRequested]);
@@ -506,15 +506,16 @@ fn requested(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn no_parameters(ctx: &Ctx<'_>) {
+fn no_parameters(context: &CaseContext<'_>) {
     // Under this name the test plugin has no `clap.params`.
-    let path = ctx.rig.dir().join("no-params.clap");
-    std::fs::copy(ctx.rig.file(ctx.format), &path).expect("a copy of the test plugin");
-    let id = crate::spec::plugin_id(ctx.format);
-    let plugin = crate::cases::try_load(ctx, &path, &id, None)
+    let path = context.plugin_files.dir().join("no-params.clap");
+    std::fs::copy(context.plugin_files.file(context.format), &path)
+        .expect("a copy of the test plugin");
+    let id = crate::spec::plugin_id(context.format);
+    let plugin = crate::cases::try_load(context, &path, &id, None)
         .unwrap_or_else(|e| panic!("the plugin without parameters does not load: {e}"));
     let (mut controller, mut processor) = plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     let before = records(&mut controller).len();
     let out = flush(&mut processor);
@@ -524,8 +525,8 @@ fn no_parameters(ctx: &Ctx<'_>) {
 }
 
 /// A plugin that fails the call has its values again with the next block, and processing is stopped again.
-fn a_refused_flush(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn a_refused_flush(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     trigger_controller(&mut controller, 0, trigger::REFUSE_FLUSH, None);
     set(&mut controller, id::GAIN, 0.25);
     let before = records(&mut controller).len();
@@ -538,7 +539,7 @@ fn a_refused_flush(ctx: &Ctx<'_>) {
     assert_eq!(pending(&controller), [(id::GAIN, 0.25)]);
     assert_eq!(
         calls(&mut controller, before),
-        first_flush_calls(ctx.format)
+        first_flush_calls(context.format)
     );
     let before = records(&mut controller).len();
     run(&mut processor);
@@ -549,8 +550,8 @@ fn a_refused_flush(ctx: &Ctx<'_>) {
 }
 
 /// A plugin that took the values and will not stop has them, what it wrote is in the output, and it is left processing.
-fn a_refused_stop(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, script::EMIT);
+fn a_refused_stop(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, script::EMIT);
     trigger_controller(&mut controller, script::EMIT, trigger::REFUSE_STOP, None);
     set(&mut controller, id::MODE, 1.0);
     let mut out = Output::new(&Capacity::default());

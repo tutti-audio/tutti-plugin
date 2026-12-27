@@ -8,7 +8,7 @@
 use crate::hosting::Plugin;
 use tutti_plugin_types::StatePurpose;
 
-use crate::cases::{Case, Ctx, close, deactivate, load};
+use crate::cases::{Case, CaseContext, close, deactivate, load};
 use crate::process::{layout, setup};
 use crate::spec;
 
@@ -55,14 +55,14 @@ fn answer(taken: Result<(), String>) -> bool {
     }
 }
 
-fn after_load(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn after_load(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     assert!(is_open(&mut plugin), "after the load");
     close(plugin);
 }
 
-fn after_reads(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn after_reads(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let params = plugin
         .params()
         .expect("the test plugin lists its parameters");
@@ -73,22 +73,22 @@ fn after_reads(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-fn after_ports(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn after_ports(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let ports = plugin.ports().expect("the test plugin's ports");
     assert!(!ports.audio_inputs.is_empty());
     assert_eq!(
         is_open(&mut plugin),
-        !spec::ports_pass_the_bind_point(ctx.format)
+        !spec::ports_pass_the_bind_point(context.format)
     );
     close(plugin);
 }
 
-fn after_restore(ctx: &Ctx<'_>) {
-    let state = load(ctx)
+fn after_restore(context: &CaseContext<'_>) {
+    let state = load(context)
         .save(StatePurpose::Project)
         .expect("the test plugin saves");
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     plugin
         .restore(&state, StatePurpose::Project)
         .expect("the test plugin restores");
@@ -96,27 +96,27 @@ fn after_restore(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-fn after_editor(ctx: &Ctx<'_>) {
-    let mut asked = load(ctx);
+fn after_editor(context: &CaseContext<'_>) {
+    let mut asked = load(context);
     assert!(asked.editor().is_some(), "the test plugin has an editor");
     assert_eq!(
         is_open(&mut asked),
-        !spec::asking_for_the_editor_passes_the_bind_point(ctx.format)
+        !spec::asking_for_the_editor_passes_the_bind_point(context.format)
     );
     close(asked);
 
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     let mut editor = plugin.editor().expect("the test plugin has an editor");
-    crate::editor::open(ctx.format, &mut editor);
+    crate::editor::open(context.format, &mut editor);
     editor.close();
     assert!(!is_open(&mut plugin), "after the editor was opened");
     close(plugin);
 }
 
-fn after_activation(ctx: &Ctx<'_>) {
-    let plugin = load(ctx);
+fn after_activation(context: &CaseContext<'_>) {
+    let plugin = load(context);
     let (controller, processor) = plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     let mut plugin = deactivate(controller, processor);
     assert!(!is_open(&mut plugin), "after an activation");

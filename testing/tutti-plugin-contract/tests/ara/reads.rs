@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use libloading::Library;
 use tutti_buffers::ChannelCount;
-use tutti_plugin_contract::{Format, Rig};
+use tutti_plugin_contract::{Format, PluginFiles};
 use tutti_plugin_host::tutti_ara::{
     AudioAccess, AudioBuffers, AudioReader, AudioSourceId, AudioSourceProperties,
     DocumentProperties, ErrorKind, Event, HostServices, PersistentId, PlaybackRequest, ReadError,
@@ -96,31 +96,31 @@ impl Doors {
 }
 
 struct Bench {
-    rig: Rig,
+    plugin_files: PluginFiles,
     hosting: Hosting,
     doors: Doors,
 }
 
 impl Bench {
     fn in_process() -> Bench {
-        let rig = Rig::ara_shell();
-        let doors = Doors::of(rig.file(Format::Clap));
+        let plugin_files = PluginFiles::ara_shell();
+        let doors = Doors::of(plugin_files.file(Format::Clap));
         Bench {
-            rig,
+            plugin_files,
             hosting: Hosting::InProcess,
             doors,
         }
     }
 
     fn server() -> Bench {
-        let rig = Rig::ara_shell();
+        let plugin_files = PluginFiles::ara_shell();
         let (server, dir) = crate::server::logging_server();
         // Written before the server answered anything.
         let address = std::fs::read_to_string(dir.path().join("doors")).expect("the address");
         let address = address.parse().expect("an address");
-        let doors = Doors::There(address, rig.file(Format::Clap).to_owned());
+        let doors = Doors::There(address, plugin_files.file(Format::Clap).to_owned());
         Bench {
-            rig,
+            plugin_files,
             hosting: Hosting::Server(server),
             doors,
         }
@@ -128,7 +128,7 @@ impl Bench {
 
     /// The calls of the plugin in `format`, whose library is an image of its own.
     fn doors(&self, format: Format) -> Doors {
-        let path = self.rig.library(format);
+        let path = self.plugin_files.library(format);
         match &self.doors {
             Doors::Here(_) => Doors::of(&path),
             Doors::There(address, _) => Doors::There(*address, path),
@@ -245,7 +245,7 @@ impl Case {
             tutti_plugin_host::tutti_ara::HostServicesBuilder,
         ) -> tutti_plugin_host::tutti_ara::HostServicesBuilder,
     ) -> Case {
-        let plugin = shell(&bench.hosting, &bench.rig, format);
+        let plugin = shell(&bench.hosting, &bench.plugin_files, format);
         let threads = std::num::NonZeroUsize::new(threads).expect("some");
         let init = plugin
             .ara_factory()
@@ -539,7 +539,7 @@ fn a_block_rendered_offline_reads_the_app_s_audio_and_a_realtime_one_does_not(be
 fn a_read_refused_in_a_block_is_counted_for_the_plugin_that_made_it(bench: &Bench) {
     let mut case = Case::new(bench, 1, answers());
     case.source(1, false);
-    let other = shell(&bench.hosting, &bench.rig, Format::Vst3);
+    let other = shell(&bench.hosting, &bench.plugin_files, Format::Vst3);
     bench.doors.run("read-in-process").expect("armed");
     let (controller, mut reading) = case.plugin.activate();
     let (other, mut quiet) = other.activate();

@@ -20,7 +20,7 @@ use tutti_rt_seqlock::Generation;
 use tutti_units::{Losses, Samples, Tail};
 
 use crate::gestures::Gestures;
-use crate::reports::{Mark, ReportQueue};
+use crate::reports::{ReportQueue, ValueMark};
 use crate::values::UnsentValues;
 use input::BlockInput;
 use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
@@ -239,14 +239,14 @@ impl<F: Float> Processor<F> {
     /// # Examples
     ///
     /// ```no_run
-    /// # use tutti_plugin_client::{Mark, Processor};
-    /// # fn example(processor: &Processor<f32>, given: Mark) {
-    /// let is_sent = processor.mark().is_some_and(|sent| sent >= given);
+    /// # use tutti_plugin_client::{ValueMark, Processor};
+    /// # fn example(processor: &Processor<f32>, given: ValueMark) {
+    /// let is_sent = processor.value_mark().is_some_and(|sent| sent >= given);
     /// # }
     /// ```
     #[must_use]
-    pub fn mark(&self) -> Option<Mark> {
-        (self.mark > 0).then_some(Mark(self.mark))
+    pub fn value_mark(&self) -> Option<ValueMark> {
+        (self.mark > 0).then_some(ValueMark(self.mark))
     }
 
     /// Returns the plugin's tail as the server last reported it, without waiting for a block. An

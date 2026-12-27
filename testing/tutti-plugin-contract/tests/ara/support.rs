@@ -1,7 +1,7 @@
 //! The plugins the ARA tests load, and a small ARA model.
 
 use tutti_buffers::ChannelCount;
-use tutti_plugin_contract::{Format, Rig, spec};
+use tutti_plugin_contract::{Format, PluginFiles, spec};
 use tutti_plugin_host::MainThreadMarker;
 use tutti_plugin_host::tutti_ara::{
     AudioAccess, AudioModificationId, AudioModificationProperties, AudioReader, AudioSourceId,
@@ -35,14 +35,14 @@ pub(crate) fn shell_id(format: Format) -> PluginId {
     }
 }
 
-/// The ARA test plugin, loaded; `rig` is [`Rig::ara_shell`].
-pub(crate) fn shell(hosting: &Hosting, rig: &Rig, format: Format) -> Plugin {
-    hosting.load(rig.file(format), &shell_id(format))
+/// The ARA test plugin, loaded; `plugin_files` is [`PluginFiles::ara_shell`].
+pub(crate) fn shell(hosting: &Hosting, plugin_files: &PluginFiles, format: Format) -> Plugin {
+    hosting.load(plugin_files.file(format), &shell_id(format))
 }
 
-/// The test plugin, which has no ARA; `rig` is [`Rig::new`].
-pub(crate) fn test_plugin(hosting: &Hosting, rig: &Rig, format: Format) -> Plugin {
-    hosting.load(rig.file(format), &spec::plugin_id(format))
+/// The test plugin, which has no ARA; `plugin_files` is [`PluginFiles::new`].
+pub(crate) fn test_plugin(hosting: &Hosting, plugin_files: &PluginFiles, format: Format) -> Plugin {
+    hosting.load(plugin_files.file(format), &spec::plugin_id(format))
 }
 
 /// These tests read no audio.

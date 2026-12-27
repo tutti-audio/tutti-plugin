@@ -244,8 +244,9 @@ pub mod server {
     #[cfg(target_os = "macos")]
     pub use tutti_plugin_client::Workgroup;
     pub use tutti_plugin_client::{
-        Activate, Close, Controller, Deactivate, Editor, Exit, ExitCause, Killer, Mark, Plugin,
-        Processor, RecvTimeoutError, Reply, Report, Reports, Server, Setter, Timeouts,
+        Activate, Close, Controller, Deactivate, Editor, Exit, ExitCause, Plugin, Processor,
+        RecvTimeoutError, Reply, Report, Reports, Server, ServerKiller, Timeouts, ValueMark,
+        ValueSetter,
     };
     // What a plugin's reports are read and waited for with.
     pub use tutti_plugin_client::{futures_core, tutti_rt_notify};

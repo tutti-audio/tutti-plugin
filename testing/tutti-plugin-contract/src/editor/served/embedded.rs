@@ -15,7 +15,7 @@ use super::{
     loop_until, opened_at, plugin_with_wake, unparented,
 };
 use crate::Format;
-use crate::cases::{Ctx, close, deactivate, load, transcripts, trigger_plugin};
+use crate::cases::{CaseContext, close, deactivate, load, transcripts, trigger_plugin};
 use crate::editor::{ASKED, Calls, SCALED, START, asked_for, ended, is_clap};
 use crate::hosting::Plugin;
 #[cfg(windows)]
@@ -87,16 +87,19 @@ fn wait<T: Send + 'static>(mut reply: client::Reply<T>) -> Result<T, tutti_plugi
 
 /// The window the server made is inside the app's and the plugin is given it, with the calls of an open in a window of
 /// the server's, at the app's scale.
-fn open_close(ctx: &Ctx<'_>, screen: &Screen) {
+fn open_close(context: &CaseContext<'_>, screen: &Screen) {
     let app = AppWindow::new(screen);
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     let mut calls = Calls::new();
     calls.of(&mut plugin);
     assert_eq!(open_in(editor(&mut plugin), &app, 2.0), size(START));
     let child = inside(&app);
     app.sized(child, START);
-    let mut made = asked_for(ctx.format);
-    made.extend(opened_at(ctx.format, if SCALED { Some(2.0) } else { None }));
+    let mut made = asked_for(context.format);
+    made.extend(opened_at(
+        context.format,
+        if SCALED { Some(2.0) } else { None },
+    ));
     assert_eq!(unparented(calls.of(&mut plugin)), made);
 
     let error = wait(editor(&mut plugin).open_in(&app.handle(), 1.0)).expect_err("open already");
@@ -104,7 +107,7 @@ fn open_close(ctx: &Ctx<'_>, screen: &Screen) {
 
     wait(editor(&mut plugin).close()).unwrap_or_else(|e| panic!("close: {e}"));
     assert!(!editor(&mut plugin).is_open());
-    assert_eq!(calls.of(&mut plugin), ended(ctx.format));
+    assert_eq!(calls.of(&mut plugin), ended(context.format));
     app.gone(child);
     assert!(app.exists());
 
@@ -117,9 +120,9 @@ fn open_close(ctx: &Ctx<'_>, screen: &Screen) {
 
 /// `size`, `can_resize`, `adjust_size`, `set_size` and `set_scale` are the plugin's, and the window inside takes the
 /// size the app gives.
-fn laid_out(ctx: &Ctx<'_>, screen: &Screen) {
+fn laid_out(context: &CaseContext<'_>, screen: &Screen) {
     let app = AppWindow::new(screen);
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     let error = wait(editor(&mut plugin).size()).expect_err("not open");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
     assert!(!wait(editor(&mut plugin).can_resize()).expect("answered"));
@@ -159,10 +162,10 @@ fn laid_out(ctx: &Ctx<'_>, screen: &Screen) {
 
 /// The plugin asks for a size, on the main thread and from a thread of its own: it is answered no where it waits for an
 /// answer, nothing changes, and the app is told, which gives the size with `set_size`.
-fn resize_refused(ctx: &Ctx<'_>, screen: &Screen) {
+fn resize_refused(context: &CaseContext<'_>, screen: &Screen) {
     let app = AppWindow::new(screen);
     for way in [trigger::EDITOR_RESIZE, trigger::EDITOR_RESIZE_THREAD] {
-        let mut plugin = load(ctx);
+        let mut plugin = load(context);
         open_in(editor(&mut plugin), &app, 1.0);
         let child = inside(&app);
         let mut calls = Calls::new();
@@ -193,9 +196,9 @@ fn resize_refused(ctx: &Ctx<'_>, screen: &Screen) {
 
 /// The app's window is destroyed with the editor in it: the editor is ended and told as closed, and the plugin goes on,
 /// to open in another window.
-fn destroyed(ctx: &Ctx<'_>, screen: &Screen) {
+fn destroyed(context: &CaseContext<'_>, screen: &Screen) {
     let app = AppWindow::new(screen);
-    let mut loaded = plugin_with_wake(ctx);
+    let mut loaded = plugin_with_wake(context);
     open_in(editor(&mut loaded.plugin), &app, 1.0);
     let child = inside(&app);
     let mut calls = Calls::new();
@@ -203,7 +206,7 @@ fn destroyed(ctx: &Ctx<'_>, screen: &Screen) {
     app.destroy();
     loaded.hear(&Notice::EditorClosed);
     assert!(!editor(&mut loaded.plugin).is_open());
-    assert_eq!(calls.of(&mut loaded.plugin), ended(ctx.format));
+    assert_eq!(calls.of(&mut loaded.plugin), ended(context.format));
     app.gone(child);
     let next = AppWindow::new(screen);
     open_in(editor(&mut loaded.plugin), &next, 1.0);
@@ -212,7 +215,7 @@ fn destroyed(ctx: &Ctx<'_>, screen: &Screen) {
 }
 
 /// The id of a window that has gone, and a handle of the other window system: the open fails and nothing is made.
-fn bad_parent(ctx: &Ctx<'_>, screen: &Screen) {
+fn bad_parent(context: &CaseContext<'_>, screen: &Screen) {
     let gone = AppWindow::new(screen);
     let handle = gone.handle();
     gone.destroy();
@@ -222,7 +225,7 @@ fn bad_parent(ctx: &Ctx<'_>, screen: &Screen) {
         let one = std::num::NonZeroIsize::MIN;
         RawWindowHandle::Win32(Win32WindowHandle::new(one))
     };
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     let mut calls = Calls::new();
     calls.of(&mut plugin);
     for parent in [handle, Raw(other)] {
@@ -243,12 +246,12 @@ fn bad_parent(ctx: &Ctx<'_>, screen: &Screen) {
 
 /// Two plugins' editors in one window of the app's, each in a window of its own: one closes alone, and the app's window
 /// destroyed closes both.
-fn two_inside(ctx: &Ctx<'_>, screen: &Screen) {
+fn two_inside(context: &CaseContext<'_>, screen: &Screen) {
     let app = AppWindow::new(screen);
     let (mut first, mut second, mut third) = (
-        plugin_with_wake(ctx),
-        plugin_with_wake(ctx),
-        plugin_with_wake(ctx),
+        plugin_with_wake(context),
+        plugin_with_wake(context),
+        plugin_with_wake(context),
     );
     open_in(editor(&mut first.plugin), &app, 1.0);
     let of_first = inside(&app);
@@ -269,14 +272,14 @@ fn two_inside(ctx: &Ctx<'_>, screen: &Screen) {
     close(third.plugin);
 }
 
-fn across_activation(ctx: &Ctx<'_>, screen: &Screen) {
+fn across_activation(context: &CaseContext<'_>, screen: &Screen) {
     let app = AppWindow::new(screen);
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open_in(editor(&mut plugin), &app, 1.0);
     let child = inside(&app);
     let mut calls = Calls::new();
     calls.of(&mut plugin);
-    let (mut controller, processor) = activate(ctx, plugin);
+    let (mut controller, processor) = activate(context, plugin);
     assert_eq!(calls.active(&mut controller), []);
     assert!(active_editor(&mut controller).is_open());
     wait(active_editor(&mut controller).set_size(size((430, 310)))).expect("taken");
@@ -290,23 +293,23 @@ fn across_activation(ctx: &Ctx<'_>, screen: &Screen) {
     app.gone(child);
 }
 
-fn closed_with_plugin(ctx: &Ctx<'_>, screen: &Screen) {
+fn closed_with_plugin(context: &CaseContext<'_>, screen: &Screen) {
     let app = AppWindow::new(screen);
     let open = |plugin: &mut Plugin| {
         open_in(editor(plugin), &app, 1.0);
     };
-    ends_with_plugin(ctx, &open, &|window| app.gone(window));
+    ends_with_plugin(context, &open, &|window| app.gone(window));
     assert!(app.exists());
 }
 
 /// The server is killed with its window inside the app's: the editor is not open, and the app's window stays, to take
 /// the editor of another server.
-fn server_dies(ctx: &Ctx<'_>, screen: &Screen) {
-    let crate::Hosting::Server(server) = ctx.hosting else {
+fn server_dies(context: &CaseContext<'_>, screen: &Screen) {
+    let crate::Hosting::Server(server) = context.hosting else {
         panic!("a case of the server's");
     };
     let app = AppWindow::new(screen);
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open_in(editor(&mut plugin), &app, 1.0);
     let child = inside(&app);
     server.kill();
@@ -319,13 +322,13 @@ fn server_dies(ctx: &Ctx<'_>, screen: &Screen) {
     let server = client::Server::spawn(screen.server(), client::Timeouts::new().with_spawn(LIMIT))
         .recv()
         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
-    let ctx = &Ctx {
-        rig: ctx.rig,
-        format: ctx.format,
-        main: ctx.main,
+    let context = &CaseContext {
+        plugin_files: context.plugin_files,
+        format: context.format,
+        main: context.main,
         hosting: crate::Hosting::Server(&server),
     };
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open_in(editor(&mut plugin), &app, 1.0);
     inside(&app);
     close(plugin);
@@ -333,17 +336,17 @@ fn server_dies(ctx: &Ctx<'_>, screen: &Screen) {
 
 /// The scale of an editor inside a window of the app's is the app's to say: the display's, told to an editor in a window
 /// of the server's, is not.
-fn own_scale(ctx: &Ctx<'_>, screen: &Screen) {
-    assert!(!is_clap(ctx.format));
+fn own_scale(context: &CaseContext<'_>, screen: &Screen) {
+    assert!(!is_clap(context.format));
     let app = AppWindow::new(screen);
     screen.set_dpi(192);
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     let mut calls = Calls::new();
     calls.of(&mut plugin);
     open_in(editor(&mut plugin), &app, 1.25);
     screen.set_dpi(144);
     // Another window's open, which the server answers after it has read what the display said before.
-    let mut probe = load(ctx);
+    let mut probe = load(context);
     open_in(editor(&mut probe), &app, 1.0);
     let told: Vec<f64> = calls
         .of(&mut plugin)

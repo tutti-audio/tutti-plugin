@@ -32,10 +32,10 @@ use crate::group::{Group, Leader};
 use crate::limit_thread;
 use crate::notice_tracker::NoticeTracker;
 use crate::reply;
-use crate::reports::{Exit, ExitCause, Mark, Report, ReportQueue};
+use crate::reports::{Exit, ExitCause, Report, ReportQueue, ValueMark};
 use crate::watchdog::{CallKind, Timeouts, is_past_limit};
 use tutti_plugin_types::Notify;
-use tutti_plugin_types::hosting::{self, Gone, Replier};
+use tutti_plugin_types::hosting::{self, NoAnswer, ReplySender};
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{
     Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, Request, SERVER_FLAG, VERSION,
@@ -105,7 +105,7 @@ struct State {
     first_message_awaited_since: Option<Instant>,
     /// Set once the server has ended and every call has failed.
     exit: Option<Exit>,
-    exit_repliers: Vec<Replier<Exit>>,
+    exit_reply_senders: Vec<ReplySender<Exit>>,
 }
 
 impl State {
@@ -122,7 +122,7 @@ impl State {
             block_time_asked_at: Instant::now(),
             first_message_awaited_since: None,
             exit: None,
-            exit_repliers: Vec::new(),
+            exit_reply_senders: Vec::new(),
         }
     }
 
@@ -471,8 +471,8 @@ impl Connection {
         self.shared.kill(CAUSE_KILLED);
     }
 
-    pub(crate) fn killer(&self) -> Killer {
-        Killer {
+    pub(crate) fn killer(&self) -> ServerKiller {
+        ServerKiller {
             shared: Arc::clone(&self.shared),
         }
     }
@@ -482,14 +482,14 @@ impl Connection {
     }
 
     pub(crate) fn ended(self: &Arc<Connection>) -> Reply<Exit> {
-        let (replier, reply) = hosting::channel();
+        let (reply_sender, reply) = hosting::channel();
         let mut state = self.shared.state();
         match state.exit {
             Some(exit) => {
                 drop(state);
-                replier.send(Ok(exit));
+                reply_sender.send(Ok(exit));
             }
-            None => state.exit_repliers.push(replier),
+            None => state.exit_reply_senders.push(reply_sender),
         }
         hosting::with_owner(reply, Arc::clone(self) as _)
     }
@@ -699,18 +699,18 @@ impl Connection {
 
     /// [`ask`](Self::ask) with OS handles that travel with the request, for a reply whose error is
     /// not [`Error`].
-    pub(crate) fn ask_with_handles<T: Send + 'static, E: Gone + Send + 'static>(
+    pub(crate) fn ask_with_handles<T: Send + 'static, E: NoAnswer + Send + 'static>(
         self: &Arc<Connection>,
         plugin: InstanceId,
         ask: Ask<'_>,
         handles: Vec<OwnedHandle>,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, E> + Send + 'static,
     ) -> Reply<T, E> {
-        self.ask_with_gone_error(plugin, ask, handles, E::gone, take)
+        self.ask_with_no_answer_error(plugin, ask, handles, E::no_answer, take)
     }
 
-    /// [`ask_with_handles`](Self::ask_with_handles) for an error that is not [`Gone`].
-    pub(crate) fn ask_with_gone_error<T: Send + 'static, E: Send + 'static>(
+    /// [`ask_with_handles`](Self::ask_with_handles) for an error that is not [`NoAnswer`].
+    pub(crate) fn ask_with_no_answer_error<T: Send + 'static, E: Send + 'static>(
         self: &Arc<Connection>,
         plugin: InstanceId,
         ask: Ask<'_>,
@@ -718,8 +718,8 @@ impl Connection {
         gone: fn() -> E,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, E> + Send + 'static,
     ) -> Reply<T, E> {
-        let (replier, reply) = hosting::channel_or(gone);
-        let answer = move |answer| replier.send(take(answer));
+        let (reply_sender, reply) = hosting::channel_or(gone);
+        let answer = move |answer| reply_sender.send(take(answer));
         if let Err((answer, error)) = self.send(plugin, ask, handles, Box::new(answer)) {
             answer(Err(error));
         }
@@ -768,22 +768,22 @@ impl Connection {
 ///
 /// Made by [`Server::killer`](crate::Server::killer). It does not keep the server running.
 #[derive(Clone)]
-pub struct Killer {
+pub struct ServerKiller {
     shared: Arc<Shared>,
 }
 
-impl Killer {
+impl ServerKiller {
     /// Kills the server and everything it started, as [`Server::kill`](crate::Server::kill) does.
     ///
     /// It never waits, allocates or frees, so an audio thread can call it on a server that does not
-    /// answer in time. Drop the `Killer` elsewhere: the drop may free memory.
+    /// answer in time. Drop the `ServerKiller` elsewhere: the drop may free memory.
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_plugin_client::{ErrorKind, Killer, ProcessError};
+    /// use tutti_plugin_client::{ErrorKind, ServerKiller, ProcessError};
     ///
-    /// fn give_up(error: ProcessError, late_blocks: u32, killer: &Killer) {
+    /// fn give_up(error: ProcessError, late_blocks: u32, killer: &ServerKiller) {
     ///     if error.kind() == ErrorKind::TimedOut && late_blocks > 100 {
     ///         killer.kill();
     ///     }
@@ -794,9 +794,9 @@ impl Killer {
     }
 }
 
-impl std::fmt::Debug for Killer {
+impl std::fmt::Debug for ServerKiller {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Killer").finish_non_exhaustive()
+        f.debug_struct("ServerKiller").finish_non_exhaustive()
     }
 }
 
@@ -907,7 +907,7 @@ fn check_hello_version(hello: &Hello) -> Result<(), Error> {
 fn read_messages(
     shared: &Shared,
     mut channel: ChannelReceiver,
-    hello: Replier<()>,
+    hello: ReplySender<()>,
     exit_receiver: &Receiver<()>,
 ) {
     let mut message = Vec::new();
@@ -955,7 +955,7 @@ fn read_messages(
     }
     // After the calls, so that who hears of the end finds them failed.
     let exit = shared.server_exit();
-    let (exit_repliers, plugins) = {
+    let (exit_reply_senders, plugins) = {
         let mut state = shared.state();
         state.exit = Some(exit);
         let plugins: Vec<_> = state
@@ -963,10 +963,10 @@ fn read_messages(
             .values()
             .map(|p| (Arc::clone(&p.reports), p.notify.clone()))
             .collect();
-        (mem::take(&mut state.exit_repliers), plugins)
+        (mem::take(&mut state.exit_reply_senders), plugins)
     };
-    for exit_replier in exit_repliers {
-        exit_replier.send(Ok(exit));
+    for exit_reply_sender in exit_reply_senders {
+        exit_reply_sender.send(Ok(exit));
     }
     for (reports, notify) in plugins {
         reports.push(Report::Ended(exit));
@@ -1032,7 +1032,7 @@ fn handle_message(shared: &Shared, message: Message) {
                 .get(&plugin)
                 .map(|entry| (Arc::clone(&entry.reports), entry.notify.clone()));
             if let Some((reports, notify)) = to {
-                reports.push(Report::Reached(Mark(mark)));
+                reports.push(Report::ValuesTaken(ValueMark(mark)));
                 call_notify(notify);
             }
         }

@@ -8,7 +8,8 @@ use tutti_shared_plugin::transcript::{Kind, Record, Saved};
 
 use crate::Format;
 use crate::cases::{
-    Case, Ctx, close, controller_transcripts, load, transcripts, trigger_controller, trigger_plugin,
+    Case, CaseContext, close, controller_transcripts, load, transcripts, trigger_controller,
+    trigger_plugin,
 };
 use crate::events::start;
 use crate::hosting::Plugin;
@@ -114,8 +115,8 @@ pub(crate) fn refused(plugin: &mut Plugin, action: MenuAction, kind: ErrorKind) 
 }
 
 /// The plugin's `popup` has returned, accepted, before the app has seen the menu, and nothing in it has run.
-fn requested(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn requested(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     plugin.take_notices();
     trigger_plugin(&mut plugin, 0, trigger::MENU);
     let saved = transcripts(&mut plugin);
@@ -134,13 +135,13 @@ fn requested(ctx: &Ctx<'_>) {
     assert_eq!(request.param, Some(gain()));
     // With no editor in the app's window, what a CLAP plugin gives is a position on a screen.
     let (x, y) = AT;
-    let position = match ctx.format {
+    let position = match context.format {
         Format::Clap => MenuPosition::Screen { screen: 0, x, y },
         Format::Vst3 => MenuPosition::Window { x, y },
         Format::Au => unreachable!("an Audio Unit has no menus"),
     };
     assert_eq!(request.position, position);
-    assert_eq!(outline(&request.items), items(ctx.format, false));
+    assert_eq!(outline(&request.items), items(context.format, false));
     assert_eq!(menus(plugin.take_notices()), [], "told once");
     // CLAP's items are read after the plugin's `popup` has returned.
     let after: Vec<Kind> = records(&transcripts(&mut plugin))
@@ -151,14 +152,14 @@ fn requested(ctx: &Ctx<'_>) {
     assert!(popups > 0, "{after:?}");
     assert_eq!(
         after[popups..].contains(&Kind::MenuPopulate),
-        ctx.format == Format::Clap,
+        context.format == Format::Clap,
         "{after:?}"
     );
     close(plugin);
 }
 
-fn chosen(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn chosen(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let request = ask(&mut plugin, trigger::MENU);
     plugin
         .run_menu_item(action(&request.items, "Inner"))
@@ -174,12 +175,12 @@ fn chosen(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-fn replaced(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn replaced(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let old = ask(&mut plugin, trigger::MENU);
     let new = ask(&mut plugin, trigger::MENU_GLOBAL);
     assert_eq!(new.param, None);
-    assert_eq!(outline(&new.items), items(ctx.format, true));
+    assert_eq!(outline(&new.items), items(context.format, true));
     refused(
         &mut plugin,
         action(&old.items, "First"),
@@ -193,8 +194,8 @@ fn replaced(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-fn twice(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn twice(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let request = ask(&mut plugin, trigger::MENU_TWICE);
     assert_eq!(request.param, Some(gain()));
     plugin
@@ -204,8 +205,8 @@ fn twice(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-fn disabled(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn disabled(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let request = ask(&mut plugin, trigger::MENU);
     refused(
         &mut plugin,
@@ -213,7 +214,7 @@ fn disabled(ctx: &Ctx<'_>) {
         ErrorKind::InvalidInput,
     );
     // An entry of a disabled submenu, which VST 3 cannot say one is.
-    if ctx.format == Format::Clap {
+    if context.format == Format::Clap {
         refused(
             &mut plugin,
             action(&request.items, "Inside"),
@@ -228,9 +229,9 @@ fn disabled(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-fn another_plugin(ctx: &Ctx<'_>) {
-    let mut first = load(ctx);
-    let mut second = load(ctx);
+fn another_plugin(context: &CaseContext<'_>) {
+    let mut first = load(context);
+    let mut second = load(context);
     let of_first = ask(&mut first, trigger::MENU);
     let of_second = ask(&mut second, trigger::MENU);
     refused(
@@ -247,8 +248,8 @@ fn another_plugin(ctx: &Ctx<'_>) {
     close(second);
 }
 
-fn again(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn again(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let request = ask(&mut plugin, trigger::MENU);
     plugin
         .run_menu_item(action(&request.items, "Again"))
@@ -262,15 +263,15 @@ fn again(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-fn active(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = start(ctx, 0);
+fn active(context: &CaseContext<'_>) {
+    let (mut controller, processor) = start(context, 0);
     controller.take_notices();
     trigger_controller(&mut controller, 0, trigger::MENU, None);
     let found = menus(controller.take_notices());
     let [request] = &found[..] else {
         panic!("one menu: {found:?}");
     };
-    assert_eq!(outline(&request.items), items(ctx.format, false));
+    assert_eq!(outline(&request.items), items(context.format, false));
     controller
         .run_menu_item(action(&request.items, "First"))
         .expect("run");
@@ -279,16 +280,16 @@ fn active(ctx: &Ctx<'_>) {
         [(10, id::GAIN)]
     );
     let listed = controller.menu_items(Some(gain())).expect("listed");
-    assert_eq!(listed.is_empty(), ctx.format == Format::Vst3);
+    assert_eq!(listed.is_empty(), context.format == Format::Vst3);
     end(controller, processor);
 }
 
-fn listed(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn listed(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let of_gain = plugin.menu_items(Some(gain())).expect("listed");
-    assert_eq!(outline(&of_gain), items(ctx.format, false));
+    assert_eq!(outline(&of_gain), items(context.format, false));
     let of_plugin = plugin.menu_items(None).expect("listed");
-    assert_eq!(outline(&of_plugin), items(ctx.format, true));
+    assert_eq!(outline(&of_plugin), items(context.format, true));
     // Listed actions run as often as the app likes, each about what it was listed for.
     for _ in 0..2 {
         plugin
@@ -307,15 +308,15 @@ fn listed(ctx: &Ctx<'_>) {
         ran(&mut plugin),
         [(10, id::GAIN), (10, id::GAIN), (14, GLOBAL)]
     );
-    let mut other = load(ctx);
+    let mut other = load(context);
     refused(&mut other, action(&of_gain, "First"), ErrorKind::NotFound);
     assert_eq!(ran(&mut other), []);
     close(other);
     close(plugin);
 }
 
-fn side_by_side(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn side_by_side(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let before = plugin.menu_items(None).expect("listed");
     let request = ask(&mut plugin, trigger::MENU);
     plugin
@@ -335,8 +336,8 @@ fn side_by_side(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-fn not_listed(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn not_listed(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     assert_eq!(plugin.menu_items(Some(gain())).expect("an answer"), []);
     assert_eq!(plugin.menu_items(None).expect("an answer"), []);
     close(plugin);

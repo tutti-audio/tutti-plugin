@@ -4,7 +4,7 @@ use tutti_plugin_db::{ClassUid, PluginId};
 use tutti_plugin_types::{ErrorKind, ParamId};
 
 use crate::Format;
-use crate::cases::{Case, Ctx, close, load, load_single_component};
+use crate::cases::{Case, CaseContext, close, load, load_single_component};
 use crate::hosting::Plugin;
 use crate::spec;
 
@@ -12,18 +12,18 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     match format {
         Format::Vst3 => vec![
             ("a_replaced_plugins_parameter_has_its_new_id", mapped),
-            ("a_plugin_that_maps_no_parameter_says_so", |ctx| {
-                not_said(load_single_component(ctx));
+            ("a_plugin_that_maps_no_parameter_says_so", |context| {
+                not_said(load_single_component(context));
             }),
         ],
-        Format::Clap | Format::Au => vec![("a_plugin_that_maps_no_parameter_says_so", |ctx| {
-            not_said(load(ctx));
+        Format::Clap | Format::Au => vec![("a_plugin_that_maps_no_parameter_says_so", |context| {
+            not_said(load(context));
         })],
     }
 }
 
-fn mapped(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn mapped(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let (old, param, new) = spec::REPLACED;
     let old = PluginId::Vst3(ClassUid::from(old));
     let (param, new) = (ParamId::new(param), ParamId::new(new));

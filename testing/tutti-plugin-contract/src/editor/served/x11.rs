@@ -28,7 +28,7 @@ use super::{
     plugin_with_wake, shut,
 };
 use crate::Format;
-use crate::cases::{Ctx, close, load, transcripts, trigger_plugin};
+use crate::cases::{CaseContext, close, load, transcripts, trigger_plugin};
 use crate::editor::{Calls, ended, is_clap};
 use crate::os::Raw;
 use crate::process::{end, run_a_block};
@@ -63,8 +63,8 @@ pub(super) fn cases(format: Format) -> Vec<(&'static str, EditorCase)> {
 }
 
 /// Xlib ends a process at an error, unless its host has set a handler.
-fn x_error(ctx: &Ctx<'_>, _: &Screen) {
-    let mut plugin = load(ctx);
+fn x_error(context: &CaseContext<'_>, _: &Screen) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::EDITOR_X_ERROR);
     open(editor(&mut plugin));
     assert!(editor(&mut plugin).is_open());
@@ -510,9 +510,9 @@ fn until<T>(what: &str, mut find: impl FnMut() -> Option<T>) -> T {
 
 /// `WM_DELETE_WINDOW`, which a window manager sends for its close button: the editor ends first, the window goes, and
 /// the app is told, with no call to the server.
-fn user_closes(ctx: &Ctx<'_>, screen: &Screen) {
+fn user_closes(context: &CaseContext<'_>, screen: &Screen) {
     let x = &screen.x;
-    let mut loaded = plugin_with_wake(ctx);
+    let mut loaded = plugin_with_wake(context);
     open(editor(&mut loaded.plugin));
     let handle = parent(transcripts(&mut loaded.plugin));
     let window = u32::try_from(handle).expect("an X window");
@@ -533,15 +533,15 @@ fn user_closes(ctx: &Ctx<'_>, screen: &Screen) {
     loaded.hear(&Notice::EditorClosed);
     assert!(!editor(&mut loaded.plugin).is_open());
     x.gone(handle);
-    assert_eq!(calls.of(&mut loaded.plugin), ended(ctx.format));
+    assert_eq!(calls.of(&mut loaded.plugin), ended(context.format));
     open(editor(&mut loaded.plugin));
     close(loaded.plugin);
 }
 
 /// A size no step of the plugin's: `can_resize`, `adjust_size`, `set_size`, and the window takes the adjusted size.
-fn user_resizes(ctx: &Ctx<'_>, screen: &Screen) {
+fn user_resizes(context: &CaseContext<'_>, screen: &Screen) {
     let x = &screen.x;
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open(editor(&mut plugin));
     let handle = parent(transcripts(&mut plugin));
     let window = u32::try_from(handle).expect("an X window");
@@ -569,9 +569,9 @@ fn user_resizes(ctx: &Ctx<'_>, screen: &Screen) {
 
 /// A window manager that keeps its own size (a tiling one): it denies each request and says its size again, as
 /// ICCCM 4.1.5 has it. That size is answered once, and then the window is left alone.
-fn kept_size(ctx: &Ctx<'_>, screen: &Screen) {
+fn kept_size(context: &CaseContext<'_>, screen: &Screen) {
     let x = &screen.x;
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open(editor(&mut plugin));
     let handle = parent(transcripts(&mut plugin));
     let window = u32::try_from(handle).expect("an X window");
@@ -596,9 +596,9 @@ fn kept_size(ctx: &Ctx<'_>, screen: &Screen) {
 }
 
 /// XEmbed: a marked window made inside is told it is embedded and is mapped, hears of the focus, and gets the keys.
-fn embedded(ctx: &Ctx<'_>, screen: &Screen) {
+fn embedded(context: &CaseContext<'_>, screen: &Screen) {
     let x = &screen.x;
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open(editor(&mut plugin));
     let window = u32::try_from(parent(transcripts(&mut plugin))).expect("an X window");
     let child = x.plugin_window(window);
@@ -616,11 +616,11 @@ fn embedded(ctx: &Ctx<'_>, screen: &Screen) {
 
 /// Inside the app's window, the pointer brings the keyboard with it while the app is the active window, and leaving
 /// takes it back (as yabridge does).
-fn pointer_focus(ctx: &Ctx<'_>, screen: &Screen) {
+fn pointer_focus(context: &CaseContext<'_>, screen: &Screen) {
     let x = &screen.x;
     x.warp(1900, 1000);
     let app = AppWindow::new(screen);
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open_in(editor(&mut plugin), &app);
     let inside = u32::try_from(app.children()[0]).expect("an X window");
     let child = x.plugin_window(inside);
@@ -665,10 +665,10 @@ fn pointer_focus(ctx: &Ctx<'_>, screen: &Screen) {
 }
 
 /// The plugin's window is sent its place on the root window when it is embedded and when the app's window moves.
-fn place(ctx: &Ctx<'_>, screen: &Screen) {
+fn place(context: &CaseContext<'_>, screen: &Screen) {
     let x = &screen.x;
     let app = AppWindow::new(screen);
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open_in(editor(&mut plugin), &app);
     let inside = u32::try_from(app.children()[0]).expect("an X window");
     let child = x.plugin_window(inside);
@@ -692,9 +692,9 @@ fn open_in(mut editor: tutti_plugin_client::Editor<'_>, app: &AppWindow<'_>) {
 }
 
 /// VST 3 is told of the focus and the keys; a key its view takes goes no further.
-fn focus_and_keys(ctx: &Ctx<'_>, screen: &Screen) {
+fn focus_and_keys(context: &CaseContext<'_>, screen: &Screen) {
     let x = &screen.x;
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open(editor(&mut plugin));
     let window = u32::try_from(parent(transcripts(&mut plugin))).expect("an X window");
     let child = x.plugin_window(window);
@@ -704,7 +704,7 @@ fn focus_and_keys(ctx: &Ctx<'_>, screen: &Screen) {
     x.press(window, b'a');
     // The first is the view's own.
     assert_eq!(x.pressed(child), x.keycode(b'a'.into()));
-    assert!(!is_clap(ctx.format));
+    assert!(!is_clap(context.format));
     let records = transcripts(&mut plugin);
     let heard: Vec<(Kind, u32, f64)> = records
         .last()
@@ -726,10 +726,10 @@ fn focus_and_keys(ctx: &Ctx<'_>, screen: &Screen) {
 }
 
 /// `Xft.dpi` over 96, when the editor opens and when it changes.
-fn scale(ctx: &Ctx<'_>, screen: &Screen) {
+fn scale(context: &CaseContext<'_>, screen: &Screen) {
     let x = &screen.x;
     x.set_dpi(192);
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open(editor(&mut plugin));
     let mut calls = Calls::new();
     let made = calls.of(&mut plugin);
@@ -744,10 +744,10 @@ fn scale(ctx: &Ctx<'_>, screen: &Screen) {
 }
 
 /// The window takes the size an editor has at the display's new scale, though the plugin asks for none.
-fn scale_grows(ctx: &Ctx<'_>, screen: &Screen) {
+fn scale_grows(context: &CaseContext<'_>, screen: &Screen) {
     let x = &screen.x;
     x.set_dpi(96);
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::EDITOR_GROWS);
     open(editor(&mut plugin));
     let window = parent(transcripts(&mut plugin));
@@ -758,7 +758,7 @@ fn scale_grows(ctx: &Ctx<'_>, screen: &Screen) {
 }
 
 /// A server with no `DISPLAY`: a plugin loads and runs as with one, and `open` says there is none.
-fn no_display(ctx: &Ctx<'_>, screen: &Screen) {
+fn no_display(context: &CaseContext<'_>, screen: &Screen) {
     let server = screen.x.link(&screen.server, "no-display");
     let server = tutti_plugin_client::Server::spawn(
         server,
@@ -766,31 +766,31 @@ fn no_display(ctx: &Ctx<'_>, screen: &Screen) {
     )
     .recv()
     .unwrap_or_else(|e| panic!("the server does not start: {e}"));
-    let ctx = &Ctx {
-        rig: ctx.rig,
-        format: ctx.format,
-        main: ctx.main,
+    let context = &CaseContext {
+        plugin_files: context.plugin_files,
+        format: context.format,
+        main: context.main,
         hosting: crate::Hosting::Server(&server),
     };
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     let error = answer(editor(&mut plugin).open_window("contract")).expect_err("no display");
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     assert!(error.reason().contains("no display"), "{error}");
     assert!(!editor(&mut plugin).is_open());
     shut(editor(&mut plugin));
-    let (mut controller, mut processor) = activate(ctx, plugin);
-    run_a_block(ctx, &mut processor);
+    let (mut controller, mut processor) = activate(context, plugin);
+    run_a_block(context, &mut processor);
     let error =
         answer(active_editor(&mut controller).open_window("contract")).expect_err("no display");
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
-    run_a_block(ctx, &mut processor);
+    run_a_block(context, &mut processor);
     end(controller, processor);
 }
 
 /// `gui.request_show`, `IComponentHandler2::requestOpenEditor`: the window there is comes to the front.
-fn raised(ctx: &Ctx<'_>, screen: &Screen) {
+fn raised(context: &CaseContext<'_>, screen: &Screen) {
     let x = &screen.x;
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open(editor(&mut plugin));
     let window = u32::try_from(parent(transcripts(&mut plugin))).expect("an X window");
     let over = x.plugin_window(x.root);
@@ -808,11 +808,11 @@ fn raised(ctx: &Ctx<'_>, screen: &Screen) {
 }
 
 /// The server's process is killed: the editor is not open, with no answer to wait for.
-fn server_ends(ctx: &Ctx<'_>, screen: &Screen) {
-    let crate::Hosting::Server(server) = ctx.hosting else {
+fn server_ends(context: &CaseContext<'_>, screen: &Screen) {
+    let crate::Hosting::Server(server) = context.hosting else {
         panic!("a case of the server's");
     };
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open(editor(&mut plugin));
     let handle = parent(transcripts(&mut plugin));
     server.kill();
@@ -824,14 +824,14 @@ fn server_ends(ctx: &Ctx<'_>, screen: &Screen) {
 
 /// The display ends under the server: the editor is ended and told as closed, and the plugin goes on. No open is tried
 /// after: the display's number is free again, for another case's to take.
-fn display_goes(ctx: &Ctx<'_>, screen: &Screen) {
-    let mut loaded = plugin_with_wake(ctx);
+fn display_goes(context: &CaseContext<'_>, screen: &Screen) {
+    let mut loaded = plugin_with_wake(context);
     open(editor(&mut loaded.plugin));
     let mut calls = Calls::new();
     calls.of(&mut loaded.plugin);
     screen.x.stop();
     loaded.hear(&Notice::EditorClosed);
     assert!(!editor(&mut loaded.plugin).is_open());
-    assert_eq!(calls.of(&mut loaded.plugin), ended(ctx.format));
+    assert_eq!(calls.of(&mut loaded.plugin), ended(context.format));
     close(loaded.plugin);
 }

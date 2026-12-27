@@ -9,13 +9,13 @@ use std::task::{Poll, ready};
 use tutti_plugin_types::{Error, ErrorKind, Host, InstanceId, PluginSource};
 
 use crate::connection::Connection;
-use crate::connection::Killer;
+use crate::connection::ServerKiller;
 use crate::plugin::Identity;
 use crate::reply::{another, ready};
 use crate::reports::{Exit, Reports};
 use crate::watchdog::Timeouts;
 use crate::{Plugin, Reply};
-use tutti_plugin_types::hosting::{self, Gone};
+use tutti_plugin_types::hosting::{self, NoAnswer};
 use tutti_plugin_wire::{Answer, Ask};
 
 /// The next instance's number. The client numbers, as two servers would number the same.
@@ -84,7 +84,7 @@ impl Server {
         hosting::from_poll(move |cx| {
             let answer = ready!(Pin::new(&mut greeted).poll(cx));
             let Some(connection) = connection.take() else {
-                return Poll::Ready(Err(Gone::gone()));
+                return Poll::Ready(Err(NoAnswer::no_answer()));
             };
             Poll::Ready(match answer {
                 Ok(()) => Ok(Server { connection }),
@@ -154,7 +154,8 @@ impl Server {
         self.connection.kill();
     }
 
-    /// Returns a [`Killer`], which kills the server from any thread, the audio thread among them.
+    /// Returns a [`ServerKiller`], which kills the server from any thread, the audio thread among
+    /// them.
     ///
     /// # Examples
     ///
@@ -165,7 +166,7 @@ impl Server {
     /// # }
     /// ```
     #[must_use]
-    pub fn killer(&self) -> Killer {
+    pub fn killer(&self) -> ServerKiller {
         self.connection.killer()
     }
 

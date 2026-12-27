@@ -33,7 +33,7 @@ pub(crate) fn enforce_limits_of(server: &Arc<Shared>) -> io::Result<()> {
         // Under the lock, so that two first servers start one thread.
         if LIMIT_THREAD_STARTED.get().is_none() {
             thread::Builder::new()
-                .name("tp-server-judge".to_owned())
+                .name("tp-server-limits".to_owned())
                 .spawn(run_limit_thread)?;
             let _ = LIMIT_THREAD_STARTED.set(());
         }
