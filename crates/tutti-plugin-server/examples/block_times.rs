@@ -209,7 +209,7 @@ fn in_server(
     let mut controllers = Vec::new();
     let mut active = Vec::new();
     for _ in 0..plugins {
-        let mut plugin = server.load(path, &host()).recv_timeout(LIMIT)?;
+        let (mut plugin, _reports) = server.load(path, &host()).recv_timeout(LIMIT)?;
         let layout = Layout::default_for(&plugin.ports().recv_timeout(LIMIT)?);
         let (controller, mut processor) = plugin
             .activate::<f32>(setup(layout, frames)?)

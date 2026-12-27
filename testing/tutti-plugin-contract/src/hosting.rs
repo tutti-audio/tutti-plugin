@@ -27,7 +27,7 @@ use tutti_plugin_types::{
     Ports, PresetLocation, Process, ProcessError, ProcessStatus, ProcessorCounts, ProgramList,
     PushError, Setup, State, StatePurpose, TrackInfo,
 };
-use tutti_units::Normalized;
+use tutti_units::{Normalized, Tail};
 
 use crate::Format;
 use crate::ids::Ids;
@@ -45,7 +45,7 @@ pub enum Hosting<'a> {
 }
 
 /// Waits for a server's answer.
-fn answer<T, E>(reply: &client::Reply<T, E>) -> Result<T, E> {
+fn answer<T, E>(reply: &mut client::Reply<T, E>) -> Result<T, E> {
     reply.recv_timeout(LIMIT).map_err(|e| match e {
         client::RecvTimeoutError::Failed(error) => error,
         client::RecvTimeoutError::Timeout => panic!("the server did not answer"),
@@ -62,8 +62,42 @@ fn refused<T, U>(failed: Failed<Option<T>>, remote: impl FnOnce(T) -> U) -> Fail
 }
 
 /// Waits for an answer a case has no use for the failure of.
-fn answered<T>(reply: &client::Reply<T>) -> T {
+fn answered<T>(reply: &mut client::Reply<T>) -> T {
     answer(reply).unwrap_or_else(|e| panic!("the server did not answer: {e}"))
+}
+
+/// A server's handle, with what the server says of its plugin.
+pub(crate) struct Reported<T> {
+    handle: T,
+    reports: client::Reports,
+}
+
+impl<T> std::ops::Deref for Reported<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.handle
+    }
+}
+
+impl<T> std::ops::DerefMut for Reported<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.handle
+    }
+}
+
+impl<T> Reported<T> {
+    /// The notices among the reports not yet read, as a take would give them.
+    fn taken(&mut self) -> Vec<Notice> {
+        let notices: tutti_plugin_types::Notices = std::iter::from_fn(|| self.reports.try_next())
+            .filter_map(|report| match report {
+                client::Report::Notice(notice) => Some(notice),
+                _ => None,
+            })
+            .collect();
+        // In the order a take gives them in process, which the cases are written for.
+        notices.into_vec()
+    }
 }
 
 fn ids_of(plugin: &PluginId) -> Ids {
@@ -98,7 +132,7 @@ fn load_and_wake(
         waker();
         wake();
     });
-    crate::au::answer(&host::Plugin::load(source, &host, main), &woken)
+    crate::au::answer(&mut host::Plugin::load(source, &host, main), &woken)
 }
 
 /// Registers the Audio Units of the test plugin and of the ARA test plugin in this process, which a server that is to
@@ -115,7 +149,7 @@ fn in_process_only() -> ! {
 /// A loaded, inactive plugin.
 pub(crate) enum Plugin {
     Local(host::Plugin),
-    Remote(client::Plugin, Ids),
+    Remote(Reported<client::Plugin>, Ids),
 }
 
 impl Plugin {
@@ -151,12 +185,11 @@ impl Plugin {
         };
         match hosting {
             Hosting::InProcess => load_and_wake(source, host, main, wake).map(Plugin::Local),
-            Hosting::Server(server) => {
-                answer(&server.load(source, &host.with_notify(wake))).map(|plugin| {
-                    let ids = ids_of(&plugin.plugin_id());
-                    Plugin::Remote(plugin, ids)
-                })
-            }
+            Hosting::Server(server) => answer(&mut server.load(source, &host.with_notify(wake)))
+                .map(|(handle, reports)| {
+                    let ids = ids_of(&handle.plugin_id());
+                    Plugin::Remote(Reported { handle, reports }, ids)
+                }),
         }
     }
 
@@ -191,7 +224,7 @@ impl Plugin {
                 let ids = ids_of(&plugin.plugin_id());
                 plugin.value(ids.host_id(id))
             }
-            Plugin::Remote(plugin, ids) => answer(&plugin.value(ids.host_id(id))),
+            Plugin::Remote(plugin, ids) => answer(&mut plugin.value(ids.host_id(id))),
         }
     }
 
@@ -202,7 +235,7 @@ impl Plugin {
                 let ids = ids_of(&plugin.plugin_id());
                 plugin.to_plain(ids.host_id(id), value)
             }
-            Plugin::Remote(plugin, ids) => answer(&plugin.to_plain(ids.host_id(id), value)),
+            Plugin::Remote(plugin, ids) => answer(&mut plugin.to_plain(ids.host_id(id), value)),
         }
     }
 
@@ -213,7 +246,9 @@ impl Plugin {
                 let ids = ids_of(&plugin.plugin_id());
                 plugin.to_normalized(ids.host_id(id), plain)
             }
-            Plugin::Remote(plugin, ids) => answer(&plugin.to_normalized(ids.host_id(id), plain)),
+            Plugin::Remote(plugin, ids) => {
+                answer(&mut plugin.to_normalized(ids.host_id(id), plain))
+            }
         }
     }
 
@@ -227,7 +262,9 @@ impl Plugin {
                 let ids = ids_of(&plugin.plugin_id());
                 plugin.value_to_text(ids.host_id(id), value)
             }
-            Plugin::Remote(plugin, ids) => answer(&plugin.value_to_text(ids.host_id(id), value)),
+            Plugin::Remote(plugin, ids) => {
+                answer(&mut plugin.value_to_text(ids.host_id(id), value))
+            }
         }
     }
 
@@ -237,21 +274,21 @@ impl Plugin {
                 let ids = ids_of(&plugin.plugin_id());
                 plugin.text_to_value(ids.host_id(id), text)
             }
-            Plugin::Remote(plugin, ids) => answer(&plugin.text_to_value(ids.host_id(id), text)),
+            Plugin::Remote(plugin, ids) => answer(&mut plugin.text_to_value(ids.host_id(id), text)),
         }
     }
 
     pub(crate) fn ports(&mut self) -> Result<Ports, Error> {
         match self {
             Plugin::Local(plugin) => plugin.ports(),
-            Plugin::Remote(plugin, _) => answer(&plugin.ports()),
+            Plugin::Remote(plugin, _) => answer(&mut plugin.ports()),
         }
     }
 
     pub(crate) fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
         match self {
             Plugin::Local(plugin) => plugin.params(),
-            Plugin::Remote(plugin, _) => answer(&plugin.params()),
+            Plugin::Remote(plugin, _) => answer(&mut plugin.params()),
         }
     }
 
@@ -259,7 +296,7 @@ impl Plugin {
     pub(crate) fn arrived_notices(&mut self) -> Vec<Notice> {
         match self {
             Plugin::Local(_) => panic!("a plugin in process has nothing arrive"),
-            Plugin::Remote(plugin, ids) => ids.notices(plugin.take_notices()),
+            Plugin::Remote(plugin, ids) => ids.notices(plugin.taken()),
         }
     }
 
@@ -271,8 +308,8 @@ impl Plugin {
                 ids.notices(plugin.take_notices())
             }
             Plugin::Remote(plugin, ids) => {
-                answered(&plugin.save(StatePurpose::Project));
-                ids.notices(plugin.take_notices())
+                answered(&mut plugin.save(StatePurpose::Project));
+                ids.notices(plugin.taken())
             }
         }
     }
@@ -292,45 +329,49 @@ impl Plugin {
                     Err(failed) => Err(failed.map(Plugin::Local)),
                 }
             }
-            Plugin::Remote(plugin, ids) => match answer(&plugin.activate::<F>(setup)) {
-                Ok((controller, processor)) => {
-                    // The activation read the values, so a load before it is told no more.
-                    let ids = ids_of(&controller.plugin_id());
-                    Ok((
-                        Controller::Remote(controller, ids),
-                        Processor::Remote(processor, ids),
-                    ))
+            Plugin::Remote(Reported { handle, reports }, ids) => {
+                match answer(&mut handle.activate::<F>(setup)) {
+                    Ok((handle, processor)) => {
+                        // The activation read the values, so a load before it is told no more.
+                        let ids = ids_of(&handle.plugin_id());
+                        Ok((
+                            Controller::Remote(Reported { handle, reports }, ids),
+                            Processor::Remote(processor, ids),
+                        ))
+                    }
+                    Err(failed) => Err(refused(failed, |handle| {
+                        Plugin::Remote(Reported { handle, reports }, ids)
+                    })),
                 }
-                Err(failed) => Err(refused(failed, |plugin| Plugin::Remote(plugin, ids))),
-            },
+            }
         }
     }
 
     pub(crate) fn close(self) -> Result<Closed, Failed<Plugin>> {
         match self {
             Plugin::Local(plugin) => plugin.close().map_err(|failed| failed.map(Plugin::Local)),
-            Plugin::Remote(plugin, _) => Ok(answered(&plugin.close())),
+            Plugin::Remote(plugin, _) => Ok(answered(&mut plugin.handle.close())),
         }
     }
 
     pub(crate) fn port_configs(&mut self) -> Result<Vec<PortConfig>, Error> {
         match self {
             Plugin::Local(plugin) => plugin.port_configs(),
-            Plugin::Remote(plugin, _) => answer(&plugin.port_configs()),
+            Plugin::Remote(plugin, _) => answer(&mut plugin.port_configs()),
         }
     }
 
     pub(crate) fn current_port_config(&mut self) -> Result<Option<PortConfigId>, Error> {
         match self {
             Plugin::Local(plugin) => plugin.current_port_config(),
-            Plugin::Remote(plugin, _) => answer(&plugin.current_port_config()),
+            Plugin::Remote(plugin, _) => answer(&mut plugin.current_port_config()),
         }
     }
 
     pub(crate) fn select_port_config(&mut self, id: PortConfigId) -> Result<(), Error> {
         match self {
             Plugin::Local(plugin) => plugin.select_port_config(id),
-            Plugin::Remote(plugin, _) => answer(&plugin.select_port_config(id)),
+            Plugin::Remote(plugin, _) => answer(&mut plugin.select_port_config(id)),
         }
     }
 
@@ -341,21 +382,21 @@ impl Plugin {
     ) -> Result<Option<ParamId>, Error> {
         match self {
             Plugin::Local(plugin) => plugin.compatible_param(replaced, param),
-            Plugin::Remote(plugin, _) => answer(&plugin.compatible_param(replaced, param)),
+            Plugin::Remote(plugin, _) => answer(&mut plugin.compatible_param(replaced, param)),
         }
     }
 
     pub(crate) fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
         match self {
             Plugin::Local(plugin) => plugin.note_names(),
-            Plugin::Remote(plugin, _) => answer(&plugin.note_names()),
+            Plugin::Remote(plugin, _) => answer(&mut plugin.note_names()),
         }
     }
 
     pub(crate) fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
         match self {
             Plugin::Local(plugin) => plugin.programs(),
-            Plugin::Remote(plugin, _) => answer(&plugin.programs()),
+            Plugin::Remote(plugin, _) => answer(&mut plugin.programs()),
         }
     }
 
@@ -366,7 +407,7 @@ impl Plugin {
                 plugin.menu_items(param.map(|id| ids.host_id(id)))
             }
             Plugin::Remote(plugin, ids) => {
-                answer(&plugin.menu_items(param.map(|id| ids.host_id(id))))
+                answer(&mut plugin.menu_items(param.map(|id| ids.host_id(id))))
             }
         }
     }
@@ -374,7 +415,7 @@ impl Plugin {
     pub(crate) fn run_menu_item(&mut self, action: MenuAction) -> Result<(), Error> {
         match self {
             Plugin::Local(plugin) => plugin.run_menu_item(action),
-            Plugin::Remote(plugin, _) => answer(&plugin.run_menu_item(action)),
+            Plugin::Remote(plugin, _) => answer(&mut plugin.run_menu_item(action)),
         }
     }
 
@@ -385,7 +426,7 @@ impl Plugin {
     ) -> Result<(), Error> {
         match self {
             Plugin::Local(plugin) => plugin.load_preset(location, key),
-            Plugin::Remote(plugin, _) => answer(&plugin.load_preset(location, key)),
+            Plugin::Remote(plugin, _) => answer(&mut plugin.load_preset(location, key)),
         }
     }
 
@@ -395,14 +436,14 @@ impl Plugin {
                 let ids = ids_of(&plugin.plugin_id());
                 ids.pages(plugin.control_pages())
             }
-            Plugin::Remote(plugin, ids) => ids.pages(answer(&plugin.control_pages())),
+            Plugin::Remote(plugin, ids) => ids.pages(answer(&mut plugin.control_pages())),
         }
     }
 
     pub(crate) fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
         match self {
             Plugin::Local(plugin) => plugin.set_track(track),
-            Plugin::Remote(plugin, _) => answer(&plugin.set_track(track)),
+            Plugin::Remote(plugin, _) => answer(&mut plugin.set_track(track)),
         }
     }
 
@@ -412,7 +453,7 @@ impl Plugin {
                 let ids = ids_of(&plugin.plugin_id());
                 ids.numbered_state(plugin.save(purpose))
             }
-            Plugin::Remote(plugin, ids) => ids.numbered_state(answer(&plugin.save(purpose))),
+            Plugin::Remote(plugin, ids) => ids.numbered_state(answer(&mut plugin.save(purpose))),
         }
     }
 
@@ -423,7 +464,7 @@ impl Plugin {
                 plugin.restore(&ids.state_to_host(state), purpose)
             }
             Plugin::Remote(plugin, ids) => {
-                answer(&plugin.restore(&ids.state_to_host(state), purpose))
+                answer(&mut plugin.restore(&ids.state_to_host(state), purpose))
             }
         }
     }
@@ -441,7 +482,7 @@ pub(crate) struct Deactivated {
 /// An activation's main-thread half.
 pub(crate) enum Controller {
     Local(host::Controller, Ids),
-    Remote(client::Controller, Ids),
+    Remote(Reported<client::Controller>, Ids),
 }
 
 impl Controller {
@@ -455,6 +496,14 @@ impl Controller {
     pub(crate) fn is_au(&self) -> bool {
         match self {
             Controller::Local(_, ids) | Controller::Remote(_, ids) => ids.is_au(),
+        }
+    }
+
+    /// The tail now. From a server, as of the reports taken so far.
+    pub(crate) fn tail(&mut self) -> Tail {
+        match self {
+            Controller::Local(controller, _) => controller.tail(),
+            Controller::Remote(controller, _) => controller.tail(),
         }
     }
 
@@ -475,14 +524,14 @@ impl Controller {
     pub(crate) fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         match self {
             Controller::Local(controller, ids) => controller.set(ids.host_id(id), value),
-            Controller::Remote(controller, ids) => controller.set(ids.host_id(id), value),
+            Controller::Remote(controller, ids) => controller.set(ids.host_id(id), value).map(drop),
         }
     }
 
     pub(crate) fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
         match self {
             Controller::Local(controller, ids) => controller.value(ids.host_id(id)),
-            Controller::Remote(controller, ids) => answer(&controller.value(ids.host_id(id))),
+            Controller::Remote(controller, ids) => answer(&mut controller.value(ids.host_id(id))),
         }
     }
 
@@ -503,7 +552,7 @@ impl Controller {
     pub(crate) fn params(&mut self) -> Result<Vec<Result<ParamInfo, Error>>, Error> {
         match self {
             Controller::Local(controller, _) => controller.params(),
-            Controller::Remote(controller, _) => answer(&controller.params()),
+            Controller::Remote(controller, _) => answer(&mut controller.params()),
         }
     }
 
@@ -515,7 +564,7 @@ impl Controller {
         match self {
             Controller::Local(controller, ids) => controller.value_to_text(ids.host_id(id), value),
             Controller::Remote(controller, ids) => {
-                answer(&controller.value_to_text(ids.host_id(id), value))
+                answer(&mut controller.value_to_text(ids.host_id(id), value))
             }
         }
     }
@@ -524,7 +573,7 @@ impl Controller {
         match self {
             Controller::Local(controller, ids) => controller.text_to_value(ids.host_id(id), text),
             Controller::Remote(controller, ids) => {
-                answer(&controller.text_to_value(ids.host_id(id), text))
+                answer(&mut controller.text_to_value(ids.host_id(id), text))
             }
         }
     }
@@ -534,7 +583,7 @@ impl Controller {
         match self {
             Controller::Local(controller, ids) => controller.to_plain(ids.host_id(id), value),
             Controller::Remote(controller, ids) => {
-                answer(&controller.to_plain(ids.host_id(id), value))
+                answer(&mut controller.to_plain(ids.host_id(id), value))
             }
         }
     }
@@ -544,7 +593,7 @@ impl Controller {
         match self {
             Controller::Local(controller, ids) => controller.to_normalized(ids.host_id(id), plain),
             Controller::Remote(controller, ids) => {
-                answer(&controller.to_normalized(ids.host_id(id), plain))
+                answer(&mut controller.to_normalized(ids.host_id(id), plain))
             }
         }
     }
@@ -560,7 +609,7 @@ impl Controller {
     pub(crate) fn arrived_notices(&mut self) -> Vec<Notice> {
         match self {
             Controller::Local(..) => panic!("a plugin in process has nothing arrive"),
-            Controller::Remote(controller, ids) => ids.notices(controller.take_notices()),
+            Controller::Remote(controller, ids) => ids.notices(controller.taken()),
         }
     }
 
@@ -584,8 +633,8 @@ impl Controller {
         match self {
             Controller::Local(controller, ids) => ids.notices(controller.take_notices()),
             Controller::Remote(controller, ids) => {
-                answered(&controller.save(StatePurpose::Project));
-                ids.notices(controller.take_notices())
+                answered(&mut controller.save(StatePurpose::Project));
+                ids.notices(controller.taken())
             }
         }
     }
@@ -600,28 +649,28 @@ impl Controller {
     pub(crate) fn set_bypass(&mut self, bypass: bool) -> Result<(), Error> {
         match self {
             Controller::Local(controller, _) => controller.set_bypass(bypass),
-            Controller::Remote(controller, _) => answer(&controller.set_bypass(bypass)),
+            Controller::Remote(controller, _) => answer(&mut controller.set_bypass(bypass)),
         }
     }
 
     pub(crate) fn is_bypassed(&mut self) -> Result<bool, Error> {
         match self {
             Controller::Local(controller, _) => controller.is_bypassed(),
-            Controller::Remote(controller, _) => answer(&controller.is_bypassed()),
+            Controller::Remote(controller, _) => answer(&mut controller.is_bypassed()),
         }
     }
 
     pub(crate) fn note_names(&mut self) -> Result<Vec<NoteName>, Error> {
         match self {
             Controller::Local(controller, _) => controller.note_names(),
-            Controller::Remote(controller, _) => answer(&controller.note_names()),
+            Controller::Remote(controller, _) => answer(&mut controller.note_names()),
         }
     }
 
     pub(crate) fn programs(&mut self) -> Result<Vec<ProgramList>, Error> {
         match self {
             Controller::Local(controller, _) => controller.programs(),
-            Controller::Remote(controller, _) => answer(&controller.programs()),
+            Controller::Remote(controller, _) => answer(&mut controller.programs()),
         }
     }
 
@@ -631,7 +680,7 @@ impl Controller {
                 controller.menu_items(param.map(|id| ids.host_id(id)))
             }
             Controller::Remote(controller, ids) => {
-                answer(&controller.menu_items(param.map(|id| ids.host_id(id))))
+                answer(&mut controller.menu_items(param.map(|id| ids.host_id(id))))
             }
         }
     }
@@ -639,7 +688,7 @@ impl Controller {
     pub(crate) fn run_menu_item(&mut self, action: MenuAction) -> Result<(), Error> {
         match self {
             Controller::Local(controller, _) => controller.run_menu_item(action),
-            Controller::Remote(controller, _) => answer(&controller.run_menu_item(action)),
+            Controller::Remote(controller, _) => answer(&mut controller.run_menu_item(action)),
         }
     }
 
@@ -650,14 +699,16 @@ impl Controller {
     ) -> Result<(), Error> {
         match self {
             Controller::Local(controller, _) => controller.load_preset(location, key),
-            Controller::Remote(controller, _) => answer(&controller.load_preset(location, key)),
+            Controller::Remote(controller, _) => answer(&mut controller.load_preset(location, key)),
         }
     }
 
     pub(crate) fn control_pages(&mut self) -> Result<Vec<ControlPage>, Error> {
         match self {
             Controller::Local(controller, ids) => ids.pages(controller.control_pages()),
-            Controller::Remote(controller, ids) => ids.pages(answer(&controller.control_pages())),
+            Controller::Remote(controller, ids) => {
+                ids.pages(answer(&mut controller.control_pages()))
+            }
         }
     }
 
@@ -672,7 +723,7 @@ impl Controller {
                 controller.show_automation(ids.host_id(id), state, color)
             }
             Controller::Remote(controller, ids) => {
-                answer(&controller.show_automation(ids.host_id(id), state, color))
+                answer(&mut controller.show_automation(ids.host_id(id), state, color))
             }
         }
     }
@@ -685,7 +736,7 @@ impl Controller {
         match self {
             Controller::Local(controller, ids) => controller.show_mapping(ids.host_id(id), mapping),
             Controller::Remote(controller, ids) => {
-                answer(&controller.show_mapping(ids.host_id(id), mapping))
+                answer(&mut controller.show_mapping(ids.host_id(id), mapping))
             }
         }
     }
@@ -693,7 +744,7 @@ impl Controller {
     pub(crate) fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
         match self {
             Controller::Local(controller, _) => controller.set_track(track),
-            Controller::Remote(controller, _) => answer(&controller.set_track(track)),
+            Controller::Remote(controller, _) => answer(&mut controller.set_track(track)),
         }
     }
 
@@ -701,7 +752,7 @@ impl Controller {
         match self {
             Controller::Local(controller, ids) => ids.numbered_state(controller.save(purpose)),
             Controller::Remote(controller, ids) => {
-                ids.numbered_state(answer(&controller.save(purpose)))
+                ids.numbered_state(answer(&mut controller.save(purpose)))
             }
         }
     }
@@ -718,7 +769,7 @@ impl Controller {
             }
             Controller::Remote(controller, ids) => {
                 let state = ids.state_to_host(state);
-                ids.errors(answer(&controller.restore(&state, purpose)))
+                ids.errors(answer(&mut controller.restore(&state, purpose)))
             }
         }
     }
@@ -745,19 +796,27 @@ impl Controller {
                 }
             }
             (Controller::Remote(controller, mut ids), Processor::Remote(processor, _)) => {
-                match answer(&controller.deactivate(processor)) {
+                let Reported { handle, reports } = controller;
+                match answer(&mut handle.deactivate(processor)) {
                     Ok(deactivated) => {
+                        let mut plugin = Reported {
+                            handle: deactivated.plugin,
+                            reports,
+                        };
                         // Before the ids go with the plugin: this take is the one a load is hidden from.
-                        let notices = ids.notices(deactivated.notices);
+                        let notices = ids.notices(plugin.taken());
                         Ok(Deactivated {
-                            plugin: Plugin::Remote(deactivated.plugin, ids),
+                            plugin: Plugin::Remote(plugin, ids),
                             stop_error: deactivated.stop_error,
                             pending: ids.values(deactivated.pending),
                             notices,
                         })
                     }
-                    Err(failed) => Err(refused(failed, |(c, p)| {
-                        (Controller::Remote(c, ids), Processor::Remote(p, ids))
+                    Err(failed) => Err(refused(failed, |(handle, p)| {
+                        (
+                            Controller::Remote(Reported { handle, reports }, ids),
+                            Processor::Remote(p, ids),
+                        )
                     })),
                 }
             }
@@ -778,9 +837,13 @@ impl Controller {
                 })
             }
             (Controller::Remote(controller, ids), Processor::Remote(processor, _)) => {
-                answer(&controller.close(processor)).map_err(|failed| {
-                    refused(failed, |(c, p)| {
-                        (Controller::Remote(c, ids), Processor::Remote(p, ids))
+                let Reported { handle, reports } = controller;
+                answer(&mut handle.close(processor)).map_err(|failed| {
+                    refused(failed, |(handle, p)| {
+                        (
+                            Controller::Remote(Reported { handle, reports }, ids),
+                            Processor::Remote(p, ids),
+                        )
                     })
                 })
             }

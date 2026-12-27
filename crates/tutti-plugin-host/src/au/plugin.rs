@@ -2,6 +2,8 @@
 
 use crate::au::control_pages;
 use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Waker;
 
 use tutti_au::{Inactive, Plugin, State as Activity};
 use tutti_buffers::Float;
@@ -36,6 +38,26 @@ pub(crate) struct About {
     pub(crate) id: AuId,
     pub(crate) name: String,
     pub(crate) defaults: Defaults,
+    /// Wakes the reply that waits for the unit.
+    pub(crate) waker: Completion,
+}
+
+/// The waker of the reply that waits for a completion of the system's, which the unit's notify
+/// function wakes. One waits at a time: a load, then an editor.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Completion(Arc<Mutex<Option<Waker>>>);
+
+impl Completion {
+    pub(crate) fn register(&self, waker: &Waker) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker.clone());
+    }
+
+    pub(crate) fn wake(&self) {
+        let waker = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
 }
 
 /// An open on its way ends with the plugin, and answers that it is gone.
@@ -56,7 +78,7 @@ impl<S: Activity> fmt::Debug for AuPlugin<S> {
 
 impl AuPlugin {
     /// A unit as the system made it: the values it has now are its defaults.
-    pub(crate) fn new(unit: Plugin<Inactive>) -> AuPlugin {
+    pub(crate) fn new(unit: Plugin<Inactive>, waker: Completion) -> AuPlugin {
         let component = unit.component();
         let id = component.id();
         let id = AuId {
@@ -71,6 +93,7 @@ impl AuPlugin {
                 id,
                 name,
                 defaults: Defaults::read(&unit.parameters()),
+                waker,
             }),
             unit,
         }

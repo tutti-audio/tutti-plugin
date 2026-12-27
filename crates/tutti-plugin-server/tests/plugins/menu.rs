@@ -1,7 +1,9 @@
 //! A context menu a plugin asks for while the app shows it: nothing waits for the app's choice, neither in the server
 //! nor in the client. The contract's cases check what the menu holds and what its items do.
 
-use tutti_plugin_client::{ErrorKind, MenuItem, MenuRequest, Notice, Plugin, StatePurpose};
+use tutti_plugin_client::{
+    ErrorKind, MenuItem, MenuRequest, Notice, Plugin, Reports, StatePurpose,
+};
 
 use crate::script::telling;
 use crate::support::*;
@@ -11,10 +13,9 @@ const MENU: u8 = 96;
 const MENU_GLOBAL: u8 = 97;
 
 /// Has the plugin ask for a menu from inside a restore, whose reply arrives with the menu not yet looked at.
-fn ask(plugin: &mut Plugin, told: u8) -> MenuRequest {
+fn ask(plugin: &mut Plugin, reports: &mut Reports, told: u8) -> MenuRequest {
     get(plugin.restore(&telling(told), StatePurpose::Project));
-    plugin
-        .take_notices()
+    taken(reports)
         .into_iter()
         .find_map(|notice| match notice {
             Notice::MenuRequested(menu) => Some(menu),
@@ -28,11 +29,11 @@ fn calls_are_answered_and_the_plugin_closes_with_its_menu_open() {
     let (rig, server) = (Rig::new(), server());
     for format in FORMATS {
         let file = rig.shared(format);
-        let mut plugin = load(&server, &file);
-        let old = ask(&mut plugin, MENU);
+        let (mut plugin, mut reports) = reported(&server, &file, &host());
+        let old = ask(&mut plugin, &mut reports, MENU);
         // The app may call the plugin while its menu is open, which may ask for another.
         get(plugin.save(StatePurpose::Project));
-        let new = ask(&mut plugin, MENU_GLOBAL);
+        let new = ask(&mut plugin, &mut reports, MENU_GLOBAL);
         let entry = |menu: &MenuRequest| {
             menu.items.iter().find_map(|item| match item {
                 MenuItem::Entry { action, .. } => Some(*action),
@@ -44,11 +45,11 @@ fn calls_are_answered_and_the_plugin_closes_with_its_menu_open() {
         assert_eq!(gone.kind(), ErrorKind::NotFound, "{format}: {gone}");
         get(plugin.run_menu_item(entry(&new).expect("an entry")));
 
-        ask(&mut plugin, MENU);
+        ask(&mut plugin, &mut reports, MENU);
         get(plugin.close());
         // The server has survived, and hosts the next.
-        let mut next = load(&server, &file);
-        ask(&mut next, MENU);
+        let (mut next, mut next_reports) = reported(&server, &file, &host());
+        ask(&mut next, &mut next_reports, MENU);
         drop(next);
         get(load(&server, &file).close());
     }

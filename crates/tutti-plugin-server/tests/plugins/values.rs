@@ -1,0 +1,359 @@
+//! Values given to an active plugin, and how what it says is ordered with them.
+
+use std::sync::{Arc, Barrier};
+use std::thread;
+use std::time::Instant;
+
+use tutti_plugin_client::tutti_buffers::MaxBlock;
+use tutti_plugin_client::tutti_param::ParamId;
+use tutti_plugin_client::tutti_plugin_types::{Capacity, EditKind, PresetLocation, TrackInfo};
+use tutti_plugin_client::tutti_plugin_types::{Layout, Setup};
+use tutti_plugin_client::tutti_units::{Normalized, SampleRate, Samples};
+use tutti_plugin_client::{
+    Controller, ErrorKind, Mark, Notice, Output, Processor, Report, Reports, StatePurpose,
+};
+use tutti_plugin_db::Format;
+use tutti_shared_plugin::transcript;
+
+use crate::script::telling;
+use crate::support::*;
+
+const GAIN: ParamId = ParamId::new(0);
+/// Script triggers of the test plugin.
+const EDIT_LONE: u8 = 28;
+const VALUES_AT_TRACK: u8 = 101;
+
+fn value(of: f64) -> Normalized {
+    Normalized::new(of).expect("in range")
+}
+
+fn active(format: Format, rig: &Rig) -> (tutti_plugin_client::Server, Active) {
+    let server = server();
+    let (mut plugin, reports) = reported(&server, &rig.shared(format), &host());
+    let ports = get(plugin.ports());
+    let setup = Setup::new(
+        SampleRate::HZ_44100,
+        MaxBlock::new(Samples::new(64)).expect("a block size"),
+        Layout::default_for(&ports),
+    );
+    let (controller, processor) = get(plugin.activate::<f32>(setup));
+    let active = Active {
+        controller,
+        processor,
+        reports,
+        seen: Vec::new(),
+    };
+    (server, active)
+}
+
+struct Active {
+    controller: Controller,
+    processor: Processor<f32>,
+    reports: Reports,
+    seen: Vec<Report>,
+}
+
+impl Active {
+    fn flush(&mut self) {
+        let mut out = Output::new(&Capacity::default());
+        self.processor.flush().expect("sent");
+        self.processor
+            .recv_deadline(Instant::now() + LIMIT, &mut [], &mut out)
+            .expect("a reply");
+    }
+
+    /// Reads reports until `is_last` finds one, which it returns.
+    #[track_caller]
+    fn until<T>(&mut self, mut is_last: impl FnMut(&Report) -> Option<T>) -> T {
+        let until = Instant::now() + LIMIT;
+        loop {
+            while let Some(report) = self.reports.try_next() {
+                let found = is_last(&report);
+                self.seen.push(report);
+                if let Some(found) = found {
+                    return found;
+                }
+            }
+            assert!(Instant::now() < until, "not among {:?}", self.seen);
+            std::thread::yield_now();
+        }
+    }
+
+    fn until_reached(&mut self, given: Mark) {
+        self.until(|report| {
+            matches!(report, Report::Reached(mark) if *mark >= given).then_some(())
+        });
+    }
+
+    fn read(&mut self) -> Vec<(ParamId, Normalized)> {
+        let asked = self.controller.read_values().expect("asked");
+        self.until(|report| match report {
+            Report::ValuesRead { at, values } if *at == asked => Some(values.clone()),
+            _ => None,
+        })
+    }
+
+    fn read_of(&mut self, id: ParamId) -> f64 {
+        let values = self.read();
+        let found = values.iter().find(|(of, _)| *of == id);
+        found.expect("the parameter").1.get()
+    }
+
+    /// The value the plugin's processor has, from the state it saves.
+    fn processors(&mut self, id: ParamId) -> f64 {
+        let state = get(self.controller.save(StatePurpose::Project));
+        let saved = transcript::parse(&state.component).expect("a transcript");
+        saved.values[id.get() as usize]
+    }
+}
+
+/// The mark is reached once a flush has taken the values to the plugin, and not before.
+#[test]
+fn values_given_at_once_reach_the_plugin_and_the_mark_says_so() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let (_server, mut active) = active(format, &rig);
+        let writable: Vec<ParamId> = active
+            .controller
+            .check_writable()
+            .into_iter()
+            .filter_map(|(id, can)| can.ok().map(|()| id))
+            .collect();
+        assert!(writable.len() > 1);
+        let values: Vec<_> = writable.iter().map(|&id| (id, value(1.0))).collect();
+        let given = active.controller.set_all(&values).expect("values");
+        // Answered after what the server had to say of the values.
+        get(active.controller.save(StatePurpose::Project));
+        let is_reached =
+            |report: &Report| matches!(report, Report::Reached(mark) if *mark >= given);
+        while let Some(report) = active.reports.try_next() {
+            assert!(!is_reached(&report), "{format}: reached with no block");
+        }
+        assert!(active.processor.mark() < Some(given), "{format}");
+        // Read before the plugin has them, they are there all the same.
+        assert_eq!(active.read_of(GAIN), 1.0, "{format}");
+        assert!(!active.seen.iter().any(is_reached), "{format}");
+
+        active.flush();
+        assert!(active.processor.mark() >= Some(given), "{format}");
+        active.until_reached(given);
+        assert_eq!(active.read_of(GAIN), 1.0, "{format}");
+        assert_eq!(active.processors(GAIN), 1.0, "{format}");
+    }
+}
+
+#[test]
+fn one_value_that_cannot_be_set_sets_none() {
+    let rig = Rig::new();
+    let (_server, mut active) = active(Format::Clap, &rig);
+    let unknown = ParamId::new(4000);
+    let error = active
+        .controller
+        .set_all(&[(GAIN, value(0.5)), (unknown, value(0.5))])
+        .expect_err("no such parameter");
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert_eq!(active.controller.pending(), []);
+}
+
+/// The plugin changes its values by itself, as with a preset loaded in its window: it says so, and
+/// reading them gives the new ones.
+#[test]
+fn values_the_plugin_changed_itself_are_read_after_its_notice() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let (_server, mut active) = active(format, &rig);
+        get(active
+            .controller
+            .restore(&telling(VALUES_AT_TRACK), StatePurpose::Project));
+        let changed = |report: &Report| {
+            matches!(
+                report,
+                Report::Notice(Notice::ParamsChanged { values: true, .. })
+            )
+            .then_some(())
+        };
+        while active.reports.try_next().is_some() {}
+        get(active.controller.set_track(&TrackInfo::default()));
+        active.until(changed);
+        assert_eq!(active.read_of(GAIN), 0.25, "{format}");
+    }
+    let rig = Rig::new();
+    let (_server, mut active) = active(Format::Clap, &rig);
+    get(active.controller.load_preset(PresetLocation::Plugin, None));
+    active.until(|report| {
+        matches!(report, Report::Notice(Notice::PresetLoaded { .. })).then_some(())
+    });
+    assert_eq!(active.read_of(GAIN), 0.625);
+}
+
+/// Read before the notice of the change is taken, the values are the plugin's: not one of the app's
+/// that the change replaced, and that was never given to it.
+#[test]
+fn a_value_the_plugin_replaced_is_not_read_back() {
+    for format in [Format::Clap] {
+        let rig = Rig::new();
+        let (_server, mut active) = active(format, &rig);
+        get(active
+            .controller
+            .restore(&telling(VALUES_AT_TRACK), StatePurpose::Project));
+        while active.reports.try_next().is_some() {}
+        active
+            .controller
+            .set_all(&[(GAIN, value(0.9))])
+            .expect("a value");
+        drop(active.controller.set_track(&TrackInfo::default()));
+        assert_eq!(active.read_of(GAIN), 0.25, "{format}");
+        assert_eq!(active.controller.pending(), [], "{format}");
+    }
+}
+
+/// The server hears of writes from two threads in the order of their marks: the last one stands,
+/// and its mark is reached.
+#[test]
+fn writes_from_two_threads_reach_the_plugin_in_their_order() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let (_server, mut active) = active(format, &rig);
+        for round in 0..200 {
+            let together = Arc::new(Barrier::new(2));
+            let writers = [0.25, 0.75].map(|at| {
+                let setter = active.controller.setter();
+                let together = Arc::clone(&together);
+                let value = value(at + f64::from(round) / 1024.0);
+                thread::spawn(move || {
+                    together.wait();
+                    (setter.set_all(&[(GAIN, value)]).expect("set"), value)
+                })
+            });
+            let written = writers.map(|writer| writer.join().expect("no panic"));
+            let (given, last) = written.into_iter().max_by_key(|w| w.0).expect("two");
+            active.flush();
+            active.until_reached(given);
+            assert_eq!(active.read_of(GAIN), last.get(), "{format}, round {round}");
+        }
+    }
+}
+
+#[test]
+fn a_single_write_has_a_mark_too() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let (_server, mut active) = active(format, &rig);
+        let first = active.controller.set(GAIN, value(0.25)).expect("set");
+        let second = active.controller.set(GAIN, value(0.75)).expect("set");
+        assert!(second > first, "{format}");
+        active.flush();
+        active.until_reached(second);
+        assert_eq!(active.read_of(GAIN), 0.75, "{format}");
+    }
+}
+
+#[test]
+fn a_value_written_from_another_thread_during_a_restore_stays() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let (_server, mut active) = active(format, &rig);
+        let state = get(active.controller.save(StatePurpose::Project));
+        let setter = active.controller.setter();
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let (wrote, written) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            let mut last = None;
+            let mut step = 0_u32;
+            while stopped.try_recv().is_err() {
+                step += 1;
+                let next = value(f64::from(step % 64) / 64.0);
+                last = Some((setter.set_all(&[(GAIN, next)]).expect("set"), next));
+                let _ = wrote.send(());
+                std::thread::yield_now();
+            }
+            last.expect("a value")
+        });
+        written.recv().expect("a write");
+        let mut restored = active.controller.restore(&state, StatePurpose::Project);
+        // The second write told from here on began after the restore was asked for, so it must stay.
+        while written.try_recv().is_ok() {}
+        written.recv().expect("a write");
+        written.recv().expect("a write");
+        // The writer ends before the answer is looked at, so that no later write hides what the
+        // restore did to the ones made while it was unanswered.
+        stop.send(()).expect("the writer");
+        let (given, last) = writer.join().expect("no panic");
+        while restored.try_recv().is_err() {
+            active.flush();
+        }
+        active.flush();
+        active.until_reached(given);
+        assert_eq!(active.read_of(GAIN), last.get(), "{format}");
+        assert_eq!(active.processors(GAIN), last.get(), "{format}");
+    }
+}
+
+/// The recipe of `ParamWrites::stamp`, with a model of one cell: a value the plugin says unasked
+/// goes in with the stamp of the last mark reached, and if it is refused the value is asked for.
+/// The app writes 0.875 while the plugin's user has turned the knob, which the server reports
+/// before it has the app's value: the report is refused, and both sides end with the app's.
+#[test]
+fn an_edit_that_crossed_a_value_is_refused_and_both_sides_agree() {
+    struct Cell {
+        value: f64,
+        /// The number of the drain that last took the app's write.
+        accepted: u32,
+    }
+    impl Cell {
+        fn follow(&mut self, value: f64, stamp: u32) -> bool {
+            let is_followed = self.accepted <= stamp;
+            if is_followed {
+                self.value = value;
+            }
+            is_followed
+        }
+    }
+
+    let rig = Rig::new();
+    let (_server, mut active) = active(Format::Vst3, &rig);
+    while active.reports.try_next().is_some() {}
+
+    // The plugin's user turns the knob to 0.125 in a call the server is still making.
+    let turned = active
+        .controller
+        .restore(&telling(EDIT_LONE), StatePurpose::Project);
+    let mut cell = Cell {
+        value: 0.875,
+        accepted: 1,
+    };
+    let given = active
+        .controller
+        .set_all(&[(GAIN, value(cell.value))])
+        .expect("set");
+    get(turned);
+    active.flush();
+
+    let (mut caught_up, mut refused, mut heard) = (0, false, false);
+    active.until(|report| {
+        match report {
+            Report::Reached(mark) if *mark >= given => caught_up = 1,
+            Report::Notice(Notice::Edit {
+                id: GAIN,
+                kind: EditKind::Value(said),
+            }) => {
+                heard = true;
+                refused |= !cell.follow(said.get(), caught_up);
+            }
+            _ => {}
+        }
+        (caught_up == 1).then_some(())
+    });
+    assert!(
+        heard,
+        "the edit was not said before the mark: {:?}",
+        active.seen
+    );
+    assert!(refused, "the edit was followed: {:?}", active.seen);
+
+    // Asked with the stamp of now.
+    let answer = active.read_of(GAIN);
+    assert!(cell.follow(answer, 1));
+    assert_eq!(cell.value, 0.875);
+    assert_eq!(active.processors(GAIN), 0.875);
+}

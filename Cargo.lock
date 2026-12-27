@@ -330,6 +330,15 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/flush-denormals?rev=20aca64a6b3d9e368f459719ade78b9c955fb116#20aca64a6b3d9e368f459719ade78b9c955fb116"
 
 [[package]]
+name = "futures-channel"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4"
+dependencies = [
+ "futures-core",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1558,6 +1567,7 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "bytemuck",
+ "futures-core",
  "postcard",
  "process-wrap",
  "raw-window-handle",
@@ -1577,6 +1587,7 @@ dependencies = [
  "tutti-plugin-wire",
  "tutti-rt-lock",
  "tutti-rt-metrics",
+ "tutti-rt-notify",
  "tutti-rt-scope",
  "tutti-rt-seqlock",
  "tutti-units",
@@ -1737,6 +1748,7 @@ dependencies = [
  "assert_no_alloc",
  "bitflags",
  "dpi",
+ "futures-channel",
  "postcard",
  "rgb",
  "serde",
@@ -1820,6 +1832,15 @@ source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f404
 dependencies = [
  "atomic",
  "bytemuck",
+ "loom",
+ "tutti-rt-scope",
+]
+
+[[package]]
+name = "tutti-rt-notify"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e#22c99620604a85db60f4042acb035b0eabaef97e"
+dependencies = [
  "loom",
  "tutti-rt-scope",
 ]

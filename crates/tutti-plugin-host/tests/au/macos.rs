@@ -71,7 +71,7 @@ fn load_with(text: &str, after: fn()) -> Plugin {
         let _ = wake.send(());
         after();
     });
-    let reply = Plugin::load(id(text), &host, main_thread());
+    let mut reply = Plugin::load(id(text), &host, main_thread());
     woken
         .recv_timeout(Duration::from_secs(20))
         .expect("the host is woken");
@@ -168,7 +168,7 @@ fn a_preset_with_a_nul_is_refused() {
 }
 
 fn an_id_the_system_lacks_is_not_found() {
-    let reply = Plugin::load(id("au:aufx/none/appl"), &Host::new("h", "1"), main_thread());
+    let mut reply = Plugin::load(id("au:aufx/none/appl"), &Host::new("h", "1"), main_thread());
     assert_eq!(failure(reply.try_recv()).kind(), ErrorKind::NotFound);
 }
 
@@ -177,7 +177,7 @@ fn a_reply_that_was_taken_is_gone() {
     let host = Host::new("host", "1").with_notify(move || {
         let _ = wake.send(());
     });
-    let reply = Plugin::load(id(DELAY), &host, main_thread());
+    let mut reply = Plugin::load(id(DELAY), &host, main_thread());
     woken.recv_timeout(Duration::from_secs(20)).expect("a wake");
     let _plugin = reply.try_recv().expect("the unit loads");
     let Err(TryRecvError::Failed(error)) = reply.try_recv() else {
@@ -408,7 +408,7 @@ impl HasWindowHandle for NoWindow {
 fn an_editor_on_its_way_ends_with_its_plugin() {
     let mut plugin = load(DELAY);
     let mut editor = plugin.editor().expect("Apple's delay has a view");
-    let reply = editor.open_in(NoWindow, 1.0, |_| true);
+    let mut reply = editor.open_in(NoWindow, 1.0, |_| true);
     assert!(editor.is_open());
     drop(plugin);
     let error = failure(reply.try_recv());

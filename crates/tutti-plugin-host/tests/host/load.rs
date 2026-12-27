@@ -12,7 +12,7 @@ fn a_file_whose_name_says_no_format_needs_an_id() {
 
 #[test]
 fn an_answer_is_there_once() {
-    let reply = Plugin::load("nothing.txt", &Host::new("host", "1"), main_thread());
+    let mut reply = Plugin::load("nothing.txt", &Host::new("host", "1"), main_thread());
     assert_eq!(failure(reply.try_recv()).kind(), ErrorKind::InvalidInput);
     assert_eq!(failure(reply.try_recv()).kind(), ErrorKind::Gone);
 }

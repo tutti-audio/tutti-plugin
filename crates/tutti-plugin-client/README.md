@@ -7,6 +7,8 @@ With it you can:
 
 - load a plugin in the second process, play it and change its parameters
 - save and restore its state
+- follow what it says by itself, as one stream: what its user does in its window, what it needs of
+  you, and that it crashed or hung
 - show its window, on its own or, on Windows and X11, inside yours
 
 Most apps use this through [`tutti-plugin`](../tutti-plugin), as its `server` module. It also turns
@@ -28,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = Server::spawn("tutti-plugin-server", timeout)?;
 
     let host = Host::new("my app", "1.0");
-    let mut plugin = server.load("Synth.clap", &host).recv_timeout(timeout)?;
+    let (mut plugin, _reports) = server.load("Synth.clap", &host).recv_timeout(timeout)?;
     let ports = plugin.ports().recv_timeout(timeout)?;
     println!("{} audio outputs", ports.audio_outputs.len());
 

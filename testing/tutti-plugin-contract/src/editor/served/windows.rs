@@ -40,7 +40,7 @@ fn dpi_awareness(ctx: &Ctx<'_>, _: &Screen) {
 }
 
 fn open_in(plugin: &mut Plugin, app: &AppWindow) {
-    let opened = editor(plugin).open_in(&app.handle(), 1.0);
+    let mut opened = editor(plugin).open_in(&app.handle(), 1.0);
     opened
         .recv_timeout(LIMIT)
         .unwrap_or_else(|e| panic!("open_in: {e}"));

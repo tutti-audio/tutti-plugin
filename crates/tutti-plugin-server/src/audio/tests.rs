@@ -33,6 +33,7 @@ fn values_taken_before_a_restore_that_has_run_are_given_to_nobody() {
     let id = ParamId::new(3);
     let value = Normalized::new(0.25).expect("in range");
     let header = Header {
+        mark: 0,
         flush: false,
         reset: false,
         frames: 0,

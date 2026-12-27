@@ -4,7 +4,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use tutti_plugin_client::{ErrorKind, RecvTimeoutError, Server, State, StatePurpose, TryRecvError};
+use tutti_plugin_client::{
+    ErrorKind, ExitCause, RecvTimeoutError, Server, State, StatePurpose, Timeouts, TryRecvError,
+};
 use tutti_plugin_db::Format;
 use tutti_plugin_types::PluginSource;
 
@@ -36,7 +38,7 @@ fn a_timeout_leaves_the_reply_usable() {
             &format!("wait-for-file({})", release.display()),
         );
         let loading = server.load(fault.source(), &host());
-        let ports = other.ports();
+        let mut ports = other.ports();
         // The server's main thread waits for a file that is not there.
         assert!(matches!(
             ports.recv_timeout(Duration::from_millis(100)),
@@ -70,6 +72,32 @@ fn a_kill_answers_what_a_hung_plugin_keeps_waiting() {
         }
         assert!(server.exit_status().is_some());
     }
+}
+
+/// The writer is stuck in a message the server never takes, and the limits are judged elsewhere.
+#[test]
+fn a_limit_ends_a_server_that_stopped_reading() {
+    let (rig, server) = (Rig::new(), server());
+    let mut plugin = load(&server, &rig.shared(Format::Clap));
+    let fault = rig.fault(Format::Clap, "hangs", "hang");
+    let second = Duration::from_secs(1);
+    server.set_timeouts(
+        Timeouts::new()
+            .with_call(second)
+            .with_load(second)
+            .with_block(second),
+    );
+    let loading = server.load(fault.source(), &host());
+    let long = State::new(vec![1; 1 << 20]);
+    let replies: Vec<_> = (0..8)
+        .map(|_| plugin.restore(&long, StatePurpose::Project))
+        .collect();
+    answer(loading).map(drop).expect_err("killed");
+    assert_eq!(
+        answer(server.ended()).expect("ended").cause(),
+        ExitCause::TimedOut
+    );
+    drop(replies);
 }
 
 /// The calls queue far more than the channel's buffers take, to a plugin that hangs.

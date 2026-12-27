@@ -13,7 +13,7 @@ use tutti_rt_lock::Mutex;
 
 use super::mailbox::{Mailbox, hear};
 use super::{
-    CloseError, DocumentController, NUMBER, another, audio, from_server, request_carrying,
+    CloseError, DocumentController, NUMBER, another, audio, failed, from_server, request_carrying,
     request_with, tell,
 };
 use crate::connection::Connection;
@@ -287,7 +287,7 @@ impl Initialized {
                     Initialized::MAX_AUDIO_THREADS
                 ),
             );
-            return Reply::failed(error, Arc::clone(connection));
+            return failed(error, connection);
         }
         let id = next_id();
         let facts = services.facts();
@@ -302,7 +302,7 @@ impl Initialized {
         let (handles, starting) =
             match audio::start(connection, threads, services.audio_access(), &mailbox) {
                 Ok(started) => started,
-                Err(error) => return Reply::failed(error, Arc::clone(connection)),
+                Err(error) => return failed(error, connection),
             };
         let news = Arc::clone(&mailbox);
         let notify = services.playback_notify().cloned();
@@ -372,7 +372,7 @@ impl Initialized {
         let threads = self.audio_threads;
         if Arc::strong_count(&self.inner) > 1 {
             let refused = CloseError::new(Some(self), still_in_use(CALL));
-            return Reply::failed(refused, connection);
+            return crate::reply::ready(Err(refused), connection);
         }
         let id = self.inner.id;
         let link = Arc::downgrade(&connection);

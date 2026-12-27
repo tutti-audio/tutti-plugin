@@ -8,5 +8,9 @@ mod crash;
 mod fault;
 mod hang;
 mod orphan;
+mod reports;
 mod spawn;
 mod wake;
+
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;

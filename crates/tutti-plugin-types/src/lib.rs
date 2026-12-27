@@ -39,6 +39,7 @@
 //! ## Loading and activating
 //!
 //! - [`Host`] describes your app, and [`PluginSource`] says which plugin to load.
+//! - A [`Reply`] is an answer that comes later: a future, or something you wait for.
 //! - [`InstanceId`] names a loaded one.
 //! - [`Ports`] lists the audio and event inputs and outputs a plugin has. [`Layout`] says which to
 //!   use.
@@ -107,6 +108,7 @@ mod expression;
 mod failed;
 mod flags;
 mod host;
+pub mod hosting;
 mod instance;
 mod menu;
 mod note;
@@ -158,7 +160,7 @@ pub use preset::PresetLocation;
 pub use process_error::ProcessError;
 pub use program::{Program, ProgramList};
 pub use push::{PushError, PushErrorKind, check_place};
-pub use reply::TryRecvError;
+pub use reply::{RecvTimeoutError, Reply, TryRecvError};
 pub use rgb;
 pub use setup::{Capacity, MAX_SYSEX_BYTES, ProcessMode, Setup};
 pub use source::PluginSource;

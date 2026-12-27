@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use tempfile::TempDir;
-use tutti_plugin_client::{Plugin, RecvTimeoutError, Reply, Server};
+use tutti_plugin_client::{Notice, Plugin, RecvTimeoutError, Reply, Report, Reports, Server};
 use tutti_plugin_db::{ClapId, ClassUid, Format, PluginId};
 use tutti_plugin_types::{Host, PluginSource};
 
@@ -25,7 +25,7 @@ pub(crate) fn get<T, E: std::error::Error>(reply: Reply<T, E>) -> T {
 
 /// What a reply answered, a value or an error.
 #[track_caller]
-pub(crate) fn answer<T, E: std::error::Error>(reply: Reply<T, E>) -> Result<T, E> {
+pub(crate) fn answer<T, E: std::error::Error>(mut reply: Reply<T, E>) -> Result<T, E> {
     reply.recv_timeout(LIMIT).map_err(|e| match e {
         RecvTimeoutError::Failed(error) => error,
         RecvTimeoutError::Timeout => panic!("the server did not answer"),
@@ -129,5 +129,21 @@ fn built(name: &str) -> PathBuf {
 }
 
 pub(crate) fn load(server: &Server, file: &File) -> Plugin {
-    get(server.load(file.source(), &host()))
+    reported(server, file, &host()).0
+}
+
+/// A plugin and what the server says of it.
+pub(crate) fn reported(server: &Server, file: &File, host: &Host) -> (Plugin, Reports) {
+    get(server.load(file.source(), host))
+}
+
+/// The notices among the reports not yet read.
+#[allow(dead_code, reason = "not every test binary reads them")]
+pub(crate) fn taken(reports: &mut Reports) -> Vec<Notice> {
+    std::iter::from_fn(|| reports.try_next())
+        .filter_map(|report| match report {
+            Report::Notice(notice) => Some(notice),
+            _ => None,
+        })
+        .collect()
 }

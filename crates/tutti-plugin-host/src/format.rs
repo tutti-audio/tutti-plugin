@@ -64,9 +64,11 @@ impl Loaded {
         match source.id() {
             #[cfg(all(feature = "au", target_os = "macos"))]
             Some(PluginId::Au(id)) => {
-                crate::au::load(main, *id, host).then(|plugin| plugin.map(Loaded::Au))
+                crate::reply::then(crate::au::load(main, *id, host), |plugin| {
+                    plugin.map(Loaded::Au)
+                })
             }
-            _ => Reply::answered(Loaded::open(source, host, resize, menus, main)),
+            _ => Reply::ready(Loaded::open(source, host, resize, menus, main)),
         }
     }
 

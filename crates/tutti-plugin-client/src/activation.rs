@@ -3,8 +3,8 @@
 
 use std::borrow::Cow;
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use tutti_plugin_types::rgb::RGBA8;
 
 use tutti_buffers::Float;
@@ -15,13 +15,14 @@ use tutti_plugin_types::{
     Deactivated, EditKind, Error, ErrorKind, Failed, InstanceId, MenuAction, MenuItem, NoteName,
     Notice, ParamId, ParamInfo, PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
-use tutti_units::Normalized;
+use tutti_units::{Normalized, Tail};
 
 use crate::connection::Connection;
 use crate::gestures::Gestures;
 use crate::notice_tracker::NoticeTracker;
 use crate::plugin::Identity;
-use crate::reply::{another, lost};
+use crate::reply::{another, lost, ready};
+use crate::reports::{Mark, Queue, Report, next_mark};
 use crate::values::{self, Values};
 use crate::{Editor, Plugin, Processor, Reply};
 use tutti_plugin_wire::block::Shape;
@@ -67,12 +68,18 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
     let alive = Arc::new(());
     connection.watch(exchange.disconnect_handle(), Arc::downgrade(&alive));
     let link = Arc::downgrade(&connection);
-    // What the app has not taken: the activation satisfies some of it, and its processor is owed the edits, unless it
-    // is an Audio Unit's, which has them.
-    let untaken = connection.take_notices(instance);
+    let Some(reports) = connection.reports(instance) else {
+        return connection.refused(
+            Plugin::new(Arc::clone(&connection), instance, identity, editor),
+            Error::new(ErrorKind::Gone, "activate: the plugin was closed"),
+        );
+    };
+    // What the app has not taken: the activation satisfies some of it, and its processor is owed
+    // the edits, unless it is an Audio Unit's, which has them.
+    let untaken = reports.position();
     let edits = match identity.plugin_id.format() {
         Format::Au => Vec::new(),
-        _ => edited(&untaken),
+        _ => edited(&reports.edits()),
     };
     let ask = Ask::Activate {
         setup,
@@ -94,8 +101,9 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                 realtime,
                 accepts,
             }) => {
-                let left = untaken.iter().filter_map(Notice::before_activation);
-                connection.give_back(instance, left.collect());
+                // The activation read the ports, parameters, latency and tail again.
+                reports.retain_before(untaken, Notice::before_activation);
+                reports.set_tail(activation.tail());
                 let (values, waiting) = values::channel(params);
                 let gestures = Arc::new(Gestures::new(waiting.ids()));
                 let tracker = NoticeTracker {
@@ -103,7 +111,6 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                     gestures: Arc::clone(&gestures),
                     values: Arc::clone(&values),
                 };
-                // After the notices not taken are back: their edits are pending, as are those of the activation.
                 connection.track(instance, tracker);
                 let ended = Arc::new(AtomicBool::new(false));
                 connection.flag_gone(Arc::downgrade(&ended));
@@ -116,6 +123,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                     gestures,
                     Arc::clone(&ended),
                     alive,
+                    Arc::clone(&reports),
                 );
                 let controller = Controller {
                     connection,
@@ -128,21 +136,16 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                     realtime,
                     editor,
                     open: true,
+                    reports,
                 };
                 Ok((controller, processor))
             }
-            Ok(_) => {
-                connection.give_back(instance, untaken);
-                back(connection, another("activate"))
-            }
+            Ok(_) => back(connection, another("activate")),
             Err(error) if error.kind() == ErrorKind::Gone => {
                 connection.remove(instance);
                 Err(lost(error))
             }
-            Err(error) => {
-                connection.give_back(instance, untaken);
-                back(connection, error)
-            }
+            Err(error) => back(connection, error),
         }
     })
 }
@@ -166,7 +169,7 @@ fn exchange(shape: &Shape) -> Result<(Requester, Vec<tutti_ipc_channel::OwnedHan
     Ok((exchange, peer.into()))
 }
 
-/// The last value each parameter was edited to in `notices`.
+/// The last value the user set of each parameter among `notices`, which are edits.
 fn edited(notices: &[Notice]) -> Vec<(ParamId, Normalized)> {
     let mut values = Vec::new();
     for notice in notices {
@@ -264,6 +267,7 @@ pub struct Controller {
     /// Whether the plugin has an editor, as the server said.
     editor: bool,
     open: bool,
+    reports: Arc<Queue>,
 }
 
 /// Whether the plugin's main side is told of a value as soon as it is set: a VST 3 edit controller
@@ -293,9 +297,8 @@ impl Controller {
     /// Returns what the plugin reported when it was activated, such as its latency.
     ///
     /// This does not change while the plugin is active. If the plugin wants to change one of these
-    /// values, [`take_notices`](Self::take_notices) returns a
-    /// [`Notice::Restart`], and you get the new value from the
-    /// next activation.
+    /// values, its [`Reports`](crate::Reports) say [`Notice::Restart`], and you get the new value
+    /// from the next activation. Its tail alone can change meanwhile: see [`tail`](Self::tail).
     #[must_use]
     pub fn activation(&self) -> &Activation {
         &self.activation
@@ -355,6 +358,12 @@ impl Controller {
     /// The window of a VST 3 plugin or an Audio Unit shows the value at once, without a block. An
     /// Audio Unit takes no value from a flush: it stays pending until the next block.
     ///
+    /// Returns the [`Mark`] of the write, as [`set_all`](Self::set_all) does.
+    ///
+    /// A CLAP plugin reports what your user turns in its window only with the next block or flush,
+    /// which first gives it the values that wait. So a value you set while no block ran wins over a
+    /// turn of the same knob made after it. Flush soon after setting to keep that window short.
+    ///
     /// # Errors
     ///
     /// - [`ErrorKind::NotFound`]: the plugin had no parameter with this id when it was activated.
@@ -364,12 +373,16 @@ impl Controller {
     /// A VST 3 plugin can also reject the value later. You then get [`Notice::SetRefused`].
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
-    pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
-        self.values.set().store(id, value)?;
-        if told_at_once(self.format()) {
-            self.connection.set_value(self.id, id, value);
-        }
-        Ok(())
+    pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<Mark, Error> {
+        let is_told = told_at_once(self.format());
+        self.connection.writing(self.id, |tell| {
+            self.values.set().store(id, value)?;
+            let mark = self.values.mark_written();
+            if is_told {
+                tell(mark, &[(id, value)]);
+            }
+            Ok(Mark(mark))
+        })
     }
 
     /// Has the plugin pass its input to its output without processing it, or ends that.
@@ -403,7 +416,7 @@ impl Controller {
                 } else {
                     Normalized::MIN
                 };
-                Reply::answered(self.set(id, value), Arc::clone(&self.connection))
+                ready(self.set(id, value).map(drop), Arc::clone(&self.connection))
             }
             None => self.connection.ask_for(self.id, Ask::SetBypass(bypass)),
         }
@@ -419,7 +432,7 @@ impl Controller {
             .bypass_param
             .and_then(|id| self.values.set().pending_of(id));
         match pending {
-            Some(value) => Reply::answered(Ok(value.get() >= 0.5), Arc::clone(&self.connection)),
+            Some(value) => ready(Ok(value.get() >= 0.5), Arc::clone(&self.connection)),
             None => self.connection.ask_for(self.id, Ask::IsBypassed),
         }
     }
@@ -472,7 +485,7 @@ impl Controller {
     pub fn value(&mut self, id: ParamId) -> Reply<Normalized> {
         let pending = self.values.set().pending_of(id);
         match pending {
-            Some(value) => Reply::answered(Ok(value), Arc::clone(&self.connection)),
+            Some(value) => ready(Ok(value), Arc::clone(&self.connection)),
             None => self.connection.ask_for(self.id, Ask::Value { id }),
         }
     }
@@ -516,13 +529,140 @@ impl Controller {
         self.connection.ask_for(self.id, ask)
     }
 
-    /// Returns what the plugin told your app since the last call, such as that it needs a restart
-    /// or that your user turned a knob. It never waits.
+    /// Sets several values at once, in one message to the server: all of them, or none if one
+    /// cannot be set.
     ///
-    /// Call it regularly, and when the host's notify function runs.
-    #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
-    pub fn take_notices(&mut self) -> Vec<Notice> {
-        self.connection.take_notices(self.id)
+    /// The values reach the plugin with the next block or flush, in the order you give them, and a
+    /// [`Report::Reached`](crate::Report::Reached) with a mark at least as great follows.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`set`](Self::set).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_plugin_client::{Controller, Error, ParamId};
+    /// # use tutti_plugin_client::tutti_units::Normalized;
+    /// # fn example(controller: &mut Controller) -> Result<(), Error> {
+    /// let values = [(ParamId::new(0), Normalized::MIN), (ParamId::new(1), Normalized::MAX)];
+    /// let given = controller.set_all(&values)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn set_all(&mut self, values: &[(ParamId, Normalized)]) -> Result<Mark, Error> {
+        let is_told = told_at_once(self.format());
+        self.connection.writing(self.id, |tell| {
+            let mark = self.values.store_all(values)?;
+            if is_told {
+                tell(mark, values);
+            }
+            Ok(Mark(mark))
+        })
+    }
+
+    /// Returns a [`Setter`], which sets values as this does, from any thread.
+    ///
+    /// It is for whoever has the values while no block runs: the values go to the plugin with a
+    /// [`flush`](Processor::flush) of its processor's.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_plugin_client::{Controller, ParamId};
+    /// # use tutti_plugin_client::tutti_units::Normalized;
+    /// # fn example(controller: &mut Controller) {
+    /// let setter = controller.setter();
+    /// std::thread::spawn(move || setter.set_all(&[(ParamId::new(0), Normalized::MAX)]));
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn setter(&self) -> Setter {
+        Setter {
+            connection: Arc::downgrade(&self.connection),
+            id: self.id,
+            is_told: told_at_once(self.format()),
+            values: Arc::clone(&self.values),
+            ended: Arc::clone(&self.ended),
+        }
+    }
+
+    /// Asks for every value the plugin has. The answer comes among its
+    /// [`Reports`](crate::Reports), as [`Report::ValuesRead`](crate::Report::ValuesRead) with the
+    /// mark this returns, after every change the plugin reported before the values were read.
+    ///
+    /// Use it after a [`Notice::ParamsChanged`](crate::Notice::ParamsChanged) that says values
+    /// changed, such as when a preset is loaded in the plugin's window, and after
+    /// [`Report::Lost`](crate::Report::Lost).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Gone`] if the server has ended.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_plugin_client::{Controller, Error, Report, Reports};
+    /// # fn example(controller: &mut Controller, reports: &mut Reports) -> Result<(), Error> {
+    /// let asked = controller.read_values()?;
+    /// while let Some(report) = reports.try_next() {
+    ///     if let Report::ValuesRead { at, values } = report {
+    ///         assert!(at >= asked);
+    ///         println!("{values:?}");
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn read_values(&mut self) -> Result<Mark, Error> {
+        if self.ended.load(Ordering::Acquire) || self.connection.exit_status().is_some() {
+            return Err(Error::new(
+                ErrorKind::Gone,
+                "read_values: the server has ended",
+            ));
+        }
+        let mark = Mark(next_mark());
+        let before = self.values.set().pending_marked();
+        let values = Arc::clone(&self.values);
+        let reports = Arc::clone(&self.reports);
+        let answered = move |answer: Result<Answer, Error>| {
+            let mut read = match answer? {
+                Answer::Values(read) => read,
+                _ => Vec::new(),
+            };
+            let set = values.set();
+            // Not those the plugin has replaced meanwhile: a notice before this answer said so.
+            let before = before
+                .into_iter()
+                .filter(|&(id, _, times)| !set.is_replaced_since(id, times))
+                .map(|(id, value, _)| (id, value))
+                .collect();
+            merge(&mut read, before);
+            merge(&mut read, set.pending());
+            drop(set);
+            reports.push(Report::ValuesRead {
+                at: mark,
+                values: read,
+            });
+            Ok(())
+        };
+        // The answer is the report, pushed on the reader's thread in the order of the notices.
+        drop(self.connection.ask(self.id, Ask::ReadValues, answered));
+        Ok(mark)
+    }
+
+    /// Returns the plugin's tail as the server last reported it.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(controller: &tutti_plugin_client::Controller) {
+    /// println!("tail: {:?}", controller.tail());
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn tail(&self) -> Tail {
+        self.reports.tail()
     }
 
     /// Returns how often something went wrong on the plugin's main thread, as the server last
@@ -759,7 +899,7 @@ impl Controller {
     ///
     /// # fn example(controller: &mut tutti_plugin_client::Controller) -> Result<(), Box<dyn std::error::Error>> {
     /// // A preset built into the plugin.
-    /// let reply = controller.load_preset(PresetLocation::Plugin, Some("warm-pad"));
+    /// let mut reply = controller.load_preset(PresetLocation::Plugin, Some("warm-pad"));
     /// reply.recv_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
@@ -795,19 +935,29 @@ impl Controller {
                 Ok(_) => Err(another(name)),
                 Err(error) => Err(error),
             };
-            let after = values
-                .set()
-                .answer_restore(replaced.is_ok().then_some(pending));
-            // Also after a failure: what stands again may be the values of a restore answered before this one, which the
-            // plugin has not been told.
-            if told_at_once(format)
-                && let Some(connection) = link.upgrade()
-            {
-                for (id, value) in after.set {
-                    connection.set_value(instance, id, value);
+            let answer_restore = || {
+                values
+                    .set()
+                    .answer_restore(replaced.is_ok().then_some(pending))
+            };
+            // Also after a failure: what stands again may be the values of a restore answered before
+            // this one, which the plugin has not been told.
+            let after = match link.upgrade().filter(|_| told_at_once(format)) {
+                Some(connection) => connection.writing(instance, |tell| {
+                    let after = answer_restore();
+                    if !after.set.is_empty() {
+                        tell(values.mark_written(), &after.set);
+                    }
+                    after
+                }),
+                None => {
+                    let after = answer_restore();
+                    if !after.set.is_empty() {
+                        values.mark_written();
+                    }
+                    after
                 }
-            }
-            // Now what was kept back goes with the next request.
+            };
             drop(after.restoring);
             replaced.map(|()| done(after.refused))
         })
@@ -846,6 +996,10 @@ impl Controller {
         let values = Arc::clone(&self.values);
         let (id, identity, editor) = (self.id, Arc::clone(&self.identity), self.editor);
         self.end();
+        connection.untrack(id);
+        self.reports.retain_before(u64::MAX, |notice| {
+            (!matches!(notice, Notice::TailChanged(_))).then(|| notice.clone())
+        });
         let link = Arc::downgrade(&connection);
         connection.ask_as(id, Ask::Deactivate, Vec::new(), move |answer| {
             let Answer::Deactivated {
@@ -863,13 +1017,9 @@ impl Controller {
             })?;
             // Read here, after the answers to the restores asked for before.
             merge(&mut theirs, values.set().pending());
-            let mut notices = connection.take_notices(id);
-            // The next activation reads the tail, as the in-process host's deactivate says nothing of it.
-            notices.retain(|notice| !matches!(notice, Notice::TailChanged(_)));
             let mut deactivated = Deactivated::new(Plugin::new(connection, id, identity, editor));
             deactivated.stop_error = stop_error;
             deactivated.pending = theirs;
-            deactivated.notices = notices;
             Ok(deactivated)
         })
     }
@@ -935,6 +1085,54 @@ impl fmt::Debug for Controller {
         f.debug_struct("Controller")
             .field("id", &self.id)
             .field("format", &self.format())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Sets an active plugin's values from any thread, as [`Controller::set_all`] does.
+///
+/// Made by [`Controller::setter`]. It does not keep the server running. Its calls take a lock, so
+/// they are not for your audio thread.
+#[derive(Clone)]
+pub struct Setter {
+    connection: Weak<Connection>,
+    id: InstanceId,
+    is_told: bool,
+    values: Arc<Values>,
+    ended: Arc<AtomicBool>,
+}
+
+impl Setter {
+    /// Sets several values at once: all of them, or none if one cannot be set.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Controller::set`], and [`ErrorKind::Gone`] once the plugin is deactivated or
+    /// its server has ended.
+    ///
+    /// See [`Controller::setter`]'s [examples](Controller::setter).
+    pub fn set_all(&self, values: &[(ParamId, Normalized)]) -> Result<Mark, Error> {
+        let connection = self.connection.upgrade();
+        let Some(connection) = connection.filter(|_| !self.ended.load(Ordering::Acquire)) else {
+            return Err(Error::new(
+                ErrorKind::Gone,
+                "set: the plugin is not active any more",
+            ));
+        };
+        connection.writing(self.id, |tell| {
+            let mark = self.values.store_all(values)?;
+            if self.is_told {
+                tell(mark, values);
+            }
+            Ok(Mark(mark))
+        })
+    }
+}
+
+impl fmt::Debug for Setter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Setter")
+            .field("id", &self.id)
             .finish_non_exhaustive()
     }
 }

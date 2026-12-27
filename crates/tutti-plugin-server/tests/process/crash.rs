@@ -17,7 +17,7 @@ fn a_crash_answers_every_open_reply_and_every_later_call_with_gone() {
         let host = host().with_notify(move || {
             let _ = woke.send(());
         });
-        let mut other = get(server.load(file.source(), &host));
+        let mut other = get(server.load(file.source(), &host)).0;
         assert!(server.exit_status().is_none());
         wakes.recv_timeout(LIMIT).expect("the wake of the load");
 
@@ -32,7 +32,7 @@ fn a_crash_answers_every_open_reply_and_every_later_call_with_gone() {
         assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
         // The plugin that was there is told by its wake, and its calls answer at once.
         wakes.recv_timeout(LIMIT).expect("the wake of the end");
-        let later = other.save(StatePurpose::Project);
+        let mut later = other.save(StatePurpose::Project);
         assert_eq!(
             later.try_recv().map(drop).map_err(|e| e.to_string()),
             Err(format!(

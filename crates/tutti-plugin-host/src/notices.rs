@@ -188,6 +188,7 @@ impl Plugin {
     /// still open when the plugin is activated has no [`EditKind::End`](crate::EditKind::End).
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
+        crate::reply::collect();
         let mut raised = self.take_raised();
         let edits = each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut raised));
         raised.editor |= edits.editor;
@@ -319,6 +320,7 @@ impl Controller {
     ///   [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD).
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
+        crate::reply::collect();
         // Asked again from inside the call: left to the next take, so this one ends.
         self.collect_notices();
         if std::mem::take(&mut self.inner.notices.callback) {
@@ -341,7 +343,7 @@ impl Controller {
 
     /// Takes what the plugin raised and keeps it for the take, a request for a main-thread call
     /// among it.
-    fn collect_notices(&mut self) {
+    pub(crate) fn collect_notices(&mut self) {
         let mut raised = self.binding.take_raised();
         let binding = &mut self.binding;
         // A plugin that fails to list its items still asks for the menu.

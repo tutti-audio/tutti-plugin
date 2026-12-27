@@ -1,132 +1,134 @@
-use std::cell::Cell;
-use std::fmt;
-use std::marker::PhantomData;
+//! Replies whose answer is made on the plugin's main thread.
+//!
+//! A [`Reply`] may cross threads when its value may, so it cannot hold what stays on the main
+//! thread. That is kept in a table of the thread, and the reply holds its number. A reply dropped on
+//! another thread leaves the number for the main thread, which drops what it names at its next
+//! [`collect`].
 
-use tutti_plugin_types::{Error, ErrorKind, TryRecvError};
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
+use std::thread::{self, ThreadId};
 
-/// The answer to a call that some plugins cannot answer at once.
-///
-/// A CLAP or a VST 3 plugin has answered when the call returns, so the first
-/// [`try_recv`](Self::try_recv) gives the answer. Other formats load a plugin while your event loop
-/// runs: write your app as if any plugin may take its time, by keeping the reply and checking it
-/// again.
-///
-/// There is no call that waits. The plugin may need the main thread to finish, and that is the
-/// thread that would wait.
-///
-/// # Examples
-///
-/// ```no_run
-/// use tutti_plugin_host::{Plugin, Reply, TryRecvError};
-///
-/// /// Called once per frame of the user interface, while a plugin loads.
-/// fn check(loading: &mut Option<Reply<Plugin>>) {
-///     let Some(reply) = loading else { return };
-///     match reply.try_recv() {
-///         Ok(plugin) => println!("loaded {}", plugin.name()),
-///         Err(TryRecvError::Empty) => return,
-///         Err(TryRecvError::Failed(error)) => println!("failed: {error}"),
-///     }
-///     *loading = None;
-/// }
-/// ```
-#[must_use = "what the plugin answers is only seen through the reply"]
-pub struct Reply<T> {
-    answer: Cell<Answer<T>>,
-    /// An answer is made and taken on the main thread.
-    _main_thread: PhantomData<*const ()>,
+use tutti_plugin_types::{Error, ErrorKind, Reply, hosting};
+
+thread_local! {
+    static WAITING: RefCell<HashMap<u64, Box<dyn Any>>> = RefCell::new(HashMap::new());
+    static NEXT: Cell<u64> = const { Cell::new(0) };
+    /// The entries whose replies were dropped on other threads.
+    static DROPPED: Arc<Mutex<Vec<u64>>> = Arc::default();
 }
 
-/// Gives the answer once it has arrived. It is not called again after that.
-type Poll<T> = Box<dyn FnMut() -> Option<Result<T, Error>>>;
+type Poller<T> = Box<dyn FnMut(&mut Context<'_>) -> Poll<Result<T, Error>>>;
 
-enum Answer<T> {
-    Ready(Result<T, Error>),
-    Pending(Poll<T>),
-    Taken,
+/// The number of an entry of the table, which goes with the reply that holds it.
+struct Entry {
+    number: u64,
+    home: ThreadId,
+    dropped: Arc<Mutex<Vec<u64>>>,
 }
 
-impl<T> Reply<T> {
-    fn new(answer: Answer<T>) -> Reply<T> {
-        Reply {
-            answer: Cell::new(answer),
-            _main_thread: PhantomData,
+impl Drop for Entry {
+    fn drop(&mut self) {
+        match thread::current().id() == self.home {
+            true => remove(self.number),
+            false => self
+                .dropped
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(self.number),
         }
     }
+}
 
-    /// A reply that has its answer already.
-    pub(crate) fn answered(answer: Result<T, Error>) -> Reply<T> {
-        Reply::new(Answer::Ready(answer))
-    }
+/// Drops the entry `number` of this thread's table. Out of the borrow: what it holds may drop
+/// entries of its own.
+fn remove(number: u64) {
+    let removed = WAITING
+        .try_with(|waiting| waiting.try_borrow_mut().ok()?.remove(&number))
+        .ok()
+        .flatten();
+    drop(removed);
+}
 
-    /// A reply whose answer `poll` gives when it arrives.
-    pub(crate) fn pending(poll: impl FnMut() -> Option<Result<T, Error>> + 'static) -> Reply<T> {
-        Reply::new(Answer::Pending(Box::new(poll)))
-    }
+/// Drops what the replies of this thread that were dropped on other threads left behind. Every
+/// call into the library that a main thread makes again and again does this.
+pub(crate) fn collect() {
+    let Ok(dropped) = DROPPED.try_with(|dropped| {
+        std::mem::take(&mut *dropped.lock().unwrap_or_else(PoisonError::into_inner))
+    }) else {
+        return;
+    };
+    dropped.into_iter().for_each(remove);
+}
 
-    /// Returns the answer if it has arrived.
-    ///
-    /// # Errors
-    ///
-    /// - [`TryRecvError::Empty`]: there is no answer yet.
-    /// - [`TryRecvError::Failed`]: the call failed. The error is [`ErrorKind::Gone`] if you already
-    ///   took the answer.
-    pub fn try_recv(&self) -> Result<T, TryRecvError> {
-        let answer = match self.answer.replace(Answer::Taken) {
-            Answer::Ready(answer) => answer,
-            Answer::Pending(mut poll) => {
-                let Some(answer) = poll() else {
-                    self.answer.set(Answer::Pending(poll));
-                    return Err(TryRecvError::Empty);
-                };
-                answer
-            }
-            Answer::Taken => Err(Error::new(
-                ErrorKind::Gone,
-                "reply: the answer was taken already",
-            )),
+/// A reply that asks `poll` for its answer on the thread that calls this.
+pub(crate) fn on_main_thread<T: 'static>(
+    poll: impl FnMut(&mut Context<'_>) -> Poll<Result<T, Error>> + 'static,
+) -> Reply<T> {
+    collect();
+    let number = NEXT.replace(NEXT.get() + 1);
+    let poll: Poller<T> = Box::new(poll);
+    WAITING.with_borrow_mut(|waiting| waiting.insert(number, Box::new(poll)));
+    let entry = Entry {
+        number,
+        home: thread::current().id(),
+        dropped: DROPPED.with(Arc::clone),
+    };
+    hosting::on_this_thread(move |cx| {
+        // The whole of it, so that it is dropped with the reply and not before.
+        let entry = &entry;
+        collect();
+        let gone = || Error::new(ErrorKind::Gone, "reply: no answer will come");
+        // Taken out while it runs: it may call into the plugin, which may make another reply.
+        let Some(mut poll) = WAITING.with_borrow_mut(|waiting| waiting.remove(&entry.number))
+        else {
+            return Poll::Ready(Err(gone()));
         };
-        answer.map_err(TryRecvError::Failed)
-    }
-}
-
-impl<T: 'static> Reply<T> {
-    /// A reply with what `change` makes of this one's answer.
-    pub(crate) fn then<U>(
-        self,
-        change: impl FnOnce(Result<T, Error>) -> Result<U, Error> + 'static,
-    ) -> Reply<U> {
-        match self.answer.into_inner() {
-            Answer::Ready(answer) => Reply::answered(change(answer)),
-            Answer::Pending(mut poll) => {
-                let mut change = Some(change);
-                Reply::pending(move || {
-                    let answer = poll()?;
-                    Some(change.take()?(answer))
-                })
-            }
-            Answer::Taken => Reply::new(Answer::Taken),
+        let polled = match poll.downcast_mut::<Poller<T>>() {
+            Some(poll) => poll(cx),
+            None => Poll::Ready(Err(gone())),
+        };
+        if polled.is_pending() {
+            WAITING.with_borrow_mut(|waiting| waiting.insert(entry.number, poll));
         }
-    }
+        polled
+    })
 }
 
-impl<T> fmt::Debug for Reply<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Reply").finish_non_exhaustive()
-    }
+/// `reply` with its answer changed by `change`, on the thread that calls this.
+///
+/// `reply` is not looked at before the new reply is: what an answer does, such as putting an Audio
+/// Unit's view in the app's window, happens when the app looks, so that what it did meanwhile, such
+/// as closing the editor, is seen.
+pub(crate) fn then<T: 'static, U: 'static>(
+    mut reply: Reply<T>,
+    change: impl FnOnce(Result<T, Error>) -> Result<U, Error> + 'static,
+) -> Reply<U> {
+    let mut change = Some(change);
+    on_main_thread(move |cx| {
+        Pin::new(&mut reply)
+            .poll(cx)
+            .map(|answer| match change.take() {
+                Some(change) => change(answer),
+                None => Err(Error::new(ErrorKind::Gone, "reply: no answer will come")),
+            })
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
 
+    use tutti_plugin_types::TryRecvError;
+
     use super::*;
 
-    fn error(kind: ErrorKind) -> Error {
-        Error::new(kind, "test")
-    }
-
-    fn failed<T>(reply: &Reply<T>) -> ErrorKind {
+    fn failed<T>(reply: &mut Reply<T>) -> ErrorKind {
         match reply.try_recv() {
             Err(TryRecvError::Failed(error)) => error.kind(),
             Err(TryRecvError::Empty) => panic!("no answer"),
@@ -134,39 +136,102 @@ mod tests {
         }
     }
 
+    fn arrives(source: &Rc<Cell<Option<i32>>>) -> Reply<i32> {
+        let source = Rc::clone(source);
+        on_main_thread(move |_| match source.take() {
+            Some(value) => Poll::Ready(Ok(value)),
+            None => Poll::Pending,
+        })
+    }
+
     #[test]
-    fn a_pending_reply_answers_once_when_its_answer_arrives() {
-        let arrived = Rc::new(Cell::new(None));
-        let source = Rc::clone(&arrived);
-        let reply = Reply::pending(move || source.take().map(Ok));
+    fn a_reply_answers_once_when_its_answer_arrives() {
+        let source = Rc::new(Cell::new(None));
+        let mut reply = arrives(&source);
         assert!(matches!(reply.try_recv(), Err(TryRecvError::Empty)));
-        arrived.set(Some(7));
+        source.set(Some(7));
         assert_eq!(reply.try_recv().unwrap(), 7);
-        arrived.set(Some(8));
-        assert_eq!(failed(&reply), ErrorKind::Gone);
+        source.set(Some(8));
+        assert_eq!(failed(&mut reply), ErrorKind::Gone);
+        assert_eq!(Rc::strong_count(&source), 1, "nothing is left behind");
     }
 
     #[test]
     fn a_change_is_made_when_the_answer_arrives() {
-        let arrived = Rc::new(Cell::new(None));
-        let source = Rc::clone(&arrived);
-        let changed = Rc::new(Cell::new(false));
-        let mark = Rc::clone(&changed);
-        let reply = Reply::pending(move || source.take()).then(move |answer: Result<i32, _>| {
-            mark.set(true);
-            answer.map(|n| n + 1)
+        let source = Rc::new(Cell::new(None));
+        let mut changed = then(arrives(&source), |answer| answer.map(|n| n + 1));
+        assert!(matches!(changed.try_recv(), Err(TryRecvError::Empty)));
+        source.set(Some(7));
+        assert_eq!(changed.try_recv().unwrap(), 8);
+    }
+
+    /// An open of an editor, as the Audio Unit's: its view may be there from the start, and it goes
+    /// into the window when the app looks, unless the app has closed the editor by then.
+    #[test]
+    fn a_changed_reply_looks_at_its_answer_only_when_looked_at() {
+        let (is_closed, is_attached) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+        let open = on_main_thread({
+            let (is_closed, is_attached) = (Rc::clone(&is_closed), Rc::clone(&is_attached));
+            move |_| {
+                Poll::Ready(match is_closed.get() {
+                    true => Err(Error::new(ErrorKind::Gone, "closed on its way")),
+                    false => {
+                        is_attached.set(true);
+                        Ok(1)
+                    }
+                })
+            }
         });
-        assert!(matches!(reply.try_recv(), Err(TryRecvError::Empty)));
-        assert!(!changed.get());
-        arrived.set(Some(Ok(7)));
-        assert_eq!(reply.try_recv().unwrap(), 8);
-        assert_eq!(failed(&reply), ErrorKind::Gone);
+        let mut changed = then(open, |answer| answer);
+        assert!(!is_attached.get(), "nobody has looked");
+        is_closed.set(true);
+        assert_eq!(failed(&mut changed), ErrorKind::Gone);
+        assert!(!is_attached.get());
+    }
+
+    #[test]
+    fn a_reply_that_is_dropped_leaves_nothing() {
+        let source = Rc::new(Cell::new(None));
+        drop(arrives(&source));
+        assert_eq!(Rc::strong_count(&source), 1);
+    }
+
+    #[test]
+    fn another_thread_is_told_it_is_the_wrong_one() {
+        let source = Rc::new(Cell::new(None));
+        let mut reply = arrives(&source);
+        let (kind, mut reply) = std::thread::spawn(move || (failed(&mut reply), reply))
+            .join()
+            .unwrap();
+        assert_eq!(kind, ErrorKind::WrongThread);
+        // It is as it was, here.
+        source.set(Some(7));
+        assert_eq!(reply.try_recv().unwrap(), 7);
     }
 
     #[test]
     fn a_change_is_given_the_failure() {
-        let reply = Reply::<i32>::answered(Err(error(ErrorKind::Refused)))
-            .then(|answer| answer.map_err(|_| error(ErrorKind::Io)));
-        assert_eq!(failed(&reply), ErrorKind::Io);
+        let failed_reply = Reply::<i32>::ready(Err(Error::new(ErrorKind::Refused, "refused")));
+        let mut reply = then(failed_reply, |answer| {
+            answer.map_err(|_| Error::new(ErrorKind::Io, "changed"))
+        });
+        assert_eq!(failed(&mut reply), ErrorKind::Io);
+    }
+
+    #[test]
+    fn a_reply_dropped_on_another_thread_is_cleaned_up_here() {
+        let source = Rc::new(Cell::new(None));
+        let reply = arrives(&source);
+        std::thread::spawn(move || drop(reply)).join().unwrap();
+        assert_eq!(Rc::strong_count(&source), 2, "not from that thread");
+        collect();
+        assert_eq!(Rc::strong_count(&source), 1);
+    }
+
+    #[test]
+    fn blocking_for_an_answer_of_this_threads_run_loop_fails_at_once() {
+        let source = Rc::new(Cell::new(None));
+        let kind = arrives(&source).recv().unwrap_err().kind();
+        assert_eq!(kind, ErrorKind::WrongThread);
     }
 }

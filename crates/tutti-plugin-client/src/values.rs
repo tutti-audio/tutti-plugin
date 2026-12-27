@@ -4,6 +4,7 @@
 //! everything.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, MutexGuard};
 
 use tutti_param::ParamId;
@@ -15,12 +16,16 @@ use tutti_rt_seqlock::{
 };
 use tutti_units::Normalized;
 
+use crate::reports::next_mark;
+
 /// What the main side, and the thread that completes a restore, share.
 pub(crate) struct Values {
     set: Mutex<Set>,
     /// A guard for each restore the server has not answered. While there is one, no value is sent:
     /// one set after a restore was asked for must reach the plugin after the state.
     restoring: WriteGuards,
+    /// The mark of the last values written.
+    mark: AtomicU64,
 }
 
 /// In the carrier, a value of the plugin's own: the server's processor has it from the server, so
@@ -35,6 +40,9 @@ pub(crate) struct Set {
     params: Box<[(ParamId, Refusal)]>,
     /// The last value set in each slot, with the carrier's generation that includes it.
     values: Box<[Option<(Normalized, Generation)>]>,
+    /// How often each slot's value was replaced by one of the plugin's: a value taken before is
+    /// stale.
+    replacements: Box<[u64]>,
     carrier: SeqSlotsWriter<u64>,
     applied: Gauge<Generation>,
     /// For each restore the server has not answered, oldest first, the values that stand again if
@@ -62,11 +70,13 @@ pub(crate) fn channel(mut refusals: Vec<(ParamId, Option<Error>)>) -> (Arc<Value
         set: Mutex::new(Set {
             params,
             values: vec![None; slots].into_boxed_slice(),
+            replacements: vec![0; slots].into_boxed_slice(),
             carrier,
             applied,
             restores: VecDeque::new(),
         }),
         restoring: WriteGuards::default(),
+        mark: AtomicU64::new(0),
     });
     let waiting = Waiting {
         values: Arc::clone(&values),
@@ -77,6 +87,8 @@ pub(crate) fn channel(mut refusals: Vec<(ParamId, Option<Error>)>) -> (Arc<Value
         order: Vec::with_capacity(slots),
         epoch,
         restoring: false,
+        given: 0,
+        sent_mark: 0,
     };
     (values, waiting)
 }
@@ -85,6 +97,26 @@ impl Values {
     /// The main side. The audio thread never takes this lock.
     pub(crate) fn set(&self) -> MutexGuard<'_, Set> {
         self.set.lock()
+    }
+
+    /// Writes each of `values`, or none if one cannot be set, and returns their mark.
+    pub(crate) fn store_all(&self, values: &[(ParamId, Normalized)]) -> Result<u64, Error> {
+        let mut set = self.set();
+        for &(id, _) in values {
+            set.settable(id)?;
+        }
+        for &(id, value) in values {
+            set.store(id, value)?;
+        }
+        // Under the lock, so that the marks are in the order of the writes.
+        Ok(self.mark_written())
+    }
+
+    /// The mark of what has been written by now.
+    pub(crate) fn mark_written(&self) -> u64 {
+        let mark = next_mark();
+        self.mark.fetch_max(mark, Ordering::Release);
+        mark
     }
 
     /// A restore is asked for: every value set so far is dropped, and none is sent until the
@@ -132,6 +164,7 @@ impl Set {
         if let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id) {
             self.carrier.write(slot, PLUGINS);
             self.values[slot] = Some((value, self.carrier.written()));
+            self.replacements[slot] += 1;
         }
     }
 
@@ -162,6 +195,7 @@ impl Set {
     }
 
     fn drop_unsent(&mut self, slot: usize) {
+        self.replacements[slot] += 1;
         if self.values[slot].take().is_some() {
             self.carrier.write(slot, PLUGINS);
         }
@@ -189,6 +223,24 @@ impl Set {
     pub(crate) fn pending_of(&self, id: ParamId) -> Option<Normalized> {
         let slot = self.params.binary_search_by_key(&id, |(id, _)| *id).ok()?;
         self.pending_in(slot)
+    }
+
+    /// The pending values, each with how often its parameter's value has been replaced by the
+    /// plugin's: give both to [`is_replaced_since`](Self::is_replaced_since).
+    pub(crate) fn pending_marked(&self) -> Vec<(ParamId, Normalized, u64)> {
+        (0..self.params.len())
+            .filter_map(|slot| {
+                let value = self.pending_in(slot)?;
+                Some((self.params[slot].0, value, self.replacements[slot]))
+            })
+            .collect()
+    }
+
+    /// Whether the plugin has replaced the value of `id` since it had been replaced `times`.
+    pub(crate) fn is_replaced_since(&self, id: ParamId, times: u64) -> bool {
+        self.params
+            .binary_search_by_key(&id, |(id, _)| *id)
+            .is_ok_and(|slot| self.replacements[slot] != times)
     }
 
     /// Every value the plugin is not known to have taken, in id order.
@@ -260,6 +312,10 @@ pub(crate) struct Waiting {
     epoch: Epoch,
     /// A restore was unanswered at the last [`sweep`](Self::sweep): what waits is kept, not sent.
     restoring: bool,
+    /// The mark read before the last sweep: what was written up to it has been swept.
+    given: u64,
+    /// The mark of the values sent so far.
+    sent_mark: u64,
 }
 
 impl Waiting {
@@ -282,8 +338,10 @@ impl Waiting {
             order,
             epoch,
             restoring,
+            given,
             ..
         } = self;
+        *given = values.mark.load(Ordering::Acquire);
         *restoring = carrier.drain_guarded(&values.restoring, |slot, bits, of| {
             if of != *epoch {
                 for slot in order.drain(..) {
@@ -343,7 +401,17 @@ impl Waiting {
     /// A request carried the first `count`. With nothing left, answers how far the carrier is in
     /// the requests sent: what is [applied](Self::applied) once the server says the plugin has
     /// taken everything.
+    /// The mark of a request with `count` values: it says all given so far only when the request
+    /// carries all that waits.
+    pub(crate) fn mark_with(&self, count: usize) -> u64 {
+        match !self.restoring && count >= self.order.len() {
+            true => self.given,
+            false => self.sent_mark,
+        }
+    }
+
     pub(crate) fn sent(&mut self, count: usize) -> Option<Generation> {
+        self.sent_mark = self.mark_with(count);
         let count = count.min(self.order.len());
         for slot in self.order.drain(..count) {
             self.waiting[slot] = None;

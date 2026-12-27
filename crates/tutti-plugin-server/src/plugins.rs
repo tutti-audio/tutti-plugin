@@ -1,4 +1,5 @@
-//! The plugins of this server and the answers to what the client asks of them, all on the main thread.
+//! The plugins of this server and the answers to what the client asks of them, all on the main
+//! thread.
 
 mod active;
 #[cfg(feature = "ara")]
@@ -14,9 +15,9 @@ use std::ffi::OsString;
 use std::sync::Arc;
 
 use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
+use tutti_plugin_host::Plugin;
 use tutti_plugin_host::tutti_plugin_db::{Format, PluginId};
-use tutti_plugin_host::{Plugin, Reply};
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice, ParamId, Setup};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice, ParamId, Reply, Setup};
 use tutti_plugin_types::{Host, PluginSource, TryRecvError};
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{Answer, Ask, Hello, Message, PROTOCOL, Request, VERSION};
@@ -39,7 +40,8 @@ struct Instance {
     ara: ara::Extension,
 }
 
-/// A plugin that is being loaded. It answers when it is there, which for an Audio Unit is after the main loop has run.
+/// A plugin that is being loaded. It answers when it is there, which for an Audio Unit is after the
+/// main loop has run.
 struct Loading {
     id: InstanceId,
     call: u64,
@@ -64,7 +66,8 @@ pub(crate) struct Plugins {
     opening: Vec<editor::Opening>,
     /// What the editors' windows are made by.
     windows: os::Windows,
-    /// The editors their user or their plugin has closed, until [`finish`](Plugins::finish) ends them.
+    /// The editors their user or their plugin has closed, until [`finish`](Plugins::finish) ends
+    /// them.
     closing: Vec<InstanceId>,
     /// The app's audio workgroup.
     workgroup: CurrentWorkgroup,
@@ -102,7 +105,8 @@ impl Plugins {
         wire::encode("hello", &hello).is_ok_and(|bytes| self.channel.send(&bytes).is_ok())
     }
 
-    /// Takes one request; false for one that cannot be read. A client that is gone is found by the reader.
+    /// Takes one request; false for one that cannot be read. A client that is gone is found by the
+    /// reader.
     pub(crate) fn request(&mut self, message: &[u8], handles: Vec<OwnedHandle>) -> bool {
         let Ok(Request { call, plugin, ask }) = wire::decode(message) else {
             return false;
@@ -114,7 +118,10 @@ impl Plugins {
         };
         // Before a value is read, the controller is told what the blocks gave the plugin, as a take tells it: an
         // answer to a block that the client has seen is then in the value.
-        if matches!(ask, Ask::Value { .. } | Ask::IsBypassed) {
+        // What is read here is ordered with the notices: those from before the read go ahead of
+        // its answer, and none from after it.
+        let is_read = matches!(ask, Ask::ReadValues);
+        if is_read || matches!(ask, Ask::Value { .. } | Ask::IsBypassed) {
             self.notices(plugin);
         }
         let answer = match ask {
@@ -154,7 +161,9 @@ impl Plugins {
             ask => self.answer(plugin, ask, handles),
         };
         // As an app takes after each of its own calls: a notice raised on this thread runs no wake.
-        self.notices(plugin);
+        if !is_read {
+            self.notices(plugin);
+        }
         self.send(name, call, plugin, answer);
         true
     }
@@ -177,8 +186,9 @@ impl Plugins {
         !raised.is_empty() || loaded || opened || documents
     }
 
-    /// Ends what is to end: the activations whose audio threads have let them go on, then the editors that were closed.
-    /// Only the main loop's pass calls this, with no plugin on the stack ([`Served`](crate::os::Served)).
+    /// Ends what is to end: the activations whose audio threads have let them go on, then the
+    /// editors that were closed. Only the main loop's pass calls this, with no plugin on the stack
+    /// ([`Served`](crate::os::Served)).
     pub(crate) fn finish(&mut self) {
         let loaded: Vec<InstanceId> = self.plugins.keys().copied().collect();
         for id in loaded {
@@ -227,17 +237,25 @@ impl Plugins {
         let Some(instance) = self.plugins.get_mut(&plugin) else {
             return;
         };
-        let (notices, status) = match &mut instance.state {
-            State::Inactive(loaded) => (loaded.take_notices(), None),
-            State::Active(active) => active.take(),
+        let (notices, status, mark) = match &mut instance.state {
+            State::Inactive(loaded) => (loaded.take_notices(), None, None),
+            State::Active(active) => {
+                let mark = active.further(&instance.signal);
+                let (notices, status) = active.take();
+                (notices, status, mark)
+            }
         };
         self.tell_notices(plugin, notices);
+        if let Some(mark) = mark {
+            self.tell(&Message::Reached { plugin, mark });
+        }
         if let Some(counts) = status {
             self.tell(&Message::Status { plugin, counts });
         }
     }
 
-    /// Sends `notices`, but for the change of a run loop, which the server serves and the client has no use for.
+    /// Sends `notices`, but for the change of a run loop, which the server serves and the client
+    /// has no use for.
     fn tell_notices(&mut self, plugin: InstanceId, mut notices: Vec<Notice>) {
         notices.retain(|notice| *notice != Notice::RunLoopChanged);
         self.editor_notices(plugin, &mut notices);
@@ -267,8 +285,8 @@ impl Plugins {
         }
     }
 
-    /// Records that the activation of `id` is to end, which [`finish`](Plugins::finish) does once its audio thread has
-    /// stopped.
+    /// Records that the activation of `id` is to end, which [`finish`](Plugins::finish) does once
+    /// its audio thread has stopped.
     fn end(&mut self, id: InstanceId, call: u64, how: End) -> Result<(), Error> {
         self.active(how.name(), id)?.ending = Some((call, how));
         Ok(())
@@ -337,7 +355,15 @@ impl Plugins {
                 self.active(name, id)?.abandoned = true;
                 Ok(Answer::Done)
             }
-            Ask::Tell { id: param, value } => self.tell_value(name, id, param, value),
+            Ask::SetValues { mark, values } => self.set_values(name, id, mark, &values),
+            Ask::ReadValues => self.read_values(name, id),
+            Ask::Blocked => Ok(Answer::Blocked(
+                self.plugins
+                    .values()
+                    .filter_map(|instance| instance.signal.blocked_for())
+                    .max()
+                    .map(|time| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX)),
+            )),
             Ask::Activate { setup, wide, edits } => {
                 self.activate(name, id, setup, wide, &edits, handles)
             }
@@ -382,7 +408,7 @@ impl Plugins {
     /// Takes the plugins that are there, and answers their loads; true when there was one.
     fn take_loaded(&mut self) -> bool {
         let mut any = false;
-        for loading in std::mem::take(&mut self.loading) {
+        for mut loading in std::mem::take(&mut self.loading) {
             // Before the look: one raised after it wakes the main loop again.
             loading.signal.take();
             let answer = match loading.reply.try_recv() {
@@ -427,24 +453,38 @@ impl Plugins {
         Ok(Answer::Done)
     }
 
-    /// Gives the plugin's main side a value its processor gets with a block: a VST 3 edit controller, or an Audio Unit,
-    /// whose window is told of no value a block brings.
-    fn tell_value(
+    /// Gives the plugin's main side a value its processor gets with a block: a VST 3 edit
+    /// controller, or an Audio Unit, whose window is told of no value a block brings.
+    fn set_values(
         &mut self,
         name: &str,
         id: InstanceId,
-        param: ParamId,
-        value: Normalized,
+        mark: u64,
+        values: &[(ParamId, Normalized)],
     ) -> Result<Answer, Error> {
-        let refused = self
-            .active(name, id)?
-            .controller()?
-            .set_controller_value(param, value)
-            .is_err();
-        if refused {
-            self.tell_notices(id, vec![Notice::SetRefused { id: param }]);
+        let active = self.active(name, id)?;
+        active.told_mark = active.told_mark.max(mark);
+        let controller = active.controller()?;
+        let refused: Vec<Notice> = values
+            .iter()
+            .filter(|&&(param, value)| controller.set_controller_value(param, value).is_err())
+            .map(|&(param, _)| Notice::SetRefused { id: param })
+            .collect();
+        if !refused.is_empty() {
+            self.tell_notices(id, refused);
         }
         Ok(Answer::Done)
+    }
+
+    fn read_values(&mut self, name: &str, id: InstanceId) -> Result<Answer, Error> {
+        let controller = self.active(name, id)?.controller()?;
+        let params = controller.params()?;
+        let values = params
+            .into_iter()
+            .flatten()
+            .filter_map(|info| Some((info.id(), controller.value(info.id()).ok()?)))
+            .collect();
+        Ok(Answer::Values(values))
     }
 
     fn activate(
@@ -487,7 +527,8 @@ impl Plugins {
         answer
     }
 
-    /// Makes a request of a loaded plugin that is one call of it, or of its controller while it is active.
+    /// Makes a request of a loaded plugin that is one call of it, or of its controller while it is
+    /// active.
     fn call_plugin(&mut self, name: &str, id: InstanceId, ask: Ask<'_>) -> Result<Answer, Error> {
         let instance = self.plugins.get_mut(&id).ok_or_else(|| closed(name))?;
         match (&mut instance.state, ask) {

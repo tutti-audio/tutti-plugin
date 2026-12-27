@@ -67,8 +67,8 @@ fn put_midi(put: &mut Put<'_>, port: u16, channel: u16, message: Message) {
     put.u16(port);
     put.u16(channel);
     // The channel travels beside the bytes, as an event has it.
-    let bytes = MidiChannel::new(0).map(|zero| message.to_bytes(zero));
-    let bytes = bytes.as_ref().map_or(&[][..], |bytes| bytes.as_slice());
+    let bytes = message.to_bytes(MidiChannel::MIN);
+    let bytes = bytes.as_slice();
     put.u8(u8::try_from(bytes.len()).unwrap_or(0));
     put.bytes(bytes);
 }

@@ -86,7 +86,7 @@ fn shell_id() -> PluginId {
     PluginId::Clap(ClapId::new("org.example.ara-test.clap".to_owned()).expect("an id"))
 }
 
-fn get<T, E: std::fmt::Display>(reply: client::Reply<T, E>) -> T {
+fn get<T, E: std::fmt::Display>(mut reply: client::Reply<T, E>) -> T {
     reply.recv_timeout(LIMIT).unwrap_or_else(|e| panic!("{e}"))
 }
 
@@ -165,7 +165,7 @@ fn through_a_server(dir: &Path, plugin: &Path) -> Vec<(f64, f64)> {
     let exe = dir.join(name("ara-log-server"));
     std::fs::copy(built, &exe).expect("`cargo build -p tutti-plugin-contract --examples` first");
     let server = client::Server::spawn(exe, LIMIT).expect("starts");
-    let loaded = get(server.load(source(plugin), &host()));
+    let (loaded, _reports) = get(server.load(source(plugin), &host()));
     let factory = get(loaded.ara_factory()).expect("ARA");
     let initialized = get(factory.initialize(Generation::V2_3Final, AssertMode::Count))
         .with_audio_threads(NonZeroUsize::MIN);

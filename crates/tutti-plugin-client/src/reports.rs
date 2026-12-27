@@ -1,0 +1,529 @@
+//! What a server says of a plugin, as one stream.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::mem;
+use std::pin::Pin;
+use std::process::ExitStatus;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker};
+
+use futures_core::Stream;
+use tutti_plugin_types::{EditKind, Notice, Notices, ParamId};
+use tutti_rt_notify::Notifier;
+use tutti_units::{Losses, Normalized, Samples, Tail};
+
+/// A place in the order of what you give a plugin and what it says.
+///
+/// [`Controller::set_all`](crate::Controller::set_all),
+/// [`Setter::set_all`](crate::Setter::set_all) and
+/// [`Controller::read_values`](crate::Controller::read_values) return one, and a later one is
+/// greater.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_plugin_client::{Mark, Report, Reports};
+///
+/// /// Returns whether the plugin has what was given at `given`.
+/// fn has_arrived(reports: &mut Reports, given: Mark) -> bool {
+///     std::iter::from_fn(|| reports.try_next())
+///         .any(|report| matches!(report, Report::Reached(mark) if mark >= given))
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Mark(pub(crate) u64);
+
+/// One thing a server says of a plugin.
+///
+/// See [`Reports`].
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Report {
+    /// What the plugin reports.
+    Notice(Notice),
+    /// The answer to [`Controller::read_values`](crate::Controller::read_values): the values the
+    /// plugin had, with those still on their way to it in their place.
+    ///
+    /// Of several you have not taken, only the last comes.
+    ValuesRead {
+        /// What `read_values` returned.
+        at: Mark,
+        /// Each parameter that could be read, and its value.
+        values: Vec<(ParamId, Normalized)>,
+    },
+    /// The plugin has every value given up to this mark. What it reported before it had them came
+    /// before this.
+    Reached(Mark),
+    /// So many reports did not fit and were dropped. Only gestures, groups of edits and requests to
+    /// clear a parameter are ever dropped: take a gesture you saw begin as ended, and read the
+    /// values again.
+    Lost(Losses),
+    /// The server ended. Nothing follows.
+    Ended(Exit),
+}
+
+/// How a server ended.
+///
+/// See [`Server::ended`](crate::Server::ended).
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_plugin_client::{Exit, ExitCause};
+///
+/// fn report(exit: Exit) {
+///     match exit.cause() {
+///         ExitCause::TimedOut => println!("a plugin hung"),
+///         ExitCause::Killed => println!("you killed the server"),
+///         _ => println!("the server ended: {:?}", exit.status()),
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Exit {
+    pub(crate) status: Option<ExitStatus>,
+    pub(crate) cause: ExitCause,
+}
+
+impl Exit {
+    /// Returns the status of the process, or `None` if the system did not give one.
+    ///
+    /// See [`Exit`]'s [examples](Exit#examples).
+    #[must_use]
+    pub fn status(&self) -> Option<ExitStatus> {
+        self.status
+    }
+
+    /// Returns why the process ended.
+    ///
+    /// See [`Exit`]'s [examples](Exit#examples).
+    #[must_use]
+    pub fn cause(&self) -> ExitCause {
+        self.cause
+    }
+}
+
+/// Why a server ended.
+///
+/// See [`Exit`]'s [examples](Exit#examples).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ExitCause {
+    /// It ended by itself, as when a plugin crashes it.
+    Exited,
+    /// You killed it.
+    Killed,
+    /// It was killed for passing one of its [`Timeouts`](crate::Timeouts).
+    TimedOut,
+}
+
+/// The number of the last mark given. One for the process, so that no two are the same.
+static LAST_MARK: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn next_mark() -> u64 {
+    LAST_MARK.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// The most gesture and group markers kept.
+const MAX_MARKERS: usize = 4096;
+
+/// The reports not yet taken, and who waits for one.
+#[derive(Debug, Default)]
+pub(crate) struct Queue {
+    items: Mutex<Items>,
+    /// The tail, as [`pack`] writes it.
+    tail: AtomicU64,
+}
+
+#[derive(Default)]
+struct Items {
+    /// Each with its number, which only grows.
+    reports: VecDeque<(u64, Report)>,
+    next: u64,
+    waker: Option<Waker>,
+    notifier: Option<Notifier>,
+    markers: usize,
+    clears: usize,
+    is_closed: bool,
+    /// Every report dropped since the plugin was loaded.
+    lost: Losses,
+}
+
+impl fmt::Debug for Items {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Items")
+            .field("reports", &self.reports)
+            .field("is_closed", &self.is_closed)
+            .finish_non_exhaustive()
+    }
+}
+
+fn is_marker(notice: &Notice) -> bool {
+    matches!(
+        notice,
+        Notice::EditGroupBegin
+            | Notice::EditGroupEnd
+            | Notice::Edit {
+                kind: EditKind::Begin | EditKind::End,
+                ..
+            }
+    )
+}
+
+impl Items {
+    fn add(&mut self, report: Report) {
+        self.next += 1;
+        self.reports.push_back((self.next, report));
+    }
+
+    /// A loss is told after everything it may have cut. At most two [`Report::Lost`] wait: one with
+    /// reports behind it stays where it is, so that losses that do not stop cannot keep it from the
+    /// reader, and the later ones are counted in a second, which moves to the end as it grows.
+    fn lose(&mut self, mut losses: Losses) {
+        self.lost += losses;
+        let is_lost = |(_, report): &(u64, Report)| matches!(report, Report::Lost(_));
+        let first = self.reports.iter().position(is_lost);
+        let last = self.reports.iter().rposition(is_lost);
+        let is_at_end = last.is_some_and(|at| at + 1 == self.reports.len());
+        if let Some(at) = last.filter(|_| first != last || is_at_end)
+            && let Some((_, Report::Lost(before))) = self.remove(at)
+        {
+            losses += before;
+        }
+        self.add(Report::Lost(losses));
+    }
+
+    /// Takes the report at `at` out. Marks it leaves side by side are one, the later: nothing is
+    /// between them any more.
+    fn remove(&mut self, at: usize) -> Option<(u64, Report)> {
+        let removed = self.reports.remove(at);
+        let is_mark = |at: usize| matches!(self.reports.get(at), Some((_, Report::Reached(_))));
+        if at > 0 && is_mark(at - 1) && is_mark(at) {
+            self.reports.remove(at - 1);
+        }
+        removed
+    }
+
+    /// Removes the report `is_old` finds, which `new` replaces at the end.
+    fn replace(&mut self, is_old: impl Fn(&Report) -> bool, new: Report) {
+        if let Some(at) = self.reports.iter().rposition(|(_, old)| is_old(old)) {
+            self.remove(at);
+        }
+        self.add(new);
+    }
+
+    fn push(&mut self, report: Report) {
+        match report {
+            Report::Notice(notice) => self.notice(notice),
+            // Adjacent ones say the same as the later.
+            Report::Reached(mark) => match self.reports.back_mut() {
+                Some((_, Report::Reached(last))) => *last = mark.max(*last),
+                _ => self.add(Report::Reached(mark)),
+            },
+            Report::ValuesRead { .. } => {
+                self.replace(|old| matches!(old, Report::ValuesRead { .. }), report)
+            }
+            Report::Lost(lost) => self.lose(lost),
+            Report::Ended(_) => self.add(report),
+        }
+    }
+
+    fn notice(&mut self, notice: Notice) {
+        if is_marker(&notice) {
+            if self.markers == MAX_MARKERS {
+                self.lose(Losses::lost(1));
+            } else {
+                self.markers += 1;
+                self.add(Report::Notice(notice));
+            }
+            return;
+        }
+        if let Notice::Edit { id, .. } = notice {
+            self.edit(id, notice);
+            return;
+        }
+        let same = self.reports.iter().rposition(|(_, report)| {
+            let Report::Notice(old) = report else {
+                return false;
+            };
+            match (old, &notice) {
+                (Notice::SetRefused { id }, Notice::SetRefused { id: other })
+                | (
+                    Notice::ParamClearRequested { id, .. },
+                    Notice::ParamClearRequested { id: other, .. },
+                ) => id == other,
+                (old, new) => mem::discriminant(old) == mem::discriminant(new),
+            }
+        });
+        let old = same.and_then(|at| self.remove(at));
+        if old.is_none() && matches!(notice, Notice::ParamClearRequested { .. }) {
+            if self.clears == Notices::MAX_PARAM_CLEARS {
+                self.lose(Losses::lost(1));
+                return;
+            }
+            self.clears += 1;
+        }
+        // Merged by the rule of a take of notices.
+        let mut merged = Notices::default();
+        if let Some((_, Report::Notice(old))) = old {
+            merged.push(old);
+        }
+        merged.push(notice);
+        for notice in merged {
+            self.add(Report::Notice(notice));
+        }
+    }
+
+    /// A value the user set replaces the one of the same parameter before it, within one gesture
+    /// and one group.
+    fn edit(&mut self, id: ParamId, notice: Notice) {
+        for at in (0..self.reports.len()).rev() {
+            let Report::Notice(old) = &self.reports[at].1 else {
+                continue;
+            };
+            match old {
+                Notice::EditGroupBegin | Notice::EditGroupEnd => break,
+                Notice::Edit { id: of, kind } if *of == id => {
+                    if matches!(kind, EditKind::Value(_)) {
+                        self.remove(at);
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+        self.add(Report::Notice(notice));
+    }
+
+    fn take(&mut self) -> Option<Report> {
+        let (_, report) = self.reports.pop_front()?;
+        if let Report::Notice(notice) = &report {
+            if is_marker(notice) {
+                self.markers -= 1;
+            } else if matches!(notice, Notice::ParamClearRequested { .. }) {
+                self.clears -= 1;
+            }
+        }
+        Some(report)
+    }
+}
+
+impl Queue {
+    fn items(&self) -> MutexGuard<'_, Items> {
+        self.items.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wakes whoever waits, after `change`. Nothing of theirs runs under the lock.
+    fn change(&self, change: impl FnOnce(&mut Items)) {
+        let (waker, notifier) = {
+            let mut items = self.items();
+            if items.is_closed {
+                return;
+            }
+            change(&mut items);
+            (items.waker.take(), items.notifier.clone())
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+        if let Some(notifier) = notifier {
+            notifier.notify();
+        }
+    }
+
+    pub(crate) fn push(&self, report: Report) {
+        self.change(|items| items.push(report));
+    }
+
+    /// No more will come.
+    pub(crate) fn close(&self) {
+        self.change(|items| items.is_closed = true);
+    }
+
+    /// The number of the last report so far.
+    pub(crate) fn position(&self) -> u64 {
+        self.items().next
+    }
+
+    /// The edits not yet taken.
+    pub(crate) fn edits(&self) -> Vec<Notice> {
+        let items = self.items();
+        let edits = items.reports.iter().filter_map(|(_, report)| match report {
+            Report::Notice(notice @ Notice::Edit { .. }) => Some(notice.clone()),
+            _ => None,
+        });
+        edits.collect()
+    }
+
+    /// Changes or drops each notice not yet taken that came by `position`, as `change` says.
+    pub(crate) fn retain_before(&self, position: u64, change: impl Fn(&Notice) -> Option<Notice>) {
+        let mut items = self.items();
+        let reports = mem::take(&mut items.reports);
+        items.reports = reports
+            .into_iter()
+            .filter_map(|(number, report)| match report {
+                Report::Notice(notice) if number <= position => {
+                    change(&notice).map(|notice| (number, Report::Notice(notice)))
+                }
+                other => Some((number, other)),
+            })
+            .collect();
+    }
+
+    pub(crate) fn losses(&self) -> Losses {
+        self.items().lost
+    }
+
+    pub(crate) fn set_tail(&self, tail: Tail) {
+        self.tail.store(pack(tail), Ordering::Release);
+    }
+
+    pub(crate) fn tail(&self) -> Tail {
+        unpack(self.tail.load(Ordering::Acquire))
+    }
+}
+
+/// A tail as one number: the three without a length are the three greatest, and 0 is unknown.
+fn pack(tail: Tail) -> u64 {
+    match tail {
+        Tail::Unbounded => u64::MAX,
+        Tail::None => u64::MAX - 1,
+        Tail::Finite(frames) => {
+            u64::try_from(frames.get())
+                .unwrap_or(u64::MAX)
+                .min(u64::MAX - 3)
+                + 1
+        }
+        _ => 0,
+    }
+}
+
+fn unpack(packed: u64) -> Tail {
+    const NONE: u64 = u64::MAX - 1;
+    match packed {
+        0 => Tail::Unknown,
+        u64::MAX => Tail::Unbounded,
+        NONE => Tail::None,
+        frames => Tail::Finite(Samples::new(
+            usize::try_from(frames - 1).unwrap_or(usize::MAX),
+        )),
+    }
+}
+
+/// What the server says of one plugin, in the order it happened.
+///
+/// You get one with each plugin, from [`Server::load`](crate::Server::load), and it follows the
+/// plugin through its activations. It is a [`Stream`]; without an executor, read it with
+/// [`try_next`](Self::try_next). It ends after [`Report::Ended`], or when the plugin is closed. It
+/// does not keep the server running.
+///
+/// Reports that say the same are merged while you have not taken them, so the stream stays small
+/// however seldom you read it. A value your user set is replaced by a later one of the same
+/// parameter, so the last value of each parameter is never lost. [`Report::Ended`],
+/// [`Report::ValuesRead`], [`Report::Reached`] and every notice of the plugin's except gestures,
+/// groups and requests to clear are never dropped.
+///
+/// A value of before a gesture or a group is kept beside one from within it, so unread the stream
+/// can hold one value of each parameter for each such stretch: fewer than 4096 stretches, times the
+/// number of parameters.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_plugin_client::{EditKind, Notice, Report, Reports};
+///
+/// fn read(reports: &mut Reports) {
+///     while let Some(report) = reports.try_next() {
+///         match report {
+///             Report::Notice(Notice::Edit { id, kind: EditKind::Value(value) }) => {
+///                 println!("the user set {id:?} to {value:?}");
+///             }
+///             Report::Ended(exit) => println!("the server ended: {exit:?}"),
+///             _ => {}
+///         }
+///     }
+/// }
+/// ```
+#[derive(Debug)]
+pub struct Reports {
+    queue: Arc<Queue>,
+}
+
+impl Reports {
+    pub(crate) fn new(queue: Arc<Queue>) -> Reports {
+        Reports { queue }
+    }
+
+    /// Returns the next report, or `None` if there is none now. It never waits.
+    ///
+    /// See [`Reports`]'s [examples](Reports#examples).
+    pub fn try_next(&mut self) -> Option<Report> {
+        self.queue.items().take()
+    }
+
+    /// Returns whether no more reports will come. Those that came before can still be read.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(reports: &mut tutti_plugin_client::Reports) {
+    /// while let Some(report) = reports.try_next() {
+    ///     println!("{report:?}");
+    /// }
+    /// let is_over = reports.is_closed();
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.queue.items().is_closed
+    }
+
+    /// Wakes `notifier` whenever a report comes, for a consumer that waits on its listener in place
+    /// of polling the stream. One that came before wakes it at once.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_rt_notify::Notifiers;
+    ///
+    /// # async fn example(mut reports: tutti_plugin_client::Reports) {
+    /// let (notifiers, _tick) = Notifiers::new();
+    /// let (notifier, mut listener) = notifiers.notifier();
+    /// reports.set_notifier(notifier);
+    /// loop {
+    ///     while let Some(report) = reports.try_next() {
+    ///         println!("{report:?}");
+    ///     }
+    ///     listener.notified().await;
+    /// }
+    /// # }
+    /// ```
+    pub fn set_notifier(&mut self, notifier: Notifier) {
+        let mut items = self.queue.items();
+        if !items.reports.is_empty() || items.is_closed {
+            notifier.notify();
+        }
+        items.notifier = Some(notifier);
+    }
+}
+
+impl Stream for Reports {
+    type Item = Report;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Report>> {
+        let mut items = self.queue.items();
+        match items.take() {
+            Some(report) => Poll::Ready(Some(report)),
+            None if items.is_closed => Poll::Ready(None),
+            None => {
+                items.waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

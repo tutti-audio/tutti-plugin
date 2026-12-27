@@ -6,7 +6,7 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tutti_plugin_client::{ErrorKind, Notice, Server, State, StatePurpose};
+use tutti_plugin_client::{ErrorKind, Notice, Report, Server, State, StatePurpose};
 use tutti_plugin_db::{ClapId, ClassUid, PluginId};
 use tutti_plugin_types::{Host, PluginSource};
 use tutti_shared_plugin::transcript::{self, Saved};
@@ -47,7 +47,7 @@ fn main() -> ExitCode {
                 _ => PluginId::Vst3(ClassUid::from(bytes)),
             };
             let source = PluginSource::new(&args[3]).with_id(id);
-            let mut plugin = server
+            let (mut plugin, mut reports) = server
                 .load(source, &Host::new("orphan", "1.0"))
                 .recv()
                 .expect("loaded");
@@ -62,7 +62,12 @@ fn main() -> ExitCode {
                 .restore(&State::new(blob), StatePurpose::Project)
                 .recv()
                 .expect("restored");
-            let notices = plugin.take_notices();
+            let notices: Vec<Notice> = std::iter::from_fn(|| reports.try_next())
+                .filter_map(|report| match report {
+                    Report::Notice(notice) => Some(notice),
+                    _ => None,
+                })
+                .collect();
             assert!(
                 notices
                     .iter()

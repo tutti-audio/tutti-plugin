@@ -7,8 +7,11 @@ use std::time::Duration;
 use tutti_plugin_types::{Error, ErrorKind, Host, InstanceId, PluginSource};
 
 use crate::connection::Connection;
+use crate::connection::Killer;
 use crate::plugin::Identity;
-use crate::reply::another;
+use crate::reply::{another, ready};
+use crate::reports::{Exit, Reports};
+use crate::watchdog::Timeouts;
 use crate::{Plugin, Reply};
 use tutti_plugin_wire::{Answer, Ask};
 
@@ -42,7 +45,7 @@ pub(crate) fn next_id() -> InstanceId {
 /// let server = Server::spawn(program, timeout)?;
 ///
 /// let host = Host::new("my app", "1.0");
-/// let plugin = server.load("Synth.clap", &host).recv_timeout(timeout)?;
+/// let (plugin, reports) = server.load("Synth.clap", &host).recv_timeout(timeout)?;
 /// # Ok(())
 /// # }
 /// ```
@@ -85,13 +88,13 @@ impl Server {
     /// A relative path starts from the folder your app was in when it started the server.
     ///
     /// See [`Server`]'s [examples](Server#examples).
-    pub fn load(&self, source: impl Into<PluginSource>, host: &Host) -> Reply<Plugin> {
+    pub fn load(&self, source: impl Into<PluginSource>, host: &Host) -> Reply<(Plugin, Reports)> {
         let source = source.into();
         if let Err(error) = source.format() {
-            return Reply::failed(error, Arc::clone(&self.connection));
+            return ready(Err(error), Arc::clone(&self.connection));
         }
         let instance = next_id();
-        self.connection.add(instance, host.notify());
+        let reports = self.connection.add(instance, host.notify());
         let ask = Ask::Load {
             file: source.path().map(|path| path.as_os_str().to_owned()),
             id: source.id().cloned(),
@@ -110,7 +113,8 @@ impl Server {
                     name,
                 }) => {
                     let identity = Arc::new(Identity { plugin_id, name });
-                    Ok(Plugin::new(connection, instance, identity, editor))
+                    let plugin = Plugin::new(connection, instance, identity, editor);
+                    Ok((plugin, Reports::new(reports)))
                 }
                 Ok(_) => {
                     connection.remove(instance);
@@ -130,6 +134,56 @@ impl Server {
     /// and so does everything new you ask of the server.
     pub fn kill(&self) {
         self.connection.kill();
+    }
+
+    /// Returns a [`Killer`], which kills the server from any thread, the audio thread among them.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(server: &tutti_plugin_client::Server) {
+    /// let killer = server.killer();
+    /// std::thread::spawn(move || killer.kill());
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn killer(&self) -> Killer {
+        self.connection.killer()
+    }
+
+    /// Returns a reply that is answered when the server ends, by itself or not. Each plugin's
+    /// [`Reports`] also says so, as its last report.
+    ///
+    /// Waiting on it keeps the server running.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # async fn example(server: &tutti_plugin_client::Server)
+    /// # -> Result<(), tutti_plugin_client::Error> {
+    /// let exit = server.ended().await?;
+    /// println!("ended: {:?}, {:?}", exit.cause(), exit.status());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn ended(&self) -> Reply<Exit> {
+        self.connection.ended()
+    }
+
+    /// Sets how long the server may take before it is killed as hanging. See [`Timeouts`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    /// use tutti_plugin_client::Timeouts;
+    ///
+    /// # fn example(server: &tutti_plugin_client::Server) {
+    /// server.set_timeouts(Timeouts::new().with_call(Duration::from_secs(30)));
+    /// # }
+    /// ```
+    pub fn set_timeouts(&self, timeouts: Timeouts) {
+        self.connection.set_timeouts(timeouts);
     }
 
     /// Returns how the server process ended, or `None` while it is running.

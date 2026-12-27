@@ -214,8 +214,8 @@ pub enum ProcessStatus {
 ///
 /// # Details
 ///
-/// - When your user moves a knob in the plugin's window, that is not in here. You get it from
-///   `Controller::take_notices`.
+/// - When your user moves a knob in the plugin's window, that is not in here. You get it as a
+///   [`Notice`](crate::Notice).
 /// - These are never in the lists, and are counted in [`losses`](Self::losses):
 ///   - system messages other than SysEx
 ///   - a value for a single note

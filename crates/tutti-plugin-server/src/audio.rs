@@ -10,10 +10,10 @@
 //! scope: the plugin runs without a pause, and may block.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arrayvec::ArrayVec;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
@@ -44,6 +44,11 @@ pub(crate) struct Signal {
     stopped: AtomicBool,
     /// The restores the main thread has run in this activation.
     restores: AtomicU32,
+    /// The mark of the last values the processor has been given.
+    reached: AtomicU64,
+    /// When the block it is in began, in nanoseconds after `started`, or 0.
+    block_began: AtomicU64,
+    started: Instant,
 }
 
 impl Signal {
@@ -55,6 +60,9 @@ impl Signal {
             in_block: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             restores: AtomicU32::new(0),
+            reached: AtomicU64::new(0),
+            block_began: AtomicU64::new(0),
+            started: Instant::now(),
         }
     }
 
@@ -89,6 +97,23 @@ impl Signal {
     pub(crate) fn begin(&self) {
         self.stopped.store(false, Ordering::Release);
         self.restores.store(0, Ordering::Release);
+        self.reached.store(0, Ordering::Release);
+    }
+
+    pub(crate) fn reached(&self) -> u64 {
+        self.reached.load(Ordering::Acquire)
+    }
+
+    /// How long the audio thread has been in the block it is in, if it is in one.
+    pub(crate) fn blocked_for(&self) -> Option<Duration> {
+        match self.block_began.load(Ordering::Acquire) {
+            0 => None,
+            began => Some(
+                self.started
+                    .elapsed()
+                    .saturating_sub(Duration::from_nanos(began)),
+            ),
+        }
     }
 }
 
@@ -254,6 +279,8 @@ fn run<F: Width>(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         signal.in_block.store(true, Ordering::SeqCst);
+        let began = u64::try_from(signal.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        signal.block_began.store(began.max(1), Ordering::Release);
         if let Some(membership) = &mut membership {
             membership.update();
         }
@@ -266,10 +293,16 @@ fn run<F: Width>(
             let left = runner.processor.take_for_controller();
             let wake = runner.wakes.block(left, answer.gesture, answer.frames);
             drop(realtime);
-            wake
+            // After the block's notices have gone to the controller, which the main thread sends
+            // ahead of the mark.
+            let is_further = signal.reached.fetch_max(answer.mark, Ordering::AcqRel) < answer.mark;
+            wake || is_further
         });
+        signal.block_began.store(0, Ordering::Release);
         signal.in_block.store(false, Ordering::SeqCst);
-        // What a plugin raises itself runs its wake, in the block or later.
+        // What a plugin raises itself runs its wake, in the block or later. A block with new values
+        // wakes too, for their mark: an atomic alone while the main loop has a wake to take, else
+        // one write that never blocks.
         if wake {
             signal.raise();
         }
@@ -342,12 +375,15 @@ struct Answered {
     frames: usize,
     /// A gesture began or ended in it.
     gesture: bool,
+    /// The mark of the request's values, once the processor has them.
+    mark: u64,
 }
 
 impl<F: Float> BlockRunner<F> {
     /// Runs the request of `len` bytes and writes its reply.
     fn answer(&mut self, len: usize, restores: u32) -> Answered {
-        let done = self.run(len, restores);
+        let mut mark = 0;
+        let done = self.run(len, restores, &mut mark);
         let (frames, status, failed) = match done {
             Ok((frames, status)) => (frames, status, None),
             Err(failed) => (0, None, Some(failed)),
@@ -377,12 +413,18 @@ impl<F: Float> BlockRunner<F> {
             len: put.written().unwrap_or(0),
             frames,
             gesture,
+            mark,
         }
     }
 
     /// Reads the request and runs it. Returns the frames of audio the reply carries, and what the
     /// plugin answered to a block.
-    fn run(&mut self, len: usize, restores: u32) -> Result<(usize, Option<ProcessStatus>), Failed> {
+    fn run(
+        &mut self,
+        len: usize,
+        restores: u32,
+        mark: &mut u64,
+    ) -> Result<(usize, Option<ProcessStatus>), Failed> {
         let BlockRunner {
             processor,
             shape,
@@ -403,6 +445,7 @@ impl<F: Float> BlockRunner<F> {
             }
         })
         .ok_or(Failed::Request)?;
+        *mark = header.mark;
         let reset = match header.reset {
             true => processor.reset().map_err(Failed::Reset),
             false => Ok(()),

@@ -37,6 +37,7 @@ serde = [
 [dependencies]
 serde = { workspace = true, optional = true }
 bitflags.workspace = true
+futures-channel.workspace = true
 dpi.workspace = true
 rgb.workspace = true
 # The ids a plugin is named by, and the rows a source is made from.

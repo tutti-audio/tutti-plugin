@@ -58,7 +58,7 @@ const SOURCE: AudioSourceId = AudioSourceId::new(1);
 const MODIFICATION: AudioModificationId = AudioModificationId::new(1);
 const CONTEXT: MusicalContextId = MusicalContextId::new(1);
 
-fn answer<T, E: std::fmt::Display>(reply: client::Reply<T, E>) -> Result<T, E> {
+fn answer<T, E: std::fmt::Display>(mut reply: client::Reply<T, E>) -> Result<T, E> {
     reply.recv_timeout(LIMIT).map_err(|e| match e {
         client::RecvTimeoutError::Failed(error) => error,
         other => panic!("the server did not answer: {other}"),
@@ -81,6 +81,7 @@ fn load(server: &client::Server, rig: &Rig, format: Format) -> client::Plugin {
         PluginSource::new(rig.file(format)).with_id(id),
         &Host::new("ara", "1"),
     ))
+    .0
 }
 
 fn initialized(plugin: &client::Plugin) -> client::ara::Initialized {
@@ -838,7 +839,7 @@ fn an_answer_that_ends_a_reader_comes_after_the_app_s_is_dropped() {
             edit.destroy_playback_region(REGION);
             edit.destroy_audio_modification(MODIFICATION);
             edit.destroy_audio_source(SOURCE);
-            let finished = edit.finish();
+            let mut finished = edit.finish();
             watch.entered.recv_timeout(LIMIT).expect("the drop begins");
             assert!(matches!(
                 finished.try_recv(),
@@ -846,7 +847,7 @@ fn an_answer_that_ends_a_reader_comes_after_the_app_s_is_dropped() {
             ));
             Box::new(move || assert!(get(finished).is_ok()))
         } else {
-            let disabled = document.disable_samples_access(SOURCE);
+            let mut disabled = document.disable_samples_access(SOURCE);
             watch.entered.recv_timeout(LIMIT).expect("the drop begins");
             assert!(matches!(
                 disabled.try_recv(),
@@ -925,7 +926,7 @@ fn what_a_plugin_tells_runs_the_notify_of_its_host() {
     let host = Host::new("ara", "1").with_notify(move || {
         let _ = woken.send(());
     });
-    let plugin = get(server.load(
+    let (plugin, _reports) = get(server.load(
         PluginSource::new(rig.file(Format::Clap)).with_id(shell_id(Format::Clap)),
         &host,
     ));

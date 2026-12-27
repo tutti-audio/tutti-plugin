@@ -37,13 +37,17 @@ impl Group {
         let child = command.process_group(0).spawn()?;
         let group = Group {
             id: Pid::from_child(&child),
-            reaped: Mutex::new(false),
+            // Initialized here, as macOS allocates a lock at its first use and `kill` must not.
+            reaped: Mutex::new_initialized(false),
         };
         Ok((Leader(child), group))
     }
 
+    /// Never waits: the lock is only ever held to do this, or to say that there is nothing left to.
     pub(crate) fn kill(&self) {
-        let reaped = self.reaped.lock();
+        let Some(reaped) = self.reaped.try_lock() else {
+            return;
+        };
         if !*reaped {
             // Fails only when nothing of the group is left to signal.
             let _ = kill_process_group(self.id, Signal::KILL);

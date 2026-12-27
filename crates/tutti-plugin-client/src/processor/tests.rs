@@ -50,6 +50,7 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
         Arc::new(Gestures::new(std::iter::empty())),
         Arc::default(),
         Arc::new(()),
+        Arc::default(),
     );
     let value = Normalized::new(0.5).expect("in range");
     let block = || Process::new(Samples::new(64));
@@ -114,6 +115,7 @@ fn a_gesture_of_a_late_answer_is_known() {
         gestures,
         Arc::default(),
         Arc::new(()),
+        Arc::default(),
     );
     let mut out = Output::new(&Default::default());
 
@@ -174,6 +176,7 @@ fn late_sysex_messages_come_with_the_next_block_or_are_counted() {
         gestures,
         Arc::default(),
         Arc::new(()),
+        Arc::default(),
     );
     let mut out = Output::new(&Default::default());
     // Answers a flush with one SysEx message of five bytes, numbered `n`, at offset 3.
@@ -264,6 +267,7 @@ fn a_spinning_wait_takes_an_answer_and_ends_at_its_deadline() {
         Arc::new(Gestures::new(std::iter::empty())),
         Arc::default(),
         Arc::new(()),
+        Arc::default(),
     );
     processor.set_spin(Duration::MAX);
     let mut out = Output::new(&Default::default());
@@ -329,6 +333,7 @@ fn processor() -> (Processor<f32>, Responder) {
         Arc::new(Gestures::new(std::iter::empty())),
         Arc::default(),
         Arc::new(()),
+        Arc::default(),
     );
     (processor, server)
 }

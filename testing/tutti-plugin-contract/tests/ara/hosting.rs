@@ -50,7 +50,7 @@ pub(crate) fn example(name: &str) -> PathBuf {
 }
 
 /// Waits for a server's answer to an ARA call.
-fn answer<T>(reply: &client::Reply<T, Error>) -> Result<T, Error> {
+fn answer<T>(reply: &mut client::Reply<T, Error>) -> Result<T, Error> {
     reply.recv_timeout(LIMIT).map_err(|e| match e {
         client::RecvTimeoutError::Failed(error) => error,
         other => panic!("the server did not answer: {other}"),
@@ -58,7 +58,7 @@ fn answer<T>(reply: &client::Reply<T, Error>) -> Result<T, Error> {
 }
 
 /// Waits for a server's answer to a plugin call.
-fn answered<T, E: std::fmt::Display>(reply: &client::Reply<T, E>) -> T {
+fn answered<T, E: std::fmt::Display>(reply: &mut client::Reply<T, E>) -> T {
     reply
         .recv_timeout(LIMIT)
         .unwrap_or_else(|e| panic!("the server did not answer: {e}"))
@@ -126,7 +126,7 @@ impl Hosting {
                 tutti_plugin_contract::load_in_process(source, host, main_thread())
                     .unwrap_or_else(|e| panic!("the plugin does not load: {e}")),
             ),
-            Hosting::Server(server) => Plugin::Remote(answered(&server.load(source, &host))),
+            Hosting::Server(server) => Plugin::Remote(answered(&mut server.load(source, &host)).0),
         }
     }
 }
@@ -140,7 +140,7 @@ impl Plugin {
     pub(crate) fn ara_factory(&self) -> Result<Option<Factory>, Error> {
         match self {
             Plugin::Local(plugin) => Ok(plugin.ara_factory(main_thread())?.map(Factory::Local)),
-            Plugin::Remote(plugin) => Ok(answer(&plugin.ara_factory())?.map(Factory::Remote)),
+            Plugin::Remote(plugin) => Ok(answer(&mut plugin.ara_factory())?.map(Factory::Remote)),
         }
     }
 
@@ -155,7 +155,8 @@ impl Plugin {
                 .bind_ara(document, known, assigned)
                 .map(ExtensionInstance::Local),
             (Plugin::Remote(plugin), Document::Remote(document)) => {
-                answer(&plugin.bind_ara(document, known, assigned)).map(ExtensionInstance::Remote)
+                answer(&mut plugin.bind_ara(document, known, assigned))
+                    .map(ExtensionInstance::Remote)
             }
             _ => panic!("a case has one hosting"),
         }
@@ -179,14 +180,14 @@ impl Plugin {
     fn ports(&mut self) -> Ports {
         match self {
             Plugin::Local(plugin) => plugin.ports().expect("the plugin's ports"),
-            Plugin::Remote(plugin) => answered(&plugin.ports()),
+            Plugin::Remote(plugin) => answered(&mut plugin.ports()),
         }
     }
 
     pub(crate) fn restore(&mut self, state: &State, purpose: StatePurpose) {
         match self {
             Plugin::Local(plugin) => plugin.restore(state, purpose).expect("restore"),
-            Plugin::Remote(plugin) => answered(&plugin.restore(state, purpose)),
+            Plugin::Remote(plugin) => answered(&mut plugin.restore(state, purpose)),
         }
     }
 
@@ -226,7 +227,7 @@ impl Plugin {
                 (Controller::Local(controller), Processor::Local(processor))
             }
             Plugin::Remote(plugin) => {
-                let (controller, processor) = answered(&plugin.activate::<f32>(setup));
+                let (controller, processor) = answered(&mut plugin.activate::<f32>(setup));
                 (Controller::Remote(controller), Processor::Remote(processor))
             }
         }
@@ -240,7 +241,7 @@ impl Plugin {
                     .unwrap_or_else(|e| panic!("the plugin does not close: {e}"));
             }
             Plugin::Remote(plugin) => {
-                answered(&plugin.close());
+                answered(&mut plugin.close());
             }
         }
     }
@@ -280,7 +281,7 @@ impl Controller {
                     .plugin,
             ),
             (Controller::Remote(controller), Processor::Remote(processor)) => {
-                Plugin::Remote(answered(&controller.deactivate(processor)).plugin)
+                Plugin::Remote(answered(&mut controller.deactivate(processor)).plugin)
             }
             _ => panic!("a case has one hosting"),
         }
@@ -362,7 +363,7 @@ impl Factory {
                     .expect("initialize"),
             ),
             Factory::Remote(factory) => Initialized::Remote(
-                answer(&factory.initialize(Generation::V2_3Final, AssertMode::Count))
+                answer(&mut factory.initialize(Generation::V2_3Final, AssertMode::Count))
                     .expect("initialize"),
             ),
         }
@@ -386,7 +387,7 @@ impl Initialized {
                     .expect("a document controller"),
             ),
             Initialized::Remote(init) => Document::Remote(
-                answer(&init.create_controller(services, properties))
+                answer(&mut init.create_controller(services, properties))
                     .expect("a document controller"),
             ),
         }
@@ -434,7 +435,7 @@ impl Document {
     pub(crate) fn request_analysis(&mut self, source: AudioSourceId, types: &[ContentTypeId]) {
         match self {
             Document::Local(document) => document.request_analysis(source, types),
-            Document::Remote(document) => answer(&document.request_analysis(source, types)),
+            Document::Remote(document) => answer(&mut document.request_analysis(source, types)),
         }
         .expect("an analysis is requested");
     }
@@ -451,10 +452,10 @@ impl Document {
                 document.is_licensed_with_activation(analysis, transformations)
             }
             (Document::Remote(document), false) => {
-                answer(&document.is_licensed(analysis, transformations))
+                answer(&mut document.is_licensed(analysis, transformations))
             }
             (Document::Remote(document), true) => {
-                answer(&document.is_licensed_with_activation(analysis, transformations))
+                answer(&mut document.is_licensed_with_activation(analysis, transformations))
             }
         }
         .expect("the licence is checked")
@@ -464,8 +465,12 @@ impl Document {
         match (self, enable) {
             (Document::Local(document), true) => document.enable_samples_access(source),
             (Document::Local(document), false) => document.disable_samples_access(source),
-            (Document::Remote(document), true) => answer(&document.enable_samples_access(source)),
-            (Document::Remote(document), false) => answer(&document.disable_samples_access(source)),
+            (Document::Remote(document), true) => {
+                answer(&mut document.enable_samples_access(source))
+            }
+            (Document::Remote(document), false) => {
+                answer(&mut document.disable_samples_access(source))
+            }
         }
         .expect("the access is set");
     }
@@ -516,7 +521,7 @@ impl Document {
     pub(crate) fn algorithm_for(&self, source: AudioSourceId) -> AlgorithmIndex {
         match self {
             Document::Local(document) => document.algorithm_for(source),
-            Document::Remote(document) => answer(&document.algorithm_for(source)),
+            Document::Remote(document) => answer(&mut document.algorithm_for(source)),
         }
         .expect("an algorithm")
     }
@@ -542,7 +547,7 @@ impl Document {
                 format!("{grade:?} {events:?}")
             }
             Document::Remote(document) => {
-                let content = answer(&document.content::<E, T>(target, Some(range)))
+                let content = answer(&mut document.content::<E, T>(target, Some(range)))
                     .expect("content")
                     .expect("available");
                 format!("{:?} {:?}", content.grade, content.events)
@@ -669,7 +674,7 @@ impl Edit<'_> {
                 }
             }
             Edit::Remote(edit) => {
-                let outcome = answer(&edit.finish()).expect("the cycle ends");
+                let outcome = answer(&mut edit.finish()).expect("the cycle ends");
                 assert!(outcome.is_ok(), "{:?}", outcome.errors);
             }
         }
@@ -713,7 +718,7 @@ impl EditorView<'_> {
     pub(crate) fn notify_selection(&mut self, selection: &ViewSelection) {
         match self {
             EditorView::Local(view) => view.notify_selection(selection),
-            EditorView::Remote(view) => answer(&view.notify_selection(selection)),
+            EditorView::Remote(view) => answer(&mut view.notify_selection(selection)),
         }
         .expect("the selection is told");
     }
@@ -721,7 +726,7 @@ impl EditorView<'_> {
     pub(crate) fn notify_hide_sequences(&mut self, sequences: &[RegionSequenceId]) {
         match self {
             EditorView::Local(view) => view.notify_hide_sequences(sequences),
-            EditorView::Remote(view) => answer(&view.notify_hide_sequences(sequences)),
+            EditorView::Remote(view) => answer(&mut view.notify_hide_sequences(sequences)),
         }
         .expect("the hidden sequences are told");
     }
@@ -736,14 +741,14 @@ impl PlaybackRenderer<'_> {
     pub(crate) fn add_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
         match self {
             PlaybackRenderer::Local(renderer) => renderer.add_region(id),
-            PlaybackRenderer::Remote(renderer) => answer(&renderer.add_region(id)),
+            PlaybackRenderer::Remote(renderer) => answer(&mut renderer.add_region(id)),
         }
     }
 
     pub(crate) fn remove_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
         match self {
             PlaybackRenderer::Local(renderer) => renderer.remove_region(id),
-            PlaybackRenderer::Remote(renderer) => answer(&renderer.remove_region(id)),
+            PlaybackRenderer::Remote(renderer) => answer(&mut renderer.remove_region(id)),
         }
     }
 }
@@ -757,28 +762,28 @@ impl EditorRenderer<'_> {
     pub(crate) fn add_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
         match self {
             EditorRenderer::Local(renderer) => renderer.add_region(id),
-            EditorRenderer::Remote(renderer) => answer(&renderer.add_region(id)),
+            EditorRenderer::Remote(renderer) => answer(&mut renderer.add_region(id)),
         }
     }
 
     pub(crate) fn remove_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
         match self {
             EditorRenderer::Local(renderer) => renderer.remove_region(id),
-            EditorRenderer::Remote(renderer) => answer(&renderer.remove_region(id)),
+            EditorRenderer::Remote(renderer) => answer(&mut renderer.remove_region(id)),
         }
     }
 
     pub(crate) fn add_sequence(&mut self, id: RegionSequenceId) -> Result<(), Error> {
         match self {
             EditorRenderer::Local(renderer) => renderer.add_sequence(id),
-            EditorRenderer::Remote(renderer) => answer(&renderer.add_sequence(id)),
+            EditorRenderer::Remote(renderer) => answer(&mut renderer.add_sequence(id)),
         }
     }
 
     pub(crate) fn remove_sequence(&mut self, id: RegionSequenceId) -> Result<(), Error> {
         match self {
             EditorRenderer::Local(renderer) => renderer.remove_sequence(id),
-            EditorRenderer::Remote(renderer) => answer(&renderer.remove_sequence(id)),
+            EditorRenderer::Remote(renderer) => answer(&mut renderer.remove_sequence(id)),
         }
     }
 }

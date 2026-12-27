@@ -259,6 +259,10 @@ fn a_tail_change(ctx: &Ctx<'_>) {
         Format::Vst3 => 0,
     };
     trigger_controller(&mut controller, script::PAST_CAP_TAIL, told, None);
+    // In process it can be read before the notice is taken, and reading takes nothing.
+    if matches!(controller, Controller::Local(..)) {
+        assert_eq!(controller.tail(), finite(spec::PAST_CAP_TAIL));
+    }
     assert_eq!(
         controller.take_notices(),
         [Notice::TailChanged(finite(spec::PAST_CAP_TAIL))]
@@ -268,6 +272,7 @@ fn a_tail_change(ctx: &Ctx<'_>) {
         finite(spec::DEFAULT_TAIL),
         "the activation keeps what it read"
     );
+    assert_eq!(controller.tail(), finite(spec::PAST_CAP_TAIL), "now");
     assert_eq!(controller.take_notices(), []);
     trigger_controller(&mut controller, 0, told, None);
     assert_eq!(

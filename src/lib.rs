@@ -231,7 +231,7 @@ pub mod in_process {
 ///
 ///     let timeout = Duration::from_secs(10);
 ///     let server = Server::spawn(&program, timeout)?;
-///     let plugin = server
+///     let (plugin, _reports) = server
 ///         .load("Synth.clap", &Host::new("my app", "1.0"))
 ///         .recv_timeout(timeout)?;
 ///     plugin.close().recv_timeout(timeout)?;
@@ -242,9 +242,11 @@ pub mod server {
     #[cfg(target_os = "macos")]
     pub use tutti_plugin_client::Workgroup;
     pub use tutti_plugin_client::{
-        Activate, Close, Controller, Deactivate, Editor, Plugin, Processor, RecvTimeoutError,
-        Reply, Server,
+        Activate, Close, Controller, Deactivate, Editor, Exit, ExitCause, Killer, Mark, Plugin,
+        Processor, RecvTimeoutError, Reply, Report, Reports, Server, Setter, Timeouts,
     };
+    // What a plugin's reports are read and waited for with.
+    pub use tutti_plugin_client::{futures_core, tutti_rt_notify};
 
     #[doc(inline)]
     pub use tutti_plugin_client::limits;

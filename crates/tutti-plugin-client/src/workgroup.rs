@@ -59,7 +59,7 @@ impl Server {
                     ErrorKind::Io,
                     "set_workgroup: the workgroup could not be given to the server",
                 );
-                Reply::failed(error.with_source(e), Arc::clone(&self.connection))
+                crate::reply::ready(Err(error.with_source(e)), Arc::clone(&self.connection))
             }
         }
     }

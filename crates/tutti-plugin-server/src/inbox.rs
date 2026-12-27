@@ -94,7 +94,9 @@ fn ends(event: &Event) -> bool {
         | Ask::ShowMapping { .. }
         | Ask::LoadPreset { .. }
         | Ask::MenuItems { .. }
-        | Ask::Tell { .. }
+        | Ask::SetValues { .. }
+        | Ask::ReadValues
+        | Ask::Blocked
         | Ask::Value { .. }
         | Ask::ValueToText { .. }
         | Ask::TextToValue { .. }
