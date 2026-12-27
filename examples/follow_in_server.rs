@@ -52,6 +52,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     processor.flush()?;
     processor.recv_deadline(Instant::now() + TIMEOUT, &mut [], &mut output)?;
 
+    // A real app does this in its audio callback. This example expects no audio inputs and one
+    // stereo output, as most instruments have.
     let mut samples = [0.0_f32; 2 * BLOCK_SIZE];
     let until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < until {
