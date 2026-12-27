@@ -367,10 +367,12 @@ pub mod scan {
 ///
 /// // Push each event to the plugin, at the time of the packet.
 /// let events = converter.convert(0, packet);
-/// assert!(matches!(events, [Event::NoteOn { .. }]));
+/// assert!(matches!(events.collect::<Vec<_>>()[..], [Event::NoteOn { .. }]));
 /// ```
 pub mod ump {
-    pub use tutti_plugin_ump::{Converter, Counts, MAX_EVENTS, Packets, ToUmpError, to_ump};
+    pub use tutti_plugin_ump::{
+        Converter, Counts, Events, MAX_EVENTS, Packets, ToUmpError, to_ump,
+    };
     /// The crate of the packets and messages themselves, `tutti_ump`.
     #[doc(no_inline)]
     pub use tutti_ump::*;

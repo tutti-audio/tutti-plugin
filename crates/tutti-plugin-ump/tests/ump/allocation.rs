@@ -32,7 +32,7 @@ fn pressures(converter: &mut Converter, packet: Ump) -> (usize, usize) {
                 }
             )
         };
-        (events.len(), events.iter().filter(pressed).count())
+        (events.len(), events.filter(|event| pressed(&event)).count())
     })
 }
 

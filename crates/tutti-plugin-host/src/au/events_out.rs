@@ -78,10 +78,10 @@ impl Receiver {
                 }
                 Step::Ignored => {
                     let events = cable.notes.convert(port, timed.value.packet);
-                    if events.is_empty() {
+                    if events.len() == 0 {
                         output.add_lost(Losses::lost(1));
                     }
-                    for event in events.iter().filter_map(out_event) {
+                    for event in events.filter_map(out_event) {
                         output.push_event(Timed::new(timed.offset, event));
                     }
                 }
@@ -95,8 +95,8 @@ impl Receiver {
 }
 
 /// `event` as one a plugin sent. The conversion makes no choke, the one that has no such form.
-fn out_event(event: &Event<'static>) -> Option<OutEvent<'static>> {
-    Some(match *event {
+fn out_event(event: Event<'_>) -> Option<OutEvent<'_>> {
+    Some(match event {
         Event::NoteOn {
             port,
             channel,

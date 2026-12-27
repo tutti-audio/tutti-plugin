@@ -16,7 +16,9 @@ use tutti_ump::translation::{Translation, is_ignored_by_midi2_receivers};
 use tutti_ump::{Address, Message, Ump};
 use tutti_units::{Losses, Normalized, RoundFrom, Semitones, Velocity};
 
+use crate::events::Events;
 use crate::expression;
+use crate::system_exclusive::{SystemExclusive, Taken};
 
 /// The most events [`Converter::convert`] can return for one packet.
 ///
@@ -32,8 +34,9 @@ const MODE_RELEASE: f64 = 0.5;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Counts {
-    /// Messages that are not for a channel, such as SysEx and clock messages, and packets that are
-    /// not valid.
+    /// Messages that are not for a channel, such as clock messages, and packets that are not
+    /// valid. SysEx packets are among them unless the converter
+    /// [assembles them](Converter::with_system_exclusive).
     pub not_channel_voice: Losses,
     /// Messages of a group that the converter does not cover.
     pub group: Losses,
@@ -47,6 +50,8 @@ pub struct Counts {
     /// Notes that were forgotten because too many were on the same key, counted as evicted, and
     /// per-note values there was no room for, counted as refused.
     pub notes_evicted: Losses,
+    /// SysEx messages that were too long for the converter's room or broke off.
+    pub system_exclusive: Losses,
 }
 
 /// Turns MIDI 2.0 messages into events for a plugin.
@@ -77,19 +82,18 @@ pub struct Counts {
 /// let middle_c = NoteNumber::new(60).unwrap();
 ///
 /// let on = packet(ChannelVoice::note_on(middle_c, Velocity::MAX));
-/// let [Event::NoteOn { id: started, .. }] = converter.convert(0, on) else {
-///     panic!("one note-on");
+/// let Some(Event::NoteOn { id: started, .. }) = converter.convert(0, on).next() else {
+///     panic!("a note-on");
 /// };
-/// let started = *started;
 ///
 /// let off = packet(ChannelVoice::note_off(middle_c, Velocity::MIN));
-/// let [Event::NoteOff { id: stopped, .. }] = converter.convert(0, off) else {
-///     panic!("one note-off");
+/// let Some(Event::NoteOff { id: stopped, .. }) = converter.convert(0, off).next() else {
+///     panic!("a note-off");
 /// };
 ///
 /// // The first note's id is 0.
 /// assert_eq!(started, NoteId::new(0));
-/// assert_eq!(*stopped, started);
+/// assert_eq!(stopped, started);
 /// ```
 #[derive(Debug)]
 pub struct Converter {
@@ -97,6 +101,7 @@ pub struct Converter {
     notes: PerNoteState<NoteId>,
     next_id: i32,
     out: Out,
+    system_exclusive: Option<SystemExclusive>,
     counts: Counts,
 }
 
@@ -122,19 +127,101 @@ impl Converter {
                 events: Vec::with_capacity(MAX_EVENTS),
                 tunings: Losses::ZERO,
             },
+            system_exclusive: None,
             counts: Counts::default(),
         }
+    }
+
+    /// Makes the converter put System Exclusive messages together from their packets, and give
+    /// each as an [`Event::SysEx`] after its last packet.
+    ///
+    /// `max_bytes` is the longest message it gives, `0xF0` and `0xF7` included. A longer one is
+    /// [counted](Counts::system_exclusive) and not given.
+    /// [`MAX_SYSEX_BYTES`](tutti_plugin_types::MAX_SYSEX_BYTES) is the most a plugin format's
+    /// room is by default.
+    ///
+    /// Each group has one message in progress at a time, and any other message of the group but
+    /// a timing one breaks it off (M2-104 section 7.7.1).
+    ///
+    /// This allocates room for one message of each group, so that
+    /// [`convert`](Self::convert) still allocates nothing.
+    ///
+    /// # Panics
+    ///
+    /// Panics if that room cannot be allocated.
+    ///
+    /// # Examples
+    ///
+    /// A message of eight bytes of data takes two packets:
+    ///
+    /// ```
+    /// use tutti_plugin_ump::Converter;
+    /// use tutti_plugin_ump::tutti_plugin_types::{Event, MAX_SYSEX_BYTES};
+    /// use tutti_plugin_ump::tutti_ump::function_block::GroupsSpanned;
+    /// use tutti_plugin_ump::tutti_ump::sysex7::Message;
+    /// use tutti_plugin_ump::tutti_ump::Group;
+    /// use tutti_plugin_ump::tutti_units::Semitones;
+    ///
+    /// let mut converter = Converter::new(GroupsSpanned::MIN, Semitones::new(48.0))
+    ///     .with_system_exclusive(MAX_SYSEX_BYTES);
+    /// let wire = [0xF0, 1, 2, 3, 4, 5, 6, 7, 8, 0xF7];
+    /// let message = Message::try_from(&wire[..]).unwrap();
+    ///
+    /// let mut given = Vec::new();
+    /// for packet in message.packets(Group::MIN) {
+    ///     for event in converter.convert(0, packet) {
+    ///         let Event::SysEx { data, .. } = event else {
+    ///             panic!("a SysEx message");
+    ///         };
+    ///         given.extend_from_slice(data);
+    ///     }
+    /// }
+    /// assert_eq!(given, wire);
+    /// ```
+    #[must_use]
+    pub fn with_system_exclusive(mut self, max_bytes: usize) -> Converter {
+        self.system_exclusive = Some(SystemExclusive::new(self.groups, max_bytes));
+        self
     }
 
     /// Converts one packet into events for the plugin's event port `port`.
     ///
     /// Send the events in this order, all at the time of the packet. There can be none, or
-    /// several.
+    /// several. A SysEx packet gives an event only with
+    /// [`with_system_exclusive`](Self::with_system_exclusive), when it ends a message.
     ///
     /// The port is the plugin's, not MIDI's: see
     /// [which port to use](crate#which-port-to-use). See [`Converter`] for an example.
-    pub fn convert(&mut self, port: u16, ump: Ump) -> &[Event<'static>] {
+    pub fn convert(&mut self, port: u16, ump: Ump) -> Events<'_> {
         self.out.events.clear();
+        let complete = match self.assemble(ump) {
+            Taken::Other => {
+                self.decode(port, ump);
+                false
+            }
+            Taken::Part => false,
+            Taken::Message => true,
+        };
+        let message = self
+            .system_exclusive
+            .as_ref()
+            .filter(|_| complete)
+            .map(|assembled| assembled.message(port));
+        Events::new(&self.out.events, message)
+    }
+
+    /// Hands `ump` to the assembler, if there is one and the packet is of a Group covered.
+    fn assemble(&mut self, ump: Ump) -> Taken {
+        let covered = ump
+            .group()
+            .is_some_and(|group| group.index() < usize::from(self.groups.get()));
+        match &mut self.system_exclusive {
+            Some(assembled) if covered => assembled.push(ump),
+            _ => Taken::Other,
+        }
+    }
+
+    fn decode(&mut self, port: u16, ump: Ump) {
         match ump.decode() {
             Ok(Message::Midi2ChannelVoice(address, voice)) => {
                 if self.takes(address) {
@@ -149,15 +236,54 @@ impl Converter {
                     }
                 }
             }
+            // Assembling, a SysEx packet gets here only from a Group past the converter's.
+            Ok(Message::SysEx7(..)) if self.system_exclusive.is_some() => {
+                self.counts.group += Losses::refused(1);
+            }
             _ => self.counts.not_channel_voice += Losses::refused(1),
         }
-        &self.out.events
+    }
+
+    /// Whether some note has had no note-off yet. Notes are counted, not keys: a key struck twice
+    /// and released once still has a note down.
+    ///
+    /// A note that is released is not down, though the plugin may still sound it; the converter
+    /// still knows that one and tells it per-note values, but it does not count here.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_ump::Converter;
+    /// use tutti_plugin_ump::tutti_midi1::MidiChannel;
+    /// use tutti_plugin_ump::tutti_midi1::channel_voice::NoteNumber;
+    /// use tutti_plugin_ump::tutti_ump::function_block::GroupsSpanned;
+    /// use tutti_plugin_ump::tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// use tutti_plugin_ump::tutti_ump::{Address, Group, Message, Ump};
+    /// use tutti_plugin_ump::tutti_units::Semitones;
+    ///
+    /// let mut converter = Converter::new(GroupsSpanned::MIN, Semitones::new(48.0));
+    /// let address = Address {
+    ///     group: Group::MIN,
+    ///     channel: MidiChannel::new(0).unwrap(),
+    /// };
+    /// let packet = |voice| Ump::from(Message::midi2(address, voice));
+    /// let middle_c = NoteNumber::new(60).unwrap();
+    ///
+    /// converter.convert(0, packet(ChannelVoice::note_on(middle_c, Velocity::MAX)));
+    /// assert!(converter.has_notes_down());
+    /// converter.convert(0, packet(ChannelVoice::note_off(middle_c, Velocity::MIN)));
+    /// assert!(!converter.has_notes_down());
+    /// ```
+    #[must_use]
+    pub fn has_notes_down(&self) -> bool {
+        self.notes.has_notes_down()
     }
 
     /// Forgets all notes, all per-note values and the bend ranges the MIDI device set.
     ///
     /// Use it after you have reset the plugin. It does not return note-offs for notes that are
-    /// sounding. Note ids and counts go on.
+    /// sounding. Note ids and counts go on, and so does a SysEx message in progress, which is
+    /// given when it ends.
     ///
     /// # Examples
     ///
@@ -185,7 +311,8 @@ impl Converter {
     /// converter.clear();
     ///
     /// let off = packet(ChannelVoice::note_off(middle_c, Velocity::MIN));
-    /// assert!(matches!(converter.convert(0, off), [Event::NoteOff { id: None, .. }]));
+    /// let answer = converter.convert(0, off).next();
+    /// assert!(matches!(answer, Some(Event::NoteOff { id: None, .. })));
     /// ```
     pub fn clear(&mut self) {
         self.notes.clear();
@@ -216,7 +343,7 @@ impl Converter {
     ///
     /// let events = converter.convert(0, Ump::from(Message::midi2(address, note)));
     ///
-    /// assert!(events.is_empty());
+    /// assert_eq!(events.len(), 0);
     /// assert_eq!(converter.counts().group, Losses::refused(1));
     /// ```
     #[must_use]
@@ -224,6 +351,10 @@ impl Converter {
         Counts {
             tunings: self.out.tunings,
             notes_evicted: self.notes.losses(),
+            system_exclusive: self
+                .system_exclusive
+                .as_ref()
+                .map_or(Losses::ZERO, SystemExclusive::losses),
             ..self.counts
         }
     }
