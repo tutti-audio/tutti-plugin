@@ -8,6 +8,7 @@ use tutti_clap::{
 };
 use tutti_midi1::channel_voice::{Message, NoteNumber};
 use tutti_midi1::{MidiChannel, U7};
+use tutti_ump::midi2;
 use tutti_units::{RoundFrom, Samples, Velocity};
 
 use crate::clap::expression;
@@ -125,9 +126,23 @@ fn midi_note(note: &Note) -> Option<EventBody<'static>> {
     midi(note.port, note.channel, message)
 }
 
-/// A note-on's velocity in MIDI: at least 1, since a note-on of velocity 0 is a note-off (MIDI 1.0
-/// Detailed Specification, Note On).
+/// A note-on's velocity in MIDI, through MIDI 2.0's 16 bits and down as M2-115 has it: at least 1,
+/// since a note-on of velocity 0 is a note-off.
 fn note_on_velocity(velocity: Velocity) -> U7 {
-    const ONE: U7 = U7::new(1).unwrap();
-    U7::round_from(velocity).max(ONE)
+    midi2::Velocity::round_from(velocity).to_note_on_u7()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A MIDI 1.0 velocity comes back as it was (M2-115 section 3.4), and silence is 1 (MIDI 1.0, Note On).
+    #[test]
+    fn a_note_on_never_has_velocity_0() {
+        assert_eq!(note_on_velocity(Velocity::SILENT).get(), 1);
+        for byte in 1..=127 {
+            let byte = U7::new(byte).expect("seven bits");
+            assert_eq!(note_on_velocity(Velocity::round_from(byte)), byte);
+        }
+    }
 }
