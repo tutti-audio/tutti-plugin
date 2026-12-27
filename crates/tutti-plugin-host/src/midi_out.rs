@@ -3,10 +3,10 @@
 
 use tutti_events::Timed;
 use tutti_plugin_types::{Event, OutEvent, Output};
-use tutti_plugin_ump::Converter;
+use tutti_plugin_ump::tutti_ump::Ump;
 use tutti_plugin_ump::tutti_ump::function_block::GroupsSpanned;
-use tutti_plugin_ump::tutti_ump::{Group, MessageType, Ump};
 use tutti_plugin_ump::tutti_units::{Losses, Semitones};
+use tutti_plugin_ump::{Converter, Counts};
 
 /// The `0xF0` and `0xF7` around a System Exclusive message.
 const FRAMING: usize = 2;
@@ -45,7 +45,8 @@ impl Receiver {
     }
 
     /// Hands the app the events of a block's packets, each with its cable. `source_losses` is
-    /// what the list of the packets has lost. A packet with no event, or no room, is counted.
+    /// what the list of the packets has lost. What a converter leaves out is counted in `output`,
+    /// but for System Exclusive messages, which are counted with those there is no room for.
     pub(crate) fn take(
         &mut self,
         packets: impl IntoIterator<Item = Timed<(u8, Ump)>>,
@@ -59,14 +60,8 @@ impl Receiver {
                 output.add_lost(Losses::refused(1));
                 continue;
             };
-            // Part of a message has no event yet; the converter counts a message it loses.
-            let part =
-                packet.message_type() == MessageType::SysEx7 && packet.group() == Some(Group::MIN);
-            let events = converter.convert(u16::from(cable), packet);
-            if events.len() == 0 && !part {
-                output.add_lost(Losses::refused(1));
-            }
-            for event in events {
+            let before = left_out(converter.counts());
+            for event in converter.convert(u16::from(cable), packet) {
                 if let Event::SysEx { data, .. } = event {
                     let Some(room) = sysex_room.checked_sub(data.len()) else {
                         self.refused += Losses::refused(1);
@@ -78,11 +73,17 @@ impl Receiver {
                     output.push_event(Timed::new(timed.offset, event));
                 }
             }
+            output.add_lost(left_out(converter.counts()).saturating_sub(before));
         }
         self.lost = self.cables.iter().fold(source_losses, |lost, converter| {
             lost + converter.counts().system_exclusive
         });
     }
+}
+
+/// What a converter counts beside its System Exclusive messages.
+fn left_out(counts: Counts) -> Losses {
+    counts.total().saturating_sub(counts.system_exclusive)
 }
 
 /// `event` as one a plugin sent. The conversion makes no choke, the one that has no such form.
@@ -146,9 +147,11 @@ mod tests {
     use tutti_plugin_types::Capacity;
     use tutti_plugin_ump::tutti_midi1::MidiChannel;
     use tutti_plugin_ump::tutti_midi1::channel_voice::NoteNumber;
-    use tutti_plugin_ump::tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
+    use tutti_plugin_ump::tutti_ump::midi2::{
+        Attribute, ChannelVoice, ControlValue, Pitch, Velocity,
+    };
     use tutti_plugin_ump::tutti_ump::sysex7::Message as SysEx;
-    use tutti_plugin_ump::tutti_ump::{Address, Message};
+    use tutti_plugin_ump::tutti_ump::{Address, Group, Message};
     use tutti_plugin_ump::tutti_units::Samples;
 
     use super::*;
@@ -224,23 +227,62 @@ mod tests {
         assert_eq!(receiver.losses(), Losses::lost(1));
     }
 
-    /// A pressure on a key with no note has no event, nor has a packet of another Group.
+    /// A value ahead of its Note On is kept for it (M2-104 section 4.2), so it has no event yet
+    /// and is no loss.
     #[test]
-    fn a_packet_with_no_event_counts_once() {
+    fn a_value_ahead_of_its_note_counts_nothing() {
         let mut receiver = receiver(64);
         let pressure = voice(ChannelVoice::PolyPressure {
             note: note(),
             value: ControlValue::MAX,
         });
-        assert_eq!(
-            block(&mut receiver, &[pressure]).losses(),
-            Losses::refused(1)
-        );
+        let kept = block(&mut receiver, &[pressure]);
+        assert_eq!(kept.losses(), Losses::ZERO);
+        let on = voice(ChannelVoice::note_on(note(), Velocity::MAX));
+        let started = block(&mut receiver, &[on]);
+        assert_eq!(started.events().count(), 2);
+        assert_eq!(started.losses(), Losses::ZERO);
+    }
+
+    #[test]
+    fn a_packet_of_another_group_counts_once() {
+        let mut receiver = receiver(64);
         let other = packets(Group::new(1).expect("a Group"));
         let output = block(&mut receiver, &other);
         assert!(messages(&output).is_empty());
         assert_eq!(output.losses(), Losses::refused(3));
         assert_eq!(receiver.losses(), Losses::ZERO);
+    }
+
+    /// A Note On with an attribute that has no event, or a pitch too far for a tuning, still
+    /// starts its note, and what is not sent is counted.
+    #[test]
+    fn what_a_note_on_leaves_out_counts_once() {
+        let far = Attribute::Pitch7_9(Pitch::from_q7_9(127 << 9));
+        let unknown = Attribute::ManufacturerSpecific(1);
+        for (key, attribute) in [(note(), unknown), (NoteNumber::MIN, far)] {
+            let mut receiver = receiver(64);
+            let on = voice(ChannelVoice::NoteOn {
+                note: key,
+                velocity: Velocity::MAX,
+                attribute,
+            });
+            let output = block(&mut receiver, &[on]);
+            assert_eq!(output.events().count(), 1, "{attribute:?}");
+            assert_eq!(output.losses(), Losses::refused(1), "{attribute:?}");
+        }
+    }
+
+    /// A fifth note down on one key puts the oldest out.
+    #[test]
+    fn a_note_put_out_for_room_counts_once() {
+        let mut receiver = receiver(64);
+        let on = voice(ChannelVoice::note_on(note(), Velocity::MAX));
+        assert_eq!(block(&mut receiver, &[on; 4]).losses(), Losses::ZERO);
+        let fifth = block(&mut receiver, &[on]);
+        assert_eq!(fifth.events().count(), 1);
+        assert_eq!(fifth.losses(), Losses::evicted(1));
+        assert_eq!(block(&mut receiver, &[]).losses(), Losses::ZERO);
     }
 
     /// The room of a block is of the messages' bytes: a second message of sixteen does not fit in

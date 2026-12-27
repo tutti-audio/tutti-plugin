@@ -52,6 +52,53 @@ pub struct Counts {
     pub system_exclusive: Losses,
 }
 
+impl Counts {
+    /// Returns all the counts added up.
+    ///
+    /// Compare two readings with [`Losses::saturating_sub`] to learn what was lost between them.
+    /// A message the converter keeps for later, such as a per-note value ahead of its Note On, is
+    /// in none of them.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_ump::Converter;
+    /// use tutti_plugin_ump::tutti_ump::function_block::GroupsSpanned;
+    /// use tutti_plugin_ump::tutti_midi1::system;
+    /// use tutti_plugin_ump::tutti_ump::{Group, Message, Ump};
+    /// use tutti_plugin_ump::tutti_units::{Losses, Semitones};
+    ///
+    /// let mut converter = Converter::new(GroupsSpanned::MIN, Semitones::new(48.0));
+    /// let before = converter.counts().total();
+    ///
+    /// // A plugin has no event for the clock.
+    /// let clock = system::Message::RealTime(system::RealTime::TimingClock);
+    /// converter.convert(0, Ump::from(Message::System(Group::MIN, clock)));
+    ///
+    /// let lost = converter.counts().total().saturating_sub(before);
+    /// assert_eq!(lost, Losses::refused(1));
+    /// ```
+    #[must_use]
+    pub fn total(&self) -> Losses {
+        let Counts {
+            not_channel_voice,
+            group,
+            controllers,
+            attributes,
+            tunings,
+            notes_evicted,
+            system_exclusive,
+        } = *self;
+        not_channel_voice
+            + group
+            + controllers
+            + attributes
+            + tunings
+            + notes_evicted
+            + system_exclusive
+    }
+}
+
 /// Turns MIDI 2.0 messages into events for a plugin.
 ///
 /// Use one for each plugin, because it remembers which notes are sounding. See the
