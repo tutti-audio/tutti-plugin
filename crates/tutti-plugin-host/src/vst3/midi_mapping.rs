@@ -8,6 +8,7 @@
 //! (`kMidiCCAssignmentChanged`). A plugin with `IMidiMapping2` is asked for its list of MIDI 1.0
 //! assignments; one with `IMidiMapping` alone is asked each controller of each channel.
 
+use tutti_midi1::MidiChannel;
 use tutti_plugin_types::{EventPort, ParamId};
 use tutti_vst3::{
     BusChannel, CtrlNumber, Direction, Main, MappingKind, Midi1Assignment, Plugin, RestartFlags,
@@ -23,7 +24,7 @@ const _: () = {
 };
 
 /// The channels of a bus a mapping names: MIDI's sixteen.
-const CHANNELS: usize = 16;
+const CHANNELS: usize = MidiChannel::MAX.index() + 1;
 
 /// The maps of an activation: one for each event input bus, in order, shared with the audio thread.
 pub(crate) struct Mapping {

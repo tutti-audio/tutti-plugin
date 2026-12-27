@@ -2,6 +2,7 @@
 
 use tutti_au::{Bus, Buses, Inactive, Plugin, State};
 use tutti_buffers::ChannelCount;
+use tutti_midi1::MidiChannel;
 use tutti_plugin_types::{
     AudioPort, Direction, Error, EventPort, Layout, MidiAccepts, PortAccepts, PortRole, Ports,
 };
@@ -10,7 +11,7 @@ use crate::activate::differing;
 use crate::au::error_map;
 use crate::input::NotePort;
 
-const MIDI_CHANNELS: ChannelCount = ChannelCount::from_count(16);
+const MIDI_CHANNELS: ChannelCount = ChannelCount::from_count(MidiChannel::MAX.get() as u16 + 1);
 
 pub(crate) fn ports(unit: &Plugin<Inactive>) -> Result<Ports, Error> {
     Ok(Ports {
