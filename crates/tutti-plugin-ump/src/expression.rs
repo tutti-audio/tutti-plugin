@@ -1,9 +1,10 @@
 //! MIDI 2.0's per-note controls as note expressions.
 
+use tutti_midi_ci_profiles::drum_note_map::{volume_gain, volume_value};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_plugin_types::Expression;
-use tutti_ump::midi2::{BendValue, ControlValue, Pitch, RegisteredPerNoteController};
-use tutti_units::{Amplitude, Bipolar, Normalized, Pan, RoundFrom, Semitones};
+use tutti_ump::midi2::{ControlValue, Pitch, RegisteredPerNoteController};
+use tutti_units::{Bipolar, Db, Normalized, Pan, RoundFrom, Semitones};
 
 /// The furthest from its key a note can be tuned, in semitones, in CLAP (`events.h`) and VST 3
 /// (`ivstnoteexpression.h`).
@@ -25,10 +26,10 @@ pub(crate) fn registered(
     use RegisteredPerNoteController as C;
     let x = Normalized::round_from(value);
     // Centred: -1 to 1, with 0x8000_0000 exactly 0.
-    let b = Bipolar::round_from(BendValue::new(value.get())).get();
+    let b = Bipolar::round_from(value).get();
     Some(match controller {
-        // M2-125's drum map profile: 40 log10 x dB, an amplitude of x squared.
-        C::Volume => Expression::Volume(Amplitude::clamped(x.get() * x.get())),
+        // The curve of M2-125's drum map profile: an amplitude of x squared.
+        C::Volume => Expression::Volume(volume_gain(value).to_amplitude()),
         C::Pan => Expression::Pan(Pan::clamped(b)),
         C::Expression => Expression::Expression(x),
         C::SoundController5 => Expression::Brightness(Normalized::clamped((b + 1.0) / 2.0)),
@@ -45,16 +46,11 @@ pub(crate) fn controller(
     expression: Expression,
 ) -> Option<(RegisteredPerNoteController, ControlValue)> {
     use RegisteredPerNoteController as C;
-    let centred = |b: f64| {
-        let bend = BendValue::round_from(Bipolar::clamped(b));
-        ControlValue::new(u32::from(bend))
-    };
+    let centred = |b: f64| ControlValue::round_from(Bipolar::clamped(b));
     let unit = |x: Normalized| ControlValue::round_from(x);
     Some(match expression {
-        // An amplitude is the value squared, so none above 1 has a value.
-        Expression::Volume(v) if v.get() <= 1.0 => {
-            (C::Volume, unit(Normalized::clamped(v.get().sqrt())))
-        }
+        // The curve ends at an amplitude of 1, so none above it has a value.
+        Expression::Volume(v) => (C::Volume, volume_value(Db::from_amplitude(v))?),
         Expression::Pan(v) => (C::Pan, centred(v.get())),
         Expression::Tuning(v) => {
             let semitones = f64::from(key.get()) + v.get();
@@ -68,7 +64,7 @@ pub(crate) fn controller(
         Expression::Vibrato(v) => (C::SoundController8, unit(v)),
         Expression::Expression(v) => (C::Expression, unit(v)),
         Expression::Brightness(v) => (C::SoundController5, centred(2.0 * v.get() - 1.0)),
-        Expression::Volume(_) | Expression::Pressure(_) => return None,
+        Expression::Pressure(_) => return None,
     })
 }
 
