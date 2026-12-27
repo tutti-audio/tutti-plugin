@@ -224,7 +224,9 @@ fn drive(mut probes: Probes, both: &Both) {
             probes.prober().reach(Point::Jobs);
             probes.add(jobs);
         }
-        if is_asked && !probes.is_to_cancel() {
+        // Not while a result waits to be given out: that answers the ask, and what it showed is to
+        // be saved before the file is opened again.
+        if is_asked && !probes.has_finished() && !probes.is_to_cancel() {
             probes.start_allowed();
         }
         probes.tend();

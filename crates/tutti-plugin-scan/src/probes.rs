@@ -180,6 +180,11 @@ impl Probes {
         }
     }
 
+    /// Whether a result waits to be taken.
+    pub(crate) fn has_finished(&self) -> bool {
+        !self.finished.is_empty()
+    }
+
     /// Takes a result there is.
     pub(crate) fn take_finished(&mut self) -> Option<Finished> {
         self.finished.pop_front()

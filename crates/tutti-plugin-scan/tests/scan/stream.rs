@@ -279,3 +279,19 @@ fn a_result_put_into_the_database_again_changes_nothing() {
         }
     }
 }
+
+/// The first sighting of a crash is to be saved before the file is opened again to confirm it. The
+/// sleep is the point: nothing asks the scan while it could open the file.
+#[test]
+fn a_file_is_not_opened_again_before_the_next_ask() {
+    for format in formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let scanner = one(&folder, format, "crasher");
+        let mut database = Database::new();
+        let mut scan = scanner.scan(&mut database);
+        assert!(matches!(scan.recv(), Some(Scanned::Folders { files: 1 })));
+        assert!(matches!(scan.recv(), Some(Scanned::File { .. })));
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(attempts(&folder), 1, "{format}");
+    }
+}
