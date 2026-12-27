@@ -127,8 +127,13 @@ pub(crate) fn is_locked(dir: &SentinelDir, id: AttemptId) -> bool {
 
 /// The limit a probe of a fault plugin in `mode` gets: a mode that hangs meets a short one, and every mode that
 /// completes gets the hang guard, so a slow machine never turns one into a timeout.
+///
+/// A mode that hangs after its plugin is loaded (`hang-in-…`) is judged by what was listed before, so its limit has
+/// to leave a busy machine the time to load a plugin it has never opened.
 pub(crate) fn limit_for(mode: &str) -> Duration {
-    if mode.starts_with("hang") {
+    if mode.starts_with("hang-in-") {
+        Duration::from_secs(20)
+    } else if mode == "hang" {
         Duration::from_secs(5)
     } else {
         HANG_GUARD
