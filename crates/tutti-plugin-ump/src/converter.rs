@@ -1,5 +1,8 @@
 //! The way in: a packet to the events a plugin is given.
 
+use tutti_midi_receiver::{
+    MAX_PER_NOTE_EVENTS, NoteControl, NoteEvent, PerNoteCapacity, PerNoteState,
+};
 use tutti_midi1::Message as Midi1Message;
 use tutti_midi1::channel_voice::{Message as Midi1, NoteNumber};
 use tutti_midi1::control_change::ControllerNumber;
@@ -8,7 +11,6 @@ use tutti_midi1::parameter_number::Rpn;
 use tutti_plugin_types::{Event, Expression, NoteId};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::midi2::{Attribute, ChannelVoice, ControlValue, RegisteredPerNoteController};
-use tutti_ump::per_note::{self, NoteControl, NoteEvent, PerNoteState};
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::translation::{Translation, is_ignored_by_midi2_receivers};
 use tutti_ump::{Address, Message, Ump};
@@ -19,10 +21,7 @@ use crate::expression;
 /// The most events [`Converter::convert`] can return for one packet.
 ///
 /// Use it to reserve room for the events of a packet before the audio starts.
-pub const MAX_EVENTS: usize = per_note::MAX_EVENTS + 1;
-
-const CHANNELS: usize = 16;
-const KEYS: usize = 128;
+pub const MAX_EVENTS: usize = MAX_PER_NOTE_EVENTS + 1;
 
 /// The velocity of a `NoteOff` that a Channel Mode message causes: it has none of its own.
 const MODE_RELEASE: f64 = 0.5;
@@ -45,7 +44,8 @@ pub struct Counts {
     pub attributes: Losses,
     /// Tunings more than 120 semitones from the note's key.
     pub tunings: Losses,
-    /// Notes that were forgotten because too many were on the same key.
+    /// Notes that were forgotten because too many were on the same key, counted as evicted, and
+    /// per-note values there was no room for, counted as refused.
     pub notes_evicted: Losses,
 }
 
@@ -116,11 +116,10 @@ impl Converter {
     pub fn new(groups: GroupsSpanned, bend_range: Semitones) -> Converter {
         Converter {
             groups,
-            notes: PerNoteState::new(groups, bend_range),
+            notes: PerNoteState::new(groups, bend_range, PerNoteCapacity::DEFAULT),
             next_id: 0,
             out: Out {
                 events: Vec::with_capacity(MAX_EVENTS),
-                sent: vec![0; usize::from(groups.get()) * CHANNELS * KEYS],
                 tunings: Losses::ZERO,
             },
             counts: Counts::default(),
@@ -191,7 +190,6 @@ impl Converter {
     pub fn clear(&mut self) {
         self.notes.clear();
         self.out.events.clear();
-        self.out.sent.fill(0);
     }
 
     /// Returns how many messages did not become an event.
@@ -272,7 +270,7 @@ impl Converter {
                 if attribute != Attribute::NoAttributeData {
                     self.counts.attributes += Losses::refused(1);
                 }
-                let id = self.notes.note_off(address, note);
+                let id = self.notes.receive_note_off(address, note);
                 self.out.events.push(Event::NoteOff {
                     port,
                     channel: channel(address),
@@ -285,10 +283,13 @@ impl Converter {
             | ChannelVoice::PerNotePitchBend { note, .. } => {
                 self.step(port, address, note, voice);
             }
-            ChannelVoice::PerNoteManagement { note, management } => {
+            ChannelVoice::PerNoteManagement { note, .. } => {
+                let from = self.out.events.len();
                 self.step(port, address, note, voice);
-                if management.resets() {
-                    self.out.sent[slot(address, note)] = 0;
+                // What a reset takes back, note by note, in the order of the expressions.
+                let notes = self.out.events[from..].chunk_by_mut(|a, b| note_id(a) == note_id(b));
+                for told in notes {
+                    told.sort_unstable_by_key(rank);
                 }
             }
             ChannelVoice::RegisteredPerNoteController {
@@ -306,7 +307,8 @@ impl Converter {
             {
                 // The events of a sensitivity each name their note's key; the message has none.
                 for &event in self.notes.receive(address, voice) {
-                    if let NoteEvent::Control { note, .. } = event {
+                    if let NoteEvent::Control { note, .. } | NoteEvent::Cleared { note, .. } = event
+                    {
                         self.out.per_note(port, address, note, event);
                     }
                 }
@@ -342,13 +344,13 @@ impl Converter {
     fn channel_mode(&mut self, port: u16, address: Address, controller: ControllerNumber) {
         if controller == ControllerNumber::RESET_ALL_CONTROLLERS {
             for &event in self.notes.reset_pressure(address) {
-                if let NoteEvent::Control { note, .. } = event {
+                if let NoteEvent::Control { note, .. } | NoteEvent::Cleared { note, .. } = event {
                     self.out.per_note(port, address, note, event);
                 }
             }
         } else if controller.ends_notes() {
             for key in (0..=u8::MAX).map_while(NoteNumber::new) {
-                while let Some(id) = self.notes.note_off(address, key) {
+                while let Some(id) = self.notes.receive_note_off(address, key) {
                     self.out.events.push(Event::NoteOff {
                         port,
                         channel: channel(address),
@@ -380,9 +382,20 @@ fn channel(address: Address) -> u16 {
     u16::from(address.channel.get())
 }
 
-/// The place of a key among those of every Group and channel.
-fn slot(address: Address, note: NoteNumber) -> usize {
-    (address.group.index() * CHANNELS + address.channel.index()) * KEYS + usize::from(note.get())
+/// The note a note expression is of.
+fn note_id(event: &Event<'_>) -> Option<NoteId> {
+    match event {
+        Event::NoteExpression { id, .. } => *id,
+        _ => None,
+    }
+}
+
+/// Where a note expression stands among those of its note.
+fn rank(event: &Event<'_>) -> u8 {
+    match event {
+        Event::NoteExpression { expression, .. } => expression::rank(expression),
+        _ => 0,
+    }
 }
 
 /// The events of one packet, and what writing them keeps.
@@ -390,8 +403,6 @@ fn slot(address: Address, note: NoteNumber) -> usize {
 struct Out {
     /// Its room is [`MAX_EVENTS`], which no packet passes.
     events: Vec<Event<'static>>,
-    /// The kinds of expression sent for each key since its last Per-Note Management Reset.
-    sent: Vec<u8>,
     tunings: Losses,
 }
 
@@ -399,12 +410,15 @@ impl Out {
     /// What the per-note state says of a note of `key`.
     fn per_note(&mut self, port: u16, address: Address, key: NoteNumber, event: NoteEvent<NoteId>) {
         match event {
-            // The `NoteOn` is written from the message, which has the velocity.
-            NoteEvent::Started { .. } => {}
-            NoteEvent::Control { id, control, .. } => {
+            // A value a note no longer has of its own comes with its neutral value, which a
+            // plugin is told like any other.
+            NoteEvent::Control { id, control, .. } | NoteEvent::Cleared { id, control, .. } => {
                 let expression = match control {
-                    NoteControl::Pitch(pitch) => {
-                        let tuning = expression::tuning(key, pitch);
+                    NoteControl::Pitch {
+                        key: pitch,
+                        per_note_bend,
+                    } => {
+                        let tuning = expression::tuning(key, pitch + per_note_bend);
                         if tuning.is_none() {
                             self.tunings += Losses::refused(1);
                         }
@@ -420,15 +434,12 @@ impl Out {
                     NoteControl::Assignable(..) => None,
                 };
                 if let Some(expression) = expression {
-                    self.sent[slot(address, key)] |= expression::kind(&expression);
                     self.expression(port, address, key, id, expression);
                 }
             }
-            NoteEvent::Reset { id } => {
-                for neutral in expression::neutrals(self.sent[slot(address, key)]) {
-                    self.expression(port, address, key, id, neutral);
-                }
-            }
+            // The `NoteOn` and `NoteOff` are written from the message, which has the velocity, and
+            // the Note Off of a note forgotten for room names no id.
+            NoteEvent::Started { .. } | NoteEvent::Released { .. } | NoteEvent::Dropped { .. } => {}
         }
     }
 

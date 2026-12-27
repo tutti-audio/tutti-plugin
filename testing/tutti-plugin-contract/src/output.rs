@@ -340,8 +340,9 @@ fn a_full_output(ctx: &Ctx<'_>) {
 }
 
 /// What the output has of a second block. An Audio Unit's notes are told by their keys, whose per-note controllers
-/// stay with the key (M2-104): the note at key 60 begins with what the first block left there, and the first block's
-/// note, which still sounds, is moved by each later controller of the key as the new one is, the older first.
+/// stay with the key (M2-104): the note at key 60 begins with what the first block left there, its pitch and its
+/// pressure before its controllers, and the first block's note, which still sounds, is moved by each later controller
+/// of the key as the new one is, the older first.
 fn written_again(format: Format) -> Vec<Timed<OutEvent<'static>>> {
     let events = written_events(format);
     if format != Format::Au {
@@ -358,11 +359,22 @@ fn written_again(format: Format) -> Vec<Timed<OutEvent<'static>>> {
     };
     let is_expression =
         |e: &&Timed<OutEvent<'static>>| matches!(e.value, OutEvent::NoteExpression { .. });
-    let left: Vec<_> = events
+    let mut left: Vec<_> = events
         .iter()
         .filter(is_expression)
         .map(|event| of(event, events[0].offset, 0))
         .collect();
+    left.sort_by_key(|event| match event.value {
+        OutEvent::NoteExpression {
+            expression: Expression::Tuning(_),
+            ..
+        } => 0,
+        OutEvent::NoteExpression {
+            expression: Expression::Pressure(_),
+            ..
+        } => 1,
+        _ => 2,
+    });
     let mut again: Vec<_> = events
         .iter()
         .flat_map(|event| {

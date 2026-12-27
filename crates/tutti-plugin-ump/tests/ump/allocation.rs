@@ -3,6 +3,7 @@
 use assert_no_alloc::assert_no_alloc;
 use tutti_plugin_ump::tutti_midi1::control_change::ControllerNumber;
 use tutti_plugin_ump::tutti_midi1::parameter_number::Rpn;
+use tutti_plugin_ump::tutti_plugin_types::{Event, Expression};
 use tutti_plugin_ump::tutti_ump::Ump;
 use tutti_plugin_ump::tutti_ump::midi2::{
     BendValue, ChannelVoice, ControlValue, PerNoteManagement,
@@ -16,6 +17,23 @@ fn len(converter: &mut Converter, packet: Ump) -> usize {
     let len = assert_no_alloc(|| converter.convert(0, packet).len());
     assert!(len <= MAX_EVENTS);
     len
+}
+
+/// The events of `packet` and how many of them are a Pressure, converted with no allocation.
+fn pressures(converter: &mut Converter, packet: Ump) -> (usize, usize) {
+    assert_no_alloc(|| {
+        let events = converter.convert(0, packet);
+        let pressed = |event: &&Event<'_>| {
+            matches!(
+                event,
+                Event::NoteExpression {
+                    expression: Expression::Pressure(_),
+                    ..
+                }
+            )
+        };
+        (events.len(), events.iter().filter(pressed).count())
+    })
 }
 
 /// Every key of a channel with four notes, each with every kind of value: a sensitivity retunes 512 notes, and a Reset
@@ -52,8 +70,11 @@ fn a_full_channel_allocates_nothing() {
         value: ControlValue::new(12 << 25),
     });
     assert_eq!(len(&mut converter, range), 512);
-    assert_eq!(len(&mut converter, change(121)), 513);
+    // Reset All Controllers returns each note's pressure, and says so once (RP-015).
+    assert_eq!(pressures(&mut converter, change(121)), (513, 512));
     assert_eq!(len(&mut converter, change(123)), 513);
     let reset = m2(PerNoteManagement::Reset.voice(key(0)));
-    assert_eq!(len(&mut converter, reset), 4 * 7);
+    // Each of the key's four notes still has its Volume, Pan, Tuning, Vibrato, Expression and
+    // Brightness; its pressure is gone.
+    assert_eq!(pressures(&mut converter, reset), (4 * 6, 0));
 }

@@ -1,4 +1,4 @@
-//! MIDI 2.0's per-note controls as note expressions, and each expression's neutral value.
+//! MIDI 2.0's per-note controls as note expressions.
 
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_plugin_types::Expression;
@@ -9,9 +9,10 @@ use tutti_units::{Amplitude, Bipolar, Normalized, Pan, RoundFrom, Semitones};
 /// (`ivstnoteexpression.h`).
 const MOST_TUNING: f64 = 120.0;
 
-/// The `Tuning` of a note of `key` that sounds at `pitch`; `None` past what the formats carry.
-pub(crate) fn tuning(key: NoteNumber, pitch: Pitch) -> Option<Expression> {
-    let semitones = pitch.to_semitones().get() - f64::from(key.get());
+/// The `Tuning` of a note of `key` that sounds at `pitch`, in semitones from key 0; `None` past
+/// what the formats carry.
+pub(crate) fn tuning(key: NoteNumber, pitch: Semitones) -> Option<Expression> {
+    let semitones = pitch.get() - f64::from(key.get());
     (semitones.abs() <= MOST_TUNING).then(|| Expression::Tuning(Semitones::new(semitones)))
 }
 
@@ -71,22 +72,9 @@ pub(crate) fn controller(
     })
 }
 
-/// Each kind of expression at its neutral value.
-fn neutral_values() -> [Expression; 7] {
-    [
-        Expression::Volume(Amplitude::clamped(1.0)),
-        Expression::Pan(Pan::clamped(0.0)),
-        Expression::Tuning(Semitones::new(0.0)),
-        Expression::Vibrato(Normalized::clamped(0.0)),
-        Expression::Expression(Normalized::clamped(1.0)),
-        Expression::Brightness(Normalized::clamped(0.5)),
-        Expression::Pressure(Normalized::clamped(0.0)),
-    ]
-}
-
-/// The bit that stands for the kind of `expression` in a set of kinds.
-pub(crate) fn kind(expression: &Expression) -> u8 {
-    1 << match expression {
+/// Where `expression` stands among the expressions of a note.
+pub(crate) fn rank(expression: &Expression) -> u8 {
+    match expression {
         Expression::Volume(_) => 0,
         Expression::Pan(_) => 1,
         Expression::Tuning(_) => 2,
@@ -95,11 +83,4 @@ pub(crate) fn kind(expression: &Expression) -> u8 {
         Expression::Brightness(_) => 5,
         Expression::Pressure(_) => 6,
     }
-}
-
-/// The neutral value of each kind in `kinds`.
-pub(crate) fn neutrals(kinds: u8) -> impl Iterator<Item = Expression> {
-    neutral_values()
-        .into_iter()
-        .filter(move |e| kinds & kind(e) != 0)
 }
