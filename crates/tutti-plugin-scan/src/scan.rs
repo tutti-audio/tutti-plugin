@@ -30,9 +30,10 @@ use crate::{Job, NotRecorded, Pending, ScanJob, Scanner, scan_jobs};
 /// saves nothing. What does not count as saved, the next scan puts into the database again in its
 /// first step, which changes nothing in a database that has it already.
 ///
-/// The scan borrows your database until it is dropped. A `for` loop drops it where the loop ends,
-/// so after a `for` loop the last step counts as saved before you can save it: if your app stops
-/// in between, the next scan opens that file again.
+/// The scan borrows your database until it is dropped. So inside a `for` loop you cannot reach the
+/// database, and every step counts as saved before you can save: if your app stops before its save
+/// after the loop, the next scan opens all the files of that scan again. A loop over
+/// [`recv`](Self::recv) that saves after each step keeps the results.
 ///
 /// A step that you have not got is never lost. Waiting for a step may be given up at any time, as
 /// `select!` does: the database changes only in the call that returns the step, and the step comes
