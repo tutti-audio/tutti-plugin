@@ -17,7 +17,7 @@ use super::frame;
 use super::holder::{Sentinel, SharedState};
 use super::pending::Claim;
 use super::recover::{self, Unreadable, UnreadableKind};
-use crate::{Attempt, Evidence, Exit, Task};
+use crate::{Attempt, Evidence, Exit, ExitStatus, Task};
 
 /// The directory the sentinel's files live in: a value that exists only where file locks work.
 ///
@@ -251,6 +251,27 @@ impl SentinelDir {
         exit: Exit,
     ) -> Result<(Evidence<T>, Option<Claim>), UnreadableKind> {
         recover::claim_with_exit(self, attempt, exit)
+    }
+
+    /// Records how the attempt's process ended, which only the parent that waited for it knows: a
+    /// later [`recover`](crate::recover) judges by it as the parent does now. A child that exited as
+    /// it should, with its result, needs no record.
+    ///
+    /// # Errors
+    ///
+    /// The file could not be written.
+    pub(crate) fn record_exit(&self, id: AttemptId, exit: Exit) -> io::Result<()> {
+        let is_clean = exit == Exit::Exited(ExitStatus::Code(0))
+            && self.part(id, Part::Result).try_exists()?;
+        match files::exit_bytes(exit).filter(|_| !is_clean) {
+            Some(bytes) => files::replace(
+                &self.path,
+                &files::file_name(id, Part::Exit),
+                &files::temp_name(id, Part::Exit),
+                &bytes,
+            ),
+            None => Ok(()),
+        }
     }
 
     /// Records that the parent gave up on the attempt, before it kills the child: the evidence that the end of the

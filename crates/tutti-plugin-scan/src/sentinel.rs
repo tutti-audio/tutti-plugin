@@ -15,6 +15,7 @@
 //! | `<id>.state` | one byte, the [`Phase`](crate::Phase): `1` loading, `2` unloading, `3` abandoned, `4` expired | the holder |
 //! | `<id>.result` | the child's description (`Result<Contents, `[`DescribeError`](crate::DescribeError)`>`), renamed into place after it is synced | the holder |
 //! | `<id>.cancel` | nothing: the parent's marker that it gave up on the attempt | [`SentinelDir::mark_cancelled`] |
+//! | `<id>.exit` | how the process ended, unless it ended as it should: five bytes | the parent that waited, [`SentinelDir::record_exit`] |
 //!
 //! The first frame bytes are `tpw\0`, the build id (8 bytes), the layout version (1 byte), the payload length (4 bytes,
 //! little endian) and the payload.
@@ -36,7 +37,7 @@
 //! After a power cut the files that reached the disk are read: an attempt whose `loading` state did not reach it reads
 //! as never started, one whose state did as interrupted. The first blames nobody and the second is only a suspect.
 //!
-//! Files are deleted in this order: input, result, state, cancel, and the lock last, and only if the rest went. A
+//! Files are deleted in this order: input, result, state, cancel, exit, and the lock last, and only if the rest went. A
 //! lock that is free with no input beside it is a deletion that was cut short after the record was saved, so the next
 //! [`recover`](fn@recover) finishes it without folding anything.
 

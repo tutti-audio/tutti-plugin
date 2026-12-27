@@ -295,3 +295,28 @@ fn a_file_is_not_opened_again_before_the_next_ask() {
         assert_eq!(attempts(&folder), 1, "{format}");
     }
 }
+
+/// What the app did not save is judged the same when the next scan takes it up: how the child ended
+/// is on disk.
+#[test]
+fn a_crash_that_was_not_saved_is_taken_up_as_a_crash() {
+    for format in formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let scanner = one(&folder, format, "crasher");
+        let mut lost = Database::new();
+        let mut scan = scanner.scan(&mut lost);
+        assert!(matches!(scan.recv(), Some(Scanned::Folders { files: 1 })));
+        assert!(matches!(scan.recv(), Some(Scanned::File { .. })));
+        drop(scan);
+
+        let mut database = Database::new();
+        let mut scan = scanner.scan(&mut database);
+        assert!(matches!(scan.recv(), Some(Scanned::Folders { .. })));
+        let status = &scan.database().records().next().expect("a record").status;
+        assert!(
+            matches!(status, Status::Suspected(failure)
+                if matches!(failure.kind, FailureKind::Crashed(_))),
+            "{format}: {status:?}"
+        );
+    }
+}

@@ -277,7 +277,12 @@ fn claim(
     let file = file.clone();
     let exit = match dir.part(id, Part::Cancel).try_exists() {
         Ok(true) => Exit::Cancelled,
-        Ok(false) => Exit::Unknown,
+        // What the parent that waited for it saw. A record that is cut short says nothing.
+        Ok(false) => match fs::read(dir.part(id, Part::Exit)) {
+            Ok(bytes) => files::exit_from_bytes(&bytes).unwrap_or(Exit::Unknown),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Exit::Unknown,
+            Err(error) => return Err(io_error(id, Part::Exit, error)),
+        },
         Err(error) => return Err(io_error(id, Part::Cancel, error)),
     };
     let probe = read_files(dir, attempt, exit)?;

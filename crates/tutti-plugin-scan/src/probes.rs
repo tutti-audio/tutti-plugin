@@ -353,6 +353,11 @@ impl Probes {
             return None;
         };
         let path = job.file.path.clone();
+        // Before the result is given out: the app may stop before it saves it.
+        if let Err(error) = self.prober.dir.record_exit(attempt.id, exit) {
+            // A recovery then reads this attempt as interrupted.
+            tracing::debug!(%error, "how a scan child ended was not recorded");
+        }
         let pending = match self.prober.dir.claim(&attempt, exit) {
             Ok((probe, claim)) => {
                 let previous = self.records.get(&path).or(job.previous.as_ref());

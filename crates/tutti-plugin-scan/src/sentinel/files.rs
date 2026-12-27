@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use tutti_plugin_db::AttemptId;
 
-use crate::Phase;
+use crate::{Exit, ExitStatus, Phase};
 
 /// One of an attempt's files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +20,7 @@ pub(super) enum Part {
     State,
     Result,
     Cancel,
+    Exit,
 }
 
 impl Part {
@@ -31,6 +32,7 @@ impl Part {
             Part::State => "state",
             Part::Result => "result",
             Part::Cancel => "cancel",
+            Part::Exit => "exit",
         }
     }
 
@@ -47,11 +49,12 @@ impl Part {
             Part::State,
             Part::Result,
             Part::Cancel,
+            Part::Exit,
         ]
         .into_iter()
         .find(|part| part.extension() == name)?;
         // Only the files that are replaced have a temporary one.
-        (!tmp || matches!(part, Part::State | Part::Result)).then_some((part, tmp))
+        (!tmp || matches!(part, Part::State | Part::Result | Part::Exit)).then_some((part, tmp))
     }
 }
 
@@ -97,6 +100,33 @@ pub(super) fn phase_from_byte(byte: u8) -> Option<Phase> {
     ]
     .into_iter()
     .find(|phase| phase_byte(*phase) == byte)
+}
+
+/// What `.exit` holds for how a process ended: a byte for the way and four for its number. `None`
+/// for the ends it does not record.
+pub(super) fn exit_bytes(exit: Exit) -> Option<[u8; 5]> {
+    let (way, number) = match exit {
+        Exit::Exited(ExitStatus::Code(code)) => (1, code),
+        Exit::Exited(ExitStatus::Signal(signal)) => (2, signal),
+        Exit::KilledAtLimit => (3, 0),
+        // `.cancel` says the one, and there is nothing to say of the other.
+        Exit::Cancelled | Exit::Unknown => return None,
+    };
+    let [a, b, c, d] = number.to_le_bytes();
+    Some([way, a, b, c, d])
+}
+
+pub(super) fn exit_from_bytes(bytes: &[u8]) -> Option<Exit> {
+    let &[way, a, b, c, d] = bytes else {
+        return None;
+    };
+    let number = i32::from_le_bytes([a, b, c, d]);
+    match way {
+        1 => Some(Exit::Exited(ExitStatus::Code(number))),
+        2 => Some(Exit::Exited(ExitStatus::Signal(number))),
+        3 => Some(Exit::KilledAtLimit),
+        _ => None,
+    }
 }
 
 /// Writes `bytes` to a file named `name` in `dir`: to a temporary file beside it, synced, then
@@ -199,7 +229,8 @@ impl Error for Undeleted {
     }
 }
 
-/// Deletes the files of an attempt: the input first, then result, state, cancel, and the lock last.
+/// Deletes the files of an attempt: the input first, then result, state, cancel, exit, and the lock
+/// last.
 /// A file that is not there is deleted already. With the input gone, a lock that is left says
 /// "saved, only the cleanup is unfinished", which recovery finishes without folding anything again;
 /// the lock is deleted last, and only if every other deletion went, so a deletion that failed is
@@ -211,6 +242,8 @@ pub(super) fn remove_all(dir: &Path, id: AttemptId) -> Result<(), Undeleted> {
         file_name(id, Part::Result),
         file_name(id, Part::State),
         file_name(id, Part::Cancel),
+        file_name(id, Part::Exit),
+        temp_name(id, Part::Exit),
         temp_name(id, Part::Result),
         temp_name(id, Part::State),
     ];
