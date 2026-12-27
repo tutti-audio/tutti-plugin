@@ -78,7 +78,8 @@ fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
     let reports = all(&queue);
     assert!(reports.len() < 3 * MAX_MARKERS, "{}", reports.len());
     let count = |is: fn(&Report) -> bool| reports.iter().filter(|r| is(r)).count();
-    assert_eq!(count(|r| matches!(r, Report::Lost(_))), 1);
+    // One where the losses began, and one after the latest of them.
+    assert_eq!(count(|r| matches!(r, Report::Lost(_))), 2);
     assert_eq!(count(|r| matches!(r, Report::ValuesRead { .. })), 1);
     assert!(reports.contains(&Report::Notice(Notice::PortsRenamed)));
     assert!(reports.contains(&Report::Notice(Notice::Restart(why))));
@@ -88,7 +89,7 @@ fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
     assert_eq!(reports.last(), Some(&Report::Ended(exit())));
 }
 
-/// The one count of what was lost stands after the latest loss, not where the first one was.
+/// A loss is counted after what it cut, not where an earlier one is counted.
 #[test]
 fn a_loss_is_told_after_what_it_cut() {
     let queue = Queue::default();
@@ -97,7 +98,30 @@ fn a_loss_is_told_after_what_it_cut() {
     queue.push(Report::Lost(Losses::lost(2)));
     assert_eq!(
         all(&queue),
-        [gesture(1, EditKind::Begin), Report::Lost(Losses::lost(3))]
+        [
+            Report::Lost(Losses::lost(1)),
+            gesture(1, EditKind::Begin),
+            Report::Lost(Losses::lost(2))
+        ]
+    );
+}
+
+#[test]
+fn losses_that_do_not_stop_leave_the_first_of_them_where_it_is() {
+    let queue = Queue::default();
+    queue.push(Report::Lost(Losses::lost(1)));
+    queue.push(gesture(1, EditKind::Begin));
+    queue.push(Report::Lost(Losses::lost(2)));
+    queue.push(gesture(2, EditKind::Begin));
+    queue.push(Report::Lost(Losses::lost(4)));
+    assert_eq!(
+        all(&queue),
+        [
+            Report::Lost(Losses::lost(1)),
+            gesture(1, EditKind::Begin),
+            gesture(2, EditKind::Begin),
+            Report::Lost(Losses::lost(6))
+        ]
     );
 }
 

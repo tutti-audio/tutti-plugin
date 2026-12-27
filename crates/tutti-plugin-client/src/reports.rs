@@ -178,15 +178,16 @@ impl Items {
         self.reports.push_back((self.next, report));
     }
 
-    /// One [`Report::Lost`] counts all of them, at the place of the latest: after everything it
-    /// may have cut.
+    /// A loss is told after everything it may have cut. At most two [`Report::Lost`] wait: one with
+    /// reports behind it stays where it is, so that losses that do not stop cannot keep it from the
+    /// reader, and the later ones are counted in a second, which moves to the end as it grows.
     fn lose(&mut self, mut losses: Losses) {
         self.lost += losses;
-        let kept = self
-            .reports
-            .iter()
-            .position(|(_, report)| matches!(report, Report::Lost(_)));
-        if let Some(at) = kept
+        let is_lost = |(_, report): &(u64, Report)| matches!(report, Report::Lost(_));
+        let first = self.reports.iter().position(is_lost);
+        let last = self.reports.iter().rposition(is_lost);
+        let is_at_end = last.is_some_and(|at| at + 1 == self.reports.len());
+        if let Some(at) = last.filter(|_| first != last || is_at_end)
             && let Some((_, Report::Lost(before))) = self.remove(at)
         {
             losses += before;
