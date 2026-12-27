@@ -320,3 +320,24 @@ fn a_crash_that_was_not_saved_is_taken_up_as_a_crash() {
         );
     }
 }
+
+/// A crash is confirmed by runs that each end before they save it, as by a scan left to end: what
+/// each takes up from the one before is the crash it was.
+#[test]
+fn a_crash_is_confirmed_by_runs_that_end_before_they_save_it() {
+    for format in formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let scanner = one(&folder, format, "crasher");
+        // What the app has on disk: it saves after the first step, then ends.
+        let mut saved = Database::new();
+        for _ in 0..4 {
+            let mut database = saved.clone();
+            let mut scan = scanner.scan(&mut database);
+            assert!(matches!(scan.recv(), Some(Scanned::Folders { .. })));
+            saved = scan.database().clone();
+            scan.recv();
+        }
+        let status = &saved.records().next().expect("a record").status;
+        assert!(matches!(status, Status::Failed(_)), "{format}: {status:?}");
+    }
+}
