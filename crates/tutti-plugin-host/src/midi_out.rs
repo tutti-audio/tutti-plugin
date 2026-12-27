@@ -56,7 +56,7 @@ impl Receiver {
         for timed in packets {
             let (cable, packet) = timed.value;
             let Some(converter) = self.cables.get_mut(usize::from(cable)) else {
-                output.add_lost(Losses::lost(1));
+                output.add_lost(Losses::refused(1));
                 continue;
             };
             // Part of a message has no event yet; the converter counts a message it loses.
@@ -64,7 +64,7 @@ impl Receiver {
                 packet.message_type() == MessageType::SysEx7 && packet.group() == Some(Group::MIN);
             let events = converter.convert(u16::from(cable), packet);
             if events.len() == 0 && !part {
-                output.add_lost(Losses::lost(1));
+                output.add_lost(Losses::refused(1));
             }
             for event in events {
                 if let Event::SysEx { data, .. } = event {
@@ -232,11 +232,14 @@ mod tests {
             note: note(),
             value: ControlValue::MAX,
         });
-        assert_eq!(block(&mut receiver, &[pressure]).losses(), Losses::lost(1));
+        assert_eq!(
+            block(&mut receiver, &[pressure]).losses(),
+            Losses::refused(1)
+        );
         let other = packets(Group::new(1).expect("a Group"));
         let output = block(&mut receiver, &other);
         assert!(messages(&output).is_empty());
-        assert_eq!(output.losses(), Losses::lost(3));
+        assert_eq!(output.losses(), Losses::refused(3));
         assert_eq!(receiver.losses(), Losses::ZERO);
     }
 

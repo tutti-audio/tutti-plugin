@@ -475,7 +475,7 @@ fn after_the_levels(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-/// CLAP has a record for each declared parameter alone, so the three events are lost. VST 3's are told as they came,
+/// CLAP has a record for each declared parameter alone, so the three events are refused. VST 3's are told as they came,
 /// and the value goes no further.
 fn undeclared(ctx: &Ctx<'_>) {
     let (mut controller, mut processor) = start(ctx, 0);
@@ -487,7 +487,7 @@ fn undeclared(ctx: &Ctx<'_>) {
     );
     match out {
         Some(out) => {
-            assert_eq!(out.losses(), Losses::lost(3));
+            assert_eq!(out.losses(), Losses::refused(3));
             assert_eq!(out.params(), []);
             assert_eq!(controller.take_notices(), []);
         }

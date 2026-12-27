@@ -22,7 +22,7 @@ pub(crate) fn take(
     for timed in events {
         match event(&timed.value) {
             Some(event) => output.push_event(Timed::new(timed.offset, event)),
-            None => output.add_lost(Losses::lost(1)),
+            None => output.add_lost(Losses::refused(1)),
         }
     }
     take_params(changes, params, output);
@@ -41,7 +41,7 @@ pub(crate) fn take_params(changes: &OutChanges, params: &ProcessorParams, output
                 };
                 output.push_param(Timed::new(point.offset, change));
             } else {
-                output.add_lost(Losses::lost(1));
+                output.add_lost(Losses::refused(1));
             }
         }
     }

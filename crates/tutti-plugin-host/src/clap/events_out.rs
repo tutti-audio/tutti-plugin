@@ -25,7 +25,7 @@ pub(crate) fn take(
         match timed.value.body {
             EventBody::NoteOn(on) => {
                 let Ok(port) = u16::try_from(on.address.port_index.get()) else {
-                    output.add_lost(Losses::lost(1));
+                    output.add_lost(Losses::refused(1));
                     continue;
                 };
                 let event = OutEvent::NoteOn {
@@ -39,25 +39,27 @@ pub(crate) fn take(
             }
             EventBody::NoteOff(off) => match note_off(off.address, off.velocity) {
                 Some(event) => output.push_event(Timed::new(timed.offset, event)),
-                None => output.add_lost(Losses::lost(1)),
+                None => output.add_lost(Losses::refused(1)),
             },
             EventBody::Midi(midi) => match (midi.message(), u16::try_from(midi.port_index.get())) {
                 (Some(Message::ChannelVoice(channel, message)), Ok(port)) => {
                     let event = OutEvent::from_midi(port, u16::from(channel.get()), message);
                     output.push_event(Timed::new(timed.offset, event));
                 }
-                _ => output.add_lost(Losses::lost(1)),
+                // Bytes that are no message were not read.
+                (None, _) => output.add_lost(Losses::lost(1)),
+                _ => output.add_lost(Losses::refused(1)),
             },
             EventBody::MidiSysex(sysex) => match u16::try_from(sysex.port_index.get()) {
                 Ok(port) => {
                     let data = sysex.buffer;
                     output.push_event(Timed::new(timed.offset, OutEvent::SysEx { port, data }));
                 }
-                Err(_) => output.add_lost(Losses::lost(1)),
+                Err(_) => output.add_lost(Losses::refused(1)),
             },
             EventBody::NoteExpression(e) => match note_expression(e) {
                 Some(event) => output.push_event(Timed::new(timed.offset, event)),
-                None => output.add_lost(Losses::lost(1)),
+                None => output.add_lost(Losses::refused(1)),
             },
             // The layer's own, not the app's: the note is gone.
             EventBody::NoteEnd(address) => table.end(
@@ -70,9 +72,9 @@ pub(crate) fn take(
             ),
             EventBody::ParamValue(value) => match params.change(&value) {
                 Some(change) => output.push_param(Timed::new(timed.offset, change)),
-                None => output.add_lost(Losses::lost(1)),
+                None => output.add_lost(Losses::refused(1)),
             },
-            _ => output.add_lost(Losses::lost(1)),
+            _ => output.add_lost(Losses::refused(1)),
         }
     }
 }
@@ -86,8 +88,8 @@ pub(crate) fn take_edits(out: &OutEvents, params: &mut ProcessorParams, output: 
 }
 
 /// Whether `body` is an edit, which is then recorded: a gesture's start or end, or a value inside
-/// one. A gesture event of a parameter the plugin did not declare, a start with a gesture open and
-/// an end with none are counted as lost.
+/// one. A gesture event of a parameter the plugin did not declare has no parameter to go to and is
+/// counted refused; a start with a gesture open and an end with none are invalid and counted lost.
 fn edit(body: EventBody<'_>, params: &mut ProcessorParams, output: &mut Output) -> bool {
     let (id, begins) = match body {
         EventBody::ParamGestureBegin(id) => (id, true),
@@ -107,13 +109,15 @@ fn edit(body: EventBody<'_>, params: &mut ProcessorParams, output: &mut Output) 
         }
         _ => return false,
     };
-    let recorded = params.slot(id).is_some_and(|slot| {
-        if begins {
-            params.edits.begin(slot)
-        } else {
-            params.edits.end(slot)
-        }
-    });
+    let Some(slot) = params.slot(id) else {
+        output.add_lost(Losses::refused(1));
+        return true;
+    };
+    let recorded = if begins {
+        params.edits.begin(slot)
+    } else {
+        params.edits.end(slot)
+    };
     if !recorded {
         output.add_lost(Losses::lost(1));
     }

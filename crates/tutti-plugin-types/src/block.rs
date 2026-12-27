@@ -344,6 +344,10 @@ impl Output {
 
     /// Returns how many events and values did not end up in this output, since it was created.
     ///
+    /// The cause says why. What has no form here or nowhere to go, such as a value of no
+    /// parameter or a kind of message the events do not have, is `refused`. What could not be
+    /// read, or found the output full, is `lost`.
+    ///
     /// What the processor itself had no room for is counted in
     /// [`output_lost`](crate::ProcessorCounts::output_lost) instead.
     #[must_use]
