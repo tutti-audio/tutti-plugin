@@ -1,5 +1,6 @@
 //! Values given to an active plugin, and how what it says is ordered with them.
 
+use std::num::NonZeroU32;
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::Instant;
@@ -31,6 +32,14 @@ fn value(of: f64) -> Normalized {
 }
 
 fn active(format: Format, rig: &Rig) -> (tutti_plugin_client::Server, Active) {
+    active_with(format, rig, Capacity::default())
+}
+
+fn active_with(
+    format: Format,
+    rig: &Rig,
+    capacity: Capacity,
+) -> (tutti_plugin_client::Server, Active) {
     let server = server();
     let (mut plugin, reports) = reported(&server, &rig.shared(format), &host());
     let ports = get(plugin.ports());
@@ -38,7 +47,8 @@ fn active(format: Format, rig: &Rig) -> (tutti_plugin_client::Server, Active) {
         SampleRate::HZ_44100,
         MaxBlock::new(Samples::new(64)).expect("a block size"),
         Layout::default_for(&ports),
-    );
+    )
+    .with_capacity(capacity);
     let (controller, processor) = get(plugin.activate::<f32>(setup));
     let active = Active {
         controller,
@@ -205,6 +215,64 @@ fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
         let given = active.controller.mark().expect("a mark");
         active.flush();
         active.until_reached(given);
+    }
+}
+
+/// With more values than a flush carries, a mark is reached only after several.
+#[test]
+fn a_mark_is_reached_once_everything_before_it_has_been_carried() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let capacity = Capacity {
+            param_changes: NonZeroU32::new(1).expect("one"),
+            ..Capacity::default()
+        };
+        let (_server, mut active) = active_with(format, &rig, capacity);
+        let values: Vec<_> = active
+            .controller
+            .check_writable()
+            .into_iter()
+            .filter_map(|(id, writable)| writable.is_ok().then(|| (id, value(0.25))))
+            .take(3)
+            .collect();
+        assert_eq!(values.len(), 3, "{format}");
+        active.controller.set_all(&values).expect("values");
+        let given = active.controller.mark().expect("a mark");
+        let is_reached =
+            |report: &Report| matches!(report, Report::Reached(mark) if *mark >= given);
+        for _ in 1..values.len() {
+            active.flush();
+            get(active.controller.save(StatePurpose::Project));
+            while let Some(report) = active.reports.try_next() {
+                assert!(!is_reached(&report), "{format}: values still wait");
+            }
+        }
+        active.flush();
+        active.until_reached(given);
+    }
+}
+
+#[test]
+fn a_server_that_has_ended_takes_no_value() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let (server, mut active) = active(format, &rig);
+        let setter = active.controller.setter();
+        server.killer().kill();
+        active.until(|report| matches!(report, Report::Ended(_)).then_some(()));
+        let values = [(GAIN, value(0.5))];
+        let answers = [
+            active.controller.set(GAIN, value(0.5)),
+            active.controller.set_all(&values),
+            active.controller.set_all(&[]),
+            setter.set_all(&values),
+            active.controller.mark(),
+            active.controller.read_values(),
+        ];
+        for answer in answers {
+            let kind = answer.expect_err("the server has ended").kind();
+            assert_eq!(kind, ErrorKind::Gone, "{format}");
+        }
     }
 }
 

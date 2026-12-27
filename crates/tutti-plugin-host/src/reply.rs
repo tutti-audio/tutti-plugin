@@ -103,6 +103,9 @@ pub(crate) fn on_main_thread<T: 'static>(
 /// Returns a reply that answers with what `change` makes of the answer of `reply`, on the thread
 /// that calls this.
 ///
+/// Called off the main thread on a reply bound to it, `change` is handed an error of kind
+/// [`WrongThread`](crate::ErrorKind::WrongThread) as the answer.
+///
 /// Use it to go on after a reply of a plugin in your own process, such as that of
 /// [`Plugin::load`](crate::Plugin::load): what is done with the plugin stays on its main thread.
 /// Like the replies of [`hosting::on_this_thread`], the new one is answered on this thread only,
