@@ -17,7 +17,7 @@ fn a_crash_answers_every_open_reply_and_every_later_call_with_gone() {
         let host = host().with_notify(move || {
             let _ = woke.send(());
         });
-        let mut other = get(server.load(file.source(), &host));
+        let mut other = get(server.load(file.source(), &host)).0;
         assert!(server.exit_status().is_none());
         wakes.recv_timeout(LIMIT).expect("the wake of the load");
 

@@ -31,7 +31,8 @@ use tutti_plugin_client::tutti_param::ParamId;
 use tutti_plugin_client::tutti_plugin_types::{Event, Layout, Notice, OutEvent, State};
 use tutti_plugin_client::tutti_units::{Losses, Normalized, Samples};
 use tutti_plugin_client::{
-    Controller, ErrorKind, Output, PresetLocation, Process, Processor, Server, StatePurpose,
+    Controller, ErrorKind, Output, PresetLocation, Process, Processor, Reports, Server,
+    StatePurpose,
 };
 use tutti_plugin_db::Format;
 use tutti_plugin_types::ProcessError;
@@ -402,24 +403,34 @@ fn normalized(value: f64) -> Normalized {
 
 /// The shared plugin, active.
 fn shared(server: &Server, rig: &Rig, format: Format) -> (Controller, Processor<f32>) {
-    let mut plugin = load(server, &rig.shared(format));
+    let (controller, processor, _) = shared_reported(server, rig, format);
+    (controller, processor)
+}
+
+fn shared_reported(
+    server: &Server,
+    rig: &Rig,
+    format: Format,
+) -> (Controller, Processor<f32>, Reports) {
+    let (mut plugin, reports) = reported(server, &rig.shared(format), &host());
     let setup = crate::fault::setup_of(&mut plugin);
-    get(plugin.activate::<f32>(setup))
+    let (controller, processor) = get(plugin.activate::<f32>(setup));
+    (controller, processor, reports)
 }
 
 #[test]
 fn a_value_the_edit_controller_refuses_is_a_notice() {
     let (rig, server) = (Rig::new(), server());
-    let (mut controller, processor) = shared(&server, &rig, Format::Vst3);
+    let (mut controller, processor, mut reports) = shared_reported(&server, &rig, Format::Vst3);
     get(controller.restore(&refusing(REFUSE_SET), StatePurpose::Project));
-    drop(controller.take_notices());
+    drop(taken(&mut reports));
     let id = ParamId::new(GAIN);
     controller
         .set(id, Normalized::new(0.5).expect("in range"))
         .expect("recorded");
     // Answered after the value was told.
     get(controller.save(StatePurpose::Project));
-    let notices = controller.take_notices();
+    let notices = taken(&mut reports);
     assert!(notices.contains(&Notice::SetRefused { id }), "{notices:?}");
     get(controller.close(processor));
 }
@@ -429,7 +440,7 @@ fn a_value_the_edit_controller_refuses_is_a_notice() {
 #[test]
 fn a_restored_value_is_told_when_the_call_after_it_fails() {
     let (rig, server) = (Rig::new(), server());
-    let (mut controller, processor) = shared(&server, &rig, Format::Vst3);
+    let (mut controller, processor, mut reports) = shared_reported(&server, &rig, Format::Vst3);
     let id = ParamId::new(GAIN);
     let mut state = refusing(REFUSE_SET);
     state.pending = vec![(id, Normalized::new(0.5).expect("in range"))];
@@ -441,25 +452,25 @@ fn a_restored_value_is_told_when_the_call_after_it_fails() {
         .expect_err("a VST 3 plugin loads no preset");
     // Answered after the value was told.
     get(controller.save(StatePurpose::Project));
-    let notices = controller.take_notices();
+    let notices = taken(&mut reports);
     assert!(notices.contains(&Notice::SetRefused { id }), "{notices:?}");
     get(controller.close(processor));
 }
 
 /// The activation the server refuses has satisfied nothing: what the app had not taken is still there.
 #[test]
-fn an_activation_that_fails_gives_the_notices_back() {
+fn an_activation_that_fails_leaves_the_notices_unread() {
     let (rig, server) = (Rig::new(), server());
-    let mut plugin = load(&server, &rig.shared(Format::Clap));
-    drop(plugin.take_notices());
+    let (mut plugin, mut reports) = reported(&server, &rig.shared(Format::Clap), &host());
+    drop(taken(&mut reports));
     get(plugin.restore(&refusing(VALUES_CHANGED), StatePurpose::Project));
     let mut setup = crate::fault::setup_of(&mut plugin);
     setup.layout = Layout::default();
     let failed = answer(plugin.activate::<f32>(setup)).expect_err("no ports in the layout");
     let (plugin, _) = failed.into_parts();
-    let mut plugin = plugin.expect("the server is there");
+    let _plugin = plugin.expect("the server is there");
     assert_eq!(
-        plugin.take_notices(),
+        taken(&mut reports),
         [Notice::ParamsChanged {
             values: true,
             info: false

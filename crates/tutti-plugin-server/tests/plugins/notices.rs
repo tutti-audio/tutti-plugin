@@ -11,7 +11,9 @@ use tutti_plugin_client::tutti_plugin_types::{
     Capacity, EditKind, Host, Layout, ParamChange, RestartReasons, Setup,
 };
 use tutti_plugin_client::tutti_units::{Normalized, SampleRate, Samples};
-use tutti_plugin_client::{Controller, Notice, Output, Process, Processor, Server, StatePurpose};
+use tutti_plugin_client::{
+    Controller, Notice, Output, Process, Processor, Reports, Server, StatePurpose,
+};
 use tutti_plugin_db::Format;
 use tutti_shared_plugin::transcript::Kind;
 
@@ -36,17 +38,17 @@ const CALLBACK: u8 = 15;
 const CALLBACK_AGAIN: u8 = 16;
 
 /// What a call raised is there when its reply is, once however often it was raised between two takes, and in the order
-/// of a take in process, however the server's takes brought it.
+/// first said, however the server's takes brought it.
 #[test]
 fn what_a_call_raised_is_there_with_its_reply() {
     let (rig, server) = (Rig::new(), server());
     for format in FORMATS {
-        let mut plugin = load(&server, &rig.shared(format));
-        let _ = plugin.take_notices();
+        let (mut plugin, mut reports) = reported(&server, &rig.shared(format), &host());
+        let _ = taken(&mut reports);
         get(plugin.restore(&telling(DIRTY), StatePurpose::Project));
         get(plugin.restore(&telling(DIRTY), StatePurpose::Project));
-        assert_eq!(plugin.take_notices(), [Notice::StateDirty], "{format}");
-        assert_eq!(plugin.take_notices(), [], "{format}");
+        assert_eq!(taken(&mut reports), [Notice::StateDirty], "{format}");
+        assert_eq!(taken(&mut reports), [], "{format}");
 
         // What two calls said of one notice is one notice saying both.
         get(plugin.restore(&telling(VALUES_CHANGED), StatePurpose::Project));
@@ -54,13 +56,13 @@ fn what_a_call_raised_is_there_with_its_reply() {
         get(plugin.restore(&telling(LATENCY), StatePurpose::Project));
         get(plugin.restore(&telling(RESTART), StatePurpose::Project));
         assert_eq!(
-            plugin.take_notices(),
+            taken(&mut reports),
             [
-                Notice::Restart(RestartReasons::LATENCY),
                 Notice::ParamsChanged {
                     values: true,
                     info: true
-                }
+                },
+                Notice::Restart(RestartReasons::LATENCY),
             ],
             "{format}"
         );
@@ -71,8 +73,8 @@ fn what_a_call_raised_is_there_with_its_reply() {
 #[test]
 fn edits_cross_in_the_order_made() {
     let (rig, server) = (Rig::new(), server());
-    let mut plugin = load(&server, &rig.shared(Format::Vst3));
-    let _ = plugin.take_notices();
+    let (mut plugin, mut reports) = reported(&server, &rig.shared(Format::Vst3), &host());
+    let _ = taken(&mut reports);
     get(plugin.restore(&telling(EDIT_GESTURE), StatePurpose::Project));
     get(plugin.restore(&telling(EDIT_GESTURE), StatePurpose::Project));
     let edit = |kind| Notice::Edit {
@@ -85,16 +87,16 @@ fn edits_cross_in_the_order_made() {
         edit(EditKind::Value(Normalized::new(0.5).unwrap())),
         edit(EditKind::End),
     ];
-    assert_eq!(plugin.take_notices(), [gesture.clone(), gesture].concat());
+    assert_eq!(taken(&mut reports), [gesture.clone(), gesture].concat());
 }
 
 /// The server takes as an app does, which is when a CLAP plugin gets the main-thread call it asked for.
 #[test]
 fn a_plugin_gets_the_main_thread_call_it_asked_for() {
     let (rig, server) = (Rig::new(), server());
-    let mut plugin = load(&server, &rig.shared(Format::Clap));
+    let (mut plugin, mut reports) = reported(&server, &rig.shared(Format::Clap), &host());
     get(plugin.restore(&telling(CALLBACK), StatePurpose::Project));
-    assert_eq!(plugin.take_notices(), [Notice::StateDirty]);
+    assert_eq!(taken(&mut reports), [Notice::StateDirty]);
 }
 
 /// A main-thread call asked for from inside one is made with no request of the client's: the server takes once after
@@ -129,13 +131,13 @@ fn each_plugin_of_a_server_has_its_own_notices_and_wake() {
         assert!(wakes.try_recv().is_err());
         (plugin, wakes)
     });
-    get(told.0.restore(&telling(DIRTY), StatePurpose::Project));
+    get(told.0.0.restore(&telling(DIRTY), StatePurpose::Project));
     // The notice's wake and then the answer's.
     for _ in 0..2 {
         told.1.recv_timeout(LIMIT).expect("a wake");
     }
-    assert_eq!(told.0.take_notices(), [Notice::StateDirty]);
-    assert_eq!(quiet.0.take_notices(), []);
+    assert_eq!(taken(&mut told.0.1), [Notice::StateDirty]);
+    assert_eq!(taken(&mut quiet.0.1), []);
     assert!(quiet.1.try_recv().is_err(), "a wake of the other plugin");
 }
 
@@ -179,8 +181,8 @@ fn what_a_block_brought_is_told_with_no_call() {
         let host = host().with_notify(move || {
             let _ = woke.send(());
         });
-        let (mut controller, mut processor) = active(&server, &file, &host);
-        let _ = controller.take_notices();
+        let (_controller, mut processor, mut reports) = active(&server, &file, &host);
+        let _ = taken(&mut reports);
         while wakes.try_recv().is_ok() {}
         told_in_a_block(&mut processor, trigger);
         let mut notices = Vec::new();
@@ -188,7 +190,7 @@ fn what_a_block_brought_is_told_with_no_call() {
             wakes
                 .recv_timeout(LIMIT)
                 .unwrap_or_else(|_| panic!("trigger {trigger}: {notices:?}"));
-            notices.extend(controller.take_notices());
+            notices.extend(taken(&mut reports));
         }
     }
 }
@@ -198,7 +200,7 @@ fn what_a_block_brought_is_told_with_no_call() {
 #[test]
 fn a_count_a_block_left_is_told_with_no_call() {
     let (rig, server) = (Rig::new(), server());
-    let (controller, mut processor) = active(&server, &rig.shared(Format::Clap), &host());
+    let (controller, mut processor, _reports) = active(&server, &rig.shared(Format::Clap), &host());
     told_in_a_block(&mut processor, MISUSE);
     let hung = Instant::now() + LIMIT;
     while controller.counts().wrong_thread_calls == 0 {
@@ -209,8 +211,8 @@ fn a_count_a_block_left_is_told_with_no_call() {
 }
 
 /// An active CLAP test plugin with no audio ports.
-fn active(server: &Server, file: &File, host: &Host) -> (Controller, Processor<f32>) {
-    let mut plugin = get(server.load(file.source(), host));
+fn active(server: &Server, file: &File, host: &Host) -> (Controller, Processor<f32>, Reports) {
+    let (mut plugin, reports) = reported(server, file, host);
     let ports = get(plugin.ports());
     // No port is active, so a block needs no audio.
     let off = |count: usize| vec![None; count];
@@ -225,5 +227,6 @@ fn active(server: &Server, file: &File, host: &Host) -> (Controller, Processor<f
         MaxBlock::new(Samples::new(BLOCK)).expect("a block size"),
         layout,
     );
-    get(plugin.activate::<f32>(setup))
+    let (controller, processor) = get(plugin.activate::<f32>(setup));
+    (controller, processor, reports)
 }

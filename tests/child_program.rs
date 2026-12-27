@@ -32,7 +32,7 @@ fn is_a_server(program: &ChildProgram) -> Result<(), Failed> {
     let folder = tempfile::tempdir()?;
     let file = install(folder.path());
     let server = Server::spawn(program, LIMIT)?;
-    let mut plugin = server
+    let (mut plugin, _reports) = server
         .load(&file, &Host::new("test", "1"))
         .recv_timeout(LIMIT)?;
     let ports = plugin.ports().recv_timeout(LIMIT)?;

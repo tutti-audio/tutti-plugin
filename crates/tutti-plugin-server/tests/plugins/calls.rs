@@ -237,7 +237,7 @@ fn an_audio_unit_loads_where_there_are_any() {
     let unit = server.load(id.clone(), &host());
     let mut other = load(&server, &rig.shared(Format::Clap));
     if cfg!(all(target_os = "macos", feature = "au")) {
-        let mut unit = answer(unit).unwrap_or_else(|e| panic!("load: {e}"));
+        let (mut unit, _reports) = answer(unit).unwrap_or_else(|e| panic!("load: {e}"));
         assert_eq!(unit.plugin_id(), id);
         assert_ne!(get(unit.params()).len(), 0);
         assert_eq!(get(unit.ports()).audio_outputs.len(), 1);

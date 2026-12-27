@@ -95,6 +95,7 @@ impl Drop for Raw {
 fn flush(exchange: &mut Requester, shape: &Shape, restores: u32, value: Normalized) {
     let mut request = vec![0; shape.request_len()];
     let header = Header {
+        mark: 0,
         flush: true,
         reset: false,
         frames: 0,

@@ -11,28 +11,30 @@ use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, MutexGuard, OnceLock, Weak};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tutti_ipc_channel::{
     HandleSender, OwnedHandle, Receiver as ChannelReceiver, ShutdownHandle, channel,
 };
 use tutti_ipc_exchange::DisconnectHandle;
 use tutti_plugin_types::{
-    ControllerCounts, EditKind, Error, ErrorKind, Failed, InstanceId, Notice, Notices, ParamId,
+    ControllerCounts, EditKind, Error, ErrorKind, Failed, Gone, InstanceId, Notice, ParamId, Reply,
 };
 use tutti_rt_lock::Mutex;
 use tutti_units::Normalized;
 
-use crate::Reply;
 use crate::answer::FromAnswer;
 use crate::group::{Group, Leader};
 use crate::notice_tracker::NoticeTracker;
-use crate::reply::{self, Taken};
+use crate::reply;
+use crate::reports::{Exit, ExitCause, Mark, Queue, Report};
+use crate::watchdog::{Timeouts, is_overdue};
 use tutti_plugin_types::Notify;
+use tutti_plugin_types::Replier;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{
     Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, Request, SERVER_FLAG, VERSION,
@@ -50,31 +52,81 @@ pub(crate) struct Connection {
 
 struct Shared {
     group: Group,
-    /// The server's process id.
     id: u32,
     exit: OnceLock<ExitStatus>,
-    /// Locked for map and queue work alone: nothing of the app's runs or is dropped under it.
+    /// Why the process was killed, as [`cause_of`] reads it, or 0.
+    cause: AtomicU8,
     state: Mutex<State>,
 }
 
-#[derive(Default)]
+const KILLED: u8 = 1;
+const TIMED_OUT: u8 = 2;
+
+impl Shared {
+    /// Kills the process, for `cause` if nothing killed it before.
+    fn kill(&self, cause: u8) {
+        if self.exit.get().is_none() {
+            let _ = self
+                .cause
+                .compare_exchange(0, cause, Ordering::AcqRel, Ordering::Acquire);
+        }
+        self.group.kill();
+    }
+
+    fn how_ended(&self) -> Exit {
+        Exit {
+            status: self.exit_status(),
+            cause: match self.cause.load(Ordering::Acquire) {
+                KILLED => ExitCause::Killed,
+                TIMED_OUT => ExitCause::TimedOut,
+                _ => ExitCause::Exited,
+            },
+        }
+    }
+}
+
+/// What the writer's thread is given.
+enum Outgoing {
+    Message(Vec<u8>, Vec<OwnedHandle>),
+    /// The limits changed.
+    Look,
+}
+
 struct State {
-    /// To the writer thread; `None` once the server has ended.
-    queue: Option<Sender<(Vec<u8>, Vec<OwnedHandle>)>>,
+    queue: Option<Sender<Outgoing>>,
     last_call: u64,
     calls: HashMap<u64, Call>,
     plugins: HashMap<InstanceId, Plugin>,
-    /// What ends the waits of each processor, for when the server has ended. An entry whose
-    /// processor is gone is dropped with the next one added.
     exchanges: Vec<(DisconnectHandle, Weak<()>)>,
-    /// What is set once the server has ended, for what reads it with no lock.
     ended: Vec<Weak<AtomicBool>>,
+    timeouts: Timeouts,
+    /// When the server last answered a call.
+    answered: Instant,
+    /// The call that asks how long a block is taking.
+    ping: Option<u64>,
+    /// Set once the server has ended and every call has failed.
+    exit: Option<Exit>,
+    enders: Vec<Replier<Exit>>,
 }
 
 impl State {
-    /// Tells what waits on the server, or reads of it with no lock, that it has ended.
+    fn new(queue: Sender<Outgoing>) -> State {
+        State {
+            queue: Some(queue),
+            last_call: 0,
+            calls: HashMap::new(),
+            plugins: HashMap::new(),
+            exchanges: Vec::new(),
+            ended: Vec::new(),
+            timeouts: Timeouts::new(),
+            answered: Instant::now(),
+            ping: None,
+            exit: None,
+            enders: Vec::new(),
+        }
+    }
+
     fn end(exchanges: Vec<(DisconnectHandle, Weak<()>)>, ended: Vec<Weak<AtomicBool>>) {
-        // First: a caller whose wait ends finds its flag set.
         for flag in ended.iter().filter_map(Weak::upgrade) {
             flag.store(true, Ordering::Release);
         }
@@ -84,134 +136,166 @@ impl State {
     }
 }
 
-/// A request that has no answer yet.
 struct Call {
     name: &'static str,
     notify: Option<Notify>,
     answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
-    /// The parameter whose value an [`Ask::Tell`] carries.
-    sets: Option<(InstanceId, ParamId)>,
+    /// The plugin whose values the call carries.
+    sets: Option<InstanceId>,
+    sent: Instant,
 }
 
-/// The last [`Ask::Tell`] queued for a parameter that has no answer yet.
-struct Sent {
-    call: u64,
-    /// A later value, to follow it.
-    next: Option<Normalized>,
+/// The values on their way to the controller of one active VST 3 plugin or Audio Unit: one message
+/// at a time, so that a knob being turned sends no more than the server takes.
+#[derive(Default)]
+struct Telling {
+    waiting: BTreeMap<ParamId, Normalized>,
+    /// The mark of the values given since the last message.
+    mark: Option<u64>,
+    /// The calls on their way, each with the parameters it sets.
+    sent: Vec<(u64, Vec<ParamId>)>,
 }
 
-/// Where the messages about an object of the server's that is no plugin go. It runs on the reader
-/// thread, with nothing locked.
+impl Telling {
+    fn is_sent(&self, id: ParamId) -> bool {
+        self.sent.iter().any(|(_, ids)| ids.contains(&id))
+    }
+}
+
 pub(crate) type Sink = Arc<dyn Fn(wire::ara::Notify) + Send + Sync>;
 
-/// What has arrived for a plugin, or for another object of the server's that has a notify function.
 struct Plugin {
     notify: Option<Notify>,
     sink: Option<Sink>,
-    notices: Notices,
-    /// What the server last said of the active plugin.
+    reports: Arc<Queue>,
     counts: ControllerCounts,
-    /// What the notices keep up of its last activation.
     tracker: Option<NoticeTracker>,
-    /// What the server last said of its editor.
     editor_open: bool,
-    /// The parameters whose value is on its way to the controller.
-    sets: BTreeMap<ParamId, Sent>,
+    telling: Telling,
 }
 
-/// The values of an active plugin's controller. At most one request is on its way for each
-/// parameter, and the latest value waits for its answer, so what waits is bounded by the number of
-/// parameters however long the server takes. Any other request about the plugin takes what waits
-/// ahead of it, since it may read those values.
-impl State {
-    fn set_value(&mut self, plugin: InstanceId, id: ParamId, value: Normalized) {
-        let sent = self.plugins.get_mut(&plugin);
-        match sent.and_then(|plugin| plugin.sets.get_mut(&id)) {
-            Some(sent) => sent.next = Some(value),
-            None => self.send_value(plugin, id, value),
+impl Plugin {
+    /// Keeps up with `notice` as it arrives.
+    fn notice(&mut self, notice: &Notice) {
+        // An edit that arrives before the answer to a value of its parameter was made before the
+        // controller had that value, which is the newer: it stays for the processor too.
+        let is_older = matches!(
+            *notice,
+            Notice::Edit { id, kind: EditKind::Value(_) } if self.telling.is_sent(id)
+        );
+        if !is_older
+            && let Some(tracker) = &self.tracker
+            && tracker.notice(notice)
+        {
+            self.telling.waiting.clear();
         }
-    }
-
-    fn send_value(&mut self, plugin: InstanceId, id: ParamId, value: Normalized) {
-        self.last_call += 1;
-        let call = self.last_call;
-        let request = Request {
-            call,
-            plugin,
-            ask: Ask::Tell { id, value },
-        };
-        // A request of a few bytes is encoded.
-        let Ok(message) = wire::encode(request.ask.name(), &request) else {
-            return;
-        };
-        let (Some(queue), Some(entry)) = (&self.queue, self.plugins.get_mut(&plugin)) else {
-            return;
-        };
-        // A writer that has stopped has ended the channel.
-        let _ = queue.send((message, Vec::new()));
-        entry.sets.insert(id, Sent { call, next: None });
-        let waiting = Call {
-            name: request.ask.name(),
-            notify: entry.notify.clone(),
-            // Nothing waits for the answer: a refusal is a notice.
-            answer: Box::new(|_| {}),
-            sets: Some((plugin, id)),
-        };
-        self.calls.insert(call, waiting);
-    }
-
-    /// Records what `plugin` told its host, and returns its notify function.
-    fn notices(&mut self, plugin: InstanceId, notices: Vec<Notice>) -> Option<Notify> {
-        let plugin = self.plugins.get_mut(&plugin)?;
-        for notice in notices {
-            if let Some(tracker) = &plugin.tracker
-                && tracker.notice(&notice)
-            {
-                for sent in plugin.sets.values_mut() {
-                    sent.next = None;
-                }
-            }
-            // An edit of the plugin's user is newer than a value that waits to be sent.
-            if let Notice::Edit {
+        match *notice {
+            Notice::Edit {
                 id,
                 kind: EditKind::Value(_),
-            } = notice
-                && let Some(sent) = plugin.sets.get_mut(&id)
-            {
-                sent.next = None;
+            } => {
+                self.telling.waiting.remove(&id);
             }
-            plugin.notices.push(notice);
+            Notice::TailChanged(tail) => self.reports.set_tail(tail),
+            _ => {}
         }
-        plugin.notify.clone()
+    }
+}
+
+impl State {
+    fn set_values(&mut self, plugin: InstanceId, mark: u64, values: &[(ParamId, Normalized)]) {
+        let Some(entry) = self.plugins.get_mut(&plugin) else {
+            return;
+        };
+        entry.telling.waiting.extend(values.iter().copied());
+        entry.telling.mark = entry.telling.mark.max(Some(mark));
+        if entry.telling.sent.is_empty() {
+            self.send_waiting(plugin);
+        }
     }
 
-    /// Queues every value of `plugin`'s that waits.
+    /// Sends what waits for `plugin`'s controller, ahead of another request.
     fn send_waiting(&mut self, plugin: InstanceId) {
         let Some(entry) = self.plugins.get_mut(&plugin) else {
             return;
         };
-        let waiting: Vec<(ParamId, Normalized)> = entry
-            .sets
-            .iter_mut()
-            .filter_map(|(&id, sent)| Some((id, sent.next.take()?)))
-            .collect();
-        for (id, value) in waiting {
-            self.send_value(plugin, id, value);
+        let Some(mark) = entry.telling.mark.take() else {
+            return;
+        };
+        let values: Vec<_> = mem::take(&mut entry.telling.waiting).into_iter().collect();
+        let ids = values.iter().map(|&(id, _)| id).collect();
+        let notify = entry.notify.clone();
+        let call = self.next_call();
+        let request = Request {
+            call,
+            plugin,
+            ask: Ask::SetValues { mark, values },
+        };
+        let Ok(message) = wire::encode(request.ask.name(), &request) else {
+            return;
+        };
+        let Some(queue) = &self.queue else {
+            return;
+        };
+        let _ = queue.send(Outgoing::Message(message, Vec::new()));
+        if let Some(entry) = self.plugins.get_mut(&plugin) {
+            entry.telling.sent.push((call, ids));
         }
+        let waiting = Call {
+            name: request.ask.name(),
+            notify,
+            answer: Box::new(|_| {}),
+            sets: Some(plugin),
+            sent: Instant::now(),
+        };
+        self.calls.insert(call, waiting);
     }
 
-    /// `call`, which set `id`, is answered: the value that waits for it goes.
-    fn value_answered(&mut self, plugin: InstanceId, id: ParamId, call: u64) {
+    fn values_answered(&mut self, plugin: InstanceId, call: u64) {
         let Some(entry) = self.plugins.get_mut(&plugin) else {
             return;
         };
-        // An earlier one than the last queued leaves it on its way.
-        if entry.sets.get(&id).is_none_or(|sent| sent.call != call) {
-            return;
+        entry.telling.sent.retain(|&(sent, _)| sent != call);
+        if entry.telling.sent.is_empty() {
+            self.send_waiting(plugin);
         }
-        if let Some(value) = entry.sets.remove(&id).and_then(|sent| sent.next) {
-            self.send_value(plugin, id, value);
+    }
+
+    fn next_call(&mut self) -> u64 {
+        self.last_call += 1;
+        self.last_call
+    }
+
+    /// Looks for what is past a limit; returns the limit's kill, or the message that asks after a
+    /// block.
+    fn look(&mut self, asked: &mut Instant) -> Result<Option<Vec<u8>>, ()> {
+        let now = Instant::now();
+        let oldest = self
+            .calls
+            .iter()
+            .filter(|&(&call, _)| Some(call) != self.ping)
+            .min_by_key(|&(&call, _)| call);
+        if let Some((_, call)) = oldest
+            && let Some(limit) = self.timeouts.of_call(call.name)
+            && is_overdue(call.sent, self.answered, limit, now)
+        {
+            return Err(());
         }
+        let Some(limit) = self.timeouts.block else {
+            return Ok(None);
+        };
+        if self.ping.is_some() || now.saturating_duration_since(*asked) < limit / 4 {
+            return Ok(None);
+        }
+        *asked = now;
+        let request = Request {
+            call: self.next_call(),
+            plugin: InstanceId(0),
+            ask: Ask::Blocked,
+        };
+        let message = wire::encode(request.ask.name(), &request).ok();
+        self.ping = message.is_some().then_some(request.call);
+        Ok(message)
     }
 }
 
@@ -250,10 +334,8 @@ impl Connection {
             group,
             id: leader.id(),
             exit: OnceLock::new(),
-            state: Mutex::new(State {
-                queue: Some(queue),
-                ..State::default()
-            }),
+            cause: AtomicU8::new(0),
+            state: Mutex::new(State::new(queue)),
         });
         // From here a failure drops the connection, which kills the server and ends the threads that started.
         let mut connection = Connection {
@@ -282,9 +364,12 @@ impl Connection {
                 .spawn(move || read(&shared, receiver, &hello, &on_exit))
         };
         connection.reader = Some(reader.map_err(|e| failed("no thread to read", e))?);
-        let writer = thread::Builder::new()
-            .name("tp-server-write".to_owned())
-            .spawn(move || write(sender, &queued, &stop));
+        let writer = {
+            let shared = Arc::clone(&shared);
+            thread::Builder::new()
+                .name("tp-server-write".to_owned())
+                .spawn(move || write(&shared, sender, &queued, &stop))
+        };
         connection.writer = Some(writer.map_err(|e| failed("no thread to write", e))?);
 
         let handles = handles.map_err(|e| {
@@ -321,28 +406,61 @@ impl Connection {
     }
 
     pub(crate) fn kill(&self) {
-        self.shared.group.kill();
+        self.shared.kill(KILLED);
+    }
+
+    pub(crate) fn killer(&self) -> Killer {
+        Killer {
+            shared: Arc::clone(&self.shared),
+        }
     }
 
     pub(crate) fn exit_status(&self) -> Option<ExitStatus> {
         self.shared.exit_status()
     }
 
-    /// Records a plugin that is to be loaded, so that what arrives for it has a place.
-    pub(crate) fn add(&self, plugin: InstanceId, notify: Option<Notify>) {
+    pub(crate) fn ended(self: &Arc<Connection>) -> Reply<Exit> {
+        let (replier, reply) = Reply::channel();
+        let mut state = self.shared.state();
+        match state.exit {
+            Some(exit) => {
+                drop(state);
+                replier.send(Ok(exit));
+            }
+            None => state.enders.push(replier),
+        }
+        reply.with_owner(Arc::clone(self) as _)
+    }
+
+    pub(crate) fn set_timeouts(&self, timeouts: Timeouts) {
+        let mut state = self.shared.state();
+        state.timeouts = timeouts;
+        state.answered = Instant::now();
+        if let Some(queue) = &state.queue {
+            let _ = queue.send(Outgoing::Look);
+        }
+    }
+
+    pub(crate) fn add(&self, plugin: InstanceId, notify: Option<Notify>) -> Arc<Queue> {
+        let reports = Arc::new(Queue::default());
         let added = Plugin {
             notify,
             sink: None,
-            notices: Notices::default(),
+            reports: Arc::clone(&reports),
             counts: ControllerCounts::default(),
             tracker: None,
             editor_open: false,
-            sets: BTreeMap::new(),
+            telling: Telling::default(),
         };
         self.shared.state().plugins.insert(plugin, added);
+        reports
     }
 
-    /// Records an object whose messages go to `sink`, after which `notify` runs.
+    pub(crate) fn reports(&self, plugin: InstanceId) -> Option<Arc<Queue>> {
+        let state = self.shared.state();
+        state.plugins.get(&plugin).map(|p| Arc::clone(&p.reports))
+    }
+
     #[cfg(feature = "ara")]
     pub(crate) fn add_sink(&self, object: InstanceId, notify: Option<Notify>, sink: Sink) {
         self.add(object, notify);
@@ -376,54 +494,35 @@ impl Connection {
         let message = wire::encode(name, &request)?;
         match &self.shared.state().queue {
             Some(queue) => {
-                // A writer that has stopped has ended the channel.
-                let _ = queue.send((message, Vec::new()));
+                let _ = queue.send(Outgoing::Message(message, Vec::new()));
                 Ok(())
             }
             None => Err(gone(name, self.shared.exit_status())),
         }
     }
 
-    /// Gives the controller of the active `plugin` a value, without waiting. A value that follows
-    /// one not yet answered replaces the one that waits.
-    pub(crate) fn set_value(&self, plugin: InstanceId, id: ParamId, value: Normalized) {
-        self.shared.state().set_value(plugin, id, value);
+    pub(crate) fn set_values(
+        &self,
+        plugin: InstanceId,
+        mark: u64,
+        values: &[(ParamId, Normalized)],
+    ) {
+        self.shared.state().set_values(plugin, mark, values);
     }
 
+    /// Closes the plugin's stream and forgets it.
     pub(crate) fn remove(&self, plugin: InstanceId) {
         let removed = self.shared.state().plugins.remove(&plugin);
-        // Dropped with the lock free: its notify function is the app's.
+        if let Some(removed) = &removed {
+            removed.reports.close();
+        }
         drop(removed);
     }
 
-    pub(crate) fn take_notices(&self, plugin: InstanceId) -> Vec<Notice> {
-        self.shared
-            .state()
-            .plugins
-            .get_mut(&plugin)
-            .map(|plugin| {
-                let taken = mem::take(&mut plugin.notices);
-                plugin.notices.add_lost(taken.losses());
-                taken.into_vec()
-            })
-            .unwrap_or_default()
-    }
-
-    /// Puts `older`, taken from `plugin`'s notices, back ahead of those that have arrived since.
-    pub(crate) fn give_back(&self, plugin: InstanceId, older: Vec<Notice>) {
-        if let Some(plugin) = self.shared.state().plugins.get_mut(&plugin) {
-            let newer = mem::replace(&mut plugin.notices, older.into_iter().collect());
-            plugin.notices.add_lost(newer.losses());
-            plugin.notices.extend(newer);
-        }
-    }
-
-    /// Lets the server's process take the foreground ([`tutti_plugin_child::allow_foreground`]).
     pub(crate) fn allow_foreground(&self) {
         tutti_plugin_child::allow_foreground(self.shared.id);
     }
 
-    /// Whether the editor of `plugin` is open, as last heard; false once the server has ended.
     pub(crate) fn editor_open(&self, plugin: InstanceId) -> bool {
         let state = self.shared.state();
         self.shared.exit_status().is_none()
@@ -438,25 +537,32 @@ impl Connection {
             .get(&plugin)
             .map(|plugin| {
                 let mut counts = plugin.counts;
-                counts.notices_lost += plugin.notices.losses();
+                counts.notices_lost += plugin.reports.losses();
                 counts
             })
             .unwrap_or_default()
     }
 
-    /// Keeps `tracker` up with what the server says of `plugin` from here on. The notices not yet
-    /// taken, from before the plugin was activated and while it was, are given to it now.
+    /// The plugin is active: `tracker` is told what the user does from here on, and what they did
+    /// that is not yet taken.
     pub(crate) fn track(&self, plugin: InstanceId, tracker: NoticeTracker) {
         let mut state = self.shared.state();
         if let Some(plugin) = state.plugins.get_mut(&plugin) {
-            plugin.notices.iter().for_each(|notice| {
-                tracker.notice(notice);
-            });
+            for edit in plugin.reports.edits() {
+                tracker.notice(&edit);
+            }
             plugin.tracker = Some(tracker);
         }
     }
 
-    /// Sets `flag` when the server ends; at once if it has.
+    /// The plugin is being deactivated.
+    pub(crate) fn untrack(&self, plugin: InstanceId) {
+        if let Some(plugin) = self.shared.state().plugins.get_mut(&plugin) {
+            plugin.tracker = None;
+            plugin.telling = Telling::default();
+        }
+    }
+
     pub(crate) fn flag_gone(&self, flag: Weak<AtomicBool>) {
         let mut state = self.shared.state();
         // Under the lock the exit watcher takes after it has recorded the exit.
@@ -492,7 +598,7 @@ impl Connection {
         error: Error,
     ) -> Reply<T, Failed<Option<V>>> {
         let failed = Failed::new(Some(value), error);
-        Reply::failed(failed, Arc::clone(self))
+        reply::ready(Err(failed), Arc::clone(self))
     }
 
     /// Queues `ask` about `plugin`. `take` makes the reply's value of the answer, on the reader
@@ -520,22 +626,31 @@ impl Connection {
 
     /// [`ask`](Self::ask) with OS handles that travel with the request, for a reply whose error is
     /// not [`Error`].
-    pub(crate) fn ask_as<T: Send + 'static, E: Taken + Send + 'static>(
+    pub(crate) fn ask_as<T: Send + 'static, E: Gone + Send + 'static>(
         self: &Arc<Connection>,
         plugin: InstanceId,
         ask: Ask<'_>,
         handles: Vec<OwnedHandle>,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, E> + Send + 'static,
     ) -> Reply<T, E> {
-        let (value, reply) = mpsc::sync_channel(1);
-        let answer = move |answer| {
-            // A reply that was dropped gives the value back, and it is dropped here.
-            let _ = value.send(take(answer));
-        };
+        self.ask_with(plugin, ask, handles, E::gone, take)
+    }
+
+    /// [`ask_as`](Self::ask_as) for an error that is not [`Gone`].
+    pub(crate) fn ask_with<T: Send + 'static, E: Send + 'static>(
+        self: &Arc<Connection>,
+        plugin: InstanceId,
+        ask: Ask<'_>,
+        handles: Vec<OwnedHandle>,
+        gone: fn() -> E,
+        take: impl FnOnce(Result<Answer, Error>) -> Result<T, E> + Send + 'static,
+    ) -> Reply<T, E> {
+        let (replier, reply) = Reply::channel_or(gone);
+        let answer = move |answer| replier.send(take(answer));
         if let Err((answer, error)) = self.send(plugin, ask, handles, Box::new(answer)) {
             answer(Err(error));
         }
-        Reply::new(reply, Arc::clone(self))
+        reply.with_owner(Arc::clone(self) as _)
     }
 
     #[expect(clippy::type_complexity, reason = "the answer is handed back with why")]
@@ -547,28 +662,23 @@ impl Connection {
         answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
     ) -> Result<(), (Box<dyn FnOnce(Result<Answer, Error>) + Send>, Error)> {
         let name = ask.name();
-        let call = {
-            let mut state = self.shared.state();
-            state.last_call += 1;
-            state.last_call
-        };
+        let call = self.shared.state().next_call();
         let message = match wire::encode(name, &Request { call, plugin, ask }) {
             Ok(message) => message,
             Err(error) => return Err((answer, error)),
         };
         let mut state = self.shared.state();
-        // Ahead of this request, which may read them.
         state.send_waiting(plugin);
         let notify = state.plugins.get(&plugin).and_then(|p| p.notify.clone());
         match &state.queue {
             Some(queue) => {
-                // A writer that has stopped has ended the channel, and the reader then answers this call.
-                let _ = queue.send((message, handles));
+                let _ = queue.send(Outgoing::Message(message, handles));
                 let waiting = Call {
                     name,
                     notify,
                     answer,
                     sets: None,
+                    sent: Instant::now(),
                 };
                 state.calls.insert(call, waiting);
                 Ok(())
@@ -578,6 +688,42 @@ impl Connection {
                 Err((answer, gone(name, self.shared.exit_status())))
             }
         }
+    }
+}
+
+/// Kills a server from any thread, the audio thread among them.
+///
+/// Made by [`Server::killer`](crate::Server::killer). It does not keep the server running.
+#[derive(Clone)]
+pub struct Killer {
+    shared: Arc<Shared>,
+}
+
+impl Killer {
+    /// Kills the server and everything it started, as [`Server::kill`](crate::Server::kill) does.
+    ///
+    /// It never waits, allocates or frees, so an audio thread can call it on a server that does not
+    /// answer in time. Drop the `Killer` elsewhere: the drop may free memory.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_client::{ErrorKind, Killer, ProcessError};
+    ///
+    /// fn give_up(error: ProcessError, late_blocks: u32, killer: &Killer) {
+    ///     if error.kind() == ErrorKind::TimedOut && late_blocks > 100 {
+    ///         killer.kill();
+    ///     }
+    /// }
+    /// ```
+    pub fn kill(&self) {
+        self.shared.kill(KILLED);
+    }
+}
+
+impl std::fmt::Debug for Killer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Killer").finish_non_exhaustive()
     }
 }
 
@@ -600,6 +746,9 @@ impl Drop for Connection {
         };
         // The exit watcher may find these gone, so they are told here.
         State::end(exchanges, ended);
+        for plugin in left.2.values() {
+            plugin.reports.close();
+        }
         drop(left);
         let this = thread::current().id();
         for thread in [self.writer.take(), self.reader.take()]
@@ -647,14 +796,45 @@ fn wait(shared: &Shared, mut leader: Leader, stop: &ShutdownHandle, exited: &Syn
 }
 
 fn write(
+    shared: &Shared,
     mut channel: HandleSender,
-    queued: &Receiver<(Vec<u8>, Vec<OwnedHandle>)>,
+    queued: &Receiver<Outgoing>,
     stop: &ShutdownHandle,
 ) {
-    for (message, handles) in queued {
-        if channel.send_with_handles(&message, &handles).is_err() {
+    let mut asked = Instant::now();
+    let mut send = |message: &[u8], handles: &[OwnedHandle]| {
+        let is_sent = channel.send_with_handles(message, handles).is_ok();
+        if !is_sent {
             stop.shutdown();
-            break;
+        }
+        is_sent
+    };
+    loop {
+        let tick = shared.state().timeouts.tick();
+        let next = match tick {
+            Some(tick) => queued.recv_timeout(tick),
+            None => queued.recv().map_err(RecvTimeoutError::from),
+        };
+        match next {
+            Ok(Outgoing::Message(message, handles)) => {
+                if !send(&message, &handles) {
+                    break;
+                }
+            }
+            Ok(Outgoing::Look) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if tick.is_some() {
+            let looked = shared.state().look(&mut asked);
+            match looked {
+                Ok(Some(ping)) => {
+                    if !send(&ping, &[]) {
+                        break;
+                    }
+                }
+                Ok(None) => {}
+                Err(()) => shared.kill(TIMED_OUT),
+            }
         }
     }
 }
@@ -695,21 +875,35 @@ fn read(
         // Only a process the OS does not give back runs this out, and no drop waits for one.
         let _ = on_exit.recv_timeout(EXIT_GRACE);
     }
-    let (calls, notifies) = {
+    let calls = {
         let mut state = shared.state();
         state.queue = None;
-        let notifies: Vec<Notify> = state
-            .plugins
-            .values()
-            .filter_map(|p| p.notify.clone())
-            .collect();
-        (mem::take(&mut state.calls), notifies)
+        mem::take(&mut state.calls)
     };
     for call in calls.into_values() {
         (call.answer)(Err(gone(call.name, shared.exit_status())));
         raise(call.notify);
     }
-    notifies.into_iter().for_each(|notify| raise(Some(notify)));
+    // After the calls, so that who hears of the end finds them failed.
+    let exit = shared.how_ended();
+    let (enders, plugins) = {
+        let mut state = shared.state();
+        state.exit = Some(exit);
+        let plugins: Vec<_> = state
+            .plugins
+            .values()
+            .map(|p| (Arc::clone(&p.reports), p.notify.clone()))
+            .collect();
+        (mem::take(&mut state.enders), plugins)
+    };
+    for ender in enders {
+        ender.send(Ok(exit));
+    }
+    for (reports, notify) in plugins {
+        reports.push(Report::Ended(exit));
+        reports.close();
+        raise(notify);
+    }
 }
 
 fn arrived(shared: &Shared, message: Message) {
@@ -717,21 +911,53 @@ fn arrived(shared: &Shared, message: Message) {
         Message::Answer { call, answer, .. } => {
             let call = {
                 let mut state = shared.state();
+                if state.ping == Some(call) {
+                    state.ping = None;
+                    let is_hung = matches!(
+                        (&answer, state.timeouts.block),
+                        (Ok(Answer::Blocked(Some(nanos))), Some(limit))
+                            if Duration::from_nanos(*nanos) >= limit
+                    );
+                    drop(state);
+                    if is_hung {
+                        shared.kill(TIMED_OUT);
+                    }
+                    return;
+                }
+                state.answered = Instant::now();
                 let answered = state.calls.remove(&call);
-                if let Some((plugin, id)) = answered.as_ref().and_then(|a| a.sets) {
-                    state.value_answered(plugin, id, call);
+                if let Some(plugin) = answered.as_ref().and_then(|a| a.sets) {
+                    state.values_answered(plugin, call);
                 }
                 answered
             };
-            // A call with no entry is one nothing waits for.
             if let Some(call) = call {
                 (call.answer)(answer);
                 raise(call.notify);
             }
         }
         Message::Notices { plugin, notices } => {
-            let notify = shared.state().notices(plugin, notices);
-            raise(notify);
+            let to = shared.state().plugins.get_mut(&plugin).map(|entry| {
+                notices.iter().for_each(|notice| entry.notice(notice));
+                (Arc::clone(&entry.reports), entry.notify.clone())
+            });
+            if let Some((reports, notify)) = to {
+                for notice in notices {
+                    reports.push(Report::Notice(notice));
+                }
+                raise(notify);
+            }
+        }
+        Message::Reached { plugin, mark } => {
+            let to = shared
+                .state()
+                .plugins
+                .get(&plugin)
+                .map(|entry| (Arc::clone(&entry.reports), entry.notify.clone()));
+            if let Some((reports, notify)) = to {
+                reports.push(Report::Reached(Mark(mark)));
+                raise(notify);
+            }
         }
         Message::Ara { target, news } => {
             let to = shared

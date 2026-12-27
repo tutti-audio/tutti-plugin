@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use tutti_ipc_channel::OwnedHandle;
+use tutti_plugin_host::tutti_plugin_db::Format;
 use tutti_plugin_host::{Controller, Plugin};
 use tutti_plugin_types::ParamId;
 use tutti_plugin_types::{ControllerCounts, Error, ErrorKind, InstanceId, Notice, Setup};
@@ -42,6 +43,11 @@ pub(super) struct Active {
     pub(super) abandoned: bool,
     /// The counts the client was last told.
     sent: ControllerCounts,
+    /// Whether the controller is told each value beside the processor (VST 3 and Audio Units).
+    is_told: bool,
+    /// The mark of the last values the controller was told.
+    pub(super) told_mark: u64,
+    sent_mark: u64,
 }
 
 /// An activation that has ended.
@@ -105,6 +111,7 @@ pub(super) fn activate<F: Width>(
             return (plugin, Err(error));
         }
     };
+    let is_told = matches!(controller.plugin_id().format(), Format::Vst3 | Format::Au);
     let answer = Answer::Activated {
         activation: controller.activation().clone(),
         params,
@@ -119,6 +126,9 @@ pub(super) fn activate<F: Width>(
         ending: None,
         abandoned: false,
         sent: ControllerCounts::default(),
+        is_told,
+        told_mark: 0,
+        sent_mark: 0,
     };
     (Some(State::Active(Box::new(active))), Ok(answer))
 }
@@ -143,6 +153,19 @@ impl Active {
     }
 
     /// Takes the processor back from an audio thread that has stopped.
+    /// The mark the client is now to hear of, if it is further than the last one. Asked before the
+    /// notices are taken, so that it goes after all that was reported before it.
+    pub(super) fn further(&mut self, signal: &Signal) -> Option<u64> {
+        let mark = match self.is_told {
+            true => signal.reached().min(self.told_mark),
+            false => signal.reached(),
+        };
+        (mark > self.sent_mark).then(|| {
+            self.sent_mark = mark;
+            mark
+        })
+    }
+
     pub(super) fn join(&mut self, signal: &Signal) {
         if signal.stopped()
             && let Some(thread) = self.thread.take()

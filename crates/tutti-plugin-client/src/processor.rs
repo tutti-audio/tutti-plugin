@@ -17,9 +17,10 @@ use tutti_plugin_types::{
     ParamModulation, Process, ProcessError, ProcessStatus, ProcessorCounts, PushError,
 };
 use tutti_rt_seqlock::Generation;
-use tutti_units::{Losses, Samples};
+use tutti_units::{Losses, Samples, Tail};
 
 use crate::gestures::Gestures;
+use crate::reports::{Mark, Queue};
 use crate::values::Waiting;
 use input::BlockInput;
 use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
@@ -166,6 +167,10 @@ pub struct Processor<F: Float> {
     /// Whether the plugin has taken every value the server was sent, as its last answer had it.
     settled: bool,
     gestures: Arc<Gestures>,
+    /// The mark of the last request sent.
+    mark: u64,
+    /// Where the tail the server reports is.
+    reports: Arc<Queue>,
     reset: bool,
     owed: Option<Owed>,
     late: Late,
@@ -188,6 +193,7 @@ impl<F: Float> Processor<F> {
         gestures: Arc<Gestures>,
         ended: Arc<AtomicBool>,
         alive: Arc<()>,
+        reports: Arc<Queue>,
     ) -> Processor<F> {
         Processor {
             instance,
@@ -200,6 +206,8 @@ impl<F: Float> Processor<F> {
             values,
             settled: true,
             gestures,
+            mark: 0,
+            reports,
             reset: false,
             owed: None,
             late: Late {
@@ -221,6 +229,43 @@ impl<F: Float> Processor<F> {
     /// before the processor is given up.
     pub(crate) fn end(mut self) {
         let _ = self.take_late(Call::Process);
+    }
+
+    /// Returns how far what you have given the plugin had got with the last
+    /// [block](Self::send) or [flush](Self::flush): it carried every value given up to this mark.
+    ///
+    /// What that block edits or reports was made by a plugin that had them.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_plugin_client::{Mark, Processor};
+    /// # fn example(processor: &Processor<f32>, given: Mark) {
+    /// let is_sent = processor.mark().is_some_and(|sent| sent >= given);
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn mark(&self) -> Option<Mark> {
+        (self.mark > 0).then_some(Mark(self.mark))
+    }
+
+    /// Returns the plugin's tail as the server last reported it, without waiting for a block. An
+    /// audio thread can call it.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_plugin_client::Processor;
+    /// # use tutti_plugin_client::tutti_units::Tail;
+    /// # fn example(processor: &Processor<f32>) {
+    /// if processor.tail() == Tail::None {
+    ///     println!("it stops at once");
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn tail(&self) -> Tail {
+        self.reports.tail()
     }
 
     /// Returns what the processor accepts of what is pushed to it, fixed for the activation.
@@ -354,6 +399,7 @@ impl<F: Float> Processor<F> {
                 // Checked to be no longer than the largest block.
                 frames: u32::try_from(block.frames.get()).unwrap_or(u32::MAX),
                 restores: 0,
+                mark: 0,
                 steady_time: block.steady_time,
                 transport: block.transport,
             };
@@ -386,6 +432,7 @@ impl<F: Float> Processor<F> {
             reset: self.reset,
             frames: 0,
             restores: 0,
+            mark: 0,
             steady_time: None,
             transport: None,
         };
@@ -697,9 +744,10 @@ impl<F: Float> Processor<F> {
         self.values.sweep();
         // Of the values just taken, which the server drops if it has run a restore since.
         header.restores = self.values.restores();
+        let values = self.values.sendable(self.shape.param_changes);
+        header.mark = self.values.mark_with(values);
         let mut put = Put::new(&mut self.request);
         header.put(&mut put);
-        let values = self.values.sendable(self.shape.param_changes);
         put.count(values);
         for (id, value) in self.values.first(values) {
             block::put_value(&mut put, id, value);
@@ -734,6 +782,7 @@ impl<F: Float> Processor<F> {
                 ));
             }
         };
+        self.mark = header.mark;
         let reset = std::mem::take(&mut self.reset);
         self.settled &= values == 0;
         self.owed = Some(Owed {

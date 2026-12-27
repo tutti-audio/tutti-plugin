@@ -42,8 +42,11 @@ impl Group {
         Ok((Leader(child), group))
     }
 
+    /// Never waits: the lock is only ever held to do this, or to say that there is nothing left to.
     pub(crate) fn kill(&self) {
-        let reaped = self.reaped.lock();
+        let Some(reaped) = self.reaped.try_lock() else {
+            return;
+        };
         if !*reaped {
             // Fails only when nothing of the group is left to signal.
             let _ = kill_process_group(self.id, Signal::KILL);

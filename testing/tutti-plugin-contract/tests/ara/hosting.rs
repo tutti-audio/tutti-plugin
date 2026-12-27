@@ -126,7 +126,7 @@ impl Hosting {
                 tutti_plugin_contract::load_in_process(source, host, main_thread())
                     .unwrap_or_else(|e| panic!("the plugin does not load: {e}")),
             ),
-            Hosting::Server(server) => Plugin::Remote(answered(&server.load(source, &host))),
+            Hosting::Server(server) => Plugin::Remote(answered(&server.load(source, &host)).0),
         }
     }
 }

@@ -1,19 +1,21 @@
-//! The plugins' editors, each in a window of the server's: its own, or one inside a window of the app's.
+//! The plugins' editors, each in a window of the server's: its own, or one inside a window of the
+//! app's.
 //!
-//! The order of the calls is `gui.h`'s and the SDK's sample host's, which `tutti-plugin-host` follows inside its
-//! `open_sized`: the editor is made and given the scale, asked for its size and whether it resizes, the window is given
-//! that size, the editor is put in it, and then the window is shown. It goes the other way round at the end: the editor
-//! first, then the window.
+//! The order of the calls is `gui.h`'s and the SDK's sample host's, which `tutti-plugin-host`
+//! follows inside its `open_sized`: the editor is made and given the scale, asked for its size and
+//! whether it resizes, the window is given that size, the editor is put in it, and then the window
+//! is shown. It goes the other way round at the end: the editor first, then the window.
 //!
-//! A window of the server's own is the server's to size. One inside the app's has the app's size: the plugin's resize
-//! is answered no and told to the app, which gives the new size with `set_size`, as a host that cannot answer at once
-//! does in process.
+//! A window of the server's own is the server's to size. One inside the app's has the app's size:
+//! the plugin's resize is answered no and told to the app, which gives the new size with
+//! `set_size`, as a host that cannot answer at once does in process.
 
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::rc::Rc;
 
-use tutti_plugin_host::{Editor, EditorSize, Reply};
+use tutti_plugin_host::{Editor, EditorSize};
+use tutti_plugin_types::Reply;
 use tutti_plugin_types::{Error, ErrorKind, InstanceId, MenuAction, Notice, TryRecvError};
 use tutti_plugin_wire::{Answer, Ask, Message, Parent};
 
@@ -39,8 +41,8 @@ pub(super) enum Place<'a> {
     Inside(Parent, f64),
 }
 
-/// An editor that is being opened, in its window that is not shown yet. An Audio Unit's view is there only after the main
-/// loop has run.
+/// An editor that is being opened, in its window that is not shown yet. An Audio Unit's view is
+/// there only after the main loop has run.
 pub(super) struct Opening {
     id: InstanceId,
     call: u64,
@@ -50,8 +52,9 @@ pub(super) struct Opening {
 /// The most events of the windows taken in one pass.
 const EVENTS: usize = 100;
 
-/// What a plugin's resize of its editor does. A window of the server's own takes the size at once, and the plugin is
-/// told whether it did; for one inside the app's the answer is no, and the size is kept for the app.
+/// What a plugin's resize of its editor does. A window of the server's own takes the size at once,
+/// and the plugin is told whether it did; for one inside the app's the answer is no, and the size
+/// is kept for the app.
 pub(super) fn resize(slot: Slot) -> impl FnMut(EditorSize) -> bool + 'static {
     move |size| match slot.window.borrow().as_ref() {
         Some(window) if window.inside() => {
@@ -96,7 +99,8 @@ impl Plugins {
         })
     }
 
-    /// Runs a menu's item with the thread as the editor's window needs it, since the item may make windows.
+    /// Runs a menu's item with the thread as the editor's window needs it, since the item may make
+    /// windows.
     pub(super) fn run_menu_item(
         &mut self,
         id: InstanceId,
@@ -312,7 +316,8 @@ impl Plugins {
         }
     }
 
-    /// Ends the editor of `id` and takes its window down. Not inside a wait ([`Served`](crate::os::Served)).
+    /// Ends the editor of `id` and takes its window down. Not inside a wait
+    /// ([`Served`](crate::os::Served)).
     pub(super) fn close_editor(&mut self, id: InstanceId) {
         let Some(instance) = self.plugins.get_mut(&id) else {
             return;
@@ -344,7 +349,8 @@ impl Plugins {
         });
     }
 
-    /// Does what `notices` of `id` ask of its window, and drops those that were the server's alone to answer.
+    /// Does what `notices` of `id` ask of its window, and drops those that were the server's alone
+    /// to answer.
     pub(super) fn editor_notices(&mut self, id: InstanceId, notices: &mut Vec<Notice>) {
         let asked = self
             .plugins
@@ -450,8 +456,8 @@ impl Plugins {
         handled
     }
 
-    /// The size the window is to have, its user asking for `asked`: the plugin's nearest (`can_resize`,
-    /// `adjust_size`), or the one it has when it does not resize.
+    /// The size the window is to have, its user asking for `asked`: the plugin's nearest
+    /// (`can_resize`, `adjust_size`), or the one it has when it does not resize.
     pub(crate) fn sizing(&mut self, window: WindowId, asked: EditorSize) -> EditorSize {
         let Some(mut editor) = self.of(window).and_then(|id| self.editor(id)) else {
             return asked;

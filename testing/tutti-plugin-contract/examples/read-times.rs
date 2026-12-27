@@ -165,7 +165,7 @@ fn through_a_server(dir: &Path, plugin: &Path) -> Vec<(f64, f64)> {
     let exe = dir.join(name("ara-log-server"));
     std::fs::copy(built, &exe).expect("`cargo build -p tutti-plugin-contract --examples` first");
     let server = client::Server::spawn(exe, LIMIT).expect("starts");
-    let loaded = get(server.load(source(plugin), &host()));
+    let (loaded, _reports) = get(server.load(source(plugin), &host()));
     let factory = get(loaded.ara_factory()).expect("ARA");
     let initialized = get(factory.initialize(Generation::V2_3Final, AssertMode::Count))
         .with_audio_threads(NonZeroUsize::MIN);

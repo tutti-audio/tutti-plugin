@@ -9,6 +9,7 @@ use tutti_plugin_types::{EditorSize, Error, ErrorKind, InstanceId};
 
 use crate::Reply;
 use crate::connection::Connection;
+use crate::reply::ready;
 use tutti_plugin_wire::{Ask, Parent};
 
 /// A plugin's own window, run by its server.
@@ -146,7 +147,7 @@ impl<'a> Editor<'a> {
     pub fn open_in(&mut self, parent: &impl HasWindowHandle, scale: f64) -> Reply<EditorSize> {
         let parent = match window_id(parent) {
             Ok(parent) => parent,
-            Err(error) => return Reply::failed(error, Arc::clone(self.connection)),
+            Err(error) => return ready(Err(error), Arc::clone(self.connection)),
         };
         self.connection
             .ask_for(self.plugin, Ask::OpenEditorIn { parent, scale })

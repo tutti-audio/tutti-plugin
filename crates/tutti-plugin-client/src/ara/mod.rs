@@ -52,7 +52,7 @@
 //! # fn run(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 //! let limit = Duration::from_secs(10);
 //! let server = Server::spawn(program, limit)?;
-//! let mut plugin = server
+//! let (mut plugin, _reports) = server
 //!     .load("/usr/lib/clap/example.clap", &Host::new("my host", "1.0"))
 //!     .recv_timeout(limit)?;
 //!
@@ -252,10 +252,16 @@ fn from_server(error: tutti_plugin_types::Error) -> Error {
     Error::new(kind, error.to_string())
 }
 
-impl reply::Taken for Error {
-    fn taken() -> Error {
-        from_server(reply::Taken::taken())
-    }
+/// The error of a reply that no answer will come to.
+fn gone() -> Error {
+    from_server(tutti_plugin_types::Gone::gone())
+}
+
+/// A reply that has failed already.
+fn failed<T: Send + 'static>(error: Error, connection: &Arc<Connection>) -> Reply<T, Error> {
+    let (replier, reply) = Reply::channel_or(gone);
+    replier.send(Err(error));
+    reply.with_owner(Arc::clone(connection) as _)
 }
 
 /// The answer of another request than the one made.
@@ -308,10 +314,10 @@ fn request_carrying<T: Send + 'static>(
     take: impl FnOnce(Result<ara::Answer, Error>) -> Result<T, Error> + Send + 'static,
 ) -> Reply<T, Error> {
     if let Err(error) = check(call, rule, &ask) {
-        return Reply::failed(error, Arc::clone(connection));
+        return failed(error, connection);
     }
     let ask = Ask::Ara(ask);
-    connection.ask_as(target, ask, handles, move |answer| {
+    connection.ask_with(target, ask, handles, gone, move |answer| {
         take(match answer {
             Ok(Answer::Ara(answer)) => answer,
             Ok(_) => Err(another(call)),

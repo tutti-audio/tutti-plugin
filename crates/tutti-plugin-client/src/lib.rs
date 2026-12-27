@@ -13,8 +13,9 @@
 //!    thread and a [`Processor`] for the audio thread.
 //! 4. [`Processor::send`] and [`Processor::recv_deadline`] make audio, one block at a time.
 //!
-//! Whatever has to be answered by the other process returns a [`Reply`], which you can wait for or
-//! check later.
+//! Whatever has to be answered by the other process returns a [`Reply`], which is a future: await
+//! it, wait for it, or look for it now and then. What the server says by itself comes in the
+//! plugin's [`Reports`], a stream that `Server::load` gives beside the plugin.
 //!
 //! ```no_run
 //! use std::time::Duration;
@@ -27,7 +28,7 @@
 //! let server = Server::spawn(program, timeout)?;
 //!
 //! let host = Host::new("my app", "1.0");
-//! let mut plugin = server.load("Synth.clap", &host).recv_timeout(timeout)?;
+//! let (mut plugin, _reports) = server.load("Synth.clap", &host).recv_timeout(timeout)?;
 //! let ports = plugin.ports().recv_timeout(timeout)?;
 //! println!("{} audio outputs", ports.audio_outputs.len());
 //!
@@ -36,16 +37,35 @@
 //! # }
 //! ```
 //!
+//! # What a plugin says, and when it has your values
+//!
+//! [`Reports`] has, in the order they happened, the plugin's [notices](Notice), the answers to
+//! [`Controller::read_values`], how far the values you gave have got, and the server's end. Read it
+//! with [`Reports::try_next`], await it as a stream, or have it wake a
+//! [`Notifier`](tutti_rt_notify::Notifier).
+//!
+//! The values you give reach the plugin in the order you give them, with the next block or flush.
+//! [`Controller::set_all`] and [`Setter::set_all`] return a [`Mark`] for them, and
+//! [`Report::Reached`] follows once the plugin has them. So a change the plugin reports before that
+//! mark was made before it had your values: this is what `ParamWrites::stamp` of `tutti-param`
+//! needs to refuse a value that crossed one of yours.
+//!
 //! # When a server ends
 //!
 //! After a crash, every unanswered [`Reply`] fails with [`ErrorKind::Gone`], and so does everything
-//! new you ask of the server, including [`Processor::send`]. Calls that your app's side answers by
-//! itself, such as [`Controller::set`], still work but have no effect. Nothing restarts by itself.
-//! To recover, start a new server, load the plugin again and restore the last [`State`] you saved.
+//! new you ask of the server, including [`Processor::send`]. Then each plugin's [`Reports`] say
+//! [`Report::Ended`], once, with [how it ended](Exit), and [`Server::ended`] is answered. Calls
+//! that your app's side answers by itself, such as [`Controller::set`], still work but have no
+//! effect. Nothing restarts by itself. To recover, start a new server, load the plugin again and
+//! restore the last [`State`] you saved.
 //!
 //! A server also ends when you have dropped the [`Server`], its [`Plugin`]s, their [`Controller`]s
 //! and every [`Reply`]. The process is then killed, together with anything a plugin started. A
 //! [`Processor`] does not keep the server running.
+//!
+//! A plugin that hangs takes its server with it only if you say how long is too long, with
+//! [`Server::set_timeouts`], or kill it, from any thread, with a [`Killer`]. By default a server is
+//! never killed for being slow.
 //!
 //! A server protects your app from crashes, not from malicious plugins: it has all the rights of
 //! your user.
@@ -80,8 +100,8 @@
 //! # Threads
 //!
 //! Each server uses three threads in your app: `tp-server-read` receives answers and runs the
-//! notify function, `tp-server-write` sends requests, and `tp-server-wait` waits for the process to
-//! end.
+//! notify function, `tp-server-write` sends requests and watches the [`Timeouts`], and
+//! `tp-server-wait` waits for the process to end.
 //!
 //! # Features
 //!
@@ -103,18 +123,23 @@ mod notice_tracker;
 mod plugin;
 mod processor;
 mod reply;
+mod reports;
 mod server;
 mod values;
+mod watchdog;
 #[cfg(target_os = "macos")]
 mod workgroup;
 
-pub use activation::{Activate, Close, Controller, Deactivate};
+pub use activation::{Activate, Close, Controller, Deactivate, Setter};
+pub use connection::Killer;
 pub use editor::Editor;
 pub use plugin::Plugin;
 pub use processor::Processor;
-pub use reply::{RecvTimeoutError, Reply};
+pub use reports::{Exit, ExitCause, Mark, Report, Reports};
 pub use server::Server;
+pub use watchdog::Timeouts;
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
+pub use futures_core;
 pub use raw_window_handle;
 #[cfg(feature = "ara")]
 pub use tutti_ara;
@@ -137,16 +162,20 @@ pub use tutti_plugin_types::{
     ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
     ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId, PortRole, Ports,
     PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts, Program,
-    ProgramList, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, StatePurpose,
-    TrackInfo, Transport, TryFromOutEventError, TryRecvError,
+    ProgramList, PushError, PushErrorKind, RangeError, RecvTimeoutError, Reply, RestartReasons,
+    Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError, TryRecvError,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
+pub use tutti_rt_notify;
 pub use tutti_units;
 
 // The handles go where the app's threads do.
 const _: () = {
     const fn send<T: Send>() {}
     send::<Server>();
+    send::<Killer>();
+    send::<Setter>();
+    send::<Reports>();
     send::<Plugin>();
     send::<Reply<Plugin>>();
     send::<Controller>();

@@ -6,7 +6,9 @@ use tutti_ara::{Error, ErrorKind, PlaybackRegionId, RegionSequenceId, Roles, Vie
 use tutti_plugin_types::InstanceId;
 
 use super::factory::{Lifetime, dropped};
-use super::{DocumentController, NUMBER, RANGE, another, done, request, request_with, tell};
+use super::{
+    DocumentController, NUMBER, RANGE, another, done, failed, request, request_with, tell,
+};
 use crate::connection::Connection;
 use crate::{Plugin, Reply};
 use tutti_plugin_wire::ara::{Answer, Ask, Renderer};
@@ -46,7 +48,7 @@ impl Plugin {
                 ErrorKind::InvalidInput,
                 format!("{CALL}: the plugin and the document are of two servers"),
             );
-            return Reply::failed(error, Arc::clone(connection));
+            return failed(error, connection);
         }
         let plugin = self.id();
         let link = Arc::downgrade(connection);

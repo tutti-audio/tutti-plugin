@@ -78,7 +78,7 @@ pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 18;
+pub const PROTOCOL: u32 = 19;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -181,10 +181,16 @@ pub enum Ask<'a> {
     /// The app dropped the controller of an active plugin.
     Abandon,
     /// The app set a value: a VST 3 edit controller or an Audio Unit is told at once.
-    Tell {
-        id: ParamId,
-        value: Normalized,
+    /// Values for an active plugin's controller. `mark` is the client's count of the values it
+    /// has given, up to these.
+    SetValues {
+        mark: u64,
+        values: Vec<(ParamId, Normalized)>,
     },
+    /// Every value of an active plugin's controller.
+    ReadValues,
+    /// How long the server's audio threads have been in a block.
+    Blocked,
     Value {
         id: ParamId,
     },
@@ -262,7 +268,9 @@ impl Ask<'_> {
             Ask::Activate { .. } => "activate",
             Ask::Deactivate => "deactivate",
             Ask::Abandon => "abandon",
-            Ask::Tell { .. } => "set",
+            Ask::SetValues { .. } => "set",
+            Ask::ReadValues => "read_values",
+            Ask::Blocked => "blocked",
             Ask::Value { .. } => "value",
             Ask::ValueToText { .. } => "value_to_text",
             Ask::TextToValue { .. } => "text_to_value",
@@ -300,7 +308,16 @@ pub enum Message {
         counts: ControllerCounts,
     },
     /// The editor of `plugin` opened or closed, sent before what follows from it.
-    Editor { plugin: InstanceId, open: bool },
+    /// The plugin has every value up to `mark`, and what it reported before it had them has been
+    /// sent ahead of this.
+    Reached {
+        plugin: InstanceId,
+        mark: u64,
+    },
+    Editor {
+        plugin: InstanceId,
+        open: bool,
+    },
     /// What an ARA document has to say.
     Ara {
         target: InstanceId,
@@ -348,6 +365,9 @@ pub enum Answer {
     },
     /// Of [`Ask::Value`], [`Ask::TextToValue`] and [`Ask::ToNormalized`].
     Value(Normalized),
+    Values(Vec<(ParamId, Normalized)>),
+    /// The longest any audio thread has been in the block it is in, in nanoseconds.
+    Blocked(Option<u64>),
     Bypassed(bool),
     Text(String),
     Plain(f64),

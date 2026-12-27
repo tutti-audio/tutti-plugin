@@ -81,6 +81,7 @@ fn load(server: &client::Server, rig: &Rig, format: Format) -> client::Plugin {
         PluginSource::new(rig.file(format)).with_id(id),
         &Host::new("ara", "1"),
     ))
+    .0
 }
 
 fn initialized(plugin: &client::Plugin) -> client::ara::Initialized {
@@ -925,7 +926,7 @@ fn what_a_plugin_tells_runs_the_notify_of_its_host() {
     let host = Host::new("ara", "1").with_notify(move || {
         let _ = woken.send(());
     });
-    let plugin = get(server.load(
+    let (plugin, _reports) = get(server.load(
         PluginSource::new(rig.file(Format::Clap)).with_id(shell_id(Format::Clap)),
         &host,
     ));

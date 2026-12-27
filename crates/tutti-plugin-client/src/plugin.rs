@@ -5,9 +5,9 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
-    Closed, ControlPage, Error, InstanceId, MenuAction, MenuItem, NoteName, Notice, ParamId,
-    ParamInfo, PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State,
-    StatePurpose, TrackInfo,
+    Closed, ControlPage, Error, InstanceId, MenuAction, MenuItem, NoteName, ParamId, ParamInfo,
+    PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
+    TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -298,7 +298,7 @@ impl Plugin {
     ///
     /// The list is empty for a plugin that names none, and
     /// [always for an Audio Unit](crate::limits). Ask again after
-    /// [`Notice::NoteNamesChanged`]. What the formats
+    /// [`Notice::NoteNamesChanged`](crate::Notice::NoteNamesChanged). What the formats
     /// name is as for `note_names` of a plugin in your own process. For VST 3, choosing another
     /// program raises no notice: ask again after you do.
     pub fn note_names(&mut self) -> Reply<Vec<NoteName>> {
@@ -309,9 +309,9 @@ impl Plugin {
     /// controller.
     ///
     /// The list is empty for a plugin that has none. A CLAP plugin says that they changed with
-    /// [`Notice::ControlPagesChanged`], and which
+    /// [`Notice::ControlPagesChanged`](crate::Notice::ControlPagesChanged), and which
     /// one to show with
-    /// [`Notice::ControlPageSuggested`]. What the
+    /// [`Notice::ControlPageSuggested`](crate::Notice::ControlPageSuggested). What the
     /// formats list is as for `control_pages` of a plugin in your own process.
     ///
     /// The reply fails with [`ErrorKind::Malformed`](tutti_plugin_types::ErrorKind::Malformed) if
@@ -350,7 +350,7 @@ impl Plugin {
     ///
     /// The list is empty for a plugin with none, and always for a CLAP plugin or an
     /// [Audio Unit](crate::limits). Ask again after
-    /// [`Notice::ProgramsChanged`]. To choose a
+    /// [`Notice::ProgramsChanged`](crate::Notice::ProgramsChanged). To choose a
     /// program, activate the plugin and [set](crate::Controller::set) the list's parameter to the
     /// program's value. What is listed is as for `programs` of a plugin in your own process.
     ///
@@ -373,8 +373,10 @@ impl Plugin {
     /// Has a CLAP plugin or an Audio Unit load a preset from its own files, or one built into it,
     /// like `load_preset` of a plugin in your own process.
     ///
-    /// A CLAP plugin also reports how it went, in [`Notice::PresetLoaded`] or
-    /// [`Notice::PresetFailed`]. Read every value you show again after the reply.
+    /// A CLAP plugin also reports how it went, in
+    /// [`Notice::PresetLoaded`](crate::Notice::PresetLoaded) or
+    /// [`Notice::PresetFailed`](crate::Notice::PresetFailed). Read every value you show again after
+    /// the reply.
     ///
     /// Fails with [`ErrorKind::Unsupported`](tutti_plugin_types::ErrorKind::Unsupported) for a VST
     /// 3 plugin, and a CLAP plugin that loads no preset itself. The other errors are those of a
@@ -408,7 +410,7 @@ impl Plugin {
     /// The list is empty for a plugin that has none, and always for a VST 3 plugin or an
     /// [Audio Unit](crate::limits). Give the action of the entry your user picks to
     /// [`run_menu_item`](Self::run_menu_item). A menu the plugin asks for comes in
-    /// [`Notice::MenuRequested`].
+    /// [`Notice::MenuRequested`](crate::Notice::MenuRequested).
     ///
     /// # Examples
     ///
@@ -425,7 +427,8 @@ impl Plugin {
     }
 
     /// Does what an entry of one of the plugin's menus says, like `run_menu_item` of a plugin in
-    /// your own process: a menu it asked for ([`Notice::MenuRequested`]), or the entries of
+    /// your own process: a menu it asked for
+    /// ([`Notice::MenuRequested`](crate::Notice::MenuRequested)), or the entries of
     /// [`menu_items`](Self::menu_items).
     ///
     /// The errors are those of a plugin in your own process. Nothing waits in the server while you
@@ -440,11 +443,14 @@ impl Plugin {
     /// ```no_run
     /// use std::time::Duration;
     ///
-    /// use tutti_plugin_client::{MenuItem, Notice};
+    /// use tutti_plugin_client::{MenuItem, Notice, Report};
     ///
-    /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
-    /// for notice in plugin.take_notices() {
-    ///     if let Notice::MenuRequested(menu) = notice {
+    /// # fn example(
+    /// #     plugin: &mut tutti_plugin_client::Plugin,
+    /// #     reports: &mut tutti_plugin_client::Reports,
+    /// # ) -> Result<(), Box<dyn std::error::Error>> {
+    /// while let Some(report) = reports.try_next() {
+    ///     if let Report::Notice(Notice::MenuRequested(menu)) = report {
     ///         // Show the menu. Here the first entry is picked.
     ///         if let Some(MenuItem::Entry { action, .. }) = menu.items.first() {
     ///             plugin.run_menu_item(*action).recv_timeout(Duration::from_secs(10))?;
@@ -526,20 +532,6 @@ impl Plugin {
     /// The editor is not open yet: call [`Editor::open_window`] or [`Editor::open_in`].
     pub fn editor(&mut self) -> Option<Editor<'_>> {
         self.editor.then(|| Editor::new(&self.connection, self.id))
-    }
-
-    /// Returns what the plugin told your app since the last call, such as that it needs a restart.
-    /// It never waits.
-    ///
-    /// Call it regularly, and when the host's notify function runs. When a [`Reply`] arrives, the
-    /// notices that the call caused have arrived too.
-    ///
-    /// You get [`Notice::EditorResize`] only for an editor
-    /// [inside your own window](crate::Editor::open_in). The server serves the plugin's timers and
-    /// files itself, so [`Notice::RunLoopChanged`] never comes.
-    #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
-    pub fn take_notices(&mut self) -> Vec<Notice> {
-        self.connection.take_notices(self.id)
     }
 
     /// Closes the plugin and frees its resources.

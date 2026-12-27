@@ -18,8 +18,9 @@ use super::{
     ContentEvent, ContentTarget, Edit, EditOutcome, NUMBER, RANGE, another, done, flag,
     from_server, request, request_with, tell,
 };
+use crate::Reply;
 use crate::connection::Connection;
-use crate::{Reply, reply};
+use tutti_plugin_types::Gone;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::ara::{Answer, Ask};
 
@@ -159,9 +160,9 @@ impl<T> From<CloseError<T>> for Error {
     }
 }
 
-impl<T> reply::Taken for CloseError<T> {
-    fn taken() -> CloseError<T> {
-        CloseError::new(None, reply::Taken::taken())
+impl<T> Gone for CloseError<T> {
+    fn gone() -> CloseError<T> {
+        CloseError::new(None, super::gone())
     }
 }
 

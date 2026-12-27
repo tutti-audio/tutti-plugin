@@ -4,6 +4,7 @@
 //! everything.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, MutexGuard};
 
 use tutti_param::ParamId;
@@ -15,12 +16,16 @@ use tutti_rt_seqlock::{
 };
 use tutti_units::Normalized;
 
+use crate::reports::next_mark;
+
 /// What the main side, and the thread that completes a restore, share.
 pub(crate) struct Values {
     set: Mutex<Set>,
     /// A guard for each restore the server has not answered. While there is one, no value is sent:
     /// one set after a restore was asked for must reach the plugin after the state.
     restoring: WriteGuards,
+    /// The mark of the last values written.
+    mark: AtomicU64,
 }
 
 /// In the carrier, a value of the plugin's own: the server's processor has it from the server, so
@@ -67,6 +72,7 @@ pub(crate) fn channel(mut refusals: Vec<(ParamId, Option<Error>)>) -> (Arc<Value
             restores: VecDeque::new(),
         }),
         restoring: WriteGuards::default(),
+        mark: AtomicU64::new(0),
     });
     let waiting = Waiting {
         values: Arc::clone(&values),
@@ -77,6 +83,8 @@ pub(crate) fn channel(mut refusals: Vec<(ParamId, Option<Error>)>) -> (Arc<Value
         order: Vec::with_capacity(slots),
         epoch,
         restoring: false,
+        given: 0,
+        sent_mark: 0,
     };
     (values, waiting)
 }
@@ -89,6 +97,26 @@ impl Values {
 
     /// A restore is asked for: every value set so far is dropped, and none is sent until the
     /// [`AfterRestore`] of its answer is dropped.
+    /// Writes each of `values`, or none if one cannot be set, and returns their mark.
+    pub(crate) fn store_all(&self, values: &[(ParamId, Normalized)]) -> Result<u64, Error> {
+        let mut set = self.set();
+        for &(id, _) in values {
+            set.settable(id)?;
+        }
+        for &(id, value) in values {
+            set.store(id, value)?;
+        }
+        // Under the lock, so that the marks are in the order of the writes.
+        Ok(self.mark_written())
+    }
+
+    /// The mark of what has been written by now.
+    pub(crate) fn mark_written(&self) -> u64 {
+        let mark = next_mark();
+        self.mark.fetch_max(mark, Ordering::Release);
+        mark
+    }
+
     pub(crate) fn begin_restore(&self) {
         // Before the writes it keeps back: a value set from here on is sent by no sweep that finds no guard.
         let guard = self.restoring.begin();
@@ -260,6 +288,10 @@ pub(crate) struct Waiting {
     epoch: Epoch,
     /// A restore was unanswered at the last [`sweep`](Self::sweep): what waits is kept, not sent.
     restoring: bool,
+    /// The mark read before the last sweep: what was written up to it has been swept.
+    given: u64,
+    /// The mark of the values sent so far.
+    sent_mark: u64,
 }
 
 impl Waiting {
@@ -282,8 +314,10 @@ impl Waiting {
             order,
             epoch,
             restoring,
+            given,
             ..
         } = self;
+        *given = values.mark.load(Ordering::Acquire);
         *restoring = carrier.drain_guarded(&values.restoring, |slot, bits, of| {
             if of != *epoch {
                 for slot in order.drain(..) {
@@ -343,7 +377,17 @@ impl Waiting {
     /// A request carried the first `count`. With nothing left, answers how far the carrier is in
     /// the requests sent: what is [applied](Self::applied) once the server says the plugin has
     /// taken everything.
+    /// The mark of a request with `count` values: it says all given so far only when the request
+    /// carries all that waits.
+    pub(crate) fn mark_with(&self, count: usize) -> u64 {
+        match !self.restoring && count >= self.order.len() {
+            true => self.given,
+            false => self.sent_mark,
+        }
+    }
+
     pub(crate) fn sent(&mut self, count: usize) -> Option<Generation> {
+        self.sent_mark = self.mark_with(count);
         let count = count.min(self.order.len());
         for slot in self.order.drain(..count) {
             self.waiting[slot] = None;

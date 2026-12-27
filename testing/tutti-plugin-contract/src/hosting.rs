@@ -66,6 +66,40 @@ fn answered<T>(reply: &client::Reply<T>) -> T {
     answer(reply).unwrap_or_else(|e| panic!("the server did not answer: {e}"))
 }
 
+/// A server's handle, with what the server says of its plugin.
+pub(crate) struct Reported<T> {
+    handle: T,
+    reports: client::Reports,
+}
+
+impl<T> std::ops::Deref for Reported<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.handle
+    }
+}
+
+impl<T> std::ops::DerefMut for Reported<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.handle
+    }
+}
+
+impl<T> Reported<T> {
+    /// The notices among the reports not yet read, as a take would give them.
+    fn taken(&mut self) -> Vec<Notice> {
+        let notices: tutti_plugin_types::Notices = std::iter::from_fn(|| self.reports.try_next())
+            .filter_map(|report| match report {
+                client::Report::Notice(notice) => Some(notice),
+                _ => None,
+            })
+            .collect();
+        // In the order a take gives them in process, which the cases are written for.
+        notices.into_vec()
+    }
+}
+
 fn ids_of(plugin: &PluginId) -> Ids {
     Ids::of(match plugin {
         PluginId::Au(_) => Format::Au,
@@ -115,7 +149,7 @@ fn in_process_only() -> ! {
 /// A loaded, inactive plugin.
 pub(crate) enum Plugin {
     Local(host::Plugin),
-    Remote(client::Plugin, Ids),
+    Remote(Reported<client::Plugin>, Ids),
 }
 
 impl Plugin {
@@ -152,9 +186,9 @@ impl Plugin {
         match hosting {
             Hosting::InProcess => load_and_wake(source, host, main, wake).map(Plugin::Local),
             Hosting::Server(server) => {
-                answer(&server.load(source, &host.with_notify(wake))).map(|plugin| {
-                    let ids = ids_of(&plugin.plugin_id());
-                    Plugin::Remote(plugin, ids)
+                answer(&server.load(source, &host.with_notify(wake))).map(|(handle, reports)| {
+                    let ids = ids_of(&handle.plugin_id());
+                    Plugin::Remote(Reported { handle, reports }, ids)
                 })
             }
         }
@@ -259,7 +293,7 @@ impl Plugin {
     pub(crate) fn arrived_notices(&mut self) -> Vec<Notice> {
         match self {
             Plugin::Local(_) => panic!("a plugin in process has nothing arrive"),
-            Plugin::Remote(plugin, ids) => ids.notices(plugin.take_notices()),
+            Plugin::Remote(plugin, ids) => ids.notices(plugin.taken()),
         }
     }
 
@@ -272,7 +306,7 @@ impl Plugin {
             }
             Plugin::Remote(plugin, ids) => {
                 answered(&plugin.save(StatePurpose::Project));
-                ids.notices(plugin.take_notices())
+                ids.notices(plugin.taken())
             }
         }
     }
@@ -292,24 +326,28 @@ impl Plugin {
                     Err(failed) => Err(failed.map(Plugin::Local)),
                 }
             }
-            Plugin::Remote(plugin, ids) => match answer(&plugin.activate::<F>(setup)) {
-                Ok((controller, processor)) => {
-                    // The activation read the values, so a load before it is told no more.
-                    let ids = ids_of(&controller.plugin_id());
-                    Ok((
-                        Controller::Remote(controller, ids),
-                        Processor::Remote(processor, ids),
-                    ))
+            Plugin::Remote(Reported { handle, reports }, ids) => {
+                match answer(&handle.activate::<F>(setup)) {
+                    Ok((handle, processor)) => {
+                        // The activation read the values, so a load before it is told no more.
+                        let ids = ids_of(&handle.plugin_id());
+                        Ok((
+                            Controller::Remote(Reported { handle, reports }, ids),
+                            Processor::Remote(processor, ids),
+                        ))
+                    }
+                    Err(failed) => Err(refused(failed, |handle| {
+                        Plugin::Remote(Reported { handle, reports }, ids)
+                    })),
                 }
-                Err(failed) => Err(refused(failed, |plugin| Plugin::Remote(plugin, ids))),
-            },
+            }
         }
     }
 
     pub(crate) fn close(self) -> Result<Closed, Failed<Plugin>> {
         match self {
             Plugin::Local(plugin) => plugin.close().map_err(|failed| failed.map(Plugin::Local)),
-            Plugin::Remote(plugin, _) => Ok(answered(&plugin.close())),
+            Plugin::Remote(plugin, _) => Ok(answered(&plugin.handle.close())),
         }
     }
 
@@ -441,7 +479,7 @@ pub(crate) struct Deactivated {
 /// An activation's main-thread half.
 pub(crate) enum Controller {
     Local(host::Controller, Ids),
-    Remote(client::Controller, Ids),
+    Remote(Reported<client::Controller>, Ids),
 }
 
 impl Controller {
@@ -560,7 +598,7 @@ impl Controller {
     pub(crate) fn arrived_notices(&mut self) -> Vec<Notice> {
         match self {
             Controller::Local(..) => panic!("a plugin in process has nothing arrive"),
-            Controller::Remote(controller, ids) => ids.notices(controller.take_notices()),
+            Controller::Remote(controller, ids) => ids.notices(controller.taken()),
         }
     }
 
@@ -585,7 +623,7 @@ impl Controller {
             Controller::Local(controller, ids) => ids.notices(controller.take_notices()),
             Controller::Remote(controller, ids) => {
                 answered(&controller.save(StatePurpose::Project));
-                ids.notices(controller.take_notices())
+                ids.notices(controller.taken())
             }
         }
     }
@@ -745,19 +783,27 @@ impl Controller {
                 }
             }
             (Controller::Remote(controller, mut ids), Processor::Remote(processor, _)) => {
-                match answer(&controller.deactivate(processor)) {
+                let Reported { handle, reports } = controller;
+                match answer(&handle.deactivate(processor)) {
                     Ok(deactivated) => {
+                        let mut plugin = Reported {
+                            handle: deactivated.plugin,
+                            reports,
+                        };
                         // Before the ids go with the plugin: this take is the one a load is hidden from.
-                        let notices = ids.notices(deactivated.notices);
+                        let notices = ids.notices(plugin.taken());
                         Ok(Deactivated {
-                            plugin: Plugin::Remote(deactivated.plugin, ids),
+                            plugin: Plugin::Remote(plugin, ids),
                             stop_error: deactivated.stop_error,
                             pending: ids.values(deactivated.pending),
                             notices,
                         })
                     }
-                    Err(failed) => Err(refused(failed, |(c, p)| {
-                        (Controller::Remote(c, ids), Processor::Remote(p, ids))
+                    Err(failed) => Err(refused(failed, |(handle, p)| {
+                        (
+                            Controller::Remote(Reported { handle, reports }, ids),
+                            Processor::Remote(p, ids),
+                        )
                     })),
                 }
             }
@@ -778,9 +824,13 @@ impl Controller {
                 })
             }
             (Controller::Remote(controller, ids), Processor::Remote(processor, _)) => {
-                answer(&controller.close(processor)).map_err(|failed| {
-                    refused(failed, |(c, p)| {
-                        (Controller::Remote(c, ids), Processor::Remote(p, ids))
+                let Reported { handle, reports } = controller;
+                answer(&handle.close(processor)).map_err(|failed| {
+                    refused(failed, |(handle, p)| {
+                        (
+                            Controller::Remote(Reported { handle, reports }, ids),
+                            Processor::Remote(p, ids),
+                        )
                     })
                 })
             }
