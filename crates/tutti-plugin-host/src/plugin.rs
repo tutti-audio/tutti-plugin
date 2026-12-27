@@ -15,7 +15,7 @@ use tutti_units::Normalized;
 use crate::editor::Resize;
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::menu::Menus;
-use crate::reply::Reply;
+use tutti_plugin_types::Reply;
 
 /// The number of the next instance. Each format's crate counts its own plugins, so their ids can be
 /// equal.
@@ -115,14 +115,14 @@ impl Plugin {
     ) -> Reply<Plugin> {
         let resize: Resize = Rc::new(RefCell::new(crate::editor::no_answer()));
         let menus = Menus::default();
-        Loaded::load(
+        let loaded = Loaded::load(
             &source.into(),
             host,
             Rc::clone(&resize),
             menus.clone(),
             main,
-        )
-        .then(|loaded| {
+        );
+        crate::reply::then(loaded, |loaded| {
             Ok(Plugin {
                 loaded: loaded?,
                 instance: InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)),

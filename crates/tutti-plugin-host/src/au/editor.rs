@@ -3,12 +3,12 @@
 use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
+use std::task::Poll;
 
 use raw_window_handle::HasWindowHandle;
 use tutti_au::{State, View, ViewSize};
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
-use crate::Reply;
 use crate::au::{AuPlugin, error_map};
 use crate::editor::{BeforeAttach, EditorBinding, Opened, not_open, plugin_size};
 
@@ -155,16 +155,22 @@ impl<S: State> EditorBinding for AuPlugin<S> {
         let opening = Opening::begin(&self.about.editor);
         let mut request = self.unit.request_view();
         let mut window = Some((parent, sized));
-        Ok(Opened::Opening(Reply::pending(move || {
+        let completion = self.about.waker.clone();
+        Ok(Opened::Opening(crate::reply::on_main_thread(move |cx| {
             if !opening.is_current() {
-                return Some(Err(closed_on_its_way()));
+                return Poll::Ready(Err(closed_on_its_way()));
             }
-            let answer = request.try_take()?;
-            let (parent, sized) = window.take()?;
+            completion.register(cx.waker());
+            let Some(answer) = request.try_take() else {
+                return Poll::Pending;
+            };
+            let Some((parent, sized)) = window.take() else {
+                return Poll::Ready(Err(closed_on_its_way()));
+            };
             let attached = answer
                 .map_err(|e| error_map::au("open: the editor was not made", e))
                 .and_then(|view| attach(view, parent, sized));
-            Some(attached.and_then(|(open, size)| {
+            Poll::Ready(attached.and_then(|(open, size)| {
                 // The app or the view may have closed it from inside.
                 if !opening.is_current() {
                     return Err(closed_on_its_way());

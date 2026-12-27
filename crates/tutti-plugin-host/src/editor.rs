@@ -10,8 +10,8 @@ use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
 use crate::format::{Loaded, each_format};
 use crate::menu::Menus;
-use crate::reply::Reply;
 use crate::{Controller, Plugin};
+use tutti_plugin_types::Reply;
 
 thread_local! {
     static DEFER_DESTROY: Cell<bool> = const { Cell::new(false) };
@@ -244,9 +244,9 @@ impl<'a> Editor<'a> {
         resize: impl FnMut(EditorSize) -> bool + 'static,
     ) -> Reply<EditorSize> {
         match self.open_with(Box::new(parent), scale, Box::new(resize), None) {
-            Ok(Opened::Open) => Reply::answered(self.size().inspect_err(|_| self.close())),
+            Ok(Opened::Open) => Reply::ready(self.size().inspect_err(|_| self.close())),
             Ok(Opened::Opening(reply)) => reply,
-            Err(error) => Reply::answered(Err(error)),
+            Err(error) => Reply::ready(Err(error)),
         }
     }
 
@@ -269,7 +269,7 @@ impl<'a> Editor<'a> {
             Ok(Opened::Open) => Ok(Opened::Open),
             Ok(Opened::Opening(reply)) => {
                 let (resize, menus) = (Rc::clone(self.resize), self.menus.clone());
-                Ok(Opened::Opening(reply.then(move |opened| {
+                Ok(Opened::Opening(crate::reply::then(reply, move |opened| {
                     // An editor closed on its way is `Gone`: the close put these back, and another may be open now.
                     opened.inspect_err(|error| {
                         if error.kind() != ErrorKind::Gone {
@@ -311,9 +311,9 @@ impl<'a> Editor<'a> {
     ) -> Reply<()> {
         let sized: BeforeAttach = Box::new(sized);
         match self.open_with(Box::new(parent), scale, Box::new(resize), Some(sized)) {
-            Ok(Opened::Open) => Reply::answered(Ok(())),
-            Ok(Opened::Opening(reply)) => reply.then(|opened| opened.map(drop)),
-            Err(error) => Reply::answered(Err(error)),
+            Ok(Opened::Open) => Reply::ready(Ok(())),
+            Ok(Opened::Opening(reply)) => crate::reply::then(reply, |opened| opened.map(drop)),
+            Err(error) => Reply::ready(Err(error)),
         }
     }
 

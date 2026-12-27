@@ -57,7 +57,7 @@ impl Host {
     }
 
     /// Sets a function that runs when a plugin has something for your app, so that you know when to
-    /// call `Controller::take_notices`.
+    /// read its notices.
     ///
     /// It can be called on any thread, even the audio thread. It must return at once and must not
     /// allocate, lock or wait: wake up your main thread and do the work there.

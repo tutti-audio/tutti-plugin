@@ -41,7 +41,7 @@ pub enum EditKind {
 impl Eq for EditKind {}
 
 /// Something a plugin tells your app. You get these from `Controller::take_notices` and
-/// `Plugin::take_notices`.
+/// `Plugin::take_notices` for a plugin in your own process, and as reports of one in a server.
 ///
 /// If a plugin says the same thing several times before you take the notices, you get one notice
 /// with the latest value. The exceptions are the edits ([`Edit`](Self::Edit),
