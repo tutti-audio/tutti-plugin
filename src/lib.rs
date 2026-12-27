@@ -208,7 +208,9 @@ pub mod in_process {
     ///
     #[doc(inline)]
     pub use tutti_plugin_host::limits;
-    pub use tutti_plugin_host::{Controller, Editor, Plugin, Processor, Reply, RunLoop};
+    pub use tutti_plugin_host::{
+        Controller, Editor, Plugin, Processor, Reply, RunLoop, then_on_this_thread,
+    };
 }
 
 /// Runs plugins in a separate process, so that a crash does not take your app with it.

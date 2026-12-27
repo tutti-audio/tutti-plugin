@@ -122,7 +122,7 @@ impl Plugin {
             menus.clone(),
             main,
         );
-        crate::reply::then(loaded, |loaded| {
+        crate::reply::then_on_this_thread(loaded, |loaded| {
             Ok(Plugin {
                 loaded: loaded?,
                 instance: InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)),
