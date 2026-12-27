@@ -149,7 +149,7 @@ mach2 = "0.7"
 process-wrap = { version = "11", default-features = false }
 rustix = { version = "1", default-features = false, features = ["std", "process"] }
 # D-Bus, for the plugin server's ask for real-time priority from RealtimeKit on Linux, and the runtime zbus brings.
-zbus = { version = "6", default-features = false, features = ["default-rt"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
 zruntime = { version = "0.2", default-features = false, features = ["helper"] }
 # The range contract a range-checked type is tested against.
 tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "1abac986f9b3b7e860d2b5729c21b6efb1ebfd86", version = "0.0.0" }
