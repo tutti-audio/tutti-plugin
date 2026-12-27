@@ -12,7 +12,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, MutexGuard, OnceLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -29,6 +29,7 @@ use tutti_units::Normalized;
 
 use crate::answer::FromAnswer;
 use crate::group::{Group, Leader};
+use crate::judge;
 use crate::notice_tracker::NoticeTracker;
 use crate::reply;
 use crate::reports::{Exit, ExitCause, Mark, Queue, Report};
@@ -50,7 +51,7 @@ pub(crate) struct Connection {
     writer: Option<JoinHandle<()>>,
 }
 
-struct Shared {
+pub(crate) struct Shared {
     group: Group,
     id: u32,
     exit: OnceLock<ExitStatus>,
@@ -85,12 +86,8 @@ impl Shared {
     }
 }
 
-/// What the writer's thread is given.
-enum Outgoing {
-    Message(Vec<u8>, Vec<OwnedHandle>),
-    /// The limits changed.
-    Look,
-}
+/// A message for the writer's thread.
+struct Outgoing(Vec<u8>, Vec<OwnedHandle>);
 
 struct State {
     queue: Option<Sender<Outgoing>>,
@@ -104,6 +101,8 @@ struct State {
     answered: Instant,
     /// The call that asks how long a block is taking.
     ping: Option<u64>,
+    /// When it was last asked.
+    asked: Instant,
     /// Set once the server has ended and every call has failed.
     exit: Option<Exit>,
     enders: Vec<Replier<Exit>>,
@@ -121,6 +120,7 @@ impl State {
             timeouts: Timeouts::new(),
             answered: Instant::now(),
             ping: None,
+            asked: Instant::now(),
             exit: None,
             enders: Vec::new(),
         }
@@ -237,7 +237,7 @@ impl State {
         let Some(queue) = &self.queue else {
             return;
         };
-        let _ = queue.send(Outgoing::Message(message, Vec::new()));
+        let _ = queue.send(Outgoing(message, Vec::new()));
         if let Some(entry) = self.plugins.get_mut(&plugin) {
             entry.telling.sent.push((call, ids));
         }
@@ -268,7 +268,7 @@ impl State {
 
     /// Looks for what is past a limit; returns the limit's kill, or the message that asks after a
     /// block.
-    fn look(&mut self, asked: &mut Instant) -> Result<Option<Vec<u8>>, ()> {
+    fn look(&mut self) -> Result<Option<Vec<u8>>, ()> {
         let now = Instant::now();
         let oldest = self
             .calls
@@ -284,10 +284,10 @@ impl State {
         let Some(limit) = self.timeouts.block else {
             return Ok(None);
         };
-        if self.ping.is_some() || now.saturating_duration_since(*asked) < limit / 4 {
+        if self.ping.is_some() || now.saturating_duration_since(self.asked) < limit / 4 {
             return Ok(None);
         }
-        *asked = now;
+        self.asked = now;
         let request = Request {
             call: self.next_call(),
             plugin: InstanceId(0),
@@ -300,6 +300,24 @@ impl State {
 }
 
 impl Shared {
+    /// Kills the server if it is past a limit and asks after its block when that is due. Returns
+    /// how long until the next look, or `None` while there is nothing to look for.
+    pub(crate) fn judge(&self) -> Option<Duration> {
+        let mut state = self.state();
+        let tick = state.timeouts.tick()?;
+        let queue = state.queue.clone()?;
+        match state.look() {
+            // Queued, never written here: the writer may be stuck.
+            Ok(Some(ping)) => drop(queue.send(Outgoing(ping, Vec::new()))),
+            Ok(None) => {}
+            Err(()) => {
+                drop(state);
+                self.kill(TIMED_OUT);
+            }
+        }
+        Some(tick)
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock()
     }
@@ -344,6 +362,10 @@ impl Connection {
             reader: None,
             writer: None,
         };
+        judge::add(&shared).map_err(|e| {
+            shared.group.kill();
+            failed("no thread to judge its limits", e)
+        })?;
         let (exited, on_exit) = mpsc::sync_channel(1);
         let waiter = {
             let (shared, stop) = (Arc::clone(&shared), stop.clone());
@@ -365,10 +387,9 @@ impl Connection {
         };
         connection.reader = Some(reader.map_err(|e| failed("no thread to read", e))?);
         let writer = {
-            let shared = Arc::clone(&shared);
             thread::Builder::new()
                 .name("tp-server-write".to_owned())
-                .spawn(move || write(&shared, sender, &queued, &stop))
+                .spawn(move || write(sender, &queued, &stop))
         };
         connection.writer = Some(writer.map_err(|e| failed("no thread to write", e))?);
 
@@ -436,9 +457,8 @@ impl Connection {
         let mut state = self.shared.state();
         state.timeouts = timeouts;
         state.answered = Instant::now();
-        if let Some(queue) = &state.queue {
-            let _ = queue.send(Outgoing::Look);
-        }
+        drop(state);
+        judge::nudge();
     }
 
     pub(crate) fn add(&self, plugin: InstanceId, notify: Option<Notify>) -> Arc<Queue> {
@@ -494,7 +514,7 @@ impl Connection {
         let message = wire::encode(name, &request)?;
         match &self.shared.state().queue {
             Some(queue) => {
-                let _ = queue.send(Outgoing::Message(message, Vec::new()));
+                let _ = queue.send(Outgoing(message, Vec::new()));
                 Ok(())
             }
             None => Err(gone(name, self.shared.exit_status())),
@@ -672,7 +692,7 @@ impl Connection {
         let notify = state.plugins.get(&plugin).and_then(|p| p.notify.clone());
         match &state.queue {
             Some(queue) => {
-                let _ = queue.send(Outgoing::Message(message, handles));
+                let _ = queue.send(Outgoing(message, handles));
                 let waiting = Call {
                     name,
                     notify,
@@ -795,46 +815,11 @@ fn wait(shared: &Shared, mut leader: Leader, stop: &ShutdownHandle, exited: &Syn
     let _ = exited.send(());
 }
 
-fn write(
-    shared: &Shared,
-    mut channel: HandleSender,
-    queued: &Receiver<Outgoing>,
-    stop: &ShutdownHandle,
-) {
-    let mut asked = Instant::now();
-    let mut send = |message: &[u8], handles: &[OwnedHandle]| {
-        let is_sent = channel.send_with_handles(message, handles).is_ok();
-        if !is_sent {
+fn write(mut channel: HandleSender, queued: &Receiver<Outgoing>, stop: &ShutdownHandle) {
+    while let Ok(Outgoing(message, handles)) = queued.recv() {
+        if channel.send_with_handles(&message, &handles).is_err() {
             stop.shutdown();
-        }
-        is_sent
-    };
-    loop {
-        let tick = shared.state().timeouts.tick();
-        let next = match tick {
-            Some(tick) => queued.recv_timeout(tick),
-            None => queued.recv().map_err(RecvTimeoutError::from),
-        };
-        match next {
-            Ok(Outgoing::Message(message, handles)) => {
-                if !send(&message, &handles) {
-                    break;
-                }
-            }
-            Ok(Outgoing::Look) | Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
-        if tick.is_some() {
-            let looked = shared.state().look(&mut asked);
-            match looked {
-                Ok(Some(ping)) => {
-                    if !send(&ping, &[]) {
-                        break;
-                    }
-                }
-                Ok(None) => {}
-                Err(()) => shared.kill(TIMED_OUT),
-            }
+            break;
         }
     }
 }

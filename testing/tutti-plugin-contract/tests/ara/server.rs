@@ -365,7 +365,7 @@ fn the_plugin_is_called_in_the_order_the_app_called() {
     let before = logged.log().len();
     let mut edit = document.edit();
     edit.destroy_playback_region(REGION);
-    let mut finished = edit.finish();
+    let finished = edit.finish();
     let stored = document.store(None);
     let bound = plugin.bind_ara(&document, RENDERER, RENDERER);
     let ports = plugin.ports();

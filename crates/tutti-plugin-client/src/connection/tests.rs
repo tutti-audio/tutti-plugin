@@ -25,9 +25,7 @@ fn sent(queued: &Receiver<Outgoing>) -> Vec<Sent> {
     queued
         .try_iter()
         .map(|outgoing| {
-            let Outgoing::Message(message, _) = outgoing else {
-                panic!("not a message")
-            };
+            let Outgoing(message, _) = outgoing;
             let request: Request<'_> = wire::decode(&message).expect("a request");
             let Ask::SetValues { mark, values } = request.ask else {
                 panic!("not values")

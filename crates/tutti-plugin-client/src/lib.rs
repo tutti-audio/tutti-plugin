@@ -118,6 +118,7 @@ mod connection;
 mod editor;
 mod gestures;
 mod group;
+mod judge;
 pub mod limits;
 mod notice_tracker;
 mod plugin;
