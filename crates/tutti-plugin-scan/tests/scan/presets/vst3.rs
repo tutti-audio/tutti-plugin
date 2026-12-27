@@ -80,7 +80,7 @@ fn preset(class: &str) -> Vec<u8> {
 
 fn list(folder: &TempDir, scanner: Scanner) -> Result<Presets, PresetsError> {
     let database = database(folder.path());
-    scanner.presets(&database.preferred(&id()).unwrap())
+    scanner.presets(&database.preferred(&id()).unwrap()).recv()
 }
 
 fn scanner(folder: &TempDir) -> Scanner {
@@ -157,4 +157,19 @@ fn the_bounds_hold_without_a_child_and_cancel_stops_it() {
     cancel.cancel();
     let error = list(&folder, scanner(&folder).with_cancel(cancel)).expect_err("cancelled");
     assert!(matches!(error, PresetsError::NotScanned(_)), "{error:?}");
+}
+
+/// The search of the folders runs no child that could be killed: it looks at the time between files.
+#[test]
+fn the_search_ends_at_the_time_limit() {
+    let folder = tempfile::tempdir().unwrap();
+    let ours = folder.path().join("presets/Acme/Delay_ A_B");
+    write(&ours, "Warm Pad.vstpreset", preset(CLASS));
+    let limits = Limits {
+        timeout: std::time::Duration::ZERO,
+        ..Limits::default()
+    };
+    let presets = list(&folder, scanner(&folder).with_limits(limits)).unwrap();
+    assert_eq!(presets.presets, []);
+    assert_eq!(presets.limits_reached, [PresetLimit::Time]);
 }

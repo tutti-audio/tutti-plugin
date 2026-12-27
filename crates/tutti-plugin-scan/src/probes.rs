@@ -29,6 +29,8 @@ pub(crate) enum Event {
     Exited(AttemptId, io::Result<ProcessStatus>),
     /// [`CancelHandle::cancel`](crate::CancelHandle::cancel) was called.
     Cancel,
+    /// The [`Scan`](crate::Scan) has something for the thread that drives the `Probes`.
+    Wake,
 }
 
 /// What a child is started for.
@@ -86,13 +88,12 @@ pub(crate) struct Killed {
     exit: Exit,
 }
 
-/// A blocking iterator over the children of a list of files, in the order they end.
+/// The children of a list of jobs: it starts them as there is room, kills those past their limit
+/// and turns each that ends into its result.
 ///
-/// [`next`](Iterator::next) starts what there is room for, then blocks until a child ends: its
-/// exit, or its limit and the kill, and after a kill at most
-/// [`Limits::kill_timeout`](crate::Limits::kill_timeout) more. It returns `None` when nothing is
-/// left to start or wait for, and keeps returning `None`. The limits are judged inside `next`, so a
-/// child is killed at its limit while `next` waits, not while the app is away from it.
+/// Its [`Iterator`] does all of that on the thread that asks. A [`Scan`](crate::Scan) drives one on
+/// a thread of its own instead, with [`start_allowed`](Probes::start_allowed),
+/// [`tend`](Probes::tend) and [`wait`](Probes::wait), so that the limits hold while nobody asks.
 ///
 /// - **Order.** The files whose `alone` is false are all opened first, in list order, up to
 ///   [`Prober::parallel`] at a time. The files whose `alone` is true are opened after them, one at
@@ -132,6 +133,8 @@ pub(crate) struct Probes {
     /// Cleared by a cancel: nothing more is started to confirm.
     confirm: bool,
     events: Receiver<Event>,
+    /// A [`Event::Wake`] was taken where nothing could act on it: the next wait returns at once.
+    woken: bool,
     /// The [`CancelHandle`](crate::CancelHandle) sends on it too for as long as the `Probes` lives.
     event_sender: Arc<Sender<Event>>,
 }
@@ -153,7 +156,86 @@ impl Probes {
             records: BTreeMap::new(),
             confirm: true,
             events,
+            woken: false,
             event_sender,
+        }
+    }
+
+    pub(crate) fn prober(&self) -> &Prober {
+        &self.prober
+    }
+
+    /// Returns what an [`Event::Wake`] is sent on.
+    pub(crate) fn events(&self) -> Sender<Event> {
+        (*self.event_sender).clone()
+    }
+
+    /// Adds jobs to those not yet started.
+    pub(crate) fn add(&mut self, jobs: Vec<Job>) {
+        for job in jobs {
+            match job.is_alone() {
+                true => self.alone.push_back(job),
+                false => self.together.push_back(job),
+            }
+        }
+    }
+
+    /// Takes a result there is.
+    pub(crate) fn take_finished(&mut self) -> Option<Finished> {
+        self.finished.pop_front()
+    }
+
+    /// Whether nothing runs, waits to start or waits to be taken.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.running.is_empty()
+            && self.together.is_empty()
+            && self.alone.is_empty()
+            && self.finished.is_empty()
+    }
+
+    /// Finishes the children that have exited, gives all up if cancelled, and kills those past
+    /// their limit.
+    pub(crate) fn tend(&mut self) {
+        loop {
+            if self.is_to_cancel() {
+                self.cancel();
+                return;
+            }
+            // What has already ended is finished before any limit is judged: a child that exited is a result, not a
+            // child past its limit.
+            while let Ok(event) = self.events.try_recv() {
+                match event {
+                    Event::Exited(id, status) => self.exited(id, &status),
+                    Event::Wake => self.woken = true,
+                    Event::Cancel => {}
+                }
+            }
+            // A cancel that came after the flag was read above had its event drained here: the flag is read again,
+            // since the next wait would wait for an event that was already taken.
+            if !self.is_to_cancel() {
+                break;
+            }
+        }
+        self.enforce_limits(Instant::now());
+    }
+
+    /// Waits for a child to exit, a cancel or a wake, until the next limit at most.
+    pub(crate) fn wait(&mut self) {
+        if mem::take(&mut self.woken) {
+            return;
+        }
+        // The earliest limit is the receive's own timeout: nothing sleeps, and nothing ticks.
+        let event = match self.running.is_empty() {
+            true => self.events.recv().map_err(RecvTimeoutError::from),
+            false => self.events.recv_timeout(self.next_deadline(Instant::now())),
+        };
+        match event {
+            Ok(Event::Exited(id, status)) => self.exited(id, &status),
+            // The flag is what says it: this only ends the wait.
+            Ok(Event::Cancel | Event::Wake) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                unreachable!("the probes holds a sender of its own channel")
+            }
         }
     }
 
@@ -170,7 +252,7 @@ impl Probes {
     }
 
     /// Starts every file there is room for.
-    fn start_allowed(&mut self) {
+    pub(crate) fn start_allowed(&mut self) {
         while let Some(job) = self.next_allowed() {
             match start(&self.prober, job.clone(), &self.event_sender) {
                 Ok(running) => self.running.push(running),
@@ -352,6 +434,7 @@ impl Probes {
                     }
                 }
                 Ok(Event::Cancel) => {}
+                Ok(Event::Wake) => {}
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
             }
         }
@@ -360,7 +443,7 @@ impl Probes {
     }
 
     /// Whether the handle was cancelled and there is something left to give up.
-    fn is_to_cancel(&self) -> bool {
+    pub(crate) fn is_to_cancel(&self) -> bool {
         self.prober.cancel.is_cancelled()
             && !(self.running.is_empty() && self.together.is_empty() && self.alone.is_empty())
     }
@@ -369,7 +452,10 @@ impl Probes {
     fn cancel(&mut self) {
         self.confirm = false;
         let running = mem::take(&mut self.running);
-        for (running, child_end) in self.stop(running) {
+        let stopped = self.stop(running);
+        // `stop` takes what comes while it waits, a wake among it.
+        self.woken = true;
+        for (running, child_end) in stopped {
             let output = self.finish(running, Exit::Cancelled, child_end);
             self.finished.extend(output);
         }
@@ -397,9 +483,11 @@ impl Probes {
 impl Iterator for Probes {
     type Item = Finished;
 
+    /// Starts what there is room for, then blocks until a child ends: its exit, or its limit and
+    /// the kill. `None` when nothing is left to start or wait for.
     fn next(&mut self) -> Option<Finished> {
         loop {
-            if let Some(output) = self.finished.pop_front() {
+            if let Some(output) = self.take_finished() {
                 return Some(output);
             }
             if self.is_to_cancel() {
@@ -407,34 +495,14 @@ impl Iterator for Probes {
                 continue;
             }
             self.start_allowed();
-            // What has already ended is finished before any limit is judged: a child that exited while the app was
-            // away from `next` is a result, not a child past its limit.
-            while let Ok(event) = self.events.try_recv() {
-                if let Event::Exited(id, status) = event {
-                    self.exited(id, &status);
-                }
-            }
-            // A cancel that came after the flag was read above had its event drained here: the flag is read again,
-            // since the receive below would wait for an event that was already taken.
-            if self.is_to_cancel() {
-                continue;
-            }
-            self.enforce_limits(Instant::now());
+            self.tend();
             if !self.finished.is_empty() {
                 continue;
             }
             if self.running.is_empty() {
                 return None;
             }
-            // The earliest limit is the receive's own timeout: nothing sleeps, and nothing ticks.
-            let room = self.next_deadline(Instant::now());
-            match self.events.recv_timeout(room) {
-                Ok(Event::Exited(id, status)) => self.exited(id, &status),
-                Ok(Event::Cancel) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => {
-                    unreachable!("the probes holds a sender of its own channel")
-                }
-            }
+            self.wait();
         }
     }
 }

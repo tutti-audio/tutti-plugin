@@ -11,6 +11,7 @@ mod found;
 mod tests;
 
 use std::path::Path;
+use std::time::Instant;
 
 pub(crate) use found::{Crawl, Found};
 
@@ -25,16 +26,17 @@ pub(crate) fn installed_presets(
     plugin: &PluginRecord,
     crawl: &Crawl,
     cancel: &CancelHandle,
+    until: Option<Instant>,
 ) -> Option<Presets> {
     #[cfg(feature = "vst3")]
     {
-        let mut found = Found::new(crawl);
+        let mut found = Found::new(crawl).with_until(until);
         vst3::search(folders, plugin, cancel, &mut found);
         Some(found.into_presets())
     }
     #[cfg(not(feature = "vst3"))]
     {
-        let _ = (folders, plugin, crawl, cancel);
+        let _ = (folders, plugin, crawl, cancel, until);
         None
     }
 }

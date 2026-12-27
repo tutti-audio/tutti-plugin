@@ -24,6 +24,8 @@ use web_time::Instant;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// How long a plugin file may take before its process is killed. The default is 15 seconds.
+    ///
+    /// It also ends a search of the VST 3 preset folders, between two files.
     pub timeout: Duration,
     /// How many times longer a file may take when it is opened again by itself. The default is 2.
     ///

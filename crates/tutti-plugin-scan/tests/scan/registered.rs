@@ -12,7 +12,7 @@ fn delay() -> PluginId {
 
 /// The first step alone, so that no plugin file of this computer is opened.
 fn search(scanner: &Scanner, database: &mut Database) {
-    let step = scanner.scan(database).next();
+    let step = scanner.scan(database).recv();
     assert!(matches!(step, Some(Scanned::Folders { .. })), "{step:?}");
 }
 
@@ -91,7 +91,7 @@ fn the_presets_of_an_audio_unit_are_the_ones_it_comes_with() {
     search(&scanner, &mut database);
     let unit = database.preferred(&distortion()).expect("Apple's unit");
 
-    let found = scanner.presets(&unit).expect("the list");
+    let found = scanner.presets(&unit).recv().expect("the list");
     assert!(found.limits_reached.is_empty() && found.skipped.is_empty());
     assert!(found.presets.len() > 1);
     assert!(found.presets.iter().all(|preset| !preset.name.is_empty()));
@@ -105,7 +105,7 @@ fn the_presets_of_an_audio_unit_are_the_ones_it_comes_with() {
         max_presets: 1,
         ..Limits::default()
     });
-    let bounded = scanner.presets(&unit).expect("the list");
+    let bounded = scanner.presets(&unit).recv().expect("the list");
     assert_eq!(bounded.presets, found.presets[..1]);
     assert_eq!(bounded.limits_reached, [PresetLimit::Presets]);
 }
@@ -127,7 +127,7 @@ fn a_unit_that_is_gone_has_no_list_of_presets() {
     let id = unit.id.clone();
     database.set_registered([unit]);
     let gone = database.preferred(&id).expect("registered");
-    let answer = scanner.presets(&gone);
+    let answer = scanner.presets(&gone).recv();
     assert!(
         matches!(
             answer,

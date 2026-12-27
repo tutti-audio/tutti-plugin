@@ -1,6 +1,7 @@
 //! What a search for presets has found so far, within its bounds.
 
 use std::path::Path;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use tutti_plugin_db::{PluginFile, PluginId};
@@ -37,6 +38,8 @@ pub(crate) struct Found<'a> {
     list: Presets,
     files: usize,
     bytes: usize,
+    /// When a search on this thread is to end. A child that lists is killed at its limit instead.
+    until: Option<Instant>,
 }
 
 impl<'a> Found<'a> {
@@ -46,7 +49,14 @@ impl<'a> Found<'a> {
             list: Presets::default(),
             files: 0,
             bytes: 0,
+            until: None,
         }
+    }
+
+    /// The same list, whose search ends at `until`.
+    pub(crate) fn with_until(mut self, until: Option<Instant>) -> Found<'a> {
+        self.until = until;
+        self
     }
 
     pub(crate) fn into_presets(self) -> Presets {
@@ -72,6 +82,10 @@ impl<'a> Found<'a> {
     /// False when the search is to end.
     pub(crate) fn visit(&mut self) -> bool {
         if self.is_full() {
+            return false;
+        }
+        if self.until.is_some_and(|until| Instant::now() >= until) {
+            self.reach(PresetLimit::Time);
             return false;
         }
         if self.files >= self.crawl.files {

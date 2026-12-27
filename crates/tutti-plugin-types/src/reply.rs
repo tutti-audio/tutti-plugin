@@ -43,7 +43,8 @@ use crate::{Error, ErrorKind, Failed};
 /// # Dropping
 ///
 /// Dropping a reply is harmless and cancels nothing: the call still runs, and its answer is
-/// dropped when it comes. A plugin nobody takes is closed.
+/// dropped when it comes. A plugin nobody takes is closed. A function that gives a reply says so
+/// where dropping it does cancel something, as `Server::spawn` does.
 ///
 /// # Replies of one thread
 ///

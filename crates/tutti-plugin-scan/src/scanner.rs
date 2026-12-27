@@ -1,13 +1,16 @@
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::{fmt, io, thread};
+use std::time::Instant;
+use std::{io, thread};
 
-use tutti_plugin_db::{Database, DiffEntry, FailureKind, Format, FoundPlugin, Skipped, Status};
+use tutti_plugin_db::{Database, FailureKind, Format, FoundPlugin, PluginRecord};
+use tutti_plugin_types::Reply;
+use tutti_plugin_types::hosting;
 
 use crate::{
-    CancelHandle, Crawl, Folder, Limits, NotRecorded, Pending, PresetFolder, Presets, PresetsError,
-    Prober, Probes, ScanJob, SentinelDir, UnreadableKind, find_plugin_files, installed_presets,
-    now, recover, registered_plugins, scan_jobs, standard_folders, standard_preset_folders,
+    CancelHandle, Crawl, Folder, Limits, NotRecorded, NotScanned, PresetFolder, Presets,
+    PresetsError, Prober, Scan, SentinelDir, installed_presets, standard_folders,
+    standard_preset_folders,
 };
 
 /// Finds the plugins installed on the computer, and keeps a [`Database`] of them up to date.
@@ -34,9 +37,11 @@ use crate::{
 /// # fn example(program: &std::path::Path, mut database: Database) -> Result<(), Box<dyn std::error::Error>> {
 /// let scanner = Scanner::new(program, "/home/me/.cache/my-app/scan")?.with_standard_folders();
 /// let mut scan = scanner.scan(&mut database);
-/// while let Some(_step) = scan.next() {
+/// while let Some(_step) = scan.recv() {
 ///     save(scan.database());
 /// }
+/// // The scan counts its last step as saved, and gives the database back.
+/// drop(scan);
 ///
 /// for found in database.plugins() {
 ///     println!("{}", found.plugin.name);
@@ -73,11 +78,11 @@ use crate::{
 /// ```
 #[derive(Clone, Debug)]
 pub struct Scanner {
-    prober: Prober,
-    folders: Vec<Folder>,
+    pub(crate) prober: Prober,
+    pub(crate) folders: Vec<Folder>,
     preset_folders: Vec<PresetFolder>,
     /// Whether the system's own list of plugins is read.
-    registered: bool,
+    pub(crate) registered: bool,
 }
 
 impl Scanner {
@@ -255,8 +260,11 @@ impl Scanner {
 
     /// Returns the presets installed on this computer for a plugin of the database.
     ///
-    /// It waits until the list is complete, so call it on a thread of your own, as you do
-    /// [`scan`](Self::scan).
+    /// The list is made on a thread of its own, so this returns at once: await the reply, or wait
+    /// for it with [`recv`](Reply::recv). Dropping the reply does not stop the work, which ends at
+    /// [the time limit](Limits::timeout) of a child or of the search of the folders; a
+    /// [`CancelHandle`] stops it. A read the OS does not answer, as of a mount that is gone, holds
+    /// the search past it.
     ///
     /// A CLAP plugin says itself where its presets are and what each is, so its file is opened in a
     /// child process and asked. It has the time a file opened by itself has, [`Limits::timeout`]
@@ -282,8 +290,8 @@ impl Scanner {
     ///
     /// - [`PresetsError::Failed`]: the CLAP plugin or the Audio Unit crashed, took too long or
     ///   could not be opened.
-    /// - [`PresetsError::NotScanned`]: it was cancelled, or the child process did not start or
-    ///   answer.
+    /// - [`PresetsError::NotScanned`]: it was cancelled, or the thread or the child process did
+    ///   not start or did not answer.
     ///
     /// # Examples
     ///
@@ -295,13 +303,17 @@ impl Scanner {
     /// let scanner = Scanner::new(program, "/home/me/.cache/my-app/scan")?.with_standard_folders();
     /// let id: PluginId = "clap:com.example.synth".parse()?;
     /// let synth = database.preferred(&id).ok_or("not installed")?;
-    /// for preset in scanner.presets(&synth)?.presets {
+    /// for preset in scanner.presets(&synth).recv()?.presets {
     ///     println!("{}", preset.name);
     /// }
     /// # Ok(())
     /// # }
     /// ```
-    pub fn presets(&self, plugin: &FoundPlugin<'_>) -> Result<Presets, PresetsError> {
+    pub fn presets(&self, plugin: &FoundPlugin<'_>) -> Reply<Presets, PresetsError> {
+        if self.prober.cancel.is_cancelled() {
+            return Reply::ready(Err(not_scanned(NotRecorded::Cancelled)));
+        }
+        // All that is needed of the plugin, by value: nothing is borrowed after this returns.
         let limits = &self.prober.limits;
         let crawl = Crawl {
             plugin: plugin.plugin.id.clone(),
@@ -311,9 +323,27 @@ impl Scanner {
             presets: limits.max_presets,
             bytes: limits.max_preset_bytes,
         };
-        if plugin.plugin.id.format() == Format::Vst3 {
+        let record = plugin.plugin.clone();
+        let scanner = self.clone();
+        let (replier, reply) = hosting::channel_or(|| not_scanned(NotRecorded::ResultLost));
+        let started = thread::Builder::new()
+            .name("tp-presets".to_owned())
+            .spawn(move || replier.send(scanner.list(&record, crawl)));
+        match started {
+            Ok(_) => reply,
+            Err(error) => {
+                Reply::ready(Err(not_scanned(NotRecorded::NotSpawned(error.to_string()))))
+            }
+        }
+    }
+
+    /// The presets of `plugin`, on the thread that waits for them.
+    fn list(&self, plugin: &PluginRecord, crawl: Crawl) -> Result<Presets, PresetsError> {
+        if plugin.id.format() == Format::Vst3 {
             let cancel = &self.prober.cancel;
-            let found = installed_presets(&self.preset_folders, plugin.plugin, &crawl, cancel);
+            // No time is too long for the clock to hold.
+            let until = Instant::now().checked_add(self.prober.limits.timeout);
+            let found = installed_presets(&self.preset_folders, plugin, &crawl, cancel, until);
             if cancel.is_cancelled() {
                 return Err(not_scanned(NotRecorded::Cancelled));
             }
@@ -334,9 +364,8 @@ impl Scanner {
 
     /// Starts a scan that brings `database` up to date.
     ///
-    /// The scan is an iterator. Nothing happens until you call [`next`](Iterator::next), which
-    /// waits until a file has been scanned. Use another thread than the one that draws your user
-    /// interface.
+    /// The [`Scan`] is a stream of steps. Nothing happens until you ask it for the first: see
+    /// [`Scan`] for how to await the steps or block for them.
     ///
     /// What a scan does not look at stays in the database: the files of folders it does not search,
     /// and the Audio Units when it does not read the system's list.
@@ -346,219 +375,10 @@ impl Scanner {
     ///
     /// See [`Scanner`]'s [examples](Scanner#examples).
     pub fn scan<'a>(&self, database: &'a mut Database) -> Scan<'a> {
-        Scan {
-            scanner: self.clone(),
-            database,
-            probes: None,
-            unsaved: Vec::new(),
-            skipped: Vec::new(),
-            remaining: 0,
-        }
+        Scan::new(self.clone(), database)
     }
 }
 
 fn not_scanned(why: NotRecorded) -> PresetsError {
     PresetsError::NotScanned(NotScanned(why))
 }
-
-/// A scan in progress, made by [`Scanner::scan`]. It is an iterator over the steps of the scan.
-///
-/// Save the [`database`](Self::database) after each step, before you ask for the next one. Asking
-/// for the next step tells the scan that the last one is saved. If your app stops before that, the
-/// next scan puts the result into the database again in its first step.
-///
-/// A cancelled scan ends early, and [`remaining`](Self::remaining) says how many files it did not
-/// open. Dropping a scan stops it.
-#[derive(Debug)]
-#[must_use = "a scan does nothing until it is iterated"]
-pub struct Scan<'a> {
-    scanner: Scanner,
-    database: &'a mut Database,
-    /// `None` until the folders are searched.
-    probes: Option<Probes>,
-    /// What the last step put in the database.
-    unsaved: Vec<Pending>,
-    skipped: Vec<Skipped>,
-    remaining: usize,
-}
-
-/// One step of a [`Scan`].
-///
-/// # Examples
-///
-/// Showing progress:
-///
-/// ```
-/// use tutti_plugin_scan::Scanned;
-///
-/// fn show(step: &Scanned) {
-///     match step {
-///         Scanned::Folders { files } => println!("{files} files to open"),
-///         Scanned::File { path, result: Ok(status) } => println!("{}: {status:?}", path.display()),
-///         Scanned::File { path, result: Err(why) } => println!("{}: {why}", path.display()),
-///         _ => {}
-///     }
-/// }
-/// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Scanned {
-    /// The folders have been searched. This is always the first step.
-    ///
-    /// Files that were moved or removed are up to date in the database now, and so are the Audio
-    /// Units if [`with_standard_folders`](Scanner::with_standard_folders) was called.
-    Folders {
-        /// How many files are going to be opened.
-        files: usize,
-    },
-    /// A file was opened.
-    ///
-    /// A file that crashed or took too long may be opened again by itself, because another plugin
-    /// may have caused it. Files opened by themselves come after all the others, so a plugin that
-    /// hangs there does not delay the rest. You get a step each time.
-    File {
-        /// The path of the file.
-        path: PathBuf,
-        /// What the database says about the file now, or why the scan found out nothing about it.
-        result: Result<Status, NotScanned>,
-    },
-}
-
-/// Why a file could not be scanned, although the plugin is not to blame.
-///
-/// The process that was to open the file did not start, for example. The next scan tries the file
-/// again.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NotScanned(NotRecorded);
-
-impl fmt::Display for NotScanned {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl std::error::Error for NotScanned {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.0.source()
-    }
-}
-
-impl Scan<'_> {
-    /// Returns the database as it is after the last step.
-    pub fn database(&self) -> &Database {
-        self.database
-    }
-
-    /// Returns how many files still have to be opened.
-    pub fn remaining(&self) -> usize {
-        self.remaining
-    }
-
-    /// Returns the folders and files that could not be searched, for example because your user may
-    /// not read them.
-    ///
-    /// The list is complete after the first step.
-    pub fn skipped(&self) -> &[Skipped] {
-        &self.skipped
-    }
-
-    /// Searches the folders and takes up what an earlier scan left. `None` when the scan was
-    /// cancelled during the search, which then leaves the database as it was.
-    fn search(&mut self) -> Option<Scanned> {
-        let cancel = &self.scanner.prober.cancel;
-        let result = find_plugin_files(&self.scanner.folders, &mut || cancel.is_cancelled())?;
-        let prober = &self.scanner.prober;
-        let recovered = recover(&prober.dir, now(), self.database, &prober.policy);
-        for pending in recovered.pending {
-            self.fold(pending);
-        }
-        for unreadable in recovered.unreadable {
-            // Left by another build of the app, or cut by a power loss: it says nothing of a plugin, now or later.
-            if matches!(
-                unreadable.kind,
-                UnreadableKind::Input(_) | UnreadableKind::State
-            ) {
-                let _ = self.scanner.prober.dir.remove_unreadable(&unreadable);
-            }
-        }
-        self.skipped.clone_from(&result.skipped);
-        let entries = result.diff(self.database);
-        for entry in &entries {
-            match entry {
-                DiffEntry::Moved { file, record } => {
-                    // A record of the database's with another path is as valid as it was.
-                    let _ = self.database.insert(record.moved_to(file));
-                }
-                DiffEntry::Removed(record) => {
-                    self.database.remove(&record.file.path);
-                }
-                _ => {}
-            }
-        }
-        if self.scanner.registered
-            && let Some(plugins) = registered_plugins()
-        {
-            self.database.set_registered(plugins);
-        }
-        let prober = &self.scanner.prober;
-        let jobs: Vec<ScanJob> = scan_jobs(&entries, &prober.policy).collect();
-        self.remaining = jobs.len();
-        self.probes = Some(prober.probe_all(jobs));
-        Some(Scanned::Folders {
-            files: self.remaining,
-        })
-    }
-
-    /// Puts what `pending` says in the database.
-    fn fold(&mut self, pending: Pending) {
-        if let Ok(verdict) = &pending.outcome().result {
-            // A record the scan made is valid.
-            let _ = self.database.insert(verdict.record.clone());
-        }
-        self.unsaved.push(pending);
-    }
-}
-
-impl Iterator for Scan<'_> {
-    type Item = Scanned;
-
-    fn next(&mut self) -> Option<Scanned> {
-        for saved in self.unsaved.drain(..) {
-            // Files that cannot be deleted are read again by the next scan, which then changes nothing.
-            let _ = saved.commit();
-        }
-        let Some(probes) = &mut self.probes else {
-            let cancelled = self.scanner.prober.cancel.is_cancelled();
-            return if cancelled { None } else { self.search() };
-        };
-        let output = loop {
-            let output = probes.next()?;
-            tracing::debug!(
-                path = %output.pending.outcome().path.display(),
-                exit = ?output.exit,
-                "a scan child ended"
-            );
-            if output.pending.outcome().result != Err(NotRecorded::Cancelled) {
-                break output;
-            }
-            // Nothing was learned, so there is nothing to save first.
-            let _ = output.pending.commit();
-        };
-        let outcome = output.pending.outcome();
-        let path = outcome.path.clone();
-        let again = matches!(&outcome.result, Ok(verdict) if verdict.retry_alone);
-        let result = match &outcome.result {
-            Ok(verdict) => Ok(verdict.record.status.clone()),
-            Err(why) => Err(NotScanned(why.clone())),
-        };
-        if !again {
-            self.remaining = self.remaining.saturating_sub(1);
-        }
-        self.fold(output.pending);
-        Some(Scanned::File { path, result })
-    }
-}
-
-/// A scan that has ended stays ended: its [`CancelHandle`] stays cancelled,
-/// and its files are all opened.
-impl std::iter::FusedIterator for Scan<'_> {}

@@ -7,4 +7,5 @@ mod presets;
 #[cfg(all(feature = "au", target_os = "macos"))]
 mod registered;
 mod scanner;
+mod stream;
 mod threads;

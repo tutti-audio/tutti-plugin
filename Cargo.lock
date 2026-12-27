@@ -1676,6 +1676,7 @@ dependencies = [
 name = "tutti-plugin-scan"
 version = "0.1.0"
 dependencies = [
+ "futures-core",
  "objc2-foundation",
  "postcard",
  "serde",

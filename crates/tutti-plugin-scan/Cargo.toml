@@ -39,6 +39,8 @@ tutti-plugin-child = { version = "0.1.0", path = "../tutti-plugin-child" }
 # The sentinel's files hold the database's records.
 tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db", features = ["serde"] }
 serde.workspace = true
+# A scan is a stream.
+futures-core.workspace = true
 # Where a preset is, as the hosts take it.
 tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types", features = ["serde"] }
 # The sentinel's private frame.

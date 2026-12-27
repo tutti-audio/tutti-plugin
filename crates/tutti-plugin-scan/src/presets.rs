@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use tutti_plugin_db::{FailureKind, PluginId};
 use tutti_plugin_types::PresetLocation;
 
+use crate::NotRecorded;
 use crate::NotScanned;
 
 /// The presets of a plugin that are installed on this computer, made by
@@ -136,6 +137,8 @@ pub enum PresetLimit {
     Presets,
     /// [`max_preset_bytes`](crate::Limits::max_preset_bytes): the text about the presets is larger.
     Bytes,
+    /// [`timeout`](crate::Limits::timeout): the search of the VST 3 preset folders took longer.
+    Time,
 }
 
 /// Why [`Scanner::presets`](crate::Scanner::presets) has no list.
@@ -169,6 +172,12 @@ pub enum PresetsError {
     /// The plugin is not to blame: the scan was cancelled, or the process that was to ask it did
     /// not start, for example.
     NotScanned(NotScanned),
+}
+
+impl tutti_plugin_types::hosting::Gone for PresetsError {
+    fn gone() -> PresetsError {
+        PresetsError::NotScanned(NotScanned(NotRecorded::ResultLost))
+    }
 }
 
 impl fmt::Display for PresetsError {

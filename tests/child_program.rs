@@ -48,6 +48,7 @@ fn is_a_scan_child(program: &ChildProgram) -> Result<(), Failed> {
     let steps: Vec<Scanned> = Scanner::new(program, folder.path().join("state"))?
         .with_folder(folder.path().join("plugins"))
         .scan(&mut database)
+        .into_iter()
         .collect();
     assert_eq!(steps.first(), Some(&Scanned::Folders { files: 1 }));
     let record = database.records().next().ok_or("no record")?;

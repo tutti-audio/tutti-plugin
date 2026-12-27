@@ -34,7 +34,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let scanner = Scanner::new(program, folder.join("scanning"))?.with_standard_folders();
     let mut scan = scanner.scan(&mut database);
-    while let Some(step) = scan.next() {
+    while let Some(step) = scan.recv() {
         // Save after every step, in case this program stops halfway. Renaming a finished file into place means that
         // `plugins.json` is never half written.
         let new_file = folder.join("plugins.json.new");
@@ -63,6 +63,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             _ => {}
         }
     }
+
+    // The scan counts its last step as saved, and gives the database back.
+    drop(scan);
 
     println!("\nInstalled plugins:");
     for found in database.plugins() {

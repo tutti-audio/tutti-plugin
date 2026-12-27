@@ -317,7 +317,7 @@ pub mod server {
 /// # fn example(scanner: &Scanner, database: &Database) -> Result<(), Box<dyn std::error::Error>> {
 /// let id: PluginId = "clap:com.example.synth".parse()?;
 /// let synth = database.preferred(&id).ok_or("not installed")?;
-/// for preset in scanner.presets(&synth)?.presets {
+/// for preset in scanner.presets(&synth).recv()?.presets {
 ///     println!("{}", preset.name);
 /// }
 /// # Ok(())
@@ -332,8 +332,11 @@ pub mod scan {
     };
     pub use tutti_plugin_scan::{
         CancelHandle, Limits, NotScanned, Preset, PresetLimit, Presets, PresetsError, Scan,
-        Scanned, Scanner, SkippedPreset,
+        ScanIter, Scanned, Scanner, SkippedPreset,
     };
+    // What a scan is read with as a stream, and what a list of presets comes as.
+    pub use tutti_plugin_scan::futures_core;
+    pub use tutti_plugin_types::{RecvTimeoutError, Reply, TryRecvError};
 }
 
 /// Converts between MIDI 2.0 messages and plugin events.
