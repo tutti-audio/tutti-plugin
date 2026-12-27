@@ -40,7 +40,7 @@ impl Plugins {
             "ara: the server was built without ARA",
         );
         // A request with no answer waits for none: the client drops what comes for it.
-        self.send("ara", call, target, Err(refused));
+        self.send_answer("ara", call, target, Err(refused));
         true
     }
 

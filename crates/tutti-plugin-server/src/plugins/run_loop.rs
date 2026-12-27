@@ -60,7 +60,7 @@ impl Plugins {
             }
         }
         for id in called {
-            self.notices(id);
+            self.send_notices(id);
         }
     }
 }

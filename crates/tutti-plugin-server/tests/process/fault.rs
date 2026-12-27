@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use tutti_plugin_db::Format;
 
-use crate::support::{File, Rig, SERVER, clap_id, vst3_id};
+use crate::support::{File, PluginFiles, SERVER, clap_id, vst3_id};
 
-impl Rig {
+impl PluginFiles {
     /// The fault plugin in `mode`, under `name`: each name is a library of its own.
     pub(crate) fn fault(&self, format: Format, name: &str, mode: &str) -> File {
         let path = self.install(name, "tutti_fault_plugin", format);

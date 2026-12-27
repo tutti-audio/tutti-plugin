@@ -17,7 +17,9 @@ use tutti_plugin_types::PushErrorKind;
 use tutti_plugin_types::{Capacity, ErrorKind, Event, Notice, ParamChange, ParamId};
 use tutti_units::{Losses, Samples};
 
-use crate::cases::{Case, Ctx, configure_controller, load, trigger_controller, trigger_plugin};
+use crate::cases::{
+    Case, CaseContext, configure_controller, load, trigger_controller, trigger_plugin,
+};
 use crate::events::{
     Seen, assert_refused, count, event, heard, n, on, param_changes, push, push_value, reset, run,
     start, start_with,
@@ -110,8 +112,8 @@ fn at(controller: &mut Controller, offsets: &[u32]) -> Vec<(u32, u32, f64)> {
 
 /// CC 74 at 64, a centred pitch bend and a channel pressure of 100 are changes of `Gain`, `Tone` and `Mode` at their
 /// offsets, and the plugin is given no event for any of them.
-fn a_point_at_its_offset(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn a_point_at_its_offset(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push(&mut processor, 10, midi(0, 0, control(74, 64)));
     push(&mut processor, 20, midi(0, 0, bend(8192)));
     push(&mut processor, 30, midi(0, 0, pressure(100)));
@@ -138,8 +140,8 @@ fn a_point_at_its_offset(ctx: &Ctx<'_>) {
 
 /// Every entry of the test plugin's table, with the second note input on: the message of its controller on its port and
 /// channel is a change of its parameter, and one mapped to an id the plugin did not declare is refused.
-fn every_assignment(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, spec::script::SECOND_NOTE_INPUT);
+fn every_assignment(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, spec::script::SECOND_NOTE_INPUT);
     let mut expected = Vec::new();
     for (place, &(port, channel, number, id)) in (0_u8..).zip(&spec::VST3_MAPPING) {
         let value = place + 1;
@@ -177,8 +179,8 @@ fn every_assignment(ctx: &Ctx<'_>) {
 
 /// A controller the plugin maps nothing to, on this channel or at all, a controller mapped to no parameter of the
 /// plugin, and a program change are refused and come back.
-fn not_mapped(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn not_mapped(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let refused = [
         (PushErrorKind::UnsupportedEvent, midi(0, 0, control(75, 1))),
         (PushErrorKind::UnsupportedEvent, midi(0, 2, control(74, 1))),
@@ -207,8 +209,8 @@ fn not_mapped(ctx: &Ctx<'_>) {
 }
 
 /// The plugin mapped the controller, so it is given the change although no app can push one to that parameter.
-fn hidden_and_read_only(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn hidden_and_read_only(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let (hidden, meter) = (spec::id::HIDDEN, spec::id::METER);
     for id in [hidden, meter] {
         let change = Timed::new(
@@ -236,8 +238,8 @@ fn hidden_and_read_only(ctx: &Ctx<'_>) {
 
 /// With room for two parameter changes a block and one event, a note and two controllers fit; a third change, of either
 /// call, is refused `Full`, a set value waits, and the next block has its room again.
-fn the_room_of_a_change(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
+fn the_room_of_a_change(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity = Capacity {
             events: count(1),
             param_changes: count(2),
@@ -276,8 +278,8 @@ fn the_room_of_a_change(ctx: &Ctx<'_>) {
 
 /// At one offset a change pushed by name is what the parameter has, whichever was pushed first; a controller in turn
 /// wins over a value set before the block.
-fn the_change_wins(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn the_change_wins(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = spec::id::GAIN;
     push_value(&mut processor, 10, gain, 0.25);
     push(&mut processor, 10, midi(0, 0, control(74, 64)));
@@ -303,8 +305,8 @@ fn the_change_wins(ctx: &Ctx<'_>) {
 
 /// Each call's offsets are in order on their own, the mapped messages among the events: the plugin is given the changes
 /// of both in one order.
-fn pushed_in_turn(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn pushed_in_turn(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = spec::id::GAIN;
     let cc = |value| midi(0, 0, control(74, value));
     push_value(&mut processor, 5, gain, 0.25);
@@ -346,8 +348,8 @@ fn pushed_in_turn(ctx: &Ctx<'_>) {
 
 /// A block past whose frames a controller was pushed, and one the plugin fails: the controllers are counted with the
 /// events and the changes with the changes, and neither is sent later.
-fn a_block_that_does_not_run(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn a_block_that_does_not_run(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let cc = midi(0, 0, control(74, 64));
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
@@ -376,8 +378,8 @@ fn a_block_that_does_not_run(ctx: &Ctx<'_>) {
 /// A burst of mapped controllers beside pushed changes, more than the block holds, then blocks and a reset: nothing
 /// is allocated or freed, the sort of the two calls' changes included. There are changes enough that a sort which needs
 /// scratch room could not keep it on the stack.
-fn nothing_allocates(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = start_with(ctx, 0, |setup| {
+fn nothing_allocates(context: &CaseContext<'_>) {
+    let (controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity.param_changes = count(512);
     });
     let inputs = main_signal::<f32>(2, FRAMES);
@@ -449,8 +451,8 @@ const PARAMS_TO_LIST: Notice = Notice::ParamsChanged {
 
 /// The mapping changes while the plugin runs: the old one stays until the take, which reads the new one for the
 /// processor and says the parameters are to be listed again. A message pushed before the take keeps its parameter.
-fn remapped(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn remapped(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     trigger_controller(&mut controller, 0, spec::trigger::REMAP, None);
     push(&mut processor, 11, midi(0, 0, control(74, 127)));
     assert_eq!(controller.take_notices(), [PARAMS_TO_LIST]);
@@ -465,11 +467,11 @@ fn remapped(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn remapped_at_activation(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn remapped_at_activation(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, spec::trigger::REMAP_AT_ACTIVATION);
     let (mut controller, mut processor) = plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     assert_remapped(&mut controller, &mut processor, 21);
     assert_eq!(controller.take_notices(), [PARAMS_TO_LIST]);

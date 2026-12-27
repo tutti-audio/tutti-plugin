@@ -26,9 +26,9 @@ fn ask(plugin: &mut Plugin, reports: &mut Reports, told: u8) -> MenuRequest {
 
 #[test]
 fn calls_are_answered_and_the_plugin_closes_with_its_menu_open() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     for format in FORMATS {
-        let file = rig.shared(format);
+        let file = plugin_files.shared(format);
         let (mut plugin, mut reports) = reported(&server, &file, &host());
         let old = ask(&mut plugin, &mut reports, MENU);
         // The app may call the plugin while its menu is open, which may ask for another.

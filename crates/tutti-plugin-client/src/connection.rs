@@ -29,13 +29,13 @@ use tutti_units::Normalized;
 
 use crate::answer::FromAnswer;
 use crate::group::{Group, Leader};
-use crate::judge;
+use crate::limit_thread;
 use crate::notice_tracker::NoticeTracker;
 use crate::reply;
-use crate::reports::{Exit, ExitCause, Mark, Queue, Report};
-use crate::watchdog::{Kind, Timeouts, is_overdue};
+use crate::reports::{Exit, ExitCause, Report, ReportQueue, ValueMark};
+use crate::watchdog::{CallKind, Timeouts, is_past_limit};
 use tutti_plugin_types::Notify;
-use tutti_plugin_types::hosting::{self, Gone, Replier};
+use tutti_plugin_types::hosting::{self, NoAnswer, ReplySender};
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{
     Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, Request, SERVER_FLAG, VERSION,
@@ -55,31 +55,31 @@ pub(crate) struct Shared {
     group: Group,
     id: u32,
     exit: OnceLock<ExitStatus>,
-    /// Why the process was killed, as [`cause_of`] reads it, or 0.
-    cause: AtomicU8,
+    /// Why the process was killed, [`CAUSE_KILLED`] or [`CAUSE_TIMED_OUT`], or 0.
+    kill_cause: AtomicU8,
     state: Mutex<State>,
 }
 
-const KILLED: u8 = 1;
-const TIMED_OUT: u8 = 2;
+const CAUSE_KILLED: u8 = 1;
+const CAUSE_TIMED_OUT: u8 = 2;
 
 impl Shared {
     /// Kills the process, for `cause` if nothing killed it before.
     fn kill(&self, cause: u8) {
         if self.exit.get().is_none() {
             let _ = self
-                .cause
+                .kill_cause
                 .compare_exchange(0, cause, Ordering::AcqRel, Ordering::Acquire);
         }
         self.group.kill();
     }
 
-    fn how_ended(&self) -> Exit {
+    fn server_exit(&self) -> Exit {
         Exit {
             status: self.exit_status(),
-            cause: match self.cause.load(Ordering::Acquire) {
-                KILLED => ExitCause::Killed,
-                TIMED_OUT => ExitCause::TimedOut,
+            cause: match self.kill_cause.load(Ordering::Acquire) {
+                CAUSE_KILLED => ExitCause::Killed,
+                CAUSE_TIMED_OUT => ExitCause::TimedOut,
                 _ => ExitCause::Exited,
             },
         }
@@ -87,47 +87,47 @@ impl Shared {
 }
 
 /// A message for the writer's thread.
-struct Outgoing(Vec<u8>, Vec<OwnedHandle>);
+struct OutgoingMessage(Vec<u8>, Vec<OwnedHandle>);
 
 struct State {
-    queue: Option<Sender<Outgoing>>,
+    queue: Option<Sender<OutgoingMessage>>,
     last_call: u64,
-    calls: HashMap<u64, Call>,
+    calls: HashMap<u64, PendingCall>,
     plugins: HashMap<InstanceId, Plugin>,
     exchanges: Vec<(DisconnectHandle, Weak<()>)>,
-    ended: Vec<Weak<AtomicBool>>,
+    end_flags: Vec<Weak<AtomicBool>>,
     timeouts: Timeouts,
     /// The call that asks how long a block is taking.
-    ping: Option<u64>,
+    block_time_call: Option<u64>,
     /// When it was last asked.
-    asked: Instant,
+    block_time_asked_at: Instant,
     /// When the server was started, until its first message.
     first_message_awaited_since: Option<Instant>,
     /// Set once the server has ended and every call has failed.
     exit: Option<Exit>,
-    enders: Vec<Replier<Exit>>,
+    exit_reply_senders: Vec<ReplySender<Exit>>,
 }
 
 impl State {
-    fn new(queue: Sender<Outgoing>) -> State {
+    fn new(queue: Sender<OutgoingMessage>) -> State {
         State {
             queue: Some(queue),
             last_call: 0,
             calls: HashMap::new(),
             plugins: HashMap::new(),
             exchanges: Vec::new(),
-            ended: Vec::new(),
+            end_flags: Vec::new(),
             timeouts: Timeouts::new(),
-            ping: None,
-            asked: Instant::now(),
+            block_time_call: None,
+            block_time_asked_at: Instant::now(),
             first_message_awaited_since: None,
             exit: None,
-            enders: Vec::new(),
+            exit_reply_senders: Vec::new(),
         }
     }
 
-    fn end(exchanges: Vec<(DisconnectHandle, Weak<()>)>, ended: Vec<Weak<AtomicBool>>) {
-        for flag in ended.iter().filter_map(Weak::upgrade) {
+    fn end(exchanges: Vec<(DisconnectHandle, Weak<()>)>, end_flags: Vec<Weak<AtomicBool>>) {
+        for flag in end_flags.iter().filter_map(Weak::upgrade) {
             flag.store(true, Ordering::Release);
         }
         for (exchange, _) in exchanges {
@@ -136,66 +136,66 @@ impl State {
     }
 }
 
-struct Call {
+struct PendingCall {
     name: &'static str,
     notify: Option<Notify>,
     answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
     /// The plugin whose values the call carries.
-    sets: Option<InstanceId>,
+    values_plugin: Option<InstanceId>,
     /// When its limit counts from: when it was made, or the last answer to an earlier call.
-    since: Instant,
+    limit_counts_from: Instant,
 }
 
 /// The values on their way to the controller of one active VST 3 plugin or Audio Unit: one message
 /// at a time, so that a knob being turned sends no more than the server takes.
 #[derive(Default)]
-struct Telling {
-    waiting: BTreeMap<ParamId, Normalized>,
+struct ValueSends {
+    unsent: BTreeMap<ParamId, Normalized>,
     /// The mark of the values given since the last message.
-    mark: Option<u64>,
+    unsent_mark: Option<u64>,
     /// The calls on their way, each with the parameters it sets.
-    sent: Vec<(u64, Vec<ParamId>)>,
+    in_flight: Vec<(u64, Vec<ParamId>)>,
 }
 
-impl Telling {
-    fn is_sent(&self, id: ParamId) -> bool {
-        self.sent.iter().any(|(_, ids)| ids.contains(&id))
+impl ValueSends {
+    fn is_in_flight(&self, id: ParamId) -> bool {
+        self.in_flight.iter().any(|(_, ids)| ids.contains(&id))
     }
 }
 
-pub(crate) type Sink = Arc<dyn Fn(wire::ara::Notify) + Send + Sync>;
+pub(crate) type AraNotifySink = Arc<dyn Fn(wire::ara::Notify) + Send + Sync>;
 
 struct Plugin {
     notify: Option<Notify>,
-    sink: Option<Sink>,
-    reports: Arc<Queue>,
+    ara_sink: Option<AraNotifySink>,
+    reports: Arc<ReportQueue>,
     counts: ControllerCounts,
     tracker: Option<NoticeTracker>,
-    editor_open: bool,
-    telling: Telling,
+    is_editor_open: bool,
+    value_sends: ValueSends,
 }
 
 impl Plugin {
     /// Keeps up with `notice` as it arrives.
-    fn notice(&mut self, notice: &Notice) {
+    fn handle_notice(&mut self, notice: &Notice) {
         // An edit that arrives before the answer to a value of its parameter was made before the
         // controller had that value, which is the newer: it stays for the processor too.
         let is_older = matches!(
             *notice,
-            Notice::Edit { id, kind: EditKind::Value(_) } if self.telling.is_sent(id)
+            Notice::Edit { id, kind: EditKind::Value(_) } if self.value_sends.is_in_flight(id)
         );
         if !is_older
             && let Some(tracker) = &self.tracker
             && tracker.notice(notice)
         {
-            self.telling.waiting.clear();
+            self.value_sends.unsent.clear();
         }
         match *notice {
             Notice::Edit {
                 id,
                 kind: EditKind::Value(_),
             } if !is_older => {
-                self.telling.waiting.remove(&id);
+                self.value_sends.unsent.remove(&id);
             }
             Notice::TailChanged(tail) => self.reports.set_tail(tail),
             _ => {}
@@ -208,22 +208,24 @@ impl State {
         let Some(entry) = self.plugins.get_mut(&plugin) else {
             return;
         };
-        entry.telling.waiting.extend(values.iter().copied());
-        entry.telling.mark = entry.telling.mark.max(Some(mark));
-        if entry.telling.sent.is_empty() {
-            self.send_waiting(plugin);
+        entry.value_sends.unsent.extend(values.iter().copied());
+        entry.value_sends.unsent_mark = entry.value_sends.unsent_mark.max(Some(mark));
+        if entry.value_sends.in_flight.is_empty() {
+            self.send_unsent_values(plugin);
         }
     }
 
     /// Sends what waits for `plugin`'s controller, ahead of another request.
-    fn send_waiting(&mut self, plugin: InstanceId) {
+    fn send_unsent_values(&mut self, plugin: InstanceId) {
         let Some(entry) = self.plugins.get_mut(&plugin) else {
             return;
         };
-        let Some(mark) = entry.telling.mark.take() else {
+        let Some(mark) = entry.value_sends.unsent_mark.take() else {
             return;
         };
-        let values: Vec<_> = mem::take(&mut entry.telling.waiting).into_iter().collect();
+        let values: Vec<_> = mem::take(&mut entry.value_sends.unsent)
+            .into_iter()
+            .collect();
         let ids = values.iter().map(|&(id, _)| id).collect();
         let notify = entry.notify.clone();
         let call = self.next_call();
@@ -238,27 +240,30 @@ impl State {
         let Some(queue) = &self.queue else {
             return;
         };
-        let _ = queue.send(Outgoing(message, Vec::new()));
+        let _ = queue.send(OutgoingMessage(message, Vec::new()));
         if let Some(entry) = self.plugins.get_mut(&plugin) {
-            entry.telling.sent.push((call, ids));
+            entry.value_sends.in_flight.push((call, ids));
         }
-        let waiting = Call {
+        let pending_call = PendingCall {
             name: request.ask.name(),
             notify,
             answer: Box::new(|_| {}),
-            sets: Some(plugin),
-            since: Instant::now(),
+            values_plugin: Some(plugin),
+            limit_counts_from: Instant::now(),
         };
-        self.calls.insert(call, waiting);
+        self.calls.insert(call, pending_call);
     }
 
-    fn values_answered(&mut self, plugin: InstanceId, call: u64) {
+    fn finish_value_call(&mut self, plugin: InstanceId, call: u64) {
         let Some(entry) = self.plugins.get_mut(&plugin) else {
             return;
         };
-        entry.telling.sent.retain(|&(sent, _)| sent != call);
-        if entry.telling.sent.is_empty() {
-            self.send_waiting(plugin);
+        entry
+            .value_sends
+            .in_flight
+            .retain(|&(sent, _)| sent != call);
+        if entry.value_sends.in_flight.is_empty() {
+            self.send_unsent_values(plugin);
         }
     }
 
@@ -268,76 +273,80 @@ impl State {
     }
 
     /// Whether the oldest call of a kind is past its limit.
-    fn is_overdue(&self, now: Instant) -> bool {
+    fn has_overdue_call(&self, now: Instant) -> bool {
         if let Some(since) = self.first_message_awaited_since
             && let Some(limit) = self.timeouts.spawn
-            && is_overdue(since, limit, now)
+            && is_past_limit(since, limit, now)
         {
             return true;
         }
-        let oldest = |kind: Kind| {
+        let oldest = |kind: CallKind| {
             self.calls
                 .iter()
-                .filter(|(_, call)| Kind::of(call.name) == kind)
+                .filter(|(_, call)| CallKind::of_call(call.name) == kind)
                 .min_by_key(|&(&number, _)| number)
         };
-        let busy = oldest(Kind::Busy);
+        let busy = oldest(CallKind::Busy);
         // What waits behind a busy call is not counted while it does.
-        let quick = oldest(Kind::Quick)
+        let quick = oldest(CallKind::Quick)
             .filter(|&(&number, _)| busy.is_none_or(|(&ahead, _)| number < ahead));
         // A busy call may be what keeps the server from its answer, and has a limit of its own.
-        let deactivate = oldest(Kind::Deactivate).filter(|_| busy.is_none());
+        let deactivate = oldest(CallKind::Deactivate).filter(|_| busy.is_none());
         [busy, quick, deactivate]
             .into_iter()
             .flatten()
             .any(|(_, call)| {
                 self.timeouts
-                    .of(Kind::of(call.name))
-                    .is_some_and(|limit| is_overdue(call.since, limit, now))
+                    .limit_for(CallKind::of_call(call.name))
+                    .is_some_and(|limit| is_past_limit(call.limit_counts_from, limit, now))
             })
     }
 
-    /// Looks for what is past a limit; returns the limit's kill, or the message that asks after a
-    /// block.
-    fn look(&mut self) -> Result<Option<Vec<u8>>, ()> {
+    /// Checks the limits. Returns an error when one is passed and the server is to be killed, or
+    /// the message that asks after a block.
+    fn check_limits(&mut self) -> Result<Option<Vec<u8>>, ()> {
         let now = Instant::now();
-        if self.is_overdue(now) {
+        if self.has_overdue_call(now) {
             return Err(());
         }
         let Some(limit) = self.timeouts.block else {
             return Ok(None);
         };
-        if self.ping.is_some() || now.saturating_duration_since(self.asked) < limit / 4 {
+        if self.block_time_call.is_some()
+            || now.saturating_duration_since(self.block_time_asked_at) < limit / 4
+        {
             return Ok(None);
         }
-        self.asked = now;
+        self.block_time_asked_at = now;
         let request = Request {
             call: self.next_call(),
             plugin: InstanceId(0),
             ask: Ask::Blocked,
         };
         let message = wire::encode(request.ask.name(), &request).ok();
-        self.ping = message.is_some().then_some(request.call);
+        self.block_time_call = message.is_some().then_some(request.call);
         Ok(message)
     }
 }
 
 impl Shared {
     /// Kills the server if it is past a limit and asks after its block when that is due. Returns
-    /// how long until the next look, or `None` while there is nothing to look for.
-    pub(crate) fn judge(&self) -> Option<Duration> {
+    /// how long until the next check, or `None` while there is no limit to check.
+    pub(crate) fn enforce_limits(&self) -> Option<Duration> {
         let mut state = self.state();
         let tick = state
             .timeouts
-            .tick(state.first_message_awaited_since.is_some())?;
+            .check_interval(state.first_message_awaited_since.is_some())?;
         let queue = state.queue.clone()?;
-        match state.look() {
+        match state.check_limits() {
             // Queued, never written here: the writer may be stuck.
-            Ok(Some(ping)) => drop(queue.send(Outgoing(ping, Vec::new()))),
+            Ok(Some(block_time_call)) => {
+                drop(queue.send(OutgoingMessage(block_time_call, Vec::new())))
+            }
             Ok(None) => {}
             Err(()) => {
                 drop(state);
-                self.kill(TIMED_OUT);
+                self.kill(CAUSE_TIMED_OUT);
             }
         }
         Some(tick)
@@ -381,7 +390,7 @@ impl Connection {
             group,
             id: leader.id(),
             exit: OnceLock::new(),
-            cause: AtomicU8::new(0),
+            kill_cause: AtomicU8::new(0),
             state: Mutex::new({
                 let mut state = State::new(queue);
                 state.timeouts = timeouts;
@@ -396,17 +405,17 @@ impl Connection {
             reader: None,
             writer: None,
         };
-        let (exited, on_exit) = mpsc::sync_channel(1);
+        let (exit_sender, exit_receiver) = mpsc::sync_channel(1);
         // Given to the thread once it runs: a server whose thread does not start is reaped here.
-        let (give, given) = mpsc::sync_channel(1);
+        let (leader_sender, leader_receiver) = mpsc::sync_channel(1);
         let waiter = {
             let (shared, stop) = (Arc::clone(&shared), stop.clone());
             // Not joined: it ends when the OS gives the child back, which no drop waits for.
             thread::Builder::new()
                 .name("tp-server-wait".to_owned())
                 .spawn(move || {
-                    if let Ok(leader) = given.recv() {
-                        wait(&shared, leader, &stop, &exited);
+                    if let Ok(leader) = leader_receiver.recv() {
+                        wait_for_exit(&shared, leader, &stop, &exit_sender);
                     }
                 })
         };
@@ -415,24 +424,24 @@ impl Connection {
             let _ = shared.group.wait(&mut leader);
             return Err(failed("no thread to wait for the server", e));
         }
-        let _ = give.send(leader);
+        let _ = leader_sender.send(leader);
         // After the wait has its thread, which reaps the server if this one does not start.
-        judge::add(&shared).map_err(|e| {
+        limit_thread::enforce_limits_of(&shared).map_err(|e| {
             shared.group.kill();
             failed("no thread to judge its limits", e)
         })?;
-        let (hello, greeted) = hosting::channel();
+        let (hello, hello_reply) = hosting::channel();
         let reader = {
             let shared = Arc::clone(&shared);
             thread::Builder::new()
                 .name("tp-server-read".to_owned())
-                .spawn(move || read(&shared, receiver, hello, &on_exit))
+                .spawn(move || read_messages(&shared, receiver, hello, &exit_receiver))
         };
         connection.reader = Some(reader.map_err(|e| failed("no thread to read", e))?);
         let writer = {
             thread::Builder::new()
                 .name("tp-server-write".to_owned())
-                .spawn(move || write(sender, &queued, &stop))
+                .spawn(move || write_messages(sender, &queued, &stop))
         };
         connection.writer = Some(writer.map_err(|e| failed("no thread to write", e))?);
 
@@ -444,12 +453,12 @@ impl Connection {
             // plugin that reads its standard input finds its end.
             let _ = writeln!(stdin, "{handles}");
         }
-        Ok((Arc::new(connection), greeted))
+        Ok((Arc::new(connection), hello_reply))
     }
 
     /// Why a server that sent no first message is gone.
     pub(crate) fn start_error(&self) -> Error {
-        match self.shared.how_ended().cause {
+        match self.shared.server_exit().cause {
             ExitCause::TimedOut => Error::new(
                 ErrorKind::TimedOut,
                 "spawn: the server sent no first message in time",
@@ -459,11 +468,11 @@ impl Connection {
     }
 
     pub(crate) fn kill(&self) {
-        self.shared.kill(KILLED);
+        self.shared.kill(CAUSE_KILLED);
     }
 
-    pub(crate) fn killer(&self) -> Killer {
-        Killer {
+    pub(crate) fn killer(&self) -> ServerKiller {
+        ServerKiller {
             shared: Arc::clone(&self.shared),
         }
     }
@@ -473,14 +482,14 @@ impl Connection {
     }
 
     pub(crate) fn ended(self: &Arc<Connection>) -> Reply<Exit> {
-        let (replier, reply) = hosting::channel();
+        let (reply_sender, reply) = hosting::channel();
         let mut state = self.shared.state();
         match state.exit {
             Some(exit) => {
                 drop(state);
-                replier.send(Ok(exit));
+                reply_sender.send(Ok(exit));
             }
-            None => state.enders.push(replier),
+            None => state.exit_reply_senders.push(reply_sender),
         }
         hosting::with_owner(reply, Arc::clone(self) as _)
     }
@@ -489,36 +498,44 @@ impl Connection {
         let mut state = self.shared.state();
         state.timeouts = timeouts;
         let now = Instant::now();
-        state.calls.values_mut().for_each(|call| call.since = now);
+        state
+            .calls
+            .values_mut()
+            .for_each(|call| call.limit_counts_from = now);
         drop(state);
-        judge::nudge();
+        limit_thread::recheck_limits();
     }
 
-    pub(crate) fn add(&self, plugin: InstanceId, notify: Option<Notify>) -> Arc<Queue> {
-        let reports = Arc::new(Queue::default());
+    pub(crate) fn add(&self, plugin: InstanceId, notify: Option<Notify>) -> Arc<ReportQueue> {
+        let reports = Arc::new(ReportQueue::default());
         let added = Plugin {
             notify,
-            sink: None,
+            ara_sink: None,
             reports: Arc::clone(&reports),
             counts: ControllerCounts::default(),
             tracker: None,
-            editor_open: false,
-            telling: Telling::default(),
+            is_editor_open: false,
+            value_sends: ValueSends::default(),
         };
         self.shared.state().plugins.insert(plugin, added);
         reports
     }
 
-    pub(crate) fn reports(&self, plugin: InstanceId) -> Option<Arc<Queue>> {
+    pub(crate) fn reports(&self, plugin: InstanceId) -> Option<Arc<ReportQueue>> {
         let state = self.shared.state();
         state.plugins.get(&plugin).map(|p| Arc::clone(&p.reports))
     }
 
     #[cfg(feature = "ara")]
-    pub(crate) fn add_sink(&self, object: InstanceId, notify: Option<Notify>, sink: Sink) {
+    pub(crate) fn add_ara_object(
+        &self,
+        object: InstanceId,
+        notify: Option<Notify>,
+        ara_sink: AraNotifySink,
+    ) {
         self.add(object, notify);
         if let Some(added) = self.shared.state().plugins.get_mut(&object) {
-            added.sink = Some(sink);
+            added.ara_sink = Some(ara_sink);
         }
     }
 
@@ -547,7 +564,7 @@ impl Connection {
         let message = wire::encode(name, &request)?;
         match &self.shared.state().queue {
             Some(queue) => {
-                let _ = queue.send(Outgoing(message, Vec::new()));
+                let _ = queue.send(OutgoingMessage(message, Vec::new()));
                 Ok(())
             }
             None => Err(gone(name, self.shared.exit_status())),
@@ -557,7 +574,7 @@ impl Connection {
     /// Runs `write`, which records values for `plugin` and passes them to the function it is given.
     /// One lock is held over both, so the server hears of writes in the order they were made, from
     /// whichever threads. No audio thread takes it.
-    pub(crate) fn writing<R>(
+    pub(crate) fn record_values<R>(
         &self,
         plugin: InstanceId,
         write: impl FnOnce(&mut dyn FnMut(u64, &[(ParamId, Normalized)])) -> R,
@@ -582,7 +599,7 @@ impl Connection {
     pub(crate) fn editor_open(&self, plugin: InstanceId) -> bool {
         let state = self.shared.state();
         self.shared.exit_status().is_none()
-            && state.plugins.get(&plugin).is_some_and(|p| p.editor_open)
+            && state.plugins.get(&plugin).is_some_and(|p| p.is_editor_open)
     }
 
     /// The counts of `plugin`'s controller, as last told, with the notices that did not fit here.
@@ -601,10 +618,10 @@ impl Connection {
 
     /// The plugin is active: `tracker` is told what the user does from here on, and what they did
     /// that is not yet taken.
-    pub(crate) fn track(&self, plugin: InstanceId, tracker: NoticeTracker) {
+    pub(crate) fn set_tracker(&self, plugin: InstanceId, tracker: NoticeTracker) {
         let mut state = self.shared.state();
         if let Some(plugin) = state.plugins.get_mut(&plugin) {
-            for edit in plugin.reports.edits() {
+            for edit in plugin.reports.queued_edits() {
                 tracker.notice(&edit);
             }
             plugin.tracker = Some(tracker);
@@ -612,14 +629,14 @@ impl Connection {
     }
 
     /// The plugin is being deactivated.
-    pub(crate) fn untrack(&self, plugin: InstanceId) {
+    pub(crate) fn remove_tracker(&self, plugin: InstanceId) {
         if let Some(plugin) = self.shared.state().plugins.get_mut(&plugin) {
             plugin.tracker = None;
-            plugin.telling = Telling::default();
+            plugin.value_sends = ValueSends::default();
         }
     }
 
-    pub(crate) fn flag_gone(&self, flag: Weak<AtomicBool>) {
+    pub(crate) fn flag_at_exit(&self, flag: Weak<AtomicBool>) {
         let mut state = self.shared.state();
         // Under the lock the exit watcher takes after it has recorded the exit.
         if self.shared.exit_status().is_some() {
@@ -627,14 +644,14 @@ impl Connection {
                 flag.store(true, Ordering::Release);
             }
         } else {
-            state.ended.retain(|flag| flag.strong_count() > 0);
-            state.ended.push(flag);
+            state.end_flags.retain(|flag| flag.strong_count() > 0);
+            state.end_flags.push(flag);
         }
     }
 
     /// Ends the waits of `exchange`'s end here, whose thread or processor has the other end of
     /// `alive`, when the server ends; at once if it has.
-    pub(crate) fn watch(&self, exchange: DisconnectHandle, alive: Weak<()>) {
+    pub(crate) fn disconnect_at_exit(&self, exchange: DisconnectHandle, alive: Weak<()>) {
         let mut state = self.shared.state();
         // Under the lock the exit watcher takes after it has recorded the exit.
         if self.shared.exit_status().is_some() {
@@ -648,7 +665,7 @@ impl Connection {
     }
 
     /// The failed answer of a call that consumed `value`, given back here.
-    pub(crate) fn refused<T, V>(
+    pub(crate) fn refused_reply<T, V>(
         self: &Arc<Connection>,
         value: V,
         error: Error,
@@ -665,7 +682,7 @@ impl Connection {
         ask: Ask<'_>,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, Error> + Send + 'static,
     ) -> Reply<T> {
-        self.ask_as(plugin, ask, Vec::new(), take)
+        self.ask_with_handles(plugin, ask, Vec::new(), take)
     }
 
     /// [`ask`](Self::ask), for an answer that is the reply's value.
@@ -682,18 +699,18 @@ impl Connection {
 
     /// [`ask`](Self::ask) with OS handles that travel with the request, for a reply whose error is
     /// not [`Error`].
-    pub(crate) fn ask_as<T: Send + 'static, E: Gone + Send + 'static>(
+    pub(crate) fn ask_with_handles<T: Send + 'static, E: NoAnswer + Send + 'static>(
         self: &Arc<Connection>,
         plugin: InstanceId,
         ask: Ask<'_>,
         handles: Vec<OwnedHandle>,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, E> + Send + 'static,
     ) -> Reply<T, E> {
-        self.ask_with(plugin, ask, handles, E::gone, take)
+        self.ask_with_no_answer_error(plugin, ask, handles, E::no_answer, take)
     }
 
-    /// [`ask_as`](Self::ask_as) for an error that is not [`Gone`].
-    pub(crate) fn ask_with<T: Send + 'static, E: Send + 'static>(
+    /// [`ask_with_handles`](Self::ask_with_handles) for an error that is not [`NoAnswer`].
+    pub(crate) fn ask_with_no_answer_error<T: Send + 'static, E: Send + 'static>(
         self: &Arc<Connection>,
         plugin: InstanceId,
         ask: Ask<'_>,
@@ -701,8 +718,8 @@ impl Connection {
         gone: fn() -> E,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, E> + Send + 'static,
     ) -> Reply<T, E> {
-        let (replier, reply) = hosting::channel_or(gone);
-        let answer = move |answer| replier.send(take(answer));
+        let (reply_sender, reply) = hosting::channel_or(gone);
+        let answer = move |answer| reply_sender.send(take(answer));
         if let Err((answer, error)) = self.send(plugin, ask, handles, Box::new(answer)) {
             answer(Err(error));
         }
@@ -724,19 +741,19 @@ impl Connection {
             Err(error) => return Err((answer, error)),
         };
         let mut state = self.shared.state();
-        state.send_waiting(plugin);
+        state.send_unsent_values(plugin);
         let notify = state.plugins.get(&plugin).and_then(|p| p.notify.clone());
         match &state.queue {
             Some(queue) => {
-                let _ = queue.send(Outgoing(message, handles));
-                let waiting = Call {
+                let _ = queue.send(OutgoingMessage(message, handles));
+                let pending_call = PendingCall {
                     name,
                     notify,
                     answer,
-                    sets: None,
-                    since: Instant::now(),
+                    values_plugin: None,
+                    limit_counts_from: Instant::now(),
                 };
-                state.calls.insert(call, waiting);
+                state.calls.insert(call, pending_call);
                 Ok(())
             }
             None => {
@@ -751,35 +768,35 @@ impl Connection {
 ///
 /// Made by [`Server::killer`](crate::Server::killer). It does not keep the server running.
 #[derive(Clone)]
-pub struct Killer {
+pub struct ServerKiller {
     shared: Arc<Shared>,
 }
 
-impl Killer {
+impl ServerKiller {
     /// Kills the server and everything it started, as [`Server::kill`](crate::Server::kill) does.
     ///
     /// It never waits, allocates or frees, so an audio thread can call it on a server that does not
-    /// answer in time. Drop the `Killer` elsewhere: the drop may free memory.
+    /// answer in time. Drop the `ServerKiller` elsewhere: the drop may free memory.
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_plugin_client::{ErrorKind, Killer, ProcessError};
+    /// use tutti_plugin_client::{ErrorKind, ServerKiller, ProcessError};
     ///
-    /// fn give_up(error: ProcessError, late_blocks: u32, killer: &Killer) {
+    /// fn give_up(error: ProcessError, late_blocks: u32, killer: &ServerKiller) {
     ///     if error.kind() == ErrorKind::TimedOut && late_blocks > 100 {
     ///         killer.kill();
     ///     }
     /// }
     /// ```
     pub fn kill(&self) {
-        self.shared.kill(KILLED);
+        self.shared.kill(CAUSE_KILLED);
     }
 }
 
-impl std::fmt::Debug for Killer {
+impl std::fmt::Debug for ServerKiller {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Killer").finish_non_exhaustive()
+        f.debug_struct("ServerKiller").finish_non_exhaustive()
     }
 }
 
@@ -788,7 +805,7 @@ impl Drop for Connection {
         self.shared.group.kill();
         self.stop.shutdown();
         // Nothing is left to answer: every reply keeps the connection. The notify functions are not run.
-        let (left, exchanges, ended) = {
+        let (left, exchanges, end_flags) = {
             let mut state = self.shared.state();
             (
                 (
@@ -797,11 +814,11 @@ impl Drop for Connection {
                     mem::take(&mut state.plugins),
                 ),
                 mem::take(&mut state.exchanges),
-                mem::take(&mut state.ended),
+                mem::take(&mut state.end_flags),
             )
         };
         // The exit watcher may find these gone, so they are told here.
-        State::end(exchanges, ended);
+        State::end(exchanges, end_flags);
         for plugin in left.2.values() {
             plugin.reports.close();
         }
@@ -837,22 +854,34 @@ fn gone(call: &str, exit: Option<ExitStatus>) -> Error {
 
 /// The exit watcher: end of file alone does not tell, as another process may keep the server's end
 /// of the channel open.
-fn wait(shared: &Shared, mut leader: Leader, stop: &ShutdownHandle, exited: &SyncSender<()>) {
+fn wait_for_exit(
+    shared: &Shared,
+    mut leader: Leader,
+    stop: &ShutdownHandle,
+    exit_sender: &SyncSender<()>,
+) {
     if let Ok(status) = shared.group.wait(&mut leader) {
         let _ = shared.exit.set(status);
     }
     stop.shutdown();
     // Every processor that waits, however long its deadline, is told at once.
     let mut state = shared.state();
-    let (exchanges, ended) = (mem::take(&mut state.exchanges), mem::take(&mut state.ended));
-    State::end(exchanges, ended);
+    let (exchanges, end_flags) = (
+        mem::take(&mut state.exchanges),
+        mem::take(&mut state.end_flags),
+    );
+    State::end(exchanges, end_flags);
     drop(state);
     // The reader may be gone, and then nothing waits for this.
-    let _ = exited.send(());
+    let _ = exit_sender.send(());
 }
 
-fn write(mut channel: HandleSender, queued: &Receiver<Outgoing>, stop: &ShutdownHandle) {
-    while let Ok(Outgoing(message, handles)) = queued.recv() {
+fn write_messages(
+    mut channel: HandleSender,
+    queued: &Receiver<OutgoingMessage>,
+    stop: &ShutdownHandle,
+) {
+    while let Ok(OutgoingMessage(message, handles)) = queued.recv() {
         if channel.send_with_handles(&message, &handles).is_err() {
             stop.shutdown();
             break;
@@ -875,7 +904,12 @@ fn check_hello_version(hello: &Hello) -> Result<(), Error> {
     ))
 }
 
-fn read(shared: &Shared, mut channel: ChannelReceiver, hello: Replier<()>, on_exit: &Receiver<()>) {
+fn read_messages(
+    shared: &Shared,
+    mut channel: ChannelReceiver,
+    hello: ReplySender<()>,
+    exit_receiver: &Receiver<()>,
+) {
     let mut message = Vec::new();
     let mut next = |message: &mut Vec<u8>| channel.recv(message).is_ok();
     let first = next(&mut message).then(|| wire::decode::<Hello>(&message));
@@ -883,7 +917,7 @@ fn read(shared: &Shared, mut channel: ChannelReceiver, hello: Replier<()>, on_ex
     let mut hello = Some(hello);
     if let Some(first) = first {
         shared.state().first_message_awaited_since = None;
-        let greeted = match first {
+        let hello_reply = match first {
             Ok(first) => check_hello_version(&first),
             Err(error) => Err(Error::new(
                 ErrorKind::Incompatible,
@@ -891,24 +925,24 @@ fn read(shared: &Shared, mut channel: ChannelReceiver, hello: Replier<()>, on_ex
             )
             .with_source(error)),
         };
-        let is_ours = greeted.is_ok();
+        let is_compatible = hello_reply.is_ok();
         if let Some(hello) = hello.take() {
-            hello.send(greeted);
+            hello.send(hello_reply);
         }
-        while is_ours && next(&mut message) {
+        while is_compatible && next(&mut message) {
             let Ok(message) = wire::decode::<Message>(&message) else {
                 break;
             };
-            arrived(shared, message);
+            handle_message(shared, message);
         }
     }
 
     // The channel has ended. The process goes too, and what waits is answered once it has. A server that is ending
     // by itself is given the time to, so that its status says how; one that stays is killed.
-    if on_exit.recv_timeout(EXIT_GRACE).is_err() {
+    if exit_receiver.recv_timeout(EXIT_GRACE).is_err() {
         shared.group.kill();
         // Only a process the OS does not give back runs this out, and no drop waits for one.
-        let _ = on_exit.recv_timeout(EXIT_GRACE);
+        let _ = exit_receiver.recv_timeout(EXIT_GRACE);
     }
     let calls = {
         let mut state = shared.state();
@@ -917,11 +951,11 @@ fn read(shared: &Shared, mut channel: ChannelReceiver, hello: Replier<()>, on_ex
     };
     for call in calls.into_values() {
         (call.answer)(Err(gone(call.name, shared.exit_status())));
-        raise(call.notify);
+        call_notify(call.notify);
     }
     // After the calls, so that who hears of the end finds them failed.
-    let exit = shared.how_ended();
-    let (enders, plugins) = {
+    let exit = shared.server_exit();
+    let (exit_reply_senders, plugins) = {
         let mut state = shared.state();
         state.exit = Some(exit);
         let plugins: Vec<_> = state
@@ -929,25 +963,25 @@ fn read(shared: &Shared, mut channel: ChannelReceiver, hello: Replier<()>, on_ex
             .values()
             .map(|p| (Arc::clone(&p.reports), p.notify.clone()))
             .collect();
-        (mem::take(&mut state.enders), plugins)
+        (mem::take(&mut state.exit_reply_senders), plugins)
     };
-    for ender in enders {
-        ender.send(Ok(exit));
+    for exit_reply_sender in exit_reply_senders {
+        exit_reply_sender.send(Ok(exit));
     }
     for (reports, notify) in plugins {
         reports.push(Report::Ended(exit));
         reports.close();
-        raise(notify);
+        call_notify(notify);
     }
 }
 
-fn arrived(shared: &Shared, message: Message) {
+fn handle_message(shared: &Shared, message: Message) {
     match message {
         Message::Answer { call, answer, .. } => {
             let call = {
                 let mut state = shared.state();
-                if state.ping == Some(call) {
-                    state.ping = None;
+                if state.block_time_call == Some(call) {
+                    state.block_time_call = None;
                     let is_hung = matches!(
                         (&answer, state.timeouts.block),
                         (Ok(Answer::Blocked(Some(nanos))), Some(limit))
@@ -955,36 +989,40 @@ fn arrived(shared: &Shared, message: Message) {
                     );
                     drop(state);
                     if is_hung {
-                        shared.kill(TIMED_OUT);
+                        shared.kill(CAUSE_TIMED_OUT);
                     }
                     return;
                 }
                 let answered = state.calls.remove(&call);
                 // Those made after it waited for it.
                 let now = Instant::now();
-                for (_, waiting) in state.calls.iter_mut().filter(|(number, _)| **number > call) {
-                    waiting.since = now;
+                for (_, pending_call) in
+                    state.calls.iter_mut().filter(|(number, _)| **number > call)
+                {
+                    pending_call.limit_counts_from = now;
                 }
-                if let Some(plugin) = answered.as_ref().and_then(|a| a.sets) {
-                    state.values_answered(plugin, call);
+                if let Some(plugin) = answered.as_ref().and_then(|a| a.values_plugin) {
+                    state.finish_value_call(plugin, call);
                 }
                 answered
             };
             if let Some(call) = call {
                 (call.answer)(answer);
-                raise(call.notify);
+                call_notify(call.notify);
             }
         }
         Message::Notices { plugin, notices } => {
             let to = shared.state().plugins.get_mut(&plugin).map(|entry| {
-                notices.iter().for_each(|notice| entry.notice(notice));
+                notices
+                    .iter()
+                    .for_each(|notice| entry.handle_notice(notice));
                 (Arc::clone(&entry.reports), entry.notify.clone())
             });
             if let Some((reports, notify)) = to {
                 for notice in notices {
                     reports.push(Report::Notice(notice));
                 }
-                raise(notify);
+                call_notify(notify);
             }
         }
         Message::Reached { plugin, mark } => {
@@ -994,8 +1032,8 @@ fn arrived(shared: &Shared, message: Message) {
                 .get(&plugin)
                 .map(|entry| (Arc::clone(&entry.reports), entry.notify.clone()));
             if let Some((reports, notify)) = to {
-                reports.push(Report::Reached(Mark(mark)));
-                raise(notify);
+                reports.push(Report::ValuesTaken(ValueMark(mark)));
+                call_notify(notify);
             }
         }
         Message::Ara { target, news } => {
@@ -1003,12 +1041,12 @@ fn arrived(shared: &Shared, message: Message) {
                 .state()
                 .plugins
                 .get(&target)
-                .map(|object| (object.sink.clone(), object.notify.clone()));
-            if let Some((sink, notify)) = to {
-                if let Some(sink) = sink {
-                    sink(news);
+                .map(|object| (object.ara_sink.clone(), object.notify.clone()));
+            if let Some((ara_sink, notify)) = to {
+                if let Some(ara_sink) = ara_sink {
+                    ara_sink(news);
                 }
-                raise(notify);
+                call_notify(notify);
             }
         }
         Message::Status { plugin, counts } => {
@@ -1018,7 +1056,7 @@ fn arrived(shared: &Shared, message: Message) {
         }
         Message::Editor { plugin, open } => {
             if let Some(plugin) = shared.state().plugins.get_mut(&plugin) {
-                plugin.editor_open = open;
+                plugin.is_editor_open = open;
             }
         }
     }
@@ -1026,7 +1064,7 @@ fn arrived(shared: &Shared, message: Message) {
 
 /// Runs a notify function. A panic in it is the app's, and must not end the thread that completes
 /// the replies.
-fn raise(notify: Option<Notify>) {
+fn call_notify(notify: Option<Notify>) {
     if let Some(notify) = notify {
         let _ = catch_unwind(AssertUnwindSafe(|| notify()));
     }

@@ -8,7 +8,7 @@ use tutti_plugin_types::{ErrorKind, TrackInfo};
 use tutti_shared_plugin::transcript::{Kind, Record};
 
 use crate::cases::{
-    Case, Ctx, close, controller_transcripts, deactivate, load, transcripts, trigger_plugin,
+    Case, CaseContext, close, controller_transcripts, deactivate, load, transcripts, trigger_plugin,
 };
 use crate::process::{layout, setup};
 use crate::spec::trigger;
@@ -72,30 +72,30 @@ fn drums_read(format: Format) -> [(Kind, u32, f64); 3] {
 }
 
 /// The last object of a plugin's transcripts is the one told: CLAP's plugin, VST 3's edit controller.
-fn told(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn told(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     plugin.set_track(&drums()).expect("a track");
     let saved = transcripts(&mut plugin);
     assert_eq!(
         track(&saved.last().expect("a transcript").records),
-        drums_read(ctx.format)
+        drums_read(context.format)
     );
     close(plugin);
 }
 
-fn holds(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn holds(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     plugin.set_track(&drums()).expect("a track");
-    let layout = layout(ctx, false);
+    let layout = layout(context, false);
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(layout))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
     let records = |saved: &[tutti_shared_plugin::transcript::Saved]| {
         track(&saved.last().expect("a transcript").records)
     };
-    let mut expected = drums_read(ctx.format).to_vec();
-    for _ in 0..spec::track_reads_at_activation(ctx.format) {
-        expected.extend(drums_read(ctx.format));
+    let mut expected = drums_read(context.format).to_vec();
+    for _ in 0..spec::track_reads_at_activation(context.format) {
+        expected.extend(drums_read(context.format));
     }
     assert_eq!(records(&controller_transcripts(&mut controller)), expected);
 
@@ -116,13 +116,13 @@ fn holds(ctx: &Ctx<'_>) {
     let mut plugin = deactivate(controller, processor);
     assert_eq!(records(&transcripts(&mut plugin)), expected);
     plugin.set_track(&drums()).expect("a track");
-    expected.extend(drums_read(ctx.format));
+    expected.extend(drums_read(context.format));
     assert_eq!(records(&transcripts(&mut plugin)), expected);
     close(plugin);
 }
 
-fn refused(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn refused(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let named = |name: String| TrackInfo {
         name: Some(name),
         color: None,
@@ -136,31 +136,31 @@ fn refused(ctx: &Ctx<'_>) {
     let long = plugin.set_track(&named("x".repeat(256)));
     assert_eq!(
         long.err().map(|e| e.kind()),
-        spec::long_track_name(ctx.format)
+        spec::long_track_name(context.format)
     );
     close(plugin);
 }
 
 /// CLAP's plugin without `clap.track-info`; for VST 3, the single-component instrument, which has no `IInfoListener`.
-fn no_support(ctx: &Ctx<'_>) {
-    let mut plugin = match ctx.format {
+fn no_support(context: &CaseContext<'_>) {
+    let mut plugin = match context.format {
         Format::Clap => {
-            let mut plugin = load(ctx);
+            let mut plugin = load(context);
             trigger_plugin(&mut plugin, 0, trigger::NO_TRACK);
             plugin
         }
-        Format::Vst3 => crate::cases::load_single_component(ctx),
+        Format::Vst3 => crate::cases::load_single_component(context),
         Format::Au => unreachable!("no case of an Audio Unit's"),
     };
     plugin.set_track(&drums()).expect("not an error");
-    if ctx.format == Format::Clap {
+    if context.format == Format::Clap {
         assert_eq!(track(&transcripts(&mut plugin)[0].records), []);
     }
     close(plugin);
 }
 
 /// What CLAP's track says beyond a name and a colour is set through `as_clap_mut`.
-fn the_plugin_reads_the_track_it_is_given(ctx: &Ctx<'_>) {
+fn the_plugin_reads_the_track_it_is_given(context: &CaseContext<'_>) {
     let drums = tutti_clap::TrackInfo::default()
         .with_name("Drums")
         .with_color(RGBA8::new(0x11, 0x22, 0x33, 0x44))
@@ -173,7 +173,7 @@ fn the_plugin_reads_the_track_it_is_given(ctx: &Ctx<'_>) {
         (Kind::TrackColor, 0x4411_2233, 2.0),
     ];
 
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     plugin
         .as_clap_mut()
         .expect("a CLAP plugin")
@@ -181,7 +181,7 @@ fn the_plugin_reads_the_track_it_is_given(ctx: &Ctx<'_>) {
         .expect("the track is one CLAP can say");
     assert_eq!(track(&transcripts(&mut plugin)[0].records), expected);
 
-    let layout = layout(ctx, false);
+    let layout = layout(context, false);
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(layout))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));

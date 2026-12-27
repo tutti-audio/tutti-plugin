@@ -5,7 +5,8 @@ use tutti_plugin_types::{NoteName, Notice, ParamId};
 use tutti_units::Normalized;
 
 use crate::cases::{
-    Case, Ctx, close, deactivate, load, load_single_component, trigger_controller, trigger_plugin,
+    Case, CaseContext, close, deactivate, load, load_single_component, trigger_controller,
+    trigger_plugin,
 };
 use crate::process::{layout, setup};
 use crate::spec::{id, trigger};
@@ -46,11 +47,11 @@ fn read(names: &[NoteName]) -> Vec<spec::Named<'_>> {
         .collect()
 }
 
-fn named(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
-    let expected = spec::note_names(ctx.format);
+fn named(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
+    let expected = spec::note_names(context.format);
     assert_eq!(read(&plugin.note_names().expect("names")), expected);
-    let layout = layout(ctx, false);
+    let layout = layout(context, false);
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(layout))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
@@ -60,9 +61,9 @@ fn named(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-fn renamed(ctx: &Ctx<'_>) {
-    let plugin = load(ctx);
-    let layout = layout(ctx, false);
+fn renamed(context: &CaseContext<'_>) {
+    let plugin = load(context);
+    let layout = layout(context, false);
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(layout))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
@@ -79,10 +80,10 @@ fn renamed(ctx: &Ctx<'_>) {
 }
 
 /// A program chosen with no block run since is read: the controller is told at once.
-fn selected(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn selected(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::PROGRAM_PARAM);
-    let layout = layout(ctx, false);
+    let layout = layout(context, false);
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(layout))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
@@ -92,7 +93,7 @@ fn selected(ctx: &Ctx<'_>) {
         controller
             .set(ParamId::new(id::MODE), value)
             .expect("a value");
-        let [kick, snare, middle] = spec::note_names(ctx.format);
+        let [kick, snare, middle] = spec::note_names(context.format);
         let expected = [kick, snare, named, middle];
         assert_eq!(read(&controller.note_names().expect("names")), expected);
     }
@@ -105,17 +106,17 @@ fn selected(ctx: &Ctx<'_>) {
 }
 
 /// The unit of several programs, its program unreadable, names nothing; the other units keep their names.
-fn no_program_selected(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn no_program_selected(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::PROGRAM_UNREADABLE);
-    let [kick, snare, middle] = spec::note_names(ctx.format);
+    let [kick, snare, middle] = spec::note_names(context.format);
     let names = plugin.note_names().expect("names");
     assert_eq!(read(&names), [kick, snare, middle]);
     close(plugin);
 }
 
-fn moved(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn moved(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     plugin.take_notices();
     trigger_plugin(&mut plugin, 0, trigger::BUS_UNITS);
     assert!(plugin.take_notices().contains(&Notice::NoteNamesChanged));
@@ -125,14 +126,14 @@ fn moved(ctx: &Ctx<'_>) {
 }
 
 /// CLAP's plugin without `clap.note-name`; for VST 3, the single-component instrument, which has no `IUnitInfo`.
-fn none(ctx: &Ctx<'_>) {
-    let mut plugin = match ctx.format {
+fn none(context: &CaseContext<'_>) {
+    let mut plugin = match context.format {
         Format::Clap => {
-            let mut plugin = load(ctx);
+            let mut plugin = load(context);
             trigger_plugin(&mut plugin, 0, trigger::NO_PITCH_NAMES);
             plugin
         }
-        Format::Vst3 => load_single_component(ctx),
+        Format::Vst3 => load_single_component(context),
         Format::Au => unreachable!("an Audio Unit has no note names"),
     };
     assert_eq!(plugin.note_names().expect("not an error"), []);

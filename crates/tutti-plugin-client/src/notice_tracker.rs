@@ -11,12 +11,12 @@ use tutti_plugin_db::Format;
 use tutti_plugin_types::{EditKind, Notice};
 
 use crate::gestures::Gestures;
-use crate::values::Values;
+use crate::values::SharedValues;
 
 pub(crate) struct NoticeTracker {
     pub(crate) format: Format,
     pub(crate) gestures: Arc<Gestures>,
-    pub(crate) values: Arc<Values>,
+    pub(crate) values: Arc<SharedValues>,
 }
 
 impl NoticeTracker {
@@ -25,7 +25,7 @@ impl NoticeTracker {
     pub(crate) fn notice(&self, notice: &Notice) -> bool {
         match (self.format, notice) {
             (Format::Clap | Format::Au, Notice::ParamsChanged { values: true, .. }) => {
-                self.values.set().replaced()
+                self.values.lock_table().drop_all_unsent()
             }
             (Format::Vst3 | Format::Au, Notice::Edit { id, kind }) => {
                 self.edit(*id, *kind);
@@ -40,8 +40,10 @@ impl NoticeTracker {
             EditKind::Begin => self.gestures.set(id, true),
             EditKind::End => self.gestures.set(id, false),
             // The unit has the value of its own edit. A VST 3 processor is still to be given it.
-            EditKind::Value(_) if self.format == Format::Au => self.values.set().replaced_one(id),
-            EditKind::Value(value) => self.values.set().edited(id, value),
+            EditKind::Value(_) if self.format == Format::Au => {
+                self.values.lock_table().drop_unsent_value(id)
+            }
+            EditKind::Value(value) => self.values.lock_table().record_plugin_edit(id, value),
         }
     }
 }

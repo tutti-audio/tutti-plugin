@@ -5,8 +5,8 @@
 //!
 //! The pieces:
 //!
-//! - `Rig` builds what a host needs for each format: a copy of the test plugin's library under the name the
-//!   format expects, and its path.
+//! - `PluginFiles` builds what a host needs for each format: a copy of the test plugin's library
+//!   under the name the format expects, and its path.
 //! - A case calls the host's own API, through the wrappers of the `hosting` module, so that it runs against the plugin in
 //!   this process or in a server (`tutti-plugin-client`). The modules in `server_cases` run in both; a case of theirs
 //!   that cannot run against a server is in `server_skips` with why.
@@ -52,13 +52,13 @@ mod notices;
 mod os;
 mod output;
 mod params;
+mod plugin_files;
 mod port_configs;
 mod ports;
 mod presets;
 mod process;
 mod programs;
 mod replacement;
-mod rig;
 mod run_loop;
 mod server;
 pub mod spec;
@@ -69,10 +69,10 @@ mod ump;
 mod values;
 mod vstpreset;
 
-pub use cases::{Case, Ctx, cases};
+pub use cases::{Case, CaseContext, cases};
 pub use editor::served::{EditorCase, Screen, server_editor_cases};
 pub use format::Format;
 pub use harness::{Gap, check_case, ratchet};
 pub use hosting::{Hosting, load_in_process, register_audio_units};
-pub use rig::Rig;
+pub use plugin_files::PluginFiles;
 pub use server::{server_cases, server_skips};

@@ -19,7 +19,7 @@ use tutti_plugin_wire as wire;
 use tutti_plugin_wire::Message;
 use tutti_plugin_wire::ara::{Answer, Ask, Notify, Renderer};
 
-use crate::audio::Signal;
+use crate::audio::AudioSignals;
 use crate::plugins::{Plugins, State};
 
 mod document;
@@ -70,10 +70,10 @@ impl Plugins {
     ) -> bool {
         let answer = self.ara_answer(target, ask, handles);
         // What the request told, of a plugin and of the documents, before its answer.
-        self.notices(target);
+        self.send_notices(target);
         self.ara_report();
         if let Some(answer) = answer {
-            self.send("ara", call, target, Ok(wire::Answer::Ara(answer)));
+            self.send_answer("ara", call, target, Ok(wire::Answer::Ara(answer)));
         }
         true
     }
@@ -81,11 +81,9 @@ impl Plugins {
     /// Reads what the documents whose plugins raised their wake have to say; true when there was
     /// one.
     pub(super) fn ara_attend(&mut self) -> bool {
-        let raised = self
-            .ara
-            .documents
-            .values()
-            .fold(false, |raised, document| document.news.take() | raised);
+        let raised = self.ara.documents.values().fold(false, |raised, document| {
+            document.news.take_raised() | raised
+        });
         if raised {
             self.ara_report();
         }
@@ -121,7 +119,7 @@ impl Plugins {
     }
 
     fn ara_tell(&mut self, document: InstanceId, news: Notify) {
-        self.tell(&Message::Ara {
+        self.send_message(&Message::Ara {
             target: document,
             news,
         });
@@ -321,7 +319,7 @@ impl Plugins {
             .cloned()
             .ok_or_else(|| gone("initialization"))?;
         let songs = Songs::default();
-        let news = Arc::new(Signal::new(self.waker.clone()));
+        let news = Arc::new(AudioSignals::new(self.waker.clone()));
         let audio = samples::open(audio, handles, &self.ara.ends)?;
         let services = services_of(services, audio, &songs, &news);
         let controller = initialized

@@ -5,7 +5,10 @@ use tutti_clap::{Embedding, GuiSize, HostGui, InstanceId, Main, Plugin, PluginGu
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
 use crate::clap::error_map;
-use crate::editor::{BeforeAttach, EditorBinding, Opened, Resize, answer, not_open, plugin_size};
+use crate::editor::{
+    BeforeAttach, EditorBinding, OpenProgress, ResizeAnswer, answer, editor_not_open_error,
+    plugin_size,
+};
 
 /// The window api of the platform, whose sizes [`EditorSize`] is in.
 const API: WindowApi = if cfg!(windows) {
@@ -18,7 +21,7 @@ const API: WindowApi = if cfg!(windows) {
 
 /// The host's side of `clap.gui`.
 pub(crate) struct Requests {
-    pub(crate) resize: Resize,
+    pub(crate) resize: ResizeAnswer,
 }
 
 impl HostGui for Requests {
@@ -38,7 +41,7 @@ impl HostGui for Requests {
 }
 
 fn gui<'a, S: Main>(plugin: &'a mut Plugin<S>, call: &str) -> Result<PluginGui<'a, S>, Error> {
-    plugin.gui().ok_or_else(|| not_open(call))
+    plugin.gui().ok_or_else(|| editor_not_open_error(call))
 }
 
 /// The steps after `create`, in the order of `gui.h`.
@@ -85,7 +88,7 @@ fn take_scale<S: Main>(gui: &mut PluginGui<'_, S>, call: &str, scale: f64) -> Re
 }
 
 impl<S: Main> EditorBinding for Plugin<S> {
-    fn available(&mut self) -> bool {
+    fn has_editor(&mut self) -> bool {
         self.gui().is_some_and(|gui| {
             gui.is_api_supported(API, Embedding::Embedded)
                 .unwrap_or(false)
@@ -101,7 +104,7 @@ impl<S: Main> EditorBinding for Plugin<S> {
         parent: Box<dyn HasWindowHandle>,
         scale: f64,
         sized: Option<BeforeAttach>,
-    ) -> Result<Opened, Error> {
+    ) -> Result<OpenProgress, Error> {
         let mut gui = gui(self, "open")?;
         gui.create(Some(API), Embedding::Embedded)
             .map_err(|e| error_map::clap("open: the editor was not made", e))?;
@@ -109,7 +112,7 @@ impl<S: Main> EditorBinding for Plugin<S> {
         if attached.is_err() {
             gui.destroy();
         }
-        attached.map(|()| Opened::Open)
+        attached.map(|()| OpenProgress::Open)
     }
 
     fn size(&mut self) -> Result<EditorSize, Error> {
@@ -119,7 +122,7 @@ impl<S: Main> EditorBinding for Plugin<S> {
                 ErrorKind::Refused,
                 "size: the plugin did not give its size",
             )),
-            None => Err(not_open("size")),
+            None => Err(editor_not_open_error("size")),
         }
     }
 

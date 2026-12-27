@@ -11,7 +11,7 @@ use tutti_plugin_types::{Capacity, ErrorKind, ParamId, ParamModulation};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Bipolar, Losses, Samples};
 
-use crate::cases::{Case, Ctx, configure_controller, controller_transcripts};
+use crate::cases::{Case, CaseContext, configure_controller, controller_transcripts};
 use crate::events::{
     Seen, address, assert_refused, change, count, heard, n, on, param_changes, push, push_value,
     reset, run, start, start_with,
@@ -51,8 +51,8 @@ fn push_modulation(processor: &mut Processor<f32>, at: usize, id: u32, amount: f
 
 /// VST 3 has no modulation: every push is refused as such, a read-only parameter's too, and nothing reaches the
 /// plugin.
-fn not_modulatable(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn not_modulatable(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     for id in [spec::id::GAIN, spec::id::METER] {
         let item = modulation(0, id, 0.25);
         assert_refused(
@@ -83,8 +83,8 @@ fn modulations(controller: &mut Controller) -> Vec<(u32, f64, u32)> {
 /// `Gain`'s range is -12 to 0 dB, so an amount is 12 times itself. Each arrives at its offset with the
 /// parameter's cookie, after the parameter's value there and before the notes there, whatever order the calls
 /// were made in.
-fn arrives(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn arrives(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = spec::id::GAIN;
     push_modulation(&mut processor, 10, gain, 0.25);
     push_value(&mut processor, 10, gain, 0.25);
@@ -118,8 +118,8 @@ fn arrives(ctx: &Ctx<'_>) {
 }
 
 /// The value, the saved state, the waiting values and the edits are as they were.
-fn is_no_value(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn is_no_value(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = ParamId::new(spec::id::GAIN);
     push_modulation(&mut processor, 0, spec::id::GAIN, 0.25);
     run(&mut processor);
@@ -135,8 +135,8 @@ fn is_no_value(ctx: &Ctx<'_>) {
 
 /// With room for two parameter changes a block, two modulations and changes are all there is room for, and a set value
 /// waits.
-fn shares_the_room(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
+fn shares_the_room(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity.param_changes = count(2);
     });
     let (gain, mode, tone) = (spec::id::GAIN, spec::id::MODE, spec::id::TONE);
@@ -161,8 +161,8 @@ fn shares_the_room(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn refused(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn refused(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = spec::id::GAIN;
     push_modulation(&mut processor, 10, gain, 0.25);
     let refusals = [
@@ -191,8 +191,8 @@ fn refused(ctx: &Ctx<'_>) {
 }
 
 /// A modulation at or past the block's frames, or of a block the plugin fails, is counted and not sent later.
-fn dropped(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn dropped(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = spec::id::GAIN;
     push_modulation(&mut processor, FRAMES, gain, 0.25);
     let inputs = [main_signal(2, FRAMES)];
@@ -216,8 +216,8 @@ fn dropped(ctx: &Ctx<'_>) {
 
 /// Neither a later block, a reset nor a flush sends a modulation again, and a flush leaves a pushed one for the
 /// next block.
-fn given_once(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn given_once(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = spec::id::GAIN;
     push_modulation(&mut processor, 0, gain, 0.25);
     run(&mut processor);
@@ -236,8 +236,8 @@ fn given_once(ctx: &Ctx<'_>) {
 }
 
 /// Pushes, to a full list and past it, and the blocks that deliver them allocate and free nothing.
-fn nothing_allocates(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = start_with(ctx, 0, |setup| {
+fn nothing_allocates(context: &CaseContext<'_>) {
+    let (controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity.param_changes = count(4);
     });
     let inputs = main_signal::<f32>(2, FRAMES);

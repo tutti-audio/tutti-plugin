@@ -34,9 +34,9 @@ fn notes(name: &str) -> Vec<EventPort> {
 
 #[test]
 fn a_loaded_plugin_declares_the_test_plugins_ports() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     for format in FORMATS {
-        let mut plugin = load(&server, &rig.shared(format));
+        let mut plugin = load(&server, &plugin_files.shared(format));
         assert_eq!(plugin.format(), format);
         // VST 3 marks the aux bus not default-active; CLAP has no such flag.
         let aux_active = format == Format::Clap;
@@ -55,9 +55,9 @@ fn a_loaded_plugin_declares_the_test_plugins_ports() {
 
 #[test]
 fn the_parameters_are_listed_as_the_plugin_declares_them() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     for format in FORMATS {
-        let mut plugin = load(&server, &rig.shared(format));
+        let mut plugin = load(&server, &plugin_files.shared(format));
         let params: Vec<_> = get(plugin.params())
             .into_iter()
             .map(|p| p.expect("every parameter is read"))
@@ -98,10 +98,10 @@ fn the_parameters_are_listed_as_the_plugin_declares_them() {
 
 #[test]
 fn a_saved_state_holds_what_was_restored_and_goes_to_another_server() {
-    let rig = Rig::new();
+    let plugin_files = PluginFiles::new();
     let (first, second) = (server(), server());
     for format in FORMATS {
-        let file = rig.shared(format);
+        let file = plugin_files.shared(format);
         let mut plugin = load(&first, &file);
         // Script word 1: the mode that delays.
         get(plugin.restore(&state(1, VALUES), StatePurpose::Project));
@@ -118,9 +118,9 @@ fn a_saved_state_holds_what_was_restored_and_goes_to_another_server() {
 /// An error of the in-process host crosses with its kind, its reason and its cause as text.
 #[test]
 fn an_error_crosses_with_its_kind_reason_and_cause() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     for format in FORMATS {
-        let file = rig.shared(format);
+        let file = plugin_files.shared(format);
         let unknown = PluginId::Clap(ClapId::new("tutti.shared.nope".to_owned()).unwrap());
         if format == Format::Clap {
             let error =
@@ -143,8 +143,8 @@ fn an_error_crosses_with_its_kind_reason_and_cause() {
 /// A state too long for a message is refused by name, and nothing of it is sent.
 #[test]
 fn a_state_longer_than_a_message_is_refused() {
-    let (rig, server) = (Rig::new(), server());
-    let mut plugin = load(&server, &rig.shared(Format::Clap));
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let mut plugin = load(&server, &plugin_files.shared(Format::Clap));
     let long = State::new(vec![0; tutti_plugin_wire::MAX_MESSAGE]);
     let error = answer(plugin.restore(&long, StatePurpose::Project)).expect_err("too long");
     assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
@@ -154,12 +154,12 @@ fn a_state_longer_than_a_message_is_refused() {
 
 #[test]
 fn two_servers_never_give_two_plugins_one_id() {
-    let rig = Rig::new();
+    let plugin_files = PluginFiles::new();
     let first = server();
     let second = Server::spawn(SERVER, Timeouts::new().with_spawn(LIMIT))
         .recv()
         .unwrap();
-    let file = rig.shared(Format::Clap);
+    let file = plugin_files.shared(Format::Clap);
     let ids = [
         load(&first, &file).id(),
         load(&second, &file).id(),
@@ -174,15 +174,15 @@ fn two_servers_never_give_two_plugins_one_id() {
 /// Without an id a file's only plugin is loaded; of several the error names each, and nothing is picked for the app.
 #[test]
 fn a_file_with_several_plugins_needs_an_id() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     for (format, library) in [
         (Format::Clap, "tutti_clap_test_plugin"),
         (Format::Vst3, "tutti_vst3_test_plugin"),
     ] {
-        let alone = rig.shared(format);
+        let alone = plugin_files.shared(format);
         get(server.load(&alone.path, &host()));
 
-        let several = rig.install("several", library, format);
+        let several = plugin_files.install("several", library, format);
         let error = answer(server.load(&several, &host())).expect_err("which one?");
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
         let ids: Vec<PluginId> = error
@@ -205,13 +205,13 @@ fn a_file_with_several_plugins_needs_an_id() {
 /// The test plugin has an editor and the fault plugin, in CLAP, none: inactive, active and after.
 #[test]
 fn a_plugin_without_an_editor_gives_none() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     for format in FORMATS {
-        let mut with = load(&server, &rig.shared(format));
+        let mut with = load(&server, &plugin_files.shared(format));
         assert!(with.editor().is_some(), "{format}");
     }
 
-    let path = rig.install("none", "tutti_fault_plugin", Format::Clap);
+    let path = plugin_files.install("none", "tutti_fault_plugin", Format::Clap);
     // The sidecar the fault plugin reads its mode from: one in which it creates an instance.
     let mut sidecar = path.clone().into_os_string();
     sidecar.push(".fault");
@@ -234,10 +234,10 @@ fn a_plugin_without_an_editor_gives_none() {
 /// Apple's delay, a version 2 unit, asked for together with another plugin: each load gets its own answer.
 #[test]
 fn an_audio_unit_loads_where_there_are_any() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     let id: PluginId = "au:aufx/dely/appl".parse().expect("an id");
     let unit = server.load(id.clone(), &host());
-    let mut other = load(&server, &rig.shared(Format::Clap));
+    let mut other = load(&server, &plugin_files.shared(Format::Clap));
     if cfg!(all(target_os = "macos", feature = "au")) {
         let (mut unit, _reports) = answer(unit).unwrap_or_else(|e| panic!("load: {e}"));
         assert_eq!(unit.plugin_id(), id);

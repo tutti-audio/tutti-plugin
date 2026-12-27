@@ -20,7 +20,7 @@ use super::{
 };
 use crate::Reply;
 use crate::connection::Connection;
-use tutti_plugin_types::hosting::Gone;
+use tutti_plugin_types::hosting::NoAnswer;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::ara::{Answer, Ask};
 
@@ -160,8 +160,8 @@ impl<T> From<CloseError<T>> for Error {
     }
 }
 
-impl<T> Gone for CloseError<T> {
-    fn gone() -> CloseError<T> {
+impl<T> NoAnswer for CloseError<T> {
+    fn no_answer() -> CloseError<T> {
         CloseError::new(None, super::gone())
     }
 }
@@ -569,7 +569,7 @@ impl DocumentController {
         // the wait for an answer must not keep it running.
         let parts = self.into_parts();
         let ask = wire::Ask::Ara(Ask::Close);
-        connection.ask_as(id, ask, Vec::new(), move |answer| {
+        connection.ask_with_handles(id, ask, Vec::new(), move |answer| {
             let Some(connection) = link.upgrade() else {
                 return Err(CloseError::new(None, dropped(CALL)));
             };

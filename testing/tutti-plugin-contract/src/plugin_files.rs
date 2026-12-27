@@ -6,23 +6,23 @@ use tempfile::TempDir;
 use crate::Format;
 
 /// What a host needs to open the test plugin in each format: a copy of its library under the name and layout
-/// the format expects, in a directory of the rig's own.
+/// the format expects, in a directory of their own.
 #[derive(Debug)]
-pub struct Rig {
+pub struct PluginFiles {
     dir: TempDir,
     clap: PathBuf,
     vst3: PathBuf,
 }
 
-impl Rig {
+impl PluginFiles {
     /// Copies the test plugin's library once per format.
     ///
     /// # Panics
     ///
     /// When the library is not built (`cargo build -p tutti-shared-plugin`) or is older than the test plugin's sources:
     /// absence and staleness are failures, never a skip.
-    pub fn new() -> Rig {
-        Rig::of(&test_plugin_library())
+    pub fn new() -> PluginFiles {
+        PluginFiles::of(&test_plugin_library())
     }
 
     /// The ARA test plugin's shell in place of the test plugin, copied once per format. Each copy is its own
@@ -32,9 +32,9 @@ impl Rig {
     ///
     /// When the library is not built (`cargo build -p tutti-ara-test-shell --lib --examples`): absence is a failure,
     /// never a skip.
-    pub fn ara_shell() -> Rig {
+    pub fn ara_shell() -> PluginFiles {
         crate::au::register_ara();
-        Rig::of(&ara_library())
+        PluginFiles::of(&ara_library())
     }
 
     /// The fault plugin (`tutti-fault-plugin`, id `tutti.fault`) scripted with `mode`, in place of the test plugin.
@@ -42,36 +42,39 @@ impl Rig {
     /// # Panics
     ///
     /// When the library is not built (`cargo build -p tutti-fault-plugin`): absence is a failure, never a skip.
-    pub fn fault(mode: &str) -> Rig {
-        let rig = Rig::of(&built_library(
+    pub fn fault(mode: &str) -> PluginFiles {
+        let plugin_files = PluginFiles::of(&built_library(
             "tutti_fault_plugin",
             "cargo build -p tutti-fault-plugin",
         ));
         // The plugin reads the sidecar beside the library file, which in a macOS bundle is inside it.
-        for module in [rig.dir().join("shared.clap"), vst3_path(rig.dir())] {
+        for module in [
+            plugin_files.dir().join("shared.clap"),
+            vst3_path(plugin_files.dir()),
+        ] {
             let mut sidecar = module.into_os_string();
             sidecar.push(".fault");
             fs::write(sidecar, mode).expect("a sidecar");
         }
-        rig
+        plugin_files
     }
 
-    fn of(library: &Path) -> Rig {
+    fn of(library: &Path) -> PluginFiles {
         // The Audio Unit is the test plugin linked into this binary, registered in it: no file is installed.
         crate::au::register();
         let dir = tempfile::tempdir().expect("a temporary directory");
         let clap = install(dir.path(), library, Format::Clap);
         let vst3 = install(dir.path(), library, Format::Vst3);
-        Rig { dir, clap, vst3 }
+        PluginFiles { dir, clap, vst3 }
     }
 
-    /// The rig's directory.
+    /// The directory of the files.
     pub fn dir(&self) -> &Path {
         self.dir.path()
     }
 
-    /// Copies the single-component VST 3 test plugin's library into the rig and returns its path. It is copied once:
-    /// writing over a library that is loaded ends the process.
+    /// Copies the single-component VST 3 test plugin's library beside the others and returns its
+    /// path. It is copied once: writing over a library that is loaded ends the process.
     ///
     /// # Panics
     ///
@@ -121,9 +124,9 @@ impl Rig {
     }
 }
 
-impl Default for Rig {
-    fn default() -> Rig {
-        Rig::new()
+impl Default for PluginFiles {
+    fn default() -> PluginFiles {
+        PluginFiles::new()
     }
 }
 

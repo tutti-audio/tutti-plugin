@@ -188,13 +188,13 @@ impl Plugin {
     /// still open when the plugin is activated has no [`EditKind::End`](crate::EditKind::End).
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
-        crate::reply::collect();
+        crate::reply::drop_abandoned_entries();
         let mut raised = self.take_raised();
         let edits = each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut raised));
         raised.editor |= edits.editor;
         *self.notices_lost += raised.param_clears.losses();
         if raised.editor_closed {
-            self.forget_ended_editor();
+            self.drop_answer_if_editor_closed();
         }
         let mut notices = raised.notices(None);
         notices.extend(edits.notices);
@@ -320,7 +320,7 @@ impl Controller {
     ///   [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD).
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
-        crate::reply::collect();
+        crate::reply::drop_abandoned_entries();
         // Asked again from inside the call: left to the next take, so this one ends.
         self.collect_notices();
         if std::mem::take(&mut self.inner.notices.callback) {
@@ -333,7 +333,7 @@ impl Controller {
         self.inner.notices.callback = raised.callback;
         self.inner.notices_lost += raised.param_clears.losses();
         if raised.editor_closed {
-            self.forget_ended_editor();
+            self.drop_answer_if_editor_closed();
         }
         let tail = raised.tail.then(|| self.binding.tail());
         let mut notices = raised.notices(tail);
@@ -351,7 +351,7 @@ impl Controller {
             .inner
             .menus
             .take(|param, number| binding.menu_items(param, number).unwrap_or_default());
-        self.inner.values_to_follow |= raised.values;
+        self.inner.is_value_sync_pending |= raised.values;
         self.inner.notices.merge(raised);
     }
 
@@ -367,7 +367,7 @@ impl Controller {
     fn apply_notices(&mut self) {
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
-        if std::mem::take(&mut self.inner.values_to_follow) {
+        if std::mem::take(&mut self.inner.is_value_sync_pending) {
             if self.binding.separate_controller() {
                 self.follow_controller();
             } else {
@@ -377,7 +377,7 @@ impl Controller {
             }
         }
         // After the edits and a values change, so that what they brought is not overwritten.
-        self.binding.tell_values(&self.inner.sender);
+        self.binding.send_values_to_controller(&self.inner.sender);
     }
 
     /// Reads the edits, keeps their notices for the take and gives the processor the values it has

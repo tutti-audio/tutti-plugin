@@ -4,7 +4,7 @@ use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamId, ParamInfo};
 use tutti_units::Normalized;
 
 use crate::Controller;
-use crate::controller::Sent;
+use crate::controller::ValueDelivery;
 use crate::param_sender::Param;
 
 impl Controller {
@@ -85,9 +85,9 @@ impl Controller {
             self.collect_edits();
         }
         match self.binding.send(slot, param, value)? {
-            Sent::WithNextBlock => self.inner.sender.store(slot, value),
+            ValueDelivery::WithNextBlock => self.inner.sender.store(slot, value),
             // The processor may have an older value waiting, which is not to follow this one.
-            Sent::Applied => self.inner.sender.set_at_the_call(slot, value),
+            ValueDelivery::Applied => self.inner.sender.set_at_the_call(slot, value),
         }
         Ok(())
     }

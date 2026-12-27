@@ -34,7 +34,7 @@ use crate::clap::presets;
 use crate::clap::process::FLUSH_FRAMES;
 use crate::clap::state;
 use crate::clap::track;
-use crate::controller::{ControllerBinding, Reading, Sent};
+use crate::controller::{ControllerBinding, ValueDelivery, ValueReading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::input::BlockInput;
@@ -114,7 +114,7 @@ fn range(call: &str, param: &ClapParam) -> Result<ParamRange, Error> {
 pub(super) fn reading<S: MainState>(
     params: Option<PluginParams<'_, S>>,
     param: &ClapParam,
-) -> Result<Reading, Error> {
+) -> Result<ValueReading, Error> {
     let range = range("value", param)?;
     let id = param.id;
     let plain = view(params, "value")?.value(id).map_err(|e| {
@@ -124,7 +124,7 @@ pub(super) fn reading<S: MainState>(
             e,
         )
     })?;
-    Ok(Reading::new(&range, plain))
+    Ok(ValueReading::new(&range, plain))
 }
 
 pub(super) fn to_plain(param: &ClapParam, value: Normalized) -> Result<f64, Error> {
@@ -608,11 +608,11 @@ impl ControllerBinding for ClapControllerBinding {
     }
 
     /// CLAP hears of a value from the processor alone.
-    fn send(&mut self, slot: usize, _: Param, _: Normalized) -> Result<Sent, Error> {
-        range("set", &self.params[slot]).map(|_| Sent::WithNextBlock)
+    fn send(&mut self, slot: usize, _: Param, _: Normalized) -> Result<ValueDelivery, Error> {
+        range("set", &self.params[slot]).map(|_| ValueDelivery::WithNextBlock)
     }
 
-    fn reading(&mut self, slot: usize) -> Result<Reading, Error> {
+    fn reading(&mut self, slot: usize) -> Result<ValueReading, Error> {
         reading(self.plugin.params(), &self.params[slot])
     }
 

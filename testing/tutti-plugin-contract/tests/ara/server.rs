@@ -18,7 +18,7 @@ use tutti_plugin_client::tutti_ara::{
     PlaybackRegionId, PlaybackRegionProperties, ReadError, ReaderFormat, RegionSequenceId,
     RegionSequenceProperties, Roles, TempoEntry, TimeRange, TransformationFlags,
 };
-use tutti_plugin_contract::{Format, Rig};
+use tutti_plugin_contract::{Format, PluginFiles};
 use tutti_plugin_db::{ClapId, PluginId};
 use tutti_plugin_types::{Host, PluginSource};
 use tutti_units::{Beat, FrameOffset, SampleRate, Samples, Seconds};
@@ -79,10 +79,10 @@ fn server() -> client::Server {
     .unwrap_or_else(|e| panic!("the server does not start: {e}"))
 }
 
-fn load(server: &client::Server, rig: &Rig, format: Format) -> client::Plugin {
+fn load(server: &client::Server, plugin_files: &PluginFiles, format: Format) -> client::Plugin {
     let id: PluginId = shell_id(format);
     get(server.load(
-        PluginSource::new(rig.file(format)).with_id(id),
+        PluginSource::new(plugin_files.file(format)).with_id(id),
         &Host::new("ara", "1"),
     ))
     .0
@@ -161,21 +161,21 @@ fn configure(document: &mut client::ara::DocumentController, lines: &str) {
 }
 
 /// A server whose test plugin's log can be read (the `ara-log-server` example).
-struct Logged {
+struct LoggingServer {
     server: client::Server,
     dir: tempfile::TempDir,
     library: PathBuf,
 }
 
-impl Logged {
-    /// A server, and the CLAP shell of `rig` loaded in it.
-    fn new(rig: &Rig) -> (Logged, client::Plugin) {
+impl LoggingServer {
+    /// A server, and the CLAP shell of `plugin_files` loaded in it.
+    fn new(plugin_files: &PluginFiles) -> (LoggingServer, client::Plugin) {
         let (server, dir) = logging_server();
-        let plugin = load(&server, rig, Format::Clap);
-        let logged = Logged {
+        let plugin = load(&server, plugin_files, Format::Clap);
+        let logged = LoggingServer {
             server,
             dir,
-            library: rig.file(Format::Clap).to_owned(),
+            library: plugin_files.file(Format::Clap).to_owned(),
         };
         // Opens the library for the log's reader before anything can let go of it.
         logged.log();
@@ -232,7 +232,7 @@ pub(crate) fn log_of(
 /// Gives `asked` to the sidecar of an `ara-log-server`; the log's lines.
 fn ask_the_server(server: &client::Server, dir: &std::path::Path, asked: &str) -> Vec<String> {
     // Asked behind everything sent so far: the server takes its requests in turn.
-    let other = Rig::new();
+    let other = PluginFiles::new();
     let id = tutti_plugin_contract::spec::plugin_id(Format::Clap);
     get(server.load(
         PluginSource::new(other.file(Format::Clap)).with_id(id),
@@ -268,8 +268,8 @@ fn position(calls: &[&str], call: &str) -> usize {
 }
 
 fn errors_come_back_by_their_places() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let plugin = load(&server, &rig, Format::Clap);
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
+    let plugin = load(&server, &plugin_files, Format::Clap);
     let services = services();
     let mut document = document(&initialized(&plugin), &services);
     let mut edit = document.edit();
@@ -287,8 +287,8 @@ fn errors_come_back_by_their_places() {
 }
 
 fn a_dropped_edit_ends_its_cycle_and_its_errors_arrive_as_a_notice() {
-    let rig = Rig::ara_shell();
-    let (logged, plugin) = Logged::new(&rig);
+    let plugin_files = PluginFiles::ara_shell();
+    let (logged, plugin) = LoggingServer::new(&plugin_files);
     let services = services();
     let mut document = document(&initialized(&plugin), &services);
     let before = logged.log().len();
@@ -309,9 +309,9 @@ fn a_dropped_edit_ends_its_cycle_and_its_errors_arrive_as_a_notice() {
 }
 
 fn two_documents_and_their_plugins_share_a_server() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let mut first = load(&server, &rig, Format::Clap);
-    let mut second = load(&server, &rig, Format::Vst3);
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
+    let mut first = load(&server, &plugin_files, Format::Clap);
+    let mut second = load(&server, &plugin_files, Format::Vst3);
     let services = services();
     let (init_first, init_second) = (initialized(&first), initialized(&second));
     let mut one = document(&init_first, &services);
@@ -349,10 +349,10 @@ fn two_documents_and_their_plugins_share_a_server() {
 }
 
 fn a_plugin_and_a_document_of_two_servers_are_refused() {
-    let rig = Rig::ara_shell();
+    let plugin_files = PluginFiles::ara_shell();
     let (one, two) = (server(), server());
-    let of_one = load(&one, &rig, Format::Clap);
-    let mut of_two = load(&two, &rig, Format::Clap);
+    let of_one = load(&one, &plugin_files, Format::Clap);
+    let mut of_two = load(&two, &plugin_files, Format::Clap);
     let services = services();
     let document = document(&initialized(&of_one), &services);
     let Err(error) = answer(of_two.bind_ara(&document, RENDERER, RENDERER)) else {
@@ -363,8 +363,8 @@ fn a_plugin_and_a_document_of_two_servers_are_refused() {
 }
 
 fn the_plugin_is_called_in_the_order_the_app_called() {
-    let rig = Rig::ara_shell();
-    let (logged, mut plugin) = Logged::new(&rig);
+    let plugin_files = PluginFiles::ara_shell();
+    let (logged, mut plugin) = LoggingServer::new(&plugin_files);
     let services = services();
     let mut document = document(&initialized(&plugin), &services);
     let before = logged.log().len();
@@ -439,8 +439,8 @@ fn tempo(log: &[String]) -> String {
 }
 
 fn content_is_read_when_the_call_is_made_and_sent_with_it() {
-    let rig = Rig::ara_shell();
-    let (logged, plugin) = Logged::new(&rig);
+    let plugin_files = PluginFiles::ara_shell();
+    let (logged, plugin) = LoggingServer::new(&plugin_files);
     let quarters = Arc::new(Mutex::new(2.0));
     let services = HostServices::builder(NoAudio)
         .with_content_access(Song(Arc::clone(&quarters)))
@@ -479,8 +479,8 @@ fn drops_in_every_order_leave_the_header_s_order_in_the_server() {
         [2, 3, 1, 0],
         [3, 0, 2, 1],
     ] {
-        let rig = Rig::ara_shell();
-        let (logged, mut plugin) = Logged::new(&rig);
+        let plugin_files = PluginFiles::ara_shell();
+        let (logged, mut plugin) = LoggingServer::new(&plugin_files);
         let services = services();
         let init = initialized(&plugin);
         let document = document(&init, &services);
@@ -500,7 +500,7 @@ fn drops_in_every_order_leave_the_header_s_order_in_the_server() {
         let uninitialize = position(&calls, "uninitialize");
         assert!(controller < uninitialize, "{order:?}: {calls:?}");
         // The server is as it was before the document: it makes another.
-        let plugin = load(&logged.server, &rig, Format::Clap);
+        let plugin = load(&logged.server, &plugin_files, Format::Clap);
         let init = initialized(&plugin);
         let again = self::document(&init, &services);
         get(again.close());
@@ -508,8 +508,8 @@ fn drops_in_every_order_leave_the_header_s_order_in_the_server() {
 }
 
 fn a_killed_server_answers_gone() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let mut plugin = load(&server, &rig, Format::Clap);
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
+    let mut plugin = load(&server, &plugin_files, Format::Clap);
     let services = services();
     let init = initialized(&plugin);
     let mut document = document(&init, &services);
@@ -543,8 +543,8 @@ fn a_killed_server_answers_gone() {
 }
 
 fn an_archive_past_the_limit_is_refused_by_name() {
-    let rig = Rig::ara_shell();
-    let (logged, plugin) = Logged::new(&rig);
+    let plugin_files = PluginFiles::ara_shell();
+    let (logged, plugin) = LoggingServer::new(&plugin_files);
     let services = services();
     let mut document = document(&initialized(&plugin), &services);
     let before = logged.log().len();
@@ -576,15 +576,15 @@ fn an_archive_past_the_limit_is_refused_by_name() {
 }
 
 fn an_open_edit_leaves_the_server_to_other_requests() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let plugin = load(&server, &rig, Format::Clap);
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
+    let plugin = load(&server, &plugin_files, Format::Clap);
     let services = services();
     let init = initialized(&plugin);
     let mut one = document(&init, &services);
     let mut edit = one.edit();
     edit.destroy_playback_region(REGION);
     // All of these are answered while the cycle is open.
-    let mut other = load(&server, &rig, Format::Vst3);
+    let mut other = load(&server, &plugin_files, Format::Vst3);
     let init_other = initialized(&other);
     let mut two = document(&init_other, &services);
     let mut bound = get(other.bind_ara(&two, RENDERER, RENDERER));
@@ -613,8 +613,8 @@ fn told(
 }
 
 fn what_the_plugin_says_is_read_back() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let plugin = load(&server, &rig, Format::Clap);
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
+    let plugin = load(&server, &plugin_files, Format::Clap);
     let services = services();
     let init = initialized(&plugin);
     assert_eq!(init.factory().factory_id().to_string(), FACTORY_ID);
@@ -675,12 +675,12 @@ fn what_the_plugin_says_is_read_back() {
 
 /// Where an app's `open`, or its reader's drop, says it has begun, and waits to be let on.
 #[derive(Clone)]
-struct Gate {
+struct PausePoint {
     entered: mpsc::Sender<()>,
     go: Arc<Mutex<mpsc::Receiver<()>>>,
 }
 
-impl Gate {
+impl PausePoint {
     fn wait(&self) {
         let _ = self.entered.send(());
         // A case that is over has let go of the other end.
@@ -689,41 +689,42 @@ impl Gate {
 }
 
 /// An app's audio that waits in `open`, or in a reader's drop, and says which readers it dropped.
-struct Slow {
-    open: Option<Gate>,
-    drop: Option<Gate>,
+struct SlowSource {
+    open: Option<PausePoint>,
+    drop: Option<PausePoint>,
     dropped: mpsc::Sender<()>,
 }
 
-/// A reader of [`Slow`]'s. The waiting drop is a reader's alone: the access is dropped by whichever thread lets go of
-/// the services last, which may be the test's own, with nobody else to let it on.
+/// A reader of [`SlowSource`]'s. The waiting drop is a reader's alone: the access is dropped by
+/// whichever thread lets go of the services last, which may be the test's own, with nobody else to
+/// let it on.
 struct SlowReader {
-    drop: Option<Gate>,
+    drop: Option<PausePoint>,
     dropped: mpsc::Sender<()>,
 }
 
-/// The test's ends of a [`Slow`].
-struct Watch {
+/// The test's ends of a [`SlowSource`].
+struct SlowSourceControl {
     entered: mpsc::Receiver<()>,
     go: mpsc::Sender<()>,
     dropped: mpsc::Receiver<()>,
 }
 
-/// A [`Slow`] that waits in `open`, or else in a drop.
-fn slow(in_open: bool) -> (Slow, Watch) {
+/// A [`SlowSource`] that waits in `open`, or else in a drop.
+fn slow(in_open: bool) -> (SlowSource, SlowSourceControl) {
     let (entered, inside) = mpsc::channel();
     let (go, gone_on) = mpsc::channel();
     let (dropped, after) = mpsc::channel();
-    let gate = Gate {
+    let gate = PausePoint {
         entered,
         go: Arc::new(Mutex::new(gone_on)),
     };
-    let app = Slow {
+    let app = SlowSource {
         open: in_open.then(|| gate.clone()),
         drop: (!in_open).then_some(gate),
         dropped,
     };
-    let watch = Watch {
+    let watch = SlowSourceControl {
         entered: inside,
         go,
         dropped: after,
@@ -731,7 +732,7 @@ fn slow(in_open: bool) -> (Slow, Watch) {
     (app, watch)
 }
 
-impl AudioAccess for Slow {
+impl AudioAccess for SlowSource {
     fn open(&self, _: AudioSourceId, _: ReaderFormat) -> Result<Box<dyn AudioReader>, ReadError> {
         if let Some(gate) = &self.open {
             gate.wait();
@@ -759,7 +760,10 @@ impl Drop for SlowReader {
 }
 
 /// A document whose app's audio is `app`, and whose plugin makes a reader of the source when its access is enabled.
-fn reading(initialized: &client::ara::Initialized, app: Slow) -> client::ara::DocumentController {
+fn reading(
+    initialized: &client::ara::Initialized,
+    app: SlowSource,
+) -> client::ara::DocumentController {
     let services = HostServices::builder(app).build();
     let mut document = document(initialized, &services);
     configure(&mut document, "hold_readers 1\n");
@@ -767,8 +771,8 @@ fn reading(initialized: &client::ara::Initialized, app: Slow) -> client::ara::Do
 }
 
 fn a_killed_server_drops_the_app_s_readers() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let plugin = load(&server, &rig, Format::Clap);
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
+    let plugin = load(&server, &plugin_files, Format::Clap);
     let (app, watch) = slow(true);
     let mut document = reading(&initialized(&plugin), app);
     watch.go.send(()).expect("the open goes through");
@@ -779,8 +783,8 @@ fn a_killed_server_drops_the_app_s_readers() {
 }
 
 fn a_server_killed_inside_the_app_s_open_answers_gone() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let plugin = load(&server, &rig, Format::Clap);
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
+    let plugin = load(&server, &plugin_files, Format::Clap);
     let (app, watch) = slow(true);
     let mut document = reading(&initialized(&plugin), app);
     let enabling = document.enable_samples_access(SOURCE);
@@ -794,8 +798,8 @@ fn a_server_killed_inside_the_app_s_open_answers_gone() {
 }
 
 fn a_document_dropped_inside_the_app_s_open_does_not_wait_for_it() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let plugin = load(&server, &rig, Format::Clap);
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
+    let plugin = load(&server, &plugin_files, Format::Clap);
     let (app, watch) = slow(true);
     let init = initialized(&plugin);
     let mut document = reading(&init, app);
@@ -816,14 +820,14 @@ fn document_of(initialized: &client::ara::Initialized) -> client::ara::DocumentC
 }
 
 fn a_server_waiting_for_the_app_s_audio_does_not_outlive_its_handles() {
-    let rig = Rig::ara_shell();
-    let (logged, plugin) = Logged::new(&rig);
+    let plugin_files = PluginFiles::ara_shell();
+    let (logged, plugin) = LoggingServer::new(&plugin_files);
     let (app, watch) = slow(true);
     let init = initialized(&plugin);
     let mut document = reading(&init, app);
     let enabling = document.enable_samples_access(SOURCE);
     watch.entered.recv_timeout(LIMIT).expect("the open begins");
-    let Logged { server, dir, .. } = logged;
+    let LoggingServer { server, dir, .. } = logged;
     drop((enabling, document, init, plugin, server));
     ended(dir, "the app's audio being opened");
     // The thread that was in the app finds its server gone, and drops the reader.
@@ -833,8 +837,8 @@ fn a_server_waiting_for_the_app_s_audio_does_not_outlive_its_handles() {
 
 /// The reader's drop is part of the call that ends it: the app is in it, and the answer has not come.
 fn an_answer_that_ends_a_reader_comes_after_the_app_s_is_dropped() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let plugin = load(&server, &rig, Format::Clap);
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
+    let plugin = load(&server, &plugin_files, Format::Clap);
     for destroying in [false, true] {
         let (app, watch) = slow(false);
         let mut document = reading(&initialized(&plugin), app);
@@ -867,8 +871,8 @@ fn an_answer_that_ends_a_reader_comes_after_the_app_s_is_dropped() {
 }
 
 fn a_document_reads_the_app_s_audio_with_as_many_threads_as_asked_for_up_to_a_limit() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let plugin = load(&server, &rig, Format::Clap);
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
+    let plugin = load(&server, &plugin_files, Format::Clap);
     let services = services();
     let most = NonZeroUsize::new(client::ara::Initialized::MAX_AUDIO_THREADS).expect("some");
     let init = initialized(&plugin).with_audio_threads(most.saturating_add(1));
@@ -900,8 +904,8 @@ fn still_in_use(
 }
 
 fn an_initialization_with_a_document_is_not_closed() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let plugin = load(&server, &rig, Format::Clap);
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
+    let plugin = load(&server, &plugin_files, Format::Clap);
     let services = services();
     let init = initialized(&plugin);
     let document = document(&init, &services);
@@ -912,8 +916,8 @@ fn an_initialization_with_a_document_is_not_closed() {
 
 /// The app has let go of the document, and the server has it still for the plug-in bound to it.
 fn an_initialization_whose_released_document_a_plugin_is_bound_to_is_not_closed() {
-    let (rig, server) = (Rig::ara_shell(), server());
-    let mut plugin = load(&server, &rig, Format::Clap);
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
+    let mut plugin = load(&server, &plugin_files, Format::Clap);
     let services = services();
     let init = initialized(&plugin);
     let document = document(&init, &services);
@@ -926,13 +930,13 @@ fn an_initialization_whose_released_document_a_plugin_is_bound_to_is_not_closed(
 }
 
 fn what_a_plugin_tells_runs_the_notify_of_its_host() {
-    let (rig, server) = (Rig::ara_shell(), server());
+    let (plugin_files, server) = (PluginFiles::ara_shell(), server());
     let (woken, wakes) = mpsc::channel();
     let host = Host::new("ara", "1").with_notify(move || {
         let _ = woken.send(());
     });
     let (plugin, _reports) = get(server.load(
-        PluginSource::new(rig.file(Format::Clap)).with_id(shell_id(Format::Clap)),
+        PluginSource::new(plugin_files.file(Format::Clap)).with_id(shell_id(Format::Clap)),
         &host,
     ));
     let services = services();
@@ -947,7 +951,7 @@ fn what_a_plugin_tells_runs_the_notify_of_its_host() {
     );
     drop(edit);
     // Answered after the document's calls, and with no wake of its own: every wake of theirs has run by then.
-    let mut quiet = load(&server, &rig, Format::Vst3);
+    let mut quiet = load(&server, &plugin_files, Format::Vst3);
     get(quiet.ports());
     while wakes.try_recv().is_ok() {}
     document.notify_model_updates();
@@ -978,15 +982,15 @@ fn ended(dir: tempfile::TempDir, pending: &str) {
 
 /// A request the server never answers is no handle of its own: with every handle dropped the server is killed.
 fn a_request_waiting_for_a_hung_server_does_not_keep_it_running() {
-    let hangs = Rig::fault("hang");
+    let hangs = PluginFiles::fault("hang");
     let fault = PluginId::Clap(ClapId::new("tutti.fault".to_owned()).expect("an id"));
     for pending in [
         "a controller being created",
         "an initialization being closed",
         "a document being closed",
     ] {
-        let rig = Rig::ara_shell();
-        let (logged, plugin) = Logged::new(&rig);
+        let plugin_files = PluginFiles::ara_shell();
+        let (logged, plugin) = LoggingServer::new(&plugin_files);
         let services = services();
         let init = initialized(&plugin);
         let document = (pending == "a document being closed").then(|| document(&init, &services));
@@ -1007,7 +1011,7 @@ fn a_request_waiting_for_a_hung_server_does_not_keep_it_running() {
                 Box::new(creating)
             }
         };
-        let Logged { server, dir, .. } = logged;
+        let LoggingServer { server, dir, .. } = logged;
         drop((waiting, loading, plugin, server));
         ended(dir, pending);
     }

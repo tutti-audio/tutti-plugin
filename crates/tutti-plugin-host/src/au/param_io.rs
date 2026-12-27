@@ -23,7 +23,7 @@ use crate::au::params::Table;
 use crate::au::plugin::unsupported;
 use crate::au::{AuPlugin, activate, events_in, notices, presets, state};
 use crate::bypass::no_bypass;
-use crate::controller::{ControllerBinding, Reading, Sent};
+use crate::controller::{ControllerBinding, ValueDelivery, ValueReading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::format::Loaded;
@@ -313,11 +313,13 @@ impl ControllerBinding for AuControllerBinding {
         self.table.0[slot].range("set").map(drop)
     }
 
-    fn send(&mut self, slot: usize, _: Param, value: Normalized) -> Result<Sent, Error> {
-        self.table.0[slot].set(value).map(|()| Sent::Applied)
+    fn send(&mut self, slot: usize, _: Param, value: Normalized) -> Result<ValueDelivery, Error> {
+        self.table.0[slot]
+            .set(value)
+            .map(|()| ValueDelivery::Applied)
     }
 
-    fn reading(&mut self, slot: usize) -> Result<Reading, Error> {
+    fn reading(&mut self, slot: usize) -> Result<ValueReading, Error> {
         self.table.0[slot].reading()
     }
 

@@ -15,7 +15,7 @@ use tutti_plugin_types::{Capacity, Event, Expression, Layout, NoteId};
 use tutti_shared_plugin::transcript::note_address;
 use tutti_units::{Amplitude, Losses, Pan, Samples, Semitones};
 
-use crate::cases::{Case, Ctx, load_single_component};
+use crate::cases::{Case, CaseContext, load_single_component};
 use crate::events::{
     Seen, address, assert_refused, count, event, heard, key, n, off, on, push, push_value, reset,
     run, start, start_with,
@@ -95,8 +95,8 @@ fn others(controller: &mut Controller) -> Vec<Seen> {
 
 /// The record of an expression the test plugin is given for key 60 and note `id` at `at`: VST 3 names no channel or key
 /// in a note expression.
-fn given(ctx: &Ctx<'_>, expression: u32, value: f64, id: i32, at: u32) -> Seen {
-    let address = match ctx.format {
+fn given(context: &CaseContext<'_>, expression: u32, value: f64, id: i32, at: u32) -> Seen {
+    let address = match context.format {
         Format::Clap => address(60),
         Format::Vst3 => note_address(0, 0, 0),
         Format::Au => unreachable!("an Audio Unit is given packets"),
@@ -106,7 +106,7 @@ fn given(ctx: &Ctx<'_>, expression: u32, value: f64, id: i32, at: u32) -> Seen {
 
 /// Every expression, at both ends where it has a range: CLAP is given the units, VST 3 the normalized value. Pressure
 /// is VST 3's poly pressure event, not a note expression.
-fn each_expression(ctx: &Ctx<'_>) {
+fn each_expression(context: &CaseContext<'_>) {
     let amplitude = |a| Expression::Volume(Amplitude::new(a).expect("an amplitude"));
     let pan = |p| Expression::Pan(Pan::new(p).expect("a pan"));
     let tuning = |s| Expression::Tuning(Semitones::new(s));
@@ -127,8 +127,8 @@ fn each_expression(ctx: &Ctx<'_>) {
         (Expression::Brightness(n(0.8)), 5, 0.8, 0.8),
         (Expression::Pressure(n(0.25)), 6, 0.25, 0.25),
     ];
-    let (mut controller, mut processor) = start(ctx, 0);
-    if ctx.format == Format::Au {
+    let (mut controller, mut processor) = start(context, 0);
+    if context.format == Format::Au {
         au_expressions(&mut controller, &mut processor, &table.map(|row| row.0));
         end(controller, processor);
         return;
@@ -140,14 +140,14 @@ fn each_expression(ctx: &Ctx<'_>) {
     run(&mut processor);
     let expected: Vec<Seen> = (1..)
         .zip(table)
-        .map(|(at, (value, id, clap, vst3))| match ctx.format {
-            Format::Clap => given(ctx, id, clap, 1, at),
+        .map(|(at, (value, id, clap, vst3))| match context.format {
+            Format::Clap => given(context, id, clap, 1, at),
             Format::Au => unreachable!("checked above"),
             Format::Vst3 => {
                 if matches!(value, Expression::Pressure(_)) {
                     Seen::Pressure(address(60), vst3, 1, at)
                 } else {
-                    given(ctx, id, vst3, 1, at)
+                    given(context, id, vst3, 1, at)
                 }
             }
         })
@@ -159,8 +159,8 @@ fn each_expression(ctx: &Ctx<'_>) {
 
 /// The single-component instrument has no `INoteExpressionController`, so it is sent no note expression, and the push
 /// says so. Pressure is an event of its own.
-fn no_expressions(ctx: &Ctx<'_>) {
-    let mut plugin = load_single_component(ctx);
+fn no_expressions(context: &CaseContext<'_>) {
+    let mut plugin = load_single_component(context);
     let layout = Layout::default_for(&plugin.ports().expect("ports"));
     let (controller, mut processor) = plugin
         .activate::<f32>(setup(layout))
@@ -243,15 +243,15 @@ fn au_expressions(
 
 /// A volume of zero is taken and reaches the plugin as silence: VST 3's 0 (`ivstnoteexpression.h`), and for CLAP,
 /// whose range is `0 < x <= 4` (`events.h`), the smallest positive normal value.
-fn a_volume_of_zero(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn a_volume_of_zero(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push(&mut processor, 0, on(60, Some(1)));
     let silence = Expression::Volume(Amplitude::new(0.0).expect("an amplitude"));
     push(&mut processor, 1, expression(60, Some(1), silence));
     run(&mut processor);
-    let told = match ctx.format {
-        Format::Clap => given(ctx, 0, f64::MIN_POSITIVE, 1, 1),
-        Format::Vst3 => given(ctx, 0, 0.0, 1, 1),
+    let told = match context.format {
+        Format::Clap => given(context, 0, f64::MIN_POSITIVE, 1, 1),
+        Format::Vst3 => given(context, 0, 0.0, 1, 1),
         Format::Au => Seen::Ump(per_note(0, 7), 0, 1),
     };
     assert_eq!(others(&mut controller), [told]);
@@ -261,8 +261,8 @@ fn a_volume_of_zero(ctx: &Ctx<'_>) {
 
 /// Two notes sound on one key: an expression with no id is the older's, one with an id that note's, and one for a key
 /// with no note goes with none. A note that a block stops is not the one a later expression there finds.
-fn an_expression_finds_its_note(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn an_expression_finds_its_note(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let bright = |id| expression(60, id, Expression::Brightness(n(0.5)));
     push(&mut processor, 0, on(60, Some(1)));
     push(&mut processor, 0, on(60, Some(2)));
@@ -287,8 +287,8 @@ fn an_expression_finds_its_note(ctx: &Ctx<'_>) {
 /// Pushed in the reverse of the layer's order at one offset, a block's events reach the plugin in it: SysEx, the
 /// messages for no one note, the note-off of a sounding note, the note-on, what is for one note, and the note-off of a
 /// note that starts there. An expression with no id finds the note that starts at its offset.
-fn the_order_at_one_offset(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn the_order_at_one_offset(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push(&mut processor, 0, on(60, Some(1)));
     run(&mut processor);
     let before = heard(&mut controller).len();
@@ -306,7 +306,7 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
     push(&mut processor, 37, on(62, Some(2)));
     push(&mut processor, 37, off(60, Some(1)));
     push(&mut processor, 37, pressure);
-    if matches!(ctx.format, Format::Clap | Format::Au) {
+    if matches!(context.format, Format::Clap | Format::Au) {
         let message = Message::ControlChange {
             controller: ControllerNumber::new(1).expect("a controller"),
             value: U7::new(2).expect("a data byte"),
@@ -336,9 +336,9 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
     let note_on = Seen::Note(true, address(62), 2, 37, 0.5);
     let new_off = Seen::Note(false, address(62), 2, 37, 0.25);
     let all = heard(&mut controller).split_off(before);
-    match ctx.format {
+    match context.format {
         Format::Clap => {
-            let gain = spec::sent(ctx.format, spec::id::GAIN, 0.25);
+            let gain = spec::sent(context.format, spec::id::GAIN, 0.25);
             assert_eq!(
                 all,
                 [
@@ -395,8 +395,8 @@ fn the_order_at_one_offset(ctx: &Ctx<'_>) {
 
 /// A CLAP port that takes MIDI is given each channel voice message as its bytes; VST 3 has an event for polyphonic key
 /// pressure alone, whose 7 bits are `v / 127`.
-fn midi_arrives(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn midi_arrives(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let seven = |v| U7::new(v).expect("a data byte");
     let midi = |channel, message| Event::Midi {
         port: 0,
@@ -407,7 +407,7 @@ fn midi_arrives(ctx: &Ctx<'_>) {
         note: key(note),
         pressure: seven(value),
     };
-    let expected = match ctx.format {
+    let expected = match context.format {
         Format::Au => {
             au_midi_arrives(&mut controller, &mut processor);
             end(controller, processor);
@@ -513,8 +513,8 @@ fn au_midi_arrives(controller: &mut Controller, processor: &mut Processor<f32>) 
 
 /// Each message's bytes arrive as they were when pushed, whatever they are, at their offsets and in push order; the
 /// next block has none of them.
-fn sysex_arrives(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn sysex_arrives(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let messages: [(usize, Vec<u8>); 4] = [
         (3, vec![0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7]),
         (3, vec![0xf0, 1, 2, 3, 4, 5, 6, 7, 0xf7]),
@@ -540,7 +540,7 @@ fn sysex_arrives(ctx: &Ctx<'_>) {
     }
     run(&mut processor);
     // A packet carries a whole message between its F0 and F7, which these two have; the others are counted.
-    if ctx.format == Format::Au {
+    if context.format == Format::Au {
         expected.truncate(2);
         assert_eq!(processor.counts().input_events_lost, Losses::refused(2));
     }
@@ -551,8 +551,8 @@ fn sysex_arrives(ctx: &Ctx<'_>) {
 }
 
 /// As [`sysex_capacity`], with one whole message, which is all that packets carry.
-fn whole_sysex_capacity(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn whole_sysex_capacity(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let mut all = vec![0x55; 64 * 1024];
     all[0] = 0xF0;
     *all.last_mut().expect("a byte") = 0xF7;
@@ -577,8 +577,8 @@ fn whole_sysex_capacity(ctx: &Ctx<'_>) {
 
 /// The SysEx bytes of one block are at most 64 KiB: a message past that is refused `Full`, and the next block has its
 /// room again.
-fn sysex_capacity(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn sysex_capacity(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let all = vec![0x55; 64 * 1024];
     let sysex = |data| event(0, Event::SysEx { port: 0, data });
     processor
@@ -612,8 +612,8 @@ fn sysex_capacity(ctx: &Ctx<'_>) {
 
 /// Blocks with every kind of event pushed, and a plugin that writes every kind, with the output's lists full,
 /// allocate and free nothing.
-fn events_in_and_out_allocate_nothing(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = start_with(ctx, spec::script::EMIT, |setup| {
+fn events_in_and_out_allocate_nothing(context: &CaseContext<'_>) {
+    let (controller, mut processor) = start_with(context, spec::script::EMIT, |setup| {
         setup.capacity = Capacity {
             events: count(8),
             ..Capacity::default()

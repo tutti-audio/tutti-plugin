@@ -43,8 +43,8 @@ fn all_gone(mut stdout: BufReader<ChildStdout>) {
 #[test]
 fn the_server_ends_when_its_client_dies_also_while_a_plugin_hangs() {
     for format in FORMATS {
-        let rig = Rig::new();
-        let fault = rig.fault(format, "hangs", "print-and-hang");
+        let plugin_files = PluginFiles::new();
+        let fault = plugin_files.fault(format, "hangs", "print-and-hang");
         let (mut child, mut stdout) = client("die", format, &[&fault]);
         let mut line = String::new();
         // The plugin's own line: the server's main thread is in the hang now.
@@ -59,8 +59,8 @@ fn the_server_ends_when_its_client_dies_also_while_a_plugin_hangs() {
 #[test]
 fn the_server_ends_when_its_client_exits_with_a_menu_open() {
     for format in FORMATS {
-        let rig = Rig::new();
-        let plugin = rig.shared(format);
+        let plugin_files = PluginFiles::new();
+        let plugin = plugin_files.shared(format);
         let (mut child, stdout) = client("menu", format, &[&plugin]);
         assert!(child.wait().unwrap().success(), "{format}");
         all_gone(stdout);
@@ -68,9 +68,9 @@ fn the_server_ends_when_its_client_exits_with_a_menu_open() {
 }
 
 /// A helper that would last a minute or more, which only the end of its group or job takes with it.
-fn lingering(rig: &Rig, format: Format) -> File {
-    let never = rig.path("never");
-    rig.fault(
+fn lingering(plugin_files: &PluginFiles, format: Format) -> File {
+    let never = plugin_files.path("never");
+    plugin_files.fault(
         format,
         "lingers",
         &format!("fork-and-linger({})", never.display()),
@@ -80,8 +80,8 @@ fn lingering(rig: &Rig, format: Format) -> File {
 #[test]
 fn dropping_the_last_handle_ends_what_the_server_started() {
     for format in FORMATS {
-        let rig = Rig::new();
-        let fault = lingering(&rig, format);
+        let plugin_files = PluginFiles::new();
+        let fault = lingering(&plugin_files, format);
         let (mut child, stdout) = client("drop", format, &[&fault]);
         assert!(child.wait().unwrap().success());
         all_gone(stdout);
@@ -91,9 +91,9 @@ fn dropping_the_last_handle_ends_what_the_server_started() {
 #[test]
 fn a_crash_ends_what_the_server_started() {
     for format in FORMATS {
-        let rig = Rig::new();
-        let fault = lingering(&rig, format);
-        let crash = rig.fault(format, "crashes", "segfault");
+        let plugin_files = PluginFiles::new();
+        let fault = lingering(&plugin_files, format);
+        let crash = plugin_files.fault(format, "crashes", "segfault");
         let (mut child, stdout) = client("crash", format, &[&fault, &crash]);
         assert!(child.wait().unwrap().success());
         all_gone(stdout);

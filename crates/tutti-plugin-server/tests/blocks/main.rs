@@ -84,18 +84,27 @@ fn receive(
 }
 
 /// The fault plugin in `mode`, active.
-fn faulty(server: &Server, rig: &Rig, name: &str, mode: &str) -> (Controller, Processor<f32>) {
-    let file = rig.fault(Format::Clap, name, mode);
+fn faulty(
+    server: &Server,
+    plugin_files: &PluginFiles,
+    name: &str,
+    mode: &str,
+) -> (Controller, Processor<f32>) {
+    let file = plugin_files.fault(Format::Clap, name, mode);
     let mut plugin = load(server, &file);
     let setup = crate::fault::setup_of(&mut plugin);
     get(plugin.activate::<f32>(setup))
 }
 
 /// A plugin whose blocks wait until the returned file is made.
-fn waiting(server: &Server, rig: &Rig, name: &str) -> (Controller, Processor<f32>, Release) {
-    let release = rig.path(&format!("release-{name}"));
+fn waiting(
+    server: &Server,
+    plugin_files: &PluginFiles,
+    name: &str,
+) -> (Controller, Processor<f32>, Release) {
+    let release = plugin_files.path(&format!("release-{name}"));
     let mode = format!("wait-in-process({})", release.display());
-    let (controller, processor) = faulty(server, rig, name, &mode);
+    let (controller, processor) = faulty(server, plugin_files, name, &mode);
     (controller, processor, Release(release))
 }
 
@@ -129,8 +138,8 @@ fn send_once_free(processor: &mut Processor<f32>) {
 
 #[test]
 fn a_miss_is_timed_out_and_what_it_wrote_comes_with_the_next_block() {
-    let (rig, server) = (Rig::new(), server());
-    let (controller, mut processor, release) = waiting(&server, &rig, "miss");
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (controller, mut processor, release) = waiting(&server, &plugin_files, "miss");
     let mut out = Output::new(&Default::default());
     let mut audio = [0.5; FRAMES];
     audio_thread(|| {
@@ -159,8 +168,8 @@ fn a_miss_is_timed_out_and_what_it_wrote_comes_with_the_next_block() {
 
 #[test]
 fn what_was_pushed_for_a_busy_send_is_dropped_and_counted() {
-    let (rig, server) = (Rig::new(), server());
-    let (controller, mut processor) = shared(&server, &rig, Format::Vst3);
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (controller, mut processor) = shared(&server, &plugin_files, Format::Vst3);
     let change = tutti_plugin_client::tutti_plugin_types::ParamChange {
         id: ParamId::new(GAIN),
         value: Normalized::new(0.5).expect("in range"),
@@ -196,8 +205,9 @@ fn what_was_pushed_for_a_busy_send_is_dropped_and_counted() {
 
 #[test]
 fn a_crash_in_process_is_gone() {
-    let (rig, server) = (Rig::new(), server());
-    let (mut controller, mut processor) = faulty(&server, &rig, "crash", "segfault-in-process");
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (mut controller, mut processor) =
+        faulty(&server, &plugin_files, "crash", "segfault-in-process");
     let mut out = Output::new(&Default::default());
     let mut audio = [0.0; FRAMES];
     let error = audio_thread(|| {
@@ -215,8 +225,8 @@ fn a_crash_in_process_is_gone() {
 /// The wait's deadline is a day: only the server's end can end it in the test's time.
 #[test]
 fn a_kill_ends_a_wait_on_a_hung_plugin_at_once() {
-    let (rig, server) = (Rig::new(), server());
-    let (controller, mut processor, _never) = waiting(&server, &rig, "hang");
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (controller, mut processor, _never) = waiting(&server, &plugin_files, "hang");
     let mut out = Output::new(&Default::default());
     let mut audio = [0.0; FRAMES];
     let day = Instant::now() + std::time::Duration::from_secs(86_400);
@@ -237,9 +247,9 @@ fn a_kill_ends_a_wait_on_a_hung_plugin_at_once() {
 
 #[test]
 fn a_hung_plugin_keeps_no_other_plugin_of_the_server_from_its_blocks() {
-    let (rig, server) = (Rig::new(), server());
-    let (hung, mut stuck, release) = waiting(&server, &rig, "stuck");
-    let (other, mut running, free) = waiting(&server, &rig, "running");
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (hung, mut stuck, release) = waiting(&server, &plugin_files, "stuck");
+    let (other, mut running, free) = waiting(&server, &plugin_files, "running");
     free.now();
     let mut out = Output::new(&Default::default());
     let mut audio = [0.0; FRAMES];
@@ -251,16 +261,16 @@ fn a_hung_plugin_keeps_no_other_plugin_of_the_server_from_its_blocks() {
         }
     });
     // The main thread of the server answers too.
-    get(load(&server, &rig.shared(Format::Clap)).ports());
+    get(load(&server, &plugin_files.shared(Format::Clap)).ports());
     release.now();
     drop((hung, other));
 }
 
 #[test]
 fn two_plugins_are_sent_to_and_then_received_from() {
-    let (rig, server) = (Rig::new(), server());
-    let (first, mut a, release_a) = waiting(&server, &rig, "first");
-    let (second, mut b, release_b) = waiting(&server, &rig, "second");
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (first, mut a, release_a) = waiting(&server, &plugin_files, "first");
+    let (second, mut b, release_b) = waiting(&server, &plugin_files, "second");
     let mut out = Output::new(&Default::default());
     let mut audio = [0.0; FRAMES];
     audio_thread(|| {
@@ -278,14 +288,14 @@ fn two_plugins_are_sent_to_and_then_received_from() {
 #[test]
 fn a_dropped_controller_leaves_the_processor_gone_and_a_dropped_processor_does_not_stop_the_controller()
  {
-    let (rig, server) = (Rig::new(), server());
-    let (controller, mut processor, release) = waiting(&server, &rig, "controller");
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (controller, mut processor, release) = waiting(&server, &plugin_files, "controller");
     release.now();
     drop(controller);
     let error = audio_thread(|| send(&mut processor)).expect_err("ended");
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
 
-    let mut plugin = load(&server, &rig.shared(Format::Clap));
+    let mut plugin = load(&server, &plugin_files.shared(Format::Clap));
     let setup = crate::fault::setup_of(&mut plugin);
     let (mut controller, processor) = get(plugin.activate::<f32>(setup));
     drop(processor);
@@ -295,12 +305,12 @@ fn a_dropped_controller_leaves_the_processor_gone_and_a_dropped_processor_does_n
 
 #[test]
 fn deactivation_waits_for_the_block_that_runs() {
-    let (rig, server) = (Rig::new(), server());
-    let (controller, mut processor, release) = waiting(&server, &rig, "deactivate");
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (controller, mut processor, release) = waiting(&server, &plugin_files, "deactivate");
     audio_thread(|| send(&mut processor)).expect("sent");
     let mut deactivated = controller.deactivate(processor);
     // The server's main thread is free while its audio thread is in the plugin.
-    let other = rig.shared(Format::Clap);
+    let other = plugin_files.shared(Format::Clap);
     drop(load(&server, &other));
     assert!(deactivated.try_recv().is_err(), "the block still runs");
     release.now();
@@ -315,9 +325,9 @@ fn deactivation_waits_for_the_block_that_runs() {
 /// the deactivation's limit again.
 #[test]
 fn a_stuck_deactivation_passes_its_limit_while_other_calls_are_answered() {
-    let (rig, server) = (Rig::new(), server());
-    let mut other = load(&server, &rig.shared(Format::Clap));
-    let (controller, mut processor, _release) = waiting(&server, &rig, "deactivate");
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let mut other = load(&server, &plugin_files.shared(Format::Clap));
+    let (controller, mut processor, _release) = waiting(&server, &plugin_files, "deactivate");
     audio_thread(|| send(&mut processor)).expect("sent");
     server.set_timeouts(Timeouts::new().with_load(Duration::from_millis(500)));
     let _deactivated = controller.deactivate(processor);
@@ -336,8 +346,8 @@ fn a_stuck_deactivation_passes_its_limit_while_other_calls_are_answered() {
 
 #[test]
 fn an_activation_too_large_for_the_exchange_is_unsupported() {
-    let (rig, server) = (Rig::new(), server());
-    let mut plugin = load(&server, &rig.shared(Format::Clap));
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let mut plugin = load(&server, &plugin_files.shared(Format::Clap));
     let mut setup = crate::fault::setup_of(&mut plugin);
     setup.max_block = MaxBlock::new(Samples::new(1 << 22)).expect("a block");
     let failed = answer(plugin.activate::<f32>(setup.clone())).expect_err("too large");
@@ -352,8 +362,8 @@ fn an_activation_too_large_for_the_exchange_is_unsupported() {
 
 #[test]
 fn a_value_set_between_a_send_and_its_receive_is_pending_until_a_later_answer() {
-    let (rig, server) = (Rig::new(), server());
-    let file = rig.shared(Format::Clap);
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let file = plugin_files.shared(Format::Clap);
     let mut plugin = load(&server, &file);
     let setup = crate::fault::setup_of(&mut plugin);
     let ports = get(plugin.ports());
@@ -425,17 +435,21 @@ fn normalized(value: f64) -> Normalized {
 }
 
 /// The shared plugin, active.
-fn shared(server: &Server, rig: &Rig, format: Format) -> (Controller, Processor<f32>) {
-    let (controller, processor, _) = shared_reported(server, rig, format);
+fn shared(
+    server: &Server,
+    plugin_files: &PluginFiles,
+    format: Format,
+) -> (Controller, Processor<f32>) {
+    let (controller, processor, _) = shared_reported(server, plugin_files, format);
     (controller, processor)
 }
 
 fn shared_reported(
     server: &Server,
-    rig: &Rig,
+    plugin_files: &PluginFiles,
     format: Format,
 ) -> (Controller, Processor<f32>, Reports) {
-    let (mut plugin, reports) = reported(server, &rig.shared(format), &host());
+    let (mut plugin, reports) = reported(server, &plugin_files.shared(format), &host());
     let setup = crate::fault::setup_of(&mut plugin);
     let (controller, processor) = get(plugin.activate::<f32>(setup));
     (controller, processor, reports)
@@ -443,8 +457,9 @@ fn shared_reported(
 
 #[test]
 fn a_value_the_edit_controller_refuses_is_a_notice() {
-    let (rig, server) = (Rig::new(), server());
-    let (mut controller, processor, mut reports) = shared_reported(&server, &rig, Format::Vst3);
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (mut controller, processor, mut reports) =
+        shared_reported(&server, &plugin_files, Format::Vst3);
     get(controller.restore(&refusing(REFUSE_SET), StatePurpose::Project));
     drop(taken(&mut reports));
     let id = ParamId::new(GAIN);
@@ -462,8 +477,9 @@ fn a_value_the_edit_controller_refuses_is_a_notice() {
 /// which refuses this one.
 #[test]
 fn a_restored_value_is_told_when_the_call_after_it_fails() {
-    let (rig, server) = (Rig::new(), server());
-    let (mut controller, processor, mut reports) = shared_reported(&server, &rig, Format::Vst3);
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (mut controller, processor, mut reports) =
+        shared_reported(&server, &plugin_files, Format::Vst3);
     let id = ParamId::new(GAIN);
     let mut state = refusing(REFUSE_SET);
     state.pending = vec![(id, Normalized::new(0.5).expect("in range"))];
@@ -483,8 +499,8 @@ fn a_restored_value_is_told_when_the_call_after_it_fails() {
 /// The activation the server refuses has satisfied nothing: what the app had not taken is still there.
 #[test]
 fn an_activation_that_fails_leaves_the_notices_unread() {
-    let (rig, server) = (Rig::new(), server());
-    let (mut plugin, mut reports) = reported(&server, &rig.shared(Format::Clap), &host());
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (mut plugin, mut reports) = reported(&server, &plugin_files.shared(Format::Clap), &host());
     drop(taken(&mut reports));
     get(plugin.restore(&refusing(VALUES_CHANGED), StatePurpose::Project));
     let mut setup = crate::fault::setup_of(&mut plugin);
@@ -504,9 +520,9 @@ fn an_activation_that_fails_leaves_the_notices_unread() {
 /// A value set before the answer to a restore is newer than the restored one, and stays.
 #[test]
 fn a_value_set_before_a_restore_is_answered_stays() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     for format in [Format::Clap, Format::Vst3] {
-        let (mut controller, processor) = shared(&server, &rig, format);
+        let (mut controller, processor) = shared(&server, &plugin_files, format);
         let mut state = get(controller.save(StatePurpose::Project));
         let id = ParamId::new(GAIN);
         state.pending = vec![(id, normalized(0.25))];
@@ -521,9 +537,9 @@ fn a_value_set_before_a_restore_is_answered_stays() {
 /// The values of a restore not yet answered are among those a deactivation gives back.
 #[test]
 fn a_deactivation_gives_back_the_values_of_a_restore_not_yet_answered() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     for format in [Format::Clap, Format::Vst3] {
-        let (mut controller, processor) = shared(&server, &rig, format);
+        let (mut controller, processor) = shared(&server, &plugin_files, format);
         let mut state = get(controller.save(StatePurpose::Project));
         state.pending = vec![(ParamId::new(GAIN), normalized(0.25))];
         let restored = controller.restore(&state, StatePurpose::Project);
@@ -536,8 +552,8 @@ fn a_deactivation_gives_back_the_values_of_a_restore_not_yet_answered() {
 
 #[test]
 fn a_restore_that_fails_leaves_the_values_pending() {
-    let (rig, server) = (Rig::new(), server());
-    let (mut controller, processor) = shared(&server, &rig, Format::Clap);
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (mut controller, processor) = shared(&server, &plugin_files, Format::Clap);
     get(controller.restore(&refusing(REFUSE_LOAD), StatePurpose::Project));
     let set = [(ParamId::new(GAIN), Normalized::new(0.5).expect("in range"))];
     controller.set(set[0].0, set[0].1).expect("recorded");
@@ -552,8 +568,8 @@ fn a_restore_that_fails_leaves_the_values_pending() {
 /// it has given none, and counts it.
 #[test]
 fn what_the_plugin_does_not_take_is_counted_by_the_server() {
-    let (rig, server) = (Rig::new(), server());
-    let (controller, mut processor) = shared(&server, &rig, Format::Vst3);
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (controller, mut processor) = shared(&server, &plugin_files, Format::Vst3);
     let unmapped = Event::Midi {
         port: 0,
         channel: 0,
@@ -574,8 +590,8 @@ fn what_the_plugin_does_not_take_is_counted_by_the_server() {
 
 #[test]
 fn a_block_that_does_not_fit_is_invalid_input() {
-    let (rig, server) = (Rig::new(), server());
-    let (controller, mut processor, release) = waiting(&server, &rig, "misfit");
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (controller, mut processor, release) = waiting(&server, &plugin_files, "misfit");
     release.now();
     let mut out = Output::new(&Default::default());
     let mut audio = [0.0; FRAMES];
@@ -621,8 +637,8 @@ fn run_block(processor: &mut Processor<f32>) {
 /// than the block.
 #[test]
 fn a_value_read_after_a_block_is_the_blocks() {
-    let (rig, server) = (Rig::new(), server());
-    let (mut controller, mut processor) = shared(&server, &rig, Format::Vst3);
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (mut controller, mut processor) = shared(&server, &plugin_files, Format::Vst3);
     let value = Normalized::new(0.625).expect("normalized");
     let change = tutti_plugin_client::tutti_plugin_types::ParamChange {
         id: ParamId::new(GAIN),
@@ -637,10 +653,10 @@ fn a_value_read_after_a_block_is_the_blocks() {
 
 #[test]
 fn a_gesture_ends_with_its_activation_and_with_the_server() {
-    let rig = Rig::new();
+    let plugin_files = PluginFiles::new();
     for end_by_kill in [false, true] {
         let server = server();
-        let (mut controller, mut processor) = shared(&server, &rig, Format::Clap);
+        let (mut controller, mut processor) = shared(&server, &plugin_files, Format::Clap);
         controller
             .set(
                 ParamId::new(SCRIPT),
@@ -682,8 +698,8 @@ const MANY: usize = 1100;
 /// either process: more than a thousand load, activate, run a block and close.
 #[test]
 fn a_server_runs_a_thousand_plugins() {
-    let (rig, server) = (Rig::new(), server());
-    let file = rig.shared(Format::Vst3);
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let file = plugin_files.shared(Format::Vst3);
     let mut plugins: Vec<_> = (0..MANY)
         .map(|_| {
             let mut plugin = load(&server, &file);
@@ -703,8 +719,8 @@ fn a_server_runs_a_thousand_plugins() {
 /// is read before any wake: the server gives its controller what the blocks left before it reads one.
 #[test]
 fn a_value_read_right_after_a_block_is_the_blocks() {
-    let (rig, server) = (Rig::new(), server());
-    let (mut controller, mut processor) = shared(&server, &rig, Format::Vst3);
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (mut controller, mut processor) = shared(&server, &plugin_files, Format::Vst3);
     let id = ParamId::new(GAIN);
     let mut out = Output::new(&Default::default());
     let mut audio = [0.0; FRAMES * 2];

@@ -5,7 +5,7 @@ use tutti_plugin_types::Error;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3::{Category, ClassId, Host as Binding, HostExtensions, Inactive, Module, Plugin};
 
-use crate::editor::Resize;
+use crate::editor::ResizeAnswer;
 use crate::format::only;
 use crate::menu::Menus;
 use crate::vst3::Requests;
@@ -24,7 +24,7 @@ pub(crate) fn load(
     path: &Path,
     uid: Option<&ClassUid>,
     host: &Host,
-    resize: Resize,
+    resize: ResizeAnswer,
     menus: Menus,
 ) -> Result<Plugin<Inactive>, Error> {
     let call = "load";

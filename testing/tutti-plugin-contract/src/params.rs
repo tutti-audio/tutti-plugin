@@ -3,7 +3,7 @@
 use tutti_plugin_types::{ParamFlags, ParamId, ParamInfo};
 
 use crate::Format;
-use crate::cases::{Case, Ctx, chain, close, configure, load, trigger_plugin};
+use crate::cases::{Case, CaseContext, chain, close, configure, load, trigger_plugin};
 use crate::ids::Ids;
 use crate::spec::{self, Param, trigger};
 
@@ -76,20 +76,20 @@ fn params_of(plugin: &mut crate::hosting::Plugin) -> Vec<ParamInfo> {
 
 /// Every parameter, in the plugin's order: id, name, group path (CLAP `Voices/Filter` and VST 3's unit chain are one
 /// `["Voices", "Filter"]`), range, steps, default and flags (read-only `Meter`, hidden `Hidden`, automatable `Gain`).
-fn params_are_the_test_plugins(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn params_are_the_test_plugins(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let params = params_of(&mut plugin);
     assert_eq!(params.len(), spec::PARAMS.len(), "{params:?}");
     for (info, expected) in params.iter().zip(&spec::PARAMS) {
-        assert_param(ctx.format, info, expected);
+        assert_param(context.format, info, expected);
     }
     close(plugin);
 }
 
 /// A parameter the layer cannot read is an error at its position in the plugin's own list, saying why, and every other
 /// position holds its parameter.
-fn unreadable_param_is_an_error_at_its_position(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn unreadable_param_is_an_error_at_its_position(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     configure(&mut plugin, spec::script::MALFORMED_PARAM);
     let answered = plugin.params().unwrap_or_else(|e| panic!("params: {e}"));
     assert_eq!(answered.len(), spec::PARAMS.len(), "{answered:?}");
@@ -102,14 +102,14 @@ fn unreadable_param_is_an_error_at_its_position(ctx: &Ctx<'_>) {
             let reason = chain(error);
             assert!(reason.starts_with("params: parameter 1 "), "{reason}");
             assert!(
-                reason.contains(spec::unreadable_param_cause(ctx.format)),
+                reason.contains(spec::unreadable_param_cause(context.format)),
                 "{reason}"
             );
         } else {
             let info = item
                 .as_ref()
                 .unwrap_or_else(|e| panic!("parameter {index}: {}", chain(e)));
-            assert_param(ctx.format, info, expected);
+            assert_param(context.format, info, expected);
         }
     }
     close(plugin);
@@ -117,21 +117,21 @@ fn unreadable_param_is_an_error_at_its_position(ctx: &Ctx<'_>) {
 
 /// Where a plugin answers the identity for the plain value of a stepped parameter, the steps are still its declared
 /// step count: the range is what it answered, the steps are never derived from it.
-fn steps_are_the_step_count_not_the_conversion(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn steps_are_the_step_count_not_the_conversion(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     configure(&mut plugin, spec::script::IDENTITY_PLAIN);
     let params = params_of(&mut plugin);
     for (info, expected) in params.iter().zip(&spec::PARAMS) {
         let stepped = spec::IDENTITY_STEPPED.iter().find(|p| p.id == expected.id);
-        assert_param(ctx.format, info, stepped.unwrap_or(expected));
+        assert_param(context.format, info, stepped.unwrap_or(expected));
     }
     close(plugin);
 }
 
 /// CLAP's `IS_BYPASS`, `IS_ENUM` and `IS_PERIODIC` and VST 3's `kIsBypass`, `kIsList` and `kIsWrapAround` are the
 /// layer's `BYPASS`, `ENUM` and `PERIODIC`.
-fn bypass_enum_and_periodic_are_told(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn bypass_enum_and_periodic_are_told(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::EXTRA_FLAGS);
     let params = params_of(&mut plugin);
     assert_eq!(

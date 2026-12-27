@@ -151,7 +151,7 @@ use tutti_plugin_host::{Editor, EditorSize};
 use tutti_plugin_wire::MAX_MESSAGE;
 use tutti_rt_main_thread::MainThreadMarker;
 
-use crate::inbox::{Event, Inbox, Taker};
+use crate::inbox::{DrainKind, Event, Inbox};
 use crate::os::{MainLoop, Served, Waker, WindowId, Woken};
 use crate::plugins::Plugins;
 
@@ -220,14 +220,14 @@ pub fn run() -> u8 {
     };
     let (queue, events) = mpsc::channel();
     let mut plugins = Plugins::new(main, sender, waker.clone());
-    let audio = plugins.audio_ends();
+    let audio = plugins.ara_audio_ends();
     let reader = thread::Builder::new()
         .name("tp-server-read".to_owned())
         .spawn(move || {
             let ended = move || audio.end();
             read(receiver, &queue, &waker, ended);
         });
-    if reader.is_err() || !plugins.greet() {
+    if reader.is_err() || !plugins.send_hello() {
         return 1;
     }
     let mut server = Server {
@@ -252,8 +252,8 @@ struct Server {
 impl Server {
     /// Takes one request, what was raised and what happened to the windows; true when there was
     /// anything, or may be more.
-    fn take(&mut self, taker: Taker) -> bool {
-        let asked = match self.inbox.next(taker) {
+    fn take(&mut self, drain_kind: DrainKind) -> bool {
+        let asked = match self.inbox.next(drain_kind) {
             Some(Event::Message(message, handles)) => {
                 if !self.plugins.request(&message, handles) {
                     self.ended = Some(1);
@@ -269,7 +269,7 @@ impl Server {
         if self.ended.is_some() {
             return true;
         }
-        let attended = self.plugins.attend();
+        let attended = self.plugins.handle_wakes();
         let more = self.plugins.windows();
         asked || attended || more
     }
@@ -280,7 +280,7 @@ impl Server {
         // With more that may be waiting, the wait only looks. No plugin is on the stack here: what waited to end is
         // done first, and again after the take, for what that brought.
         self.plugins.finish();
-        let more = self.take(Taker::Pass);
+        let more = self.take(DrainKind::FullPass);
         if self.ended.is_some() {
             return self.ended;
         }
@@ -301,7 +301,7 @@ impl Served for Server {
     fn turn(&mut self) {
         if self.ended.is_none() {
             Editor::defer_destroy(|| {
-                self.take(Taker::Turn);
+                self.take(DrainKind::RunLoopTurn);
                 // The loop may have called any plugin, and what one raises on this thread runs no wake.
                 self.plugins.serve(Woken {
                     ready: Vec::new(),

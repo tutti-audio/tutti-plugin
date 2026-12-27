@@ -59,12 +59,12 @@ fn end_of(reports: &mut Reports) -> Exit {
 #[test]
 fn a_crash_is_told_to_every_stream_and_to_who_awaits_it() {
     for format in FORMATS {
-        let (rig, server) = (Rig::new(), server());
-        let file = rig.shared(format);
+        let (plugin_files, server) = (PluginFiles::new(), server());
+        let file = plugin_files.shared(format);
         let (_first, mut first) = reported(&server, &file, &host());
         let (_second, mut second) = reported(&server, &file, &host());
         let awaited = server.ended();
-        let fault = rig.fault(format, "crashes", "segfault");
+        let fault = plugin_files.fault(format, "crashes", "segfault");
         let error = answer(server.load(fault.source(), &host())).expect_err("crashed");
         assert_eq!(error.kind(), ErrorKind::Gone, "{format}: {error}");
 
@@ -80,10 +80,10 @@ fn a_crash_is_told_to_every_stream_and_to_who_awaits_it() {
 #[test]
 fn a_server_past_the_load_limit_is_killed() {
     for format in FORMATS {
-        let (rig, server) = (Rig::new(), server());
-        let (_other, mut reports) = reported(&server, &rig.shared(format), &host());
+        let (plugin_files, server) = (PluginFiles::new(), server());
+        let (_other, mut reports) = reported(&server, &plugin_files.shared(format), &host());
         server.set_timeouts(Timeouts::new().with_load(SHORT));
-        let fault = rig.fault(format, "hangs", "hang");
+        let fault = plugin_files.fault(format, "hangs", "hang");
         let error = answer(server.load(fault.source(), &host())).expect_err("hangs");
         assert_eq!(error.kind(), ErrorKind::Gone, "{format}: {error}");
         assert_eq!(
@@ -98,12 +98,15 @@ fn a_server_past_the_load_limit_is_killed() {
 /// answer.
 #[test]
 fn a_limit_counts_for_the_oldest_call_alone() {
-    let (rig, server) = (Rig::new(), server());
-    let mut other = load(&server, &rig.shared(Format::Clap));
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let mut other = load(&server, &plugin_files.shared(Format::Clap));
     server.set_timeouts(Timeouts::new().with_call(SHORT).with_load(LIMIT));
-    let release = rig.path("release");
+    let release = plugin_files.path("release");
     let mode = format!("wait-for-file({})", release.display());
-    let loading = server.load(rig.fault(Format::Clap, "slow", &mode).source(), &host());
+    let loading = server.load(
+        plugin_files.fault(Format::Clap, "slow", &mode).source(),
+        &host(),
+    );
     let ports = other.ports();
     thread::sleep(SHORT * 3);
     assert_eq!(server.exit_status(), None, "a healthy server was killed");
@@ -115,9 +118,12 @@ fn a_limit_counts_for_the_oldest_call_alone() {
 /// Without limits a hung server stays until it is killed, which a thread that may not wait can do.
 #[test]
 fn a_server_is_not_killed_by_default_and_a_killer_kills_it() {
-    let (rig, server) = (Rig::new(), server());
-    let (_other, mut reports) = reported(&server, &rig.shared(Format::Clap), &host());
-    let loading = server.load(rig.fault(Format::Clap, "hangs", "hang").source(), &host());
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (_other, mut reports) = reported(&server, &plugin_files.shared(Format::Clap), &host());
+    let loading = server.load(
+        plugin_files.fault(Format::Clap, "hangs", "hang").source(),
+        &host(),
+    );
     thread::sleep(SHORT * 3);
     assert_eq!(server.exit_status(), None);
     assert_eq!(reports.try_next(), None);
@@ -133,11 +139,14 @@ fn a_server_is_not_killed_by_default_and_a_killer_kills_it() {
 
 #[test]
 fn a_block_past_its_limit_ends_the_server() {
-    let (rig, server) = (Rig::new(), server());
-    let release = rig.path("never");
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let release = plugin_files.path("never");
     let mode = format!("wait-in-process({})", release.display());
-    let (mut plugin, mut reports) =
-        reported(&server, &rig.fault(Format::Clap, "block", &mode), &host());
+    let (mut plugin, mut reports) = reported(
+        &server,
+        &plugin_files.fault(Format::Clap, "block", &mode),
+        &host(),
+    );
     let ports = get(plugin.ports());
     // No input is active, so a block needs no audio.
     let layout = Layout::new(

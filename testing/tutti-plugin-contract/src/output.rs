@@ -15,7 +15,7 @@ use tutti_plugin_types::{
 use tutti_shared_plugin::transcript::note_address;
 use tutti_units::{Amplitude, Losses, Normalized, Pan, Samples, Semitones, Velocity};
 
-use crate::cases::{Case, Ctx, configure_controller, trigger_controller};
+use crate::cases::{Case, CaseContext, configure_controller, trigger_controller};
 use crate::events::{Seen, count, heard, key, start, start_with};
 use crate::process::{Audio, end, main_signal, on_audio_thread, run_block};
 use crate::{Format, spec};
@@ -257,13 +257,13 @@ fn events_of<'a>(format: Format, out: &'a Output) -> Vec<Timed<OutEvent<'a>>> {
 
 /// Notes with the ids the plugin gave them, its own range's included, channel voice messages, note expressions and
 /// SysEx messages, by offset.
-fn the_events_arrive(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = start(ctx, spec::script::EMIT);
+fn the_events_arrive(context: &CaseContext<'_>) {
+    let (controller, mut processor) = start(context, spec::script::EMIT);
     let mut out = Output::new(&Capacity::default());
     written(&mut processor, &mut out);
     assert_eq!(
-        events_of(ctx.format, &out),
-        written_events(ctx.format),
+        events_of(context.format, &out),
+        written_events(context.format),
         "the events the plugin wrote"
     );
     end(controller, processor);
@@ -274,32 +274,32 @@ const SYSEX_ROOM: u32 = 10;
 
 /// A SysEx message that does not fit whole is dropped, never cut, and counted: in `output_lost` when the activation's
 /// room is what it does not fit, and in the output's count when the output's is.
-fn a_sysex_message_that_does_not_fit(ctx: &Ctx<'_>) {
-    let fitted: Vec<_> = written_events(ctx.format)
+fn a_sysex_message_that_does_not_fit(context: &CaseContext<'_>) {
+    let fitted: Vec<_> = written_events(context.format)
         .into_iter()
-        .filter(|e| e.value != sysex(ctx.format, 1).value)
+        .filter(|e| e.value != sysex(context.format, 1).value)
         .collect();
 
-    let (controller, mut processor) = start_with(ctx, spec::script::EMIT, |setup| {
+    let (controller, mut processor) = start_with(context, spec::script::EMIT, |setup| {
         setup.capacity.out_sysex_bytes = count(SYSEX_ROOM);
     });
     let mut out = Output::new(&Capacity::default());
     written(&mut processor, &mut out);
-    assert_eq!(events_of(ctx.format, &out), fitted);
-    assert_eq!(out.losses(), Losses::refused(not_carried(ctx.format)));
+    assert_eq!(events_of(context.format, &out), fitted);
+    assert_eq!(out.losses(), Losses::refused(not_carried(context.format)));
     assert_eq!(processor.counts().output_lost, Losses::refused(1));
     end(controller, processor);
 
-    let (controller, mut processor) = start(ctx, spec::script::EMIT);
+    let (controller, mut processor) = start(context, spec::script::EMIT);
     let mut out = Output::new(&Capacity {
         out_sysex_bytes: count(SYSEX_ROOM),
         ..Capacity::default()
     });
     written(&mut processor, &mut out);
-    assert_eq!(events_of(ctx.format, &out), fitted);
+    assert_eq!(events_of(context.format, &out), fitted);
     assert_eq!(
         out.losses(),
-        Losses::refused(not_carried(ctx.format)) + Losses::lost(1)
+        Losses::refused(not_carried(context.format)) + Losses::lost(1)
     );
     assert_eq!(processor.counts().output_lost, Losses::ZERO);
     end(controller, processor);
@@ -307,14 +307,14 @@ fn a_sysex_message_that_does_not_fit(ctx: &Ctx<'_>) {
 
 /// Every parameter change, with its offset, in offset order: the two parameters of a format that writes a queue for
 /// each are merged.
-fn the_values_arrive(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, spec::script::EMIT);
+fn the_values_arrive(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, spec::script::EMIT);
     let mut out = Output::new(&Capacity::default());
     written(&mut processor, &mut out);
-    assert_eq!(out.params(), written_values(ctx.format));
-    assert_eq!(out.losses(), Losses::refused(not_carried(ctx.format)));
+    assert_eq!(out.params(), written_values(context.format));
+    assert_eq!(out.losses(), Losses::refused(not_carried(context.format)));
     assert_eq!(processor.counts().output_lost, Losses::ZERO);
-    let gesture: Vec<Notice> = match ctx.format {
+    let gesture: Vec<Notice> = match context.format {
         Format::Clap => [EditKind::Begin, EditKind::End]
             .map(|kind| Notice::Edit {
                 id: ParamId::new(spec::id::GAIN),
@@ -328,8 +328,8 @@ fn the_values_arrive(ctx: &Ctx<'_>) {
 }
 
 /// With room for two events and one value, the output keeps the first of each and counts the rest.
-fn a_full_output(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = start(ctx, spec::script::EMIT);
+fn a_full_output(context: &CaseContext<'_>) {
+    let (controller, mut processor) = start(context, spec::script::EMIT);
     let mut out = Output::new(&Capacity {
         out_events: count(2),
         out_param_changes: count(1),
@@ -337,14 +337,14 @@ fn a_full_output(ctx: &Ctx<'_>) {
     });
     written(&mut processor, &mut out);
     // Of the events, two are kept; of the three values, one.
-    let values_lost = written_values(ctx.format).len().saturating_sub(1) as u64;
-    let more = written_events(ctx.format).len() as u64 - 2 + values_lost;
+    let values_lost = written_values(context.format).len().saturating_sub(1) as u64;
+    let more = written_events(context.format).len() as u64 - 2 + values_lost;
     assert_eq!(out.events().len(), 2);
-    let values = written_values(ctx.format);
+    let values = written_values(context.format);
     assert_eq!(out.params(), &values[..values.len().min(1)]);
     assert_eq!(
         out.losses(),
-        Losses::refused(not_carried(ctx.format)) + Losses::lost(more)
+        Losses::refused(not_carried(context.format)) + Losses::lost(more)
     );
     end(controller, processor);
 }
@@ -397,14 +397,20 @@ fn written_again(format: Format) -> Vec<Timed<OutEvent<'static>>> {
 }
 
 /// Each block's lists are its own; the count is cumulative; a block that does not run leaves them empty.
-fn each_block_anew(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, spec::script::EMIT);
+fn each_block_anew(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, spec::script::EMIT);
     let mut out = Output::new(&Capacity::default());
     written(&mut processor, &mut out);
     written(&mut processor, &mut out);
-    assert_eq!(events_of(ctx.format, &out), written_again(ctx.format));
-    assert_eq!(out.params(), written_values(ctx.format));
-    assert_eq!(out.losses(), Losses::refused(2 * not_carried(ctx.format)));
+    assert_eq!(
+        events_of(context.format, &out),
+        written_again(context.format)
+    );
+    assert_eq!(out.params(), written_values(context.format));
+    assert_eq!(
+        out.losses(),
+        Losses::refused(2 * not_carried(context.format))
+    );
 
     written(&mut processor, &mut out);
     configure_controller(&mut controller, spec::script::REFUSE_PROCESS);
@@ -422,12 +428,12 @@ fn each_block_anew(ctx: &Ctx<'_>) {
 
 /// What the plugin answers to a block is what the block returns: CLAP's four answers, and `Continue` for VST 3, which
 /// has none.
-fn a_status(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn a_status(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let mut out = Output::new(&Capacity::default());
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
-    for (told, status) in spec::statuses(ctx.format) {
+    for (told, status) in spec::statuses(context.format) {
         trigger_controller(&mut controller, 0, told, None);
         let answered =
             on_audio_thread(|| run_block(&mut processor, &mut out, &inputs, &mut outputs));
@@ -438,8 +444,8 @@ fn a_status(ctx: &Ctx<'_>) {
 
 /// The test plugin's own notes: each note on and off it is given comes out an octave up, on its
 /// frame.
-fn notes_come_back(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = start(ctx, spec::script::ECHO);
+fn notes_come_back(context: &CaseContext<'_>) {
+    let (controller, mut processor) = start(context, spec::script::ECHO);
     let mut out = Output::new(&Capacity::default());
     for (offset, event) in [(3, on(60, None)), (9, off(60, None))] {
         processor
@@ -460,12 +466,12 @@ fn notes_come_back(ctx: &Ctx<'_>) {
 }
 
 /// One plugin sends its notes as MIDI messages, which come out as notes; pushed to a second one, they are heard as such, the Note On of velocity 0 as the end of its note.
-fn midi_notes_reach_the_next_plugin(ctx: &Ctx<'_>) {
-    let (sender_controller, mut sender) = start(ctx, spec::script::MIDI_NOTES);
+fn midi_notes_reach_the_next_plugin(context: &CaseContext<'_>) {
+    let (sender_controller, mut sender) = start(context, spec::script::MIDI_NOTES);
     let mut sent = Output::new(&Capacity::default());
     written(&mut sender, &mut sent);
 
-    let (mut controller, mut receiver) = start(ctx, 0);
+    let (mut controller, mut receiver) = start(context, 0);
     for event in sent.events() {
         assert!(
             matches!(

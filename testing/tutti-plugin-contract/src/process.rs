@@ -21,7 +21,7 @@ use tutti_shared_plugin::transcript::{Kind, Saved};
 use tutti_units::{Frame, Losses, Normalized, SampleRate, Samples};
 
 use crate::cases::{
-    Case, Ctx, configure, configure_controller, controller_transcripts, load, transcripts,
+    Case, CaseContext, configure, configure_controller, controller_transcripts, load, transcripts,
     trigger_controller,
 };
 use crate::spec::trigger;
@@ -35,10 +35,10 @@ const FRAMES: usize = 64;
 /// The cases of the audio path.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
     let mut list: Vec<(&'static str, Case)> = vec![
-        ("a_block_hears_the_main_and_aux_inputs", |ctx| {
-            hears_both::<f32>(ctx);
+        ("a_block_hears_the_main_and_aux_inputs", |context| {
+            hears_both::<f32>(context);
         }),
-        ("a_block_runs_in_f64", |ctx| hears_both::<f64>(ctx)),
+        ("a_block_runs_in_f64", |context| hears_both::<f64>(context)),
         (
             "an_inactive_aux_input_is_silent_to_the_plugin",
             an_inactive_aux_input_is_silent,
@@ -158,22 +158,22 @@ fn audio_thread_calls(format: Format) -> Vec<(&'static str, Case)> {
 }
 
 /// An activation in 64-bit samples is refused, the plugin comes back and activates in 32-bit ones.
-fn f64_gives_the_plugin_back(ctx: &Ctx<'_>) {
-    let plugin = load(ctx);
+fn f64_gives_the_plugin_back(context: &CaseContext<'_>) {
+    let plugin = load(context);
     let failed = plugin
-        .activate::<f64>(setup(layout(ctx, false)))
+        .activate::<f64>(setup(layout(context, false)))
         .expect_err("64-bit samples");
     let (plugin, error) = failed.into_parts();
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     let (controller, processor) = plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
     end(controller, processor);
 }
 
 /// A unit whose render says it is invalidated is gone: the block fails and the app is told to load it again.
-fn an_invalidated_unit_is_gone(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = crate::events::start(ctx, 0);
+fn an_invalidated_unit_is_gone(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = crate::events::start(context, 0);
     trigger_controller(&mut controller, 0, trigger::INVALIDATE, None);
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
@@ -292,8 +292,8 @@ pub(crate) fn on_audio_thread<T: Send>(run: impl FnOnce() -> T + Send) -> T {
 
 /// One stereo block of the test signal on an audio thread, which must not fail.
 #[cfg(all(unix, not(target_os = "macos")))]
-pub(crate) fn run_a_block(ctx: &Ctx<'_>, processor: &mut Processor<f32>) {
-    let inputs: Vec<Audio<f32>> = layout(ctx, false)
+pub(crate) fn run_a_block(context: &CaseContext<'_>, processor: &mut Processor<f32>) {
+    let inputs: Vec<Audio<f32>> = layout(context, false)
         .inputs()
         .iter()
         .flatten()
@@ -309,9 +309,9 @@ pub(crate) fn setup(layout: Layout) -> Setup {
     Setup::new(SampleRate::HZ_44100, block, layout)
 }
 
-pub(crate) fn layout(ctx: &Ctx<'_>, aux: bool) -> Layout {
+pub(crate) fn layout(context: &CaseContext<'_>, aux: bool) -> Layout {
     Layout::new(
-        &spec::ports(ctx.format),
+        &spec::ports(context.format),
         vec![Some(ChannelMap::STEREO), aux.then_some(ChannelMap::MONO)],
         vec![Some(ChannelMap::STEREO)],
     )
@@ -319,8 +319,12 @@ pub(crate) fn layout(ctx: &Ctx<'_>, aux: bool) -> Layout {
 }
 
 /// The test plugin scripted with `word` and activated for `F` with `layout`.
-fn activated<F: Float>(ctx: &Ctx<'_>, word: u32, layout: Layout) -> (Controller, Processor<F>) {
-    let mut plugin = load(ctx);
+fn activated<F: Float>(
+    context: &CaseContext<'_>,
+    word: u32,
+    layout: Layout,
+) -> (Controller, Processor<F>) {
+    let mut plugin = load(context);
     configure(&mut plugin, word);
     plugin
         .activate::<F>(setup(layout))
@@ -356,8 +360,8 @@ fn assert_tagged<F: Float>(out: &Audio<F>, frames: usize, aux: bool) {
 }
 
 /// Every active input reaches the plugin and its output comes back, in `F`, over two blocks.
-fn hears_both<F: Float>(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = activated::<F>(ctx, 0, layout(ctx, true));
+fn hears_both<F: Float>(context: &CaseContext<'_>) {
+    let (controller, mut processor) = activated::<F>(context, 0, layout(context, true));
     for _ in 0..2 {
         let inputs = [main_signal::<F>(2, FRAMES), aux_signal::<F>(FRAMES)];
         let mut outputs = [Audio::unwritten(2, FRAMES)];
@@ -369,28 +373,28 @@ fn hears_both<F: Float>(ctx: &Ctx<'_>) {
 }
 
 /// An aux input the layout leaves off takes no view, and the plugin is handed it as silence, flagged as such.
-fn an_inactive_aux_input_is_silent(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+fn an_inactive_aux_input_is_silent(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated::<f32>(context, 0, layout(context, false));
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect("a block");
     assert_tagged(&outputs[0], FRAMES, false);
     assert_eq!(
         controller_records(&mut controller, Kind::BusSilence),
-        [(0, 0.0), (1, spec::silent_input_mask(ctx.format))]
+        [(0, 0.0), (1, spec::silent_input_mask(context.format))]
     );
     end(controller, processor);
 }
 
 /// An output the layout leaves off takes no view; the block runs and the plugin is handed the port.
-fn an_inactive_output_takes_no_view(ctx: &Ctx<'_>) {
+fn an_inactive_output_takes_no_view(context: &CaseContext<'_>) {
     let off = Layout::new(
-        &spec::ports(ctx.format),
+        &spec::ports(context.format),
         vec![Some(ChannelMap::STEREO), None],
         vec![None],
     )
     .expect("one entry per audio port");
-    let (mut controller, mut processor) = activated::<f32>(ctx, 0, off);
+    let (mut controller, mut processor) = activated::<f32>(context, 0, off);
     block(
         &mut processor,
         FRAMES,
@@ -401,20 +405,20 @@ fn an_inactive_output_takes_no_view(ctx: &Ctx<'_>) {
     .expect("a block");
     assert_eq!(
         controller_records(&mut controller, Kind::BusChannels),
-        spec::block_ports(ctx.format)
+        spec::block_ports(context.format)
     );
     end(controller, processor);
 }
 
 /// A layout that narrows the main ports to mono is what the blocks carry.
-fn a_mono_layout_processes_mono(ctx: &Ctx<'_>) {
+fn a_mono_layout_processes_mono(context: &CaseContext<'_>) {
     let mono = Layout::new(
-        &spec::ports(ctx.format),
+        &spec::ports(context.format),
         vec![Some(ChannelMap::MONO), None],
         vec![Some(ChannelMap::MONO)],
     )
     .expect("one entry per audio port");
-    let (controller, mut processor) = activated::<f32>(ctx, 0, mono);
+    let (controller, mut processor) = activated::<f32>(context, 0, mono);
     let mut outputs = [Audio::unwritten(1, FRAMES)];
     block(
         &mut processor,
@@ -429,9 +433,9 @@ fn a_mono_layout_processes_mono(ctx: &Ctx<'_>) {
 }
 
 /// The samples a plugin leaves are zero, not what the buffer had.
-fn an_output_the_plugin_does_not_write_is_silent(ctx: &Ctx<'_>) {
+fn an_output_the_plugin_does_not_write_is_silent(context: &CaseContext<'_>) {
     let (controller, mut processor) =
-        activated::<f32>(ctx, spec::script::SILENT, layout(ctx, false));
+        activated::<f32>(context, spec::script::SILENT, layout(context, false));
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(
         &mut processor,
@@ -447,10 +451,10 @@ fn an_output_the_plugin_does_not_write_is_silent(ctx: &Ctx<'_>) {
 
 /// The activation reports the plugin's 137 frames, and the frame `i` of the output of `Delay` is the input's frame
 /// `i - latency` by that report, across blocks.
-fn delay_mode_delays_by_its_latency(ctx: &Ctx<'_>) {
+fn delay_mode_delays_by_its_latency(context: &CaseContext<'_>) {
     const BLOCK: usize = 100;
     let (controller, mut processor) =
-        activated::<f32>(ctx, spec::script::DELAY, layout(ctx, false));
+        activated::<f32>(context, spec::script::DELAY, layout(context, false));
     let whole = main_signal::<f32>(2, 2 * BLOCK);
     let mut got: [Vec<f32>; 2] = Default::default();
     for n in 0..2 {
@@ -473,15 +477,15 @@ fn delay_mode_delays_by_its_latency(ctx: &Ctx<'_>) {
 }
 
 /// Each block tells the plugin its frame count, the steady time when there is one, and every port's channels.
-fn each_block_tells_its_frames_time_and_ports(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, true));
+fn each_block_tells_its_frames_time_and_ports(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated::<f32>(context, 0, layout(context, true));
     for (frames, time) in [(64, None), (32, Some(48_000)), (16, Some(48_032))] {
         let inputs = [main_signal(2, frames), aux_signal(frames)];
         let mut outputs = [Audio::unwritten(2, frames)];
         block(&mut processor, frames, time, &inputs, &mut outputs).expect("a block");
     }
     // An Audio Unit is always given a sample time: the host's own count where the app gives none.
-    let untimed = match ctx.format {
+    let untimed = match context.format {
         Format::Clap | Format::Vst3 => -1.0,
         Format::Au => 0.0,
     };
@@ -490,13 +494,13 @@ fn each_block_tells_its_frames_time_and_ports(ctx: &Ctx<'_>) {
         [(64, untimed), (32, 48_000.0), (16, 48_032.0)]
     );
     let ports = controller_records(&mut controller, Kind::BusChannels);
-    assert_eq!(ports, spec::block_ports(ctx.format).repeat(3));
+    assert_eq!(ports, spec::block_ports(context.format).repeat(3));
     end(controller, processor);
 }
 
 /// Processing starts with the first block and once, not at activation.
-fn processing_starts_with_the_first_block(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+fn processing_starts_with_the_first_block(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated::<f32>(context, 0, layout(context, false));
     assert_eq!(
         controller_records(&mut controller, Kind::StartProcessing),
         []
@@ -520,10 +524,10 @@ fn processing_starts_with_the_first_block(ctx: &Ctx<'_>) {
 }
 
 /// After a reset the plugin holds none of the audio before it, and it was told to clear.
-fn reset_clears_the_plugins_audio(ctx: &Ctx<'_>) {
+fn reset_clears_the_plugins_audio(context: &CaseContext<'_>) {
     const BLOCK: usize = 100;
     let (mut controller, mut processor) =
-        activated::<f32>(ctx, spec::script::DELAY, layout(ctx, false));
+        activated::<f32>(context, spec::script::DELAY, layout(context, false));
     let run = |processor: &mut Processor<f32>| {
         let mut outputs = [Audio::unwritten(2, BLOCK)];
         block(
@@ -546,15 +550,15 @@ fn reset_clears_the_plugins_audio(ctx: &Ctx<'_>) {
     let seen: Vec<Kind> = after.records[before..]
         .iter()
         .map(|r| r.kind)
-        .filter(|kind| spec::reset_records(ctx.format).contains(kind))
+        .filter(|kind| spec::reset_records(context.format).contains(kind))
         .collect();
-    assert_eq!(seen, spec::reset_records(ctx.format));
+    assert_eq!(seen, spec::reset_records(context.format));
     end(controller, processor);
 }
 
 /// A reset of a processor whose controller was dropped says that it did nothing.
-fn a_reset_without_a_controller_is_gone(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+fn a_reset_without_a_controller_is_gone(context: &CaseContext<'_>) {
+    let (controller, mut processor) = activated::<f32>(context, 0, layout(context, false));
     drop(controller);
     let error = on_audio_thread(|| assert_no_alloc(|| processor.reset()))
         .expect_err("the activation ended");
@@ -564,8 +568,8 @@ fn a_reset_without_a_controller_is_gone(ctx: &Ctx<'_>) {
 }
 
 /// A reset on the thread that loaded the plugin is refused and the plugin is not told.
-fn a_reset_on_the_plugins_main_thread_is_refused(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+fn a_reset_on_the_plugins_main_thread_is_refused(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated::<f32>(context, 0, layout(context, false));
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(
         &mut processor,
@@ -584,15 +588,15 @@ fn a_reset_on_the_plugins_main_thread_is_refused(ctx: &Ctx<'_>) {
     let after = controller_transcripts(&mut controller).swap_remove(0);
     let told = after.records[before..]
         .iter()
-        .filter(|r| spec::reset_records(ctx.format).contains(&r.kind))
+        .filter(|r| spec::reset_records(context.format).contains(&r.kind))
         .count();
     assert_eq!(told, 0, "the plugin was told");
     end(controller, processor);
 }
 
 /// A plugin that will not stop processing was not reset, and the reset says so.
-fn a_reset_the_plugin_refuses_is_an_error(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+fn a_reset_the_plugin_refuses_is_an_error(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated::<f32>(context, 0, layout(context, false));
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(
         &mut processor,
@@ -617,8 +621,8 @@ fn a_reset_the_plugin_refuses_is_an_error(ctx: &Ctx<'_>) {
 }
 
 /// A plugin that processed is stopped before it is deactivated.
-fn deactivation_stops_processing(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+fn deactivation_stops_processing(context: &CaseContext<'_>) {
+    let (controller, mut processor) = activated::<f32>(context, 0, layout(context, false));
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(
         &mut processor,
@@ -652,8 +656,8 @@ fn deactivation_stops_processing(ctx: &Ctx<'_>) {
 }
 
 /// A block the plugin fails is an error with the binding's as its cause, and is counted; the next one runs.
-fn a_failing_block_is_an_error_and_counted(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+fn a_failing_block_is_an_error_and_counted(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated::<f32>(context, 0, layout(context, false));
     configure_controller(&mut controller, spec::script::REFUSE_PROCESS);
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
@@ -673,8 +677,8 @@ fn a_failing_block_is_an_error_and_counted(ctx: &Ctx<'_>) {
 
 /// A block longer than the activation's, with a view too few or too many, or a view of other channels, is
 /// `InvalidInput`, counted, and never reaches the plugin.
-fn a_block_that_does_not_fit_is_invalid_input(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+fn a_block_that_does_not_fit_is_invalid_input(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated::<f32>(context, 0, layout(context, false));
     let long = MAX_BLOCK + 1;
     let cases: [Misfit; 4] = [
         (
@@ -710,8 +714,8 @@ fn a_block_that_does_not_fit_is_invalid_input(ctx: &Ctx<'_>) {
 }
 
 /// A processor whose controller was dropped, which deactivated the plugin, is `Gone`.
-fn a_processor_whose_controller_was_dropped_is_gone(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+fn a_processor_whose_controller_was_dropped_is_gone(context: &CaseContext<'_>) {
+    let (controller, mut processor) = activated::<f32>(context, 0, layout(context, false));
     drop(controller);
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     let error = block(
@@ -727,8 +731,8 @@ fn a_processor_whose_controller_was_dropped_is_gone(ctx: &Ctx<'_>) {
 }
 
 /// A block on the thread that loaded the plugin is refused as `WrongThread`.
-fn a_block_on_the_plugins_main_thread_is_refused(ctx: &Ctx<'_>) {
-    let (controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+fn a_block_on_the_plugins_main_thread_is_refused(context: &CaseContext<'_>) {
+    let (controller, mut processor) = activated::<f32>(context, 0, layout(context, false));
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     let error = block_here(
         &mut processor,
@@ -743,8 +747,8 @@ fn a_block_on_the_plugins_main_thread_is_refused(ctx: &Ctx<'_>) {
 }
 
 /// The plugin is given an output list for events and one for parameter changes in every block.
-fn output_lists_are_never_null(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated::<f32>(ctx, 0, layout(ctx, false));
+fn output_lists_are_never_null(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated::<f32>(context, 0, layout(context, false));
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(
         &mut processor,
@@ -763,16 +767,17 @@ fn output_lists_are_never_null(ctx: &Ctx<'_>) {
 
 /// Half of the smallest normal number is subnormal: the plugin gives zero inside a block whatever the caller's mode
 /// is, and the caller's mode is as it was after.
-fn denormals_are_flushed(ctx: &Ctx<'_>) {
-    denormals::<f32>(ctx, f32::MIN_POSITIVE);
+fn denormals_are_flushed(context: &CaseContext<'_>) {
+    denormals::<f32>(context, f32::MIN_POSITIVE);
     // An Audio Unit processes 32-bit samples alone.
-    if ctx.format != Format::Au {
-        denormals::<f64>(ctx, f64::MIN_POSITIVE);
+    if context.format != Format::Au {
+        denormals::<f64>(context, f64::MIN_POSITIVE);
     }
 }
 
-fn denormals<F: Float + PartialEq + std::fmt::Debug>(ctx: &Ctx<'_>, tiny: F) {
-    let (controller, mut processor) = activated::<F>(ctx, spec::script::HALVE, layout(ctx, false));
+fn denormals<F: Float + PartialEq + std::fmt::Debug>(context: &CaseContext<'_>, tiny: F) {
+    let (controller, mut processor) =
+        activated::<F>(context, spec::script::HALVE, layout(context, false));
     let input = Audio {
         channels: ChannelCount::STEREO,
         data: vec![tiny; 2 * FRAMES],
@@ -807,9 +812,9 @@ fn denormals<F: Float + PartialEq + std::fmt::Debug>(ctx: &Ctx<'_>, tiny: F) {
 
 /// The test plugin writes `Gain`'s default at offsets 0, 1 and 2 of a block: each change arrives with its offset, the
 /// lists are the last block's alone, and nothing is lost.
-fn every_point_a_plugin_writes_arrives(ctx: &Ctx<'_>) {
+fn every_point_a_plugin_writes_arrives(context: &CaseContext<'_>) {
     let (controller, mut processor) =
-        activated::<f32>(ctx, spec::script::EMIT_OUTPUT, layout(ctx, false));
+        activated::<f32>(context, spec::script::EMIT_OUTPUT, layout(context, false));
     let mut out = Output::new(&Capacity::default());
     let inputs = [main_signal(2, FRAMES)];
     // `-6` dB of `-12..=0`.
@@ -834,10 +839,10 @@ fn every_point_a_plugin_writes_arrives(ctx: &Ctx<'_>) {
 
 /// What the activation's lists have no room for is the processor's count; what they took and the output has no room
 /// for is the output's.
-fn what_does_not_fit_the_output_lists_is_counted(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn what_does_not_fit_the_output_lists_is_counted(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     configure(&mut plugin, spec::script::EMIT_OUTPUT);
-    let mut narrow = setup(layout(ctx, false));
+    let mut narrow = setup(layout(context, false));
     narrow.capacity.param_changes = NonZeroU32::MIN;
     narrow.capacity.out_events = NonZeroU32::MIN;
     narrow.capacity.out_param_changes = NonZeroU32::MIN;
@@ -850,7 +855,7 @@ fn what_does_not_fit_the_output_lists_is_counted(ctx: &Ctx<'_>) {
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     on_audio_thread(|| run_block(&mut processor, &mut out, &inputs, &mut outputs))
         .expect("a block");
-    let (lost, refused) = spec::narrow_output(ctx.format);
+    let (lost, refused) = spec::narrow_output(context.format);
     assert_eq!(out.params().len(), 1);
     assert_eq!(out.losses(), Losses::lost(lost));
     assert_eq!(processor.counts().output_lost, Losses::refused(refused));
@@ -858,14 +863,19 @@ fn what_does_not_fit_the_output_lists_is_counted(ctx: &Ctx<'_>) {
 }
 
 /// A wake that panics when a block raises it is caught and counted; the block and the next one run.
-fn a_notify_function_that_panics_in_a_block_is_counted(ctx: &Ctx<'_>) {
+fn a_notify_function_that_panics_in_a_block_is_counted(context: &CaseContext<'_>) {
     let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| panic!("a wake that panics"));
-    let id = spec::plugin_id(ctx.format);
-    let mut plugin = crate::cases::try_load(ctx, ctx.rig.file(ctx.format), &id, Some(wake))
-        .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
+    let id = spec::plugin_id(context.format);
+    let mut plugin = crate::cases::try_load(
+        context,
+        context.plugin_files.file(context.format),
+        &id,
+        Some(wake),
+    )
+    .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
     configure(&mut plugin, spec::script::CALL_HOST);
     let (controller, mut processor) = plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     assert_eq!(processor.counts().panics, 0);
     let inputs = [main_signal::<f32>(2, FRAMES)];

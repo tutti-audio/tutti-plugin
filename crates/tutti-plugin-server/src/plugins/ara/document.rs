@@ -16,7 +16,7 @@ use tutti_units::Seconds;
 
 use super::invalid;
 use super::services::{Songs, Subject};
-use crate::audio::Signal;
+use crate::audio::AudioSignals;
 
 pub(super) struct Document {
     pub(super) controller: DocumentController,
@@ -24,7 +24,7 @@ pub(super) struct Document {
     pub(super) initialized: Initialized,
     pub(super) songs: Songs,
     /// Raised by a playback request.
-    pub(super) news: Arc<Signal>,
+    pub(super) news: Arc<AudioSignals>,
     /// The open cycle.
     pub(super) cycle: Option<Cycle>,
     /// The last cycle that did not open, and why.

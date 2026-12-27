@@ -14,7 +14,7 @@ use tutti_plugin_client::tutti_plugin_types::{
 use tutti_plugin_client::tutti_plugin_types::{Layout, Setup};
 use tutti_plugin_client::tutti_units::{Normalized, SampleRate, Samples};
 use tutti_plugin_client::{
-    Controller, ErrorKind, Mark, Notice, Output, Processor, Report, Reports, StatePurpose,
+    Controller, ErrorKind, Notice, Output, Processor, Report, Reports, StatePurpose, ValueMark,
 };
 use tutti_plugin_db::Format;
 use tutti_shared_plugin::transcript;
@@ -31,17 +31,17 @@ fn value(of: f64) -> Normalized {
     Normalized::new(of).expect("in range")
 }
 
-fn active(format: Format, rig: &Rig) -> (tutti_plugin_client::Server, Active) {
-    active_with(format, rig, Capacity::default())
+fn active(format: Format, plugin_files: &PluginFiles) -> (tutti_plugin_client::Server, Active) {
+    activate_with_capacity(format, plugin_files, Capacity::default())
 }
 
-fn active_with(
+fn activate_with_capacity(
     format: Format,
-    rig: &Rig,
+    plugin_files: &PluginFiles,
     capacity: Capacity,
 ) -> (tutti_plugin_client::Server, Active) {
     let server = server();
-    let (mut plugin, reports) = reported(&server, &rig.shared(format), &host());
+    let (mut plugin, reports) = reported(&server, &plugin_files.shared(format), &host());
     let ports = get(plugin.ports());
     let setup = Setup::new(
         SampleRate::HZ_44100,
@@ -129,9 +129,9 @@ impl Active {
         }
     }
 
-    fn until_reached(&mut self, given: Mark) {
+    fn until_reached(&mut self, given: ValueMark) {
         self.until(|report| {
-            matches!(report, Report::Reached(mark) if *mark >= given).then_some(())
+            matches!(report, Report::ValuesTaken(mark) if *mark >= given).then_some(())
         });
     }
 
@@ -161,8 +161,8 @@ impl Active {
 #[test]
 fn values_given_at_once_reach_the_plugin_and_the_mark_says_so() {
     for format in FORMATS {
-        let rig = Rig::new();
-        let (_server, mut active) = active(format, &rig);
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
         let writable: Vec<ParamId> = active
             .controller
             .check_writable()
@@ -175,17 +175,17 @@ fn values_given_at_once_reach_the_plugin_and_the_mark_says_so() {
         // Answered after what the server had to say of the values.
         get(active.controller.save(StatePurpose::Project));
         let is_reached =
-            |report: &Report| matches!(report, Report::Reached(mark) if *mark >= given);
+            |report: &Report| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
         while let Some(report) = active.reports.try_next() {
             assert!(!is_reached(&report), "{format}: reached with no block");
         }
-        assert!(active.processor.mark() < Some(given), "{format}");
+        assert!(active.processor.value_mark() < Some(given), "{format}");
         // Read before the plugin has them, they are there all the same.
         assert_eq!(active.read_of(GAIN), 1.0, "{format}");
         assert!(!active.seen.iter().any(is_reached), "{format}");
 
         active.flush();
-        assert!(active.processor.mark() >= Some(given), "{format}");
+        assert!(active.processor.value_mark() >= Some(given), "{format}");
         active.until_reached(given);
         assert_eq!(active.read_of(GAIN), 1.0, "{format}");
         assert_eq!(active.processors(GAIN), 1.0, "{format}");
@@ -197,11 +197,11 @@ fn values_given_at_once_reach_the_plugin_and_the_mark_says_so() {
 #[test]
 fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
     for format in FORMATS {
-        let rig = Rig::new();
-        let (_server, mut active) = active(format, &rig);
-        let is_reached = |report: &Report, given: Mark| matches!(report, Report::Reached(mark) if *mark >= given);
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        let is_reached = |report: &Report, given: ValueMark| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
         active.push_and_run(Some((GAIN, value(0.25))));
-        let given = active.controller.mark().expect("a mark");
+        let given = active.controller.value_mark().expect("a mark");
         get(active.controller.save(StatePurpose::Project));
         while let Some(report) = active.reports.try_next() {
             assert!(!is_reached(&report, given), "{format}: no block since");
@@ -212,7 +212,7 @@ fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
         assert_eq!(active.controller.pending(), [], "{format}");
 
         // A flush carries a mark as a block does.
-        let given = active.controller.mark().expect("a mark");
+        let given = active.controller.value_mark().expect("a mark");
         active.flush();
         active.until_reached(given);
     }
@@ -222,12 +222,12 @@ fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
 #[test]
 fn a_mark_is_reached_once_everything_before_it_has_been_carried() {
     for format in FORMATS {
-        let rig = Rig::new();
+        let plugin_files = PluginFiles::new();
         let capacity = Capacity {
             param_changes: NonZeroU32::new(1).expect("one"),
             ..Capacity::default()
         };
-        let (_server, mut active) = active_with(format, &rig, capacity);
+        let (_server, mut active) = activate_with_capacity(format, &plugin_files, capacity);
         let values: Vec<_> = active
             .controller
             .check_writable()
@@ -237,9 +237,9 @@ fn a_mark_is_reached_once_everything_before_it_has_been_carried() {
             .collect();
         assert_eq!(values.len(), 3, "{format}");
         active.controller.set_all(&values).expect("values");
-        let given = active.controller.mark().expect("a mark");
+        let given = active.controller.value_mark().expect("a mark");
         let is_reached =
-            |report: &Report| matches!(report, Report::Reached(mark) if *mark >= given);
+            |report: &Report| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
         for _ in 1..values.len() {
             active.flush();
             get(active.controller.save(StatePurpose::Project));
@@ -255,8 +255,8 @@ fn a_mark_is_reached_once_everything_before_it_has_been_carried() {
 #[test]
 fn a_server_that_has_ended_takes_no_value() {
     for format in FORMATS {
-        let rig = Rig::new();
-        let (server, mut active) = active(format, &rig);
+        let plugin_files = PluginFiles::new();
+        let (server, mut active) = active(format, &plugin_files);
         let setter = active.controller.setter();
         server.killer().kill();
         active.until(|report| matches!(report, Report::Ended(_)).then_some(()));
@@ -266,7 +266,7 @@ fn a_server_that_has_ended_takes_no_value() {
             active.controller.set_all(&values),
             active.controller.set_all(&[]),
             setter.set_all(&values),
-            active.controller.mark(),
+            active.controller.value_mark(),
             active.controller.read_values(),
         ];
         for answer in answers {
@@ -278,8 +278,8 @@ fn a_server_that_has_ended_takes_no_value() {
 
 #[test]
 fn one_value_that_cannot_be_set_sets_none() {
-    let rig = Rig::new();
-    let (_server, mut active) = active(Format::Clap, &rig);
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Clap, &plugin_files);
     let unknown = ParamId::new(4000);
     let error = active
         .controller
@@ -294,8 +294,8 @@ fn one_value_that_cannot_be_set_sets_none() {
 #[test]
 fn values_the_plugin_changed_itself_are_read_after_its_notice() {
     for format in FORMATS {
-        let rig = Rig::new();
-        let (_server, mut active) = active(format, &rig);
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
         get(active
             .controller
             .restore(&telling(VALUES_AT_TRACK), StatePurpose::Project));
@@ -311,8 +311,8 @@ fn values_the_plugin_changed_itself_are_read_after_its_notice() {
         active.until(changed);
         assert_eq!(active.read_of(GAIN), 0.25, "{format}");
     }
-    let rig = Rig::new();
-    let (_server, mut active) = active(Format::Clap, &rig);
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Clap, &plugin_files);
     get(active.controller.load_preset(PresetLocation::Plugin, None));
     active.until(|report| {
         matches!(report, Report::Notice(Notice::PresetLoaded { .. })).then_some(())
@@ -325,8 +325,8 @@ fn values_the_plugin_changed_itself_are_read_after_its_notice() {
 #[test]
 fn a_value_the_plugin_replaced_is_not_read_back() {
     for format in [Format::Clap] {
-        let rig = Rig::new();
-        let (_server, mut active) = active(format, &rig);
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
         get(active
             .controller
             .restore(&telling(VALUES_AT_TRACK), StatePurpose::Project));
@@ -346,8 +346,8 @@ fn a_value_the_plugin_replaced_is_not_read_back() {
 #[test]
 fn writes_from_two_threads_reach_the_plugin_in_their_order() {
     for format in FORMATS {
-        let rig = Rig::new();
-        let (_server, mut active) = active(format, &rig);
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
         for round in 0..200 {
             let together = Arc::new(Barrier::new(2));
             let writers = [0.25, 0.75].map(|at| {
@@ -371,8 +371,8 @@ fn writes_from_two_threads_reach_the_plugin_in_their_order() {
 #[test]
 fn a_single_write_has_a_mark_too() {
     for format in FORMATS {
-        let rig = Rig::new();
-        let (_server, mut active) = active(format, &rig);
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
         let first = active.controller.set(GAIN, value(0.25)).expect("set");
         let second = active.controller.set(GAIN, value(0.75)).expect("set");
         assert!(second > first, "{format}");
@@ -385,8 +385,8 @@ fn a_single_write_has_a_mark_too() {
 #[test]
 fn a_value_written_from_another_thread_during_a_restore_stays() {
     for format in FORMATS {
-        let rig = Rig::new();
-        let (_server, mut active) = active(format, &rig);
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
         let state = get(active.controller.save(StatePurpose::Project));
         let setter = active.controller.setter();
         let (stop, stopped) = std::sync::mpsc::channel::<()>();
@@ -444,8 +444,8 @@ fn an_edit_that_crossed_a_value_is_refused_and_both_sides_agree() {
         }
     }
 
-    let rig = Rig::new();
-    let (_server, mut active) = active(Format::Vst3, &rig);
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
     while active.reports.try_next().is_some() {}
 
     // The plugin's user turns the knob to 0.125 in a call the server is still making.
@@ -466,7 +466,7 @@ fn an_edit_that_crossed_a_value_is_refused_and_both_sides_agree() {
     let (mut caught_up, mut refused, mut heard) = (0, false, false);
     active.until(|report| {
         match report {
-            Report::Reached(mark) if *mark >= given => caught_up = 1,
+            Report::ValuesTaken(mark) if *mark >= given => caught_up = 1,
             Report::Notice(Notice::Edit {
                 id: GAIN,
                 kind: EditKind::Value(said),

@@ -20,8 +20,8 @@ use tutti_rt_seqlock::Generation;
 use tutti_units::{Losses, Samples, Tail};
 
 use crate::gestures::Gestures;
-use crate::reports::{Mark, Queue};
-use crate::values::Waiting;
+use crate::reports::{ReportQueue, ValueMark};
+use crate::values::UnsentValues;
 use input::BlockInput;
 use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
 
@@ -35,12 +35,12 @@ fn gestures(get: &mut Get<'_>, into: &Gestures) -> Option<()> {
 }
 
 /// A request that is out.
-struct Owed {
+struct PendingBlock {
     seq: Seq,
     flush: bool,
     frames: usize,
     /// A wait for it ran out: nothing takes its audio any more.
-    missed: bool,
+    is_past_deadline: bool,
     /// What is applied if the server says the plugin has taken every value.
     values: Option<Generation>,
     /// It asked the plugin to reset.
@@ -48,41 +48,41 @@ struct Owed {
 }
 
 /// What late answers wrote, for the next [`Output`].
-struct Late {
+struct LateOutput {
     /// Their events and values, all at offset 0, in the room of one block's.
     out: Output,
     /// How many of the events in `out`, from the first, are from before a reset: what they started
     /// is over.
-    before_reset: usize,
+    events_before_reset: usize,
     /// What `out` had lost when it was last passed on.
     lost: Losses,
 }
 
 /// What was lost or refused, on this side and in the server.
 #[derive(Default)]
-struct Counts {
+struct BlockCounts {
     /// What this side lost or refused.
-    here: ProcessorCounts,
+    client: ProcessorCounts,
     /// The server's counts, as its last answer had them.
     server: ProcessorCounts,
     /// The output the server had lost in all, as its last answer had it.
-    server_output_lost: Losses,
+    server_output_losses: Losses,
 }
 
-impl Counts {
+impl BlockCounts {
     /// Takes the counts of an answer; returns the output the server has lost since the one before.
     fn answered(&mut self, server: ProcessorCounts, output_lost: Losses) -> Losses {
         self.server = server;
-        let lost = output_lost.saturating_sub(self.server_output_lost);
-        self.server_output_lost = output_lost;
+        let lost = output_lost.saturating_sub(self.server_output_losses);
+        self.server_output_losses = output_lost;
         lost
     }
 
     fn total(&self) -> ProcessorCounts {
         let mut total = self.server;
-        total.blocks_lost += self.here.blocks_lost;
-        total.input_events_lost += self.here.input_events_lost;
-        total.input_params_lost += self.here.input_params_lost;
+        total.blocks_lost += self.client.blocks_lost;
+        total.input_events_lost += self.client.input_events_lost;
+        total.input_params_lost += self.client.input_params_lost;
         total
     }
 }
@@ -155,7 +155,7 @@ pub struct Processor<F: Float> {
     instance: InstanceId,
     exchange: Requester,
     /// Set by the controller's drop.
-    ended: Arc<AtomicBool>,
+    has_ended: Arc<AtomicBool>,
     /// Dropped with the processor: what tells the connection the exchange is no longer used.
     _alive: Arc<()>,
     shape: Shape,
@@ -163,18 +163,18 @@ pub struct Processor<F: Float> {
     reply: Box<[u8]>,
     /// What was pushed for the next block.
     input: BlockInput,
-    values: Waiting,
+    values: UnsentValues,
     /// Whether the plugin has taken every value the server was sent, as its last answer had it.
-    settled: bool,
+    is_every_value_taken: bool,
     gestures: Arc<Gestures>,
     /// The mark of the last request sent.
     mark: u64,
     /// Where the tail the server reports is.
-    reports: Arc<Queue>,
+    reports: Arc<ReportQueue>,
     reset: bool,
-    owed: Option<Owed>,
-    late: Late,
-    counts: Counts,
+    pending_block: Option<PendingBlock>,
+    late_output: LateOutput,
+    counts: BlockCounts,
     width: PhantomData<fn(F) -> F>,
 }
 
@@ -188,34 +188,34 @@ impl<F: Float> Processor<F> {
         instance: InstanceId,
         exchange: Requester,
         shape: Shape,
-        values: Waiting,
+        values: UnsentValues,
         accepts: Accepts,
         gestures: Arc<Gestures>,
-        ended: Arc<AtomicBool>,
+        has_ended: Arc<AtomicBool>,
         alive: Arc<()>,
-        reports: Arc<Queue>,
+        reports: Arc<ReportQueue>,
     ) -> Processor<F> {
         Processor {
             instance,
             exchange,
-            ended,
+            has_ended,
             _alive: alive,
             request: vec![0; shape.request_len()].into_boxed_slice(),
             reply: vec![0; shape.reply_len()].into_boxed_slice(),
             input: BlockInput::new(&shape, accepts),
             values,
-            settled: true,
+            is_every_value_taken: true,
             gestures,
             mark: 0,
             reports,
             reset: false,
-            owed: None,
-            late: Late {
-                out: Output::new(&late_capacity(&shape)),
-                before_reset: 0,
+            pending_block: None,
+            late_output: LateOutput {
+                out: Output::new(&late_output_capacity(&shape)),
+                events_before_reset: 0,
                 lost: Losses::ZERO,
             },
-            counts: Counts::default(),
+            counts: BlockCounts::default(),
             shape,
             width: PhantomData,
         }
@@ -228,7 +228,7 @@ impl<F: Float> Processor<F> {
     /// Takes a late answer that has arrived, for the values it says were applied: the last thing
     /// before the processor is given up.
     pub(crate) fn end(mut self) {
-        let _ = self.take_late(Call::Process);
+        let _ = self.read_late_answer(Call::Process);
     }
 
     /// Returns how far what you have given the plugin had got with the last
@@ -239,14 +239,14 @@ impl<F: Float> Processor<F> {
     /// # Examples
     ///
     /// ```no_run
-    /// # use tutti_plugin_client::{Mark, Processor};
-    /// # fn example(processor: &Processor<f32>, given: Mark) {
-    /// let is_sent = processor.mark().is_some_and(|sent| sent >= given);
+    /// # use tutti_plugin_client::{ValueMark, Processor};
+    /// # fn example(processor: &Processor<f32>, given: ValueMark) {
+    /// let is_sent = processor.value_mark().is_some_and(|sent| sent >= given);
     /// # }
     /// ```
     #[must_use]
-    pub fn mark(&self) -> Option<Mark> {
-        (self.mark > 0).then_some(Mark(self.mark))
+    pub fn value_mark(&self) -> Option<ValueMark> {
+        (self.mark > 0).then_some(ValueMark(self.mark))
     }
 
     /// Returns the plugin's tail as the server last reported it, without waiting for a block. An
@@ -303,7 +303,7 @@ impl<F: Float> Processor<F> {
         event: Timed<Event<'a>>,
     ) -> Result<(), PushError<Timed<Event<'a>>>> {
         self.input.push_event(&self.shape, &event).map_err(|kind| {
-            self.counts.here.input_events_lost += Losses::refused(1);
+            self.counts.client.input_events_lost += Losses::refused(1);
             PushError::new(kind, event)
         })
     }
@@ -323,7 +323,7 @@ impl<F: Float> Processor<F> {
         change: Timed<ParamChange>,
     ) -> Result<(), PushError<Timed<ParamChange>>> {
         self.input.push_param(&self.shape, &change).map_err(|kind| {
-            self.counts.here.input_params_lost += Losses::refused(1);
+            self.counts.client.input_params_lost += Losses::refused(1);
             PushError::new(kind, change)
         })
     }
@@ -351,7 +351,7 @@ impl<F: Float> Processor<F> {
         self.input
             .push_modulation(&self.shape, &modulation)
             .map_err(|kind| {
-                self.counts.here.input_params_lost += Losses::refused(1);
+                self.counts.client.input_params_lost += Losses::refused(1);
                 PushError::new(kind, modulation)
             })
     }
@@ -391,8 +391,8 @@ impl<F: Float> Processor<F> {
     ///
     /// See [`Processor`]'s [examples](Processor#examples).
     pub fn send(&mut self, block: Process<'_, '_, '_, F>) -> Result<(), ProcessError> {
-        let sent = self.ready(Call::Process).and_then(|()| {
-            self.check(&block)?;
+        let sent = self.check_ready(Call::Process).and_then(|()| {
+            self.check_block(&block)?;
             let header = Header {
                 flush: false,
                 reset: self.reset,
@@ -403,12 +403,12 @@ impl<F: Float> Processor<F> {
                 steady_time: block.steady_time,
                 transport: block.transport,
             };
-            self.request(header, block.audio_in)
+            self.send_request(header, block.audio_in)
         });
         if sent.is_err() {
-            self.counts.here.blocks_lost += Losses::refused(1);
-            self.counts.here.input_events_lost += lost(self.input.events());
-            self.counts.here.input_params_lost += lost(self.input.param_values());
+            self.counts.client.blocks_lost += Losses::refused(1);
+            self.counts.client.input_events_lost += lost(self.input.events());
+            self.counts.client.input_params_lost += lost(self.input.param_values());
         }
         self.input.clear();
         sent
@@ -426,7 +426,7 @@ impl<F: Float> Processor<F> {
     ///   `recv_deadline` for it.
     /// - [`ErrorKind::Gone`]: the server has ended, or the controller was dropped or deactivated.
     pub fn flush(&mut self) -> Result<(), ProcessError> {
-        self.ready(Call::Flush)?;
+        self.check_ready(Call::Flush)?;
         let header = Header {
             flush: true,
             reset: self.reset,
@@ -436,7 +436,7 @@ impl<F: Float> Processor<F> {
             steady_time: None,
             transport: None,
         };
-        self.request(header, &[])
+        self.send_request(header, &[])
     }
 
     /// Sets how long [`recv_deadline`](Self::recv_deadline) keeps checking for the block before it
@@ -500,16 +500,20 @@ impl<F: Float> Processor<F> {
         out: &mut Output,
     ) -> Result<Option<ProcessStatus>, ProcessError> {
         out.clear();
-        let Some(owed) = self.owed.as_ref().filter(|owed| !owed.missed) else {
+        let Some(pending_block) = self
+            .pending_block
+            .as_ref()
+            .filter(|pending_block| !pending_block.is_past_deadline)
+        else {
             return Err(ProcessError::new(
                 ErrorKind::InvalidInput,
                 "recv: no answer is owed",
             ));
         };
-        let (seq, flush, frames) = (owed.seq, owed.flush, owed.frames);
+        let (seq, flush, frames) = (pending_block.seq, pending_block.flush, pending_block.frames);
         let call = if flush { Call::Flush } else { Call::Process };
         if !flush
-            && !fits(
+            && !has_port_shape(
                 audio.iter().map(|v| v.as_planes()),
                 &self.shape.outputs,
                 frames,
@@ -523,44 +527,48 @@ impl<F: Float> Processor<F> {
         let len = match self.exchange.recv_deadline(seq, deadline, &mut self.reply) {
             Ok(len) => len,
             Err(RecvReplyTimeoutError::Timeout) => {
-                if let Some(owed) = &mut self.owed {
-                    owed.missed = true;
+                if let Some(pending_block) = &mut self.pending_block {
+                    pending_block.is_past_deadline = true;
                 }
-                self.count_lost(flush, Losses::late(1));
-                return Err(ProcessError::new(ErrorKind::TimedOut, call.timed_out()));
+                self.count_lost_block(flush, Losses::late(1));
+                return Err(ProcessError::new(
+                    ErrorKind::TimedOut,
+                    call.timeout_reason(),
+                ));
             }
             Err(RecvReplyTimeoutError::Disconnected) => {
-                self.owed = None;
-                self.count_lost(flush, Losses::lost(1));
-                return Err(call.gone());
+                self.pending_block = None;
+                self.count_lost_block(flush, Losses::lost(1));
+                return Err(call.gone_error());
             }
             Err(_) => {
-                self.owed = None;
-                self.count_lost(flush, Losses::lost(1));
+                self.pending_block = None;
+                self.count_lost_block(flush, Losses::lost(1));
                 return Err(ProcessError::new(
                     ErrorKind::Malformed,
                     "recv: the answer was passed over",
                 ));
             }
         };
-        let values = self.take_owed();
+        let values = self.take_pending_block();
         // What late answers wrote is older than this one.
-        let late = &mut self.late;
-        for (nth, event) in late.out.events().enumerate() {
-            let is_over = nth < late.before_reset && matches!(event.value, OutEvent::NoteOn { .. });
-            if !is_over {
+        let late_output = &mut self.late_output;
+        for (nth, event) in late_output.out.events().enumerate() {
+            let is_superseded = nth < late_output.events_before_reset
+                && matches!(event.value, OutEvent::NoteOn { .. });
+            if !is_superseded {
                 out.push_event(event);
             }
         }
-        late.before_reset = 0;
-        for change in late.out.params() {
+        late_output.events_before_reset = 0;
+        for change in late_output.out.params() {
             out.push_param(*change);
         }
-        out.add_lost(late.out.losses().saturating_sub(late.lost));
-        late.lost = late.out.losses();
-        late.out.clear();
+        out.add_lost(late_output.out.losses().saturating_sub(late_output.lost));
+        late_output.lost = late_output.out.losses();
+        late_output.out.clear();
         let Some((failure, status, rest)) = self.read_reply(len, values, Some(out)) else {
-            return Err(self.unreadable(flush));
+            return Err(self.unreadable_answer(flush));
         };
         // The server has counted this one.
         if let Some(failure) = failure {
@@ -572,20 +580,20 @@ impl<F: Float> Processor<F> {
         // A block that did not fail has a status and its audio.
         match status.filter(|_| block::get_audio(rest, audio, frames).is_some()) {
             Some(status) => Ok(Some(status)),
-            None => Err(self.unreadable(flush)),
+            None => Err(self.unreadable_answer(flush)),
         }
     }
 
     /// Counts a block that has no answer; a flush is no block.
-    fn count_lost(&mut self, flush: bool, lost: Losses) {
+    fn count_lost_block(&mut self, flush: bool, lost: Losses) {
         if !flush {
-            self.counts.here.blocks_lost += lost;
+            self.counts.client.blocks_lost += lost;
         }
     }
 
     /// The error of an answer that cannot be read, which is counted.
-    fn unreadable(&mut self, flush: bool) -> ProcessError {
-        self.count_lost(flush, Losses::lost(1));
+    fn unreadable_answer(&mut self, flush: bool) -> ProcessError {
+        self.count_lost_block(flush, Losses::lost(1));
         ProcessError::new(ErrorKind::Malformed, "recv: an answer that cannot be read")
     }
 
@@ -608,7 +616,7 @@ impl<F: Float> Processor<F> {
     /// ```
     #[must_use]
     pub fn in_gesture(&self, id: ParamId) -> bool {
-        !self.ended.load(Ordering::Acquire) && self.gestures.get(id)
+        !self.has_ended.load(Ordering::Acquire) && self.gestures.get(id)
     }
 
     /// Returns whether a value set with [`Controller::set`](crate::Controller::set) still waits for
@@ -619,8 +627,9 @@ impl<F: Float> Processor<F> {
     /// waits. It is `false` after the plugin was deactivated or its server ended.
     #[must_use]
     pub fn has_pending_values(&mut self) -> bool {
-        self.values.sweep();
-        !self.ended.load(Ordering::Acquire) && (!self.settled || self.values.any_waiting())
+        self.values.collect_written();
+        !self.has_ended.load(Ordering::Acquire)
+            && (!self.is_every_value_taken || self.values.has_unsent())
     }
 
     /// Returns how many blocks, events and values were lost or refused so far, here and in the
@@ -631,43 +640,43 @@ impl<F: Float> Processor<F> {
     }
 
     /// Whether a request can be sent: takes the late answer that is in the way.
-    fn ready(&mut self, call: Call) -> Result<(), ProcessError> {
-        if self.ended.load(Ordering::Acquire) {
-            return Err(call.gone());
+    fn check_ready(&mut self, call: Call) -> Result<(), ProcessError> {
+        if self.has_ended.load(Ordering::Acquire) {
+            return Err(call.gone_error());
         }
-        match &self.owed {
+        match &self.pending_block {
             None => Ok(()),
-            Some(owed) if owed.missed => self.take_late(call),
-            Some(_) => Err(call.busy()),
+            Some(pending_block) if pending_block.is_past_deadline => self.read_late_answer(call),
+            Some(_) => Err(call.busy_error()),
         }
     }
 
     /// Forgets the request whose answer is here, and returns what it applied. Every event kept so
     /// far is from before it.
-    fn take_owed(&mut self) -> Option<Generation> {
-        let owed = self.owed.take()?;
-        if owed.reset {
-            self.late.before_reset = self.late.out.events().count();
+    fn take_pending_block(&mut self) -> Option<Generation> {
+        let pending_block = self.pending_block.take()?;
+        if pending_block.reset {
+            self.late_output.events_before_reset = self.late_output.out.events().count();
         }
-        owed.values
+        pending_block.values
     }
 
     /// Takes the answer of a request that was given up, if it has arrived: its audio is dropped,
     /// its events and parameter values are kept for the next [`Output`].
-    fn take_late(&mut self, call: Call) -> Result<(), ProcessError> {
-        let Some(owed) = &self.owed else {
+    fn read_late_answer(&mut self, call: Call) -> Result<(), ProcessError> {
+        let Some(pending_block) = &self.pending_block else {
             return Ok(());
         };
-        let len = match self.exchange.try_recv(owed.seq, &mut self.reply) {
+        let len = match self.exchange.try_recv(pending_block.seq, &mut self.reply) {
             Ok(len) => len,
-            Err(TryRecvReplyError::Empty) => return Err(call.busy()),
-            Err(TryRecvReplyError::Disconnected) => return Err(call.gone()),
+            Err(TryRecvReplyError::Empty) => return Err(call.busy_error()),
+            Err(TryRecvReplyError::Disconnected) => return Err(call.gone_error()),
             Err(_) => {
-                self.owed = None;
+                self.pending_block = None;
                 return Ok(());
             }
         };
-        let values = self.take_owed();
+        let values = self.take_pending_block();
         // One that cannot be read says nothing.
         let _ = self.read_reply(len, values, None);
         Ok(())
@@ -688,36 +697,40 @@ impl<F: Float> Processor<F> {
     ) -> Option<(Option<ProcessError>, Option<ProcessStatus>, &[u8])> {
         let mut get = Get::new(&self.reply[..len.min(self.reply.len())]);
         let head = Head::get(&mut get)?;
-        let late = &mut self.late;
+        let late_output = &mut self.late_output;
         for _ in 0..get.count()? {
             let event = block::get_out_event(&mut get)?;
             match &mut out {
                 Some(out) => out.push_event(event),
-                None => late.out.push_event(Timed::new(Samples::ZERO, event.value)),
+                None => late_output
+                    .out
+                    .push_event(Timed::new(Samples::ZERO, event.value)),
             }
         }
         for _ in 0..get.count()? {
             let change = block::get_point(&mut get)?;
             match &mut out {
                 Some(out) => out.push_param(change),
-                None => late.out.push_param(Timed::new(Samples::ZERO, change.value)),
+                None => late_output
+                    .out
+                    .push_param(Timed::new(Samples::ZERO, change.value)),
             }
         }
         gestures(&mut get, &self.gestures)?;
         let lost = self.counts.answered(head.counts, head.lost);
         match out {
             Some(out) => out.add_lost(lost),
-            None => late.out.add_lost(lost),
+            None => late_output.out.add_lost(lost),
         }
-        self.settled = head.settled;
+        self.is_every_value_taken = head.settled;
         if let Some(values) = values.filter(|_| head.settled) {
-            self.values.applied(values);
+            self.values.set_applied(values);
         }
         Some((head.failure, head.status, get.rest()))
     }
 
     /// Whether the block is one the activation takes.
-    fn check(&self, block: &Process<'_, '_, '_, F>) -> Result<(), ProcessError> {
+    fn check_block(&self, block: &Process<'_, '_, '_, F>) -> Result<(), ProcessError> {
         let invalid = |reason| Err(ProcessError::new(ErrorKind::InvalidInput, reason));
         let frames = block.frames.get();
         if frames == 0 {
@@ -726,7 +739,7 @@ impl<F: Float> Processor<F> {
             invalid("process: the block is longer than the activation's largest block")
         } else if !block.audio_out.is_empty() {
             invalid("send: the outputs are given to `recv_deadline`")
-        } else if !fits(block.audio_in.iter().copied(), &self.shape.inputs, frames) {
+        } else if !has_port_shape(block.audio_in.iter().copied(), &self.shape.inputs, frames) {
             invalid(
                 "process: the block does not have one view per active input port, each of the block's frames",
             )
@@ -736,20 +749,20 @@ impl<F: Float> Processor<F> {
     }
 
     /// Writes the request and sends it. The pushed lists go with a block alone.
-    fn request(
+    fn send_request(
         &mut self,
         mut header: Header,
         inputs: &[tutti_buffers::Planes<'_, F>],
     ) -> Result<(), ProcessError> {
-        self.values.sweep();
+        self.values.collect_written();
         // Of the values just taken, which the server drops if it has run a restore since.
-        header.restores = self.values.restores();
-        let values = self.values.sendable(self.shape.param_changes);
-        header.mark = self.values.mark_with(values);
+        header.restores = self.values.restore_count();
+        let values = self.values.sendable_count(self.shape.param_changes);
+        header.mark = self.values.mark_of_request(values);
         let mut put = Put::new(&mut self.request);
         header.put(&mut put);
         put.count(values);
-        for (id, value) in self.values.first(values) {
+        for (id, value) in self.values.first_unsent(values) {
             block::put_value(&mut put, id, value);
         }
         if header.flush {
@@ -774,7 +787,7 @@ impl<F: Float> Processor<F> {
         };
         let seq = match self.exchange.send(&self.request[..len]) {
             Ok(seq) => seq,
-            Err(SendError::Disconnected) => return Err(call.gone()),
+            Err(SendError::Disconnected) => return Err(call.gone_error()),
             Err(_) => {
                 return Err(ProcessError::new(
                     ErrorKind::InvalidInput,
@@ -784,13 +797,13 @@ impl<F: Float> Processor<F> {
         };
         self.mark = header.mark;
         let reset = std::mem::take(&mut self.reset);
-        self.settled &= values == 0;
-        self.owed = Some(Owed {
+        self.is_every_value_taken &= values == 0;
+        self.pending_block = Some(PendingBlock {
             seq,
             flush: header.flush,
             frames: usize::try_from(header.frames).unwrap_or(usize::MAX),
-            missed: false,
-            values: self.values.sent(values),
+            is_past_deadline: false,
+            values: self.values.mark_sent(values),
             reset,
         });
         Ok(())
@@ -798,7 +811,7 @@ impl<F: Float> Processor<F> {
 }
 
 /// The room for what late answers wrote: one block's.
-fn late_capacity(shape: &Shape) -> Capacity {
+fn late_output_capacity(shape: &Shape) -> Capacity {
     let room = |n: usize| {
         u32::try_from(n)
             .ok()
@@ -815,7 +828,7 @@ fn late_capacity(shape: &Shape) -> Capacity {
 
 /// Whether `views` are one per port of `ports`, each with its port's channels and at least `frames`
 /// frames.
-fn fits<'a, F: Float>(
+fn has_port_shape<'a, F: Float>(
     views: impl ExactSizeIterator<Item = tutti_buffers::Planes<'a, F>>,
     ports: &[usize],
     frames: usize,
@@ -838,7 +851,7 @@ enum Call {
 }
 
 impl Call {
-    fn busy(self) -> ProcessError {
+    fn busy_error(self) -> ProcessError {
         let reason = match self {
             Call::Process => "process: an answer is owed",
             Call::Flush => "flush: an answer is owed",
@@ -846,7 +859,7 @@ impl Call {
         ProcessError::new(ErrorKind::Busy, reason)
     }
 
-    fn gone(self) -> ProcessError {
+    fn gone_error(self) -> ProcessError {
         let reason = match self {
             Call::Process => "process: the activation or its server has ended",
             Call::Flush => "flush: the activation or its server has ended",
@@ -854,7 +867,7 @@ impl Call {
         ProcessError::new(ErrorKind::Gone, reason)
     }
 
-    fn timed_out(self) -> &'static str {
+    fn timeout_reason(self) -> &'static str {
         match self {
             Call::Process => "process: no answer by the deadline",
             Call::Flush => "flush: no answer by the deadline",

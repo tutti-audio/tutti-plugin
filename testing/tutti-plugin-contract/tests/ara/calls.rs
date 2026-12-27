@@ -4,7 +4,7 @@
 use libloading::Library;
 use tutti_buffers::ChannelCount;
 use tutti_music::{Note as Pitch, TimeSignature};
-use tutti_plugin_contract::{Format, Rig};
+use tutti_plugin_contract::{Format, PluginFiles};
 use tutti_plugin_host::tutti_ara::{
     AudioModificationId, AudioModificationProperties, AudioSourceId, AudioSourceProperties,
     BarSignature, Chord, ContentAccess, ContentGrade, ContentTypeId, ContentUpdateFlags,
@@ -406,8 +406,8 @@ fn read_content(document: &mut Document) -> Vec<String> {
     [of!(SOURCE, 0.25), of!(MODIFICATION, 0.5), of!(REGION, 0.75)].concat()
 }
 
-fn run(hosting: &Hosting, init: Initialized, rig: &Rig) -> Vec<String> {
-    let mut plugin = shell(hosting, rig, Format::Clap);
+fn run(hosting: &Hosting, init: Initialized, plugin_files: &PluginFiles) -> Vec<String> {
+    let mut plugin = shell(hosting, plugin_files, Format::Clap);
     let services = HostServices::builder(NoAudio)
         .with_content_access(Song)
         .build();
@@ -488,19 +488,20 @@ fn masked(log: &[String]) -> Vec<String> {
 }
 
 fn in_process() -> Seen {
-    let rig = Rig::ara_shell();
+    let plugin_files = PluginFiles::ara_shell();
     let hosting = Hosting::InProcess;
     // Open before the load, so that the log outlives what lets go of the library.
     // SAFETY: the ARA test shell, whose loading runs no code that asks anything of its loader.
-    let library = unsafe { Library::new(rig.file(Format::Clap)) }.expect("the library opens");
-    let plugin = shell(&hosting, &rig, Format::Clap);
+    let library =
+        unsafe { Library::new(plugin_files.file(Format::Clap)) }.expect("the library opens");
+    let plugin = shell(&hosting, &plugin_files, Format::Clap);
     let init = plugin
         .ara_factory()
         .expect("readable")
         .expect("the test plugin has ARA")
         .initialize();
     plugin.close();
-    let content = run(&hosting, init, &rig);
+    let content = run(&hosting, init, &plugin_files);
     Seen {
         log: crate::doors::lines(&library),
         content,
@@ -508,24 +509,24 @@ fn in_process() -> Seen {
 }
 
 fn in_a_server() -> Seen {
-    let rig = Rig::ara_shell();
+    let plugin_files = PluginFiles::ara_shell();
     let (server, dir) = logging_server();
     let hosting = Hosting::Server(server);
-    let plugin = shell(&hosting, &rig, Format::Clap);
+    let plugin = shell(&hosting, &plugin_files, Format::Clap);
     let Hosting::Server(server) = &hosting else {
         unreachable!("it was made one");
     };
     // Opens the library for the log's reader before anything can let go of it.
-    log_of(server, dir.path(), rig.file(Format::Clap));
+    log_of(server, dir.path(), plugin_files.file(Format::Clap));
     let init = plugin
         .ara_factory()
         .expect("readable")
         .expect("the test plugin has ARA")
         .initialize();
     plugin.close();
-    let content = run(&hosting, init, &rig);
+    let content = run(&hosting, init, &plugin_files);
     Seen {
-        log: log_of(server, dir.path(), rig.file(Format::Clap)),
+        log: log_of(server, dir.path(), plugin_files.file(Format::Clap)),
         content,
     }
 }

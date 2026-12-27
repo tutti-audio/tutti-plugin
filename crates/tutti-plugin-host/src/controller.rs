@@ -14,7 +14,7 @@ use tutti_plugin_types::{
 use tutti_units::{Losses, Normalized, Tail};
 
 use crate::bypass::no_bypass;
-use crate::editor::{EditorBinding, Resize};
+use crate::editor::{EditorBinding, ResizeAnswer};
 use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::menu::Menus;
@@ -24,13 +24,13 @@ use crate::run_loop::RunLoopBinding;
 use crate::{Plugin, Processor};
 
 /// What the plugin answered for a parameter's value.
-pub(crate) struct Reading {
+pub(crate) struct ValueReading {
     pub(crate) value: Normalized,
     /// The answer was outside the parameter's range.
     pub(crate) clamped: bool,
 }
 
-impl Reading {
+impl ValueReading {
     /// The answer `plain`, brought to the nearer end of `range` when it is outside, and NaN to 0.
     pub(crate) fn new(range: &ParamRange, plain: f64) -> Self {
         Self {
@@ -42,7 +42,7 @@ impl Reading {
 
 /// Where a value that the main thread set is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Sent {
+pub(crate) enum ValueDelivery {
     /// The plugin has it.
     Applied,
     /// The plugin gets it with the next block or flush.
@@ -63,7 +63,12 @@ pub(crate) trait ControllerBinding {
     fn params(&mut self) -> Vec<Result<ParamInfo, Error>>;
 
     /// Does what the main thread owes a value set in `slot`. An error means the value is not set.
-    fn send(&mut self, slot: usize, param: Param, value: Normalized) -> Result<Sent, Error>;
+    fn send(
+        &mut self,
+        slot: usize,
+        param: Param,
+        value: Normalized,
+    ) -> Result<ValueDelivery, Error>;
 
     /// The error [`send`](Self::send) answers for the parameter in `slot` whatever the value.
     fn refusal(&mut self, _slot: usize) -> Result<(), Error> {
@@ -71,7 +76,7 @@ pub(crate) trait ControllerBinding {
     }
 
     /// The plugin's own value of the parameter in `slot`.
-    fn reading(&mut self, slot: usize) -> Result<Reading, Error>;
+    fn reading(&mut self, slot: usize) -> Result<ValueReading, Error>;
 
     fn to_plain(&mut self, slot: usize, value: Normalized) -> Result<f64, Error>;
 
@@ -160,7 +165,7 @@ pub(crate) trait ControllerBinding {
     /// Tells the plugin's controller the values its processor was given or wrote in the blocks
     /// since the last call, where the controller does not hear of them itself. One older than what
     /// `sender` has is not told.
-    fn tell_values(&mut self, _sender: &ParamSender) {}
+    fn send_values_to_controller(&mut self, _sender: &ParamSender) {}
 
     /// The plugin's tail now.
     fn tail(&mut self) -> Tail;
@@ -222,7 +227,7 @@ pub struct Controller {
     pub(crate) binding: Box<dyn ControllerBinding>,
     /// Boxed so that a [`Controller`] moves and is handed back at a small size.
     pub(crate) inner: Box<Inner>,
-    pub(crate) resize: Resize,
+    pub(crate) resize: ResizeAnswer,
 }
 
 /// What the layer keeps of an activation.
@@ -240,7 +245,7 @@ pub(crate) struct Inner {
     /// The edit notices read and not yet returned.
     pub(crate) edits: Vec<Notice>,
     /// Whether a values change was raised that the controller's values have not been followed for.
-    pub(crate) values_to_follow: bool,
+    pub(crate) is_value_sync_pending: bool,
 }
 
 impl Controller {
@@ -255,7 +260,7 @@ impl Controller {
         sender: ParamSender,
         notices: PendingNotices,
         notices_lost: Losses,
-        resize: Resize,
+        resize: ResizeAnswer,
         menus: Menus,
     ) -> Controller {
         Controller {
@@ -263,7 +268,7 @@ impl Controller {
             resize,
             inner: Box::new(Inner {
                 menus,
-                values_to_follow: notices.values,
+                is_value_sync_pending: notices.values,
                 activation,
                 instance,
                 sender,
@@ -353,7 +358,7 @@ impl Controller {
 
 impl Controller {
     /// Whether `processor` is this activation's: the processor of another plugin is handed back.
-    fn owns<F: Float>(&self, processor: &Processor<F>, call: &str) -> Result<(), Error> {
+    fn check_owns<F: Float>(&self, processor: &Processor<F>, call: &str) -> Result<(), Error> {
         if processor.instance() == self.inner.instance {
             Ok(())
         } else {
@@ -413,7 +418,7 @@ impl Controller {
         mut self,
         mut old: Processor<F>,
     ) -> Result<Deactivated<Plugin>, Failed<(Controller, Processor<F>)>> {
-        if let Err(error) = self.owns(&old, "deactivate") {
+        if let Err(error) = self.check_owns(&old, "deactivate") {
             return Err(Failed::new((self, old), error));
         }
         // What the plugin did to its values first, which may replace some of the processor's.
@@ -445,10 +450,10 @@ impl Controller {
         self,
         old: Processor<F>,
     ) -> Result<Closed, Failed<(Controller, Processor<F>)>> {
-        if let Err(error) = self.owns(&old, "close") {
+        if let Err(error) = self.check_owns(&old, "close") {
             return Err(Failed::new((self, old), error));
         }
-        match self.shut() {
+        match self.close_binding() {
             Ok(closed) => {
                 drop(old);
                 Ok(closed)
@@ -464,7 +469,7 @@ impl Controller {
     ) -> Result<Deactivated<Plugin>, Failed<Controller>> {
         self.sync_controller();
         if self.inner.notices.editor_closed {
-            self.forget_ended_editor();
+            self.drop_answer_if_editor_closed();
         }
         let Controller {
             binding,
@@ -511,7 +516,7 @@ impl Controller {
     }
 
     /// Closes the binding's plugin.
-    fn shut(self) -> Result<Closed, Failed<Controller>> {
+    fn close_binding(self) -> Result<Closed, Failed<Controller>> {
         let Controller {
             binding,
             resize,

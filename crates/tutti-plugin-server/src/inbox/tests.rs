@@ -15,9 +15,9 @@ fn request(call: u64, ask: Ask<'_>) -> Event {
     Event::Message(bytes, Vec::new())
 }
 
-/// The call of what `taker` is given next; 0 for the end.
-fn next(inbox: &mut Inbox, taker: Taker) -> Option<u64> {
-    Some(match inbox.next(taker)? {
+/// The call of what `drain_kind` is given next; 0 for the end.
+fn next(inbox: &mut Inbox, drain_kind: DrainKind) -> Option<u64> {
+    Some(match inbox.next(drain_kind)? {
         Event::Message(message, _) => {
             wire::decode::<Request<'_>>(&message)
                 .expect("a request")
@@ -54,12 +54,12 @@ fn a_turn_leaves_what_ends_something_and_what_follows_it() {
         ] {
             let _ = queue.send(event);
         }
-        assert_eq!(next(&mut inbox, Taker::Turn), Some(1));
-        assert_eq!(next(&mut inbox, Taker::Turn), None);
-        assert_eq!(next(&mut inbox, Taker::Turn), None);
-        assert_eq!(next(&mut inbox, Taker::Pass), Some(2));
-        assert_eq!(next(&mut inbox, Taker::Turn), Some(3));
-        assert_eq!(next(&mut inbox, Taker::Pass), None);
+        assert_eq!(next(&mut inbox, DrainKind::RunLoopTurn), Some(1));
+        assert_eq!(next(&mut inbox, DrainKind::RunLoopTurn), None);
+        assert_eq!(next(&mut inbox, DrainKind::RunLoopTurn), None);
+        assert_eq!(next(&mut inbox, DrainKind::FullPass), Some(2));
+        assert_eq!(next(&mut inbox, DrainKind::RunLoopTurn), Some(3));
+        assert_eq!(next(&mut inbox, DrainKind::FullPass), None);
     }
 }
 
@@ -68,9 +68,9 @@ fn a_turn_leaves_the_clients_end() {
     let (queue, events) = mpsc::channel();
     let mut inbox = Inbox::new(events);
     let _ = queue.send(Event::End);
-    assert_eq!(next(&mut inbox, Taker::Turn), None);
-    assert_eq!(next(&mut inbox, Taker::Pass), Some(0));
+    assert_eq!(next(&mut inbox, DrainKind::RunLoopTurn), None);
+    assert_eq!(next(&mut inbox, DrainKind::FullPass), Some(0));
     drop(queue);
-    assert_eq!(next(&mut inbox, Taker::Turn), None);
-    assert_eq!(next(&mut inbox, Taker::Pass), Some(0));
+    assert_eq!(next(&mut inbox, DrainKind::RunLoopTurn), None);
+    assert_eq!(next(&mut inbox, DrainKind::FullPass), Some(0));
 }

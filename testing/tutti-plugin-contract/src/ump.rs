@@ -10,7 +10,7 @@ use tutti_shared_plugin::transcript::note_address;
 use tutti_units::{Losses, Semitones};
 
 use crate::Format;
-use crate::cases::{Case, Ctx};
+use crate::cases::{Case, CaseContext};
 use crate::events::{Seen, address, heard, key, push, run, start};
 use crate::process::end;
 
@@ -28,8 +28,8 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 
 /// Two notes, the first tuned by its Note On's attribute and the second bent to the top of 48 semitones: the plugin is
 /// given each note, its tuning and its release under one id of its own.
-fn converted_packets_arrive(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn converted_packets_arrive(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let mut converter = Converter::new(GroupsSpanned::MIN, Semitones::new(48.0));
     let attributed = ChannelVoice::NoteOn {
         note: key(60),
@@ -57,7 +57,7 @@ fn converted_packets_arrive(ctx: &Ctx<'_>) {
     }
     run(&mut processor);
     let tuning = |note, semitones: f64, id, at| {
-        let (value, to) = match ctx.format {
+        let (value, to) = match context.format {
             Format::Clap => (semitones, address(note)),
             // A VST 3 note expression names no channel or key.
             Format::Vst3 => (semitones / 240.0 + 0.5, note_address(0, 0, 0)),

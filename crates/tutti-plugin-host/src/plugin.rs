@@ -12,7 +12,7 @@ use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Losses;
 use tutti_units::Normalized;
 
-use crate::editor::Resize;
+use crate::editor::ResizeAnswer;
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::menu::Menus;
 use tutti_plugin_types::Reply;
@@ -52,7 +52,7 @@ pub struct Plugin {
     pub(crate) notices_lost: Box<Losses>,
     /// The app's answer to the resizes the plugin's editor asks for, which an
     /// [open](crate::Editor::open_in) sets.
-    pub(crate) resize: Resize,
+    pub(crate) resize: ResizeAnswer,
     /// The plugin's context menus, which its binding's host hears of.
     pub(crate) menus: Menus,
 }
@@ -113,7 +113,7 @@ impl Plugin {
         host: &Host,
         main: MainThreadMarker,
     ) -> Reply<Plugin> {
-        let resize: Resize = Rc::new(RefCell::new(crate::editor::no_answer()));
+        let resize: ResizeAnswer = Rc::new(RefCell::new(crate::editor::no_resize_answer()));
         let menus = Menus::default();
         let loaded = Loaded::load(
             &source.into(),

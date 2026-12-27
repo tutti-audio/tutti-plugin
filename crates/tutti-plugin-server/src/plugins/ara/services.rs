@@ -13,7 +13,7 @@ use tutti_plugin_wire::ara::TypeContent;
 use tutti_rt_lock::Mutex;
 
 use super::samples;
-use crate::audio::Signal;
+use crate::audio::AudioSignals;
 
 /// What the client last sent of each subject.
 pub(super) type Songs = Arc<Mutex<HashMap<Subject, Vec<TypeContent>>>>;
@@ -87,7 +87,7 @@ pub(super) fn services_of(
     facts: ServiceFacts,
     audio: samples::AppAudio,
     songs: &Songs,
-    news: &Arc<Signal>,
+    news: &Arc<AudioSignals>,
 ) -> HostServices {
     let mut services = HostServices::builder(audio).with_max_regions(facts.max_regions());
     if facts.model_updates() {
@@ -100,7 +100,7 @@ pub(super) fn services_of(
         let news = Arc::clone(news);
         services = services
             .with_playback_requests(capacity)
-            .with_playback_notify(move || news.raise());
+            .with_playback_notify(move || news.wake_main());
     }
     services.build()
 }

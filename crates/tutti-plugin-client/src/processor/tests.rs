@@ -55,15 +55,15 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
     let value = Normalized::new(0.5).expect("in range");
     let block = || Process::new(Samples::new(64));
 
-    values.set().store(id, value).expect("stored");
+    values.lock_table().store(id, value).expect("stored");
     processor.send(block()).expect("sent");
     // The restore is asked for while that block is out.
     values.begin_restore();
     assert_eq!(read(&mut server, &mut request), (0, 1));
 
     // Its answer is never read, so the next send takes the late one. What is set now waits for the restore.
-    values.set().store(id, value).expect("stored");
-    values.set().answer_restore(Some(Vec::new()));
+    values.lock_table().store(id, value).expect("stored");
+    values.lock_table().finish_restore(Some(Vec::new()));
     let deadline = Instant::now();
     let _ = processor.recv_deadline(deadline, &mut [], &mut Output::new(&Default::default()));
     processor.send(block()).expect("sent");
@@ -120,8 +120,11 @@ fn a_gesture_of_a_late_answer_is_known() {
     let mut out = Output::new(&Default::default());
 
     processor.flush().expect("sent");
-    let missed = processor.recv_deadline(Instant::now(), &mut [], &mut out);
-    assert_eq!(missed.expect_err("a miss").kind(), ErrorKind::TimedOut);
+    let is_past_deadline = processor.recv_deadline(Instant::now(), &mut [], &mut out);
+    assert_eq!(
+        is_past_deadline.expect_err("a miss").kind(),
+        ErrorKind::TimedOut
+    );
     let received = server
         .recv_timeout(Duration::from_secs(60), &mut request)
         .expect("a request");
@@ -211,8 +214,11 @@ fn late_sysex_messages_come_with_the_next_block_or_are_counted() {
     // Two misses, each answered late: the second's message does not fit beside the first's.
     for n in [1, 2] {
         processor.flush().expect("sent");
-        let missed = processor.recv_deadline(Instant::now(), &mut [], &mut out);
-        assert_eq!(missed.expect_err("a miss").kind(), ErrorKind::TimedOut);
+        let is_past_deadline = processor.recv_deadline(Instant::now(), &mut [], &mut out);
+        assert_eq!(
+            is_past_deadline.expect_err("a miss").kind(),
+            ErrorKind::TimedOut
+        );
         answer(n);
     }
     // A third, answered in time.
@@ -274,8 +280,11 @@ fn a_spinning_wait_takes_an_answer_and_ends_at_its_deadline() {
 
     processor.flush().expect("sent");
     let soon = Instant::now() + Duration::from_millis(1);
-    let missed = processor.recv_deadline(soon, &mut [], &mut out);
-    assert_eq!(missed.expect_err("a miss").kind(), ErrorKind::TimedOut);
+    let is_past_deadline = processor.recv_deadline(soon, &mut [], &mut out);
+    assert_eq!(
+        is_past_deadline.expect_err("a miss").kind(),
+        ErrorKind::TimedOut
+    );
 
     let mut answer = |server: &mut Responder| {
         let received = server
@@ -423,8 +432,11 @@ fn a_note_of_a_late_block_from_before_a_reset_does_not_come_after_it() {
     };
     let mut out = Output::new(&Default::default());
     processor.flush().expect("sent");
-    let missed = processor.recv_deadline(Instant::now(), &mut [], &mut out);
-    assert_eq!(missed.expect_err("a miss").kind(), ErrorKind::TimedOut);
+    let is_past_deadline = processor.recv_deadline(Instant::now(), &mut [], &mut out);
+    assert_eq!(
+        is_past_deadline.expect_err("a miss").kind(),
+        ErrorKind::TimedOut
+    );
     answer(60);
     processor.reset();
     processor.flush().expect("sent");

@@ -36,33 +36,33 @@ mod wakes;
 
 /// What the main thread and a plugin's audio thread tell each other. The audio thread's side
 /// allocates, locks and waits for nothing.
-pub(crate) struct Signal {
-    main: Waker,
-    raised: AtomicBool,
+pub(crate) struct AudioSignals {
+    main_waker: Waker,
+    is_raised: AtomicBool,
     /// A request is being run.
-    in_block: AtomicBool,
-    stopped: AtomicBool,
+    is_in_block: AtomicBool,
+    is_stopped: AtomicBool,
     /// The restores the main thread has run in this activation.
-    restores: AtomicU32,
+    restore_count: AtomicU32,
     /// The mark of the last values the processor has been given.
-    reached: AtomicU64,
-    /// When the block it is in began, in nanoseconds after `started`, or 0.
-    block_began: AtomicU64,
-    started: Instant,
+    reached_mark: AtomicU64,
+    /// When the block it is in began, in nanoseconds after `created_at`, or 0.
+    block_start_nanos: AtomicU64,
+    created_at: Instant,
 }
 
-impl Signal {
-    /// For the main thread, which `main` wakes.
-    pub(crate) fn new(main: Waker) -> Signal {
-        Signal {
-            main,
-            raised: AtomicBool::new(false),
-            in_block: AtomicBool::new(false),
-            stopped: AtomicBool::new(false),
-            restores: AtomicU32::new(0),
-            reached: AtomicU64::new(0),
-            block_began: AtomicU64::new(0),
-            started: Instant::now(),
+impl AudioSignals {
+    /// For the main thread, which `main_waker` wakes.
+    pub(crate) fn new(main_waker: Waker) -> AudioSignals {
+        AudioSignals {
+            main_waker,
+            is_raised: AtomicBool::new(false),
+            is_in_block: AtomicBool::new(false),
+            is_stopped: AtomicBool::new(false),
+            restore_count: AtomicU32::new(0),
+            reached_mark: AtomicU64::new(0),
+            block_start_nanos: AtomicU64::new(0),
+            created_at: Instant::now(),
         }
     }
 
@@ -72,44 +72,44 @@ impl Signal {
     /// stored with `Release`, and the thread is woken after that. The main thread clears the flag
     /// with `Acquire` before it reads, so it either reads what was written, or the store comes
     /// after its clear and it attends again.
-    pub(crate) fn raise(&self) {
-        self.raised.store(true, Ordering::Release);
-        self.main.wake();
+    pub(crate) fn wake_main(&self) {
+        self.is_raised.store(true, Ordering::Release);
+        self.main_waker.wake();
     }
 
-    pub(crate) fn take(&self) -> bool {
-        self.raised.swap(false, Ordering::Acquire)
+    pub(crate) fn take_raised(&self) -> bool {
+        self.is_raised.swap(false, Ordering::Acquire)
     }
 
-    pub(crate) fn in_block(&self) -> bool {
-        self.in_block.load(Ordering::SeqCst)
+    pub(crate) fn is_in_block(&self) -> bool {
+        self.is_in_block.load(Ordering::SeqCst)
     }
 
-    pub(crate) fn stopped(&self) -> bool {
-        self.stopped.load(Ordering::Acquire)
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.is_stopped.load(Ordering::Acquire)
     }
 
-    pub(crate) fn restoring(&self) {
-        self.restores.fetch_add(1, Ordering::AcqRel);
+    pub(crate) fn count_restore(&self) {
+        self.restore_count.fetch_add(1, Ordering::AcqRel);
     }
 
     /// An activation begins.
-    pub(crate) fn begin(&self) {
-        self.stopped.store(false, Ordering::Release);
-        self.restores.store(0, Ordering::Release);
-        self.reached.store(0, Ordering::Release);
+    pub(crate) fn reset_for_activation(&self) {
+        self.is_stopped.store(false, Ordering::Release);
+        self.restore_count.store(0, Ordering::Release);
+        self.reached_mark.store(0, Ordering::Release);
     }
 
-    pub(crate) fn reached(&self) -> u64 {
-        self.reached.load(Ordering::Acquire)
+    pub(crate) fn reached_mark(&self) -> u64 {
+        self.reached_mark.load(Ordering::Acquire)
     }
 
     /// How long the audio thread has been in the block it is in, if it is in one.
-    pub(crate) fn blocked_for(&self) -> Option<Duration> {
-        match self.block_began.load(Ordering::Acquire) {
+    pub(crate) fn time_in_current_block(&self) -> Option<Duration> {
+        match self.block_start_nanos.load(Ordering::Acquire) {
             0 => None,
             began => Some(
-                self.started
+                self.created_at
                     .elapsed()
                     .saturating_sub(Duration::from_nanos(began)),
             ),
@@ -118,30 +118,33 @@ impl Signal {
 }
 
 /// The host's processor, of either width.
-pub(crate) enum Either {
+pub(crate) enum AnyProcessor {
     Single(Processor<f32>),
     Double(Processor<f64>),
 }
 
-/// A width of the two, to and from [`Either`].
-pub(crate) trait Width: Float {
-    fn either(processor: Processor<Self>) -> Either;
+/// A width of the two, to and from [`AnyProcessor`].
+pub(crate) trait SampleWidth: Float {
+    fn into_any(processor: Processor<Self>) -> AnyProcessor;
 }
 
-impl Width for f32 {
-    fn either(processor: Processor<f32>) -> Either {
-        Either::Single(processor)
+impl SampleWidth for f32 {
+    fn into_any(processor: Processor<f32>) -> AnyProcessor {
+        AnyProcessor::Single(processor)
     }
 }
 
-impl Width for f64 {
-    fn either(processor: Processor<f64>) -> Either {
-        Either::Double(processor)
+impl SampleWidth for f64 {
+    fn into_any(processor: Processor<f64>) -> AnyProcessor {
+        AnyProcessor::Double(processor)
     }
 }
 
 /// The server's end of an activation's exchange.
-pub(crate) fn open<F: Float>(handles: Vec<OwnedHandle>, setup: &Setup) -> Result<Responder, Error> {
+pub(crate) fn open_responder<F: Float>(
+    handles: Vec<OwnedHandle>,
+    setup: &Setup,
+) -> Result<Responder, Error> {
     let failed = || {
         Error::new(
             ErrorKind::Io,
@@ -155,14 +158,14 @@ pub(crate) fn open<F: Float>(handles: Vec<OwnedHandle>, setup: &Setup) -> Result
 }
 
 /// The running audio thread.
-pub(crate) struct Running {
-    pub(crate) thread: JoinHandle<Either>,
+pub(crate) struct AudioThread {
+    pub(crate) thread: JoinHandle<AnyProcessor>,
     /// Why it does not have real-time priority.
     pub(crate) realtime: Option<Error>,
 }
 
 /// How the OS is to schedule a thread that plays in real time.
-struct Schedule {
+struct RealtimeSchedule {
     /// How long the longest block lasts.
     period: Duration,
     /// The app's workgroup, for the thread to join.
@@ -170,26 +173,28 @@ struct Schedule {
 }
 
 /// Starts the thread, named `name`. The OS refusing it gives the processor back.
-pub(crate) fn start<F: Width>(
+pub(crate) fn start_audio_thread<F: SampleWidth>(
     name: String,
     responder: Responder,
     processor: Processor<F>,
     setup: &Setup,
     params: usize,
-    signal: Arc<Signal>,
+    signal: Arc<AudioSignals>,
     workgroup: CurrentWorkgroup,
-) -> Result<Running, (Error, Option<Processor<F>>)> {
+) -> Result<AudioThread, (Error, Option<Processor<F>>)> {
     let runner = BlockRunner::new(processor, setup, params);
-    let schedule = (setup.mode == ProcessMode::Realtime).then(|| Schedule {
-        period: block_time(setup),
+    let schedule = (setup.mode == ProcessMode::Realtime).then(|| RealtimeSchedule {
+        period: block_duration(setup),
         workgroup,
     });
-    let (give, taken) = mpsc::sync_channel::<BlockRunner<F>>(1);
-    let (report, priority) = mpsc::sync_channel(1);
+    let (runner_sender, runner_receiver) = mpsc::sync_channel::<BlockRunner<F>>(1);
+    let (priority_sender, priority_receiver) = mpsc::sync_channel(1);
     let spawned = thread::Builder::new().name(name).spawn(move || {
         // Sent before the thread has anything to wait for.
-        let runner = taken.recv().expect("the processor is sent to the thread");
-        run(runner, schedule, responder, &signal, &report)
+        let runner = runner_receiver
+            .recv()
+            .expect("the processor is sent to the thread");
+        run_audio_thread(runner, schedule, responder, &signal, &priority_sender)
     });
     let thread = match spawned {
         Ok(thread) => thread,
@@ -199,9 +204,9 @@ pub(crate) fn start<F: Width>(
         }
     };
     // The thread waits for it.
-    let _ = give.send(runner);
-    let realtime = priority.recv().unwrap_or(None);
-    Ok(Running { thread, realtime })
+    let _ = runner_sender.send(runner);
+    let realtime = priority_receiver.recv().unwrap_or(None);
+    Ok(AudioThread { thread, realtime })
 }
 
 /// A processor and the room its blocks need.
@@ -248,84 +253,88 @@ impl<F: Fn()> Drop for OnPanic<F> {
     }
 }
 
-fn run<F: Width>(
+fn run_audio_thread<F: SampleWidth>(
     mut runner: BlockRunner<F>,
-    schedule: Option<Schedule>,
+    schedule: Option<RealtimeSchedule>,
     mut responder: Responder,
-    signal: &Signal,
-    report: &SyncSender<Option<Error>>,
-) -> Either {
+    signal: &AudioSignals,
+    priority_sender: &SyncSender<Option<Error>>,
+) -> AnyProcessor {
     // The plugin's panics are caught where it is called. One of this thread's own would leave the main thread waiting
     // for the processor for ever, and the app for its answers, so it ends the process.
-    let _ends = OnPanic(|| crate::os::exit_now(1));
+    let _exit_on_panic = OnPanic(|| crate::os::exit_now(1));
     let is_realtime = schedule.is_some();
     let priority = schedule.as_ref().map(|s| crate::os::realtime(s.period));
     let (_priority, refused) = match priority.transpose() {
         Ok(priority) => (priority, None),
-        Err(e) => (None, Some(refusal(e))),
+        Err(e) => (None, Some(priority_refused(e))),
     };
     // After the priority, which joining a workgroup takes on some systems.
     let mut membership = schedule.map(|s| Membership::new(s.workgroup));
-    let _ = report.send(refused);
+    let _ = priority_sender.send(refused);
     loop {
         let received = match responder.recv_timeout(runner.wakes.wait(), &mut runner.request) {
             Ok(received) => received,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if runner.wakes.quiet() {
-                    signal.raise();
+                    signal.wake_main();
                 }
                 continue;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        signal.in_block.store(true, Ordering::SeqCst);
-        let began = u64::try_from(signal.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        signal.block_began.store(began.max(1), Ordering::Release);
+        signal.is_in_block.store(true, Ordering::SeqCst);
+        let began = u64::try_from(signal.created_at.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        signal
+            .block_start_nanos
+            .store(began.max(1), Ordering::Release);
         if let Some(membership) = &mut membership {
             membership.update();
         }
         // What the plugin's Objective-C hands out unowned in a block is released with it.
         let wake = crate::os::pool(|| {
             let realtime = is_realtime.then(RealtimeScope::enter);
-            let answer = runner.answer(received.len, signal.restores.load(Ordering::Acquire));
+            let answer =
+                runner.answer_block(received.len, signal.restore_count.load(Ordering::Acquire));
             // A client that is gone is found by the next receive.
             let _ = responder.reply(received.seq, &runner.reply[..answer.len]);
             let left = runner.processor.take_for_controller();
-            let wake = runner.wakes.block(left, answer.gesture, answer.frames);
+            let wake = runner.wakes.block(left, answer.has_gesture, answer.frames);
             drop(realtime);
             // After the block's notices have gone to the controller, which the main thread sends
             // ahead of the mark.
-            let is_further = signal.reached.fetch_max(answer.mark, Ordering::AcqRel) < answer.mark;
-            wake || is_further
+            let has_reached_further =
+                signal.reached_mark.fetch_max(answer.mark, Ordering::AcqRel) < answer.mark;
+            wake || has_reached_further
         });
-        signal.block_began.store(0, Ordering::Release);
-        signal.in_block.store(false, Ordering::SeqCst);
+        signal.block_start_nanos.store(0, Ordering::Release);
+        signal.is_in_block.store(false, Ordering::SeqCst);
         // What a plugin raises itself runs its wake, in the block or later. A block with new values
         // wakes too, for their mark: an atomic alone while the main loop has a wake to take, else
         // one write that never blocks.
         if wake {
-            signal.raise();
+            signal.wake_main();
         }
     }
-    signal.stopped.store(true, Ordering::Release);
-    signal.raise();
-    F::either(runner.processor)
+    signal.is_stopped.store(true, Ordering::Release);
+    signal.wake_main();
+    F::into_any(runner.processor)
 }
 
 /// How long the longest block lasts: how often the app sends one of that length, and how soon it
 /// needs the answer.
-fn block_time(setup: &Setup) -> Duration {
+fn block_duration(setup: &Setup) -> Duration {
     Duration::from_secs_f64(setup.max_block.get() as f64 / setup.sample_rate.get())
 }
 
 /// What the activation's answer says of a refused ask for real-time priority.
-fn refusal(e: impl std::error::Error + Send + Sync + 'static) -> Error {
+fn priority_refused(e: impl std::error::Error + Send + Sync + 'static) -> Error {
     Error::new(ErrorKind::Refused, "activate: no real-time priority").with_source(e)
 }
 
 /// Reads a request's values and gives each to `set`. Ones the client took before a restore that has
 /// run since are what the state replaced, and are given to nobody.
-fn values(
+fn apply_request_values(
     get: &mut Get<'_>,
     header: &Header,
     restores: u32,
@@ -342,7 +351,7 @@ fn values(
 }
 
 /// Why a request failed.
-enum Failed {
+enum BlockFailure {
     /// It could not be read.
     Request,
     /// The plugin's reset, block or flush failed.
@@ -351,15 +360,15 @@ enum Failed {
     Reset(ProcessError),
 }
 
-impl Failed {
+impl BlockFailure {
     /// What the reply says of it.
     fn reply(&self) -> ProcessError {
         match self {
-            Failed::Request => {
+            BlockFailure::Request => {
                 ProcessError::new(ErrorKind::Malformed, "process: the request cannot be read")
             }
-            Failed::Plugin(error) => *error,
-            Failed::Reset(error) => {
+            BlockFailure::Plugin(error) => *error,
+            BlockFailure::Reset(error) => {
                 ProcessError::new(error.kind(), format_args!("reset: {}", error.reason()))
                     .with_source(error.source_text().unwrap_or_default())
             }
@@ -367,29 +376,29 @@ impl Failed {
     }
 }
 
-/// What [`BlockRunner::answer`] did with a request.
-struct Answered {
+/// What [`BlockRunner::answer_block`] did with a request.
+struct BlockAnswer {
     /// The reply's length.
     len: usize,
     /// The frames it ran.
     frames: usize,
     /// A gesture began or ended in it.
-    gesture: bool,
+    has_gesture: bool,
     /// The mark of the request's values, once the processor has them.
     mark: u64,
 }
 
 impl<F: Float> BlockRunner<F> {
     /// Runs the request of `len` bytes and writes its reply.
-    fn answer(&mut self, len: usize, restores: u32) -> Answered {
+    fn answer_block(&mut self, len: usize, restores: u32) -> BlockAnswer {
         let mut mark = 0;
-        let done = self.run(len, restores, &mut mark);
+        let done = self.process_request(len, restores, &mut mark);
         let (frames, status, failed) = match done {
             Ok((frames, status)) => (frames, status, None),
             Err(failed) => (0, None, Some(failed)),
         };
         let head = Head {
-            failure: failed.as_ref().map(Failed::reply),
+            failure: failed.as_ref().map(BlockFailure::reply),
             status,
             settled: !self.processor.has_pending_values(),
             counts: self.processor.counts(),
@@ -399,9 +408,9 @@ impl<F: Float> BlockRunner<F> {
         head.put(&mut put);
         block::put_output(&mut put, &self.out);
         let gestures = &mut self.gestures;
-        let mut gesture = false;
+        let mut has_gesture = false;
         self.processor.take_gestures(|id, open| {
-            gesture = true;
+            has_gesture = true;
             gestures.changed(id, open);
         });
         gestures.put(&mut put, self.shape.param_changes);
@@ -409,22 +418,22 @@ impl<F: Float> BlockRunner<F> {
         // The outputs' planes lie one after the other, each of the block's frames.
         put.bytes(bytemuck::cast_slice(&self.outputs[..samples]));
         // The slots are sized for the activation's largest reply.
-        Answered {
+        BlockAnswer {
             len: put.written().unwrap_or(0),
             frames,
-            gesture,
+            has_gesture,
             mark,
         }
     }
 
     /// Reads the request and runs it. Returns the frames of audio the reply carries, and what the
     /// plugin answered to a block.
-    fn run(
+    fn process_request(
         &mut self,
         len: usize,
         restores: u32,
         mark: &mut u64,
-    ) -> Result<(usize, Option<ProcessStatus>), Failed> {
+    ) -> Result<(usize, Option<ProcessStatus>), BlockFailure> {
         let BlockRunner {
             processor,
             shape,
@@ -436,41 +445,41 @@ impl<F: Float> BlockRunner<F> {
         } = self;
         out.clear();
         let mut get = Get::new(&request[..len.min(request.len())]);
-        let header = Header::get(&mut get).ok_or(Failed::Request)?;
-        values(&mut get, &header, restores, |value| {
+        let header = Header::get(&mut get).ok_or(BlockFailure::Request)?;
+        apply_request_values(&mut get, &header, restores, |value| {
             // The unit already has a value that only its main thread can give it. Another that the plugin does not take
             // is counted by the processor.
             if processor.accepts().check_change(value.id) != Err(PushErrorKind::NotAutomatable) {
                 let _ = processor.set_value(value);
             }
         })
-        .ok_or(Failed::Request)?;
+        .ok_or(BlockFailure::Request)?;
         *mark = header.mark;
         let reset = match header.reset {
-            true => processor.reset().map_err(Failed::Reset),
+            true => processor.reset().map_err(BlockFailure::Reset),
             false => Ok(()),
         };
         // The processor counts what it refuses.
-        for _ in 0..get.count().ok_or(Failed::Request)? {
-            let change = block::get_point(&mut get).ok_or(Failed::Request)?;
+        for _ in 0..get.count().ok_or(BlockFailure::Request)? {
+            let change = block::get_point(&mut get).ok_or(BlockFailure::Request)?;
             let _ = processor.push_param(change);
         }
-        for _ in 0..get.count().ok_or(Failed::Request)? {
-            let modulation = block::get_modulation(&mut get).ok_or(Failed::Request)?;
+        for _ in 0..get.count().ok_or(BlockFailure::Request)? {
+            let modulation = block::get_modulation(&mut get).ok_or(BlockFailure::Request)?;
             let _ = processor.push_modulation(modulation);
         }
-        for _ in 0..get.count().ok_or(Failed::Request)? {
-            let event = block::get_event(&mut get).ok_or(Failed::Request)?;
+        for _ in 0..get.count().ok_or(BlockFailure::Request)? {
+            let event = block::get_event(&mut get).ok_or(BlockFailure::Request)?;
             let _ = processor.push_event(event);
         }
         if header.flush {
-            let flushed = processor.flush(out).map_err(Failed::Plugin);
+            let flushed = processor.flush(out).map_err(BlockFailure::Plugin);
             return reset.and(flushed).map(|()| (0, None));
         }
-        let frames = usize::try_from(header.frames).map_err(|_| Failed::Request)?;
+        let frames = usize::try_from(header.frames).map_err(|_| BlockFailure::Request)?;
         let audio = get.rest();
         if frames > shape.max_block || audio.len() != shape.audio_len(&shape.inputs, frames) {
-            return Err(Failed::Request);
+            return Err(BlockFailure::Request);
         }
         let taken = audio.len() / size_of::<F>();
         bytemuck::cast_slice_mut::<F, u8>(&mut inputs[..taken]).copy_from_slice(audio);
@@ -481,16 +490,21 @@ impl<F: Float> BlockRunner<F> {
         for &channels in &shape.inputs {
             let (port, after) = rest.split_at(channels * frames);
             rest = after;
-            ins.try_push(Planes::new(port, count(channels)?).map_err(|_| Failed::Request)?)
-                .map_err(|_| Failed::Request)?;
+            ins.try_push(
+                Planes::new(port, channel_count(channels)?).map_err(|_| BlockFailure::Request)?,
+            )
+            .map_err(|_| BlockFailure::Request)?;
         }
         let mut outs = ArrayVec::<PlanesMut<'_, F>, MAX_AUDIO_PORTS>::new();
         let mut rest = &mut outputs[..given];
         for &channels in &shape.outputs {
             let (port, after) = rest.split_at_mut(channels * frames);
             rest = after;
-            outs.try_push(PlanesMut::new(port, count(channels)?).map_err(|_| Failed::Request)?)
-                .map_err(|_| Failed::Request)?;
+            outs.try_push(
+                PlanesMut::new(port, channel_count(channels)?)
+                    .map_err(|_| BlockFailure::Request)?,
+            )
+            .map_err(|_| BlockFailure::Request)?;
         }
         let mut block = Process::new(tutti_units::Samples::new(frames))
             .audio_in(&ins)
@@ -501,16 +515,16 @@ impl<F: Float> BlockRunner<F> {
         if let Some(transport) = header.transport {
             block = block.transport(transport);
         }
-        let processed = processor.process(block, out).map_err(Failed::Plugin);
+        let processed = processor.process(block, out).map_err(BlockFailure::Plugin);
         reset.and(processed).map(|status| (frames, Some(status)))
     }
 }
 
-fn count(channels: usize) -> Result<ChannelCount, Failed> {
+fn channel_count(channels: usize) -> Result<ChannelCount, BlockFailure> {
     u32::try_from(channels)
         .ok()
         .and_then(|n| ChannelCount::try_from(n).ok())
-        .ok_or(Failed::Request)
+        .ok_or(BlockFailure::Request)
 }
 
 #[cfg(test)]

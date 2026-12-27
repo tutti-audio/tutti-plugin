@@ -5,7 +5,7 @@ use tutti_plugin_types::{ErrorKind, Notice, ParamChange, PresetLocation};
 use tutti_shared_plugin::transcript::{self, Saved};
 
 use crate::Format;
-use crate::cases::{Case, Ctx, close, deactivate, load, trigger_plugin};
+use crate::cases::{Case, CaseContext, close, deactivate, load, trigger_plugin};
 use crate::events::{n, run, start};
 use crate::process::{end, layout, setup};
 use crate::spec::{STATE_VALUES, id, preset, trigger};
@@ -55,8 +55,8 @@ fn loaded_notice(location: PresetLocation, key: Option<&str>) -> Notice {
 }
 
 /// The plugin echoes the location and the key it is given, so the notice shows what reached it.
-fn loaded(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn loaded(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     plugin.take_notices();
     plugin.load_preset(file(), None).expect("loaded");
     let notices = plugin.take_notices();
@@ -68,7 +68,7 @@ fn loaded(ctx: &Ctx<'_>) {
         "{notices:?}"
     );
     assert_eq!(about_presets(notices), [loaded_notice(file(), None)]);
-    let layout = layout(ctx, false);
+    let layout = layout(context, false);
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(layout))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
@@ -85,8 +85,8 @@ fn loaded(ctx: &Ctx<'_>) {
 }
 
 /// A value set and not yet given to the plugin is older than the preset, and is not given after it.
-fn replaces(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn replaces(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = tutti_plugin_types::ParamId::new(id::GAIN);
     controller.set(gain, n(0.25)).expect("a value");
     controller.load_preset(file(), None).expect("loaded");
@@ -97,8 +97,8 @@ fn replaces(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn failed(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn failed(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = tutti_plugin_types::ParamId::new(id::GAIN);
     controller.set(gain, n(0.25)).expect("a value");
     let error = controller
@@ -120,8 +120,8 @@ fn failed(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn many(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn many(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     plugin.take_notices();
     plugin
         .load_preset(file(), Some(preset::MANY))
@@ -141,19 +141,19 @@ fn many(ctx: &Ctx<'_>) {
     close(plugin);
 }
 
-fn no_extension(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn no_extension(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::NO_PRESET_LOAD);
     let error = plugin.load_preset(file(), None).expect_err("no extension");
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     close(plugin);
 }
 
-fn unsupported(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn unsupported(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let error = plugin.load_preset(file(), None).expect_err("VST 3");
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
-    let layout = layout(ctx, false);
+    let layout = layout(context, false);
     let (mut controller, processor) = plugin
         .activate::<f32>(setup(layout))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
@@ -183,19 +183,19 @@ fn aupreset() -> tempfile::NamedTempFile {
 
 /// The factory preset `0` sets `Gain`, before activation and on an active plugin, and the app is told that values
 /// changed.
-fn factory(ctx: &Ctx<'_>) {
+fn factory(context: &CaseContext<'_>) {
     let gain = tutti_plugin_types::ParamId::new(id::GAIN);
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     plugin
         .load_preset(PresetLocation::Plugin, Some("0"))
         .expect("loaded");
     let (mut controller, processor) = plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
     assert_eq!(controller.value(gain).expect("a value"), n(preset::GAIN));
     end(controller, processor);
 
-    let (mut controller, mut processor) = start(ctx, 0);
+    let (mut controller, mut processor) = start(context, 0);
     let _ = controller.take_notices();
     controller
         .load_preset(PresetLocation::Plugin, Some("0"))
@@ -212,19 +212,19 @@ fn factory(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn preset_file(ctx: &Ctx<'_>) {
+fn preset_file(context: &CaseContext<'_>) {
     let file = aupreset();
     let location = PresetLocation::File(file.path().into());
     let gain = tutti_plugin_types::ParamId::new(id::GAIN);
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     plugin.load_preset(location.clone(), None).expect("loaded");
     let (mut controller, processor) = plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
     assert_eq!(controller.value(gain).expect("a value"), n(preset::GAIN));
     end(controller, processor);
 
-    let (mut controller, mut processor) = start(ctx, 0);
+    let (mut controller, mut processor) = start(context, 0);
     controller.load_preset(location, None).expect("loaded");
     run(&mut processor);
     assert_eq!(controller.value(gain).expect("a value"), n(preset::GAIN));
@@ -232,10 +232,10 @@ fn preset_file(ctx: &Ctx<'_>) {
 }
 
 /// A value the processor was given and no block has brought is older than the preset, and is not given after it.
-fn replaces_waiting(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn replaces_waiting(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = tutti_plugin_types::ParamId::new(id::GAIN);
-    if ctx.sets_at_the_call() {
+    if context.sets_at_the_call() {
         let value = n(0.25);
         processor
             .set_value(ParamChange { id: gain, value })
@@ -251,8 +251,8 @@ fn replaces_waiting(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn not_loaded(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = start(ctx, 0);
+fn not_loaded(context: &CaseContext<'_>) {
+    let (mut controller, processor) = start(context, 0);
     let gain = tutti_plugin_types::ParamId::new(id::GAIN);
     let before = controller.value(gain).expect("a value");
     let missing = PresetLocation::File("/presets/pad.aupreset".into());

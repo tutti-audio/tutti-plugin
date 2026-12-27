@@ -118,7 +118,7 @@ fn message(core: &Core, sysex: &mut SysEx, cable: u8, offset: u32, first: u32, s
                 velocity: velocity((second >> 16) as u16),
                 offset,
             }),
-            _ => core.aimed(
+            _ => core.record_note_event(
                 Kind::Ump,
                 (first, f64::from(second)),
                 (u32::from(cable), -1),

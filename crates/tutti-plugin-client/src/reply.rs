@@ -2,13 +2,16 @@
 
 use std::sync::Arc;
 
-use tutti_plugin_types::hosting::{self, Gone};
+use tutti_plugin_types::hosting::{self, NoAnswer};
 use tutti_plugin_types::{Error, ErrorKind, Failed, Reply};
 
 use crate::connection::Connection;
 
 /// A reply that has its answer already.
-pub(crate) fn ready<T, E: Gone>(answer: Result<T, E>, connection: Arc<Connection>) -> Reply<T, E> {
+pub(crate) fn ready<T, E: NoAnswer>(
+    answer: Result<T, E>,
+    connection: Arc<Connection>,
+) -> Reply<T, E> {
     hosting::with_owner(Reply::ready(answer), connection)
 }
 

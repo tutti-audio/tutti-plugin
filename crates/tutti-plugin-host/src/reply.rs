@@ -3,7 +3,7 @@
 //! A [`Reply`] may cross threads when its value may, so it cannot hold what stays on the main
 //! thread. That is kept in a table of the thread, and the reply holds its number. A reply dropped on
 //! another thread leaves the number for the main thread, which drops what it names at its next
-//! [`collect`].
+//! [`drop_abandoned_entries`].
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -17,25 +17,25 @@ use std::thread::{self, ThreadId};
 use tutti_plugin_types::{Error, ErrorKind, Reply, hosting};
 
 thread_local! {
-    static WAITING: RefCell<HashMap<u64, Box<dyn Any>>> = RefCell::new(HashMap::new());
-    static NEXT: Cell<u64> = const { Cell::new(0) };
+    static PENDING_POLLS: RefCell<HashMap<u64, Box<dyn Any>>> = RefCell::new(HashMap::new());
+    static NEXT_ENTRY_NUMBER: Cell<u64> = const { Cell::new(0) };
     /// The entries whose replies were dropped on other threads.
-    static DROPPED: Arc<Mutex<Vec<u64>>> = Arc::default();
+    static DROPPED_ENTRIES: Arc<Mutex<Vec<u64>>> = Arc::default();
 }
 
-type Poller<T> = Box<dyn FnMut(&mut Context<'_>) -> Poll<Result<T, Error>>>;
+type PollFn<T> = Box<dyn FnMut(&mut Context<'_>) -> Poll<Result<T, Error>>>;
 
 /// The number of an entry of the table, which goes with the reply that holds it.
-struct Entry {
+struct PollEntry {
     number: u64,
-    home: ThreadId,
+    owner_thread: ThreadId,
     dropped: Arc<Mutex<Vec<u64>>>,
 }
 
-impl Drop for Entry {
+impl Drop for PollEntry {
     fn drop(&mut self) {
-        match thread::current().id() == self.home {
-            true => remove(self.number),
+        match thread::current().id() == self.owner_thread {
+            true => remove_entry(self.number),
             false => self
                 .dropped
                 .lock()
@@ -47,8 +47,8 @@ impl Drop for Entry {
 
 /// Drops the entry `number` of this thread's table. Out of the borrow: what it holds may drop
 /// entries of its own.
-fn remove(number: u64) {
-    let removed = WAITING
+fn remove_entry(number: u64) {
+    let removed = PENDING_POLLS
         .try_with(|waiting| waiting.try_borrow_mut().ok()?.remove(&number))
         .ok()
         .flatten();
@@ -57,44 +57,44 @@ fn remove(number: u64) {
 
 /// Drops what the replies of this thread that were dropped on other threads left behind. Every
 /// call into the library that a main thread makes again and again does this.
-pub(crate) fn collect() {
-    let Ok(dropped) = DROPPED.try_with(|dropped| {
+pub(crate) fn drop_abandoned_entries() {
+    let Ok(dropped) = DROPPED_ENTRIES.try_with(|dropped| {
         std::mem::take(&mut *dropped.lock().unwrap_or_else(PoisonError::into_inner))
     }) else {
         return;
     };
-    dropped.into_iter().for_each(remove);
+    dropped.into_iter().for_each(remove_entry);
 }
 
 /// A reply that asks `poll` for its answer on the thread that calls this.
 pub(crate) fn on_main_thread<T: 'static>(
     poll: impl FnMut(&mut Context<'_>) -> Poll<Result<T, Error>> + 'static,
 ) -> Reply<T> {
-    collect();
-    let number = NEXT.replace(NEXT.get() + 1);
-    let poll: Poller<T> = Box::new(poll);
-    WAITING.with_borrow_mut(|waiting| waiting.insert(number, Box::new(poll)));
-    let entry = Entry {
+    drop_abandoned_entries();
+    let number = NEXT_ENTRY_NUMBER.replace(NEXT_ENTRY_NUMBER.get() + 1);
+    let poll: PollFn<T> = Box::new(poll);
+    PENDING_POLLS.with_borrow_mut(|waiting| waiting.insert(number, Box::new(poll)));
+    let entry = PollEntry {
         number,
-        home: thread::current().id(),
-        dropped: DROPPED.with(Arc::clone),
+        owner_thread: thread::current().id(),
+        dropped: DROPPED_ENTRIES.with(Arc::clone),
     };
     hosting::on_this_thread(move |cx| {
         // The whole of it, so that it is dropped with the reply and not before.
         let entry = &entry;
-        collect();
+        drop_abandoned_entries();
         let gone = || Error::new(ErrorKind::Gone, "reply: no answer will come");
         // Taken out while it runs: it may call into the plugin, which may make another reply.
-        let Some(mut poll) = WAITING.with_borrow_mut(|waiting| waiting.remove(&entry.number))
+        let Some(mut poll) = PENDING_POLLS.with_borrow_mut(|waiting| waiting.remove(&entry.number))
         else {
             return Poll::Ready(Err(gone()));
         };
-        let polled = match poll.downcast_mut::<Poller<T>>() {
+        let polled = match poll.downcast_mut::<PollFn<T>>() {
             Some(poll) => poll(cx),
             None => Poll::Ready(Err(gone())),
         };
         if polled.is_pending() {
-            WAITING.with_borrow_mut(|waiting| waiting.insert(entry.number, poll));
+            PENDING_POLLS.with_borrow_mut(|waiting| waiting.insert(entry.number, poll));
         }
         polled
     })
@@ -245,7 +245,7 @@ mod tests {
         let reply = arrives(&source);
         std::thread::spawn(move || drop(reply)).join().unwrap();
         assert_eq!(Rc::strong_count(&source), 2, "not from that thread");
-        collect();
+        drop_abandoned_entries();
         assert_eq!(Rc::strong_count(&source), 1);
     }
 

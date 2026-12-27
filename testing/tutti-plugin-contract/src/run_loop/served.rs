@@ -11,7 +11,7 @@ use tutti_shared_plugin::transcript::{Kind, Saved};
 
 use super::{Subject, activate, has_run_loop};
 use crate::Format;
-use crate::cases::{Case, Ctx, close, try_load};
+use crate::cases::{Case, CaseContext, close, try_load};
 use crate::hosting::{Controller, Plugin};
 use crate::process::end;
 use crate::spec::{self, trigger};
@@ -106,15 +106,20 @@ impl Served<'_> {
 }
 
 /// Runs `body` on a fresh test plugin in a server, inactive and then active.
-fn in_both_states(ctx: &Ctx<'_>, body: fn(&mut Served<'_>)) {
+fn in_both_states(context: &CaseContext<'_>, body: fn(&mut Served<'_>)) {
     let load = || {
         let (wake, woken) = mpsc::channel();
         let wake = Arc::new(move || {
             let _ = wake.send(());
         });
-        let id = spec::plugin_id(ctx.format);
-        let plugin = try_load(ctx, ctx.rig.file(ctx.format), &id, Some(wake))
-            .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
+        let id = spec::plugin_id(context.format);
+        let plugin = try_load(
+            context,
+            context.plugin_files.file(context.format),
+            &id,
+            Some(wake),
+        )
+        .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
         (plugin, woken)
     };
 
@@ -126,7 +131,7 @@ fn in_both_states(ctx: &Ctx<'_>, body: fn(&mut Served<'_>)) {
     close(plugin);
 
     let (plugin, woken) = load();
-    let (mut controller, processor) = activate(ctx, plugin);
+    let (mut controller, processor) = activate(context, plugin);
     body(&mut Served {
         subject: &mut controller,
         woken: &woken,
@@ -135,8 +140,8 @@ fn in_both_states(ctx: &Ctx<'_>, body: fn(&mut Served<'_>)) {
 }
 
 /// Three calls, a period apart, with the client silent; the third unregisters the timer.
-fn timer(ctx: &Ctx<'_>) {
-    in_both_states(ctx, |served| {
+fn timer(context: &CaseContext<'_>) {
+    in_both_states(context, |served| {
         served.subject.tell(trigger::TIMER_DIRTY);
         served.dirty();
         assert_eq!(served.timers(), 3);
@@ -144,8 +149,8 @@ fn timer(ctx: &Ctx<'_>) {
 }
 
 /// The server serves the loop, so its client is not told that it changed, in either format.
-fn no_notice(ctx: &Ctx<'_>) {
-    in_both_states(ctx, |served| {
+fn no_notice(context: &CaseContext<'_>) {
+    in_both_states(context, |served| {
         for told in [trigger::TIMER, trigger::TIMERS_OFF, trigger::FDS] {
             served.subject.tell(told);
             let notices = served.subject.taken();
@@ -159,8 +164,8 @@ fn no_notice(ctx: &Ctx<'_>) {
 
 /// The descriptor becomes readable while the server waits, from a timer of the plugin's. Its callback unregisters it and
 /// leaves it readable; three calls of another timer later it has been called that once.
-fn descriptor(ctx: &Ctx<'_>) {
-    in_both_states(ctx, |served| {
+fn descriptor(context: &CaseContext<'_>) {
+    in_both_states(context, |served| {
         served.subject.tell(trigger::FD_LATER);
         served.dirty();
         assert_eq!((served.timers(), served.descriptors()), (1, 1));
@@ -171,8 +176,8 @@ fn descriptor(ctx: &Ctx<'_>) {
 }
 
 /// The server's requests are answered and the plugin's timer is called while its descriptor never stops being ready.
-fn stuck(ctx: &Ctx<'_>) {
-    in_both_states(ctx, |served| {
+fn stuck(context: &CaseContext<'_>) {
+    in_both_states(context, |served| {
         served.subject.tell(trigger::FD_STUCK);
         for _ in 0..20 {
             assert_eq!(served.descriptors(), 1);
@@ -185,8 +190,8 @@ fn stuck(ctx: &Ctx<'_>) {
 
 /// The descriptors the plugin registers here are numbers that are open nowhere, as ones it closed without unregistering
 /// are. It hears of none, and the loop goes on.
-fn closed(ctx: &Ctx<'_>) {
-    in_both_states(ctx, |served| {
+fn closed(context: &CaseContext<'_>) {
+    in_both_states(context, |served| {
         served.subject.tell(trigger::FDS);
         served.subject.tell(trigger::TIMER_DIRTY);
         served.dirty();

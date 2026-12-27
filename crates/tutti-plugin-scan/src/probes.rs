@@ -93,7 +93,8 @@ pub(crate) struct Killed {
 ///
 /// Its [`Iterator`] does all of that on the thread that asks. A [`Scan`](crate::Scan) drives one on
 /// a thread of its own instead, with [`start_allowed`](Probes::start_allowed),
-/// [`tend`](Probes::tend) and [`wait`](Probes::wait), so that the limits hold while nobody asks.
+/// [`check_running_children`](Probes::check_running_children) and [`wait`](Probes::wait), so that
+/// the limits hold while nobody asks.
 ///
 /// - **Order.** The files whose `alone` is false are all opened first, in list order, up to
 ///   [`Prober::parallel`] at a time. The files whose `alone` is true are opened after them, one at

@@ -18,7 +18,7 @@ use tutti_units::{
     Beat, Bpm, Frame, FrameOffset, LoopRange, Losses, SampleRate, Samples, Velocity,
 };
 
-use crate::cases::{Case, Ctx, configure, controller_transcripts, load};
+use crate::cases::{Case, CaseContext, configure, controller_transcripts, load};
 use crate::process::{end, layout, on_audio_thread, records, setup};
 use crate::{Format, spec};
 
@@ -127,10 +127,10 @@ fn told(controller: &mut Controller) -> Vec<Told> {
     blocks
 }
 
-fn activated_at(ctx: &Ctx<'_>, rate: SampleRate) -> (Controller, Processor<f32>) {
-    let mut plugin = load(ctx);
+fn activated_at(context: &CaseContext<'_>, rate: SampleRate) -> (Controller, Processor<f32>) {
+    let mut plugin = load(context);
     configure(&mut plugin, 0);
-    let mut setup = setup(layout(ctx, false));
+    let mut setup = setup(layout(context, false));
     setup.sample_rate = rate;
     plugin
         .activate::<f32>(setup)
@@ -163,8 +163,8 @@ fn run(
 }
 
 /// What the plugin was given for each of `blocks`, run one after another at `rate`.
-fn telling(ctx: &Ctx<'_>, rate: SampleRate, blocks: &[Option<Transport>]) -> Vec<Told> {
-    let (mut controller, mut processor) = activated_at(ctx, rate);
+fn telling(context: &CaseContext<'_>, rate: SampleRate, blocks: &[Option<Transport>]) -> Vec<Told> {
+    let (mut controller, mut processor) = activated_at(context, rate);
     for transport in blocks {
         run(&mut processor, None, *transport).expect("a block");
     }
@@ -174,8 +174,8 @@ fn telling(ctx: &Ctx<'_>, rate: SampleRate, blocks: &[Option<Transport>]) -> Vec
     told
 }
 
-fn one(ctx: &Ctx<'_>, transport: Transport) -> Told {
-    telling(ctx, SampleRate::HZ_48000, &[Some(transport)]).remove(0)
+fn one(context: &CaseContext<'_>, transport: Transport) -> Told {
+    telling(context, SampleRate::HZ_48000, &[Some(transport)]).remove(0)
 }
 
 fn bar_at(beats: u32, note: u32, beat: f64) -> BarPosition {
@@ -206,7 +206,7 @@ fn everything() -> Transport {
 }
 
 /// 120 bpm, 4/4, beat 3.5: every field and flag, and nothing else.
-fn a_transport_is_told(ctx: &Ctx<'_>) {
+fn a_transport_is_told(context: &CaseContext<'_>) {
     let transport = Transport {
         playing: true,
         tempo: Some(bpm(120.0)),
@@ -214,8 +214,8 @@ fn a_transport_is_told(ctx: &Ctx<'_>) {
         beat: Some(Beat::new(3.5)),
         ..Transport::default()
     };
-    let got = one(ctx, transport);
-    let expected = match ctx.format {
+    let got = one(context, transport);
+    let expected = match context.format {
         Format::Clap => {
             use spec::transport::clap;
             Told {
@@ -281,7 +281,7 @@ fn a_transport_is_told(ctx: &Ctx<'_>) {
 }
 
 /// The bar a beat is in: CLAP numbers the first 0, and a bar of 7/8 is 3.5 quarter notes long.
-fn the_bar_is_told(ctx: &Ctx<'_>) {
+fn the_bar_is_told(context: &CaseContext<'_>) {
     // Signature, beat, the start of its bar, the bar counted from 0.
     for (beats, note, beat, start, index) in [
         (4, 4, 9.5, 8.0, 2.0),
@@ -290,19 +290,19 @@ fn the_bar_is_told(ctx: &Ctx<'_>) {
         (4, 4, -1.0, -4.0, -1.0),
     ] {
         let got = one(
-            ctx,
+            context,
             Transport {
                 bar: Some(bar_at(beats, note, beat)),
                 beat: Some(Beat::new(beat)),
                 // An Audio Unit is given a musical context only when a tempo is known.
-                tempo: (ctx.format == Format::Au).then(|| bpm(120.0)),
+                tempo: (context.format == Format::Au).then(|| bpm(120.0)),
                 ..Transport::default()
             },
         );
         let signature = got.values_of([field::SIGNATURE_NUMERATOR, field::SIGNATURE_DENOMINATOR]);
         assert_eq!(signature, [Some(f64::from(beats)), Some(f64::from(note))]);
         let place = got.values_of([field::BEATS, field::BAR_START, field::BAR_NUMBER]);
-        let expected = match ctx.format {
+        let expected = match context.format {
             Format::Clap => [Some(beat * ONE), Some(start * ONE), Some(index)],
             Format::Vst3 | Format::Au => [Some(beat), Some(start), None],
         };
@@ -311,7 +311,7 @@ fn the_bar_is_told(ctx: &Ctx<'_>) {
 }
 
 /// The project time: VST 3 the frames, CLAP the seconds at the activation's rate, negative in the pre-roll.
-fn the_project_time_is_told(ctx: &Ctx<'_>) {
+fn the_project_time_is_told(context: &CaseContext<'_>) {
     for (rate, frames, seconds) in [
         (SampleRate::HZ_48000, -48_000, -1.0),
         (SampleRate::HZ_44100, 44_100, 1.0),
@@ -321,8 +321,8 @@ fn the_project_time_is_told(ctx: &Ctx<'_>) {
             project_time: Some(FrameOffset::new(frames)),
             ..Transport::default()
         };
-        let got = telling(ctx, rate, &[Some(transport)]).remove(0);
-        match ctx.format {
+        let got = telling(context, rate, &[Some(transport)]).remove(0);
+        match context.format {
             Format::Clap => {
                 assert_eq!(got.flags, Some(spec::transport::clap::HAS_SECONDS));
                 assert_eq!(got.value(field::SECONDS), Some(seconds * ONE));
@@ -340,7 +340,7 @@ fn the_project_time_is_told(ctx: &Ctx<'_>) {
 
 /// A loop over beats 4 to 12 at beat 6 of 120 bpm, 10 s into the project: in seconds it starts 2 beats (1 s) back and
 /// ends 6 beats (3 s) on. The next block has it off.
-fn a_loop_is_told(ctx: &Ctx<'_>) {
+fn a_loop_is_told(context: &CaseContext<'_>) {
     let on = Transport {
         loop_range: Some(loop_of(4.0, 12.0)),
         tempo: Some(bpm(120.0)),
@@ -353,7 +353,7 @@ fn a_loop_is_told(ctx: &Ctx<'_>) {
         loop_range: None,
         ..on
     };
-    let got = telling(ctx, SampleRate::HZ_48000, &[Some(on), Some(off)]);
+    let got = telling(context, SampleRate::HZ_48000, &[Some(on), Some(off)]);
     let loops = |told: &Told| {
         told.values_of([
             field::LOOP_START_BEATS,
@@ -362,7 +362,7 @@ fn a_loop_is_told(ctx: &Ctx<'_>) {
             field::LOOP_END_SECONDS,
         ])
     };
-    match ctx.format {
+    match context.format {
         Format::Clap => {
             use spec::transport::clap;
             let flags = clap::HAS_TEMPO | clap::HAS_SIGNATURE | clap::HAS_BEATS | clap::HAS_SECONDS;
@@ -392,7 +392,7 @@ fn a_loop_is_told(ctx: &Ctx<'_>) {
     }
 }
 
-fn playing_and_recording(ctx: &Ctx<'_>) {
+fn playing_and_recording(context: &CaseContext<'_>) {
     let playing = Transport {
         playing: true,
         ..Transport::default()
@@ -402,11 +402,11 @@ fn playing_and_recording(ctx: &Ctx<'_>) {
         ..Transport::default()
     };
     let got = telling(
-        ctx,
+        context,
         SampleRate::HZ_48000,
         &[Some(Transport::default()), Some(playing), Some(recording)],
     );
-    let (none, play, record) = match ctx.format {
+    let (none, play, record) = match context.format {
         Format::Clap => (
             0,
             spec::transport::clap::PLAYING,
@@ -438,7 +438,7 @@ fn playing_and_recording(ctx: &Ctx<'_>) {
 type Forget = fn(&mut Transport);
 
 /// Each thing the app leaves unknown leaves the flags of that thing unset, and no other.
-fn what_is_not_known_is_not_flagged(ctx: &Ctx<'_>) {
+fn what_is_not_known_is_not_flagged(context: &CaseContext<'_>) {
     let table: [(&str, Forget); 7] = [
         ("playing", |t| t.playing = false),
         ("recording", |t| t.recording = false),
@@ -454,8 +454,8 @@ fn what_is_not_known_is_not_flagged(ctx: &Ctx<'_>) {
         forget(&mut transport);
         Some(transport)
     }));
-    let got = telling(ctx, SampleRate::HZ_48000, &blocks);
-    let (all, unset): (u32, [u32; 7]) = match ctx.format {
+    let got = telling(context, SampleRate::HZ_48000, &blocks);
+    let (all, unset): (u32, [u32; 7]) = match context.format {
         Format::Clap => {
             use spec::transport::clap;
             (
@@ -511,7 +511,7 @@ fn what_is_not_known_is_not_flagged(ctx: &Ctx<'_>) {
         }
     };
     // Whether an Audio Unit's transport changed is the follower's to say, and is checked on its own.
-    let changed = match ctx.format {
+    let changed = match context.format {
         Format::Clap | Format::Vst3 => 0,
         Format::Au => spec::transport::au::CHANGED,
     };
@@ -526,11 +526,11 @@ fn what_is_not_known_is_not_flagged(ctx: &Ctx<'_>) {
     for ((name, _), (told, unset)) in table.iter().zip(got[1..].iter().zip(unset)) {
         assert_eq!(told.flags, Some(all & !unset), "without {name}");
     }
-    if ctx.format == Format::Vst3 {
+    if context.format == Format::Vst3 {
         assert_eq!(got[0].value(field::PROJECT_SAMPLES), Some(480_000.0));
         assert_eq!(got[7].value(field::PROJECT_SAMPLES), Some(0.0));
     }
-    if ctx.format == Format::Au {
+    if context.format == Format::Au {
         assert_eq!(got[4].value(field::TEMPO), None, "no tempo, no context");
         assert_eq!(got[7].value(field::PROJECT_SAMPLES), Some(0.0));
     }
@@ -538,9 +538,13 @@ fn what_is_not_known_is_not_flagged(ctx: &Ctx<'_>) {
 
 /// A block given no transport: CLAP's is null and VST 3's is stopped at 0 with nothing known, whatever the block before
 /// was given.
-fn a_block_without_a_transport(ctx: &Ctx<'_>) {
-    let got = telling(ctx, SampleRate::HZ_48000, &[None, Some(everything()), None]);
-    let expected = || match ctx.format {
+fn a_block_without_a_transport(context: &CaseContext<'_>) {
+    let got = telling(
+        context,
+        SampleRate::HZ_48000,
+        &[None, Some(everything()), None],
+    );
+    let expected = || match context.format {
         Format::Clap => Told {
             flags: None,
             values: Vec::new(),
@@ -563,8 +567,8 @@ fn a_block_without_a_transport(ctx: &Ctx<'_>) {
 }
 
 /// The steady time goes forward while the project time jumps back, and each is told as it is.
-fn the_steady_time_is_apart(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated_at(ctx, SampleRate::HZ_48000);
+fn the_steady_time_is_apart(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated_at(context, SampleRate::HZ_48000);
     for (steady, project) in [(1000, -5), (1064, 96_000), (1128, 0)] {
         let transport = Transport {
             project_time: Some(FrameOffset::new(project)),
@@ -575,7 +579,7 @@ fn the_steady_time_is_apart(ctx: &Ctx<'_>) {
     let blocks = records(&controller_transcripts(&mut controller)[0], Kind::Block);
     assert_eq!(blocks, [(64, 1000.0), (64, 1064.0), (64, 1128.0)]);
     let got = told(&mut controller);
-    match ctx.format {
+    match context.format {
         Format::Clap => {
             let seconds: Vec<_> = got.iter().map(|t| t.value(field::SECONDS)).collect();
             let expected = [-5.0 / 48_000.0, 2.0, 0.0].map(|s: f64| Some((s * ONE).round()));
@@ -650,8 +654,8 @@ fn at_beat(beat: f64) -> Transport {
 }
 
 /// CLAP's fixed point ends below 2^32 beats: 2^32 is refused, and the `f64` before it is carried.
-fn past_the_fixed_point(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated_at(ctx, SampleRate::HZ_48000);
+fn past_the_fixed_point(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated_at(context, SampleRate::HZ_48000);
     let end_of_range = (1_u64 << 32) as f64;
     refused(
         &mut controller,
@@ -674,8 +678,8 @@ fn past_the_fixed_point(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn what_clap_cannot_carry(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated_at(ctx, SampleRate::HZ_48000);
+fn what_clap_cannot_carry(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated_at(context, SampleRate::HZ_48000);
     let bar = bar_at(4, 4, 0.0);
     let numbered = |index: i64| Transport {
         bar: Some(BarPosition {
@@ -736,7 +740,7 @@ fn what_clap_cannot_carry(ctx: &Ctx<'_>) {
 }
 
 /// The loop in seconds is left out without a tempo or a beat to work it from, and the rest is told.
-fn the_loop_in_seconds(ctx: &Ctx<'_>) {
+fn the_loop_in_seconds(context: &CaseContext<'_>) {
     use spec::transport::clap;
     let no_tempo = Transport {
         tempo: None,
@@ -751,7 +755,7 @@ fn the_loop_in_seconds(ctx: &Ctx<'_>) {
         ..everything()
     };
     let got = telling(
-        ctx,
+        context,
         SampleRate::HZ_48000,
         &[Some(no_tempo), Some(no_beat), Some(no_bar)],
     );
@@ -774,8 +778,8 @@ fn the_loop_in_seconds(ctx: &Ctx<'_>) {
     }
 }
 
-fn not_a_number(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated_at(ctx, SampleRate::HZ_48000);
+fn not_a_number(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated_at(context, SampleRate::HZ_48000);
     refused(
         &mut controller,
         &mut processor,
@@ -787,8 +791,8 @@ fn not_a_number(ctx: &Ctx<'_>) {
 
 /// VST 3 carries quarter notes as doubles and samples as `int64`, so 2^32 beats is exact and only a position that is
 /// not finite refuses the block.
-fn positions_in_vst3(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = activated_at(ctx, SampleRate::HZ_48000);
+fn positions_in_vst3(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activated_at(context, SampleRate::HZ_48000);
     let far = (1_u64 << 32) as f64;
     let transport = Transport {
         project_time: Some(FrameOffset::new(-(1 << 52))),

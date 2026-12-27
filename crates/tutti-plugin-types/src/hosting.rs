@@ -8,8 +8,8 @@
 //! use tutti_plugin_types::hosting;
 //! use tutti_plugin_types::Reply;
 //!
-//! let (replier, reply): (_, Reply<u32>) = hosting::channel();
-//! replier.send(Ok(440));
+//! let (reply_sender, reply): (_, Reply<u32>) = hosting::channel();
+//! reply_sender.send(Ok(440));
 //! assert_eq!(reply.recv()?, 440);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -22,25 +22,25 @@ use std::task::{Context, Poll};
 
 use futures_channel::oneshot;
 
-use crate::reply::Source;
+use crate::reply::AnswerSource;
 use crate::{Error, ErrorKind, Failed, Reply};
 
 /// The error of a [`Reply`] whose answer can no longer come.
-pub trait Gone {
+pub trait NoAnswer {
     /// That error.
-    fn gone() -> Self;
+    fn no_answer() -> Self;
 }
 
-impl Gone for Error {
-    fn gone() -> Error {
+impl NoAnswer for Error {
+    fn no_answer() -> Error {
         Error::new(ErrorKind::Gone, "reply: no answer will come")
     }
 }
 
 /// The value the call consumed is gone too.
-impl<T> Gone for Failed<Option<T>> {
-    fn gone() -> Failed<Option<T>> {
-        Failed::new(None, Error::gone())
+impl<T> NoAnswer for Failed<Option<T>> {
+    fn no_answer() -> Failed<Option<T>> {
+        Failed::new(None, Error::no_answer())
     }
 }
 
@@ -48,11 +48,11 @@ impl<T> Gone for Failed<Option<T>> {
 ///
 /// Dropped without a call to [`send`](Self::send), it fails its reply with
 /// [`ErrorKind::Gone`].
-pub struct Replier<T, E = Error> {
+pub struct ReplySender<T, E = Error> {
     sender: oneshot::Sender<Result<T, E>>,
 }
 
-impl<T, E> Replier<T, E> {
+impl<T, E> ReplySender<T, E> {
     /// Gives the reply its answer. It is dropped if the reply was.
     ///
     /// See the [module's examples](self#examples).
@@ -63,42 +63,42 @@ impl<T, E> Replier<T, E> {
 }
 
 // The sender's state is atomics and locks that are only ever tried, which a panic leaves as they are.
-impl<T, E> UnwindSafe for Replier<T, E> {}
-impl<T, E> RefUnwindSafe for Replier<T, E> {}
+impl<T, E> UnwindSafe for ReplySender<T, E> {}
+impl<T, E> RefUnwindSafe for ReplySender<T, E> {}
 
-impl<T, E> fmt::Debug for Replier<T, E> {
+impl<T, E> fmt::Debug for ReplySender<T, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Replier").finish_non_exhaustive()
+        f.debug_struct("ReplySender").finish_non_exhaustive()
     }
 }
 
-/// Returns a reply whose answer is sent through the [`Replier`].
+/// Returns a reply whose answer is sent through the [`ReplySender`].
 ///
 /// See the [module's examples](self#examples).
-pub fn channel<T, E>() -> (Replier<T, E>, Reply<T, E>)
+pub fn channel<T, E>() -> (ReplySender<T, E>, Reply<T, E>)
 where
-    E: Gone,
+    E: NoAnswer,
 {
-    channel_or(E::gone)
+    channel_or(E::no_answer)
 }
 
 /// Returns a reply as [`channel`] does, which fails with `gone` when no answer will come: for an
-/// error that is not [`Gone`], such as one of another crate.
+/// error that is not [`NoAnswer`], such as one of another crate.
 ///
 /// # Examples
 ///
 /// ```
 /// use tutti_plugin_types::hosting;
 ///
-/// let (replier, reply) = hosting::channel_or::<u32, String>(|| "nobody will say".to_owned());
-/// drop(replier);
+/// let (reply_sender, reply) = hosting::channel_or::<u32, String>(|| "nobody will say".to_owned());
+/// drop(reply_sender);
 /// assert_eq!(reply.recv(), Err("nobody will say".to_owned()));
 /// ```
-pub fn channel_or<T, E>(gone: fn() -> E) -> (Replier<T, E>, Reply<T, E>) {
+pub fn channel_or<T, E>(no_answer: fn() -> E) -> (ReplySender<T, E>, Reply<T, E>) {
     let (sender, receiver) = oneshot::channel();
     (
-        Replier { sender },
-        Reply::with_source(Source::Sent(receiver), gone),
+        ReplySender { sender },
+        Reply::with_source(AnswerSource::Channel(receiver), no_answer),
     )
 }
 
@@ -129,9 +129,9 @@ pub fn from_poll<T, E>(
     poll: impl FnMut(&mut Context<'_>) -> Poll<Result<T, E>> + Send + 'static,
 ) -> Reply<T, E>
 where
-    E: Gone,
+    E: NoAnswer,
 {
-    Reply::with_source(Source::Polled(Box::new(poll)), E::gone)
+    Reply::with_source(AnswerSource::PollFn(Box::new(poll)), E::no_answer)
 }
 
 /// Returns a reply as [`from_poll`] does, for an answer that comes on the thread that calls this
@@ -184,6 +184,6 @@ pub fn on_this_thread<T>(
 /// assert_eq!(Arc::strong_count(&connection), 1);
 /// ```
 pub fn with_owner<T, E>(mut reply: Reply<T, E>, owner: Arc<dyn Any + Send + Sync>) -> Reply<T, E> {
-    reply.keep(owner);
+    reply.add_owner(owner);
     reply
 }

@@ -23,9 +23,9 @@ fn ended(witness: &mut Plugin, ended: usize) -> Vec<u32> {
 
 #[test]
 fn a_closed_plugin_is_gone_from_the_server_and_answers_what_its_end_said() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     for format in FORMATS {
-        let file = rig.shared(format);
+        let file = plugin_files.shared(format);
         let mut witness = load(&server, &file);
         let mut plugin = load(&server, &file);
         // Script bit 23, CLAP only: `destroy` logs its last message.
@@ -53,9 +53,9 @@ fn a_closed_plugin_is_gone_from_the_server_and_answers_what_its_end_said() {
 
 #[test]
 fn a_dropped_plugin_is_closed_and_so_is_one_nobody_takes() {
-    let (rig, server) = (Rig::new(), server());
+    let (plugin_files, server) = (PluginFiles::new(), server());
     for format in FORMATS {
-        let file = rig.shared(format);
+        let file = plugin_files.shared(format);
         let mut witness = load(&server, &file);
 
         let mut plugin = load(&server, &file);

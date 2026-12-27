@@ -29,10 +29,10 @@ fn ends(what: &str, work: impl FnOnce() + Send + 'static) {
 #[test]
 fn a_timeout_leaves_the_reply_usable() {
     for format in FORMATS {
-        let (rig, server) = (Rig::new(), server());
-        let mut other = load(&server, &rig.shared(format));
-        let release = rig.path("release");
-        let fault = rig.fault(
+        let (plugin_files, server) = (PluginFiles::new(), server());
+        let mut other = load(&server, &plugin_files.shared(format));
+        let release = plugin_files.path("release");
+        let fault = plugin_files.fault(
             format,
             "waits",
             &format!("wait-for-file({})", release.display()),
@@ -55,9 +55,9 @@ fn a_timeout_leaves_the_reply_usable() {
 #[test]
 fn a_kill_answers_what_a_hung_plugin_keeps_waiting() {
     for format in FORMATS {
-        let (rig, server) = (Rig::new(), server());
-        let mut other = load(&server, &rig.shared(format));
-        let fault = rig.fault(format, "hangs", "hang");
+        let (plugin_files, server) = (PluginFiles::new(), server());
+        let mut other = load(&server, &plugin_files.shared(format));
+        let fault = plugin_files.fault(format, "hangs", "hang");
         let loading = server.load(fault.source(), &host());
         let ports = other.ports();
         server.kill();
@@ -77,9 +77,9 @@ fn a_kill_answers_what_a_hung_plugin_keeps_waiting() {
 /// The writer is stuck in a message the server never takes, and the limits are judged elsewhere.
 #[test]
 fn a_limit_ends_a_server_that_stopped_reading() {
-    let (rig, server) = (Rig::new(), server());
-    let mut plugin = load(&server, &rig.shared(Format::Clap));
-    let fault = rig.fault(Format::Clap, "hangs", "hang");
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let mut plugin = load(&server, &plugin_files.shared(Format::Clap));
+    let fault = plugin_files.fault(Format::Clap, "hangs", "hang");
     let second = Duration::from_secs(1);
     server.set_timeouts(
         Timeouts::new()
@@ -103,9 +103,9 @@ fn a_limit_ends_a_server_that_stopped_reading() {
 /// The calls queue far more than the channel's buffers take, to a plugin that hangs.
 #[test]
 fn no_call_and_no_drop_waits_for_a_hung_plugin() {
-    let (rig, server) = (Rig::new(), server());
-    let mut plugin = load(&server, &rig.shared(Format::Clap));
-    let fault = rig.fault(Format::Clap, "hangs", "hang");
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let mut plugin = load(&server, &plugin_files.shared(Format::Clap));
+    let fault = plugin_files.fault(Format::Clap, "hangs", "hang");
     ends("a call or a drop", move || {
         let loading = server.load(fault.source(), &host());
         let long = State::new(vec![1; 1 << 20]);
@@ -122,21 +122,21 @@ fn no_call_and_no_drop_waits_for_a_hung_plugin() {
 }
 
 fn load_nothing(server: &Server) -> impl Sized {
-    let rig = Rig::new();
-    let file = rig.shared(Format::Clap);
+    let plugin_files = PluginFiles::new();
+    let file = plugin_files.shared(Format::Clap);
     server.load(file.source(), &host())
 }
 
 /// A server that reads nothing: only the client's own writer keeps a call from waiting.
 #[test]
 fn no_call_waits_for_a_server_that_reads_nothing() {
-    let rig = Rig::new();
-    let deaf = rig.path(&format!("fake-deaf{}", std::env::consts::EXE_SUFFIX));
+    let plugin_files = PluginFiles::new();
+    let deaf = plugin_files.path(&format!("fake-deaf{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(example("plugin-server-fake"), &deaf).unwrap();
     let server = Server::spawn(deaf, Timeouts::new().with_spawn(LIMIT))
         .recv()
         .expect("it says hello");
-    let file = rig.shared(Format::Clap);
+    let file = plugin_files.shared(Format::Clap);
     ends("a call or a drop", move || {
         // Each load's message is a megabyte of path.
         let long = "a".repeat(1 << 20);

@@ -3,7 +3,9 @@
 
 use tutti_plugin_types::{ControlPage, ControlPageId, ErrorKind, Notice};
 
-use crate::cases::{Case, Ctx, close, deactivate, load, trigger_controller, trigger_plugin};
+use crate::cases::{
+    Case, CaseContext, close, deactivate, load, trigger_controller, trigger_plugin,
+};
 use crate::process::{layout, setup};
 use crate::spec::trigger;
 use crate::{Format, spec};
@@ -38,53 +40,53 @@ fn trimmed(mut page: ControlPage) -> ControlPage {
     page
 }
 
-fn assert_pages(ctx: &Ctx<'_>, pages: Vec<ControlPage>) {
-    if ctx.format == Format::Clap {
+fn assert_pages(context: &CaseContext<'_>, pages: Vec<ControlPage>) {
+    if context.format == Format::Clap {
         assert!(pages.iter().all(|page| page.params.len() == 8), "{pages:?}");
     }
     let pages: Vec<_> = pages.into_iter().map(trimmed).collect();
-    assert_eq!(pages, spec::control_pages(ctx.format));
+    assert_eq!(pages, spec::control_pages(context.format));
 }
 
-fn given(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
-    assert_pages(ctx, plugin.control_pages().expect("pages"));
+fn given(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
+    assert_pages(context, plugin.control_pages().expect("pages"));
     let (mut controller, processor) = plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
-    assert_pages(ctx, controller.control_pages().expect("pages"));
+    assert_pages(context, controller.control_pages().expect("pages"));
     close(deactivate(controller, processor));
 }
 
-fn none(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn none(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::NO_CONTROL_PAGES);
     assert_eq!(plugin.control_pages().expect("an answer"), []);
     close(plugin);
 }
 
-fn error_with(ctx: &Ctx<'_>, told: u8) -> ErrorKind {
-    let mut plugin = load(ctx);
+fn error_with(context: &CaseContext<'_>, told: u8) -> ErrorKind {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, told);
     let error = plugin.control_pages().expect_err("an error");
     close(plugin);
     error.kind()
 }
 
-fn unreadable(ctx: &Ctx<'_>) {
-    let kind = error_with(ctx, trigger::CONTROL_PAGES_UNREADABLE);
+fn unreadable(context: &CaseContext<'_>) {
+    let kind = error_with(context, trigger::CONTROL_PAGES_UNREADABLE);
     assert_eq!(kind, ErrorKind::Malformed);
 }
 
-fn templates(ctx: &Ctx<'_>) {
-    let kind = error_with(ctx, trigger::CONTROL_PAGE_TEMPLATES);
+fn templates(context: &CaseContext<'_>) {
+    let kind = error_with(context, trigger::CONTROL_PAGE_TEMPLATES);
     assert_eq!(kind, ErrorKind::Unsupported);
 }
 
-fn quick_controls(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn quick_controls(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::QUICK_CONTROLS);
-    assert_pages(ctx, plugin.control_pages().expect("pages"));
+    assert_pages(context, plugin.control_pages().expect("pages"));
     close(plugin);
 }
 
@@ -101,9 +103,9 @@ fn about_pages(notices: Vec<Notice>) -> Vec<Notice> {
         .collect()
 }
 
-fn noticed(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = load(ctx)
-        .activate::<f32>(setup(layout(ctx, false)))
+fn noticed(context: &CaseContext<'_>) {
+    let (mut controller, processor) = load(context)
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
     controller.take_notices();
     trigger_controller(&mut controller, 0, trigger::CONTROL_PAGES, None);
@@ -119,11 +121,11 @@ fn noticed(ctx: &Ctx<'_>) {
 }
 
 /// An activation reads no pages, so what was said of them before is still to hear.
-fn stays(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn stays(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::CONTROL_PAGES);
     let (mut controller, processor) = plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("activate: {e:?}"));
     assert_eq!(about_pages(controller.take_notices()).len(), 2);
     close(deactivate(controller, processor));

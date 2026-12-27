@@ -14,7 +14,7 @@ use tutti_plugin_client::tutti_ara::{
     self, AssertMode, AudioSourceId, AudioSourceProperties, DocumentProperties, Generation,
     HostServices, PersistentId,
 };
-use tutti_plugin_contract::{Format, Rig};
+use tutti_plugin_contract::{Format, PluginFiles};
 use tutti_plugin_types::InstanceId;
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{Answer, Ask, Hello, MAX_MESSAGE, Message, Request, ara};
@@ -127,12 +127,12 @@ impl Client {
     }
 
     /// With the test plugin loaded, its factory, an initialization and a document.
-    fn with_a_document(rig: &Rig) -> Client {
+    fn with_a_document(plugin_files: &PluginFiles) -> Client {
         let mut client = Client::spawn();
         let load = client.send(
             PLUGIN,
             Ask::Load {
-                file: Some(rig.file(Format::Clap).into()),
+                file: Some(plugin_files.file(Format::Clap).into()),
                 id: Some(shell_id(Format::Clap)),
                 host_name: "raw".to_owned(),
                 host_version: "1".to_owned(),
@@ -198,8 +198,8 @@ fn end(cycle: u64) -> ara::Ask<'static> {
 }
 
 fn what_comes_out_of_order_is_an_error_and_the_server_goes_on() {
-    let rig = Rig::ara_shell();
-    let mut client = Client::with_a_document(&rig);
+    let plugin_files = PluginFiles::ara_shell();
+    let mut client = Client::with_a_document(&plugin_files);
     let store = || ara::Ask::Store { filter: None };
     refused(client.ask(NOTHING, store()));
     refused(client.ask(
@@ -259,8 +259,8 @@ fn an_ara_request_that_cannot_be_read_ends_the_server() {
 /// ends the wait, so that the server closes its plugins and ends by itself; one still in the wait after a grace is ended
 /// with none closed.
 fn a_client_that_goes_ends_the_server_s_wait_for_its_audio() {
-    let rig = Rig::ara_shell();
-    let mut client = Client::with_a_document(&rig);
+    let plugin_files = PluginFiles::ara_shell();
+    let mut client = Client::with_a_document(&plugin_files);
     let source = AudioSourceId::new(1);
     let properties = AudioSourceProperties::new(
         PersistentId::new("source").expect("an id"),

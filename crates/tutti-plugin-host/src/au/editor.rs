@@ -10,14 +10,16 @@ use tutti_au::{State, View, ViewSize};
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
 use crate::au::{AuPlugin, error_map};
-use crate::editor::{BeforeAttach, EditorBinding, Opened, not_open, plugin_size};
+use crate::editor::{
+    BeforeAttach, EditorBinding, OpenProgress, editor_not_open_error, plugin_size,
+};
 
 /// Where the view is. An open that the unit has not answered yet shares it.
 #[derive(Clone, Default)]
-pub(crate) struct EditorSlot(Rc<RefCell<Slot>>);
+pub(crate) struct AuEditorSlot(Rc<RefCell<EditorState>>);
 
 #[derive(Default)]
-enum Slot {
+enum EditorState {
     #[default]
     Closed,
     /// The unit makes the view for the open that has this token.
@@ -31,17 +33,17 @@ struct OpenView {
     _parent: Box<dyn HasWindowHandle>,
 }
 
-impl fmt::Debug for EditorSlot {
+impl fmt::Debug for AuEditorSlot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EditorSlot").finish_non_exhaustive()
     }
 }
 
-impl EditorSlot {
-    fn with<R>(&self, call: &str, body: impl FnOnce(&mut View) -> R) -> Result<R, Error> {
+impl AuEditorSlot {
+    fn with_view<R>(&self, call: &str, body: impl FnOnce(&mut View) -> R) -> Result<R, Error> {
         match &mut *self.0.borrow_mut() {
-            Slot::Open(open) => Ok(body(&mut open.view)),
-            _ => Err(not_open(call)),
+            EditorState::Open(open) => Ok(body(&mut open.view)),
+            _ => Err(editor_not_open_error(call)),
         }
     }
 
@@ -54,7 +56,7 @@ impl EditorSlot {
 
     /// The size of the open view.
     pub(crate) fn size(&self) -> Option<EditorSize> {
-        self.with("size", |view| editor_size("size", view.size()))
+        self.with_view("size", |view| editor_size("size", view.size()))
             .and_then(|size| size)
             .ok()
     }
@@ -62,14 +64,14 @@ impl EditorSlot {
 
 /// One open on its way. Dropped before the unit answers, it leaves the editor closed.
 struct Opening {
-    slot: EditorSlot,
+    slot: AuEditorSlot,
     token: Rc<()>,
 }
 
 impl Opening {
-    fn begin(slot: &EditorSlot) -> Opening {
+    fn begin_open(slot: &AuEditorSlot) -> Opening {
         let token = Rc::new(());
-        *slot.0.borrow_mut() = Slot::Opening(Rc::clone(&token));
+        *slot.0.borrow_mut() = EditorState::Opening(Rc::clone(&token));
         Opening {
             slot: slot.clone(),
             token,
@@ -78,19 +80,19 @@ impl Opening {
 
     /// Whether the slot still waits for this open: it was not closed.
     fn is_current(&self) -> bool {
-        matches!(&*self.slot.0.borrow(), Slot::Opening(token) if Rc::ptr_eq(token, &self.token))
+        matches!(&*self.slot.0.borrow(), EditorState::Opening(token) if Rc::ptr_eq(token, &self.token))
     }
 }
 
 impl Drop for Opening {
     fn drop(&mut self) {
         if self.is_current() {
-            *self.slot.0.borrow_mut() = Slot::Closed;
+            *self.slot.0.borrow_mut() = EditorState::Closed;
         }
     }
 }
 
-fn closed_on_its_way() -> Error {
+fn closed_while_opening_error() -> Error {
     Error::new(
         ErrorKind::Gone,
         "open: the editor was closed before it was there",
@@ -111,7 +113,7 @@ fn view_size(size: EditorSize) -> ViewSize {
 }
 
 /// Puts a view in the app's window.
-fn attach(
+fn attach_view(
     mut view: View,
     parent: Box<dyn HasWindowHandle>,
     sized: Option<BeforeAttach>,
@@ -132,12 +134,12 @@ fn attach(
 }
 
 impl<S: State> EditorBinding for AuPlugin<S> {
-    fn available(&mut self) -> bool {
+    fn has_editor(&mut self) -> bool {
         self.unit.provides_user_interface()
     }
 
     fn is_open(&mut self) -> bool {
-        !matches!(&*self.about.editor.0.borrow(), Slot::Closed)
+        !matches!(&*self.about.editor.0.borrow(), EditorState::Closed)
     }
 
     fn open(
@@ -145,50 +147,52 @@ impl<S: State> EditorBinding for AuPlugin<S> {
         parent: Box<dyn HasWindowHandle>,
         _: f64,
         sized: Option<BeforeAttach>,
-    ) -> Result<Opened, Error> {
+    ) -> Result<OpenProgress, Error> {
         if self.is_open() {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
                 "open: the editor is open already",
             ));
         }
-        let opening = Opening::begin(&self.about.editor);
+        let opening = Opening::begin_open(&self.about.editor);
         let mut request = self.unit.request_view();
         let mut window = Some((parent, sized));
         let completion = self.about.waker.clone();
-        Ok(Opened::Opening(crate::reply::on_main_thread(move |cx| {
-            if !opening.is_current() {
-                return Poll::Ready(Err(closed_on_its_way()));
-            }
-            completion.register(cx.waker());
-            let Some(answer) = request.try_take() else {
-                return Poll::Pending;
-            };
-            let Some((parent, sized)) = window.take() else {
-                return Poll::Ready(Err(closed_on_its_way()));
-            };
-            let attached = answer
-                .map_err(|e| error_map::au("open: the editor was not made", e))
-                .and_then(|view| attach(view, parent, sized));
-            Poll::Ready(attached.and_then(|(open, size)| {
-                // The app or the view may have closed it from inside.
+        Ok(OpenProgress::Opening(crate::reply::on_main_thread(
+            move |cx| {
                 if !opening.is_current() {
-                    return Err(closed_on_its_way());
+                    return Poll::Ready(Err(closed_while_opening_error()));
                 }
-                *opening.slot.0.borrow_mut() = Slot::Open(open);
-                Ok(size)
-            }))
-        })))
+                completion.register(cx.waker());
+                let Some(answer) = request.try_take() else {
+                    return Poll::Pending;
+                };
+                let Some((parent, sized)) = window.take() else {
+                    return Poll::Ready(Err(closed_while_opening_error()));
+                };
+                let attached = answer
+                    .map_err(|e| error_map::au("open: the editor was not made", e))
+                    .and_then(|view| attach_view(view, parent, sized));
+                Poll::Ready(attached.and_then(|(open, size)| {
+                    // The app or the view may have closed it from inside.
+                    if !opening.is_current() {
+                        return Err(closed_while_opening_error());
+                    }
+                    *opening.slot.0.borrow_mut() = EditorState::Open(open);
+                    Ok(size)
+                }))
+            },
+        )))
     }
 
     fn size(&mut self) -> Result<EditorSize, Error> {
         self.about
             .editor
-            .with("size", |view| editor_size("size", view.size()))?
+            .with_view("size", |view| editor_size("size", view.size()))?
     }
 
     fn set_size(&mut self, size: EditorSize) -> Result<(), Error> {
-        self.about.editor.with("set_size", |view| {
+        self.about.editor.with_view("set_size", |view| {
             // A fixed view that asked for a size is given it.
             if !view.can_resize() && editor_size("set_size", view.size())? != size {
                 return Err(Error::new(
@@ -204,13 +208,13 @@ impl<S: State> EditorBinding for AuPlugin<S> {
     fn can_resize(&mut self) -> bool {
         self.about
             .editor
-            .with("can_resize", |view| view.can_resize())
+            .with_view("can_resize", |view| view.can_resize())
             .unwrap_or(false)
     }
 
     /// A view that resizes takes any size.
     fn adjust_size(&mut self, size: EditorSize) -> Result<EditorSize, Error> {
-        self.about.editor.with("adjust_size", |view| {
+        self.about.editor.with_view("adjust_size", |view| {
             if view.can_resize() {
                 Ok(size)
             } else {
@@ -221,7 +225,7 @@ impl<S: State> EditorBinding for AuPlugin<S> {
 
     /// The system scales the view with its window.
     fn set_scale(&mut self, _: f64) -> Result<(), Error> {
-        self.about.editor.with("set_scale", |_| ())
+        self.about.editor.with_view("set_scale", |_| ())
     }
 
     fn close(&mut self) {
@@ -233,14 +237,14 @@ impl<S: State> EditorBinding for AuPlugin<S> {
 mod tests {
     use super::*;
 
-    fn is_closed(slot: &EditorSlot) -> bool {
-        matches!(&*slot.0.borrow(), Slot::Closed)
+    fn is_closed(slot: &AuEditorSlot) -> bool {
+        matches!(&*slot.0.borrow(), EditorState::Closed)
     }
 
     #[test]
     fn an_open_dropped_on_its_way_leaves_the_editor_closed() {
-        let slot = EditorSlot::default();
-        let opening = Opening::begin(&slot);
+        let slot = AuEditorSlot::default();
+        let opening = Opening::begin_open(&slot);
         assert!(opening.is_current());
         assert!(!is_closed(&slot));
         drop(opening);
@@ -249,11 +253,11 @@ mod tests {
 
     #[test]
     fn a_close_ends_an_open_and_not_the_next_one() {
-        let slot = EditorSlot::default();
-        let first = Opening::begin(&slot);
+        let slot = AuEditorSlot::default();
+        let first = Opening::begin_open(&slot);
         slot.close();
         assert!(!first.is_current());
-        let second = Opening::begin(&slot);
+        let second = Opening::begin_open(&slot);
         assert!(!first.is_current());
         drop(first);
         assert!(second.is_current());

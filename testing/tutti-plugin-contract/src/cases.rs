@@ -11,13 +11,13 @@ use tutti_rt_main_thread::MainThreadMarker;
 use tutti_shared_plugin::transcript::{self, Kind, Saved};
 
 use crate::hosting::{Controller, Hosting, Plugin, Processor};
-use crate::{Format, Rig, spec};
+use crate::{Format, PluginFiles, spec};
 
 /// What a case runs with.
 #[derive(Debug)]
-pub struct Ctx<'a> {
+pub struct CaseContext<'a> {
     /// The test plugin's files.
-    pub rig: &'a Rig,
+    pub plugin_files: &'a PluginFiles,
     /// The format the case runs against.
     pub format: Format,
     /// The proof that this is the main thread, which the host's calls take.
@@ -26,7 +26,7 @@ pub struct Ctx<'a> {
     pub hosting: Hosting<'a>,
 }
 
-impl Ctx<'_> {
+impl CaseContext<'_> {
     /// Whether the plugin has a value when `set` returns. An Audio Unit in process does. A server's client sends every
     /// format's values with the next block, and they are pending until then.
     pub(crate) fn sets_at_the_call(&self) -> bool {
@@ -35,7 +35,7 @@ impl Ctx<'_> {
 }
 
 /// One case.
-pub type Case = fn(&Ctx<'_>);
+pub type Case = fn(&CaseContext<'_>);
 
 /// Every case that applies to `format`, by name. The names are what a `Gap` uses. A case about the controller class
 /// is listed only for a format that has one, so no trial passes without checking anything.
@@ -115,25 +115,37 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
 
 /// The host's load of `id` of `file`, with `wake` as the host's wake when given.
 pub(crate) fn try_load(
-    ctx: &Ctx<'_>,
+    context: &CaseContext<'_>,
     path: &Path,
     id: &PluginId,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> Result<Plugin, Error> {
-    Plugin::load(ctx.hosting, ctx.main, path, id, ("contract", "1"), wake)
+    Plugin::load(
+        context.hosting,
+        context.main,
+        path,
+        id,
+        ("contract", "1"),
+        wake,
+    )
 }
 
-pub(crate) fn load(ctx: &Ctx<'_>) -> Plugin {
-    let id = spec::plugin_id(ctx.format);
-    try_load(ctx, ctx.rig.file(ctx.format), &id, None)
-        .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"))
+pub(crate) fn load(context: &CaseContext<'_>) -> Plugin {
+    let id = spec::plugin_id(context.format);
+    try_load(
+        context,
+        context.plugin_files.file(context.format),
+        &id,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"))
 }
 
 /// The VST 3 test plugin's instrument, which is its own edit controller.
-pub(crate) fn load_single_component(ctx: &Ctx<'_>) -> Plugin {
-    let path = ctx.rig.single_component();
+pub(crate) fn load_single_component(context: &CaseContext<'_>) -> Plugin {
+    let path = context.plugin_files.single_component();
     let class = PluginId::Vst3(tutti_plugin_db::ClassUid::from(spec::SINGLE_COMPONENT));
-    try_load(ctx, &path, &class, None).expect("the instrument")
+    try_load(context, &path, &class, None).expect("the instrument")
 }
 
 pub(crate) fn close(plugin: Plugin) {
@@ -423,8 +435,8 @@ fn vst3_configure<S: tutti_plugin_host::tutti_vst3::Main>(
 
 /// A plugin is loaded by the id a file's scan gave it, from the file's own library, and the transcript shows the
 /// host initialized it once.
-fn load_by_id(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn load_by_id(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let transcripts = transcripts(&mut plugin);
     let first = transcripts.first().expect("a transcript");
     assert_eq!(
@@ -437,42 +449,54 @@ fn load_by_id(ctx: &Ctx<'_>) {
 
 /// A load only creates and initializes: the plugin is not activated, set up or started, and it recorded exactly what
 /// the format's load does, with nothing dropped.
-fn load_activates_nothing(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn load_activates_nothing(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     let transcripts = transcripts(&mut plugin);
     let component = transcripts.first().expect("a transcript");
     let kinds: Vec<Kind> = component.records.iter().map(|r| r.kind).collect();
-    assert_eq!(kinds, spec::load_records(ctx.format), "what a load records");
+    assert_eq!(
+        kinds,
+        spec::load_records(context.format),
+        "what a load records"
+    );
     assert_eq!(component.dropped, 0, "nothing was dropped");
     close(plugin);
 }
 
 /// The plugin hears the host's name, and, where the format tells one (CLAP), its version.
-fn the_plugin_is_told_the_hosts_name(ctx: &Ctx<'_>) {
+fn the_plugin_is_told_the_hosts_name(context: &CaseContext<'_>) {
     let host = ("the contract's host", "7.2");
-    let id = spec::plugin_id(ctx.format);
-    let file = ctx.rig.file(ctx.format);
-    let mut plugin = Plugin::load(ctx.hosting, ctx.main, file, &id, host, None)
+    let id = spec::plugin_id(context.format);
+    let file = context.plugin_files.file(context.format);
+    let mut plugin = Plugin::load(context.hosting, context.main, file, &id, host, None)
         .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
     let saved = transcripts(&mut plugin).swap_remove(0);
     assert_eq!(saved.host_name, "the contract's host");
-    assert_eq!(saved.host_version, spec::host_version(ctx.format, "7.2"));
+    assert_eq!(
+        saved.host_version,
+        spec::host_version(context.format, "7.2")
+    );
     close(plugin);
 }
 
 /// Two loads of one file are two instances with two names.
-fn instances_are_distinct(ctx: &Ctx<'_>) {
-    let a = load(ctx);
-    let b = load(ctx);
+fn instances_are_distinct(context: &CaseContext<'_>) {
+    let a = load(context);
+    let b = load(context);
     assert_ne!(instance(&a), instance(&b), "one name for two instances");
     close(a);
     close(b);
 }
 
 /// An id the library does not have is `NotFound` at the call, and the reason names the call.
-fn unknown_id_is_not_found(ctx: &Ctx<'_>) {
-    let id = spec::unknown_id(ctx.format);
-    let error = match try_load(ctx, ctx.rig.file(ctx.format), &id, None) {
+fn unknown_id_is_not_found(context: &CaseContext<'_>) {
+    let id = spec::unknown_id(context.format);
+    let error = match try_load(
+        context,
+        context.plugin_files.file(context.format),
+        &id,
+        None,
+    ) {
         Ok(_) => panic!("an id the library does not have loaded"),
         Err(error) => error,
     };
@@ -485,20 +509,25 @@ fn unknown_id_is_not_found(ctx: &Ctx<'_>) {
 
 /// Where a plugin is two classes, the controller's class id is not a plugin: loading it fails at the call, and the
 /// plugin's own class still loads after.
-fn controller_class_is_not_a_plugin(ctx: &Ctx<'_>) {
-    let id = spec::controller_id(ctx.format).expect("a format with a controller class");
-    match try_load(ctx, ctx.rig.file(ctx.format), &id, None) {
+fn controller_class_is_not_a_plugin(context: &CaseContext<'_>) {
+    let id = spec::controller_id(context.format).expect("a format with a controller class");
+    match try_load(
+        context,
+        context.plugin_files.file(context.format),
+        &id,
+        None,
+    ) {
         Ok(_) => panic!("the controller class loaded as a plugin"),
         Err(error) => assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}"),
     }
-    close(load(ctx));
+    close(load(context));
 }
 
 /// A file that is not there is an `Io` error at the call, and the cause is the binding's.
-fn missing_library_is_io(ctx: &Ctx<'_>) {
-    let path = ctx.rig.dir().join("missing.lib");
-    let id: PluginId = spec::plugin_id(ctx.format);
-    let error = match try_load(ctx, &path, &id, None) {
+fn missing_library_is_io(context: &CaseContext<'_>) {
+    let path = context.plugin_files.dir().join("missing.lib");
+    let id: PluginId = spec::plugin_id(context.format);
+    let error = match try_load(context, &path, &id, None) {
         Ok(_) => panic!("a file that is not there loaded"),
         Err(error) => error,
     };
@@ -511,18 +540,18 @@ fn missing_library_is_io(ctx: &Ctx<'_>) {
 }
 
 /// A file that is not a library of the platform is refused at the call.
-fn not_a_library_is_refused(ctx: &Ctx<'_>) {
-    let path = ctx.rig.dir().join("text.lib");
+fn not_a_library_is_refused(context: &CaseContext<'_>) {
+    let path = context.plugin_files.dir().join("text.lib");
     std::fs::write(&path, b"this is not a library").expect("a file");
-    let id = spec::plugin_id(ctx.format);
-    match try_load(ctx, &path, &id, None) {
+    let id = spec::plugin_id(context.format);
+    match try_load(context, &path, &id, None) {
         Ok(_) => panic!("a text file loaded"),
         Err(error) => assert_eq!(error.kind(), ErrorKind::Io, "{error}"),
     }
 }
 
 /// A host's wake is the plugin's to raise: a load and a close raise none.
-fn notify_does_not_run_for_a_load(ctx: &Ctx<'_>) {
+fn notify_does_not_run_for_a_load(context: &CaseContext<'_>) {
     let woken = Arc::new(AtomicUsize::new(0));
     let wake = {
         let woken = Arc::clone(&woken);
@@ -530,9 +559,14 @@ fn notify_does_not_run_for_a_load(ctx: &Ctx<'_>) {
             woken.fetch_add(1, Ordering::Relaxed);
         })
     };
-    let id = spec::plugin_id(ctx.format);
-    let plugin = try_load(ctx, ctx.rig.file(ctx.format), &id, Some(wake))
-        .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
+    let id = spec::plugin_id(context.format);
+    let plugin = try_load(
+        context,
+        context.plugin_files.file(context.format),
+        &id,
+        Some(wake),
+    )
+    .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
     close(plugin);
     assert_eq!(woken.load(Ordering::Relaxed), 0, "the wake ran");
 }
@@ -540,21 +574,25 @@ fn notify_does_not_run_for_a_load(ctx: &Ctx<'_>) {
 /// A close ends the plugin; the same library loads again after, as a fresh instance with a fresh transcript. Some OSes
 /// keep a library loaded after its last plugin and some do not, so the case also loads one with another plugin of the
 /// library still there.
-fn close_ends_the_plugin(ctx: &Ctx<'_>) {
-    let first = load(ctx);
+fn close_ends_the_plugin(context: &CaseContext<'_>) {
+    let first = load(context);
     let first_id = instance(&first);
     close(first);
     let fresh = |closed| {
-        let mut again = load(ctx);
+        let mut again = load(context);
         assert_ne!(instance(&again), closed, "an instance's name is not reused");
         let transcripts = transcripts(&mut again);
         let kinds: Vec<Kind> = transcripts[0].records.iter().map(|r| r.kind).collect();
-        assert_eq!(kinds, spec::load_records(ctx.format), "a fresh instance");
+        assert_eq!(
+            kinds,
+            spec::load_records(context.format),
+            "a fresh instance"
+        );
         close(again);
     };
     fresh(first_id);
-    let first = load(ctx);
-    let second = load(ctx);
+    let first = load(context);
+    let second = load(context);
     let second_id = instance(&second);
     close(second);
     fresh(second_id);

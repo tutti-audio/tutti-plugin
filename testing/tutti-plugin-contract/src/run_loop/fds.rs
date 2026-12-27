@@ -8,7 +8,7 @@ use tutti_shared_plugin::transcript::Kind;
 
 use super::{Calls, Subject, activate, deadline, in_every_state, late, timer};
 use crate::Format;
-use crate::cases::{Case, Ctx, load};
+use crate::cases::{Case, CaseContext, load};
 use crate::process::end;
 use crate::spec::{run_loop as figures, trigger};
 
@@ -30,8 +30,8 @@ pub(super) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 }
 
 /// One the plugin never registered is ready: no callback is made.
-fn none(ctx: &Ctx<'_>) {
-    in_every_state(ctx, |_, subject| {
+fn none(context: &CaseContext<'_>) {
+    in_every_state(context, |_, subject| {
         let mut calls = Calls { seen: 0 };
         assert_eq!(subject.serve().fds(), []);
         assert_eq!(
@@ -56,8 +56,8 @@ fn listing(format: Format) -> Vec<(i32, FdEvents)> {
     }
 }
 
-fn listed(ctx: &Ctx<'_>) {
-    in_every_state(ctx, |format, subject| {
+fn listed(context: &CaseContext<'_>) {
+    in_every_state(context, |format, subject| {
         subject.tell(trigger::FDS);
         assert_eq!(subject.serve().fds(), listing(format));
     });
@@ -81,8 +81,8 @@ fn heard(
         .collect()
 }
 
-fn ready(ctx: &Ctx<'_>) {
-    in_every_state(ctx, |format, subject| {
+fn ready(context: &CaseContext<'_>) {
+    in_every_state(context, |format, subject| {
         let mut calls = Calls { seen: 0 };
         subject.tell(trigger::FDS);
         let (first, second) = (figures::FIRST_FD, figures::SECOND_FD);
@@ -123,8 +123,8 @@ fn ready(ctx: &Ctx<'_>) {
     });
 }
 
-fn unregistered(ctx: &Ctx<'_>) {
-    in_every_state(ctx, |_, subject| {
+fn unregistered(context: &CaseContext<'_>) {
+    in_every_state(context, |_, subject| {
         let mut calls = Calls { seen: 0 };
         subject.tell(trigger::FDS);
         subject.tell(trigger::FDS_OFF);
@@ -136,8 +136,8 @@ fn unregistered(ctx: &Ctx<'_>) {
 }
 
 /// The view registers through its frame; the context's timer is the plugin's and stays.
-fn ends_with_the_editor(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = activate(ctx, load(ctx));
+fn ends_with_the_editor(context: &CaseContext<'_>) {
+    let (mut controller, processor) = activate(context, load(context));
     let mut calls = Calls { seen: 0 };
     let mut editor = controller.editor().expect("the test plugin has an editor");
     editor

@@ -9,8 +9,8 @@ use crate::fault::example;
 use crate::support::*;
 
 /// The fake server run under `name`, which says what it does.
-fn spawn(rig: &Rig, name: &str, limit: Duration) -> (ErrorKind, String) {
-    let path = rig.path(&format!("{name}{}", std::env::consts::EXE_SUFFIX));
+fn spawn(plugin_files: &PluginFiles, name: &str, limit: Duration) -> (ErrorKind, String) {
+    let path = plugin_files.path(&format!("{name}{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(example("plugin-server-fake"), &path).unwrap();
     let error = Server::spawn(path, Timeouts::new().with_spawn(limit))
         .recv()
@@ -20,12 +20,12 @@ fn spawn(rig: &Rig, name: &str, limit: Duration) -> (ErrorKind, String) {
 
 #[test]
 fn a_server_of_another_version_or_protocol_is_refused() {
-    let rig = Rig::new();
+    let plugin_files = PluginFiles::new();
     let version = env!("CARGO_PKG_VERSION");
-    let (kind, reason) = spawn(&rig, "fake-other-version", LIMIT);
+    let (kind, reason) = spawn(&plugin_files, "fake-other-version", LIMIT);
     assert_eq!(kind, ErrorKind::Incompatible, "{reason}");
     assert!(reason.contains(&format!("{version}-other")), "{reason}");
-    let (kind, reason) = spawn(&rig, "fake-other-protocol", LIMIT);
+    let (kind, reason) = spawn(&plugin_files, "fake-other-protocol", LIMIT);
     assert_eq!(kind, ErrorKind::Incompatible, "{reason}");
     let theirs = format!("speaks protocol {} ", PROTOCOL + 1);
     let ours = format!("this client protocol {PROTOCOL} ");
@@ -35,15 +35,18 @@ fn a_server_of_another_version_or_protocol_is_refused() {
 
 #[test]
 fn a_server_that_says_nothing_or_ends_is_refused() {
-    let rig = Rig::new();
-    let (kind, reason) = spawn(&rig, "fake-silent", Duration::from_millis(200));
+    let plugin_files = PluginFiles::new();
+    let (kind, reason) = spawn(&plugin_files, "fake-silent", Duration::from_millis(200));
     assert_eq!(kind, ErrorKind::TimedOut, "{reason}");
-    let (kind, reason) = spawn(&rig, "fake-exits", LIMIT);
+    let (kind, reason) = spawn(&plugin_files, "fake-exits", LIMIT);
     assert_eq!(kind, ErrorKind::Gone, "{reason}");
     assert!(reason.contains('7'), "the exit status: {reason}");
-    let missing = Server::spawn(rig.path("nothing"), Timeouts::new().with_spawn(LIMIT))
-        .recv()
-        .expect_err("no file");
+    let missing = Server::spawn(
+        plugin_files.path("nothing"),
+        Timeouts::new().with_spawn(LIMIT),
+    )
+    .recv()
+    .expect_err("no file");
     assert_eq!(missing.kind(), ErrorKind::NotFound, "{missing}");
 }
 
@@ -72,8 +75,8 @@ fn until(what: &str, ready: impl Fn() -> bool) {
 
 #[test]
 fn a_server_is_started_without_waiting_and_ends_with_a_reply_dropped_unread() {
-    let rig = Rig::new();
-    let path = rig.path(&format!("fake-silent{}", std::env::consts::EXE_SUFFIX));
+    let plugin_files = PluginFiles::new();
+    let path = plugin_files.path(&format!("fake-silent{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(example("plugin-server-fake"), &path).unwrap();
     let lock = path.with_extension("lock");
     // Without the limit on a start, so that only the drop can end the server.

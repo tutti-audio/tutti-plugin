@@ -5,12 +5,15 @@ use raw_window_handle::HasWindowHandle;
 use tutti_plugin_types::{EditorSize, Error};
 use tutti_vst3::{HostGui, InstanceId, Main, PlatformType, Plugin, PluginGui, ViewRect};
 
-use crate::editor::{BeforeAttach, EditorBinding, Opened, Resize, answer, not_open, plugin_size};
+use crate::editor::{
+    BeforeAttach, EditorBinding, OpenProgress, ResizeAnswer, answer, editor_not_open_error,
+    plugin_size,
+};
 use crate::vst3::error_map;
 
 /// The host's side of `IPlugFrame::resizeView`.
 pub(crate) struct Requests {
-    pub(crate) resize: Resize,
+    pub(crate) resize: ResizeAnswer,
 }
 
 impl HostGui for Requests {
@@ -24,7 +27,7 @@ fn attached<'a, S: Main>(plugin: &'a mut Plugin<S>, call: &str) -> Result<Plugin
     plugin
         .gui()
         .filter(|gui| gui.is_attached())
-        .ok_or_else(|| not_open(call))
+        .ok_or_else(|| editor_not_open_error(call))
 }
 
 /// Tells the view the scale, which only platforms of physical sizes do
@@ -53,13 +56,13 @@ fn before_attach<S: Main>(gui: &PluginGui<'_, S>, mut sized: BeforeAttach) -> Re
 
 fn rect(size: EditorSize, call: &str) -> Result<ViewRect, Error> {
     // The sides were checked to fit an `i32`.
-    ViewRect::from_size(size.width, size.height).ok_or_else(|| not_open(call))
+    ViewRect::from_size(size.width, size.height).ok_or_else(|| editor_not_open_error(call))
 }
 
 impl<S: Main> EditorBinding for Plugin<S> {
     /// A view is the only way to ask, so it is made here and kept for
     /// [`open`](EditorBinding::open).
-    fn available(&mut self) -> bool {
+    fn has_editor(&mut self) -> bool {
         let Some(mut gui) = self.gui() else {
             return false;
         };
@@ -89,8 +92,8 @@ impl<S: Main> EditorBinding for Plugin<S> {
         parent: Box<dyn HasWindowHandle>,
         scale: f64,
         sized: Option<BeforeAttach>,
-    ) -> Result<Opened, Error> {
-        let mut gui = self.gui().ok_or_else(|| not_open("open"))?;
+    ) -> Result<OpenProgress, Error> {
+        let mut gui = self.gui().ok_or_else(|| editor_not_open_error("open"))?;
         if gui.is_attached() {
             return Err(Error::new(
                 tutti_plugin_types::ErrorKind::InvalidInput,
@@ -111,7 +114,7 @@ impl<S: Main> EditorBinding for Plugin<S> {
         if attached.is_err() {
             gui.destroy();
         }
-        attached.map(|()| Opened::Open)
+        attached.map(|()| OpenProgress::Open)
     }
 
     fn size(&mut self) -> Result<EditorSize, Error> {

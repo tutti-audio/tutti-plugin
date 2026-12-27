@@ -45,7 +45,7 @@ pub(crate) fn host() -> Host {
 }
 
 /// Plugin files of one test, each in the folder of its own.
-pub(crate) struct Rig {
+pub(crate) struct PluginFiles {
     dir: TempDir,
 }
 
@@ -61,9 +61,9 @@ impl File {
     }
 }
 
-impl Rig {
-    pub(crate) fn new() -> Rig {
-        Rig {
+impl PluginFiles {
+    pub(crate) fn new() -> PluginFiles {
+        PluginFiles {
             dir: tempfile::tempdir().expect("a temporary folder"),
         }
     }

@@ -174,8 +174,8 @@ pub enum PresetsError {
     NotScanned(NotScanned),
 }
 
-impl tutti_plugin_types::hosting::Gone for PresetsError {
-    fn gone() -> PresetsError {
+impl tutti_plugin_types::hosting::NoAnswer for PresetsError {
+    fn no_answer() -> PresetsError {
         PresetsError::NotScanned(NotScanned(NotRecorded::ResultLost))
     }
 }

@@ -93,7 +93,7 @@ struct Inner {
     /// The delay line of each main channel, and where it is written next.
     delay: [([f64; Mode::LATENCY as usize], usize); CHANNELS],
     /// The `Gain` of the block being processed, for [`Mode::Level`].
-    level: Level,
+    level: GainInBlock,
     /// The notes of the block being processed, for [`Mode::Notes`].
     keys: Keys,
     /// Whether the processor was given the `Script` parameter since the shell last asked.
@@ -151,7 +151,7 @@ pub(crate) struct NoteIn {
 
 /// The `Gain` through one block: what it was at the block's start and what each change made it.
 #[derive(Clone, Copy, Debug)]
-struct Level {
+struct GainInBlock {
     start: f64,
     changes: [(u32, f64); CHANGES],
     len: usize,
@@ -181,7 +181,7 @@ impl Core {
                 recorder: Recorder::new(),
                 loaded_for: 0,
                 delay: [([0.0; Mode::LATENCY as usize], 0); CHANNELS],
-                level: Level {
+                level: GainInBlock {
                     start: 0.0,
                     changes: [(0, 0.0); CHANGES],
                     len: 0,
@@ -401,7 +401,7 @@ impl Core {
     }
 
     /// The processor is given an event for one note: a [`Kind::Expression`] or a [`Kind::Pressure`].
-    pub(crate) fn aimed(
+    pub(crate) fn record_note_event(
         &self,
         kind: Kind,
         (id, value): (u32, f64),

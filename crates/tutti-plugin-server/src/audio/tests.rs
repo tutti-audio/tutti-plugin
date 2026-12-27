@@ -7,7 +7,7 @@ use super::*;
 
 #[test]
 fn a_refused_priority_is_what_the_answer_says() {
-    let refused = refusal(io::Error::other("no rtprio"));
+    let refused = priority_refused(io::Error::other("no rtprio"));
     assert_eq!(refused.kind(), ErrorKind::Refused);
     let cause = std::error::Error::source(&refused).expect("the OS's answer");
     assert_eq!(cause.to_string(), "no rtprio");
@@ -49,7 +49,8 @@ fn values_taken_before_a_restore_that_has_run_are_given_to_nobody() {
     let given = |restores| {
         let mut given = Vec::new();
         let mut get = Get::new(&bytes[..len]);
-        values(&mut get, &header, restores, |v| given.push((v.id, v.value))).expect("read");
+        apply_request_values(&mut get, &header, restores, |v| given.push((v.id, v.value)))
+            .expect("read");
         // The values are read either way, so that what follows them is.
         assert!(get.rest().is_empty());
         given

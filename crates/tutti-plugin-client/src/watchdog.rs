@@ -132,27 +132,27 @@ impl Timeouts {
     }
 
     /// The limit of a call of `kind`.
-    pub(crate) fn of(&self, kind: Kind) -> Option<Duration> {
+    pub(crate) fn limit_for(&self, kind: CallKind) -> Option<Duration> {
         match kind {
-            Kind::Quick => self.call,
-            Kind::Busy | Kind::Deactivate => self.load,
+            CallKind::Quick => self.call,
+            CallKind::Busy | CallKind::Deactivate => self.load,
         }
     }
 
-    /// How often to look, if there is anything to look for.
-    pub(crate) fn tick(&self, is_awaiting_first_message: bool) -> Option<Duration> {
+    /// How often to check the limits, if there is one.
+    pub(crate) fn check_interval(&self, is_awaiting_first_message: bool) -> Option<Duration> {
         let spawn = self.spawn.filter(|_| is_awaiting_first_message);
-        let least = [self.call, self.load, self.block, spawn]
+        let shortest_limit = [self.call, self.load, self.block, spawn]
             .into_iter()
             .flatten()
             .min()?;
-        Some((least / 4).clamp(Duration::from_millis(10), Duration::from_secs(1)))
+        Some((shortest_limit / 4).clamp(Duration::from_millis(10), Duration::from_secs(1)))
     }
 }
 
 /// How the server does a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub(crate) enum CallKind {
     Quick,
     /// May rightly take long, and calls made after it may wait behind it.
     Busy,
@@ -160,20 +160,20 @@ pub(crate) enum Kind {
     Deactivate,
 }
 
-impl Kind {
+impl CallKind {
     /// The kind of the call `name`.
-    pub(crate) fn of(name: &str) -> Kind {
+    pub(crate) fn of_call(name: &str) -> CallKind {
         match name {
-            "deactivate" => Kind::Deactivate,
+            "deactivate" => CallKind::Deactivate,
             "load" | "activate" | "abandon" | "close" | "save" | "restore" | "load_preset"
-            | "select_port_config" | "open" => Kind::Busy,
-            name if name.starts_with("ara") => Kind::Busy,
-            _ => Kind::Quick,
+            | "select_port_config" | "open" => CallKind::Busy,
+            name if name.starts_with("ara") => CallKind::Busy,
+            _ => CallKind::Quick,
         }
     }
 }
 
 /// Whether a call whose limit counts from `since` is past `limit`.
-pub(crate) fn is_overdue(since: Instant, limit: Duration, now: Instant) -> bool {
+pub(crate) fn is_past_limit(since: Instant, limit: Duration, now: Instant) -> bool {
     now.saturating_duration_since(since) >= limit
 }

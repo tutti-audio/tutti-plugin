@@ -17,8 +17,8 @@ use tutti_shared_plugin::transcript::{Kind, Saved};
 
 use crate::Format;
 use crate::cases::{
-    Case, Ctx, close, controller_transcripts, deactivate, load, transcripts, trigger_controller,
-    trigger_plugin,
+    Case, CaseContext, close, controller_transcripts, deactivate, load, transcripts,
+    trigger_controller, trigger_plugin,
 };
 use crate::process::{Audio, block, end, layout, main_signal, setup};
 use crate::spec::{run_loop as figures, trigger};
@@ -136,9 +136,9 @@ fn timer(slot: u32) -> (Kind, u32, f64) {
     (Kind::TimerCalled, slot, 0.0)
 }
 
-fn activate(ctx: &Ctx<'_>, plugin: Plugin) -> (Controller, Processor<f32>) {
+fn activate(context: &CaseContext<'_>, plugin: Plugin) -> (Controller, Processor<f32>) {
     plugin
-        .activate::<f32>(setup(layout(ctx, false)))
+        .activate::<f32>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"))
 }
 
@@ -149,17 +149,17 @@ fn run(processor: &mut Processor<f32>) {
 }
 
 /// Runs `body` on a fresh test plugin in each state its main-thread half has.
-fn in_every_state(ctx: &Ctx<'_>, body: fn(Format, &mut dyn Subject)) {
-    let mut plugin = load(ctx);
-    body(ctx.format, &mut plugin);
+fn in_every_state(context: &CaseContext<'_>, body: fn(Format, &mut dyn Subject)) {
+    let mut plugin = load(context);
+    body(context.format, &mut plugin);
     close(plugin);
 
-    let (mut controller, processor) = activate(ctx, load(ctx));
-    body(ctx.format, &mut controller);
+    let (mut controller, processor) = activate(context, load(context));
+    body(context.format, &mut controller);
     end(controller, processor);
 
     // The processor is another thread's while the loop is served, with a block before and after.
-    let (mut controller, mut processor) = activate(ctx, load(ctx));
+    let (mut controller, mut processor) = activate(context, load(context));
     let (started, has_started) = mpsc::channel();
     let (finish, finished) = mpsc::channel::<()>();
     let processor = std::thread::scope(|scope| {
@@ -172,7 +172,7 @@ fn in_every_state(ctx: &Ctx<'_>, body: fn(Format, &mut dyn Subject)) {
             processor
         });
         has_started.recv().expect("a block ran");
-        body(ctx.format, &mut controller);
+        body(context.format, &mut controller);
         finish.send(()).expect("the audio thread waits");
         audio.join().expect("the audio thread")
     });
@@ -192,8 +192,8 @@ fn late(from: Instant) -> Instant {
     from + Duration::from_secs(3600)
 }
 
-fn no_timers(ctx: &Ctx<'_>) {
-    in_every_state(ctx, |_, subject| {
+fn no_timers(context: &CaseContext<'_>) {
+    in_every_state(context, |_, subject| {
         let mut calls = Calls { seen: 0 };
         let mut run_loop = subject.serve();
         assert_eq!(run_loop.deadline(), None);
@@ -202,8 +202,8 @@ fn no_timers(ctx: &Ctx<'_>) {
     });
 }
 
-fn at_deadline(ctx: &Ctx<'_>) {
-    in_every_state(ctx, |_, subject| {
+fn at_deadline(context: &CaseContext<'_>) {
+    in_every_state(context, |_, subject| {
         let mut calls = Calls { seen: 0 };
         subject.tell(trigger::TIMER);
         let first = deadline(subject);
@@ -221,8 +221,8 @@ fn at_deadline(ctx: &Ctx<'_>) {
     });
 }
 
-fn once(ctx: &Ctx<'_>) {
-    in_every_state(ctx, |_, subject| {
+fn once(context: &CaseContext<'_>) {
+    in_every_state(context, |_, subject| {
         let mut calls = Calls { seen: 0 };
         subject.tell(trigger::TIMER);
         let now = deadline(subject) + 10 * period(0);
@@ -234,8 +234,8 @@ fn once(ctx: &Ctx<'_>) {
     });
 }
 
-fn unregistered(ctx: &Ctx<'_>) {
-    in_every_state(ctx, |_, subject| {
+fn unregistered(context: &CaseContext<'_>) {
+    in_every_state(context, |_, subject| {
         let mut calls = Calls { seen: 0 };
         subject.tell(trigger::TIMER);
         subject.tell(trigger::SECOND_TIMER);
@@ -249,8 +249,8 @@ fn unregistered(ctx: &Ctx<'_>) {
 }
 
 /// Both timers are due; the first one's callback unregisters the second.
-fn killed(ctx: &Ctx<'_>) {
-    in_every_state(ctx, |_, subject| {
+fn killed(context: &CaseContext<'_>) {
+    in_every_state(context, |_, subject| {
         let mut calls = Calls { seen: 0 };
         subject.tell(trigger::TIMER_KILLER);
         let now = late(deadline(subject));
@@ -261,8 +261,8 @@ fn killed(ctx: &Ctx<'_>) {
 }
 
 /// Each registration and each end of one, and nothing for serving the loop.
-fn told(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = activate(ctx, load(ctx));
+fn told(context: &CaseContext<'_>) {
+    let (mut controller, processor) = activate(context, load(context));
     let mut triggers = vec![trigger::TIMER, trigger::TIMERS_OFF];
     if cfg!(unix) {
         triggers.extend([trigger::FDS, trigger::FDS_OFF]);
@@ -284,11 +284,11 @@ fn told(ctx: &Ctx<'_>) {
 
 /// Registered while inactive: the first take after the activation says so, and the active plugin, and then the
 /// inactive one again, have the same timer.
-fn across_activation(ctx: &Ctx<'_>) {
-    let mut plugin = load(ctx);
+fn across_activation(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
     trigger_plugin(&mut plugin, 0, trigger::TIMER);
     let due = plugin.run_loop().deadline().expect("a deadline");
-    let (mut controller, processor) = activate(ctx, plugin);
+    let (mut controller, processor) = activate(context, plugin);
     assert_eq!(controller.take_notices(), [Notice::RunLoopChanged]);
     assert_eq!(controller.run_loop().deadline(), Some(due));
     let mut plugin = deactivate(controller, processor);
@@ -297,8 +297,8 @@ fn across_activation(ctx: &Ctx<'_>) {
 }
 
 /// A VST 3 plugin off Linux is offered no run loop: what it would register is nowhere.
-fn none_here(ctx: &Ctx<'_>) {
-    let (mut controller, processor) = activate(ctx, load(ctx));
+fn none_here(context: &CaseContext<'_>) {
+    let (mut controller, processor) = activate(context, load(context));
     for told in [trigger::TIMER, trigger::FDS] {
         trigger_controller(&mut controller, 0, told, None);
     }

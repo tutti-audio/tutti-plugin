@@ -67,12 +67,12 @@ fn answered<T>(reply: &mut client::Reply<T>) -> T {
 }
 
 /// A server's handle, with what the server says of its plugin.
-pub(crate) struct Reported<T> {
+pub(crate) struct PluginWithReports<T> {
     handle: T,
     reports: client::Reports,
 }
 
-impl<T> std::ops::Deref for Reported<T> {
+impl<T> std::ops::Deref for PluginWithReports<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
@@ -80,13 +80,13 @@ impl<T> std::ops::Deref for Reported<T> {
     }
 }
 
-impl<T> std::ops::DerefMut for Reported<T> {
+impl<T> std::ops::DerefMut for PluginWithReports<T> {
     fn deref_mut(&mut self) -> &mut T {
         &mut self.handle
     }
 }
 
-impl<T> Reported<T> {
+impl<T> PluginWithReports<T> {
     /// The notices among the reports not yet read, as a take would give them.
     fn taken(&mut self) -> Vec<Notice> {
         let notices: tutti_plugin_types::Notices = std::iter::from_fn(|| self.reports.try_next())
@@ -149,7 +149,7 @@ fn in_process_only() -> ! {
 /// A loaded, inactive plugin.
 pub(crate) enum Plugin {
     Local(host::Plugin),
-    Remote(Reported<client::Plugin>, Ids),
+    Remote(PluginWithReports<client::Plugin>, Ids),
 }
 
 impl Plugin {
@@ -188,7 +188,7 @@ impl Plugin {
             Hosting::Server(server) => answer(&mut server.load(source, &host.with_notify(wake)))
                 .map(|(handle, reports)| {
                     let ids = ids_of(&handle.plugin_id());
-                    Plugin::Remote(Reported { handle, reports }, ids)
+                    Plugin::Remote(PluginWithReports { handle, reports }, ids)
                 }),
         }
     }
@@ -329,18 +329,18 @@ impl Plugin {
                     Err(failed) => Err(failed.map(Plugin::Local)),
                 }
             }
-            Plugin::Remote(Reported { handle, reports }, ids) => {
+            Plugin::Remote(PluginWithReports { handle, reports }, ids) => {
                 match answer(&mut handle.activate::<F>(setup)) {
                     Ok((handle, processor)) => {
                         // The activation read the values, so a load before it is told no more.
                         let ids = ids_of(&handle.plugin_id());
                         Ok((
-                            Controller::Remote(Reported { handle, reports }, ids),
+                            Controller::Remote(PluginWithReports { handle, reports }, ids),
                             Processor::Remote(processor, ids),
                         ))
                     }
                     Err(failed) => Err(refused(failed, |handle| {
-                        Plugin::Remote(Reported { handle, reports }, ids)
+                        Plugin::Remote(PluginWithReports { handle, reports }, ids)
                     })),
                 }
             }
@@ -482,7 +482,7 @@ pub(crate) struct Deactivated {
 /// An activation's main-thread half.
 pub(crate) enum Controller {
     Local(host::Controller, Ids),
-    Remote(Reported<client::Controller>, Ids),
+    Remote(PluginWithReports<client::Controller>, Ids),
 }
 
 impl Controller {
@@ -796,10 +796,10 @@ impl Controller {
                 }
             }
             (Controller::Remote(controller, mut ids), Processor::Remote(processor, _)) => {
-                let Reported { handle, reports } = controller;
+                let PluginWithReports { handle, reports } = controller;
                 match answer(&mut handle.deactivate(processor)) {
                     Ok(deactivated) => {
-                        let mut plugin = Reported {
+                        let mut plugin = PluginWithReports {
                             handle: deactivated.plugin,
                             reports,
                         };
@@ -814,7 +814,7 @@ impl Controller {
                     }
                     Err(failed) => Err(refused(failed, |(handle, p)| {
                         (
-                            Controller::Remote(Reported { handle, reports }, ids),
+                            Controller::Remote(PluginWithReports { handle, reports }, ids),
                             Processor::Remote(p, ids),
                         )
                     })),
@@ -837,11 +837,11 @@ impl Controller {
                 })
             }
             (Controller::Remote(controller, ids), Processor::Remote(processor, _)) => {
-                let Reported { handle, reports } = controller;
+                let PluginWithReports { handle, reports } = controller;
                 answer(&mut handle.close(processor)).map_err(|failed| {
                     refused(failed, |(handle, p)| {
                         (
-                            Controller::Remote(Reported { handle, reports }, ids),
+                            Controller::Remote(PluginWithReports { handle, reports }, ids),
                             Processor::Remote(p, ids),
                         )
                     })

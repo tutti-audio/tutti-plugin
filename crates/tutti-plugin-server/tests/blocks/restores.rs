@@ -20,7 +20,7 @@ use crate::support::*;
 use crate::{GAIN, fault};
 
 /// The server, and one plugin in it.
-struct Raw {
+struct RawClient {
     server: Child,
     sender: HandleSender,
     receiver: Receiver,
@@ -29,8 +29,8 @@ struct Raw {
 
 const PLUGIN: InstanceId = InstanceId(1);
 
-impl Raw {
-    fn spawn() -> Raw {
+impl RawClient {
+    fn spawn() -> RawClient {
         let (sender, receiver, child_end) = channel(MAX_MESSAGE).expect("a channel");
         let mut command = Command::new(SERVER);
         command.arg(SERVER_FLAG).stdin(Stdio::piped());
@@ -39,16 +39,19 @@ impl Raw {
         let handles = share.handles(&server).expect("the handles");
         let mut stdin = server.stdin.take().expect("a pipe");
         writeln!(stdin, "{handles}").expect("told");
-        let mut raw = Raw {
+        let mut raw_client = RawClient {
             server,
             sender,
             receiver,
             calls: 0,
         };
         let mut hello = Vec::new();
-        raw.receiver.recv(&mut hello).expect("a first message");
+        raw_client
+            .receiver
+            .recv(&mut hello)
+            .expect("a first message");
         decode::<Hello>(&hello).expect("a hello");
-        raw
+        raw_client
     }
 
     fn ask(&mut self, ask: Ask<'_>, handles: Vec<OwnedHandle>) -> Answer {
@@ -84,7 +87,7 @@ impl Raw {
     }
 }
 
-impl Drop for Raw {
+impl Drop for RawClient {
     fn drop(&mut self) {
         let _ = self.server.kill();
         let _ = self.server.wait();
@@ -121,24 +124,24 @@ fn flush(exchange: &mut Requester, shape: &Shape, restores: u32, value: Normaliz
 /// After what `replace` asks, a request from before it gives the plugin no value, and one from after it does.
 fn older_values_are_given_to_nobody(
     format: Format,
-    replace: impl FnOnce(&mut Raw) -> Ask<'static>,
+    replace: impl FnOnce(&mut RawClient) -> Ask<'static>,
 ) {
-    let rig = Rig::new();
+    let plugin_files = PluginFiles::new();
     // The setup of this plugin, read through the client.
     let setup = {
         let server = server();
-        let mut plugin = load(&server, &rig.shared(format));
+        let mut plugin = load(&server, &plugin_files.shared(format));
         fault::setup_of(&mut plugin)
     };
-    let file = rig.shared(format);
-    let mut raw = Raw::spawn();
+    let file = plugin_files.shared(format);
+    let mut raw_client = RawClient::spawn();
     let load = Ask::Load {
         file: Some(file.path.into_os_string()),
         id: Some(file.id),
         host_name: "restores".to_owned(),
         host_version: "1.0".to_owned(),
     };
-    raw.ask(load, Vec::new());
+    raw_client.ask(load, Vec::new());
     let shape = Shape::new::<f32>(&setup);
     let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
     let (mut exchange, peer) = Requester::create(slots).expect("an exchange");
@@ -147,28 +150,28 @@ fn older_values_are_given_to_nobody(
         wide: false,
         edits: Vec::new(),
     };
-    raw.ask(activate, peer.into());
+    raw_client.ask(activate, peer.into());
 
-    let ask = replace(&mut raw);
-    raw.ask(ask, Vec::new());
-    let replaced = raw.gain();
+    let ask = replace(&mut raw_client);
+    raw_client.ask(ask, Vec::new());
+    let replaced = raw_client.gain();
     let other = Normalized::new(0.875).expect("in range");
     assert_ne!(replaced, other);
     flush(&mut exchange, &shape, 0, other);
     assert_eq!(
-        raw.gain(),
+        raw_client.gain(),
         replaced,
         "taken before the values were replaced"
     );
     flush(&mut exchange, &shape, 1, other);
-    assert_eq!(raw.gain(), other);
+    assert_eq!(raw_client.gain(), other);
 }
 
 #[test]
 fn values_taken_before_a_restore_are_not_set_over_the_state() {
     for format in FORMATS {
-        older_values_are_given_to_nobody(format, |raw| {
-            let saved = raw.ask(Ask::Save(StatePurpose::Project), Vec::new());
+        older_values_are_given_to_nobody(format, |raw_client| {
+            let saved = raw_client.ask(Ask::Save(StatePurpose::Project), Vec::new());
             let Answer::Saved(state) = saved else {
                 panic!("not a state: {saved:?}")
             };

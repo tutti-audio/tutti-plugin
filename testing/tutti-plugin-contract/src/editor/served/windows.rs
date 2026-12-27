@@ -4,7 +4,7 @@ use tutti_shared_plugin::transcript::Kind;
 
 use super::{EditorCase, LIMIT, Screen, editor, loop_until};
 use crate::Format;
-use crate::cases::{Ctx, close, load, transcripts};
+use crate::cases::{CaseContext, close, load, transcripts};
 use crate::editor::is_clap;
 use crate::hosting::Plugin;
 use crate::os::{AppWindow, Awareness, post_key, same_awareness};
@@ -25,10 +25,10 @@ pub(super) fn cases(format: Format) -> Vec<(&'static str, EditorCase)> {
 
 /// A window of a DPI-unaware app and one of a per-monitor aware app each take an editor, whose window has their context:
 /// the server, per-monitor aware itself, could put no window of its own context into the first.
-fn dpi_awareness(ctx: &Ctx<'_>, _: &Screen) {
+fn dpi_awareness(context: &CaseContext<'_>, _: &Screen) {
     for awareness in [Awareness::Unaware, Awareness::PerMonitor] {
         let app = AppWindow::of(awareness);
-        let mut plugin = load(ctx);
+        let mut plugin = load(context);
         open_in(&mut plugin, &app);
         let inside = inside(&app);
         assert!(
@@ -57,10 +57,10 @@ fn inside(app: &AppWindow) -> u64 {
 
 /// VST 3 is told when the app's thread moves the focus into the editor's window and out of it, and is given the keys the
 /// window gets.
-fn focus_and_keys(ctx: &Ctx<'_>, screen: &Screen) {
-    assert!(!is_clap(ctx.format));
+fn focus_and_keys(context: &CaseContext<'_>, screen: &Screen) {
+    assert!(!is_clap(context.format));
     let app = AppWindow::new(screen);
-    let mut plugin = load(ctx);
+    let mut plugin = load(context);
     open_in(&mut plugin, &app);
     let inside = inside(&app);
     let mut heard = |count: usize| {

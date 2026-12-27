@@ -779,7 +779,7 @@ impl Component {
                 // SAFETY: as above.
                 let value = unsafe { event.__field0.noteExpressionValue };
                 let bus = u16::try_from(event.busIndex).unwrap_or(u16::MAX);
-                self.core.aimed(
+                self.core.record_note_event(
                     Kind::Expression,
                     (value.typeId, value.value),
                     (note_address(bus, 0, 0), value.noteId),
@@ -793,7 +793,7 @@ impl Component {
                     u16::try_from(pressure.channel).unwrap_or(u16::MAX),
                     u16::try_from(pressure.pitch).unwrap_or(u16::MAX),
                 );
-                self.core.aimed(
+                self.core.record_note_event(
                     Kind::Pressure,
                     (address, f64::from(pressure.pressure)),
                     (address, pressure.noteId),

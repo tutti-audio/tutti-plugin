@@ -11,7 +11,7 @@ use tutti_midi1::control_change::ControllerNumber;
 use tutti_plugin_types::{Event, Notice, ParamId};
 use tutti_shared_plugin::transcript::Kind;
 
-use crate::cases::{Case, Ctx, controller_transcripts, trigger_controller};
+use crate::cases::{Case, CaseContext, controller_transcripts, trigger_controller};
 use crate::events::{n, param_changes, push, push_value, run, start, start_with};
 use crate::process::{Audio, block, end, main_signal};
 use crate::spec::{id, script, trigger};
@@ -77,8 +77,8 @@ fn take(controller: &mut Controller) {
 
 /// Three changes of `Gain` in a block are one call, with the last, at the take and not before it. Nothing is told
 /// twice.
-fn pushed(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn pushed(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     for (at, value) in [(5, 0.25), (10, 0.375), (20, 0.625)] {
         push_value(&mut processor, at, id::GAIN, value);
     }
@@ -96,8 +96,8 @@ fn pushed(ctx: &Ctx<'_>) {
 }
 
 /// CC 74 is `Gain`'s, and controller 1 the hidden parameter's.
-fn mapped(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn mapped(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     for (controller_number, value) in [(74, 64), (1, 127)] {
         let message = Message::ControlChange {
             controller: ControllerNumber::new(controller_number).expect("a controller"),
@@ -122,8 +122,8 @@ fn mapped(ctx: &Ctx<'_>) {
 
 /// The test plugin writes `Gain` at 0.25 and then 0.75, `Tone` at 0.5 and a parameter it does not have. What it wrote
 /// of `Gain` wins over what the block was given.
-fn written(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, script::EMIT);
+fn written(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, script::EMIT);
     push_value(&mut processor, 5, id::GAIN, 0.125);
     run(&mut processor);
     assert_value(&mut controller, id::GAIN, 0.5);
@@ -136,8 +136,8 @@ fn written(ctx: &Ctx<'_>) {
 }
 
 /// The block's value is older than the `set` after it, whether or not the set value has had its block at the take.
-fn waiting_set(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn waiting_set(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = id::GAIN;
     push_value(&mut processor, 5, gain, 0.25);
     run(&mut processor);
@@ -158,8 +158,8 @@ fn waiting_set(ctx: &Ctx<'_>) {
 }
 
 /// With room for one parameter change a block, the set value waits while the block gives the parameter a pushed change.
-fn waiting_for_room(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start_with(ctx, 0, |setup| {
+fn waiting_for_room(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity.param_changes = NonZeroU32::new(1).expect("one");
     });
     let gain = id::GAIN;
@@ -177,8 +177,8 @@ fn waiting_for_room(ctx: &Ctx<'_>) {
 
 /// The plugin's window moves `Gain` after the block: the block's value is not told, and the edited one is once the
 /// processor has had it.
-fn edit_after(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn edit_after(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = id::GAIN;
     push_value(&mut processor, 5, gain, 0.25);
     run(&mut processor);
@@ -204,8 +204,8 @@ fn change_values(controller: &mut Controller, gain: f64) {
     );
 }
 
-fn values_change(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn values_change(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     push_value(&mut processor, 5, id::GAIN, 0.25);
     run(&mut processor);
     change_values(&mut controller, 0.875);
@@ -216,8 +216,8 @@ fn values_change(ctx: &Ctx<'_>) {
 
 /// The processor is told the controller's values and gives the plugin none of them: the block has the two changes of
 /// its change alone, and its value reaches the controller as any other.
-fn point_before(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn point_before(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     change_values(&mut controller, 0.875);
     assert_eq!(controller.pending().len(), 0);
     push_value(&mut processor, 5, id::GAIN, 0.25);
@@ -231,8 +231,8 @@ fn point_before(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn echo(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn echo(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_ECHO, None);
     push_value(&mut processor, 5, id::GAIN, 0.25);
     run(&mut processor);
@@ -243,8 +243,8 @@ fn echo(ctx: &Ctx<'_>) {
     end(controller, processor);
 }
 
-fn failed_block(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, script::REFUSE_PROCESS);
+fn failed_block(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, script::REFUSE_PROCESS);
     push_value(&mut processor, 5, id::GAIN, 0.25);
     let inputs = [main_signal(2, 64)];
     let mut outputs = [Audio::unwritten(2, 64)];
@@ -255,8 +255,8 @@ fn failed_block(ctx: &Ctx<'_>) {
 }
 
 /// What a block gave the plugin is told to the controller before a value told after it, not over it at the next take.
-fn told_after_blocks(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn told_after_blocks(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = id::GAIN;
     push_value(&mut processor, 5, gain, 0.25);
     run(&mut processor);
@@ -272,8 +272,8 @@ fn told_after_blocks(ctx: &Ctx<'_>) {
 /// The controller raises a values change while it still has the value told: the value the processor was already owed
 /// stays the one it is given, and it learns nothing of the told one, so the point before its next change is what the
 /// plugin has.
-fn told_then_values_change(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, 0);
+fn told_then_values_change(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
     let gain = id::GAIN;
     set(&mut controller, gain, 0.25);
     controller
@@ -320,15 +320,15 @@ fn calls(controller: &mut Controller, processor: &mut Processor<f32>) -> Vec<Kin
 
 /// The header brackets the host's edits of a parameter that is not automatable; what the plugin wrote is no edit of the
 /// host's.
-fn bracketed(ctx: &Ctx<'_>) {
-    let (mut controller, mut processor) = start(ctx, script::MANUAL_GAIN);
+fn bracketed(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, script::MANUAL_GAIN);
     push_value(&mut processor, 5, id::GAIN, 0.25);
     assert_eq!(
         calls(&mut controller, &mut processor),
         [Kind::BeginEdit, Kind::ControllerSet, Kind::EndEdit]
     );
     end(controller, processor);
-    let (mut controller, mut processor) = start(ctx, script::MANUAL_GAIN | script::EMIT);
+    let (mut controller, mut processor) = start(context, script::MANUAL_GAIN | script::EMIT);
     assert_eq!(
         calls(&mut controller, &mut processor),
         [Kind::ControllerSet]
