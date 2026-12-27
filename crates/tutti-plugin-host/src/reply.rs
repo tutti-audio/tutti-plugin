@@ -139,4 +139,13 @@ mod tests {
         let kind = std::thread::spawn(move || failed(&reply)).join().unwrap();
         assert_eq!(kind, ErrorKind::WrongThread);
     }
+
+    #[test]
+    fn a_change_is_given_the_failure() {
+        let failed_reply = Reply::<i32>::ready(Err(Error::new(ErrorKind::Refused, "refused")));
+        let reply = then(failed_reply, |answer| {
+            answer.map_err(|_| Error::new(ErrorKind::Io, "changed"))
+        });
+        assert_eq!(failed(&reply), ErrorKind::Io);
+    }
 }
