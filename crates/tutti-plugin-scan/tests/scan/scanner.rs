@@ -100,7 +100,7 @@ fn scanner(fx: &Fixture) -> Scanner {
 
 /// Runs a scan to its end, and answers its first step's count and the other steps.
 fn scan(scanner: &Scanner, database: &mut Database) -> (usize, Vec<Scanned>) {
-    let mut steps: Vec<Scanned> = scanner.scan(database).collect();
+    let mut steps: Vec<Scanned> = scanner.scan(database).into_iter().collect();
     let Scanned::Folders { files } = steps.remove(0) else {
         panic!("the folders come first: {steps:?}");
     };
@@ -150,10 +150,10 @@ fn a_step_that_was_not_saved_is_taken_up_by_the_next_scan() {
         let mut lost = Database::new();
         let scanner = scanner(&fx);
         let mut steps = scanner.scan(&mut lost);
-        assert_eq!(steps.next(), Some(Scanned::Folders { files: 1 }));
+        assert_eq!(steps.recv(), Some(Scanned::Folders { files: 1 }));
         assert_eq!(steps.remaining(), 1);
         assert!(matches!(
-            steps.next(),
+            steps.recv(),
             Some(Scanned::File { result: Ok(_), .. })
         ));
         assert_eq!(steps.remaining(), 0);
@@ -216,20 +216,20 @@ fn cancel_ends_a_scan_that_waits_for_a_plugin_and_blames_nobody() {
             .with_cancel(cancel.clone());
         let mut database = Database::new();
         let mut steps = scanner.scan(&mut database);
-        assert_eq!(steps.next(), Some(Scanned::Folders { files: 2 }));
+        assert_eq!(steps.recv(), Some(Scanned::Folders { files: 2 }));
         thread::scope(|scope| {
             scope.spawn(|| {
                 until("the child in the plugin", || fx.a_child_holds_a_lock());
                 cancel.cancel();
             });
-            assert_eq!(steps.next(), None);
+            assert_eq!(steps.recv(), None);
         });
         assert_eq!(steps.remaining(), 2);
         drop(steps);
         assert!(fx.extensions().is_empty(), "{:?}", fx.extensions());
         assert!(database.is_empty());
         // The handle stays cancelled: the scanner's next scan does nothing.
-        assert_eq!(scanner.scan(&mut database).next(), None);
+        assert_eq!(scanner.scan(&mut database).recv(), None);
     }
 }
 
@@ -254,7 +254,7 @@ fn the_presets_of_a_plugin_whose_child_does_not_start_are_not_its_failure() {
     let fx = fixture();
     let scanner = Scanner::new(fx.path("no-such-program"), fx.path("state")).unwrap();
     let database = with_a_unit();
-    let answer = scanner.presets(&database.plugins().next().unwrap());
+    let answer = scanner.presets(&database.plugins().next().unwrap()).recv();
     assert!(
         matches!(answer, Err(PresetsError::NotScanned(_))),
         "{answer:?}"
@@ -267,7 +267,7 @@ fn a_system_without_audio_units_cannot_ask_one_for_its_presets() {
     let fx = fixture();
     let scanner = Scanner::new(CHILD, fx.path("state")).unwrap();
     let database = with_a_unit();
-    let answer = scanner.presets(&database.plugins().next().unwrap());
+    let answer = scanner.presets(&database.plugins().next().unwrap()).recv();
     assert!(
         matches!(
             answer,

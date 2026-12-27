@@ -94,11 +94,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut database = Database::new();
     let scanner = Scanner::new(program, "scan-state")?.with_standard_folders();
-    scanner.scan(&mut database).for_each(drop);
+    scanner.scan(&mut database).into_iter().for_each(drop);
 
     let id: PluginId = "clap:com.example.synth".parse()?;
     let synth = database.preferred(&id).ok_or("not installed")?;
-    for preset in scanner.presets(&synth)?.presets {
+    for preset in scanner.presets(&synth).recv()?.presets {
         println!("{} at {:?}", preset.name, preset.location);
     }
     Ok(())

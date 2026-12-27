@@ -71,8 +71,12 @@ fn get<T, E: std::fmt::Display>(reply: client::Reply<T, E>) -> T {
 }
 
 fn server() -> client::Server {
-    client::Server::spawn(example("contract-server"), LIMIT)
-        .unwrap_or_else(|e| panic!("the server does not start: {e}"))
+    client::Server::spawn(
+        example("contract-server"),
+        client::Timeouts::new().with_spawn(LIMIT),
+    )
+    .recv()
+    .unwrap_or_else(|e| panic!("the server does not start: {e}"))
 }
 
 fn load(server: &client::Server, rig: &Rig, format: Format) -> client::Plugin {
@@ -194,7 +198,8 @@ pub(crate) fn logging_server() -> (client::Server, tempfile::TempDir) {
     std::os::unix::fs::symlink(example("ara-log-server"), &link).expect("a link");
     #[cfg(windows)]
     fs::copy(example("ara-log-server"), &link).expect("a copy");
-    let server = client::Server::spawn(link, LIMIT)
+    let server = client::Server::spawn(link, client::Timeouts::new().with_spawn(LIMIT))
+        .recv()
         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
     (server, dir)
 }

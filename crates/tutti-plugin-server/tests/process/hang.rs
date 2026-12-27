@@ -133,7 +133,9 @@ fn no_call_waits_for_a_server_that_reads_nothing() {
     let rig = Rig::new();
     let deaf = rig.path(&format!("fake-deaf{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(example("plugin-server-fake"), &deaf).unwrap();
-    let server = Server::spawn(deaf, LIMIT).expect("it says hello");
+    let server = Server::spawn(deaf, Timeouts::new().with_spawn(LIMIT))
+        .recv()
+        .expect("it says hello");
     let file = rig.shared(Format::Clap);
     ends("a call or a drop", move || {
         // Each load's message is a megabyte of path.

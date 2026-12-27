@@ -41,7 +41,7 @@ impl Fixture {
             .scanner(limits())
             .with_folder(fixture.folder.path().join("plugins"));
         let mut database = Database::new();
-        scanner.scan(&mut database).for_each(drop);
+        scanner.scan(&mut database).into_iter().for_each(drop);
         fixture.database = database;
         fixture
     }
@@ -66,7 +66,9 @@ impl Fixture {
 
     fn ask(&self, scanner: &Scanner) -> Result<Presets, PresetsError> {
         let id: PluginId = "clap:tutti.shared".parse().unwrap();
-        scanner.presets(&self.database.preferred(&id).expect("the test plugin"))
+        scanner
+            .presets(&self.database.preferred(&id).expect("the test plugin"))
+            .recv()
     }
 
     fn list(&self, limits: Limits) -> Presets {
@@ -279,13 +281,14 @@ fn a_plugin_that_refuses_and_one_with_no_provider_are_told_apart() {
     fx.scanner(limits())
         .with_folder(fx.folder.path().join("others"))
         .scan(&mut database)
+        .into_iter()
         .for_each(drop);
     let id: PluginId = "clap:tutti.fault".parse().unwrap();
     let plugin = database.preferred(&id).expect("the fault plugin");
     let scanner = fx.scanner(limits());
-    assert_eq!(scanner.presets(&plugin), Ok(Presets::default()));
+    assert_eq!(scanner.presets(&plugin).recv(), Ok(Presets::default()));
     fault.mode("refuse");
-    let error = scanner.presets(&plugin).expect_err("refused");
+    let error = scanner.presets(&plugin).recv().expect_err("refused");
     assert!(
         matches!(
             error,

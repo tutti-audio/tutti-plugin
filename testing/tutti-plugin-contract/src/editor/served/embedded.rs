@@ -312,7 +312,8 @@ fn server_dies(ctx: &Ctx<'_>, screen: &Screen) {
     app.gone(child);
     assert!(app.exists());
 
-    let server = client::Server::spawn(screen.server(), LIMIT)
+    let server = client::Server::spawn(screen.server(), client::Timeouts::new().with_spawn(LIMIT))
+        .recv()
         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
     let ctx = &Ctx {
         rig: ctx.rig,

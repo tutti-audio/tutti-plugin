@@ -1,26 +1,35 @@
 //! A plugin that delivered its listing and then failed to unload keeps the listing.
 
+use std::thread;
+
 use crate::Exit;
 use tutti_plugin_db::{Note, Status};
 
 use crate::probes::tests::support::{Tree, fixture, formats, limit_for, probe_one, recorded};
 
 fn probe(mode: &str) -> Vec<(tutti_plugin_db::FileRecord, Exit)> {
-    let mut fx = fixture();
-    fx.limited(limit_for(mode), 1);
-    let tree = Tree::new(fx.folder.path());
-    formats()
-        .into_iter()
-        .map(|format| {
-            let plugin = tree.fault(format, "fault", mode);
-            let output = probe_one(&fx.prober, plugin.item());
-            let observations = (recorded(output.pending.outcome()).0.clone(), output.exit);
-            output.pending.commit().unwrap();
-            // The child is gone and its lock is free: nothing of the attempt is left running.
-            assert!(fx.attempts_with("lock").is_empty());
-            observations
-        })
-        .collect()
+    // The formats side by side: one that hangs takes its whole limit.
+    let probe_format = move |format| {
+        let mut fx = fixture();
+        fx.limited(limit_for(mode), 1);
+        let plugin = Tree::new(fx.folder.path()).fault(format, "fault", mode);
+        let output = probe_one(&fx.prober, plugin.item());
+        let observations = (recorded(output.pending.outcome()).0.clone(), output.exit);
+        output.pending.commit().unwrap();
+        // The child is gone and its lock is free: nothing of the attempt is left running.
+        assert!(fx.attempts_with("lock").is_empty());
+        observations
+    };
+    thread::scope(|scope| {
+        let probing: Vec<_> = formats()
+            .into_iter()
+            .map(|format| scope.spawn(move || probe_format(format)))
+            .collect();
+        probing
+            .into_iter()
+            .map(|each| each.join().unwrap())
+            .collect()
+    })
 }
 
 fn notes(record: &tutti_plugin_db::FileRecord) -> &[Note] {

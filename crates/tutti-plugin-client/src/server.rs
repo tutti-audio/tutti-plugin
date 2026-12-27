@@ -1,8 +1,10 @@
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::task::{Poll, ready};
 
 use tutti_plugin_types::{Error, ErrorKind, Host, InstanceId, PluginSource};
 
@@ -13,6 +15,7 @@ use crate::reply::{another, ready};
 use crate::reports::{Exit, Reports};
 use crate::watchdog::Timeouts;
 use crate::{Plugin, Reply};
+use tutti_plugin_types::hosting::{self, Gone};
 use tutti_plugin_wire::{Answer, Ask};
 
 /// The next instance's number. The client numbers, as two servers would number the same.
@@ -37,12 +40,12 @@ pub(crate) fn next_id() -> InstanceId {
 /// ```no_run
 /// use std::time::Duration;
 ///
-/// use tutti_plugin_client::Server;
+/// use tutti_plugin_client::{Server, Timeouts};
 /// use tutti_plugin_client::Host;
 ///
 /// # fn example(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 /// let timeout = Duration::from_secs(10);
-/// let server = Server::spawn(program, timeout)?;
+/// let server = Server::spawn(program, Timeouts::new().with_spawn(timeout)).recv()?;
 ///
 /// let host = Host::new("my app", "1.0");
 /// let (plugin, reports) = server.load("Synth.clap", &host).recv_timeout(timeout)?;
@@ -55,10 +58,12 @@ pub struct Server {
 }
 
 impl Server {
-    /// Starts a server process, and waits until it is ready.
+    /// Starts a server process. The reply has the server once it is ready.
     ///
     /// `program` is the program to run as the server. With the `tutti-plugin` crate, pass its
-    /// `ChildProgram`, which uses your own app. `timeout` is how long to wait at most.
+    /// `ChildProgram`, which uses your own app. The server is killed past the limits of
+    /// `timeouts`, from its start on. It has 30 seconds to be ready, unless `timeouts` says
+    /// [otherwise](Timeouts::with_spawn). Dropping the reply kills it.
     ///
     /// What a plugin prints appears in your app's output.
     ///
@@ -70,9 +75,22 @@ impl Server {
     /// - [`ErrorKind::Gone`]: the process ended before it was ready, for example because `program`
     ///   is not a server.
     /// - [`ErrorKind::Io`]: the system could not start the process.
-    pub fn spawn(program: impl AsRef<Path>, timeout: Duration) -> Result<Server, Error> {
-        Ok(Server {
-            connection: Connection::spawn(program.as_ref(), timeout)?,
+    pub fn spawn(program: impl AsRef<Path>, timeouts: Timeouts) -> Reply<Server> {
+        let (connection, mut greeted) = match Connection::spawn(program.as_ref(), timeouts) {
+            Ok(spawned) => spawned,
+            Err(error) => return Reply::ready(Err(error)),
+        };
+        let mut connection = Some(connection);
+        hosting::from_poll(move |cx| {
+            let answer = ready!(Pin::new(&mut greeted).poll(cx));
+            let Some(connection) = connection.take() else {
+                return Poll::Ready(Err(Gone::gone()));
+            };
+            Poll::Ready(match answer {
+                Ok(()) => Ok(Server { connection }),
+                Err(error) if error.kind() == ErrorKind::Gone => Err(connection.start_error()),
+                Err(error) => Err(error),
+            })
         })
     }
 

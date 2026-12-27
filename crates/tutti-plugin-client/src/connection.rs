@@ -101,6 +101,8 @@ struct State {
     ping: Option<u64>,
     /// When it was last asked.
     asked: Instant,
+    /// When the server was started, until its first message.
+    first_message_awaited_since: Option<Instant>,
     /// Set once the server has ended and every call has failed.
     exit: Option<Exit>,
     enders: Vec<Replier<Exit>>,
@@ -118,6 +120,7 @@ impl State {
             timeouts: Timeouts::new(),
             ping: None,
             asked: Instant::now(),
+            first_message_awaited_since: None,
             exit: None,
             enders: Vec::new(),
         }
@@ -266,6 +269,12 @@ impl State {
 
     /// Whether the oldest call of a kind is past its limit.
     fn is_overdue(&self, now: Instant) -> bool {
+        if let Some(since) = self.first_message_awaited_since
+            && let Some(limit) = self.timeouts.spawn
+            && is_overdue(since, limit, now)
+        {
+            return true;
+        }
         let oldest = |kind: Kind| {
             self.calls
                 .iter()
@@ -318,7 +327,9 @@ impl Shared {
     /// how long until the next look, or `None` while there is nothing to look for.
     pub(crate) fn judge(&self) -> Option<Duration> {
         let mut state = self.state();
-        let tick = state.timeouts.tick()?;
+        let tick = state
+            .timeouts
+            .tick(state.first_message_awaited_since.is_some())?;
         let queue = state.queue.clone()?;
         match state.look() {
             // Queued, never written here: the writer may be stuck.
@@ -342,7 +353,11 @@ impl Shared {
 }
 
 impl Connection {
-    pub(crate) fn spawn(program: &Path, timeout: Duration) -> Result<Arc<Connection>, Error> {
+    /// Starts a server and returns the connection to it at once, with its first message to come.
+    pub(crate) fn spawn(
+        program: &Path,
+        timeouts: Timeouts,
+    ) -> Result<(Arc<Connection>, Reply<()>), Error> {
         let failed = |what: &str, e: std::io::Error| {
             let kind = match e.kind() {
                 std::io::ErrorKind::NotFound => ErrorKind::NotFound,
@@ -367,7 +382,12 @@ impl Connection {
             id: leader.id(),
             exit: OnceLock::new(),
             cause: AtomicU8::new(0),
-            state: Mutex::new(State::new(queue)),
+            state: Mutex::new({
+                let mut state = State::new(queue);
+                state.timeouts = timeouts;
+                state.first_message_awaited_since = Some(Instant::now());
+                state
+            }),
         });
         // From here a failure drops the connection, which kills the server and ends the threads that started.
         let mut connection = Connection {
@@ -401,12 +421,12 @@ impl Connection {
             shared.group.kill();
             failed("no thread to judge its limits", e)
         })?;
-        let (hello, greeted) = mpsc::sync_channel(1);
+        let (hello, greeted) = hosting::channel();
         let reader = {
             let shared = Arc::clone(&shared);
             thread::Builder::new()
                 .name("tp-server-read".to_owned())
-                .spawn(move || read(&shared, receiver, &hello, &on_exit))
+                .spawn(move || read(&shared, receiver, hello, &on_exit))
         };
         connection.reader = Some(reader.map_err(|e| failed("no thread to read", e))?);
         let writer = {
@@ -424,29 +444,18 @@ impl Connection {
             // plugin that reads its standard input finds its end.
             let _ = writeln!(stdin, "{handles}");
         }
-        let hello = match greeted.recv_timeout(timeout) {
-            Ok(hello) => hello?,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                return Err(Error::new(
-                    ErrorKind::TimedOut,
-                    "spawn: the server sent no first message in time",
-                ));
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(gone("spawn", shared.exit_status()));
-            }
-        };
-        if hello.protocol != PROTOCOL || hello.version != VERSION {
-            return Err(Error::new(
-                ErrorKind::Incompatible,
-                format!(
-                    "spawn: the server speaks protocol {} of version {}, this client protocol {PROTOCOL} of version \
-                     {VERSION}",
-                    hello.protocol, hello.version
-                ),
-            ));
+        Ok((Arc::new(connection), greeted))
+    }
+
+    /// Why a server that sent no first message is gone.
+    pub(crate) fn start_error(&self) -> Error {
+        match self.shared.how_ended().cause {
+            ExitCause::TimedOut => Error::new(
+                ErrorKind::TimedOut,
+                "spawn: the server sent no first message in time",
+            ),
+            _ => gone("spawn", self.shared.exit_status()),
         }
-        Ok(Arc::new(connection))
     }
 
     pub(crate) fn kill(&self) {
@@ -545,9 +554,9 @@ impl Connection {
         }
     }
 
-    /// Runs `write`, which records values for `plugin` and passes them to the function it is
-    /// given. One lock is held over both, so the server hears of writes in the order they were made,
-    /// from whichever threads. No audio thread takes it.
+    /// Runs `write`, which records values for `plugin` and passes them to the function it is given.
+    /// One lock is held over both, so the server hears of writes in the order they were made, from
+    /// whichever threads. No audio thread takes it.
     pub(crate) fn writing<R>(
         &self,
         plugin: InstanceId,
@@ -851,33 +860,47 @@ fn write(mut channel: HandleSender, queued: &Receiver<Outgoing>, stop: &Shutdown
     }
 }
 
-fn read(
-    shared: &Shared,
-    mut channel: ChannelReceiver,
-    hello: &SyncSender<Result<Hello, Error>>,
-    on_exit: &Receiver<()>,
-) {
+/// Whether the server's first message is one of this build.
+fn check_hello_version(hello: &Hello) -> Result<(), Error> {
+    if hello.protocol == PROTOCOL && hello.version == VERSION {
+        return Ok(());
+    }
+    Err(Error::new(
+        ErrorKind::Incompatible,
+        format!(
+            "spawn: the server speaks protocol {} of version {}, this client protocol {PROTOCOL} \
+             of version {VERSION}",
+            hello.protocol, hello.version
+        ),
+    ))
+}
+
+fn read(shared: &Shared, mut channel: ChannelReceiver, hello: Replier<()>, on_exit: &Receiver<()>) {
     let mut message = Vec::new();
     let mut next = |message: &mut Vec<u8>| channel.recv(message).is_ok();
     let first = next(&mut message).then(|| wire::decode::<Hello>(&message));
-    match first {
-        Some(Ok(first)) => {
-            let _ = hello.send(Ok(first));
-            while next(&mut message) {
-                let Ok(message) = wire::decode::<Message>(&message) else {
-                    break;
-                };
-                arrived(shared, message);
-            }
-        }
-        Some(Err(error)) => {
-            let _ = hello.send(Err(Error::new(
+    // Dropped without an answer only when the process has ended, so that its status is there.
+    let mut hello = Some(hello);
+    if let Some(first) = first {
+        shared.state().first_message_awaited_since = None;
+        let greeted = match first {
+            Ok(first) => check_hello_version(&first),
+            Err(error) => Err(Error::new(
                 ErrorKind::Incompatible,
                 "spawn: the server's first message is not one",
             )
-            .with_source(error)));
+            .with_source(error)),
+        };
+        let is_ours = greeted.is_ok();
+        if let Some(hello) = hello.take() {
+            hello.send(greeted);
         }
-        None => {}
+        while is_ours && next(&mut message) {
+            let Ok(message) = wire::decode::<Message>(&message) else {
+                break;
+            };
+            arrived(shared, message);
+        }
     }
 
     // The channel has ended. The process goes too, and what waits is answered once it has. A server that is ending

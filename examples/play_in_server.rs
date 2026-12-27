@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use tutti_plugin::buffers::{ChannelCount, MaxBlock, PlanesMut};
 use tutti_plugin::midi1::channel_voice::NoteNumber;
-use tutti_plugin::server::Server;
+use tutti_plugin::server::{Server, Timeouts};
 use tutti_plugin::units::{SampleRate, Samples, Velocity};
 use tutti_plugin::{
     ChildProgram, Event, Host, Layout, Output, Process, ProcessError, Setup, Timed,
@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args()
         .nth(1)
         .ok_or("usage: play_in_server <plugin file>")?;
-    let server = Server::spawn(&program, TIMEOUT)?;
+    let server = Server::spawn(&program, Timeouts::new().with_spawn(TIMEOUT)).recv()?;
 
     // The plugin is in another process, so each call returns a `Reply` to wait for.
     let host = Host::new("play example", "1.0");

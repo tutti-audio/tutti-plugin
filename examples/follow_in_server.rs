@@ -23,7 +23,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args()
         .nth(1)
         .ok_or("usage: follow_in_server <plugin file>")?;
-    let server = Server::spawn(&program, TIMEOUT)?;
+    let server = Server::spawn(&program, Timeouts::new().with_spawn(TIMEOUT)).recv()?;
     // A plugin that hangs is killed with its server, and the reports say so.
     server.set_timeouts(
         Timeouts::new()

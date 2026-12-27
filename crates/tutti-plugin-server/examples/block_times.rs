@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use tutti_plugin_client::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_plugin_client::tutti_plugin_types::{Host, Layout};
 use tutti_plugin_client::tutti_units::{SampleRate, Samples};
-use tutti_plugin_client::{Output, Process, Server, Setup};
+use tutti_plugin_client::{Output, Process, Server, Setup, Timeouts};
 use tutti_rt_main_thread::MainThreadMarker;
 
 const RATE: f64 = 48_000.0;
@@ -205,7 +205,8 @@ fn in_server(
     plugins: usize,
     spin: Duration,
 ) -> Result<Figures, Failure> {
-    let server = Server::spawn(std::env::current_exe()?, LIMIT)?;
+    let server =
+        Server::spawn(std::env::current_exe()?, Timeouts::new().with_spawn(LIMIT)).recv()?;
     let mut controllers = Vec::new();
     let mut active = Vec::new();
     for _ in 0..plugins {

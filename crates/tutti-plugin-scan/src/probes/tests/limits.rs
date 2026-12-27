@@ -14,11 +14,12 @@ use crate::probes::tests::support::{
 
 #[test]
 fn a_child_that_exited_while_the_app_was_away_is_a_result_and_never_killed_at_a_limit() {
-    for format in formats() {
+    // The formats side by side: each waits for the limit to pass.
+    let run = |format| {
         let mut fx = fixture();
         fx.parallel(2);
         // Long enough that the first phase never meets it on a slow machine; the second waits for it to pass.
-        let limit = Duration::from_secs(10);
+        let limit = Duration::from_secs(20);
         fx.limited(limit, 1);
         let tree = Tree::new(fx.folder.path());
         let (gate_a, gate_b) = (fx.path("a.go"), fx.path("b.go"));
@@ -68,7 +69,12 @@ fn a_child_that_exited_while_the_app_was_away_is_a_result_and_never_killed_at_a_
         ));
         commit(&mut database, second);
         assert!(probes.next().is_none());
-    }
+    };
+    std::thread::scope(|scope| {
+        for format in formats() {
+            scope.spawn(move || run(format));
+        }
+    });
 }
 
 /// The child by hand, as `a_parent_that_vanishes…` starts it, with a limit of zero so that its backstop (the limit

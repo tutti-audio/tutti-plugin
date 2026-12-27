@@ -1,8 +1,14 @@
+#[cfg(test)]
+use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+#[cfg(test)]
+use std::sync::Arc;
 
+#[cfg(test)]
+use crate::ScanJob;
 use crate::{
-    CancelHandle, Crawl, DescribeError, Job, Limits, NotRecorded, Policy, Presets, Probes, ScanJob,
+    CancelHandle, Crawl, DescribeError, Job, Limits, NotRecorded, Policy, Presets, Probes,
     SentinelDir,
 };
 
@@ -22,6 +28,32 @@ pub(crate) struct Prober {
     pub(crate) parallel: NonZeroUsize,
     /// What stops the children.
     pub(crate) cancel: CancelHandle,
+    /// Run by a scan's threads where a test wants to hold them or make them panic.
+    #[cfg(test)]
+    pub(crate) test_hook: TestHook,
+}
+
+/// Where a scan's thread calls the hook.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HookPoint {
+    /// `tp-search`, before it searches.
+    BeforeSearch,
+    /// `tp-scan`, before it first looks at anything.
+    BeforeDriving,
+    /// `tp-scan`, as it takes the jobs.
+    TakingJobs,
+}
+
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct TestHook(pub(crate) Option<Arc<dyn Fn(HookPoint) + Send + Sync>>);
+
+#[cfg(test)]
+impl fmt::Debug for TestHook {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Hook")
+    }
 }
 
 impl Prober {
@@ -35,12 +67,22 @@ impl Prober {
             policy: Policy::default(),
             parallel: NonZeroUsize::MIN,
             cancel: CancelHandle::new(),
+            #[cfg(test)]
+            test_hook: TestHook::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn call_at(&self, point: HookPoint) {
+        if let Some(hook) = &self.test_hook.0 {
+            hook(point);
         }
     }
 
     /// A [`Probes`] over `items`: a blocking iterator of the children's results in the order they
     /// end. It owns the list and what it needs of `self`, and starts nothing until its first
     /// `next`.
+    #[cfg(test)]
     pub(crate) fn probe_all(&self, items: impl IntoIterator<Item = ScanJob>) -> Probes {
         Probes::new(
             self,

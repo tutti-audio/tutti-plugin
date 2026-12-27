@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use tempfile::TempDir;
-use tutti_plugin_client::{Notice, Plugin, RecvTimeoutError, Reply, Report, Reports, Server};
+use tutti_plugin_client::{
+    Notice, Plugin, RecvTimeoutError, Reply, Report, Reports, Server, Timeouts,
+};
 use tutti_plugin_db::{ClapId, ClassUid, Format, PluginId};
 use tutti_plugin_types::{Host, PluginSource};
 
@@ -33,7 +35,9 @@ pub(crate) fn answer<T, E: std::error::Error>(mut reply: Reply<T, E>) -> Result<
 }
 
 pub(crate) fn server() -> Server {
-    Server::spawn(SERVER, LIMIT).expect("the server starts")
+    Server::spawn(SERVER, Timeouts::new().with_spawn(LIMIT))
+        .recv()
+        .expect("the server starts")
 }
 
 pub(crate) fn host() -> Host {

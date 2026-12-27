@@ -69,16 +69,23 @@
 //! alone before it is blamed. A child that could not be started, or a result that could not be
 //! read, blames no plugin.
 //!
+//! # Waiting
+//!
+//! A [`Scan`] is a [`Stream`](futures_core::Stream) of steps: await them in async code, or block
+//! for them with [`Scan::recv`] or a `for` loop. [`Scanner::presets`] returns a
+//! [`Reply`](tutti_plugin_types::Reply), which is a future and has `recv` too. No async runtime is
+//! needed, and nothing has to be polled for a limit to hold.
+//!
 //! # Threads
 //!
-//! The crate starts one thread per running child, named
-//! `tp-wait-<first 8 hex digits of the attempt>`, which blocks on the child's exit, and joins it
-//! when it has the child's result. Nothing runs between calls: a child that has run too long is
-//! killed only inside [`Iterator::next`], which blocks, so scan on a thread of the app's own, never
-//! a UI thread. A [`CancelHandle`] stops a scan from another thread, and so does dropping the
-//! [`Scan`]; neither blames a plugin. A plugin's own grandchildren are not killed with its child.
+//! A scan has a thread, `tp-scan`, that starts the children and kills those that have run too long,
+//! and a thread, `tp-search`, that searches the folders. Each running child has one that blocks on
+//! its exit, `tp-wait-<first 8 hex digits of the attempt>`. A list of presets is made on
+//! `tp-presets`.
 //!
-//! There is no future and no async runtime.
+//! A [`CancelHandle`] stops a scan and a list of presets from another thread. Dropping the [`Scan`]
+//! stops it too. Neither blames a plugin. A plugin's own grandchildren are not killed with its
+//! child.
 //!
 //! # Presets
 //!
@@ -121,6 +128,8 @@ mod prober;
 mod probes;
 mod registered;
 mod rules;
+mod scan;
+mod scan_threads;
 mod scanner;
 mod sentinel;
 mod start;
@@ -134,7 +143,10 @@ pub use cancel::CancelHandle;
 pub use child::{run_child, started_as_child};
 pub use limits::Limits;
 pub use presets::{Preset, PresetLimit, Presets, PresetsError, SkippedPreset};
-pub use scanner::{NotScanned, Scan, Scanned, Scanner};
+pub use scan::{NotScanned, Scan, ScanIter, Scanned};
+pub use scanner::Scanner;
+// What a scan is read with as a stream.
+pub use futures_core;
 pub use tutti_plugin_db;
 pub use tutti_plugin_db::{Database, Skipped, Status};
 pub use tutti_plugin_types;

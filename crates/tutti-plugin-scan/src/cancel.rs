@@ -6,7 +6,12 @@ use tutti_rt_lock::Mutex;
 
 use crate::probes::Event;
 
-/// Stops a scan from another thread, for example when your user clicks "Cancel".
+/// Stops scans and lists of presets from another thread, for example when your user clicks
+/// "Cancel".
+///
+/// Dropping a [`Scan`](crate::Scan) stops it too. Use a handle when whoever owns the scan is blocked
+/// in it, when you want the steps of what was already found before it ends, or to stop
+/// [`Scanner::presets`](crate::Scanner::presets), which a dropped reply does not.
 ///
 /// Give a clone to [`Scanner::with_cancel`](crate::Scanner::with_cancel), and call
 /// [`cancel`](Self::cancel) on the other. Once cancelled it stays so: use a new handle for the next
@@ -42,7 +47,7 @@ impl CancelHandle {
         CancelHandle::default()
     }
 
-    /// Stops the scans that have this handle. It returns at once.
+    /// Stops the scans and lists that have this handle. It returns at once.
     ///
     /// A search of the folders stops at the next entry it meets, and leaves the database as it was.
     ///

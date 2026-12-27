@@ -22,12 +22,12 @@ rights of your user.
 ```rust,no_run
 use std::time::Duration;
 
-use tutti_plugin_client::{Host, Server};
+use tutti_plugin_client::{Host, Server, Timeouts};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timeout = Duration::from_secs(10);
     // A program that calls `tutti_plugin_server::run`.
-    let server = Server::spawn("tutti-plugin-server", timeout)?;
+    let server = Server::spawn("tutti-plugin-server", Timeouts::new().with_spawn(timeout)).recv()?;
 
     let host = Host::new("my app", "1.0");
     let (mut plugin, _reports) = server.load("Synth.clap", &host).recv_timeout(timeout)?;

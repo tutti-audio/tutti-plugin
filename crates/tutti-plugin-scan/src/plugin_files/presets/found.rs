@@ -1,6 +1,7 @@
 //! What a search for presets has found so far, within its bounds.
 
 use std::path::Path;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use tutti_plugin_db::{PluginFile, PluginId};
@@ -37,6 +38,8 @@ pub(crate) struct Found<'a> {
     list: Presets,
     files: usize,
     bytes: usize,
+    /// When a search on this thread is to end. A child that lists is killed at its limit instead.
+    search_deadline: Option<Instant>,
 }
 
 impl<'a> Found<'a> {
@@ -46,7 +49,15 @@ impl<'a> Found<'a> {
             list: Presets::default(),
             files: 0,
             bytes: 0,
+            search_deadline: None,
         }
+    }
+
+    /// The same list, whose search ends at `search_deadline`.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn with_search_deadline(mut self, search_deadline: Option<Instant>) -> Found<'a> {
+        self.search_deadline = search_deadline;
+        self
     }
 
     pub(crate) fn into_presets(self) -> Presets {
@@ -54,7 +65,7 @@ impl<'a> Found<'a> {
     }
 
     /// Records that a bound was hit.
-    pub(crate) fn reach(&mut self, limit: PresetLimit) {
+    pub(crate) fn call_at(&mut self, limit: PresetLimit) {
         if !self.list.limits_reached.contains(&limit) {
             self.list.limits_reached.push(limit);
         }
@@ -74,8 +85,15 @@ impl<'a> Found<'a> {
         if self.is_full() {
             return false;
         }
+        if self
+            .search_deadline
+            .is_some_and(|until| Instant::now() >= until)
+        {
+            self.call_at(PresetLimit::SearchTime);
+            return false;
+        }
         if self.files >= self.crawl.files {
-            self.reach(PresetLimit::Files);
+            self.call_at(PresetLimit::Files);
             return false;
         }
         self.files += 1;
@@ -86,10 +104,10 @@ impl<'a> Found<'a> {
     /// break.
     pub(crate) fn fits(&mut self, count: usize, size: usize) -> bool {
         if count > self.crawl.presets.saturating_sub(self.list.presets.len()) {
-            self.reach(PresetLimit::Presets);
+            self.call_at(PresetLimit::Presets);
             false
         } else if size > self.crawl.bytes.saturating_sub(self.bytes) {
-            self.reach(PresetLimit::Bytes);
+            self.call_at(PresetLimit::Bytes);
             false
         } else {
             true
@@ -131,7 +149,7 @@ impl<'a> Found<'a> {
                         return;
                     }
                     if entry.depth() > deepest {
-                        self.reach(PresetLimit::Depth);
+                        self.call_at(PresetLimit::Depth);
                     // A pipe or a device is not opened: reading one may never end.
                     } else if entry.file_type().is_file() {
                         file(self, &entry);

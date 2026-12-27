@@ -32,7 +32,8 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
 }
 ```
 
-A scan is an iterator that blocks while a file is being opened, so run it on a thread of its own.
+A `for` loop over a scan blocks while a file is being opened, so give it a thread of its own, or await
+the steps: a scan is a stream too.
 `CancelHandle` stops it from another thread.
 
 The second process must be the same build as your app. You can also use the `tutti-plugin-scan`
