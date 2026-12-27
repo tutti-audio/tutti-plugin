@@ -122,7 +122,7 @@
 //!
 //! | trigger | CLAP | VST 3 |
 //! |---|---|---|
-//! | [`TIMER`] | a timer of [`run_loop::PERIODS`]' first period, slot 0 | likewise |
+//! | [`TIMER`] | a timer of the first of `run_loop::PERIODS`, slot 0 | likewise |
 //! | [`SECOND_TIMER`] | a timer of the second period, slot 1 | likewise |
 //! | [`TIMER_KILLER`] | slots 0 and 1, both of the first period; slot 0's callback unregisters slot 1 | likewise |
 //! | [`TIMERS_OFF`] | unregisters slots 0 and 1 | likewise |

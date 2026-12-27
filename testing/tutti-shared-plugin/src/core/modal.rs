@@ -1,7 +1,7 @@
 //! A run loop of the editor's own, as a menu or a dialog of a plugin's runs one: [`trigger::EDITOR_MODAL`].
 //!
 //! It starts from a timer of the plugin's, so that the plugin's code is under whatever the loop dispatches, and lasts
-//! [`MILLIS`]. It ends by itself: a state that says to stop would wait in a server's queue behind the call that is to
+//! two seconds. It ends by itself: a state that says to stop would wait in a server's queue behind the call that is to
 //! wait for the loop. A plugin ended while its loop runs would be called again in freed memory, so it ends the process.
 //!
 //! [`trigger::EDITOR_MODAL`]: super::trigger::EDITOR_MODAL

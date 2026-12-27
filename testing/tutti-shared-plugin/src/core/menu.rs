@@ -1,4 +1,4 @@
-//! The context menu the plugin asks for ([`trigger::MENU`](super::trigger::MENU)) and lists for the host's own
+//! The context menu the plugin asks for ([`trigger::MENU`]) and lists for the host's own
 //! (CLAP's `populate`): the same items in both formats.
 
 use super::spec::GAIN;
