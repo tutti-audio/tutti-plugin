@@ -368,12 +368,15 @@ impl Controller {
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
-        self.values.set().store(id, value)?;
-        let mark = self.values.mark_written();
-        if told_at_once(self.format()) {
-            self.connection.set_values(self.id, mark, &[(id, value)]);
-        }
-        Ok(())
+        let is_told = told_at_once(self.format());
+        self.connection.writing(self.id, |tell| {
+            self.values.set().store(id, value)?;
+            let mark = self.values.mark_written();
+            if is_told {
+                tell(mark, &[(id, value)]);
+            }
+            Ok(())
+        })
     }
 
     /// Has the plugin pass its input to its output without processing it, or ends that.
@@ -542,11 +545,14 @@ impl Controller {
     /// # }
     /// ```
     pub fn set_all(&mut self, values: &[(ParamId, Normalized)]) -> Result<Mark, Error> {
-        let mark = self.values.store_all(values)?;
-        if told_at_once(self.format()) {
-            self.connection.set_values(self.id, mark, values);
-        }
-        Ok(Mark(mark))
+        let is_told = told_at_once(self.format());
+        self.connection.writing(self.id, |tell| {
+            let mark = self.values.store_all(values)?;
+            if is_told {
+                tell(mark, values);
+            }
+            Ok(Mark(mark))
+        })
     }
 
     /// Returns a [`Setter`], which sets values as this does, from any thread.
@@ -923,21 +929,29 @@ impl Controller {
                 Ok(_) => Err(another(name)),
                 Err(error) => Err(error),
             };
-            let after = values
-                .set()
-                .answer_restore(replaced.is_ok().then_some(pending));
-            // Also after a failure: what stands again may be the values of a restore answered before this one, which the
-            // plugin has not been told.
-            let mark = match after.set.is_empty() {
-                true => 0,
-                false => values.mark_written(),
+            let answer_restore = || {
+                values
+                    .set()
+                    .answer_restore(replaced.is_ok().then_some(pending))
             };
-            if told_at_once(format)
-                && !after.set.is_empty()
-                && let Some(connection) = link.upgrade()
-            {
-                connection.set_values(instance, mark, &after.set);
-            }
+            // Also after a failure: what stands again may be the values of a restore answered before
+            // this one, which the plugin has not been told.
+            let after = match link.upgrade().filter(|_| told_at_once(format)) {
+                Some(connection) => connection.writing(instance, |tell| {
+                    let after = answer_restore();
+                    if !after.set.is_empty() {
+                        tell(values.mark_written(), &after.set);
+                    }
+                    after
+                }),
+                None => {
+                    let after = answer_restore();
+                    if !after.set.is_empty() {
+                        values.mark_written();
+                    }
+                    after
+                }
+            };
             drop(after.restoring);
             replaced.map(|()| done(after.refused))
         })
@@ -1098,11 +1112,13 @@ impl Setter {
                 "set: the plugin is not active any more",
             ));
         };
-        let mark = self.values.store_all(values)?;
-        if self.is_told {
-            connection.set_values(self.id, mark, values);
-        }
-        Ok(Mark(mark))
+        connection.writing(self.id, |tell| {
+            let mark = self.values.store_all(values)?;
+            if self.is_told {
+                tell(mark, values);
+            }
+            Ok(Mark(mark))
+        })
     }
 }
 

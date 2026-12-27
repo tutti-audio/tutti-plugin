@@ -463,7 +463,7 @@ impl Plugins {
         values: &[(ParamId, Normalized)],
     ) -> Result<Answer, Error> {
         let active = self.active(name, id)?;
-        active.told_mark = mark;
+        active.told_mark = active.told_mark.max(mark);
         let controller = active.controller()?;
         let refused: Vec<Notice> = values
             .iter()

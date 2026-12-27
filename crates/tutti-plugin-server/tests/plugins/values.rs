@@ -1,5 +1,7 @@
 //! Values given to an active plugin, and how what it says is ordered with them.
 
+use std::sync::{Arc, Barrier};
+use std::thread;
 use std::time::Instant;
 
 use tutti_plugin_client::tutti_buffers::MaxBlock;
@@ -202,6 +204,33 @@ fn a_value_the_plugin_replaced_is_not_read_back() {
         drop(active.controller.set_track(&TrackInfo::default()));
         assert_eq!(active.read_of(GAIN), 0.25, "{format}");
         assert_eq!(active.controller.pending(), [], "{format}");
+    }
+}
+
+/// The server hears of writes from two threads in the order of their marks: the last one stands,
+/// and its mark is reached.
+#[test]
+fn writes_from_two_threads_reach_the_plugin_in_their_order() {
+    for format in FORMATS {
+        let rig = Rig::new();
+        let (_server, mut active) = active(format, &rig);
+        for round in 0..200 {
+            let together = Arc::new(Barrier::new(2));
+            let writers = [0.25, 0.75].map(|at| {
+                let setter = active.controller.setter();
+                let together = Arc::clone(&together);
+                let value = value(at + f64::from(round) / 1024.0);
+                thread::spawn(move || {
+                    together.wait();
+                    (setter.set_all(&[(GAIN, value)]).expect("set"), value)
+                })
+            });
+            let written = writers.map(|writer| writer.join().expect("no panic"));
+            let (given, last) = written.into_iter().max_by_key(|w| w.0).expect("two");
+            active.flush();
+            active.until_reached(given);
+            assert_eq!(active.read_of(GAIN), last.get(), "{format}, round {round}");
+        }
     }
 }
 

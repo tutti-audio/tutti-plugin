@@ -521,13 +521,16 @@ impl Connection {
         }
     }
 
-    pub(crate) fn set_values(
+    /// Runs `write`, which records values for `plugin` and passes them to the function it is
+    /// given. One lock is held over both, so the server hears of writes in the order they were made,
+    /// from whichever threads. No audio thread takes it.
+    pub(crate) fn writing<R>(
         &self,
         plugin: InstanceId,
-        mark: u64,
-        values: &[(ParamId, Normalized)],
-    ) {
-        self.shared.state().set_values(plugin, mark, values);
+        write: impl FnOnce(&mut dyn FnMut(u64, &[(ParamId, Normalized)])) -> R,
+    ) -> R {
+        let mut state = self.shared.state();
+        write(&mut |mark, values| state.set_values(plugin, mark, values))
     }
 
     /// Closes the plugin's stream and forgets it.
