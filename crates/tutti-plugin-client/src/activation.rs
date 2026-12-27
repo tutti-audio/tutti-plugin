@@ -899,7 +899,7 @@ impl Controller {
     ///
     /// # fn example(controller: &mut tutti_plugin_client::Controller) -> Result<(), Box<dyn std::error::Error>> {
     /// // A preset built into the plugin.
-    /// let reply = controller.load_preset(PresetLocation::Plugin, Some("warm-pad"));
+    /// let mut reply = controller.load_preset(PresetLocation::Plugin, Some("warm-pad"));
     /// reply.recv_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
