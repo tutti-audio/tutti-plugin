@@ -40,6 +40,7 @@ serde = [
     "tutti-plugin-types/serde",
     "tutti-plugin-db/serde",
     "tutti-ara?/serde",
+    "tutti-au?/serde",
     "tutti-buffers/serde",
     "tutti-clap?/serde",
     "tutti-events/serde",
