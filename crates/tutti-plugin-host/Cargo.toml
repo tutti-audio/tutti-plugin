@@ -35,7 +35,20 @@ au = [
 # own.
 ara = ["dep:tutti-ara"]
 # `Serialize` and `Deserialize` for the values of `tutti-plugin-types` and the db's records.
-serde = ["tutti-plugin-types/serde", "tutti-plugin-db/serde"]
+# It turns on that of each crate re-exported here.
+serde = [
+    "tutti-plugin-types/serde",
+    "tutti-plugin-db/serde",
+    "tutti-ara?/serde",
+    "tutti-buffers/serde",
+    "tutti-clap?/serde",
+    "tutti-events/serde",
+    "tutti-midi1/serde",
+    "tutti-music/serde",
+    "tutti-param/serde",
+    "tutti-units/serde",
+    "tutti-vst3?/serde",
+]
 
 [dependencies]
 tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }

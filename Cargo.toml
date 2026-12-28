@@ -26,6 +26,7 @@ au = ["dep:tutti-au", "tutti-plugin-host/au", "tutti-plugin-scan/au", "tutti-plu
 # ARA on the plugins of the formats that are on, in process and in a server.
 ara = ["dep:tutti-ara", "tutti-plugin-host/ara", "tutti-plugin-client/ara", "tutti-plugin-server/ara"]
 # `Serialize` and `Deserialize` for the plugin database, a plugin's state and the types of the format crates.
+# It turns on that of each crate re-exported here.
 serde = [
     "tutti-plugin-db/serde",
     "tutti-plugin-types/serde",
@@ -33,6 +34,13 @@ serde = [
     "tutti-vst3?/serde",
     "tutti-au?/serde",
     "tutti-ara?/serde",
+    "tutti-buffers/serde",
+    "tutti-events/serde",
+    "tutti-midi1/serde",
+    "tutti-music/serde",
+    "tutti-plugin-host/serde",
+    "tutti-ump/serde",
+    "tutti-units/serde",
 ]
 
 [dependencies]
