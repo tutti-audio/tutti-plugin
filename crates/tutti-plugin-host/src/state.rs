@@ -176,10 +176,10 @@ impl Controller {
         drop(loading);
         if self.binding.separate_controller() {
             self.follow_controller();
-        } else {
-            // A values change a CLAP load reports is taken now, not at a take after the values set next.
-            self.sync_controller();
         }
+        // What the plugin edited or reported during the load is newer than the state and older than the values set
+        // next, so it is taken now and not at the next take.
+        self.sync_controller();
         let refused = state
             .pending
             .iter()

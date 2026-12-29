@@ -172,6 +172,10 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 single_component,
             ),
             ("a_part_not_implemented_is_empty", not_implemented),
+            (
+                "an_edit_made_during_a_restore_reaches_the_processor",
+                edit_during_a_restore,
+            ),
             ("a_refused_controller_part_is_named", refused_controller),
             (
                 "an_earlier_blocks_value_is_not_told_after_a_restore",
@@ -515,6 +519,22 @@ fn waiting_before(context: &CaseContext<'_>) {
         [(id::GAIN, spec::sent(context.format, id::GAIN, 0.875))]
     );
     assert_value(&mut controller, id::MODE, 2.0 / 3.0);
+    end(controller, processor);
+}
+
+/// The plugin edits a value as it takes the state, which is newer than the state's. The next block has it, with no take
+/// of the notices before.
+fn edit_during_a_restore(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
+    set(&mut controller, id::GAIN, 0.875);
+    restore(
+        &mut controller,
+        &triggered(context.format, trigger::EDIT_LONE),
+    );
+    assert_eq!(pending(&controller), [(id::GAIN, 0.125)]);
+    assert_value(&mut controller, id::GAIN, 0.125);
+    run(&mut processor);
+    assert_eq!(given(&mut controller), [(id::GAIN, 0.125)]);
     end(controller, processor);
 }
 
