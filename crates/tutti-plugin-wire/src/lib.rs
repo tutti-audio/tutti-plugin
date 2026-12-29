@@ -367,8 +367,8 @@ pub enum Answer {
         realtime: Option<Error>,
         /// What the processor accepts, for the client's pushes.
         accepts: Box<Accepts>,
-        /// Those of the request's `edits` that no restore came after, which the processor was
-        /// given.
+        /// Those of the request's `edits` whose values the processor was given: not one that a
+        /// restore or a change of the plugin's values came after.
         edits: Vec<ParamId>,
     },
     Deactivated {

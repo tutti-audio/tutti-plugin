@@ -66,7 +66,7 @@ pub(super) fn activate<F: SampleWidth>(
     plugin: Plugin,
     setup: Setup,
     handles: Vec<OwnedHandle>,
-    edits: &[(ParamId, Normalized)],
+    edits: &[(ParamId, Option<Normalized>)],
     signal: &Arc<AudioSignals>,
     workgroup: CurrentWorkgroup,
 ) -> (Option<State>, Result<Answer, Error>) {
@@ -82,12 +82,18 @@ pub(super) fn activate<F: SampleWidth>(
         }
     };
     for &(param, value) in edits {
-        // A read-only parameter's is its controller's already, and no app could set it either.
-        let _ = controller.set(param, value);
+        // The processor has not had the edit. Where the plugin has changed its values since, it
+        // gets the plugin's own.
+        if let Some(value) = value.or_else(|| controller.value(param).ok()) {
+            // A read-only parameter's is its controller's already, and no app could set it either.
+            let _ = controller.set(param, value);
+        }
     }
     signal.reset_for_activation();
     let accepts = Box::new(processor.accepts().clone());
-    let edits = edits.iter().map(|(id, _)| *id).collect();
+    // The edits whose values the plugin was given: the client shows no other as pending.
+    let edits = edits.iter().filter(|(_, value)| value.is_some());
+    let edits = edits.map(|&(id, _)| id).collect();
     let name = format!("tp-audio-{}", id.0);
     let params: Vec<_> = controller
         .check_writable()

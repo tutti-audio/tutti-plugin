@@ -162,8 +162,9 @@ unsafe extern "C" fn flush(
     // SAFETY: as above.
     unsafe { apply_events(core, input) };
     // What a flush the plugin asked for hands over: nothing came in with it.
-    let asked =
-        (events == 0 && core.trigger() == trigger::EDIT_AT_FLUSH).then_some(trigger::EDIT_AT_FLUSH);
+    let trigger = core.trigger();
+    let is_asked = matches!(trigger, trigger::EDIT_AT_FLUSH | trigger::EDIT_THEN_VALUES);
+    let asked = (events == 0 && is_asked).then_some(trigger);
     if let Some(told) = core.arrived().or(asked) {
         // SAFETY: the output list is the host's, valid for this call.
         unsafe { emit_edits(out, told) };

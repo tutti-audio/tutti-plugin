@@ -626,7 +626,7 @@ impl Connection {
 
     /// The plugin is active: `tracker` is told what the user does from here on, and what they did
     /// that is not yet taken, but for the values of `replaced` that came by `position`: a restore
-    /// came after them.
+    /// or a change of the plugin's values came after them.
     pub(crate) fn set_tracker(
         &self,
         plugin: InstanceId,

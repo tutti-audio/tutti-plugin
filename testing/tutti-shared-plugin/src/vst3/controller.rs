@@ -607,7 +607,10 @@ impl IInfoListenerTrait for Controller {
             // SAFETY: the handler is null or the live one the host set, and this is its main thread.
             unsafe { notices::edit(self.handler.load(Ordering::Acquire), trigger::EDIT_LONE) };
         }
-        if self.core.trigger() == trigger::VALUES_AT_TRACK {
+        if matches!(
+            self.core.trigger(),
+            trigger::VALUES_AT_TRACK | trigger::EDIT_THEN_VALUES
+        ) {
             self.core.set_normalized(spec::GAIN, 0.25);
             // SAFETY: the handler is null or the live one the host set, and this is its main thread.
             unsafe { notices::tell(self.handler.load(Ordering::Acquire), trigger::VALUES) };

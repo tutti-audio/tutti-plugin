@@ -22,7 +22,10 @@ unsafe extern "C" fn changed(plugin: *const clap_plugin) {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
     let instance = unsafe { Instance::of(plugin) };
     read(instance, true);
-    if instance.core.trigger() == trigger::VALUES_AT_TRACK {
+    if matches!(
+        instance.core.trigger(),
+        trigger::VALUES_AT_TRACK | trigger::EDIT_THEN_VALUES
+    ) {
         instance.core.set_normalized(GAIN, 0.25);
         // SAFETY: the host passed at creation is live, and this is its main thread.
         unsafe { notices::tell(instance.host, trigger::VALUES) };

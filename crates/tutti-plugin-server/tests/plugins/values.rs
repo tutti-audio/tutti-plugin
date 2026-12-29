@@ -26,8 +26,11 @@ const GAIN: ParamId = ParamId::new(0);
 /// Script triggers of the test plugin.
 const EDIT_LONE: u8 = 28;
 const EDIT_HIDDEN: u8 = 32;
+/// Tells the host that the values changed.
+const VALUES_CHANGED: u8 = 8;
 const VALUES_AT_TRACK: u8 = 101;
 const EDIT_AT_TRACK: u8 = 102;
+const EDIT_THEN_VALUES: u8 = 115;
 
 fn value(of: f64) -> Normalized {
     Normalized::new(of).expect("in range")
@@ -765,4 +768,83 @@ fn a_save_does_not_list_a_value_the_plugin_replaced_before_it() {
     assert_eq!(saved.pending, []);
     let transcript = transcript::parse(&saved.component).expect("a transcript");
     assert_eq!(transcript.values[0], 0.25);
+}
+
+/// An edit of `Gain` to 0.125, then a values change of the plugin that makes it 0.25, with the edit's report not read:
+/// the activation does not put the edit's value back.
+#[test]
+fn an_edit_from_before_a_values_change_does_not_return_at_activation() {
+    for (format, is_edited_active) in [
+        (Format::Clap, false),
+        (Format::Vst3, false),
+        (Format::Vst3, true),
+    ] {
+        let case = format!("{format}, edited while active: {is_edited_active}");
+        let plugin_files = PluginFiles::new();
+        let server = server();
+        let (mut plugin, mut reports) = reported(&server, &plugin_files.shared(format), &host());
+        let ports = get(plugin.ports());
+        let setup = Setup::new(
+            SampleRate::HZ_44100,
+            MaxBlock::new(Samples::new(64)).expect("a block size"),
+            Layout::default_for(&ports),
+        );
+        let (controller, processor) = if is_edited_active {
+            let (mut controller, processor) = get(plugin.activate::<f32>(setup.clone()));
+            get(controller.restore(&telling(EDIT_THEN_VALUES), StatePurpose::Project));
+            get(controller.set_track(&TrackInfo::default()));
+            let plugin = get(controller.deactivate(processor)).plugin;
+            get(plugin.activate::<f32>(setup))
+        } else {
+            get(plugin.restore(&telling(EDIT_THEN_VALUES), StatePurpose::Project));
+            // A CLAP plugin's edit comes from a flush, which the server runs when it next looks.
+            get(plugin.save(StatePurpose::Project));
+            get(plugin.set_track(&TrackInfo::default()));
+            get(plugin.activate::<f32>(setup))
+        };
+        let mut active = Active {
+            controller,
+            processor,
+            reports: {
+                while reports.try_next().is_some() {}
+                reports
+            },
+            seen: Vec::new(),
+        };
+        assert_eq!(active.controller.pending(), [], "{case}");
+        assert_eq!(get(active.controller.value(GAIN)).get(), 0.25, "{case}");
+        active.flush();
+        assert_eq!(active.processors(GAIN), 0.25, "{case}");
+    }
+}
+
+/// A restore that fails after the plugin has taken a part of the state, and reported that its values changed, does not
+/// leave the edit from before it for the activation.
+#[test]
+fn an_edit_from_before_a_failed_restore_that_changed_values_does_not_return() {
+    let plugin_files = PluginFiles::new();
+    let server = server();
+    let (mut plugin, mut reports) = reported(&server, &plugin_files.shared(Format::Vst3), &host());
+    let ports = get(plugin.ports());
+    let setup = Setup::new(
+        SampleRate::HZ_44100,
+        MaxBlock::new(Samples::new(64)).expect("a block size"),
+        Layout::default_for(&ports),
+    );
+    get(plugin.restore(&telling(EDIT_LONE), StatePurpose::Project));
+    // The component takes this and the controller tells the values change; the controller's own part is cut short.
+    let mut failing = telling(VALUES_CHANGED);
+    failing.controller = Some(failing.component[1..].to_vec());
+    answer(plugin.restore(&failing, StatePurpose::Project)).expect_err("a refused part");
+    let (controller, processor) = get(plugin.activate::<f32>(setup));
+    while reports.try_next().is_some() {}
+    let mut active = Active {
+        controller,
+        processor,
+        reports,
+        seen: Vec::new(),
+    };
+    assert_eq!(active.controller.pending(), []);
+    active.flush();
+    assert_eq!(active.processors(GAIN), 0.25);
 }

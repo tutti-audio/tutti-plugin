@@ -38,12 +38,14 @@ struct Instance {
     window: editor::Slot,
     /// Its bind, if it has one. After `state`: the plugin is dropped first.
     ara: ara::Extension,
-    /// The last value its user gave each parameter since the plugin was loaded, or since it last
-    /// began to load a state: those a state does not replace.
+    /// The parameters its user edited since the plugin was loaded, or since it last began to load a
+    /// state: those a state does not replace.
     edits: Edits,
 }
 
-type Edits = BTreeMap<ParamId, Normalized>;
+/// The last value the user gave each parameter. `None` once the plugin has reported that its values
+/// changed after that: the plugin's own value is then the one an activation gives it.
+type Edits = BTreeMap<ParamId, Option<Normalized>>;
 
 /// A plugin that is being loaded. It answers when it is there, which for an Audio Unit is after the
 /// main loop has run.
@@ -176,15 +178,17 @@ impl Plugins {
             ask => self.answer_request(plugin, ask, handles),
         };
         // As an app takes after each of its own calls: a notice raised on this thread runs no wake.
-        if !is_read_values {
-            self.send_notices(plugin);
-        }
+        let has_new_values = !is_read_values && self.send_notices(plugin);
         if is_restore && let Some(instance) = self.plugins.get_mut(&plugin) {
             if answer.is_ok() {
-                let edits = instance.edits.clone().into_iter().collect();
-                answer = Ok(Answer::Replaced { edits });
+                let edits = instance.edits.iter();
+                let edits = edits.filter_map(|(&id, &value)| Some((id, value?)));
+                answer = Ok(Answer::Replaced {
+                    edits: edits.collect(),
+                });
             } else {
                 for (id, value) in edits_before {
+                    let value = value.filter(|_| !has_new_values);
                     instance.edits.entry(id).or_insert(value);
                 }
             }
@@ -263,10 +267,11 @@ impl Plugins {
         }
     }
 
-    /// Takes what `plugin` told its host and sends it, with what its controller now reads.
-    fn send_notices(&mut self, plugin: InstanceId) {
+    /// Takes what `plugin` told its host and sends it, with what its controller now reads. Returns
+    /// whether the plugin reported that its values changed.
+    fn send_notices(&mut self, plugin: InstanceId) -> bool {
         let Some(instance) = self.plugins.get_mut(&plugin) else {
-            return;
+            return false;
         };
         let (notices, status, mark) = match &mut instance.state {
             State::Inactive(loaded) => (loaded.take_notices(), None, None),
@@ -276,34 +281,44 @@ impl Plugins {
                 (notices, status, mark)
             }
         };
-        self.send_notice_list(plugin, notices);
+        let has_new_values = self.send_notice_list(plugin, notices);
         if let Some(mark) = mark {
             self.send_message(&Message::Reached { plugin, mark });
         }
         if let Some(counts) = status {
             self.send_message(&Message::Status { plugin, counts });
         }
+        has_new_values
     }
 
     /// Sends `notices`, but for the change of a run loop, which the server serves and the client
-    /// has no use for.
-    fn send_notice_list(&mut self, plugin: InstanceId, mut notices: Vec<Notice>) {
+    /// has no use for. Returns whether a change of the plugin's values is among them.
+    fn send_notice_list(&mut self, plugin: InstanceId, mut notices: Vec<Notice>) -> bool {
         notices.retain(|notice| *notice != Notice::RunLoopChanged);
         self.editor_notices(plugin, &mut notices);
+        let has_new_values = notices
+            .iter()
+            .any(|notice| matches!(notice, Notice::ParamsChanged { values: true, .. }));
         if let Some(instance) = self.plugins.get_mut(&plugin) {
+            // Notices about the plugin come before the edits, so the edits of this list are not
+            // older than its values change.
+            if has_new_values {
+                instance.edits.values_mut().for_each(|value| *value = None);
+            }
             instance
                 .edits
                 .extend(notices.iter().filter_map(|notice| match *notice {
                     Notice::Edit {
                         id,
                         kind: EditKind::Value(value),
-                    } => Some((id, value)),
+                    } => Some((id, Some(value))),
                     _ => None,
                 }));
         }
         if !notices.is_empty() {
             self.send_message(&Message::Notices { plugin, notices });
         }
+        has_new_values
     }
 
     fn is_active(&self, id: InstanceId) -> bool {
