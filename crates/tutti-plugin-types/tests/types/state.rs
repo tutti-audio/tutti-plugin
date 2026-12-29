@@ -40,3 +40,37 @@ fn the_parts_are_serialized_as_bytes() {
         [2, 200, 201, 1, 1, 202, 0]
     );
 }
+
+/// In a format for people the parts are base64 text. The pairs are test vectors of RFC 4648,
+/// section 10.
+#[cfg(feature = "serde")]
+#[test]
+fn the_parts_are_base64_text_in_json() {
+    for (data, text) in [
+        ("", ""),
+        ("f", "Zg=="),
+        ("fo", "Zm8="),
+        ("foobar", "Zm9vYmFy"),
+    ] {
+        let mut state = State::new(data.into());
+        state.controller = Some(b"foob".to_vec());
+        let json = format!(r#"{{"component":"{text}","controller":"Zm9vYg==","pending":[]}}"#);
+        assert_eq!(serde_json::to_string(&state).unwrap(), json);
+        assert_eq!(serde_json::from_str::<State>(&json).unwrap(), state);
+    }
+    let none = r#"{"component":"Zg==","controller":null,"pending":[]}"#;
+    assert_eq!(
+        serde_json::to_string(&State::new(b"f".to_vec())).unwrap(),
+        none
+    );
+}
+
+/// A project file that was cut or changed is an error, and never data the plugin did not write.
+#[cfg(feature = "serde")]
+#[test]
+fn text_that_is_not_base64_is_refused() {
+    for text in ["Zg", "Zg=", "Z", "Zg==Zg==", "Zm 8="] {
+        let json = format!(r#"{{"component":"{text}","controller":null,"pending":[]}}"#);
+        assert!(serde_json::from_str::<State>(&json).is_err(), "{text}");
+    }
+}

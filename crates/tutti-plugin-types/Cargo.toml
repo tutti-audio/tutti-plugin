@@ -22,6 +22,7 @@ workspace = true
 serde = [
     "dep:serde",
     "dep:serde_bytes",
+    "dep:base64",
     "tutti-plugin-db/serde",
     "tutti-param/serde",
     "tutti-units/serde",
@@ -49,6 +50,7 @@ tutti-midi1.workspace = true
 tutti-music.workspace = true
 tutti-events.workspace = true
 serde_bytes = { workspace = true, optional = true, features = ["alloc"] }
+base64 = { workspace = true, optional = true }
 
 [dev-dependencies]
 tutti-test-support.workspace = true

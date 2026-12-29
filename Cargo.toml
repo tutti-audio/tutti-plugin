@@ -166,6 +166,8 @@ zruntime = { version = "0.2", default-features = false, features = ["helper"] }
 # The range contract a range-checked type is tested against.
 tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.0.0" }
 serde_bytes = { version = "0.11", default-features = false }
+# A saved state in a format for people, where bytes would be a list of numbers.
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 # The X11 protocol, for the plugin server's editor windows.
 x11rb = "0.13"
 # Apple's Audio Unit classes, for the test plugin's Audio Unit.
