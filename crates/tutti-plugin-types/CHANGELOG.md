@@ -2,5 +2,8 @@
 
 ## Unreleased
 
+- With `serde`, the crate builds for systems other than unix and Windows, such as
+  `wasm32-unknown-unknown`. There a binary format reads a `PresetLocation` saved on unix or Windows
+  if its path is text, and writes it as unix does. The saved form on unix and Windows is as before.
 - **Breaking:** `Reply` is here now, for every host, and is a `Future`. `WaitTimeoutError` and `TryWaitError` come with it. `wait` takes the reply and the other ways to look take `&mut`. What a host makes replies with, `ReplySender` and the trait `NoAnswer` among it, is in the new module `hosting`. It may cross threads when its value may. A reply whose answer can no longer come fails with `ErrorKind::Gone`.
 - `Output::losses` counts by cause in every format: what has no form here or nowhere to go is `refused`, no longer `lost`. The totals are the same.

@@ -25,6 +25,7 @@ cargo clippy -p tutti-plugin-server --all-targets --features clap -- -D warnings
 cargo clippy -p tutti-plugin-server --all-targets --no-default-features --features clap,vst3 -- -D warnings   # without rtkit
 cargo clippy -p tutti-plugin-client --all-targets --features ara -- -D warnings
 cargo clippy -p tutti-plugin --all-targets --no-default-features --features clap -- -D warnings   # and vst3, and the defaults
+cargo check -p tutti-plugin-types -p tutti-plugin-db --all-features --target wasm32-unknown-unknown   # the plain values, where no plugin runs
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets   # the libraries `describe`'s tests open
 cargo build -p tutti-fault-plugin                         # the library the scanner's and server's tests open
 cargo build -p tutti-shared-plugin                        # the test plugin the host's contract, the scanner's and the server's tests open

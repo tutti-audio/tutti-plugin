@@ -70,6 +70,8 @@ jobs:
       - run: cargo clippy -p tutti-plugin-host --target aarch64-apple-darwin --all-targets --features au,ara --locked
       - run: cargo clippy --workspace --target x86_64-pc-windows-msvc --all-targets --all-features --locked
       - run: cargo clippy --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --target x86_64-pc-windows-msvc --all-targets --locked
+      # The plain values an app keeps and reads build where no plugin runs.
+      - run: cargo check -p tutti-plugin-types -p tutti-plugin-db --all-features --target wasm32-unknown-unknown --locked
 
   # The tests on each OS, with and without the optional features.
   test:
