@@ -31,7 +31,10 @@ pub(crate) fn next_id() -> InstanceId {
 /// If a plugin crashes or hangs, only its server is lost and your app keeps running. One server can
 /// run many plugins, but they are lost together. To keep plugins apart, start a server for each.
 ///
-/// The server keeps running while you have the `Server`, one of its plugins (a
+/// A clone of a `Server` is another handle to the same server, and starts no process. Keep one
+/// wherever your app loads plugins.
+///
+/// The server keeps running while you have the `Server` or a clone of it, one of its plugins (a
 /// [`Plugin`] or a [`Controller`](crate::Controller)) or a [`Reply`]. When the last
 /// of these is dropped, the process is killed.
 ///
@@ -52,7 +55,7 @@ pub(crate) fn next_id() -> InstanceId {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Server {
     pub(crate) connection: Arc<Connection>,
 }

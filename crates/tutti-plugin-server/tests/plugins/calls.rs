@@ -8,7 +8,7 @@ use tutti_plugin_client::tutti_plugin_types::{
     AudioPort, EventPort, Layout, ParamFlags, PortRole, Setup,
 };
 use tutti_plugin_client::tutti_units::{SampleRate, Samples};
-use tutti_plugin_client::{ErrorKind, Ports, Server, State, StatePurpose, Timeouts};
+use tutti_plugin_client::{ErrorKind, ExitCause, Ports, Server, State, StatePurpose, Timeouts};
 use tutti_plugin_db::{ClapId, Format, PluginId};
 use tutti_plugin_types::PluginSource;
 use tutti_shared_plugin::transcript::Kind;
@@ -249,4 +249,17 @@ fn an_audio_unit_loads_where_there_are_any() {
         assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     }
     assert_ne!(get(other.params()).len(), 0);
+}
+
+#[test]
+fn a_server_keeps_running_while_a_clone_of_it_is_left() {
+    let (plugin_files, first) = (PluginFiles::new(), server());
+    let (second, third) = (first.clone(), first.clone());
+    drop(first);
+    let mut plugin = load(&second, &plugin_files.shared(Format::Clap));
+    assert_eq!(get(plugin.ports()).audio_inputs.len(), 2);
+    // They are one server: what ends it through one ends it for all.
+    third.kill();
+    let exit = answer(second.ended()).expect("ended");
+    assert_eq!(exit.cause(), ExitCause::Killed);
 }

@@ -59,8 +59,8 @@
 //! effect. Nothing restarts by itself. To recover, start a new server, load the plugin again and
 //! restore the last [`State`] you saved.
 //!
-//! A server also ends when you have dropped the [`Server`], its [`Plugin`]s, their [`Controller`]s
-//! and every [`Reply`]. The process is then killed, together with anything a plugin started. A
+//! A server also ends when you have dropped the [`Server`] and its clones, its [`Plugin`]s, their
+//! [`Controller`]s and every [`Reply`]. The process is then killed, together with anything a plugin started. A
 //! [`Processor`] does not keep the server running.
 //!
 //! A plugin that hangs takes its server with it only if you say how long is too long, with
