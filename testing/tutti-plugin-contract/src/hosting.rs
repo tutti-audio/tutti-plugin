@@ -177,7 +177,17 @@ impl Plugin {
         wake: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<Plugin, Error> {
         let source = PluginSource::new(path).with_id(id.clone());
-        let host = Host::new(name, version);
+        Plugin::load_source(hosting, main, source, Host::new(name, version), wake)
+    }
+
+    /// [`load`](Self::load) of a source the case makes itself.
+    pub(crate) fn load_source(
+        hosting: Hosting<'_>,
+        main: tutti_rt_main_thread::MainThreadMarker,
+        source: PluginSource,
+        host: Host,
+        wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<Plugin, Error> {
         let wake = move || {
             if let Some(wake) = &wake {
                 wake();
@@ -202,6 +212,13 @@ impl Plugin {
 
     pub(crate) fn is_au(&self) -> bool {
         matches!(self.plugin_id(), PluginId::Au(_))
+    }
+
+    pub(crate) fn source(&self) -> &PluginSource {
+        match self {
+            Plugin::Local(plugin) => plugin.source(),
+            Plugin::Remote(plugin, _) => plugin.source(),
+        }
     }
 
     pub(crate) fn plugin_id(&self) -> PluginId {
@@ -546,6 +563,13 @@ impl Controller {
         match self {
             Controller::Local(controller, ids) => controller.value(ids.host_id(id)),
             Controller::Remote(controller, ids) => answer(&mut controller.value(ids.host_id(id))),
+        }
+    }
+
+    pub(crate) fn source(&self) -> &PluginSource {
+        match self {
+            Controller::Local(controller, _) => controller.source(),
+            Controller::Remote(controller, _) => controller.source(),
         }
     }
 

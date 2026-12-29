@@ -2,6 +2,7 @@ use crate::automation::not_shown;
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::rc::Rc;
 use tutti_plugin_types::rgb::RGBA8;
 
 use tutti_buffers::Float;
@@ -9,7 +10,8 @@ use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Activation, AutomationState, Closed, ControlMapping, ControlPage, ControllerCounts,
     Deactivated, Error, ErrorKind, Failed, InstanceId, MenuAction, MenuItem, NoteName, Notice,
-    ParamId, ParamInfo, ParamRange, PresetLocation, ProgramList, State, StatePurpose, TrackInfo,
+    ParamId, ParamInfo, ParamRange, PluginSource, PresetLocation, ProgramList, State, StatePurpose,
+    TrackInfo,
 };
 use tutti_units::{Losses, Normalized, Tail};
 
@@ -239,6 +241,7 @@ pub(crate) struct Inner {
     pub(crate) menus: Menus,
     activation: Activation,
     instance: InstanceId,
+    source: Rc<PluginSource>,
     pub(crate) sender: ParamSender,
     pub(crate) values_clamped: u64,
     /// The notices dropped for want of room since the plugin was loaded, but for those still
@@ -261,6 +264,7 @@ impl Controller {
         binding: Box<dyn ControllerBinding>,
         activation: Activation,
         instance: InstanceId,
+        source: Rc<PluginSource>,
         sender: ParamSender,
         notices: PendingNotices,
         notices_lost: Losses,
@@ -275,6 +279,7 @@ impl Controller {
                 is_value_sync_pending: notices.values,
                 activation,
                 instance,
+                source,
                 sender,
                 values_clamped: 0,
                 notices_lost,
@@ -314,6 +319,20 @@ impl Controller {
     pub fn tail(&mut self) -> Tail {
         self.collect_notices();
         self.binding.tail()
+    }
+
+    /// Returns what loads this plugin again, the same as [`Plugin::source`](crate::Plugin::source).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(controller: &tutti_plugin_host::Controller) {
+    /// println!("load it again with {:?}", controller.source());
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn source(&self) -> &PluginSource {
+        &self.inner.source
     }
 
     /// Returns which plugin this is, the same as [`Plugin::plugin_id`](crate::Plugin::plugin_id).
@@ -504,9 +523,11 @@ impl Controller {
                 deactivated.notices = inner.notices.notices(None);
                 deactivated.notices.extend(inner.edits);
                 let menus = inner.menus;
+                let source = inner.source;
                 let mut deactivated = deactivated.map(|loaded| Plugin {
                     loaded,
                     instance: inner.instance,
+                    source,
                     notices_lost: Box::new(notices_lost),
                     resize,
                     menus,

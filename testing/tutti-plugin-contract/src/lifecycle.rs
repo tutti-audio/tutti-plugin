@@ -3,7 +3,9 @@
 use crate::hosting::{Controller, Plugin, Processor};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock, Speaker, SpeakerArrangement};
 use tutti_plugin_host::Failed;
-use tutti_plugin_types::{Direction, ErrorKind, Layout, Ports, ProcessMode, Setup};
+use tutti_plugin_types::{
+    Direction, ErrorKind, Host, Layout, PluginSource, Ports, ProcessMode, Setup,
+};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 use tutti_units::{Latency, SampleRate, Samples, Tail};
 
@@ -15,8 +17,9 @@ use crate::{Format, spec};
 
 /// The lifecycle cases that apply to `format`: a case only a format can fail is listed for that format alone.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
-    let common: [(&'static str, Case); 25] = [
+    let common: [(&'static str, Case); 26] = [
         ("a_plugin_says_which_plugin_it_is", says_which_plugin_it_is),
+        ("a_plugin_says_what_loads_it", says_what_loads_it),
         (
             "the_plugin_is_told_the_render_mode",
             the_plugin_is_told_the_render_mode,
@@ -248,6 +251,53 @@ fn refuses_a_blank_id(context: &CaseContext<'_>) {
     let error = try_load(context, &path, &spec::plugin_id(context.format), None)
         .expect_err("the plugin has no usable id");
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+}
+
+/// A source is the path the load was given with the id of the plugin in it, also where the load was given the path
+/// alone, and an Audio Unit's is its id. It stays through a refused activation, an activation and a deactivation, and
+/// loads the same plugin again.
+fn says_what_loads_it(context: &CaseContext<'_>) {
+    let id = spec::plugin_id(context.format);
+    let file = context.plugin_files.file(context.format);
+    let (asked, expected) = match context.format {
+        Format::Au => (
+            PluginSource::from(id.clone()),
+            PluginSource::from(id.clone()),
+        ),
+        _ => (
+            PluginSource::new(file),
+            PluginSource::new(file).with_id(id.clone()),
+        ),
+    };
+    let load = |source| {
+        let host = Host::new("contract", "1");
+        Plugin::load_source(context.hosting, context.main, source, host, None)
+            .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"))
+    };
+    let plugin = load(asked);
+    assert_eq!(plugin.source(), &expected, "loaded");
+
+    // A layout of no ports does not fit a plugin with ports.
+    let misfit = setup_with(
+        Layout::default_for(&Ports::default()),
+        SampleRate::HZ_44100,
+        BLOCK,
+    );
+    let Err(refused) = plugin.activate::<f32>(misfit) else {
+        panic!("a layout of no ports activated the plugin")
+    };
+    let plugin = refused.into_inner();
+    assert_eq!(plugin.source(), &expected, "given back");
+
+    let (controller, processor) = activate(plugin, setup(context));
+    assert_eq!(controller.source(), &expected, "active");
+    let plugin = deactivate(controller, processor);
+    assert_eq!(plugin.source(), &expected, "deactivated");
+
+    let again = load(plugin.source().clone());
+    assert_eq!(again.plugin_id(), id);
+    close(again);
+    close(plugin);
 }
 
 fn setup_with(layout: Layout, rate: SampleRate, block: u32) -> Setup {

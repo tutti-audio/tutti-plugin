@@ -13,7 +13,8 @@ use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
     Activation, AutomationState, Closed, ControlMapping, ControlPage, ControllerCounts,
     Deactivated, EditKind, Error, ErrorKind, Failed, InstanceId, MenuAction, MenuItem, NoteName,
-    Notice, ParamId, ParamInfo, PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Notice, ParamId, ParamInfo, PluginSource, PresetLocation, ProgramList, Setup, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_units::{Normalized, Tail};
 
@@ -286,6 +287,20 @@ fn takes_values_at_once(format: Format) -> bool {
 impl Controller {
     fn format(&self) -> Format {
         self.identity.plugin_id.format()
+    }
+
+    /// Returns what loads this plugin again, the same as [`Plugin::source`](crate::Plugin::source).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(controller: &tutti_plugin_client::Controller) {
+    /// println!("load it again with {:?}", controller.source());
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn source(&self) -> &PluginSource {
+        &self.identity.source
     }
 
     /// Returns which plugin this is, the same as [`Plugin::plugin_id`](crate::Plugin::plugin_id).

@@ -6,8 +6,8 @@ use tutti_buffers::Float;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
     Closed, ControlPage, Error, InstanceId, MenuAction, MenuItem, NoteName, ParamId, ParamInfo,
-    PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
-    TrackInfo,
+    PluginSource, PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State,
+    StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -19,6 +19,8 @@ use tutti_plugin_wire::Ask;
 
 /// Which plugin an instance is, as the server said when it loaded it.
 pub(crate) struct Identity {
+    /// What loads the plugin again: the app's path and the id the server said.
+    pub(crate) source: PluginSource,
     pub(crate) plugin_id: PluginId,
     pub(crate) name: String,
     pub(crate) vendor: Option<String>,
@@ -148,8 +150,35 @@ impl Plugin {
         self.identity.plugin_id.format()
     }
 
+    /// Returns what loads this plugin again: the path as you gave it to
+    /// [`Server::load`](crate::Server::load), and the [id](Self::plugin_id) of the plugin that was
+    /// loaded, also where you gave a path alone. An Audio Unit has its id alone.
+    ///
+    /// A relative path stays relative: a server takes it from the folder your app was in when it
+    /// started that server. The answer waits for no server, and is still there after the server
+    /// has ended. An active plugin's [`Controller::source`](crate::Controller::source) answers the
+    /// same.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(
+    /// #     plugin: tutti_plugin_client::Plugin,
+    /// #     server: &tutti_plugin_client::Server,
+    /// #     host: &tutti_plugin_client::Host,
+    /// # ) {
+    /// let source = plugin.source().clone();
+    /// drop(plugin);
+    /// let again = server.load(source, host);
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn source(&self) -> &PluginSource {
+        &self.identity.source
+    }
+
     /// Returns which plugin this is: the id a scan lists it under and
-    /// [`PluginSource::with_id`](tutti_plugin_types::PluginSource::with_id) loads it by.
+    /// [`PluginSource::with_id`] loads it by.
     ///
     /// [`id`](Self::id) is the id of this instance, which two instances of one plugin do not share.
     #[must_use]

@@ -12,6 +12,19 @@ use crate::{Error, ErrorKind};
 /// of the one you want with [`with_id`](Self::with_id). A plugin found by a scan can be converted
 /// into a source.
 ///
+/// A path stays as you gave it: a relative one stays relative, so loading it again finds the same
+/// file only from the same folder.
+///
+/// A loaded plugin answers the source that loads it again, with the id of the plugin in it: see
+/// `Plugin::source` of either hosting.
+///
+/// # Serde
+///
+/// With the `serde` feature a source is its optional `path` and its optional `id`. Reading one with
+/// neither fails. Writing a path that is not UTF-8 (a Unix path of other bytes, a Windows path with
+/// half of a surrogate pair) fails with serde's error, in every format, so your app has to store
+/// such a path by its own means.
+///
 /// # Examples
 ///
 /// ```
@@ -26,10 +39,10 @@ use crate::{Error, ErrorKind};
 /// # let _ = source;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PluginSource(Source);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Source {
     /// A plugin of a file: the one with the id, or the only one.
     File(PathBuf, Option<PluginId>),
@@ -47,12 +60,27 @@ impl PluginSource {
 
     /// Says which plugin of the file to load.
     ///
-    /// See [`PluginSource`] for an example.
+    /// With the id of an Audio Unit the source is that id alone: the system finds a unit by its id,
+    /// and no file is opened.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use tutti_plugin_types::PluginSource;
+    ///
+    /// let source = PluginSource::new("Synths.clap").with_id("clap:com.example.bass".parse()?);
+    /// assert_eq!(source.path(), Some(Path::new("Synths.clap")));
+    ///
+    /// let unit = PluginSource::new("Delay.component").with_id("au:aufx/dely/appl".parse()?);
+    /// assert_eq!(unit.path(), None);
+    /// # Ok::<(), tutti_plugin_types::tutti_plugin_db::ParseIdError>(())
+    /// ```
     #[must_use]
     pub fn with_id(self, id: PluginId) -> PluginSource {
         PluginSource(match self.0 {
-            Source::File(path, _) => Source::File(path, Some(id)),
-            Source::Id(_) => Source::Id(id),
+            Source::File(path, _) if id.format() != Format::Au => Source::File(path, Some(id)),
+            Source::File(..) | Source::Id(_) => Source::Id(id),
         })
     }
 
@@ -131,5 +159,48 @@ impl From<String> for PluginSource {
 impl From<OsString> for PluginSource {
     fn from(path: OsString) -> PluginSource {
         PluginSource::new(path)
+    }
+}
+
+/// The serialized form: the two parts of a source, by name.
+#[cfg(feature = "serde")]
+mod named {
+    use std::path::PathBuf;
+
+    use serde::de::Error as _;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use tutti_plugin_db::PluginId;
+
+    use super::PluginSource;
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename = "PluginSource")]
+    struct Named<P, I> {
+        path: Option<P>,
+        id: Option<I>,
+    }
+
+    impl Serialize for PluginSource {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            Named {
+                path: self.path(),
+                id: self.id(),
+            }
+            .serialize(serializer)
+        }
+    }
+
+    impl<'de> Deserialize<'de> for PluginSource {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let Named { path, id } = Named::<PathBuf, PluginId>::deserialize(deserializer)?;
+            match (path, id) {
+                (Some(path), Some(id)) => Ok(PluginSource::new(path).with_id(id)),
+                (Some(path), None) => Ok(PluginSource::new(path)),
+                (None, Some(id)) => Ok(PluginSource::from(id)),
+                (None, None) => Err(D::Error::custom(
+                    "a plugin source has neither a path nor an id",
+                )),
+            }
+        }
     }
 }

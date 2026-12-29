@@ -136,6 +136,7 @@ impl Server {
                     version,
                 }) => {
                     let identity = Arc::new(Identity {
+                        source: source.with_id(plugin_id.clone()),
                         plugin_id,
                         name,
                         vendor,

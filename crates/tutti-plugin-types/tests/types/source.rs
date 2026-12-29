@@ -78,3 +78,11 @@ fn a_plugin_in_a_file_is_loaded_from_the_path_the_search_found() {
     assert_eq!(source.path(), Some(folder.join("link.clap").as_path()));
     assert_eq!(source.id(), Some(&plugin("clap:synth").id));
 }
+
+#[test]
+fn a_source_of_an_audio_unit_has_no_path() {
+    let id: PluginId = "au:aufx/dely/appl".parse().expect("an id");
+    let source = PluginSource::new("Delay.component").with_id(id.clone());
+    assert_eq!(source, PluginSource::from(id));
+    assert_eq!(source.path(), None);
+}

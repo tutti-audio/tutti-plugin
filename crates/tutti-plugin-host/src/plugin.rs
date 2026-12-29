@@ -47,6 +47,8 @@ static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 pub struct Plugin {
     pub(crate) loaded: Loaded,
     pub(crate) instance: InstanceId,
+    /// What loads this plugin again, shared with each handle the plugin moves into.
+    pub(crate) source: Rc<PluginSource>,
     /// The notices dropped for want of room since the plugin was loaded, which an activation's
     /// counts go on from. Boxed, as an error may carry the plugin.
     pub(crate) notices_lost: Box<Losses>,
@@ -115,16 +117,14 @@ impl Plugin {
     ) -> Reply<Plugin> {
         let resize: ResizeAnswer = Rc::new(RefCell::new(crate::editor::no_resize_answer()));
         let menus = Menus::default();
-        let loaded = Loaded::load(
-            &source.into(),
-            host,
-            Rc::clone(&resize),
-            menus.clone(),
-            main,
-        );
+        let source = source.into();
+        let loaded = Loaded::load(&source, host, Rc::clone(&resize), menus.clone(), main);
         crate::reply::then_on_this_thread(loaded, |loaded| {
+            let loaded = loaded?;
+            let id = each_format!(&loaded, Loaded(plugin) => FormatPlugin::plugin_id(plugin));
             Ok(Plugin {
-                loaded: loaded?,
+                loaded,
+                source: Rc::new(source.with_id(id)),
                 instance: InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)),
                 notices_lost: Box::new(Losses::ZERO),
                 resize,
@@ -169,6 +169,7 @@ impl Plugin {
             failed.map(|loaded| Plugin {
                 loaded,
                 instance: self.instance,
+                source: self.source,
                 notices_lost: self.notices_lost,
                 resize: self.resize,
                 menus: self.menus,
@@ -354,6 +355,34 @@ impl Plugin {
     #[must_use]
     pub fn format(&self) -> Format {
         each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::format(plugin))
+    }
+
+    /// Returns what loads this plugin again: the path as you gave it to [`load`](Self::load), and
+    /// the [id](Self::plugin_id) of the plugin that was loaded, also where you gave a path alone.
+    /// An Audio Unit has its id alone.
+    ///
+    /// A relative path stays relative. An active plugin's
+    /// [`Controller::source`](crate::Controller::source) answers the same.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::{Host, MainThreadMarker, Plugin};
+    ///
+    /// # fn example(
+    /// #     plugin: Plugin,
+    /// #     host: &Host,
+    /// #     main_thread: MainThreadMarker,
+    /// # ) -> Result<(), Box<dyn std::error::Error>> {
+    /// let source = plugin.source().clone();
+    /// plugin.close().map_err(tutti_plugin_host::Error::from)?;
+    /// let again = Plugin::load(source, host, main_thread).try_wait()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn source(&self) -> &PluginSource {
+        &self.source
     }
 
     /// Returns which plugin this is: the id a scan lists it under and [`PluginSource::with_id`]

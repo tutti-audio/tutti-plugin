@@ -503,3 +503,69 @@ fn what_an_output_holds_crosses() {
         out.params()
     );
 }
+
+mod source {
+    use std::path::PathBuf;
+
+    use tutti_plugin_types::PluginSource;
+
+    fn id(text: &str) -> tutti_plugin_types::tutti_plugin_db::PluginId {
+        text.parse().expect("an id")
+    }
+
+    #[test]
+    fn a_source_is_its_path_and_id_by_name() {
+        for (source, text) in [
+            (
+                PluginSource::new("a/b.clap").with_id(id("clap:com.example.bass")),
+                r#"{"path":"a/b.clap","id":"clap:com.example.bass"}"#,
+            ),
+            (
+                PluginSource::from(id("au:aufx/dely/appl")),
+                r#"{"path":null,"id":"au:aufx/dely/appl"}"#,
+            ),
+            (
+                PluginSource::new("a/b.clap"),
+                r#"{"path":"a/b.clap","id":null}"#,
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&source).unwrap(), text);
+            assert_eq!(serde_json::from_str::<PluginSource>(text).unwrap(), source);
+            let bytes = postcard::to_allocvec(&source).unwrap();
+            assert_eq!(
+                postcard::from_bytes::<PluginSource>(&bytes).unwrap(),
+                source
+            );
+        }
+    }
+
+    #[test]
+    fn a_source_with_neither_is_refused() {
+        for text in [r#"{"path":null,"id":null}"#, "{}"] {
+            let error = serde_json::from_str::<PluginSource>(text).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("a plugin source has neither a path nor an id"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_that_is_not_utf8_is_not_written() {
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStringExt;
+            PathBuf::from(std::ffi::OsString::from_vec(b"a\xff.clap".to_vec()))
+        };
+        #[cfg(windows)]
+        let path = {
+            use std::os::windows::ffi::OsStringExt;
+            PathBuf::from(std::ffi::OsString::from_wide(&[0x61, 0xd800]))
+        };
+        let source = PluginSource::new(path);
+        assert!(serde_json::to_string(&source).is_err());
+        assert!(postcard::to_allocvec(&source).is_err());
+    }
+}
