@@ -27,7 +27,7 @@ use crate::clap::error_map;
 use crate::clap::events_in;
 use crate::clap::menu;
 use crate::clap::note_names;
-use crate::clap::notices::take_raised;
+use crate::clap::notices::{take_param_rescan, take_raised};
 use crate::clap::params::{flags, listed, steps};
 use crate::clap::presets;
 use crate::clap::process::FLUSH_FRAMES;
@@ -585,6 +585,10 @@ impl ControllerBinding for ClapControllerBinding {
 
     fn take_raised(&mut self) -> PendingNotices {
         take_raised(&mut self.plugin)
+    }
+
+    fn take_param_rescan(&mut self) -> PendingNotices {
+        take_param_rescan(&self.plugin)
     }
 
     fn take_edits(&mut self) -> Edits {

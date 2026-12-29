@@ -80,9 +80,12 @@ impl Controller {
     ///   processor's.
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         let (slot, param) = self.writable("set", id)?;
-        // An edit the user made before this call is stored before this value, which is the newer.
+        // An edit the user made before this call is stored before this value, which is the newer. So a values change the
+        // plugin reported before it drops the older values alone.
         if self.binding.separate_controller() {
             self.collect_edits();
+        } else {
+            self.sync_param_rescan();
         }
         match self.binding.send(slot, param, value)? {
             ValueDelivery::WithNextBlock => self.inner.sender.store(slot, value),

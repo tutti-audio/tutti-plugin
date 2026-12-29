@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::hosting::{Controller, Hosting, Plugin, Processor};
+use crate::hosting::{Controller, Plugin, Processor};
 use tutti_buffers::Float;
 use tutti_plugin_host::ControllerCounts;
 use tutti_plugin_types::{EditKind, Notice, ParamId, RestartReasons, TrackInfo};
@@ -316,9 +316,7 @@ fn during_activation(context: &CaseContext<'_>) {
 }
 
 /// A value waits for a block while the plugin changes its values: the plugin's newer value stands, and the one set
-/// before is not given. A value set after the change and before the take stays in VST 3, whose controller heard it;
-/// CLAP does not say which came first, and in process drops it too. From a server it is dropped only when it was set
-/// before the server's notice arrived.
+/// before is not given. A value set after the change and before the take stays: it is the newer.
 fn waiting_values(context: &CaseContext<'_>) {
     let gain = ParamId::new(id::GAIN);
     let n = |v| Normalized::new(v).expect("a normalized value");
@@ -371,13 +369,12 @@ fn waiting_values(context: &CaseContext<'_>) {
     let (mut controller, processor) = changed();
     controller.set(gain, n(0.5)).expect("a value");
     let _ = controller.take_notices();
-    // The notice of a server arrived before the answer of `set_track`, so this value is known to be after it.
-    let waiting = match (context.format, context.hosting) {
-        // An Audio Unit's value is set at the call in process.
-        (Format::Clap | Format::Au, Hosting::InProcess) => vec![],
-        _ => vec![(gain, n(0.5))],
+    let waiting = match context.sets_at_the_call() {
+        true => vec![],
+        false => vec![(gain, n(0.5))],
     };
     assert_eq!(controller.pending(), waiting);
+    assert_eq!(controller.value(gain).expect("a value"), n(0.5));
     end(controller, processor);
 
     // What waits at a deactivation is what the change left.

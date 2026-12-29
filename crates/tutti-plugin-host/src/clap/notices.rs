@@ -27,6 +27,13 @@ pub(crate) fn take_raised<S: Main>(plugin: &mut Plugin<S>) -> PendingNotices {
     raised
 }
 
+/// Takes the plugin's `params.rescan` alone.
+pub(crate) fn take_param_rescan<S: Main>(plugin: &Plugin<S>) -> PendingNotices {
+    let mut notices = Notices::default();
+    notices.params = plugin.take_params_rescan();
+    raised(notices)
+}
+
 fn raised(notices: Notices) -> PendingNotices {
     let mut reasons = RestartReasons::empty();
     reasons.set(

@@ -93,6 +93,12 @@ pub(crate) trait ControllerBinding {
     /// a change of it is one of them.
     fn take_raised(&mut self) -> PendingNotices;
 
+    /// Takes what a CLAP plugin said of its parameters alone. The rest stays for
+    /// [`take_raised`](Self::take_raised), and the app is not woken again before that.
+    fn take_param_rescan(&mut self) -> PendingNotices {
+        PendingNotices::default()
+    }
+
     /// Takes the edits the plugin's user made since the last call.
     fn take_edits(&mut self) -> Edits {
         Edits::default()

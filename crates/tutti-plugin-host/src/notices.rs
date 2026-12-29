@@ -286,9 +286,10 @@ impl Controller {
     /// - If the plugin says that its editor was destroyed, the editor is closed here. A plugin that
     ///   asks to hide its editor is refused, because the window is yours.
     /// - When the plugin reports that its values changed, for example after loading a preset, its
-    ///   values take effect at once: values you set, on either half, that it has not taken are
-    ///   dropped. CLAP does not say when the change happened, so a value set after it and before
-    ///   this call is dropped too. Set it again after this call.
+    ///   values take effect at once: values you set before, on either half, that it has not taken
+    ///   are dropped. One you [set](Self::set) after the change stays. The [`Processor`](crate::Processor) is not told
+    ///   when the change happened, so a value set there after it and before this call, or before
+    ///   the next `set`, is dropped too.
     ///
     /// # VST 3
     ///
@@ -351,8 +352,21 @@ impl Controller {
             .inner
             .menus
             .take(|param, number| binding.menu_items(param, number).unwrap_or_default());
+        self.keep(raised);
+    }
+
+    /// Keeps `raised` for the take.
+    fn keep(&mut self, raised: PendingNotices) {
         self.inner.is_value_sync_pending |= raised.values;
         self.inner.notices.merge(raised);
+    }
+
+    /// Drops the values set before a values change the plugin has reported, so that one set next is
+    /// newer than the change. For a plugin with no edit controller of its own.
+    pub(crate) fn sync_param_rescan(&mut self) {
+        let raised = self.binding.take_param_rescan();
+        self.keep(raised);
+        self.apply_values_change();
     }
 
     /// Reads what the plugin told so far, and keeps its notices for the take. A VST 3 edit
@@ -367,6 +381,13 @@ impl Controller {
     fn apply_notices(&mut self) {
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
+        self.apply_values_change();
+        // After the edits and a values change, so that what they brought is not overwritten.
+        self.binding.send_values_to_controller(&self.inner.sender);
+    }
+
+    /// Follows a values change the plugin reported, if one is kept.
+    fn apply_values_change(&mut self) {
         if std::mem::take(&mut self.inner.is_value_sync_pending) {
             if self.binding.separate_controller() {
                 self.follow_controller();
@@ -376,8 +397,6 @@ impl Controller {
                 self.inner.sender.new_epoch();
             }
         }
-        // After the edits and a values change, so that what they brought is not overwritten.
-        self.binding.send_values_to_controller(&self.inner.sender);
     }
 
     /// Reads the edits, keeps their notices for the take and gives the processor the values it has
