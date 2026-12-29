@@ -151,8 +151,9 @@ impl Server {
 
     /// Kills the server and everything it started. It does not wait.
     ///
-    /// Use it when a plugin hangs. Every unanswered [`Reply`] then fails with [`ErrorKind::Gone`],
-    /// and so does everything new you ask of the server.
+    /// Use it when a plugin hangs, for example in a [menu item](Timeouts#a-plugins-menu-items),
+    /// which no limit finds. Every unanswered [`Reply`] then fails with [`ErrorKind::Gone`], and
+    /// so does everything new you ask of the server.
     pub fn kill(&self) {
         self.connection.kill();
     }
@@ -201,7 +202,8 @@ impl Server {
     /// use tutti_plugin_client::Timeouts;
     ///
     /// # fn example(server: &tutti_plugin_client::Server) {
-    /// server.set_timeouts(Timeouts::new().with_call(Duration::from_secs(30)));
+    /// // A plugin that reads from a slow disk in its calls.
+    /// server.set_timeouts(Timeouts::new().with_call(Duration::from_secs(60)));
     /// # }
     /// ```
     pub fn set_timeouts(&self, timeouts: Timeouts) {

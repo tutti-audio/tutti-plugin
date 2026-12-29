@@ -884,7 +884,8 @@ impl Controller {
     }
 
     /// Does what an entry of one of the plugin's menus says, like
-    /// [`Plugin::run_menu_item`](crate::Plugin::run_menu_item). The plugin can keep playing.
+    /// [`Plugin::run_menu_item`](crate::Plugin::run_menu_item). The plugin can keep playing. It
+    /// has [no time limit](crate::Timeouts#a-plugins-menu-items).
     ///
     /// # Examples
     ///

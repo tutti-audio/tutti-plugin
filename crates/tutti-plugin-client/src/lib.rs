@@ -60,13 +60,12 @@
 //! restore the last [`State`] you saved.
 //!
 //! A server also ends when you have dropped the [`Server`] and its clones, its [`Plugin`]s, their
-//! [`Controller`]s and every [`Reply`]. The process is then killed, together with anything a plugin started. A
-//! [`Processor`] does not keep the server running.
+//! [`Controller`]s and every [`Reply`]. The process is then killed, together with anything a plugin
+//! started. A [`Processor`] does not keep the server running.
 //!
-//! A plugin that hangs takes its server with it only if you say how long is too long, with
-//! [`Server::set_timeouts`], or kill it, from any thread, with a [`ServerKiller`]. By default a
-//! server that is not ready 30 seconds after its start is killed, and one that is ready never is
-//! for being slow.
+//! A server that takes too long is killed as hanging: each call has a limit, and so has each block
+//! of audio, but for a plugin's [menu item](Timeouts#a-plugins-menu-items). Set your own with
+//! [`Server::set_timeouts`]. You can also kill a server, from any thread, with a [`ServerKiller`].
 //!
 //! A server protects your app from crashes, not from malicious plugins: it has all the rights of
 //! your user.

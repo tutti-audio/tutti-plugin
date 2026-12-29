@@ -138,6 +138,7 @@ impl State {
 
 struct PendingCall {
     name: &'static str,
+    kind: CallKind,
     notify: Option<Notify>,
     answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
     /// The plugin whose values the call carries.
@@ -246,6 +247,7 @@ impl State {
         }
         let pending_call = PendingCall {
             name: request.ask.name(),
+            kind: CallKind::from(&request.ask),
             notify,
             answer: Box::new(|_| {}),
             values_plugin: Some(plugin),
@@ -283,21 +285,25 @@ impl State {
         let oldest = |kind: CallKind| {
             self.calls
                 .iter()
-                .filter(|(_, call)| CallKind::of_call(call.name) == kind)
+                .filter(|(_, call)| call.kind == kind)
                 .min_by_key(|&(&number, _)| number)
         };
-        let busy = oldest(CallKind::Busy);
+        // A menu's item waits for the app's user. What waits behind it is not counted while it does.
+        let menu = oldest(CallKind::Menu);
+        let is_behind_menu = |number: u64| menu.is_some_and(|(&ahead, _)| number > ahead);
+        let busy = oldest(CallKind::Busy).filter(|&(&number, _)| !is_behind_menu(number));
         // What waits behind a busy call is not counted while it does.
-        let quick = oldest(CallKind::Quick)
-            .filter(|&(&number, _)| busy.is_none_or(|(&ahead, _)| number < ahead));
-        // A busy call may be what keeps the server from its answer, and has a limit of its own.
-        let deactivate = oldest(CallKind::Deactivate).filter(|_| busy.is_none());
-        [busy, quick, deactivate]
+        let quick = oldest(CallKind::Quick).filter(|&(&number, _)| {
+            !is_behind_menu(number) && busy.is_none_or(|(&ahead, _)| number < ahead)
+        });
+        // A busy call or a menu's item may be what keeps the server from its answer.
+        let deactivate = oldest(CallKind::Deactivate).filter(|_| busy.is_none() && menu.is_none());
+        [menu, busy, quick, deactivate]
             .into_iter()
             .flatten()
             .any(|(_, call)| {
                 self.timeouts
-                    .limit_for(CallKind::of_call(call.name))
+                    .limit_for(call.kind)
                     .is_some_and(|limit| is_past_limit(call.limit_counts_from, limit, now))
             })
     }
@@ -734,7 +740,7 @@ impl Connection {
         handles: Vec<OwnedHandle>,
         answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
     ) -> Result<(), (Box<dyn FnOnce(Result<Answer, Error>) + Send>, Error)> {
-        let name = ask.name();
+        let (name, kind) = (ask.name(), CallKind::from(&ask));
         let call = self.shared.state().next_call();
         let message = match wire::encode(name, &Request { call, plugin, ask }) {
             Ok(message) => message,
@@ -748,6 +754,7 @@ impl Connection {
                 let _ = queue.send(OutgoingMessage(message, handles));
                 let pending_call = PendingCall {
                     name,
+                    kind,
                     notify,
                     answer,
                     values_plugin: None,

@@ -1,5 +1,7 @@
 use std::sync::mpsc::{self, Receiver};
 
+use tutti_plugin_types::MenuAction;
+
 use super::*;
 
 fn state(plugin: InstanceId) -> (State, Receiver<OutgoingMessage>) {
@@ -152,5 +154,77 @@ fn a_units_values_change_replaces_the_values_that_wait() {
             [(1, 1, vec![(a, 0.1)]), (2, 2, kept)],
             "restoring: {restoring}"
         );
+    }
+}
+
+/// State with the calls of `asks` unanswered, numbered in that order, all made at `made`.
+fn calling(made: Instant, asks: &[Ask<'static>]) -> State {
+    let (mut state, _queued) = state(PLUGIN);
+    for ask in asks {
+        let call = state.next_call();
+        let pending_call = PendingCall {
+            name: ask.name(),
+            kind: CallKind::from(ask),
+            notify: None,
+            answer: Box::new(|_| {}),
+            values_plugin: None,
+            limit_counts_from: made,
+        };
+        state.calls.insert(call, pending_call);
+    }
+    state
+}
+
+fn menu_item() -> Ask<'static> {
+    Ask::RunMenuItem(MenuAction::new(1, None, 1, true))
+}
+
+/// Whether the calls of `asks` are past a limit `seconds` after they were made, with the limits a
+/// server has unless the app says otherwise.
+fn is_overdue_after(seconds: u64, asks: &[Ask<'static>]) -> bool {
+    let made = Instant::now();
+    calling(made, asks).has_overdue_call(made + Duration::from_secs(seconds))
+}
+
+/// A day, far past every limit.
+const DAY: u64 = 24 * 60 * 60;
+
+#[test]
+fn a_menu_item_has_no_limit() {
+    assert!(!is_overdue_after(DAY, &[menu_item()]));
+}
+
+#[test]
+fn what_is_made_after_a_menu_item_is_not_counted_while_it_is_unanswered() {
+    for behind in [Ask::Ports, Ask::Close, Ask::Deactivate] {
+        let name = behind.name();
+        assert!(!is_overdue_after(DAY, &[menu_item(), behind]), "{name}");
+    }
+}
+
+/// A deactivation is answered when the server's main thread comes to it, which a menu item made
+/// after it may keep it from.
+#[test]
+fn a_deactivation_made_before_a_menu_item_is_not_counted_while_it_is_unanswered() {
+    assert!(!is_overdue_after(DAY, &[Ask::Deactivate, menu_item()]));
+}
+
+#[test]
+fn what_is_made_before_a_menu_item_keeps_its_limit() {
+    assert!(!is_overdue_after(29, &[Ask::Ports, menu_item()]));
+    assert!(is_overdue_after(30, &[Ask::Ports, menu_item()]));
+    assert!(!is_overdue_after(299, &[Ask::Close, menu_item()]));
+    assert!(is_overdue_after(300, &[Ask::Close, menu_item()]));
+}
+
+/// Every call the server may leave until no plugin code is on the stack has the long limit, but
+/// for a menu item, which has none.
+#[test]
+fn what_ends_an_editor_an_activation_or_a_plugin_has_the_long_limit() {
+    let asks = [Ask::CloseEditor, Ask::Close, Ask::Abandon, Ask::Deactivate];
+    for ask in asks {
+        let name = format!("{ask:?}");
+        assert!(!is_overdue_after(299, std::slice::from_ref(&ask)), "{name}");
+        assert!(is_overdue_after(300, &[ask]), "{name}");
     }
 }

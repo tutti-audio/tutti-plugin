@@ -117,9 +117,15 @@ fn a_limit_counts_for_the_oldest_call_alone() {
 
 /// Without limits a hung server stays until it is killed, which a thread that may not wait can do.
 #[test]
-fn a_server_is_not_killed_by_default_and_a_killer_kills_it() {
+fn a_server_without_limits_is_not_killed_and_a_killer_kills_it() {
     let (plugin_files, server) = (PluginFiles::new(), server());
     let (_other, mut reports) = reported(&server, &plugin_files.shared(Format::Clap), &host());
+    server.set_timeouts(
+        Timeouts::new()
+            .without_load()
+            .without_call()
+            .without_block(),
+    );
     let loading = server.load(
         plugin_files.fault(Format::Clap, "hangs", "hang").source(),
         &host(),

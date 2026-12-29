@@ -157,9 +157,9 @@
 //!
 //! - The calls come on threads that belong to the document. There is one, unless you ask for more
 //!   with [`Initialized::with_audio_threads`]. Each thread does one read at a time.
-//! - There is no time limit. If your app never answers a read, that thread of the plugin is stuck,
-//!   and later perhaps the whole server, until you kill the server or drop everything that belongs
-//!   to it.
+//! - There is no time limit for a read. If your app never answers one, that thread of the plugin
+//!   is stuck, and later perhaps the whole server, until it is killed past one of its
+//!   [`Timeouts`](crate::Timeouts), or you kill it or drop everything that belongs to it.
 //! - A read of more than 1 MiB is split into several calls.
 //! - If a read fails, the plugin gets silence and you get a
 //!   [`ReadFailure`](tutti_ara::ReadFailure). Only the text of your error is kept. A panic is
@@ -361,4 +361,21 @@ fn tell(
 ) -> Result<(), Error> {
     check(call, rule, &ask)?;
     connection.tell(target, Ask::Ara(ask)).map_err(from_server)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tutti_plugin_wire as wire;
+
+    use crate::watchdog::{CallKind, Timeouts};
+
+    /// A call of ARA may rightly take long, as a store of a large document does.
+    #[test]
+    fn a_call_of_ara_has_the_long_limit() {
+        let ask = wire::Ask::Ara(wire::ara::Ask::CloseInitialized);
+        let limit = Timeouts::new().limit_for(CallKind::from(&ask));
+        assert_eq!(limit, Some(Duration::from_secs(300)));
+    }
 }

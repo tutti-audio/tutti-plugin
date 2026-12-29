@@ -438,6 +438,9 @@ impl Plugin {
     /// The reply arrives when the plugin is done with the item. One that opens a dialog may not be
     /// done until your user closes it, and the other calls to the server then wait with it.
     ///
+    /// It has [no time limit](crate::Timeouts#a-plugins-menu-items), so a menu item that hangs is
+    /// found by none: [`Server::kill`](crate::Server::kill) ends it.
+    ///
     /// # Examples
     ///
     /// ```no_run
