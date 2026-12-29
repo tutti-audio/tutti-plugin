@@ -32,12 +32,9 @@ pub(crate) struct SharedValues {
 /// no request carries it. No `Normalized` has these bits.
 const PLUGIN_OWNED_BITS: u64 = u64::MAX;
 
-/// What `set` answers for a parameter whatever the value, if it refuses it.
-type Refusal = Option<(ErrorKind, String)>;
-
 pub(crate) struct ValueTable {
     /// In id order, which is slot order, each with what `set` answers for it whatever the value.
-    params: Box<[(ParamId, Refusal)]>,
+    params: Box<[(ParamId, Option<Error>)]>,
     /// The last value set in each slot, with the slots' generation that includes it.
     values: Box<[Option<(Normalized, Generation)>]>,
     /// How often each slot's value was replaced by one of the plugin's: a value taken before is
@@ -57,13 +54,7 @@ pub(crate) fn channel(
     refusals.sort_by_key(|(id, _)| *id);
     refusals.dedup_by_key(|(id, _)| *id);
     let ids: Box<[ParamId]> = refusals.iter().map(|(id, _)| *id).collect();
-    let params: Box<[_]> = refusals
-        .into_iter()
-        .map(|(id, refused)| {
-            let refused = refused.map(|error| (error.kind(), error.reason().to_owned()));
-            (id, refused)
-        })
-        .collect();
+    let params: Box<[_]> = refusals.into();
     let slots = ids.len();
     let (value_slots, reader) = seq_slots::<u64>(slots);
     let (applied_writer, applied) = gauge(value_slots.written());
@@ -155,7 +146,7 @@ impl ValueTable {
                 )
             })?;
         match &self.params[slot].1 {
-            Some((kind, reason)) => Err(Error::new(*kind, reason.clone())),
+            Some(refused) => Err(refused.clone()),
             None => Ok(slot),
         }
     }

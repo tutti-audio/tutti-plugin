@@ -59,3 +59,15 @@ fn a_plugin_is_named_once() {
         assert_eq!(again.kind(), ErrorKind::Refused);
     }
 }
+
+#[test]
+fn a_clone_has_the_same_kind_reason_and_cause() {
+    let error = Error::new(ErrorKind::Io, "load: no").with_source(Cause);
+    let clone = error.clone();
+    assert_eq!(clone.kind(), ErrorKind::Io);
+    assert_eq!(clone.reason(), "load: no");
+    let cause = |error: &Error| std::ptr::from_ref(error.source().expect("a cause")).cast::<u8>();
+    assert_eq!(cause(&clone), cause(&error), "one cause, shared");
+    drop(error);
+    assert_eq!(clone.source().expect("a cause").to_string(), "the cause");
+}

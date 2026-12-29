@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use crate::PluginSource;
 
@@ -79,7 +80,7 @@ impl fmt::Display for ErrorKind {
 ///
 /// [`kind`](Self::kind) tells your code what to do. Printing the error gives a message for people,
 /// such as `close: the processor belongs to another plugin`. If another error caused this one, it
-/// is the [`source`](std::error::Error::source).
+/// is the [`source`](std::error::Error::source). A clone shares that cause.
 ///
 /// # Examples
 ///
@@ -90,11 +91,11 @@ impl fmt::Display for ErrorKind {
 /// assert_eq!(error.kind(), ErrorKind::Refused);
 /// assert_eq!(error.to_string(), "restore: the plugin refused the state");
 /// ```
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Error {
     kind: ErrorKind,
     reason: String,
-    source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    source: Option<Arc<dyn std::error::Error + Send + Sync>>,
 }
 
 impl Error {
@@ -126,7 +127,7 @@ impl Error {
         mut self,
         source: impl Into<Box<dyn std::error::Error + Send + Sync>>,
     ) -> Self {
-        self.source = Some(source.into());
+        self.source = Some(Arc::from(source.into()));
         self
     }
 
