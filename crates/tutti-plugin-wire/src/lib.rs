@@ -16,6 +16,7 @@
 
 use std::borrow::Cow;
 use std::ffi::OsString;
+use std::ops::Deref;
 
 use serde::{Deserialize, Serialize};
 use tutti_plugin_db::PluginId;
@@ -105,6 +106,56 @@ pub struct Request<'a> {
     pub plugin: InstanceId,
     #[serde(borrow)]
     pub ask: Ask<'a>,
+}
+
+/// The longest a call's number is once encoded.
+const NUMBER_ROOM: usize = 10;
+
+/// A [`Request`] that is encoded but for its call's number, which the sender gives it where it
+/// queues it. So a long request is encoded before the sender takes its lock.
+#[derive(Debug)]
+pub struct Unnumbered(Vec<u8>);
+
+impl Unnumbered {
+    /// Encodes `ask` about `plugin`.
+    ///
+    /// # Errors
+    ///
+    /// As [`encode`]'s, of the request under any number.
+    pub fn new(plugin: InstanceId, ask: &Ask<'_>) -> Result<Unnumbered, Error> {
+        let call = ask.name();
+        check_len(call, &(u64::MAX, plugin, ask))?;
+        // A request is its fields one after another, and the number is the first.
+        postcard::to_extend(&(plugin, ask), vec![0; NUMBER_ROOM])
+            .map(Unnumbered)
+            .map_err(|e| not_encoded(call, e))
+    }
+
+    /// The request under the number `call`. Copies no more than the number.
+    pub fn number(self, call: u64) -> Numbered {
+        let mut bytes = self.0;
+        let mut number = [0; NUMBER_ROOM];
+        // A `u64` takes at most `NUMBER_ROOM` bytes, so it is never refused.
+        let len = postcard::to_slice(&call, &mut number).map_or(0, |number| number.len());
+        let start = NUMBER_ROOM - len;
+        bytes[start..NUMBER_ROOM].copy_from_slice(&number[..len]);
+        Numbered { bytes, start }
+    }
+}
+
+/// The bytes of a [`Request`] that has its number, from [`Unnumbered::number`].
+#[derive(Debug)]
+pub struct Numbered {
+    bytes: Vec<u8>,
+    start: usize,
+}
+
+impl Deref for Numbered {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes[self.start..]
+    }
 }
 
 /// A window of the app's, by the id its window system knows it by.
@@ -397,9 +448,22 @@ mod tests {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    use tutti_plugin_types::{Notice, PresetLocation};
+    use tutti_plugin_types::{InstanceId, Notice, PresetLocation, StatePurpose};
 
-    use super::{decode, encode};
+    use super::{Ask, Request, Unnumbered, decode, encode};
+
+    /// A number is a `postcard` varint of one to ten bytes before the request's other fields.
+    #[test]
+    fn a_request_numbered_where_it_is_queued_is_read_as_one() {
+        for call in [0, 127, 128, u64::MAX] {
+            let request = Unnumbered::new(InstanceId(7), &Ask::Save(StatePurpose::Preset))
+                .expect("encoded")
+                .number(call);
+            let read: Request<'_> = decode(&request).expect("read");
+            assert_eq!((read.call, read.plugin), (call, InstanceId(7)));
+            assert!(matches!(read.ask, Ask::Save(StatePurpose::Preset)));
+        }
+    }
 
     /// A path need not be UTF-8, and a notice that names one must not be lost on the way.
     #[test]

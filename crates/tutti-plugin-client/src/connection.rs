@@ -38,7 +38,7 @@ use tutti_plugin_types::Notify;
 use tutti_plugin_types::hosting::{self, NoAnswer, ReplySender};
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{
-    Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, Request, SERVER_FLAG, VERSION,
+    Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, SERVER_FLAG, Unnumbered, VERSION,
 };
 
 /// How long a server whose channel has ended has to exit before it is killed.
@@ -87,7 +87,7 @@ impl Shared {
 }
 
 /// A message for the writer's thread.
-struct OutgoingMessage(Vec<u8>, Vec<OwnedHandle>);
+struct OutgoingMessage(wire::Numbered, Vec<OwnedHandle>);
 
 struct State {
     queue: Option<Sender<OutgoingMessage>>,
@@ -207,6 +207,44 @@ impl Plugin {
 }
 
 impl State {
+    /// Numbers `request` and queues it, and returns the number; `None` when there is no queue.
+    /// The one way into the queue, under the lock that guards it: the numbers are in the order of
+    /// the wire, which the limits read them as.
+    fn enqueue(&mut self, request: Unnumbered, handles: Vec<OwnedHandle>) -> Option<u64> {
+        let queue = self.queue.as_ref()?;
+        self.last_call += 1;
+        let _ = queue.send(OutgoingMessage(request.number(self.last_call), handles));
+        Some(self.last_call)
+    }
+
+    /// Queues a request that is answered, what waits for the plugin's controller ahead of it.
+    /// Gives the answer back when there is no queue.
+    #[expect(clippy::type_complexity, reason = "the answer is handed back")]
+    fn start_call(
+        &mut self,
+        plugin: InstanceId,
+        (name, kind): (&'static str, CallKind),
+        request: Unnumbered,
+        handles: Vec<OwnedHandle>,
+        answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
+    ) -> Result<(), Box<dyn FnOnce(Result<Answer, Error>) + Send>> {
+        self.send_unsent_values(plugin);
+        let notify = self.plugins.get(&plugin).and_then(|p| p.notify.clone());
+        let Some(call) = self.enqueue(request, handles) else {
+            return Err(answer);
+        };
+        let pending_call = PendingCall {
+            name,
+            kind,
+            notify,
+            answer,
+            values_plugin: None,
+            limit_counts_from: Instant::now(),
+        };
+        self.calls.insert(call, pending_call);
+        Ok(())
+    }
+
     fn set_values(&mut self, plugin: InstanceId, mark: u64, values: &[(ParamId, Normalized)]) {
         let Some(entry) = self.plugins.get_mut(&plugin) else {
             return;
@@ -231,25 +269,20 @@ impl State {
             .collect();
         let ids = values.iter().map(|&(id, _)| id).collect();
         let notify = entry.notify.clone();
-        let call = self.next_call();
-        let request = Request {
-            call,
-            plugin,
-            ask: Ask::SetValues { mark, values },
-        };
-        let Ok(message) = wire::encode(request.ask.name(), &request) else {
+        // Values are few, one for each parameter at most, so they are encoded under the lock.
+        let ask = Ask::SetValues { mark, values };
+        let Ok(request) = Unnumbered::new(plugin, &ask) else {
             return;
         };
-        let Some(queue) = &self.queue else {
+        let Some(call) = self.enqueue(request, Vec::new()) else {
             return;
         };
-        let _ = queue.send(OutgoingMessage(message, Vec::new()));
         if let Some(entry) = self.plugins.get_mut(&plugin) {
             entry.value_sends.in_flight.push((call, ids));
         }
         let pending_call = PendingCall {
-            name: request.ask.name(),
-            kind: CallKind::from(&request.ask),
+            name: ask.name(),
+            kind: CallKind::from(&ask),
             notify,
             answer: Box::new(|_| {}),
             values_plugin: Some(plugin),
@@ -269,11 +302,6 @@ impl State {
         if entry.value_sends.in_flight.is_empty() {
             self.send_unsent_values(plugin);
         }
-    }
-
-    fn next_call(&mut self) -> u64 {
-        self.last_call += 1;
-        self.last_call
     }
 
     /// Whether the oldest call of a kind is past its limit.
@@ -310,30 +338,25 @@ impl State {
             })
     }
 
-    /// Checks the limits. Returns an error when one is passed and the server is to be killed, or
-    /// the message that asks after a block.
-    fn check_limits(&mut self) -> Result<Option<Vec<u8>>, ()> {
+    /// Checks the limits. Returns an error when one is passed and the server is to be killed, and
+    /// asks after a block when that is due.
+    fn check_limits(&mut self) -> Result<(), ()> {
         let now = Instant::now();
         if self.has_overdue_call(now) {
             return Err(());
         }
         let Some(limit) = self.timeouts.block else {
-            return Ok(None);
+            return Ok(());
         };
         if self.block_time_call.is_some()
             || now.saturating_duration_since(self.block_time_asked_at) < limit / 4
         {
-            return Ok(None);
+            return Ok(());
         }
         self.block_time_asked_at = now;
-        let request = Request {
-            call: self.next_call(),
-            plugin: InstanceId(0),
-            ask: Ask::Blocked,
-        };
-        let message = wire::encode(request.ask.name(), &request).ok();
-        self.block_time_call = message.is_some().then_some(request.call);
-        Ok(message)
+        let request = Unnumbered::new(InstanceId(0), &Ask::Blocked).ok();
+        self.block_time_call = request.and_then(|request| self.enqueue(request, Vec::new()));
+        Ok(())
     }
 }
 
@@ -345,17 +368,11 @@ impl Shared {
         let tick = state
             .timeouts
             .check_interval(state.first_message_awaited_since.is_some())?;
-        let queue = state.queue.clone()?;
-        match state.check_limits() {
-            // Queued, never written here: the writer may be stuck.
-            Ok(Some(block_time_call)) => {
-                drop(queue.send(OutgoingMessage(block_time_call, Vec::new())))
-            }
-            Ok(None) => {}
-            Err(()) => {
-                drop(state);
-                self.kill(CAUSE_TIMED_OUT);
-            }
+        state.queue.as_ref()?;
+        // What it asks is queued, never written here: the writer may be stuck.
+        if state.check_limits().is_err() {
+            drop(state);
+            self.kill(CAUSE_TIMED_OUT);
         }
         Some(tick)
     }
@@ -559,22 +576,9 @@ impl Connection {
     #[cfg(feature = "ara")]
     pub(crate) fn tell(&self, target: InstanceId, ask: Ask<'_>) -> Result<(), Error> {
         let name = ask.name();
-        let call = {
-            let mut state = self.shared.state();
-            state.last_call += 1;
-            state.last_call
-        };
-        let request = Request {
-            call,
-            plugin: target,
-            ask,
-        };
-        let message = wire::encode(name, &request)?;
-        match &self.shared.state().queue {
-            Some(queue) => {
-                let _ = queue.send(OutgoingMessage(message, Vec::new()));
-                Ok(())
-            }
+        let request = Unnumbered::new(target, &ask)?;
+        match self.shared.state().enqueue(request, Vec::new()) {
+            Some(_) => Ok(()),
             None => Err(gone(name, self.shared.exit_status())),
         }
     }
@@ -757,33 +761,18 @@ impl Connection {
         answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
     ) -> Result<(), (Box<dyn FnOnce(Result<Answer, Error>) + Send>, Error)> {
         let (name, kind) = (ask.name(), CallKind::from(&ask));
-        let call = self.shared.state().next_call();
-        let message = match wire::encode(name, &Request { call, plugin, ask }) {
-            Ok(message) => message,
+        // Encoded before the lock is taken: a state may be long, and the reader takes the lock.
+        let request = match Unnumbered::new(plugin, &ask) {
+            Ok(request) => request,
             Err(error) => return Err((answer, error)),
         };
         let mut state = self.shared.state();
-        state.send_unsent_values(plugin);
-        let notify = state.plugins.get(&plugin).and_then(|p| p.notify.clone());
-        match &state.queue {
-            Some(queue) => {
-                let _ = queue.send(OutgoingMessage(message, handles));
-                let pending_call = PendingCall {
-                    name,
-                    kind,
-                    notify,
-                    answer,
-                    values_plugin: None,
-                    limit_counts_from: Instant::now(),
-                };
-                state.calls.insert(call, pending_call);
-                Ok(())
-            }
-            None => {
+        state
+            .start_call(plugin, (name, kind), request, handles, answer)
+            .map_err(|answer| {
                 drop(state);
-                Err((answer, gone(name, self.shared.exit_status())))
-            }
-        }
+                (answer, gone(name, self.shared.exit_status()))
+            })
     }
 }
 

@@ -1,6 +1,7 @@
 use std::sync::mpsc::{self, Receiver};
 
-use tutti_plugin_types::MenuAction;
+use tutti_plugin_types::{MenuAction, StatePurpose};
+use tutti_plugin_wire::Request;
 
 use super::*;
 
@@ -81,6 +82,39 @@ fn what_waits_goes_ahead_of_another_request_and_an_older_answer_sends_nothing() 
     assert_eq!(sent(&queued), [], "the second is still on its way");
     state.finish_value_call(PLUGIN, 2);
     assert_eq!(sent(&queued), [(3, 3, vec![(a, 0.3)])]);
+}
+
+/// The limits read the numbers as the order on the wire. A request that sends what waits ahead of itself is numbered
+/// after what it sends.
+#[test]
+fn a_call_is_numbered_in_the_order_it_is_queued() {
+    let (mut state, queued) = state(PLUGIN);
+    let a = ParamId::new(1);
+    state.set_values(PLUGIN, 1, &[(a, value(0.1))]);
+    state.set_values(PLUGIN, 2, &[(a, value(0.2))]);
+    let save = Ask::Save(StatePurpose::Project);
+    let saving = state.start_call(
+        PLUGIN,
+        (save.name(), CallKind::from(&save)),
+        Unnumbered::new(PLUGIN, &save).expect("encoded"),
+        Vec::new(),
+        Box::new(|_| {}),
+    );
+    assert!(saving.is_ok());
+    let numbers: Vec<u64> = queued
+        .try_iter()
+        .map(|OutgoingMessage(message, _)| {
+            wire::decode::<Request<'_>>(&message)
+                .expect("a request")
+                .call
+        })
+        .collect();
+    assert_eq!(numbers, [1, 2, 3]);
+    // The first is answered. The values that went ahead of the save are a quick call, whose limit the save does not
+    // hide.
+    state.calls.remove(&1);
+    let soon = Instant::now() + Duration::from_secs(31);
+    assert!(state.has_overdue_call(soon));
 }
 
 /// An edit of a parameter whose value is not on its way is newer than the value that waits, which
@@ -201,7 +235,8 @@ fn an_edit_older_than_a_restore_leaves_the_value_that_waits() {
 fn calling(made: Instant, asks: &[Ask<'static>]) -> State {
     let (mut state, _queued) = state(PLUGIN);
     for ask in asks {
-        let call = state.next_call();
+        let request = Unnumbered::new(PLUGIN, ask).expect("encoded");
+        let call = state.enqueue(request, Vec::new()).expect("a queue");
         let pending_call = PendingCall {
             name: ask.name(),
             kind: CallKind::from(ask),
