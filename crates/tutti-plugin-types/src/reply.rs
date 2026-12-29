@@ -54,6 +54,11 @@ use crate::{Error, ErrorKind, Failed};
 /// answer from coming: await the reply, or look with [`try_wait`](Self::try_wait).
 /// [`wait_timeout`](Self::wait_timeout) and [`wait_deadline`](Self::wait_deadline) block too, so
 /// they only ever time out.
+///
+/// On Windows, do not block on the thread that runs your windows for a reply of a plugin in
+/// another process. A plugin's window inside one of yours sends that thread messages and waits for
+/// them, so both can wait for ever. Await the reply or look with [`try_wait`](Self::try_wait)
+/// there, or wait on another thread.
 #[must_use = "what is answered is only seen through the reply"]
 pub struct Reply<T, E = Error> {
     source: Mutex<AnswerSource<T, E>>,
@@ -282,6 +287,9 @@ impl<T, E> Reply<T, E> {
     }
 
     /// Waits for the answer, however long it takes.
+    ///
+    /// On Windows, do not call this on the thread that runs your windows for a reply of a plugin
+    /// in another process: see [Replies of one thread](Self#replies-of-one-thread).
     ///
     /// # Errors
     ///
