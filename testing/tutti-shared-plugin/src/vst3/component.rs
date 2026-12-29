@@ -39,6 +39,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use super::CONTROLLER_CID;
 use super::bus;
 use super::state::{purpose, read_all, write_all};
+use crate::core::gate;
 use crate::core::script::{Mode, Tail};
 use crate::core::spec::{GAIN, PARAMS, TONE};
 use crate::core::trigger;
@@ -195,7 +196,7 @@ impl IComponentTrait for Component {
                 unsafe { peer.notify(std::ptr::null_mut()) };
             }
         }
-        tresult_of(!self.core.script().refuse_activate)
+        tresult_of(!self.core.script().refuse_activate && gate::pass())
     }
 
     unsafe fn setState(&self, state: *mut IBStream) -> tresult {

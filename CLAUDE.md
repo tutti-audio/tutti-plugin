@@ -149,7 +149,8 @@ library that crashes, hangs, exits, prints, reads its input or refuses as its si
 `testing/tutti-shared-plugin` (never shipped) is the test plugin the host's contract and the scanner's preset tests open: one library exporting CLAP and
 VST 3, and an Audio Unit on macOS, depending on the format headers and `raw-window-handle` (the window of its fake editor) only and on no tutti crate, configured only through its state (a script word) and
 read back through the transcript it saves (`tutti_shared_plugin::transcript`). Its preset discovery factory reads the
-folder beside the library, `<library path>.presets`.
+folder beside the library, `<library path>.presets`, and a CLAP or VST 3 activation waits while the file
+`<library path>.activate-gate` is there.
 
 `testing/tutti-plugin-contract` (never shipped, dev-only: nothing under `crates/` depends on it) is the host's contract: every
 case against every format, over the test plugin, one `libtest-mimic` trial per (format, case) and one per format

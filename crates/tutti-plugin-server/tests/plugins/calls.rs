@@ -2,13 +2,18 @@
 
 use std::error::Error as _;
 use std::fs;
+use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use tutti_plugin_client::tutti_buffers::{ChannelCount, ChannelMap, MaxBlock};
 use tutti_plugin_client::tutti_plugin_types::{
     AudioPort, EventPort, Layout, ParamFlags, PortRole, Setup,
 };
 use tutti_plugin_client::tutti_units::{SampleRate, Samples};
-use tutti_plugin_client::{ErrorKind, ExitCause, Ports, Server, State, StatePurpose, Timeouts};
+use tutti_plugin_client::{
+    ErrorKind, ExitCause, Ports, Server, State, StatePurpose, Timeouts, TryWaitError,
+};
 use tutti_plugin_db::{ClapId, Format, PluginId};
 use tutti_plugin_types::PluginSource;
 use tutti_shared_plugin::transcript::Kind;
@@ -303,4 +308,52 @@ fn a_failed_load_names_the_plugin() {
     let error = failed(&source);
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
     named(&source, &error);
+}
+
+/// A plugin that restarts slowly: the test plugin's activation waits at a gate the test shuts, so the reply of an
+/// activation is pending for as long as the test likes, and there once it opens the gate.
+#[test]
+fn an_activation_is_pending_while_the_plugin_is_in_it() {
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    for format in FORMATS {
+        let file = plugin_files.shared(format);
+        let mut plugin = load(&server, &file);
+        let layout = Layout::default_for(&get(plugin.ports()));
+        let block = MaxBlock::new(Samples::new(64)).expect("a block size");
+        let setup = Setup::new(SampleRate::HZ_48000, block, layout);
+        let (controller, processor) = get(plugin.activate::<f32>(setup.clone()));
+        let plugin = get(controller.deactivate(processor)).plugin;
+
+        // Beside the file the loader opens, which in a macOS VST 3 bundle is the binary inside it.
+        let library = if cfg!(target_os = "macos") && format == Format::Vst3 {
+            file.path.join("Contents/MacOS/shared")
+        } else {
+            file.path.clone()
+        };
+        let beside = |suffix: &str| {
+            let mut path = library.clone().into_os_string();
+            path.push(suffix);
+            PathBuf::from(path)
+        };
+        let (gate, waiting) = (beside(".activate-gate"), beside(".activate-waiting"));
+        fs::write(&gate, []).expect("a gate");
+        let mut reply = plugin.activate::<f32>(setup);
+        let start = Instant::now();
+        while !waiting.exists() {
+            assert!(
+                start.elapsed() < LIMIT,
+                "{format}: the plugin never came to the gate"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(
+            matches!(reply.try_wait(), Err(TryWaitError::Pending)),
+            "{format}: answered from inside the activation"
+        );
+
+        fs::remove_file(&gate).expect("the gate opens");
+        let (controller, processor) = get(reply);
+        assert_eq!(controller.source(), &file.source());
+        get(controller.close(processor));
+    }
 }

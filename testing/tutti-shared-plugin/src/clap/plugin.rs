@@ -56,6 +56,7 @@ use super::preset_load::PRESET_LOAD;
 use super::remote_controls::REMOTE_CONTROLS;
 use super::track::{self, TRACK_INFO};
 use super::{gui, is_id, notices, params, ports, run_loop, state};
+use crate::core::gate;
 use crate::core::modal;
 use crate::core::script::Mode;
 use crate::core::spec::{GAIN, LAST_MESSAGE, PARAMS, TONE};
@@ -186,7 +187,7 @@ unsafe extern "C" fn activate(plugin: *const clap_plugin, rate: f64, min: u32, m
         // SAFETY: the host passed at creation is live, and this is its main thread.
         unsafe { notices::tell(Instance::of(plugin).host, trigger::AT_ACTIVATION) };
     }
-    !core.script().refuse_activate
+    !core.script().refuse_activate && gate::pass()
 }
 
 unsafe extern "C" fn deactivate(plugin: *const clap_plugin) {

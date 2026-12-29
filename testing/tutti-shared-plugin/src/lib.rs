@@ -6,8 +6,10 @@
 //! `restore`s a state blob (the config word, then the parameter values, see [`transcript`]) to configure it (the value of
 //! the `Script` parameter also makes it tell its host something, a run-time trigger), and
 //! `save`s to read what the host did, in the order the plugin received it and before it repaired anything.
-//! The one thing no state reaches is the preset discovery factory, which no instance owns: it reads the folder
-//! `<library path>.presets`, whose files say what it answers (`src/clap/presets.rs`).
+//! Two things no state reaches. The preset discovery factory, which no instance owns, reads the folder
+//! `<library path>.presets`, whose files say what it answers (`src/clap/presets.rs`). A CLAP or VST 3 activation
+//! waits while the file `<library path>.activate-gate` is there, which a test removes to let it go on
+//! (`src/core/gate.rs`).
 //!
 //! The test plugin records what the host sent before it clamps, rounds or orders anything, so the transcript shows the
 //! raw value. The CLAP entry is [`clap_entry`] and the plugin `tutti.shared`; the VST 3 module is [`GetPluginFactory`]
