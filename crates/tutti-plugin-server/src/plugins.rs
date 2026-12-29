@@ -417,6 +417,9 @@ impl Plugins {
             Ask::SetWorkgroup(workgroup) => self.set_workgroup(workgroup.as_deref()),
             Ask::Abandon => {
                 self.active(name, id)?.is_abandoned = true;
+                // Now: the plugin stays until its processor is back, and the app can no longer
+                // ask to close its editor.
+                self.close_editor(id);
                 Ok(Answer::Done)
             }
             Ask::SetValues { mark, values } => self.set_values(name, id, mark, &values),
