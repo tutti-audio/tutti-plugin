@@ -262,38 +262,44 @@ impl ValueTable {
     }
 
     /// Drops every value set that the plugin has not taken: a CLAP plugin reported new values,
-    /// which take effect at once (`params.h`), or an Audio Unit did, which has them already. While
-    /// a restore is unanswered nothing is dropped: what was set since it was asked for comes after
-    /// the state. Returns whether the values were dropped.
+    /// which take effect at once (`params.h`), or an Audio Unit did, which has them already.
+    ///
+    /// The server says so before the answer to what it does next, so the plugin had the new values
+    /// before every unanswered request, and a save has none of those dropped. What was set since a
+    /// restore was asked for comes after the state, and stays. Returns whether no restore is
+    /// unanswered, and so nothing newer is left.
     pub(crate) fn drop_all_unsent(&mut self) -> bool {
-        if self.is_restoring() {
-            return false;
-        }
         for slot in 0..self.params.len() {
             self.drop_unsent_slot(slot);
         }
-        true
+        !self.is_restoring()
     }
 
-    /// Drops the value set for `id` that the plugin has not taken: an Audio Unit's own edit, which
-    /// it has already. As with [`drop_all_unsent`](Self::drop_all_unsent), nothing is dropped while
-    /// a restore is unanswered. Returns whether nothing newer than the edit is left.
+    /// Drops the value set for `id` that the plugin has not taken, as
+    /// [`drop_all_unsent`](Self::drop_all_unsent) does all of them: an Audio Unit's own edit, which
+    /// it has already. Returns the same.
     pub(crate) fn drop_unsent_value(&mut self, id: ParamId) -> bool {
-        if self.is_restoring() {
-            return false;
-        }
         if let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id) {
             self.drop_unsent_slot(slot);
         }
-        true
+        !self.is_restoring()
     }
 
     fn drop_unsent_slot(&mut self, slot: usize) {
-        self.replacement_counts[slot] += 1;
-        if let Some(Change::Value { .. }) = self.last_change(slot, self.requests.len()) {
+        let oldest_restore = self.requests.iter().position(Request::is_restore);
+        let newest = self.last_change(slot, self.requests.len());
+        if oldest_restore.is_none() && matches!(newest, Some(Change::Value { .. })) {
             self.value_slots.write(slot, PLUGIN_OWNED_BITS);
         }
-        self.newest_changes().insert(slot, Change::PluginOwned);
+        // A value that comes after a restore is still the parameter's.
+        if oldest_restore.is_none() || newest.is_none() {
+            self.replacement_counts[slot] += 1;
+        }
+        self.earlier.insert(slot, Change::PluginOwned);
+        let before_restore = oldest_restore.unwrap_or(self.requests.len());
+        for request in &mut self.requests[..before_restore] {
+            request.changes.remove(&slot);
+        }
     }
 
     fn write_plugin_owned(&mut self, slot: usize) -> Generation {
@@ -371,7 +377,7 @@ impl ValueTable {
     }
 
     /// Writes each value that is in no slot and is its parameter's newest, unless a restore comes
-    /// after it, and returns them. Each keeps its place in the order.
+    /// after it, and returns those that can be set. Each keeps its place in the order.
     fn write_newest(&mut self) -> Vec<(ParamId, Normalized)> {
         let ValueTable {
             params,
@@ -390,15 +396,18 @@ impl ValueTable {
             .collect();
         let mut set_values = Vec::new();
         for (slot, (id, refused)) in params.iter().enumerate() {
-            // A read-only parameter's value is an edit, which the plugin has.
-            if refused.is_none()
-                && let Some(Change::Value { value, written }) =
-                    since.iter_mut().find_map(|changes| changes.get_mut(&slot))
+            if let Some(Change::Value { value, written }) =
+                since.iter_mut().find_map(|changes| changes.get_mut(&slot))
                 && written.is_none()
             {
-                value_slots.write(slot, value.get().to_bits());
+                // A read-only parameter's value is an edit, which the plugin has.
+                if refused.is_some() {
+                    value_slots.write(slot, PLUGIN_OWNED_BITS);
+                } else {
+                    value_slots.write(slot, value.get().to_bits());
+                    set_values.push((*id, *value));
+                }
                 *written = Some(value_slots.written());
-                set_values.push((*id, *value));
             }
         }
         set_values

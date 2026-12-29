@@ -25,6 +25,7 @@ use crate::support::*;
 const GAIN: ParamId = ParamId::new(0);
 /// Script triggers of the test plugin.
 const EDIT_LONE: u8 = 28;
+const EDIT_HIDDEN: u8 = 32;
 const VALUES_AT_TRACK: u8 = 101;
 const EDIT_AT_TRACK: u8 = 102;
 
@@ -723,4 +724,45 @@ fn an_edit_from_before_a_restore_does_not_return_at_activation() {
             "{case}: pending {listed:?}, saved {in_save:?}"
         );
     }
+}
+
+/// A plugin edits a read-only parameter while it loads a state, and a restore asked for behind that one fails. The
+/// edit is the plugin's own value: after the next block nothing is pending, and no save lists it.
+#[test]
+fn an_edit_of_a_read_only_parameter_does_not_stay_pending() {
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    let loaded = active
+        .controller
+        .restore(&telling(EDIT_HIDDEN), StatePurpose::Project);
+    let mut broken = telling(0);
+    broken.component = b"not a state".to_vec();
+    let failed = active.controller.restore(&broken, StatePurpose::Project);
+    get(loaded);
+    assert!(answer(failed).is_err());
+    active.push_and_run(None);
+    let saved = get(active.controller.save(StatePurpose::Project));
+    assert_eq!(saved.pending, []);
+    active.push_and_run(None);
+    assert_eq!(active.controller.pending(), []);
+}
+
+/// A CLAP plugin chooses 0.25 for Gain in place of the value set, and a save is asked for before it is known: the save
+/// has the plugin's value, and does not list the one it replaced.
+#[test]
+fn a_save_does_not_list_a_value_the_plugin_replaced_before_it() {
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Clap, &plugin_files);
+    get(active
+        .controller
+        .restore(&telling(VALUES_AT_TRACK), StatePurpose::Project));
+    active.flush();
+    let _ = active.controller.set(GAIN, value(0.875)).expect("set");
+    let told = active.controller.set_track(&TrackInfo::default());
+    let saving = active.controller.save(StatePurpose::Project);
+    get(told);
+    let saved = get(saving);
+    assert_eq!(saved.pending, []);
+    let transcript = transcript::parse(&saved.component).expect("a transcript");
+    assert_eq!(transcript.values[0], 0.25);
 }

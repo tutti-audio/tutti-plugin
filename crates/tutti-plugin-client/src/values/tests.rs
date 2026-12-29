@@ -381,6 +381,8 @@ fn the_values_are_those_of_the_same_steps_in_order() {
                     log.push(Event::new(id, Some(new)));
                 }
                 2 => {
+                    // The plugin edits a read-only parameter too.
+                    let id = ids[below(4)];
                     values.lock_table().record_plugin_edit(id, new);
                     // The server tells it before the answer to what is unanswered.
                     let at = unanswered.first().copied().unwrap_or(log.len());
@@ -421,21 +423,30 @@ fn the_values_are_those_of_the_same_steps_in_order() {
                         is_answered: false,
                     });
                 }
-                // New values of a CLAP plugin's, and one of an Audio Unit's. During a restore they may be the
-                // restore's own doing, so nothing is dropped then.
-                5 => {
-                    let is_dropped = values.lock_table().drop_all_unsent();
-                    assert_eq!(is_dropped, !is_restoring, "{why}");
-                    if is_dropped {
-                        log.extend(writable.iter().map(|&id| Event::new(id, None)));
-                    }
-                }
-                6 => {
-                    let is_dropped = values.lock_table().drop_unsent_value(id);
-                    assert_eq!(is_dropped, !is_restoring, "{why}");
-                    if is_dropped {
-                        log.push(Event::new(id, None));
-                    }
+                // New values of a CLAP plugin's, and one of an Audio Unit's.
+                kind @ (5 | 6) => {
+                    let changed = match kind {
+                        5 => ids[..4].to_vec(),
+                        _ => vec![id],
+                    };
+                    let is_newest = match kind {
+                        5 => values.lock_table().drop_all_unsent(),
+                        _ => values.lock_table().drop_unsent_value(id),
+                    };
+                    assert_eq!(is_newest, !is_restoring, "{why}");
+                    // The plugin had them before what is unanswered. What was set since counts as
+                    // older than they are, but not what comes after a restore.
+                    let first = unanswered.first().copied().unwrap_or(log.len());
+                    let restore = unanswered
+                        .iter()
+                        .find(|&&at| matches!(log[at], Event::Restore { .. }));
+                    let end = restore.copied().unwrap_or(log.len());
+                    let (older, kept): (Vec<_>, Vec<_>) = log.drain(first..end).partition(
+                        |event| matches!(event, Event::Value { id, .. } if changed.contains(id)),
+                    );
+                    let changed = changed.iter().map(|&id| Event::new(id, None));
+                    let now: Vec<_> = older.into_iter().chain(changed).chain(kept).collect();
+                    log.splice(first..first, now);
                 }
                 7 | 8 => {
                     if let Some(&oldest) = unanswered.first() {

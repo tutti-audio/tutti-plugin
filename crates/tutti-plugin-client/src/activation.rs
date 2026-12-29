@@ -508,7 +508,8 @@ impl Controller {
     /// For a VST 3 plugin this includes values your user changed in the plugin's window. The values
     /// of a state you have asked to [restore](Self::restore) are included from that call on, except
     /// those the plugin takes no value for. If the restore fails they leave the list, and those from
-    /// before it are back.
+    /// before it are back. A value your user changes in the window while the plugin loads the state
+    /// is in the list once the restore is answered.
     #[must_use]
     pub fn pending(&self) -> Vec<(ParamId, Normalized)> {
         self.values.lock_table().pending()
