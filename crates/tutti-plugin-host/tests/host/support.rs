@@ -29,7 +29,7 @@ pub(crate) fn failure<T: std::fmt::Debug>(answer: Result<T, TryWaitError>) -> Er
 }
 
 /// A path that is not there.
-fn absent() -> PathBuf {
+pub(crate) fn absent() -> PathBuf {
     PathBuf::from(if cfg!(windows) {
         "C:\\absent\\x"
     } else {

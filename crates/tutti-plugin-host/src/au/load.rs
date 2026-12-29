@@ -3,7 +3,7 @@
 use std::task::Poll;
 
 use tutti_au::{Component, ComponentId, FourCc, Host as Binding};
-use tutti_plugin_db::{AuId, PluginId};
+use tutti_plugin_db::AuId;
 use tutti_plugin_types::{Error, ErrorKind, Host, Reply};
 use tutti_rt_main_thread::MainThreadMarker;
 
@@ -21,7 +21,7 @@ pub(crate) fn load(main: MainThreadMarker, id: AuId, host: &Host) -> Reply<AuPlu
     let Some(component) = Component::find(component) else {
         return Reply::ready(Err(Error::new(
             ErrorKind::NotFound,
-            format!("load: the system has no Audio Unit `{id}`"),
+            "load: the system has no such Audio Unit",
         )));
     };
     // The system's completions raise the notify function, from whichever thread they run on.
@@ -42,9 +42,8 @@ pub(crate) fn load(main: MainThreadMarker, id: AuId, host: &Host) -> Reply<AuPlu
             return Poll::Pending;
         };
         let answer = answer.map(|unit| AuPlugin::new(unit, completion.clone()));
-        Poll::Ready(answer.map_err(|e| {
-            let id = PluginId::Au(id);
-            error_map::au(format!("load: `{id}` could not be created"), e)
-        }))
+        Poll::Ready(
+            answer.map_err(|e| error_map::au("load: the Audio Unit could not be created", e)),
+        )
     })
 }

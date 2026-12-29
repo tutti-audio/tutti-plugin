@@ -111,10 +111,8 @@ impl PluginSource {
         match &self.0 {
             Source::File(_, Some(id)) | Source::Id(id) => Ok(id.format()),
             Source::File(path, None) => Format::from_path(path).ok_or_else(|| {
-                Error::new(
-                    ErrorKind::InvalidInput,
-                    format!("load: the name of {} says no plugin format", path.display()),
-                )
+                let what = "load: the name of the file says no plugin format";
+                Error::new(ErrorKind::InvalidInput, what).with_plugin(self)
             }),
         }
     }

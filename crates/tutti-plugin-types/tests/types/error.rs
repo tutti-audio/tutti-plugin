@@ -1,5 +1,6 @@
 use std::error::Error as _;
-use tutti_plugin_types::{Error, ErrorKind};
+use tutti_plugin_types::tutti_plugin_db::PluginId;
+use tutti_plugin_types::{Error, ErrorKind, PluginSource};
 
 #[derive(Debug)]
 struct Cause;
@@ -38,4 +39,23 @@ fn error_is_send_sync_static() {
     fn check<T: Send + Sync + 'static>() {}
     check::<Error>();
     check::<ErrorKind>();
+}
+
+#[test]
+fn a_plugin_is_named_once() {
+    let id: PluginId = "clap:com.example.bass".parse().expect("an id");
+    for (source, ending) in [
+        (PluginSource::new("a.clap"), " (file a.clap)"),
+        (
+            PluginSource::new("a.clap").with_id(id.clone()),
+            " (plugin clap:com.example.bass in a.clap)",
+        ),
+        (PluginSource::from(id), " (plugin clap:com.example.bass)"),
+    ] {
+        let error = Error::new(ErrorKind::Refused, "load: no").with_plugin(&source);
+        assert_eq!(error.reason(), format!("load: no{ending}"));
+        let again = error.with_plugin(&source);
+        assert_eq!(again.reason(), format!("load: no{ending}"));
+        assert_eq!(again.kind(), ErrorKind::Refused);
+    }
 }

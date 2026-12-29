@@ -83,6 +83,8 @@ impl Plugin {
     ///
     /// # Errors
     ///
+    /// The message ends with the file, and the id if `source` has one.
+    ///
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput): the file holds several plugins and
     ///   `source` does not say which (the message lists their ids), `source` is an id alone and the
     ///   format needs a file, the file name is not one of a known format, or the host's name or
@@ -120,7 +122,8 @@ impl Plugin {
         let source = source.into();
         let loaded = Loaded::load(&source, host, Rc::clone(&resize), menus.clone(), main);
         crate::reply::then_on_this_thread(loaded, |loaded| {
-            let loaded = loaded?;
+            // Every failure of a load passes here, so here the plugin is named.
+            let loaded = loaded.map_err(|error| error.with_plugin(&source))?;
             let id = each_format!(&loaded, Loaded(plugin) => FormatPlugin::plugin_id(plugin));
             Ok(Plugin {
                 loaded,

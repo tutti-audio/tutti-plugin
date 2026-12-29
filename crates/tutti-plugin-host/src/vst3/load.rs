@@ -72,10 +72,7 @@ pub(crate) fn load(
             )?
         }
     };
-    factory.create_plugin(&binding, &class).map_err(|e| {
-        error_map::vst3(
-            format!("{call}: the VST 3 plugin {class} could not be created"),
-            e,
-        )
-    })
+    factory
+        .create_plugin(&binding, &class)
+        .map_err(|e| error_map::vst3(format!("{call}: the VST 3 plugin could not be created"), e))
 }

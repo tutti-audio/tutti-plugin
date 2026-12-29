@@ -263,3 +263,44 @@ fn a_server_keeps_running_while_a_clone_of_it_is_left() {
     let exit = answer(second.ended()).expect("ended");
     assert_eq!(exit.cause(), ExitCause::Killed);
 }
+
+/// A failed load ends with what was to be loaded, once: the server's own failure, one of the plugin's process that the
+/// client makes, here of a server that has ended, and one the client finds before it asks.
+#[test]
+fn a_failed_load_names_the_plugin() {
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let id = clap_id("com.example.absent");
+    let failed = |source: &PluginSource| {
+        answer(server.load(source.clone(), &host()))
+            .map(drop)
+            .expect_err("a load that cannot succeed")
+    };
+    let named = |source: &PluginSource, error: &tutti_plugin_client::Error| {
+        let reason = error.reason();
+        assert!(reason.starts_with("load: "), "{error}");
+        let path = source.path().expect("a path").display().to_string();
+        assert_eq!(reason.matches(&path).count(), 1, "{error}");
+        if let Some(id) = source.id() {
+            assert_eq!(reason.matches(&id.to_string()).count(), 1, "{error}");
+        }
+    };
+
+    let absent = PluginSource::new(plugin_files.path("absent.clap"));
+    for source in [absent.clone(), absent.clone().with_id(id.clone())] {
+        let error = failed(&source);
+        assert_eq!(error.kind(), ErrorKind::Io, "{error}");
+        named(&source, &error);
+    }
+
+    let unnamed = PluginSource::new(plugin_files.path("absent.txt"));
+    let error = failed(&unnamed);
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    named(&unnamed, &error);
+
+    server.kill();
+    answer(server.ended()).expect("how it ended");
+    let source = absent.with_id(id);
+    let error = failed(&source);
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    named(&source, &error);
+}

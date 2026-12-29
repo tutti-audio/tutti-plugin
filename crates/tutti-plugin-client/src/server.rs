@@ -103,7 +103,8 @@ impl Server {
     /// use [`PluginSource::with_id`] to say which one you want. A plugin found by a scan can be
     /// passed directly. An Audio Unit is loaded by its id alone, such as `au:aufx/dely/appl`.
     ///
-    /// The errors are those of `Plugin::load` for a plugin in your own process, and
+    /// The errors are those of `Plugin::load` for a plugin in your own process, their messages too
+    /// ending with the file and the id, and
     /// [`ErrorKind::Gone`] if the server has ended.
     ///
     /// A relative path starts from the folder your app was in when it started the server.
@@ -124,36 +125,41 @@ impl Server {
         };
         let link = Arc::downgrade(&self.connection);
         self.connection.ask(instance, ask, move |answer| {
-            let connection = link
-                .upgrade()
-                .ok_or_else(|| Error::new(ErrorKind::Gone, "load: the server was dropped"))?;
-            match answer {
-                Ok(Answer::Loaded {
-                    editor,
-                    plugin_id,
-                    name,
-                    vendor,
-                    version,
-                }) => {
-                    let identity = Arc::new(Identity {
-                        source: source.with_id(plugin_id.clone()),
+            // Every failure of a load that was asked passes here, so here the plugin is named: an
+            // error of the hosting itself, as of a hang, has no name yet.
+            let loaded = (|| {
+                let connection = link
+                    .upgrade()
+                    .ok_or_else(|| Error::new(ErrorKind::Gone, "load: the server was dropped"))?;
+                match answer {
+                    Ok(Answer::Loaded {
+                        editor,
                         plugin_id,
                         name,
                         vendor,
                         version,
-                    });
-                    let plugin = Plugin::new(connection, instance, identity, editor);
-                    Ok((plugin, Reports::new(reports)))
+                    }) => {
+                        let identity = Arc::new(Identity {
+                            source: source.clone().with_id(plugin_id.clone()),
+                            plugin_id,
+                            name,
+                            vendor,
+                            version,
+                        });
+                        let plugin = Plugin::new(connection, instance, identity, editor);
+                        Ok((plugin, Reports::new(reports)))
+                    }
+                    Ok(_) => {
+                        connection.remove(instance);
+                        Err(another("load"))
+                    }
+                    Err(error) => {
+                        connection.remove(instance);
+                        Err(error)
+                    }
                 }
-                Ok(_) => {
-                    connection.remove(instance);
-                    Err(another("load"))
-                }
-                Err(error) => {
-                    connection.remove(instance);
-                    Err(error)
-                }
-            }
+            })();
+            loaded.map_err(|error: Error| error.with_plugin(&source))
         })
     }
 

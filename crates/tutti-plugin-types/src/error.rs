@@ -1,5 +1,7 @@
 use std::fmt;
 
+use crate::PluginSource;
+
 /// The kind of an [`Error`], to decide what to do about it.
 ///
 /// More kinds may be added, so a `match` needs a `_` arm.
@@ -125,6 +127,40 @@ impl Error {
         source: impl Into<Box<dyn std::error::Error + Send + Sync>>,
     ) -> Self {
         self.source = Some(source.into());
+        self
+    }
+
+    /// Ends the message with the plugin that a call was about: the file of `source`, its id, or
+    /// both.
+    ///
+    /// The errors of a load have it already, in both hostings. An error that ends with the same
+    /// plugin is not changed, so one that crossed from a server is not named twice.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_types::{Error, ErrorKind, PluginSource};
+    ///
+    /// let source = PluginSource::new("Synths.clap").with_id("clap:com.example.bass".parse()?);
+    /// let error = Error::new(ErrorKind::Refused, "load: the plugin refused").with_plugin(&source);
+    /// assert_eq!(
+    ///     error.to_string(),
+    ///     "load: the plugin refused (plugin clap:com.example.bass in Synths.clap)"
+    /// );
+    /// assert_eq!(error.with_plugin(&source).reason().matches("Synths").count(), 1);
+    /// # Ok::<(), tutti_plugin_types::tutti_plugin_db::ParseIdError>(())
+    /// ```
+    #[must_use]
+    pub fn with_plugin(mut self, source: &PluginSource) -> Self {
+        let plugin = match (source.path(), source.id()) {
+            (Some(path), Some(id)) => format!(" (plugin {id} in {})", path.display()),
+            (Some(path), None) => format!(" (file {})", path.display()),
+            (None, Some(id)) => format!(" (plugin {id})"),
+            (None, None) => return self,
+        };
+        if !self.reason.ends_with(&plugin) {
+            self.reason.push_str(&plugin);
+        }
         self
     }
 
