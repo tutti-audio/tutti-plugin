@@ -13,8 +13,10 @@ use tutti_units::Losses;
 use tutti_units::Normalized;
 
 use crate::editor::ResizeAnswer;
+use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::menu::Menus;
+use crate::notices::PendingNotices;
 use tutti_plugin_types::Reply;
 
 /// The number of the next instance. Each format's crate counts its own plugins, so their ids can be
@@ -64,6 +66,10 @@ pub struct Plugin {
     pub(crate) resize: ResizeAnswer,
     /// The plugin's context menus, which its binding's host hears of.
     pub(crate) menus: Menus,
+    /// The edits read and not yet returned. Their values are what an activation gives the
+    /// processor: a load that succeeds drops those read before it. Boxed, as an error may carry
+    /// the plugin.
+    pub(crate) edits: Box<Edits>,
 }
 
 impl fmt::Debug for Plugin {
@@ -141,8 +147,27 @@ impl Plugin {
                 notices_lost: Box::new(Losses::ZERO),
                 resize,
                 menus,
+                edits: Box::default(),
             })
         })
+    }
+
+    /// Runs `load`, which replaces the plugin's values. The edits made before it are read first:
+    /// their notices are kept for the next take, and their values are dropped unless the load
+    /// fails. What the plugin edits during the load stays with the plugin, and is newer.
+    pub(crate) fn replace_values(
+        &mut self,
+        load: impl FnOnce(&mut Loaded) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        // A take with nothing raised makes no call into the plugin and reads its edits alone.
+        let edits = each_format!(&mut self.loaded, Loaded(plugin) => {
+            FormatPlugin::finish_take(plugin, &mut PendingNotices::default())
+        });
+        self.edits.append(edits);
+        load(&mut self.loaded)?;
+        self.edits.values.clear();
+        self.edits.taken.clear();
+        Ok(())
     }
 
     /// Returns the id of this instance.
@@ -185,6 +210,7 @@ impl Plugin {
                 notices_lost: self.notices_lost,
                 resize: self.resize,
                 menus: self.menus,
+                edits: self.edits,
             })
         })
     }

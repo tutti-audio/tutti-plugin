@@ -536,6 +536,7 @@ impl Controller {
                     notices_lost: Box::new(notices_lost),
                     resize,
                     menus,
+                    edits: Box::default(),
                 });
                 if flush {
                     let mut raised = PendingNotices {

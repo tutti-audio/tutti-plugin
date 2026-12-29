@@ -54,8 +54,10 @@ impl Plugin {
         key: Option<&str>,
     ) -> Result<(), Error> {
         let location = location.into();
-        each_format!(&mut self.loaded, Loaded(plugin) => {
-            FormatPlugin::load_preset(plugin, &location, key)
+        self.replace_values(|loaded| {
+            each_format!(loaded, Loaded(plugin) => {
+                FormatPlugin::load_preset(plugin, &location, key)
+            })
         })
     }
 }

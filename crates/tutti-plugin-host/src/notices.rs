@@ -9,6 +9,7 @@ use tutti_plugin_types::{
 };
 use tutti_units::Tail;
 
+use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::{Controller, Plugin};
 
@@ -190,7 +191,9 @@ impl Plugin {
     pub fn take_notices(&mut self) -> Vec<Notice> {
         crate::reply::drop_abandoned_entries();
         let mut raised = self.take_raised();
-        let edits = each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut raised));
+        // Those read before a load come first. A take returns the values as notices alone.
+        let mut edits = std::mem::take(&mut *self.edits);
+        edits.append(each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut raised)));
         raised.editor |= edits.editor;
         *self.notices_lost += raised.param_clears.losses();
         if raised.editor_closed {
@@ -403,6 +406,11 @@ impl Controller {
     /// not heard of.
     pub(crate) fn collect_edits(&mut self) {
         let edits = self.binding.take_edits();
+        self.keep_edits(edits);
+    }
+
+    /// [`collect_edits`](Self::collect_edits) for what is read already.
+    pub(crate) fn keep_edits(&mut self, edits: Edits) {
         for (id, value) in edits.values {
             if let Some(slot) = self.inner.sender.slot(id) {
                 self.inner.sender.store(slot, value);

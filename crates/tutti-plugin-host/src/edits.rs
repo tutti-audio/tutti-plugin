@@ -16,3 +16,13 @@ pub(crate) struct Edits {
     /// The plugin asked for its editor.
     pub(crate) editor: bool,
 }
+
+impl Edits {
+    /// Adds what `later` read after these.
+    pub(crate) fn append(&mut self, later: Edits) {
+        self.notices.extend(later.notices);
+        self.values.extend(later.values);
+        self.taken.extend(later.taken);
+        self.editor |= later.editor;
+    }
+}

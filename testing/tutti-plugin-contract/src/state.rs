@@ -186,6 +186,18 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 "an_edit_not_yet_read_is_the_states_to_replace",
                 edit_before_restore,
             ),
+            (
+                "an_edit_not_read_before_an_inactive_restore_is_the_states_to_replace",
+                edit_before_inactive_restore,
+            ),
+            (
+                "an_edit_made_during_an_inactive_restore_reaches_the_processor",
+                edit_during_an_inactive_restore,
+            ),
+            (
+                "a_failed_inactive_restore_keeps_an_edit_not_yet_read",
+                edit_before_a_failed_inactive_restore,
+            ),
             ("an_edit_not_yet_read_is_pending", edit_pending),
             (
                 "a_blocks_value_is_the_controllers_at_a_deactivation",
@@ -982,6 +994,69 @@ fn edit_before_restore(context: &CaseContext<'_>) {
     assert_eq!(given(&mut controller), []);
     assert_value(&mut controller, id::GAIN, 0.25);
     end(controller, processor);
+}
+
+/// [`edit_before_restore`] of a plugin that is not active, whose notices are taken after the activation or before it.
+fn edit_before_inactive_restore(context: &CaseContext<'_>) {
+    let moved = [Notice::Edit {
+        id: ParamId::new(id::GAIN),
+        kind: tutti_plugin_types::EditKind::Value(n(0.125)),
+    }];
+    for is_taken_inactive in [false, true] {
+        let mut plugin = load(context);
+        trigger_plugin(&mut plugin, 0, trigger::EDIT_LONE);
+        plugin
+            .restore(&saved(context.format, 0), StatePurpose::Project)
+            .expect("a restore");
+        if is_taken_inactive {
+            assert_eq!(edits(plugin.take_notices()), moved);
+        }
+        let (mut controller, mut processor) = activate(context, plugin);
+        let expected: &[Notice] = if is_taken_inactive { &[] } else { &moved };
+        assert_eq!(edits(controller.take_notices()), expected);
+        assert_eq!(pending(&controller), []);
+        run(&mut processor);
+        assert_eq!(given(&mut controller), []);
+        assert_value(&mut controller, id::GAIN, 0.25);
+        end(controller, processor);
+    }
+}
+
+fn edit_during_an_inactive_restore(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
+    trigger_plugin(&mut plugin, 0, trigger::EDIT_LONE);
+    let (mut controller, mut processor) = activate(context, plugin);
+    controller.take_notices();
+    run(&mut processor);
+    assert_eq!(given(&mut controller), [(id::GAIN, 0.125)]);
+    end(controller, processor);
+}
+
+/// The controller refuses the state, so the edit is still the newest value of `Gain`.
+fn edit_before_a_failed_inactive_restore(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
+    trigger_plugin(&mut plugin, 0, trigger::EDIT_LONE);
+    assert_error(
+        plugin.restore(
+            &both(context.format, trigger::REFUSE_CONTROLLER_LOAD),
+            StatePurpose::Project,
+        ),
+        ErrorKind::Refused,
+        "controller's state",
+    );
+    let (mut controller, mut processor) = activate(context, plugin);
+    controller.take_notices();
+    run(&mut processor);
+    assert_eq!(given(&mut controller), [(id::GAIN, 0.125)]);
+    end(controller, processor);
+}
+
+/// The edits among `notices`.
+fn edits(notices: Vec<Notice>) -> Vec<Notice> {
+    notices
+        .into_iter()
+        .filter(|notice| matches!(notice, Notice::Edit { .. }))
+        .collect()
 }
 
 fn edit_pending(context: &CaseContext<'_>) {

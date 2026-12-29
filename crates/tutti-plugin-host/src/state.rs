@@ -58,6 +58,10 @@ impl Plugin {
     /// Use it only with a state of the same plugin. A state from another one is usually not noticed
     /// here, and is given to the plugin.
     ///
+    /// The state replaces what your user changed in the plugin's window before this call. Those
+    /// edits are still returned by the next [`take_notices`](Self::take_notices), or by the
+    /// controller's first one after an activation, but the plugin is not given their values.
+    ///
     /// An inactive plugin cannot take the values in [`State::pending`]. If there are any, set them
     /// after you activate the plugin, as in the example. [`Controller::restore`] does this for you
     /// on an active plugin.
@@ -94,9 +98,10 @@ impl Plugin {
     /// # let _ = restore_and_activate;
     /// ```
     pub fn restore(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
-        each_format!(&mut self.loaded, Loaded(plugin) => {
-            FormatPlugin::check_state(plugin, state)
-                .and_then(|()| FormatPlugin::load_state(plugin, state, purpose))
+        // Checked first: a state that is refused here changes nothing.
+        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::check_state(plugin, state))?;
+        self.replace_values(|loaded| {
+            each_format!(loaded, Loaded(plugin) => FormatPlugin::load_state(plugin, state, purpose))
         })
     }
 }

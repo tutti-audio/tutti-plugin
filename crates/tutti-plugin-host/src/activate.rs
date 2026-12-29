@@ -102,33 +102,40 @@ impl Plugin {
             Ok(ports) => ports,
             Err(error) => return Err(Failed::new(plugin, error)),
         };
-        let activated = each_format!(
+        let edits = std::mem::take(&mut plugin.edits);
+        let activated = match each_format!(
             plugin.loaded,
             Loaded(plugin) => FormatPlugin::activate::<F>(plugin, &ports, &setup)
-        )
-        .map_err(|failed| {
-            failed.map(|loaded| Plugin {
-                loaded,
-                instance,
-                identity: Rc::clone(&identity),
-                notices_lost: Box::new(notices_lost),
-                resize: Rc::clone(&resize),
-                menus: menus.clone(),
-            })
-        })?;
+        ) {
+            Ok(activated) => activated,
+            Err(failed) => {
+                return Err(failed.map(|loaded| Plugin {
+                    loaded,
+                    instance,
+                    identity,
+                    notices_lost: Box::new(notices_lost),
+                    resize,
+                    menus,
+                    edits,
+                }));
+            }
+        };
         notices.merge(activated.raised);
+        let mut controller = Controller::new(
+            activated.controller,
+            activated.activation,
+            instance,
+            identity,
+            activated.sender,
+            notices,
+            notices_lost,
+            resize,
+            menus,
+        );
+        // What was read while the plugin was inactive is older than what it has raised since.
+        controller.keep_edits(*edits);
         Ok((
-            Controller::new(
-                activated.controller,
-                activated.activation,
-                instance,
-                identity,
-                activated.sender,
-                notices,
-                notices_lost,
-                resize,
-                menus,
-            ),
+            controller,
             Processor::new(activated.processor, activated.input, instance),
         ))
     }
