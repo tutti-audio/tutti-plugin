@@ -244,6 +244,44 @@ fn an_edit_makes_a_value_taken_before_it_stale() {
     }
 }
 
+/// A value taken to be put over what a read answers is stale once the plugin has changed its values, also when a
+/// restore was asked for in between. One that came with that restore, or was set after it, is not.
+#[test]
+fn a_change_of_values_makes_those_set_before_it_stale() {
+    let id = ParamId::new(1);
+    for is_restoring in [false, true] {
+        let (values, _waiting) = channel(vec![(id, None)]);
+        values
+            .lock_table()
+            .store(id, value(0.875))
+            .expect("a value");
+        let [(_, _, times)] = values.lock_table().pending_with_replacement_counts()[..] else {
+            panic!("one value is pending");
+        };
+        if is_restoring {
+            values.begin_restore(Vec::new());
+        }
+        values.lock_table().drop_all_unsent();
+        assert!(values.lock_table().is_replaced_since(id, times));
+    }
+    for is_set_after in [false, true] {
+        let (values, _waiting) = channel(vec![(id, None)]);
+        let restored = (!is_set_after).then_some((id, value(0.875)));
+        values.begin_restore(restored.into_iter().collect());
+        if is_set_after {
+            values
+                .lock_table()
+                .store(id, value(0.875))
+                .expect("a value");
+        }
+        let [(_, _, times)] = values.lock_table().pending_with_replacement_counts()[..] else {
+            panic!("one value is pending");
+        };
+        values.lock_table().drop_all_unsent();
+        assert!(!values.lock_table().is_replaced_since(id, times));
+    }
+}
+
 /// A restore that cannot be sent fails at once, before the ones the server has: it alone is over.
 #[test]
 fn a_restore_that_is_not_sent_leaves_the_one_before_unanswered() {

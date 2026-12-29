@@ -295,6 +295,8 @@ impl ValueTable {
         if oldest_restore.is_none() || newest.is_none() {
             self.replacement_counts[slot] += 1;
         }
+        // A plugin that says its values changed while it loads a state, and then refuses the state,
+        // drops what was set before that restore too: only the server could tell the two apart.
         self.earlier.insert(slot, Change::PluginOwned);
         let before_restore = oldest_restore.unwrap_or(self.requests.len());
         for request in &mut self.requests[..before_restore] {
