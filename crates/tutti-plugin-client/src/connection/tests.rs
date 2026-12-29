@@ -129,7 +129,7 @@ fn a_units_values_change_replaces_the_values_that_wait() {
         let a = ParamId::new(1);
         let (values, waiting) = crate::values::channel(vec![(a, None)]);
         if restoring {
-            values.begin_restore();
+            values.begin_restore(Vec::new());
         }
         let entry = state.plugins.get_mut(&PLUGIN).expect("added");
         entry.tracker = Some(NoticeTracker {

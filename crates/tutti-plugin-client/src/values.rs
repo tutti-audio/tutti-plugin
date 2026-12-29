@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, MutexGuard};
+use std::sync::{Arc, MutexGuard, OnceLock};
 
 use tutti_param::ParamId;
 use tutti_plugin_types::{Error, ErrorKind};
@@ -42,9 +42,55 @@ pub(crate) struct ValueTable {
     replacement_counts: Box<[u64]>,
     value_slots: SeqSlotsWriter<u64>,
     applied: Gauge<Generation>,
-    /// For each restore the server has not answered, oldest first, the values that stand again if
-    /// it fails, and its guard.
-    pending_restores: VecDeque<(Vec<(ParamId, Normalized)>, WriteGuard)>,
+    /// The restores the server has not answered, oldest first.
+    pending_restores: VecDeque<PendingRestore>,
+}
+
+/// The values an unanswered restore will have left, in id order, once its answer is there.
+type ValuesLeft = OnceLock<Vec<(ParamId, Normalized)>>;
+
+/// A restore the server has not answered.
+struct PendingRestore {
+    /// The values to set on top of the state once the plugin has it. They are pending from the
+    /// call on.
+    restored: Vec<(ParamId, Normalized)>,
+    /// The values that stand again if it fails.
+    before: Vec<(ParamId, Normalized)>,
+    /// What the saves asked for since wait for: the answer to this restore fills it.
+    base: Arc<ValuesLeft>,
+    guard: WriteGuard,
+}
+
+/// The values that a [saved](crate::Controller::save) state is to have beside what the plugin
+/// saved, taken as the save is asked for.
+pub(crate) struct PendingAtSave {
+    /// Those of the newest restore unanswered at that moment, or those from before it if it
+    /// failed. The server answers in the order it is asked, so this is filled before the save is
+    /// answered.
+    base: Option<Arc<ValuesLeft>>,
+    /// Those set since, which are newer.
+    set: Vec<(ParamId, Normalized)>,
+}
+
+impl PendingAtSave {
+    /// Puts the values into `state`, the newest of each parameter.
+    pub(crate) fn merge_into(self, state: &mut Vec<(ParamId, Normalized)>) {
+        if let Some(base) = self.base.as_ref().and_then(|base| base.get()) {
+            merge_values(state, base.clone());
+        }
+        merge_values(state, self.set);
+    }
+}
+
+/// `values`, with those of `over` in place of their parameter's, in id order. `over` is in id
+/// order.
+pub(crate) fn merge_values(
+    values: &mut Vec<(ParamId, Normalized)>,
+    over: Vec<(ParamId, Normalized)>,
+) {
+    values.retain(|(id, _)| over.binary_search_by_key(id, |(id, _)| *id).is_err());
+    values.extend(over);
+    values.sort_by_key(|(id, _)| *id);
 }
 
 /// The two ends of an activation's values. `refusals` is what the server listed.
@@ -112,17 +158,22 @@ impl SharedValues {
         mark
     }
 
-    /// A restore is asked for: every value set so far is dropped, and none is sent until the
-    /// [`RestoreResult`] of its answer is dropped.
-    pub(crate) fn begin_restore(&self) {
+    /// A restore is asked for, which sets `restored` on top of its state: every value set so far
+    /// is dropped, and none is sent until the [`RestoreResult`] of its answer is dropped.
+    pub(crate) fn begin_restore(&self, restored: Vec<(ParamId, Normalized)>) {
         // Before the writes it keeps back: a value set from here on is sent by no collection that
         // finds no guard.
         let guard = self.restore_guards.begin();
         let mut table = self.lock_table();
-        let before = table.pending();
+        let before = table.set_since_restore();
         table.value_slots.new_epoch();
         table.values.fill(None);
-        table.pending_restores.push_back((before, guard));
+        table.pending_restores.push_back(PendingRestore {
+            restored,
+            before,
+            base: Arc::default(),
+            guard,
+        });
     }
 }
 
@@ -200,9 +251,38 @@ impl ValueTable {
         self.values[slot] = Some((value, self.value_slots.written()));
     }
 
+    /// The value of `slot` that the plugin is not known to have taken: the one set since the
+    /// newest unanswered restore, or else the one that came with it.
     fn pending_in_slot(&self, slot: usize) -> Option<Normalized> {
+        self.set_in_slot(slot).or_else(|| {
+            let (id, refused) = &self.params[slot];
+            let restore = self.pending_restores.back()?;
+            let restored = restore.restored.iter().find(|(other, _)| other == id)?;
+            refused.is_none().then_some(restored.1)
+        })
+    }
+
+    /// [`pending_in_slot`](Self::pending_in_slot) without what an unanswered restore brings.
+    fn set_in_slot(&self, slot: usize) -> Option<Normalized> {
         let (value, at) = self.values[slot]?;
         (!self.applied.get().has_reached(at)).then_some(value)
+    }
+
+    /// The values set since the newest unanswered restore that the plugin is not known to have
+    /// taken, in id order.
+    fn set_since_restore(&self) -> Vec<(ParamId, Normalized)> {
+        (0..self.params.len())
+            .filter_map(|slot| Some((self.params[slot].0, self.set_in_slot(slot)?)))
+            .collect()
+    }
+
+    /// What a save asked for now has to add to the plugin's state.
+    pub(crate) fn pending_at_save(&self) -> PendingAtSave {
+        let restore = self.pending_restores.back();
+        PendingAtSave {
+            base: restore.map(|restore| Arc::clone(&restore.base)),
+            set: self.set_since_restore(),
+        }
     }
 
     /// Every parameter with what `set` answers for it whatever the value, in id order.
@@ -244,38 +324,46 @@ impl ValueTable {
             .collect()
     }
 
-    /// The server answered the oldest unanswered restore: with `Some`, the plugin has the state,
-    /// and these are the values to set on top of it; with `None` it failed, and the values from
-    /// before it stand again. A value set or edited since the restore was asked for is newer, and
-    /// stays.
-    pub(crate) fn finish_restore(
-        &mut self,
-        restored: Option<Vec<(ParamId, Normalized)>>,
-    ) -> RestoreResult {
-        let (before, restore_guard) = match self.pending_restores.pop_front() {
-            Some((before, guard)) => (before, Some(guard)),
-            None => (Vec::new(), None),
+    /// The server answered the oldest unanswered restore. If it `has_succeeded`, the plugin has
+    /// the state, and the values that came with it are set on top; if not, the values from before
+    /// it stand again. A value set or edited since the restore was asked for is newer, and stays.
+    pub(crate) fn finish_restore(&mut self, has_succeeded: bool) -> RestoreResult {
+        let Some(restore) = self.pending_restores.pop_front() else {
+            return RestoreResult::default();
         };
         let mut after = RestoreResult {
-            restore_guard,
+            restore_guard: Some(restore.guard),
             ..RestoreResult::default()
         };
-        for (id, value) in restored.unwrap_or(before) {
-            match self.writable_slot(id) {
-                Err(error) => after.refused.push((id, error)),
+        let mut base: Vec<(ParamId, Normalized)> = Vec::new();
+        for (id, value) in if has_succeeded {
+            restore.restored
+        } else {
+            restore.before
+        } {
+            let slot = match self.writable_slot(id) {
+                Ok(slot) => slot,
+                Err(error) => {
+                    after.refused.push((id, error));
+                    continue;
+                }
+            };
+            if base.iter().all(|(other, _)| *other != id) {
+                base.push((id, value));
+            }
+            if let Some(next) = self.pending_restores.front_mut() {
                 // A later restore is on its way and replaces the value, unless it fails.
-                Ok(_) if let Some((next, _)) = self.pending_restores.front_mut() => {
-                    if next.iter().all(|(other, _)| *other != id) {
-                        next.push((id, value));
-                    }
+                if next.before.iter().all(|(other, _)| *other != id) {
+                    next.before.push((id, value));
                 }
-                Ok(slot) if self.values[slot].is_none() => {
-                    self.write(slot, value);
-                    after.set_values.push((id, value));
-                }
-                Ok(_) => {}
+            } else if self.values[slot].is_none() {
+                self.write(slot, value);
+                after.set_values.push((id, value));
             }
         }
+        base.sort_by_key(|(id, _)| *id);
+        // Only here, and a restore is answered once.
+        let _ = restore.base.set(base);
         after
     }
 }

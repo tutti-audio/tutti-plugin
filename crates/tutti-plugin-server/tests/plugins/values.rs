@@ -382,6 +382,23 @@ fn a_single_write_has_a_mark_too() {
     }
 }
 
+/// An app that saves by itself may do so before a restore is answered: the saved state has the
+/// values that came with the restored one.
+#[test]
+fn a_save_during_a_restore_has_its_pending_values() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        let mut state = get(active.controller.save(StatePurpose::Project));
+        state.pending = vec![(GAIN, value(0.875))];
+        let restored = active.controller.restore(&state, StatePurpose::Project);
+        let saved = active.controller.save(StatePurpose::Project);
+        assert_eq!(get(active.controller.value(GAIN)), value(0.875), "{format}");
+        assert_eq!(get(saved).pending, state.pending, "{format}");
+        assert!(get(restored).is_empty(), "{format}");
+    }
+}
+
 #[test]
 fn a_value_written_from_another_thread_during_a_restore_stays() {
     for format in FORMATS {

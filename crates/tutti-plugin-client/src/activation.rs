@@ -24,7 +24,7 @@ use crate::notice_tracker::NoticeTracker;
 use crate::plugin::Identity;
 use crate::reply::{another, lost, ready};
 use crate::reports::{Report, ReportQueue, ValueMark, next_mark};
-use crate::values::{self, SharedValues};
+use crate::values::{self, SharedValues, merge_values};
 use crate::{Editor, Plugin, Processor, Reply};
 use tutti_plugin_wire::block::Shape;
 use tutti_plugin_wire::{Answer, Ask};
@@ -189,13 +189,6 @@ fn edited_values(notices: &[Notice]) -> Vec<(ParamId, Normalized)> {
         }
     }
     values
-}
-
-/// `values`, with those of `over` in place of their parameter's, in id order.
-fn merge_values(values: &mut Vec<(ParamId, Normalized)>, over: Vec<(ParamId, Normalized)>) {
-    values.retain(|(id, _)| over.binary_search_by_key(id, |(id, _)| *id).is_err());
-    values.extend(over);
-    values.sort_by_key(|(id, _)| *id);
 }
 
 /// The main-thread half of an active plugin in a [`Server`](crate::Server).
@@ -507,7 +500,10 @@ impl Controller {
     ///
     /// A value leaves this list when you receive the block or flush that delivered it.
     ///
-    /// For a VST 3 plugin this includes values your user changed in the plugin's window.
+    /// For a VST 3 plugin this includes values your user changed in the plugin's window. The values
+    /// of a state you have asked to [restore](Self::restore) are included from that call on, except
+    /// those the plugin takes no value for. If the restore fails they leave the list, and those from
+    /// before it are back.
     #[must_use]
     pub fn pending(&self) -> Vec<(ParamId, Normalized)> {
         self.values.lock_table().pending()
@@ -944,17 +940,19 @@ impl Controller {
 
     /// Asks for the plugin's state. The plugin can keep playing.
     ///
-    /// Values that are [pending](Self::pending) at this moment are in [`State::pending`].
+    /// Values that are [pending](Self::pending) at this moment are in [`State::pending`]. If a
+    /// [restore](Self::restore) is unanswered, the state is the one it leaves: its values are among
+    /// them if it succeeds, and those from before it if it fails.
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
     pub fn save(&mut self, purpose: StatePurpose) -> Reply<State> {
-        let pending = self.pending();
+        let pending = self.values.lock_table().pending_at_save();
         self.connection
             .ask(self.id, Ask::Save(purpose), move |answer| {
                 let Answer::Saved(mut state) = answer? else {
                     return Err(another("save"));
                 };
-                merge_values(&mut state.pending, pending);
+                pending.merge_into(&mut state.pending);
                 Ok(state)
             })
     }
@@ -976,8 +974,8 @@ impl Controller {
     /// values of [`State::pending`] do not go with the state: they are set on your side when the
     /// answer arrives, and travel with the blocks or flushes you send after that. So a block sent
     /// between this call and the reply plays without them, with the old state, the restored one or
-    /// a part of each. Until the reply is there, [`pending`](Self::pending) does not list them, and
-    /// a [`save`](Self::save) asked for meanwhile lacks them.
+    /// a part of each. They are [pending](Self::pending) from this call on, and a
+    /// [`save`](Self::save) asked for before the reply is there has them.
     ///
     /// To have no block play the state without its values,
     /// [receive](crate::Processor::recv_deadline) the block that is out, then
@@ -1051,7 +1049,7 @@ impl Controller {
         pending: Vec<(ParamId, Normalized)>,
         done: impl FnOnce(Vec<(ParamId, Error)>) -> T + Send + 'static,
     ) -> Reply<T> {
-        self.values.begin_restore();
+        self.values.begin_restore(pending);
         let values = Arc::clone(&self.values);
         let weak_connection = Arc::downgrade(&self.connection);
         let (instance, format, name) = (self.id, self.format(), ask.name());
@@ -1061,11 +1059,7 @@ impl Controller {
                 Ok(_) => Err(another(name)),
                 Err(error) => Err(error),
             };
-            let finish_restore = || {
-                values
-                    .lock_table()
-                    .finish_restore(replaced.is_ok().then_some(pending))
-            };
+            let finish_restore = || values.lock_table().finish_restore(replaced.is_ok());
             // Also after a failure: what stands again may be the values of a restore answered before
             // this one, which the plugin has not been told.
             let restore_result = match weak_connection
