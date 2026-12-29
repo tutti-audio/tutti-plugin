@@ -19,6 +19,7 @@ use tutti_plugin_wire::{Ask, Parent};
 /// - [`open_window`](Self::open_window) opens it in a new window. This works on every platform, and
 ///   your app does not need a window or an event loop.
 /// - [`open_in`](Self::open_in) puts it inside a window of your app. This works on Windows and X11.
+///   [`can_open_in`](Self::can_open_in) says whether it works with a window of yours.
 ///
 /// The editor stays open when you activate or deactivate the plugin. It closes when the plugin is
 /// closed or dropped, or when the server ends.
@@ -103,6 +104,40 @@ impl<'a> Editor<'a> {
         Editor { connection, plugin }
     }
 
+    /// Returns whether [`open_in`](Self::open_in) can put an editor inside `parent`, on this
+    /// window system.
+    ///
+    /// It is `true` for a window of Windows or of X11, and `false` on macOS and Wayland, and for a
+    /// window that gives no handle. Use it to decide what to show your user, for example before
+    /// you make a window for the editor. It reads the window's handle alone and asks nothing of a
+    /// server, so `open_in` can still fail.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use tutti_plugin_client::Editor;
+    /// use tutti_plugin_client::raw_window_handle::HasWindowHandle;
+    ///
+    /// # fn example(
+    /// #     editor: &mut Editor<'_>,
+    /// #     window: &impl HasWindowHandle,
+    /// # ) -> Result<(), Box<dyn std::error::Error>> {
+    /// let timeout = Duration::from_secs(10);
+    /// if Editor::can_open_in(window) {
+    ///     editor.open_in(window, 1.0).wait_timeout(timeout)?;
+    /// } else {
+    ///     editor.open_window("My synth").wait_timeout(timeout)?;
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn can_open_in(parent: &impl HasWindowHandle) -> bool {
+        window_id(parent).is_ok()
+    }
+
     /// Opens the editor in a new window with this title.
     ///
     /// The window gets the size of the editor.
@@ -139,7 +174,8 @@ impl<'a> Editor<'a> {
     /// The editor stays closed. The errors are those of [`open_window`](Self::open_window), and:
     ///
     /// - [`ErrorKind::Unsupported`]: this platform cannot show one app's window inside another
-    ///   (macOS and Wayland). Use [`open_window`](Self::open_window) there.
+    ///   (macOS and Wayland). Use [`open_window`](Self::open_window) there;
+    ///   [`can_open_in`](Self::can_open_in) tells the two apart beforehand.
     /// - [`ErrorKind::InvalidInput`]: `parent` is not a window of this platform, or `scale` is not
     ///   a positive number.
     ///
@@ -252,16 +288,25 @@ impl fmt::Debug for Editor<'_> {
 /// The id of `parent`, when it is of a window system with windows one process can put inside
 /// another's.
 fn window_id(parent: &impl HasWindowHandle) -> Result<Parent, Error> {
-    let none = |why: &str| Error::new(ErrorKind::InvalidInput, format!("open: {why}"));
     let handle = parent
         .window_handle()
-        .map_err(|_| none("the window gave no handle"))?;
-    let system = match handle.as_raw() {
+        .map_err(|_| no_parent("the window gave no handle"))?;
+    parent_from_raw(handle.as_raw())
+}
+
+/// The refusal of a parent window.
+fn no_parent(why: &str) -> Error {
+    Error::new(ErrorKind::InvalidInput, format!("open: {why}"))
+}
+
+/// The id of the window of `handle`, as [`window_id`] returns it.
+fn parent_from_raw(handle: RawWindowHandle) -> Result<Parent, Error> {
+    let system = match handle {
         RawWindowHandle::Xlib(window) => {
             // A `c_ulong`, which is 32 bits wide on some systems and 64 on others.
             return u32::try_from(i128::from(window.window))
                 .map(Parent::X11)
-                .map_err(|_| none("no X11 window has such an id"));
+                .map_err(|_| no_parent("no X11 window has such an id"));
         }
         RawWindowHandle::Xcb(window) => return Ok(Parent::X11(window.window.get())),
         RawWindowHandle::Win32(window) => {
@@ -277,4 +322,90 @@ fn window_id(parent: &impl HasWindowHandle) -> Result<Parent, Error> {
             "open: no editor can be put into a window of {system}; `open` shows it in a window of the server's"
         ),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::{NonZeroIsize, NonZeroU32};
+    use std::ptr::NonNull;
+
+    use raw_window_handle::{
+        AndroidNdkWindowHandle, AppKitWindowHandle, DrmWindowHandle, GbmWindowHandle,
+        HaikuWindowHandle, HandleError, OhosNdkWindowHandle, OrbitalWindowHandle,
+        UiKitWindowHandle, WaylandWindowHandle, WebCanvasWindowHandle,
+        WebOffscreenCanvasWindowHandle, WebWindowHandle, Win32WindowHandle, WinRtWindowHandle,
+        WindowHandle, XcbWindowHandle, XlibWindowHandle,
+    };
+
+    use super::*;
+
+    /// A window that has no handle now.
+    struct Unavailable;
+
+    impl HasWindowHandle for Unavailable {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+            Err(HandleError::Unavailable)
+        }
+    }
+
+    #[test]
+    fn a_window_of_windows_or_x11_is_a_parent_by_its_id() {
+        let id = NonZeroU32::new(0x0060_0007).unwrap();
+        let hwnd = NonZeroIsize::new(0x0001_02a4).unwrap();
+        let cases = [
+            (
+                RawWindowHandle::Xlib(XlibWindowHandle::new(0x0060_0007)),
+                Parent::X11(0x0060_0007),
+            ),
+            (
+                RawWindowHandle::Xcb(XcbWindowHandle::new(id)),
+                Parent::X11(0x0060_0007),
+            ),
+            (
+                RawWindowHandle::Win32(Win32WindowHandle::new(hwnd)),
+                Parent::Win32(0x0001_02a4),
+            ),
+        ];
+        for (handle, parent) in cases {
+            assert_eq!(parent_from_raw(handle).ok(), Some(parent), "{handle:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_of_any_other_system_is_no_parent() {
+        let pointer = NonNull::dangling();
+        let handles = [
+            RawWindowHandle::AppKit(AppKitWindowHandle::new(pointer)),
+            RawWindowHandle::Wayland(WaylandWindowHandle::new(pointer)),
+            RawWindowHandle::UiKit(UiKitWindowHandle::new(pointer)),
+            RawWindowHandle::Orbital(OrbitalWindowHandle::new(pointer)),
+            RawWindowHandle::OhosNdk(OhosNdkWindowHandle::new(pointer)),
+            RawWindowHandle::Drm(DrmWindowHandle::new(1)),
+            RawWindowHandle::Gbm(GbmWindowHandle::new(pointer)),
+            RawWindowHandle::WinRt(WinRtWindowHandle::new(pointer)),
+            RawWindowHandle::Web(WebWindowHandle::new(1)),
+            RawWindowHandle::WebCanvas(WebCanvasWindowHandle::new(pointer)),
+            RawWindowHandle::WebOffscreenCanvas(WebOffscreenCanvasWindowHandle::new(pointer)),
+            RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(pointer)),
+            RawWindowHandle::Haiku(HaikuWindowHandle::new(pointer)),
+        ];
+        for handle in handles {
+            let kind = parent_from_raw(handle).err().map(|error| error.kind());
+            assert_eq!(kind, Some(ErrorKind::Unsupported), "{handle:?}");
+        }
+    }
+
+    // `c_ulong` is wider than 32 bits on these systems alone.
+    #[cfg(all(unix, target_pointer_width = "64"))]
+    #[test]
+    fn an_x11_id_wider_than_32_bits_is_of_no_window() {
+        let handle = RawWindowHandle::Xlib(XlibWindowHandle::new(1 << 32));
+        let kind = parent_from_raw(handle).err().map(|error| error.kind());
+        assert_eq!(kind, Some(ErrorKind::InvalidInput));
+    }
+
+    #[test]
+    fn a_window_that_gives_no_handle_cannot_be_opened_in() {
+        assert!(!Editor::can_open_in(&Unavailable));
+    }
 }
