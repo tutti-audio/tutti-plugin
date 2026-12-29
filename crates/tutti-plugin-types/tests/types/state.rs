@@ -71,6 +71,82 @@ fn the_parts_are_base64_text_in_json() {
 fn text_that_is_not_base64_is_refused() {
     for text in ["Zg", "Zg=", "Z", "Zg==Zg==", "Zm 8="] {
         let json = format!(r#"{{"component":"{text}","controller":null,"pending":[]}}"#);
-        assert!(serde_json::from_str::<State>(&json).is_err(), "{text}");
+        let error = serde_json::from_str::<State>(&json).unwrap_err();
+        assert!(error.to_string().contains("not base64 text"), "{error}");
     }
+}
+
+/// A format without a null, such as TOML, leaves out the part that is `None`.
+#[cfg(feature = "serde")]
+#[test]
+fn a_state_without_a_controller_is_read() {
+    let json = r#"{"component":"Zg==","pending":[]}"#;
+    assert_eq!(
+        serde_json::from_str::<State>(json).unwrap(),
+        State::new(b"f".to_vec())
+    );
+}
+
+/// A state in a flattened field, read from a binary format that says what its values are, as
+/// MessagePack and CBOR do. The data is also base64 text, and is not taken for it.
+#[cfg(feature = "serde")]
+#[test]
+fn bytes_in_a_flattened_state_stay_as_they_are() {
+    use serde::Deserialize as _;
+    use serde::de::value::{Error, MapDeserializer, SeqDeserializer};
+    use serde::de::{Deserializer, IntoDeserializer, Visitor};
+
+    #[derive(serde::Deserialize)]
+    struct Track {
+        #[serde(flatten)]
+        plugin: State,
+    }
+
+    /// A value of such a format.
+    enum Binary {
+        Borrowed(&'static [u8]),
+        Owned(Vec<u8>),
+        EmptyList,
+    }
+
+    impl<'de> Deserializer<'de> for Binary {
+        type Error = Error;
+
+        fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+            match self {
+                Binary::Borrowed(data) => visitor.visit_borrowed_bytes(data),
+                Binary::Owned(data) => visitor.visit_byte_buf(data),
+                Binary::EmptyList => {
+                    visitor.visit_seq(SeqDeserializer::new(std::iter::empty::<u8>()))
+                }
+            }
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+            option unit unit_struct newtype_struct seq tuple tuple_struct map struct enum
+            identifier ignored_any
+        }
+
+        fn is_human_readable(&self) -> bool {
+            false
+        }
+    }
+
+    impl IntoDeserializer<'_> for Binary {
+        type Deserializer = Binary;
+
+        fn into_deserializer(self) -> Binary {
+            self
+        }
+    }
+
+    let fields = [
+        ("component", Binary::Borrowed(b"Zm9v")),
+        ("controller", Binary::Owned(vec![0, 255])),
+        ("pending", Binary::EmptyList),
+    ];
+    let track = Track::deserialize(MapDeserializer::new(fields.into_iter())).unwrap();
+    assert_eq!(track.plugin.component, b"Zm9v");
+    assert_eq!(track.plugin.controller, Some(vec![0, 255]));
 }

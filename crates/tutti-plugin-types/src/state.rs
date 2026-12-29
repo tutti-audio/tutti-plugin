@@ -32,7 +32,8 @@ pub enum StatePurpose {
 ///
 /// Store all of it in a project or a preset. It does not say which plugin it is for, so store the
 /// plugin's id beside it. With the `serde` feature you can save it in any format you like: the data is
-/// base64 text in a format for people, such as JSON, and plain bytes in a binary one.
+/// base64 text (RFC 4648, the standard alphabet with padding) in a format for people, such as JSON,
+/// and plain bytes in a binary one.
 ///
 /// # Examples
 ///
@@ -53,7 +54,7 @@ pub struct State {
     /// The data of a VST 3 plugin's edit controller, the part that goes with its window. It is
     /// `None` for a plugin with no edit controller, and empty if the controller has nothing to
     /// save.
-    #[cfg_attr(feature = "serde", serde(with = "optional_data"))]
+    #[cfg_attr(feature = "serde", serde(default, with = "optional_data"))]
     pub controller: Option<Vec<u8>>,
     /// Parameter values that the plugin may not have received yet when it was saved, so that they
     /// may be missing from [`component`](Self::component).
@@ -74,13 +75,40 @@ impl State {
     }
 }
 
-/// A plugin's data as base64 text (RFC 4648, with padding) for people, and as bytes otherwise.
+/// A plugin's data as base64 text (RFC 4648, the standard alphabet with padding) for people, and as
+/// bytes otherwise.
 #[cfg(feature = "serde")]
 mod data {
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
-    use serde::de::Error as _;
-    use serde::{Deserialize, Deserializer, Serializer};
+    use serde::de::{Error, Visitor};
+    use serde::{Deserializer, Serializer};
+
+    /// Reads base64 text, and bytes as they are: what `serde` buffers for `flatten` and untagged
+    /// enums says that it is for people also when a binary format filled it.
+    struct TextOrBytes;
+
+    impl Visitor<'_> for TextOrBytes {
+        type Value = Vec<u8>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a plugin's data as base64 text")
+        }
+
+        fn visit_str<E: Error>(self, text: &str) -> Result<Vec<u8>, E> {
+            STANDARD
+                .decode(text)
+                .map_err(|e| E::custom(format_args!("a plugin's data is not base64 text: {e}")))
+        }
+
+        fn visit_bytes<E: Error>(self, data: &[u8]) -> Result<Vec<u8>, E> {
+            Ok(data.to_vec())
+        }
+
+        fn visit_byte_buf<E: Error>(self, data: Vec<u8>) -> Result<Vec<u8>, E> {
+            Ok(data)
+        }
+    }
 
     pub(super) fn serialize<S: Serializer>(data: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
         if serializer.is_human_readable() {
@@ -94,8 +122,7 @@ mod data {
         deserializer: D,
     ) -> Result<Vec<u8>, D::Error> {
         if deserializer.is_human_readable() {
-            let text = String::deserialize(deserializer)?;
-            STANDARD.decode(text).map_err(D::Error::custom)
+            deserializer.deserialize_str(TextOrBytes)
         } else {
             serde_bytes::deserialize(deserializer)
         }
