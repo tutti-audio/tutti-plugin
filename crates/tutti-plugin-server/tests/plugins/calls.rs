@@ -157,7 +157,7 @@ fn two_servers_never_give_two_plugins_one_id() {
     let plugin_files = PluginFiles::new();
     let first = server();
     let second = Server::spawn(SERVER, Timeouts::new().with_spawn(LIMIT))
-        .recv()
+        .wait()
         .unwrap();
     let file = plugin_files.shared(Format::Clap);
     let ids = [

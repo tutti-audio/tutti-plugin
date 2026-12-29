@@ -96,7 +96,7 @@ fn main() {
                     let plugin_files = PluginFiles::new();
                     let main = main_thread();
                     let server = Server::spawn(server_path(), Timeouts::new().with_spawn(LIMIT))
-                        .recv()
+                        .wait()
                         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
                     let context = CaseContext {
                         plugin_files: &plugin_files,
@@ -116,7 +116,7 @@ fn main() {
                     let main = main_thread();
                     let screen = Screen::new(&server_path());
                     let server = Server::spawn(screen.server(), Timeouts::new().with_spawn(LIMIT))
-                        .recv()
+                        .wait()
                         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
                     let context = CaseContext {
                         plugin_files: &plugin_files,

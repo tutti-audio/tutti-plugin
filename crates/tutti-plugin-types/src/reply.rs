@@ -16,9 +16,8 @@ use crate::{Error, ErrorKind, Failed};
 /// An answer that has not arrived yet.
 ///
 /// A reply is a [`Future`], so you can await it in any executor. Without one, wait for it with
-/// [`recv`](Self::recv) or [`recv_timeout`](Self::recv_timeout), or look for it now and then with
-/// [`try_recv`](Self::try_recv). It works like the receiving end of a
-/// [channel](std::sync::mpsc) that carries one value.
+/// [`wait`](Self::wait) or [`wait_timeout`](Self::wait_timeout), or look for it now and then with
+/// [`try_wait`](Self::try_wait), as for a [child process](std::process::Child::wait).
 ///
 /// # Examples
 ///
@@ -27,8 +26,8 @@ use crate::{Error, ErrorKind, Failed};
 /// use tutti_plugin_types::Reply;
 ///
 /// let mut reply: Reply<u32> = Reply::ready(Ok(440));
-/// assert_eq!(reply.recv_timeout(Duration::from_secs(1))?, 440);
-/// assert!(reply.try_recv().is_err()); // taken
+/// assert_eq!(reply.wait_timeout(Duration::from_secs(1))?, 440);
+/// assert!(reply.try_wait().is_err()); // taken
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
@@ -51,9 +50,9 @@ use crate::{Error, ErrorKind, Failed};
 /// Some replies of a plugin in your own process are answered on one thread only, the plugin's
 /// main thread, while its run loop turns: an Audio Unit that loads, or whose window opens. Looked
 /// at from another thread they fail with [`ErrorKind::WrongThread`] and stay as they were. On
-/// that thread, [`recv`](Self::recv) fails at once with the same kind, as blocking would keep the
-/// answer from coming: await the reply, or look with [`try_recv`](Self::try_recv).
-/// [`recv_timeout`](Self::recv_timeout) and [`recv_deadline`](Self::recv_deadline) block too, so
+/// that thread, [`wait`](Self::wait) fails at once with the same kind, as blocking would keep the
+/// answer from coming: await the reply, or look with [`try_wait`](Self::try_wait).
+/// [`wait_timeout`](Self::wait_timeout) and [`wait_deadline`](Self::wait_deadline) block too, so
 /// they only ever time out.
 #[must_use = "what is answered is only seen through the reply"]
 pub struct Reply<T, E = Error> {
@@ -88,7 +87,7 @@ pub(crate) enum AnswerSource<T, E> {
     AlreadyTaken,
 }
 
-/// Wakes the thread that waits in a `recv` method.
+/// Wakes the thread that waits.
 struct UnparkThread(Thread);
 
 impl Wake for UnparkThread {
@@ -136,7 +135,7 @@ impl<T, E> Reply<T, E> {
     /// use tutti_plugin_types::Reply;
     ///
     /// let mut reply: Reply<u32> = Reply::ready(Ok(440));
-    /// assert_eq!(reply.try_recv()?, 440);
+    /// assert_eq!(reply.try_wait()?, 440);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn ready(answer: Result<T, E>) -> Reply<T, E>
@@ -185,10 +184,10 @@ impl<T, E> Reply<T, E> {
     ///
     /// # Errors
     ///
-    /// - [`TryRecvError::Empty`]: there is no answer yet.
-    /// - [`TryRecvError::Failed`]: the call failed, or [no answer will
+    /// - [`TryWaitError::Pending`]: there is no answer yet.
+    /// - [`TryWaitError::Failed`]: the call failed, or [no answer will
     ///   come](Self#when-no-answer-will-come).
-    pub fn try_recv(&mut self) -> Result<T, TryRecvError<E>> {
+    pub fn try_wait(&mut self) -> Result<T, TryWaitError<E>> {
         let is_on_answer_thread = match &self.thread_binding {
             Some(thread_binding) => thread_binding.thread == thread::current().id(),
             None => true,
@@ -200,17 +199,17 @@ impl<T, E> Reply<T, E> {
         // A look at a channel registers nothing.
         if is_on_answer_thread && let AnswerSource::Channel(receiver) = source {
             let answer = match receiver.try_recv() {
-                Ok(None) => return Err(TryRecvError::Empty),
+                Ok(None) => return Err(TryWaitError::Pending),
                 Ok(Some(answer)) => answer,
                 Err(_) => Err((self.no_answer_error)()),
             };
             *source = AnswerSource::AlreadyTaken;
-            return answer.map_err(TryRecvError::Failed);
+            return answer.map_err(TryWaitError::Failed);
         }
         let waker = self.waker.clone().unwrap_or_else(|| Waker::noop().clone());
         match self.poll_answer(&mut Context::from_waker(&waker)) {
-            Poll::Ready(answer) => answer.map_err(TryRecvError::Failed),
-            Poll::Pending => Err(TryRecvError::Empty),
+            Poll::Ready(answer) => answer.map_err(TryWaitError::Failed),
+            Poll::Pending => Err(TryWaitError::Pending),
         }
     }
 
@@ -242,14 +241,14 @@ impl<T, E> Reply<T, E> {
     ///
     /// # Errors
     ///
-    /// - [`RecvTimeoutError::Timeout`]: there was no answer in time. You can wait again.
-    /// - [`RecvTimeoutError::Failed`]: as for [`try_recv`](Self::try_recv).
+    /// - [`WaitTimeoutError::Timeout`]: there was no answer in time. You can wait again.
+    /// - [`WaitTimeoutError::Failed`]: as for [`try_wait`](Self::try_wait).
     ///
     /// See [`Reply`]'s [examples](Reply#examples).
-    pub fn recv_timeout(&mut self, timeout: Duration) -> Result<T, RecvTimeoutError<E>> {
+    pub fn wait_timeout(&mut self, timeout: Duration) -> Result<T, WaitTimeoutError<E>> {
         match self.block_until(Instant::now().checked_add(timeout)) {
-            Some(answer) => answer.map_err(RecvTimeoutError::Failed),
-            None => Err(RecvTimeoutError::Timeout),
+            Some(answer) => answer.map_err(WaitTimeoutError::Failed),
+            None => Err(WaitTimeoutError::Timeout),
         }
     }
 
@@ -259,7 +258,7 @@ impl<T, E> Reply<T, E> {
     ///
     /// # Errors
     ///
-    /// The same as [`recv_timeout`](Self::recv_timeout).
+    /// The same as [`wait_timeout`](Self::wait_timeout).
     ///
     /// # Examples
     ///
@@ -272,13 +271,13 @@ impl<T, E> Reply<T, E> {
     /// let deadline = Instant::now() + Duration::from_secs(1);
     /// let mut first: Reply<u32> = Reply::ready(Ok(1));
     /// let mut second: Reply<u32> = Reply::ready(Ok(2));
-    /// assert_eq!(first.recv_deadline(deadline)? + second.recv_deadline(deadline)?, 3);
+    /// assert_eq!(first.wait_deadline(deadline)? + second.wait_deadline(deadline)?, 3);
     /// # Ok::<(), Error>(())
     /// ```
-    pub fn recv_deadline(&mut self, deadline: Instant) -> Result<T, RecvTimeoutError<E>> {
+    pub fn wait_deadline(&mut self, deadline: Instant) -> Result<T, WaitTimeoutError<E>> {
         match self.block_until(Some(deadline)) {
-            Some(answer) => answer.map_err(RecvTimeoutError::Failed),
-            None => Err(RecvTimeoutError::Timeout),
+            Some(answer) => answer.map_err(WaitTimeoutError::Failed),
+            None => Err(WaitTimeoutError::Timeout),
         }
     }
 
@@ -288,7 +287,7 @@ impl<T, E> Reply<T, E> {
     ///
     /// The call failed, [no answer will come](Self#when-no-answer-will-come), or waiting would
     /// keep the answer from coming: see [Replies of one thread](Self#replies-of-one-thread).
-    pub fn recv(mut self) -> Result<T, E> {
+    pub fn wait(mut self) -> Result<T, E> {
         if let Some(thread_binding) = &self.thread_binding {
             let would_block_error = thread_binding.would_block_error;
             return match self.poll_answer(&mut Context::from_waker(Waker::noop())) {
@@ -325,77 +324,77 @@ impl<T, E> fmt::Debug for Reply<T, E> {
     }
 }
 
-/// Why [`Reply::try_recv`] gave no value.
+/// Why [`Reply::try_wait`] gave no value.
 #[derive(Debug)]
-pub enum TryRecvError<E = Error> {
+pub enum TryWaitError<E = Error> {
     /// No answer yet.
-    Empty,
+    Pending,
     /// The call failed.
     Failed(E),
 }
 
-impl<E: fmt::Display> fmt::Display for TryRecvError<E> {
+impl<E: fmt::Display> fmt::Display for TryWaitError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TryRecvError::Empty => f.write_str("reply: no answer yet"),
-            TryRecvError::Failed(error) => error.fmt(f),
+            TryWaitError::Pending => f.write_str("reply: no answer yet"),
+            TryWaitError::Failed(error) => error.fmt(f),
         }
     }
 }
 
-impl<E: error::Error> error::Error for TryRecvError<E> {
+impl<E: error::Error> error::Error for TryWaitError<E> {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
-            TryRecvError::Empty => None,
-            TryRecvError::Failed(error) => error.source(),
+            TryWaitError::Pending => None,
+            TryWaitError::Failed(error) => error.source(),
         }
     }
 }
 
-/// Why [`Reply::recv_timeout`] and [`Reply::recv_deadline`] gave no value.
+/// Why [`Reply::wait_timeout`] and [`Reply::wait_deadline`] gave no value.
 #[derive(Debug)]
-pub enum RecvTimeoutError<E = Error> {
+pub enum WaitTimeoutError<E = Error> {
     /// No answer in time. The call still runs, and the reply can be waited on again.
     Timeout,
     /// The call failed.
     Failed(E),
 }
 
-impl<E: fmt::Display> fmt::Display for RecvTimeoutError<E> {
+impl<E: fmt::Display> fmt::Display for WaitTimeoutError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            RecvTimeoutError::Timeout => f.write_str("reply: no answer in time"),
-            RecvTimeoutError::Failed(error) => error.fmt(f),
+            WaitTimeoutError::Timeout => f.write_str("reply: no answer in time"),
+            WaitTimeoutError::Failed(error) => error.fmt(f),
         }
     }
 }
 
-impl<E: error::Error> error::Error for RecvTimeoutError<E> {
+impl<E: error::Error> error::Error for WaitTimeoutError<E> {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
-            RecvTimeoutError::Timeout => None,
-            RecvTimeoutError::Failed(error) => error.source(),
+            WaitTimeoutError::Timeout => None,
+            WaitTimeoutError::Failed(error) => error.source(),
         }
     }
 }
 
 /// The call's own error, or [`ErrorKind::TimedOut`] for a wait that ran out, so that `?` works
 /// where an [`Error`] is returned.
-impl From<RecvTimeoutError> for Error {
-    fn from(error: RecvTimeoutError) -> Error {
+impl From<WaitTimeoutError> for Error {
+    fn from(error: WaitTimeoutError) -> Error {
         match error {
-            RecvTimeoutError::Timeout => timed_out(),
-            RecvTimeoutError::Failed(error) => error,
+            WaitTimeoutError::Timeout => timed_out(),
+            WaitTimeoutError::Failed(error) => error,
         }
     }
 }
 
 /// Drops the value the call gave back, as `From<Failed<T>>` does.
-impl<T> From<RecvTimeoutError<Failed<T>>> for Error {
-    fn from(error: RecvTimeoutError<Failed<T>>) -> Error {
+impl<T> From<WaitTimeoutError<Failed<T>>> for Error {
+    fn from(error: WaitTimeoutError<Failed<T>>) -> Error {
         match error {
-            RecvTimeoutError::Timeout => timed_out(),
-            RecvTimeoutError::Failed(failed) => failed.into(),
+            WaitTimeoutError::Timeout => timed_out(),
+            WaitTimeoutError::Failed(failed) => failed.into(),
         }
     }
 }

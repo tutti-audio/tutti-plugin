@@ -18,7 +18,7 @@ use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
 use tutti_plugin_host::Plugin;
 use tutti_plugin_host::tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice, ParamId, Reply, Setup};
-use tutti_plugin_types::{Host, PluginSource, TryRecvError};
+use tutti_plugin_types::{Host, PluginSource, TryWaitError};
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{Answer, Ask, Hello, Message, PROTOCOL, Request, VERSION};
 use tutti_rt_main_thread::MainThreadMarker;
@@ -426,13 +426,13 @@ impl Plugins {
         for mut loading in std::mem::take(&mut self.pending_loads) {
             // Before the look: one raised after it wakes the main loop again.
             loading.signal.take_raised();
-            let answer = match loading.reply.try_recv() {
+            let answer = match loading.reply.try_wait() {
                 Ok(plugin) => Ok(self.add_plugin(loading.id, plugin, loading.signal)),
-                Err(TryRecvError::Empty) => {
+                Err(TryWaitError::Pending) => {
                     self.pending_loads.push(loading);
                     continue;
                 }
-                Err(TryRecvError::Failed(error)) => Err(error),
+                Err(TryWaitError::Failed(error)) => Err(error),
             };
             any = true;
             self.send_notices(loading.id);

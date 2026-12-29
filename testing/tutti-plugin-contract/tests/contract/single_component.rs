@@ -23,7 +23,7 @@ fn load(plugin_files: &PluginFiles, class: [u8; 16]) -> (Plugin, Library) {
         unsafe { Library::new(plugin_files.single_component_library()) }.expect("the library");
     let host = Host::new("contract", "1");
     let plugin = Plugin::load(source, &host, main)
-        .try_recv()
+        .try_wait()
         .expect("the plugin");
     (plugin, library)
 }

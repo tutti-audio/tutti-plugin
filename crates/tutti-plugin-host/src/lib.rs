@@ -19,7 +19,7 @@
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! // Load the plugin.
 //! let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
-//! let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread).try_recv()?;
+//! let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread).try_wait()?;
 //!
 //! // Activate it for 48 kHz and blocks of 512 samples.
 //! let block_size = Samples::new(512);
@@ -235,8 +235,8 @@ pub use tutti_plugin_types::{
     ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
     ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId, PortRole, Ports,
     PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts, Program,
-    ProgramList, PushError, PushErrorKind, RangeError, RecvTimeoutError, Reply, RestartReasons,
-    Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError, TryRecvError,
+    ProgramList, PushError, PushErrorKind, RangeError, Reply, RestartReasons, Setup, State,
+    StatePurpose, TrackInfo, Transport, TryFromOutEventError, TryWaitError, WaitTimeoutError,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_rt_main_thread::MainThreadMarker;

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use tutti_plugin_client::{ErrorKind, Server, Timeouts, TryRecvError};
+use tutti_plugin_client::{ErrorKind, Server, Timeouts, TryWaitError};
 use tutti_plugin_wire::PROTOCOL;
 
 use crate::fault::example;
@@ -13,7 +13,7 @@ fn spawn(plugin_files: &PluginFiles, name: &str, limit: Duration) -> (ErrorKind,
     let path = plugin_files.path(&format!("{name}{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(example("plugin-server-fake"), &path).unwrap();
     let error = Server::spawn(path, Timeouts::new().with_spawn(limit))
-        .recv()
+        .wait()
         .expect_err("not a server");
     (error.kind(), error.reason().to_owned())
 }
@@ -45,7 +45,7 @@ fn a_server_that_says_nothing_or_ends_is_refused() {
         plugin_files.path("nothing"),
         Timeouts::new().with_spawn(LIMIT),
     )
-    .recv()
+    .wait()
     .expect_err("no file");
     assert_eq!(missing.kind(), ErrorKind::NotFound, "{missing}");
 }
@@ -81,7 +81,7 @@ fn a_server_is_started_without_waiting_and_ends_with_a_reply_dropped_unread() {
     let lock = path.with_extension("lock");
     // Without the limit on a start, so that only the drop can end the server.
     let mut reply = Server::spawn(&path, Timeouts::new().without_spawn());
-    assert!(matches!(reply.try_recv(), Err(TryRecvError::Empty)));
+    assert!(matches!(reply.try_wait(), Err(TryWaitError::Pending)));
     until("the server", || is_locked(&lock));
     drop(reply);
     until("the server's end", || !is_locked(&lock));

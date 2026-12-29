@@ -31,11 +31,11 @@ fn main() {
 fn is_a_server(program: &ChildProgram) -> Result<(), Failed> {
     let folder = tempfile::tempdir()?;
     let file = install(folder.path());
-    let server = Server::spawn(program, Timeouts::new().with_spawn(LIMIT)).recv()?;
+    let server = Server::spawn(program, Timeouts::new().with_spawn(LIMIT)).wait()?;
     let (mut plugin, _reports) = server
         .load(&file, &Host::new("test", "1"))
-        .recv_timeout(LIMIT)?;
-    let ports = plugin.ports().recv_timeout(LIMIT)?;
+        .wait_timeout(LIMIT)?;
+    let ports = plugin.ports().wait_timeout(LIMIT)?;
     assert!(!ports.audio_outputs.is_empty());
     assert!(server.exit_status().is_none());
     Ok(())

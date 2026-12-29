@@ -219,7 +219,7 @@ fn view_in_order(context: &CaseContext<'_>, _: &Screen) {
 }
 
 fn shown_size(plugin: &mut Plugin) -> (u32, u32) {
-    let size = editor(plugin).size().recv_timeout(LIMIT).expect("a size");
+    let size = editor(plugin).size().wait_timeout(LIMIT).expect("a size");
     (size.width, size.height)
 }
 
@@ -272,7 +272,7 @@ fn active_editor(controller: &mut Controller) -> client::Editor<'_> {
 }
 
 fn answer(mut reply: client::Reply<()>) -> Result<(), tutti_plugin_types::Error> {
-    reply.recv_timeout(LIMIT).map_err(Into::into)
+    reply.wait_timeout(LIMIT).map_err(Into::into)
 }
 
 fn open(mut editor: client::Editor<'_>) {
@@ -761,7 +761,7 @@ fn own_window_layout(context: &CaseContext<'_>, _: &Screen) {
             "adjust_size: ",
             editor(&mut plugin)
                 .adjust_size(asked)
-                .recv_timeout(LIMIT)
+                .wait_timeout(LIMIT)
                 .map(drop)
                 .map_err(Into::into),
         ),
@@ -774,10 +774,10 @@ fn own_window_layout(context: &CaseContext<'_>, _: &Screen) {
     assert_eq!(calls.of(&mut plugin), []);
     let size = editor(&mut plugin)
         .size()
-        .recv_timeout(LIMIT)
+        .wait_timeout(LIMIT)
         .expect("a size");
     assert_eq!((size.width, size.height), START);
-    let can = editor(&mut plugin).can_resize().recv_timeout(LIMIT);
+    let can = editor(&mut plugin).can_resize().wait_timeout(LIMIT);
     assert!(can.expect("answered"));
     close(plugin);
 }
@@ -802,7 +802,7 @@ fn no_embedding(context: &CaseContext<'_>, _: &Screen) {
     for handle in handles {
         let error = editor(&mut plugin)
             .open_in(&Raw(handle), 1.0)
-            .recv_timeout(LIMIT)
+            .wait_timeout(LIMIT)
             .map(drop)
             .map_err(tutti_plugin_types::Error::from)
             .expect_err("no embedding");

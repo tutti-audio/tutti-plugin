@@ -160,7 +160,7 @@ pub use preset::PresetLocation;
 pub use process_error::ProcessError;
 pub use program::{Program, ProgramList};
 pub use push::{PushError, PushErrorKind, check_place};
-pub use reply::{RecvTimeoutError, Reply, TryRecvError};
+pub use reply::{Reply, TryWaitError, WaitTimeoutError};
 pub use rgb;
 pub use setup::{Capacity, MAX_SYSEX_BYTES, ProcessMode, Setup};
 pub use source::PluginSource;

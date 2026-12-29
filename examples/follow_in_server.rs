@@ -23,7 +23,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args()
         .nth(1)
         .ok_or("usage: follow_in_server <plugin file>")?;
-    let server = Server::spawn(&program, Timeouts::new().with_spawn(TIMEOUT)).recv()?;
+    let server = Server::spawn(&program, Timeouts::new().with_spawn(TIMEOUT)).wait()?;
     // A plugin that hangs is killed with its server, and the reports say so.
     server.set_timeouts(
         Timeouts::new()
@@ -33,12 +33,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
 
     let host = Host::new("follow example", "1.0");
-    let (mut plugin, mut reports) = server.load(path, &host).recv()?;
-    let layout = Layout::default_for(&plugin.ports().recv()?);
+    let (mut plugin, mut reports) = server.load(path, &host).wait()?;
+    let layout = Layout::default_for(&plugin.ports().wait()?);
     let frames = Samples::new(BLOCK_SIZE);
     let setup = Setup::new(SampleRate::HZ_48000, MaxBlock::new(frames).unwrap(), layout);
     let mut output = Output::new(&setup.capacity);
-    let (mut controller, mut processor) = plugin.activate::<f32>(setup).recv()?;
+    let (mut controller, mut processor) = plugin.activate::<f32>(setup).wait()?;
 
     // Every parameter the plugin lets you set, halfway, in one message.
     let values: Vec<_> = controller
@@ -75,6 +75,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    controller.close(processor).recv()?;
+    controller.close(processor).wait()?;
     Ok(())
 }

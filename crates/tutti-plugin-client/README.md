@@ -27,14 +27,14 @@ use tutti_plugin_client::{Host, Server, Timeouts};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timeout = Duration::from_secs(10);
     // A program that calls `tutti_plugin_server::run`.
-    let server = Server::spawn("tutti-plugin-server", Timeouts::new().with_spawn(timeout)).recv()?;
+    let server = Server::spawn("tutti-plugin-server", Timeouts::new().with_spawn(timeout)).wait()?;
 
     let host = Host::new("my app", "1.0");
-    let (mut plugin, _reports) = server.load("Synth.clap", &host).recv_timeout(timeout)?;
-    let ports = plugin.ports().recv_timeout(timeout)?;
+    let (mut plugin, _reports) = server.load("Synth.clap", &host).wait_timeout(timeout)?;
+    let ports = plugin.ports().wait_timeout(timeout)?;
     println!("{} audio outputs", ports.audio_outputs.len());
 
-    plugin.close().recv_timeout(timeout)?;
+    plugin.close().wait_timeout(timeout)?;
     Ok(())
 }
 ```

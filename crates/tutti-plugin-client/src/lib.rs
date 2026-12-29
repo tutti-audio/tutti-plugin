@@ -25,14 +25,14 @@
 //!
 //! # fn run(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 //! let timeout = Duration::from_secs(10);
-//! let server = Server::spawn(program, Timeouts::new().with_spawn(timeout)).recv()?;
+//! let server = Server::spawn(program, Timeouts::new().with_spawn(timeout)).wait()?;
 //!
 //! let host = Host::new("my app", "1.0");
-//! let (mut plugin, _reports) = server.load("Synth.clap", &host).recv_timeout(timeout)?;
-//! let ports = plugin.ports().recv_timeout(timeout)?;
+//! let (mut plugin, _reports) = server.load("Synth.clap", &host).wait_timeout(timeout)?;
+//! let ports = plugin.ports().wait_timeout(timeout)?;
 //! println!("{} audio outputs", ports.audio_outputs.len());
 //!
-//! plugin.close().recv_timeout(timeout)?;
+//! plugin.close().wait_timeout(timeout)?;
 //! # Ok(())
 //! # }
 //! ```
@@ -78,7 +78,7 @@
 //!
 //! # What can wait
 //!
-//! Only [`Server::spawn`], the `recv` methods of a [`Reply`] and [`Processor::recv_deadline`] wait
+//! Only [`Server::spawn`], the `wait` methods of a [`Reply`] and [`Processor::recv_deadline`] wait
 //! for the server. Everything else returns at once, with two exceptions:
 //!
 //! - Dropping the last handle of a server waits for the host's notify function, if that is running.
@@ -166,8 +166,8 @@ pub use tutti_plugin_types::{
     ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
     ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId, PortRole, Ports,
     PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts, Program,
-    ProgramList, PushError, PushErrorKind, RangeError, RecvTimeoutError, Reply, RestartReasons,
-    Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError, TryRecvError,
+    ProgramList, PushError, PushErrorKind, RangeError, Reply, RestartReasons, Setup, State,
+    StatePurpose, TrackInfo, Transport, TryFromOutEventError, TryWaitError, WaitTimeoutError,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_rt_notify;

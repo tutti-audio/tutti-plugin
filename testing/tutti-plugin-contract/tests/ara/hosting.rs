@@ -51,8 +51,8 @@ pub(crate) fn example(name: &str) -> PathBuf {
 
 /// Waits for a server's answer to an ARA call.
 fn answer<T>(reply: &mut client::Reply<T, Error>) -> Result<T, Error> {
-    reply.recv_timeout(LIMIT).map_err(|e| match e {
-        client::RecvTimeoutError::Failed(error) => error,
+    reply.wait_timeout(LIMIT).map_err(|e| match e {
+        client::WaitTimeoutError::Failed(error) => error,
         other => panic!("the server did not answer: {other}"),
     })
 }
@@ -60,7 +60,7 @@ fn answer<T>(reply: &mut client::Reply<T, Error>) -> Result<T, Error> {
 /// Waits for a server's answer to a plugin call.
 fn answered<T, E: std::fmt::Display>(reply: &mut client::Reply<T, E>) -> T {
     reply
-        .recv_timeout(LIMIT)
+        .wait_timeout(LIMIT)
         .unwrap_or_else(|e| panic!("the server did not answer: {e}"))
 }
 
@@ -117,7 +117,7 @@ impl Hosting {
             example("contract-server"),
             client::Timeouts::new().with_spawn(LIMIT),
         )
-        .recv()
+        .wait()
         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
         Hosting::Server(server)
     }
@@ -206,7 +206,7 @@ impl Plugin {
                     let mut editor = plugin.editor().expect("a VST 3 plugin's handle");
                     editor
                         .open_window("no editor")
-                        .recv_timeout(LIMIT)
+                        .wait_timeout(LIMIT)
                         .expect_err("the shell makes no view");
                 }
             },
@@ -413,7 +413,7 @@ impl Initialized {
                 assert!(panicked.is_none(), "{panicked:?}");
             }
             Initialized::Remote(init) => {
-                let panicked = init.close().recv_timeout(LIMIT).expect("nothing uses it");
+                let panicked = init.close().wait_timeout(LIMIT).expect("nothing uses it");
                 assert!(panicked.is_none(), "{panicked:?}");
             }
         }
@@ -569,14 +569,14 @@ impl Document {
                 let (document, error) = failed.into_parts();
                 (Document::Local(document), error)
             }),
-            Document::Remote(document) => match document.close().recv_timeout(LIMIT) {
+            Document::Remote(document) => match document.close().wait_timeout(LIMIT) {
                 Ok(counts) => Ok(counts),
-                Err(client::RecvTimeoutError::Failed(failed)) => {
+                Err(client::WaitTimeoutError::Failed(failed)) => {
                     let (document, error) = failed.into_parts();
                     let document = document.expect("the document comes back");
                     Err((Document::Remote(document), error))
                 }
-                Err(client::RecvTimeoutError::Timeout) => panic!("no answer"),
+                Err(client::WaitTimeoutError::Timeout) => panic!("no answer"),
             },
         }
     }

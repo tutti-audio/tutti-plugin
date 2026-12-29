@@ -143,7 +143,7 @@ fn in_process(path: &std::path::Path, frames: usize, plugins: usize) -> Result<F
     let mut controllers = Vec::new();
     let mut active = Vec::new();
     for _ in 0..plugins {
-        let mut plugin = tutti_plugin_host::Plugin::load(path, &host(), main).try_recv()?;
+        let mut plugin = tutti_plugin_host::Plugin::load(path, &host(), main).try_wait()?;
         let layout = Layout::default_for(&plugin.ports()?);
         let (controller, processor) = plugin
             .activate::<f32>(setup(layout, frames)?)
@@ -206,15 +206,15 @@ fn in_server(
     spin: Duration,
 ) -> Result<Figures, Failure> {
     let server =
-        Server::spawn(std::env::current_exe()?, Timeouts::new().with_spawn(LIMIT)).recv()?;
+        Server::spawn(std::env::current_exe()?, Timeouts::new().with_spawn(LIMIT)).wait()?;
     let mut controllers = Vec::new();
     let mut active = Vec::new();
     for _ in 0..plugins {
-        let (mut plugin, _reports) = server.load(path, &host()).recv_timeout(LIMIT)?;
-        let layout = Layout::default_for(&plugin.ports().recv_timeout(LIMIT)?);
+        let (mut plugin, _reports) = server.load(path, &host()).wait_timeout(LIMIT)?;
+        let layout = Layout::default_for(&plugin.ports().wait_timeout(LIMIT)?);
         let (controller, mut processor) = plugin
             .activate::<f32>(setup(layout, frames)?)
-            .recv_timeout(LIMIT)?;
+            .wait_timeout(LIMIT)?;
         processor.set_spin(spin);
         if let (0, Some(refused)) = (active.len(), controller.realtime_error()) {
             println!("the server's audio threads have no real-time priority: {refused:?}");
@@ -264,7 +264,7 @@ fn in_server(
             .join()
     });
     for (controller, (processor, _)) in controllers.into_iter().zip(active) {
-        controller.close(processor).recv_timeout(LIMIT)?;
+        controller.close(processor).wait_timeout(LIMIT)?;
     }
     figures.map_err(|_| "the callback panicked".into())
 }

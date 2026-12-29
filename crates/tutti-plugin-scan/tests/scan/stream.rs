@@ -165,8 +165,12 @@ fn a_result_the_app_has_not_had_is_not_marked_saved() {
 
         let mut database = Database::new();
         let mut scan = scanner.scan(&mut database);
-        assert_eq!(scan.recv(), Some(Scanned::Folders { files: 0 }), "{format}");
-        assert_eq!(scan.recv(), None);
+        assert_eq!(
+            scan.wait_next(),
+            Some(Scanned::Folders { files: 0 }),
+            "{format}"
+        );
+        assert_eq!(scan.wait_next(), None);
         drop(scan);
         assert!(
             database
@@ -230,9 +234,12 @@ fn the_last_step_is_saved_by_the_drop_of_a_scan_that_ended() {
         let scanner = one(&folder, format, "own");
         let mut database = Database::new();
         let mut scan = scanner.scan(&mut database);
-        assert!(matches!(scan.recv(), Some(Scanned::Folders { files: 1 })));
-        assert!(matches!(scan.recv(), Some(Scanned::File { .. })));
-        assert_eq!(scan.recv(), None);
+        assert!(matches!(
+            scan.wait_next(),
+            Some(Scanned::Folders { files: 1 })
+        ));
+        assert!(matches!(scan.wait_next(), Some(Scanned::File { .. })));
+        assert_eq!(scan.wait_next(), None);
         assert_eq!(scan.try_next(), None);
         assert_eq!(attempts(&folder), 1, "{format}: no ask saved it");
         drop(scan);
@@ -248,7 +255,7 @@ fn a_panic_saves_nothing() {
         let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut database = Database::new();
             let mut scan = scanner.scan(&mut database);
-            while scan.recv().is_some() {}
+            while scan.wait_next().is_some() {}
             panic!("the app's save failed");
         }));
         assert!(unwound.is_err());
@@ -266,15 +273,18 @@ fn a_result_put_into_the_database_again_changes_nothing() {
             let scanner = one(&folder, format, "crasher");
             let mut database = Database::new();
             let mut scan = scanner.scan(&mut database);
-            assert!(matches!(scan.recv(), Some(Scanned::Folders { files: 1 })));
+            assert!(matches!(
+                scan.wait_next(),
+                Some(Scanned::Folders { files: 1 })
+            ));
             for _ in 0..steps {
-                assert!(matches!(scan.recv(), Some(Scanned::File { .. })));
+                assert!(matches!(scan.wait_next(), Some(Scanned::File { .. })));
             }
             drop(scan);
             let saved = database.clone();
 
             let mut scan = scanner.scan(&mut database);
-            assert!(matches!(scan.recv(), Some(Scanned::Folders { .. })));
+            assert!(matches!(scan.wait_next(), Some(Scanned::Folders { .. })));
             assert_eq!(scan.database(), &saved, "{format}, after {steps}");
         }
     }
@@ -289,8 +299,11 @@ fn a_file_is_not_opened_again_before_the_next_ask() {
         let scanner = one(&folder, format, "crasher");
         let mut database = Database::new();
         let mut scan = scanner.scan(&mut database);
-        assert!(matches!(scan.recv(), Some(Scanned::Folders { files: 1 })));
-        assert!(matches!(scan.recv(), Some(Scanned::File { .. })));
+        assert!(matches!(
+            scan.wait_next(),
+            Some(Scanned::Folders { files: 1 })
+        ));
+        assert!(matches!(scan.wait_next(), Some(Scanned::File { .. })));
         thread::sleep(Duration::from_millis(500));
         assert_eq!(attempts(&folder), 1, "{format}");
     }
@@ -305,13 +318,16 @@ fn a_crash_that_was_not_saved_is_taken_up_as_a_crash() {
         let scanner = one(&folder, format, "crasher");
         let mut lost = Database::new();
         let mut scan = scanner.scan(&mut lost);
-        assert!(matches!(scan.recv(), Some(Scanned::Folders { files: 1 })));
-        assert!(matches!(scan.recv(), Some(Scanned::File { .. })));
+        assert!(matches!(
+            scan.wait_next(),
+            Some(Scanned::Folders { files: 1 })
+        ));
+        assert!(matches!(scan.wait_next(), Some(Scanned::File { .. })));
         drop(scan);
 
         let mut database = Database::new();
         let mut scan = scanner.scan(&mut database);
-        assert!(matches!(scan.recv(), Some(Scanned::Folders { .. })));
+        assert!(matches!(scan.wait_next(), Some(Scanned::Folders { .. })));
         let status = &scan.database().records().next().expect("a record").status;
         assert!(
             matches!(status, Status::Suspected(failure)
@@ -333,9 +349,9 @@ fn a_crash_is_confirmed_by_runs_that_end_before_they_save_it() {
         for _ in 0..4 {
             let mut database = saved.clone();
             let mut scan = scanner.scan(&mut database);
-            assert!(matches!(scan.recv(), Some(Scanned::Folders { .. })));
+            assert!(matches!(scan.wait_next(), Some(Scanned::Folders { .. })));
             saved = scan.database().clone();
-            scan.recv();
+            scan.wait_next();
         }
         let status = &saved.records().next().expect("a record").status;
         assert!(matches!(status, Status::Failed(_)), "{format}: {status:?}");

@@ -80,7 +80,7 @@ fn preset(class: &str) -> Vec<u8> {
 
 fn list(folder: &TempDir, scanner: Scanner) -> Result<Presets, PresetsError> {
     let database = database(folder.path());
-    scanner.presets(&database.preferred(&id()).unwrap()).recv()
+    scanner.presets(&database.preferred(&id()).unwrap()).wait()
 }
 
 fn scanner(folder: &TempDir) -> Scanner {

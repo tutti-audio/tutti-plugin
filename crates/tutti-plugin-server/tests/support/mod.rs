@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use tutti_plugin_client::{
-    Notice, Plugin, RecvTimeoutError, Reply, Report, Reports, Server, Timeouts,
+    Notice, Plugin, Reply, Report, Reports, Server, Timeouts, WaitTimeoutError,
 };
 use tutti_plugin_db::{ClapId, ClassUid, Format, PluginId};
 use tutti_plugin_types::{Host, PluginSource};
@@ -28,15 +28,15 @@ pub(crate) fn get<T, E: std::error::Error>(reply: Reply<T, E>) -> T {
 /// What a reply answered, a value or an error.
 #[track_caller]
 pub(crate) fn answer<T, E: std::error::Error>(mut reply: Reply<T, E>) -> Result<T, E> {
-    reply.recv_timeout(LIMIT).map_err(|e| match e {
-        RecvTimeoutError::Failed(error) => error,
-        RecvTimeoutError::Timeout => panic!("the server did not answer"),
+    reply.wait_timeout(LIMIT).map_err(|e| match e {
+        WaitTimeoutError::Failed(error) => error,
+        WaitTimeoutError::Timeout => panic!("the server did not answer"),
     })
 }
 
 pub(crate) fn server() -> Server {
     Server::spawn(SERVER, Timeouts::new().with_spawn(LIMIT))
-        .recv()
+        .wait()
         .expect("the server starts")
 }
 

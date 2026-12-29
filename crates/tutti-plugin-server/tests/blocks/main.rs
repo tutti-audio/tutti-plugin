@@ -312,7 +312,7 @@ fn deactivation_waits_for_the_block_that_runs() {
     // The server's main thread is free while its audio thread is in the plugin.
     let other = plugin_files.shared(Format::Clap);
     drop(load(&server, &other));
-    assert!(deactivated.try_recv().is_err(), "the block still runs");
+    assert!(deactivated.try_wait().is_err(), "the block still runs");
     release.now();
     let deactivated = get(deactivated);
     let mut plugin = deactivated.plugin;
@@ -334,7 +334,7 @@ fn a_stuck_deactivation_passes_its_limit_while_other_calls_are_answered() {
     let mut ended = server.ended();
     let start = Instant::now();
     let exit = loop {
-        if let Ok(exit) = ended.try_recv() {
+        if let Ok(exit) = ended.try_wait() {
             break exit;
         }
         assert!(start.elapsed() < LIMIT, "never past its limit");
@@ -487,7 +487,7 @@ fn a_restored_value_is_told_when_the_call_after_it_fails() {
     let mut failed = controller.load_preset(PresetLocation::Plugin, None);
     get(restored);
     failed
-        .recv_timeout(LIMIT)
+        .wait_timeout(LIMIT)
         .expect_err("a VST 3 plugin loads no preset");
     // Answered after the value was told.
     get(controller.save(StatePurpose::Project));

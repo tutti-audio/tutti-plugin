@@ -217,7 +217,7 @@ fn merge_values(values: &mut Vec<(ParamId, Normalized)>, over: Vec<(ParamId, Nor
 ///
 /// fn turn_first(controller: &mut Controller) -> Result<(), Box<dyn std::error::Error>> {
 ///     let timeout = Duration::from_secs(10);
-///     let params = controller.params().recv_timeout(timeout)?;
+///     let params = controller.params().wait_timeout(timeout)?;
 ///     let Some(Ok(param)) = params.first() else {
 ///         return Ok(());
 ///     };
@@ -225,19 +225,19 @@ fn merge_values(values: &mut Vec<(ParamId, Normalized)>, over: Vec<(ParamId, Nor
 ///
 ///     // `set` does not wait. The plugin gets the value with the next block.
 ///     controller.set(param.id(), middle)?;
-///     let value = controller.value(param.id()).recv_timeout(timeout)?;
-///     let text = controller.value_to_text(param.id(), value).recv_timeout(timeout)?;
+///     let value = controller.value(param.id()).wait_timeout(timeout)?;
+///     let text = controller.value_to_text(param.id(), value).wait_timeout(timeout)?;
 ///     println!("{} is now {text}", param.name());
 ///
 ///     // The same in the plugin's own unit, and from text.
-///     let plain = controller.to_plain(param.id(), value).recv_timeout(timeout)?;
-///     let again = controller.to_normalized(param.id(), plain).recv_timeout(timeout)?;
-///     let typed = controller.text_to_value(param.id(), &text).recv_timeout(timeout)?;
+///     let plain = controller.to_plain(param.id(), value).wait_timeout(timeout)?;
+///     let again = controller.to_normalized(param.id(), plain).wait_timeout(timeout)?;
+///     let typed = controller.text_to_value(param.id(), &text).wait_timeout(timeout)?;
 ///     println!("{again:?} {typed:?}");
 ///
 ///     // The state holds the value too.
-///     let state = controller.save(StatePurpose::Project).recv_timeout(timeout)?;
-///     controller.restore(&state, StatePurpose::Project).recv_timeout(timeout)?;
+///     let state = controller.save(StatePurpose::Project).wait_timeout(timeout)?;
+///     controller.restore(&state, StatePurpose::Project).wait_timeout(timeout)?;
 ///     Ok(())
 /// }
 /// ```
@@ -253,7 +253,7 @@ fn merge_values(values: &mut Vec<(ParamId, Normalized)>, over: Vec<(ParamId, Nor
 ///     controller: Controller,
 ///     processor: Processor<f32>,
 /// ) -> Result<(), Box<dyn std::error::Error>> {
-///     let deactivated = controller.deactivate(processor).recv_timeout(Duration::from_secs(10))?;
+///     let deactivated = controller.deactivate(processor).wait_timeout(Duration::from_secs(10))?;
 ///     // The plugin is loaded still, and can be activated again.
 ///     let plugin = deactivated.plugin;
 ///     # let _ = plugin;
@@ -414,7 +414,7 @@ impl Controller {
     /// use std::time::Duration;
     ///
     /// # fn example(controller: &mut tutti_plugin_client::Controller) -> Result<(), Box<dyn std::error::Error>> {
-    /// controller.set_bypass(true).recv_timeout(Duration::from_secs(10))?;
+    /// controller.set_bypass(true).wait_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
     /// ```
@@ -790,7 +790,7 @@ impl Controller {
     /// # fn example(controller: &mut Controller, id: ParamId) -> Result<(), Box<dyn std::error::Error>> {
     /// controller
     ///     .show_automation(id, AutomationState::Playing, None)
-    ///     .recv_timeout(Duration::from_secs(10))?;
+    ///     .wait_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
     /// ```
@@ -834,7 +834,7 @@ impl Controller {
     /// };
     /// controller
     ///     .show_mapping(id, Some(&mapping))
-    ///     .recv_timeout(Duration::from_secs(10))?;
+    ///     .wait_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
     /// ```
@@ -855,7 +855,7 @@ impl Controller {
     /// use std::time::Duration;
     ///
     /// # fn example(controller: &mut tutti_plugin_client::Controller) -> Result<(), Box<dyn std::error::Error>> {
-    /// let lists = controller.programs().recv_timeout(Duration::from_secs(10))?;
+    /// let lists = controller.programs().wait_timeout(Duration::from_secs(10))?;
     /// if let Some((list, program)) = lists.first().and_then(|list| Some((list, list.programs.get(1)?))) {
     ///     controller.set(list.param, program.value)?;
     /// }
@@ -875,7 +875,7 @@ impl Controller {
     /// use std::time::Duration;
     ///
     /// # fn example(controller: &mut tutti_plugin_client::Controller) -> Result<(), Box<dyn std::error::Error>> {
-    /// let entries = controller.menu_items(None).recv_timeout(Duration::from_secs(10))?;
+    /// let entries = controller.menu_items(None).wait_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
     /// ```
@@ -897,7 +897,7 @@ impl Controller {
     /// #     picked: MenuAction,
     /// # ) -> Result<(), Box<dyn std::error::Error>> {
     /// // `picked` is the action of the entry your user picked in your menu.
-    /// controller.run_menu_item(picked).recv_timeout(Duration::from_secs(10))?;
+    /// controller.run_menu_item(picked).wait_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
     /// ```
@@ -979,7 +979,7 @@ impl Controller {
     /// # fn example(controller: &mut tutti_plugin_client::Controller) -> Result<(), Box<dyn std::error::Error>> {
     /// // A preset built into the plugin.
     /// let mut reply = controller.load_preset(PresetLocation::Plugin, Some("warm-pad"));
-    /// reply.recv_timeout(Duration::from_secs(10))?;
+    /// reply.wait_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
     /// ```

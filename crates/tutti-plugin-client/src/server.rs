@@ -45,10 +45,10 @@ pub(crate) fn next_id() -> InstanceId {
 ///
 /// # fn example(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 /// let timeout = Duration::from_secs(10);
-/// let server = Server::spawn(program, Timeouts::new().with_spawn(timeout)).recv()?;
+/// let server = Server::spawn(program, Timeouts::new().with_spawn(timeout)).wait()?;
 ///
 /// let host = Host::new("my app", "1.0");
-/// let (plugin, reports) = server.load("Synth.clap", &host).recv_timeout(timeout)?;
+/// let (plugin, reports) = server.load("Synth.clap", &host).wait_timeout(timeout)?;
 /// # Ok(())
 /// # }
 /// ```

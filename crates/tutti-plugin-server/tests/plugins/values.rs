@@ -413,7 +413,7 @@ fn a_value_written_from_another_thread_during_a_restore_stays() {
         // restore did to the ones made while it was unanswered.
         stop.send(()).expect("the writer");
         let (given, last) = writer.join().expect("no panic");
-        while restored.try_recv().is_err() {
+        while restored.try_wait().is_err() {
             active.flush();
         }
         active.flush();

@@ -51,21 +51,21 @@
 //!
 //! # fn run(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 //! let limit = Duration::from_secs(10);
-//! let server = Server::spawn(program, Timeouts::new().with_spawn(limit)).recv()?;
+//! let server = Server::spawn(program, Timeouts::new().with_spawn(limit)).wait()?;
 //! let (mut plugin, _reports) = server
 //!     .load("/usr/lib/clap/example.clap", &Host::new("my host", "1.0"))
-//!     .recv_timeout(limit)?;
+//!     .wait_timeout(limit)?;
 //!
-//! let Some(factory) = plugin.ara_factory().recv_timeout(limit)? else {
+//! let Some(factory) = plugin.ara_factory().wait_timeout(limit)? else {
 //!     return Ok(());
 //! };
 //! let initialized = factory
 //!     .initialize(Generation::V2_3Final, AssertMode::Count)
-//!     .recv_timeout(limit)?;
+//!     .wait_timeout(limit)?;
 //! let services = HostServices::builder(Audio).with_model_updates().build();
 //! let mut document = initialized
 //!     .create_controller(services, &DocumentProperties::new().with_name("song"))
-//!     .recv_timeout(limit)?;
+//!     .wait_timeout(limit)?;
 //!
 //! let (context, sequence) = (MusicalContextId::new(1), RegionSequenceId::new(1));
 //! let (source, modification) = (AudioSourceId::new(1), AudioModificationId::new(1));
@@ -97,39 +97,39 @@
 //!         second,
 //!     ),
 //! );
-//! let outcome = edit.finish().recv_timeout(limit)?;
-//! assert!(outcome.is_ok(), "{:?}", outcome.errors);
-//! document.enable_samples_access(source).recv_timeout(limit)?;
+//! let edited = edit.finish().wait_timeout(limit)?;
+//! assert!(edited.is_ok(), "{:?}", edited.errors);
+//! document.enable_samples_access(source).wait_timeout(limit)?;
 //!
 //! let renderer = Roles::PLAYBACK_RENDERER;
 //! let mut bound = plugin
 //!     .bind_ara(&document, renderer, renderer)
-//!     .recv_timeout(limit)?;
+//!     .wait_timeout(limit)?;
 //! plugin
 //!     .ara_playback_renderer(&mut bound)?
 //!     .add_region(region)
-//!     .recv_timeout(limit)?;
+//!     .wait_timeout(limit)?;
 //! // From here on, activate the plugin and use it like any other.
 //!
 //! document.notify_model_updates();
 //! for event in document.events() {
 //!     println!("{event:?}");
 //! }
-//! let (info, archive) = document.store(None).recv_timeout(limit)?;
+//! let (info, archive) = document.store(None).wait_timeout(limit)?;
 //!
 //! // Close the plugin first, then remove the objects, and close the document and ARA.
-//! plugin.close().recv_timeout(limit)?;
+//! plugin.close().wait_timeout(limit)?;
 //! drop(bound);
-//! document.disable_samples_access(source).recv_timeout(limit)?;
+//! document.disable_samples_access(source).wait_timeout(limit)?;
 //! let mut edit = document.edit();
 //! edit.destroy_playback_region(region);
 //! edit.destroy_audio_modification(modification);
 //! edit.destroy_audio_source(source);
 //! edit.destroy_region_sequence(sequence);
 //! edit.destroy_musical_context(context);
-//! edit.finish().recv_timeout(limit)?;
-//! document.close().recv_timeout(limit)?;
-//! let panic = initialized.close().recv_timeout(limit)?;
+//! edit.finish().wait_timeout(limit)?;
+//! document.close().wait_timeout(limit)?;
+//! let panic = initialized.close().wait_timeout(limit)?;
 //! assert!(panic.is_none(), "{panic:?}");
 //! # let _ = (info, archive);
 //! # Ok(())

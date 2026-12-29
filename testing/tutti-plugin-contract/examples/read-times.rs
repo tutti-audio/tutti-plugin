@@ -87,7 +87,7 @@ fn shell_id() -> PluginId {
 }
 
 fn get<T, E: std::fmt::Display>(mut reply: client::Reply<T, E>) -> T {
-    reply.recv_timeout(LIMIT).unwrap_or_else(|e| panic!("{e}"))
+    reply.wait_timeout(LIMIT).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The command that times `reads` stereo reads of `frames` frames.
@@ -130,7 +130,7 @@ fn in_process(plugin: &Path) -> Vec<(f64, f64)> {
     let library = unsafe { Library::new(plugin) }.expect("the library opens");
     let main = tutti_plugin_host::MainThreadMarker::new().expect("the main thread");
     let loaded = tutti_plugin_host::Plugin::load(source(plugin), &host(), main)
-        .try_recv()
+        .try_wait()
         .expect("loads");
     let factory = loaded.ara_factory(main).expect("readable").expect("ARA");
     let initialized = factory
@@ -165,7 +165,7 @@ fn through_a_server(dir: &Path, plugin: &Path) -> Vec<(f64, f64)> {
     let exe = dir.join(name("ara-log-server"));
     std::fs::copy(built, &exe).expect("`cargo build -p tutti-plugin-contract --examples` first");
     let server = client::Server::spawn(exe, client::Timeouts::new().with_spawn(LIMIT))
-        .recv()
+        .wait()
         .expect("starts");
     let (loaded, _reports) = get(server.load(source(plugin), &host()));
     let factory = get(loaded.ara_factory()).expect("ARA");

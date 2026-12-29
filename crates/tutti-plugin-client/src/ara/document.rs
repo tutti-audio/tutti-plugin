@@ -114,12 +114,12 @@ impl<T> CloseError<T> {
     /// ```no_run
     /// use std::time::Duration;
     ///
-    /// use tutti_plugin_client::RecvTimeoutError;
+    /// use tutti_plugin_client::WaitTimeoutError;
     /// use tutti_plugin_client::ara::DocumentController;
     ///
     /// fn close(document: DocumentController) -> Option<DocumentController> {
-    ///     match document.close().recv_timeout(Duration::from_secs(10)) {
-    ///         Err(RecvTimeoutError::Failed(refused)) => refused.into_inner(),
+    ///     match document.close().wait_timeout(Duration::from_secs(10)) {
+    ///         Err(WaitTimeoutError::Failed(refused)) => refused.into_inner(),
     ///         _ => None,
     ///     }
     /// }
@@ -423,7 +423,7 @@ impl DocumentController {
     /// use tutti_plugin_client::tutti_ara::AudioModificationId;
     ///
     /// fn ask(document: &DocumentController, id: AudioModificationId) -> Result<(), Box<dyn std::error::Error>> {
-    ///     let answer = document.preserves_source_signal(id).recv_timeout(Duration::from_secs(10))?;
+    ///     let answer = document.preserves_source_signal(id).wait_timeout(Duration::from_secs(10))?;
     ///     println!("{answer:?}");
     ///     Ok(())
     /// }
@@ -470,7 +470,7 @@ impl DocumentController {
     /// use tutti_plugin_client::tutti_ara::AudioSourceId;
     ///
     /// fn ask(document: &DocumentController, id: AudioSourceId) -> Result<(), Box<dyn std::error::Error>> {
-    ///     let answer = document.algorithm_for(id).recv_timeout(Duration::from_secs(10))?;
+    ///     let answer = document.algorithm_for(id).wait_timeout(Duration::from_secs(10))?;
     ///     println!("{answer:?}");
     ///     Ok(())
     /// }

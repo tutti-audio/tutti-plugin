@@ -32,18 +32,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args()
         .nth(1)
         .ok_or("usage: play_in_server <plugin file>")?;
-    let server = Server::spawn(&program, Timeouts::new().with_spawn(TIMEOUT)).recv()?;
+    let server = Server::spawn(&program, Timeouts::new().with_spawn(TIMEOUT)).wait()?;
 
     // The plugin is in another process, so each call returns a `Reply` to wait for.
     let host = Host::new("play example", "1.0");
-    let (mut plugin, _reports) = server.load(path, &host).recv_timeout(TIMEOUT)?;
+    let (mut plugin, _reports) = server.load(path, &host).wait_timeout(TIMEOUT)?;
 
     // Use the audio inputs and outputs the plugin has switched on by default.
-    let layout = Layout::default_for(&plugin.ports().recv_timeout(TIMEOUT)?);
+    let layout = Layout::default_for(&plugin.ports().wait_timeout(TIMEOUT)?);
     let frames = Samples::new(BLOCK_SIZE);
     let setup = Setup::new(SampleRate::HZ_48000, MaxBlock::new(frames).unwrap(), layout);
     let mut output = Output::new(&setup.capacity);
-    let (controller, mut processor) = plugin.activate::<f32>(setup).recv_timeout(TIMEOUT)?;
+    let (controller, mut processor) = plugin.activate::<f32>(setup).wait_timeout(TIMEOUT)?;
 
     // Start middle C at the beginning of the first block.
     let note = Event::NoteOn {
@@ -81,6 +81,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (processor, peak) = audio_thread.join().expect("the audio thread panicked")?;
     println!("played for one second, peak level {peak}");
 
-    controller.close(processor).recv_timeout(TIMEOUT)?;
+    controller.close(processor).wait_timeout(TIMEOUT)?;
     Ok(())
 }

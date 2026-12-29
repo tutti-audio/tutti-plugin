@@ -9,13 +9,13 @@ use std::thread;
 use std::time::Duration;
 
 use tutti_plugin_types::hosting::{self, ReplySender};
-use tutti_plugin_types::{Error, ErrorKind, RecvTimeoutError, Reply, TryRecvError};
+use tutti_plugin_types::{Error, ErrorKind, Reply, TryWaitError, WaitTimeoutError};
 
 /// A bound that only guards a hang.
 const HANG_GUARD: Duration = Duration::from_secs(30);
 
 fn gone(reply: &mut Reply<u32>) -> bool {
-    matches!(reply.try_recv(), Err(TryRecvError::Failed(error)) if error.kind() == ErrorKind::Gone)
+    matches!(reply.try_wait(), Err(TryWaitError::Failed(error)) if error.kind() == ErrorKind::Gone)
 }
 
 /// Says each time it is woken.
@@ -77,15 +77,15 @@ fn a_look_between_two_polls_leaves_the_task_to_be_woken() {
     let (waker, woken) = waker_that_sends("task");
     let (reply_sender, mut reply) = hosting::channel::<u32, Error>();
     assert!(poll(&mut reply, &waker).is_pending());
-    assert_eq!(reply.try_recv().ok(), None);
+    assert_eq!(reply.try_wait().ok(), None);
     reply_sender.send(Ok(1));
     assert_eq!(woken.try_iter().collect::<Vec<_>>(), ["task"]);
 
     let (reply_sender, mut reply) = hosting::channel::<u32, Error>();
     assert!(poll(&mut reply, &waker).is_pending());
     assert!(matches!(
-        reply.recv_timeout(Duration::from_millis(1)),
-        Err(RecvTimeoutError::Timeout)
+        reply.wait_timeout(Duration::from_millis(1)),
+        Err(WaitTimeoutError::Timeout)
     ));
     // The wait took the task's place for a while, so the task is woken to poll again.
     assert_eq!(woken.try_iter().collect::<Vec<_>>(), ["task"]);
@@ -107,7 +107,7 @@ fn a_look_asks_with_the_waker_of_the_task() {
         }
     });
     assert!(poll(&mut reply, &waker).is_pending());
-    assert_eq!(reply.try_recv().ok(), None);
+    assert_eq!(reply.try_wait().ok(), None);
     kept.lock()
         .expect("unpoisoned")
         .take()
@@ -120,7 +120,7 @@ fn a_look_asks_with_the_waker_of_the_task() {
 fn a_wait_returns_what_another_thread_sends() {
     let (reply_sender, reply) = hosting::channel::<u32, Error>();
     let (sender, answer) = mpsc::channel();
-    let waits = thread::spawn(move || sender.send(reply.recv().ok()));
+    let waits = thread::spawn(move || sender.send(reply.wait().ok()));
     reply_sender.send(Ok(1));
     assert_eq!(answer.recv_timeout(HANG_GUARD), Ok(Some(1)));
     waits.join().expect("no panic").expect("received");
@@ -138,7 +138,7 @@ fn a_waker_that_sends_and_looks_in_its_wake_does_not_hang() {
         fn wake(self: Arc<Self>) {
             if let Some((reply_sender, mut reply)) = self.0.lock().expect("unpoisoned").take() {
                 reply_sender.send(Ok(2));
-                let _ = self.1.send(reply.try_recv().ok());
+                let _ = self.1.send(reply.try_wait().ok());
             }
         }
     }
@@ -180,24 +180,24 @@ fn a_reply_of_one_thread_stays_as_it_was_on_another() {
             _ => Poll::Ready(Ok(7)),
         }
     });
-    let kind = |error: TryRecvError<Error>| match error {
-        TryRecvError::Failed(error) => error.kind(),
-        TryRecvError::Empty => panic!("an error"),
+    let kind = |error: TryWaitError<Error>| match error {
+        TryWaitError::Failed(error) => error.kind(),
+        TryWaitError::Pending => panic!("an error"),
     };
     let mut reply = thread::spawn(move || {
         assert_eq!(
-            kind(reply.try_recv().expect_err("there")),
+            kind(reply.try_wait().expect_err("there")),
             ErrorKind::WrongThread
         );
         reply
     })
     .join()
     .expect("no panic");
-    assert!(matches!(reply.try_recv(), Err(TryRecvError::Empty)));
-    assert_eq!(reply.try_recv().expect("here"), 7);
+    assert!(matches!(reply.try_wait(), Err(TryWaitError::Pending)));
+    assert_eq!(reply.try_wait().expect("here"), 7);
     let pending: Reply<u32> = hosting::on_this_thread(|_| Poll::Pending);
     assert_eq!(
-        pending.recv().expect_err("at once").kind(),
+        pending.wait().expect_err("at once").kind(),
         ErrorKind::WrongThread
     );
 }

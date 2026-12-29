@@ -25,12 +25,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args()
         .nth(1)
         .ok_or("usage: window <plugin file>")?;
-    let server = Server::spawn(&program, Timeouts::new().with_spawn(TIMEOUT)).recv()?;
+    let server = Server::spawn(&program, Timeouts::new().with_spawn(TIMEOUT)).wait()?;
     let host = Host::new("window example", "1.0");
-    let (mut plugin, _reports) = server.load(path, &host).recv_timeout(TIMEOUT)?;
+    let (mut plugin, _reports) = server.load(path, &host).wait_timeout(TIMEOUT)?;
 
     let mut editor = plugin.editor().ok_or("this plugin has no window")?;
-    editor.open_window("My plugin").recv_timeout(TIMEOUT)?;
+    editor.open_window("My plugin").wait_timeout(TIMEOUT)?;
     println!("the window is open");
 
     // A real app would check this from its own event loop.

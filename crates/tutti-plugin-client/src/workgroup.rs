@@ -43,7 +43,7 @@ impl Server {
     ///     let workgroup = Workgroup::of_device(device)?;
     ///     server
     ///         .set_workgroup(Some(&workgroup))
-    ///         .recv_timeout(Duration::from_secs(10))?;
+    ///         .wait_timeout(Duration::from_secs(10))?;
     ///     Ok(())
     /// }
     /// ```

@@ -181,8 +181,8 @@ impl fmt::Debug for ExtensionInstance {
 ///     region: PlaybackRegionId,
 /// ) -> Result<(), Box<dyn std::error::Error>> {
 ///     let timeout = Duration::from_secs(10);
-///     from.0.ara_playback_renderer(from.1)?.remove_region(region).recv_timeout(timeout)?;
-///     to.0.ara_playback_renderer(to.1)?.add_region(region).recv_timeout(timeout)?;
+///     from.0.ara_playback_renderer(from.1)?.remove_region(region).wait_timeout(timeout)?;
+///     to.0.ara_playback_renderer(to.1)?.add_region(region).wait_timeout(timeout)?;
 ///     Ok(())
 /// }
 /// ```
@@ -235,10 +235,10 @@ impl PlaybackRenderer<'_> {
 ///     track: RegionSequenceId,
 /// ) -> Result<(), Box<dyn std::error::Error>> {
 ///     let timeout = Duration::from_secs(10);
-///     renderer.add_region(region).recv_timeout(timeout)?;
-///     renderer.remove_region(region).recv_timeout(timeout)?;
-///     renderer.add_sequence(track).recv_timeout(timeout)?;
-///     renderer.remove_sequence(track).recv_timeout(timeout)?;
+///     renderer.add_region(region).wait_timeout(timeout)?;
+///     renderer.remove_region(region).wait_timeout(timeout)?;
+///     renderer.add_sequence(track).wait_timeout(timeout)?;
+///     renderer.remove_sequence(track).wait_timeout(timeout)?;
 ///     Ok(())
 /// }
 /// ```
@@ -307,8 +307,8 @@ impl EditorRenderer<'_> {
 /// ) -> Result<(), Box<dyn std::error::Error>> {
 ///     let timeout = Duration::from_secs(10);
 ///     let selection = ViewSelection::new().with_regions([selected]);
-///     view.notify_selection(&selection).recv_timeout(timeout)?;
-///     view.notify_hide_sequences(&[hidden]).recv_timeout(timeout)?;
+///     view.notify_selection(&selection).wait_timeout(timeout)?;
+///     view.notify_hide_sequences(&[hidden]).wait_timeout(timeout)?;
 ///     Ok(())
 /// }
 /// ```

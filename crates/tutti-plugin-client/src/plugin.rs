@@ -43,20 +43,20 @@ pub(crate) struct Identity {
 ///
 /// fn show_first(plugin: &mut Plugin) -> Result<(), Box<dyn std::error::Error>> {
 ///     let timeout = Duration::from_secs(10);
-///     let params = plugin.params().recv_timeout(timeout)?;
+///     let params = plugin.params().wait_timeout(timeout)?;
 ///     let Some(Ok(param)) = params.first() else {
 ///         return Ok(());
 ///     };
 ///
 ///     // A normalized value runs from 0 to 1. A plain one is in the plugin's own unit.
-///     let value = plugin.value(param.id()).recv_timeout(timeout)?;
-///     let text = plugin.value_to_text(param.id(), value).recv_timeout(timeout)?;
-///     let plain = plugin.to_plain(param.id(), value).recv_timeout(timeout)?;
+///     let value = plugin.value(param.id()).wait_timeout(timeout)?;
+///     let text = plugin.value_to_text(param.id(), value).wait_timeout(timeout)?;
+///     let plain = plugin.to_plain(param.id(), value).wait_timeout(timeout)?;
 ///     println!("{}: {text} ({plain})", param.name());
 ///
 ///     // And back again.
-///     let typed = plugin.text_to_value(param.id(), &text).recv_timeout(timeout)?;
-///     let normalized = plugin.to_normalized(param.id(), plain).recv_timeout(timeout)?;
+///     let typed = plugin.text_to_value(param.id(), &text).wait_timeout(timeout)?;
+///     let normalized = plugin.to_normalized(param.id(), plain).wait_timeout(timeout)?;
 ///     println!("{typed:?} {normalized:?}");
 ///     Ok(())
 /// }
@@ -71,9 +71,9 @@ pub(crate) struct Identity {
 ///
 /// fn save_and_close(mut plugin: Plugin) -> Result<(), Box<dyn std::error::Error>> {
 ///     let timeout = Duration::from_secs(10);
-///     let state = plugin.save(StatePurpose::Project).recv_timeout(timeout)?;
-///     plugin.restore(&state, StatePurpose::Project).recv_timeout(timeout)?;
-///     plugin.close().recv_timeout(timeout)?;
+///     let state = plugin.save(StatePurpose::Project).wait_timeout(timeout)?;
+///     plugin.restore(&state, StatePurpose::Project).wait_timeout(timeout)?;
+///     plugin.close().wait_timeout(timeout)?;
 ///     Ok(())
 /// }
 /// ```
@@ -89,12 +89,12 @@ pub(crate) struct Identity {
 ///
 /// fn play(mut plugin: Plugin) -> Result<(), Box<dyn std::error::Error>> {
 ///     let timeout = Duration::from_secs(10);
-///     let layout = Layout::default_for(&plugin.ports().recv_timeout(timeout)?);
+///     let layout = Layout::default_for(&plugin.ports().wait_timeout(timeout)?);
 ///     let block = MaxBlock::new(Samples::new(512)).unwrap();
 ///     let setup = Setup::new(SampleRate::HZ_48000, block, layout);
-///     let (controller, processor) = plugin.activate::<f32>(setup).recv_timeout(timeout)?;
+///     let (controller, processor) = plugin.activate::<f32>(setup).wait_timeout(timeout)?;
 ///     // `processor` goes to the audio thread. Once it is back:
-///     controller.close(processor).recv_timeout(timeout)?;
+///     controller.close(processor).wait_timeout(timeout)?;
 ///     Ok(())
 /// }
 /// ```
@@ -190,12 +190,12 @@ impl Plugin {
     ///
     /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
     /// let timeout = Duration::from_secs(10);
-    /// let configs = plugin.port_configs().recv_timeout(timeout)?;
+    /// let configs = plugin.port_configs().wait_timeout(timeout)?;
     /// if let Some(most) = configs.iter().max_by_key(|config| config.audio_outputs) {
-    ///     plugin.select_port_config(most.id).recv_timeout(timeout)?;
+    ///     plugin.select_port_config(most.id).wait_timeout(timeout)?;
     /// }
     /// // Read the ports after selecting, and activate with a layout made from them.
-    /// let layout = Layout::default_for(&plugin.ports().recv_timeout(timeout)?);
+    /// let layout = Layout::default_for(&plugin.ports().wait_timeout(timeout)?);
     /// # let _ = layout;
     /// # Ok(())
     /// # }
@@ -360,7 +360,7 @@ impl Plugin {
     /// use std::time::Duration;
     ///
     /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
-    /// for list in plugin.programs().recv_timeout(Duration::from_secs(10))? {
+    /// for list in plugin.programs().wait_timeout(Duration::from_secs(10))? {
     ///     println!("{}: {} programs", list.name, list.programs.len());
     /// }
     /// # Ok(())
@@ -388,7 +388,7 @@ impl Plugin {
     /// use std::time::Duration;
     ///
     /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
-    /// plugin.load_preset("/presets/pad.fxp", None).recv_timeout(Duration::from_secs(10))?;
+    /// plugin.load_preset("/presets/pad.fxp", None).wait_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
     /// ```
@@ -418,7 +418,7 @@ impl Plugin {
     /// use std::time::Duration;
     ///
     /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
-    /// let entries = plugin.menu_items(None).recv_timeout(Duration::from_secs(10))?;
+    /// let entries = plugin.menu_items(None).wait_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
     /// ```
@@ -453,7 +453,7 @@ impl Plugin {
     ///     if let Report::Notice(Notice::MenuRequested(menu)) = report {
     ///         // Show the menu. Here the first entry is picked.
     ///         if let Some(MenuItem::Entry { action, .. }) = menu.items.first() {
-    ///             plugin.run_menu_item(*action).recv_timeout(Duration::from_secs(10))?;
+    ///             plugin.run_menu_item(*action).wait_timeout(Duration::from_secs(10))?;
     ///         }
     ///     }
     /// }
@@ -485,7 +485,7 @@ impl Plugin {
     ///     name: Some("Drums".into()),
     ///     color: None,
     /// };
-    /// plugin.set_track(&track).recv_timeout(Duration::from_secs(10))?;
+    /// plugin.set_track(&track).wait_timeout(Duration::from_secs(10))?;
     /// # Ok(())
     /// # }
     /// ```

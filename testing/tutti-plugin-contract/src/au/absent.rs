@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use raw_window_handle::{HandleError, WindowHandle};
-use tutti_plugin_host::{Reply, TryRecvError};
+use tutti_plugin_host::{Reply, TryWaitError};
 use tutti_plugin_types::Error;
 use tutti_shared_plugin::transcript::Saved;
 
@@ -34,9 +34,9 @@ pub(crate) fn pump_until(ready: impl Fn() -> bool) {
 
 /// The answer of a plugin that gives it at once, as every format here does.
 fn answer_now<T>(reply: &mut Reply<T>) -> Result<T, Error> {
-    reply.try_recv().map_err(|error| match error {
-        TryRecvError::Failed(error) => error,
-        TryRecvError::Empty => panic!("no answer at once"),
+    reply.try_wait().map_err(|error| match error {
+        TryWaitError::Failed(error) => error,
+        TryWaitError::Pending => panic!("no answer at once"),
     })
 }
 

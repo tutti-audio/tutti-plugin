@@ -579,8 +579,8 @@ fn a_server_killed_inside_a_read_drops_the_app_s_readers() {
     let Document::Remote(document) = &mut case.document else {
         unreachable!("made a server's");
     };
-    let store = document.store(None).recv_timeout(LIMIT);
-    let Err(tutti_plugin_client::RecvTimeoutError::Failed(error)) = store else {
+    let store = document.store(None).wait_timeout(LIMIT);
+    let Err(tutti_plugin_client::WaitTimeoutError::Failed(error)) = store else {
         panic!("answered by a server that has ended");
     };
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");

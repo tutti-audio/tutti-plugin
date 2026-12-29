@@ -27,7 +27,7 @@
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! // Plugins must be loaded on the main thread. The marker proves that this is it.
 //! let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
-//! let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread).try_recv()?;
+//! let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread).try_wait()?;
 //!
 //! // Prepare it for 48 kHz and blocks of 512 samples.
 //! let block_size = Samples::new(512);
@@ -163,7 +163,7 @@ pub use tutti_plugin_types::{
     ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId, PortRole, Ports,
     PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts, Program,
     ProgramList, PushError, PushErrorKind, RangeError, RestartReasons, Setup, State, StatePurpose,
-    TrackInfo, Transport, TryFromOutEventError, TryRecvError,
+    TrackInfo, Transport, TryFromOutEventError, TryWaitError,
 };
 pub use tutti_rt_main_thread::MainThreadMarker;
 
@@ -188,7 +188,7 @@ pub use tutti_rt_main_thread::MainThreadMarker;
 ///
 /// fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///     let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
-///     let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread).try_recv()?;
+///     let mut plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread).try_wait()?;
 ///     println!("{}", plugin.name());
 ///     for parameter in plugin.params()? {
 ///         println!("{}", parameter?.name());
@@ -232,11 +232,11 @@ pub mod in_process {
 ///     let program = ChildProgram::init()?;
 ///
 ///     let timeout = Duration::from_secs(10);
-///     let server = Server::spawn(&program, Timeouts::new().with_spawn(timeout)).recv()?;
+///     let server = Server::spawn(&program, Timeouts::new().with_spawn(timeout)).wait()?;
 ///     let (plugin, _reports) = server
 ///         .load("Synth.clap", &Host::new("my app", "1.0"))
-///         .recv_timeout(timeout)?;
-///     plugin.close().recv_timeout(timeout)?;
+///         .wait_timeout(timeout)?;
+///     plugin.close().wait_timeout(timeout)?;
 ///     Ok(())
 /// }
 /// ```
@@ -244,9 +244,8 @@ pub mod server {
     #[cfg(target_os = "macos")]
     pub use tutti_plugin_client::Workgroup;
     pub use tutti_plugin_client::{
-        Activate, Close, Controller, Deactivate, Editor, Exit, ExitCause, Plugin, Processor,
-        RecvTimeoutError, Reply, Report, Reports, Server, ServerKiller, Timeouts, ValueMark,
-        ValueSetter,
+        Activate, Close, Controller, Deactivate, Editor, Exit, ExitCause, Plugin, Processor, Reply,
+        Report, Reports, Server, ServerKiller, Timeouts, ValueMark, ValueSetter, WaitTimeoutError,
     };
     // What a plugin's reports are read and waited for with.
     pub use tutti_plugin_client::{futures_core, tutti_rt_notify};
@@ -320,7 +319,7 @@ pub mod server {
 /// # fn example(scanner: &Scanner, database: &Database) -> Result<(), Box<dyn std::error::Error>> {
 /// let id: PluginId = "clap:com.example.synth".parse()?;
 /// let synth = database.preferred(&id).ok_or("not installed")?;
-/// for preset in scanner.presets(&synth).recv()?.presets {
+/// for preset in scanner.presets(&synth).wait()?.presets {
 ///     println!("{}", preset.name);
 /// }
 /// # Ok(())
@@ -339,7 +338,7 @@ pub mod scan {
     };
     // What a scan is read with as a stream, and what a list of presets comes as.
     pub use tutti_plugin_scan::futures_core;
-    pub use tutti_plugin_types::{RecvTimeoutError, Reply, TryRecvError};
+    pub use tutti_plugin_types::{Reply, TryWaitError, WaitTimeoutError};
 }
 
 /// Converts between MIDI 2.0 messages and plugin events.

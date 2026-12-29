@@ -142,7 +142,7 @@ pub(crate) trait EditorBinding {
 /// ) -> Result<(), Box<dyn std::error::Error>> {
 ///     let mut editor = plugin.editor().ok_or("this plugin has no window")?;
 ///     // At a scale of 1.0. The closure runs when the plugin asks for another size.
-///     let size = editor.open_in(Rc::clone(window), 1.0, |size| resize_window(size)).try_recv()?;
+///     let size = editor.open_in(Rc::clone(window), 1.0, |size| resize_window(size)).try_wait()?;
 ///     resize_window(size);
 ///     Ok(())
 /// }

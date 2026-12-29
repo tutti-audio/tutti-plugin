@@ -37,7 +37,7 @@ use crate::{
 /// # fn example(program: &std::path::Path, mut database: Database) -> Result<(), Box<dyn std::error::Error>> {
 /// let scanner = Scanner::new(program, "/home/me/.cache/my-app/scan")?.with_standard_folders();
 /// let mut scan = scanner.scan(&mut database);
-/// while let Some(_step) = scan.recv() {
+/// while let Some(_step) = scan.wait_next() {
 ///     save(scan.database());
 /// }
 /// // The scan counts its last step as saved, and gives the database back.
@@ -261,7 +261,7 @@ impl Scanner {
     /// Returns the presets installed on this computer for a plugin of the database.
     ///
     /// The list is made on a thread of its own, so this returns at once: await the reply, or wait
-    /// for it with [`recv`](Reply::recv). Dropping the reply does not stop the work, which ends at
+    /// for it with [`wait`](Reply::wait). Dropping the reply does not stop the work, which ends at
     /// [the time limit](Limits::timeout) of a child or of the search of the folders; a
     /// [`CancelHandle`] stops it. A read the OS does not answer, as of a mount that is gone, holds
     /// the search past it.
@@ -303,7 +303,7 @@ impl Scanner {
     /// let scanner = Scanner::new(program, "/home/me/.cache/my-app/scan")?.with_standard_folders();
     /// let id: PluginId = "clap:com.example.synth".parse()?;
     /// let synth = database.preferred(&id).ok_or("not installed")?;
-    /// for preset in scanner.presets(&synth).recv()?.presets {
+    /// for preset in scanner.presets(&synth).wait()?.presets {
     ///     println!("{}", preset.name);
     /// }
     /// # Ok(())

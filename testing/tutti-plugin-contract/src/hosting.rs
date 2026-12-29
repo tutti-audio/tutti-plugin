@@ -46,9 +46,9 @@ pub enum Hosting<'a> {
 
 /// Waits for a server's answer.
 fn answer<T, E>(reply: &mut client::Reply<T, E>) -> Result<T, E> {
-    reply.recv_timeout(LIMIT).map_err(|e| match e {
-        client::RecvTimeoutError::Failed(error) => error,
-        client::RecvTimeoutError::Timeout => panic!("the server did not answer"),
+    reply.wait_timeout(LIMIT).map_err(|e| match e {
+        client::WaitTimeoutError::Failed(error) => error,
+        client::WaitTimeoutError::Timeout => panic!("the server did not answer"),
     })
 }
 

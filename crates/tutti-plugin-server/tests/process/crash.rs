@@ -34,7 +34,7 @@ fn a_crash_answers_every_open_reply_and_every_later_call_with_gone() {
         wakes.recv_timeout(LIMIT).expect("the wake of the end");
         let mut later = other.save(StatePurpose::Project);
         assert_eq!(
-            later.try_recv().map(drop).map_err(|e| e.to_string()),
+            later.try_wait().map(drop).map_err(|e| e.to_string()),
             Err(format!(
                 "save: the server has ended ({})",
                 server.exit_status().unwrap()

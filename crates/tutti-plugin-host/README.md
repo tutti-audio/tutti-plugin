@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Plugins must be loaded on the main thread. The marker proves that this is it.
     let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
     let host = Host::new("my app", "1.0");
-    let mut plugin = Plugin::load("Synth.clap", &host, main_thread).try_recv()?;
+    let mut plugin = Plugin::load("Synth.clap", &host, main_thread).try_wait()?;
 
     // Prepare it for 48 kHz and blocks of 512 samples.
     let block_size = Samples::new(512);

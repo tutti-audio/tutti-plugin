@@ -19,8 +19,8 @@ use crate::{Job, NotRecorded, Pending, ScanJob, Scanner, scan_jobs};
 
 /// A scan in progress, made by [`Scanner::scan`]: a [`Stream`] of its steps.
 ///
-/// Await the steps, or take them one at a time with [`recv`](Self::recv), which blocks, or with a
-/// `for` loop. A scan does nothing until you ask for its first step.
+/// Await the steps, or take them one at a time with [`wait_next`](Self::wait_next), which blocks, or
+/// with a `for` loop. A scan does nothing until you ask for its first step.
 ///
 /// # Saving
 ///
@@ -33,7 +33,7 @@ use crate::{Job, NotRecorded, Pending, ScanJob, Scanner, scan_jobs};
 /// The scan borrows your database until it is dropped. So inside a `for` loop you cannot reach the
 /// database, and every step counts as saved before you can save: if your app stops before its save
 /// after the loop, the next scan opens all the files of that scan again. A loop over
-/// [`recv`](Self::recv) that saves after each step keeps the results.
+/// [`wait_next`](Self::wait_next) that saves after each step keeps the results.
 ///
 /// A step that you have not got is never lost. Waiting for a step may be given up at any time, as
 /// `select!` does: the database changes only in the call that returns the step, and the step comes
@@ -70,7 +70,7 @@ use crate::{Job, NotRecorded, Pending, ScanJob, Scanner, scan_jobs};
 /// # fn save(_: &Database) {}
 /// # fn example(scanner: &Scanner, mut database: Database) {
 /// let mut scan = scanner.scan(&mut database);
-/// while let Some(_step) = scan.recv() {
+/// while let Some(_step) = scan.wait_next() {
 ///     save(scan.database());
 /// }
 /// # }
@@ -223,12 +223,12 @@ impl<'a> Scan<'a> {
     /// ```no_run
     /// # fn save(_: &tutti_plugin_scan::tutti_plugin_db::Database) {}
     /// # fn example(scan: &mut tutti_plugin_scan::Scan<'_>) {
-    /// while let Some(_step) = scan.recv() {
+    /// while let Some(_step) = scan.wait_next() {
     ///     save(scan.database());
     /// }
     /// # }
     /// ```
-    pub fn recv(&mut self) -> Option<Scanned> {
+    pub fn wait_next(&mut self) -> Option<Scanned> {
         let waker = Waker::from(Arc::new(UnparkThread(thread::current())));
         loop {
             if let Poll::Ready(step) = self.poll_step(Some(&waker)) {
@@ -519,7 +519,7 @@ impl Iterator for ScanIter<'_> {
     type Item = Scanned;
 
     fn next(&mut self) -> Option<Scanned> {
-        self.0.recv()
+        self.0.wait_next()
     }
 }
 
@@ -566,7 +566,7 @@ mod tests {
                 let caught = panic::catch_unwind(AssertUnwindSafe(|| {
                     let mut database = Database::new();
                     let mut scan = scanner.scan(&mut database);
-                    while scan.recv().is_some() {}
+                    while scan.wait_next().is_some() {}
                 }));
                 let _ = done.send(caught);
             });

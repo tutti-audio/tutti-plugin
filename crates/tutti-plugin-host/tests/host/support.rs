@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use tutti_plugin_db::{ClapId, ClassUid, PluginId};
-use tutti_plugin_host::{Plugin, TryRecvError};
+use tutti_plugin_host::{Plugin, TryWaitError};
 use tutti_plugin_types::{Error, Host, PluginSource};
 use tutti_rt_main_thread::MainThreadMarker;
 
@@ -17,14 +17,14 @@ pub(crate) fn main_thread() -> MainThreadMarker {
 /// The error of loading `id` from a file that is not there.
 pub(crate) fn load_absent(id: PluginId, host: &str) -> Error {
     let source = PluginSource::new(absent()).with_id(id);
-    failure(Plugin::load(source, &Host::new(host, "1"), main_thread()).try_recv())
+    failure(Plugin::load(source, &Host::new(host, "1"), main_thread()).try_wait())
 }
 
 /// The error of a call that failed.
-pub(crate) fn failure<T: std::fmt::Debug>(answer: Result<T, TryRecvError>) -> Error {
+pub(crate) fn failure<T: std::fmt::Debug>(answer: Result<T, TryWaitError>) -> Error {
     match answer.expect_err("the call failed") {
-        TryRecvError::Failed(error) => error,
-        TryRecvError::Empty => panic!("no answer at once"),
+        TryWaitError::Failed(error) => error,
+        TryWaitError::Pending => panic!("no answer at once"),
     }
 }
 

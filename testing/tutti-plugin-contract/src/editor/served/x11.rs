@@ -687,7 +687,7 @@ fn place(context: &CaseContext<'_>, screen: &Screen) {
 }
 
 fn open_in(mut editor: tutti_plugin_client::Editor<'_>, app: &AppWindow<'_>) {
-    let opened = editor.open_in(&app.handle(), 1.0).recv_timeout(LIMIT);
+    let opened = editor.open_in(&app.handle(), 1.0).wait_timeout(LIMIT);
     opened.unwrap_or_else(|e| panic!("open_in: {e}"));
 }
 
@@ -764,7 +764,7 @@ fn no_display(context: &CaseContext<'_>, screen: &Screen) {
         server,
         tutti_plugin_client::Timeouts::new().with_spawn(LIMIT),
     )
-    .recv()
+    .wait()
     .unwrap_or_else(|e| panic!("the server does not start: {e}"));
     let context = &CaseContext {
         plugin_files: context.plugin_files,

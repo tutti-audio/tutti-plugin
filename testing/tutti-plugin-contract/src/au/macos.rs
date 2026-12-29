@@ -13,7 +13,7 @@ use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use raw_window_handle::{AppKitWindowHandle, HandleError, RawWindowHandle, WindowHandle};
-use tutti_plugin_host::{Reply, TryRecvError};
+use tutti_plugin_host::{Reply, TryWaitError};
 use tutti_plugin_types::Error;
 use tutti_shared_plugin::transcript::{self, Saved};
 
@@ -59,10 +59,10 @@ pub(crate) fn answer<T>(reply: &mut Reply<T>, woken: &Receiver<()>) -> Result<T,
     #[allow(clippy::disallowed_types, reason = "a bound against a hang")]
     let deadline = Instant::now() + LIMIT;
     loop {
-        match reply.try_recv() {
+        match reply.try_wait() {
             Ok(answer) => return Ok(answer),
-            Err(TryRecvError::Failed(error)) => return Err(error),
-            Err(TryRecvError::Empty) => {
+            Err(TryWaitError::Failed(error)) => return Err(error),
+            Err(TryWaitError::Pending) => {
                 assert!(Instant::now() < deadline, "no answer");
                 pump();
                 let _ = woken.recv_timeout(Duration::from_millis(5));

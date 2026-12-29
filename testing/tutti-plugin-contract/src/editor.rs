@@ -1046,7 +1046,7 @@ fn refused_show(context: &CaseContext<'_>) {
     let (window, handle, dropped) = window(context.format);
     editor(plugin.editor())
         .open_in(window, 2.0, |_| true)
-        .try_recv()
+        .try_wait()
         .expect("open");
     assert_eq!(calls.of(&mut plugin), opened(context.format, handle));
     assert!(editor(plugin.editor()).is_open());

@@ -66,7 +66,7 @@ fn size(sides: (u32, u32)) -> EditorSize {
 fn open_in(mut editor: client::Editor<'_>, app: &AppWindow, scale: f64) -> EditorSize {
     let size = editor
         .open_in(&app.handle(), scale)
-        .recv_timeout(LIMIT)
+        .wait_timeout(LIMIT)
         .unwrap_or_else(|e| panic!("open_in: {e}"));
     assert!(editor.is_open());
     size
@@ -82,7 +82,7 @@ fn inside(app: &AppWindow) -> u64 {
 }
 
 fn wait<T: Send + 'static>(mut reply: client::Reply<T>) -> Result<T, tutti_plugin_types::Error> {
-    reply.recv_timeout(LIMIT).map_err(Into::into)
+    reply.wait_timeout(LIMIT).map_err(Into::into)
 }
 
 /// The window the server made is inside the app's and the plugin is given it, with the calls of an open in a window of
@@ -320,7 +320,7 @@ fn server_dies(context: &CaseContext<'_>, screen: &Screen) {
     assert!(app.exists());
 
     let server = client::Server::spawn(screen.server(), client::Timeouts::new().with_spawn(LIMIT))
-        .recv()
+        .wait()
         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
     let context = &CaseContext {
         plugin_files: context.plugin_files,

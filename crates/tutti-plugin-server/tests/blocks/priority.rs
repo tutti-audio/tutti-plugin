@@ -25,7 +25,7 @@ fn refused_server(plugin_files: &PluginFiles) -> Server {
     fs::write(&program, script).expect("the script");
     fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("executable");
     Server::spawn(&program, Timeouts::new().with_spawn(LIMIT))
-        .recv()
+        .wait()
         .expect("the server starts")
 }
 

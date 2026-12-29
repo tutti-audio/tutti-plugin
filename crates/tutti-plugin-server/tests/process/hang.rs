@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use tutti_plugin_client::{
-    ErrorKind, ExitCause, RecvTimeoutError, Server, State, StatePurpose, Timeouts, TryRecvError,
+    ErrorKind, ExitCause, Server, State, StatePurpose, Timeouts, TryWaitError, WaitTimeoutError,
 };
 use tutti_plugin_db::Format;
 use tutti_plugin_types::PluginSource;
@@ -41,10 +41,10 @@ fn a_timeout_leaves_the_reply_usable() {
         let mut ports = other.ports();
         // The server's main thread waits for a file that is not there.
         assert!(matches!(
-            ports.recv_timeout(Duration::from_millis(100)),
-            Err(RecvTimeoutError::Timeout)
+            ports.wait_timeout(Duration::from_millis(100)),
+            Err(WaitTimeoutError::Timeout)
         ));
-        assert!(matches!(ports.try_recv(), Err(TryRecvError::Empty)));
+        assert!(matches!(ports.try_wait(), Err(TryWaitError::Pending)));
         std::fs::write(&release, b"").unwrap();
         let error = answer(loading).expect_err("the fault plugin makes no instance");
         assert_ne!(error.kind(), ErrorKind::Gone, "{error}");
@@ -134,7 +134,7 @@ fn no_call_waits_for_a_server_that_reads_nothing() {
     let deaf = plugin_files.path(&format!("fake-deaf{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(example("plugin-server-fake"), &deaf).unwrap();
     let server = Server::spawn(deaf, Timeouts::new().with_spawn(LIMIT))
-        .recv()
+        .wait()
         .expect("it says hello");
     let file = plugin_files.shared(Format::Clap);
     ends("a call or a drop", move || {

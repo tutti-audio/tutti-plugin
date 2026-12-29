@@ -126,7 +126,7 @@ impl<'c> Edit<'c> {
     /// fn rename(document: &mut DocumentController) -> Result<(), Box<dyn std::error::Error>> {
     ///     let mut edit = document.edit();
     ///     edit.update_document(&DocumentProperties::new().with_name("new name"));
-    ///     edit.finish().recv_timeout(Duration::from_secs(10))?;
+    ///     edit.finish().wait_timeout(Duration::from_secs(10))?;
     ///     Ok(())
     /// }
     /// ```
@@ -434,11 +434,11 @@ impl<'c> Edit<'c> {
     /// // Use the last algorithm the plugin offers.
     /// fn choose(document: &mut DocumentController, source: AudioSourceId) -> Result<(), Box<dyn std::error::Error>> {
     ///     let timeout = Duration::from_secs(10);
-    ///     let algorithms = document.processing_algorithms().recv_timeout(timeout)?;
+    ///     let algorithms = document.processing_algorithms().wait_timeout(timeout)?;
     ///     if let Some(Ok((index, _))) = algorithms.last() {
     ///         let mut edit = document.edit();
     ///         edit.request_algorithm(source, *index);
-    ///         edit.finish().recv_timeout(timeout)?;
+    ///         edit.finish().wait_timeout(timeout)?;
     ///     }
     ///     Ok(())
     /// }

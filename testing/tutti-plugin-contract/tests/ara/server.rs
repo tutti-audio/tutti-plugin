@@ -59,8 +59,8 @@ const MODIFICATION: AudioModificationId = AudioModificationId::new(1);
 const CONTEXT: MusicalContextId = MusicalContextId::new(1);
 
 fn answer<T, E: std::fmt::Display>(mut reply: client::Reply<T, E>) -> Result<T, E> {
-    reply.recv_timeout(LIMIT).map_err(|e| match e {
-        client::RecvTimeoutError::Failed(error) => error,
+    reply.wait_timeout(LIMIT).map_err(|e| match e {
+        client::WaitTimeoutError::Failed(error) => error,
         other => panic!("the server did not answer: {other}"),
     })
 }
@@ -75,7 +75,7 @@ fn server() -> client::Server {
         example("contract-server"),
         client::Timeouts::new().with_spawn(LIMIT),
     )
-    .recv()
+    .wait()
     .unwrap_or_else(|e| panic!("the server does not start: {e}"))
 }
 
@@ -199,7 +199,7 @@ pub(crate) fn logging_server() -> (client::Server, tempfile::TempDir) {
     #[cfg(windows)]
     fs::copy(example("ara-log-server"), &link).expect("a copy");
     let server = client::Server::spawn(link, client::Timeouts::new().with_spawn(LIMIT))
-        .recv()
+        .wait()
         .unwrap_or_else(|e| panic!("the server does not start: {e}"));
     (server, dir)
 }
@@ -851,16 +851,16 @@ fn an_answer_that_ends_a_reader_comes_after_the_app_s_is_dropped() {
             let mut finished = edit.finish();
             watch.entered.recv_timeout(LIMIT).expect("the drop begins");
             assert!(matches!(
-                finished.try_recv(),
-                Err(client::TryRecvError::Empty)
+                finished.try_wait(),
+                Err(client::TryWaitError::Pending)
             ));
             Box::new(move || assert!(get(finished).is_ok()))
         } else {
             let mut disabled = document.disable_samples_access(SOURCE);
             watch.entered.recv_timeout(LIMIT).expect("the drop begins");
             assert!(matches!(
-                disabled.try_recv(),
-                Err(client::TryRecvError::Empty)
+                disabled.try_wait(),
+                Err(client::TryWaitError::Pending)
             ));
             Box::new(move || get(disabled))
         };

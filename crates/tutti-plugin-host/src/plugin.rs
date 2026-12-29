@@ -37,7 +37,7 @@ static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
 /// let host = Host::new("my app", "1.0");
-/// let mut plugin = Plugin::load("Synth.clap", &host, main_thread).try_recv()?;
+/// let mut plugin = Plugin::load("Synth.clap", &host, main_thread).try_wait()?;
 ///
 /// let ports = plugin.ports()?;
 /// println!("{} audio outputs", ports.audio_outputs.len());
@@ -104,7 +104,7 @@ impl Plugin {
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
-    /// let plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread).try_recv()?;
+    /// let plugin = Plugin::load("Synth.clap", &Host::new("my app", "1.0"), main_thread).try_wait()?;
     /// # Ok(())
     /// # }
     /// ```

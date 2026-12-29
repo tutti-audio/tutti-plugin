@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use tutti_plugin_host::{Editor, EditorSize};
 use tutti_plugin_types::Reply;
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, MenuAction, Notice, TryRecvError};
+use tutti_plugin_types::{Error, ErrorKind, InstanceId, MenuAction, Notice, TryWaitError};
 use tutti_plugin_wire::{Answer, Ask, Message, Parent};
 
 use crate::os::{self, Event, WindowId};
@@ -194,13 +194,13 @@ impl Plugins {
         for mut opening in std::mem::take(&mut self.pending_opens) {
             let id = opening.id;
             let answer = match self.window(id) {
-                Some(window) => match window.within(|| opening.reply.try_recv()) {
-                    Err(TryRecvError::Empty) => {
+                Some(window) => match window.within(|| opening.reply.try_wait()) {
+                    Err(TryWaitError::Pending) => {
                         self.pending_opens.push(opening);
                         continue;
                     }
                     Ok(()) => self.finish_open(id, &window),
-                    Err(TryRecvError::Failed(error)) => Err(error),
+                    Err(TryWaitError::Failed(error)) => Err(error),
                 },
                 None => Err(closed("open")),
             };

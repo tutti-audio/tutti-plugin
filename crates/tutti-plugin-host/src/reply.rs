@@ -109,7 +109,7 @@ pub(crate) fn on_main_thread<T: 'static>(
 /// Use it to go on after a reply of a plugin in your own process, such as that of
 /// [`Plugin::load`](crate::Plugin::load): what is done with the plugin stays on its main thread.
 /// Like the replies of [`hosting::on_this_thread`], the new one is answered on this thread only,
-/// and [`recv`](Reply::recv) does not block for it.
+/// and [`wait`](Reply::wait) does not block for it.
 ///
 /// `change` runs when the new reply is first looked at after `reply` has its answer, and `reply`
 /// is not looked at before. Dropped before that, the new reply drops `reply` and `change`: on this
@@ -121,7 +121,7 @@ pub(crate) fn on_main_thread<T: 'static>(
 /// use tutti_plugin_host::{Reply, then_on_this_thread};
 ///
 /// let mut reply = then_on_this_thread(Reply::ready(Ok(440)), |answer| answer.map(|n| n * 2));
-/// assert_eq!(reply.try_recv()?, 880);
+/// assert_eq!(reply.try_wait()?, 880);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
@@ -145,14 +145,14 @@ pub fn then_on_this_thread<T: 'static, U: 'static>(
 mod tests {
     use std::rc::Rc;
 
-    use tutti_plugin_types::TryRecvError;
+    use tutti_plugin_types::TryWaitError;
 
     use super::*;
 
     fn failed<T>(reply: &mut Reply<T>) -> ErrorKind {
-        match reply.try_recv() {
-            Err(TryRecvError::Failed(error)) => error.kind(),
-            Err(TryRecvError::Empty) => panic!("no answer"),
+        match reply.try_wait() {
+            Err(TryWaitError::Failed(error)) => error.kind(),
+            Err(TryWaitError::Pending) => panic!("no answer"),
             Ok(_) => panic!("an answer"),
         }
     }
@@ -169,9 +169,9 @@ mod tests {
     fn a_reply_answers_once_when_its_answer_arrives() {
         let source = Rc::new(Cell::new(None));
         let mut reply = arrives(&source);
-        assert!(matches!(reply.try_recv(), Err(TryRecvError::Empty)));
+        assert!(matches!(reply.try_wait(), Err(TryWaitError::Pending)));
         source.set(Some(7));
-        assert_eq!(reply.try_recv().unwrap(), 7);
+        assert_eq!(reply.try_wait().unwrap(), 7);
         source.set(Some(8));
         assert_eq!(failed(&mut reply), ErrorKind::Gone);
         assert_eq!(Rc::strong_count(&source), 1, "nothing is left behind");
@@ -181,9 +181,9 @@ mod tests {
     fn a_change_is_made_when_the_answer_arrives() {
         let source = Rc::new(Cell::new(None));
         let mut changed = then_on_this_thread(arrives(&source), |answer| answer.map(|n| n + 1));
-        assert!(matches!(changed.try_recv(), Err(TryRecvError::Empty)));
+        assert!(matches!(changed.try_wait(), Err(TryWaitError::Pending)));
         source.set(Some(7));
-        assert_eq!(changed.try_recv().unwrap(), 8);
+        assert_eq!(changed.try_wait().unwrap(), 8);
     }
 
     /// An open of an editor, as the Audio Unit's: its view may be there from the start, and it goes
@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(kind, ErrorKind::WrongThread);
         // It is as it was, here.
         source.set(Some(7));
-        assert_eq!(reply.try_recv().unwrap(), 7);
+        assert_eq!(reply.try_wait().unwrap(), 7);
     }
 
     #[test]
@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn blocking_for_an_answer_of_this_threads_run_loop_fails_at_once() {
         let source = Rc::new(Cell::new(None));
-        let kind = arrives(&source).recv().unwrap_err().kind();
+        let kind = arrives(&source).wait().unwrap_err().kind();
         assert_eq!(kind, ErrorKind::WrongThread);
     }
 }

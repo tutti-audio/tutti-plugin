@@ -18,7 +18,7 @@ fn main() -> ExitCode {
         &args[1],
         Timeouts::new().with_spawn(Duration::from_secs(60)),
     )
-    .recv()
+    .wait()
     .expect("the server starts");
     let id = match args[2].to_str() {
         Some("CLAP") => PluginId::Clap(ClapId::new("tutti.fault".to_owned()).expect("an id")),
@@ -54,7 +54,7 @@ fn main() -> ExitCode {
             let source = PluginSource::new(&args[3]).with_id(id);
             let (mut plugin, mut reports) = server
                 .load(source, &Host::new("orphan", "1.0"))
-                .recv()
+                .wait()
                 .expect("loaded");
             // The script value 96 asks for a menu.
             let mut values = [0.0; 6];
@@ -65,7 +65,7 @@ fn main() -> ExitCode {
             });
             plugin
                 .restore(&State::new(blob), StatePurpose::Project)
-                .recv()
+                .wait()
                 .expect("restored");
             let notices: Vec<Notice> = std::iter::from_fn(|| reports.try_next())
                 .filter_map(|report| match report {
@@ -90,12 +90,12 @@ fn main() -> ExitCode {
         }
         // The first file leaves a helper behind; then every handle is dropped.
         "drop" => {
-            let _ = load(&args[3]).recv();
+            let _ = load(&args[3]).wait();
         }
         // The first file leaves a helper behind, the second crashes the server. No drop kills anything after that.
         "crash" => {
-            let _ = load(&args[3]).recv();
-            let error = load(&args[4]).recv().expect_err("the server crashed");
+            let _ = load(&args[3]).wait();
+            let error = load(&args[4]).wait().expect_err("the server crashed");
             assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
         }
         other => panic!("no such thing to do: {other}"),

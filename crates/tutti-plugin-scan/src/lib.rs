@@ -72,8 +72,8 @@
 //! # Waiting
 //!
 //! A [`Scan`] is a [`Stream`](futures_core::Stream) of steps: await them in async code, or block
-//! for them with [`Scan::recv`] or a `for` loop. [`Scanner::presets`] returns a
-//! [`Reply`](tutti_plugin_types::Reply), which is a future and has `recv` too. No async runtime is
+//! for them with [`Scan::wait_next`] or a `for` loop. [`Scanner::presets`] returns a
+//! [`Reply`](tutti_plugin_types::Reply), which is a future and has `wait` too. No async runtime is
 //! needed, and nothing has to be polled for a limit to hold.
 //!
 //! # Threads

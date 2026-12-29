@@ -30,7 +30,7 @@ use tutti_plugin_wire::{Ask, Parent};
 ///
 /// # fn example(plugin: &mut tutti_plugin_client::Plugin) -> Result<(), Box<dyn std::error::Error>> {
 /// let mut editor = plugin.editor().ok_or("this plugin has no window")?;
-/// editor.open_window("My synth").recv_timeout(Duration::from_secs(10))?;
+/// editor.open_window("My synth").wait_timeout(Duration::from_secs(10))?;
 /// # Ok(())
 /// # }
 /// ```
@@ -50,15 +50,15 @@ use tutti_plugin_wire::{Ask, Parent};
 /// ) -> Result<(), Box<dyn std::error::Error>> {
 ///     let timeout = Duration::from_secs(10);
 ///     // Make your window as large as the editor. 1.0 is a display at 100 %.
-///     let size = editor.open_in(window, 1.0).recv_timeout(timeout)?;
+///     let size = editor.open_in(window, 1.0).wait_timeout(timeout)?;
 ///     println!("the editor is {size:?}");
 ///
 ///     // Your user drags the window: ask what the plugin accepts, then set it.
-///     if editor.can_resize().recv_timeout(timeout)? {
-///         let accepted = editor.adjust_size(requested_size).recv_timeout(timeout)?;
-///         editor.set_size(accepted).recv_timeout(timeout)?;
+///     if editor.can_resize().wait_timeout(timeout)? {
+///         let accepted = editor.adjust_size(requested_size).wait_timeout(timeout)?;
+///         editor.set_size(accepted).wait_timeout(timeout)?;
 ///     }
-///     editor.close().recv_timeout(timeout)?;
+///     editor.close().wait_timeout(timeout)?;
 ///     Ok(())
 /// }
 /// ```
@@ -91,7 +91,7 @@ use tutti_plugin_wire::{Ask, Parent};
 ///
 /// **On Windows, never wait for a [`Reply`] on the thread that runs your window.** The plugin's
 /// window sends messages to that thread and waits for them, so both can wait for ever. Use
-/// [`Reply::try_recv`] there, or wait on another thread. For the same reason a plugin that hangs
+/// [`Reply::try_wait`] there, or wait on another thread. For the same reason a plugin that hangs
 /// can freeze your window; [`Server::kill`](crate::Server::kill) frees it.
 pub struct Editor<'a> {
     connection: &'a Arc<Connection>,

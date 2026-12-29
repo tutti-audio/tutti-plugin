@@ -10,7 +10,7 @@
 //!
 //! let (reply_sender, reply): (_, Reply<u32>) = hosting::channel();
 //! reply_sender.send(Ok(440));
-//! assert_eq!(reply.recv()?, 440);
+//! assert_eq!(reply.wait()?, 440);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
@@ -92,7 +92,7 @@ where
 ///
 /// let (reply_sender, reply) = hosting::channel_or::<u32, String>(|| "nobody will say".to_owned());
 /// drop(reply_sender);
-/// assert_eq!(reply.recv(), Err("nobody will say".to_owned()));
+/// assert_eq!(reply.wait(), Err("nobody will say".to_owned()));
 /// ```
 pub fn channel_or<T, E>(no_answer: fn() -> E) -> (ReplySender<T, E>, Reply<T, E>) {
     let (sender, receiver) = oneshot::channel();
@@ -120,7 +120,7 @@ pub fn channel_or<T, E>(no_answer: fn() -> E) -> (ReplySender<T, E>, Reply<T, E>
 ///     cx.waker().wake_by_ref();
 ///     Poll::Pending
 /// });
-/// assert_eq!(reply.recv()?, 440);
+/// assert_eq!(reply.wait()?, 440);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
@@ -145,7 +145,7 @@ where
 ///
 /// let reply: Reply<u32> = hosting::on_this_thread(|_| Poll::Pending);
 /// // Blocking would keep the answer from coming.
-/// assert_eq!(reply.recv().unwrap_err().kind(), ErrorKind::WrongThread);
+/// assert_eq!(reply.wait().unwrap_err().kind(), ErrorKind::WrongThread);
 /// ```
 pub fn on_this_thread<T>(
     poll: impl FnMut(&mut Context<'_>) -> Poll<Result<T, Error>> + Send + 'static,

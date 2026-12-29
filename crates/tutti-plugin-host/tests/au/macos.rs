@@ -11,7 +11,7 @@ use tutti_plugin_host::raw_window_handle::{HandleError, HasWindowHandle, WindowH
 use tutti_plugin_host::tutti_midi1::channel_voice::NoteNumber;
 use tutti_plugin_host::tutti_units::{Normalized, SampleRate, Samples, Velocity};
 use tutti_plugin_host::{
-    Controller, ErrorKind, MainThreadMarker, Output, Plugin, Process, Processor, TryRecvError,
+    Controller, ErrorKind, MainThreadMarker, Output, Plugin, Process, Processor, TryWaitError,
 };
 use tutti_plugin_types::{
     Capacity, Error, Event, Host, Layout, ParamChange, ParamId, ParamInfo, PresetLocation, Setup,
@@ -45,10 +45,10 @@ fn main_thread() -> MainThreadMarker {
 }
 
 /// The error of a call that failed.
-fn failure<T: std::fmt::Debug>(answer: Result<T, TryRecvError>) -> Error {
+fn failure<T: std::fmt::Debug>(answer: Result<T, TryWaitError>) -> Error {
     match answer.expect_err("the call failed") {
-        TryRecvError::Failed(error) => error,
-        TryRecvError::Empty => panic!("no answer at once"),
+        TryWaitError::Failed(error) => error,
+        TryWaitError::Pending => panic!("no answer at once"),
     }
 }
 
@@ -75,7 +75,7 @@ fn load_with(text: &str, after: fn()) -> Plugin {
     woken
         .recv_timeout(Duration::from_secs(20))
         .expect("the host is woken");
-    reply.try_recv().expect("the unit loads")
+    reply.try_wait().expect("the unit loads")
 }
 
 /// AUDelay's parameters are known by their ranges (`AudioUnitParameters.h`), as the system translates their names: the
@@ -169,7 +169,7 @@ fn a_preset_with_a_nul_is_refused() {
 
 fn an_id_the_system_lacks_is_not_found() {
     let mut reply = Plugin::load(id("au:aufx/none/appl"), &Host::new("h", "1"), main_thread());
-    assert_eq!(failure(reply.try_recv()).kind(), ErrorKind::NotFound);
+    assert_eq!(failure(reply.try_wait()).kind(), ErrorKind::NotFound);
 }
 
 fn a_reply_that_was_taken_is_gone() {
@@ -179,8 +179,8 @@ fn a_reply_that_was_taken_is_gone() {
     });
     let mut reply = Plugin::load(id(DELAY), &host, main_thread());
     woken.recv_timeout(Duration::from_secs(20)).expect("a wake");
-    let _plugin = reply.try_recv().expect("the unit loads");
-    let Err(TryRecvError::Failed(error)) = reply.try_recv() else {
+    let _plugin = reply.try_wait().expect("the unit loads");
+    let Err(TryWaitError::Failed(error)) = reply.try_wait() else {
         panic!("a second answer");
     };
     assert_eq!(error.kind(), ErrorKind::Gone);
@@ -411,6 +411,6 @@ fn an_editor_on_its_way_ends_with_its_plugin() {
     let mut reply = editor.open_in(NoWindow, 1.0, |_| true);
     assert!(editor.is_open());
     drop(plugin);
-    let error = failure(reply.try_recv());
+    let error = failure(reply.try_wait());
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
 }
