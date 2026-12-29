@@ -7,6 +7,7 @@ use std::task::Waker;
 
 use tutti_au::{Inactive, Plugin, State as Activity};
 use tutti_buffers::Float;
+use tutti_plugin_db::non_blank;
 use tutti_plugin_db::{AuId, Format, PluginId};
 use tutti_plugin_types::{
     Closed, ControlPage, Error, ErrorKind, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId,
@@ -37,6 +38,8 @@ pub(crate) struct About {
     pub(crate) editor: AuEditorSlot,
     pub(crate) id: AuId,
     pub(crate) name: String,
+    pub(crate) vendor: Option<String>,
+    pub(crate) version: Option<String>,
     pub(crate) defaults: Defaults,
     /// Wakes the reply that waits for the unit.
     pub(crate) waker: CompletionWaker,
@@ -87,11 +90,15 @@ impl AuPlugin {
             manufacturer: id.manufacturer.to_bytes(),
         };
         let name = component.name().unwrap_or_else(|| id.to_string());
+        let vendor = component.manufacturer_name().and_then(non_blank);
+        let version = component.version().map(|version| version.to_string());
         AuPlugin {
             about: Box::new(About {
                 editor: AuEditorSlot::default(),
                 id,
                 name,
+                vendor,
+                version,
                 defaults: Defaults::read(&unit.parameters()),
                 waker,
             }),
@@ -173,6 +180,14 @@ impl FormatPlugin for AuPlugin {
 
     fn name(&self) -> &str {
         &self.about.name
+    }
+
+    fn vendor(&self) -> Option<&str> {
+        self.about.vendor.as_deref()
+    }
+
+    fn version(&self) -> Option<&str> {
+        self.about.version.as_deref()
     }
 
     fn ports(&mut self) -> Result<Ports, Error> {

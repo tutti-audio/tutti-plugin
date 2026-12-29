@@ -158,6 +158,12 @@ pub(crate) trait FormatPlugin: Sized {
     /// The plugin's own name.
     fn name(&self) -> &str;
 
+    /// Who made it, unless it gives none or a blank one.
+    fn vendor(&self) -> Option<&str>;
+
+    /// Its version, unless it gives none or a blank one.
+    fn version(&self) -> Option<&str>;
+
     fn ports(&mut self) -> Result<Ports, Error>;
 
     fn params(&mut self) -> Vec<Result<ParamInfo, Error>>;

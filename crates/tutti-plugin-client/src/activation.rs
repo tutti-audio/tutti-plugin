@@ -300,6 +300,18 @@ impl Controller {
         &self.identity.name
     }
 
+    /// Returns who made the plugin, the same as [`Plugin::vendor`](crate::Plugin::vendor).
+    #[must_use]
+    pub fn vendor(&self) -> Option<&str> {
+        self.identity.vendor.as_deref()
+    }
+
+    /// Returns the plugin's version, the same as [`Plugin::version`](crate::Plugin::version).
+    #[must_use]
+    pub fn version(&self) -> Option<&str> {
+        self.identity.version.as_deref()
+    }
+
     /// Returns what the plugin reported when it was activated, such as its latency.
     ///
     /// This does not change while the plugin is active. If the plugin wants to change one of these

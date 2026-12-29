@@ -1,13 +1,13 @@
 use tutti_plugin_db::{
     ClassUid, Crash, FailureKind, Interruption, IoKind, MalformedKind, Note, PluginFile, PluginId,
-    PluginRecord,
+    PluginRecord, non_blank,
 };
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3::{
     Category, ClassId, ClassInfo, Compatibility, Error, ErrorKind, FactoryInfo, Module,
 };
 
-use super::{Cause, Described, Entries, Library, failed, non_blank, open_failure, text_of};
+use super::{Cause, Described, Entries, Library, failed, open_failure, text_of};
 use crate::DescribeError;
 use tutti_plugin_db::Contents;
 

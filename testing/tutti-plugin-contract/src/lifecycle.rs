@@ -116,6 +116,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         Format::Clap => vec![
             ("a_plugin_with_a_blank_id_is_refused", refuses_a_blank_id),
             (
+                "a_blank_vendor_or_version_is_none",
+                a_blank_vendor_or_version_is_none,
+            ),
+            (
                 "a_fixed_layout_is_unsupported",
                 a_fixed_layout_is_unsupported,
             ),
@@ -193,12 +197,22 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
 const RATE: f64 = 44_100.0;
 const BLOCK: u32 = 256;
 
-/// The id is the one the plugin was loaded by and the name is the plugin's own, before and after an activation.
+/// The id is the one the plugin was loaded by, and the name, vendor and version are the plugin's own, before and
+/// after an activation.
 fn says_which_plugin_it_is(context: &CaseContext<'_>) {
     let id = spec::plugin_id(context.format);
     let name = "Tutti Shared";
+    // As the test plugin declares them in each format. An Audio Unit's vendor is the text before the colon of the
+    // name it is registered under, and its version, 1, is the low byte of its four.
+    let (vendor, version) = match context.format {
+        Format::Clap => ("tutti", "1.0"),
+        Format::Vst3 => ("tutti", "1.0.0"),
+        Format::Au => ("Tutti", "0.0.1"),
+    };
+    let maker = (Some(vendor), Some(version));
     let plugin = load(context);
     assert_eq!((plugin.plugin_id(), plugin.name()), (id.clone(), name));
+    assert_eq!((plugin.vendor(), plugin.version()), maker);
     let (controller, processor) = plugin
         .activate::<f32>(crate::process::setup(crate::process::layout(
             context, false,
@@ -208,8 +222,21 @@ fn says_which_plugin_it_is(context: &CaseContext<'_>) {
         (controller.plugin_id(), controller.name()),
         (id.clone(), name)
     );
+    assert_eq!((controller.vendor(), controller.version()), maker);
     let plugin = deactivate(controller, processor);
     assert_eq!((plugin.plugin_id(), plugin.name()), (id, name));
+    assert_eq!((plugin.vendor(), plugin.version()), maker);
+    close(plugin);
+}
+
+/// A vendor or a version that is blank is one the plugin does not give.
+fn a_blank_vendor_or_version_is_none(context: &CaseContext<'_>) {
+    let path = context.plugin_files.dir().join("blank-maker.clap");
+    std::fs::copy(context.plugin_files.file(context.format), &path)
+        .expect("a copy of the test plugin");
+    let plugin = try_load(context, &path, &spec::plugin_id(context.format), None)
+        .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
+    assert_eq!((plugin.vendor(), plugin.version()), (None, None));
     close(plugin);
 }
 

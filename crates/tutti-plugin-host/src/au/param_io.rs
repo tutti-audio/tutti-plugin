@@ -206,6 +206,14 @@ impl ControllerBinding for AuControllerBinding {
         &self.plugin.about.name
     }
 
+    fn vendor(&self) -> Option<&str> {
+        self.plugin.about.vendor.as_deref()
+    }
+
+    fn version(&self) -> Option<&str> {
+        self.plugin.about.version.as_deref()
+    }
+
     fn editor(&mut self) -> &mut dyn EditorBinding {
         &mut self.plugin
     }

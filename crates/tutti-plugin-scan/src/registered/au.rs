@@ -1,5 +1,5 @@
 use tutti_au::{Component, FourCc, component_type};
-use tutti_plugin_db::{AuId, PluginRecord};
+use tutti_plugin_db::{AuId, PluginRecord, non_blank};
 
 /// The kinds of unit that are plugins. The system's list has others too, such as devices and
 /// speech.
@@ -33,7 +33,7 @@ fn record(unit: &Component) -> PluginRecord {
         }
         .into(),
         name: unit.name().unwrap_or_default(),
-        vendor: unit.manufacturer_name(),
+        vendor: unit.manufacturer_name().and_then(non_blank),
         version: unit.version().map(|version| version.to_string()),
         url: None,
         description: None,

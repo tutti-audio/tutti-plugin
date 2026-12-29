@@ -384,4 +384,18 @@ impl Plugin {
     pub fn name(&self) -> &str {
         each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::name(plugin))
     }
+
+    /// Returns who made the plugin, as the plugin says it, or `None` if it gives none or a blank
+    /// one.
+    #[must_use]
+    pub fn vendor(&self) -> Option<&str> {
+        each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::vendor(plugin))
+    }
+
+    /// Returns the plugin's version as text, or `None` if it gives none or a blank one. The form
+    /// differs from plugin to plugin.
+    #[must_use]
+    pub fn version(&self) -> Option<&str> {
+        each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::version(plugin))
+    }
 }

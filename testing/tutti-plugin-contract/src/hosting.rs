@@ -218,6 +218,20 @@ impl Plugin {
         }
     }
 
+    pub(crate) fn vendor(&self) -> Option<&str> {
+        match self {
+            Plugin::Local(plugin) => plugin.vendor(),
+            Plugin::Remote(plugin, _) => plugin.vendor(),
+        }
+    }
+
+    pub(crate) fn version(&self) -> Option<&str> {
+        match self {
+            Plugin::Local(plugin) => plugin.version(),
+            Plugin::Remote(plugin, _) => plugin.version(),
+        }
+    }
+
     pub(crate) fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
         match self {
             Plugin::Local(plugin) => {
@@ -546,6 +560,20 @@ impl Controller {
         match self {
             Controller::Local(controller, _) => controller.name(),
             Controller::Remote(controller, _) => controller.name(),
+        }
+    }
+
+    pub(crate) fn vendor(&self) -> Option<&str> {
+        match self {
+            Controller::Local(controller, _) => controller.vendor(),
+            Controller::Remote(controller, _) => controller.vendor(),
+        }
+    }
+
+    pub(crate) fn version(&self) -> Option<&str> {
+        match self {
+            Controller::Local(controller, _) => controller.version(),
+            Controller::Remote(controller, _) => controller.version(),
         }
     }
 

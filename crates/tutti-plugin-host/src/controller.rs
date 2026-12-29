@@ -186,6 +186,10 @@ pub(crate) trait ControllerBinding {
     fn plugin_id(&self) -> PluginId;
 
     fn name(&self) -> &str;
+
+    fn vendor(&self) -> Option<&str>;
+
+    fn version(&self) -> Option<&str>;
 }
 
 /// The main-thread half of an active plugin.
@@ -322,6 +326,18 @@ impl Controller {
     #[must_use]
     pub fn name(&self) -> &str {
         self.binding.name()
+    }
+
+    /// Returns who made the plugin, the same as [`Plugin::vendor`](crate::Plugin::vendor).
+    #[must_use]
+    pub fn vendor(&self) -> Option<&str> {
+        self.binding.vendor()
+    }
+
+    /// Returns the plugin's version, the same as [`Plugin::version`](crate::Plugin::version).
+    #[must_use]
+    pub fn version(&self) -> Option<&str> {
+        self.binding.version()
     }
 
     /// Returns the id of this instance, the same as [`Plugin::id`](crate::Plugin::id) before it was

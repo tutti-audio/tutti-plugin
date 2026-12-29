@@ -451,6 +451,8 @@ impl Plugins {
         // which for many is their whole interface: it is taken to have one, and an open finds out.
         let editor = loaded.format() == Format::Vst3 || loaded.editor().is_some();
         let (plugin_id, name) = (loaded.plugin_id(), loaded.name().to_owned());
+        let vendor = loaded.vendor().map(str::to_owned);
+        let version = loaded.version().map(str::to_owned);
         let instance = Instance {
             signal,
             state: State::Inactive(loaded),
@@ -462,6 +464,8 @@ impl Plugins {
             editor,
             plugin_id,
             name,
+            vendor,
+            version,
         }
     }
 

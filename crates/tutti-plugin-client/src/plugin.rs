@@ -21,6 +21,8 @@ use tutti_plugin_wire::Ask;
 pub(crate) struct Identity {
     pub(crate) plugin_id: PluginId,
     pub(crate) name: String,
+    pub(crate) vendor: Option<String>,
+    pub(crate) version: Option<String>,
 }
 
 /// A loaded plugin in a [`Server`](crate::Server) that is not playing yet.
@@ -159,6 +161,20 @@ impl Plugin {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.identity.name
+    }
+
+    /// Returns who made the plugin, as the plugin says it, or `None` if it gives none or a blank
+    /// one.
+    #[must_use]
+    pub fn vendor(&self) -> Option<&str> {
+        self.identity.vendor.as_deref()
+    }
+
+    /// Returns the plugin's version as text, or `None` if it gives none or a blank one. The form
+    /// differs from plugin to plugin.
+    #[must_use]
+    pub fn version(&self) -> Option<&str> {
+        self.identity.version.as_deref()
     }
 
     /// Asks for the plugin's audio and event ports.

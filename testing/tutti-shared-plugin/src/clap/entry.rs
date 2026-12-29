@@ -47,6 +47,13 @@ static BLANK_ID: Descriptor = Descriptor(clap_plugin_descriptor {
     ..DESCRIPTOR.0
 });
 
+/// What the plugin says of itself in a file named `blank-maker`: a vendor and a version that are blank.
+static BLANK_MAKER: Descriptor = Descriptor(clap_plugin_descriptor {
+    vendor: c" ".as_ptr(),
+    version: c"".as_ptr(),
+    ..DESCRIPTOR.0
+});
+
 static FACTORY: clap_plugin_factory = clap_plugin_factory {
     get_plugin_count: Some(count),
     get_plugin_descriptor: Some(descriptor),
@@ -108,6 +115,8 @@ unsafe extern "C" fn create(
     }
     let descriptor = if super::presets::is_file("blank-id") {
         &BLANK_ID
+    } else if super::presets::is_file("blank-maker") {
+        &BLANK_MAKER
     } else {
         &DESCRIPTOR
     };

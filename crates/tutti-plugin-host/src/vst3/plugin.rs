@@ -2,6 +2,7 @@
 
 use crate::vst3::control_pages;
 use tutti_buffers::Float;
+use tutti_plugin_db::non_blank;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
     Closed, ControlPage, Error, ErrorKind, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId,
@@ -69,6 +70,14 @@ impl FormatPlugin for Binding<Inactive> {
 
     fn name(&self) -> &str {
         &self.class_info().name
+    }
+
+    fn vendor(&self) -> Option<&str> {
+        non_blank(self.class_info().vendor.as_str())
+    }
+
+    fn version(&self) -> Option<&str> {
+        non_blank(self.class_info().version.as_str())
     }
 
     fn ports(&mut self) -> Result<Ports, Error> {

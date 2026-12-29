@@ -78,7 +78,7 @@ pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 19;
+pub const PROTOCOL: u32 = 20;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -335,6 +335,10 @@ pub enum Answer {
         plugin_id: PluginId,
         /// The plugin's own name.
         name: String,
+        /// Who made it, when it says.
+        vendor: Option<String>,
+        /// Its version, when it says.
+        version: Option<String>,
     },
     Ports(Ports),
     Params(Vec<Result<ParamInfo, Error>>),

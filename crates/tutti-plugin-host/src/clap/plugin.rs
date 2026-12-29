@@ -3,6 +3,7 @@
 use crate::clap::control_pages;
 use tutti_buffers::Float;
 use tutti_clap::{Descriptor, Inactive, Plugin as Binding};
+use tutti_plugin_db::non_blank;
 use tutti_plugin_db::{ClapId, Format, PluginId};
 use tutti_plugin_types::{
     Closed, ControlPage, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo,
@@ -65,6 +66,14 @@ impl FormatPlugin for Binding<Inactive> {
 
     fn name(&self) -> &str {
         &self.descriptor().name
+    }
+
+    fn vendor(&self) -> Option<&str> {
+        self.descriptor().vendor.as_deref().and_then(non_blank)
+    }
+
+    fn version(&self) -> Option<&str> {
+        self.descriptor().version.as_deref().and_then(non_blank)
     }
 
     fn ports(&mut self) -> Result<Ports, Error> {

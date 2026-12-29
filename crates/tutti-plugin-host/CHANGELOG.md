@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `Plugin` and `Controller` have `vendor` and `version`, the plugin's own, `None` when it gives none
+  or a blank one.
 - An Audio Unit is given nothing of a Data Entry LSB sent with no parameter selected, and it is now
   counted refused, as a Data Entry MSB is.
 - **Breaking:** `Reply` is `tutti_plugin_types::Reply`, a `Future`; its `wait` takes it, and

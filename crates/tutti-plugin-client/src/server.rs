@@ -132,8 +132,15 @@ impl Server {
                     editor,
                     plugin_id,
                     name,
+                    vendor,
+                    version,
                 }) => {
-                    let identity = Arc::new(Identity { plugin_id, name });
+                    let identity = Arc::new(Identity {
+                        plugin_id,
+                        name,
+                        vendor,
+                        version,
+                    });
                     let plugin = Plugin::new(connection, instance, identity, editor);
                     Ok((plugin, Reports::new(reports)))
                 }

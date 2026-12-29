@@ -273,11 +273,6 @@ fn truncate(mut text: String) -> String {
     text
 }
 
-/// `text` unless it is empty or blank: a format's way of saying a field is not given.
-fn non_blank(text: String) -> Option<String> {
-    (!text.trim().is_empty()).then_some(text)
-}
-
 /// What the entries of a factory came to: the plugins it lists and the entries it leaves out.
 #[derive(Default)]
 struct Entries {
@@ -422,13 +417,6 @@ mod tests {
             panic!("a failure")
         };
         assert_eq!(message.unwrap(), "a".repeat(1023));
-    }
-
-    #[test]
-    fn blank_text_is_not_given() {
-        assert_eq!(non_blank(String::new()), None);
-        assert_eq!(non_blank("  \t".to_owned()), None);
-        assert_eq!(non_blank(" a ".to_owned()).as_deref(), Some(" a "));
     }
 
     fn plugin(id: &str) -> PluginRecord {

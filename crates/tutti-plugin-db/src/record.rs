@@ -87,6 +87,21 @@ pub struct Contents {
     pub notes: Vec<Note>,
 }
 
+/// Returns `text`, or `None` when it is empty or blank, which is how a plugin says that it gives
+/// none. A text field of a [`PluginRecord`] such as its vendor is read this way.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_db::non_blank;
+///
+/// assert_eq!(non_blank("Acme"), Some("Acme"));
+/// assert_eq!(non_blank("  "), None);
+/// ```
+pub fn non_blank<T: AsRef<str>>(text: T) -> Option<T> {
+    (!text.as_ref().trim().is_empty()).then_some(text)
+}
+
 /// A plugin: its id, its name and what else its file says about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -164,5 +179,18 @@ impl FileRecord {
                     in_observations(&failure.observations)
                 }
             }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blank_text_is_not_given() {
+        assert_eq!(non_blank(""), None);
+        assert_eq!(non_blank("  \t"), None);
+        assert_eq!(non_blank(" a "), Some(" a "));
+        assert_eq!(non_blank(" ".to_owned()), None);
     }
 }

@@ -6,6 +6,7 @@
 
 use crate::clap::{automation, control_pages};
 use std::any::Any;
+use tutti_plugin_db::non_blank;
 use tutti_plugin_types::rgb::RGBA8;
 
 use tutti_clap::tutti_events::{Events, Timed};
@@ -509,6 +510,22 @@ impl ControllerBinding for ClapControllerBinding {
 
     fn name(&self) -> &str {
         &self.plugin.descriptor().name
+    }
+
+    fn vendor(&self) -> Option<&str> {
+        self.plugin
+            .descriptor()
+            .vendor
+            .as_deref()
+            .and_then(non_blank)
+    }
+
+    fn version(&self) -> Option<&str> {
+        self.plugin
+            .descriptor()
+            .version
+            .as_deref()
+            .and_then(non_blank)
     }
 
     fn editor(&mut self) -> &mut dyn EditorBinding {

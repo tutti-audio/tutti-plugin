@@ -2,12 +2,10 @@ use tutti_clap::Descriptor;
 use tutti_clap::Entry;
 use tutti_clap::{Error, ErrorKind};
 use tutti_plugin_db::{
-    ClapId, Crash, FailureKind, MalformedKind, PluginFile, PluginId, PluginRecord,
+    ClapId, Crash, FailureKind, MalformedKind, PluginFile, PluginId, PluginRecord, non_blank,
 };
 
-use super::{
-    Cause, Described, Entries, Library, failed, failed_with_message, non_blank, open_failure,
-};
+use super::{Cause, Described, Entries, Library, failed, failed_with_message, open_failure};
 use crate::plugin_files::presets::{Crawl, Found, clap as presets};
 use crate::{DescribeError, Presets};
 use tutti_plugin_db::Contents;

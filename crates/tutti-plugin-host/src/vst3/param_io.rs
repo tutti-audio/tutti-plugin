@@ -12,6 +12,7 @@ use crate::vst3::control_pages;
 use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tutti_plugin_db::non_blank;
 use tutti_plugin_types::rgb::RGBA8;
 
 use tutti_events::Timed;
@@ -541,6 +542,14 @@ impl ControllerBinding for Vst3ControllerBinding {
 
     fn name(&self) -> &str {
         &self.plugin.class_info().name
+    }
+
+    fn vendor(&self) -> Option<&str> {
+        non_blank(self.plugin.class_info().vendor.as_str())
+    }
+
+    fn version(&self) -> Option<&str> {
+        non_blank(self.plugin.class_info().version.as_str())
     }
 
     fn editor(&mut self) -> &mut dyn EditorBinding {
