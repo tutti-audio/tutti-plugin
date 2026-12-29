@@ -139,9 +139,22 @@ impl Controller {
     ///
     /// The same as [`Plugin::restore`]. Values that were pending before are then still pending.
     ///
+    /// # Blocks processed meanwhile
+    ///
+    /// The plugin loads the state while your audio thread may go on processing. A block that starts
+    /// during the load takes no value you set, and the values of [`State::pending`] are set one
+    /// after another once the load is over. So a block processed during this call may play the old
+    /// state, the restored one or a part of each, without all of [`State::pending`].
+    ///
+    /// To have no block play the state without its values, call
+    /// [`Processor::process`](crate::Processor::process) and [`flush`](crate::Processor::flush)
+    /// for none from before this call until it has returned. The next block then has the state and
+    /// its values, as many as [`Capacity::param_changes`](crate::Capacity::param_changes) has room
+    /// for. Or deactivate, restore the inactive plugin, activate it again and set the values before
+    /// the first block, as [`Plugin::restore`] shows.
+    ///
     /// # Details
     ///
-    /// - A block that is being processed during this call may still use an old value.
     /// - If your user is holding a knob in the plugin's window, that edit goes on. Edits made
     ///   before this call are still returned by the next [`take_notices`](Self::take_notices).
     /// - What the plugin itself reports while it loads the state, such as

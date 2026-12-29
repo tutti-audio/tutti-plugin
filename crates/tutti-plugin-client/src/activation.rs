@@ -970,6 +970,25 @@ impl Controller {
     ///
     /// If this fails, the values that were pending before still are.
     ///
+    /// # Blocks processed meanwhile
+    ///
+    /// The server loads the state while its audio thread goes on with the blocks you send. The
+    /// values of [`State::pending`] do not go with the state: they are set on your side when the
+    /// answer arrives, and travel with the blocks or flushes you send after that. So a block sent
+    /// between this call and the reply plays without them, with the old state, the restored one or
+    /// a part of each. Until the reply is there, [`pending`](Self::pending) does not list them, and
+    /// a [`save`](Self::save) asked for meanwhile lacks them.
+    ///
+    /// To have no block play the state without its values,
+    /// [receive](crate::Processor::recv_deadline) the block that is out, then
+    /// [send](crate::Processor::send) and [flush](crate::Processor::flush) none from before this
+    /// call until the reply is there. The next
+    /// block then has the state and its values, as many as
+    /// [`Capacity::param_changes`](crate::Capacity::param_changes) has room for, and the ones after
+    /// it the rest. An Audio Unit takes no value from a flush. Or
+    /// [deactivate](Self::deactivate), restore the inactive plugin, activate it again and set the
+    /// values before the first block.
+    ///
     /// See [`Controller`]'s [examples](Controller#examples).
     pub fn restore(
         &mut self,
