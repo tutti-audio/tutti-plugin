@@ -21,6 +21,13 @@ use tutti_plugin_types::Reply;
 /// equal.
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
+/// Which plugin an instance is, as its load found it.
+pub(crate) struct Identity {
+    /// What loads the plugin again: the app's path and the id.
+    pub(crate) source: PluginSource,
+    pub(crate) plugin_id: PluginId,
+}
+
 /// A loaded plugin that is not playing yet.
 ///
 /// [Load](Self::load) a plugin, look at its [ports](Self::ports) and [parameters](Self::params),
@@ -47,8 +54,8 @@ static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 pub struct Plugin {
     pub(crate) loaded: Loaded,
     pub(crate) instance: InstanceId,
-    /// What loads this plugin again, shared with each handle the plugin moves into.
-    pub(crate) source: Rc<PluginSource>,
+    /// Which plugin this is, shared with each handle the plugin moves into.
+    pub(crate) identity: Rc<Identity>,
     /// The notices dropped for want of room since the plugin was loaded, which an activation's
     /// counts go on from. Boxed, as an error may carry the plugin.
     pub(crate) notices_lost: Box<Losses>,
@@ -123,11 +130,13 @@ impl Plugin {
         let loaded = Loaded::load(&source, host, Rc::clone(&resize), menus.clone(), main);
         crate::reply::then_on_this_thread(loaded, |loaded| {
             // Every failure of a load passes here, so here the plugin is named.
-            let loaded = loaded.map_err(|error| error.with_plugin(&source))?;
-            let id = each_format!(&loaded, Loaded(plugin) => FormatPlugin::plugin_id(plugin));
+            let (loaded, id) = loaded.map_err(|error| error.with_plugin(&source))?;
             Ok(Plugin {
                 loaded,
-                source: Rc::new(source.with_id(id)),
+                identity: Rc::new(Identity {
+                    source: source.with_id(id.clone()),
+                    plugin_id: id,
+                }),
                 instance: InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)),
                 notices_lost: Box::new(Losses::ZERO),
                 resize,
@@ -172,7 +181,7 @@ impl Plugin {
             failed.map(|loaded| Plugin {
                 loaded,
                 instance: self.instance,
-                source: self.source,
+                identity: self.identity,
                 notices_lost: self.notices_lost,
                 resize: self.resize,
                 menus: self.menus,
@@ -385,7 +394,7 @@ impl Plugin {
     /// ```
     #[must_use]
     pub fn source(&self) -> &PluginSource {
-        &self.source
+        &self.identity.source
     }
 
     /// Returns which plugin this is: the id a scan lists it under and [`PluginSource::with_id`]
@@ -408,7 +417,7 @@ impl Plugin {
     /// ```
     #[must_use]
     pub fn plugin_id(&self) -> PluginId {
-        each_format!(&self.loaded, Loaded(plugin) => FormatPlugin::plugin_id(plugin))
+        self.identity.plugin_id.clone()
     }
 
     /// Returns the plugin's own name.

@@ -135,7 +135,8 @@ impl Error {
     /// both.
     ///
     /// The errors of a load have it already, in both hostings. An error that ends with the same
-    /// plugin is not changed, so one that crossed from a server is not named twice.
+    /// plugin is not changed, so one that crossed from a server is not named twice. Neither is one
+    /// that ends with a plugin of the file, if `source` is that file alone.
     ///
     /// # Examples
     ///
@@ -153,6 +154,12 @@ impl Error {
     /// ```
     #[must_use]
     pub fn with_plugin(mut self, source: &PluginSource) -> Self {
+        if let (Some(path), None) = (source.path(), source.id())
+            && self.reason.contains(" (plugin ")
+            && self.reason.ends_with(&format!(" in {})", path.display()))
+        {
+            return self;
+        }
         let plugin = match (source.path(), source.id()) {
             (Some(path), Some(id)) => format!(" (plugin {id} in {})", path.display()),
             (Some(path), None) => format!(" (file {})", path.display()),

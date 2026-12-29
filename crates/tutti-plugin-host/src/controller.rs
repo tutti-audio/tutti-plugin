@@ -5,6 +5,7 @@ use std::fmt;
 use std::rc::Rc;
 use tutti_plugin_types::rgb::RGBA8;
 
+use crate::plugin::Identity;
 use tutti_buffers::Float;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
@@ -185,8 +186,6 @@ pub(crate) trait ControllerBinding {
     /// The binding's plugin, of the type its format has.
     fn plugin(&mut self) -> &mut dyn Any;
 
-    fn plugin_id(&self) -> PluginId;
-
     fn name(&self) -> &str;
 
     fn vendor(&self) -> Option<&str>;
@@ -241,7 +240,7 @@ pub(crate) struct Inner {
     pub(crate) menus: Menus,
     activation: Activation,
     instance: InstanceId,
-    source: Rc<PluginSource>,
+    identity: Rc<Identity>,
     pub(crate) sender: ParamSender,
     pub(crate) values_clamped: u64,
     /// The notices dropped for want of room since the plugin was loaded, but for those still
@@ -264,7 +263,7 @@ impl Controller {
         binding: Box<dyn ControllerBinding>,
         activation: Activation,
         instance: InstanceId,
-        source: Rc<PluginSource>,
+        identity: Rc<Identity>,
         sender: ParamSender,
         notices: PendingNotices,
         notices_lost: Losses,
@@ -279,7 +278,7 @@ impl Controller {
                 is_value_sync_pending: notices.values,
                 activation,
                 instance,
-                source,
+                identity,
                 sender,
                 values_clamped: 0,
                 notices_lost,
@@ -332,13 +331,13 @@ impl Controller {
     /// ```
     #[must_use]
     pub fn source(&self) -> &PluginSource {
-        &self.inner.source
+        &self.inner.identity.source
     }
 
     /// Returns which plugin this is, the same as [`Plugin::plugin_id`](crate::Plugin::plugin_id).
     #[must_use]
     pub fn plugin_id(&self) -> PluginId {
-        self.binding.plugin_id()
+        self.inner.identity.plugin_id.clone()
     }
 
     /// Returns the plugin's name, the same as [`Plugin::name`](crate::Plugin::name).
@@ -523,11 +522,11 @@ impl Controller {
                 deactivated.notices = inner.notices.notices(None);
                 deactivated.notices.extend(inner.edits);
                 let menus = inner.menus;
-                let source = inner.source;
+                let identity = inner.identity;
                 let mut deactivated = deactivated.map(|loaded| Plugin {
                     loaded,
                     instance: inner.instance,
-                    source,
+                    identity,
                     notices_lost: Box::new(notices_lost),
                     resize,
                     menus,

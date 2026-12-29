@@ -53,19 +53,21 @@ pub(crate) enum Loaded {
 }
 
 impl Loaded {
-    /// Loads the plugin `source` names. Without an id the file's extension says the format.
+    /// Loads the plugin `source` names, and answers it with the id it was made by, which loads it
+    /// again. Without an id the file's extension says the format.
     pub(crate) fn load(
         source: &PluginSource,
         host: &Host,
         resize: ResizeAnswer,
         menus: Menus,
         main: MainThreadMarker,
-    ) -> Reply<Loaded> {
+    ) -> Reply<(Loaded, PluginId)> {
         match source.id() {
             #[cfg(all(feature = "au", target_os = "macos"))]
             Some(PluginId::Au(id)) => {
-                crate::reply::then_on_this_thread(crate::au::load(main, *id, host), |plugin| {
-                    plugin.map(Loaded::Au)
+                let id = *id;
+                crate::reply::then_on_this_thread(crate::au::load(main, id, host), move |plugin| {
+                    Ok((Loaded::Au(plugin?), PluginId::Au(id)))
                 })
             }
             _ => Reply::ready(Loaded::open(source, host, resize, menus, main)),
@@ -83,7 +85,7 @@ impl Loaded {
         resize: ResizeAnswer,
         menus: Menus,
         main: MainThreadMarker,
-    ) -> Result<Loaded, Error> {
+    ) -> Result<(Loaded, PluginId), Error> {
         let file = || {
             let what = "load: a plugin of this format needs the path of its file";
             let error = || Error::new(ErrorKind::InvalidInput, what);
@@ -96,7 +98,8 @@ impl Loaded {
                     PluginId::Clap(id) => Some(id),
                     _ => None,
                 });
-                crate::clap::load(main, file()?, id, host, resize, menus).map(Loaded::Clap)
+                crate::clap::load(main, file()?, id, host, resize, menus)
+                    .map(|(plugin, id)| (Loaded::Clap(plugin), id))
             }
             #[cfg(feature = "vst3")]
             (Format::Vst3, id) => {
@@ -104,7 +107,8 @@ impl Loaded {
                     PluginId::Vst3(uid) => Some(uid),
                     _ => None,
                 });
-                crate::vst3::load(main, file()?, id, host, resize, menus).map(Loaded::Vst3)
+                crate::vst3::load(main, file()?, id, host, resize, menus)
+                    .map(|(plugin, id)| (Loaded::Vst3(plugin), id))
             }
             #[allow(
                 unreachable_patterns,
@@ -151,9 +155,6 @@ pub(crate) trait FormatPlugin: Sized {
     fn value_to_text(&mut self, id: ParamId, value: Normalized) -> Result<String, Error>;
 
     fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error>;
-
-    /// The id of the plugin, as [`PluginSource::with_id`] takes it.
-    fn plugin_id(&self) -> PluginId;
 
     /// The plugin's own name.
     fn name(&self) -> &str;

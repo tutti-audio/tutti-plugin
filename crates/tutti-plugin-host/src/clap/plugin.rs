@@ -2,9 +2,9 @@
 
 use crate::clap::control_pages;
 use tutti_buffers::Float;
-use tutti_clap::{Descriptor, Inactive, Plugin as Binding};
+use tutti_clap::{Inactive, Plugin as Binding};
+use tutti_plugin_db::Format;
 use tutti_plugin_db::non_blank;
-use tutti_plugin_db::{ClapId, Format, PluginId};
 use tutti_plugin_types::{
     Closed, ControlPage, Error, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId, ParamInfo,
     PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State, StatePurpose,
@@ -25,12 +25,6 @@ use crate::format::FormatPlugin;
 use crate::format::Loaded;
 use crate::menu::Menus;
 use crate::notices::PendingNotices;
-
-/// The id the plugin gives itself, which a load checks.
-pub(super) fn plugin_id(descriptor: &Descriptor) -> PluginId {
-    let id = ClapId::new(descriptor.id.clone()).expect("a load refuses a plugin with no usable id");
-    PluginId::Clap(id)
-}
 
 impl FormatPlugin for Binding<Inactive> {
     fn format(&self) -> Format {
@@ -58,10 +52,6 @@ impl FormatPlugin for Binding<Inactive> {
     fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
         let param = param_io::declared(self, "text_to_value", id)?;
         param_io::text_to_value(Binding::<Inactive>::params(self), &param, text)
-    }
-
-    fn plugin_id(&self) -> PluginId {
-        plugin_id(self.descriptor())
     }
 
     fn name(&self) -> &str {

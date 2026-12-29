@@ -8,7 +8,7 @@ use std::task::Waker;
 use tutti_au::{Inactive, Plugin, State as Activity};
 use tutti_buffers::Float;
 use tutti_plugin_db::non_blank;
-use tutti_plugin_db::{AuId, Format, PluginId};
+use tutti_plugin_db::{AuId, Format};
 use tutti_plugin_types::{
     Closed, ControlPage, Error, ErrorKind, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId,
     ParamInfo, PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State,
@@ -36,7 +36,6 @@ pub(crate) struct AuPlugin<S: Activity = Inactive> {
 #[derive(Debug)]
 pub(crate) struct About {
     pub(crate) editor: AuEditorSlot,
-    pub(crate) id: AuId,
     pub(crate) name: String,
     pub(crate) vendor: Option<String>,
     pub(crate) version: Option<String>,
@@ -95,7 +94,6 @@ impl AuPlugin {
         AuPlugin {
             about: Box::new(About {
                 editor: AuEditorSlot::default(),
-                id,
                 name,
                 vendor,
                 version,
@@ -172,10 +170,6 @@ impl FormatPlugin for AuPlugin {
 
     fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
         self.table().find("text_to_value", id)?.text_to_value(text)
-    }
-
-    fn plugin_id(&self) -> PluginId {
-        PluginId::Au(self.about.id)
     }
 
     fn name(&self) -> &str {

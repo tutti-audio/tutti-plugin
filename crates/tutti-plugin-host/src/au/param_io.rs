@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_au::tutti_events::Timed;
 use tutti_au::{Active, Event, ParameterAddress, ParameterEvent};
-use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Closed, ControlPage, ControllerCounts, Deactivated, EditKind, Error, Failed, MenuAction,
     MenuItem, NoteName, Notice, ParamId, ParamInfo, ParamRange, PresetLocation, ProgramList, State,
@@ -196,10 +195,6 @@ impl ControllerBinding for AuControllerBinding {
 
     fn plugin(&mut self) -> &mut dyn Any {
         &mut self.plugin.unit
-    }
-
-    fn plugin_id(&self) -> PluginId {
-        PluginId::Au(self.plugin.about.id)
     }
 
     fn name(&self) -> &str {

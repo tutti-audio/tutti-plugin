@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use tutti_plugin_db::{ClassUid, PluginId};
-use tutti_plugin_types::Error;
+use tutti_plugin_types::{Error, PluginSource};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3::{Category, ClassId, Host as Binding, HostExtensions, Inactive, Module, Plugin};
 
@@ -13,12 +13,23 @@ use crate::vst3::error_map;
 use crate::vst3::menu;
 use tutti_plugin_types::Host;
 
+/// The id of the class, as it is printed: Steinberg's order, on every OS.
+fn plugin_id(class: &ClassId) -> PluginId {
+    let uid = class
+        .to_string()
+        .parse()
+        .expect("a class id prints as 32 hex digits");
+    PluginId::Vst3(uid)
+}
+
 /// Opens the module, makes the binding's host and creates the effect class `uid` of the module's
 /// factory.
 ///
 /// A VST 3 plugin is two classes (the processor and its controller): `uid` is the processor's, the
 /// "Audio Module Class", and the binding creates the controller itself. The plugin keeps the module
 /// loaded.
+///
+/// The answer has the id the plugin was created with.
 pub(crate) fn load(
     main: MainThreadMarker,
     path: &Path,
@@ -26,7 +37,7 @@ pub(crate) fn load(
     host: &Host,
     resize: ResizeAnswer,
     menus: Menus,
-) -> Result<Plugin<Inactive>, Error> {
+) -> Result<(Plugin<Inactive>, PluginId), Error> {
     let call = "load";
     let mut binding = Binding::new(main, host.name()).map_err(|e| {
         error_map::vst3(
@@ -68,11 +79,17 @@ pub(crate) fn load(
                     .filter(|class| class.category == Category::AudioEffect)
                     .map(|class| class.id)
                     .collect(),
-                |id| id.to_string().parse::<ClassUid>().ok().map(PluginId::Vst3),
+                |id| Some(plugin_id(&id)),
             )?
         }
     };
-    factory
-        .create_plugin(&binding, &class)
-        .map_err(|e| error_map::vst3(format!("{call}: the VST 3 plugin could not be created"), e))
+    let id = plugin_id(&class);
+    match factory.create_plugin(&binding, &class) {
+        Ok(plugin) => Ok((plugin, id)),
+        Err(e) => {
+            let what = format!("{call}: the VST 3 plugin could not be created");
+            let source = PluginSource::new(path).with_id(id);
+            Err(error_map::vst3(what, e).with_plugin(&source))
+        }
+    }
 }

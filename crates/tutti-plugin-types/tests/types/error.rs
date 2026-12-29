@@ -58,6 +58,16 @@ fn a_plugin_is_named_once() {
         assert_eq!(again.reason(), format!("load: no{ending}"));
         assert_eq!(again.kind(), ErrorKind::Refused);
     }
+    // The file alone says less than the plugin of it that the error has.
+    let file = PluginSource::new("a.clap");
+    let plugin = file.clone().with_id("clap:x".parse().expect("an id"));
+    let error = Error::new(ErrorKind::Refused, "load: no").with_plugin(&plugin);
+    assert_eq!(
+        error.with_plugin(&file).reason(),
+        "load: no (plugin clap:x in a.clap)"
+    );
+    let other = Error::new(ErrorKind::Refused, "load: no in a.clap)").with_plugin(&file);
+    assert_eq!(other.reason(), "load: no in a.clap) (file a.clap)");
 }
 
 #[test]

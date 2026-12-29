@@ -47,6 +47,13 @@ static BLANK_ID: Descriptor = Descriptor(clap_plugin_descriptor {
     ..DESCRIPTOR.0
 });
 
+/// What the plugin says of itself in a file named `other-id`, whose factory lists it as any other does and
+/// creates nothing by this id.
+static OTHER_ID: Descriptor = Descriptor(clap_plugin_descriptor {
+    id: c"tutti.other".as_ptr(),
+    ..DESCRIPTOR.0
+});
+
 /// What the plugin says of itself in a file named `blank-maker`: a vendor and a version that are blank.
 static BLANK_MAKER: Descriptor = Descriptor(clap_plugin_descriptor {
     vendor: c" ".as_ptr(),
@@ -113,8 +120,14 @@ unsafe extern "C" fn create(
     if host.is_null() || !unsafe { is_id(id, c"tutti.shared") } {
         return ptr::null();
     }
+    // A factory may list a plugin and not create it.
+    if super::presets::is_file("not-created") {
+        return ptr::null();
+    }
     let descriptor = if super::presets::is_file("blank-id") {
         &BLANK_ID
+    } else if super::presets::is_file("other-id") {
+        &OTHER_ID
     } else if super::presets::is_file("blank-maker") {
         &BLANK_MAKER
     } else {

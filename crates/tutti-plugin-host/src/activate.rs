@@ -91,7 +91,7 @@ impl Plugin {
         let instance = plugin.id();
         let resize = Rc::clone(&plugin.resize);
         let menus = plugin.menus.clone();
-        let source = Rc::clone(&plugin.source);
+        let identity = Rc::clone(&plugin.identity);
         let notices_lost = *plugin.notices_lost;
         // Taken before anything is read, so what is raised from here on is not lost.
         let mut notices = plugin.take_raised().before_activation();
@@ -110,7 +110,7 @@ impl Plugin {
             failed.map(|loaded| Plugin {
                 loaded,
                 instance,
-                source: Rc::clone(&source),
+                identity: Rc::clone(&identity),
                 notices_lost: Box::new(notices_lost),
                 resize: Rc::clone(&resize),
                 menus: menus.clone(),
@@ -122,7 +122,7 @@ impl Plugin {
                 activated.controller,
                 activated.activation,
                 instance,
-                source,
+                identity,
                 activated.sender,
                 notices,
                 notices_lost,

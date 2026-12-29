@@ -25,15 +25,6 @@ use crate::vst3::{
     programs, state, track,
 };
 
-/// The id of the class, as it is printed: Steinberg's order, on every OS.
-pub(super) fn plugin_id(class: &ClassId) -> PluginId {
-    let uid = class
-        .to_string()
-        .parse()
-        .expect("a class id prints as 32 hex digits");
-    PluginId::Vst3(uid)
-}
-
 impl FormatPlugin for Binding<Inactive> {
     fn format(&self) -> Format {
         Format::Vst3
@@ -62,10 +53,6 @@ impl FormatPlugin for Binding<Inactive> {
     fn text_to_value(&mut self, id: ParamId, text: &str) -> Result<Normalized, Error> {
         param_io::declared(self, "text_to_value", id)?;
         param_io::text_to_value(self, id, text)
-    }
-
-    fn plugin_id(&self) -> PluginId {
-        plugin_id(self.class_id())
     }
 
     fn name(&self) -> &str {

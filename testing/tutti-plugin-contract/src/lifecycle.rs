@@ -119,6 +119,14 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         Format::Clap => vec![
             ("a_plugin_with_a_blank_id_is_refused", refuses_a_blank_id),
             (
+                "a_plugin_that_gives_itself_another_id_has_the_one_that_loads_it",
+                has_the_id_that_loads_it,
+            ),
+            (
+                "a_plugin_that_is_not_created_is_named_in_the_error",
+                names_a_plugin_not_created,
+            ),
+            (
                 "a_blank_vendor_or_version_is_none",
                 a_blank_vendor_or_version_is_none,
             ),
@@ -251,6 +259,43 @@ fn refuses_a_blank_id(context: &CaseContext<'_>) {
     let error = try_load(context, &path, &spec::plugin_id(context.format), None)
         .expect_err("the plugin has no usable id");
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+}
+
+/// A plugin has the id its factory creates it by, also where it gives itself another once it is made, so that its
+/// source loads it again.
+fn has_the_id_that_loads_it(context: &CaseContext<'_>) {
+    let path = context.plugin_files.dir().join("other-id.clap");
+    std::fs::copy(context.plugin_files.file(context.format), &path)
+        .expect("a copy of the test plugin");
+    let id = spec::plugin_id(context.format);
+    let mut source = PluginSource::new(&path);
+    for _ in 0..2 {
+        let host = Host::new("contract", "1");
+        let plugin = Plugin::load_source(context.hosting, context.main, source, host, None)
+            .unwrap_or_else(|e| panic!("the test plugin does not load: {e}"));
+        assert_eq!(plugin.plugin_id(), id);
+        source = plugin.source().clone();
+        assert_eq!(source, PluginSource::new(&path).with_id(id.clone()));
+        let (controller, processor) = activate(plugin, setup(context));
+        assert_eq!(controller.plugin_id(), id);
+        close(deactivate(controller, processor));
+    }
+}
+
+/// The error of a load by the path alone names the plugin of the file that was tried, once.
+fn names_a_plugin_not_created(context: &CaseContext<'_>) {
+    let path = context.plugin_files.dir().join("not-created.clap");
+    std::fs::copy(context.plugin_files.file(context.format), &path)
+        .expect("a copy of the test plugin");
+    let id = spec::plugin_id(context.format);
+    let file = PluginSource::new(&path);
+    for source in [file.clone(), file.with_id(id.clone())] {
+        let host = Host::new("contract", "1");
+        let error = Plugin::load_source(context.hosting, context.main, source, host, None)
+            .expect_err("the factory creates nothing");
+        let ending = format!("could not be created (plugin {id} in {})", path.display());
+        assert!(error.reason().ends_with(&ending), "{error}");
+    }
 }
 
 /// A source is the path the load was given with the id of the plugin in it, also where the load was given the path

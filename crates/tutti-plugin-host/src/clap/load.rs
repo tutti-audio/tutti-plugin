@@ -4,7 +4,7 @@ use tutti_clap::{
     AudioPortsRescan, Entry, Host as Binding, HostExtensions, Inactive, NoteDialects, Plugin,
 };
 use tutti_plugin_db::{ClapId, PluginId};
-use tutti_plugin_types::{Error, ErrorKind};
+use tutti_plugin_types::{Error, ErrorKind, PluginSource};
 use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::clap::Requests;
@@ -19,6 +19,9 @@ use tutti_plugin_types::Host;
 /// factory.
 ///
 /// The plugin keeps the library loaded; the entry is let go of on return.
+///
+/// The answer has the id the plugin was created with: the one it gives itself may be another, which
+/// the factory may not know or knows as another plugin.
 pub(crate) fn load(
     main: MainThreadMarker,
     path: &Path,
@@ -26,7 +29,7 @@ pub(crate) fn load(
     host: &Host,
     resize: ResizeAnswer,
     menus: Menus,
-) -> Result<Plugin<Inactive>, Error> {
+) -> Result<(Plugin<Inactive>, PluginId), Error> {
     let call = "load";
     let mut binding = Binding::new(main, host.name(), host.version()).map_err(|e| {
         error_map::clap(
@@ -72,20 +75,32 @@ pub(crate) fn load(
         )
     })?;
     let id = match id {
-        Some(id) => id.as_str().to_owned(),
+        Some(id) => id.clone(),
         // One the plugin describes badly cannot be created either.
-        None => only(
-            factory
-                .descriptors()
-                .flatten()
-                .map(|plugin| plugin.id)
-                .collect(),
-            |id| ClapId::new(id).map(PluginId::Clap),
-        )?,
+        None => {
+            let id = only(
+                factory
+                    .descriptors()
+                    .flatten()
+                    .map(|plugin| plugin.id)
+                    .collect(),
+                |id| ClapId::new(id).map(PluginId::Clap),
+            )?;
+            ClapId::new(id).ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Malformed,
+                    format!("{call}: the library lists the CLAP plugin with no usable id"),
+                )
+            })?
+        }
     };
-    let plugin = factory
-        .create_plugin(&binding, &id)
-        .map_err(|e| error_map::clap(format!("{call}: the CLAP plugin could not be created"), e))?;
+    let created = factory.create_plugin(&binding, id.as_str());
+    let id = PluginId::Clap(id);
+    let plugin = created.map_err(|e| {
+        let what = format!("{call}: the CLAP plugin could not be created");
+        let source = PluginSource::new(path).with_id(id.clone());
+        error_map::clap(what, e).with_plugin(&source)
+    })?;
     // The plugin describes itself again once it is made, and may do that badly.
     if ClapId::new(plugin.descriptor().id.as_str()).is_none() {
         return Err(Error::new(
@@ -93,5 +108,5 @@ pub(crate) fn load(
             format!("{call}: the CLAP plugin gives itself no usable id"),
         ));
     }
-    Ok(plugin)
+    Ok((plugin, id))
 }
