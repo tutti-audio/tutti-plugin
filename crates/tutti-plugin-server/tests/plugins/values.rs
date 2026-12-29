@@ -19,13 +19,14 @@ use tutti_plugin_client::{
 use tutti_plugin_db::Format;
 use tutti_shared_plugin::transcript;
 
-use crate::script::telling;
+use crate::script::{VALUES, state, telling};
 use crate::support::*;
 
 const GAIN: ParamId = ParamId::new(0);
 /// Script triggers of the test plugin.
 const EDIT_LONE: u8 = 28;
 const VALUES_AT_TRACK: u8 = 101;
+const EDIT_AT_TRACK: u8 = 102;
 
 fn value(of: f64) -> Normalized {
     Normalized::new(of).expect("in range")
@@ -507,4 +508,219 @@ fn an_edit_that_crossed_a_value_is_refused_and_both_sides_agree() {
     assert!(cell.follow(answer, 1));
     assert_eq!(cell.value, 0.875);
     assert_eq!(active.processors(GAIN), 0.875);
+}
+
+/// Restores, values and edits asked for without waiting leave what they would one after the other, in the processor,
+/// in what is read and in a save. `P x`: a restore with the pending value `x`; `p`: one with none; `F x`: one that fails; `E x`: one
+/// during which the plugin itself edits (0.125); `T`: the user turns the knob to 0.125 before the server gets to
+/// what is asked next; `S x`: the app sets `x`; `B`: a flush.
+#[test]
+fn the_plugin_has_what_the_same_steps_in_order_leave() {
+    let cases = [
+        "P.875",
+        "E.875",
+        "T P.875",
+        "T p",
+        "T F.875",
+        "P.5 T P.75",
+        "F.5 T P.75",
+        "P.5 T F.75",
+        "P.5 T F.625 T P.75",
+        "P.5 T F.625 P.75",
+        "P.5 T P.625 F.75",
+        "F.5 T F.625 T P.75",
+        "T P.5 T P.625 T F.75",
+        "S.625 T P.875",
+        "S.625 T p",
+        "S.625 T F.875",
+        "T S.625 P.875",
+        "P.875 S.625",
+        "T P.875 S.625",
+        "T P.875 B B",
+        "P.5 B T P.625 B F.75",
+        "P.875 T P.5",
+        "E.875 P.5",
+        "E.875 F.5",
+    ];
+    for case in cases {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(Format::Vst3, &plugin_files);
+        get(active
+            .controller
+            .restore(&telling(EDIT_AT_TRACK), StatePurpose::Project));
+        let _ = active.controller.set(GAIN, value(0.5)).expect("set");
+        active.flush();
+        let mut expected = 0.5;
+        let (mut restores, mut tracks) = (Vec::new(), Vec::new());
+        for step in case.split(' ') {
+            let (kind, number) = step.split_at(1);
+            let number: Option<f64> =
+                (!number.is_empty()).then(|| number.parse().expect("a number"));
+            match kind {
+                "P" | "p" | "F" | "E" => {
+                    let mut state = if kind == "E" {
+                        telling(EDIT_LONE)
+                    } else {
+                        telling(EDIT_AT_TRACK)
+                    };
+                    if kind == "F" {
+                        state.component = b"not a state".to_vec();
+                    }
+                    state.pending = number.iter().map(|&n| (GAIN, value(n))).collect();
+                    restores.push(active.controller.restore(&state, StatePurpose::Project));
+                    if kind != "F" {
+                        expected = number.unwrap_or(if kind == "E" { 0.125 } else { 0.25 });
+                    }
+                }
+                "T" => {
+                    tracks.push(active.controller.set_track(&TrackInfo::default()));
+                    expected = 0.125;
+                }
+                "S" => {
+                    let _ = active
+                        .controller
+                        .set(GAIN, value(number.expect("x")))
+                        .expect("set");
+                    expected = number.expect("x");
+                }
+                "B" => active.flush(),
+                _ => panic!("{step}"),
+            }
+        }
+        let at_save = active.controller.save(StatePurpose::Project);
+        for restored in restores {
+            let _ = answer(restored);
+        }
+        for track in tracks {
+            let _ = answer(track);
+        }
+        let saved = get(at_save);
+        active.flush();
+        active.flush();
+        active.flush();
+        let in_save = saved
+            .pending
+            .iter()
+            .find(|(id, _)| *id == GAIN)
+            .map(|p| p.1.get());
+        let in_save = in_save.unwrap_or_else(|| {
+            transcript::parse(&saved.component)
+                .expect("a transcript")
+                .values[0]
+        });
+        let shown = get(active.controller.value(GAIN)).get();
+        let read = active.read_of(GAIN);
+        let plugin = active.processors(GAIN);
+        assert_eq!(
+            [plugin, shown, read, in_save],
+            [expected; 4],
+            "{case}: the processor, shown, read, saved"
+        );
+    }
+}
+
+/// An edit that no one took from the reports goes to the processor at the next activation, unless a restore came
+/// after it.
+#[test]
+fn an_edit_from_before_a_restore_does_not_return_at_activation() {
+    let cases = [
+        "inactive edit, restore, activate",
+        "inactive edit, restore unanswered, activate",
+        "inactive edit, restore with pending .875, activate",
+        "inactive edit, reports read, restore, activate",
+        "inactive edit, failed restore, activate",
+        "active edit, deactivate, restore, activate",
+        "active edit, restore, deactivate, activate",
+        "active restore unanswered with edit, deactivate, activate",
+    ];
+    for case in cases {
+        let plugin_files = PluginFiles::new();
+        let server = server();
+        let (mut plugin, mut reports) =
+            reported(&server, &plugin_files.shared(Format::Vst3), &host());
+        let ports = get(plugin.ports());
+        let setup = Setup::new(
+            SampleRate::HZ_44100,
+            MaxBlock::new(Samples::new(64)).expect("a block size"),
+            Layout::default_for(&ports),
+        );
+        // The plugin's state from here on has the script of the probe's knob, and Gain at 0.25.
+        get(plugin.restore(&telling(EDIT_AT_TRACK), StatePurpose::Project));
+        let good = state(0, VALUES);
+        let mut failing = good.clone();
+        failing.component = b"not a state".to_vec();
+        let mut pending = good.clone();
+        pending.pending = vec![(GAIN, value(0.875))];
+        while reports.try_next().is_some() {}
+
+        let mut unanswered = Vec::new();
+        let (controller, processor) = if case.starts_with("inactive") {
+            // The plugin itself edits Gain to 0.125 while it loads this.
+            get(plugin.restore(&telling(EDIT_LONE), StatePurpose::Project));
+            if case.contains("reports read") {
+                while reports.try_next().is_some() {}
+            }
+            let next = if case.contains("failed") {
+                &failing
+            } else if case.contains("pending") {
+                &pending
+            } else {
+                &good
+            };
+            let restored = plugin.restore(next, StatePurpose::Project);
+            if case.contains("unanswered") {
+                unanswered.push(restored);
+            } else {
+                let _ = answer(restored);
+            }
+            get(plugin.activate::<f32>(setup))
+        } else {
+            let (mut controller, processor) = get(plugin.activate::<f32>(setup.clone()));
+            if case.contains("restore unanswered with edit") {
+                let restored = controller.restore(&telling(EDIT_LONE), StatePurpose::Project);
+                let deactivated = get(controller.deactivate(processor));
+                let _ = answer(restored);
+                let mut plugin = deactivated.plugin;
+                get(plugin.restore(&good, StatePurpose::Project));
+                get(plugin.activate::<f32>(setup))
+            } else {
+                get(controller.set_track(&TrackInfo::default()));
+                if case.contains("restore, deactivate") {
+                    get(controller.restore(&good, StatePurpose::Project));
+                }
+                let mut plugin = get(controller.deactivate(processor)).plugin;
+                if case.contains("deactivate, restore") {
+                    get(plugin.restore(&good, StatePurpose::Project));
+                }
+                get(plugin.activate::<f32>(setup))
+            }
+        };
+        let mut active = Active {
+            controller,
+            processor,
+            reports,
+            seen: Vec::new(),
+        };
+        for restored in unanswered {
+            let _ = answer(restored);
+        }
+        let listed: Vec<f64> = active
+            .controller
+            .pending()
+            .iter()
+            .map(|p| p.1.get())
+            .collect();
+        let shown = get(active.controller.value(GAIN)).get();
+        let saved = get(active.controller.save(StatePurpose::Project));
+        let in_save: Vec<f64> = saved.pending.iter().map(|p| p.1.get()).collect();
+        active.flush();
+        let plugin_has = active.processors(GAIN);
+        // An inactive plugin takes no pending value, so one leaves what the state has.
+        let expected = if case.contains("failed") { 0.125 } else { 0.25 };
+        assert_eq!(
+            (shown, plugin_has),
+            (expected, expected),
+            "{case}: pending {listed:?}, saved {in_save:?}"
+        );
+    }
 }

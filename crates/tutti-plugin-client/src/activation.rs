@@ -85,8 +85,9 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
     let report_position = reports.last_report_number();
     let edits = match identity.plugin_id.format() {
         Format::Au => Vec::new(),
-        _ => edited_values(&reports.queued_edits()),
+        _ => edited_params(&reports.queued_edits()),
     };
+    let mut replaced = edits.clone();
     let ask = Ask::Activate {
         setup,
         wide: F::WIDTH == <f64 as Float>::WIDTH,
@@ -106,6 +107,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                 bypass_param,
                 realtime,
                 accepts,
+                edits,
             }) => {
                 // The activation read the ports, parameters, latency and tail again.
                 reports.rewrite_notices_until(report_position, Notice::before_activation);
@@ -117,7 +119,8 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                     gestures: Arc::clone(&gestures),
                     values: Arc::clone(&values),
                 };
-                connection.set_tracker(instance, tracker);
+                replaced.retain(|id| !edits.contains(id));
+                connection.set_tracker(instance, tracker, report_position, &replaced);
                 let has_ended = Arc::new(AtomicBool::new(false));
                 connection.flag_at_exit(Arc::downgrade(&has_ended));
                 let processor = Processor::new(
@@ -135,7 +138,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
                     connection,
                     id: instance,
                     identity,
-                    activation,
+                    activation: *activation,
                     bypass_param,
                     values,
                     has_ended,
@@ -176,19 +179,21 @@ fn exchange(shape: &Shape) -> Result<(Requester, Vec<tutti_ipc_channel::OwnedHan
     Ok((exchange, peer_handles.into()))
 }
 
-/// The last value the user set of each parameter among `notices`, which are edits.
-fn edited_values(notices: &[Notice]) -> Vec<(ParamId, Normalized)> {
-    let mut values = Vec::new();
-    for notice in notices {
-        if let &Notice::Edit {
-            id,
-            kind: EditKind::Value(value),
-        } = notice
-        {
-            merge_values(&mut values, vec![(id, value)]);
-        }
-    }
-    values
+/// The parameters that `notices`, which are edits, give a value.
+fn edited_params(notices: &[(u64, Notice)]) -> Vec<ParamId> {
+    let mut ids: Vec<ParamId> = notices
+        .iter()
+        .filter_map(|(_, notice)| match notice {
+            Notice::Edit {
+                id,
+                kind: EditKind::Value(_),
+            } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 /// The main-thread half of an active plugin in a [`Server`](crate::Server).
@@ -946,13 +951,15 @@ impl Controller {
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
     pub fn save(&mut self, purpose: StatePurpose) -> Reply<State> {
-        let pending = self.values.lock_table().pending_at_save();
+        let number = self.values.lock_table().begin_save();
+        let values = Arc::clone(&self.values);
         self.connection
             .ask(self.id, Ask::Save(purpose), move |answer| {
+                let pending = values.lock_table().finish_save(number);
                 let Answer::Saved(mut state) = answer? else {
                     return Err(another("save"));
                 };
-                pending.merge_into(&mut state.pending);
+                merge_values(&mut state.pending, pending);
                 Ok(state)
             })
     }
@@ -961,7 +968,9 @@ impl Controller {
     ///
     /// The state replaces everything set before: values that were still [pending](Self::pending)
     /// are discarded, and the ones in [`State::pending`] are set when the answer arrives. A value
-    /// you set in the meantime wins over the restored one, and is sent after the answer.
+    /// you set in the meantime wins over the restored one, and is sent after the answer. A value
+    /// your user changes in the plugin's window is replaced if the plugin had not begun to load the
+    /// state. One changed after that wins over the state, but not over [`State::pending`].
     ///
     /// The reply holds the values of [`State::pending`] that could not be set, each with the
     /// reason.
@@ -1049,17 +1058,23 @@ impl Controller {
         pending: Vec<(ParamId, Normalized)>,
         done: impl FnOnce(Vec<(ParamId, Error)>) -> T + Send + 'static,
     ) -> Reply<T> {
-        self.values.begin_restore(pending);
+        let number = self.values.begin_restore(pending);
         let values = Arc::clone(&self.values);
         let weak_connection = Arc::downgrade(&self.connection);
         let (instance, format, name) = (self.id, self.format(), ask.name());
         self.connection.ask(self.id, ask, move |answer| {
             let replaced = match answer {
-                Ok(Answer::Done) => Ok(()),
+                // An Audio Unit has its own edits, and a CLAP plugin's come with its blocks.
+                Ok(Answer::Replaced { edits }) if format == Format::Vst3 => Ok(edits),
+                Ok(Answer::Replaced { .. }) => Ok(Vec::new()),
                 Ok(_) => Err(another(name)),
                 Err(error) => Err(error),
             };
-            let finish_restore = || values.lock_table().finish_restore(replaced.is_ok());
+            let finish_restore = || {
+                values
+                    .lock_table()
+                    .finish_restore(number, replaced.as_deref().ok())
+            };
             // Also after a failure: what stands again may be the values of a restore answered before
             // this one, which the plugin has not been told.
             let restore_result = match weak_connection
@@ -1082,7 +1097,7 @@ impl Controller {
                 }
             };
             drop(restore_result.restore_guard);
-            replaced.map(|()| done(restore_result.refused))
+            replaced.map(|_| done(restore_result.refused))
         })
     }
 

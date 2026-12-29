@@ -87,6 +87,7 @@ pub(super) fn activate<F: SampleWidth>(
     }
     signal.reset_for_activation();
     let accepts = Box::new(processor.accepts().clone());
+    let edits = edits.iter().map(|(id, _)| *id).collect();
     let name = format!("tp-audio-{}", id.0);
     let params: Vec<_> = controller
         .check_writable()
@@ -113,11 +114,12 @@ pub(super) fn activate<F: SampleWidth>(
     };
     let takes_values_at_once = matches!(controller.plugin_id().format(), Format::Vst3 | Format::Au);
     let answer = Answer::Activated {
-        activation: controller.activation().clone(),
+        activation: Box::new(controller.activation().clone()),
         params,
         bypass_param: controller.bypass_param(),
         realtime,
         accepts,
+        edits,
     };
     let active = Active {
         controller: Some(controller),

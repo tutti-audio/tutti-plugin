@@ -10,14 +10,14 @@ mod ara;
 mod editor;
 mod run_loop;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::sync::Arc;
 
 use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
 use tutti_plugin_host::Plugin;
 use tutti_plugin_host::tutti_plugin_db::{Format, PluginId};
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, Notice, ParamId, Reply, Setup};
+use tutti_plugin_types::{EditKind, Error, ErrorKind, InstanceId, Notice, ParamId, Reply, Setup};
 use tutti_plugin_types::{Host, PluginSource, TryWaitError};
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{Answer, Ask, Hello, Message, PROTOCOL, Request, VERSION};
@@ -38,7 +38,12 @@ struct Instance {
     window: editor::Slot,
     /// Its bind, if it has one. After `state`: the plugin is dropped first.
     ara: ara::Extension,
+    /// The last value its user gave each parameter since the plugin was loaded, or since it last
+    /// began to load a state: those a state does not replace.
+    edits: Edits,
 }
+
+type Edits = BTreeMap<ParamId, Normalized>;
 
 /// A plugin that is being loaded. It answers when it is there, which for an Audio Unit is after the
 /// main loop has run.
@@ -121,10 +126,16 @@ impl Plugins {
         // What is read here is ordered with the notices: those from before the read go ahead of
         // its answer, and none from after it.
         let is_read_values = matches!(ask, Ask::ReadValues);
-        if is_read_values || matches!(ask, Ask::Value { .. } | Ask::IsBypassed) {
+        let is_restore = matches!(ask, Ask::Restore(..) | Ask::LoadPreset { .. });
+        if is_read_values || is_restore || matches!(ask, Ask::Value { .. } | Ask::IsBypassed) {
             self.send_notices(plugin);
         }
-        let answer = match ask {
+        // An edit made while the plugin loads the state is not replaced by it.
+        let edits_before = match self.plugins.get_mut(&plugin) {
+            Some(instance) if is_restore => std::mem::take(&mut instance.edits),
+            _ => Edits::new(),
+        };
+        let mut answer = match ask {
             // Answered once the audio thread has stopped.
             Ask::Deactivate => match self.request_end(plugin, call, ActivationEnd::Deactivate) {
                 Ok(()) => return true,
@@ -167,6 +178,16 @@ impl Plugins {
         // As an app takes after each of its own calls: a notice raised on this thread runs no wake.
         if !is_read_values {
             self.send_notices(plugin);
+        }
+        if is_restore && let Some(instance) = self.plugins.get_mut(&plugin) {
+            if answer.is_ok() {
+                let edits = instance.edits.clone().into_iter().collect();
+                answer = Ok(Answer::Replaced { edits });
+            } else {
+                for (id, value) in edits_before {
+                    instance.edits.entry(id).or_insert(value);
+                }
+            }
         }
         self.send_answer(name, call, plugin, answer);
         true
@@ -269,6 +290,17 @@ impl Plugins {
     fn send_notice_list(&mut self, plugin: InstanceId, mut notices: Vec<Notice>) {
         notices.retain(|notice| *notice != Notice::RunLoopChanged);
         self.editor_notices(plugin, &mut notices);
+        if let Some(instance) = self.plugins.get_mut(&plugin) {
+            instance
+                .edits
+                .extend(notices.iter().filter_map(|notice| match *notice {
+                    Notice::Edit {
+                        id,
+                        kind: EditKind::Value(value),
+                    } => Some((id, value)),
+                    _ => None,
+                }));
+        }
         if !notices.is_empty() {
             self.send_message(&Message::Notices { plugin, notices });
         }
@@ -336,6 +368,7 @@ impl Plugins {
             state: State::Active(active),
             window,
             ara,
+            edits,
         }) = self.plugins.remove(&id)
         else {
             return;
@@ -350,6 +383,7 @@ impl Plugins {
                 state,
                 window,
                 ara,
+                edits,
             };
             self.plugins.insert(id, instance);
             self.send_notice_list(id, notices);
@@ -380,7 +414,7 @@ impl Plugins {
                     .map(|time| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX)),
             )),
             Ask::Activate { setup, wide, edits } => {
-                self.activate(name, id, setup, wide, &edits, handles)
+                self.activate(name, id, setup, wide, edits, handles)
             }
             ask @ (Ask::EditorSize
             | Ask::EditorCanResize
@@ -458,6 +492,7 @@ impl Plugins {
             state: State::Inactive(loaded),
             window: editor::Slot::default(),
             ara: ara::Extension::default(),
+            edits: Edits::new(),
         };
         self.plugins.insert(id, instance);
         Answer::Loaded {
@@ -517,7 +552,7 @@ impl Plugins {
         id: InstanceId,
         setup: Setup,
         wide: bool,
-        edits: &[(ParamId, Normalized)],
+        edited: Vec<ParamId>,
         handles: Vec<OwnedHandle>,
     ) -> Result<Answer, Error> {
         let instance = self.plugins.remove(&id).ok_or_else(|| closed(name))?;
@@ -532,12 +567,17 @@ impl Plugins {
             signal,
             window,
             ara,
+            edits,
             ..
         } = instance;
+        let given: Vec<_> = edited
+            .into_iter()
+            .filter_map(|id| Some((id, *edits.get(&id)?)))
+            .collect();
         let (state, answer) = if wide {
-            active::activate::<f64>(id, plugin, setup, handles, edits, &signal, self.workgroup)
+            active::activate::<f64>(id, plugin, setup, handles, &given, &signal, self.workgroup)
         } else {
-            active::activate::<f32>(id, plugin, setup, handles, edits, &signal, self.workgroup)
+            active::activate::<f32>(id, plugin, setup, handles, &given, &signal, self.workgroup)
         };
         if let Some(state) = state {
             let instance = Instance {
@@ -545,6 +585,7 @@ impl Plugins {
                 state,
                 window,
                 ara,
+                edits,
             };
             self.plugins.insert(id, instance);
         }

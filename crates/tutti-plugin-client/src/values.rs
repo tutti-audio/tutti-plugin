@@ -3,9 +3,9 @@
 //! with the latest value, and the generation up to which the server said the plugin has taken
 //! everything.
 
-use std::collections::VecDeque;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, MutexGuard, OnceLock};
+use std::sync::{Arc, MutexGuard};
 
 use tutti_param::ParamId;
 use tutti_plugin_types::{Error, ErrorKind};
@@ -32,53 +32,85 @@ pub(crate) struct SharedValues {
 /// no request carries it. No `Normalized` has these bits.
 const PLUGIN_OWNED_BITS: u64 = u64::MAX;
 
+/// What happened to the values, in the order the plugin's main thread comes to it: `earlier`, then
+/// each of `requests` with what was set after it. Which value a parameter has is read off that
+/// order, the last one first.
 pub(crate) struct ValueTable {
     /// In id order, which is slot order, each with what `set` answers for it whatever the value.
     params: Box<[(ParamId, Option<Error>)]>,
-    /// The last value set in each slot, with the slots' generation that includes it.
-    values: Box<[Option<(Normalized, Generation)>]>,
+    /// The changes before the oldest unanswered request.
+    earlier: Changes,
+    /// The restores and saves the server has not answered, oldest first.
+    requests: Vec<Request>,
+    /// The number of the next request.
+    next_request: RequestNumber,
     /// How often each slot's value was replaced by one of the plugin's: a value taken before is
     /// stale.
     replacement_counts: Box<[u64]>,
     value_slots: SeqSlotsWriter<u64>,
     applied: Gauge<Generation>,
-    /// The restores the server has not answered, oldest first.
-    pending_restores: VecDeque<PendingRestore>,
 }
 
-/// The values an unanswered restore will have left, in id order, once its answer is there.
-type ValuesLeft = OnceLock<Vec<(ParamId, Normalized)>>;
+/// The last change of each slot that had one.
+type Changes = BTreeMap<usize, Change>;
 
-/// A restore the server has not answered.
-struct PendingRestore {
-    /// The values to set on top of the state once the plugin has it. They are pending from the
-    /// call on.
-    restored: Vec<(ParamId, Normalized)>,
-    /// The values that stand again if it fails.
-    before: Vec<(ParamId, Normalized)>,
-    /// What the saves asked for since wait for: the answer to this restore fills it.
-    base: Arc<ValuesLeft>,
-    guard: WriteGuard,
+#[derive(Clone, Copy, Debug)]
+enum Change {
+    Value {
+        value: Normalized,
+        /// The slots' generation that includes it, or `None` while it is not in its slot: a restore
+        /// came after it, or a newer value.
+        written: Option<Generation>,
+    },
+    /// The plugin has a value of its own, newer than those before.
+    PluginOwned,
 }
 
-/// The values that a [saved](crate::Controller::save) state is to have beside what the plugin
-/// saved, taken as the save is asked for.
-pub(crate) struct PendingAtSave {
-    /// Those of the newest restore unanswered at that moment, or those from before it if it
-    /// failed. The server answers in the order it is asked, so this is filled before the save is
-    /// answered.
-    base: Option<Arc<ValuesLeft>>,
-    /// Those set since, which are newer.
-    set: Vec<(ParamId, Normalized)>,
-}
-
-impl PendingAtSave {
-    /// Puts the values into `state`, the newest of each parameter.
-    pub(crate) fn merge_into(self, state: &mut Vec<(ParamId, Normalized)>) {
-        if let Some(base) = self.base.as_ref().and_then(|base| base.get()) {
-            merge_values(state, base.clone());
+impl Change {
+    /// The value, unless the plugin had taken it by `applied`.
+    fn pending(self, applied: Generation) -> Option<Normalized> {
+        match self {
+            Change::Value { value, written } => {
+                let is_applied = written.is_some_and(|written| applied.has_reached(written));
+                (!is_applied).then_some(value)
+            }
+            Change::PluginOwned => None,
         }
-        merge_values(state, self.set);
+    }
+}
+
+/// Tells one request from another.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RequestNumber(u64);
+
+/// A request the server has not answered.
+struct Request {
+    number: RequestNumber,
+    kind: RequestKind,
+    /// What was set after it.
+    changes: Changes,
+}
+
+enum RequestKind {
+    /// Replaces every value by those of `restored`, which are set once the plugin has the state.
+    Restore {
+        restored: BTreeMap<usize, Normalized>,
+        /// The values that came with it for a parameter that takes none, each with why.
+        refused: Vec<(ParamId, Error)>,
+        guard: WriteGuard,
+    },
+    /// Asked for when the plugin had taken what was written by `applied`.
+    Save { applied: Generation },
+}
+
+impl Request {
+    fn is_restore(&self) -> bool {
+        matches!(self.kind, RequestKind::Restore { .. })
+    }
+
+    /// Whether neither it nor anything set after it gives `slot` a value.
+    fn leaves(&self, slot: usize) -> bool {
+        !self.is_restore() && !self.changes.contains_key(&slot)
     }
 }
 
@@ -108,11 +140,12 @@ pub(crate) fn channel(
     let values = Arc::new(SharedValues {
         table: Mutex::new(ValueTable {
             params,
-            values: vec![None; slots].into_boxed_slice(),
+            earlier: Changes::new(),
+            requests: Vec::new(),
+            next_request: RequestNumber::default(),
             replacement_counts: vec![0; slots].into_boxed_slice(),
             value_slots,
             applied,
-            pending_restores: VecDeque::new(),
         }),
         restore_guards: WriteGuards::default(),
         last_written_mark: AtomicU64::new(0),
@@ -159,21 +192,29 @@ impl SharedValues {
     }
 
     /// A restore is asked for, which sets `restored` on top of its state: every value set so far
-    /// is dropped, and none is sent until the [`RestoreResult`] of its answer is dropped.
-    pub(crate) fn begin_restore(&self, restored: Vec<(ParamId, Normalized)>) {
+    /// is dropped, and none is sent until the [`RestoreResult`] of its answer is dropped. The
+    /// answer goes to [`finish_restore`](ValueTable::finish_restore) with the number returned.
+    pub(crate) fn begin_restore(&self, restored: Vec<(ParamId, Normalized)>) -> RequestNumber {
         // Before the writes it keeps back: a value set from here on is sent by no collection that
         // finds no guard.
         let guard = self.restore_guards.begin();
         let mut table = self.lock_table();
-        let before = table.set_since_restore();
+        table.unwrite_pending();
         table.value_slots.new_epoch();
-        table.values.fill(None);
-        table.pending_restores.push_back(PendingRestore {
-            restored,
-            before,
-            base: Arc::default(),
+        let (mut values, mut refused) = (BTreeMap::new(), Vec::new());
+        for (id, value) in restored {
+            match table.writable_slot(id) {
+                Ok(slot) => {
+                    values.entry(slot).or_insert(value);
+                }
+                Err(error) => refused.push((id, error)),
+            }
+        }
+        table.push_request(RequestKind::Restore {
+            restored: values,
+            refused,
             guard,
-        });
+        })
     }
 }
 
@@ -205,12 +246,19 @@ impl ValueTable {
     /// Records a value the plugin's side gave a VST 3 parameter, an edit of its user's: it is
     /// pending, in place of an earlier one, until an answer to a later request says the plugin has
     /// taken everything. An earlier one that no request has carried yet is not sent.
-    pub(crate) fn record_plugin_edit(&mut self, id: ParamId, value: Normalized) {
-        if let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id) {
-            self.value_slots.write(slot, PLUGIN_OWNED_BITS);
-            self.values[slot] = Some((value, self.value_slots.written()));
-            self.replacement_counts[slot] += 1;
-        }
+    ///
+    /// The server sends an edit before the answer to what it does next, so the edit comes before
+    /// every unanswered request, and before what was set after one. Returns whether it is the
+    /// parameter's newest value all the same.
+    pub(crate) fn record_plugin_edit(&mut self, id: ParamId, value: Normalized) -> bool {
+        let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id) else {
+            return true;
+        };
+        self.replacement_counts[slot] += 1;
+        let is_newest = self.requests.iter().all(|request| request.leaves(slot));
+        let written = is_newest.then(|| self.write_plugin_owned(slot));
+        self.earlier.insert(slot, Change::Value { value, written });
+        is_newest
     }
 
     /// Drops every value set that the plugin has not taken: a CLAP plugin reported new values,
@@ -218,10 +266,10 @@ impl ValueTable {
     /// a restore is unanswered nothing is dropped: what was set since it was asked for comes after
     /// the state. Returns whether the values were dropped.
     pub(crate) fn drop_all_unsent(&mut self) -> bool {
-        if !self.pending_restores.is_empty() {
+        if self.is_restoring() {
             return false;
         }
-        for slot in 0..self.values.len() {
+        for slot in 0..self.params.len() {
             self.drop_unsent_slot(slot);
         }
         true
@@ -229,59 +277,172 @@ impl ValueTable {
 
     /// Drops the value set for `id` that the plugin has not taken: an Audio Unit's own edit, which
     /// it has already. As with [`drop_all_unsent`](Self::drop_all_unsent), nothing is dropped while
-    /// a restore is unanswered.
-    pub(crate) fn drop_unsent_value(&mut self, id: ParamId) {
-        if !self.pending_restores.is_empty() {
-            return;
+    /// a restore is unanswered. Returns whether nothing newer than the edit is left.
+    pub(crate) fn drop_unsent_value(&mut self, id: ParamId) -> bool {
+        if self.is_restoring() {
+            return false;
         }
         if let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id) {
             self.drop_unsent_slot(slot);
         }
+        true
     }
 
     fn drop_unsent_slot(&mut self, slot: usize) {
         self.replacement_counts[slot] += 1;
-        if self.values[slot].take().is_some() {
+        if let Some(Change::Value { .. }) = self.last_change(slot, self.requests.len()) {
             self.value_slots.write(slot, PLUGIN_OWNED_BITS);
         }
+        self.newest_changes().insert(slot, Change::PluginOwned);
+    }
+
+    fn write_plugin_owned(&mut self, slot: usize) -> Generation {
+        self.value_slots.write(slot, PLUGIN_OWNED_BITS);
+        self.value_slots.written()
+    }
+
+    fn is_restoring(&self) -> bool {
+        self.requests.iter().any(Request::is_restore)
     }
 
     fn write(&mut self, slot: usize, value: Normalized) {
         self.value_slots.write(slot, value.get().to_bits());
-        self.values[slot] = Some((value, self.value_slots.written()));
+        let written = Some(self.value_slots.written());
+        self.newest_changes()
+            .insert(slot, Change::Value { value, written });
     }
 
-    /// The value of `slot` that the plugin is not known to have taken: the one set since the
-    /// newest unanswered restore, or else the one that came with it.
+    /// The changes since the newest unanswered request.
+    fn newest_changes(&mut self) -> &mut Changes {
+        match self.requests.last_mut() {
+            Some(request) => &mut request.changes,
+            None => &mut self.earlier,
+        }
+    }
+
+    fn push_request(&mut self, kind: RequestKind) -> RequestNumber {
+        let number = self.next_request;
+        self.next_request = RequestNumber(number.0 + 1);
+        self.requests.push(Request {
+            number,
+            kind,
+            changes: Changes::new(),
+        });
+        number
+    }
+
+    /// The last change of `slot` in `earlier` and the first `count` requests. An unanswered restore
+    /// is taken to succeed.
+    fn last_change(&self, slot: usize, count: usize) -> Option<Change> {
+        for request in self.requests[..count].iter().rev() {
+            if let Some(change) = request.changes.get(&slot) {
+                return Some(*change);
+            }
+            if let RequestKind::Restore { restored, .. } = &request.kind {
+                let value = *restored.get(&slot)?;
+                let written = None;
+                return Some(Change::Value { value, written });
+            }
+        }
+        self.earlier.get(&slot).copied()
+    }
+
+    /// The value of `slot` that the plugin is not known to have taken.
     fn pending_in_slot(&self, slot: usize) -> Option<Normalized> {
-        self.set_in_slot(slot).or_else(|| {
-            let (id, refused) = &self.params[slot];
-            let restore = self.pending_restores.back()?;
-            let restored = restore.restored.iter().find(|(other, _)| other == id)?;
-            refused.is_none().then_some(restored.1)
-        })
+        self.last_change(slot, self.requests.len())?
+            .pending(self.applied.get())
     }
 
-    /// [`pending_in_slot`](Self::pending_in_slot) without what an unanswered restore brings.
-    fn set_in_slot(&self, slot: usize) -> Option<Normalized> {
-        let (value, at) = self.values[slot]?;
-        (!self.applied.get().has_reached(at)).then_some(value)
+    /// The slots are emptied for a restore: no value the plugin has not taken is in one any more.
+    fn unwrite_pending(&mut self) {
+        let applied = self.applied.get();
+        let later = self.requests.iter_mut().map(|request| &mut request.changes);
+        for change in std::iter::once(&mut self.earlier)
+            .chain(later)
+            .flat_map(Changes::values_mut)
+        {
+            let is_pending = change.pending(applied).is_some();
+            if let Change::Value { written, .. } = change
+                && is_pending
+            {
+                *written = None;
+            }
+        }
     }
 
-    /// The values set since the newest unanswered restore that the plugin is not known to have
-    /// taken, in id order.
-    fn set_since_restore(&self) -> Vec<(ParamId, Normalized)> {
-        (0..self.params.len())
-            .filter_map(|slot| Some((self.params[slot].0, self.set_in_slot(slot)?)))
-            .collect()
+    /// Writes each value that is in no slot and is its parameter's newest, unless a restore comes
+    /// after it, and returns them. Each keeps its place in the order.
+    fn write_newest(&mut self) -> Vec<(ParamId, Normalized)> {
+        let ValueTable {
+            params,
+            earlier,
+            requests,
+            value_slots,
+            ..
+        } = self;
+        let newest_restore = requests.iter().rposition(Request::is_restore);
+        let earlier = newest_restore.is_none().then_some(earlier);
+        let mut since: Vec<&mut Changes> = requests[newest_restore.unwrap_or(0)..]
+            .iter_mut()
+            .map(|request| &mut request.changes)
+            .rev()
+            .chain(earlier)
+            .collect();
+        let mut set_values = Vec::new();
+        for (slot, (id, refused)) in params.iter().enumerate() {
+            // A read-only parameter's value is an edit, which the plugin has.
+            if refused.is_none()
+                && let Some(Change::Value { value, written }) =
+                    since.iter_mut().find_map(|changes| changes.get_mut(&slot))
+                && written.is_none()
+            {
+                value_slots.write(slot, value.get().to_bits());
+                *written = Some(value_slots.written());
+                set_values.push((*id, *value));
+            }
+        }
+        set_values
     }
 
-    /// What a save asked for now has to add to the plugin's state.
-    pub(crate) fn pending_at_save(&self) -> PendingAtSave {
-        let restore = self.pending_restores.back();
-        PendingAtSave {
-            base: restore.map(|restore| Arc::clone(&restore.base)),
-            set: self.set_since_restore(),
+    /// A save is asked for. Its answer goes to [`finish_save`](Self::finish_save) with the number
+    /// returned.
+    pub(crate) fn begin_save(&mut self) -> RequestNumber {
+        let applied = self.applied.get();
+        self.push_request(RequestKind::Save { applied })
+    }
+
+    /// The save `number` was answered, or could not be asked for. Returns the values its state is to
+    /// have beside what the plugin saved, in id order: those from before the save that the plugin
+    /// had not taken when it was asked for.
+    pub(crate) fn finish_save(&mut self, number: RequestNumber) -> Vec<(ParamId, Normalized)> {
+        let Some(index) = self.position(number) else {
+            return Vec::new();
+        };
+        let mut values = Vec::new();
+        if let RequestKind::Save { applied } = self.requests[index].kind {
+            values.extend((0..self.params.len()).filter_map(|slot| {
+                let value = self.last_change(slot, index)?.pending(applied)?;
+                Some((self.params[slot].0, value))
+            }));
+        }
+        let changes = self.requests.remove(index).changes;
+        self.changes_before(index).extend(changes);
+        values
+    }
+
+    /// Where the unanswered request `number` is. The server answers the oldest first, but one that
+    /// cannot be sent ends at once, and all end in any order when the server does.
+    fn position(&self, number: RequestNumber) -> Option<usize> {
+        self.requests
+            .iter()
+            .position(|request| request.number == number)
+    }
+
+    /// The changes right before the request at `index`.
+    fn changes_before(&mut self, index: usize) -> &mut Changes {
+        match index.checked_sub(1) {
+            Some(before) => &mut self.requests[before].changes,
+            None => &mut self.earlier,
         }
     }
 
@@ -324,47 +485,54 @@ impl ValueTable {
             .collect()
     }
 
-    /// The server answered the oldest unanswered restore. If it `has_succeeded`, the plugin has
-    /// the state, and the values that came with it are set on top; if not, the values from before
-    /// it stand again. A value set or edited since the restore was asked for is newer, and stays.
-    pub(crate) fn finish_restore(&mut self, has_succeeded: bool) -> RestoreResult {
-        let Some(restore) = self.pending_restores.pop_front() else {
+    /// The restore `number` was answered, or could not be asked for. If the
+    /// plugin has the state, there are the `edits` its user made since it began to load it, and the
+    /// values that came with the state are set on top of both; if not, it is as if the restore had
+    /// not been asked for.
+    pub(crate) fn finish_restore(
+        &mut self,
+        number: RequestNumber,
+        edits: Option<&[(ParamId, Normalized)]>,
+    ) -> RestoreResult {
+        let Some(index) = self.position(number) else {
             return RestoreResult::default();
         };
-        let mut after = RestoreResult {
-            restore_guard: Some(restore.guard),
-            ..RestoreResult::default()
+        let Request { kind, changes, .. } = self.requests.remove(index);
+        let RequestKind::Restore {
+            restored,
+            refused,
+            guard,
+        } = kind
+        else {
+            return RestoreResult::default();
         };
-        let mut base: Vec<(ParamId, Normalized)> = Vec::new();
-        for (id, value) in if has_succeeded {
-            restore.restored
-        } else {
-            restore.before
-        } {
-            let slot = match self.writable_slot(id) {
-                Ok(slot) => slot,
-                Err(error) => {
-                    after.refused.push((id, error));
+        if let Some(edits) = edits {
+            let mut left: Changes = (0..self.params.len())
+                .map(|slot| (slot, Change::PluginOwned))
+                .collect();
+            for &(id, value) in edits {
+                let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id) else {
                     continue;
-                }
-            };
-            if base.iter().all(|(other, _)| *other != id) {
-                base.push((id, value));
+                };
+                // As in `record_plugin_edit`, unless something newer is there.
+                let is_newest = !restored.contains_key(&slot)
+                    && !changes.contains_key(&slot)
+                    && (self.requests[index..].iter()).all(|request| request.leaves(slot));
+                let written = is_newest.then(|| self.write_plugin_owned(slot));
+                left.insert(slot, Change::Value { value, written });
             }
-            if let Some(next) = self.pending_restores.front_mut() {
-                // A later restore is on its way and replaces the value, unless it fails.
-                if next.before.iter().all(|(other, _)| *other != id) {
-                    next.before.push((id, value));
-                }
-            } else if self.values[slot].is_none() {
-                self.write(slot, value);
-                after.set_values.push((id, value));
-            }
+            left.extend(restored.into_iter().map(|(slot, value)| {
+                let written = None;
+                (slot, Change::Value { value, written })
+            }));
+            *self.changes_before(index) = left;
         }
-        base.sort_by_key(|(id, _)| *id);
-        // Only here, and a restore is answered once.
-        let _ = restore.base.set(base);
-        after
+        self.changes_before(index).extend(changes);
+        RestoreResult {
+            set_values: self.write_newest(),
+            refused: edits.map(|_| refused).unwrap_or_default(),
+            restore_guard: Some(guard),
+        }
     }
 }
 

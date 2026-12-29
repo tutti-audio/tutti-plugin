@@ -58,12 +58,12 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
     values.lock_table().store(id, value).expect("stored");
     processor.send(block()).expect("sent");
     // The restore is asked for while that block is out.
-    values.begin_restore(Vec::new());
+    let restore = values.begin_restore(Vec::new());
     assert_eq!(read(&mut server, &mut request), (0, 1));
 
     // Its answer is never read, so the next send takes the late one. What is set now waits for the restore.
     values.lock_table().store(id, value).expect("stored");
-    values.lock_table().finish_restore(true);
+    values.lock_table().finish_restore(restore, Some(&[]));
     let deadline = Instant::now();
     let _ = processor.recv_deadline(deadline, &mut [], &mut Output::new(&Default::default()));
     processor.send(block()).expect("sent");

@@ -20,25 +20,26 @@ pub(crate) struct NoticeTracker {
 }
 
 impl NoticeTracker {
-    /// Keeps up with `notice`. Returns whether every value set before it is older than the plugin's
-    /// own.
+    /// Keeps up with `notice`. Returns whether it is newer than every value set so far of the
+    /// parameters it tells of.
     pub(crate) fn notice(&self, notice: &Notice) -> bool {
         match (self.format, notice) {
             (Format::Clap | Format::Au, Notice::ParamsChanged { values: true, .. }) => {
                 self.values.lock_table().drop_all_unsent()
             }
-            (Format::Vst3 | Format::Au, Notice::Edit { id, kind }) => {
-                self.edit(*id, *kind);
-                false
-            }
-            _ => false,
+            (Format::Vst3 | Format::Au, Notice::Edit { id, kind }) => self.edit(*id, *kind),
+            // Nothing says when a VST 3 plugin's values changed among those set.
+            (Format::Vst3, Notice::ParamsChanged { values: true, .. }) => false,
+            _ => true,
         }
     }
 
-    fn edit(&self, id: ParamId, kind: EditKind) {
+    fn edit(&self, id: ParamId, kind: EditKind) -> bool {
         match kind {
-            EditKind::Begin => self.gestures.set(id, true),
-            EditKind::End => self.gestures.set(id, false),
+            EditKind::Begin | EditKind::End => {
+                self.gestures.set(id, kind == EditKind::Begin);
+                true
+            }
             // The unit has the value of its own edit. A VST 3 processor is still to be given it.
             EditKind::Value(_) if self.format == Format::Au => {
                 self.values.lock_table().drop_unsent_value(id)

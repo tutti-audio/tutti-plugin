@@ -15,7 +15,7 @@ pub(crate) trait FromAnswer: Sized {
 
 impl FromAnswer for () {
     fn from_answer(answer: Answer) -> Option<()> {
-        matches!(answer, Answer::Done).then_some(())
+        matches!(answer, Answer::Done | Answer::Replaced { .. }).then_some(())
     }
 }
 

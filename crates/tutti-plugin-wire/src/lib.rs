@@ -78,7 +78,7 @@ pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 20;
+pub const PROTOCOL: u32 = 21;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -173,8 +173,8 @@ pub enum Ask<'a> {
         setup: Setup,
         /// `f64` samples, or `f32`.
         wide: bool,
-        /// The values of the edits of the inactive plugin's user that no take of the app's has had.
-        edits: Vec<(ParamId, Normalized)>,
+        /// The parameters whose values the plugin's user edited, that no take of the app's has had.
+        edits: Vec<ParamId>,
     },
     /// Stops the audio thread and deactivates.
     Deactivate,
@@ -352,8 +352,13 @@ pub enum Answer {
     MenuItems(Vec<MenuItem>),
     /// Of a request that answers nothing else.
     Done,
+    /// Of [`Ask::Restore`] and [`Ask::LoadPreset`]: the plugin has the state.
+    Replaced {
+        /// The values its user gave it since it began to load the state, which are newer.
+        edits: Vec<(ParamId, Normalized)>,
+    },
     Activated {
-        activation: Activation,
+        activation: Box<Activation>,
         /// Every parameter, with what `set` answers for it whatever the value.
         params: Vec<(ParamId, Option<Error>)>,
         /// The parameter that bypasses the plugin.
@@ -362,6 +367,9 @@ pub enum Answer {
         realtime: Option<Error>,
         /// What the processor accepts, for the client's pushes.
         accepts: Box<Accepts>,
+        /// Those of the request's `edits` that no restore came after, which the processor was
+        /// given.
+        edits: Vec<ParamId>,
     },
     Deactivated {
         stop_error: Option<Error>,

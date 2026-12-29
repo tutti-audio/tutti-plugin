@@ -157,6 +157,46 @@ fn a_units_values_change_replaces_the_values_that_wait() {
     }
 }
 
+/// An edit is newer than a value that waits, unless that was set after a restore that has no answer yet: the edit was
+/// made before the restore, so the controller is still to be given the value, as the processor is.
+#[test]
+fn an_edit_older_than_a_restore_leaves_the_value_that_waits() {
+    for format in [tutti_plugin_db::Format::Vst3, tutti_plugin_db::Format::Au] {
+        for restoring in [false, true] {
+            let (mut state, queued) = state(PLUGIN);
+            let (a, b) = (ParamId::new(1), ParamId::new(2));
+            let (values, waiting) = crate::values::channel(vec![(a, None), (b, None)]);
+            if restoring {
+                values.begin_restore(Vec::new());
+            }
+            let entry = state.plugins.get_mut(&PLUGIN).expect("added");
+            entry.tracker = Some(NoticeTracker {
+                format,
+                gestures: Arc::new(crate::gestures::Gestures::new(waiting.ids())),
+                values: Arc::clone(&values),
+            });
+            state.set_values(PLUGIN, 1, &[(b, value(0.1))]);
+            values.lock_table().store(a, value(0.2)).expect("a value");
+            state.set_values(PLUGIN, 2, &[(a, value(0.2))]);
+            let entry = state.plugins.get_mut(&PLUGIN).expect("added");
+            entry.handle_notice(&Notice::Edit {
+                id: a,
+                kind: EditKind::Value(value(0.9)),
+            });
+            state.finish_value_call(PLUGIN, 1);
+            let kept = match restoring {
+                true => vec![(a, 0.2)],
+                false => Vec::new(),
+            };
+            assert_eq!(
+                sent(&queued),
+                [(1, 1, vec![(b, 0.1)]), (2, 2, kept)],
+                "{format}, restoring: {restoring}"
+            );
+        }
+    }
+}
+
 /// State with the calls of `asks` unanswered, numbered in that order, all made at `made`.
 fn calling(made: Instant, asks: &[Ask<'static>]) -> State {
     let (mut state, _queued) = state(PLUGIN);

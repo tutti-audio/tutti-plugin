@@ -348,14 +348,14 @@ impl ReportQueue {
         self.lock_queued().last_number
     }
 
-    /// The edits not yet taken.
-    pub(crate) fn queued_edits(&self) -> Vec<Notice> {
+    /// The edits not yet taken, each with its number.
+    pub(crate) fn queued_edits(&self) -> Vec<(u64, Notice)> {
         let queued_reports = self.lock_queued();
         let edits = queued_reports
             .reports
             .iter()
-            .filter_map(|(_, report)| match report {
-                Report::Notice(notice @ Notice::Edit { .. }) => Some(notice.clone()),
+            .filter_map(|(number, report)| match report {
+                Report::Notice(notice @ Notice::Edit { .. }) => Some((*number, notice.clone())),
                 _ => None,
             });
         edits.collect()

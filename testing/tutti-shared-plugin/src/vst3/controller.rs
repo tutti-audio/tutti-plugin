@@ -600,6 +600,13 @@ impl IInfoListenerTrait for Controller {
             color = 0;
         }
         self.core.track(flags, name.as_bytes(), color as u32, 0.0);
+        if self.core.trigger() == trigger::EDIT_AT_TRACK {
+            // Time for the host to ask for more before it hears of the edit.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            self.core.set_normalized(spec::GAIN, 0.125);
+            // SAFETY: the handler is null or the live one the host set, and this is its main thread.
+            unsafe { notices::edit(self.handler.load(Ordering::Acquire), trigger::EDIT_LONE) };
+        }
         if self.core.trigger() == trigger::VALUES_AT_TRACK {
             self.core.set_normalized(spec::GAIN, 0.25);
             // SAFETY: the handler is null or the live one the host set, and this is its main thread.

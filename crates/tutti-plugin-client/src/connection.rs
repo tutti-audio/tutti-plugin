@@ -185,17 +185,19 @@ impl Plugin {
             *notice,
             Notice::Edit { id, kind: EditKind::Value(_) } if self.value_sends.is_in_flight(id)
         );
-        if !is_older
-            && let Some(tracker) = &self.tracker
-            && tracker.notice(notice)
-        {
-            self.value_sends.unsent.clear();
-        }
+        let is_newest = !is_older
+            && self
+                .tracker
+                .as_ref()
+                .is_none_or(|tracker| tracker.notice(notice));
         match *notice {
+            Notice::ParamsChanged { values: true, .. } if is_newest => {
+                self.value_sends.unsent.clear();
+            }
             Notice::Edit {
                 id,
                 kind: EditKind::Value(_),
-            } if !is_older => {
+            } if is_newest => {
                 self.value_sends.unsent.remove(&id);
             }
             Notice::TailChanged(tail) => self.reports.set_tail(tail),
@@ -623,12 +625,26 @@ impl Connection {
     }
 
     /// The plugin is active: `tracker` is told what the user does from here on, and what they did
-    /// that is not yet taken.
-    pub(crate) fn set_tracker(&self, plugin: InstanceId, tracker: NoticeTracker) {
+    /// that is not yet taken, but for the values of `replaced` that came by `position`: a restore
+    /// came after them.
+    pub(crate) fn set_tracker(
+        &self,
+        plugin: InstanceId,
+        tracker: NoticeTracker,
+        position: u64,
+        replaced: &[ParamId],
+    ) {
         let mut state = self.shared.state();
         if let Some(plugin) = state.plugins.get_mut(&plugin) {
-            for edit in plugin.reports.queued_edits() {
-                tracker.notice(&edit);
+            for (number, edit) in plugin.reports.queued_edits() {
+                let is_replaced = number <= position
+                    && matches!(
+                        &edit,
+                        Notice::Edit { id, kind: EditKind::Value(_) } if replaced.contains(id)
+                    );
+                if !is_replaced {
+                    tracker.notice(&edit);
+                }
             }
             plugin.tracker = Some(tracker);
         }
