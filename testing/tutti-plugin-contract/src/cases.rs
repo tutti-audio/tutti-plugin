@@ -102,6 +102,7 @@ pub fn cases(format: Format) -> Vec<(&'static str, Case)> {
     }
     list.extend(crate::output::cases(format));
     list.extend(crate::values::cases(format));
+    list.extend(crate::loads::cases(format));
     list.extend(crate::bypass::cases(format));
     list.extend(crate::replacement::cases(format));
     list.extend(crate::notices::cases(format));
@@ -228,7 +229,7 @@ fn saved_transcripts(au: bool, state: Result<State, Error>) -> Vec<Saved> {
 }
 
 /// A state with `blob` as the component's, to configure a plugin in a server with.
-fn scripted(au: bool, blob: Vec<u8>) -> State {
+pub(crate) fn scripted(au: bool, blob: Vec<u8>) -> State {
     let mut state = State::default();
     state.component = match au {
         true => crate::au::property_list(&blob),
@@ -345,7 +346,7 @@ pub(crate) fn configure_controller(controller: &mut Controller, word: u32) {
 
 /// The state that gives the test plugin the script `word`, the `Script` value `trigger` and, when given, `Gain` at
 /// `gain`, and the values it had besides.
-fn trigger_blob(before: &Saved, word: u32, trigger: u8, gain: Option<f64>) -> Vec<u8> {
+pub(crate) fn trigger_blob(before: &Saved, word: u32, trigger: u8, gain: Option<f64>) -> Vec<u8> {
     let mut values = before.values;
     values[spec::id::SCRIPT as usize] = f64::from(trigger) / 255.0;
     if let Some(gain) = gain {

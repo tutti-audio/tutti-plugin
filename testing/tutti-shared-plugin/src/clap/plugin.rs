@@ -375,6 +375,7 @@ unsafe extern "C" fn process(
     let Some(process) = process else {
         return CLAP_PROCESS_ERROR;
     };
+    gate::at("block");
     core.note(
         Kind::Block,
         process.frames_count,

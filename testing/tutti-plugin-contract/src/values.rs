@@ -5,7 +5,8 @@ use std::num::NonZeroU32;
 
 use crate::hosting::{Controller, Hosting, Processor};
 use tutti_plugin_types::{
-    ErrorKind, ParamChange, ParamFlags, ParamId, PresetLocation, PushErrorKind, Setup, StatePurpose,
+    ErrorKind, ParamChange, ParamFlags, ParamId, PresetLocation, PushErrorKind, Setup,
+    StatePurpose, TrackInfo,
 };
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Losses, Normalized};
@@ -15,6 +16,7 @@ use crate::cases::{
     trigger_controller,
 };
 use crate::process::{Audio, block, end, layout, main_signal, records, setup};
+use crate::spec::trigger;
 use crate::{Format, spec};
 
 const FRAMES: usize = 64;
@@ -110,6 +112,10 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
         Format::Clap => vec![("a_range_of_one_value_sends_it", a_range_of_one_value)],
         Format::Vst3 => vec![
             (
+                "a_knob_turned_after_a_restore_stands_over_its_values",
+                a_knob_turned_after_a_restore,
+            ),
+            (
                 "a_manual_parameter_is_edited_between_begin_and_end",
                 a_manual_parameter_is_bracketed,
             ),
@@ -146,6 +152,26 @@ fn start_with(
 
 fn start(context: &CaseContext<'_>, word: u32) -> (Controller, Processor<f32>) {
     start_with(context, word, |_| {})
+}
+
+/// The plugin's user turns a knob after a restore: it stands over the value that came with the state.
+fn a_knob_turned_after_a_restore(context: &CaseContext<'_>) {
+    let gain = id(spec::id::GAIN);
+    let (mut controller, mut processor) = start(context, 0);
+    trigger_controller(&mut controller, 0, trigger::EDIT_AT_TRACK, None);
+    let mut state = controller.save(StatePurpose::Project).expect("a state");
+    state.pending = vec![(gain, n(0.5))];
+    let refused = controller
+        .restore(&state, StatePurpose::Project)
+        .expect("restored");
+    assert_eq!(refused.len(), 0);
+    // The test plugin turns its knob to 0.125 when it is told the track.
+    controller
+        .set_track(&TrackInfo::default())
+        .expect("a track");
+    run(&mut processor);
+    assert_eq!(controller.value(gain).expect("a value"), n(0.125));
+    end(controller, processor);
 }
 
 /// One block; the first output channel.
@@ -607,7 +633,8 @@ fn values_past_capacity_follow(context: &CaseContext<'_>) {
     };
     run(&mut processor);
     assert_eq!(sent(&mut controller), [first, second]);
-    assert_eq!(pending(&controller), pending_of(&values));
+    // What the block gave the plugin is pending no more, and what had no room still is.
+    assert_eq!(pending(&controller), pending_of(&values[2..]));
     assert!(processor.has_pending_values());
     run(&mut processor);
     assert!(!processor.has_pending_values());

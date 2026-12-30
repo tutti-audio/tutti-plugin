@@ -343,6 +343,7 @@ impl IAudioProcessorTrait for Component {
         let Some(data) = (unsafe { data.as_ref() }) else {
             return kInvalidArgument;
         };
+        gate::at("block");
         // SAFETY: a non-null context is the host's, valid for this call.
         let steady = unsafe { data.processContext.as_ref() }
             .filter(|context| context.state & kContTimeValid as u32 != 0)
