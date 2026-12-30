@@ -153,12 +153,22 @@ impl ParamReceiver {
         values.filter_map(|(slot, value)| Some((slot, (*value)?)))
     }
 
-    /// The plugin took the first `count` of what was waiting. With nothing left, everything the
-    /// carrier was swept up to is applied.
-    pub(crate) fn delivered(&mut self, count: usize) {
+    /// The plugin took the first `count` of what was waiting, and pushed changes of the slots
+    /// `pushed`, which are newer than a value of theirs that found no room: it is not given. With
+    /// nothing left, everything the carrier was swept up to is applied.
+    pub(crate) fn delivered(&mut self, count: usize, pushed: impl Iterator<Item = usize>) {
         let count = count.min(self.pending.order.len());
         for slot in self.pending.order.drain(..count) {
             self.pending.values[slot] = None;
+        }
+        let mut replaced = false;
+        for slot in pushed {
+            replaced |= self.pending.values[slot].take().is_some();
+        }
+        // In one pass: there may be many of both.
+        if replaced {
+            let values = &self.pending.values;
+            self.pending.order.retain(|&slot| values[slot].is_some());
         }
         if self.pending.order.is_empty() {
             self.applied.set(self.carrier.swept());

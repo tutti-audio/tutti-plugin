@@ -36,7 +36,7 @@ use crate::clap::track;
 use crate::controller::{ControllerBinding, ValueDelivery, ValueReading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
-use crate::input::BlockInput;
+use crate::input::{BlockInput, ValueChange};
 use crate::menu::Menus;
 use crate::notices::PendingNotices;
 use crate::param_receiver::ParamReceiver;
@@ -414,8 +414,9 @@ impl ProcessorParams {
         self.receiver.any_waiting()
     }
 
-    pub(crate) fn delivered(&mut self, count: usize) {
-        self.receiver.delivered(count);
+    pub(crate) fn delivered(&mut self, count: usize, pushed: &[Timed<ValueChange>]) {
+        let pushed_slots = pushed.iter().map(|change| change.value.slot);
+        self.receiver.delivered(count, pushed_slots);
     }
 }
 

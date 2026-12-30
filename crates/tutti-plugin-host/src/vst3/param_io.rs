@@ -262,8 +262,9 @@ impl ProcessorParams {
     }
 
     /// The plugin took the block: its parameters have the last values they were given.
-    pub(crate) fn delivered(&mut self, count: usize) {
-        self.receiver.delivered(count);
+    pub(crate) fn delivered(&mut self, count: usize, pushed: &[Timed<ValueChange>]) {
+        let pushed_slots = pushed.iter().map(|change| change.value.slot);
+        self.receiver.delivered(count, pushed_slots);
         let seen = self.receiver.swept();
         for (slot, points) in self.queues.iter() {
             if let Some(point) = points.last() {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A pushed change outlasts an older value of its parameter that the block had no room for, or for
+  which there was no queue: that value is no longer given by a later block.
 - `Plugin` and `Controller` have `vendor` and `version`, the plugin's own, `None` when it gives none
   or a blank one.
 - An Audio Unit is given nothing of a Data Entry LSB sent with no parameter selected, and it is now

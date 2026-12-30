@@ -142,7 +142,7 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
         self.queues = emptied(queues);
         self.list = emptied(list);
         result?;
-        self.params.delivered(delivered);
+        self.params.delivered(delivered, input.params.changes());
         self.params.follow(&self.changes);
         events_out::take(&self.events, &self.changes, &self.params, output);
         // `IAudioProcessor::process` answers only whether the block ran.
@@ -169,7 +169,7 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
             });
         self.queues = emptied(queues);
         if result.is_ok() {
-            self.params.delivered(delivered);
+            self.params.delivered(delivered, &[]);
             self.params.follow(&self.changes);
             events_out::take_params(&self.changes, &self.params, output);
         }

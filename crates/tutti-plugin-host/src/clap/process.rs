@@ -153,7 +153,7 @@ impl<F: Float> ProcessorBinding<F> for ClapProcessorBinding {
                 return Err(error);
             }
         };
-        self.params.delivered(delivered);
+        self.params.delivered(delivered, input.params.changes());
         events_out::take(&self.out, &mut self.params, input.note_table(), output);
         Ok(status(answer))
     }
@@ -183,7 +183,7 @@ impl<F: Float> ProcessorBinding<F> for ClapProcessorBinding {
         drop(audio);
         self.list.clear();
         result?;
-        self.params.delivered(delivered);
+        self.params.delivered(delivered, &[]);
         events_out::take(&self.out, &mut self.params, input.note_table(), output);
         Ok(())
     }

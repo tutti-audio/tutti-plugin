@@ -26,7 +26,7 @@ use crate::controller::{ControllerBinding, ValueDelivery, ValueReading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::format::Loaded;
-use crate::input::BlockInput;
+use crate::input::{BlockInput, ValueChange};
 use crate::menu::Menus;
 use crate::notices::PendingNotices;
 use crate::param_receiver::ParamReceiver;
@@ -149,9 +149,10 @@ impl ProcessorParams {
     }
 
     /// A block ran, with the first `count` of the waiting values.
-    pub(crate) fn delivered(&mut self, count: usize) {
+    pub(crate) fn delivered(&mut self, count: usize, pushed: &[Timed<ValueChange>]) {
+        let pushed_slots = pushed.iter().map(|change| change.value.slot);
         self.has_unplayed_value = false;
-        self.receiver.delivered(count);
+        self.receiver.delivered(count, pushed_slots);
     }
 
     pub(crate) fn in_gesture(&self, id: ParamId) -> bool {

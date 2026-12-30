@@ -156,7 +156,7 @@ impl ProcessorBinding<f32> for AuProcessorBinding {
         self.processor
             .process(call)
             .map_err(|e| failed(e, "process: the block was not processed"))?;
-        self.params.delivered(listed.values);
+        self.params.delivered(listed.values, input.params.changes());
         // Counted once the block ran: of one that failed, every event is lost.
         input.drop_events(listed.events_lost);
         input.drop_events(self.processor.midi_lost().saturating_sub(midi_lost));

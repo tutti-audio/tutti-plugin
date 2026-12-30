@@ -56,6 +56,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("a_flush_without_a_controller_is_gone", gone),
         ("a_flush_on_the_plugins_main_thread_is_refused", main_thread),
         ("values_past_the_room_go_in_later_flushes", past_the_room),
+        (
+            "a_pushed_change_outlasts_a_value_that_had_no_room",
+            outlasted_by_a_push,
+        ),
         ("a_block_of_no_frames_is_refused", no_frames),
         ("a_flush_serves_an_f64_activation", in_f64),
     ];
@@ -414,6 +418,29 @@ fn past_the_room(context: &CaseContext<'_>) {
     assert_eq!(pending(&controller), []);
     let given: Vec<u32> = param_changes(&mut controller).iter().map(|p| p.0).collect();
     assert_eq!(given, [id::GAIN, id::MODE, id::TONE]);
+    end(controller, processor);
+}
+
+/// A value set before a change of its parameter was pushed is the older of the two: with no room for
+/// it in the block, it is not given after the pushed one either.
+fn outlasted_by_a_push(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start_with(context, 0, |setup| {
+        setup.capacity.param_changes = count(2);
+    });
+    set(&mut controller, id::GAIN, 0.25);
+    set(&mut controller, id::MODE, 1.0);
+    // Room for one value beside the push: `Gain` goes, `Mode` does not.
+    push_value(&mut processor, 0, id::MODE, 0.0);
+    run(&mut processor);
+    let taken = [
+        (id::GAIN, sent(context.format, id::GAIN, 0.25), 0),
+        (id::MODE, sent(context.format, id::MODE, 0.0), 0),
+    ];
+    assert_eq!(param_changes(&mut controller), taken);
+    run(&mut processor);
+    assert_eq!(param_changes(&mut controller), taken);
+    assert_eq!(pending(&controller), []);
+    assert!(!processor.has_pending_values());
     end(controller, processor);
 }
 
