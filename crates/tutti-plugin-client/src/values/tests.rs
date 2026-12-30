@@ -29,11 +29,13 @@ fn value(value: f64) -> Normalized {
 #[test]
 fn a_value_set_during_a_restore_stays() {
     let (a, b) = (ParamId::new(1), ParamId::new(2));
-    let (values, _waiting) = channel(vec![(a, None), (b, None)]);
+    let (values, mut waiting) = channel(vec![(a, None), (b, None)]);
     let restore = values.begin_restore(vec![(a, value(0.25)), (b, value(0.5))]);
     values.lock_table().store(a, value(0.75)).expect("a value");
-    let after = values.lock_table().finish_restore(restore, Some(&[]));
-    assert_eq!(after.set_values, [(b, value(0.5))]);
+    drop(values.lock_table().finish_restore(restore, Some(&[])));
+    waiting.collect_written();
+    let sent: Vec<_> = waiting.first_unsent(8).collect();
+    assert_eq!(sent, [(a, value(0.75))]);
     assert_eq!(
         values.lock_table().pending(),
         [(a, value(0.75)), (b, value(0.5))]
@@ -206,7 +208,8 @@ fn a_save_has_an_edit_made_before_it() {
 }
 
 /// An edit made while the plugin loads a state is newer than the state, and older than the values that came with it. The
-/// processor has it from the server, so no request carries it.
+/// processor has both from the server, so no
+/// request carries either.
 #[test]
 fn an_edit_during_the_load_of_a_state_stays() {
     let (a, b) = (ParamId::new(1), ParamId::new(2));
@@ -221,7 +224,7 @@ fn an_edit_during_the_load_of_a_state_stays() {
     assert_eq!(values.lock_table().pending(), pending);
     waiting.collect_written();
     let sent: Vec<_> = waiting.first_unsent(8).collect();
-    assert_eq!(sent, [(b, value(0.25))]);
+    assert_eq!(sent, []);
 }
 
 /// A value read before an edit is stale after it, also when the edit is older than an unanswered restore.
@@ -363,7 +366,7 @@ fn replay(events: &[Event], step: usize) -> Vec<(ParamId, Normalized)> {
             }
             Event::Restore { brought, state, .. } if *state != RestoreState::Failed => {
                 values.clear();
-                values.extend(brought.iter().rev().map(|&(id, value)| (id, Some(value))));
+                values.extend(brought.iter().map(|&(id, value)| (id, Some(value))));
             }
             Event::Restore { .. } | Event::Save { .. } => {}
         }
@@ -529,8 +532,8 @@ fn the_values_are_those_of_the_same_steps_in_order() {
                             false => RestoreState::Failed,
                         };
                         // The values are set now, which the plugin can take, over the edits made while it loaded the
-                        // state. Of two for one parameter the first counts.
-                        let set: Vec<_> = (edits.iter().chain(brought.iter().rev()))
+                        // state. Of two for one parameter the last counts.
+                        let set: Vec<_> = (edits.iter().chain(brought.iter()))
                             .filter(|_| has_succeeded)
                             .map(|&(id, value)| Event::new(id, Some(value)))
                             .collect();

@@ -983,10 +983,12 @@ impl Controller {
     /// Restores a state that was saved earlier. The plugin can keep playing.
     ///
     /// The state replaces everything set before: values that were still [pending](Self::pending)
-    /// are discarded, and the ones in [`State::pending`] are set when the answer arrives. A value
-    /// you set in the meantime wins over the restored one, and is sent after the answer. A value
-    /// your user changes in the plugin's window is replaced if the plugin had not begun to load the
-    /// state. One changed after that wins over the state, but not over [`State::pending`].
+    /// are discarded, and the ones in [`State::pending`] go with the state, to be set as soon as
+    /// the plugin has it. A value you set after this call wins over them.
+    ///
+    /// A value your user changes in the plugin's window is replaced if the plugin had not begun to
+    /// load the state. One changed while it loads wins over the state, but not over
+    /// [`State::pending`]. One changed after that wins over both.
     ///
     /// The reply holds the values of [`State::pending`] that could not be set, each with the
     /// reason.
@@ -995,22 +997,19 @@ impl Controller {
     ///
     /// # Blocks processed meanwhile
     ///
-    /// The server loads the state while its audio thread goes on with the blocks you send. The
-    /// values of [`State::pending`] do not go with the state: they are set on your side when the
-    /// answer arrives, and travel with the blocks or flushes you send after that. So a block sent
-    /// between this call and the reply plays without them, with the old state, the restored one or
-    /// a part of each. They are [pending](Self::pending) from this call on, and a
-    /// [`save`](Self::save) asked for before the reply is there has them.
+    /// The server loads the state while its audio thread goes on with the blocks you send, and a
+    /// block it runs during the load may play the old state, the restored one or a part of each.
+    /// The first block or flush it runs after the load gives the plugin the values of
+    /// [`State::pending`], as many as [`Capacity::param_changes`](crate::Capacity::param_changes)
+    /// has room for, and the ones after it the rest. They are [pending](Self::pending) from this
+    /// call until a block or flush sent after the reply has come back, and a [`save`](Self::save)
+    /// asked for before the reply is there has them.
     ///
     /// To have no block play the state without its values,
     /// [receive](crate::Processor::recv_deadline) the block that is out, then
     /// [send](crate::Processor::send) and [flush](crate::Processor::flush) none from before this
-    /// call until the reply is there. The next
-    /// block then has the state and its values, as many as
-    /// [`Capacity::param_changes`](crate::Capacity::param_changes) has room for, and the ones after
-    /// it the rest. An Audio Unit takes no value from a flush. Or
-    /// [deactivate](Self::deactivate), restore the inactive plugin, activate it again and set the
-    /// values before the first block.
+    /// call until the reply is there. Or [deactivate](Self::deactivate), restore the inactive
+    /// plugin, activate it again and set the values before the first block.
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
     pub fn restore(
@@ -1018,16 +1017,10 @@ impl Controller {
         state: &State,
         purpose: StatePurpose,
     ) -> Reply<Vec<(ParamId, Error)>> {
-        // The values go to the processor from here, after the state: the server gets none.
+        // The values of the state go with it: the server sets them as soon as the plugin has it.
         let pending = state.pending.clone();
-        let state = if pending.is_empty() {
-            Cow::Borrowed(state)
-        } else {
-            let mut stripped = state.clone();
-            stripped.pending.clear();
-            Cow::Owned(stripped)
-        };
-        self.replace_values(Ask::Restore(state, purpose), pending, |refused| refused)
+        let ask = Ask::Restore(Cow::Borrowed(state), purpose);
+        self.replace_values(ask, pending, |refused| refused)
     }
 
     /// Has a CLAP plugin or an Audio Unit load a preset while it is active, like
@@ -1076,44 +1069,31 @@ impl Controller {
     ) -> Reply<T> {
         let number = self.values.begin_restore(pending);
         let values = Arc::clone(&self.values);
-        let weak_connection = Arc::downgrade(&self.connection);
-        let (instance, format, name) = (self.id, self.format(), ask.name());
+        let (format, name) = (self.format(), ask.name());
         self.connection.ask(self.id, ask, move |answer| {
             let replaced = match answer {
                 // An Audio Unit has its own edits, and a CLAP plugin's come with its blocks.
-                Ok(Answer::Replaced { edits }) if format == Format::Vst3 => Ok(edits),
-                Ok(Answer::Replaced { .. }) => Ok(Vec::new()),
+                Ok(Answer::Replaced { edits, refused }) if format == Format::Vst3 => {
+                    Ok((edits, refused))
+                }
+                Ok(Answer::Replaced { refused, .. }) => Ok((Vec::new(), refused)),
                 Ok(_) => Err(another(name)),
                 Err(error) => Err(error),
             };
-            let finish_restore = || {
-                values
-                    .lock_table()
-                    .finish_restore(number, replaced.as_deref().ok())
-            };
-            // Also after a failure: what stands again may be the values of a restore answered before
-            // this one, which the plugin has not been told.
-            let restore_result = match weak_connection
-                .upgrade()
-                .filter(|_| takes_values_at_once(format))
-            {
-                Some(connection) => connection.record_values(instance, |send_to_controller| {
-                    let restore_result = finish_restore();
-                    if !restore_result.set_values.is_empty() {
-                        send_to_controller(values.new_written_mark(), &restore_result.set_values);
-                    }
-                    restore_result
-                }),
-                None => {
-                    let restore_result = finish_restore();
-                    if !restore_result.set_values.is_empty() {
-                        values.new_written_mark();
-                    }
-                    restore_result
-                }
-            };
+            let edits = replaced.as_ref().ok().map(|(edits, _)| edits.as_slice());
+            // Nothing is told the server here: it has every value set since the call was asked,
+            // behind the call, and a value told again would replace what its user did after it.
+            let mut table = values.lock_table();
+            if let Ok((_, refused)) = &replaced {
+                table.drop_restored(number, refused.iter().map(|&(id, _)| id));
+            }
+            let restore_result = table.finish_restore(number, edits);
+            drop(table);
+            if restore_result.has_written {
+                values.new_written_mark();
+            }
             drop(restore_result.restore_guard);
-            replaced.map(|_| done(restore_result.refused))
+            replaced.map(|(_, refused)| done(refused))
         })
     }
 

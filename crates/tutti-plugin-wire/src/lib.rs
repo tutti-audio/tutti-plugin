@@ -79,7 +79,7 @@ pub mod audio;
 pub mod block;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 21;
+pub const PROTOCOL: u32 = 22;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -407,6 +407,9 @@ pub enum Answer {
     Replaced {
         /// The values its user gave it since it began to load the state, which are newer.
         edits: Vec<(ParamId, Normalized)>,
+        /// Those of [`State::pending`] the plugin takes no value for, each with why. Empty for a
+        /// preset.
+        refused: Vec<(ParamId, Error)>,
     },
     Activated {
         activation: Box<Activation>,

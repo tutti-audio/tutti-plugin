@@ -31,8 +31,8 @@ use tutti_plugin_client::tutti_param::ParamId;
 use tutti_plugin_client::tutti_plugin_types::{Event, Layout, Notice, OutEvent, State};
 use tutti_plugin_client::tutti_units::{Losses, Normalized, Samples};
 use tutti_plugin_client::{
-    Controller, ErrorKind, ExitCause, Output, PresetLocation, Process, Processor, Reports, Server,
-    StatePurpose, Timeouts,
+    Controller, ErrorKind, ExitCause, Output, Process, Processor, Reports, Server, StatePurpose,
+    Timeouts,
 };
 use tutti_plugin_db::Format;
 use tutti_plugin_types::ProcessError;
@@ -473,26 +473,19 @@ fn a_value_the_edit_controller_refuses_is_a_notice() {
     get(controller.close(processor));
 }
 
-/// The values of a restore wait for the call after it, and that call's failure has them told to the edit controller,
-/// which refuses this one.
+/// The server sets the values of a restore itself, and the reply names one the edit controller refuses.
 #[test]
-fn a_restored_value_is_told_when_the_call_after_it_fails() {
+fn a_restored_value_the_edit_controller_refuses_is_in_the_reply() {
     let (plugin_files, server) = (PluginFiles::new(), server());
-    let (mut controller, processor, mut reports) =
+    let (mut controller, processor, _reports) =
         shared_reported(&server, &plugin_files, Format::Vst3);
     let id = ParamId::new(GAIN);
     let mut state = refusing(REFUSE_SET);
     state.pending = vec![(id, Normalized::new(0.5).expect("in range"))];
-    let restored = controller.restore(&state, StatePurpose::Project);
-    let mut failed = controller.load_preset(PresetLocation::Plugin, None);
-    get(restored);
-    failed
-        .wait_timeout(LIMIT)
-        .expect_err("a VST 3 plugin loads no preset");
-    // Answered after the value was told.
-    get(controller.save(StatePurpose::Project));
-    let notices = taken(&mut reports);
-    assert!(notices.contains(&Notice::SetRefused { id }), "{notices:?}");
+    let refused = get(controller.restore(&state, StatePurpose::Project));
+    let ids: Vec<ParamId> = refused.iter().map(|&(id, _)| id).collect();
+    assert_eq!(ids, [id]);
+    assert_eq!(controller.pending(), []);
     get(controller.close(processor));
 }
 

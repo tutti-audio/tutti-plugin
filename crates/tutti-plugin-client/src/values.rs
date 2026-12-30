@@ -31,6 +31,9 @@ pub(crate) struct SharedValues {
 /// In a slot, a value of the plugin's own: the server's processor has it from the server, so
 /// no request carries it. No `Normalized` has these bits.
 const PLUGIN_OWNED_BITS: u64 = u64::MAX;
+/// A slot's bits for a value of a restored state, which the server has and gives the plugin itself
+/// (a NaN too).
+const SERVER_HAS_BITS: u64 = u64::MAX - 1;
 
 /// What happened to the values, in the order the plugin's main thread comes to it: `earlier`, then
 /// each of `requests` with what was set after it. Which value a parameter has is read off that
@@ -61,6 +64,9 @@ enum Change {
         /// The slots' generation that includes it, or `None` while it is not in its slot: a restore
         /// came after it, or a newer value.
         written: Option<Generation>,
+        /// It came with a restored state: the server gives it to the plugin, and the slot says
+        /// so in its place.
+        at_server: bool,
     },
     /// The plugin has a value of its own, newer than those before.
     PluginOwned,
@@ -70,7 +76,7 @@ impl Change {
     /// The value, unless the plugin had taken it by `applied`.
     fn pending(self, applied: Generation) -> Option<Normalized> {
         match self {
-            Change::Value { value, written } => {
+            Change::Value { value, written, .. } => {
                 let is_applied = written.is_some_and(|written| applied.has_reached(written));
                 (!is_applied).then_some(value)
             }
@@ -95,8 +101,6 @@ enum RequestKind {
     /// Replaces every value by those of `restored`, which are set once the plugin has the state.
     Restore {
         restored: BTreeMap<usize, Normalized>,
-        /// The values that came with it for a parameter that takes none, each with why.
-        refused: Vec<(ParamId, Error)>,
         guard: WriteGuard,
     },
     /// Asked for when the plugin had taken what was written by `applied`.
@@ -161,6 +165,7 @@ pub(crate) fn channel(
         is_restore_pending: false,
         swept_mark: 0,
         sent_mark: 0,
+        server_has: ServerHas::Nothing,
     };
     (values, waiting)
 }
@@ -201,18 +206,16 @@ impl SharedValues {
         let mut table = self.lock_table();
         table.unwrite_pending();
         table.value_slots.new_epoch();
-        let (mut values, mut refused) = (BTreeMap::new(), Vec::new());
+        // Of two values for one parameter the last stands, as the server sets them in order. Those
+        // it takes no value for are the server's to report.
+        let mut values = BTreeMap::new();
         for (id, value) in restored {
-            match table.writable_slot(id) {
-                Ok(slot) => {
-                    values.entry(slot).or_insert(value);
-                }
-                Err(error) => refused.push((id, error)),
+            if let Ok(slot) = table.writable_slot(id) {
+                values.insert(slot, value);
             }
         }
         table.push_request(RequestKind::Restore {
             restored: values,
-            refused,
             guard,
         })
     }
@@ -257,7 +260,15 @@ impl ValueTable {
         self.replacement_counts[slot] += 1;
         let is_newest = self.requests.iter().all(|request| request.leaves(slot));
         let written = is_newest.then(|| self.write_plugin_owned(slot));
-        self.earlier.insert(slot, Change::Value { value, written });
+        let at_server = false;
+        self.earlier.insert(
+            slot,
+            Change::Value {
+                value,
+                written,
+                at_server,
+            },
+        );
         is_newest
     }
 
@@ -316,8 +327,14 @@ impl ValueTable {
     fn write(&mut self, slot: usize, value: Normalized) {
         self.value_slots.write(slot, value.get().to_bits());
         let written = Some(self.value_slots.written());
-        self.newest_changes()
-            .insert(slot, Change::Value { value, written });
+        self.newest_changes().insert(
+            slot,
+            Change::Value {
+                value,
+                written,
+                at_server: false,
+            },
+        );
     }
 
     /// The changes since the newest unanswered request.
@@ -348,8 +365,11 @@ impl ValueTable {
             }
             if let RequestKind::Restore { restored, .. } = &request.kind {
                 let value = *restored.get(&slot)?;
-                let written = None;
-                return Some(Change::Value { value, written });
+                return Some(Change::Value {
+                    value,
+                    written: None,
+                    at_server: true,
+                });
             }
         }
         self.earlier.get(&slot).copied()
@@ -379,8 +399,9 @@ impl ValueTable {
     }
 
     /// Writes each value that is in no slot and is its parameter's newest, unless a restore comes
-    /// after it, and returns those that can be set. Each keeps its place in the order.
-    fn write_newest(&mut self) -> Vec<(ParamId, Normalized)> {
+    /// after it, and returns whether any
+    /// of them can be set. Each keeps its place in the order.
+    fn write_newest(&mut self) -> bool {
         let ValueTable {
             params,
             earlier,
@@ -396,23 +417,31 @@ impl ValueTable {
             .rev()
             .chain(earlier)
             .collect();
-        let mut set_values = Vec::new();
-        for (slot, (id, refused)) in params.iter().enumerate() {
-            if let Some(Change::Value { value, written }) =
-                since.iter_mut().find_map(|changes| changes.get_mut(&slot))
+        let mut has_set = false;
+        for (slot, (_, refused)) in params.iter().enumerate() {
+            if let Some(Change::Value {
+                value,
+                written,
+                at_server,
+            }) = since.iter_mut().find_map(|changes| changes.get_mut(&slot))
                 && written.is_none()
             {
                 // A read-only parameter's value is an edit, which the plugin has.
                 if refused.is_some() {
                     value_slots.write(slot, PLUGIN_OWNED_BITS);
+                } else if *at_server {
+                    // The server gives it to the plugin, so no request carries it, and it waits
+                    // here until the server says the plugin has taken everything.
+                    value_slots.write(slot, SERVER_HAS_BITS);
+                    has_set = true;
                 } else {
                     value_slots.write(slot, value.get().to_bits());
-                    set_values.push((*id, *value));
+                    has_set = true;
                 }
                 *written = Some(value_slots.written());
             }
         }
-        set_values
+        has_set
     }
 
     /// A save is asked for. Its answer goes to [`finish_save`](Self::finish_save) with the number
@@ -496,6 +525,26 @@ impl ValueTable {
             .collect()
     }
 
+    /// The server says the plugin takes no value for `refused`, of those the restore `number`
+    /// brought: they are not to be listed as waiting.
+    pub(crate) fn drop_restored(
+        &mut self,
+        number: RequestNumber,
+        refused: impl Iterator<Item = ParamId>,
+    ) {
+        let Some(index) = self.position(number) else {
+            return;
+        };
+        let RequestKind::Restore { restored, .. } = &mut self.requests[index].kind else {
+            return;
+        };
+        for id in refused {
+            if let Ok(slot) = self.params.binary_search_by_key(&id, |(id, _)| *id) {
+                restored.remove(&slot);
+            }
+        }
+    }
+
     /// The restore `number` was answered, or could not be asked for. If the
     /// plugin has the state, there are the `edits` its user made since it began to load it, and the
     /// values that came with the state are set on top of both; if not, it is as if the restore had
@@ -509,12 +558,7 @@ impl ValueTable {
             return RestoreResult::default();
         };
         let Request { kind, changes, .. } = self.requests.remove(index);
-        let RequestKind::Restore {
-            restored,
-            refused,
-            guard,
-        } = kind
-        else {
+        let RequestKind::Restore { restored, guard } = kind else {
             return RestoreResult::default();
         };
         if let Some(edits) = edits {
@@ -530,32 +574,44 @@ impl ValueTable {
                     && !changes.contains_key(&slot)
                     && (self.requests[index..].iter()).all(|request| request.leaves(slot));
                 let written = is_newest.then(|| self.write_plugin_owned(slot));
-                left.insert(slot, Change::Value { value, written });
+                let at_server = false;
+                left.insert(
+                    slot,
+                    Change::Value {
+                        value,
+                        written,
+                        at_server,
+                    },
+                );
             }
             left.extend(restored.into_iter().map(|(slot, value)| {
-                let written = None;
-                (slot, Change::Value { value, written })
+                let (written, at_server) = (None, true);
+                (
+                    slot,
+                    Change::Value {
+                        value,
+                        written,
+                        at_server,
+                    },
+                )
             }));
             *self.changes_before(index) = left;
         }
         self.changes_before(index).extend(changes);
+        let has_written = self.write_newest();
         RestoreResult {
-            set_values: self.write_newest(),
-            refused: edits.map(|_| refused).unwrap_or_default(),
+            has_written,
             restore_guard: Some(guard),
         }
     }
 }
 
-/// What the answer to a restore did with the values that came with it.
+/// What the answer to a restore left for the processor.
 #[derive(Debug, Default)]
 pub(crate) struct RestoreResult {
-    /// Those now set.
-    pub(crate) set_values: Vec<(ParamId, Normalized)>,
-    /// Those the plugin takes no value for, each with why.
-    pub(crate) refused: Vec<(ParamId, Error)>,
-    /// The answered restore's guard: no value is sent until it is dropped, so what the plugin's
-    /// side is to be told of them is told first.
+    /// Whether the slots got anything, which calls for a new mark.
+    pub(crate) has_written: bool,
+    /// The answered restore's guard: no value is sent until it is dropped.
     pub(crate) restore_guard: Option<WriteGuard>,
 }
 
@@ -578,6 +634,17 @@ pub(crate) struct UnsentValues {
     swept_mark: u64,
     /// The mark of the values sent so far.
     sent_mark: u64,
+    server_has: ServerHas,
+}
+
+/// Whether the server has values of a restored state that no block has confirmed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ServerHas {
+    Nothing,
+    /// No request has been sent since they were heard of.
+    Values,
+    /// The answer to the request sent since says whether the plugin has them.
+    ValuesAsked,
 }
 
 impl UnsentValues {
@@ -587,6 +654,7 @@ impl UnsentValues {
                 self.unsent[slot] = None;
             }
             self.epoch = epoch;
+            self.server_has = ServerHas::Nothing;
         }
     }
 
@@ -601,6 +669,7 @@ impl UnsentValues {
             epoch,
             is_restore_pending,
             swept_mark,
+            server_has,
             ..
         } = self;
         *swept_mark = values.last_written_mark.load(Ordering::Acquire);
@@ -611,8 +680,12 @@ impl UnsentValues {
                         unsent[slot] = None;
                     }
                     *epoch = of;
+                    *server_has = ServerHas::Nothing;
                 }
-                if bits == PLUGIN_OWNED_BITS {
+                if bits == SERVER_HAS_BITS {
+                    *server_has = ServerHas::Values;
+                }
+                if bits == PLUGIN_OWNED_BITS || bits == SERVER_HAS_BITS {
                     if unsent[slot].take().is_some() {
                         unsent_slots.retain(|&other| other != slot);
                     }
@@ -677,6 +750,9 @@ impl UnsentValues {
     }
 
     pub(crate) fn mark_sent(&mut self, count: usize) -> Option<Generation> {
+        if self.server_has == ServerHas::Values {
+            self.server_has = ServerHas::ValuesAsked;
+        }
         self.sent_mark = self.mark_of_request(count);
         let count = count.min(self.unsent_slots.len());
         for slot in self.unsent_slots.drain(..count) {
@@ -685,6 +761,18 @@ impl UnsentValues {
         self.unsent_slots
             .is_empty()
             .then(|| self.value_slots.swept())
+    }
+
+    /// Whether the server has values of a restored state that the plugin may not have taken.
+    pub(crate) fn has_server_values(&self) -> bool {
+        self.server_has != ServerHas::Nothing
+    }
+
+    /// The server says the plugin has taken every value.
+    pub(crate) fn confirm_server_values(&mut self) {
+        if self.server_has == ServerHas::ValuesAsked {
+            self.server_has = ServerHas::Nothing;
+        }
     }
 
     pub(crate) fn set_applied(&mut self, up_to: Generation) {

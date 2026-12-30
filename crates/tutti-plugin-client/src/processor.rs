@@ -629,7 +629,9 @@ impl<F: Float> Processor<F> {
     pub fn has_pending_values(&mut self) -> bool {
         self.values.collect_written();
         !self.has_ended.load(Ordering::Acquire)
-            && (!self.is_every_value_taken || self.values.has_unsent())
+            && (!self.is_every_value_taken
+                || self.values.has_unsent()
+                || self.values.has_server_values())
     }
 
     /// Returns how many blocks, events and values were lost or refused so far, here and in the
@@ -723,6 +725,9 @@ impl<F: Float> Processor<F> {
             None => late_output.out.add_lost(lost),
         }
         self.is_every_value_taken = head.settled;
+        if self.is_every_value_taken {
+            self.values.confirm_server_values();
+        }
         if let Some(values) = values.filter(|_| head.settled) {
             self.values.set_applied(values);
         }

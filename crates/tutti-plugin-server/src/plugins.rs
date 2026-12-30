@@ -180,12 +180,15 @@ impl Plugins {
         // As an app takes after each of its own calls: a notice raised on this thread runs no wake.
         let has_new_values = !is_read_values && self.send_notices(plugin);
         if is_restore && let Some(instance) = self.plugins.get_mut(&plugin) {
-            if answer.is_ok() {
+            if let Ok(done) = &mut answer {
                 let edits = instance.edits.iter();
                 let edits = edits.filter_map(|(&id, &value)| Some((id, value?)));
-                answer = Ok(Answer::Replaced {
-                    edits: edits.collect(),
-                });
+                let edits = edits.collect();
+                let refused = match std::mem::replace(done, Answer::Done) {
+                    Answer::Replaced { refused, .. } => refused,
+                    _ => Vec::new(),
+                };
+                *done = Answer::Replaced { edits, refused };
             } else {
                 for (id, value) in edits_before {
                     let value = value.filter(|_| !has_new_values);
@@ -739,10 +742,13 @@ impl Plugins {
             (State::Active(active), Ask::Restore(state, purpose)) => {
                 // Before the plugin is called: a block sent before the restore gives it no value after it.
                 instance.signal.count_restore();
-                active
-                    .controller()?
-                    .restore(&state, purpose)
-                    .map(|_| Answer::Done)
+                // Sets the values of `State::pending` too. The processor takes them in before a value of
+                // a request sent since, which is the newer.
+                let refused = active.controller()?.restore(&state, purpose)?;
+                Ok(Answer::Replaced {
+                    edits: Vec::new(),
+                    refused,
+                })
             }
             _ => Err(Error::new(
                 ErrorKind::InvalidInput,
