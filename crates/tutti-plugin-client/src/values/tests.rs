@@ -247,3 +247,26 @@ fn an_edit_heard_before_a_push_is_not_told() {
     assert!(!values.record_plugin_edit(id, value, heard));
     assert!(values.record_plugin_edit(id, value, values.draw()));
 }
+
+/// A pushed value is pending, and in the snapshot of a save, until the plugin has it. One of a
+/// block that did not run is not.
+#[test]
+fn a_pushed_value_is_pending_until_the_plugin_has_it() {
+    let id = ParamId::new(1);
+    let (values, mut waiting, applied) = ends(vec![(id, None)]);
+    let turn = values.draw();
+    waiting.mark_pushed(id, value(0.5), turn);
+    assert_eq!(values.lock_table().pending(), [(id, value(0.5))]);
+    let before = values.lock_table().snapshot();
+    assert_eq!(
+        values.lock_table().pending_of_snapshot(&before, |_| 0),
+        [(id, value(0.5))]
+    );
+    applied.advance(0, turn);
+    assert_eq!(values.lock_table().pending(), []);
+
+    let failed = values.draw();
+    waiting.mark_pushed(id, value(0.25), failed);
+    waiting.take_back_pushed(failed);
+    assert_eq!(values.lock_table().pending(), []);
+}

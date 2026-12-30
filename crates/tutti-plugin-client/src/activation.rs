@@ -559,7 +559,8 @@ impl Controller {
     /// id.
     ///
     /// A value leaves this list once the plugin has run the block or flush that brought it, which
-    /// may be before you receive it. A value you push is not listed.
+    /// may be before you receive it. A value you [push](Processor::push_param) is listed from the
+    /// send of its block until the plugin has run it, and not at all if the block fails.
     ///
     /// For a VST 3 plugin this includes values your user changed in the plugin's window. The values
     /// of a state you have asked to [restore](Self::restore) are included from that call on, except
@@ -1013,9 +1014,7 @@ impl Controller {
 
     /// Asks for the plugin's state. The plugin can keep playing.
     ///
-    /// Values that are [pending](Self::pending) at this moment are in [`State::pending`]. A value
-    /// your user changed in a VST 3 plugin's window just before, with no block in between, may be
-    /// in neither the state nor [`State::pending`]. If a
+    /// Values that are [pending](Self::pending) at this moment are in [`State::pending`]. If a
     /// [restore](Self::restore) is unanswered, the state is the one it leaves: its values are among
     /// them if it succeeds, and those from before it if it fails.
     ///

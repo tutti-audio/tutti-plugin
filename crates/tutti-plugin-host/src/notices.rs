@@ -436,7 +436,8 @@ impl Controller {
         }
         for (id, value) in edits.taken {
             if let Some(slot) = self.inner.sender.slot(id) {
-                self.inner.sender.sync(slot, value);
+                let turn = self.edit_turn();
+                self.inner.sender.sync_edit(slot, value, turn);
             }
         }
         self.inner.edits.extend(edits.notices);

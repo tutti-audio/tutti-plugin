@@ -92,7 +92,7 @@ impl Controller {
             // The processor may have an older value waiting, which is not to follow this one.
             ValueDelivery::Applied => {
                 let turn = self.inner.sender.applied().draw();
-                self.inner.sender.set_at_the_call(slot, value, Some(turn));
+                self.inner.sender.set_at_the_call(slot, value, turn, true);
             }
         }
         Ok(())
@@ -127,11 +127,9 @@ impl Controller {
             ValueDelivery::WithNextBlock => self.inner.sender.store_at(slot, value, turn),
             ValueDelivery::Applied => {
                 let is_blocks_to_bring = param.flags.contains(ParamFlags::AUTOMATABLE);
-                self.inner.sender.set_at_the_call(
-                    slot,
-                    value,
-                    (!is_blocks_to_bring).then_some(turn),
-                );
+                self.inner
+                    .sender
+                    .set_at_the_call(slot, value, turn, !is_blocks_to_bring);
             }
         }
         Ok(())

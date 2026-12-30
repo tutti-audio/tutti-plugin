@@ -1772,6 +1772,7 @@ dependencies = [
  "tutti-music",
  "tutti-param",
  "tutti-plugin-db",
+ "tutti-rt-seqlock",
  "tutti-test-support",
  "tutti-units",
 ]

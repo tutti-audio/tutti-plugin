@@ -31,6 +31,10 @@ struct Pending {
     /// The slots that have a value, oldest first: each at most once, so never longer than `values`,
     /// which is the room it was allocated with.
     order: Vec<usize>,
+    /// The turn of the value the main thread gave the plugin at its call in each slot, which the
+    /// next block that runs plays; 0 where there is none.
+    at_call: Box<[u64]>,
+    has_at_call: bool,
     /// The carrier's epoch the values were set in.
     epoch: Epoch,
 }
@@ -94,6 +98,8 @@ impl ParamReceiver {
                 epoch,
                 values: vec![None; slots].into_boxed_slice(),
                 order: Vec::with_capacity(slots),
+                at_call: vec![0; slots].into_boxed_slice(),
+                has_at_call: false,
             },
         }
     }
@@ -101,7 +107,7 @@ impl ParamReceiver {
     /// Takes what was written since the last block. A value the plugin is not to be given goes to
     /// `synced`.
     pub(crate) fn sweep(&mut self, mut synced: impl FnMut(usize, Normalized)) {
-        self.drain(|_, slot, value, _| synced(slot, value));
+        self.drain(|_, slot, value, _, _| synced(slot, value));
     }
 
     /// [`sweep`](Self::sweep) for a plugin that has every synced value already: an older one that
@@ -109,14 +115,16 @@ impl ParamReceiver {
     /// [set](crate::param_sender::ParamSender::set_at_the_call) one of them.
     pub(crate) fn sweep_applied(&mut self) -> bool {
         let mut set = false;
-        self.drain(|pending, slot, _, what| {
-            pending.remove(slot);
+        self.drain(|pending, slot, _, what, turn| {
+            if pending.values[slot].is_some_and(|(_, waiting)| waiting <= turn) {
+                pending.remove(slot);
+            }
             set |= what == SET_AT_THE_CALL;
         });
         set
     }
 
-    fn drain(&mut self, mut synced: impl FnMut(&mut Pending, usize, Normalized, u64)) {
+    fn drain(&mut self, mut synced: impl FnMut(&mut Pending, usize, Normalized, u64, u64)) {
         let pending = &mut self.pending;
         self.loading =
             self.carrier
@@ -127,7 +135,11 @@ impl ParamReceiver {
                     if what == TO_GIVE {
                         pending.put(slot, value, turn);
                     } else {
-                        synced(pending, slot, value, what);
+                        if what == SET_AT_THE_CALL {
+                            pending.at_call[slot] = turn;
+                            pending.has_at_call = true;
+                        }
+                        synced(pending, slot, value, what, turn);
                     }
                 });
         // With nothing written since the epoch ended, the drain yields nothing that says so.
@@ -195,6 +207,12 @@ impl ParamReceiver {
         pushed: impl Iterator<Item = usize>,
         turn: u64,
     ) {
+        // A block that began while a state loaded may have played what the state replaces.
+        if !self.loading && std::mem::take(&mut self.pending.has_at_call) {
+            for (slot, turn) in self.pending.at_call.iter_mut().enumerate() {
+                self.applied.advance(slot, std::mem::take(turn));
+            }
+        }
         let count = count.min(self.pending.order.len());
         for slot in self.pending.order.drain(..count) {
             if let Some((_, turn)) = self.pending.values[slot].take() {

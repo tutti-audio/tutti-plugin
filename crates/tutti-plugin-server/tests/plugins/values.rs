@@ -30,6 +30,7 @@ const EDIT_HIDDEN: u8 = 32;
 const VALUES_CHANGED: u8 = 8;
 const VALUES_AT_TRACK: u8 = 101;
 const EDIT_AT_TRACK: u8 = 102;
+const REFUSE_FLUSH: u8 = 47;
 const EDIT_THEN_VALUES: u8 = 115;
 
 fn value(of: f64) -> Normalized {
@@ -80,17 +81,13 @@ impl Active {
                 .push_param(Timed::new(Samples::ZERO, change))
                 .expect("pushed");
         }
+        self.send_silence();
+        self.receive();
+    }
+
+    /// Receives the reply to the block that is out.
+    fn receive(&mut self) {
         let layout = self.controller.activation().layout().clone();
-        let silence = [0.0_f32; 64 * 8];
-        let inputs: Vec<_> = layout
-            .inputs()
-            .iter()
-            .flatten()
-            .map(|map| {
-                let channels = map.channels();
-                Planes::new(&silence[..64 * channels.count()], channels).expect("planes")
-            })
-            .collect();
         let mut out = Output::new(&Capacity::default());
         let mut audio: Vec<_> = layout
             .outputs()
@@ -102,11 +99,26 @@ impl Active {
             .iter_mut()
             .map(|(samples, channels)| PlanesMut::new(samples, *channels).expect("planes"))
             .collect();
-        let block = Process::new(Samples::new(64)).audio_in(&inputs);
-        self.processor.send(block).expect("sent");
         self.processor
             .recv_deadline(Instant::now() + LIMIT, &mut outputs, &mut out)
             .expect("a reply");
+    }
+
+    /// Sends a block of silence, whose reply is still to be received.
+    fn send_silence(&mut self) {
+        let layout = self.controller.activation().layout().clone();
+        let silence = [0.0_f32; 64 * 8];
+        let inputs: Vec<_> = layout
+            .inputs()
+            .iter()
+            .flatten()
+            .map(|map| {
+                let channels = map.channels();
+                Planes::new(&silence[..64 * channels.count()], channels).expect("planes")
+            })
+            .collect();
+        let block = Process::new(Samples::new(64)).audio_in(&inputs);
+        self.processor.send(block).expect("sent");
     }
 
     fn flush(&mut self) {
@@ -1054,4 +1066,116 @@ fn the_values_of_a_restored_state_wait_for_a_block() {
         assert!(!active.processor.has_pending_values(), "{format}");
         assert_eq!(active.processors(GAIN), 0.25, "{format}");
     }
+}
+
+/// The plugin kept inside its blocks while the gate file of the test plugin is there.
+struct BlockGate(std::ffi::OsString);
+
+impl BlockGate {
+    /// Has the copy of `format` that [`active`] loads look for gates, before it is activated.
+    fn install(format: Format, plugin_files: &PluginFiles) -> BlockGate {
+        let file = plugin_files.shared(format);
+        let library = if cfg!(target_os = "macos") && format == Format::Vst3 {
+            file.path.join("Contents/MacOS/shared")
+        } else {
+            file.path
+        };
+        let gate = BlockGate(library.into_os_string());
+        std::fs::write(gate.beside(".gates"), []).expect("the plugin looks for gates");
+        gate
+    }
+
+    fn beside(&self, suffix: &str) -> std::ffi::OsString {
+        let mut path = self.0.clone();
+        path.push(suffix);
+        path
+    }
+
+    fn shut(&self) {
+        std::fs::write(self.beside(".block-gate"), []).expect("a gate");
+    }
+
+    /// Returns once a block waits at the gate.
+    fn wait_for_a_block(&self) {
+        let waiting = std::path::PathBuf::from(self.beside(".block-waiting"));
+        let start = Instant::now();
+        while !waiting.exists() {
+            assert!(start.elapsed() < LIMIT, "no block came to the gate");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    fn open(&self) {
+        std::fs::remove_file(self.beside(".block-gate")).expect("the gate opens");
+    }
+}
+
+/// A pushed change is pending, and saved as such, from the send of its block until the plugin has
+/// run it.
+#[test]
+fn a_pushed_value_is_pending_until_the_plugin_has_run_its_block() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let gate = BlockGate::install(format, &plugin_files);
+        let (_server, mut active) = active(format, &plugin_files);
+        active.push_and_run(None);
+        gate.shut();
+        let change = ParamChange {
+            id: GAIN,
+            value: value(0.75),
+        };
+        active
+            .processor
+            .push_param(Timed::new(Samples::ZERO, change))
+            .expect("pushed");
+        active.send_silence();
+        gate.wait_for_a_block();
+        assert_eq!(
+            active.controller.pending(),
+            [(GAIN, value(0.75))],
+            "{format}"
+        );
+        let saved = get(active.controller.save(StatePurpose::Project));
+        assert_eq!(saved.pending, [(GAIN, value(0.75))], "{format}");
+        gate.open();
+        active.receive();
+        assert_eq!(active.controller.pending(), [], "{format}");
+    }
+}
+
+/// A pushed change whose block the plugin did not run is not pending: it is lost with the block.
+#[test]
+fn a_pushed_value_of_a_failed_flush_is_not_pending() {
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    get(active
+        .controller
+        .restore(&telling(REFUSE_FLUSH), StatePurpose::Project));
+    active.push_and_run(None);
+    let change = ParamChange {
+        id: GAIN,
+        value: value(0.75),
+    };
+    active
+        .processor
+        .push_param(Timed::new(Samples::ZERO, change))
+        .expect("pushed");
+    assert!(!active.runs(true), "the flush is refused");
+    assert_eq!(active.controller.pending(), []);
+}
+
+/// A value the plugin's window gave after one the app set, with no block between, is the one a
+/// save has.
+#[test]
+fn a_save_right_after_an_edit_has_the_edited_value() {
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    get(active
+        .controller
+        .restore(&telling(EDIT_AT_TRACK), StatePurpose::Project));
+    active.push_and_run(None);
+    let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+    get(active.controller.set_track(&TrackInfo::default()));
+    let saved = get(active.controller.save(StatePurpose::Project));
+    assert_eq!(saved.pending, [(GAIN, value(0.125))]);
 }

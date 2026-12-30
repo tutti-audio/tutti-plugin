@@ -42,6 +42,8 @@ struct PendingBlock {
     is_past_deadline: bool,
     /// It asked the plugin to reset.
     reset: bool,
+    /// The turn of the changes pushed with it, or 0.
+    pushed_at: u64,
 }
 
 /// What late answers wrote, for the next [`Output`].
@@ -508,6 +510,7 @@ impl<F: Float> Processor<F> {
             ));
         };
         let (seq, flush, frames) = (pending_block.seq, pending_block.flush, pending_block.frames);
+        let pushed_at = pending_block.pushed_at;
         let call = if flush { Call::Flush } else { Call::Process };
         if !flush
             && !has_port_shape(
@@ -569,6 +572,7 @@ impl<F: Float> Processor<F> {
         };
         // The server has counted this one.
         if let Some(failure) = failure {
+            self.values.take_back_pushed(pushed_at);
             return Err(failure);
         }
         if flush {
@@ -676,9 +680,12 @@ impl<F: Float> Processor<F> {
                 return Ok(());
             }
         };
+        let pushed_at = pending_block.pushed_at;
         self.take_pending_block();
         // One that cannot be read says nothing.
-        let _ = self.read_reply(len, None);
+        if let Some((Some(_), ..)) = self.read_reply(len, None) {
+            self.values.take_back_pushed(pushed_at);
+        }
         Ok(())
     }
 
@@ -779,6 +786,7 @@ impl<F: Float> Processor<F> {
             block::put_audio(&mut put, inputs, frames);
         }
         let Some(len) = put.written() else {
+            self.values.take_back_pushed(header.pushed_at);
             return Err(ProcessError::new(
                 ErrorKind::InvalidInput,
                 "send: the block does not fit the activation's slots",
@@ -793,6 +801,7 @@ impl<F: Float> Processor<F> {
             Ok(seq) => seq,
             Err(SendError::Disconnected) => return Err(call.gone_error()),
             Err(_) => {
+                self.values.take_back_pushed(header.pushed_at);
                 return Err(ProcessError::new(
                     ErrorKind::InvalidInput,
                     "send: the block does not fit the activation's slots",
@@ -809,6 +818,7 @@ impl<F: Float> Processor<F> {
             frames: usize::try_from(header.frames).unwrap_or(usize::MAX),
             is_past_deadline: false,
             reset,
+            pushed_at: header.pushed_at,
         });
         Ok(())
     }

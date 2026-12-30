@@ -109,7 +109,7 @@ impl Controller {
         let loading = self.inner.sender.loading();
         self.binding.load_preset(&location, key)?;
         self.inner.sender.new_epoch();
-        self.inner.sender.applied().replace_all(turn);
+        self.inner.sender.mark_load(turn);
         drop(loading);
         // A values change the load reported is taken now, not at a take after the values set next.
         self.sync_controller();

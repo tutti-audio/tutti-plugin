@@ -52,6 +52,8 @@ pub(crate) struct ParamSender {
     params: Box<[Param]>,
     /// The last value set in each slot.
     set: Box<[Option<Set>]>,
+    /// The turn of the last edit of each slot that the plugin had when it was told of, or 0.
+    had: Box<[u64]>,
     carrier: SeqSlotsWriter<ParamWord>,
     /// What each parameter's value in the plugin comes from.
     applied: Applied,
@@ -97,6 +99,7 @@ pub(crate) fn channel(params: Box<[Param]>) -> (ParamSender, ParamReceiver) {
     let receiver = ParamReceiver::new(slots, applied.clone(), loads.clone(), params.len());
     let sender = ParamSender {
         set: vec![None; params.len()].into_boxed_slice(),
+        had: vec![0; params.len()].into_boxed_slice(),
         told: vec![None; params.len()].into_boxed_slice(),
         synced: carrier.written(),
         blocks: Arc::default(),
@@ -228,20 +231,42 @@ impl ParamSender {
         self.tell(slot, value, turn, SYNCED);
     }
 
+    /// [`sync`](Self::sync) for a value the plugin's user gave in its window, the act of `turn`,
+    /// which the plugin has already, as an Audio Unit has. One that something newer has replaced
+    /// is left.
+    pub(crate) fn sync_edit(&mut self, slot: usize, value: Normalized, turn: u64) {
+        if self.turn_set(slot).max(self.applied.turn_of(slot)) > turn {
+            return;
+        }
+        self.applied.advance(slot, turn);
+        self.had[slot] = turn;
+        self.tell(slot, value, turn, SYNCED);
+    }
+
+    /// The plugin has what the load of `turn` asked for, in place of everything from before it.
+    /// An edit it had that is newer, made while it loaded, stands.
+    pub(crate) fn mark_load(&mut self, turn: u64) {
+        self.applied.replace_all(turn);
+        for (slot, &had) in self.had.iter().enumerate() {
+            self.applied.advance(slot, had);
+        }
+    }
+
     /// Like [`sync`](Self::sync), for a value the app set and the plugin took at the call: a block
     /// is still to run, which plays it.
-    /// With `applied_as`, the call is the value's one way to the plugin, which now has it as the
-    /// act of that turn.
+    /// The value is the act of `turn`. With `has_it`, the call is the value's one way to the
+    /// plugin, which has it now; without, the next block that runs says so.
     pub(crate) fn set_at_the_call(
         &mut self,
         slot: usize,
         value: Normalized,
-        applied_as: Option<u64>,
+        turn: u64,
+        has_it: bool,
     ) {
-        if let Some(turn) = applied_as {
+        if has_it {
             self.applied.advance(slot, turn);
         }
-        self.tell(slot, value, applied_as.unwrap_or_default(), SET_AT_THE_CALL);
+        self.tell(slot, value, turn, SET_AT_THE_CALL);
     }
 
     fn tell(&mut self, slot: usize, value: Normalized, turn: u64, what: u64) {
@@ -284,6 +309,8 @@ impl ParamSender {
 
 #[cfg(test)]
 mod tests {
+    use tutti_plugin_types::applied::STEP;
+
     use super::*;
 
     fn one_param() -> (ParamSender, ParamReceiver) {
@@ -296,6 +323,42 @@ mod tests {
     fn given(receiver: &mut ParamReceiver) -> Vec<(usize, Normalized)> {
         receiver.sweep(|_, _| {});
         receiver.waiting(1).collect()
+    }
+
+    /// An Audio Unit has a value of its user's when it tells of it. One told while a state loads
+    /// is newer than the state, and its report is judged by its own turn.
+    #[test]
+    fn an_edit_the_plugin_had_while_it_loaded_is_marked_over_the_load() {
+        let (mut sender, _receiver) = one_param();
+        let load = sender.applied().draw();
+        sender.sync_edit(0, Normalized::MAX, load + STEP / 2);
+        sender.mark_load(load);
+        assert_eq!(sender.applied().turn_of(0), load + STEP / 2);
+        sender.mark_load(load + STEP);
+        assert_eq!(sender.applied().turn_of(0), load + STEP);
+    }
+
+    /// An edit read late does not take the place of a value set since.
+    #[test]
+    fn an_edit_older_than_a_set_value_is_left() {
+        let (mut sender, mut receiver) = one_param();
+        let edited = sender.applied().draw();
+        sender.store(0, Normalized::MAX);
+        sender.sync_edit(0, Normalized::MIN, edited);
+        assert_eq!(given(&mut receiver), [(0, Normalized::MAX)]);
+    }
+
+    /// A value the main thread gave the plugin that a block is still to play is pending until one
+    /// runs: an Audio Unit's, of a restored state.
+    #[test]
+    fn a_value_given_at_the_call_is_marked_by_the_next_block() {
+        let (mut sender, mut receiver) = one_param();
+        let turn = sender.applied().draw();
+        sender.set_at_the_call(0, Normalized::MAX, turn, false);
+        receiver.sweep_applied();
+        assert!(sender.applied().is_newer(0, turn));
+        receiver.delivered(0, std::iter::empty(), 0);
+        assert!(!sender.applied().is_newer(0, turn));
     }
 
     #[test]

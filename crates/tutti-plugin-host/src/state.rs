@@ -204,7 +204,7 @@ impl Controller {
         // What the plugin edited or reported during the load is taken now and not at the next take.
         self.sync_controller();
         // Every parameter's value now comes from the state, whatever the load itself reported.
-        self.inner.sender.applied().replace_all(turn);
+        self.inner.sender.mark_load(turn);
         let mut index = 0;
         self.inner.edits.retain(|notice| {
             index += 1;

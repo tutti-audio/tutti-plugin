@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, MutexGuard};
 
 use tutti_param::ParamId;
-use tutti_plugin_types::applied::{Applied, STEP};
+use tutti_plugin_types::applied::{Applied, PushedReader, PushedWriter, STEP, pushed};
 use tutti_plugin_types::{Error, ErrorKind};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::{SeqSlotsReader, SeqSlotsWriter, WriteGuard, WriteGuards, seq_slots};
@@ -22,9 +22,6 @@ use crate::reports::next_mark;
 pub(crate) struct SharedValues {
     table: Mutex<ValueTable>,
     turns: Turns,
-    /// The turn of the last block that carried a pushed change of each parameter, in slot order:
-    /// a report of an edit older than it is not told. Written on the audio thread.
-    pushed: Box<[AtomicU64]>,
     /// The restores asked for so far.
     restores_asked: AtomicU64,
     /// A guard for each restore the server has not answered. While there is one, no value is sent:
@@ -74,6 +71,9 @@ pub(crate) struct ValueTable {
     /// In id order, which is slot order, each with what `set` answers for it whatever the value.
     params: Box<[(ParamId, Option<Error>)]>,
     applied: Applied,
+    /// The last value pushed for each parameter in a block that was sent and has not failed, with
+    /// that block's turn. Written on the audio thread, which never takes this table's lock.
+    pushed: Box<[PushedReader]>,
     /// The last value each parameter was given, here or by the plugin's side.
     cells: Box<[Option<Given>]>,
     /// The restores the server has not answered, oldest first.
@@ -159,10 +159,12 @@ pub(crate) fn channel(
     let params: Box<[_]> = refusals.into();
     let slots = ids.len();
     let (value_slots, reader) = seq_slots::<Word>(slots);
+    let (pushed_writers, pushed_readers): (Vec<_>, Vec<_>) = (0..slots).map(|_| pushed()).unzip();
     let values = Arc::new(SharedValues {
         table: Mutex::new(ValueTable {
             params,
             applied: applied.clone(),
+            pushed: pushed_readers.into(),
             cells: vec![None; slots].into_boxed_slice(),
             loads: Vec::new(),
             next_request: RequestNumber::default(),
@@ -172,7 +174,6 @@ pub(crate) fn channel(
             applied,
             last: AtomicU64::new(0),
         },
-        pushed: (0..slots).map(|_| AtomicU64::new(0)).collect(),
         restores_asked: AtomicU64::new(0),
         restore_guards: WriteGuards::default(),
         last_written_mark: AtomicU64::new(0),
@@ -185,6 +186,7 @@ pub(crate) fn channel(
         unsent_slots: Vec::with_capacity(slots),
         is_restore_pending: false,
         pushed_values: vec![None; slots].into_boxed_slice(),
+        pushed_writers: pushed_writers.into(),
         restores_seen: 0,
         swept_mark: 0,
         sent_mark: 0,
@@ -205,7 +207,8 @@ impl SharedValues {
         let mut table = self.lock_table();
         let is_pushed_since = table
             .slot(id)
-            .is_some_and(|slot| self.pushed[slot].load(Ordering::Relaxed) > turn);
+            .and_then(|slot| table.pushed[slot].read())
+            .is_some_and(|(_, pushed)| pushed > turn);
         !is_pushed_since && table.record_plugin_edit(id, value, turn)
     }
 
@@ -349,9 +352,25 @@ impl ValueTable {
         }
     }
 
-    /// The value of `slot` that the plugin is not known to have taken.
+    /// The value a block was sent with for `slot`, with its turn.
+    fn pushed_in_slot(&self, slot: usize) -> Option<(Normalized, u64)> {
+        let (bits, turn) = self.pushed[slot].read()?;
+        // The writer stores what a `Normalized` holds, so nothing is changed here.
+        Some((Normalized::clamped(f64::from_bits(bits)), turn))
+    }
+
+    /// The value of `slot` that the plugin is not known to have taken: the newer of what was set
+    /// and what a block was sent with.
     fn pending_in_slot(&self, slot: usize) -> Option<Normalized> {
-        let (value, turn) = self.effective(slot)?;
+        // A push from before a restore that is unanswered is replaced by it.
+        let pushed = self
+            .pushed_in_slot(slot)
+            .filter(|&(_, turn)| self.loads.last().is_none_or(|load| turn > load.turn));
+        let (value, turn) = self
+            .effective(slot)
+            .into_iter()
+            .chain(pushed)
+            .max_by_key(|&(_, turn)| turn)?;
         self.applied.is_newer(slot, turn).then_some(value)
     }
 
@@ -367,7 +386,11 @@ impl ValueTable {
                 let value = *load.restored.get(&slot)?;
                 Some((value, load.turn_of_values(), Some(load.turn)))
             });
-            for (value, turn, load) in cell.into_iter().chain(restored) {
+            // A push is taken also under a restore: should that fail, it stands.
+            let pushed = self
+                .pushed_in_slot(slot)
+                .map(|(value, turn)| (value, turn, None));
+            for (value, turn, load) in cell.into_iter().chain(restored).chain(pushed) {
                 if self.applied.is_newer(slot, turn) {
                     taken.push(Taken {
                         slot,
@@ -498,6 +521,9 @@ pub(crate) struct UnsentValues {
     /// The last value pushed for each parameter, with its block's turn: one pushed while a
     /// restore is unanswered may have run before the state was loaded, and is then sent again.
     pushed_values: Box<[Option<(Normalized, u64)>]>,
+    /// The same for the main side, which lists a value from its block's send until the plugin has
+    /// run it.
+    pushed_writers: Box<[PushedWriter]>,
     /// The restores whose pushed values have been sent again.
     restores_seen: u64,
     /// The mark read before the last collection: what was written up to it has been collected.
@@ -600,8 +626,18 @@ impl UnsentValues {
     /// The block of `turn` carries a pushed change of `id` to `value`. Nothing here locks.
     pub(crate) fn mark_pushed(&mut self, id: ParamId, value: Normalized, turn: u64) {
         if let Ok(slot) = self.ids.binary_search(&id) {
-            self.values.pushed[slot].fetch_max(turn, Ordering::Relaxed);
+            self.pushed_writers[slot].push(value.get().to_bits(), turn);
             self.pushed_values[slot] = Some((value, turn));
+        }
+    }
+
+    /// The block of `turn` did not run: the values it pushed are lost. Nothing here locks.
+    pub(crate) fn take_back_pushed(&mut self, turn: u64) {
+        for (writer, pushed) in self.pushed_writers.iter_mut().zip(&mut self.pushed_values) {
+            writer.take_back(turn);
+            if pushed.is_some_and(|(_, last)| last == turn) {
+                *pushed = None;
+            }
         }
     }
 

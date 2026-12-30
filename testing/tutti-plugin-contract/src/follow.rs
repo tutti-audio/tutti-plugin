@@ -165,6 +165,9 @@ fn waiting_for_room(context: &CaseContext<'_>) {
     });
     let gain = id::GAIN;
     set(&mut controller, gain, 0.875);
+    // A server has the set and a block on two ways: asked for what the set told its controller, it
+    // has the set before the block that is sent next.
+    assert_eq!(told(&mut controller), [(gain, 0.875)], "the set's own call");
     push_value(&mut processor, 5, gain, 0.25);
     run(&mut processor);
     assert_eq!(controller.pending(), []);

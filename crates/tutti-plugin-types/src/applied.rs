@@ -12,6 +12,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use tutti_rt_seqlock::{SeqLockReader, SeqLockWriter};
+
 #[cfg(loom)]
 use loom::sync::atomic::{AtomicU64, Ordering, fence};
 #[cfg(not(loom))]
@@ -162,6 +164,55 @@ impl Applied {
 
 /// Counts the blocks and flushes of one processor, so that a load can wait for the one that runs.
 /// The count is odd while one does.
+/// The writing end of the last value pushed to a block for one parameter, with the block's turn:
+/// the audio thread's. It neither locks nor waits.
+#[derive(Debug)]
+pub struct PushedWriter(SeqLockWriter<[u64; 2]>);
+
+/// The reading end of a [`PushedWriter`], for any thread.
+pub struct PushedReader(SeqLockReader<[u64; 2]>);
+
+impl fmt::Debug for PushedReader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PushedReader").finish_non_exhaustive()
+    }
+}
+
+/// The two ends for one parameter. Nothing is pushed yet.
+#[must_use]
+pub fn pushed() -> (PushedWriter, PushedReader) {
+    let writer = SeqLockWriter::new();
+    let reader = writer.reader();
+    (PushedWriter(writer), PushedReader(reader))
+}
+
+impl PushedWriter {
+    /// The block of `turn`, which is above 0, carries a pushed change to the value of `bits`.
+    pub fn push(&mut self, bits: u64, turn: u64) {
+        self.0.write([bits, turn]);
+    }
+
+    /// The block of `turn` did not run: what it carried is nowhere.
+    pub fn take_back(&mut self, turn: u64) {
+        if self.0.last().is_some_and(|[_, last]| last == turn) {
+            self.0.write([0, 0]);
+        }
+    }
+}
+
+impl PushedReader {
+    /// The bits of the value and the turn of one push, never of two: the sequence lock gives a
+    /// whole write or nothing. `None` where nothing is pushed, and where every look overlapped a
+    /// write.
+    #[must_use]
+    pub fn read(&self) -> Option<(u64, u64)> {
+        match self.0.read()? {
+            [_, 0] => None,
+            [bits, turn] => Some((bits, turn)),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Blocks {
     count: AtomicU64,
@@ -229,6 +280,17 @@ mod tests {
         assert_eq!(table.turn_of(0), second);
         table.replace_all(first);
         assert_eq!(table.turn_of(0), first);
+    }
+
+    #[test]
+    fn a_push_is_read_until_its_own_block_is_taken_back() {
+        let (mut writer, reader) = pushed();
+        assert_eq!(reader.read(), None);
+        writer.push(1, 4);
+        writer.take_back(8);
+        assert_eq!(reader.read(), Some((1, 4)));
+        writer.take_back(4);
+        assert_eq!(reader.read(), None);
     }
 
     #[test]
@@ -307,6 +369,22 @@ mod loom_tests {
     }
 
     /// Whoever sees a turn sees what was done before it was put there.
+    #[test]
+    fn a_pushed_value_is_read_with_its_own_turn() {
+        loom::model(|| {
+            let (mut writer, reader) = pushed();
+            let audio = thread::spawn(move || {
+                writer.push(1, 4);
+                writer.push(2, 8);
+                writer.take_back(8);
+            });
+            let read = reader.read();
+            assert!(matches!(read, None | Some((1, 4) | (2, 8))), "{read:?}");
+            audio.join().expect("the blocks");
+            assert_eq!(reader.read(), None);
+        });
+    }
+
     #[test]
     fn a_turn_is_seen_after_what_it_stands_for() {
         loom::model(|| {
