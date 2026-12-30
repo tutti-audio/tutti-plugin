@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::Duration;
@@ -12,7 +13,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tutti_plugin_scan::futures_core::Stream;
 use tutti_plugin_scan::tutti_plugin_db::{Database, FailureKind, Format, Status};
-use tutti_plugin_scan::{Limits, Scan, Scanned, Scanner};
+use tutti_plugin_scan::{CancelHandle, Limits, Scan, Scanned, Scanner};
 
 use crate::tree::{Plugin, Tree, formats, until};
 
@@ -121,6 +122,38 @@ fn dropping_a_scan_leaves_no_child() {
         until("the child", || a_child_runs(&folder));
         drop(scan);
         assert!(!a_child_runs(&folder), "{format}");
+    }
+}
+
+/// A wait with a limit returns without a step while the one file is being opened, and says that the
+/// scan has ended once it has.
+#[test]
+fn a_wait_with_a_limit_tells_no_step_yet_from_no_step_ever() {
+    for format in formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_plugin, scanner) = hanging(&folder, format, Duration::from_secs(600));
+        let cancel = CancelHandle::new();
+        let scanner = scanner.with_cancel(cancel.clone());
+        let mut database = Database::new();
+        let mut scan = scanner.scan(&mut database);
+        assert_eq!(
+            scan.wait_next_timeout(Duration::MAX),
+            Ok(Scanned::Folders { files: 1 })
+        );
+        // The child hangs until its limit, far past this one.
+        assert_eq!(
+            scan.wait_next_timeout(Duration::from_millis(1)),
+            Err(RecvTimeoutError::Timeout)
+        );
+        assert!(!scan.is_finished());
+        cancel.cancel();
+        // The limit only guards a hang.
+        assert_eq!(
+            scan.wait_next_timeout(Duration::from_secs(120)),
+            Err(RecvTimeoutError::Disconnected),
+            "{format}"
+        );
+        assert!(scan.is_finished());
     }
 }
 
